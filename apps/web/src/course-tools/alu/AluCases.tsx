@@ -69,6 +69,8 @@ export function AluCaseEditor({ activity, binding, state, stateFile, canWrite, c
       </div>
       <label className="alu-case-reason">选择这组输入的理由<textarea aria-label="选择这组输入的理由" rows={2} value={draft.reason} maxLength={4000}
         disabled={!canWrite} onChange={event => change({ reason: event.target.value })} /></label>
+      <label className="alu-case-help"><input type="checkbox" checked={draft.helpReported} disabled={!canWrite}
+        onChange={event => change({ helpReported: event.target.checked })} />我已获得帮助或在其他地方看过相关答案</label>
       <div className="execution-actions">
         <button type="button" className="ws-btn solid" disabled={!canCompare} onClick={onCompare}>运行并比较</button>
         <button type="button" className="ws-btn ghost" disabled={!canWrite || !stateFile} onClick={event => {

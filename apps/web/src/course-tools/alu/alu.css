@@ -7,6 +7,16 @@
 }
 .alu-tool.runtime-tool-full > * { width: min(100%, 1160px); box-sizing: border-box; flex: none; }
 .alu-tool.runtime-tool-compact { padding: 14px 16px; }
+.alu-tool.runtime-tool-compact[data-folded] { padding-block: 4px; gap: 4px; }
+.alu-tool[data-folded] .alu-tool-head { margin-bottom: 0; align-items: center; }
+.alu-tool-head .alu-panel-toggle {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 32px;
+  padding: 0 6px; margin-inline-start: -6px; border: 0; border-radius: 6px;
+  color: inherit; background: transparent; font: inherit;
+}
+.alu-tool-head .alu-panel-toggle:hover { background: var(--hover-bg); }
+.alu-tool-head .alu-panel-toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.alu-panel-toggle > .ui-icon { color: var(--muted); }
 .alu-tool-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; }
 .alu-head-main { min-width: 0; }
 .alu-head-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -177,6 +187,8 @@
 .alu-cases textarea:focus-visible, .alu-case-results textarea:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .alu-tool .alu-cases .execution-actions { align-items: center; }
 .alu-case-results table { width: 100%; margin: 0; }
+.alu-cases .alu-case-help { display: flex; align-items: center; justify-self: start; gap: 8px; }
+.alu-case-help input[type='checkbox'] { flex: none; margin: 0; }
 .alu-case-original, .alu-reflection > p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
 .alu-reflection { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--sunken); }
 
