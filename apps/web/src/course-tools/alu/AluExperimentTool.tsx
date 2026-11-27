@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { toast } from '@xunjie/ui/feedback'
+import { Icon } from '@xunjie/ui/icons'
 import { componentStateName, type ComponentBinding } from '@xunjie/contracts/components'
 import { isExecutionAction, isTerminalExecutionState } from '@xunjie/contracts/execution'
 import type { ExecutionRetainedResource } from '@xunjie/contracts/execution'
@@ -17,7 +18,7 @@ import { CheckReportTool, type AluCheckObservations, type AluCheckReport } from 
 import { NumericEditor } from './NumericEditor'
 import { aluAdmission } from './coordination'
 import { parseAluBoardMapping } from './mapping'
-import { readCheckArtifact } from './check-report-reader'
+import { checkPassEvidence, readCheckArtifact } from './check-report-reader'
 import { protectCompositionNavigation } from '../../components/workspace/compositionNavigation'
 import { aluCaseFromAction, newAluCaseDraft } from '@xunjie/contracts/alu-learning'
 import { predictionResultsHidden } from '@xunjie/contracts/course-help'
@@ -117,6 +118,11 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
   const runs = useSyncExternalStore(execution.subscribe, execution.snapshot)
   const actionFacts = useSyncExternalStore(actions.subscribe, actions.snapshot)
   const manifest = binding.definition.manifest
+  const rulesId = useId()
+  const tabsId = useId()
+  const [activeTab, setActiveTab] = useState<'workbench' | 'check' | 'history'>('workbench')
+  const [rulesOpen, setRulesOpen] = useState(false)
+  const [historySubTab, setHistorySubTab] = useState<'alu' | 'exec'>('alu')
   const toolHost = useRef<HTMLElement>(null)
   useEffect(() => { if (toolHost.current && manifest.stateVersion === 3) return protectCompositionNavigation(toolHost.current) }, [manifest.stateVersion])
   const instanceId = `${activity.activityId}:${binding.key}`
@@ -304,7 +310,10 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
       ...inputs, inputRevision: previous.inputRevision + 1, caseRequestId: '',
       selectedCase: '',
       selectedObservation: '', selectedObservationRevision: -1 }))
-    if (saved) toast.success('已复制该输入；实际读数仍要等对应观察返回。')
+    if (saved) {
+      setActiveTab('workbench')
+      toast.success('已载入该输入至虚拟板；实际读数将随当前作品观察更新。')
+    }
   }
 
   const enabledCode = enabledRecord?.action.execution.basis.works ? codeOf(enabledRecord.action.execution.basis.works) : []
@@ -545,6 +554,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
     locate: reference => {
       const index = reference.kind === 'semantic' ? reference.range.target?.index : undefined
       if (typeof index !== 'number') return { ok: false, reason: '原反例范围不可用，固定副本仍保留。' }
+      setActiveTab('check')
       setCounterexampleLocation({ index, token: crypto.randomUUID() }); return { ok: true }
     } })
   const locatedCounterexample = resultLocation?.requestId === displayCheckRecord?.requestId
@@ -621,13 +631,57 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
     observer.observe(element)
     return () => { active = false; clearTimeout(retry); observer.disconnect() }
   }, [authorized, visibleReading, readoutRequest, readoutContent, execution])
+  const visibleTab = predictionHeld && activeTab === 'history' ? 'workbench' : activeTab
+  const locatedCounterexampleToken = locatedCounterexample?.token
+  useEffect(() => {
+    if (compact) return
+    if (locatedCheck || locatedCounterexampleToken) setActiveTab('check')
+    else if (locatedObservation) setActiveTab('workbench')
+  }, [compact, locatedCheck?.requestId, locatedCounterexampleToken, locatedObservation?.requestId, resultLocation?.token])
+
+  const checkTabBadge = useMemo<{ label: string; tone: 'done' | 'error' | 'pending' | 'neutral' } | null>(() => {
+    if (predictionHeld && !locatedCheck) return null
+    if (checkActive || pendingCheck) return { label: '检查中', tone: 'pending' }
+    if (displayCheckRecord && reportState.recordId === displayCheckRecord.requestId && reportState.report) {
+      const report = reportState.report
+      const passVerified = report.verdict === 'pass' && !reportState.error && settled(displayCheckRecord)
+        && displayCheckRecord.query.state === 'succeeded'
+        && !checkPassEvidence(report, reportState.observations, reportState.diagnostics, reportState.resources)
+      if (passVerified) return { label: '通过', tone: 'done' }
+      if (report.verdict === 'fail') {
+        const failCount = report.counterexampleTotal || (report.behaviorErrorInputs + report.unknownInputs + report.inconsistentInputs + report.missingInputs)
+        return { label: failCount > 0 ? `${failCount} 处反例` : '未通过', tone: 'error' }
+      }
+      return { label: '不完整', tone: 'pending' }
+    }
+    if (!displayCheckRecord) return { label: '未检查', tone: 'neutral' }
+    return null
+  }, [predictionHeld, locatedCheck, checkActive, pendingCheck, displayCheckRecord, reportState])
+
   const currentReadout = shownReading.state === 'binary' || shownReading.state === 'unknown'
     ? <p ref={readout} className="alu-readout-value"><b>F={shownReading.f}</b><span> </span><b>Cout={shownReading.cout}</b></p>
     : <p className="alu-readout-value alu-muted">{shownReading.state === 'waiting' ? '等待观察' : shownReading.state === 'incomplete' ? '观察不完整' : '尚未取得观察'}</p>
 
+  const headUnavailable = !canWrite && (
+    <span className="alu-muted">{workspace.isReadOnly() ? '当前环境只读'
+      : workspace.accessDenied() ? '访问资格已失效'
+      : work.conflict ? '作品存在分歧，先处理作品'
+      : !work.ready ? '正在读取作品…'
+      : '还没有代码文件，先在「作品」中建立 alu.sv'}</span>
+  )
+  const heldControls = feedbackHeld && (activeCheck || activeObservation || activeRun) ? (
+    <div className="execution-actions alu-held-actions">
+      {activeCheck && <button type="button" className="ws-btn ghost" onClick={() => void stopCheck(activeCheck)}>停止检查</button>}
+      {(activeObservation || activeRun) && <>
+        <button type="button" className="ws-btn ghost" onClick={() => void stopCheck(activeObservation ?? activeRun)}>停止原执行</button>
+        <button type="button" className="ws-btn ghost" onClick={() => void queryRecord(activeObservation ?? activeRun)}>核对原执行</button>
+      </>}
+    </div>
+  ) : null
+
   return <section ref={toolHost} className={`execution-panel runtime-tool alu-tool ${compact ? 'runtime-tool-compact' : 'runtime-tool-full'}`}
     aria-label="ALU 实验" data-component-key={binding.key} tabIndex={-1}>
-    <header className="alu-tool-head">
+    {compact ? <header className="alu-tool-head">
       <div>
         <h2>ALU 实验</h2>
         <p className="alu-hint">{enabledRecord
@@ -635,18 +689,72 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
           : '编辑 alu.sv，点「运行」启用当时作品，再用开关或全部输入检查验证。'}</p>
       </div>
       <div className="execution-actions">
-        {!canWrite && <span className="alu-muted">{workspace.isReadOnly() ? '当前环境只读'
-          : workspace.accessDenied() ? '访问资格已失效'
-          : work.conflict ? '作品存在分歧，先处理作品'
-          : !work.ready ? '正在读取作品…'
-          : '还没有代码文件，先在「作品」中建立 alu.sv'}</span>}
+        {headUnavailable}
         <button type="button" className="ws-btn solid" disabled={!canAct || busy}
           onClick={() => void run()}>{busy ? '等待运行…' : '运行'}</button>
         {!ready && canWrite && <button type="button" className="ws-btn ghost" onClick={() => setAttempt(value => value + 1)}>重试准备</button>}
       </div>
-    </header>
-    {showModified && <p role="status" className="alu-notice">当前修改尚未启用。运行成功并启用后才会用于实验；已有观察和检查仍对应原作品。</p>}
-    {alu.pendingActivation && <p role="status" className="alu-notice">已接收运行，正在等待真实结果后启用；旧作品在确认前仍可用于实验。
+    </header> : <header className="alu-header-card">
+      <div className="alu-tool-head">
+        <div className="alu-head-main">
+          <div className="alu-head-title">
+            <h2>ALU 实验</h2>
+            {enabledRecord && (
+              <span className="alu-head-badge" data-tone={showModified ? 'pending' : 'done'}>
+                <span className="alu-status-dot" aria-hidden="true" />
+                {showModified ? '代码有修改' : '已启用'}
+              </span>
+            )}
+          </div>
+          <p className="alu-hint">{enabledRecord
+            ? '4 位组合逻辑 · 虚拟开关、预测用例与全量检查共享当前启用作品。'
+            : '编辑 alu.sv 后点「运行」启用作品，再通过虚拟开关、预测用例或全量检查验证。'}</p>
+        </div>
+        <div className="execution-actions">
+          {headUnavailable}
+          <button type="button" className="ws-btn ghost alu-rules-toggle"
+            aria-expanded={rulesOpen} aria-controls={rulesId} data-open={rulesOpen || undefined}
+            onClick={() => setRulesOpen(open => !open)}>
+            <span>规则与映射</span>
+            <Icon name="alt-arrow-down" size={12} variant="linear" tone="neutral" className="alu-disclosure-chevron" />
+          </button>
+          <button type="button" className="ws-btn solid" disabled={!canAct || busy}
+            onClick={() => void run()}>{busy ? '等待运行…' : '运行'}</button>
+          {!ready && canWrite && <button type="button" className="ws-btn ghost" onClick={() => setAttempt(value => value + 1)}>重试准备</button>}
+        </div>
+      </div>
+      {showModified && <p role="status" className="alu-header-strip alu-header-strip--warn">当前代码有未启用修改，点击右上角「运行」即可启用最新代码。</p>}
+      {alu.pendingActivation && <p role="status" className="alu-header-strip">正在等待运行结果以启用当前代码。
+        <button type="button" className="ws-btn ghost" onClick={() => {
+          const requestId = alu.pendingActivation
+          queried.current.delete(requestId)
+          void execution.query(requestId).catch(() => toast.error('运行状态暂时无法核实；原请求仍保留，不会自动重跑。'))
+        }}>核对运行状态</button>
+        <button type="button" className="ws-btn ghost" onClick={() => writeState(previous => previous.pendingActivation === alu.pendingActivation
+          ? { ...previous, pendingActivation: '', pendingActivationRevision: 0, pendingActivationBase: 0 } : previous)}>清除待确认指针</button>
+      </p>}
+      {feedbackHeld && <p role="status" className="alu-header-strip alu-header-strip--warn">预测编辑中，调整开关暂不展示观察结果。</p>}
+      <div id={rulesId} className="alu-rules-drawer" hidden={!rulesOpen}>
+        <div className="alu-rules-grid">
+          <div className="alu-rules-table">
+            <h3>公开功能真值表（M=0 逻辑 / M=1 算术）</h3>
+            <table><thead><tr><th>M</th><th>S</th><th>F</th><th>Cout</th></tr></thead><tbody>
+              {['NOT A', 'A AND B', 'A OR B', 'A XOR B'].map((operation, index) => <tr key={operation}>
+                <td>0</td><td className="alu-mono">{index.toString(2).padStart(2, '0')}</td><td>{operation}</td><td>0</td></tr>)}
+              <tr><td>1</td><td className="alu-mono">00</td><td>A + B + Cin 的低 4 位</td><td>完整和第 5 位</td></tr>
+              <tr><td>1</td><td className="alu-mono">01 / 10 / 11</td><td>0（保留组合）</td><td>0</td></tr>
+            </tbody></table>
+          </div>
+          <div className="alu-rules-mapping">
+            <h3>板卡引脚映射</h3>
+            <p className="alu-mono">{mapping ? <>{Object.entries(mapping.inputs).map(([signal, pins]) => `${signal}=${pins.map(pin => `SW${pin}`).join('/')}`).join('；')}<br />F={mapping.outputs.F.map(pin => `LED${pin}`).join('/')}，Cout=LED{mapping.outputs.Cout[0]}</> : '课程板卡映射不可用。'}</p>
+            <p className="alu-hint">逻辑模式忽略 Cin，NOT 忽略 B；保留组合输出 0；X 为未知态，Z 为高阻态。</p>
+          </div>
+        </div>
+      </div>
+    </header>}
+    {compact && showModified && <p role="status" className="alu-notice">代码已修改，重新运行即可启用。</p>}
+    {compact && alu.pendingActivation && <p role="status" className="alu-notice">正在等待运行结果以启用当前代码。
       <button type="button" className="ws-btn ghost" onClick={() => {
         const requestId = alu.pendingActivation
         queried.current.delete(requestId)
@@ -657,7 +765,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
     </p>}
     {work.error && <p role="alert" className="alu-alert">作品暂时不可用：{work.error}</p>}
     {!mapping && <p role="alert" className="alu-alert">课程未提供兼容的固定板卡映射，实验未派发；请使用完整的课程发布。</p>}
-    {feedbackHeld && <p role="status" className="alu-notice">预测编辑中，候选输入不自动观察，实际读数、历史和检查报告暂不展示。</p>}
+    {compact && feedbackHeld && <p role="status" className="alu-notice">预测编辑中，调整开关暂不展示观察结果。</p>}
     {gated && resultLocation && !locatedResult && <p role="status" className="alu-notice">
       {locatedVisibility === undefined ? '正在核对原实验当前的显示权限。'
         : locatedVisibility === null ? '暂时无法核对原实验。'
@@ -670,20 +778,20 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
     </p>}
     {note && <p role="status" className="alu-notice">{note}</p>}
     {!ready && <p role="status" className="alu-hint">{workspace.isReadOnly()
-      ? '这是还原校验环境，作品与历史只读，实验未启用。'
+      ? '当前环境只读，实验未启用。'
       : !authorized ? '当前身份没有这个活动的实验权限。'
       : preparationNote || '正在确认实验能力…'}</p>}
-    {!ready && preparationDetails && <details><summary>准备详情</summary><pre>{preparationDetails}</pre></details>}
-    {runs.ready && basis && !enabledRecord && <p role="status" className="alu-hint">正在读取原启用依据；若本机与服务都没有这条记录，不会自动重跑。
+    {!ready && preparationDetails && <details><summary><span>准备详情</span><Icon name="alt-arrow-down" size={12} variant="linear" tone="neutral" className="alu-disclosure-chevron" /></summary><pre>{preparationDetails}</pre></details>}
+    {runs.ready && basis && !enabledRecord && <p role="status" className="alu-hint">正在读取启用记录。
       <button type="button" className="ws-btn ghost" onClick={() => {
         queried.current.delete(basis.requestId)
-        void execution.query(basis.requestId).catch(() => toast.error('原启用依据暂时无法核实；不会自动重跑。'))
+        void execution.query(basis.requestId).catch(() => toast.error('启用记录暂时无法核实。'))
       }}>核对启用依据</button>
     </p>}
     {basis && enabledRecord && !enabledUsable && <p role="alert" className="alu-alert">原启用依据当前不可用（{enabledRecord.query.reason?.detail ?? '执行未成功或状态未核实'}）。请运行当前作品后再观察。</p>}
     {observationLookup.problem &&
       <p role="status" className="alu-hint">{observationLookup.retrying ? '正在核对所选观察记录…'
-        : observationLookup.problem === 'missing' ? '暂时找不到所选观察记录。你可以核对原观察，或返回当前输入。' : '暂时无法核对所选观察记录。'}
+        : observationLookup.problem === 'missing' ? '暂时找不到所选观察记录。' : '暂时无法核对所选观察记录。'}
       <button type="button" className="ws-btn ghost" disabled={observationLookup.retrying} onClick={observationLookup.retry}>核对原观察</button>
       <button className="ws-btn ghost" onClick={() => writeState(previous => ({ ...previous, selectedObservation: '', selectedObservationRevision: -1 }))}>返回当前输入</button>
     </p>}
@@ -692,129 +800,202 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
       <NumericEditor values={controls} disabled={!canWrite} onChange={changeInput} />
       <div className="alu-compact-readout">
         {currentReadout}
-        <p className="alu-hint">{operationName(alu)} · {alu.feedbackPolicy === 'hold' ? '预测编辑中，候选不自动观察' : '输入变化会自动观察已启用作品'}</p>
+        <p className="alu-hint">{operationName(alu)} · {alu.feedbackPolicy === 'hold' ? '预测编辑中' : '输入变化自动观察'}</p>
       </div>
     </div> : <>
-      {manifest.stateVersion === 3 && <AluCaseEditor activity={activity} binding={binding} state={alu}
-        stateFile={current.file} records={records} enabled={enabledRecord} canWrite={canWrite}
-        canCompare={canAct && enabledUsable && !busy && !activeCheck && !activeObservation && !admission.busy}
-        writeState={writeState} onCompare={() => { if (resultLocation) setClosedLocationToken(resultLocation.token); void compare() }} />}
-      {mapping && <AluBoard values={controls} reading={currentReading} mapping={mapping} disabled={!canWrite} waiting={waitingForObservation}
-        onChange={changeInput} />}
-      <section className="alu-readout" aria-label="当前读数">
-        <div>
-          <p className="alu-readout-inputs">{locatedObservation || observationHistory ? '原输入' : '输入'} A={shownInputs.A} B={shownInputs.B} M={shownInputs.M} S={shownInputs.S} Cin={shownInputs.Cin} · {operationName(shownInputs as Pick<AluState, 'M' | 'S'>)}</p>
-          {currentReadout}
-          <p className="alu-hint">
-            {readingState === 'failed' ? `观察未完成：${readingRecord?.query.reason?.detail ?? '真实执行失败'}`
-              : readingState === 'cancelled' ? '观察已停止；没有自动重试原输入。'
-              : observationHistory ? `${readingRecord?.action.execution.initiator.kind === 'agent' ? 'Agent 验证' : '历史观察'}：显示原输入和当时结果，不接成当前板卡读数。`
-              : shownReading.state === 'binary' ? '已取得观察；不等同于“正确”。'
-              : shownReading.state === 'unknown' ? '输出含未知值 X 或高阻 Z，不能显示成十进制零。'
-              : shownReading.state === 'incomplete' ? '这次观察不完整，不能当作成功。'
-              : checkActive ? '检查中，输入已保留；结束后再观察当前输入。'
-              : '等待观察；当前 F/Cout 不用旧灯态冒充新输入。'}
-          </p>
+      <nav className="alu-tabs" aria-label="ALU 实验视图">
+        <div className="alu-tabs-list" role="tablist" aria-label="ALU 实验视图">
+          <button type="button" id={`${tabsId}-tab-workbench`} role="tab" className="alu-tab"
+            aria-selected={visibleTab === 'workbench'} aria-controls={`${tabsId}-panel-workbench`}
+            onClick={() => setActiveTab('workbench')}>
+            实验与观察
+          </button>
+          <button type="button" id={`${tabsId}-tab-check`} role="tab" className="alu-tab"
+            aria-selected={visibleTab === 'check'} aria-controls={`${tabsId}-panel-check`}
+            onClick={() => setActiveTab('check')}>
+            <span>全量检查（4096）</span>
+            {checkTabBadge && <span className="alu-tab-badge" data-tone={checkTabBadge.tone}>{checkTabBadge.label}</span>}
+          </button>
+          {!predictionHeld && (
+            <button type="button" id={`${tabsId}-tab-history`} role="tab" className="alu-tab"
+              aria-selected={visibleTab === 'history'} aria-controls={`${tabsId}-panel-history`}
+              onClick={() => setActiveTab('history')}>
+              <span>历史与记录</span>
+              <span className="alu-tab-badge" data-tone="neutral">{observations.length + checks.length}</span>
+            </button>
+          )}
         </div>
-        <div className="execution-actions">
-          {observationHistory && <button type="button" className="ws-btn ghost" onClick={() => {
-            selectState(previous => ({ ...previous, selectedObservation: '', selectedObservationRevision: -1 }))
-          }}>返回当前输入</button>}
-          {!observationHistory && shownObservation && <button type="button" className="ws-btn ghost" onClick={() => {
-            writeState(previous => ({ ...previous, selectedObservation: '', selectedObservationRevision: -1 }))
-          }}>取消固定选择</button>}
-          {shownObservation && <button type="button" className="ws-btn ghost" disabled={!canWrite} onClick={() => useInputs(shownObservation.action.execution.parameters as {
-            A: number; B: number; M: number; S: number; Cin: number })}>将该输入用于实验</button>}
-          {!!enabledInputs && <button type="button" className="ws-btn ghost" disabled={!canWrite} onClick={() => useInputs(enabledInputs as {
-            A: number; B: number; M: number; S: number; Cin: number })}>使用启用时的输入</button>}
-        </div>
-      </section>
-      <NumericEditor values={controls} disabled={!canWrite} onChange={changeInput} />
-      {manifest.stateVersion === 3 && <AluCaseResults activity={activity} binding={binding} state={alu} records={records}
-        record={comparisonRecord} locatedRange={resultLocation?.range}
-        suppressed={feedbackHeld || !!resultLocation && !locatedObservation}
-        canWrite={canWrite} writeState={writeState} selectState={selectState} />}
-      <details className="alu-rules" open>
-        <summary>公开行为、映射与采样规则</summary>
-        <table><thead><tr><th>M</th><th>S</th><th>F</th><th>Cout</th></tr></thead><tbody>
-          {['NOT A', 'A AND B', 'A OR B', 'A XOR B'].map((operation, index) => <tr key={operation}>
-            <td>0</td><td>{index.toString(2).padStart(2, '0')}</td><td>{operation}</td><td>0</td></tr>)}
-          <tr><td>1</td><td>00</td><td>A + B + Cin 的低 4 位</td><td>完整和第 5 位</td></tr>
-          <tr><td>1</td><td>01 / 10 / 11</td><td>0（保留组合）</td><td>0</td></tr>
-        </tbody></table>
-        <p>{mapping ? <>{Object.entries(mapping.inputs).map(([signal, pins]) => `${signal}=${pins.map(pin => `SW${pin}`).join('/')}`).join('；')}；F={mapping.outputs.F.map(pin => `LED${pin}`).join('/')}，Cout=LED{mapping.outputs.Cout[0]}。</> : '课程板卡映射不可用。'}逻辑模式忽略 Cin，NOT 忽略 B；保留组合必须归零，不能当作 don't-care。X 表示未知，Z 表示高阻，均不当作零。</p>
-        <p>自由观察支架在 t=0 施加输入、t=1ns 采样、t=2ns 结束。全量检查按 index=(M&lt;&lt;11)|(S&lt;&lt;9)|(A&lt;&lt;5)|(B&lt;&lt;1)|Cin 枚举 0–4095，四轮分别使用 P0/P1 前驱并在 T1/T2 采样；它是有限采样，不是所有时刻的形式化证明。</p>
-        <p className="alu-hint">运行和检查都不发送或清空问题草稿；检查通过不生成掌握结论或教师接收记录。</p>
-      </details>
-      {activeCheck && (!displayCheckRecord || displayCheckRecord.requestId !== activeCheck.requestId) &&
-        <p role="status" className="alu-notice">另有一次检查正在进行（不是你当前查看的报告）。
-          <button type="button" className="ws-btn ghost" onClick={() => void stopCheck(activeCheck)}>停止该检查</button></p>}
-      {latestCheck && alu.selectedCheck && latestCheck.requestId !== alu.selectedCheck &&
-        <p role="status" className="alu-notice">已有更新的检查记录。
-          <button type="button" className="ws-btn ghost" onClick={() => selectState(previous => ({ ...previous, selectedCheck: '', selectedCheckBasis: '' }))}>查看最新检查</button></p>}
-      {checkMismatch && <p role="alert" className="alu-alert">这份报告对应另一份已启用作品，不是当前作品的检查；请核对运行记录。</p>}
-      {checkLookup.problem && <p role="status" className="alu-hint">{checkLookup.retrying ? '正在核对所选检查记录…'
-        : checkLookup.problem === 'missing' ? '暂时找不到所选检查记录。原选择仍保留。' : '暂时无法核对所选检查记录。'}
-        <button type="button" className="ws-btn ghost" disabled={checkLookup.retrying} onClick={checkLookup.retry}>核对原检查</button></p>}
-      {(!predictionHeld || locatedCheck) && displayCheckRecord?.query.statusKnowledge === 'unknown' && <p role="status">检查结果尚未确认，原记录仍保留，不显示通过。
-        <button className="ws-btn ghost" onClick={() => void queryRecord(displayCheckRecord)}>核对状态</button>
-        <button className="ws-btn ghost" onClick={() => void stopCheck(displayCheckRecord)}>停止检查</button></p>}
-      {(!predictionHeld || locatedCheck) && displayCheckRecord?.query.statusKnowledge !== 'unknown' && <CheckReportTool record={displayCheckRecord} active={checkActive}
-        canStart={canAct && !!basis && !!enabledRecord && enabledUsable && !activeCheck && !pendingCheck}
-        report={reportState.recordId === displayCheckRecord?.requestId ? reportState.report : null}
-        observations={reportState.recordId === displayCheckRecord?.requestId ? reportState.observations : null}
-        diagnostics={reportState.recordId === displayCheckRecord?.requestId ? reportState.diagnostics : null}
-        resources={reportState.recordId === displayCheckRecord?.requestId ? reportState.resources : []}
-        loading={reportState.recordId === displayCheckRecord?.requestId && reportState.loading}
-        error={reportState.recordId === displayCheckRecord?.requestId ? reportState.error : ''}
-        onUseInput={useInputs} onRecheck={() => void check()}
-        location={locatedCounterexample}
-        onReference={canWrite && counterexampleSource ? (item, anchor) => {
-          try {
-            selectCounterexample({ kind: 'semantic', formatVersion: 1, typeId: 'alu-counterexample', version: 1,
-              target: { index: item.index }, start: 0, end: 1 }, () => anchor.getBoundingClientRect())
-            references.ask()
-          } catch (error) { toast.error(`原反例暂时无法引用：${errorText(error)}`) }
-        } : undefined}
-        onStop={() => void stopCheck(displayCheckRecord ?? activeCheck)}
-        onQuery={() => void queryRecord(displayCheckRecord ?? activeCheck)} />}
-      {feedbackHeld && activeCheck && <button className="ws-btn ghost" onClick={() => void stopCheck(activeCheck)}>停止检查</button>}
-      {feedbackHeld && (activeObservation || activeRun) && <div className="execution-actions">
-        <button type="button" className="ws-btn ghost" onClick={() => void stopCheck(activeObservation ?? activeRun)}>停止原执行</button>
-        <button type="button" className="ws-btn ghost" onClick={() => void queryRecord(activeObservation ?? activeRun)}>核对原执行</button>
-      </div>}
-      {!predictionHeld && <details className="alu-history"><summary>观察与检查记录（选择历史不改变开关）</summary>
-        <div className="alu-history-columns">
-          <div><h3>观察</h3>
-            {observations.length === 0 ? <p className="alu-hint">还没有自由观察或运行记录。</p>
-              : <ul>{observations.slice(0, observationLimit).map(record => <li key={record.requestId}>
-                <button type="button" className="ws-btn ghost" onClick={() => selectState(previous => ({ ...previous,
-                  selectedObservation: record.requestId, selectedObservationRevision: -1,
-                  selectedCase: record.action.protocolVersion === 3 && aluCaseFromAction(record.action) ? record.requestId : '' }))}>查看</button>
-                <span>{record.action.execution.initiator.kind === 'agent' ? 'Agent 验证'
-                  : record.action.execution.operation.operationId === 'run-single' ? '显式运行' : '自由观察'}</span>
-                <span className="alu-mono">{Object.entries(record.action.execution.parameters as Record<string, number>).map(([key, value]) => `${key}=${value}`).join(' ')}</span>
-                <span>{new Date(record.createdAt).toLocaleTimeString('zh-CN')} · {record.query.state}</span>
-              </li>)}</ul>}
-            {observations.length > observationLimit && <button type="button" className="ws-btn ghost"
-              onClick={() => setObservationLimit(limit => limit + 8)}>显示更多观察</button>}
+      </nav>
+
+      <div id={`${tabsId}-panel-workbench`} role="tabpanel" aria-labelledby={`${tabsId}-tab-workbench`}
+        className="alu-tabpanel" hidden={visibleTab !== 'workbench'}>
+        <div className={manifest.stateVersion === 3 ? 'alu-workbench-grid alu-workbench-grid--split' : 'alu-workbench-grid'}>
+          <div className="alu-board-card">
+            {mapping && <div className="alu-board-stage">
+              <AluBoard values={controls} reading={currentReading} mapping={mapping} disabled={!canWrite} waiting={waitingForObservation}
+                onChange={changeInput} />
+            </div>}
+            <div className="alu-sync-deck">
+              <section className="alu-readout" aria-label="当前读数">
+                <div>
+                  <p className="alu-readout-inputs">{locatedObservation || observationHistory ? '原输入' : '输入'} A={shownInputs.A} B={shownInputs.B} M={shownInputs.M} S={shownInputs.S} Cin={shownInputs.Cin} · {operationName(shownInputs as Pick<AluState, 'M' | 'S'>)}</p>
+                  {currentReadout}
+                  <p className="alu-hint">
+                    {readingState === 'failed' ? `观察未完成：${readingRecord?.query.reason?.detail ?? '真实执行失败'}`
+                      : readingState === 'cancelled' ? '观察已停止。'
+                      : observationHistory ? (readingRecord?.action.execution.initiator.kind === 'agent' ? '正在查看 Agent 验证记录。' : '正在查看历史观察记录。')
+                      : shownReading.state === 'binary' ? null
+                      : shownReading.state === 'unknown' ? '输出含未知态 X 或高阻态 Z。'
+                      : shownReading.state === 'incomplete' ? '本次观察不完整。'
+                      : checkActive ? '正在执行全量检查，完成后自动更新观察。'
+                      : '等待观察结果…'}
+                  </p>
+                </div>
+                <div className="execution-actions">
+                  {observationHistory && <button type="button" className="ws-btn ghost" onClick={() => {
+                    selectState(previous => ({ ...previous, selectedObservation: '', selectedObservationRevision: -1 }))
+                  }}>返回当前输入</button>}
+                  {!observationHistory && shownObservation && <button type="button" className="ws-btn ghost" onClick={() => {
+                    writeState(previous => ({ ...previous, selectedObservation: '', selectedObservationRevision: -1 }))
+                  }}>取消固定选择</button>}
+                  {shownObservation && !sameControls(shownObservation.action.execution.parameters, controls) && <button type="button" className="ws-btn ghost" disabled={!canWrite} onClick={() => useInputs(shownObservation.action.execution.parameters as {
+                    A: number; B: number; M: number; S: number; Cin: number })}>将该输入用于实验</button>}
+                  {!!enabledInputs && !sameControls(enabledInputs, controls) && <button type="button" className="ws-btn ghost" disabled={!canWrite} onClick={() => useInputs(enabledInputs as {
+                    A: number; B: number; M: number; S: number; Cin: number })}>使用启用时的输入</button>}
+                </div>
+              </section>
+              <div className="alu-sync-numeric">
+                <div className="alu-sync-head">
+                  <span className="alu-sync-title">同步数值输入</span>
+                  <span className="alu-hint">与上方拨动开关共用同一状态</span>
+                </div>
+                <NumericEditor values={controls} disabled={!canWrite} onChange={changeInput} />
+              </div>
+            </div>
           </div>
-          <div><h3>检查</h3>
-            {checks.length === 0 ? <p className="alu-hint">还没有全量检查记录。</p>
-              : <ul>{checks.slice(0, checkLimit).map(record => <li key={record.requestId}>
-                <button type="button" className="ws-btn ghost" onClick={() => selectState(previous => ({ ...previous,
-                  selectedCheck: record.requestId, selectedCheckBasis: basis?.requestId ?? '' }))}>查看</button>
-                <span>{new Date(record.createdAt).toLocaleTimeString('zh-CN')} · {record.query.state}</span>
-                <span>{enabledRecord && sameCodeBasis(record, enabledRecord) ? '当前启用作品' : '另一份作品'}</span>
-              </li>)}</ul>}
-            {checks.length > checkLimit && <button type="button" className="ws-btn ghost"
-              onClick={() => setCheckLimit(limit => limit + 8)}>显示更多检查</button>}
+
+          {manifest.stateVersion === 3 && (
+            <aside className="alu-case-card">
+              <AluCaseEditor activity={activity} binding={binding} state={alu}
+                stateFile={current.file} records={records} enabled={enabledRecord} canWrite={canWrite}
+                canCompare={canAct && enabledUsable && !busy && !activeCheck && !activeObservation && !admission.busy}
+                writeState={writeState} onReveal={() => setActiveTab('workbench')}
+                onCompare={() => { if (resultLocation) setClosedLocationToken(resultLocation.token); void compare() }} />
+              {heldControls}
+            </aside>
+          )}
+        </div>
+
+        {manifest.stateVersion !== 3 && heldControls}
+        {manifest.stateVersion === 3 && (
+          <div className="alu-result-card">
+            <AluCaseResults activity={activity} binding={binding} state={alu} records={records}
+              record={comparisonRecord} locatedRange={resultLocation?.range}
+              suppressed={feedbackHeld || !!resultLocation && !locatedObservation}
+              canWrite={canWrite} writeState={writeState} selectState={selectState}
+              onReveal={() => setActiveTab('workbench')} />
+          </div>
+        )}
+      </div>
+
+      <div id={`${tabsId}-panel-check`} role="tabpanel" aria-labelledby={`${tabsId}-tab-check`}
+        className="alu-tabpanel" hidden={visibleTab !== 'check'}>
+        {activeCheck && (!displayCheckRecord || displayCheckRecord.requestId !== activeCheck.requestId) &&
+          <p role="status" className="alu-notice">另有一次检查正在进行（不是你当前查看的报告）。
+            <button type="button" className="ws-btn ghost" onClick={() => void stopCheck(activeCheck)}>停止该检查</button></p>}
+        {latestCheck && alu.selectedCheck && latestCheck.requestId !== alu.selectedCheck &&
+          <p role="status" className="alu-notice">已有更新的检查记录。
+            <button type="button" className="ws-btn ghost" onClick={() => selectState(previous => ({ ...previous, selectedCheck: '', selectedCheckBasis: '' }))}>查看最新检查</button></p>}
+        {checkMismatch && <p role="alert" className="alu-alert">这份报告对应另一份代码版本。</p>}
+        {checkLookup.problem && <p role="status" className="alu-hint">{checkLookup.retrying ? '正在核对所选检查记录…'
+          : checkLookup.problem === 'missing' ? '暂时找不到所选检查记录。' : '暂时无法核对所选检查记录。'}
+          <button type="button" className="ws-btn ghost" disabled={checkLookup.retrying} onClick={checkLookup.retry}>核对原检查</button></p>}
+        {(!predictionHeld || locatedCheck) && displayCheckRecord?.query.statusKnowledge === 'unknown' && <p role="status" className="alu-notice">检查状态待核实。
+          <button className="ws-btn ghost" onClick={() => void queryRecord(displayCheckRecord)}>核对状态</button>
+          <button className="ws-btn ghost" onClick={() => void stopCheck(displayCheckRecord)}>停止检查</button></p>}
+        {(!predictionHeld || locatedCheck) && displayCheckRecord?.query.statusKnowledge !== 'unknown' && <CheckReportTool record={displayCheckRecord} active={checkActive}
+          canStart={canAct && !!basis && !!enabledRecord && enabledUsable && !activeCheck && !pendingCheck}
+          report={reportState.recordId === displayCheckRecord?.requestId ? reportState.report : null}
+          observations={reportState.recordId === displayCheckRecord?.requestId ? reportState.observations : null}
+          diagnostics={reportState.recordId === displayCheckRecord?.requestId ? reportState.diagnostics : null}
+          resources={reportState.recordId === displayCheckRecord?.requestId ? reportState.resources : []}
+          loading={reportState.recordId === displayCheckRecord?.requestId && reportState.loading}
+          error={reportState.recordId === displayCheckRecord?.requestId ? reportState.error : ''}
+          onUseInput={useInputs} onRecheck={() => void check()}
+          location={locatedCounterexample}
+          onReference={canWrite && counterexampleSource ? (item, anchor) => {
+            try {
+              selectCounterexample({ kind: 'semantic', formatVersion: 1, typeId: 'alu-counterexample', version: 1,
+                target: { index: item.index }, start: 0, end: 1 }, () => anchor.getBoundingClientRect())
+              references.ask()
+            } catch (error) { toast.error(`原反例暂时无法引用：${errorText(error)}`) }
+          } : undefined}
+          onStop={() => void stopCheck(displayCheckRecord ?? activeCheck)}
+          onQuery={() => void queryRecord(displayCheckRecord ?? activeCheck)} />}
+      </div>
+
+      {!predictionHeld && (
+        <div id={`${tabsId}-panel-history`} role="tabpanel" aria-labelledby={`${tabsId}-tab-history`}
+          className="alu-tabpanel" hidden={visibleTab !== 'history'}>
+          <div className="alu-history-card">
+            <header className="alu-history-head">
+              <div>
+                <h2>历史与运行记录</h2>
+                <p className="alu-hint">选择历史只查看当时快照与结果，不改变实验区当前开关状态。</p>
+              </div>
+              <div className="alu-subtabs" role="group" aria-label="记录视图">
+                <button type="button" className="alu-subtab" aria-pressed={historySubTab === 'alu'}
+                  onClick={() => setHistorySubTab('alu')}>观察与检查历史</button>
+                <button type="button" className="alu-subtab" aria-pressed={historySubTab === 'exec'}
+                  onClick={() => setHistorySubTab('exec')}>底层运行记录与产物</button>
+              </div>
+            </header>
+            <div className="alu-history">
+              <div className="alu-history-columns" hidden={historySubTab !== 'alu'}>
+                <div><h3>观察与预测记录</h3>
+                  {observations.length === 0 ? <p className="alu-hint">还没有自由观察或运行记录。</p>
+                    : <ul>{observations.slice(0, observationLimit).map(record => <li key={record.requestId}>
+                      <div className="alu-history-item-meta">
+                        <span>{record.action.execution.initiator.kind === 'agent' ? 'Agent 验证'
+                          : record.action.execution.operation.operationId === 'run-single' ? '显式运行' : '自由观察'} · <span className="alu-mono">{Object.entries(record.action.execution.parameters as Record<string, number>).map(([key, value]) => `${key}=${value}`).join(' ')}</span></span>
+                        <span className="alu-hint">{new Date(record.createdAt).toLocaleTimeString('zh-CN')} · {record.query.state}</span>
+                      </div>
+                      <button type="button" className="ws-btn ghost" onClick={() => {
+                        selectState(previous => ({ ...previous,
+                          selectedObservation: record.requestId, selectedObservationRevision: -1,
+                          selectedCase: record.action.protocolVersion === 3 && aluCaseFromAction(record.action) ? record.requestId : '' }))
+                        setActiveTab('workbench')
+                      }}>查看</button>
+                    </li>)}</ul>}
+                  {observations.length > observationLimit && <button type="button" className="ws-btn ghost"
+                    onClick={() => setObservationLimit(limit => limit + 8)}>显示更多观察</button>}
+                </div>
+                <div><h3>全量检查记录</h3>
+                  {checks.length === 0 ? <p className="alu-hint">还没有全量检查记录。</p>
+                    : <ul>{checks.slice(0, checkLimit).map(record => <li key={record.requestId}>
+                      <div className="alu-history-item-meta">
+                        <span>4096 组检查 · {enabledRecord && sameCodeBasis(record, enabledRecord) ? '当前启用作品' : '另一份作品'}</span>
+                        <span className="alu-hint">{new Date(record.createdAt).toLocaleTimeString('zh-CN')} · {record.query.state}</span>
+                      </div>
+                      <button type="button" className="ws-btn ghost" onClick={() => {
+                        selectState(previous => ({ ...previous,
+                          selectedCheck: record.requestId, selectedCheckBasis: basis?.requestId ?? '' }))
+                        setActiveTab('check')
+                      }}>查看</button>
+                    </li>)}</ul>}
+                  {checks.length > checkLimit && <button type="button" className="ws-btn ghost"
+                    onClick={() => setCheckLimit(limit => limit + 8)}>显示更多检查</button>}
+                </div>
+              </div>
+              <div className="alu-exec-view" hidden={historySubTab !== 'exec'}>
+                <ExecutionPanel activity={activity} binding={binding} authorized={authorized}
+                  requestIds={gated ? new Set([boardRecord, allowedCase, displayCheckRecord, locatedResult]
+                    .filter(record => !!record).map(record => record.requestId)) : undefined} />
+              </div>
+            </div>
           </div>
         </div>
-      </details>}
-      {!predictionHeld && <ExecutionPanel activity={activity} binding={binding} authorized={authorized}
-        requestIds={gated ? new Set([boardRecord, allowedCase, displayCheckRecord, locatedResult]
-          .filter(record => !!record).map(record => record.requestId)) : undefined} />}
+      )}
     </>}
   </section>
 }

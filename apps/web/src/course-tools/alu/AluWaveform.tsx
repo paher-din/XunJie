@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { SelectField } from '@xunjie/ui/foundation'
+import { Icon } from '@xunjie/ui/icons'
 import { describeAluVcdRange, normalizeAluWaveRange, parseAluVcd, type AluVcd, type AluVcdChange, type AluVcdSignal,
   type AluWaveRange } from '@xunjie/contracts/alu-waveform'
 import './waveform.css'
@@ -69,7 +70,7 @@ function ParsedWaveform(props: AluWaveformProps & { vcdText: string }) {
         && <span className="alu-waveform__incomplete" role="status">波形记录不完整</span>}
     </header>
     <details className="alu-waveform__signals" open={!props.selection}>
-      <summary>信号（{new Set(props.selection?.signalIds ?? []).size}/{parsed.signals.length}）</summary>
+      <summary><span>信号（{new Set(props.selection?.signalIds ?? []).size}/{parsed.signals.length}）</span><Icon name="alt-arrow-down" size={12} variant="linear" tone="neutral" className="alu-disclosure-chevron" /></summary>
       <fieldset aria-label="波形信号">
         {parsed.signals.map(signal => <label key={signal.id}>
           <input type="checkbox" aria-label={`选择 ${signal.id}`} checked={props.selection?.signalIds.includes(signal.id) ?? false}
@@ -120,7 +121,7 @@ function WaveRows({ copy, width }: { copy: RangeCopy; width: number }) {
       </div>
     </div>
     <details className="alu-waveform__events">
-      <summary>原始变化</summary>
+      <summary><span>原始变化</span><Icon name="alt-arrow-down" size={12} variant="linear" tone="neutral" className="alu-disclosure-chevron" /></summary>
       {copy.signals.map(signal => <div key={signal.id}>
         <p className="alu-waveform__name">{signal.id}</p>
         <table aria-label={`${signal.id} 原始变化`}>
