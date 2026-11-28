@@ -94,15 +94,19 @@ it('模型菜单挂到输入框外，保留受控选择、强度菜单互斥及 
   expect(button('切换模型').getAttribute('aria-expanded')).toBe('false')
 })
 
-it('输入框按测量高度增减并封顶，保留宿主禁用状态、提示及停止操作', () => {
+it('输入框按镜像测量高度增减、封顶与内部滚动条切换，保留宿主禁用状态、提示及停止操作', () => {
   render()
   const field = node.querySelector('textarea')!
-  Object.defineProperty(field, 'scrollHeight', { configurable: true, value: 320 })
+  const measure = node.querySelector('.prompt-measure') as HTMLTextAreaElement
+  expect(measure).not.toBeNull()
+  Object.defineProperty(measure, 'scrollHeight', { configurable: true, value: 320 })
   props.value = '更多行'; render()
   expect(field.style.height).toBe('200px')
-  Object.defineProperty(field, 'scrollHeight', { configurable: true, value: 60 })
+  expect(field.style.overflowY).toBe('auto')
+  Object.defineProperty(measure, 'scrollHeight', { configurable: true, value: 60 })
   props.value = '短'; render()
   expect(field.style.height).toBe('60px')
+  expect(field.style.overflowY).toBe('clip')
   props.submitting = true; props.modelDisabled = true; props.effortDisabled = true
   props.status = { role: 'alert', text: '宿主未确认模型' }; props.busy = true; props.onStop = vi.fn(); render()
   expect(field.disabled).toBe(true)

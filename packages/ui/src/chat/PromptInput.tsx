@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type ComponentPropsWithoutRef, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type ComponentPropsWithoutRef, type RefObject } from 'react'
 import { Icon } from '../icons'
 import { PromptModelPicker, type PromptModelOption } from './PromptModelPicker'
 export type { PromptModelOption } from './PromptModelPicker'
@@ -65,6 +65,8 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   const [attachHeight, setAttachHeight] = useState(0)
   const defaultTextareaRef = useRef<HTMLTextAreaElement>(null)
   const textareaRef = inputRef ?? defaultTextareaRef
+  /** 只用于量内容高度的同款隐藏框：量它不动可见输入框的布局。 */
+  const measureRef = useRef<HTMLTextAreaElement>(null)
   const composing = useRef(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const effortRef = useRef<HTMLDivElement>(null)
@@ -125,23 +127,28 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
     }
   }, [effortOpen, effortClosing])
 
-  // 输入区自动增高，上限约 8 行。
-  // 高度值写 inline style、变化由 CSS transition 播，所以不能沿用「直接置 0 再读 scrollHeight」：
-  // 有过渡时置 0 不会立刻生效，scrollHeight 被当前 clientHeight 垫高，量回来还是旧高度（删内容就收不回去）。
-  // 改法：量的时候临时关过渡 → 置 0 量出内容高 → 先还原成当前渲染高度（不闪）→ 恢复过渡再写目标值，
-  // 于是这次高度变化会从旧高度平滑播到新高度，增和减都成立。
-  useLayoutEffect(() => {
+  // 输入区自动增高，上限约 8 行（以宿主 CSS 的 max-height 为准）。
+  // 不能把可见输入框压到 0 去量 scrollHeight：那一瞬间输入框变矮，上方对话滚动区随之变高，
+  // 浏览器会把它的 scrollTop 夹到新的可滚动上限，下一帧再涨回去——每敲一个字对话流就上下抽一下。
+  // 所以用同宽同字体的隐藏镜像量内容高度，测量过程完全不改可见布局；高度仍写入 inline style 由 CSS transition 播放。
+  const fitHeight = useCallback(() => {
     const el = textareaRef.current
-    if (!el) return
-    const current = el.getBoundingClientRect().height
-    el.style.transition = 'none'
-    el.style.height = '0'
-    const next = Math.min(el.scrollHeight, 200)
-    el.style.height = current + 'px'
-    void el.offsetHeight // 提交「无过渡 + 旧高度」，下面这次改动才会被过渡接住
-    el.style.transition = ''
-    el.style.height = next + 'px'
-  }, [value, contextItems?.length])
+    const mirror = measureRef.current
+    if (!el || !mirror) return
+    // 镜像必须和可见输入框同宽（去掉边框与滚动条），换行位置才一致。
+    const width = el.getBoundingClientRect().width - (el.offsetWidth - el.clientWidth)
+    mirror.style.width = `${width}px`
+    mirror.value = el.value
+    const maxHeight = getComputedStyle(el).maxHeight
+    const limit = maxHeight.endsWith('px') ? Number.parseFloat(maxHeight) : 200
+    const next = Math.min(mirror.scrollHeight, Number.isFinite(limit) ? limit : 200)
+    el.style.height = `${next}px`
+    // 未到上限时用 clip：既不出内部滚动条，也禁止浏览器为把光标露出来而把内容向上卷——
+    // 高度过渡还没走完时，那一下会把首行上半截切掉。
+    el.style.overflowY = mirror.scrollHeight > next + 0.5 ? 'auto' : 'clip'
+  }, [textareaRef])
+
+  useLayoutEffect(fitHeight, [fitHeight, value, contextItems?.length])
 
   // Inline tokens and a resized workspace can change the text column without changing its value.
   useLayoutEffect(() => {
@@ -151,15 +158,11 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
     const observer = new ResizeObserver(() => {
       if (el.clientWidth === width) return
       width = el.clientWidth
-      const transition = el.style.transition
-      el.style.transition = 'none'; el.style.height = '0px'
-      el.style.height = Math.min(el.scrollHeight, 200) + 'px'
-      void el.offsetHeight
-      el.style.transition = transition
+      fitHeight()
     })
     observer.observe(el)
     return () => observer.disconnect()
-  }, [textareaRef])
+  }, [textareaRef, fitHeight])
 
   // 附件区：外层容器高度 = 内层内容实测高度，增减瓦片（含换行、窗口变窄重排）都过渡过去。
   // 用 ResizeObserver 而不是按瓦片数量算：内容高度由 flex-wrap 决定，量出来最稳。
@@ -275,6 +278,13 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
             submit()
           }
         }}
+      />
+      <textarea
+        ref={measureRef}
+        className="prompt-measure"
+        rows={1}
+        aria-hidden="true"
+        tabIndex={-1}
       />
       </div>
       <div className="prompt-toolbar">
