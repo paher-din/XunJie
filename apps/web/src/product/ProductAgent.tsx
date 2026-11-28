@@ -576,7 +576,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       </div>)}</details>}
 
     </div>
-    <ProductComposerDock atBottom={atBottom} onBackToBottom={backToBottom} disclaimer={teacher && spaceKey === 'school' ? '对话自动保存在学校' : undefined}>
+    <ProductComposerDock atBottom={atBottom} onBackToBottom={backToBottom}>
       {pendingQuestion ? <SessionQuestionBox key={pendingQuestion.questionId + ':' + pendingQuestion.version}
         question={pendingQuestion} controller={controller} readOnly={!writable} />
         : <ProductPromptInput value={visibleText} inputRef={inputRef} onChange={value => {

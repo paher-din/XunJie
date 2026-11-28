@@ -24,15 +24,15 @@ function promptAttachmentKind(name: string): PromptAttachmentKind {
   return 'document'
 }
 
-export function ProductComposerDock({ children, atBottom = true, onBackToBottom = () => {}, disclaimer = '对话自动保存在本机' }: {
-  children: ReactNode; atBottom?: boolean; onBackToBottom?: () => void; disclaimer?: string
+export function ProductComposerDock({ children, atBottom = true, onBackToBottom = () => {} }: {
+  children: ReactNode; atBottom?: boolean; onBackToBottom?: () => void
 }) {
   const anchor = useRef<HTMLDivElement>(null)
   return <ChatComposerDock anchorRef={anchor} atBottom={atBottom}
     suggestions={{ items: [], show: false, onPick: () => {} }}
     followUps={{ items: [], show: false, onPick: () => {}, label: '' }}
     onBackToBottom={onBackToBottom} input={children}
-    disclaimer={disclaimer} />
+    disclaimer="" />
 }
 
 const effortLabels = { auto: '默认', none: '关闭', enabled: '开启', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '更高', max: '最高' } as const satisfies Record<ModelReasoningEffort, string>
@@ -54,7 +54,7 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
   const [activeSkill, setActiveSkill] = useState('')
   const disabled = readOnly || input.submitting || input.textareaProps?.disabled || files.busy
   const query = menu === 'slash' ? (command.current?.query ?? '').toLocaleLowerCase() : ''
-  const visibleSkills = (skills?.options ?? []).filter(option => `${option.name} ${option.description}`.toLocaleLowerCase().includes(query))
+  const visibleSkills = (skills?.options ?? []).filter(option => !option.disabled && `${option.name} ${option.description}`.toLocaleLowerCase().includes(query))
   const enabledSkills = visibleSkills.filter(option => !option.fixed && !option.unavailable && !disabled && !skills?.loading && !skills?.error)
   const active = enabledSkills.find(option => option.skillId === activeSkill)?.skillId ?? enabledSkills[0]?.skillId
   const updateCommand = (value: string, caret: number) => {

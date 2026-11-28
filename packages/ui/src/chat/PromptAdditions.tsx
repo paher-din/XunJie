@@ -82,7 +82,7 @@ export function PromptAdditions({ view, disabled, allowFiles = true, singleSkill
       </> : <>
         {skills.map(skill => <button key={skill.id} id={`${listId}-${skill.id}`} type="button" className="prompt-add-item prompt-skill-item" role="option"
           aria-selected={!!skill.selected} data-active={active === skill.id} disabled={skill.disabled} title={skill.description}
-          onFocus={() => highlight(skill.id)} onPointerMove={() => { if (!skill.disabled) highlight(skill.id) }}
+          onFocus={() => highlight(skill.id)} onPointerEnter={() => { if (!skill.disabled) highlight(skill.id) }} onPointerMove={() => { if (!skill.disabled) highlight(skill.id) }}
           onClick={() => { onSkill(skill.id); restoreFocus() }}>
           <Icon name="skill" size={18} />
           <span className="prompt-add-copy"><strong>{skill.label}</strong>{skill.description && <small>{skill.description}</small>}</span>

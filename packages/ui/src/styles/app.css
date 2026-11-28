@@ -3288,6 +3288,11 @@ h3 {
 .prompt-skill-item .prompt-add-copy small { max-width: 100%; font-size: 12px; }
 .prompt-skill-item[data-active='true'] { background: var(--accent-soft); }
 .prompt-skill-item[data-active='true'] .prompt-add-copy strong { color: var(--accent-deep); }
+/* 鼠标停留与键盘选中统一用同一层浅蓝，避免两套高亮色 */
+.prompt-skill-item:not(:disabled):hover { background: var(--accent-soft); filter: none; }
+.prompt-skill-item:not(:disabled):hover .prompt-add-copy strong { color: var(--accent-deep); }
+/* 焦点已移到别处时，键盘焦点只保留描边，不再多铺一层底色 */
+.prompt-skill-item:not(:disabled):focus-visible:not([data-active='true']):not(:hover) { background: transparent; }
 .prompt-skill-footer { padding: 8px 10px 4px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 .prompt-attach {
   width: 32px;

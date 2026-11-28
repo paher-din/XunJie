@@ -63,6 +63,6 @@ export function ChatComposerDock({ anchorRef, atBottom, suggestions, followUps, 
       <SuggestionStack {...suggestions} /><SuggestionStack {...followUps} />
       {queue && <QueueNotice {...queue} />}<BackToBottom onClick={onBackToBottom} />{input}
     </div>
-    <div className="chat-disclaimer">{disclaimer}{usageLabel !== undefined && <span>{usageLabel}</span>}</div>
+    {(disclaimer || usageLabel !== undefined) && <div className="chat-disclaimer">{disclaimer}{usageLabel !== undefined && <span>{usageLabel}</span>}</div>}
   </div></div>
 }
