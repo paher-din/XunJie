@@ -17,7 +17,6 @@ import type { SessionSubject } from '../product/agent-sessions'
 import { TeacherCourseAgent } from './TeacherCourseAgent'
 import { useModelSelection, type ModelSelectionController } from '../product/ModelSelection'
 import { LearningReadCache } from '../product/learning-read-cache'
-import { getSessionState, logoutSession } from '../workspace/session'
 import './teacher-space.css'
 import {
   latestTaskOf, loadCourseMaterials, loadTeacherCatalog, readCourseMaterial, submissionLabel, teacherCohort,
@@ -196,6 +195,9 @@ export function TeacherSpace() {
   const [courseTaskId, setCourseTaskId] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState<ProductSettingsTab>('account')
+  const [unbindOpen, setUnbindOpen] = useState(false)
+  const [unbindBusy, setUnbindBusy] = useState(false)
+  const [unbindError, setUnbindError] = useState('')
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
@@ -250,6 +252,21 @@ export function TeacherSpace() {
     : undefined, [schoolIdentity, context?.clientNamespace])
   const selection = useModelSelection(agentSubject?.identity, agentSubject?.spaceKey ?? '', agentSubject?.namespace ?? '', true)
 
+  const shellSchool = (context?.account?.schoolName ?? context?.account?.accountName ?? '学校').replace(/学习空间/g, '教学空间')
+  const unbindSchool = async () => {
+    if (!context?.account || unbindBusy) return
+    setUnbindBusy(true); setUnbindError('')
+    try {
+      await revokeSchoolConnection(context.account.key, context.clientNamespace)
+      clearTeacherCache()
+      try { sessionStorage.removeItem('xj.works-context.v1') } catch { /* Optional reopening hint only. */ }
+      location.replace('/')
+    } catch (reason) {
+      setUnbindError(reason instanceof Error ? reason.message : '操作尚未完成，请稍后重试。')
+      setUnbindBusy(false)
+    }
+  }
+
   const retry = () => { clearTeacherCache(); setError(''); setContext(null); setCatalog(null); setAttempt(value => value + 1) }
   const content = !context ? <div className="content teacher-page">
     {error ? <div role="alert" className="t-inline-error"><p>{error}</p><button type="button" className="outline" onClick={retry}>重试</button></div>
@@ -275,12 +292,7 @@ export function TeacherSpace() {
       onAgent={() => {}}
       onSettings={() => setSettingsOpen(true)}
       onProfile={() => { setSettingsTab('account'); setSettingsOpen(true) }}
-      onLogout={() => {
-        clearTeacherCache()
-        void logoutSession().then(() => {
-          if (getSessionState().status === 'login') location.replace('/')
-        })
-      }}
+      onUnbindSchool={() => { setUnbindError(''); setUnbindOpen(true) }}
       navItems={[{ id: 'overview', label: '教学概览', icon: 'home-2', activeIcon: 'home-2' },
         { id: 'workbench', label: '工作台', icon: 'workbench', activeIcon: 'workbench' }]}
       onNavItem={id => { setSettingsOpen(false); setView(id as TeacherView); setCourseId(null); setCourseTaskId(null) }}
@@ -288,6 +300,11 @@ export function TeacherSpace() {
       {settingsOpen ? <TeacherSettingsPage context={context} account={context.account} tab={settingsTab}
         onTab={setSettingsTab} onClose={() => setSettingsOpen(false)} identity={agentSubject?.identity} spaceKey={agentSubject?.spaceKey ?? ''} selection={selection} /> : content}
     </ProductShell> : content}
+    {Boolean(catalog?.available && context?.account) && <ConfirmationDialog open={unbindOpen} title="断开学校连接？"
+      description={<>断开后，将无法在此访问<strong>「{shellSchool}」</strong>的教学内容。本机数据会保留，重新绑定原账号后可继续教学。</>}
+      confirmLabel="确认断开" busy={unbindBusy} error={unbindError}
+      onClose={() => { if (!unbindBusy) { setUnbindOpen(false); setUnbindError('') } }}
+      onConfirm={() => void unbindSchool()} />}
   </>
 }
 
@@ -1972,6 +1989,18 @@ function taskTitleOf(courses: TeacherCourse[], id: string) {
   return '任务'
 }
 
+async function revokeSchoolConnection(key: string, namespace: string) {
+  const connectionId = key.startsWith('school:') ? key.slice(7) : ''
+  if (!connectionId) throw new Error('当前设备没有可解绑的学校连接。')
+  const response = await fetch('/api/learning/connections/revoke', { method: 'POST', credentials: 'same-origin', redirect: 'error',
+    headers: { 'content-type': 'application/json', 'x-xj-space': key, 'x-xj-namespace': namespace },
+    body: JSON.stringify({ connectionId }) })
+  if (!response.ok) {
+    const value = await response.json().catch(() => ({})) as { error?: string }
+    throw new Error(value.error === 'forbidden' ? '当前账号已失效，请重新登录学校。' : '操作尚未完成，请稍后重试。')
+  }
+}
+
 function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, spaceKey, selection }: {
   context: TeacherContext; account: { key: string; accountName: string; schoolName?: string }
   tab: ProductSettingsTab; onTab: (tab: ProductSettingsTab) => void; onClose: () => void
@@ -1985,22 +2014,10 @@ function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, 
   const [error, setError] = useState('')
   const school = (account.schoolName ?? account.accountName).replace(/学习空间/g, '教学空间')
 
-  const request = async (route: string, body: unknown) => {
-    const response = await fetch('/api/learning/' + route, { method: 'POST', credentials: 'same-origin', redirect: 'error',
-      headers: { 'content-type': 'application/json', 'x-xj-space': account.key, 'x-xj-namespace': context.clientNamespace },
-      body: JSON.stringify(body) })
-    if (!response.ok) {
-      const value = await response.json().catch(() => ({})) as { error?: string }
-      throw new Error(value.error === 'forbidden' ? '当前账号已失效，请重新登录学校。' : '操作尚未完成，请稍后重试。')
-    }
-  }
-
   const revoke = async () => {
     setBusy(true); setError('')
     try {
-      const connectionId = account.key.startsWith('school:') ? account.key.slice(7) : ''
-      if (!connectionId) throw new Error('当前设备没有可解绑的学校连接。')
-      await request('connections/revoke', { connectionId })
+      await revokeSchoolConnection(account.key, context.clientNamespace)
       clearTeacherCache()
       try { sessionStorage.removeItem('xj.works-context.v1') } catch { /* Optional reopening hint only. */ }
       if (mode === 'replace') location.assign('/?settings=school')

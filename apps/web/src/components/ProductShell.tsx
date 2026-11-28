@@ -23,6 +23,8 @@ export interface ProductShellProps {
   onSettings: () => void
   /** Omit when the surface has no personal profile entry. */
   onProfile?: () => void
+  /** Opens the shared school-connection confirmation dialog. */
+  onUnbindSchool?: () => void
   onLogout?: () => void
   active?: 'home' | 'agent' | 'settings'
   avatar?: string | null
@@ -72,9 +74,9 @@ function ProductThemeButton({ visible, rail = false }: { visible: boolean; rail?
   </div>
 }
 
-function ProductAccount({ name, subtitle, avatar, visible, rail, onProfile, onSettings, onLogout }: {
+function ProductAccount({ name, subtitle, avatar, visible, rail, onProfile, onSettings, onUnbindSchool, onLogout }: {
   name: string; subtitle: string; avatar?: string | null; visible: boolean; rail?: boolean
-  onProfile?: () => void; onSettings: () => void; onLogout?: () => void
+  onProfile?: () => void; onSettings: () => void; onUnbindSchool?: () => void; onLogout?: () => void
 }) {
   const [open, setOpen] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -121,13 +123,14 @@ function ProductAccount({ name, subtitle, avatar, visible, rail, onProfile, onSe
     <div ref={menuRef} className="account-menu-slot" inert={!open || !visible}>
       <AccountMenu open={open && visible} anchor={rail ? 'rail' : 'pill'} name={name} subtitle={subtitle} avatar={accountAvatar}
         onProfile={onProfile && (() => choose(onProfile))} onSettings={() => choose(onSettings)}
+        onUnbindSchool={onUnbindSchool && (() => choose(onUnbindSchool))}
         onLogout={onLogout && (() => choose(onLogout))} />
     </div>
   </div>
 }
 
 /** Product presentation consumes real data and callbacks; it owns no business services or routing. */
-export function ProductShell({ children, immersive, accountName, accountSubtitle = '学习空间', avatar, onHome, onAgent, onSettings, onProfile, onLogout, active,
+export function ProductShell({ children, immersive, accountName, accountSubtitle = '学习空间', avatar, onHome, onAgent, onSettings, onProfile, onUnbindSchool, onLogout, active,
   agentHistory, archivedCount = 0, archiveOpen = false, onArchiveOpenChange, onAgentIntent, brandRole,
   navItems, onNavItem, activeNavItem }: ProductShellProps) {
   const { collapsed, toggle, setCollapsed } = useShellNavigation()
@@ -173,7 +176,7 @@ export function ProductShell({ children, immersive, accountName, accountSubtitle
       </button>)}
     </nav> : <SidebarNavigation onHome={active === 'home'} onAgent={active === 'agent'} history={agentHistory?.(() => {}, !collapsed && !immersive && active === 'agent')} openHome={onHome} openAgent={onAgent} prepareAgent={onAgentIntent} />}
     bottom={<div className="side-bottom">
-      <ProductAccount name={accountName} subtitle={accountSubtitle} avatar={avatar} visible={!collapsed && !immersive} onProfile={onProfile} onSettings={onSettings} onLogout={onLogout} />
+      <ProductAccount name={accountName} subtitle={accountSubtitle} avatar={avatar} visible={!collapsed && !immersive} onProfile={onProfile} onSettings={onSettings} onUnbindSchool={onUnbindSchool} onLogout={onLogout} />
       <button type="button" className={'side-icon' + (active === 'settings' ? ' active' : '')} data-tip="设置与帮助" aria-label="设置与帮助" onClick={onSettings}><Icon name="settings" size={16} /></button>
       <ProductThemeButton visible={!collapsed && !immersive} />
     </div>}
@@ -209,7 +212,7 @@ export function ProductShell({ children, immersive, accountName, accountSubtitle
       </nav>}
       <div className="product-rail-bottom">
         <ProductThemeButton visible={railVisible} rail />
-        <ProductAccount name={accountName} subtitle={accountSubtitle} avatar={avatar} visible={railVisible} rail onProfile={onProfile} onSettings={onSettings} onLogout={onLogout} />
+        <ProductAccount name={accountName} subtitle={accountSubtitle} avatar={avatar} visible={railVisible} rail onProfile={onProfile} onSettings={onSettings} onUnbindSchool={onUnbindSchool} onLogout={onLogout} />
       </div>
     </>}
     overlays={<RailHistoryPanel visible={railPanelVisible} panelRef={railPanelRef} onClose={closeRailPanel}>

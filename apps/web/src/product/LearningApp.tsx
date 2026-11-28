@@ -985,6 +985,8 @@ function LearningView() {
   }
 
   const schoolIdentities = context?.identities.filter(item => item.identity.kind === 'school') ?? []
+  const menuSchool = schoolIdentities.find(item => item.key === context?.account?.key)
+    ?? (schoolIdentities.length === 1 ? schoolIdentities[0] : undefined)
   function openSchoolForm(section: HTMLElement | null) {
     setError(''); setSchoolFormOpen(true)
     requestAnimationFrame(() => section?.querySelector<HTMLInputElement>('.product-school-connect-form input')?.focus())
@@ -1263,6 +1265,12 @@ function LearningView() {
     onRestoreSession={() => void action(async generation => { await refreshContext(undefined, generation) })} />
 
   return <HomeNavigationProvider scope={homeScope}><ProductShell immersive={!modelsOpen && (opened ? !conversationOpen : !!routeActivityId && !agentOpen)} accountName={accountName}
+    onUnbindSchool={menuSchool ? () => {
+      disconnectTrigger.current = null
+      disconnectSection.current = null
+      setDisconnectError('')
+      setDisconnectTarget({ key: menuSchool.key, name: context?.account?.schoolName ?? menuSchool.identity.name })
+    } : undefined}
     active={modelsOpen ? 'settings' : agentOpen ? 'agent' : 'home'}
     onHome={goHome} onAgent={openAgent} onSettings={() => openSettings()} onProfile={() => setProfileOpen(true)}
     onAgentIntent={prepareAgent}
