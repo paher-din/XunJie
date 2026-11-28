@@ -12,6 +12,12 @@
   --enter-stagger: 70ms;
   --enter-i: 0;
 }
+html,
+body {
+  /* 桌面外壳固定一屏：纵向滚到端点时不再让视口回弹，避免整页被拖出一段空白。
+     只限纵向，保留浏览器自身的横向滑动（前进/后退）手势。 */
+  overscroll-behavior-y: none;
+}
 body {
   margin: 0;
   background: var(--paper);
@@ -834,6 +840,8 @@ h3 {
   box-shadow: var(--panel-shadow);
   overflow-y: auto;
   overflow-x: hidden;
+  /* 主卡是应用级滚动容器：到顶/到底后不再把纵向滚动链交给视口，消除整页回弹 */
+  overscroll-behavior-y: none;
   transition: margin 0.35s cubic-bezier(0.3, 1, 0.35, 1);
 }
 .shell.collapsed .main {
