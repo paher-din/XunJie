@@ -3347,19 +3347,8 @@ h3 {
   align-items: center;
   gap: 4px;
   min-width: 0;
-  animation: model-swap 0.24s cubic-bezier(0.3, 1, 0.35, 1);
 }
 .prompt-model-label { overflow: hidden; text-overflow: ellipsis; }
-@keyframes model-swap {
-  from {
-    opacity: 0;
-    translate: 0 3px;
-  }
-  to {
-    opacity: 1;
-    translate: 0 0;
-  }
-}
 .prompt-model-icon {
   width: 14px;
   height: 14px;
@@ -3464,6 +3453,32 @@ h3 {
     opacity: 0;
     transform: translateY(3px) scale(0.97);
   }
+}
+/* 模型按供应商分组：小字供应商名，下面只列它的模型；组间只留间距，不画分割线 */
+.prompt-model-group-block:not(:first-child) {
+  margin-top: 8px;
+}
+.prompt-model-group {
+  display: block;
+  padding: 0 10px 8px;
+  font-size: 11px;
+  line-height: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.prompt-model-group-block:first-child .prompt-model-group { padding-top: 3px; }
+.prompt-model-settings {
+  margin-top: 8px;
+}
+/* 分隔线放在设置行上方的空隙里，避开悬停高光的圆角矩形 */
+.prompt-model-settings::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--line);
 }
 .prompt-model-item {
   position: relative;

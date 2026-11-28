@@ -22,6 +22,7 @@ export function useAgentModelPicker(selection: ModelSelectionController) {
   const choices = [...byId.values()]
   const models: PromptModelOption[] = choices.map(choice => ({ id: modelChoiceId(choice), name: choice.connection.modelId,
     note: choice.kind === 'school' ? '学校' : choice.connection.name, icon: 'model',
+    group: choice.kind === 'school' ? '学校' : choice.connection.name,
     ...providerMark(choice.connection.presetId) }))
   const selected = selection.selection?.selected
   const model = models.find(option => option.id === (selected && modelChoiceId(selected)))

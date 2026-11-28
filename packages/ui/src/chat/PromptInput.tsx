@@ -305,8 +305,8 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
               aria-haspopup="menu"
               onClick={() => toggleEffort()}
             >
-              {/* key 驱动换强度时的内容切换微动效 */}
-              <span className="prompt-model-swap" key={effort}>
+              {/* 强度文案原地更新：切换模型或强度时不重挂载，避免工具行闪动 */}
+              <span className="prompt-model-swap">
                 <Icon name="brain" size={16} className="prompt-effort-icon" />
                 <span className="prompt-effort-label">{effort}</span>
               </span>

@@ -78,8 +78,9 @@ function BackDemo() {
   return <div style={{ width: 360, paddingTop: 80 }}><div className="composer-anchor away" style={{ position: 'relative' }}><BackToBottom onClick={() => setCount(value => value + 1)} /><output>回底回调 {count} 次</output></div></div>
 }
 function ModelPickerDemo({ disabled = false, empty = false }: { disabled?: boolean; empty?: boolean }) {
-  const models = [{ id: 'one', name: '示例模型一', note: '个人供应商', icon: 'model' as const },
-    { id: 'two', name: '示例模型二', note: '学校', icon: 'model' as const }]
+  const models = [{ id: 'one', name: '示例模型一', note: '个人供应商', group: '个人供应商', icon: 'model' as const },
+    { id: 'two', name: '示例模型二', note: '个人供应商', group: '个人供应商', icon: 'model' as const },
+    { id: 'three', name: '示例模型三', note: '学校', group: '学校', icon: 'model' as const }]
   const [selected, setSelected] = useState('one')
   return <div style={{ padding: '180px 24px 24px' }}><PromptModelPicker model={models.find(model => model.id === selected)!}
     models={empty ? [] : models} onChange={setSelected} disabled={disabled || empty} /></div>
@@ -285,8 +286,8 @@ export const chatEntries: CatalogEntry[] = [
     source: 'packages/ui/src/chat/AgentThinking.tsx', exampleSource, props: ['text', 'active', 'truncated'], dependencies: ['Markdown', 'Collapsible', 'Spinner'],
     states: [{ id: 'active', name: '正在思考', component: () => <Frame><AgentThinking text="先核对问题中的已知条件，再比较可行的解法。" active /></Frame>, height: 350 },
       { id: 'settled', name: '已完成，可重新展开', component: () => <Frame><AgentThinking text="已核对问题中的条件，下面给出解释。" active={false} /></Frame>, height: 350 }] },
-  { id: 'prompt-model-picker', name: 'PromptModelPicker', description: '复用输入框的模型菜单；型号、供应商和选用由调用方提供。', importPath,
-    source: 'packages/ui/src/chat/PromptModelPicker.tsx', exampleSource, props: ['model/models/onChange/disabled', 'open/onOpenChange', 'align'], dependencies: ['Icon', 'Base UI Menu'], states: [
+  { id: 'prompt-model-picker', name: 'PromptModelPicker', description: '复用输入框的模型菜单；供应商分组、品牌图标和选用由调用方提供。', importPath,
+    source: 'packages/ui/src/chat/PromptModelPicker.tsx', exampleSource, props: ['model/models/onChange/disabled', 'models[].group', 'open/onOpenChange', 'align'], dependencies: ['Icon', 'Base UI Menu'], states: [
       { id: 'ready', name: '选用模型／键盘操作', component: ModelPickerDemo }, { id: 'disabled', name: '不可切换', component: () => <ModelPickerDemo disabled /> },
       { id: 'empty', name: '暂无模型', component: () => <ModelPickerDemo empty /> },
     ] },
