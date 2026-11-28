@@ -6,7 +6,6 @@
 .st-model-combobox-trigger { position: absolute; inset: 2px 2px 2px auto; width: 32px; display: grid; place-items: center; color: var(--muted); border-radius: 6px; }
 .st-model-combobox-trigger:hover { background: var(--hover-bg); color: var(--ink); }
 .st-model-combobox-trigger:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-:root[data-theme='dark'] .st-provider-icon-mono { filter: brightness(0) invert(1); }
 .st-directory-feedback { display: flex; align-items: center; font-size: 13px; }
 .st-directory-feedback:empty { display: none; }
 .product-connection-dialog .st-directory-feedback .st-directory-error { color: var(--danger-deep); }
