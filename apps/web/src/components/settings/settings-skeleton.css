@@ -1,0 +1,265 @@
+/* 设置页首帧：只给结构形状，不放“正在读取…”之类会打断阅读的中间文案。 */
+.settings-skeleton {
+  display: block;
+  min-width: 0;
+  width: 100%;
+}
+
+.settings-skeleton-visual {
+  display: grid;
+  gap: 34px;
+  min-width: 0;
+}
+
+.settings-skeleton--models .settings-skeleton-visual {
+  gap: 16px;
+}
+
+.settings-skeleton--interaction .settings-skeleton-visual {
+  gap: 0;
+}
+
+.settings-skeleton-line {
+  display: block;
+  flex: none;
+  border-radius: 5px;
+  background: linear-gradient(90deg, var(--line-strong), var(--sunken) 82%);
+}
+
+.settings-skeleton-line.is-faint {
+  background: var(--line);
+}
+
+.settings-skeleton-section {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.settings-skeleton-cards {
+  display: grid;
+  gap: 10px;
+}
+
+.settings-skeleton-choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 58px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised);
+}
+
+.settings-skeleton-choice.is-selected {
+  border-color: var(--line-strong);
+  background: var(--sunken);
+}
+
+.settings-skeleton-radio {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+}
+
+.settings-skeleton-choice-copy {
+  display: grid;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+}
+
+.settings-skeleton-check {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--line);
+}
+
+.settings-skeleton-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-skeleton-search {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 8px;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--raised);
+}
+
+.settings-skeleton-search-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+}
+
+.settings-skeleton-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 92px;
+  height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+}
+
+.settings-skeleton-list {
+  min-width: 0;
+  padding: 0 20px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--paper);
+}
+
+.settings-skeleton-skill {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 56px;
+  padding: 12px 0;
+}
+
+.settings-skeleton-skill + .settings-skeleton-skill {
+  border-top: 1px solid var(--line);
+}
+
+.settings-skeleton-skill-icon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--line);
+}
+
+.settings-skeleton-skill-copy {
+  display: grid;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+}
+
+.settings-skeleton-toggle {
+  flex: none;
+  width: 36px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--line);
+}
+
+.settings-skeleton-add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 160px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 12px;
+  background: var(--raised);
+}
+
+.settings-skeleton-add-icon {
+  display: block;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: var(--sunken);
+}
+
+.settings-skeleton-provider {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+}
+
+.settings-skeleton-provider-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.settings-skeleton-provider-logo {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  background: var(--line);
+}
+
+.settings-skeleton-provider-copy {
+  display: grid;
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 3px;
+}
+
+.settings-skeleton-provider-actions {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+
+.settings-skeleton-provider-actions span {
+  display: block;
+  width: 28px;
+  height: 18px;
+  border-radius: 6px;
+  background: var(--line);
+}
+
+.settings-skeleton-model-list {
+  margin-top: 16px;
+}
+
+.settings-skeleton-model {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 52px;
+  border-top: 1px solid var(--line);
+}
+
+.settings-skeleton-model-actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.settings-skeleton-model-actions span {
+  display: block;
+  width: 28px;
+  height: 18px;
+  border-radius: 6px;
+  background: var(--line);
+}
+
+@media (max-width: 540px) {
+  .settings-skeleton-list {
+    padding-inline: 12px;
+  }
+
+  .settings-skeleton-button {
+    width: 80px;
+  }
+}

@@ -14,6 +14,7 @@ import { PersonalSkillsSettings } from './PersonalSkillsSettings'
 import type { ReadModelDirectory } from '../components/settings/useModelDirectory'
 import { useModelConfigurationTests, type ModelCheckOptions } from '../components/settings/useModelConfigurationTests'
 import type { LearningReadCache } from './learning-read-cache'
+import { modelSettingsCachePath } from './model-settings-cache'
 
 const failures: Record<string, string> = { conflict: '配置已被更新，当前输入保留，请核对后重新读取。', 'identity-conflict': '原检查身份与内容冲突，请查询原记录。',
   forbidden: '原空间资格已失效，请重新登录原空间。', 'resource-busy': '检查频次或并发已达上限，请稍后再试。',
@@ -32,7 +33,7 @@ export function PersonalModelSettings(props: PersonalModelSettingsProps) {
 }
 function PersonalModelSettingsBody({ identity, spaceKey, namespace, selection, activityId, courseId, readOnly = false, cache, teacher = false }: PersonalModelSettingsProps) {
   const displayVisit = useRef(0)
-  const cacheKey = JSON.stringify(['model-settings', namespace, identity.environmentId, identity.spaceId, identity.principalId])
+  const cacheKey = modelSettingsCachePath(namespace, identity)
   const initial = useRef(cache?.peek<ModelSettingsSnapshot>(spaceKey, cacheKey))
   const loaded = useRef(!!initial.current)
   const [view, setView] = useState(() => ({ providers: initial.current?.providers ?? [],

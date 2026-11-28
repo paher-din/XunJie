@@ -4,9 +4,10 @@ import { CourseTiles, HomeSectionHeading, HomeStatus } from '@xunjie/ui/home'
 import { Button, ConfirmationDialog, SelectField, type SelectChoice } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
-import { Field, SettingsStatus } from '@xunjie/ui/settings'
+import { Field } from '@xunjie/ui/settings'
 import { ProductShell } from '../components/ProductShell'
 import { Icon } from '../icons'
+import { SettingsSkeleton } from '../components/settings/SettingsSkeleton'
 import { AnimatedSendIcon, SEND_MOTION_DURATION } from './AnimatedSendIcon'
 import { ProductSettings, type ProductSettingsTab } from '../product/ProductSettings'
 import { SchoolConnectionRow } from '../product/SchoolConnectionRows'
@@ -27,7 +28,9 @@ import {
 import { clearTeacherCache, readTeacherCache, writeTeacherCache, type TeacherContext } from './teacher-cache'
 import { orderSubmissions, submissionGroups, waitingText as submissionWaitingText, type ReviewView } from './review-order'
 
-const PersonalModelSettings = lazy(() => import('../product/PersonalModelSettings').then(module => ({ default: module.PersonalModelSettings })))
+const loadPersonalModelSettings = () => import('../product/PersonalModelSettings')
+const preloadPersonalModelSettings = () => { void loadPersonalModelSettings().catch(() => {}) }
+const PersonalModelSettings = lazy(() => loadPersonalModelSettings().then(module => ({ default: module.PersonalModelSettings })))
 
 type TeacherView = 'overview' | 'workbench'
 type TeacherTab = 'agent' | 'review' | 'design' | 'library'
@@ -251,6 +254,8 @@ export function TeacherSpace() {
   const agentSubject = useMemo<SessionSubject | undefined>(() => schoolIdentity && context
     ? { identity: schoolIdentity.identity, spaceKey: schoolIdentity.key, namespace: context.clientNamespace }
     : undefined, [schoolIdentity, context?.clientNamespace])
+  // Settings drafts and read caches should survive closing the page within this account.
+  const settingsCache = useMemo(() => new LearningReadCache(), [context?.clientNamespace, agentSubject?.spaceKey])
   const selection = useModelSelection(agentSubject?.identity, agentSubject?.spaceKey ?? '', agentSubject?.namespace ?? '', true)
 
   const shellSchool = (context?.account?.schoolName ?? context?.account?.accountName ?? '学校').replace(/学习空间/g, '教学空间')
@@ -282,12 +287,19 @@ export function TeacherSpace() {
         : !catalog.available
           ? <TeacherEntrySkeleton label="正在返回学生端" route={entryRoute} />
           : <TeacherWorkspace catalog={catalog} cohort={cohort} view={view} courseId={courseId} courseTab={courseTab} courseTaskId={courseTaskId}
-            agentSubject={agentSubject} readOnly={context.readOnly} selection={selection} onOpenModelSettings={() => { setSettingsTab('models'); setSettingsOpen(true) }}
+            agentSubject={agentSubject} readOnly={context.readOnly} selection={selection} onOpenModelSettings={() => { preloadPersonalModelSettings(); setSettingsTab('models'); setSettingsOpen(true) }}
             onView={next => { setView(next); if (next === 'overview') setCourseId(null); setCourseTaskId(null) }}
             onCourse={(id, tab = 'agent', taskId = null) => { setCourseId(id); setCourseTab(tab); setCourseTaskId(taskId); setView('workbench') }}
             onBackToCourses={() => { setCourseId(null); setCourseTaskId(null) }} />
   // 身份一到就挂正式外壳；目录还在路上时只替换内容区，避免整个品牌行和侧栏再挂载一次。
   const showShell = Boolean(context?.account) && catalog?.available !== false
+
+  useEffect(() => {
+    if (!showShell) return
+    // 设置首开不依赖用户点中某个标签后才加载重模块；空闲时先预热，点击时直接给内容。
+    const timer = window.setTimeout(preloadPersonalModelSettings, 700)
+    return () => window.clearTimeout(timer)
+  }, [showShell])
 
   return <>
     {showShell ? <ProductShell immersive={false} brandRole="教师" accountName={context!.account!.accountName}
@@ -295,15 +307,16 @@ export function TeacherSpace() {
       active={settingsOpen ? 'settings' : undefined}
       onHome={() => { setSettingsOpen(false); setView('overview'); setCourseId(null); setCourseTaskId(null) }}
       onAgent={() => {}}
-      onSettings={() => setSettingsOpen(true)}
-      onProfile={() => { setSettingsTab('account'); setSettingsOpen(true) }}
+      onSettings={() => { preloadPersonalModelSettings(); setSettingsOpen(true) }}
+      onProfile={() => { preloadPersonalModelSettings(); setSettingsTab('account'); setSettingsOpen(true) }}
       onUnbindSchool={() => { setUnbindError(''); setUnbindOpen(true) }}
       navItems={[{ id: 'overview', label: '教学概览', icon: 'home-2', activeIcon: 'home-2' },
         { id: 'workbench', label: '工作台', icon: 'workbench', activeIcon: 'workbench' }]}
       onNavItem={id => { setSettingsOpen(false); setView(id as TeacherView); setCourseId(null); setCourseTaskId(null) }}
       activeNavItem={settingsOpen ? undefined : view}>
       {settingsOpen ? <TeacherSettingsPage context={context!} account={context!.account!} tab={settingsTab}
-        onTab={setSettingsTab} onClose={() => setSettingsOpen(false)} identity={agentSubject?.identity} spaceKey={agentSubject?.spaceKey ?? ''} selection={selection} /> : content}
+        onTab={setSettingsTab} onClose={() => setSettingsOpen(false)} identity={agentSubject?.identity} spaceKey={agentSubject?.spaceKey ?? ''}
+        selection={selection} cache={settingsCache} /> : content}
     </ProductShell> : content}
     {showShell && <ConfirmationDialog open={unbindOpen} title="断开学校连接？"
       description={<>断开后，将无法在此访问<strong>「{shellSchool}」</strong>的教学内容。本机数据会保留，重新绑定原账号后可继续教学。</>}
@@ -2006,18 +2019,29 @@ async function revokeSchoolConnection(key: string, namespace: string) {
   }
 }
 
-function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, spaceKey, selection }: {
+function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, spaceKey, selection, cache }: {
   context: TeacherContext; account: { key: string; accountName: string; schoolName?: string }
   tab: ProductSettingsTab; onTab: (tab: ProductSettingsTab) => void; onClose: () => void
-  identity?: SpaceIdentity; spaceKey: string; selection: ReturnType<typeof useModelSelection>
+  identity?: SpaceIdentity; spaceKey: string; selection: ReturnType<typeof useModelSelection>; cache: LearningReadCache
 }) {
   const settingsIdentity = identity
   const settingsKey = spaceKey
-  const cache = useMemo(() => new LearningReadCache(), [context.clientNamespace, settingsKey])
   const [mode, setMode] = useState<'disconnect' | 'replace' | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const school = (account.schoolName ?? account.accountName).replace(/学习空间/g, '教学空间')
+
+  useEffect(() => {
+    if (!settingsIdentity) return
+    let cancelled = false
+    // The account surface opens first; warm both personal tabs while it is being read.
+    void import('../product/personal-settings-prefetch').then(({ prefetchPersonalSettings }) => {
+      if (cancelled) return
+      return prefetchPersonalSettings({ identity: settingsIdentity, spaceKey: settingsKey,
+        namespace: context.clientNamespace, cache, teacher: true })
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [cache, context.clientNamespace, settingsIdentity, settingsKey])
 
   const revoke = async () => {
     setBusy(true); setError('')
@@ -2039,7 +2063,7 @@ function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, 
         onRebind={() => { setError(''); setMode('replace') }}
         onDisconnect={() => { setError(''); setMode('disconnect') }} />}
       modelSettings={settingsIdentity ? <SettingsFailureBoundary key={context.clientNamespace + settingsKey + settingsIdentity.principalId} onBack={onClose}><Suspense
-        fallback={<SettingsStatus tone="loading" title="正在读取个人设置" />}><PersonalModelSettings identity={settingsIdentity}
+        fallback={<SettingsSkeleton variant={tab === 'models' ? 'models' : 'skills'} />}><PersonalModelSettings identity={settingsIdentity}
         spaceKey={settingsKey} namespace={context.clientNamespace} selection={selection} readOnly={context.readOnly} cache={cache} teacher />
       </Suspense></SettingsFailureBoundary> : null} />
     <ConfirmationDialog open={!!mode} title={mode === 'replace' ? '换绑学校？' : '断开学校连接？'}
