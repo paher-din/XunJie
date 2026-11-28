@@ -2460,7 +2460,9 @@ small.t-pulse-counts {
   width: 100%;
   max-width: 880px;
   min-width: 0;
-  padding: 4px 28px 32px 0;
+  /* 右侧与左侧同一档 24：折叠时贴主卡内缘，展开时让出与右栏之间的分隔缝；
+     28 是旧单列页的左留白翻面后留下的值，和本类型左缘 24 不齐。 */
+  padding: 4px 24px 32px 0;
   transition: max-width 350ms var(--ease-s), padding 350ms var(--ease-s);
 }
 .t-review-detail.is-send-leaving {
@@ -2481,7 +2483,7 @@ small.t-pulse-counts {
 }
 .t-review.is-list-collapsed .t-review-detail {
   max-width: 100%;
-  padding-right: 28px;
+  padding-right: 24px;
   transition: max-width 240ms var(--ease-s), padding 240ms var(--ease-s);
 }
 @media (prefers-reduced-motion: reduce) {
