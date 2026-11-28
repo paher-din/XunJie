@@ -15,6 +15,8 @@ import type { TeacherAgentSeed } from '../product/ProductAgent'
 import type { ConversationScrollPosition } from '../product/conversation-scroll'
 import type { SessionSubject } from '../product/agent-sessions'
 import { TeacherCourseAgent } from './TeacherCourseAgent'
+import { readTeacherEntryRoute, TeacherContentSkeleton, TeacherEntrySkeleton } from './TeacherEntrySkeleton'
+import { startTeacherContext } from './teacher-startup'
 import { useModelSelection, type ModelSelectionController } from '../product/ModelSelection'
 import { LearningReadCache } from '../product/learning-read-cache'
 import './teacher-space.css'
@@ -179,11 +181,12 @@ function reviewInboxRows(courses: TeacherCourse[], submissions: TeacherSubmissio
 
 export function TeacherSpace() {
   const initialCache = useMemo(() => readTeacherCache(), [])
+  const initialRoute = useMemo(() => readTeacherEntryRoute(), [])
   const [context, setContext] = useState<TeacherContext | null>(initialCache?.context ?? null)
   const [catalog, setCatalog] = useState<TeacherCatalog | null>(initialCache?.catalog ?? null)
   const [error, setError] = useState('')
-  const [view, setView] = useState<TeacherView>(() => new URLSearchParams(location.search).get('teacher') === 'workbench' || new URLSearchParams(location.search).has('course') ? 'workbench' : 'overview')
-  const [courseId, setCourseId] = useState(() => new URLSearchParams(location.search).get('course'))
+  const [view, setView] = useState<TeacherView>(initialRoute.view)
+  const [courseId, setCourseId] = useState<string | null>(initialRoute.courseId)
   useEffect(() => {
     const url = new URL(location.href)
     url.searchParams.set('teacher', view)
@@ -202,9 +205,7 @@ export function TeacherSpace() {
 
   useEffect(() => {
     let cancelled = false
-    fetch('/api/learning/context', { credentials: 'same-origin' }).then(async response => {
-      if (!response.ok) throw new Error('教学空间暂时无法连接。')
-      const value = await response.json() as TeacherContext
+    startTeacherContext().then(value => {
       if (cancelled) return
       const changed = initialCache && (value.clientNamespace !== initialCache.context.clientNamespace
         || value.account?.key !== initialCache.context.account?.key)
@@ -268,24 +269,28 @@ export function TeacherSpace() {
   }
 
   const retry = () => { clearTeacherCache(); setError(''); setContext(null); setCatalog(null); setAttempt(value => value + 1) }
-  const content = !context ? <div className="content teacher-page">
-    {error ? <div role="alert" className="t-inline-error"><p>{error}</p><button type="button" className="outline" onClick={retry}>重试</button></div>
-      : <p role="status" className="t-loading">正在打开教学空间…</p>}
-  </div> : !context.account ? <div className="content teacher-page">
-    <p role="status" className="t-loading">正在返回学生端…</p>
-  </div> : !catalog ? <div className="content teacher-page">
-    {error ? <div role="alert" className="t-inline-error"><p>{error}</p><button type="button" className="outline" onClick={retry}>重试</button></div>
-      : <p role="status" className="t-loading">正在打开教学空间…</p>}
-  </div> : !catalog.available ? <div className="content teacher-page">
-    <p role="status" className="t-loading">正在返回学生端…</p>
-  </div> : <TeacherWorkspace catalog={catalog} cohort={cohort} view={view} courseId={courseId} courseTab={courseTab} courseTaskId={courseTaskId}
-    agentSubject={agentSubject} readOnly={context.readOnly} selection={selection} onOpenModelSettings={() => { setSettingsTab('models'); setSettingsOpen(true) }}
-    onView={next => { setView(next); if (next === 'overview') setCourseId(null); setCourseTaskId(null) }}
-    onCourse={(id, tab = 'agent', taskId = null) => { setCourseId(id); setCourseTab(tab); setCourseTaskId(taskId); setView('workbench') }}
-    onBackToCourses={() => { setCourseId(null); setCourseTaskId(null) }} />
+  const entryRoute = { view, courseId }
+  const errorContent = <div className="content teacher-page">
+    <div role="alert" className="t-inline-error"><p>{error}</p><button type="button" className="outline" onClick={retry}>重试</button></div>
+  </div>
+  const content = !context
+    ? (error ? errorContent : <TeacherEntrySkeleton route={entryRoute} />)
+    : !context.account
+      ? <TeacherEntrySkeleton label="正在返回学生端" route={entryRoute} />
+      : !catalog
+        ? (error ? errorContent : <div role="status" aria-label="正在打开教学空间"><TeacherContentSkeleton route={entryRoute} /></div>)
+        : !catalog.available
+          ? <TeacherEntrySkeleton label="正在返回学生端" route={entryRoute} />
+          : <TeacherWorkspace catalog={catalog} cohort={cohort} view={view} courseId={courseId} courseTab={courseTab} courseTaskId={courseTaskId}
+            agentSubject={agentSubject} readOnly={context.readOnly} selection={selection} onOpenModelSettings={() => { setSettingsTab('models'); setSettingsOpen(true) }}
+            onView={next => { setView(next); if (next === 'overview') setCourseId(null); setCourseTaskId(null) }}
+            onCourse={(id, tab = 'agent', taskId = null) => { setCourseId(id); setCourseTab(tab); setCourseTaskId(taskId); setView('workbench') }}
+            onBackToCourses={() => { setCourseId(null); setCourseTaskId(null) }} />
+  // 身份一到就挂正式外壳；目录还在路上时只替换内容区，避免整个品牌行和侧栏再挂载一次。
+  const showShell = Boolean(context?.account) && catalog?.available !== false
 
   return <>
-    {catalog?.available && context?.account ? <ProductShell immersive={false} brandRole="教师" accountName={context.account.accountName}
+    {showShell ? <ProductShell immersive={false} brandRole="教师" accountName={context!.account!.accountName}
       accountSubtitle="教师 · 教学空间"
       active={settingsOpen ? 'settings' : undefined}
       onHome={() => { setSettingsOpen(false); setView('overview'); setCourseId(null); setCourseTaskId(null) }}
@@ -297,10 +302,10 @@ export function TeacherSpace() {
         { id: 'workbench', label: '工作台', icon: 'workbench', activeIcon: 'workbench' }]}
       onNavItem={id => { setSettingsOpen(false); setView(id as TeacherView); setCourseId(null); setCourseTaskId(null) }}
       activeNavItem={settingsOpen ? undefined : view}>
-      {settingsOpen ? <TeacherSettingsPage context={context} account={context.account} tab={settingsTab}
+      {settingsOpen ? <TeacherSettingsPage context={context!} account={context!.account!} tab={settingsTab}
         onTab={setSettingsTab} onClose={() => setSettingsOpen(false)} identity={agentSubject?.identity} spaceKey={agentSubject?.spaceKey ?? ''} selection={selection} /> : content}
     </ProductShell> : content}
-    {Boolean(catalog?.available && context?.account) && <ConfirmationDialog open={unbindOpen} title="断开学校连接？"
+    {showShell && <ConfirmationDialog open={unbindOpen} title="断开学校连接？"
       description={<>断开后，将无法在此访问<strong>「{shellSchool}」</strong>的教学内容。本机数据会保留，重新绑定原账号后可继续教学。</>}
       confirmLabel="确认断开" busy={unbindBusy} error={unbindError}
       onClose={() => { if (!unbindBusy) { setUnbindOpen(false); setUnbindError('') } }}

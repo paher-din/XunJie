@@ -3,6 +3,7 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { TeacherSpace } from './TeacherSpace'
+import { resetTeacherContext } from './teacher-startup'
 
 vi.mock('../components/ProductShell', () => ({
   ProductShell: ({ children }: { children: ReactNode }) => <main>{children}</main>,
@@ -25,6 +26,7 @@ const settle = async () => { for (let turn = 0; turn < 4; turn++) await new Prom
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  resetTeacherContext()
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
@@ -97,11 +99,88 @@ it('does not paint the old workspace when the live context read fails, and retri
   expect(host.textContent).toContain('乙的课程')
 })
 
+it('paints a labelled shell without visible loading copy before the context arrives', async () => {
+  let resolveContext!: (response: Response) => void
+  const pendingContext = new Promise<Response>(resolve => { resolveContext = resolve })
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/learning/context') return pendingContext
+    if (url === '/api/learning/manage/course-catalog') return new Response(JSON.stringify({ courses: catalogB.courses }),
+      { status: 200, headers: { 'content-type': 'application/json' } })
+    throw new Error('Unexpected ' + url)
+  }))
+
+  await act(async () => { root.render(<TeacherSpace />); await settle() })
+  expect(host.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe('正在打开教学空间')
+  expect(host.textContent).not.toContain('正在打开')
+
+  await act(async () => {
+    resolveContext(new Response(JSON.stringify({ clientNamespace: 'namespace-b', account: accountB, identities: [] }),
+      { status: 200, headers: { 'content-type': 'application/json' } }))
+    await settle()
+  })
+  expect(host.textContent).toContain('乙的课程')
+})
+
+it('paints the workbench shape, not the overview shape, before the workbench route loads', async () => {
+  history.replaceState(null, '', '/?teacher=workbench')
+  let resolveContext!: (response: Response) => void
+  const pendingContext = new Promise<Response>(resolve => { resolveContext = resolve })
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/learning/context') return pendingContext
+    if (url === '/api/learning/manage/course-catalog') return new Response(JSON.stringify({ courses: catalogB.courses }),
+      { status: 200, headers: { 'content-type': 'application/json' } })
+    throw new Error('Unexpected ' + url)
+  }))
+
+  await act(async () => { root.render(<TeacherSpace />); await settle() })
+  expect(host.querySelector('.teacher-entry--workbench')).not.toBeNull()
+  expect(host.querySelector('.teacher-entry-content--workbench')).not.toBeNull()
+  expect(host.querySelector('.teacher-entry-panel-inbox')).toBeNull()
+  expect(host.querySelectorAll('.teacher-entry-tile').length).toBe(3)
+  expect(host.querySelectorAll('.teacher-entry-nav-item')[1]?.classList.contains('is-active')).toBe(true)
+  expect(host.textContent).not.toContain('正在打开')
+
+  await act(async () => {
+    resolveContext(new Response(JSON.stringify({ clientNamespace: 'namespace-b', account: accountB, identities: [] }),
+      { status: 200, headers: { 'content-type': 'application/json' } }))
+    await settle()
+  })
+  expect(host.textContent).toContain('乙的课程')
+})
+
+it('keeps the workbench shape while the catalog is still loading', async () => {
+  history.replaceState(null, '', '/?teacher=workbench')
+  let resolveCatalog!: (response: Response) => void
+  const pendingCatalog = new Promise<Response>(resolve => { resolveCatalog = resolve })
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/learning/context') return new Response(JSON.stringify({
+      clientNamespace: 'namespace-pending-catalog', account: accountB, identities: [],
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+    if (url === '/api/learning/manage/course-catalog') return pendingCatalog
+    throw new Error('Unexpected ' + url)
+  }))
+
+  await act(async () => { root.render(<TeacherSpace />); await settle() })
+  expect(host.querySelector('.teacher-entry-content--workbench')).not.toBeNull()
+  expect(host.querySelector('.teacher-entry-panel-inbox')).toBeNull()
+  expect(host.querySelector('.teacher-entry-tile')).not.toBeNull()
+  expect(host.textContent).not.toContain('正在打开')
+
+  await act(async () => {
+    resolveCatalog(new Response(JSON.stringify({ courses: catalogB.courses }),
+      { status: 200, headers: { 'content-type': 'application/json' } }))
+    await settle()
+  })
+  expect(host.textContent).toContain('乙的课程')
+})
+
 it('shows the student-surface fallback when the catalog refuses a non-teacher account', async () => {
   catalogStatus = 403
   namespace = 'namespace-c'
   await act(async () => { root.render(<TeacherSpace />); await settle() })
-  expect(host.textContent).toContain('正在返回学生端…')
+  const entryStatus = host.querySelector('[role="status"]')
+  expect(entryStatus?.getAttribute('aria-label')).toBe('正在返回学生端')
+  expect(host.textContent).not.toContain('正在返回学生端')
 })
 
 it('adds the task scope to the library and keeps three recent shortcuts', async () => {

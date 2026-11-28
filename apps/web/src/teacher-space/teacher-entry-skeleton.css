@@ -1,0 +1,303 @@
+/* 教师端首屏骨架：沿用正式外壳的结构与留白，只显示形状，不显示加载文案。 */
+.teacher-entry {
+  height: 100vh;
+  background: var(--shell-bg);
+}
+/* 概览使用暖白画布；工作台与课程页是普通纸面，路由切换时主区颜色不能先套错。 */
+.teacher-entry--overview,
+.teacher-entry--overview .main { background: var(--teacher-canvas); }
+.teacher-entry--workbench,
+.teacher-entry--workbench .main,
+.teacher-entry--course,
+.teacher-entry--course .main { background: var(--paper); }
+.teacher-entry-visual {
+  height: 100vh;
+  pointer-events: none;
+  user-select: none;
+}
+.teacher-entry-shell .rail,
+.teacher-entry-shell .sidebar-toggle { display: none; }
+
+.teacher-entry-nav {
+  flex: 1;
+}
+.teacher-entry-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 34px;
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+.teacher-entry-nav-item.is-active { background: var(--chip-bg); }
+.teacher-entry-nav-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--line-strong), var(--sunken) 82%);
+}
+.teacher-entry-bottom { margin-top: auto; }
+.teacher-entry-account {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 8px;
+  padding: 6px;
+}
+.teacher-entry-avatar {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: linear-gradient(90deg, var(--line-strong), var(--sunken) 82%);
+}
+.teacher-entry-tool {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+}
+.teacher-entry-tool span {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 6px;
+  background: var(--line-strong);
+}
+
+/* 静态骨架：入口切换时不重播透明度动画；内边距对齐正式产品壳，避免加载完成时横向跳动。 */
+.teacher-entry-content {
+  min-height: 100%;
+  padding: 28px clamp(24px, 2.4vw, 32px) 32px;
+}
+/* 目录未到时骨架已经套在正式壳里；用与正式壳同级的规则锁住四边。 */
+.product-shell .content.teacher-entry-content {
+  padding: 28px clamp(24px, 2.4vw, 32px) 32px;
+}
+/* 概览的正式页会抬高顶边；其余教师页仍是产品壳的 28px。 */
+.teacher-entry-content--overview,
+.product-shell .content.teacher-entry-content--overview { padding-top: clamp(24px, 2.4vw, 32px); }
+.teacher-entry-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+  margin-bottom: 24px;
+}
+.teacher-entry-panel {
+  padding: 20px;
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.teacher-entry-panel-pulse,
+.teacher-entry-panel-rhythm { min-height: 248px; }
+.teacher-entry-panel-inbox { min-height: 344px; }
+.teacher-entry-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 22px;
+}
+.teacher-entry-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.teacher-entry-line {
+  display: block;
+  flex: none;
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--line-strong), var(--sunken) 82%);
+}
+.teacher-entry-line-title { height: 12px; border-radius: 6px; }
+.teacher-entry-line-faint { background: var(--line); }
+
+.teacher-entry-pulse-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 56px;
+}
+.teacher-entry-row-copy {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 7px;
+}
+.teacher-entry-meter {
+  flex: none;
+  width: clamp(120px, 22%, 220px);
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+}
+.teacher-entry-rhythm {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  gap: 24px;
+  min-height: 160px;
+}
+.teacher-entry-ring {
+  flex: none;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 6px var(--line);
+}
+.teacher-entry-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 18px;
+  height: 92px;
+}
+.teacher-entry-bar {
+  display: block;
+  width: 12px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, var(--line-strong), var(--sunken));
+}
+.teacher-entry-inbox-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 64px;
+  border-top: 1px solid var(--line);
+}
+.teacher-entry-panel-inbox .teacher-entry-inbox-row:nth-child(2) { border-top: 0; }
+.teacher-entry-inbox-row .teacher-entry-row-copy { gap: 8px; }
+
+/* 工作台：主区是纸面，首行只有“我的课程”和数量，下面是三张等高课程卡。 */
+.teacher-entry-workbench-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  height: 25.5px;
+  margin: 0 0 16px;
+}
+.teacher-entry-workbench-title {
+  width: 72px;
+  height: 16px;
+  border-radius: 8px;
+}
+.teacher-entry-chip {
+  display: block;
+  width: 36px;
+  height: 20px;
+  border-radius: 4px;
+  background: var(--chip-bg);
+}
+.teacher-entry-tile {
+  min-height: 246px;
+  background: var(--paper);
+}
+.teacher-entry-cover {
+  background: linear-gradient(135deg, var(--sunken), var(--line) 78%);
+}
+.teacher-entry-tile-body {
+  gap: 8px;
+}
+.teacher-entry-tile-title {
+  width: 112px;
+  height: 14px;
+  margin-bottom: 2px;
+}
+.teacher-entry-tile-summary { width: 168px; height: 9px; }
+.teacher-entry-tile-action {
+  display: flex;
+  margin-top: auto;
+  padding-top: 12px;
+}
+.teacher-entry-tile-cta {
+  width: 68px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--primary);
+}
+
+/* 课程工作区：刷新的是课程页时，先给标签条、对话区和输入区，不再借用概述骨架。 */
+.teacher-entry-content--course,
+.product-shell .content.teacher-entry-content--course {
+  min-height: 100%;
+  padding-top: 0;
+}
+.teacher-entry-coursebar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  height: 51px;
+  padding: 8px clamp(24px, 2.4vw, 32px) 7px;
+  border-bottom: 1px solid var(--line);
+}
+.teacher-entry-course-back {
+  display: block;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-right: 2px;
+  border-radius: 7px;
+  background: var(--chip-bg);
+}
+.teacher-entry-course-tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+}
+.teacher-entry-course-tab.is-active { background: var(--chip-bg); }
+.teacher-entry-thread {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 26px;
+  padding: 28px clamp(24px, 2.4vw, 32px);
+  overflow: hidden;
+}
+.teacher-entry-message {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.teacher-entry-message .teacher-entry-line-title { height: 14px; }
+.teacher-entry-composer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-height: 104px;
+  margin: 0 clamp(24px, 2.4vw, 32px) 24px;
+  padding: 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+}
+
+:root[data-theme='dark'] .teacher-entry-panel {
+  background: var(--sunken);
+  box-shadow: none;
+}
+:root[data-theme='dark'] .teacher-entry-nav-item.is-active { background: var(--chip-bg); }
+
+@media (max-width: 1023px) {
+  .shell.teacher-entry-shell { grid-template-columns: 0 minmax(0, 1fr); }
+  .teacher-entry-shell .sidebar { display: none; }
+  .teacher-entry-shell .main { margin-left: 60px; }
+}
+@media (max-width: 960px) {
+  .teacher-entry-summary { grid-template-columns: 1fr; }
+  .teacher-entry-panel-rhythm { min-height: 200px; }
+  .teacher-entry-pulse-row { gap: 12px; }
+  .teacher-entry-meter { width: 160px; }
+  .teacher-entry-inbox-row { gap: 12px; }
+}

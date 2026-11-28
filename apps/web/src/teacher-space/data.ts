@@ -1,4 +1,6 @@
 /** Teacher-space data: real school course catalog plus labelled synthetic student work. */
+import { fetchTeacherCatalog, takeTeacherCatalogRequest } from './teacher-catalog-request'
+
 export interface TeacherRelease {
   releaseId: string
   publishedAt: string
@@ -86,11 +88,7 @@ export function loadTeacherCatalog(namespace: string, connectionKey: string): Pr
   const cacheKey = namespace + ':' + connectionKey
   const cached = catalogCache.get(cacheKey)
   if (cached) return cached
-  const request = fetch('/api/learning/manage/course-catalog', {
-    method: 'POST', credentials: 'same-origin',
-    headers: { 'content-type': 'application/json', 'x-xj-space': connectionKey, 'x-xj-namespace': namespace },
-    body: '{}',
-  }).then(async response => {
+  const request = (takeTeacherCatalogRequest(namespace, connectionKey) ?? fetchTeacherCatalog(namespace, connectionKey)).then(async response => {
     if (response.status === 403) {
       // Permission can be granted while this tab stays open. A denial is not a catalog fact.
       catalogCache.delete(cacheKey)

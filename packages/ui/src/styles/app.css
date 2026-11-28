@@ -128,7 +128,7 @@ h3 {
   /* 基准值（非生效层）：实际运行固定 data-style="neutral"，由 prototype-styles.css 覆盖品牌下边距并配合 sidebar gap 对位收起态轨道图标 */
   margin-bottom: 0;
 }
-.brand span {
+.brand > span:not(.brand-role) {
   background: var(--primary);
   color: var(--on-primary);
   border-radius: 8px;
