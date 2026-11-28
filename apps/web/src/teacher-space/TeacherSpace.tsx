@@ -1238,6 +1238,10 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
   const primaryDisabled = !selected || !feedback.trim()
     || (!revisionChecked && (selected.state === 'feedback' || selected.state === 'done') && feedback === selected.feedback)
   const detailMotionClass = sendPhase === 'idle' ? '' : sendPhase === 'leaving' ? ' is-send-leaving' : ' is-send-entering'
+  // 换到另一份提交时从详情顶部开始读，不沿用上一份的阅读位置。
+  useEffect(() => {
+    if (detailRef.current) detailRef.current.scrollTop = 0
+  }, [selected?.submissionId])
 
   const cancelSendTimers = () => {
     if (sendTimer.current !== null) { window.clearTimeout(sendTimer.current); sendTimer.current = null }
@@ -1497,75 +1501,94 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
       </div>
     </aside>
     {selected ? <section ref={detailRef} className={'t-review-detail' + detailMotionClass} aria-label="提交详情" aria-busy={sendPhase !== 'idle' || undefined}>
-      <header className="t-detail-head">
-        <div className="t-detail-heading"><h2>{selected.studentName}的提交</h2><p>{taskTitleOf([course], selected.taskId)}</p></div>
-        <div className="t-detail-head-side">
-          <span className={`t-state t-state-${selected.state}`}>{submissionLabel[selected.state]}</span>
-          <div className="t-detail-nav" aria-label="切换提交">
-            <button type="button" aria-label="上一份提交" disabled={selectedIndex <= 0} onClick={() => selectRelative(-1)}><Icon name="alt-arrow-left" size={15} /></button>
-            <button type="button" aria-label="下一份提交" disabled={selectedIndex < 0 || selectedIndex >= visible.length - 1} onClick={() => selectRelative(1)}><Icon name="alt-arrow-right" size={15} /></button>
-          </div>
-        </div>
-      </header>
-      <div className="t-facts" role="group" aria-label="提交概况">
-        <div className="t-fact">
-          <span className="t-fact-label">提交时间</span>
-          <span className="t-fact-icon t-fact-icon--time t-fact-clock" aria-hidden="true" style={{
-            '--t-clock-minute': `${selectedClock.minute}deg`,
-            '--t-clock-hour': `${selectedClock.hour}deg`,
-          } as CSSProperties}>
-            <Icon name="clock" size={18} />
-          </span>
-          <span className="t-fact-value">{dateText(selected.submittedAt)}</span>
-          <span className="t-fact-note">{clockText(selected.submittedAt)}</span>
-        </div>
-        <div className="t-fact">
-          <span className="t-fact-label">提交版本</span>
-          <span className="t-fact-icon t-fact-icon--version" aria-hidden="true"><Icon name="layers" size={18} /></span>
-          <span className="t-fact-value">第 {selected.version} 次提交</span>
-          <span className="t-fact-note">共 {selected.version} 次</span>
-        </div>
-        <div className="t-fact">
-          <span className="t-fact-label">目标进度</span>
-          <span className="t-fact-icon t-fact-icon--progress" aria-hidden="true"><Icon name="target" size={18} /></span>
-          <span className="t-fact-value">{selected.progress.done}<span className="t-fact-sub"> / {selected.progress.total}</span></span>
-          <span className="t-fact-bar">
-            <span className={'t-fact-track' + (segmentedProgress ? ' is-segmented' : '')} role="progressbar" aria-label="目标进度" aria-valuemin={0}
-              aria-valuemax={selected.progress.total} aria-valuenow={selected.progress.done}>
-              {segmentedProgress
-                ? Array.from({ length: selected.progress.total }, (_, index) => (
-                  <span key={index} className={'t-fact-seg' + (index < selected.progress.done ? ' is-on' : '')} aria-hidden="true" />
-                ))
-                : <span className="t-fact-fill" style={{
-                  width: `${selected.progress.total ? Math.round((selected.progress.done / selected.progress.total) * 100) : 0}%`,
-                }} />}
+      <p className="t-sr-only" role="status">{selected.studentName}的提交，{taskTitleOf([course], selected.taskId)}，{submissionLabel[selected.state]}，第 {selectedIndex + 1} 份，共 {visible.length} 份</p>
+      <div className="t-review-cover">
+        <header className="t-detail-head">
+          <div className="t-detail-ident">
+            <span className={'t-detail-avatar' + ((selected.state === 'pending' || selected.state === 'revised') ? ' has-open' : '')} aria-hidden="true">
+              {selected.studentName.slice(0, 1)}
+              {(selected.state === 'pending' || selected.state === 'revised') && <span className="t-detail-avatar-mark" data-state={selected.state} />}
             </span>
-          </span>
+            <div className="t-detail-heading">
+              <div className="t-detail-title">
+                <h2>{selected.studentName}的提交</h2>
+                <span className="t-detail-task" title={taskTitleOf([course], selected.taskId)}>
+                  <span>{taskTitleOf([course], selected.taskId)}</span>
+                </span>
+              </div>
+            </div>
+          </div>
+          <div className="t-detail-head-side">
+            <span className={`t-state t-state--lead t-state-${selected.state}`}><span className="t-state-dot" aria-hidden="true" />{submissionLabel[selected.state]}</span>
+            <div className="t-detail-nav" role="group" aria-label="切换提交">
+              <button type="button" aria-label="上一份提交" disabled={selectedIndex <= 0} onClick={() => selectRelative(-1)}><Icon name="alt-arrow-left" size={15} /></button>
+              <span className="t-detail-nav-count" aria-label={`第 ${selectedIndex + 1} 份，共 ${visible.length} 份`}>
+                <strong>{selectedIndex + 1}</strong><span>/</span>{visible.length}
+              </span>
+              <button type="button" aria-label="下一份提交" disabled={selectedIndex < 0 || selectedIndex >= visible.length - 1} onClick={() => selectRelative(1)}><Icon name="alt-arrow-right" size={15} /></button>
+            </div>
+          </div>
+        </header>
+        <div className="t-facts" role="group" aria-label="提交概况">
+          <div className="t-fact">
+            <span className="t-fact-label">提交时间</span>
+            <span className="t-fact-icon t-fact-icon--time t-fact-clock" aria-hidden="true" style={{
+              '--t-clock-minute': `${selectedClock.minute}deg`,
+              '--t-clock-hour': `${selectedClock.hour}deg`,
+            } as CSSProperties}>
+              <Icon name="clock" size={18} />
+            </span>
+            <span className="t-fact-value">{dateText(selected.submittedAt)}</span>
+            <span className="t-fact-note">{clockText(selected.submittedAt)}</span>
+          </div>
+          <div className="t-fact">
+            <span className="t-fact-label">提交版本</span>
+            <span className="t-fact-icon t-fact-icon--version" aria-hidden="true"><Icon name="layers" size={18} /></span>
+            <span className="t-fact-value">第 {selected.version} 次提交</span>
+            <span className="t-fact-note">共 {selected.version} 次</span>
+          </div>
+          <div className="t-fact">
+            <span className="t-fact-label">目标进度</span>
+            <span className="t-fact-icon t-fact-icon--progress" aria-hidden="true"><Icon name="target" size={18} /></span>
+            <span className="t-fact-value">{selected.progress.done}<span className="t-fact-sub"> / {selected.progress.total}</span></span>
+            <span className="t-fact-bar">
+              <span className={'t-fact-track' + (segmentedProgress ? ' is-segmented' : '')} role="progressbar" aria-label="目标进度" aria-valuemin={0}
+                aria-valuemax={selected.progress.total} aria-valuenow={selected.progress.done}>
+                {segmentedProgress
+                  ? Array.from({ length: selected.progress.total }, (_, index) => (
+                    <span key={index} className={'t-fact-seg' + (index < selected.progress.done ? ' is-on' : '')} aria-hidden="true" />
+                  ))
+                  : <span className="t-fact-fill" style={{
+                    width: `${selected.progress.total ? Math.round((selected.progress.done / selected.progress.total) * 100) : 0}%`,
+                  }} />}
+              </span>
+            </span>
+          </div>
+          <button type="button" className="t-fact t-fact-action" disabled={!selected.artifacts.length}
+            aria-label={`查看提交附件，共 ${selected.artifacts.length} 个${selected.artifacts.length ? `：${artifactKindText(selected.artifacts)}` : ''}`}
+            onClick={() => {
+              const section = document.getElementById('t-submission-files-section')
+              if (!section) return
+              const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false
+              section.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' })
+              section.focus({ preventScroll: true })
+            }}>
+            <span className="t-fact-label">附件</span>
+            <span className="t-fact-icon t-fact-icon--files" aria-hidden="true"><Icon name="submission-paperclip" size={18} /></span>
+            <span className="t-fact-value">{selected.artifacts.length}<span className="t-fact-sub"> 个</span>
+              {selected.artifacts.length > 0 && <span className="t-fact-jump" aria-hidden="true"><Icon name="alt-arrow-down" size={13} /></span>}
+            </span>
+            <span className="t-fact-note t-fact-types">
+              {selectedKinds.length ? <>
+                {selectedKinds.slice(0, 2).map(kind => <span className="t-fact-type" key={kind}>
+                  <Icon name={artifactIconName(kind)} size={12} />
+                  <span>{kind}</span>
+                </span>)}
+                {selectedKinds.length > 2 && <span className="t-fact-type t-fact-type--more">+{selectedKinds.length - 2}</span>}
+              </> : '本次没有附件'}
+            </span>
+          </button>
         </div>
-        <button type="button" className="t-fact t-fact-action" disabled={!selected.artifacts.length}
-          aria-label={`查看提交附件，共 ${selected.artifacts.length} 个${selected.artifacts.length ? `：${artifactKindText(selected.artifacts)}` : ''}`}
-          onClick={() => {
-            const section = document.getElementById('t-submission-files-section')
-            if (!section) return
-            const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false
-            section.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' })
-            section.focus({ preventScroll: true })
-          }}>
-          <span className="t-fact-label">附件</span>
-          <span className="t-fact-icon t-fact-icon--files" aria-hidden="true"><Icon name="submission-paperclip" size={18} /></span>
-          <span className="t-fact-value">{selected.artifacts.length}<span className="t-fact-sub"> 个</span>
-            {selected.artifacts.length > 0 && <span className="t-fact-jump" aria-hidden="true"><Icon name="alt-arrow-down" size={13} /></span>}
-          </span>
-          <span className="t-fact-note t-fact-types">
-            {selectedKinds.length ? <>
-              {selectedKinds.slice(0, 2).map(kind => <span className="t-fact-type" key={kind}>
-                <Icon name={artifactIconName(kind)} size={12} />
-                <span>{kind}</span>
-              </span>)}
-              {selectedKinds.length > 2 && <span className="t-fact-type t-fact-type--more">+{selectedKinds.length - 2}</span>}
-            </> : '本次没有附件'}
-          </span>
-        </button>
       </div>
       <div className="t-submission-content">
         <section className="t-detail-section" aria-labelledby="t-student-note">

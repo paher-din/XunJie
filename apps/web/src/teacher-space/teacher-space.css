@@ -2496,27 +2496,108 @@ small.t-pulse-counts {
     transition: none;
   }
 }
+.t-review-cover {
+  overflow: hidden;
+  margin-bottom: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: var(--panel-shadow);
+  container-type: inline-size;
+}
+.t-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
 .t-detail-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  min-height: 56px;
-  margin-bottom: 16px;
+  gap: 20px;
+  min-height: 0;
+  margin: 0;
+  padding: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.t-detail-ident {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+.t-detail-avatar {
+  position: relative;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--chip-bg);
+  color: var(--ink-soft);
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.t-detail-avatar-mark {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--paper);
+  border-radius: 50%;
+  transition: background-color 150ms var(--ease-s);
+}
+.t-detail-avatar-mark[data-state='pending'] {
+  background: var(--tint-blue-mark);
+}
+.t-detail-avatar-mark[data-state='revised'] {
+  background: var(--tint-amber-fg);
 }
 .t-detail-heading {
   min-width: 0;
 }
-.t-detail-head h2 {
-  margin: 0 0 4px;
-  font-size: 20px;
-  line-height: 1.5;
+.t-detail-title {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
 }
-.t-detail-head p {
-  overflow: hidden;
+.t-detail-head h2 {
   margin: 0;
-  color: var(--muted);
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.35;
+}
+.t-detail-task {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  height: 26px;
+  align-items: center;
+  padding: 0 9px;
+  border-radius: 6px;
+  background: var(--chip-bg);
+  color: var(--ink-soft);
+  font-family: var(--font-sans);
   font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+}
+.t-detail-task > span {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2524,10 +2605,24 @@ small.t-pulse-counts {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+}
+.t-detail-head .t-state--lead {
+  height: 24px;
+  gap: 6px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+.t-state--lead .t-state-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
 }
 .t-detail-nav {
   display: flex;
+  align-items: center;
   overflow: hidden;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
@@ -2537,12 +2632,34 @@ small.t-pulse-counts {
   display: grid;
   width: 32px;
   height: 32px;
+  flex: none;
   place-items: center;
   color: var(--ink-soft);
   transition: background-color 150ms var(--ease-s), color 150ms var(--ease-s);
 }
-.t-detail-nav button + button {
+.t-detail-nav button:first-child {
+  border-right: 1px solid var(--line);
+}
+.t-detail-nav button:last-child {
   border-left: 1px solid var(--line);
+}
+.t-detail-nav-count {
+  display: flex;
+  min-width: 48px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.t-detail-nav-count strong {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
 }
 .t-detail-nav button:hover:not(:disabled) {
   background: var(--hover-bg);
@@ -2571,6 +2688,29 @@ small.t-pulse-counts {
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--line);
+}
+.t-review-cover .t-facts {
+  border: 0;
+  border-radius: 0;
+}
+/* 双栏审阅里清单展开时详情可能被压窄，抬头与概况按自身宽度换行，不依赖视口宽度。
+   600 以下「头像 + 标题 + 任务标签」与「状态 + 队列导航」同排虽能放下，但中间余量
+   不足 32px，标题和状态会挤在一起；概况在 560 以下才收成 2×2，避免中等宽度浪费纵向空间。 */
+@container (max-width: 600px) {
+  .t-detail-head {
+    flex-wrap: wrap;
+    row-gap: 12px;
+  }
+  .t-detail-head-side {
+    width: 100%;
+    margin-left: 0;
+    justify-content: space-between;
+  }
+}
+@container (max-width: 560px) {
+  .t-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .t-fact {
   position: relative;
