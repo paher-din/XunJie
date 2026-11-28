@@ -149,3 +149,34 @@ it('adds the task scope to the library and keeps three recent shortcuts', async 
   expect(localStorage.getItem('xj.teacher-task-recents.v1:course-tasks')).toBe(JSON.stringify(['task-4', 'task-1', 'task-2']))
   expect(host.querySelector('.t-task-more-menu.on')).toBeNull()
 })
+
+it('keeps the task shortcuts free of a more trigger when the course has three tasks', async () => {
+  const threeTaskCourse = { ...taskCourse, tasks: taskCourse.tasks.slice(0, 3) }
+  history.replaceState(null, '', '/?teacher=workbench&course=course-tasks')
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/learning/context') return new Response(JSON.stringify({
+      clientNamespace: 'namespace-three', account: accountB,
+      identities: [{ key: accountB.key, identity: {
+        environmentId: '00000000-0000-4000-8000-000000000001', spaceId: '00000000-0000-4000-8000-000000000002',
+        principalId: '00000000-0000-4000-8000-000000000003', kind: 'school', name: accountB.schoolName,
+      } }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+    if (url === '/api/learning/manage/course-catalog') return new Response(JSON.stringify({ courses: [threeTaskCourse] }), {
+      status: 200, headers: { 'content-type': 'application/json' },
+    })
+    if (url === '/api/learning/manage/teacher-course-read') return new Response('{}', { status: 403 })
+    if (url.startsWith('/api/learning/releases/')) {
+      const releaseId = url.split('/').pop()!
+      return new Response(JSON.stringify({ materials: [
+        { materialId: `material-${releaseId}`, title: `${releaseId}.md`, mediaType: 'text/plain', byteLength: 128 },
+      ] }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    throw new Error('Unexpected ' + url)
+  }))
+  await act(async () => { root.render(<TeacherSpace />); await settle() })
+  const libraryTab = host.querySelector<HTMLButtonElement>('#t-tab-library')
+  await act(async () => { libraryTab!.click(); await settle(); await settle() })
+
+  expect([...host.querySelectorAll('.t-task-filter-tab')].map(item => item.textContent)).toEqual(['任务一', '任务二', '任务三'])
+  expect(host.querySelector('.t-task-more-trigger')).toBeNull()
+})

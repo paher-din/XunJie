@@ -1302,7 +1302,7 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
         </section>
         <section className="t-detail-section" id="t-submission-files-section" aria-labelledby="t-submission-files" tabIndex={-1}>
           <h3 id="t-submission-files"><Icon name="submission-paperclip" size={16} />提交附件<span>{selected.artifacts.length}</span></h3>
-          {selected.artifacts.length ? <ul className="t-artifacts">
+          {selected.artifacts.length ? <ul className={'t-artifacts' + (selected.artifacts.length > 1 ? ' is-paired' : '')}>
             {selected.artifacts.map(artifact => <li key={artifact.name}>
               <span className="t-artifact-icon"><Icon name={artifactIconName(artifact.kind)} size={18} /></span>
               <span className="t-artifact-copy"><strong>{artifact.name}</strong><small>{artifact.kind} · {artifact.size}</small></span>
@@ -1442,13 +1442,14 @@ function TaskScopeBar({ tasks, recents, value, onSelect }: {
     onSelect(id)
     trigger.current?.focus({ preventScroll: true })
   }
+  const showMore = tasks.length > 3
   return <div className="t-task-scope">
     <div className="t-task-scope-pills" role="group" aria-label="按任务筛选资料">
       <button type="button" className={'t-task-filter-all' + (value === null ? ' on' : '')} aria-pressed={value === null}
         onClick={() => onSelect(null)}>全部</button>
       {quick.map(task => <TaskFilterTab key={task.taskId} task={task} active={value === task.taskId}
         onSelect={() => onSelect(task.taskId)} />)}
-      <div className="t-task-more" ref={more}>
+      {showMore && <div className="t-task-more" ref={more}>
         <button ref={trigger} type="button" className={'t-task-more-trigger' + (open ? ' open' : '')}
           disabled={!tasks.length} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? 't-task-scope-more' : undefined}
           onClick={() => setOpen(current => !current)}>
@@ -1473,7 +1474,7 @@ function TaskScopeBar({ tasks, recents, value, onSelect }: {
             <span className="t-task-more-label">没有更多任务</span>
           </button>}
         </div>
-      </div>
+      </div>}
     </div>
   </div>
 }

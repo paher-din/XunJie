@@ -2655,6 +2655,9 @@ small.t-pulse-counts {
   padding: 0;
   list-style: none;
 }
+.t-artifacts.is-paired {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .t-artifacts li {
   display: flex;
   align-items: center;
