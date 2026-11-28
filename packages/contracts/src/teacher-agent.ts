@@ -1,11 +1,105 @@
 import { z } from 'zod';
+import { modelMessageImagesSchema } from './model-connections.js';
+import { teachingHelpPolicySchema } from './course-help.js';
+import { sessionMaterialScopeSchema } from './session-materials.js';
 import { teachingSkillReferenceSchema } from './agent-skills.js';
 
 export const teacherReleaseReferenceSchema = z.object({
   taskId: z.uuid(), releaseId: z.uuid(),
 }).strict();
 
+export const teacherDraftReferenceSchema = z.object({ draftId: z.uuid(), revision: z.number().int().positive() }).strict();
+const teacherReleaseTargetSchema = teacherReleaseReferenceSchema.extend({ kind: z.literal('release') });
+export const teacherTargetSchema = z.discriminatedUnion('kind', [
+  teacherReleaseTargetSchema,
+  teacherDraftReferenceSchema.extend({ kind: z.literal('draft') }),
+]);
+
+export const teacherAttachmentSchema = z.object({ kind: z.enum(['pdf', 'personal-material']), scope: sessionMaterialScopeSchema,
+    objectId: z.uuid(), requestId: z.uuid(), version: z.union([z.number().int().positive(), z.string().regex(/^[a-f0-9]{64}$/)]),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
+export type TeacherAttachment = z.infer<typeof teacherAttachmentSchema>;
 export const teacherChatInputContextSchema = z.object({
-  teacherTarget: teacherReleaseReferenceSchema.extend({ kind: z.literal('release') }).optional(),
+  teacherTarget: teacherReleaseTargetSchema.optional(),
   teacherSkill: teachingSkillReferenceSchema.optional(),
 }).strict();
+
+export const teacherCourseChatInputContextSchema = teacherChatInputContextSchema.extend({
+  teacherTarget: teacherTargetSchema.optional(),
+  materials: z.array(teacherAttachmentSchema).max(64).optional(),
+  messageImages: modelMessageImagesSchema.optional(),
+});
+
+export const teacherCourseFileLimit = 8 * 1024 * 1024;
+export const teacherCourseFileTypes = {
+  pdf: 'application/pdf', doc: 'application/msword', ppt: 'application/vnd.ms-powerpoint',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+} as const;
+export const teacherCourseFileSchema = z.strictObject({ title: z.string().trim().min(1).max(300), assetId: z.uuid(),
+  mediaType: z.enum(Object.values(teacherCourseFileTypes)), byteLength: z.number().int().positive().max(teacherCourseFileLimit),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/), });
+export const teacherDraftFieldsSchema = z.object({
+  title: z.string().trim().max(300), summary: z.string().trim().max(4000),
+  objectives: z.array(z.string().trim().max(500)).max(20), requirements: z.string().trim().max(17000),
+  publicMaterials: z.array(z.union([z.strictObject({ title: z.string().trim().min(1).max(300), text: z.string().min(1).max(20000) }), teacherCourseFileSchema])).max(5).default([]),
+  componentSource: teacherReleaseReferenceSchema.optional(),
+  assessment: z.string().trim().max(2500), helpPolicy: teachingHelpPolicySchema,
+}).strict();
+export const teacherDraftSchema = teacherDraftReferenceSchema.extend({
+  courseId: z.uuid(), updatedAt: z.string(), fields: teacherDraftFieldsSchema,
+});
+const proposalFields = teacherDraftFieldsSchema.omit({ publicMaterials: true, componentSource: true });
+export const teacherDraftFieldSchema = proposalFields.keyof();
+export const teacherEvidenceSchema = z.union([
+  teacherReleaseReferenceSchema.extend({ materialId: z.uuid().optional() }),
+  z.strictObject({ kind: z.literal('attachment'), attachment: teacherAttachmentSchema }),
+]);
+export type TeacherEvidence = z.infer<typeof teacherEvidenceSchema>;
+export const teacherProposalInputSchema = z.object({
+  patch: proposalFields.partial(), rationale: z.string().trim().min(1).max(1200),
+  evidence: z.array(teacherEvidenceSchema).max(10),
+  pending: z.array(z.string().trim().min(1).max(500)).max(10),
+  pendingFields: z.array(teacherDraftFieldSchema).max(6).optional(),
+}).strict();
+export const teacherDesignProposalSchema = teacherDraftReferenceSchema.extend({
+  proposalId: z.uuid(), before: teacherDraftFieldsSchema, proposal: teacherProposalInputSchema,
+});
+const request = { requestId: z.uuid() };
+export const teacherDesignCommandSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('list') }).strict(),
+  z.strictObject({ action: z.literal('uploadMaterial'), ...request, draftId: z.uuid(),
+    title: z.string().trim().min(1).max(300), contentBase64: z.string().min(1).max(Math.ceil(teacherCourseFileLimit / 3) * 4) }),
+  teacherReleaseReferenceSchema.extend({ action: z.literal('release') }),
+  z.object({ action: z.literal('read'), draftId: z.uuid(), revision: z.number().int().positive().optional() }).strict(),
+  z.object({ action: z.literal('create'), ...request, fields: teacherDraftFieldsSchema }).strict(),
+  teacherDraftReferenceSchema.extend({ action: z.literal('save'), ...request, fields: teacherDraftFieldsSchema }),
+  teacherDraftReferenceSchema.extend({ action: z.literal('propose'), ...request, proposal: teacherProposalInputSchema }),
+  z.object({ action: z.literal('proposal'), proposalId: z.uuid() }).strict(),
+  z.object({ action: z.literal('conflicts'), draftId: z.uuid() }).strict(),
+  teacherDraftReferenceSchema.extend({ action: z.literal('adopt'), ...request, proposalId: z.uuid(),
+    fields: z.array(teacherDraftFieldSchema).min(1).max(6) }),
+  teacherDraftReferenceSchema.extend({ action: z.literal('recordConflict'), ...request,
+    evidence: z.array(teacherEvidenceSchema).min(2).max(10), fields: z.array(teacherDraftFieldSchema).min(1).max(6),
+    note: z.string().trim().min(1).max(1200) }),
+  teacherDraftReferenceSchema.extend({ action: z.literal('resolveConflict'), ...request,
+    conflictId: z.uuid(), decision: z.string().trim().min(1).max(1200) }),
+  teacherDraftReferenceSchema.extend({ action: z.literal('preview'), ...request }),
+  z.object({ action: z.literal('confirm'), ...request, previewId: z.uuid() }).strict(),
+  z.object({ action: z.literal('result'), ...request }).strict(),
+  z.object({ action: z.literal('publication'), ...request }).strict(),
+]);
+export type TeacherDesignCommand = z.infer<typeof teacherDesignCommandSchema>;
+export const teacherReleasePreviewSchema = teacherDraftReferenceSchema.extend({
+  previewId: z.uuid(), requestId: z.uuid(), candidateReleaseId: z.uuid(),
+  fields: teacherDraftFieldsSchema, blocking: z.array(z.string()), scope: z.literal('course'),
+  componentPreparation: z.array(z.object({ detail: z.string(), state: z.string() })).default([]),
+  visibleMaterialTitles: z.array(z.string()).default([]),
+});
+
+export function pendingTeacherProposalFields(proposal?: z.infer<typeof teacherProposalInputSchema>): readonly string[] {
+  if (!proposal?.pending.length) return [];
+  return proposal.pendingFields?.length ? proposal.pendingFields : Object.keys(proposal.patch);
+}
+
+export const teacherTaskSummarySchema = teacherReleaseReferenceSchema.extend({ title: z.string(), publishedAt: z.string() });

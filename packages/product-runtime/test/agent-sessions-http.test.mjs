@@ -1,10 +1,14 @@
+import { createDocumentTools } from '@xunjie/agents/capabilities/documents/index';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { createLearningEntry } from '../dist/learning-http/index.js';
 import { routeAgentSessions } from '../dist/learning-http/sessions-http.js';
-import { teacherChatGateway } from '../dist/teacher-chat.js';
+import { teacherChatGateway, teacherCourseGrants } from '../dist/teacher-chat.js';
 import { createTeacherAssistant } from '@xunjie/agents/teacher-assistant/index';
 import { createTeacherCourseTools } from '@xunjie/agents/teacher-assistant/course-tools';
 import { createAgentSessionSchema } from '@xunjie/contracts/agent-sessions';
@@ -27,21 +31,24 @@ test('teacher course tools keep versions and ranges fixed, withhold private mate
     objectives: ['理解进位'], requirements: '先预测再仿真。', helpPolicy: {}, materials: [material] };
   let revoked = false, materialReads = 0;
   const tools = createTeacherCourseTools({
+    list: async () => [{ ...target, title: 'ALU' }],
     find: async () => [target, { ...target, releaseId: randomUUID() }],
     async release(id) {
       if (revoked || id !== target.releaseId) throw new StorageError('forbidden');
       return release;
     },
     async material() { materialReads++; return { ...material, contentBase64: Buffer.from('甲𠮷乙').toString('base64') }; },
-  }, target);
+  }, { ...target, kind: 'release' });
   assert.doesNotMatch(JSON.stringify(tools.map(tool => tool.definition.inputSchema)), /"format":"uuid"/);
   const call = (name, input) => tools.find(tool => tool.definition.name === name)
     .execute({ input }, { assertActive: async () => {} });
   assert.equal((await call('read_course_task', { query: 'ALU' })).data.status, 'ambiguous');
+  assert.equal((await call('read_course_task', { mode: 'list' })).data.tasks[0].releaseId, target.releaseId);
+  assert.equal((await call('read_course_task', { mode: 'list', query: 'ALU' })).data.reason, 'invalid');
   assert.equal((await call('read_course_task', {})).data.source.releaseId, target.releaseId);
   assert.equal((await call('read_course_task', { ...target, taskId: randomUUID() })).data.reason, 'invalid');
   assert.equal((await call('read_course_task', { ...target, releaseId: randomUUID() })).data.reason, 'forbidden');
-  assert.equal((await call('list_design_materials', {})).data.materials[0].materialId, materialId);
+  assert.equal((await call('read_design_material', { mode: 'list' })).data.materials[0].materialId, materialId);
   assert.equal((await call('read_design_material', { materialId, offset: 1, length: 1 })).data.text, '𠮷');
   assert.equal((await call('read_design_material', { materialId: randomUUID() })).data.reason, 'missing');
   assert.equal(materialReads, 1);
@@ -49,12 +56,32 @@ test('teacher course tools keep versions and ranges fixed, withhold private mate
   assert.equal((await call('read_design_material', { materialId })).data.reason, 'forbidden');
 });
 
+test('teacher attachment tools reject unselected objects, older versions and alternate PDF references', async () => {
+  const scope = { kind: 'session', sessionId: randomUUID() }, materialId = randomUUID(), sha256 = 'a'.repeat(64);
+  let calls = 0;
+  const unexpected = async () => { calls++; throw new Error('read outside the current attachment set'); };
+  const tools = createDocumentTools({ scope,
+    source: { sourceId: 'local-test', owner: { environmentId: randomUUID(), serviceId: randomUUID(), version: 1 } },
+    attachments: [{ kind: 'personal-material', scope, objectId: materialId, requestId: randomUUID(), version: 2, sha256 }],
+    materials: { personal: { list: async () => [], original: unexpected }, pdf: { list: async () => [], document: unexpected },
+      search: unexpected },
+  });
+  const execute = (name, input) => tools.find(tool => tool.definition.name === name)
+    .execute({ input }, { assertActive: async () => {} });
+  for (const input of [{ materialId: randomUUID(), version: 2 }, { materialId, version: 1 }]) {
+    await assert.rejects(execute('read_personal_material', { ...input, sha256, start: 0, length: 1 }), { code: 'forbidden' });
+  }
+  await assert.rejects(execute('search_materials', { query: 'ALU',
+    pdfReferences: [{ documentId: randomUUID(), readingId: randomUUID(), sha256 }] }), { code: 'forbidden' });
+  assert.equal(calls, 0);
+});
+
 test('long teacher task replies retain all three independent continuation paths', async () => {
   const target = { taskId: randomUUID(), releaseId: randomUUID() };
   const release = { ...target, courseId: randomUUID(), taskTitle: '任务'.repeat(150), contentDigest: 'c'.repeat(64),
     objectives: ['目'.repeat(500), '第二个目标'], requirements: '字'.repeat(1600),
     helpPolicy: { version: 1, questions: 'allowed', scope: 'course', note: '规'.repeat(2000) }, materials: [] };
-  const [tool] = createTeacherCourseTools({ release: async () => release }, target);
+  const [tool] = createTeacherCourseTools({ release: async () => release }, { ...target, kind: 'release' });
   async function read(args) {
     const result = await tool.execute({ input: args }, { assertActive: async () => {} });
     return JSON.parse(result.summary);
@@ -143,6 +170,49 @@ test('the product HTTP boundary rejects old Agent contracts and authenticates a 
   assert.deepEqual(await current.json(), { items: [] });
   assert.equal(selected, 1);
   assert.equal(forwarded, 0);
+});
+
+test('the school honors explicit teacher course grants on its connected detail route', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'xj-teacher-grants-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const identity = { kind: 'school', environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID() };
+  const allowed = randomUUID(), releaseId = randomUUID();
+  let entry, reads = 0;
+  const server = createServer((request, response) => void entry(request, response));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const endpoint = `http://127.0.0.1:${server.address().port}`;
+  entry = createLearningEntry({
+    environment: { ...identity, profile: 'school', services: [{ endpoint }] },
+    target: { environmentId: identity.environmentId, serviceId: randomUUID(), version: 1 },
+    administratorToken: 'synthetic-control',
+    spaces: { async authenticate(_token, kind) { assert.equal(kind, 'connection'); return identity; },
+      async hasMemberPermission() { return true; } },
+    courses: { teacherPublished() { return { async release() { reads++; return { releaseId }; } }; } },
+    async authorizeTeacherCourse(who, courseId) {
+      if (!(await teacherCourseGrants(root, who)).has(courseId)) throw new StorageError('forbidden');
+    },
+  });
+  const detail = (courseId = allowed) => fetch(endpoint + '/api/learning/manage/teacher-course-read', {
+    method: 'POST', headers: { authorization: 'Bearer synthetic-connection', 'content-type': 'application/json' },
+    body: JSON.stringify({ courseId, releaseId }),
+  });
+  const write = grants => writeFile(join(root, 'teacher-chat.json'), JSON.stringify({
+    grants, budget: { maxSteps: 4, maxToolCalls: 4, maxInputTokens: 4000, maxOutputTokens: 1000,
+      maxCallMs: 1000, hardDeadlineMs: 10000 },
+  }));
+  assert.equal((await detail()).status, 403);
+  const unassigned = randomUUID();
+  await write([
+    { spaceId: identity.spaceId, principalId: identity.principalId, courseId: allowed },
+    { spaceId: identity.spaceId, principalId: randomUUID(), courseId: unassigned },
+    { spaceId: randomUUID(), principalId: identity.principalId, courseId: randomUUID() },
+  ]);
+  assert.equal((await detail(unassigned)).status, 403);
+  assert.deepEqual(await (await detail()).json(), { releaseId });
+  await write([]);
+  assert.equal((await detail()).status, 403);
+  assert.equal(reads, 1);
 });
 
 test('the browser session snapshot projects away kernel assembly, source tracing and metering', async () => {

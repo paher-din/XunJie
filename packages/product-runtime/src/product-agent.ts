@@ -107,7 +107,8 @@ export interface ProductAgentOptions {
   storage: OwnedStorage;
   directory: AgentSessionDirectory;
   models: ModelGatewaySource;
-  teacherScene?(session: AgentSession): AgentScenario;
+  validateTeacherMaterials?: Parameters<typeof createSessionRuntimeHost>[0]['validateTeacherMaterials'];
+  teacherScene?(session: AgentSession): AgentScenario | Promise<AgentScenario>;
   budgetForSession?: AgentRuntimeOptions['budgetForSession'];
   authorize(identity: SpaceIdentity): Promise<void>;
   /** The trusted host checks the actor and this exact target; the kernel never weakens it. */
@@ -178,6 +179,7 @@ export function createProductAgent(options: ProductAgentOptions) {
   };
   let tasks: ReturnType<typeof createWorkspaceAgentTasks> | undefined;
   const host = createSessionRuntimeHost({ storage: options.storage, directory: options.directory,
+    ...(options.validateTeacherMaterials ? { validateTeacherMaterials: options.validateTeacherMaterials } : {}),
     authorize: options.authorize, scenario: dispatcher, gateway: options.models, budgetForSession: options.budgetForSession,
     ...(options.readOnly ? { readOnly: options.readOnly } : {}),
     ...(options.remote ? { remote: options.remote } : {}), ...(options.deleted ? { deleted: options.deleted } : {}),
