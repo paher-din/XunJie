@@ -1117,7 +1117,9 @@ small.t-pulse-counts {
   --tab-face: var(--paper);
   /* 选中轮廓外圈的投影：浅色用一点冷灰，深色改白色微光才立得起来 */
   --tab-shadow: rgba(28, 36, 48, 0.1);
-  position: relative;
+  /* 标签条吸在主卡顶：滚动只带动标签条以下的内容，标签条本身保持不动 */
+  position: sticky;
+  top: 0;
   z-index: 2;
   display: flex;
   align-items: flex-end;
