@@ -1910,6 +1910,166 @@ small.t-pulse-counts {
   }
 }
 
+/* 资料库首行：任务范围在左，搜索与上传在右，与任务设计共用同一条内容线与行高。 */
+.t-library-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding-bottom: 8px;
+}
+.t-library-scope {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.t-library-toolbar .t-task-scope {
+  padding-bottom: 0;
+}
+.t-library-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.t-library-row-local {
+  display: inline-flex;
+  height: 16px;
+  margin-right: 8px;
+  padding: 0 5px;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--chip-bg);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+/* 上传资料：沿用模型配置弹窗的壳、表单和底部动作。 */
+.t-upload-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.t-upload-dialog-body .st-field {
+  margin-bottom: 0;
+}
+.t-upload-zone {
+  display: flex;
+  width: 100%;
+  min-height: 184px;
+  padding: 24px 20px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 12px;
+  background: var(--sunken);
+  color: var(--ink-soft);
+  text-align: center;
+  transition: border-color 150ms var(--ease-s), background-color 150ms var(--ease-s), color 150ms var(--ease-s);
+}
+.t-upload-zone:hover {
+  filter: none;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.t-upload-zone.is-dragging {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.t-upload-zone:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.t-upload-zone-icon {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--accent-deep);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: background-color 150ms var(--ease-s), box-shadow 150ms var(--ease-s);
+}
+.t-upload-zone:hover .t-upload-zone-icon,
+.t-upload-zone.is-dragging .t-upload-zone-icon {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.t-upload-zone-title {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.t-upload-zone-hint {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.t-upload-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.t-upload-status {
+  display: flex;
+  min-height: 18px;
+  margin: 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.t-upload-status svg {
+  flex: none;
+  color: var(--indicator-green);
+}
+.t-upload-dialog-foot {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+.t-upload-note {
+  display: flex;
+  margin: 0;
+  align-items: center;
+  gap: 6px;
+  max-width: 360px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.t-upload-note svg {
+  flex: none;
+  color: var(--faint);
+}
+@media (max-width: 760px) {
+  .t-library-tools {
+    width: 100%;
+    margin-left: 0;
+  }
+  .t-library-tools .t-list-search {
+    width: auto;
+    min-width: 0;
+    flex: 1;
+  }
+}
+
 /* ---------- 作业审阅 ---------- */
 /* 双栏审阅工作台：内容区左右 24、上 20；标签栏回贴同一左缘，底距 12，标题合计上距 20。 */
 .content--review-workspace {
@@ -3266,12 +3426,12 @@ small.t-pulse-counts {
   font-variant-numeric: tabular-nums;
 }
 .t-project-filters > button:focus-visible,
-.t-project-search button:focus-visible,
+.t-list-search button:focus-visible,
 .t-project-main:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
-.t-project-search {
+.t-list-search {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3284,15 +3444,15 @@ small.t-pulse-counts {
   color: var(--muted);
   transition: border-color 150ms var(--ease-s), box-shadow 150ms var(--ease-s);
 }
-.t-project-search:focus-within {
+.t-list-search:focus-within {
   border-color: var(--accent);
   box-shadow: var(--focus-glow);
   color: var(--accent-deep);
 }
-.t-project-search > svg {
+.t-list-search > svg {
   flex: none;
 }
-.t-project-search input {
+.t-list-search input {
   width: 100%;
   min-width: 0;
   border: 0;
@@ -3302,11 +3462,11 @@ small.t-pulse-counts {
   font-size: 13px;
   caret-color: var(--accent);
 }
-.t-project-search input::placeholder {
+.t-list-search input::placeholder {
   color: var(--muted);
   opacity: 1;
 }
-.t-project-search button {
+.t-list-search button {
   display: grid;
   place-items: center;
   flex: none;
@@ -3315,7 +3475,7 @@ small.t-pulse-counts {
   border-radius: 6px;
   color: var(--muted);
 }
-.t-project-search button:hover {
+.t-list-search button:hover {
   background: var(--hover-bg);
   color: var(--ink);
 }
@@ -3982,7 +4142,7 @@ button.t-project-main {
   .t-project-tools {
     width: 100%;
   }
-  .t-project-search {
+  .t-list-search {
     width: auto;
     min-width: 0;
     flex: 1;

@@ -2471,6 +2471,28 @@ export const iconCatalog = {
     "sourceUrl": "https://github.com/iconify/icon-sets/blob/master/json/solar.json",
     "modified": false
   },
+  "upload-minimalistic": {
+    "label": "上传资料",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "资料库上传入口",
+        "group": "教师资料库",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "upload-minimalistic-linear.svg"
+    },
+    "source": "Solar",
+    "author": "480 Design",
+    "license": "CC-BY-4.0",
+    "sourceUrl": "https://github.com/iconify/icon-sets/blob/master/json/solar.json",
+    "modified": true,
+    "notes": "2026-11-28 衍生图形：保留 download-minimalistic 的底部托盘与 1.5px 圆润线条，箭头翻转为向上，与本地上传的语义配对。"
+  },
   "laptop": {
     "label": "本机登录状态",
     "tone": "neutral",

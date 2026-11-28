@@ -1,10 +1,10 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { CourseTiles, HomeSectionHeading, HomeStatus } from '@xunjie/ui/home'
-import { Button, ConfirmationDialog, SelectField } from '@xunjie/ui/foundation'
+import { Button, ConfirmationDialog, SelectField, type SelectChoice } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
-import { SettingsStatus } from '@xunjie/ui/settings'
+import { Field, SettingsStatus } from '@xunjie/ui/settings'
 import { ProductShell } from '../components/ProductShell'
 import { Icon } from '../icons'
 import { AnimatedSendIcon, SEND_MOTION_DURATION } from './AnimatedSendIcon'
@@ -769,14 +769,151 @@ function materialIcon(mediaType: string) {
   return 'file-text' as const
 }
 
-/** Read-only library of the files fixed in each task's newest published release. */
+/** 资料库里的本机行：与本机拖入的文件共存，刷新后仍只展示学校发布版本。 */
+type LibraryMaterial = CourseMaterialEntry & { local?: boolean; file?: File }
+
+const UPLOAD_GENERAL_LABEL = '课程通用材料'
+const UPLOAD_GENERAL_VALUE = '__course_general__'
+const UPLOAD_FILE_LIMIT = 50 * 1024 * 1024
+const UPLOAD_FILE_LIMIT_TEXT = '50 MB'
+
+function nextFrame(callback: () => void) {
+  return typeof window.requestAnimationFrame === 'function' ? window.requestAnimationFrame(callback) : window.setTimeout(callback, 0)
+}
+
+const FILE_MEDIA_TYPES: Record<string, string> = {
+  md: 'text/markdown', markdown: 'text/markdown', txt: 'text/plain', csv: 'text/csv', json: 'application/json',
+  pdf: 'application/pdf', ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
+  zip: 'application/zip', mp4: 'video/mp4', mov: 'video/quicktime', mp3: 'audio/mpeg', wav: 'audio/wav', html: 'text/html',
+}
+
+function fileMediaType(file: File) {
+  const extension = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : ''
+  return file.type || FILE_MEDIA_TYPES[extension] || 'application/octet-stream'
+}
+
+/**
+ * 资料库上传：沿用模型配置弹窗的壳与表单，只保留投放区和归属选择。
+ * 第一项固定为课程通用材料（不指定任务），上传后落进课程通用组。
+ */
+function LibraryUploadPanel({ open, course, destination, onDestination, onFiles, onClose, notice }: {
+  open: boolean; course: TeacherCourse; destination: string | null
+  onDestination: (value: string | null) => void; onFiles: (files: File[]) => void; onClose: () => void; notice: string
+}) {
+  const [dragging, setDragging] = useState(false)
+  const dragDepth = useRef(0)
+  const zoneRef = useRef<HTMLButtonElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const destinationOptions: SelectChoice[] = [
+    { value: UPLOAD_GENERAL_VALUE, label: UPLOAD_GENERAL_LABEL, icon: <Icon name="folder-with-files" size={16} /> },
+    ...course.tasks.map((task, index) => ({
+      value: task.taskId, label: task.title, icon: <Icon name="task-design" size={16} />,
+      ...(index === 0 ? { dividerBefore: true } : {}),
+    })),
+  ]
+
+  useEffect(() => {
+    if (open) return
+    setDragging(false)
+    dragDepth.current = 0
+  }, [open])
+
+  const resetDrag = () => {
+    dragDepth.current = 0
+    setDragging(false)
+  }
+
+  return <Dialog.Root open={open} onOpenChange={next => { if (!next) onClose() }}>
+    <Dialog.Portal>
+      <Dialog.Overlay className="overlay pc-overlay" />
+      <Dialog.Content id="t-library-upload-panel" className="st-dialog t-upload-dialog" aria-describedby="t-upload-note"
+        onOpenAutoFocus={event => { event.preventDefault(); zoneRef.current?.focus({ preventScroll: true }) }}
+        onEscapeKeyDown={event => {
+          // 归属下拉自己处理 Esc；Radix 只在最外层关闭弹窗。
+          if (document.querySelector('.ui-select-popup:not([data-closed])')) event.preventDefault()
+        }}
+        onDragOver={event => { event.preventDefault() }}
+        onDrop={event => { event.preventDefault() }}>
+        <div className="st-dialog-head">
+          <Dialog.Title className="st-dialog-title">上传资料</Dialog.Title>
+          <Dialog.Close asChild>
+            <button type="button" className="pc-x" aria-label="关闭上传面板"><Icon name="close" size={18} /></button>
+          </Dialog.Close>
+        </div>
+        <div className="st-dialog-body t-upload-dialog-body">
+          <button ref={zoneRef} type="button" className={'t-upload-zone' + (dragging ? ' is-dragging' : '')}
+            aria-label="选择要上传的文件" aria-describedby="t-upload-zone-hint"
+            onClick={() => fileRef.current?.click()}
+            onDragEnter={event => {
+              if (!event.dataTransfer.types.includes('Files')) return
+              event.preventDefault(); dragDepth.current += 1; setDragging(true)
+            }}
+            onDragOver={event => {
+              if (!event.dataTransfer.types.includes('Files')) return
+              event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; if (!dragging) setDragging(true)
+            }}
+            onDragLeave={event => {
+              event.preventDefault()
+              dragDepth.current = Math.max(0, dragDepth.current - 1)
+              if (!dragDepth.current) setDragging(false)
+            }}
+            onDrop={event => {
+              event.preventDefault()
+              event.stopPropagation()
+              resetDrag()
+              const files = Array.from(event.dataTransfer.files)
+              if (files.length) onFiles(files)
+            }}>
+            <span className="t-upload-zone-icon" aria-hidden="true"><Icon name="upload-minimalistic" size={24} /></span>
+            <span className="t-upload-zone-title">{dragging ? '松开即可加入资料库' : '拖入文件，或点击选择'}</span>
+            <span className="t-upload-zone-hint" id="t-upload-zone-hint">单个文件不超过 {UPLOAD_FILE_LIMIT_TEXT}</span>
+          </button>
+          <input ref={fileRef} className="t-upload-input" type="file" multiple tabIndex={-1} hidden aria-hidden="true"
+            onChange={event => {
+              const files = Array.from(event.currentTarget.files ?? [])
+              event.currentTarget.value = ''
+              if (files.length) {
+                onFiles(files)
+                zoneRef.current?.focus({ preventScroll: true })
+              }
+            }} />
+          <Field label="归属任务">
+            <SelectField label="归属任务" value={destination ?? UPLOAD_GENERAL_VALUE} options={destinationOptions}
+              onChange={value => onDestination(value === UPLOAD_GENERAL_VALUE ? null : value)} />
+          </Field>
+          <p className="t-upload-status" role="status" aria-live="polite">
+            {notice && <><Icon name="check-circle" size={14} /><span>{notice}</span></>}
+          </p>
+        </div>
+        <div className="st-dialog-foot t-upload-dialog-foot">
+          <p className="t-upload-note" id="t-upload-note"><Icon name="info-circle" size={13} /><span>上传仅加入本机预览，不会同步到学校。</span></p>
+          <Dialog.Close asChild><button type="button" className="primary">完成</button></Dialog.Close>
+        </div>
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>
+}
+
+/** 课程资料库：学校发布版本的只读资料，叠加本机预览中拖入的文件。 */
 function LibraryPane({ course, namespace, spaceKey }: { course: TeacherCourse; namespace: string; spaceKey: string }) {
   const [entries, setEntries] = useState<CourseMaterialEntry[] | null>(null)
+  const [localEntries, setLocalEntries] = useState<LibraryMaterial[]>([])
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [taskFilter, setTaskFilter] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
   const [recentTasks, setRecentTasks] = useState<string[]>(() => readRecentTasks(course))
+  const [uploadOpen, setUploadOpen] = useState(false)
+  const [destination, setDestination] = useState<string | null>(null)
+  const [uploadNotice, setUploadNotice] = useState('')
+  const uploadTrigger = useRef<HTMLButtonElement | null>(null)
+  const toolbarUpload = useRef<HTMLButtonElement>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
   useEffect(() => {
     let cancelled = false
     let inFlight = false
@@ -803,18 +940,34 @@ function LibraryPane({ course, namespace, spaceKey }: { course: TeacherCourse; n
       document.removeEventListener('visibilitychange', onForeground)
     }
   }, [course, namespace, spaceKey, attempt])
+  useEffect(() => {
+    if (!uploadOpen) return
+    // 弹窗打开时拦住页面级投放，避免文件被浏览器当作导航目标。
+    const pageDrop = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes('Files')) event.preventDefault()
+    }
+    document.addEventListener('dragover', pageDrop)
+    document.addEventListener('drop', pageDrop)
+    return () => {
+      document.removeEventListener('dragover', pageDrop)
+      document.removeEventListener('drop', pageDrop)
+    }
+  }, [uploadOpen])
+  const allEntries = useMemo<LibraryMaterial[]>(() => [...localEntries, ...(entries ?? [])], [localEntries, entries])
   const groups = useMemo(() => {
-    const grouped = new Map<string, { taskId: string; taskTitle: string; publishedAt: string; items: CourseMaterialEntry[] }>()
-    for (const entry of entries ?? []) {
+    const grouped = new Map<string, { taskId: string; taskTitle: string; publishedAt: string; items: LibraryMaterial[] }>()
+    for (const entry of allEntries) {
       const group = grouped.get(entry.taskId) ?? { taskId: entry.taskId, taskTitle: entry.taskTitle, publishedAt: entry.publishedAt, items: [] }
       group.items.push(entry)
+      if ((entry.publishedAt ?? '') > (group.publishedAt ?? '')) group.publishedAt = entry.publishedAt
       grouped.set(entry.taskId, group)
     }
     return [...grouped.values()].sort((a, b) => (b.publishedAt ?? '').localeCompare(a.publishedAt ?? ''))
-  }, [entries])
-  const visibleGroups = taskFilter ? groups.filter(group => group.taskId === taskFilter) : groups
-  const visibleEntries = visibleGroups.flatMap(group => group.items)
-  const showTaskContext = !taskFilter && visibleGroups.length > 1
+  }, [allEntries])
+  const normalizedQuery = query.trim().toLocaleLowerCase()
+  const visibleEntries = allEntries.filter(entry => (!taskFilter || entry.taskId === taskFilter)
+    && (!normalizedQuery || `${entry.title} ${materialTypeText(entry.mediaType)}`.toLocaleLowerCase().includes(normalizedQuery)))
+  const showTaskContext = !taskFilter && groups.length > 1
   const chooseTask = (id: string | null) => {
     setTaskFilter(id)
     if (!id || recentTasks.includes(id)) return
@@ -823,8 +976,57 @@ function LibraryPane({ course, namespace, spaceKey }: { course: TeacherCourse; n
     rememberTask(course.courseId, next)
   }
   const loading = entries === null && !error
-  const download = async (entry: CourseMaterialEntry) => {
+  const openUpload = (event?: MouseEvent<HTMLButtonElement>) => {
+    uploadTrigger.current = event?.currentTarget ?? null
+    setDestination(taskFilter)
+    setUploadNotice('')
+    setUploadOpen(true)
+  }
+  const closeUpload = () => {
+    setUploadOpen(false)
+    const trigger = uploadTrigger.current?.isConnected ? uploadTrigger.current : toolbarUpload.current
+    nextFrame(() => trigger?.focus({ preventScroll: true }))
+  }
+  const uploadFiles = (files: File[]) => {
+    setUploadNotice('')
+    const target = destination ? course.tasks.find(task => task.taskId === destination) ?? null : null
+    const taskId = target?.taskId ?? ''
+    const taskTitle = target?.title ?? UPLOAD_GENERAL_LABEL
+    const accepted: LibraryMaterial[] = []
+    let oversized = 0
+    let empty = 0
+    files.forEach((file, index) => {
+      if (!file.size) { empty += 1; return }
+      if (file.size > UPLOAD_FILE_LIMIT) { oversized += 1; return }
+      accepted.push({ materialId: `local-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 7)}`,
+        title: file.name, mediaType: fileMediaType(file), byteLength: file.size, taskId, taskTitle,
+        releaseId: 'local-preview', publishedAt: new Date().toISOString(), local: true, file })
+    })
+    if (oversized || empty) {
+      const reasons = [oversized ? `${oversized} 份超过 ${UPLOAD_FILE_LIMIT_TEXT}` : '',
+        empty ? `${empty} 份为空文件` : ''].filter(Boolean)
+      toast.error(`未加入：${reasons.join('，')}。`)
+    }
+    if (!accepted.length) return
+    setLocalEntries(current => [...accepted, ...current])
+    if (taskId) chooseTask(taskId)
+    else setTaskFilter(null)
+    setQuery('')
+    setUploadNotice(`已加入「${taskTitle}」· ${accepted.length} 份资料`)
+  }
+  const download = async (entry: LibraryMaterial) => {
     if (busyId) return
+    if (entry.local && entry.file) {
+      const url = URL.createObjectURL(entry.file)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = entry.title
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 0)
+      return
+    }
     setBusyId(entry.materialId)
     try {
       const data = await readCourseMaterial(course.courseId, entry, namespace, spaceKey)
@@ -842,23 +1044,57 @@ function LibraryPane({ course, namespace, spaceKey }: { course: TeacherCourse; n
       toast.error(reason instanceof Error ? reason.message : '资料暂时无法读取。')
     } finally { setBusyId(null) }
   }
+  const clearEmptyFilters = () => {
+    if (normalizedQuery) {
+      setQuery('')
+      nextFrame(() => searchInput.current?.focus({ preventScroll: true }))
+    }
+    if (taskFilter) setTaskFilter(null)
+  }
+  const emptyFilterLabel = normalizedQuery && taskFilter ? '清除筛选' : normalizedQuery ? '清空搜索' : '查看全部资料'
   return <div className="t-library" aria-busy={loading || undefined}>
-    <TaskScopeBar tasks={course.tasks} recents={recentTasks} value={taskFilter} onSelect={chooseTask} />
+    <div className="t-library-toolbar">
+      <div className="t-library-scope">
+        <TaskScopeBar tasks={course.tasks} recents={recentTasks} value={taskFilter} onSelect={chooseTask} />
+      </div>
+      <div className="t-library-tools">
+        <div className="t-list-search">
+          <Icon name="minimalistic-magnifier" size={15} />
+          <input ref={searchInput} aria-label="搜索资料" placeholder="搜索资料" value={query}
+            onChange={event => setQuery(event.target.value)} />
+          {query && <button type="button" aria-label="清空资料搜索"
+            onClick={() => { setQuery(''); searchInput.current?.focus() }}><Icon name="close" size={13} /></button>}
+        </div>
+        <Button ref={toolbarUpload} type="button" variant="primary" className="t-library-upload-button"
+          aria-haspopup="dialog" aria-expanded={uploadOpen}
+          aria-controls={uploadOpen ? 't-library-upload-panel' : undefined} onClick={openUpload}>
+          <Icon name="upload-minimalistic" size={15} />上传资料
+        </Button>
+        <LibraryUploadPanel open={uploadOpen} course={course} destination={destination}
+          onDestination={value => { setDestination(value); setUploadNotice('') }} onFiles={uploadFiles}
+          onClose={closeUpload} notice={uploadNotice} />
+      </div>
+    </div>
     {loading && <p role="status" className="t-library-notice">正在读取课程资料…</p>}
     {error && <div role="alert" className="t-library-error">
       <p>{error}</p>
       <Button type="button" variant="outline" onClick={() => setAttempt(value => value + 1)}>重试</Button>
     </div>}
-    {entries && !entries.length && <div className="t-library-empty">
+    {!loading && !error && allEntries.length === 0 && <div className="t-library-empty">
       <span className="t-library-empty-icon" aria-hidden="true"><Icon name="folder-with-files" size={22} /></span>
-      <strong>这门课程还没有已发布的资料</strong>
-      <p>任务发布后，随版本固定的资料会出现在这里。</p>
+      <strong>这门课程还没有资料</strong>
+      <p>上传第一份资料，或等任务发布后随版本固定的资料出现在这里。</p>
+      <Button type="button" variant="outline" onClick={openUpload}
+        aria-haspopup="dialog" aria-expanded={uploadOpen}
+        aria-controls={uploadOpen ? 't-library-upload-panel' : undefined}>
+        <Icon name="upload-minimalistic" size={15} />上传资料
+      </Button>
     </div>}
-    {entries && entries.length > 0 && !visibleEntries.length && <div className="t-library-empty">
-      <span className="t-library-empty-icon" aria-hidden="true"><Icon name="folder-with-files" size={22} /></span>
-      <strong>这个任务还没有已发布资料</strong>
-      <p>换一个任务，或查看全部资料。</p>
-      <Button type="button" variant="outline" onClick={() => setTaskFilter(null)}>查看全部资料</Button>
+    {allEntries.length > 0 && !visibleEntries.length && <div className="t-library-empty">
+      <span className="t-library-empty-icon" aria-hidden="true"><Icon name={normalizedQuery ? 'folder-search' : 'folder-with-files'} size={22} /></span>
+      <strong>{normalizedQuery ? '没有匹配的资料' : '这个任务还没有资料'}</strong>
+      <p>{normalizedQuery ? `没有找到与“${query.trim()}”相关的资料。` : '换一个任务，或查看全部资料。'}</p>
+      <Button type="button" variant="outline" onClick={clearEmptyFilters}>{emptyFilterLabel}</Button>
     </div>}
     {visibleEntries.length > 0 && <div className="t-library-list">
       {visibleEntries.map(entry => <button key={entry.materialId} type="button" className="t-library-row"
@@ -867,6 +1103,7 @@ function LibraryPane({ course, namespace, spaceKey }: { course: TeacherCourse; n
         <span className="t-library-row-main">
           <strong>{entry.title}</strong>
           <small>
+            {entry.local && <span className="t-library-row-local" title="仅在本机预览中显示">本机</span>}
             {materialTypeText(entry.mediaType)} · {materialSizeText(entry.byteLength)}
             {showTaskContext && entry.taskTitle && <><span className="t-library-row-sep">·</span><span className="t-library-row-task">{entry.taskTitle}</span></>}
           </small>
@@ -1521,7 +1758,7 @@ function DesignPane({ course, projects, openId, onOpen, onProjects, onDiscuss }:
         </button>)}
       </div>
       <div className="t-project-tools">
-        <div className="t-project-search">
+        <div className="t-list-search">
           <Icon name="minimalistic-magnifier" size={15} />
           <input aria-label="搜索任务" placeholder="搜索任务" value={query} onChange={event => setQuery(event.target.value)} />
           {query && <button type="button" aria-label="清空任务搜索" onClick={() => setQuery('')}><Icon name="close" size={13} /></button>}
