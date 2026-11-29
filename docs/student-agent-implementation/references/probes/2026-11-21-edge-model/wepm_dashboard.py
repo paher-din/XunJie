@@ -13,8 +13,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import psutil
+import numpy as np
 from wepm_jobs import ModelGate, ProfileJobs
-from wepm_evidence import assemble_evidence, exact_lookup, select_candidates
+from wepm_evidence import assemble_evidence, exact_lookup, rank_candidates, select_candidates
 
 BASE = Path(r"D:\localmodel")
 VENV_PY = BASE / ".venv" / "Scripts" / "python.exe"
@@ -108,10 +109,18 @@ def resident_reader(proc):
         kind = message.get("type")
         if kind == "boot":
             RESIDENT["pid"] = message.get("pid")
+        elif kind == "loaded":
+            with PENDING_LOCK:
+                idle = not PENDING
+            try:
+                send_worker({"warmup": idle})
+            except (OSError, RuntimeError):
+                break
         elif kind == "ready":
             with LOCK:
                 RESIDENT.update(status="ready", load_seconds=message.get("load_seconds"),
                                 warmup_seconds=message.get("warmup_seconds"),
+                                warmup_mode=message.get("warmup_mode"),
                                 rss_mb=message.get("rss_mb") or 0.0, error=None)
             READY_EVENT.set()
             log(f"模型常驻就绪：加载 {message.get('load_seconds')}s，占用 {message.get('rss_mb')}MB")
@@ -151,7 +160,8 @@ def resident_start():
             text=True, encoding="utf-8", errors="replace", bufsize=1,
         )
         with LOCK:
-            RESIDENT.update(status="loading", pid=proc.pid, restarts=RESIDENT["restarts"] + 1, error=None)
+            RESIDENT.update(status="loading", pid=proc.pid, load_seconds=None, warmup_seconds=None, warmup_mode=None,
+                            restarts=RESIDENT["restarts"] + 1, error=None)
         CURRENT["proc"] = psutil.Process(proc.pid)
         CURRENT["stdin"] = proc.stdin
         threading.Thread(target=resident_reader, args=(proc,), daemon=True).start()
@@ -170,17 +180,21 @@ def send_worker(message):
 def resident_call(task, payload, timeout=300, *, on_delta=None, on_first_token=None, cancel_event=None, first_deadline=None):
     deadline = time.monotonic() + timeout
     resident_start()
-    while not READY_EVENT.wait(0.2):
-        if RESIDENT.get("error") or time.monotonic() >= min(deadline, first_deadline or deadline):
-            raise RuntimeError(f"模型加载失败：{RESIDENT.get('error') or '超时'}")
     with LOCK:
         REQUEST_SEQ[0] += 1
         request_id = f"r{REQUEST_SEQ[0]}"
     waiter = queue.Queue()
     with PENDING_LOCK:
         PENDING[request_id] = waiter
+    sent = False
     try:
+        while not READY_EVENT.wait(0.2):
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("任务已取消")
+            if not CURRENT.get("stdin") or RESIDENT.get("error") or time.monotonic() >= min(deadline, first_deadline or deadline):
+                raise RuntimeError(f"模型加载失败：{RESIDENT.get('error') or '超时'}")
         send_worker({**payload, "id": request_id, "task": task})
+        sent = True
         while True:
             if cancel_event is not None and cancel_event.is_set():
                 raise RuntimeError("任务已取消")
@@ -203,7 +217,7 @@ def resident_call(task, payload, timeout=300, *, on_delta=None, on_first_token=N
             else:
                 break
     except Exception:
-        if task == "generate" and CURRENT.get("stdin"):
+        if sent and task == "generate" and CURRENT.get("stdin"):
             send_worker({"task": "cancel", "id": request_id})
         raise
     finally:
@@ -272,7 +286,7 @@ def snapshot():
         "ready": readiness(),
         "resident": {"status": resident["status"], "pid": resident["pid"],
                      "load_seconds": resident["load_seconds"], "warmup_seconds": resident.get("warmup_seconds"), "rss_mb": resident["rss_mb"],
-                     "requests": resident["requests"], "threads": THREADS},
+                     "warmup_mode": resident.get("warmup_mode"), "requests": resident["requests"], "threads": THREADS},
         "agent": index,
     }
 
@@ -403,8 +417,13 @@ def agent_documents():
     return docs
 
 
-def cosine(a, b):
-    return sum(x * y for x, y in zip(a, b))
+def publish_index(items, built):
+    matrix = np.asarray([item["vector"] for item in items], dtype=np.float64)
+    for row, item in enumerate(items):
+        del item["vector"]
+        item["_row"] = row
+    with INDEX_LOCK:
+        INDEX.update(items=items, matrix=matrix, built=built, building=False, error=None)
 
 
 CATEGORY_HINTS = {
@@ -449,8 +468,7 @@ def build_agent_index(force=False):
         if not force and INDEX_FILE.is_file():
             cached = json.loads(INDEX_FILE.read_text(encoding="utf-8"))
             if cached.get("count") == len(docs) and cached.get("dim") == AGENT_DIM:
-                with INDEX_LOCK:
-                    INDEX.update(items=cached["items"], built=cached.get("built"), building=False, error=None)
+                publish_index(cached["items"], cached.get("built"))
                 log(f"复用索引 {len(docs)} 条")
                 return True
         resident_start()
@@ -468,8 +486,7 @@ def build_agent_index(force=False):
         INDEX_FILE.write_text(json.dumps({"count": len(items), "dim": AGENT_DIM, "built": built,
                                           "model": "WePocketModel1.0-4B-GGUF-q4", "items": items},
                                          ensure_ascii=False), encoding="utf-8")
-        with INDEX_LOCK:
-            INDEX.update(items=items, built=built, building=False, error=None)
+        publish_index(items, built)
         log(f"索引完成 {len(items)} 条，用时 {round(time.time()-started,1)}s")
         return True
     except Exception as exc:  # noqa: BLE001
@@ -485,26 +502,23 @@ def index_status():
                 "building": INDEX["building"], "error": INDEX["error"]}
 
 
-def retrieve(question, items, first_deadline, top_k=AGENT_TOP_K):
+def retrieve(question, items, matrix, first_deadline, top_k=AGENT_TOP_K):
+    embed_started = time.monotonic()
     query = resident_call("embed", {"prompt": question, "dims": [AGENT_DIM]}, first_deadline=first_deadline)
     ranked_at = time.monotonic()
-    qvec = query["embeddings"][str(AGENT_DIM)]
-    scored = [{**{k: v for k, v in item.items() if k != "vector"},
-               "score": round(cosine(qvec, item["vector"]), 4)} for item in items]
-    scored.sort(key=lambda item: item["score"], reverse=True)
+    query["embed_wall_seconds"] = ranked_at - embed_started
+    scored = rank_candidates(items, matrix, query["embeddings"][str(AGENT_DIM)], top_k)
     query["ranking_seconds"] = time.monotonic() - ranked_at
-    if not scored:
-        return [], query
-    cutoff = max(0.55, scored[0]["score"] * 0.85)
-    kept = [item for item in scored[:top_k] if item["score"] >= cutoff]
-    return kept or scored[:1], query
+    return scored, query
 
 
 def agent_ask(question, context=None, on_delta=None):
     started = time.monotonic()
+    MODEL_GATE.note_interaction()
     first_deadline = started + 60
     with INDEX_LOCK:
         items = INDEX["items"]
+        matrix = INDEX.get("matrix")
     if not items:
         raise RuntimeError("本地索引尚未就绪")
     candidates = select_candidates(question, items, context=context)
@@ -519,8 +533,9 @@ def agent_ask(question, context=None, on_delta=None):
                            "detail": "读取本地记录"}], "route": "lookup",
                 "total_seconds": round(time.monotonic() - started, 3)}
     with MODEL_GATE.foreground(timeout=max(0, first_deadline - scoped_at)):
+        admitted_at = time.monotonic()
         steps = []
-        evidence, query = retrieve(question, candidates, first_deadline)
+        evidence, query = retrieve(question, candidates, matrix, first_deadline)
         category = detect_category(question)
         evidence = filter_by_category(evidence, category)
         ledger_items = [item for item in evidence if item["kind"] == "ledger"]
@@ -534,15 +549,25 @@ def agent_ask(question, context=None, on_delta=None):
         steps.append({"name": "retrieve", "label": "本地记忆检索",
                       "seconds": round(scoped_at - started + query["ranking_seconds"], 3),
                       "detail": f"扫描 {len(candidates)} 条 · top-{len(evidence)} · 最高 {evidence[0]['score'] if evidence else 0}"})
+        pack_started = time.monotonic()
         prompt, evidence, _ = assemble_evidence(question, evidence, count_tokens=lambda s: count_tokens(s, first_deadline),
                                                            max_input_tokens=1024, check=check)
         if check and {i["id"] for i in ledger_items} != {i["id"] for i in evidence if i["kind"] == "ledger"}:
             check = None
             prompt, evidence, _ = assemble_evidence(question, evidence, count_tokens=lambda s: count_tokens(s, first_deadline),
                                                     max_input_tokens=1024)
+        dispatched = time.monotonic()
+        first_text = None
+        def forward(text):
+            nonlocal first_text
+            if first_text is None and text.strip():
+                first_text = time.monotonic()
+            if on_delta:
+                on_delta(text)
+
         generation = resident_call("generate", {"prompt": prompt, "max_input_tokens": 1024,
                                                 "max_new_tokens": AGENT_MAX_TOKENS, "stream": True},
-                                   on_delta=on_delta, first_deadline=first_deadline)
+                                   on_delta=forward, first_deadline=first_deadline)
         if generation.get("finish_reason") == "repetition":
             raise RuntimeError("模型输出重复，已停止本次回答")
         tokens = len(generation.get("token_ids") or [])
@@ -571,6 +596,11 @@ def agent_ask(question, context=None, on_delta=None):
             check["consistent"] = str(check["amount"]) in answer_text.replace(",", "").replace("，", "")
         return {"ok": True, "question": question,
                 "answer": answer_text,
+                "timings": {"scope_s": scoped_at-started, "queue_s": admitted_at-scoped_at,
+                            "embed_wall_s": query["embed_wall_seconds"], "rank_s": query["ranking_seconds"],
+                            "pack_s": dispatched-pack_started,
+                            "dispatch_to_text_s": first_text-dispatched if first_text else None,
+                            "service_to_text_s": first_text-started if first_text else None},
                 "check": check, "category": category,
                 "evidence": evidence, "steps": steps,
                 "total_seconds": round(time.monotonic() - started, 2), "route": "model",
@@ -669,7 +699,8 @@ class Handler(BaseHTTPRequestHandler):
                 if path.endswith("/cancel"):
                     self._json(PROFILE_JOBS.cancel(body["id"]))
                 else:
-                    self._json(PROFILE_JOBS.submit(body.get("records")), 202)
+                    self._json(PROFILE_JOBS.submit(body.get("records"), scope=body.get("scope"),
+                                                   reviewed_job_id=body.get("reviewed_job_id")), 202)
             except (TypeError, ValueError) as exc:
                 self._json({"error": str(exc)}, 400)
             except KeyError:
@@ -695,6 +726,7 @@ class Handler(BaseHTTPRequestHandler):
             if "application/x-ndjson" in self.headers.get("Accept", ""):
                 self.send_response(200)
                 self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+                self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Connection", "close")
                 self.end_headers()

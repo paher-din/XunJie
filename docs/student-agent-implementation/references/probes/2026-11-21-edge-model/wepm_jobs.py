@@ -3,6 +3,7 @@ from collections import deque
 from contextlib import contextmanager
 from copy import deepcopy
 import json
+from hashlib import sha256
 from threading import Condition, Event, Lock, Thread, Timer
 from time import monotonic
 from uuid import uuid4
@@ -16,6 +17,15 @@ class ModelGate:
         self._foreground = deque()
         self._background = deque()
         self._busy = False
+        self._last_interaction = float("-inf")
+
+    def note_interaction(self):
+        with self._condition:
+            self._last_interaction = monotonic()
+
+    def recently_active(self):
+        with self._condition:
+            return monotonic() - self._last_interaction < 15
 
     def foreground(self, timeout=None):
         return self._admit(self._foreground, timeout=timeout)
@@ -113,9 +123,17 @@ class ProfileJobs:
         self.retention = retention
         self._lock = Lock()
         self._jobs = {}
+        self._reviewable = {}
 
-    def submit(self, records):
-        if not isinstance(records, list) or not records or len(records) > 256:
+    def submit(self, records, *, scope=None, reviewed_job_id=None):
+        if scope is not None:
+            if not isinstance(scope, dict) or set(scope) != {"student_id", "activity_id"} or not all(
+                    isinstance(v, str) and v.strip() for v in scope.values()):
+                raise ValueError("复用画像需要学生编号和活动编号")
+            scope = (scope["student_id"].strip(), scope["activity_id"].strip())
+        if reviewed_job_id is not None and (scope is None or not isinstance(reviewed_job_id, str)):
+            raise ValueError("复用画像需要有效的复核任务和范围")
+        if not isinstance(records, list) or len(records) > 256 or (not records and reviewed_job_id is None):
             raise ValueError("每份画像需要 1 至 256 条学习证据")
         material = []
         seen = set()
@@ -127,29 +145,66 @@ class ProfileJobs:
                 raise ValueError("证据编号须非空且唯一")
             if not isinstance(text, str) or not text.strip():
                 raise ValueError("学习证据缺少正文")
-            material.append({"id": identifier, "text": text})
+            revision = row.get("revision", "")
+            if not isinstance(revision, str):
+                raise ValueError("证据版本需要使用文字标识")
+            digest = sha256(json.dumps([identifier, revision, text], ensure_ascii=False).encode("utf-8")).digest()
+            material.append({"id": identifier, "text": text, "signature": digest})
             seen.add(identifier)
-        batches = deque(material[i:i+self.batch_size] for i in range(0, len(material), self.batch_size))
         job_id = uuid4().hex
         cancelled = Event()
-        state = dict(id=job_id, status="queued", batches_completed=0, batches_total=len(batches),
-                     first_token_s=None, elapsed_s=0.0, observations=[], uncertainties=[], error=None)
         with self._lock:
+            prior = {}
+            if reviewed_job_id is not None:
+                previous = self._reviewable.get(reviewed_job_id)
+                if previous is None or previous[0] != scope:
+                    raise ValueError("复核任务不可用或学生、活动范围不匹配")
+                prior = previous[1]
+            batches = self._batches(material, prior)
+            state = dict(id=job_id, status="queued", batches_completed=0, batches_total=len(batches),
+                         reused_batches=0, first_token_s=None, elapsed_s=0.0, observations=[], uncertainties=[],
+                         input_tokens=0, output_tokens=0, generation_s=0.0, error=None)
             if len(self._jobs) >= self.retention:
                 oldest = next((key for key, entry in self._jobs.items()
                                if entry[0]["status"] not in {"queued", "running"}), None)
                 if oldest is None:
                     raise RuntimeError("画像队列已满")
                 del self._jobs[oldest]
+                self._reviewable.pop(oldest, None)
             started = monotonic()
             self._jobs[job_id] = (state, cancelled, started)
             snapshot = deepcopy(state)
         timer = Timer(self.first_token_timeout, self._expire, args=(state, started, cancelled))
         timer.daemon = True
         timer.start()
-        Thread(target=self._run, args=(state, started, cancelled, timer, batches),
+        Thread(target=self._run, args=(state, started, cancelled, timer, batches, scope, prior),
                daemon=True, name="wepm-profile").start()
         return snapshot
+
+    def _batches(self, material, prior):
+        # Keep complete reviewed batches intact even if a preceding record was removed.
+        signatures = [row["signature"] for row in material]
+        by_first = {key[0]: key for key in prior}
+        matches = {}
+        for pos, signature in enumerate(signatures):
+            key = by_first.get(signature)
+            if key and tuple(signatures[pos:pos+len(key)]) == key:
+                matches[pos] = len(key)
+        batches = deque()
+        pos = 0
+        short_first = self.gate.recently_active()
+        while pos < len(material):
+            size = matches.get(pos)
+            if size is None:
+                size = min(self.batch_size, len(material) - pos)
+                size = next((i for i in range(1, size) if pos+i in matches), size)
+                if pos == 0 and short_first and size > 1:
+                    batches.append(material[:1])
+                    pos += 1
+                    size -= 1
+            batches.append(material[pos:pos+size])
+            pos += size
+        return batches
 
     def get(self, job_id):
         with self._lock:
@@ -177,7 +232,22 @@ class ProfileJobs:
             state.update(status="failed", elapsed_s=monotonic() - started, error="画像首 token 等待超时")
         self.gate.wake()
 
-    def _run(self, state, started, cancelled, timer, batches):
+    def _generate_batch(self, batch, state, first_token, cancelled):
+        prompt = _profile_prompt(batch)
+        with self.gate.background(cancelled):
+            with self._lock:
+                if cancelled.is_set():
+                    raise InterruptedError("画像已停止")
+                state["status"] = "running"
+            tokens = self.count_tokens(prompt)
+        if tokens > self.max_input_tokens:
+            if len(batch) == 1:
+                raise ValueError("单条证据超出画像输入预算，请选取较短的原文")
+            return None
+        with self.gate.background(cancelled):
+            return self.generate(prompt, self.max_new_tokens, first_token, cancelled)
+
+    def _run(self, state, started, cancelled, timer, batches, scope, prior):
         def first_token():
             elapsed = monotonic() - started
             if elapsed > self.first_token_timeout:
@@ -189,41 +259,45 @@ class ProfileJobs:
 
         observations = []
         uncertainties = []
+        reviewed_batches = {}
         try:
             while batches:
                 batch = batches.popleft()
-                prompt = _profile_prompt(batch)
-                with self.gate.background(cancelled):
-                    with self._lock:
-                        if cancelled.is_set():
-                            return
-                        state["status"] = "running"
-                    tokens = self.count_tokens(prompt)
-                if tokens > self.max_input_tokens:
-                    if len(batch) == 1:
-                        raise ValueError("单条证据超出画像输入预算，请选取较短的原文")
-                    # Move whole records between batches, preserving their order and citations.
-                    split = len(batch) // 2
-                    batches.extendleft((batch[split:], batch[:split]))
-                    with self._lock:
-                        if cancelled.is_set():
-                            return
-                        state["batches_total"] += 1
-                    continue
-                with self.gate.background(cancelled):
-                    result = self.generate(prompt, self.max_new_tokens, first_token, cancelled)
-                items, question = _read_draft(result, batch)
+                signature = tuple(row["signature"] for row in batch)
+                result = None
+                if signature in prior:
+                    items, question = prior[signature]
+                else:
+                    result = self._generate_batch(batch, state, first_token, cancelled)
+                    if result is None:
+                        split = len(batch) // 2
+                        batches.extendleft((batch[split:], batch[:split]))
+                        with self._lock:
+                            if cancelled.is_set():
+                                return
+                            state["batches_total"] += 1
+                        continue
+                    items, question = _read_draft(result, batch)
+                reviewed_batches[signature] = (items, question)
                 observations.extend(items)
                 if question not in uncertainties:
                     uncertainties.append(question)
                 with self._lock:
                     if cancelled.is_set():
                         return
-                    if state["first_token_s"] is None:
-                        raise ValueError("模型缺少首 token 事件")
+                    if result is None:
+                        state["reused_batches"] += 1
+                    else:
+                        if state["first_token_s"] is None:
+                            raise ValueError("模型缺少首 token 事件")
+                        state["input_tokens"] += result.get("input", {}).get("input_tokens", 0)
+                        state["output_tokens"] += len(result.get("token_ids", ()))
+                        state["generation_s"] += result.get("seconds", 0.0)
                     state["batches_completed"] += 1
             with self._lock:
                 if not cancelled.is_set():
+                    if scope is not None:
+                        self._reviewable[state["id"]] = (scope, reviewed_batches)
                     state.update(status="completed", observations=observations, uncertainties=uncertainties,
                                  elapsed_s=monotonic() - started)
         except Exception as exc:

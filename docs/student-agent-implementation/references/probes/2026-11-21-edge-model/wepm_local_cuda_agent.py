@@ -65,14 +65,18 @@ def resident(model_root, min_free_gib):
         if model.device.type != "cuda" or model.dtype != torch.bfloat16:
             raise RuntimeError("Expected the local CUDA BF16 model")
         loaded = time.monotonic()
-        # Run a real prefill before announcing readiness to the controller.
-        model.generate([{"type": "text", "text": "你好"}], max_new_tokens=1)
-        torch.cuda.synchronize(model.device)
+        emit({"type": "loaded"})
+        idle = json.loads(sys.stdin.readline())["warmup"]
+        warm_started = time.monotonic()
+        if idle:
+            model.generate([{"type": "text", "text": "你好"}], max_new_tokens=1)
+            torch.cuda.synchronize(model.device)
     except Exception as exc:
         emit({"type": "fatal", "error": str(exc)})
         return
     emit({"type": "ready", "load_seconds": round(loaded - started, 2),
-          "warmup_seconds": round(time.monotonic() - loaded, 2),
+          "warmup_seconds": round(time.monotonic() - warm_started, 2) if idle else 0,
+          "warmup_mode": "idle" if idle else "request",
           "rss_mb": round(psutil.Process().memory_info().rss / 2**20, 1),
           "threads": threads, "device": str(model.device), "dtype": str(model.dtype)})
 

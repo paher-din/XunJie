@@ -33,6 +33,50 @@ def finished(jobs, key):
 
 
 class ProfileJobsTest(unittest.TestCase):
+    def test_review_reuses_only_intact_batches_within_scope(self):
+        rows = records(6)
+        scope = {"student_id": "s", "activity_id": "a"}
+        calls = []
+        def generate(prompt, *args):
+            calls.append(prompt)
+            return natural(prompt, *args)
+        jobs = ProfileJobs(ModelGate(), generate, lambda _: 80)
+        def run(material, reviewed=None):
+            return finished(jobs, jobs.submit(material, scope=scope, reviewed_job_id=reviewed)["id"])
+        base = run(rows)
+        self.assertEqual(len(calls), 2)
+        with self.assertRaises(ValueError):
+            jobs.submit(rows, scope=dict(scope, student_id="different"), reviewed_job_id=base["id"])
+        with self.assertRaises(ValueError):
+            jobs.submit(rows, scope=dict(scope, activity_id="different"), reviewed_job_id=base["id"])
+        same = run(rows, base["id"])
+        self.assertEqual(same["observations"], base["observations"])
+        self.assertEqual(same["uncertainties"], base["uncertainties"])
+        self.assertEqual(same["reused_batches"], 2)
+        self.assertIsNone(same["first_token_s"])
+        self.assertEqual(len(calls), 2)
+        revised = run([dict(rows[1], revision="V2"), *rows[2:]], same["id"])
+        self.assertEqual(revised["reused_batches"], 1)
+        self.assertEqual(len(calls), 3)
+        self.assertNotIn(rows[0]["id"], [item["source"] for item in revised["observations"]])
+        version_only = run([dict(rows[1], revision="V3"), *rows[2:]], revised["id"])
+        self.assertEqual(version_only["reused_batches"], 1)
+        self.assertEqual(len(calls), 4)
+        withdrawn = run([], version_only["id"])
+        self.assertEqual((withdrawn["observations"], withdrawn["uncertainties"], len(calls)), ([], [], 4))
+        fresh = run(rows)
+        self.assertEqual((fresh["reused_batches"], len(calls)), (0, 6))
+
+    def test_recent_chat_shortens_only_first_batch_of_fresh_profile(self):
+        gate = ModelGate()
+        gate.note_interaction()
+        jobs = ProfileJobs(gate, natural, lambda _: 80)
+        material = records(9)
+        self.assertEqual([len(b) for b in jobs._batches([dict(r, signature=r["id"]) for r in material], {})],
+                         [1, 2, 3, 3])
+        result = finished(jobs, jobs.submit(material)["id"])
+        self.assertEqual((result["status"], result["batches_completed"]), ("completed", 4))
+
     def test_waiting_chat_runs_before_next_profile_batch(self):
         gate = ModelGate()
         entered, release = Event(), Event()

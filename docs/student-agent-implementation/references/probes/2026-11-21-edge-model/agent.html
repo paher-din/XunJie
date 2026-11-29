@@ -177,8 +177,11 @@
     <button data-q="四位 ALU 进位作业批次 B07 的练习组 V2 有实际运行记录吗？只查 B07。">查 B07 实测</button>
   </div>
   <details id="profile"><summary>后台画像草稿</summary>
-    <label for="profileRecords">填写同一学生、本次活动有效的学习记录。每行一条，格式为「来源编号 | 记录」。</label>
+    <label for="profileRecords">填写同一学生、本次活动的全部有效记录。每行一条，格式为「来源编号 | 记录」。有版本号时请写入来源编号。</label>
     <textarea id="profileRecords" rows="3"></textarea>
+    <label>学生编号（选填）<input id="profileStudent"></label>
+    <label>活动编号（选填）<input id="profileActivity"></label>
+    <label><input type="checkbox" id="profileReview" disabled>已复核上次草稿，复用未变的证据批次</label>
     <button type="button" id="profileStart">生成草稿</button>
     <button type="button" id="profileCancel" disabled>取消画像</button>
     <output id="profileResult" aria-live="polite"></output>
@@ -398,6 +401,17 @@ const profileStart = document.getElementById('profileStart');
 const profileCancel = document.getElementById('profileCancel');
 const profileResult = document.getElementById('profileResult');
 let profileId;
+const studentField = document.getElementById('profileStudent');
+const activityField = document.getElementById('profileActivity');
+const review = document.getElementById('profileReview');
+let lastScopedJob;
+function scopeEdited() {
+  review.checked = false;
+  review.disabled = !lastScopedJob || lastScopedJob.student_id !== studentField.value.trim()
+    || lastScopedJob.activity_id !== activityField.value.trim();
+}
+studentField.addEventListener('input', scopeEdited);
+activityField.addEventListener('input', scopeEdited);
 async function profileRequest(path, body) {
   const response = await fetch(path, body ? {method:'POST', headers:{'Content-Type':'application/json'},
     body:JSON.stringify(body)} : {cache:'no-store'});
@@ -413,7 +427,12 @@ profileStart.addEventListener('click', async () => {
       if (split <= 0) throw new Error('每行需要填写来源编号和记录，用 | 分隔');
       return {id:line.slice(0,split).trim(), text:line.slice(split+1).trim()};
     });
-    let job = await profileRequest('/api/agent/profile', {records});
+    const scope = {student_id:studentField.value.trim(), activity_id:activityField.value.trim()};
+    const scoped = Boolean(scope.student_id || scope.activity_id);
+    const body = {records};
+    if (scoped) body.scope = scope;
+    if (review.checked && !review.disabled) body.reviewed_job_id = lastScopedJob.id;
+    let job = await profileRequest('/api/agent/profile', body);
     profileId = job.id;
     profileCancel.disabled = false;
     while (['queued','running'].includes(job.status)) {
@@ -422,8 +441,11 @@ profileStart.addEventListener('click', async () => {
       job = await profileRequest('/api/agent/profile?id=' + encodeURIComponent(profileId));
     }
     if (job.status === 'completed') {
-      profileResult.textContent = ['待复核', ...job.observations.map(item => '[' + item.source + '] ' + item.text),
-        ...job.uncertainties.map(text => '待核实 · ' + text)].join('\n');
+      lastScopedJob = scoped ? {...scope, id:job.id} : null;
+      scopeEdited();
+      profileResult.textContent = [job.batches_total ? '待复核' : '当前已无有效记录', ...job.observations.map(item => '[' + item.source + '] ' + item.text),
+        ...job.uncertainties.map(text => '待核实 · ' + text),
+        ...(job.reused_batches ? ['复用已复核批次 ' + job.reused_batches + ' 批'] : [])].join('\n');
     } else profileResult.textContent = job.error || '画像任务已取消';
   } catch (error) { profileResult.textContent = error.message; }
   finally { profileStart.disabled = false; profileCancel.disabled = true; profileId = null; }

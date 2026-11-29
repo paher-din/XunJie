@@ -1,6 +1,8 @@
 """Select local assistant evidence before ranking and fit the final generation prompt."""
 import re
 
+import numpy as np
+
 
 RECEIPT_ID = re.compile(r"(?<![A-Z0-9_-])[RI]-[A-Z0-9]+(?:-[A-Z0-9]+)*(?![A-Z0-9_-])", re.I)
 REVISION = re.compile(r"(?<![A-Z0-9])V\d+(?![A-Z0-9])", re.I)
@@ -93,7 +95,24 @@ def select_candidates(question, items, *, context=None):
 
 
 def _visible(item):
-    return {k: v for k, v in item.items() if k not in ("vector", "content")}
+    return {k: v for k, v in item.items() if k not in ("vector", "content", "_row")}
+
+
+def rank_candidates(items, matrix, query_vector, top_k):
+    if not items:
+        return []
+    rows = [item["_row"] for item in items]
+    vector = np.asarray(query_vector, dtype=np.float64)
+    if len(rows) < len(matrix) // 4:
+        scores = np.einsum("ij,j->i", matrix[rows], vector)
+    else:
+        scores = np.einsum("ij,j->i", matrix, vector)[rows]
+    # Keep legacy four-decimal scores and input order for ties.
+    ranked = sorted(zip(items, (round(float(s), 4) for s in scores)), key=lambda pair: pair[1], reverse=True)
+    cutoff = max(0.55, ranked[0][1] * 0.85)
+    kept = [dict(item, score=score) for item, score in ranked[:top_k] if score >= cutoff]
+    item, score = ranked[0]
+    return kept or [dict(item, score=score)]
 
 
 def exact_lookup(question, candidates):
@@ -154,14 +173,31 @@ def assemble_evidence(question, ranked_items, *, count_tokens, max_input_tokens=
     """Fit whole ranked records to a deployed tokenizer's full chat-template token count."""
     selected, seen = [], set()
     ranked_items = list(ranked_items)
+    def record_key(item):
+        meta = _meta(item)
+        return (meta.get("student_id"), meta.get("activity_id"), meta.get("scope"), meta.get("revision"),
+                (meta.get("source_id") if _is_receipt(item) else None) or item["id"])
+
+    # The common case fits in a single tokenizer call including the chat template.
+    for item in ranked_items:
+        key = record_key(item)
+        if key not in seen:
+            selected.append(_visible(item))
+            seen.add(key)
+            if len(selected) == 3 and not check:
+                break
+    if selected and (not check or sum(item["kind"] == "ledger" for item in selected) == check["count"]):
+        full = _prompt(question, selected, check)
+        count = count_tokens(full)
+        if count <= max_input_tokens:
+            return full, selected, count
+    selected, seen = [], set()
     prompt = _prompt(question, selected, check)
     count = count_tokens(prompt)
     if count > max_input_tokens:
         raise ValueError("问题和提示已超过输入预算，请选取需要回答的片段。")
     for item in ranked_items:
-        meta = _meta(item)
-        key = (meta.get("student_id"), meta.get("activity_id"), meta.get("scope"), meta.get("revision"),
-               (meta.get("source_id") if _is_receipt(item) else None) or item["id"])
+        key = record_key(item)
         if key in seen:
             continue
         record = _visible(item)

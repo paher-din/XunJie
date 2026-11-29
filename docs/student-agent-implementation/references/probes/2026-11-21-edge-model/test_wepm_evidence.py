@@ -1,7 +1,8 @@
 """Regression checks for local source selection and whole-prompt admission."""
 import unittest
 
-from wepm_evidence import assemble_evidence, exact_lookup, select_candidates
+import numpy as np
+from wepm_evidence import assemble_evidence, exact_lookup, rank_candidates, select_candidates
 
 
 def receipt(identifier, *, student=None, activity="activity-1", version="V2", scope="练习组",
@@ -19,6 +20,15 @@ def receipt(identifier, *, student=None, activity="activity-1", version="V2", sc
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_vector_ranking_preserves_scope_rounding_ties_and_fallback(self):
+        matrix = np.array([[1.0, 0], [.900039, 0], [.900045, 0], [.2, 0]] + [[0, 1]] * 12)
+        items = [{"_row": row} for row in [2, 1, 3]]
+        for candidates in (items, [*items, {"_row": 7}]):
+            ranked = rank_candidates(candidates, matrix, [1, 0], 6)
+            self.assertEqual([(r["_row"], r["score"]) for r in ranked], [(2, .9), (1, .9)])
+        self.assertEqual(rank_candidates(items[2:], matrix, [1, 0], 6), [{"_row": 3, "score": .2}])
+        self.assertEqual(rank_candidates([], matrix, [1, 0], 6), [])
+
     def test_context_constrains_same_id_before_ranking(self):
         a = receipt("R-K43-B02", student="a")
         b = receipt("R-K43-B02", student="b")
@@ -79,6 +89,18 @@ class EvidenceTests(unittest.TestCase):
             assemble_evidence("请解释", [small], max_input_tokens=exact_size - 1, **args)
         with self.assertRaises(ValueError):
             assemble_evidence("不可截掉的学生原话", [], max_input_tokens=5, **args)
+
+    def test_fitting_prompt_counts_once_and_hides_index_rows(self):
+        items = [dict(receipt(f"R-K43-B0{i}"), _row=i) for i in range(1, 5)]
+        measured = []
+        def count(text):
+            measured.append(text)
+            return len(text) + 8
+        prompt, selected, size = assemble_evidence("解释", items, count_tokens=count)
+        self.assertEqual(measured, [prompt])
+        self.assertEqual(size, len(prompt) + 8)
+        self.assertEqual([row["id"] for row in selected], [row["id"] for row in items[:3]])
+        self.assertTrue(all("_row" not in row for row in selected))
 
 
 if __name__ == "__main__":
