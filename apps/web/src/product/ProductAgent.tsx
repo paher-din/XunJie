@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { AgentEmptyState, ChatViewport, Markdown, UserMessage } from '@xunjie/ui/chat'
 import { Button } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
-import { teacherChatInputContextSchema } from '@xunjie/contracts/teacher-agent'
+import { teacherChatInputContextSchema, teacherSkillSelections } from '@xunjie/contracts/teacher-agent'
 import type { AgentSession } from '@xunjie/contracts/agent-sessions'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { agentInputReceiptSchema, type AgentInput } from '@xunjie/contracts/agent-runtime'
@@ -125,12 +125,13 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const clearTeacherDraft = async (input: Pick<AgentInput, 'text' | 'context'>) => {
     const current = composer.latest()
     const target = current.teacherTarget
-    const skill = skills.selected[0]
     const context = teacherChatInputContextSchema.safeParse(input.context)
     if (!context.success || current.text !== input.text
       || target?.releaseId !== context.data.teacherTarget?.releaseId) return
-    if (skill?.skillId === context.data.teacherSkill?.skillId && skill?.version === context.data.teacherSkill?.version)
-      skills.choose([])
+    const sent = teacherSkillSelections(context.data)
+    // 这条消息已经带走了当时选中的 Skills：草稿里还留着同一组才清空，之后又加了技能就保留。
+    if (sent.length && skills.selected.length && skills.selected.every(item =>
+      sent.some(other => other.skillId === item.skillId && other.version === item.version))) skills.choose([])
     await composer.clearIfMatches(input.text)
   }
   const controller = useAgentSession(client, sessionId, writable, viewActive,
@@ -285,7 +286,10 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
             clientScope: client.scope, turnId: value.receipt.turnId })
           skills.choose([])
         }
-        if (teacher && original?.input.context.teacherSkill) skills.choose([])
+        if (teacher) {
+          const sentContext = teacherChatInputContextSchema.safeParse(original.input.context)
+          if (sentContext.success && teacherSkillSelections(sentContext.data).length) skills.choose([])
+        }
         const nextDraft = composer.latest()
         const retained = nextDraft.text && nextDraft.text !== original.input.text
           ? protectSessionDraft(client.scope, value.session.sessionId, 'composer', nextDraft) : Promise.resolve()
@@ -366,7 +370,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       const target = teacher && composer.value.teacherTarget
       const context = teacher ? teacherChatInputContextSchema.parse({
         ...(target ? { teacherTarget: { kind: target.kind, taskId: target.taskId, releaseId: target.releaseId } } : {}),
-        ...(selectedSkills[0] ? { teacherSkill: selectedSkills[0] } : {}),
+        ...(selectedSkills.length ? { teacherSkills: selectedSkills } : {}),
       }) : { skills: selectedSkills, ...(images.length ? { messageImages: images } : {}), materials: uploads.filter(item => !excluded.includes(item.key)).map(item => ({ kind: item.kind === 'pdf' ? 'pdf' : 'personal-material',
         scope: { kind: 'session', sessionId }, objectId: item.input.documentId ?? item.input.materialId, requestId: item.input.requestId })),
         ...(experiment ? { experimentReferences: [{ activityId: experiment.activityId, requestId: experiment.requestId,
@@ -586,7 +590,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         onSend={send} canSend={composer.ready && !!text.trim() && !busy && !pending && writable && canUseModel && !picker.blocked && !needsImageModel && !uploads.some(item => !excluded.includes(item.key) && !item.confirmed)}
         submitting={busy || !writable} busy={controls.active && (!!teacher || !hasDraft)} onStop={controls.stop}
         onResume={controls.canResume && !hasDraft && canUseModel ? controls.resume : undefined} actionDisabled={controls.disabled} resumeLabel="继续生成"
-        files={files} pasteImages={!teacher} skills={skills} allowFiles={!teacher} singleSkill={!!teacher}
+        files={files} pasteImages={!teacher} skills={skills} allowFiles={!teacher}
         textareaProps={teacher ? { 'aria-label': '向教师 Agent 提问' } : undefined} selection={selection} modelLocked={controller.active} readOnly={!writable}
         onModelSettings={onSettings} contextUsage={controller.conversation?.contextUsage} />}
     </ProductComposerDock>

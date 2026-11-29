@@ -1,9 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type ComponentPropsWithoutRef, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent as ReactChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type SyntheticEvent as ReactSyntheticEvent, type ComponentPropsWithoutRef, type RefObject } from 'react'
+import { ChatComposerTokenElement } from '@astryxdesign/core/Chat'
 import { Icon } from '../icons'
 import { PromptModelPicker, type PromptModelOption } from './PromptModelPicker'
 export type { PromptModelOption } from './PromptModelPicker'
 import { AttachmentTile, type PromptAttachment, type TileRect } from './AttachmentTile'
-import { PromptAdditions, PromptContextChips, type PromptAdditionsProps, type PromptContextItem } from './PromptAdditions'
+import { PromptAdditions, type PromptAdditionsProps, type PromptContextItem } from './PromptAdditions'
+import {
+  buildPromptTokens, insertPromptToken, parsePromptTokens, plainCaretFromVisible,
+  removePromptToken, resizePromptToken,
+} from './promptTokens'
 
 export interface PromptInputProps<Effort extends string = string> {
   value: string
@@ -21,10 +26,12 @@ export interface PromptInputProps<Effort extends string = string> {
   inputRef?: RefObject<HTMLTextAreaElement | null>
   textareaProps?: Pick<ComponentPropsWithoutRef<'textarea'>,
     'aria-label' | 'role' | 'aria-expanded' | 'aria-controls' | 'aria-activedescendant' | 'aria-haspopup'
-    | 'disabled' | 'readOnly' | 'maxLength' | 'onFocus' | 'onBlur' | 'onSelect' | 'onKeyDown' | 'onPaste' | 'onCompositionStart' | 'onCompositionEnd'>
+    | 'disabled' | 'readOnly' | 'maxLength' | 'onFocus' | 'onBlur' | 'onSelect' | 'onKeyDown' | 'onPaste' | 'onCompositionStart' | 'onCompositionEnd' | 'onScroll'>
   sendLabel?: string
   additions?: Omit<PromptAdditionsProps, 'onFiles' | 'restoreFocus'>
   contextItems?: readonly PromptContextItem[]
+  /** 可见输入框里的选区换算成纯文本后的位置；内联技能标记占用可见字符但不属于纯文本。 */
+  onSelectionChange?: (start: number, end: number) => void
   attachments: readonly PromptAttachment[]
   /** 未接入附件的宿主可以移除入口和拖放行为。 */
   showAttachments?: boolean
@@ -52,7 +59,7 @@ export interface PromptInputProps<Effort extends string = string> {
 /** 完整受控输入 UI；不读取模型 store，不上传、读取文件或写入持久状态。 */
 export function PromptInput<Effort extends string = string>({ value, onChange, onSend, canSend, pasteImages = false,
   submitting = false, busy = false, onStop, onResume, resumeLabel = '继续生成', actionDisabled = false,
-  autoFocus, inputRef, textareaProps, sendLabel = '发送消息', additions, contextItems,
+  autoFocus, inputRef, textareaProps, sendLabel = '发送消息', additions, contextItems, onSelectionChange,
   attachments, showAttachments = true, onAddFiles, onRemoveAttachment,
   accept, attachmentTitle, model, models, onModelChange, onModelSettings, modelDisabled, effort, efforts,
   onEffortChange, effortDisabled, effortTitle, showEffort = true, status, contextIndicator }: PromptInputProps<Effort>) {
@@ -65,9 +72,45 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   const [attachHeight, setAttachHeight] = useState(0)
   const defaultTextareaRef = useRef<HTMLTextAreaElement>(null)
   const textareaRef = inputRef ?? defaultTextareaRef
+  const editorRef = useRef<HTMLDivElement>(null)
   /** 只用于量内容高度的同款隐藏框：量它不动可见输入框的布局。 */
   const measureRef = useRef<HTMLTextAreaElement>(null)
+  /** 和可见输入框同宽同字体的排版镜像，只用来读每个内联标记落在第几行第几列。 */
+  const mirrorRef = useRef<HTMLDivElement>(null)
+  const spaceRef = useRef<HTMLSpanElement>(null)
+  const chipRefs = useRef(new Map<number, HTMLElement>())
+  const markerRefs = useRef(new Map<number, HTMLElement>())
+  /**
+   * 内联标记的稳定序号：textarea 的纯文本里没有标签，只留一段不可见标记，
+   * 靠这个序号把标记和 contextItems 对上，用户从中间删掉一个也不会错位。
+   */
+  const tokenStore = useRef({
+    bySerial: new Map<number, { id: string; n: number }>(),
+    serialById: new Map<string, number>(),
+    next: 1,
+  })
+  const [text, setText] = useState(() => {
+    const store = tokenStore.current
+    const tokens = (contextItems ?? []).map(item => {
+      const serial = store.next++
+      store.bySerial.set(serial, { id: item.id, n: 16 })
+      store.serialById.set(item.id, serial)
+      return { serial, n: 16, offset: item.offset ?? 0 }
+    })
+    return buildPromptTokens(value, tokens)
+  })
+  const textRef = useRef(text)
+  textRef.current = text
+  const [chipPositions, setChipPositions] = useState<Record<number, { left: number; top: number; visible: boolean }>>({})
+  const [scrollTop, setScrollTop] = useState(0)
+  const [editorWidth, setEditorWidth] = useState(0)
+  const [editorHeight, setEditorHeight] = useState(0)
+  const pendingCaret = useRef<{ serial?: number; at?: number } | null>(null)
   const composing = useRef(false)
+  const parsedText = useMemo(() => parsePromptTokens(text), [text])
+  const tokens = parsedText.tokens
+  /** 一个空格（此处量的是不换行空格）的宽度：内联标签两侧各留这么宽的空隙。 */
+  const spaceSize = useRef(0)
   const fileRef = useRef<HTMLInputElement>(null)
   const effortRef = useRef<HTMLDivElement>(null)
   const attachRowRef = useRef<HTMLDivElement>(null)
@@ -148,17 +191,17 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
     el.style.overflowY = mirror.scrollHeight > next + 0.5 ? 'auto' : 'clip'
   }, [textareaRef])
 
-  useLayoutEffect(fitHeight, [fitHeight, value, contextItems?.length])
+  useLayoutEffect(fitHeight, [fitHeight, text, contextItems?.length])
 
   // Inline tokens and a resized workspace can change the text column without changing its value.
   useLayoutEffect(() => {
     const el = textareaRef.current
     if (!el) return
-    let width = el.clientWidth
+    let width = el.clientWidth, height = el.clientHeight
+    setEditorWidth(width); setEditorHeight(height)
     const observer = new ResizeObserver(() => {
-      if (el.clientWidth === width) return
-      width = el.clientWidth
-      fitHeight()
+      if (el.clientHeight !== height) { height = el.clientHeight; setEditorHeight(height) }
+      if (el.clientWidth !== width) { width = el.clientWidth; setEditorWidth(width); fitHeight() }
     })
     observer.observe(el)
     return () => observer.disconnect()
@@ -203,6 +246,230 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
       return Object.keys(next).length === Object.keys(previous).length ? previous : next
     })
   }, [attachments])
+
+  const contextById = useMemo(() => new Map((contextItems ?? []).map(item => [item.id, item])), [contextItems])
+
+  // 宿主新增/移除技能，或外部改写纯文本时，把不可见标记和文本重新对齐。
+  // 标记只在组件内部；宿主拿到的始终是剥掉标记的纯文本。
+  useLayoutEffect(() => {
+    let next = textRef.current
+    let changed = false
+    const parsed = parsePromptTokens(next)
+    if (value !== parsed.plain) {
+      next = buildPromptTokens(value, parsed.tokens.map(token => ({
+        serial: token.serial, n: token.n, offset: Math.min(token.plainStart, value.length),
+      })))
+      changed = true
+    }
+    const items = contextItems ?? []
+    for (const [serial, entry] of [...tokenStore.current.bySerial]) {
+      if (items.some(item => item.id === entry.id)) continue
+      next = removePromptToken(next, serial)
+      tokenStore.current.bySerial.delete(serial)
+      tokenStore.current.serialById.delete(entry.id)
+      changed = true
+    }
+    for (const item of items) {
+      if (tokenStore.current.serialById.has(item.id)) continue
+      const plain = parsePromptTokens(next).plain
+      const offset = Math.max(0, Math.min(item.offset ?? plain.length, plain.length))
+      const serial = tokenStore.current.next++
+      const n = 16
+      next = insertPromptToken(next, offset, serial, n)
+      tokenStore.current.bySerial.set(serial, { id: item.id, n })
+      tokenStore.current.serialById.set(item.id, serial)
+      pendingCaret.current = { serial }
+      changed = true
+    }
+    if (changed) {
+      textRef.current = next
+      setText(next)
+    }
+  }, [value, contextItems])
+
+  // 新插入的标记或标签宽度变化后，把光标放回标记右侧；否则浏览器会留在旧字符位置。
+  useLayoutEffect(() => {
+    const el = textareaRef.current
+    const pending = pendingCaret.current
+    if (!el || !pending) return
+    pendingCaret.current = null
+    const parsed = parsePromptTokens(textRef.current)
+    const token = pending.serial === undefined ? undefined : parsed.tokens.find(item => item.serial === pending.serial)
+    const position = token ? token.end : pending.at
+    if (position === undefined) return
+    el.setSelectionRange(position, position)
+    onSelectionChange?.(plainCaretFromVisible(textRef.current, position), plainCaretFromVisible(textRef.current, position))
+  }, [text, onSelectionChange])
+
+  // 标签实际宽度决定标记里放多少个不换行空格；量到宽度变化就原位替换标记，文字不会先跳一下。
+  useLayoutEffect(() => {
+    const el = textareaRef.current
+    const space = spaceRef.current
+    if (!el || !space) return
+    const style = getComputedStyle(el)
+    space.style.font = style.font
+    const spaceWidth = space.getBoundingClientRect().width / 40
+    if (!spaceWidth) return
+    spaceSize.current = spaceWidth
+    let next = textRef.current
+    let changed = false
+    let changedSerial = 0
+    for (const token of tokens) {
+      const chip = chipRefs.current.get(token.serial)
+      const width = chip?.getBoundingClientRect().width ?? 0
+      if (width <= 0) continue
+      // 标签两侧各留一个空格宽的空隙，标签在整个占位里居中，前后间距才是同一个值。
+      // 行首没有前文，只留右侧，标签和正文左缘对齐。
+      const pad = (token.plainStart === 0 || parsedText.plain[token.plainStart - 1] === '\n' ? 1 : 2) * spaceWidth
+      const n = Math.max(1, Math.round((width + pad) / spaceWidth))
+      if (n === token.n) continue
+      next = resizePromptToken(next, token.serial, n)
+      const entry = tokenStore.current.bySerial.get(token.serial)
+      if (entry) entry.n = n
+      changed = true
+      changedSerial = token.serial
+    }
+    if (!changed) return
+    const caret = el.selectionStart
+    const parsed = parsePromptTokens(textRef.current)
+    const token = parsed.tokens.find(item => item.serial === changedSerial)
+    if (token && caret >= token.end) pendingCaret.current = { serial: changedSerial }
+    textRef.current = next
+    setText(next)
+  }, [text, tokens])
+
+  // 用和 textarea 同宽同字体的镜像读出每个标记落在第几行第几列，标签绝对定位到同一位置。
+  useLayoutEffect(() => {
+    const el = textareaRef.current
+    const editor = editorRef.current
+    const mirror = mirrorRef.current
+    if (!el || !editor || !mirror) return
+    const style = getComputedStyle(el)
+    mirror.style.width = `${el.clientWidth}px`
+    mirror.style.left = `${el.offsetLeft}px`
+    mirror.style.top = `${el.offsetTop}px`
+    mirror.style.font = style.font
+    mirror.style.lineHeight = style.lineHeight
+    mirror.style.letterSpacing = style.letterSpacing
+    const lineHeight = Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.5 || 22.5
+    const editorRect = editor.getBoundingClientRect()
+    const next: Record<number, { left: number; top: number; visible: boolean }> = {}
+    for (const token of tokens) {
+      const marker = markerRefs.current.get(token.serial)
+      if (!marker) continue
+      const rect = marker.getBoundingClientRect()
+      if (!rect.width && !rect.height) continue
+      // inline span 的 rect 是字形内容盒，行盒还有上下 leading；用行盒中线对齐标签盒中线。
+      const lineTop = rect.top - Math.max(0, lineHeight - rect.height) / 2
+      const top = lineTop - editorRect.top - el.scrollTop + (lineHeight - 24) / 2
+      // 占位宽度是整数个空格，标签在占位里居中：左右两段间距一样宽；行首不放左侧空隙。
+      const chipWidth = chipRefs.current.get(token.serial)?.getBoundingClientRect().width ?? 0
+      const lineStart = token.plainStart === 0 || parsedText.plain[token.plainStart - 1] === '\n'
+      const gutter = lineStart ? 0 : Math.max(0, (token.n * spaceSize.current - chipWidth) / 2)
+      next[token.serial] = {
+        left: rect.left - editorRect.left + gutter,
+        top,
+        // 达到 max-height 后 textarea 内部滚动，标签也要随内容一起被可视区裁掉。
+        visible: top >= el.offsetTop - 2 && top + 24 <= el.offsetTop + el.clientHeight + 2,
+      }
+    }
+    setChipPositions(previous => {
+      const keys = Object.keys(next)
+      if (keys.length === Object.keys(previous).length && keys.every(key => {
+        const a = previous[Number(key)], b = next[Number(key)]
+        return a && a.visible === b.visible && Math.abs(a.left - b.left) < 0.05 && Math.abs(a.top - b.top) < 0.05
+      })) return previous
+      return next
+    })
+  }, [text, tokens, scrollTop, editorWidth, editorHeight])
+
+  const dropInlineToken = (serial: number, caretAt: number) => {
+    const current = textRef.current
+    const token = parsePromptTokens(current).tokens.find(item => item.serial === serial)
+    if (!token) return
+    const entry = tokenStore.current.bySerial.get(serial)
+    const item = entry ? contextById.get(entry.id) : undefined
+    if (!item?.remove) return
+    const next = removePromptToken(current, serial)
+    textRef.current = next
+    setText(next)
+    tokenStore.current.bySerial.delete(serial)
+    if (entry) tokenStore.current.serialById.delete(entry.id)
+    pendingCaret.current = { at: caretAt }
+    item.remove()
+  }
+
+  const handleInput = (event: ReactChangeEvent<HTMLTextAreaElement>) => {
+    const next = event.currentTarget.value
+    const parsed = parsePromptTokens(next)
+    const previous = parsePromptTokens(textRef.current)
+    const start = plainCaretFromVisible(next, event.currentTarget.selectionStart)
+    const end = plainCaretFromVisible(next, event.currentTarget.selectionEnd)
+    textRef.current = next
+    setText(next)
+    onSelectionChange?.(start, end)
+    if (parsed.plain !== previous.plain) onChange(parsed.plain)
+    // 用户用选区或删除键整体删掉了标记：同步撤掉宿主里的技能。
+    for (const token of previous.tokens) {
+      if (parsed.tokens.some(item => item.serial === token.serial)) continue
+      const entry = tokenStore.current.bySerial.get(token.serial)
+      if (!entry) continue
+      tokenStore.current.bySerial.delete(token.serial)
+      tokenStore.current.serialById.delete(entry.id)
+      contextById.get(entry.id)?.remove?.()
+    }
+  }
+
+  const handleSelect = (event: ReactSyntheticEvent<HTMLTextAreaElement>) => {
+    const el = event.currentTarget
+    const current = textRef.current
+    const parsed = parsePromptTokens(current)
+    if (el.selectionStart === el.selectionEnd) {
+      const token = parsed.tokens.find(item => el.selectionStart >= item.start && el.selectionStart < item.end)
+      if (token) el.setSelectionRange(token.end, token.end)
+    } else {
+      const hit = parsed.tokens.filter(item => item.start < el.selectionEnd && item.end > el.selectionStart)
+      if (hit.length) {
+        const from = Math.min(el.selectionStart, ...hit.map(item => item.start))
+        const to = Math.max(el.selectionEnd, ...hit.map(item => item.end))
+        el.setSelectionRange(from, to)
+      }
+    }
+    onSelectionChange?.(plainCaretFromVisible(current, el.selectionStart), plainCaretFromVisible(current, el.selectionEnd))
+    textareaProps?.onSelect?.(event)
+  }
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return
+    textareaProps?.onKeyDown?.(event)
+    if (event.defaultPrevented) return
+    const el = event.currentTarget
+    const parsed = parsePromptTokens(textRef.current)
+    if (el.selectionStart === el.selectionEnd) {
+      const caret = el.selectionStart
+      if (event.key === 'Backspace') {
+        const token = parsed.tokens.find(item => item.end === caret)
+        if (token) { event.preventDefault(); dropInlineToken(token.serial, token.start); return }
+      }
+      if (event.key === 'Delete') {
+        const token = parsed.tokens.find(item => item.start === caret)
+        if (token) { event.preventDefault(); dropInlineToken(token.serial, token.start); return }
+      }
+      if (event.key === 'ArrowLeft') {
+        const token = parsed.tokens.find(item => item.end === caret)
+        if (token) { event.preventDefault(); el.setSelectionRange(token.start, token.start); return }
+      }
+      if (event.key === 'ArrowRight') {
+        const token = parsed.tokens.find(item => item.start === caret)
+        if (token) { event.preventDefault(); el.setSelectionRange(token.end, token.end); return }
+      }
+    }
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      submit()
+    }
+  }
+
   return (
     <form
       className={dragging ? 'prompt-input dragging' : 'prompt-input'}
@@ -245,8 +512,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
           ))}
         </div>
       </div>
-      <div className="prompt-editor">
-      {contextItems && <PromptContextChips items={contextItems} restoreFocus={() => textareaRef.current?.focus({ preventScroll: true })} />}
+      <div className="prompt-editor" ref={editorRef}>
       <textarea
         ref={textareaRef}
         rows={1}
@@ -254,8 +520,13 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
         placeholder="输入问题或探讨任务思路…"
         {...textareaProps}
         disabled={submitting || textareaProps?.disabled}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
+        value={text}
+        onChange={handleInput}
+        onSelect={handleSelect}
+        onScroll={(e) => {
+          setScrollTop(e.currentTarget.scrollTop)
+          textareaProps?.onScroll?.(e)
+        }}
         onPaste={pasteImages && showAttachments ? event => {
           const files = Array.from(event.clipboardData.files).filter(file => file.type.startsWith('image/'))
           if (files.length && !submitting) {
@@ -265,20 +536,44 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
         } : textareaProps?.onPaste}
         onCompositionStart={event => { composing.current = true; textareaProps?.onCompositionStart?.(event) }}
         onCompositionEnd={event => { composing.current = false; textareaProps?.onCompositionEnd?.(event) }}
-        onKeyDown={(e) => {
-          if (composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return
-          textareaProps?.onKeyDown?.(e)
-          if (e.defaultPrevented) return
-          const last = contextItems?.at(-1)
-          if (e.key === 'Backspace' && e.currentTarget.selectionStart === 0 && e.currentTarget.selectionEnd === 0 && last?.remove) {
-            e.preventDefault(); last.remove(); return
-          }
-          if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault()
-            submit()
-          }
-        }}
+        onKeyDown={handleKeyDown}
       />
+      <div className="prompt-inline-mirror" ref={mirrorRef} aria-hidden="true">
+        {(() => {
+          const parts: ReactNode[] = []
+          let cursor = 0
+          for (const token of tokens) {
+            if (token.start > cursor) parts.push(text.slice(cursor, token.start))
+            parts.push(<span key={`mark-${token.serial}`} data-inline-mark={token.serial}
+              ref={node => { if (node) markerRefs.current.set(token.serial, node); else markerRefs.current.delete(token.serial) }}>
+              {text.slice(token.start, token.start + 1)}
+            </span>)
+            parts.push(text.slice(token.start + 1, token.end))
+            cursor = token.end
+          }
+          if (cursor < text.length) parts.push(text.slice(cursor))
+          return parts
+        })()}
+      </div>
+      <span className="prompt-inline-space" ref={spaceRef} aria-hidden="true">{'\u00A0'.repeat(40)}</span>
+      {tokens.map(token => {
+        const entry = tokenStore.current.bySerial.get(token.serial)
+        const item = entry ? contextById.get(entry.id) : undefined
+        if (!item) return null
+        const position = chipPositions[token.serial]
+        return <span
+          key={`chip-${token.serial}`}
+          ref={node => { if (node) chipRefs.current.set(token.serial, node); else chipRefs.current.delete(token.serial) }}
+          className="prompt-inline-token"
+          data-kind={item.kind}
+          title={item.label}
+          style={{ left: position?.left ?? 0, top: position?.top ?? 0, visibility: position?.visible ? 'visible' : 'hidden' }}
+        >
+          {item.kind === 'skill'
+            ? <ChatComposerTokenElement token={{ value: `/${item.label}`, label: item.label, variant: 'blue', icon: <Icon name="skill" size={13} /> }} />
+            : <><Icon name="paperclip" size={14} /><span>{item.label}</span></>}
+        </span>
+      })}
       <textarea
         ref={measureRef}
         className="prompt-measure"

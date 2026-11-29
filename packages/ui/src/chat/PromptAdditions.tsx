@@ -1,18 +1,18 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ChatComposerTokenElement } from '@astryxdesign/core/Chat'
 import { Icon } from '../icons'
 
 export interface PromptContextItem {
   id: string
   label: string
   kind: 'attachment' | 'skill'
+  /** 纯文本里的插入位置；同一位置的标记按数组顺序排列。缺省贴在开头。 */
+  offset?: number
   remove?: () => void
 }
 
 export interface PromptAdditionsProps {
   view: 'add' | 'skills' | null
   allowFiles?: boolean
-  singleSkill?: boolean
   disabled?: boolean
   skills: readonly { id: string; label: string; description: string; disabled?: boolean; selected?: boolean }[]
   skillStatus?: string
@@ -27,7 +27,7 @@ export interface PromptAdditionsProps {
   restoreFocus: () => void
 }
 
-export function PromptAdditions({ view, disabled, allowFiles = true, singleSkill = false, skills, skillStatus, onView, onFiles, onSkill, focusSkills, restoreFocus,
+export function PromptAdditions({ view, disabled, allowFiles = true, skills, skillStatus, onView, onFiles, onSkill, focusSkills, restoreFocus,
   listId: suppliedId, activeSkillId, onActiveSkill, isSlash }: PromptAdditionsProps) {
   const fallbackId = useId(), listId = suppliedId ?? fallbackId
   const [localActive, setLocalActive] = useState('')
@@ -66,7 +66,7 @@ export function PromptAdditions({ view, disabled, allowFiles = true, singleSkill
       aria-expanded={!!view} aria-controls={view ? listId : undefined} disabled={disabled}
       onClick={() => onView((allowFiles ? view === 'add' : !!view) ? null : allowFiles ? 'add' : 'skills')}><Icon name="add" size={18} /></button>
     {view && <div ref={menu} id={listId} className="prompt-model-menu prompt-add-menu" data-view={view}
-      role={view === 'add' ? 'menu' : 'listbox'} aria-multiselectable={view === 'skills' && !singleSkill ? true : undefined} aria-label={view === 'add' ? '添加' : '选择技能'}>
+      role={view === 'add' ? 'menu' : 'listbox'} aria-multiselectable={view === 'skills' ? true : undefined} aria-label={view === 'add' ? '添加' : '选择技能'}>
       <header className="prompt-add-title"><strong>{view === 'add' ? '添加' : '技能'}</strong>
         {view === 'skills' && <span>输入 / 快速调用</span>}</header>
       {view === 'add' ? <>
@@ -95,15 +95,3 @@ export function PromptAdditions({ view, disabled, allowFiles = true, singleSkill
   </div>
 }
 
-export function PromptContextChips({ items, restoreFocus }: { items: readonly PromptContextItem[]; restoreFocus?: () => void }) {
-  if (!items.length) return null
-  return <ul className="prompt-context-chips" aria-label="本条消息的附件和技能">
-    {items.map(item => <li key={item.id} data-kind={item.kind} title={item.label}>
-      {item.kind === 'skill' ? <ChatComposerTokenElement token={{ value: `/${item.label}`, label: item.label, variant: 'blue',
-        icon: <Icon name="skill" size={13} /> }} />
-        : <><Icon name="paperclip" size={14} /><span>{item.label}</span></>}
-      {item.kind === 'attachment' && item.remove && <button type="button" aria-label={`移除附件 ${item.label}`}
-        onClick={() => { item.remove?.(); restoreFocus?.() }}><Icon name="close" size={12} /></button>}
-    </li>)}
-  </ul>
-}

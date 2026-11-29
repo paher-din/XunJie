@@ -932,10 +932,10 @@ export async function createProductLearningApplication(context: {
             });
           return createTeacherAssistant({ course,
             ...(sessionSkills ? { skills: { owner: { ...data!.storage.owner, version: 1 },
-              scope: selection => ({
-                resolveSession: (identity, sessionId, names) => sessionSkills.resolveSession(identity, sessionId, names, [selection]),
+              scope: selections => ({
+                resolveSession: (identity, sessionId, names) => sessionSkills.resolveSession(identity, sessionId, names, selections),
                 loadSession: (identity, sessionId, value, guard) =>
-                  sessionSkills.loadSession(identity, sessionId, value, { ...guard, references: [selection] }),
+                  sessionSkills.loadSession(identity, sessionId, value, { ...guard, references: selections }),
               }),
             } } : {}),
           });

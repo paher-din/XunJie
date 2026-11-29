@@ -221,7 +221,7 @@ test('教师工作台使用未登录时配置的本机模型和本机技能', as
   const received = page.waitForRequest(request => /\/agent-sessions\/[^/]+\/inputs$/.test(request.url()) && request.method() === 'POST')
   await send(page)
   expect((await received).postDataJSON().context).toEqual({
-    teacherTarget: { kind: 'release', taskId, releaseId }, teacherSkill: { skillId: skill.skillId, version: skill.version },
+    teacherTarget: { kind: 'release', taskId, releaseId }, teacherSkills: [{ skillId: skill.skillId, version: skill.version }],
   })
   const session = (await api(device, 'agent-sessions?courseId=' + firstCourse, undefined, {
     ...teacherHeaders, 'x-xj-agent-contract': '3',
