@@ -3,14 +3,13 @@ import { z } from 'zod';
 import { StorageError } from '@xunjie/storage';
 import type { AgentTool } from '@xunjie/agent-runtime';
 import type { CourseMaterialContent, CourseRelease } from '@xunjie/contracts/courses';
-import { teacherDesignProposalSchema, teacherDraftSchema, teacherProposalInputSchema, teacherReleasePreviewSchema, teacherTargetSchema, teacherReleaseReferenceSchema } from '@xunjie/contracts/teacher-agent';
+import { teacherDesignProposalSchema, teacherDraftSchema, teacherProposalInputSchema, teacherReleasePreviewSchema, teacherTargetSchema,
+  teacherReleaseReferenceSchema, teacherTaskPageFromRows, type TeacherTaskSummary } from '@xunjie/contracts/teacher-agent';
 import { completed, errored, json } from '../capabilities/tool-support.js';
 
-type TaskSummary = { taskId: string; releaseId: string; title: string; publishedAt: string };
-
 export interface TeacherPublishedCourse {
-  list(offset: number, limit: number): Promise<TaskSummary[]>;
-  find(query: string, offset?: number, limit?: number): Promise<TaskSummary[]>;
+  list(offset: number, limit: number): Promise<TeacherTaskSummary[]>;
+  find(query: string, offset?: number, limit?: number): Promise<TeacherTaskSummary[]>;
   release(releaseId: string): Promise<CourseRelease>;
   material(releaseId: string, materialId: string): Promise<CourseMaterialContent>;
 }
@@ -76,7 +75,8 @@ export function createTeacherCourseTools(course: TeacherPublishedCourse, current
         const rows = mode === 'list' ? await course.list(pageOffset, limit + 1)
           : await course.find(query!, pageOffset, limit + 1);
         return { status: rows.length ? 'ok' : mode === 'list' ? 'empty' : 'missing',
-          tasks: rows.slice(0, limit), nextOffset: rows.length > limit ? pageOffset + limit : null };
+          ...teacherTaskPageFromRows(rows, pageOffset, limit),
+          pagination: { mode, limit, ...(query ? { query } : {}) } };
       }
       if ((mode === 'detail' && query) || input.pageOffset !== undefined || input.limit !== undefined)
         throw new StorageError('invalid');
@@ -91,11 +91,13 @@ export function createTeacherCourseTools(course: TeacherPublishedCourse, current
       }
       const matches = input.query ? await course.find(input.query) : undefined;
       if (matches && matches.length !== 1) return { status: matches.length ? 'ambiguous' : 'missing',
-        candidates: matches.slice(0, 3), more: matches.length > 3 };
+        candidates: matches.slice(0, 3), more: matches.length > 3,
+        nextOffset: matches.length > 3 ? 3 : null, pagination: { mode: 'search', query: input.query!, limit: 3 } };
       const release = await releaseOf(matches?.[0] ?? input);
       const { courseId, taskId, releaseId, contentDigest, taskTitle, helpPolicy } = release;
       const { note, ...rules } = helpPolicy;
       return { source: { kind: 'teacher-course-task', courseId, taskId, releaseId, version: contentDigest },
+        ...(matches?.[0] ? { status: 'ok', tasks: [matches[0]] } : {}),
         taskTitle, helpPolicy: rules,
         ...(note !== undefined ? { helpNote: textRange(note, input.helpNoteOffset, input.length, 1000) } : {}),
         objectives: release.objectives.slice(input.objectiveOffset, input.objectiveOffset + 1),

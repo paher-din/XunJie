@@ -51,7 +51,7 @@ export function useAgentSessionHistory(subject?: SessionSubject, enabled = true)
 }
 
 export function useAgentSession(client: AgentSessionsClient, sessionId: string | undefined, writable: boolean, viewActive = true,
-  recovery?: { ready: boolean; delivered(input: AgentInput): Promise<void> }, conversationCache?: AgentConversationCache) {
+  recovery?: { ready: boolean; delivered(input: AgentInput, inputId: string): Promise<void> | void }, conversationCache?: AgentConversationCache) {
   const outbox = useMemo(() => new SessionOutbox(client), [client])
   const scope = client.scope + ':' + sessionId
   const [projection, setProjection] = useState<{ scope: string; value: AgentConversation } | null>(() => {
@@ -139,10 +139,10 @@ export function useAgentSession(client: AgentSessionsClient, sessionId: string |
   const replay = useCallback(async () => {
     if (!sessionId || !writable || !recoveryReady || operation.current === scope) return
     operation.current = scope
+    const delivered = recovered.current?.delivered
     try {
       for (const input of outbox.pending(sessionId)) {
-        await outbox.send(input)
-        if (alive.current && current.current === scope) await recovered.current?.delivered(input)
+        await outbox.send(input, delivered)
       }
       await retryMutation()
       await refresh()
@@ -166,15 +166,18 @@ export function useAgentSession(client: AgentSessionsClient, sessionId: string |
   return { client, sessionId, conversation, busy, error, active, refresh, replay, outbox,
     send: (text: string, context: AgentInput['context'] = {}, requestId: string = crypto.randomUUID()) => perform(async () => {
       if (!sessionId) throw new Error('会话尚未准备。')
+      const delivered = recovered.current?.delivered
       const pending = outbox.pending(sessionId)
       if (pending.length) {
         let receipt
-        for (const input of pending) receipt = await outbox.send(input)
+        for (const input of pending) {
+          receipt = await outbox.send(input, delivered)
+        }
         const original = pending.at(-1)!
         if (pending.length === 1 && original.text === text && JSON.stringify(original.context) === JSON.stringify(context)) return receipt
         throw new Error('原问题已核对并保留，请再次确认发送当前内容。')
       }
-      return outbox.send({ sessionId, requestId, text, context })
+      return outbox.send({ sessionId, requestId, text, context }, delivered)
     }, true),
     control: (turnId: string, operation: 'stop' | 'continue') => perform(() => durable(operation + ':' + turnId, {})),
     respond: (questionId: string, expectedVersion: number, answer: Record<string, any>) => perform(() => durable('response:' + questionId,

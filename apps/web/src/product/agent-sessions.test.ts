@@ -8,10 +8,10 @@ const actor = { environmentId: id(), spaceId: id(), principalId: id(), kind: 'pe
 const owner = { version: 1 as const, connectionId: id(), installationId: id(), target: { environmentId: id(), serviceId: id(),
   unit: 'teaching-agent' as const, endpoint: 'https://agent.example.test', protocolVersion: 1 as const, capabilities: ['agent.sessions.v3'] } }
 const target = { environmentId: actor.environmentId, serviceId: id(), version: 1 as const }
-let sessions: Map<string, AgentSession>, inputs: Map<string, any>, calls: { path: string; body?: any }[], loseReply: boolean
+let sessions: Map<string, AgentSession>, inputs: Map<string, any>, calls: { path: string; body?: any }[], loseReply: boolean, receiptOffline: boolean
 const storage = () => { const map = new Map<string, string>(); return { getItem: (key: string) => map.get(key) ?? null, setItem: (key: string, value: string) => { map.set(key, value) }, removeItem: (key: string) => { map.delete(key) } } }
 beforeEach(() => {
-  sessions = new Map(); inputs = new Map(); calls = []; loseReply = false
+  sessions = new Map(); inputs = new Map(); calls = []; loseReply = false; receiptOffline = false
   vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit = {}) => {
     expect(new Headers(options.headers).get('x-xj-agent-contract')).toBe('3')
     expect(new Headers(options.headers).get('x-xj-expected-subject')).toBe([actor.environmentId, actor.spaceId, actor.principalId].join('.'))
@@ -35,7 +35,10 @@ beforeEach(() => {
     }
     const parts = path.split('/'), sessionId = parts[1]!
     if (parts.length === 2) return sessions.has(sessionId) ? respond(sessions.get(sessionId)) : respond({ error: 'missing' }, 404)
-    if (parts[2] === 'requests') return respond(inputs.get(parts[3]!) ?? null)
+    if (parts[2] === 'requests') {
+      if (receiptOffline) throw new Error('receipt offline')
+      return respond(inputs.get(parts[3]!) ?? null)
+    }
     if (parts[2] === 'inputs' && body) return respond(submit(body))
     throw new Error('Unexpected endpoint ' + path)
   }))
@@ -56,8 +59,11 @@ it('ordinary first questions take one request; a lost ACK survives reconstructio
   const first = new SessionOutbox(client, store)
   const pending = first.begin('什么是递归？')
   loseReply = true
+  receiptOffline = true
   await expect(first.deliverStart()).rejects.toThrow()
-  expect(calls.map(call => call.path)).toEqual(['agent-sessions/start'])
+  expect(calls.map(call => call.path)).toEqual(['agent-sessions/start', 'agent-sessions/' + pending.input.sessionId,
+    'agent-sessions/' + pending.input.sessionId + '/requests/' + pending.input.requestId])
+  receiptOffline = false
   const restored = new SessionOutbox(client, store)
   expect(restored.start()).toEqual(pending)
   const result = await restored.deliverStart()

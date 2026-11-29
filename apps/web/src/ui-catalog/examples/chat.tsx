@@ -183,8 +183,11 @@ function QueueDemo({ active = false }: { active?: boolean }) {
     {!sent && <QueueNotice message={active ? '示例：已排队，等待当前回答完成。' : '示例：上一轮已中断，问题仍保留。'} action={active ? undefined : { label: '发送排队问题', onSend: () => setSent(true) }} />}
     <output>{sent ? '已调用本地发送回调' : '纯内存示例队列'}</output></div></Frame>
 }
-function TaskDemo({ unknown = false }: { unknown?: boolean }) {
+function TaskDemo({ unknown = false, published = false }: { unknown?: boolean; published?: boolean }) {
   const [opened, setOpened] = useState(false)
+  if (published) return <Frame><MessageTaskCard title="示例发布任务" actionLabel="查看任务"
+    metadata={['发布时间 2026/11/28']} onOpen={() => setOpened(true)} />
+    <output>{opened ? '已触发本地打开回调，不导航' : '教师任务查询示例'}</output></Frame>
   return <Frame><MessageTaskCard status={unknown ? '已分配' : '进行中'} course="示例课程" title="示例文本分析" metadata={unknown ? ['当前开放', '完成状态未知'] : ['40%', '阶段 2/5', '截止 11 月 30 日']}
     progress={unknown ? undefined : { percent: 40, done: false }} onOpen={() => setOpened(true)} /><output>{opened ? '已触发本地打开回调，不导航' : '示例任务'}</output></Frame>
 }
@@ -363,8 +366,9 @@ export const chatEntries: CatalogEntry[] = [
   { id: 'message-rail', name: 'MessageRail', description: '使用实际消息 DOM、滚动容器和导航回调。', importPath, source: 'packages/ui/src/chat/MessageRail.tsx', exampleSource, props: ['scrollerRef/onJump'], dependencies: ['chat-message/turn-body/bubble DOM 契约'], states: [
     { id: 'overflow', name: '滚动／预览／跳转', component: () => <RailDemo />, height: 560 }, { id: 'short', name: '无需导轨的短对话', component: () => <RailDemo short />, height: 560 },
   ] },
-  { id: 'message-task-card', name: 'MessageTaskCard', description: '对话中的任务事实与打开回调。', importPath, source: 'packages/ui/src/chat/MessageTaskCard.tsx', exampleSource, props: ['status/course/title/metadata/progress/onOpen'], dependencies: ['StatusChip', 'ProgressBar', 'Button'], states: [
+  { id: 'message-task-card', name: 'MessageTaskCard', description: '对话中的任务事实与打开回调。', importPath, source: 'packages/ui/src/chat/MessageTaskCard.tsx', exampleSource, props: ['status/course/title/metadata/progress/onOpen/actionLabel'], dependencies: ['StatusChip', 'ProgressBar', 'Button'], states: [
     { id: 'progress', name: '明确示例进度', component: () => <TaskDemo /> }, { id: 'unknown', name: '完成状态未知', component: () => <TaskDemo unknown /> },
+    { id: 'published', name: '教师查询的发布任务', component: () => <TaskDemo published /> },
   ] },
   { id: 'prompt-input', name: 'PromptInput', description: '真实受控输入、附件与模型／强度菜单，选择文件也不会上传。', importPath, source: 'packages/ui/src/chat/PromptInput.tsx', exampleSource, props: ['value/onChange/onSend/canSend/submitting/busy', 'attachments/onAddFiles/onRemoveAttachment', 'model/models/effort/efforts/选择回调/status'], dependencies: ['AttachmentTile', 'ContextRing', 'ResizeObserver'], states: [
     { id: 'ready', name: '输入／菜单／发送', component: () => <InputDemo />, height: 680 }, { id: 'attachments', name: '附件／移除／文件选择', component: () => <InputDemo mode="attachments" />, height: 700 },

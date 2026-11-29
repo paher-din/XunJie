@@ -7,6 +7,14 @@ import type { AgentSessionsClient } from './agent-sessions'
 
 type Material = z.infer<typeof sessionPdfDocumentSchema> | z.infer<typeof sessionPersonalMaterialSchema>
 export interface SessionMaterialUpload { key: string; scope: string; kind: 'pdf' | 'materials'; input: { requestId: string; name: string; dataBase64: string; documentId?: string; materialId?: string; mediaType?: 'text/plain' | 'text/markdown' }; confirmed?: boolean; remote?: Material }
+export const readySessionMaterial = (item: SessionMaterialUpload) => !!item.confirmed &&
+  !!item.remote && (!('documentId' in item.remote) || item.remote.state === 'ready')
+export function sessionMaterialVersion(item: SessionMaterialUpload) {
+  const remote = item.remote
+  if (!remote) return undefined
+  if ('documentId' in remote) return { version: remote.sha256, sha256: remote.sha256, byteLength: remote.byteLength }
+  return remote.versions.find(version => version.version === remote.currentVersion)
+}
 const store = new ReliableRecordStore<SessionMaterialUpload>('personalMaterials')
 export const sessionMaterialScope = (client: AgentSessionsClient, sessionId: string) => JSON.stringify([client.scope, 'session-materials', sessionId])
 export async function sessionUploads(client: AgentSessionsClient, sessionId: string): Promise<SessionMaterialUpload[]> {

@@ -6,6 +6,7 @@ import { operationId } from '@xunjie/storage/identity';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { modelMessageImagesSchema, type ModelMessageImage } from '@xunjie/contracts/model-connections';
 import { questionReferenceSourceSchema } from '@xunjie/contracts/question-drafts';
+import { sessionMessageAttachmentNames } from '@xunjie/contracts/session-materials';
 import { importedAgentConversation } from './legacy-agent-history.js';
 
 type Message = AgentConversation['messages'][number];
@@ -112,7 +113,7 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         const prior = messages.get(messageId);
         const state = turn?.state === 'stopped' ? 'stopped' : turn?.state === 'failed' ? 'failed'
           : event.kind === 'model-progress' && turn?.state === 'active' ? 'streaming' : 'settled';
-        messages.set(messageId, { messageId, turnId, ...(step ? { stepId: step.stepId } : {}), attemptId,
+        messages.set(messageId, { messageId, turnId, ...(step ? { stepId: step.stepId } : {}), ...(inputId ? { inputId } : {}), attemptId,
           role: 'assistant', text: body.text, createdAt: prior?.createdAt ?? event.createdAt, state });
       }
       const tools: AgentConversation['tools'] = [...archive?.tools ?? []];
@@ -203,8 +204,10 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         turns: [...archive?.turns ?? [], ...snapshot.turns],
         inputs: [...archive?.inputs ?? [], ...snapshot.inputs.map(input => {
           const images = input.state === 'removed' ? [] : inputImages(input.input.context);
+          const attachmentNames = input.state === 'removed' ? [] : sessionMessageAttachmentNames(input.input.context, sessionId);
           return { inputId: input.inputId, turnId: input.turnId, version: input.version, state: input.state,
-            text: input.input.text, createdAt: input.createdAt, canEdit: input.inputId === editableInput, ...(images.length ? { images } : {}) };
+            text: input.input.text, createdAt: input.createdAt, canEdit: input.inputId === editableInput,
+            ...(images.length ? { images } : {}), ...(attachmentNames.length ? { attachmentNames } : {}) };
         })],
         questions: snapshot.questions.filter(question => !retired.has(question.turnId)), tools, workspaces,
         thinking: [...thinking.values()], ...(projectedCitations.length ? { citations: projectedCitations } : {}),

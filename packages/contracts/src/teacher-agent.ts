@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { modelMessageImagesSchema } from './model-connections.js';
 import { teachingHelpPolicySchema } from './course-help.js';
-import { sessionMaterialScopeSchema } from './session-materials.js';
+import { sessionMessageAttachmentNamesSchema, sessionMessageMaterialSchema } from './session-materials.js';
 import { teachingSkillReferenceSchema } from './agent-skills.js';
 
 export const teacherReleaseReferenceSchema = z.object({
@@ -15,9 +15,7 @@ export const teacherTargetSchema = z.discriminatedUnion('kind', [
   teacherDraftReferenceSchema.extend({ kind: z.literal('draft') }),
 ]);
 
-export const teacherAttachmentSchema = z.object({ kind: z.enum(['pdf', 'personal-material']), scope: sessionMaterialScopeSchema,
-    objectId: z.uuid(), requestId: z.uuid(), version: z.union([z.number().int().positive(), z.string().regex(/^[a-f0-9]{64}$/)]),
-    sha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
+export const teacherAttachmentSchema = sessionMessageMaterialSchema;
 export type TeacherAttachment = z.infer<typeof teacherAttachmentSchema>;
 export const teacherChatInputContextSchema = z.object({
   teacherTarget: teacherReleaseTargetSchema.optional(),
@@ -27,6 +25,7 @@ export const teacherChatInputContextSchema = z.object({
 export const teacherCourseChatInputContextSchema = teacherChatInputContextSchema.extend({
   teacherTarget: teacherTargetSchema.optional(),
   materials: z.array(teacherAttachmentSchema).max(64).optional(),
+  attachmentNames: sessionMessageAttachmentNamesSchema.optional(),
   messageImages: modelMessageImagesSchema.optional(),
 });
 
@@ -103,3 +102,24 @@ export function pendingTeacherProposalFields(proposal?: z.infer<typeof teacherPr
 }
 
 export const teacherTaskSummarySchema = teacherReleaseReferenceSchema.extend({ title: z.string(), publishedAt: z.string() });
+export type TeacherTaskSummary = z.infer<typeof teacherTaskSummarySchema>;
+
+export const teacherTaskPageRequestSchema = z.strictObject({
+  query: z.string().trim().min(1).max(200).optional(),
+  offset: z.number().int().nonnegative(),
+  limit: z.number().int().min(1).max(5),
+});
+export const teacherTaskPageSchema = z.strictObject({
+  tasks: z.array(teacherTaskSummarySchema),
+  nextOffset: z.number().int().nonnegative().nullable(),
+});
+export const teacherTaskQueryResultSchema = z.object({
+  status: z.enum(['ok', 'empty', 'missing', 'ambiguous']),
+  tasks: z.array(teacherTaskSummarySchema).optional(),
+  candidates: z.array(teacherTaskSummarySchema).optional(),
+  nextOffset: z.number().int().nonnegative().nullable().optional(),
+  pagination: z.object({ mode: z.enum(['list', 'search']), query: z.string().optional(), limit: z.number() }).optional(),
+});
+export function teacherTaskPageFromRows(rows: readonly TeacherTaskSummary[], offset: number, limit: number) {
+  return { tasks: rows.slice(0, limit), nextOffset: rows.length > limit ? offset + limit : null };
+}

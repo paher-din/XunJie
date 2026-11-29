@@ -1407,7 +1407,8 @@ export async function createProductLearningApplication(context: {
         },
         async teacherCourseQuery(identity, courseId, query, offset, limit) {
           await authorizeTeacherCourseAuthority(identity, courseId);
-          const source = courses.teacherPublished(identity, courseId, async () => {});
+          const source = isBoundTeacher(identity) ? connectedSchool().teacherPublished(identity, courseId)
+            : courses.teacherPublished(identity, courseId, async () => {});
           return query === undefined ? source.list(offset, limit) : source.find(query, offset, limit);
         },
         ...(sessionInspection ? { agentInspection: sessionInspection } : {}),
