@@ -2954,6 +2954,11 @@ h3 {
      中文与正常英文排版不受影响。代码块反过来（见 .turn-body .md-pre pre）。 */
   overflow-wrap: break-word;
 }
+/* 滚到最底时，最后一条消息到输入框的留白收三分之一（26 下边距 + 30 滚动区下内距 + 6 输入区上内距
+   → 6 + 30 + 6）。只动尾条的下外边距，消息之间的 26 节奏不变；滚动区下内距保留，底缘渐隐的
+   落点跟着不变。 */
+.session-conversation > .message-history:last-child > .chat-message:last-child,
+.session-conversation > .chat-message:last-child { margin-bottom: 6px; }
 .chat-user-images { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; max-width:85%; margin:0 0 8px auto; }
 .chat-user-images a { min-width:0; max-width:100%; }
 .chat-user-images img { display:block; max-width:min(320px,60vw,100%); max-height:240px; object-fit:contain; border-radius:12px; border:1px solid var(--line); }
@@ -3120,6 +3125,7 @@ h3 {
   display: flex;
   align-items: center;
   justify-content: center;
+  /* 与「思考过程」等辅助标签同一级灰（muted）：faint 只留给纯装饰墨色 */
   color: var(--muted);
   cursor: pointer;
   z-index: 5;
@@ -3135,9 +3141,7 @@ h3 {
     opacity 0.15s cubic-bezier(0.3, 1, 0.35, 1),
     translate 0.15s cubic-bezier(0.3, 1, 0.35, 1),
     scale 0.15s cubic-bezier(0.3, 1, 0.35, 1),
-    visibility 0s linear 0.15s,
-    color 0.15s cubic-bezier(0.3, 1, 0.35, 1),
-    border-color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
+    visibility 0s linear 0.15s;
 }
 /* 离底挡：等叠层退场大半（60ms）再浮起，过冲落在小元素弹出档 B 曲线 */
 .composer-anchor.away .back-bottom {
@@ -3150,26 +3154,18 @@ h3 {
     opacity 0.24s cubic-bezier(0.3, 1, 0.35, 1) 0.06s,
     translate 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) 0.06s,
     scale 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) 0.06s,
-    visibility 0s linear 0.06s,
-    color 0.15s cubic-bezier(0.3, 1, 0.35, 1),
-    border-color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
+    visibility 0s linear 0.06s;
 }
+/* 悬停不改样子（用户指定）：不换色、不动箭头，也不吃全局 button:hover 的压暗；
+   按压仍有 0.94 下压这一档反馈。 */
 .back-bottom:hover {
-  color: var(--ink);
-  border-color: var(--faint);
+  filter: none;
 }
 /* 按压 0.94（反馈幅度 ×0.5 档）：单开一条 150 微反馈过渡，不等出场那条弹簧 */
 .back-bottom:active,
 .composer-anchor.away .back-bottom:active {
   scale: 0.94;
   transition: scale 0.15s cubic-bezier(0.3, 1, 0.35, 1);
-}
-/* 箭头朝下，悬停时也往下让 1px：指向「下面还有内容」 */
-.back-bottom svg {
-  transition: translate 0.15s cubic-bezier(0.3, 1, 0.35, 1);
-}
-.back-bottom:hover svg {
-  translate: 0 1px;
 }
 .chat-composer-inner {
   max-width: 780px;
@@ -3984,16 +3980,16 @@ h3 {
 /* 叠层 absolute 不占布局，对话流底部为它常驻留白，落定操作条与叠层各占其位、互不重叠：
    叠层折叠高 68（44 卡片 + 露边 2×12，n≥3 恒定，n=2 只多 12px 呼吸、不随条数跳变）
    + 与输入框间隔 8 + composer 上 padding 6 + 操作条上方呼吸 14 = 96，
-   减去已有（chat-wrap 下 padding 30 + 末条消息下 margin 25）≈ 44。
+   减去已有（chat-wrap 下 padding 30 + 末条消息下 margin 6）≈ 64。
    留白随会话常驻，不随草稿显隐、也不随叠层收放变化（2026-10-11 补：叠层只在贴底时露面，
    留白若跟着收放，离底距离会被自己改动的 scrollHeight 反过来改写 → 吸附判定在边界上打摆）。
    翻历史时这段留白在视口之下，不影响阅读；输入 / 落定 / 排队全程底部几何零跳动。 */
 .chat-inner.pad-suggest {
-  padding-bottom: 44px;
+  padding-bottom: 64px;
 }
 /* 排队提示在 composer-anchor 内占位（行高约 28 + 下距 8 = 36），叠层随之上抬，留白同步补足 */
 .chat-inner.pad-suggest.pad-queue {
-  padding-bottom: 80px;
+  padding-bottom: 100px;
 }
 
 /* 消息内任务卡 */
