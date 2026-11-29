@@ -2823,6 +2823,37 @@ small.t-pulse-counts {
   font-weight: 500;
   letter-spacing: 0;
 }
+/* 提交版本可以在同一位学生的几次提交之间来回翻，按钮压在数值行里，不另占高度。 */
+.t-fact--version .t-fact-value {
+  gap: 2px;
+  align-items: center;
+}
+.t-fact-step {
+  display: inline-grid;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-s), color 150ms var(--ease-s);
+}
+.t-fact-step:hover:not(:disabled) {
+  background: var(--hover-bg);
+  color: var(--ink);
+}
+.t-fact-step:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+.t-fact-step:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
 .t-fact-note {
   overflow: hidden;
   max-width: 100%;

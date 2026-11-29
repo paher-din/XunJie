@@ -3178,16 +3178,19 @@ h3 {
   margin-top: 10px;
 }
 
-/* PromptInput：Agent 对话页输入框（布局参照 HeroUI Pro Prompt Input） */
+/* PromptInput：Agent 对话页输入框（布局参照 HeroUI Pro Prompt Input）
+   内边距下沉到编辑区、工具栏与附件行：命令面板展开时才能整条贴到输入框顶缘。 */
 .prompt-input {
   position: relative;
   background: var(--raised);
   border: 1px solid var(--panel-border);
   border-radius: 12px;
   box-shadow: var(--shadow-tray);
-  padding: 14px 14px 10px;
+  padding: 0;
+  container-type: inline-size;
   transition:
     border-color 0.15s cubic-bezier(0.3, 1, 0.35, 1),
+    box-shadow 0.24s cubic-bezier(0.3, 1, 0.35, 1),
     background 0.15s cubic-bezier(0.3, 1, 0.35, 1);
 }
 .prompt-input:focus-within {
@@ -3226,45 +3229,88 @@ h3 {
   justify-content: space-between;
   align-items: center;
   margin-top: 8px;
+  padding: 0 14px 10px;
 }
-.prompt-add { position: static; flex: none; }
-.prompt-add .prompt-add-menu {
-  inset: auto -1px calc(100% + 8px) -1px;
-  width: auto;
-  min-width: 0;
-  max-width: none;
-  max-height: min(420px, 52dvh);
-  overflow-y: auto;
-  transform-origin: bottom left;
-  z-index: 31;
-  padding: 8px;
-  border-radius: 14px;
-}
-.prompt-add-title { display: flex; align-items: baseline; gap: 8px; padding: 7px 10px 6px; color: var(--muted); }
-.prompt-add-title strong { color: var(--ink-soft); font-size: 13px; font-weight: 500; }
-.prompt-add-title span { margin-left: auto; color: var(--faint); font-size: 12px; }
-.prompt-add-item {
+/* 命令面板：输入框向上长出来的一截，不再是浮在输入框上的第二张卡。
+   开合只动 grid-template-rows（0fr ↔ 1fr），中途重新打开会从当前高度接上。 */
+.prompt-panel {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) auto;
+  grid-template-rows: 0fr;
+  border-radius: 12px 12px 0 0;
+  overflow: hidden;
+  transition: grid-template-rows 0.24s cubic-bezier(0.3, 1, 0.35, 1);
+}
+.prompt-panel[data-open='true'] { grid-template-rows: 1fr; }
+.prompt-panel-clip { min-height: 0; overflow: hidden; }
+.prompt-panel-inner { border-bottom: 1px solid var(--line); padding: 6px 6px 4px; }
+.prompt-panel-scroll {
+  max-height: min(376px, 46dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.prompt-panel-scroll > [role='group'] + [role='group'] { margin-top: 8px; }
+.prompt-panel-group {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 7px 14px 5px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  user-select: none;
+}
+.prompt-panel-label { color: var(--muted); font-weight: 400; }
+.prompt-panel-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.prompt-panel-hint { margin-left: auto; color: var(--muted); font-size: 12px; }
+.prompt-panel-item {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 9px 10px;
-  border-radius: 9px;
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: 8px;
   color: var(--ink-soft);
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
+  transition:
+    background-color 0.15s cubic-bezier(0.3, 1, 0.35, 1),
+    color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
 }
-.prompt-add-item:hover, .prompt-add-item:focus-visible { background: var(--hover-bg); }
-.prompt-add-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.prompt-add-item:disabled { opacity: .55; cursor: default; }
-.prompt-add-copy { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.prompt-add-copy strong { flex: none; color: var(--ink); font-size: 14px; font-weight: 400; }
-.prompt-add-copy small { min-width: 0; overflow: hidden; color: var(--muted); font-size: 13px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
-.prompt-menu-key { margin-left: auto; color: var(--muted); }
-.prompt-add-status { margin: 0; padding: 8px; color: var(--muted); font-size: 13px; }
-.prompt-editor { position: relative; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; min-width: 0; padding: 4px 6px 0; }
+.prompt-panel-item:hover { background: var(--hover-bg); }
+.prompt-panel-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.prompt-panel-item:hover:focus-visible { outline: none; }
+.prompt-panel-item:disabled { opacity: 0.55; cursor: default; }
+.prompt-panel-icon { display: grid; place-items: center; width: 20px; height: 20px; color: var(--muted); }
+.prompt-panel-copy { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.prompt-panel-copy strong { flex: none; color: var(--ink); font-size: 13px; font-weight: 500; }
+.prompt-panel-copy small {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.prompt-panel-check { display: grid; place-items: center; color: var(--accent); }
+.prompt-panel-item[data-active='true'] { background: var(--accent-soft); }
+.prompt-panel-item[data-kind='skill'][data-active='true'] .prompt-panel-icon,
+.prompt-panel-item[data-kind='skill'][data-active='true'] .prompt-panel-copy strong { color: var(--accent-deep); }
+.prompt-panel-item[data-kind='skill']:not(:disabled):hover .prompt-panel-copy strong { color: var(--accent-deep); }
+.prompt-panel-status { margin: 0; padding: 8px 14px; color: var(--muted); font-size: 13px; }
+.prompt-panel-footer { padding: 7px 14px 3px; color: var(--muted); font-size: 12px; }
+/* 窄容器（工作区侧栏）里说明换到名字下一行，不把名字挤成省略号 */
+@container (max-width: 480px) {
+  .prompt-panel-copy { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .prompt-panel-copy small { max-width: 100%; }
+  .prompt-panel-item { min-height: 44px; }
+}
+@container (max-width: 360px) {
+  .prompt-panel-hint { display: none; }
+}
+.prompt-editor { position: relative; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; min-width: 0; padding: 18px 20px 0; }
 .prompt-editor > textarea { flex: 1 1 160px; min-width: min(160px, 100%); width: auto; max-width: 100%; padding: 0; }
 /* 技能/附件是行内 token：textarea 里只放看不见的占位，标签绝对定位叠在占位上，
    所以它前后正文仍是一条正常文本流，换行后的下一行从容器左缘开始。 */
@@ -3322,17 +3368,6 @@ h3 {
   pointer-events: none;
   transition: none;
 }
-.prompt-skill-item .prompt-add-copy { flex-direction: column; align-items: flex-start; gap: 2px; }
-.prompt-skill-item .prompt-add-copy strong { font-size: 13px; font-weight: 500; }
-.prompt-skill-item .prompt-add-copy small { max-width: 100%; font-size: 12px; }
-.prompt-skill-item[data-active='true'] { background: var(--accent-soft); }
-.prompt-skill-item[data-active='true'] .prompt-add-copy strong { color: var(--accent-deep); }
-/* 鼠标停留与键盘选中统一用同一层浅蓝，避免两套高亮色 */
-.prompt-skill-item:not(:disabled):hover { background: var(--accent-soft); filter: none; }
-.prompt-skill-item:not(:disabled):hover .prompt-add-copy strong { color: var(--accent-deep); }
-/* 焦点已移到别处时，键盘焦点只保留描边，不再多铺一层底色 */
-.prompt-skill-item:not(:disabled):focus-visible:not([data-active='true']):not(:hover) { background: transparent; }
-.prompt-skill-footer { padding: 8px 10px 4px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 .prompt-attach {
   width: 32px;
   height: 32px;
@@ -3351,6 +3386,17 @@ h3 {
 }
 .prompt-attach:active {
   transform: scale(0.975);
+}
+/* 面板开着时加号转成关闭符号，底色提一档，入口本身也给出“已展开”的状态 */
+.prompt-attach > .ui-icon {
+  transition: transform 0.24s cubic-bezier(0.3, 1, 0.35, 1);
+}
+.prompt-attach[data-open='true'] {
+  background: var(--chip-active);
+  color: var(--ink-soft);
+}
+.prompt-attach[data-open='true'] > .ui-icon {
+  transform: rotate(45deg);
 }
 .prompt-send {
   width: 32px;
@@ -3685,7 +3731,7 @@ h3 {
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 8px;
-  padding: 2px 2px 8px;
+  padding: 16px 16px 8px;
 }
 .prompt-tile {
   position: relative;
@@ -10604,7 +10650,8 @@ button.st-check.checked:hover {
 .agent-layout .prompt-input {
   box-shadow: var(--panel-shadow);
 }
-.agent-layout .prompt-input:has(> .prompt-editor > textarea:focus) {
+.agent-layout .prompt-input:has(> .prompt-editor > textarea:focus),
+.agent-layout .prompt-input:has(> .prompt-panel[data-open='true']) {
   border-color: var(--accent);
   box-shadow: var(--panel-shadow), var(--focus-glow);
 }

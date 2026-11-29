@@ -4,7 +4,7 @@ import { Icon } from '../icons'
 import { PromptModelPicker, type PromptModelOption } from './PromptModelPicker'
 export type { PromptModelOption } from './PromptModelPicker'
 import { AttachmentTile, type PromptAttachment, type TileRect } from './AttachmentTile'
-import { PromptAdditions, type PromptAdditionsProps, type PromptContextItem } from './PromptAdditions'
+import { PromptAddPanel, PromptAddTrigger, type PromptAdditionsProps, type PromptContextItem } from './PromptAdditions'
 import {
   buildPromptTokens, insertPromptToken, parsePromptTokens, plainCaretFromVisible,
   removePromptToken, resizePromptToken,
@@ -68,6 +68,13 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   const [modelOpen, setModelOpen] = useState(false)
   const [effortOpen, setEffortOpen] = useState(false)
   const [effortClosing, setEffortClosing] = useState(false)
+  /** 面板内容在收起动画结束前继续挂载；open 只控制 grid 高度。 */
+  const [panelView, setPanelView] = useState<Exclude<PromptAdditionsProps['view'], null> | null>(null)
+  const [panelExpanded, setPanelExpanded] = useState(false)
+  const panelMounted = useRef(false)
+  const additionsView = additions?.view ?? null
+  const additionsRef = useRef(additions)
+  additionsRef.current = additions
   /** 附件区内容实测高度（px）：容器高度过渡到这个值，长/缩才不是直接切换。 */
   const [attachHeight, setAttachHeight] = useState(0)
   const defaultTextareaRef = useRef<HTMLTextAreaElement>(null)
@@ -112,6 +119,8 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   /** 一个空格（此处量的是不换行空格）的宽度：内联标签两侧各留这么宽的空隙。 */
   const spaceSize = useRef(0)
   const fileRef = useRef<HTMLInputElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
   const effortRef = useRef<HTMLDivElement>(null)
   const attachRowRef = useRef<HTMLDivElement>(null)
   const dragDepth = useRef(0)
@@ -169,6 +178,61 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
       document.removeEventListener('keydown', onKeyDown)
     }
   }, [effortOpen, effortClosing])
+
+  // 命令面板：内容先以 0 高度挂载，下一帧再展开；收起动画播完才卸载。
+  // 已经挂在页面上时立即改回 1fr，收起中途重新打开会从当前高度接上。
+  useEffect(() => {
+    if (additionsView) {
+      const alreadyMounted = panelMounted.current
+      setPanelView(additionsView)
+      if (alreadyMounted) { setPanelExpanded(true); return }
+      panelMounted.current = true
+      let inner = 0
+      const outer = requestAnimationFrame(() => { inner = requestAnimationFrame(() => setPanelExpanded(true)) })
+      return () => { cancelAnimationFrame(outer); cancelAnimationFrame(inner) }
+    }
+    setPanelExpanded(false)
+    if (!panelMounted.current) return
+    const timer = window.setTimeout(() => {
+      panelMounted.current = false
+      setPanelView(null)
+    }, 260)
+    return () => window.clearTimeout(timer)
+  }, [additionsView])
+
+  // 点进正文、模型菜单或页面其它位置都收起面板；点面板自身与加号不触发。
+  // 依赖只留开合状态，悬停切换高亮时不必反复装卸 document 监听。
+  useEffect(() => {
+    if (!additionsView) return
+    const closeOutside = (event: PointerEvent) => {
+      const target = event.target as Node
+      if (panelRef.current?.contains(target) || triggerRef.current?.contains(target)) return
+      additionsRef.current?.onView(null)
+    }
+    document.addEventListener('pointerdown', closeOutside)
+    return () => document.removeEventListener('pointerdown', closeOutside)
+  }, [additionsView])
+
+  /** 面板内方向键移动焦点；焦点在正文时不抢键，由宿主处理斜杠候选。 */
+  const handleFormKeyDown = (event: ReactKeyboardEvent<HTMLFormElement>) => {
+    if (!additionsView || !additions || event.defaultPrevented) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      additions.onView(null)
+      if (additionsView === 'skills') textareaRef.current?.focus({ preventScroll: true })
+      else triggerRef.current?.focus({ preventScroll: true })
+      return
+    }
+    if ((event.target as HTMLElement).tagName === 'TEXTAREA') return
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+    const items = Array.from(panelRef.current?.querySelectorAll<HTMLButtonElement>('.prompt-panel-item:not(:disabled)') ?? [])
+    if (!items.length) return
+    event.preventDefault()
+    const index = items.indexOf(document.activeElement as HTMLButtonElement)
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+      : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+    items[next]?.focus()
+  }
 
   // 输入区自动增高，上限约 8 行（以宿主 CSS 的 max-height 为准）。
   // 不能把可见输入框压到 0 去量 scrollHeight：那一瞬间输入框变矮，上方对话滚动区随之变高，
@@ -473,6 +537,14 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   return (
     <form
       className={dragging ? 'prompt-input dragging' : 'prompt-input'}
+      onKeyDown={handleFormKeyDown}
+      onBlur={event => {
+        // 键盘反向 Tab 离开面板时也收起；指针点在面板空白处（relatedTarget 为空）不算离开。
+        if (additionsView !== 'add') return
+        const next = event.relatedTarget as Node | null
+        if (!next || panelRef.current?.contains(next) || triggerRef.current?.contains(next)) return
+        additions?.onView(null)
+      }}
       onSubmit={(e) => {
         e.preventDefault()
         submit()
@@ -495,6 +567,17 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
         if (showAttachments) onAddFiles(Array.from(e.dataTransfer.files))
       }}
     >
+      {/* 命令面板从输入框顶端向上长出来，和正文之间只隔一条 hairline */}
+      {panelView && additions && <PromptAddPanel rootRef={panelRef} view={panelView} open={panelExpanded}
+        skills={additions.skills} skillStatus={additions.skillStatus} focusSkills={additions.focusSkills}
+        listId={additions.listId} activeSkillId={additions.activeSkillId} onActiveSkill={additions.onActiveSkill}
+        isSlash={additions.isSlash} onSkill={additions.onSkill}
+        onFiles={() => {
+          additions.onView(null)
+          triggerRef.current?.focus({ preventScroll: true })
+          fileRef.current?.click()
+        }}
+        restoreFocus={() => textareaRef.current?.focus({ preventScroll: true })} />}
       {/* 附件区常挂载：高度在 0 与内容实测高度之间过渡（CSS transition），
           空时也占 0 高度，所以长/缩都是动画而不是挂载切换 */}
       <div
@@ -519,6 +602,11 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
         aria-label="向 Agent 提问"
         placeholder="输入问题或探讨任务思路…"
         {...textareaProps}
+        onFocus={event => {
+          textareaProps?.onFocus?.(event)
+          // 焦点回到正文（Tab 或点击）时收起加号面板；斜杠面板由正文自己的候选状态控制
+          if (additionsView === 'add') additions?.onView(null)
+        }}
         disabled={submitting || textareaProps?.disabled}
         value={text}
         onChange={handleInput}
@@ -583,8 +671,9 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
       />
       </div>
       <div className="prompt-toolbar">
-        {additions ? <PromptAdditions {...additions} onFiles={() => fileRef.current?.click()}
-          restoreFocus={() => textareaRef.current?.focus({ preventScroll: true })} /> : showAttachments && <button
+        {additions ? <PromptAddTrigger view={additions.view} allowFiles={additions.allowFiles} disabled={additions.disabled}
+          listId={additions.listId} triggerRef={triggerRef}
+          onClick={() => additions.onView(!additions.allowFiles ? additions.view ? null : 'skills' : additions.view ? null : 'add')} /> : showAttachments && <button
           type="button"
           className="prompt-attach"
           aria-label="添加附件"
