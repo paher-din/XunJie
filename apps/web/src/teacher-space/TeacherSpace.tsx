@@ -1183,6 +1183,7 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
   course: TeacherCourse; submissions: TeacherSubmission[]; taskId?: string | null; onChange: (submission: TeacherSubmission) => void
 }) {
   const scoped = taskId ? submissions.filter(item => item.taskId === taskId) : submissions
+  const taskTitles = new Map(course.tasks.map(task => [task.taskId, task.title]))
   const hasPending = scoped.some(item => item.state === 'pending')
   const hasRevised = scoped.some(item => item.state === 'revised')
   // 默认进处理队列；待审阅与待复核都属待处理，不能被漏在默认视图外。
@@ -1193,7 +1194,7 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
   const visibleFor = (items: TeacherSubmission[], status: ReviewView, search: string) => {
     const normalizedQuery = search.trim().toLocaleLowerCase()
     return orderSubmissions(items.filter(item => matchesFilter(item, status)
-      && (!normalizedQuery || item.studentName.toLocaleLowerCase().includes(normalizedQuery))), status)
+      && (!normalizedQuery || `${item.studentName} ${taskTitles.get(item.taskId) ?? ''}`.toLocaleLowerCase().includes(normalizedQuery))), status)
   }
   const initialVisible = visibleFor(scoped, initialFilter, '')
   const [filter, setFilter] = useState<ReviewView>(initialFilter)
@@ -1513,7 +1514,7 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
           <div className="t-review-tools">
             <div className="t-review-search">
               <Icon name="minimalistic-magnifier" size={15} />
-              <input aria-label="搜索学生" placeholder="搜索学生" value={query} onChange={event => changeView(filter, event.target.value)} />
+              <input aria-label="搜索学生或任务" placeholder="搜索学生或任务" value={query} onChange={event => changeView(filter, event.target.value)} />
               {query && <button type="button" aria-label="清空搜索" onClick={() => changeView(filter, '')}><Icon name="close" size={13} /></button>}
             </div>
             <SelectField className="t-review-filter" label="按状态筛选" value={filter}
@@ -1537,12 +1538,17 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
               {group.items.map(item => {
                 const hasDraft = (drafts[item.submissionId] ?? item.feedback) !== item.feedback
                 const queued = item.state === 'pending' || item.state === 'revised'
+                const taskTitle = taskTitles.get(item.taskId)
                 return <button key={item.submissionId} type="button"
                   className={'t-submission-row' + (selected?.submissionId === item.submissionId ? ' on' : '')} aria-current={selected?.submissionId === item.submissionId ? 'true' : undefined}
                   onClick={() => selectSubmission(item.submissionId)}>
                   <span className="t-submission-avatar" aria-hidden="true">{item.studentName.slice(0, 1)}</span>
                   <span className="t-submission-main">
-                    <span className="t-submission-title"><strong>{item.studentName}</strong>{hasDraft && <span className="t-draft-mark" title="有未保存反馈">草稿</span>}</span>
+                    <span className="t-submission-title">
+                      <strong>{item.studentName}</strong>
+                      {taskTitle && <span className="t-submission-task" title={taskTitle}>{taskTitle}</span>}
+                      {hasDraft && <span className="t-draft-mark" title="有未保存反馈">草稿</span>}
+                    </span>
                     <small title={`提交于 ${timeText(item.submittedAt)}`}>
                       {queued ? submissionWaitingText(item.submittedAt) : `提交 ${timeText(item.submittedAt).split(' ')[0]}`}
                       <span>·</span>v{item.version}

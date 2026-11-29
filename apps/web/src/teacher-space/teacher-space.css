@@ -2367,9 +2367,25 @@ small.t-pulse-counts {
   gap: 6px;
 }
 .t-submission-main strong {
+  flex: none;
   overflow: hidden;
   font-size: 13px;
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.t-submission-task {
+  /* 只占任务名本身的宽度，单列清单变宽时不跟着铺满整行。 */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--chip-bg);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2505,7 +2521,7 @@ small.t-pulse-counts {
   margin-bottom: 20px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: var(--paper);
+  background: linear-gradient(180deg, var(--tint-blue-bg) 0%, var(--paper) 100%);
   box-shadow: var(--panel-shadow);
   container-type: inline-size;
 }
@@ -2687,11 +2703,11 @@ small.t-pulse-counts {
 .t-facts {
   display: grid;
   grid-template-columns: 1.2fr 1.05fr 1.2fr 1.05fr;
-  gap: 1px;
+  gap: 0;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: var(--line);
+  background: transparent;
 }
 .t-review-cover .t-facts {
   border: 0;
@@ -2715,6 +2731,12 @@ small.t-pulse-counts {
   .t-facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .t-facts .t-fact:nth-child(3) {
+    box-shadow: inset 0 1px 0 var(--line);
+  }
+  .t-facts .t-fact:nth-child(4) {
+    box-shadow: inset 1px 0 0 var(--line), inset 0 1px 0 var(--line);
+  }
 }
 .t-fact {
   position: relative;
@@ -2725,10 +2747,14 @@ small.t-pulse-counts {
   gap: 3px;
   padding: 12px 15px 13px;
   border: 0;
-  background: var(--sunken);
+  /* 概况格不铺底，让封面的蓝色渐变一整块透下来；分隔线由相邻格的内阴影画。 */
+  background: transparent;
   color: inherit;
   font: inherit;
   text-align: left;
+}
+.t-fact + .t-fact {
+  box-shadow: inset 1px 0 0 var(--line);
 }
 .t-fact-icon {
   position: absolute;
