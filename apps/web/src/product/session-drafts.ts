@@ -79,3 +79,24 @@ export function protectSessionDraft(scope: string, sessionId: string, target: st
   const record = { key: sessionDraftKey(scope, sessionId, target), scope, value }
   return sessionInputProtection.retainInput(record.key, record, input => sessionDraftStore.change(record.key, () => input))
 }
+
+export async function migrateComposerDraft(scope: string, sessionId: string, value: SessionDraftValue) {
+  const key = sessionDraftKey(scope, sessionId, 'composer')
+  await sessionInputProtection.protectInput(key)
+  const record = await sessionDraftStore.change(key, saved => saved ?? { key, scope, value })
+  return record.scope === scope && record.value.text === value.text &&
+    record.value.teacherTarget?.releaseId === value.teacherTarget?.releaseId
+}
+
+export async function clearStoredComposerDraft(scope: string, sessionId: string | undefined, text: string, releaseId?: string) {
+  const key = sessionDraftKey(scope, sessionId, 'composer')
+  await sessionInputProtection.protectInput(key)
+  const existing = await sessionDraftStore.read(key)
+  if (!existing) return
+  await sessionDraftStore.change(key, (saved = existing) => {
+    if (saved.scope !== scope || saved.value.text !== text || saved.value.teacherTarget?.releaseId !== releaseId)
+      return saved
+    const { teacherTarget: _target, ...value } = saved.value
+    return { ...saved, value: { ...value, text: '', editing: false } }
+  })
+}

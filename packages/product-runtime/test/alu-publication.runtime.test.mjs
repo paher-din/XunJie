@@ -60,6 +60,69 @@ test('ALU 发布 306 可在已有 v4 的环境导入，旧活动仍绑定原发�
   assert.equal((await published.material(teacherRelease.releaseId, entry.materialId)).sha256, entry.sha256);
   const wrongCourse = courses.teacherPublished(teacher, randomUUID(), authorize);
   await assert.rejects(wrongCourse.release(teacherRelease.releaseId), { code: 'forbidden' });
+  assert.equal((await published.list(0, 2)).length, 1);
+  assert.equal((await published.find('设计并验证４位ＡＬＵ')).length, 2);
+  await assert.rejects(courses.teacherDesign(teacher, publication.course.courseId, { action: 'list' }), { code: 'forbidden' });
+  await spaces.setMemberPermission({ requestId: randomUUID(), principalId: teacher.principalId, permission: 'course.manage', enabled: true });
+  const design = command => courses.teacherDesign(teacher, publication.course.courseId, command);
+  const draft = await design({ action: 'create', requestId: randomUUID(), fields: {
+    title: '教师备课 ALU', summary: '比较进位结果', objectives: ['解释进位'], requirements: '先预测，再验证。', assessment: '',
+    helpPolicy: publication.release.helpPolicy, publicMaterials: [{ title: '预测讲义', text: '记录输入和进位。' }],
+    componentSource: { taskId: publication.task.taskId, releaseId: publication.release.releaseId },
+  } });
+  const fileBytes = Buffer.from('%PDF-1.4\n%%EOF\n');
+  const upload = { action: 'uploadMaterial', draftId: draft.draftId, requestId: randomUUID(), title: '课件.pdf',
+    contentBase64: fileBytes.toString('base64') };
+  const file = await design(upload);
+  assert.deepEqual(await design(upload), file);
+  const officeBytes = Buffer.from('504b0304000000', 'hex');
+  const officeFiles = await Promise.all(['讲义.docx', '课件.pptx'].map(title => design({
+    ...upload, requestId: randomUUID(), title, contentBase64: officeBytes.toString('base64'),
+  })));
+  const saved = await design({ action: 'save', draftId: draft.draftId, revision: draft.revision, requestId: randomUUID(),
+    fields: { ...draft.fields, publicMaterials: [...draft.fields.publicMaterials, file, ...officeFiles] } });
+  const ref = { draftId: draft.draftId, revision: saved.revision };
+  const unverified = { action: 'propose', ...ref, requestId: randomUUID(), proposal: {
+    patch: { assessment: '应由附件佐证。' }, rationale: '备课建议', pending: [],
+    evidence: [{ kind: 'attachment', attachment: { kind: 'personal-material', scope: { kind: 'session', sessionId: randomUUID() },
+      objectId: randomUUID(), requestId: randomUUID(), version: 1, sha256: 'a'.repeat(64) } }],
+  } };
+  await assert.rejects(design(unverified), { code: 'forbidden' });
+  await assert.rejects(courses.teacherDesign(teacher, publication.course.courseId, unverified, async () => {
+    throw new StorageError('missing');
+  }), { code: 'missing' });
+  const proposal = await design({ action: 'propose', ...ref, requestId: randomUUID(), proposal: {
+    patch: { assessment: '对照预测与运行结果解释进位。' }, rationale: '补充评价依据', evidence: [], pending: [],
+  } });
+  const outdated = await design({ action: 'preview', ...ref, requestId: randomUUID() });
+  const newDraft = await design({ action: 'adopt', ...ref, requestId: randomUUID(), proposalId: proposal.proposalId, fields: ['assessment'] });
+  await assert.rejects(design({ action: 'confirm', requestId: outdated.requestId, previewId: outdated.previewId }), { code: 'conflict' });
+  const preview = await design({ action: 'preview', draftId: draft.draftId, revision: newDraft.revision, requestId: randomUUID() });
+  assert.deepEqual(preview.blocking, []);
+  assert.ok(preview.visibleMaterialTitles.includes('预测讲义'));
+  assert.ok(preview.visibleMaterialTitles.includes(file.title));
+  const confirm = { action: 'confirm', requestId: preview.requestId, previewId: preview.previewId };
+  const result = await design(confirm);
+  assert.deepEqual(await design(confirm), result);
+  assert.deepEqual(await design({ action: 'result', requestId: preview.requestId }), result);
+  assert.deepEqual(await design({ action: 'list' }), []);
+  assert.equal((await design({ action: 'read', draftId: draft.draftId })).revision, newDraft.revision);
+  await assert.rejects(design({ action: 'save', requestId: randomUUID(), draftId: draft.draftId,
+    revision: newDraft.revision, fields: newDraft.fields }), { code: 'conflict' });
+  await assert.rejects(design({ ...upload, requestId: randomUUID() }), { code: 'conflict' });
+  assert.deepEqual(await design(upload), file);
+  const studentActivity = await start(result.releaseId);
+  assert.match(studentActivity.course.requirements, /对照预测与运行结果解释进位/);
+  assert.ok(studentActivity.course.materials.some(item => item.title === '预测讲义'));
+  const publishedFile = studentActivity.course.materials.find(item => item.title === file.title);
+  assert.equal(publishedFile.mediaType, 'application/pdf');
+  assert.deepEqual(Buffer.from((await courses.readMaterial(student, result.releaseId, publishedFile.materialId)).contentBase64, 'base64'), fileBytes);
+  for (const source of officeFiles) {
+    const published = studentActivity.course.materials.find(item => item.title === source.title);
+    assert.equal(published.mediaType, source.mediaType);
+    assert.deepEqual(Buffer.from((await courses.readMaterial(student, result.releaseId, published.materialId)).contentBase64, 'base64'), officeBytes);
+  }
+  assert.equal((await courses.readComponent(student, result.releaseId, 'alu')).definition.digest, definition.digest);
   allowed = false;
   await assert.rejects(published.material(teacherRelease.releaseId, entry.materialId), { code: 'forbidden' });
 });

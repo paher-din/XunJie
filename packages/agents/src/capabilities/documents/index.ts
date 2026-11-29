@@ -1,3 +1,4 @@
+import type { TeacherAttachment } from '@xunjie/contracts/teacher-agent';
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
 import { StorageError } from '@xunjie/storage';
@@ -31,6 +32,7 @@ export interface DocumentToolOptions {
   source?: DocumentMaterialSource | ((scope: MaterialScope) => Promise<DocumentMaterialSource>);
   /** Fixed by the assembling host: the session's own materials or its workspace activity. */
   scope: MaterialScope;
+  attachments?: readonly TeacherAttachment[];
 }
 const sourceSchema = z.object({ sourceId: z.string().min(1).max(200), owner: learningTargetSchema }).strict();
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
@@ -73,6 +75,11 @@ const fits = (value: unknown) => Buffer.byteLength(JSON.stringify(value), 'utf8'
 export function createDocumentTools(options: DocumentToolOptions): AgentTool[] {
   const materials = options.materials, scope = materialScopeSchema.parse(options.scope);
   if (!options.source) return [];
+  const attachments = options.attachments;
+  function permitted(kind: TeacherAttachment['kind'], id: string, version: string | number, digest: string) {
+    return attachments === undefined || attachments.some(ref => ref.kind === kind && ref.objectId === id
+      && ref.version === version && ref.sha256 === digest && equal(ref.scope, scope));
+  }
   async function sourceOf(): Promise<DocumentMaterialSource> {
     return sourceSchema.parse(typeof options.source === 'function' ? await options.source(structuredClone(scope)) : options.source);
   }
@@ -85,9 +92,16 @@ export function createDocumentTools(options: DocumentToolOptions): AgentTool[] {
   async function catalogue(ctx: ToolContext) {
     const personal = await materials.personal.list(ctx.identity, scope), pdf = await materials.pdf.list(ctx.identity, scope);
     if (personal.some(item => !hasScope(item, scope)) || pdf.some(item => !hasScope(item, scope))) throw new StorageError('corrupt');
-    return { personal, pdf };
+    if (!attachments) return { personal, pdf };
+    return {
+      personal: personal.flatMap(item => item.versions.filter(version =>
+        permitted('personal-material', item.materialId, version.version, version.sha256))
+        .map(version => ({ ...item, currentVersion: version.version }))),
+      pdf: pdf.filter(item => permitted('pdf', item.documentId, item.sha256, item.sha256)),
+    };
   }
   async function textOriginal(ctx: ToolContext, args: z.infer<typeof schemas.read_personal_material>) {
+    if (!permitted('personal-material', args.materialId, args.version, args.sha256)) throw new StorageError('forbidden');
     const fixed = await materials.personal.original(ctx.identity, scope, args.materialId, args.version);
     if (!hasScope(fixed.material, scope) || fixed.material.materialId !== args.materialId || fixed.material.removedAt
       || fixed.version.materialId !== args.materialId || fixed.version.version !== args.version || fixed.version.sha256 !== args.sha256)
@@ -95,6 +109,7 @@ export function createDocumentTools(options: DocumentToolOptions): AgentTool[] {
     return fixed;
   }
   async function document(ctx: ToolContext, args: { documentId: string; sha256: string }) {
+    if (!permitted('pdf', args.documentId, args.sha256, args.sha256)) throw new StorageError('forbidden');
     const fixed = await materials.pdf.document(ctx.identity, scope, args.documentId);
     if (!hasScope(fixed, scope) || fixed.documentId !== args.documentId || fixed.sha256 !== args.sha256) throw new StorageError('forbidden');
     return fixed;
@@ -221,14 +236,11 @@ export function createDocumentTools(options: DocumentToolOptions): AgentTool[] {
         // An explicit reference is a capability claim, not a search filter: verify that the
         // exact fixed version is still readable and authorized before the owner sees it.
         : await Promise.all(input.personalReferences.map(async reference => {
-          const fixed = await materials.personal.original(ctx.identity, scope, reference.materialId, reference.version);
-          if (!hasScope(fixed.material, scope) || fixed.material.materialId !== reference.materialId
-            || fixed.material.removedAt || fixed.version.materialId !== reference.materialId
-            || fixed.version.version !== reference.version || fixed.version.sha256 !== reference.sha256)
-            throw new StorageError('forbidden');
+          await textOriginal(ctx, { ...reference, start: 0, length: 1 });
           return { materialId: reference.materialId, version: reference.version, sha256: reference.sha256 };
         }));
       const personalReferences = personalSelections.map(ref => ({ source: { kind: 'personal-material' as const, ...placement(scope), ...ref } }));
+      if (attachments) await Promise.all((input.pdfReferences ?? []).map(ref => reading(ctx, ref)));
       const pdfReferences = (input.pdfReferences ?? []).map(ref => ({ source: { kind: 'pdf' as const, ...placement(scope),
         documentId: ref.documentId, documentSha256: ref.sha256, readingId: ref.readingId } }));
       const found = await materials.search(ctx.identity, scope, { query: input.query, scope: {

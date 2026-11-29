@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import type { AgentConversation } from '@xunjie/contracts/agent-service'
+import type { ModelMessageImage } from '@xunjie/contracts/model-connections'
 import { AgentMessage, UserMessage, MessageTaskCard, AgentTrace, AgentThinking, AgentSkillRead, WaitTail } from '@xunjie/ui/chat'
 import { Button } from '@xunjie/ui/foundation'
 import { workspaceCard } from './agent-sessions'
@@ -12,8 +13,9 @@ import { orderedAgentTrace } from './trace-order'
 import { AgentQuestionRecord } from './SessionQuestion'
 import { MessageCitations, type CitationRecord } from '@xunjie/ui/chat'
 
-export function SessionConversation({ controller, readOnly = false, onOpenWorkspace, onWorkspaceCreated, renderTool, onOpenCitation, pendingMessages }: {
+export function SessionConversation({ controller, readOnly = false, onOpenWorkspace, onWorkspaceCreated, renderTool, renderReplyTools, onOpenCitation, pendingMessages }: {
   renderTool?: (tool: AgentConversation['tools'][number]) => ReactNode
+  renderReplyTools?: (tools: AgentConversation['tools']) => ReactNode
   controller: AgentSessionController; readOnly?: boolean; onOpenWorkspace?: (activityId: string) => void; onWorkspaceCreated?: () => void
   onOpenCitation?: (citation: CitationRecord) => void | Promise<void>
   pendingMessages?: ReactNode
@@ -32,9 +34,25 @@ export function SessionConversation({ controller, readOnly = false, onOpenWorksp
   const inputs = new Map(conversation.inputs.map(input => [input.inputId, input]))
   const latestInputs = new Map<string, string>()
   for (const input of conversation.inputs) if (input.state !== 'removed') latestInputs.set(input.turnId, input.inputId)
-  const messages = conversation.messages.filter(message => !message.inputId || inputs.get(message.inputId)?.state !== 'removed')
+  const messages = conversation.messages.filter(message => message.role === 'assistant' ||
+    !message.inputId || inputs.get(message.inputId)?.state !== 'removed')
   const lastAssistants = new Map<string, string>()
   for (const message of messages) if (message.role === 'assistant') lastAssistants.set(message.turnId, message.messageId)
+  const replyTools = new Map<string, AgentConversation['tools']>()
+  if (renderReplyTools) {
+    const assistants = messages.filter(message => message.role === 'assistant')
+    for (const tool of conversation.tools) {
+      const replies = assistants.filter(message => message.turnId === tool.turnId &&
+        (!tool.inputId || !message.inputId || tool.inputId === message.inputId))
+      const match = replies.filter(message => message.stepId === tool.stepId).at(-1) ??
+        (tool.createdAt ? replies.find(message => tool.createdAt && message.createdAt >= tool.createdAt) : replies.at(-1))
+      if (match) {
+        const tools = replyTools.get(match.messageId) ?? []
+        tools.push(tool)
+        replyTools.set(match.messageId, tools)
+      }
+    }
+  }
   const renderedCards = new Set<string>()
   // Citations belong to the exact assistant response that produced them. Fall back to the
   // message's Step only for older projections that predate attempt identity.
@@ -70,7 +88,7 @@ export function SessionConversation({ controller, readOnly = false, onOpenWorksp
             : <UserMessage text={message.text} at={message.editedAt ?? message.createdAt} busy={busy || readOnly} />}
           {(!input || latestInputs.get(message.turnId) === input.inputId)
             && <SessionTrace controller={controller} runId={message.turnId} inputId={input?.inputId} renderTool={renderTool} />}
-        </> : <>{!messages.some(item => item.turnId === message.turnId && item.role === 'user') && messages.find(item => item.turnId === message.turnId && item.role === 'assistant')?.messageId === message.messageId && <SessionTrace controller={controller} runId={message.turnId} renderTool={renderTool} />}<AgentMessage reveal={!initial.current?.messages.has(message.messageId)} message={{ role: 'agent', text: message.text, at: message.createdAt, phase: message.state }} markdownVariant="astryx" showStopActions={false}>{lastAssistant ? cards(message.turnId) : null}{messageCitations.length ? <MessageCitations citations={messageCitations} onOpen={onOpenCitation} /> : null}</AgentMessage></>}
+        </> : <>{!messages.some(item => item.turnId === message.turnId && item.role === 'user') && messages.find(item => item.turnId === message.turnId && item.role === 'assistant')?.messageId === message.messageId && <SessionTrace controller={controller} runId={message.turnId} renderTool={renderTool} />}<AgentMessage reveal={!initial.current?.messages.has(message.messageId)} message={{ role: 'agent', text: message.text, at: message.createdAt, phase: message.state }} markdownVariant="astryx" showStopActions={false}>{lastAssistant ? cards(message.turnId) : null}{renderReplyTools?.(replyTools.get(message.messageId) ?? [])}{messageCitations.length ? <MessageCitations citations={messageCitations} onOpen={onOpenCitation} /> : null}</AgentMessage></>}
       </div>
     })}
     {conversation.turns.filter(run => !messages.some(message => message.turnId === run.turnId))
@@ -82,6 +100,17 @@ export function SessionConversation({ controller, readOnly = false, onOpenWorksp
 }
 function DraftProtectionFeedback({ error, retry }: { error: string; retry: () => Promise<void> }) {
   return error ? <p role="alert" className="learning-error">{error} <button type="button" onClick={() => void retry().catch(() => {})}>重试保留输入</button></p> : null
+}
+export function ConversationUserMessage({ scope, imageReferences = [], ...message }: Omit<ComponentProps<typeof UserMessage>, 'images' | 'unavailableImages'> & {
+  scope: string; imageReferences?: readonly ModelMessageImage[]
+}) {
+  const previews = useAgentImagePreviews(scope, imageReferences)
+  const images = imageReferences.flatMap(image => {
+    const dataUrl = previews[image.imageId]
+    return dataUrl ? [{ name: image.name, dataUrl }] : []
+  })
+  const unavailableImages = imageReferences.filter(image => !previews[image.imageId]).map(image => image.name)
+  return <UserMessage {...message} images={images} unavailableImages={unavailableImages} />
 }
 function SessionUserMessage({ input, at, controller, readOnly }: { input: AgentConversation['inputs'][number]; at: string; controller: AgentSessionController; readOnly: boolean }) {
   const draft = useSessionDraft(controller.client.scope, controller.sessionId, 'input:' + input.inputId,
@@ -104,17 +133,14 @@ function SessionUserMessage({ input, at, controller, readOnly }: { input: AgentC
     } catch (cause) { setError(cause instanceof Error ? cause.message : '停止尚未确认。'); throw cause }
     finally { setStopping(false) }
   }
-  const previews = useAgentImagePreviews(controller.client.scope, input.images ?? [])
-  const images = (input.images ?? []).flatMap(image => previews[image.imageId] ? [{ name: image.name, dataUrl: previews[image.imageId]! }] : [])
-  const missing = (input.images ?? []).filter(image => !previews[image.imageId])
-  return <><UserMessage text={input.text} at={at} images={images} busy={controller.busy || stopping || !draft.ready}
+  return <><ConversationUserMessage scope={controller.client.scope} text={input.text} at={at}
+    imageReferences={input.images} attachmentNames={input.attachmentNames} busy={controller.busy || stopping || !draft.ready}
     editDraft={draft.value} onRequestEdit={stopForEdit} onEditDraftChange={value => {
       void draft.change({ ...value, expectedVersion: value.editing && !draft.value.editing ? input.version : draft.value.expectedVersion }).catch(() => {})
     }} onEdit={editable ? async text => {
       await draft.protect()
       await controller.inputControl(input.inputId, draft.value.expectedVersion, 'edit', { text })
     } : undefined} />
-    {missing.length > 0 && <p className="wr-hint" aria-label="图片附件">{missing.map(image => image.name).join('、')}</p>}
     {error && <p role="alert" className="learning-error">{error}</p>}
     <DraftProtectionFeedback error={draft.error} retry={draft.protect} /></>
 }

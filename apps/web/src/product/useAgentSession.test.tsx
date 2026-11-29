@@ -130,13 +130,18 @@ it('shows deferred input state and a failed Turn reason from persisted conversat
 
 it('retrying an unconfirmed follow-up queries the original request instead of creating a second question', async () => {
   const sessionId = id(), original = new Map<string, any>(), writes: any[] = []
+  let receiptAvailable = false
   vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit = {}) => {
     const body = options.body ? JSON.parse(String(options.body)) : undefined
     if (body) { writes.push(body); original.set(body.requestId, { input: body, receipt: { sessionId, requestId: body.requestId, inputId: id(), turnId: id(), inputDigest: 'a'.repeat(64) } }); throw new Error('lost ACK') }
-    return new Response(JSON.stringify(url.includes('/requests/') ? original.get(url.split('/').at(-1)!) ?? null : empty(sessionId, '已有回答')))
+    return new Response(JSON.stringify(url.includes('/requests/')
+      ? (receiptAvailable ? original.get(url.split('/').at(-1)!) ?? null : null)
+      : empty(sessionId, '已有回答')))
   }))
   await act(async () => { root.render(<View sessionId={sessionId} />); await settle() })
   await act(async () => { await controller.send('继续解释').catch(() => {}); await settle() })
+  expect(controller.outbox.pending(sessionId)).toHaveLength(1)
+  receiptAvailable = true
   await act(async () => { await controller.send('继续解释').catch(() => {}); await settle() })
   expect(writes).toHaveLength(1)
   expect(controller.outbox.pending(sessionId)).toHaveLength(0)
