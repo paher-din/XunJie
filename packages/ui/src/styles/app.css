@@ -2975,6 +2975,13 @@ h3 {
   font-size: 15px;
   white-space: pre-wrap;
 }
+/* 「思考与执行」是上一轮的过程记录，紧贴它回答的那段回复，不沿用消息之间的 26px 留白。
+   两种排布都收：跨消息容器（带用户消息的常规轮）与同容器续写（无用户消息的轮次）；
+   容器与消息自身的上边距一起降到 10px，与导轨行的 10px 底距折叠后就是 10px 间距。
+   用 [data-message-id] 而不是 .message-history：后者只标在首屏历史消息上，新消息没有这个类。 */
+.session-conversation > [data-message-id]:has(> .agent-trace) + [data-message-id],
+.session-conversation > [data-message-id]:has(> .agent-trace) + [data-message-id] > .chat-message,
+.session-conversation > [data-message-id]:has(> .agent-trace) > .chat-message.agent { margin-top: 10px; }
 .agentmark {
   font-size: 12px;
   letter-spacing: 0px;
