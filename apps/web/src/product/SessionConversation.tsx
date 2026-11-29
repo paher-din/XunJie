@@ -167,6 +167,24 @@ function SessionTrace({ controller, runId, inputId, renderTool }: { controller: 
   const startedAt = run ? Date.parse(run.createdAt) : NaN
   const endedAt = run?.completedAt ? Date.parse(run.completedAt) : null
   const durationMs = Number.isFinite(startedAt) ? Math.max(0, (endedAt ?? tick) - startedAt) : undefined
+  /* 「思考」口径：数据层的 completedAt（同一 Step 的工具派发 / 回答落地 / 回合结束）优先；
+     旧会话没有这个字段时退回下一条记录出现的时间；仍在思考时每秒走一格 */
+  const answeredAt = conversation.messages
+    .filter(message => message.turnId === runId && message.role === 'assistant' && (!inputId || !message.inputId || message.inputId === inputId))
+    .map(message => Date.parse(message.createdAt)).filter(Number.isFinite).sort((left, right) => left - right)
+  const thinkingDuration = (index: number) => {
+    const entry = ordered[index]
+    if (entry.kind !== 'thinking') return undefined
+    const start = Date.parse(entry.item.createdAt)
+    if (!Number.isFinite(start)) return undefined
+    const settled = entry.item.completedAt ? Date.parse(entry.item.completedAt) : NaN
+    if (Number.isFinite(settled)) return Math.max(0, settled - start)
+    const next = ordered[index + 1] ? Date.parse(ordered[index + 1].item.createdAt ?? '') : NaN
+    const end = entry.item.active && !endedAt ? tick
+      : Number.isFinite(next) ? next
+        : answeredAt.find(at => at >= start) ?? endedAt ?? tick
+    return Math.max(0, end - start)
+  }
   const waitingForReply = active && !thinking.length && !tools.length
     && !conversation.questions.some(question => question.turnId === runId && question.state === 'pending')
     && !conversation.messages.some(message => message.turnId === runId && message.role === 'assistant'
@@ -181,8 +199,8 @@ function SessionTrace({ controller, runId, inputId, renderTool }: { controller: 
   if (waitingForReply) return <div className="turn-status workspace-waiting"><WaitTail /></div>
   if (!thinking.length && !tools.length) return failure ? <p role="status" className="learning-error">{failure}</p> : null
   return <><AgentTrace grouped active={active} label="思考与执行" durationMs={durationMs} aria-label="思考与执行记录" data-turn-id={runId}>
-    {ordered.map(entry => {
-      if (entry.kind === 'thinking') return <AgentThinking key={entry.item.messageId} text={entry.item.text} active={entry.item.active} />
+    {ordered.map((entry, index) => {
+      if (entry.kind === 'thinking') return <AgentThinking key={entry.item.messageId} text={entry.item.text} active={entry.item.active} durationMs={thinkingDuration(index)} />
       const question = questionsByTool.get(entry.item.toolCallId)
       return <div key={entry.item.toolCallId}>{question ? <AgentQuestionRecord question={question} />
         : entry.item.skill && entry.item.skill.path === 'SKILL.md' ? <AgentSkillRead document={entry.item.skill} />

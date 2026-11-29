@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import { AgentTrace, AgentTraceItem } from './AgentActivity'
+import { AgentTrace, AgentTraceItem, formatDuration } from './AgentActivity'
 import { AgentThinking } from './AgentThinking'
 import { AgentSkillRead } from './AgentSkillRead'
 
@@ -112,4 +112,23 @@ it('reports elapsed time in place of the step count once the run has a duration'
   expect(trigger.textContent).toContain('已执行 3m 12s')
   expect(trigger.textContent).not.toContain('步')
   expect(trigger.getAttribute('aria-label')).toBe('思考与执行，已执行 3m 12s')
+})
+
+it('formats durations without a 0m prefix and never prints 0s', () => {
+  expect(formatDuration(192000)).toBe('3m 12s')
+  expect(formatDuration(60000)).toBe('1m 00s')
+  expect(formatDuration(15000)).toBe('15s')
+  expect(formatDuration(400)).toBe('1s')
+})
+
+it('writes sub-minute durations as seconds only, without a 0m prefix', () => {
+  const host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+  act(() => root!.render(<AgentTrace grouped active label="思考与执行" durationMs={15000} aria-label="思考与执行记录">
+    <AgentThinking text="分析输入" active={false} durationMs={12000} />
+    <AgentTraceItem title="查找学习材料">已检查材料。</AgentTraceItem>
+  </AgentTrace>))
+  const trigger = host.querySelector<HTMLButtonElement>('.agent-trace-group-trigger')!
+  expect(trigger.textContent).toContain('已执行 15s')
+  expect(trigger.textContent).not.toContain('0m')
+  expect(host.querySelector('.agent-thinking-trigger')!.textContent).toContain('思考 12s')
 })

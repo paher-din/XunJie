@@ -116,6 +116,21 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         messages.set(messageId, { messageId, turnId, ...(step ? { stepId: step.stepId } : {}), ...(inputId ? { inputId } : {}), attemptId,
           role: 'assistant', text: body.text, createdAt: prior?.createdAt ?? event.createdAt, state });
       }
+      // 思考的落定时刻：同一 Step 在思考之后派发的工具调用、本 Step 回答落地、回合结束，取最早的一个。
+      // 三者都还没有，说明这一轮仍在思考，completedAt 留空，界面按逐秒推进。
+      const earliest = (candidates: Array<string | undefined>) =>
+        candidates.filter((value): value is string => typeof value === 'string').sort()[0];
+      for (const [messageId, item] of thinking) {
+        if (item.completedAt) continue;
+        const toolAt = earliest(snapshot.toolCalls
+          .filter(call => call.stepId === item.stepId && call.createdAt >= item.createdAt).map(call => call.createdAt));
+        const answerAt = earliest([...messages.values()]
+          .filter(message => message.role === 'assistant' && message.turnId === item.turnId
+            && (!item.stepId || message.stepId === item.stepId) && message.createdAt >= item.createdAt)
+          .map(message => message.createdAt));
+        const completedAt = earliest([toolAt, answerAt, turns.get(item.turnId)?.completedAt ?? undefined]);
+        if (completedAt) thinking.set(messageId, { ...item, completedAt });
+      }
       const tools: AgentConversation['tools'] = [...archive?.tools ?? []];
       const workspaces: AgentConversation['workspaces'] = [...archive?.workspaces ?? []];
       const citations: NonNullable<AgentConversation['citations']> = [];

@@ -106,7 +106,7 @@ export const agentConversationSchema = z.object({
   reset: z.boolean().optional(),
   thinking: z.array(z.object({ messageId: z.string(), turnId: z.uuid(), inputId: z.uuid().optional(),
     stepId: z.uuid().optional(), stepNo: z.number().int().positive().optional(),
-    text: z.string(), createdAt: z.iso.datetime(), active: z.boolean() })).optional(),
+    text: z.string(), createdAt: z.iso.datetime(), completedAt: z.iso.datetime().optional(), active: z.boolean() })).optional(),
   contextUsage: z.object({ model: z.object({ connectionId: z.uuid(), version: z.number().int().positive() }), tokens: z.number().int().nonnegative(), lowerBound: z.boolean() }).optional(),
   sessionId: z.uuid(), lastSeq: z.number().int().nonnegative(), messages: z.array(agentConversationMessageSchema),
   turns: z.array(agentTurnSchema), inputs: z.array(agentConversationInputSchema), questions: z.array(agentQuestionSchema),

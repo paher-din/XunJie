@@ -286,7 +286,7 @@ export const chatEntries: CatalogEntry[] = [
     source: citationsSource, exampleSource, props: ['citations', 'onOpen'], dependencies: ['XunJie tokens'],
     states: [{ id: 'interactive', name: '固定出处／打开回调', component: CitationsDemo, height: 360 }] },
   { id: 'agent-thinking', name: 'AgentThinking', description: '实时思考文字与完成后自动折叠。', importPath,
-    source: 'packages/ui/src/chat/AgentThinking.tsx', exampleSource, props: ['text', 'active', 'truncated'], dependencies: ['Markdown', 'Collapsible', 'Spinner'],
+    source: 'packages/ui/src/chat/AgentThinking.tsx', exampleSource, props: ['text', 'active', 'truncated', 'durationMs'], dependencies: ['Markdown', 'Collapsible', 'Spinner'],
     states: [{ id: 'active', name: '正在思考', component: () => <Frame><AgentThinking text="先核对问题中的已知条件，再比较可行的解法。" active /></Frame>, height: 350 },
       { id: 'settled', name: '已完成，可重新展开', component: () => <Frame><AgentThinking text="已核对问题中的条件，下面给出解释。" active={false} /></Frame>, height: 350 }] },
   { id: 'prompt-model-picker', name: 'PromptModelPicker', description: '复用输入框的模型菜单；供应商分组、品牌图标和选用由调用方提供。', importPath,
