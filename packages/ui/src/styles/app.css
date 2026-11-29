@@ -2983,16 +2983,17 @@ h3 {
 }
 
 /* ---------- 消息导航导轨（2026-10-11 定稿，对照 beUI Message Scroller，落在对话流左侧） ----------
-   一条消息一枚刻度：指针下满长、邻条按 0.68 / 0.44 / 0.25 逐级收短，悬停 / 聚焦出预览卡，
+   一条消息一枚刻度：静止时全部短、右缘齐平，仅当前条用黑色标出读到哪；
+   指针悬停 / 聚焦才展开：指针下满长、邻条按 0.68 / 0.44 / 0.25 逐级收短，并出预览卡，
    点击跳到该条；会话没超出一屏整条收隐身（同「回到底部」圆钮的 visibility 手法）。
-   无指针时锚条落在滚动位置那条：同样满长、两侧逐级收短，不悬停也看得出读到哪。
-   几何（刻度长 20 / 行距上限 14 / 卡 80×256）与 MessageRail.tsx 的常量对齐。 */
+   几何（刻度长 20 / 静止 0.4 即 8px / 行距上限 14 / 卡 80×256）与 MessageRail.tsx 的常量对齐。 */
+/* top 从 12 增到 78：导轨高度少 66，整列中心下移 33，正好落到左侧拖动柄（shell 垂直中心）的轴心 */
 .msg-rail {
   position: absolute;
-  left: 4px;
-  top: 12px;
+  left: 16px;
+  top: 78px;
   bottom: 12px;
-  width: 28px;
+  width: 20px;
   z-index: 6;
   opacity: 1;
   transition: opacity 0.24s cubic-bezier(0.3, 1, 0.35, 1);
@@ -3013,7 +3014,7 @@ h3 {
   overflow: hidden;
 }
 .msg-rail-tick {
-  width: 28px;
+  width: 20px;
   flex: none;
   display: flex;
   align-items: center;
@@ -3024,7 +3025,8 @@ h3 {
   color: var(--faint);
   transition: color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
 }
-/* 刻度从左边线起向正文方向量（左缘对齐 = 右侧收短），--s 由 JS 按到锚条的距离逐条给 */
+/* 刻度从左边线起向正文方向量（左缘对齐 = 右侧收短）；--s 由 JS 给：
+   静止态统一 IDLE_SCALE（8px），悬停 / 聚焦时按到指针的距离逐条给放大镜阶梯 */
 .msg-rail-tick i {
   display: block;
   width: 20px;
