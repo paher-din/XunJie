@@ -1130,6 +1130,50 @@ export const iconCatalog = {
     "modified": false,
     "notes": "取自 Kubai line send：纸飞机，用于教师反馈发送主操作；24px 画布、1.5px 圆润线条，路径未改，保留 data-l 图层供发送动画使用。"
   },
+  "feedback-message": {
+    "label": "教师反馈",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "作业审阅教师反馈标题",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "feedback-message-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": false,
+    "notes": "取自 Kubai line message-square-text：带文字的方对话框，表示写给学生的一段评语；24px 画布、1.5px 圆润线条，路径未改。"
+  },
+  "student-quote": {
+    "label": "学生说明",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "作业审阅学生说明标题",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "student-quote-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": false,
+    "notes": "取自 Kubai line quote：一对引号，表示可被引用回反馈的学生原话；24px 画布、1.5px 圆润线条，路径未改。"
+  },
   "submission-paperclip": {
     "label": "提交附件",
     "tone": "neutral",

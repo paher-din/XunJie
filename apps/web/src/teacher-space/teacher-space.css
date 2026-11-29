@@ -3303,12 +3303,34 @@ small.t-pulse-counts {
   color: var(--muted);
   font-size: 11px;
 }
-/* ── 教师反馈：一张写反馈的纸 ───────────────────────────────────────────
-   与学生说明的“原文纸”相对：同一档 12px 圆角、hairline 和微阴影，但这里
-   是一张白纸加底部工具条。输入框不再套第二层边框，聚焦时整张纸一起响应，
-   避免出现“框里再套框”的洋葱角。 */
+/* ── 教师反馈：一张写反馈的备忘纸 ───────────────────────────────────────
+   与学生说明的“原文纸”相对：同一档 12px 圆角、hairline 和微阴影，但这张
+   是暖色横格纸——纸面、格线、撕纸虚线全由 amber tint 混出，深浅两套主题
+   各校准一次，页面里没有第二处用到这组纸色。
+   横格按正文 26px 行高排，线落在基线下方 3px；长文内滚时格线跟着字走
+   （background-attachment: local），顶部 13px 用纸色盖掉，纸口留一条空
+   白，不会在边框内侧多出一道线。
+   格线是虚线：3px 实、3px 空（6px 周期），和撕口同一节奏，整张纸上只有
+   这一种虚线。它得用 SVG 铺：CSS 渐变一次只能画一个方向的重复，横虚线段
+   × 纵向 26px 铺排单层渐变做不到。
+   输入框不套第二层边框，纸的边缘就是它的边缘：聚焦不加光效，只留光标。 */
 .t-feedback {
+  --memo-paper: var(--tint-amber-bg);
+  /* SVG 里取不到 CSS 变量，%23c8b98a 就是 --tint-amber-mark，改 token 时同步这里 */
+  --memo-dash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='26'%3E%3Crect y='25' width='3' height='1' fill='%23c8b98a' fill-opacity='.42'/%3E%3C/svg%3E");
+  --memo-edge: color-mix(in srgb, var(--tint-amber-mark) 38%, var(--tint-amber-line));
+  --memo-edge-hover: color-mix(in srgb, var(--tint-amber-mark) 58%, var(--tint-amber-line));
+  --memo-perf-dash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='1'%3E%3Crect width='3' height='1' fill='%23c8b98a' fill-opacity='.66'/%3E%3C/svg%3E");
+  --memo-muted: color-mix(in srgb, var(--tint-amber-fg) 52%, var(--muted));
   margin-top: 24px;
+}
+:root[data-theme='dark'] .t-feedback {
+  --memo-paper: color-mix(in srgb, var(--tint-amber-bg) 36%, var(--paper));
+  --memo-dash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='26'%3E%3Crect y='25' width='3' height='1' fill='%23c8b98a' fill-opacity='.34'/%3E%3C/svg%3E");
+  --memo-edge: color-mix(in srgb, var(--tint-amber-mark) 24%, var(--line));
+  --memo-edge-hover: color-mix(in srgb, var(--tint-amber-mark) 40%, var(--line));
+  --memo-perf-dash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='1'%3E%3Crect width='3' height='1' fill='%23c8b98a' fill-opacity='.56'/%3E%3C/svg%3E");
+  --memo-muted: color-mix(in srgb, var(--tint-amber-fg) 52%, var(--muted));
 }
 .t-feedback-head {
   display: flex;
@@ -3316,7 +3338,7 @@ small.t-pulse-counts {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 .t-feedback-title {
   display: flex;
@@ -3328,11 +3350,12 @@ small.t-pulse-counts {
   flex: none;
   color: var(--muted);
 }
+/* 与「提交附件」「学生说明」的 h3 同一档：13px、600、ink-soft */
 .t-feedback-title h3 {
   margin: 0;
-  color: var(--ink);
+  color: var(--ink-soft);
   font-family: var(--font-sans);
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 600;
 }
 /* 有未发送的改动时才出现的状态字；与右侧的“已记录”互斥。 */
@@ -3343,8 +3366,8 @@ small.t-pulse-counts {
   margin-left: 2px;
   padding: 0 6px;
   border-radius: 6px;
-  background: var(--chip-bg);
-  color: var(--muted);
+  background: color-mix(in srgb, var(--tint-amber-mark) 10%, var(--memo-paper));
+  color: var(--tint-amber-fg);
   font-size: 11px;
   font-weight: 500;
   animation: t-feedback-status-in 150ms var(--ease-s);
@@ -3354,54 +3377,59 @@ small.t-pulse-counts {
   to { opacity: 1; transform: none; }
 }
 .t-feedback-sheet {
-  border: 1px solid var(--line);
+  border: 1px solid var(--memo-edge);
   border-radius: 12px;
-  background: var(--paper);
+  background: var(--memo-paper);
   box-shadow: var(--panel-shadow);
   transition: border-color 150ms var(--ease-s), box-shadow 150ms var(--ease-s);
 }
 .t-feedback-sheet:hover:not(:focus-within) {
-  border-color: var(--line-strong);
+  border-color: var(--memo-edge-hover);
 }
-/* 焦点落在纸面而不是某个内框：整张纸描边转强调色并带柔光。 */
-.t-feedback-sheet:focus-within {
-  border-color: var(--accent);
-  box-shadow: var(--panel-shadow), var(--focus-glow);
-}
-
-:root[data-theme='dark'] .t-feedback-sheet:focus-within {
-  border-color: var(--accent-line);
-  box-shadow: var(--panel-shadow), 0 0 0 3px rgba(64, 156, 255, 0.10);
-}
+/* 纸上不加焦点光效：纸色本身就是落笔的地方，聚焦只由光标指示，
+   描边保持纸的边缘，不随焦点变色。 */
 .t-feedback textarea {
   display: block;
   width: 100%;
-  min-height: 104px;
-  max-height: 320px;
-  padding: 14px 16px 10px;
+  /* 高度永远落在格线上：14 + 26n + 22 = 36 + 26n，撕口正好是下一条格线 */
+  min-height: 88px;
+  max-height: 322px;
+  padding: 14px 16px 22px;
   border: 0;
   outline: 0;
-  background: transparent;
+  border-radius: 11px 11px 0 0;
+  background-color: transparent;
+  background-image:
+    linear-gradient(to bottom, var(--memo-paper) 0 13px, transparent 13px),
+    var(--memo-dash);
+  background-size: 100% 100%, 6px 26px;
+  background-position: 0 0, 0 11px;
+  background-attachment: scroll, local;
+  background-repeat: no-repeat, repeat;
   color: var(--ink);
-  font: 15px/1.7 var(--font-sans);
+  font: 15px/26px var(--font-sans);
   resize: none;
   caret-color: var(--accent);
   overflow-y: hidden;
 }
 .t-feedback textarea::placeholder {
-  color: var(--muted);
+  color: var(--memo-muted);
   opacity: 1;
 }
-/* 工具条是纸的一部分：同一条下边线、同一圈圆角，底色调低半档。 */
+/* 工具条是纸的一部分：不做底色分区，只用一条撕纸虚线隔开，工具落回纸面。
+   撕口自己画而不是 border：原生 1px dashed 的空隙固定 2px，跟纸上的 3px 空隙对不上。 */
 .t-feedback-footer {
   display: flex;
   align-items: center;
   gap: 16px;
   min-height: 52px;
-  padding: 8px 10px 8px 16px;
-  border-top: 1px solid var(--line);
+  padding: 9px 10px 8px 16px;
   border-radius: 0 0 11px 11px;
-  background: var(--sunken);
+  background-color: transparent;
+  background-image: var(--memo-perf-dash);
+  background-repeat: repeat-x;
+  background-size: 6px 1px;
+  background-position: 0 0;
 }
 .t-revision-control {
   display: inline-flex;
@@ -3530,7 +3558,7 @@ small.t-pulse-counts {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  color: var(--muted);
+  color: var(--memo-muted);
   font-size: 11px;
   animation: t-send-keys-in 150ms var(--ease-s);
 }
@@ -3542,8 +3570,8 @@ small.t-pulse-counts {
   place-items: center;
   border-radius: 4px;
   background: var(--paper);
-  box-shadow: inset 0 0 0 1px var(--line);
-  color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--memo-edge);
+  color: var(--memo-muted);
   font: 500 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 @keyframes t-send-keys-in {
@@ -3571,10 +3599,13 @@ small.t-pulse-counts {
   outline-offset: 2px;
 }
 .t-send-btn:disabled {
-  background: var(--chip-bg);
-  color: var(--muted);
-  box-shadow: inset 0 0 0 1px var(--line);
+  background: color-mix(in srgb, var(--ink) 6%, var(--memo-paper));
+  color: var(--memo-muted);
+  box-shadow: inset 0 0 0 1px var(--memo-edge);
   opacity: 1;
+}
+:root[data-theme='dark'] .t-send-btn:disabled {
+  background: color-mix(in srgb, var(--ink) 9%, var(--memo-paper));
 }
 /* 发送中的回执由既有的 sendFlash 驱动，不额外占用状态机。 */
 .t-send-btn.is-sending:disabled {

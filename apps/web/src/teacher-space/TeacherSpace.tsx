@@ -1281,7 +1281,8 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
     const field = feedbackRef.current
     if (!field) return
     field.style.height = 'auto'
-    const limit = 320
+    // 上限取 36 + 26×11：纸高始终落在 26px 格线上，撕口与最后一条格线同距
+    const limit = 322
     const height = Math.min(field.scrollHeight, limit)
     field.style.height = `${height}px`
     field.style.overflowY = field.scrollHeight > limit ? 'auto' : 'hidden'
@@ -1651,7 +1652,7 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
       <section className={'t-feedback' + (sendLocked ? ' is-locked' : '')} aria-labelledby="t-feedback-title">
         <div className="t-feedback-head">
           <div className="t-feedback-title">
-            <Icon name="pen" size={16} />
+            <Icon name="feedback-message" size={16} />
             <h3 id="t-feedback-title">教师反馈</h3>
             {draftChanged && !sendLocked && <span className="t-feedback-status">未发送</span>}
           </div>
@@ -1660,7 +1661,7 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
           </span>}
         </div>
         <div className={'t-feedback-sheet' + (sendLocked ? ' is-locked' : '')}>
-          <textarea ref={feedbackRef} aria-label="教师反馈" value={feedback} rows={3} readOnly={sendLocked}
+          <textarea ref={feedbackRef} aria-label="教师反馈" value={feedback} rows={2} readOnly={sendLocked}
             placeholder="写清做得好的地方，以及下一步怎么改。"
             aria-keyshortcuts="Meta+Enter Control+Enter"
             onChange={event => {

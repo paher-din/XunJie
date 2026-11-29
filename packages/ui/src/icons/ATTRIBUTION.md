@@ -26,6 +26,8 @@
 - `target-linear.svg` 取自 Kubai line `target`；图形路径未改。
 - `submission-paperclip-linear.svg` 取自 Kubai line `paperclip`；图形路径未改，用于作业审阅提交概况与附件区。
 - `send-linear.svg` 取自 Kubai line `send`；图形路径未改，保留 `data-l` 图层用于「发送反馈」的发送动画。动画还原自 Kubai `packages/core/src/line-motion.js` 的 `keys` 效果（MIT）。
+- `feedback-message-linear.svg` 取自 Kubai line `message-square-text`；图形路径未改，用于「教师反馈」标题。
+- `student-quote-linear.svg` 取自 Kubai line `quote`；图形路径未改，用于「学生说明」标题。
 
 ## OpenMoji
 

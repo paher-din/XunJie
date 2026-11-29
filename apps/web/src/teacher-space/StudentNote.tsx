@@ -89,7 +89,7 @@ export function StudentNote({ studentName, note, timeline, currentVersion, quote
   </button>
 
   return <section className="t-detail-section t-note" aria-labelledby="t-student-note">
-    <h3 id="t-student-note"><Icon name="clipboard-text" size={16} />学生说明</h3>
+    <h3 id="t-student-note"><Icon name="student-quote" size={16} />学生说明</h3>
     {expanded && canExpand ? <>
       <ul id="t-note-timeline" className="t-note-timeline"
         aria-label={`${studentName}的全部提交，共 ${timeline.length} 份，按提交时间排列`}>
