@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>WePM 4B · 本地运行看板</title>
+<style>
+  :root{
+    --bg:#f4f5f7; --panel:#fff; --line:#e4e7ec; --line-soft:#eef1f4;
+    --text:#14181f; --muted:#69707d; --faint:#9aa1ad;
+    --accent:#0b7a5e; --accent-soft:#e7f3ee; --accent-line:#bfe0d2;
+    --danger:#b42318; --danger-soft:#fdeceb; --warn:#b45309; --warn-soft:#fdf3e3;
+    --radius:14px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--text)}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;
+    font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1360px;margin:0 auto;padding:28px 28px 40px}
+  header{display:flex;align-items:flex-start;justify-content:space-between;gap:24px;margin-bottom:22px;flex-wrap:wrap}
+  .brand h1{margin:0;font-size:21px;font-weight:640;letter-spacing:-.01em}
+  .brand p{margin:6px 0 0;color:var(--muted);font-size:13px}
+  .head-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+  .chip{
+    display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;
+    border:1px solid var(--line);border-radius:7px;background:#fff;
+    font-size:12px;color:#384152;font-variant-numeric:tabular-nums;
+  }
+  .chip b{font-weight:600;color:var(--text)}
+  .pill{display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 12px;border-radius:999px;font-size:12.5px;font-weight:560;border:1px solid transparent}
+  .pill .dot{width:7px;height:7px;border-radius:50%}
+  .pill.idle{background:#f1f3f5;color:#505863;border-color:#e4e7ec}
+  .pill.idle .dot{background:#a3aab4}
+  .pill.queued{background:var(--warn-soft);color:var(--warn);border-color:#f0dcc0}
+  .pill.queued .dot{background:var(--warn)}
+  .pill.running{background:var(--accent-soft);color:var(--accent);border-color:var(--accent-line)}
+  .pill.running .dot{background:var(--accent);animation:pulse 1.4s ease-in-out infinite}
+  .pill.done{background:var(--accent-soft);color:var(--accent);border-color:var(--accent-line)}
+  .pill.done .dot{background:var(--accent)}
+  .pill.error{background:var(--danger-soft);color:var(--danger);border-color:#f3cdc8}
+  .pill.error .dot{background:var(--danger)}
+  @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.82)}}
+
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:14px}
+  .kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px 14px;box-shadow:0 1px 2px rgba(16,24,40,.04)}
+  .kpi .label{color:var(--muted);font-size:12.5px;display:flex;justify-content:space-between;gap:8px}
+  .kpi .value{margin-top:8px;font-size:27px;font-weight:640;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+  .kpi .value small{font-size:12.5px;font-weight:500;color:var(--muted);margin-left:4px;letter-spacing:0}
+  .kpi .sub{margin-top:2px;font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}
+  .kpi .sub.mono{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace}
+
+  .grid{display:grid;gap:14px;margin-bottom:14px}
+  .grid.main{grid-template-columns:1.55fr 1fr}
+  .grid.lower{grid-template-columns:1fr 1.4fr}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:0 1px 2px rgba(16,24,40,.04);overflow:hidden}
+  .panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line-soft)}
+  .panel-head h2{margin:0;font-size:13.5px;font-weight:620;letter-spacing:.01em}
+  .panel-head .hint{font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}
+  .panel-body{padding:16px 18px}
+
+  .chart-row{display:grid;grid-template-columns:74px 1fr 56px;align-items:center;gap:12px;margin-bottom:6px}
+  .chart-row:last-child{margin-bottom:0}
+  .chart-name{font-size:12px;color:var(--muted)}
+  .chart-now{text-align:right;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+  canvas{display:block;width:100%;height:76px}
+
+  .result-top{display:flex;align-items:baseline;gap:10px;margin-bottom:12px}
+  .result-top .big{font-size:34px;font-weight:660;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+  .result-top .unit{color:var(--muted);font-size:12.5px}
+  .result-meta{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;margin-bottom:12px}
+  .meta-item .k{font-size:11.5px;color:var(--faint)}
+  .meta-item .v{font-size:14px;font-weight:590;font-variant-numeric:tabular-nums;margin-top:1px;word-break:break-all}
+  .output{margin:0;padding:12px 14px;background:#fbfbfc;border:1px solid var(--line-soft);border-radius:9px;font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:12.5px;line-height:1.65;color:#2a323d;max-height:150px;overflow:auto;white-space:pre-wrap}
+  .empty{padding:26px 4px;color:var(--faint);font-size:12.5px;text-align:center}
+  .errbox{padding:12px 14px;background:var(--danger-soft);border:1px solid #f3cdc8;border-radius:9px;color:var(--danger);font-size:12.5px;word-break:break-word;max-height:150px;overflow:auto}
+
+  .form{display:grid;gap:12px}
+  .segmented{display:flex;background:#f1f3f5;border:1px solid var(--line);border-radius:9px;padding:3px;gap:3px}
+  .segmented button{
+    flex:1;border:0;background:transparent;border-radius:7px;padding:7px 10px;font-size:12.5px;color:#4d5560;
+    font-family:inherit;cursor:pointer;transition:background .16s ease,color .16s ease,box-shadow .16s ease;
+  }
+  .segmented button[aria-pressed="true"]{background:#fff;color:var(--text);font-weight:600;box-shadow:0 1px 2px rgba(16,24,40,.08)}
+  .field label{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}
+  .field textarea,.field input{
+    width:100%;border:1px solid var(--line);border-radius:8px;background:#fcfcfd;
+    padding:9px 11px;font-family:inherit;font-size:13px;color:var(--text);outline:none;
+    transition:border-color .16s ease, box-shadow .16s ease, background .16s ease;
+  }
+  .field select{
+    width:100%;border:1px solid var(--line);border-radius:8px;background:#fcfcfd;
+    padding:9px 11px;font-family:inherit;font-size:13px;color:var(--text);outline:none;
+  }
+  .field textarea{resize:vertical;min-height:64px;line-height:1.55}
+  .field textarea:focus,.field input:focus{border-color:var(--accent-line);background:#fff;box-shadow:0 0 0 3px var(--accent-soft)}
+  .run-btn{
+    height:38px;border:0;border-radius:9px;background:var(--accent);color:#fff;font-family:inherit;
+    font-size:13.5px;font-weight:620;cursor:pointer;transition:filter .16s ease, transform .06s ease, opacity .16s ease;
+  }
+  .run-btn:hover{filter:brightness(.94)}
+  .run-btn:active{transform:translateY(1px)}
+  .run-btn:disabled{opacity:.5;cursor:not-allowed}
+  .form-note{font-size:11.5px;color:var(--faint);line-height:1.55}
+
+  .logs{padding:12px 16px;max-height:250px;overflow:auto;font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:12px;line-height:1.75}
+  .log-line{display:flex;gap:10px;white-space:pre-wrap;word-break:break-word}
+  .log-line .t{color:var(--faint);flex:none}
+  .log-line.info .m{color:#384152}
+  .log-line.error .m{color:var(--danger)}
+
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  thead th{
+    text-align:left;font-weight:560;color:var(--muted);font-size:11.5px;
+    padding:9px 14px;border-bottom:1px solid var(--line-soft);background:#fbfbfc;white-space:nowrap;
+  }
+  tbody td{padding:10px 14px;border-bottom:1px solid var(--line-soft);color:#2a323d;font-variant-numeric:tabular-nums;vertical-align:top}
+  tbody tr:last-child td{border-bottom:0}
+  tbody tr:hover td{background:#fbfcfd}
+  .tag{display:inline-flex;align-items:center;height:21px;padding:0 7px;border-radius:5px;background:#f1f3f5;color:#4d5560;font-size:11px;white-space:nowrap}
+  .tag.img{background:var(--accent-soft);color:var(--accent)}
+  .tag.emb{background:#eef1fb;color:#3b4f9e}
+  .cell-prompt{max-width:360px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .foot{margin-top:18px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;color:var(--faint);font-size:11.5px}
+  .foot code{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;color:#5b6472}
+
+  @media (max-width:1120px){
+    .kpis{grid-template-columns:repeat(2,1fr)}
+    .grid.main,.grid.lower{grid-template-columns:1fr}
+  }
+  @media (max-width:820px){
+    .col-input-token,.col-visual-native{display:none}
+    .cell-prompt{max-width:220px}
+  }
+  @media (max-width:560px){
+    .wrap{padding:18px}
+    .kpis{grid-template-columns:1fr}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <h1>WePM 4B · 本地运行看板</h1>
+      <p>WePocketModel 1.0 &nbsp;/&nbsp; Q4_K_M &nbsp;/&nbsp; 原生 GGUF 语言主干 + CPU 视觉与任务头</p>
+    </div>
+    <div class="head-right">
+      <span class="chip">4B 参数</span>
+      <span class="chip">Q4_K_M</span>
+      <span class="chip">CPU · 12 线程</span>
+      <a class="chip" href="/agent" style="text-decoration:none;color:#2f6b46;border-color:#2f6b46">个人助理 →</a>
+      <span class="pill idle" id="statusPill"><span class="dot"></span><span id="statusText">待命</span></span>
+    </div>
+  </header>
+
+  <section class="kpis">
+    <div class="kpi">
+      <div class="label"><span>CPU 使用率</span><span id="kpiCores">—</span></div>
+      <div class="value" id="kpiCpu">—<small>%</small></div>
+      <div class="sub" id="kpiCpuSub">采样间隔 2s</div>
+    </div>
+    <div class="kpi">
+      <div class="label"><span>系统内存</span><span id="kpiMemPct">—</span></div>
+      <div class="value" id="kpiMem">—<small>GB</small></div>
+      <div class="sub" id="kpiMemSub">—</div>
+    </div>
+    <div class="kpi">
+      <div class="label"><span>推理进程内存</span><span>RSS</span></div>
+      <div class="value" id="kpiRss">0<small>MB</small></div>
+      <div class="sub" id="kpiRssSub">常驻模型进程</div>
+    </div>
+    <div class="kpi">
+      <div class="label"><span>最近一次总耗时</span><span id="kpiLastAt">—</span></div>
+      <div class="value" id="kpiLast">—<small>s</small></div>
+      <div class="sub" id="kpiLastSub">含模型加载</div>
+    </div>
+  </section>
+
+  <div class="grid main">
+    <section class="panel">
+      <div class="panel-head">
+        <h2>实时资源</h2>
+        <span class="hint" id="chartHint">最近 4 分钟</span>
+      </div>
+      <div class="panel-body">
+        <div class="chart-row">
+          <span class="chart-name">CPU</span>
+          <canvas id="cpuChart"></canvas>
+          <span class="chart-now" id="cpuNow">—</span>
+        </div>
+        <div class="chart-row">
+          <span class="chart-name">内存</span>
+          <canvas id="memChart"></canvas>
+          <span class="chart-now" id="memNow">—</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>最近一次运行</h2>
+        <span class="hint" id="resultAt">—</span>
+      </div>
+      <div class="panel-body" id="resultBody">
+        <div class="empty">还没有运行记录</div>
+      </div>
+    </section>
+  </div>
+
+  <div class="grid lower">
+    <section class="panel">
+      <div class="panel-head">
+        <h2>运行一次</h2>
+        <span class="hint" id="readyHint">检查就绪状态…</span>
+      </div>
+      <div class="panel-body">
+        <div class="form">
+          <div class="segmented" id="taskSeg">
+            <button type="button" data-task="generate" aria-pressed="true">图像理解</button>
+            <button type="button" data-task="text" aria-pressed="false">纯文本</button>
+            <button type="button" data-task="embed" aria-pressed="false">多模态嵌入</button>
+          </div>
+          <div class="field">
+            <label id="promptLabel">提示词</label>
+            <textarea id="prompt" placeholder="输入提示词">请读出这张 ALU 回执的组别、批次、版本和实测输出。</textarea>
+          </div>
+          <div class="field" id="imageField">
+            <label>图片路径</label>
+            <input id="imagePath" value="D:\localmodel\evaluation\semester-agent\agent\photos\I-K43-B02.png">
+          </div>
+          <div class="field" id="edgeField">
+            <label>图片长边</label>
+            <select id="maxEdge">
+              <option value="1024" selected>1024 px · 推荐</option>
+              <option value="1280">1280 px</option>
+              <option value="800">800 px · 最快</option>
+              <option value="0">原图 · 最慢</option>
+            </select>
+          </div>
+          <button class="run-btn" id="runBtn">开始运行</button>
+          <div class="form-note">模型常驻内存，请求不再重复加载。生成上限 2048 token（约 2 分钟），看图前按所选长边自动缩放。</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>运行日志</h2>
+        <span class="hint" id="logCount">0 条</span>
+      </div>
+      <div class="logs" id="logs"></div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>请求记录</h2>
+      <span class="hint" id="histCount">0 次</span>
+    </div>
+    <div style="overflow:auto">
+      <table>
+        <thead>
+          <tr>
+            <th>时间</th><th>任务</th><th>输入</th><th>总耗时</th><th>字符/秒</th>
+            <th class="col-input-token">输入 token</th><th class="col-visual-native">视觉 token</th><th>输出</th>
+          </tr>
+        </thead>
+        <tbody id="histBody">
+          <tr><td colspan="8"><div class="empty">暂无记录</div></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="foot">
+    <span>模型 <code id="footModel">—</code></span>
+    <span>运行时 <code id="footRuntime">—</code></span>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let currentTask = "generate";
+let lastLogsSignature = "";
+
+function fmt(n, digits = 1) {
+  if (n === null || n === undefined || Number.isNaN(n)) return "—";
+  return Number(n).toFixed(digits);
+}
+
+function setPill(status, text) {
+  const pill = $("statusPill");
+  pill.className = "pill " + status;
+  $("statusText").textContent = text;
+}
+
+function setStatus(state) {
+  const job = state.job || {};
+  if (job.status === "running") {
+    setPill("running", `推理中 · ${fmt(job.elapsed, 1)}s`);
+  } else if (job.status === "queued") {
+    setPill("queued", "排队中");
+  } else if (job.status === "error") {
+    setPill("error", `失败 · ${fmt(job.elapsed, 1)}s`);
+  } else if (job.status === "done") {
+    setPill("done", `完成 · ${fmt(job.elapsed, 1)}s`);
+  } else {
+    setPill("idle", "待命");
+  }
+}
+
+function drawChart(canvas, values, color) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth || 400;
+  const h = canvas.clientHeight || 76;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.strokeStyle = "#eef1f4";
+  ctx.lineWidth = 1;
+  for (let i = 1; i < 4; i++) {
+    const y = (h / 4) * i + 0.5;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+  }
+
+  if (!values.length) return;
+
+  const maxPoints = 120;
+  const stepX = w / (maxPoints - 1);
+  const startX = w - stepX * (values.length - 1);
+  const toY = (v) => h - 2 - (Math.max(0, Math.min(100, v)) / 100) * (h - 6);
+
+  ctx.beginPath();
+  values.forEach((v, i) => {
+    const x = startX + stepX * i;
+    const y = toY(v);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.6;
+  ctx.lineJoin = "round";
+  ctx.stroke();
+
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, color + "3d");
+  grad.addColorStop(1, color + "00");
+  ctx.lineTo(startX + stepX * (values.length - 1), h);
+  ctx.lineTo(startX, h);
+  ctx.closePath();
+  ctx.fillStyle = grad;
+  ctx.fill();
+}
+
+function renderResult(state) {
+  const body = $("resultBody");
+  const job = state.job || {};
+  if (job.status === "error" && job.error) {
+    $("resultAt").textContent = "刚刚";
+    body.innerHTML = `<div class="errbox">${escapeHtml(job.error)}</div>`;
+    return;
+  }
+  const last = state.last;
+  if (!last) {
+    $("resultAt").textContent = "—";
+    body.innerHTML = `<div class="empty">还没有运行记录</div>`;
+    return;
+  }
+  $("resultAt").textContent = last.time;
+  const isEmbed = last.task === "embed";
+  const extraMeta = isEmbed
+    ? `<div class="meta-item"><div class="k">嵌入维度</div><div class="v">${last.embed_dim ?? "—"}</div></div>
+       <div class="meta-item"><div class="k">向量 L2 范数</div><div class="v">${last.embed_norm ?? "—"}</div></div>`
+    : `<div class="meta-item"><div class="k">视觉 token</div><div class="v">${fmtVec(last.visual_compact)}</div></div>
+       <div class="meta-item"><div class="k">原始视觉 token</div><div class="v">${fmtVec(last.visual_native)}</div></div>`;
+  body.innerHTML = `
+    <div class="result-top">
+      <span class="big">${fmt(last.wall, 1)}</span><span class="unit">秒 · 常驻推理</span>
+    </div>
+    <div class="result-meta">
+      <div class="meta-item"><div class="k">生成耗时</div><div class="v">${fmt(last.seconds, 2)} s</div></div>
+      <div class="meta-item"><div class="k">${isEmbed ? "任务" : "字符/秒"}</div><div class="v">${isEmbed ? "多模态嵌入" : (last.chars_per_s ? fmt(last.chars_per_s, 1) : "—")}</div></div>
+      <div class="meta-item"><div class="k">输入 token</div><div class="v">${last.input_tokens ?? "—"}</div></div>
+      ${extraMeta}
+    </div>
+    ${last.text ? `<pre class="output">${escapeHtml(last.text)}</pre>` : `<div class="empty" style="padding:10px 0 2px">嵌入任务无文本输出</div>`}
+  `;
+}
+
+function fmtVec(v) {
+  if (Array.isArray(v)) return v.length ? v.join(" / ") : "—";
+  return v ?? "—";
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function renderLogs(logs) {
+  const box = $("logs");
+  const signature = logs.map((l) => l.ts).join(",");
+  if (signature === lastLogsSignature) return;
+  lastLogsSignature = signature;
+  const nearBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 24;
+  box.innerHTML = logs.map((l) =>
+    `<div class="log-line ${l.level === "error" ? "error" : "info"}"><span class="t">${l.time}</span><span class="m">${escapeHtml(l.msg)}</span></div>`
+  ).join("");
+  $("logCount").textContent = `${logs.length} 条`;
+  if (nearBottom) box.scrollTop = box.scrollHeight;
+}
+
+function renderHistory(history) {
+  $("histCount").textContent = `${history.length} 次`;
+  const body = $("histBody");
+  if (!history.length) {
+    body.innerHTML = `<tr><td colspan="8"><div class="empty">暂无记录</div></td></tr>`;
+    return;
+  }
+  body.innerHTML = history.slice().reverse().map((h) => {
+    const tagClass = h.task === "embed" ? "emb" : (h.image ? "img" : "");
+    const tagText = h.task === "embed" ? "嵌入" : (h.image ? "图像" : "文本");
+    const input = h.label || h.prompt || "—";
+    const out = h.text ? escapeHtml(h.text).slice(0, 90) : (h.embed_dim ? `${h.embed_dim} 维` : "—");
+    return `<tr>
+      <td>${h.time}</td>
+      <td><span class="tag ${tagClass}">${tagText}</span></td>
+      <td><div class="cell-prompt" title="${escapeHtml(input)}">${escapeHtml(input)}</div></td>
+      <td>${fmt(h.wall, 1)} s</td>
+      <td>${h.chars_per_s ? fmt(h.chars_per_s, 1) : "—"}</td>
+      <td class="col-input-token">${h.input_tokens ?? "—"}</td>
+      <td class="col-visual-native">${fmtVec(h.visual_compact)}</td>
+      <td><div class="cell-prompt" title="${escapeHtml(out)}">${out}</div></td>
+    </tr>`;
+  }).join("");
+}
+
+function render(state) {
+  const sys = state.sys || {};
+  $("kpiCores").textContent = `${sys.cores ?? "—"} 核`;
+  $("kpiCpu").innerHTML = `${fmt(sys.cpu, 0)}<small>%</small>`;
+  const samples = state.samples || [];
+  const avg = samples.length ? samples.reduce((a, b) => a + b.cpu, 0) / samples.length : 0;
+  $("kpiCpuSub").textContent = `近 4 分钟均值 ${fmt(avg, 0)}%`;
+  $("kpiMemPct").textContent = `${fmt(sys.mem_pct, 0)}%`;
+  $("kpiMem").innerHTML = `${fmt(sys.mem_used_gb, 1)}<small>/ ${fmt(sys.mem_total_gb, 0)} GB</small>`;
+  $("kpiMemSub").textContent = `D 盘剩余 ${fmt(sys.disk_free_gb, 1)} GB`;
+  $("kpiRss").innerHTML = `${fmt(sys.child_rss_mb, 0)}<small>MB</small>`;
+  const job = state.job || {};
+  if (job.status === "running" && sys.child_rss_mb > 0) {
+    $("kpiRssSub").textContent = `运行中 ${fmt(job.elapsed, 1)}s`;
+  } else {
+    $("kpiRssSub").textContent = "常驻模型进程";
+  }
+  const last = state.last;
+  $("kpiLastAt").textContent = last ? last.time : "—";
+  $("kpiLast").innerHTML = last ? `${fmt(last.wall, 1)}<small>s</small>` : `—<small>s</small>`;
+  $("kpiLastSub").textContent = last ? (last.image ? "单图理解" : (last.task === "embed" ? "多模态嵌入" : "文本生成")) : "含模型加载";
+
+  $("cpuNow").textContent = `${fmt(sys.cpu, 0)}%`;
+  $("memNow").textContent = `${fmt(sys.mem_pct, 0)}%`;
+  drawChart($("cpuChart"), samples.map((s) => s.cpu), "#0b7a5e");
+  drawChart($("memChart"), samples.map((s) => s.mem), "#3b6ea8");
+
+  setStatus(state);
+  renderResult(state);
+  renderLogs(state.logs || []);
+  renderHistory(state.history || []);
+
+  const ready = state.ready || {};
+  const ok = ready.model_language && ready.model_vision && ready.runtime;
+  $("readyHint").textContent = ok ? "就绪" : "未就绪";
+  $("runBtn").disabled = !ok || ["running", "queued"].includes(job.status);
+  $("footModel").textContent = ready.model_dir || "—";
+  $("footRuntime").textContent = ready.runtime_dir || "—";
+}
+
+function connect() {
+  const es = new EventSource("/api/stream");
+  es.onmessage = (event) => {
+    try {
+      render(JSON.parse(event.data));
+    } catch (err) {
+      console.error(err);
+    }
+  };
+  es.onerror = () => {
+    setPill("error", "连接中断，重试中");
+  };
+}
+
+document.querySelectorAll("#taskSeg button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#taskSeg button").forEach((b) => b.setAttribute("aria-pressed", "false"));
+    btn.setAttribute("aria-pressed", "true");
+    currentTask = btn.dataset.task;
+    const imageField = $("imageField");
+    const edgeField = $("edgeField");
+    const prompt = $("prompt");
+    if (currentTask === "text") {
+      imageField.style.display = "none";
+      edgeField.style.display = "none";
+      prompt.value = "四位 ALU 做无符号加法，A=7，B=8，Cin=1。请写出四位输出 F 和一位进位 Cout。";
+    } else if (currentTask === "embed") {
+      imageField.style.display = "";
+      edgeField.style.display = "";
+      prompt.value = "四位 ALU 进位，练习组 B02 V2 的运行回执。";
+    } else {
+      imageField.style.display = "";
+      prompt.value = "请读出这张 ALU 回执的组别、批次、版本和实测输出。";
+    }
+  });
+});
+
+$("runBtn").addEventListener("click", async () => {
+  const task = currentTask === "text" ? "generate" : currentTask;
+  const payload = {
+    task,
+    prompt: $("prompt").value.trim(),
+    image: currentTask === "text" ? "" : $("imagePath").value.trim(),
+    max_edge: Number($("maxEdge").value || 0),
+  };
+  $("runBtn").disabled = true;
+  try {
+    const res = await fetch("/api/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "无法启动");
+  } catch (err) {
+    alert(err.message);
+    $("runBtn").disabled = false;
+  }
+});
+
+connect();
+</script>
+</body>
+</html>
