@@ -101,3 +101,15 @@ it('keeps thinking and tool records together and leaves tool details available a
     <AgentTraceItem title="查找学习材料">已检查材料。</AgentTraceItem></AgentTrace>))
   expect(trigger.getAttribute('aria-expanded')).toBe('true')
 })
+
+it('reports elapsed time in place of the step count once the run has a duration', () => {
+  const host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+  act(() => root!.render(<AgentTrace grouped label="思考与执行" durationMs={192000} aria-label="思考与执行记录">
+    <AgentThinking text="分析输入" active={false} />
+    <AgentTraceItem title="查找学习材料">已检查材料。</AgentTraceItem>
+  </AgentTrace>))
+  const trigger = host.querySelector<HTMLButtonElement>('.agent-trace-group-trigger')!
+  expect(trigger.textContent).toContain('已执行 3m 12s')
+  expect(trigger.textContent).not.toContain('步')
+  expect(trigger.getAttribute('aria-label')).toBe('思考与执行，已执行 3m 12s')
+})

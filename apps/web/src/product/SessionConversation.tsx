@@ -157,6 +157,16 @@ function SessionTrace({ controller, runId, inputId, renderTool }: { controller: 
     && questionsByTool.get(item.toolCallId)?.state !== 'pending')
   const ordered = orderedAgentTrace(thinking, tools)
   const active = (!inputId || lastInput?.inputId === inputId) && !!run && run.state === 'active'
+  /* 「已执行」口径：本轮开始 → 结束；还没结束时每秒走一格，行宽按秒位补零不跳 */
+  const [tick, setTick] = useState(() => Date.now())
+  useEffect(() => {
+    if (!active) return
+    const timer = setInterval(() => setTick(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [active])
+  const startedAt = run ? Date.parse(run.createdAt) : NaN
+  const endedAt = run?.completedAt ? Date.parse(run.completedAt) : null
+  const durationMs = Number.isFinite(startedAt) ? Math.max(0, (endedAt ?? tick) - startedAt) : undefined
   const waitingForReply = active && !thinking.length && !tools.length
     && !conversation.questions.some(question => question.turnId === runId && question.state === 'pending')
     && !conversation.messages.some(message => message.turnId === runId && message.role === 'assistant'
@@ -170,7 +180,7 @@ function SessionTrace({ controller, runId, inputId, renderTool }: { controller: 
       : '这次回答未能完成，原问题和内容已保留，可以稍后继续。' : ''
   if (waitingForReply) return <div className="turn-status workspace-waiting"><WaitTail /></div>
   if (!thinking.length && !tools.length) return failure ? <p role="status" className="learning-error">{failure}</p> : null
-  return <><AgentTrace grouped active={active} label="思考与执行" aria-label="思考与执行记录" data-turn-id={runId}>
+  return <><AgentTrace grouped active={active} label="思考与执行" durationMs={durationMs} aria-label="思考与执行记录" data-turn-id={runId}>
     {ordered.map(entry => {
       if (entry.kind === 'thinking') return <AgentThinking key={entry.item.messageId} text={entry.item.text} active={entry.item.active} />
       const question = questionsByTool.get(entry.item.toolCallId)

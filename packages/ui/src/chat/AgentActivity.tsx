@@ -5,19 +5,23 @@ import { Icon, type IconName } from '../icons'
 import { MascotSvg } from '../brand'
 
 /** Compact execution rows; multi-step runs start collapsed like Astryx ChatToolCalls. */
-export function AgentTrace({ children, className = '', active = false, grouped = false, label = '执行记录', ...props }:
-  ComponentProps<'div'> & { active?: boolean; grouped?: boolean; label?: string }) {
+export function AgentTrace({ children, className = '', active = false, grouped = false, label = '执行记录', durationMs, ...props }:
+  ComponentProps<'div'> & { active?: boolean; grouped?: boolean; label?: string; durationMs?: number }) {
   const items = Children.toArray(children)
   const [open, setOpen] = useState(active)
   useEffect(() => { if (active) setOpen(true) }, [active])
   if (!grouped && items.length <= 1) return <div {...props} data-slot="trace" data-count={items.length}
     className={`agent-trace ${className}`.trim()}>{items}</div>
+  const elapsed = durationMs === undefined ? null : formatDuration(durationMs)
   return <div {...props} data-slot="trace" data-count={items.length} className={`agent-trace ${className}`.trim()}>
     <Collapsible.Root open={open} onOpenChange={setOpen}>
-      <Collapsible.Trigger className="agent-trace-group-trigger">
-        <span className="agent-trace-group-icon" aria-hidden="true"><Icon name="code-square" tone="neutral" /></span>
-        <span className="agent-trace-group-copy"><span className="agent-trace-group-title">{label}</span>
-          <span className="agent-trace-group-count">{items.length} 步</span></span>
+      {/* 有时间口径时行内只写「已执行 3m 12s」，不再报步数；无障碍名仍带上 label，读屏知道这是执行记录 */}
+      <Collapsible.Trigger className="agent-trace-group-trigger" aria-label={elapsed ? `${label}，已执行 ${elapsed}` : undefined}>
+        <span className="agent-trace-group-copy">
+          {elapsed ? <span className="agent-trace-group-title">已执行 {elapsed}</span>
+            : <><span className="agent-trace-group-title">{label}</span>
+              <span className="agent-trace-group-count">{items.length} 步</span></>}
+        </span>
         <Icon name="alt-arrow-down" className="agent-trace-group-chevron" />
       </Collapsible.Trigger>
       <Collapsible.Panel className="agent-trace-group-panel">
@@ -25,6 +29,12 @@ export function AgentTrace({ children, className = '', active = false, grouped =
       </Collapsible.Panel>
     </Collapsible.Root>
   </div>
+}
+
+/** 执行时长口径：分 + 两位秒（0m 09s），秒位补零让行宽不随计时跳动。 */
+export function formatDuration(ms: number) {
+  const total = Math.floor(Math.max(0, ms) / 1000)
+  return `${Math.floor(total / 60)}m ${String(total % 60).padStart(2, '0')}s`
 }
 
 export interface AgentTraceItemProps extends Omit<ComponentProps<typeof Collapsible.Root>, 'title' | 'className'> {
@@ -38,10 +48,11 @@ export function AgentTraceItem({ title, description, status, tone = 'neutral', i
         {icon && <span className="agent-trace-icon" data-slot="trace-icon" aria-hidden="true"><Icon name={icon} tone="neutral" /></span>}
         <span className="agent-trace-copy"><span className="agent-trace-title" data-slot="trace-title">{title}</span>
           {description && <span className="agent-trace-description" data-slot="trace-description">{description}</span>}</span>
+        <Icon name="alt-arrow-down" className="agent-trace-chevron" />
         {status && <span className="agent-trace-status"><span aria-hidden="true" className="agent-trace-state-icon">
           {tone === 'running' ? <Spinner size="md" shade="inherit" /> : tone === 'done' ? <Icon name="check-circle" /> : tone === 'error' ? <Icon name="info-circle" /> : tone === 'waiting' ? <Icon name="clock-circle" /> : null}
         </span>{status}</span>}
-      </span><Icon name="alt-arrow-down" className="agent-trace-chevron" />
+      </span>
     </Collapsible.Trigger>
     <Collapsible.Panel className="agent-trace-panel" data-slot="trace-collapsible-content"><div className="agent-trace-content">{children}</div></Collapsible.Panel>
   </Collapsible.Root>
