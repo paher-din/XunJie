@@ -2938,14 +2938,318 @@ small.t-pulse-counts {
   font-size: 11px;
   font-weight: 400;
 }
-.t-student-note {
-  max-width: 70ch;
+/* ── 学生说明 ─────────────────────────────────────────────────────────────
+   作者身份由上方封面承担，这里不再重复姓名与头像。说明纸是这一份提交的
+   原文；“全部提交”贴在正文左下方，展开后同一条线落到时间线末尾。 */
+.t-note h3 {
+  margin-bottom: 10px;
+}
+.t-note-all {
+  display: inline-flex;
+  height: 28px;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  margin-left: -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-soft);
+  font: 500 12px/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-s), color 150ms var(--ease-s);
+}
+.t-note-all-count {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.t-note-all .ui-icon {
+  color: var(--muted);
+  transition: transform 150ms var(--ease-s);
+}
+.t-note-all:hover {
+  background: var(--hover-bg);
+  color: var(--ink);
+}
+.t-note-all:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.t-note-all.is-open .ui-icon {
+  transform: rotate(180deg);
+}
+.t-note-sheet {
+  position: relative;
   margin: 0;
-  padding-left: 22px;
+  padding: 16px 18px 12px 21px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: linear-gradient(180deg, var(--tint-blue-bg) 0%, var(--paper) 100%);
+  box-shadow: var(--panel-shadow);
+}
+.t-note-sheet::before {
+  content: '';
+  position: absolute;
+  top: 16px;
+  bottom: 12px;
+  left: 9px;
+  width: 2px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--tint-blue-mark) 0%, var(--tint-blue-mark) 45%, var(--accent-line) 100%);
+  transform-origin: top;
+  animation: t-note-rail-in 350ms var(--ease-s);
+}
+.t-note-quote {
+  max-width: 66ch;
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  white-space: pre-wrap;
+}
+.t-note-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 4px -8px -4px 0;
+}
+.t-note-foot .t-note-tools {
+  margin: 0;
+}
+.t-note-tools {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 2px;
+  margin: 6px -8px -4px 0;
+}
+.t-note-tool {
+  display: inline-flex;
+  height: 28px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 12px/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-s), color 150ms var(--ease-s);
+}
+.t-note-tool .ui-icon {
+  flex: none;
+}
+.t-note-tool:hover:not(:disabled) {
+  background: var(--hover-bg);
+  color: var(--ink);
+}
+.t-note-tool:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+.t-note-tool.is-quoted {
+  color: var(--accent-deep);
+  cursor: default;
+}
+.t-note-tool:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.t-note-tool.is-copied {
+  color: var(--accent-deep);
+}
+.t-note-tool.is-copied .ui-icon {
+  animation: t-note-check-pop 240ms var(--ease-s);
+}
+@keyframes t-note-check-pop {
+  0% { opacity: 0; transform: scale(0.6); }
+  60% { transform: scale(1.18); }
+  100% { opacity: 1; transform: scale(1); }
+}
+.t-note-sheet.is-empty {
+  display: block;
+  padding: 14px 16px 10px;
+  background: transparent;
+  border-style: dashed;
+  box-shadow: none;
+  animation: none;
+}
+.t-note-empty-body {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.t-note-sheet.is-empty .t-note-foot {
+  margin: 4px 0 -2px;
+}
+.t-note-sheet.is-empty::before {
+  content: none;
+}
+.t-note-empty-icon {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--chip-bg);
+  color: var(--muted);
+}
+.t-note-empty-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.t-note-empty-copy strong {
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 500;
+}
+.t-note-empty-copy small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+/* 展开后的全部提交：一条按提交时间向下生长的时间线，当前这份是唯一有纸面的行。 */
+.t-note-timeline {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.t-note-timeline::before {
+  content: '';
+  position: absolute;
+  top: 22px;
+  bottom: 12px;
+  left: 9px;
+  width: 2px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--tint-blue-mark) 0%, var(--tint-blue-mark) 45%, var(--accent-line) 100%);
+  transform-origin: top;
+  animation: t-note-line-in 500ms var(--ease-s) both;
+}
+.t-note-tl-item {
+  position: relative;
+  animation: t-note-item-in 350ms var(--ease-s) both;
+  animation-delay: calc(var(--note-i) * 70ms);
+}
+.t-note-tl-dot {
+  position: absolute;
+  top: 22px;
+  left: 6px;
+  width: 7px;
+  height: 7px;
+  margin-top: -3.5px;
+  border-radius: 50%;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1.5px var(--tint-blue-mark);
+  animation: t-note-dot-in 240ms var(--ease-b) both;
+  animation-delay: calc(var(--note-i) * 70ms + 40ms);
+}
+.t-note-tl-item.is-current .t-note-tl-dot {
+  left: 5.5px;
+  width: 9px;
+  height: 9px;
+  margin-top: -4.5px;
+  background: var(--accent);
+  box-shadow: none;
+}
+.t-note-tl-body {
+  position: relative;
+  padding: 12px 0 12px 28px;
+}
+.t-note-tl-item.is-current .t-note-tl-body {
+  margin-left: 17px;
+  padding: 12px 18px 12px 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: linear-gradient(180deg, var(--tint-blue-bg) 0%, var(--paper) 100%);
+  box-shadow: var(--panel-shadow);
+}
+.t-note-tl-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.t-note-tl-sep {
+  color: var(--faint);
+}
+.t-note-tl-time {
+  font-variant-numeric: tabular-nums;
+}
+.t-note-tl-now {
+  display: inline-flex;
+  height: 18px;
+  align-items: center;
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  font: 500 11px/1 var(--font-sans);
+}
+.t-note-tl-note {
+  max-width: 66ch;
+  margin: 6px 0 0;
   color: var(--ink-soft);
   font-size: 15px;
   line-height: 1.7;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
   white-space: pre-wrap;
+}
+.t-note-tl-item.is-current .t-note-tl-note {
+  color: var(--ink);
+}
+.t-note-tl-note.is-empty {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+@keyframes t-note-rail-in {
+  from { transform: scaleY(0); }
+  to { transform: none; }
+}
+@keyframes t-note-line-in {
+  from { transform: scaleY(0); }
+  to { transform: none; }
+}
+@keyframes t-note-item-in {
+  from { opacity: 0.55; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes t-note-dot-in {
+  from { transform: scale(0.4); }
+  to { transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-note-sheet::before,
+  .t-note-tool.is-copied .ui-icon,
+  .t-note-timeline::before,
+  .t-note-tl-item,
+  .t-note-tl-dot {
+    animation: none;
+  }
+  .t-note-tool,
+  .t-note-all,
+  .t-note-all .ui-icon {
+    transition: none;
+  }
 }
 .t-detail-empty-copy {
   margin: 0;
@@ -2999,86 +3303,120 @@ small.t-pulse-counts {
   color: var(--muted);
   font-size: 11px;
 }
+/* ── 教师反馈：一张写反馈的纸 ───────────────────────────────────────────
+   与学生说明的“原文纸”相对：同一档 12px 圆角、hairline 和微阴影，但这里
+   是一张白纸加底部工具条。输入框不再套第二层边框，聚焦时整张纸一起响应，
+   避免出现“框里再套框”的洋葱角。 */
 .t-feedback {
-  margin-top: 20px;
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--sunken);
-}
-.t-feedback-head,
-.t-feedback-head > div,
-.t-feedback-footer,
-.t-actions {
-  display: flex;
-  align-items: center;
+  margin-top: 24px;
 }
 .t-feedback-head {
+  display: flex;
+  min-height: 22px;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
+  margin-bottom: 10px;
 }
-.t-feedback-head > div {
+.t-feedback-title {
+  display: flex;
   min-width: 0;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
 }
-.t-feedback-head h3 {
+.t-feedback-title > svg {
+  flex: none;
+  color: var(--muted);
+}
+.t-feedback-title h3 {
   margin: 0;
+  color: var(--ink);
   font-family: var(--font-sans);
   font-size: 15px;
   font-weight: 600;
 }
-.t-feedback textarea {
-  width: 100%;
-  min-height: 112px;
-  max-height: 320px;
-  margin-top: 12px;
-  padding: 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  outline: 0;
-  background: var(--raised);
-  color: var(--ink);
-  font: 13px/1.7 var(--font-sans);
-  resize: vertical;
-  caret-color: var(--accent);
+/* 有未发送的改动时才出现的状态字；与右侧的“已记录”互斥。 */
+.t-feedback-status {
+  display: inline-flex;
+  height: 20px;
+  align-items: center;
+  margin-left: 2px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--chip-bg);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  animation: t-feedback-status-in 150ms var(--ease-s);
+}
+@keyframes t-feedback-status-in {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 1; transform: none; }
+}
+.t-feedback-sheet {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: var(--panel-shadow);
   transition: border-color 150ms var(--ease-s), box-shadow 150ms var(--ease-s);
+}
+.t-feedback-sheet:hover:not(:focus-within) {
+  border-color: var(--line-strong);
+}
+/* 焦点落在纸面而不是某个内框：整张纸描边转强调色并带柔光。 */
+.t-feedback-sheet:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--panel-shadow), var(--focus-glow);
+}
+
+:root[data-theme='dark'] .t-feedback-sheet:focus-within {
+  border-color: var(--accent-line);
+  box-shadow: var(--panel-shadow), 0 0 0 3px rgba(64, 156, 255, 0.10);
+}
+.t-feedback textarea {
+  display: block;
+  width: 100%;
+  min-height: 104px;
+  max-height: 320px;
+  padding: 14px 16px 10px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 15px/1.7 var(--font-sans);
+  resize: none;
+  caret-color: var(--accent);
+  overflow-y: hidden;
 }
 .t-feedback textarea::placeholder {
   color: var(--muted);
   opacity: 1;
 }
-.t-feedback textarea:focus {
-  border-color: var(--accent);
-  box-shadow: var(--focus-glow);
-}
+/* 工具条是纸的一部分：同一条下边线、同一圈圆角，底色调低半档。 */
 .t-feedback-footer {
-  justify-content: space-between;
+  display: flex;
+  align-items: center;
   gap: 16px;
-  margin-top: 10px;
-}
-.t-feedback-hint {
-  color: var(--muted);
-  font-size: 11px;
-}
-.t-actions {
-  flex: none;
-  margin-left: auto;
-  gap: 8px;
-}
-.t-send-icon {
-  display: inline-flex;
-  flex: none;
+  min-height: 52px;
+  padding: 8px 10px 8px 16px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 11px 11px;
+  background: var(--sunken);
 }
 .t-revision-control {
   display: inline-flex;
-  align-items: center;
-  gap: 1px;
   flex: none;
   height: 32px;
+  align-items: center;
+  gap: 1px;
   padding: 0 10px;
   border: 1px dashed var(--line-strong);
   border-radius: 8px;
   background: var(--raised);
+  transition: border-color 150ms var(--ease-s), background-color 150ms var(--ease-s);
+}
+.t-revision-control:hover:not(:has(input:disabled)) {
+  border-color: var(--muted);
 }
 .t-revision-control.is-checked {
   border-style: solid;
@@ -3110,14 +3448,15 @@ small.t-pulse-counts {
 }
 .t-revision-check-box {
   display: grid;
-  place-items: center;
-  flex: none;
   width: 16px;
   height: 16px;
+  flex: none;
+  place-items: center;
   border: 1px solid var(--muted);
   border-radius: 4px;
-  color: var(--on-primary);
   background: var(--raised);
+  color: var(--on-primary);
+  transition: border-color 150ms var(--ease-s), background-color 150ms var(--ease-s);
 }
 .t-revision-check input:checked + .t-revision-check-box {
   border-color: var(--accent-deep);
@@ -3126,6 +3465,12 @@ small.t-pulse-counts {
 .t-revision-check input:focus-visible + .t-revision-check-box {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+}
+.t-feedback-sheet.is-locked .t-revision-control {
+  opacity: 0.55;
+}
+.t-feedback-sheet.is-locked .t-revision-check {
+  cursor: default;
 }
 .t-feedback-tip {
   position: relative;
@@ -3145,7 +3490,7 @@ small.t-pulse-counts {
 .t-feedback-tip::after {
   content: attr(data-tip);
   position: absolute;
-  right: 0;
+  right: -4px;
   bottom: calc(100% + 8px);
   z-index: 40;
   width: max-content;
@@ -3165,47 +3510,149 @@ small.t-pulse-counts {
   transform: translateY(4px) scale(0.96);
   transform-origin: right bottom;
   transition:
-    opacity 150ms cubic-bezier(0.3, 1, 0.35, 1),
-    transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
+    opacity 150ms var(--ease-s),
+    transform 240ms var(--ease-b);
 }
 .t-feedback-tip:hover::after,
 .t-feedback-tip:focus-visible::after {
   opacity: 1;
   transform: none;
 }
-.t-actions button:hover:not(:disabled) {
-  filter: brightness(0.96);
+.t-feedback-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
 }
-.t-actions button:focus-visible {
+/* 快捷键提示只在有草稿时出现，正好是它能用的时刻。 */
+.t-send-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 11px;
+  animation: t-send-keys-in 150ms var(--ease-s);
+}
+.t-send-keys kbd {
+  display: inline-grid;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 4px;
+  place-items: center;
+  border-radius: 4px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--muted);
+  font: 500 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+@keyframes t-send-keys-in {
+  from { opacity: 0; transform: translateX(4px); }
+  to { opacity: 1; transform: none; }
+}
+.t-send-btn {
+  min-width: 104px;
+  height: 32px;
+  padding: 0 14px;
+  transition:
+    background-color 150ms var(--ease-s),
+    color 150ms var(--ease-s),
+    transform 120ms var(--ease-s),
+    box-shadow 150ms var(--ease-s);
+}
+.t-send-btn:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+.t-send-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.t-send-btn:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
-.t-actions button:disabled {
-  cursor: default;
-  filter: none;
-  opacity: 1;
-}
-.t-actions .primary:disabled,
-.t-actions .outline:disabled {
+.t-send-btn:disabled {
   background: var(--chip-bg);
   color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--line);
+  opacity: 1;
 }
-.t-actions .primary:disabled:hover,
-.t-actions .outline:disabled:hover {
-  filter: none;
-}
-.t-actions .primary.is-sending:disabled {
+/* 发送中的回执由既有的 sendFlash 驱动，不额外占用状态机。 */
+.t-send-btn.is-sending:disabled {
   background: var(--primary);
   color: var(--on-primary);
+  box-shadow: none;
+  opacity: 1;
+}
+.t-send-label {
+  display: grid;
+  align-items: center;
+}
+.t-send-label-idle,
+.t-send-label-done {
+  grid-area: 1 / 1;
+  transition: opacity 150ms var(--ease-s), transform 150ms var(--ease-s);
+}
+.t-send-label-done {
+  opacity: 0;
+  transform: translateY(6px);
+}
+.t-send-btn.is-sending .t-send-label-idle {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+.t-send-btn.is-sending .t-send-label-done {
+  opacity: 1;
+  transform: none;
+}
+.t-send-icon {
+  display: inline-flex;
+  flex: none;
 }
 .t-saved {
   display: inline-flex;
+  flex: none;
+  height: 22px;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--tint-green-bg);
   color: var(--tint-green-fg);
+  box-shadow: inset 0 0 0 1px var(--tint-green-line);
   font-size: 12px;
+  font-weight: 500;
   white-space: nowrap;
+  animation: t-saved-in 240ms var(--ease-b);
 }
+@keyframes t-saved-in {
+  from { opacity: 0; transform: scale(0.92); }
+  to { opacity: 1; transform: none; }
+}
+@media (max-width: 560px) {
+  .t-feedback-footer {
+    flex-wrap: wrap;
+    gap: 8px 10px;
+  }
+  .t-send-keys {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-feedback-sheet,
+  .t-revision-control,
+  .t-revision-check-box,
+  .t-send-label-idle,
+  .t-send-label-done,
+  .t-feedback-tip {
+    transition: none;
+  }
+  .t-feedback-status,
+  .t-send-keys,
+  .t-saved {
+    animation: none;
+  }
+}
+
 .t-preview-note {
   display: flex;
   align-items: flex-start;
@@ -3262,13 +3709,6 @@ small.t-pulse-counts {
   }
   .t-facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .t-feedback-footer {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .t-feedback-footer .t-actions {
-    align-self: flex-end;
   }
 }
 @media (max-width: 680px) {

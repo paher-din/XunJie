@@ -16,6 +16,7 @@ import type { TeacherAgentSeed } from '../product/ProductAgent'
 import type { ConversationScrollPosition } from '../product/conversation-scroll'
 import type { SessionSubject } from '../product/agent-sessions'
 import { TeacherCourseAgent } from './TeacherCourseAgent'
+import { StudentNote, studentNoteQuote } from './StudentNote'
 import { readTeacherEntryRoute, TeacherContentSkeleton, TeacherEntrySkeleton } from './TeacherEntrySkeleton'
 import { startTeacherContext } from './teacher-startup'
 import { useModelSelection, type ModelSelectionController } from '../product/ModelSelection'
@@ -1157,7 +1158,7 @@ const filters: { id: ReviewView; label: string }[] = [
   { id: 'inbox', label: '待处理' }, { id: 'all', label: '全部' }, { id: 'pending', label: '待审阅' }, { id: 'revised', label: '待复核' },
   { id: 'feedback', label: '已反馈' }, { id: 'done', label: '已完成' },
 ]
-const revisionHelp = '勾选后，发送反馈会允许学生修订任务提交。'
+const revisionHelp = '打开后，发送反馈会允许学生修订任务提交。'
 
 type ReviewSendPhase = 'idle' | 'leaving' | 'entering'
 type ReviewSendRecord = {
@@ -1176,6 +1177,7 @@ type ReviewSendRecord = {
 const SEND_SWITCH_DELAY = SEND_MOTION_DURATION + 120
 const SEND_LEAVE_DURATION = 240
 const SEND_ENTER_DURATION = 350
+const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent)
 
 function ReviewPane({ course, submissions, taskId, onChange }: {
   course: TeacherCourse; submissions: TeacherSubmission[]; taskId?: string | null; onChange: (submission: TeacherSubmission) => void
@@ -1206,6 +1208,7 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
   const [sendPhase, setSendPhase] = useState<ReviewSendPhase>('idle')
   const [sendReset, setSendReset] = useState(0)
   const detailRef = useRef<HTMLElement>(null)
+  const feedbackRef = useRef<HTMLTextAreaElement>(null)
   const pendingSend = useRef<ReviewSendRecord | null>(null)
   const sendTimer = useRef<number | null>(null)
   const enterTimer = useRef<number | null>(null)
@@ -1226,10 +1229,20 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
   const inboxCleared = filter === 'inbox' && !query.trim() && visible.length === 0
   const selected = visible.find(item => item.submissionId === selectedId) ?? visible[0]
   const selectedIndex = selected ? visible.findIndex(item => item.submissionId === selected.submissionId) : -1
+  // 学生说明的时间线只讲当前这位学生的版本历史；审阅队列仍是一位学生一行。
+  const noteTimeline = [...(selected?.history ?? [])]
+    .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt))
+    .map(item => ({
+      version: item.version,
+      timeLabel: timeText(item.submittedAt),
+      note: item.note,
+    }))
   const selectedKinds = selected ? artifactKinds(selected.artifacts) : []
   const selectedClock = clockHands(selected?.submittedAt ?? '')
   const segmentedProgress = !!selected && selected.progress.total > 0 && selected.progress.total <= 8
   const feedback = selected ? drafts[selected.submissionId] ?? selected.feedback : ''
+  const draftChanged = !!selected && !!feedback.trim() && feedback !== selected.feedback
+  const noteQuoted = !!selected?.note.trim() && feedback.includes(studentNoteQuote(selected.note))
   const revisionChecked = selected ? !!revisionChecks[selected.submissionId] : false
   const primaryState: SubmissionState | null = selected
     ? revisionChecked ? 'feedback' : selected.state === 'revised' ? 'done' : selected.state === 'done' ? 'done' : 'feedback'
@@ -1238,10 +1251,41 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
   const primaryDisabled = !selected || !feedback.trim()
     || (!revisionChecked && (selected.state === 'feedback' || selected.state === 'done') && feedback === selected.feedback)
   const detailMotionClass = sendPhase === 'idle' ? '' : sendPhase === 'leaving' ? ' is-send-leaving' : ' is-send-entering'
+  // 把学生说明带回反馈框：老师说“关于你写的……”，比另起一段更自然。
+  const quoteNoteIntoFeedback = (note: string) => {
+    if (!selected || sendLocked) return
+    const text = note.trim()
+    if (!text) return
+    const quoted = studentNoteQuote(text)
+    if (feedback.includes(quoted)) {
+      toast.info('这段学生说明已经在反馈里了。')
+      return
+    }
+    const next = feedback.trimEnd() ? `${feedback.trimEnd()}\n\n${quoted}\n\n` : `${quoted}\n\n`
+    setDrafts(current => ({ ...current, [selected.submissionId]: next }))
+    setSaved(null)
+    toast.success('已引用到教师反馈')
+    window.setTimeout(() => {
+      const field = feedbackRef.current
+      if (!field) return
+      field.focus()
+      field.setSelectionRange(field.value.length, field.value.length)
+    }, 0)
+  }
   // 换到另一份提交时从详情顶部开始读，不沿用上一份的阅读位置。
   useEffect(() => {
     if (detailRef.current) detailRef.current.scrollTop = 0
   }, [selected?.submissionId])
+  // 反馈框按内容长高，换行不出现原生拖拽手柄；超过上限后改为内部滚动。
+  useLayoutEffect(() => {
+    const field = feedbackRef.current
+    if (!field) return
+    field.style.height = 'auto'
+    const limit = 320
+    const height = Math.min(field.scrollHeight, limit)
+    field.style.height = `${height}px`
+    field.style.overflowY = field.scrollHeight > limit ? 'auto' : 'hidden'
+  }, [feedback, selected?.submissionId])
 
   const cancelSendTimers = () => {
     if (sendTimer.current !== null) { window.clearTimeout(sendTimer.current); sendTimer.current = null }
@@ -1591,10 +1635,9 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
         </div>
       </div>
       <div className="t-submission-content">
-        <section className="t-detail-section" aria-labelledby="t-student-note">
-          <h3 id="t-student-note"><Icon name="clipboard-text" size={16} />学生说明</h3>
-          <p className="t-student-note">{selected.note || '学生没有填写提交说明。'}</p>
-        </section>
+        <StudentNote key={selected.submissionId} studentName={selected.studentName} note={selected.note}
+          timeline={noteTimeline} currentVersion={selected.version} quoted={noteQuoted} feedbackLocked={sendLocked}
+          onQuote={quoteNoteIntoFeedback} />
         <section className="t-detail-section" id="t-submission-files-section" aria-labelledby="t-submission-files" tabIndex={-1}>
           <h3 id="t-submission-files"><Icon name="submission-paperclip" size={16} />提交附件<span>{selected.artifacts.length}</span></h3>
           {selected.artifacts.length ? <ul className={'t-artifacts' + (selected.artifacts.length > 1 ? ' is-paired' : '')}>
@@ -1605,44 +1648,62 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
           </ul> : <p className="t-detail-empty-copy">本次提交没有附件。</p>}
         </section>
       </div>
-      <section className="t-feedback" aria-labelledby="t-feedback-title">
+      <section className={'t-feedback' + (sendLocked ? ' is-locked' : '')} aria-labelledby="t-feedback-title">
         <div className="t-feedback-head">
-          <div><h3 id="t-feedback-title">教师反馈</h3></div>
-          {saved?.id === selected.submissionId && <span role="status" className="t-saved"><Icon name="check-circle" size={14} />{saved.message}</span>}
+          <div className="t-feedback-title">
+            <Icon name="pen" size={16} />
+            <h3 id="t-feedback-title">教师反馈</h3>
+            {draftChanged && !sendLocked && <span className="t-feedback-status">未发送</span>}
+          </div>
+          {saved?.id === selected.submissionId && <span role="status" className="t-saved">
+            <Icon name="check-circle" size={13} />{saved.message}
+          </span>}
         </div>
-        <textarea aria-label="反馈" value={feedback} rows={4} readOnly={sendLocked} placeholder="写清做得好的地方，以及下一步怎么改。"
-          aria-keyshortcuts="Meta+Enter Control+Enter"
-          onChange={event => {
-            const value = event.target.value
-            setDrafts(current => ({ ...current, [selected.submissionId]: value }))
-            setSaved(null)
-          }}
-          onKeyDown={event => {
-            if (event.nativeEvent.isComposing || !(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return
-            event.preventDefault()
-            if (!primaryDisabled && primaryState) save(primaryState, revisionChecked ? 'revise' : 'review')
-          }} />
-        <div className="t-feedback-footer">
-          {feedback.trim() && <span className="t-feedback-hint">⌘ / Ctrl + Enter</span>}
-          <div className="t-actions">
-            <div className={'t-revision-control' + (revisionChecked ? ' is-checked' : '')}>
-              <label className="t-revision-check">
-                <input type="checkbox" checked={revisionChecked} disabled={sendLocked} onChange={event => {
-                  setRevisionChecks(current => ({ ...current, [selected.submissionId]: event.target.checked }))
-                  setSaved(null)
-                }} />
-                <span className="t-revision-check-box" aria-hidden="true">{revisionChecked && <Icon name="check" size={12} />}</span>
-                <span>允许修订</span>
-              </label>
-              <span className="t-feedback-tip" tabIndex={0} aria-label={revisionHelp} data-tip={revisionHelp}>
-                <Icon name="info-circle" size={16} />
-              </span>
+        <div className={'t-feedback-sheet' + (sendLocked ? ' is-locked' : '')}>
+          <textarea ref={feedbackRef} aria-label="教师反馈" value={feedback} rows={3} readOnly={sendLocked}
+            placeholder="写清做得好的地方，以及下一步怎么改。"
+            aria-keyshortcuts="Meta+Enter Control+Enter"
+            onChange={event => {
+              const value = event.target.value
+              setDrafts(current => ({ ...current, [selected.submissionId]: value }))
+              setSaved(null)
+            }}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing || !(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return
+              event.preventDefault()
+              if (!primaryDisabled && primaryState) save(primaryState, revisionChecked ? 'revise' : 'review')
+            }} />
+          <div className="t-feedback-footer">
+            <div className="t-feedback-actions">
+              <div className={'t-revision-control' + (revisionChecked ? ' is-checked' : '')}>
+                <label className="t-revision-check">
+                  <input type="checkbox" checked={revisionChecked} disabled={sendLocked} onChange={event => {
+                    setRevisionChecks(current => ({ ...current, [selected.submissionId]: event.target.checked }))
+                    setSaved(null)
+                  }} />
+                  <span className="t-revision-check-box" aria-hidden="true">{revisionChecked && <Icon name="check" size={12} />}</span>
+                  <span>允许修订</span>
+                </label>
+                <span className="t-feedback-tip" tabIndex={0} aria-label={revisionHelp} data-tip={revisionHelp}>
+                  <Icon name="info-circle" size={16} />
+                </span>
+              </div>
+              {!primaryDisabled && !sendLocked && <span className="t-send-keys" aria-hidden="true">
+                <kbd>{IS_MAC ? '⌘' : 'Ctrl'}</kbd><kbd>↵</kbd>
+              </span>}
+              <Button type="button" variant="primary" className={'t-send-btn' + (sendFlash ? ' is-sending' : '')}
+                disabled={primaryDisabled || sendLocked} aria-busy={sendFlash || undefined}
+                aria-keyshortcuts="Meta+Enter Control+Enter"
+                onClick={() => primaryState && save(primaryState, revisionChecked ? 'revise' : 'review')}>
+                {primaryLabel === '完成复核'
+                  ? <Icon name="check" size={14} />
+                  : <AnimatedSendIcon playKey={sendMotion} resetKey={sendReset} />}
+                <span className="t-send-label">
+                  <span className="t-send-label-idle" aria-hidden={sendFlash ? 'true' : undefined}>{primaryLabel}</span>
+                  <span className="t-send-label-done" aria-hidden={sendFlash ? undefined : 'true'}>已发送</span>
+                </span>
+              </Button>
             </div>
-            <Button type="button" variant="primary" className={sendFlash ? 'is-sending' : undefined}
-              disabled={primaryDisabled || sendLocked} aria-busy={sendFlash || undefined} aria-keyshortcuts="Meta+Enter Control+Enter"
-              onClick={() => primaryState && save(primaryState, revisionChecked ? 'revise' : 'review')}>{primaryLabel === '完成复核'
-                ? <Icon name="check" size={14} />
-                : <AnimatedSendIcon playKey={sendMotion} resetKey={sendReset} />}{primaryLabel}</Button>
           </div>
         </div>
       </section>

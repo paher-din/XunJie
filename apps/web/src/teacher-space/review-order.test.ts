@@ -5,7 +5,7 @@ import { orderSubmissions, submissionGroups, waitingText, type ReviewView } from
 const submission = (overrides: Partial<TeacherSubmission> & { submissionId: string }): TeacherSubmission => ({
   courseId: 'course', taskId: 'task', studentId: overrides.submissionId, studentName: '学生',
   submittedAt: '2026-11-20T09:00:00+08:00', state: 'pending', version: 1,
-  progress: { done: 1, total: 1 }, note: '', artifacts: [], feedback: '',
+  history: [], progress: { done: 1, total: 1 }, note: '', artifacts: [], feedback: '',
   ...overrides,
 })
 
