@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 
 /** 刻度行距上限（px）：与 app.css `.msg-rail-tick` 的内联 height 一致。 */
 const ITEM_H_MAX = 14
@@ -6,6 +6,8 @@ const ITEM_H_MAX = 14
 const ITEM_H_MIN = 5
 /** 贴近顶 / 底多少像素算首 / 末条（px）。 */
 const EDGE_PX = 56
+/** 导轨上下留边（px）：与 app.css `.msg-rail` 的兜底值一致。 */
+const RAIL_INSET = 12
 /** 无指针时的统一刻度长：所有消息一样短、右缘齐平，仅当前条用黑色标出。 */
 const IDLE_SCALE = 0.4
 /** 放大镜阶梯：指针下那条满长，两侧逐级收短（对照 beUI Message Scroller）。 */
@@ -48,6 +50,26 @@ export function MessageRail({
   const [hover, setHover] = useState<number | null>(null)
   const [focus, setFocus] = useState<number | null>(null)
   const [active, setActive] = useState(-1)
+
+  /**
+   * 整列导轨的中轴压在侧栏拖动柄的轴心上（拖动柄整列居中于窗口，所以就是窗口中轴）。
+   * 输入区高度会变（多行草稿、附件、建议卡），对话视口跟着缩短；导轨要是只跟着视口走，
+   * 中心就会随输入区往上飘。这里按窗口算轴心，再把上下留边对半分，视口怎么变都不跑偏。
+   */
+  const alignRail = useCallback(() => {
+    const rail = railRef.current
+    if (!rail) return
+    const host = rail.offsetParent as HTMLElement | null
+    if (!host) return
+    const box = host.getBoundingClientRect()
+    if (!box.height) return
+    const axis = document.documentElement.clientHeight / 2 - box.top
+    const half = Math.max(0, Math.min(axis - RAIL_INSET, box.height - RAIL_INSET - axis))
+    rail.style.top = `${Math.round(axis - half)}px`
+    rail.style.bottom = `${Math.round(box.height - axis - half)}px`
+  }, [])
+
+  useLayoutEffect(() => { alignRail() }, [alignRail])
 
   const sync = useCallback(() => {
     const scroller = scrollerRef.current
@@ -111,6 +133,7 @@ export function MessageRail({
       if (frame) return
       frame = requestAnimationFrame(() => {
         frame = 0
+        alignRail()
         sync()
         updateActive()
       })
@@ -118,17 +141,20 @@ export function MessageRail({
     schedule()
     const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
     resizeObserver?.observe(scroller)
+    resizeObserver?.observe(railRef.current?.offsetParent ?? scroller)
     if (content) resizeObserver?.observe(content)
     const mutationObserver = typeof MutationObserver === 'undefined' ? null : new MutationObserver(schedule)
     mutationObserver?.observe(scroller, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] })
     scroller.addEventListener('scroll', schedule, { passive: true })
+    window.addEventListener('resize', schedule)
     return () => {
       if (frame) cancelAnimationFrame(frame)
       resizeObserver?.disconnect()
       mutationObserver?.disconnect()
       scroller.removeEventListener('scroll', schedule)
+      window.removeEventListener('resize', schedule)
     }
-  }, [scrollerRef, sync, updateActive])
+  }, [scrollerRef, alignRail, sync, updateActive])
 
   const jump = (index: number) => {
     const el = state.els[index]
