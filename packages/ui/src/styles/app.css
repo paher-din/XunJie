@@ -12,6 +12,12 @@
   --enter-stagger: 70ms;
   --enter-i: 0;
 }
+html,
+body {
+  /* 桌面外壳固定一屏：纵向滚到端点时不再让视口回弹，避免整页被拖出一段空白。
+     只限纵向，保留浏览器自身的横向滑动（前进/后退）手势。 */
+  overscroll-behavior-y: none;
+}
 body {
   margin: 0;
   background: var(--paper);
@@ -128,7 +134,7 @@ h3 {
   /* 基准值（非生效层）：实际运行固定 data-style="neutral"，由 prototype-styles.css 覆盖品牌下边距并配合 sidebar gap 对位收起态轨道图标 */
   margin-bottom: 0;
 }
-.brand span {
+.brand > span:not(.brand-role) {
   background: var(--primary);
   color: var(--on-primary);
   border-radius: 8px;
@@ -834,6 +840,8 @@ h3 {
   box-shadow: var(--panel-shadow);
   overflow-y: auto;
   overflow-x: hidden;
+  /* 主卡是应用级滚动容器：到顶/到底后不再把纵向滚动链交给视口，消除整页回弹 */
+  overscroll-behavior-y: none;
   transition: margin 0.35s cubic-bezier(0.3, 1, 0.35, 1);
 }
 .shell.collapsed .main {
@@ -2946,8 +2954,17 @@ h3 {
      中文与正常英文排版不受影响。代码块反过来（见 .turn-body .md-pre pre）。 */
   overflow-wrap: break-word;
 }
-.chat-user-images { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
-.chat-user-images img { display:block; max-width:min(320px,60vw); max-height:240px; object-fit:contain; border-radius:12px; border:1px solid var(--line); }
+/* 滚到最底时，最后一条消息到输入框的留白收三分之一（26 下边距 + 30 滚动区下内距 + 6 输入区上内距
+   → 6 + 30 + 6）。只动尾条的下外边距，消息之间的 26 节奏不变；滚动区下内距保留，底缘渐隐的
+   落点跟着不变。 */
+.session-conversation > .message-history:last-child > .chat-message:last-child,
+.session-conversation > .chat-message:last-child { margin-bottom: 6px; }
+.chat-user-images { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; max-width:85%; margin:0 0 8px auto; }
+.chat-user-images a { min-width:0; max-width:100%; }
+.chat-user-images img { display:block; max-width:min(320px,60vw,100%); max-height:240px; object-fit:contain; border-radius:12px; border:1px solid var(--line); }
+.chat-user-file { display:inline-flex; min-width:0; max-width:100%; align-items:center; gap:8px; padding:6px 10px; border:1px solid var(--line); border-radius:6px; background:var(--chip-bg); color:var(--ink); font-size:13px; }
+.chat-user-file svg { flex-shrink:0; }
+.chat-user-file span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .chat-message.user {
   text-align: right;
 }
@@ -2967,6 +2984,13 @@ h3 {
   font-size: 15px;
   white-space: pre-wrap;
 }
+/* 「思考与执行」是上一轮的过程记录，紧贴它回答的那段回复，不沿用消息之间的 26px 留白。
+   两种排布都收：跨消息容器（带用户消息的常规轮）与同容器续写（无用户消息的轮次）；
+   容器与消息自身的上边距一起降到 10px，与导轨行的 10px 底距折叠后就是 10px 间距。
+   用 [data-message-id] 而不是 .message-history：后者只标在首屏历史消息上，新消息没有这个类。 */
+.session-conversation > [data-message-id]:has(> .agent-trace) + [data-message-id],
+.session-conversation > [data-message-id]:has(> .agent-trace) + [data-message-id] > .chat-message,
+.session-conversation > [data-message-id]:has(> .agent-trace) > .chat-message.agent { margin-top: 10px; }
 .agentmark {
   font-size: 12px;
   letter-spacing: 0px;
@@ -2975,16 +2999,18 @@ h3 {
 }
 
 /* ---------- 消息导航导轨（2026-10-11 定稿，对照 beUI Message Scroller，落在对话流左侧） ----------
-   一条消息一枚刻度：指针下满长、邻条按 0.68 / 0.44 / 0.25 逐级收短，悬停 / 聚焦出预览卡，
+   一条消息一枚刻度：静止时全部短、右缘齐平，仅当前条用黑色标出读到哪；
+   指针悬停 / 聚焦才展开：指针下满长、邻条按 0.68 / 0.44 / 0.25 逐级收短，并出预览卡，
    点击跳到该条；会话没超出一屏整条收隐身（同「回到底部」圆钮的 visibility 手法）。
-   无指针时锚条落在滚动位置那条：同样满长、两侧逐级收短，不悬停也看得出读到哪。
-   几何（刻度长 20 / 行距上限 14 / 卡 80×256）与 MessageRail.tsx 的常量对齐。 */
+   几何（刻度长 20 / 静止 0.4 即 8px / 行距上限 14 / 卡 80×256）与 MessageRail.tsx 的常量对齐。 */
+/* top / bottom 由 MessageRail 按侧栏拖动柄轴心（窗口中轴）写入内联值：输入区变高时视口缩短，
+   整列刻度也不能跟着往上飘。这里的 12px 只是首帧前的兜底。 */
 .msg-rail {
   position: absolute;
-  left: 4px;
+  left: 16px;
   top: 12px;
   bottom: 12px;
-  width: 28px;
+  width: 20px;
   z-index: 6;
   opacity: 1;
   transition: opacity 0.24s cubic-bezier(0.3, 1, 0.35, 1);
@@ -3005,7 +3031,7 @@ h3 {
   overflow: hidden;
 }
 .msg-rail-tick {
-  width: 28px;
+  width: 20px;
   flex: none;
   display: flex;
   align-items: center;
@@ -3016,7 +3042,8 @@ h3 {
   color: var(--faint);
   transition: color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
 }
-/* 刻度从左边线起向正文方向量（左缘对齐 = 右侧收短），--s 由 JS 按到锚条的距离逐条给 */
+/* 刻度从左边线起向正文方向量（左缘对齐 = 右侧收短）；--s 由 JS 给：
+   静止态统一 IDLE_SCALE（8px），悬停 / 聚焦时按到指针的距离逐条给放大镜阶梯 */
 .msg-rail-tick i {
   display: block;
   width: 20px;
@@ -3098,6 +3125,7 @@ h3 {
   display: flex;
   align-items: center;
   justify-content: center;
+  /* 与「思考过程」等辅助标签同一级灰（muted）：faint 只留给纯装饰墨色 */
   color: var(--muted);
   cursor: pointer;
   z-index: 5;
@@ -3113,9 +3141,7 @@ h3 {
     opacity 0.15s cubic-bezier(0.3, 1, 0.35, 1),
     translate 0.15s cubic-bezier(0.3, 1, 0.35, 1),
     scale 0.15s cubic-bezier(0.3, 1, 0.35, 1),
-    visibility 0s linear 0.15s,
-    color 0.15s cubic-bezier(0.3, 1, 0.35, 1),
-    border-color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
+    visibility 0s linear 0.15s;
 }
 /* 离底挡：等叠层退场大半（60ms）再浮起，过冲落在小元素弹出档 B 曲线 */
 .composer-anchor.away .back-bottom {
@@ -3128,26 +3154,18 @@ h3 {
     opacity 0.24s cubic-bezier(0.3, 1, 0.35, 1) 0.06s,
     translate 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) 0.06s,
     scale 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) 0.06s,
-    visibility 0s linear 0.06s,
-    color 0.15s cubic-bezier(0.3, 1, 0.35, 1),
-    border-color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
+    visibility 0s linear 0.06s;
 }
+/* 悬停不改样子（用户指定）：不换色、不动箭头，也不吃全局 button:hover 的压暗；
+   按压仍有 0.94 下压这一档反馈。 */
 .back-bottom:hover {
-  color: var(--ink);
-  border-color: var(--faint);
+  filter: none;
 }
 /* 按压 0.94（反馈幅度 ×0.5 档）：单开一条 150 微反馈过渡，不等出场那条弹簧 */
 .back-bottom:active,
 .composer-anchor.away .back-bottom:active {
   scale: 0.94;
   transition: scale 0.15s cubic-bezier(0.3, 1, 0.35, 1);
-}
-/* 箭头朝下，悬停时也往下让 1px：指向「下面还有内容」 */
-.back-bottom svg {
-  transition: translate 0.15s cubic-bezier(0.3, 1, 0.35, 1);
-}
-.back-bottom:hover svg {
-  translate: 0 1px;
 }
 .chat-composer-inner {
   max-width: 780px;
@@ -3160,16 +3178,19 @@ h3 {
   margin-top: 10px;
 }
 
-/* PromptInput：Agent 对话页输入框（布局参照 HeroUI Pro Prompt Input） */
+/* PromptInput：Agent 对话页输入框（布局参照 HeroUI Pro Prompt Input）
+   内边距下沉到编辑区、工具栏与附件行：命令面板展开时才能整条贴到输入框顶缘。 */
 .prompt-input {
   position: relative;
   background: var(--raised);
   border: 1px solid var(--panel-border);
   border-radius: 12px;
   box-shadow: var(--shadow-tray);
-  padding: 14px 14px 10px;
+  padding: 0;
+  container-type: inline-size;
   transition:
     border-color 0.15s cubic-bezier(0.3, 1, 0.35, 1),
+    box-shadow 0.24s cubic-bezier(0.3, 1, 0.35, 1),
     background 0.15s cubic-bezier(0.3, 1, 0.35, 1);
 }
 .prompt-input:focus-within {
@@ -3192,6 +3213,10 @@ h3 {
   padding: 4px 6px 0;
   color: var(--ink-soft);
   max-height: 200px;
+  /* 未到上限时用 clip：不出内部滚动条，也不让浏览器在高度过渡期间为露出光标把内容上卷（首行上半会被切掉）；
+     到上限由 JS 切回 auto。hidden 是 clip 不受支持时的兜底。 */
+  overflow-y: hidden;
+  overflow-y: clip;
   /* 换行引起的高度变化不瞬跳（高度值由 JS 写进 inline style，过渡在这里接住）；
      曲线与侧栏/菜单同一套弹簧 */
   transition: height 0.24s cubic-bezier(0.3, 1, 0.35, 1);
@@ -3204,61 +3229,145 @@ h3 {
   justify-content: space-between;
   align-items: center;
   margin-top: 8px;
+  padding: 0 14px 10px;
 }
-.prompt-add { position: static; flex: none; }
-.prompt-add .prompt-add-menu {
-  inset: auto -1px calc(100% + 8px) -1px;
-  width: auto;
-  min-width: 0;
-  max-width: none;
-  max-height: min(420px, 52dvh);
-  overflow-y: auto;
-  transform-origin: bottom left;
-  z-index: 31;
-  padding: 8px;
-  border-radius: 14px;
-}
-.prompt-add-title { display: flex; align-items: baseline; gap: 8px; padding: 7px 10px 6px; color: var(--muted); }
-.prompt-add-title strong { color: var(--ink-soft); font-size: 13px; font-weight: 500; }
-.prompt-add-title span { margin-left: auto; color: var(--faint); font-size: 12px; }
-.prompt-add-item {
+/* 命令面板：输入框向上长出来的一截，不再是浮在输入框上的第二张卡。
+   开合只动 grid-template-rows（0fr ↔ 1fr），中途重新打开会从当前高度接上。 */
+.prompt-panel {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) auto;
+  grid-template-rows: 0fr;
+  border-radius: 12px 12px 0 0;
+  overflow: hidden;
+  transition: grid-template-rows 0.24s cubic-bezier(0.3, 1, 0.35, 1);
+}
+.prompt-panel[data-open='true'] { grid-template-rows: 1fr; }
+.prompt-panel-clip { min-height: 0; overflow: hidden; }
+.prompt-panel-inner { border-bottom: 1px solid var(--line); padding: 6px 6px 4px; }
+.prompt-panel-scroll {
+  max-height: min(376px, 46dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.prompt-panel-scroll > [role='group'] + [role='group'] { margin-top: 8px; }
+.prompt-panel-group {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 7px 14px 5px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  user-select: none;
+}
+.prompt-panel-label { color: var(--muted); font-weight: 400; }
+.prompt-panel-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.prompt-panel-hint { margin-left: auto; color: var(--muted); font-size: 12px; }
+.prompt-panel-item {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 9px 10px;
-  border-radius: 9px;
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: 8px;
   color: var(--ink-soft);
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
+  transition:
+    background-color 0.15s cubic-bezier(0.3, 1, 0.35, 1),
+    color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
 }
-.prompt-add-item:hover, .prompt-add-item:focus-visible { background: var(--hover-bg); }
-.prompt-add-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.prompt-add-item:disabled { opacity: .55; cursor: default; }
-.prompt-add-copy { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.prompt-add-copy strong { flex: none; color: var(--ink); font-size: 14px; font-weight: 400; }
-.prompt-add-copy small { min-width: 0; overflow: hidden; color: var(--muted); font-size: 13px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
-.prompt-menu-key { margin-left: auto; color: var(--muted); }
-.prompt-add-status { margin: 0; padding: 8px; color: var(--muted); font-size: 13px; }
-.prompt-editor { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; min-width: 0; padding: 4px 6px 0; }
+.prompt-panel-item:hover { background: var(--hover-bg); }
+.prompt-panel-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.prompt-panel-item:hover:focus-visible { outline: none; }
+.prompt-panel-item:disabled { opacity: 0.55; cursor: default; }
+.prompt-panel-icon { display: grid; place-items: center; width: 20px; height: 20px; color: var(--muted); }
+.prompt-panel-copy { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.prompt-panel-copy strong { flex: none; color: var(--ink); font-size: 13px; font-weight: 500; }
+.prompt-panel-copy small {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.prompt-panel-check { display: grid; place-items: center; color: var(--accent); }
+.prompt-panel-item[data-active='true'] { background: var(--accent-soft); }
+.prompt-panel-item[data-kind='skill'][data-active='true'] .prompt-panel-icon,
+.prompt-panel-item[data-kind='skill'][data-active='true'] .prompt-panel-copy strong { color: var(--accent-deep); }
+.prompt-panel-item[data-kind='skill']:not(:disabled):hover .prompt-panel-copy strong { color: var(--accent-deep); }
+.prompt-panel-status { margin: 0; padding: 8px 14px; color: var(--muted); font-size: 13px; }
+.prompt-panel-footer { padding: 7px 14px 3px; color: var(--muted); font-size: 12px; }
+/* 窄容器（工作区侧栏）里说明换到名字下一行，不把名字挤成省略号 */
+@container (max-width: 480px) {
+  .prompt-panel-copy { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .prompt-panel-copy small { max-width: 100%; }
+  .prompt-panel-item { min-height: 44px; }
+}
+@container (max-width: 360px) {
+  .prompt-panel-hint { display: none; }
+}
+.prompt-editor { position: relative; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; min-width: 0; padding: 18px 20px 0; }
 .prompt-editor > textarea { flex: 1 1 160px; min-width: min(160px, 100%); width: auto; max-width: 100%; padding: 0; }
-.prompt-context-chips { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; gap: 6px; width: max-content; max-width: 100%; max-height: 104px; overflow-y: auto; padding: 0; margin: 0; list-style: none; }
-.prompt-context-chips li { display: inline-flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; height: 24px; padding: 0 3px 0 0; border-radius: 6px; background: var(--chip-bg); color: var(--ink-soft); font-size: 13px; }
-.prompt-context-chips li[data-kind='skill'] { color: var(--accent-deep); background: var(--accent-soft); }
-.prompt-context-chips [data-astryx-token] { min-width: 0; max-width: 100%; height: 24px; }
-.prompt-context-chips .astryx-badge { max-width: 100%; color: var(--accent-deep); background: var(--accent-soft); font: 500 13px/1.5 var(--font-sans); }
-.prompt-context-chips li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prompt-context-chips button { display: grid; place-items: center; flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
-.prompt-context-chips button:hover { background: var(--accent-soft-hover); }
-.prompt-context-chips button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.prompt-skill-item .prompt-add-copy { flex-direction: column; align-items: flex-start; gap: 2px; }
-.prompt-skill-item .prompt-add-copy strong { font-size: 13px; font-weight: 500; }
-.prompt-skill-item .prompt-add-copy small { max-width: 100%; font-size: 12px; }
-.prompt-skill-item[data-active='true'] { background: var(--accent-soft); }
-.prompt-skill-item[data-active='true'] .prompt-add-copy strong { color: var(--accent-deep); }
-.prompt-skill-footer { padding: 8px 10px 4px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+/* 技能/附件是行内 token：textarea 里只放看不见的占位，标签绝对定位叠在占位上，
+   所以它前后正文仍是一条正常文本流，换行后的下一行从容器左缘开始。 */
+.prompt-inline-mirror {
+  position: absolute;
+  z-index: -1;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+.prompt-inline-space { position: absolute; left: -10000px; top: 0; visibility: hidden; pointer-events: none; white-space: pre; }
+.prompt-inline-token {
+  position: absolute;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  height: 24px;
+  max-width: 100%;
+  padding: 0;
+  border-radius: 6px;
+  background: var(--chip-bg);
+  color: var(--ink-soft);
+  font-size: 13px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.prompt-inline-token[data-kind='skill'] { color: var(--accent-deep); background: var(--accent-soft); }
+.prompt-inline-token [data-astryx-token] { min-width: 0; max-width: 100%; height: 24px; }
+.prompt-inline-token .astryx-badge { max-width: 100%; color: var(--accent-deep); background: var(--accent-soft); font: 500 13px/1.5 var(--font-sans); }
+.prompt-inline-token > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 量高镜像：绝对定位、零高、不可见，不参与页面布局，只读 scrollHeight。
+   用它替代「把可见输入框压到 0」可以避免对话滚动区瞬时变高、scrollTop 被浏览器夹走。 */
+.prompt-input .prompt-measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  width: 0;
+  height: 0;
+  min-height: 0;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  transition: none;
+}
 .prompt-attach {
   width: 32px;
   height: 32px;
@@ -3277,6 +3386,17 @@ h3 {
 }
 .prompt-attach:active {
   transform: scale(0.975);
+}
+/* 面板开着时加号转成关闭符号，底色提一档，入口本身也给出“已展开”的状态 */
+.prompt-attach > .ui-icon {
+  transition: transform 0.24s cubic-bezier(0.3, 1, 0.35, 1);
+}
+.prompt-attach[data-open='true'] {
+  background: var(--chip-active);
+  color: var(--ink-soft);
+}
+.prompt-attach[data-open='true'] > .ui-icon {
+  transform: rotate(45deg);
 }
 .prompt-send {
   width: 32px;
@@ -3347,23 +3467,28 @@ h3 {
   align-items: center;
   gap: 4px;
   min-width: 0;
-  animation: model-swap 0.24s cubic-bezier(0.3, 1, 0.35, 1);
 }
 .prompt-model-label { overflow: hidden; text-overflow: ellipsis; }
-@keyframes model-swap {
-  from {
-    opacity: 0;
-    translate: 0 3px;
-  }
-  to {
-    opacity: 1;
-    translate: 0 0;
-  }
-}
 .prompt-model-icon {
   width: 14px;
   height: 14px;
   flex: none;
+}
+/* 供应商品牌标记与原模型图标同盒：触发器 14px，菜单行 20px；图形按盒等比缩放 */
+.prompt-model-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.prompt-model-logo > img,
+.prompt-model-logo > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 /* 思考强度独立按钮：与模型按钮并列，向上弹出三档菜单 */
 .prompt-effort {
@@ -3449,6 +3574,32 @@ h3 {
     transform: translateY(3px) scale(0.97);
   }
 }
+/* 模型按供应商分组：小字供应商名，下面只列它的模型；组间只留间距，不画分割线 */
+.prompt-model-group-block:not(:first-child) {
+  margin-top: 8px;
+}
+.prompt-model-group {
+  display: block;
+  padding: 0 10px 8px;
+  font-size: 11px;
+  line-height: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.prompt-model-group-block:first-child .prompt-model-group { padding-top: 3px; }
+.prompt-model-settings {
+  margin-top: 8px;
+}
+/* 分隔线放在设置行上方的空隙里，避开悬停高光的圆角矩形 */
+.prompt-model-settings::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--line);
+}
 .prompt-model-item {
   position: relative;
   display: flex;
@@ -3485,6 +3636,10 @@ h3 {
   width: 20px;
   height: 20px;
   flex: none;
+}
+.prompt-model-item .prompt-model-logo {
+  width: 20px;
+  height: 20px;
 }
 .prompt-model-item .mi-copy {
   display: flex;
@@ -3576,7 +3731,7 @@ h3 {
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 8px;
-  padding: 2px 2px 8px;
+  padding: 16px 16px 8px;
 }
 .prompt-tile {
   position: relative;
@@ -3871,16 +4026,16 @@ h3 {
 /* 叠层 absolute 不占布局，对话流底部为它常驻留白，落定操作条与叠层各占其位、互不重叠：
    叠层折叠高 68（44 卡片 + 露边 2×12，n≥3 恒定，n=2 只多 12px 呼吸、不随条数跳变）
    + 与输入框间隔 8 + composer 上 padding 6 + 操作条上方呼吸 14 = 96，
-   减去已有（chat-wrap 下 padding 30 + 末条消息下 margin 25）≈ 44。
+   减去已有（chat-wrap 下 padding 30 + 末条消息下 margin 6）≈ 64。
    留白随会话常驻，不随草稿显隐、也不随叠层收放变化（2026-10-11 补：叠层只在贴底时露面，
    留白若跟着收放，离底距离会被自己改动的 scrollHeight 反过来改写 → 吸附判定在边界上打摆）。
    翻历史时这段留白在视口之下，不影响阅读；输入 / 落定 / 排队全程底部几何零跳动。 */
 .chat-inner.pad-suggest {
-  padding-bottom: 44px;
+  padding-bottom: 64px;
 }
 /* 排队提示在 composer-anchor 内占位（行高约 28 + 下距 8 = 36），叠层随之上抬，留白同步补足 */
 .chat-inner.pad-suggest.pad-queue {
-  padding-bottom: 80px;
+  padding-bottom: 100px;
 }
 
 /* 消息内任务卡 */
@@ -3924,6 +4079,9 @@ h3 {
   font-size: 13px;
   padding: 8px 0;
 }
+.msg-task-card.is-expanded { max-width:none; }
+.msg-task-collapse-icon svg { transform:rotate(180deg); }
+.msg-task-detail { margin-top:16px; padding-top:12px; border-top:1px solid var(--line); white-space:normal; overflow-wrap:anywhere; }
 
 /* ---------- 弹层遮罩 ---------- */
 .overlay {
@@ -10492,7 +10650,8 @@ button.st-check.checked:hover {
 .agent-layout .prompt-input {
   box-shadow: var(--panel-shadow);
 }
-.agent-layout .prompt-input:has(> .prompt-editor > textarea:focus) {
+.agent-layout .prompt-input:has(> .prompt-editor > textarea:focus),
+.agent-layout .prompt-input:has(> .prompt-panel[data-open='true']) {
   border-color: var(--accent);
   box-shadow: var(--panel-shadow), var(--focus-glow);
 }

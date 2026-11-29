@@ -1,4 +1,6 @@
 /** Teacher-space data: real school course catalog plus labelled synthetic student work. */
+import { fetchTeacherCatalog, takeTeacherCatalogRequest } from './teacher-catalog-request'
+
 export interface TeacherRelease {
   releaseId: string
   publishedAt: string
@@ -19,6 +21,12 @@ export interface TeacherCourse {
 
 export type SubmissionState = 'pending' | 'feedback' | 'revised' | 'done'
 
+export interface SubmissionVersion {
+  version: number
+  submittedAt: string
+  note: string
+}
+
 export interface TeacherSubmission {
   submissionId: string
   courseId: string
@@ -28,6 +36,7 @@ export interface TeacherSubmission {
   submittedAt: string
   state: SubmissionState
   version: number
+  history: SubmissionVersion[]
   progress: { done: number; total: number }
   note: string
   artifacts: { name: string; kind: string; size: string }[]
@@ -86,11 +95,7 @@ export function loadTeacherCatalog(namespace: string, connectionKey: string): Pr
   const cacheKey = namespace + ':' + connectionKey
   const cached = catalogCache.get(cacheKey)
   if (cached) return cached
-  const request = fetch('/api/learning/manage/course-catalog', {
-    method: 'POST', credentials: 'same-origin',
-    headers: { 'content-type': 'application/json', 'x-xj-space': connectionKey, 'x-xj-namespace': namespace },
-    body: '{}',
-  }).then(async response => {
+  const request = (takeTeacherCatalogRequest(namespace, connectionKey) ?? fetchTeacherCatalog(namespace, connectionKey)).then(async response => {
     if (response.status === 403) {
       // Permission can be granted while this tab stays open. A denial is not a catalog fact.
       catalogCache.delete(cacheKey)
@@ -241,6 +246,13 @@ const NOTES = [
   '补齐了标志位 Z/C/V，并核对了 8 组输入输出。',
 ]
 
+/** Earlier notes for a student's version history; the newest version keeps its own note. */
+const EARLY_NOTES = [
+  '先把 4 位加法器的接线搭起来了，减法还没开始。',
+  '补了第一版真值表，进位链的延迟还没有测。',
+  '减法借位仍在调试，先提交当前版本。',
+]
+
 function seedOf(value: string) {
   let seed = 0
   for (const character of value) seed = (seed * 31 + character.charCodeAt(0)) % 9973
@@ -265,15 +277,24 @@ export function teacherCohort(courses: TeacherCourse[]) {
       const seed = seedOf(course.courseId + index)
       const state = STATE_CYCLE[index % STATE_CYCLE.length]!
       const studentIndex = (index + (STUDENT_OFFSETS[courseIndex] ?? 0)) % STUDENT_NAMES.length
+      const version = 1 + (seed % 3)
+      const note = NOTES[seed % NOTES.length]!
+      const submitted = new Date(Date.UTC(2026, 10, 20 - index * 2, seed % 12, (seed % 60)))
+      const history: SubmissionVersion[] = Array.from({ length: version }, (_, step) => ({
+        version: step + 1,
+        submittedAt: new Date(submitted.getTime() - (version - step - 1) * 2 * 86_400_000).toISOString(),
+        note: step === version - 1 ? note : EARLY_NOTES[step % EARLY_NOTES.length]!,
+      }))
       submissions.push({
         submissionId: `${course.courseId}-submission-${index + 1}`,
         courseId: course.courseId, taskId: task.taskId,
         studentId: 'student-' + (studentIndex + 1),
         studentName: STUDENT_NAMES[studentIndex]!,
-        submittedAt: new Date(Date.UTC(2026, 10, 20 - index * 2, seed % 12, (seed % 60))).toISOString(),
-        state, version: 1 + (seed % 3),
+        submittedAt: submitted.toISOString(),
+        state, version,
+        history,
         progress: { done: Math.min(release?.objectives.length ?? 4, 2 + (seed % 3)), total: release?.objectives.length ?? 4 },
-        note: NOTES[seed % NOTES.length]!,
+        note,
         artifacts: ARTIFACT_SETS[seed % ARTIFACT_SETS.length]!,
         feedback: state === 'pending' ? '' : state === 'done'
           ? '结构与标志位验证通过，可以收尾。'

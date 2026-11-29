@@ -53,19 +53,46 @@ it('Enter 提交，Shift+Enter 和组合输入不提交；回调不自行清空�
   expect(props.onSend).toHaveBeenCalledOnce()
 })
 
-it('技能标记显示图标与名称，不提供关闭按钮，并保留退格移除', () => {
+it('技能标记以行内 token 显示图标与名称，不提供关闭按钮，并保留退格移除', () => {
   const remove = vi.fn()
   props.contextItems = [{ id: 'teach', label: 'teach', kind: 'skill', remove }]
   render()
+  expect(node.querySelector('.prompt-context-chips')).toBeNull()
+  const chip = node.querySelector('.prompt-inline-token')!
+  expect(chip.getAttribute('data-kind')).toBe('skill')
   const token = node.querySelector('[data-astryx-token]')!
   expect(token.textContent).toBe('teach')
   expect(token.textContent).not.toContain('/')
   expect(token.querySelector('svg')).not.toBeNull()
   expect(button('移除技能 teach')).toBeNull()
   const field = node.querySelector('textarea')!
-  field.setSelectionRange(0, 0)
+  const after = field.value.indexOf('问')
+  expect(after).toBeGreaterThan(0)
+  field.setSelectionRange(after, after)
   act(() => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true })))
   expect(remove).toHaveBeenCalledOnce()
+  expect(node.querySelector('.prompt-inline-token')).toBeNull()
+})
+
+it('同一输入框保留多个技能标记，各自占自己的位置，退格只删掉光标前那一个', () => {
+  const teach = vi.fn(), read = vi.fn()
+  props.value = '问答'
+  props.contextItems = [
+    { id: 'teach', label: 'teach', kind: 'skill', offset: 0, remove: teach },
+    { id: 'read', label: 'read', kind: 'skill', offset: 1, remove: read },
+  ]
+  render()
+  const chips = [...node.querySelectorAll('.prompt-inline-token')]
+  expect(chips).toHaveLength(2)
+  expect(chips.map(chip => chip.textContent)).toEqual(['teach', 'read'])
+  const field = node.querySelector<HTMLTextAreaElement>('textarea')!
+  const at = field.value.lastIndexOf('答')
+  field.setSelectionRange(at, at)
+  act(() => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true })))
+  expect(read).toHaveBeenCalledOnce()
+  expect(teach).not.toHaveBeenCalled()
+  expect(node.querySelectorAll('.prompt-inline-token')).toHaveLength(1)
+  expect(node.querySelector('.prompt-inline-token')?.textContent).toBe('teach')
 })
 
 it('模型菜单挂到输入框外，保留受控选择、强度菜单互斥及 Escape', async () => {
@@ -94,15 +121,19 @@ it('模型菜单挂到输入框外，保留受控选择、强度菜单互斥及 
   expect(button('切换模型').getAttribute('aria-expanded')).toBe('false')
 })
 
-it('输入框按测量高度增减并封顶，保留宿主禁用状态、提示及停止操作', () => {
+it('输入框按镜像测量高度增减、封顶与内部滚动条切换，保留宿主禁用状态、提示及停止操作', () => {
   render()
   const field = node.querySelector('textarea')!
-  Object.defineProperty(field, 'scrollHeight', { configurable: true, value: 320 })
+  const measure = node.querySelector('.prompt-measure') as HTMLTextAreaElement
+  expect(measure).not.toBeNull()
+  Object.defineProperty(measure, 'scrollHeight', { configurable: true, value: 320 })
   props.value = '更多行'; render()
   expect(field.style.height).toBe('200px')
-  Object.defineProperty(field, 'scrollHeight', { configurable: true, value: 60 })
+  expect(field.style.overflowY).toBe('auto')
+  Object.defineProperty(measure, 'scrollHeight', { configurable: true, value: 60 })
   props.value = '短'; render()
   expect(field.style.height).toBe('60px')
+  expect(field.style.overflowY).toBe('clip')
   props.submitting = true; props.modelDisabled = true; props.effortDisabled = true
   props.status = { role: 'alert', text: '宿主未确认模型' }; props.busy = true; props.onStop = vi.fn(); render()
   expect(field.disabled).toBe(true)

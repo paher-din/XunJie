@@ -1,12 +1,13 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { CourseTiles, HomeSectionHeading, HomeStatus } from '@xunjie/ui/home'
-import { Button, ConfirmationDialog, SelectField } from '@xunjie/ui/foundation'
+import { Button, ConfirmationDialog, SelectField, type SelectChoice } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
-import { SettingsStatus } from '@xunjie/ui/settings'
+import { Field } from '@xunjie/ui/settings'
 import { ProductShell } from '../components/ProductShell'
 import { Icon } from '../icons'
+import { SettingsSkeleton } from '../components/settings/SettingsSkeleton'
 import { AnimatedSendIcon, SEND_MOTION_DURATION } from './AnimatedSendIcon'
 import { ProductSettings, type ProductSettingsTab } from '../product/ProductSettings'
 import { SchoolConnectionRow } from '../product/SchoolConnectionRows'
@@ -15,9 +16,11 @@ import type { TeacherAgentSeed } from '../product/ProductAgent'
 import type { ConversationScrollPosition } from '../product/conversation-scroll'
 import type { SessionSubject } from '../product/agent-sessions'
 import { TeacherCourseAgent } from './TeacherCourseAgent'
+import { StudentNote, studentNoteQuote } from './StudentNote'
+import { readTeacherEntryRoute, TeacherContentSkeleton, TeacherEntrySkeleton } from './TeacherEntrySkeleton'
+import { startTeacherContext } from './teacher-startup'
 import { useModelSelection, type ModelSelectionController } from '../product/ModelSelection'
 import { LearningReadCache } from '../product/learning-read-cache'
-import { getSessionState, logoutSession } from '../workspace/session'
 import './teacher-space.css'
 import {
   latestTaskOf, loadCourseMaterials, loadTeacherCatalog, readCourseMaterial, submissionLabel, teacherCohort,
@@ -26,7 +29,9 @@ import {
 import { clearTeacherCache, readTeacherCache, writeTeacherCache, type TeacherContext } from './teacher-cache'
 import { orderSubmissions, submissionGroups, waitingText as submissionWaitingText, type ReviewView } from './review-order'
 
-const PersonalModelSettings = lazy(() => import('../product/PersonalModelSettings').then(module => ({ default: module.PersonalModelSettings })))
+const loadPersonalModelSettings = () => import('../product/PersonalModelSettings')
+const preloadPersonalModelSettings = () => { void loadPersonalModelSettings().catch(() => {}) }
+const PersonalModelSettings = lazy(() => loadPersonalModelSettings().then(module => ({ default: module.PersonalModelSettings })))
 
 type TeacherView = 'overview' | 'workbench'
 type TeacherTab = 'agent' | 'review' | 'design' | 'library'
@@ -180,11 +185,12 @@ function reviewInboxRows(courses: TeacherCourse[], submissions: TeacherSubmissio
 
 export function TeacherSpace() {
   const initialCache = useMemo(() => readTeacherCache(), [])
+  const initialRoute = useMemo(() => readTeacherEntryRoute(), [])
   const [context, setContext] = useState<TeacherContext | null>(initialCache?.context ?? null)
   const [catalog, setCatalog] = useState<TeacherCatalog | null>(initialCache?.catalog ?? null)
   const [error, setError] = useState('')
-  const [view, setView] = useState<TeacherView>(() => new URLSearchParams(location.search).get('teacher') === 'workbench' || new URLSearchParams(location.search).has('course') ? 'workbench' : 'overview')
-  const [courseId, setCourseId] = useState(() => new URLSearchParams(location.search).get('course'))
+  const [view, setView] = useState<TeacherView>(initialRoute.view)
+  const [courseId, setCourseId] = useState<string | null>(initialRoute.courseId)
   useEffect(() => {
     const url = new URL(location.href)
     url.searchParams.set('teacher', view)
@@ -196,13 +202,14 @@ export function TeacherSpace() {
   const [courseTaskId, setCourseTaskId] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState<ProductSettingsTab>('account')
+  const [unbindOpen, setUnbindOpen] = useState(false)
+  const [unbindBusy, setUnbindBusy] = useState(false)
+  const [unbindError, setUnbindError] = useState('')
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     let cancelled = false
-    fetch('/api/learning/context', { credentials: 'same-origin' }).then(async response => {
-      if (!response.ok) throw new Error('教学空间暂时无法连接。')
-      const value = await response.json() as TeacherContext
+    startTeacherContext().then(value => {
       if (cancelled) return
       const changed = initialCache && (value.clientNamespace !== initialCache.context.clientNamespace
         || value.account?.key !== initialCache.context.account?.key)
@@ -248,46 +255,75 @@ export function TeacherSpace() {
   const agentSubject = useMemo<SessionSubject | undefined>(() => schoolIdentity && context
     ? { identity: schoolIdentity.identity, spaceKey: schoolIdentity.key, namespace: context.clientNamespace }
     : undefined, [schoolIdentity, context?.clientNamespace])
+  // Settings drafts and read caches should survive closing the page within this account.
+  const settingsCache = useMemo(() => new LearningReadCache(), [context?.clientNamespace, agentSubject?.spaceKey])
   const selection = useModelSelection(agentSubject?.identity, agentSubject?.spaceKey ?? '', agentSubject?.namespace ?? '', true)
 
+  const shellSchool = (context?.account?.schoolName ?? context?.account?.accountName ?? '学校').replace(/学习空间/g, '教学空间')
+  const unbindSchool = async () => {
+    if (!context?.account || unbindBusy) return
+    setUnbindBusy(true); setUnbindError('')
+    try {
+      await revokeSchoolConnection(context.account.key, context.clientNamespace)
+      clearTeacherCache()
+      try { sessionStorage.removeItem('xj.works-context.v1') } catch { /* Optional reopening hint only. */ }
+      location.replace('/')
+    } catch (reason) {
+      setUnbindError(reason instanceof Error ? reason.message : '操作尚未完成，请稍后重试。')
+      setUnbindBusy(false)
+    }
+  }
+
   const retry = () => { clearTeacherCache(); setError(''); setContext(null); setCatalog(null); setAttempt(value => value + 1) }
-  const content = !context ? <div className="content teacher-page">
-    {error ? <div role="alert" className="t-inline-error"><p>{error}</p><button type="button" className="outline" onClick={retry}>重试</button></div>
-      : <p role="status" className="t-loading">正在打开教学空间…</p>}
-  </div> : !context.account ? <div className="content teacher-page">
-    <p role="status" className="t-loading">正在返回学生端…</p>
-  </div> : !catalog ? <div className="content teacher-page">
-    {error ? <div role="alert" className="t-inline-error"><p>{error}</p><button type="button" className="outline" onClick={retry}>重试</button></div>
-      : <p role="status" className="t-loading">正在打开教学空间…</p>}
-  </div> : !catalog.available ? <div className="content teacher-page">
-    <p role="status" className="t-loading">正在返回学生端…</p>
-  </div> : <TeacherWorkspace catalog={catalog} cohort={cohort} view={view} courseId={courseId} courseTab={courseTab} courseTaskId={courseTaskId}
-    agentSubject={agentSubject} readOnly={context.readOnly} selection={selection} onOpenModelSettings={() => { setSettingsTab('models'); setSettingsOpen(true) }}
-    onView={next => { setView(next); if (next === 'overview') setCourseId(null); setCourseTaskId(null) }}
-    onCourse={(id, tab = 'agent', taskId = null) => { setCourseId(id); setCourseTab(tab); setCourseTaskId(taskId); setView('workbench') }}
-    onBackToCourses={() => { setCourseId(null); setCourseTaskId(null) }} />
+  const entryRoute = { view, courseId }
+  const errorContent = <div className="content teacher-page">
+    <div role="alert" className="t-inline-error"><p>{error}</p><button type="button" className="outline" onClick={retry}>重试</button></div>
+  </div>
+  const content = !context
+    ? (error ? errorContent : <TeacherEntrySkeleton route={entryRoute} />)
+    : !context.account
+      ? <TeacherEntrySkeleton label="正在返回学生端" route={entryRoute} />
+      : !catalog
+        ? (error ? errorContent : <div role="status" aria-label="正在打开教学空间"><TeacherContentSkeleton route={entryRoute} /></div>)
+        : !catalog.available
+          ? <TeacherEntrySkeleton label="正在返回学生端" route={entryRoute} />
+          : <TeacherWorkspace catalog={catalog} cohort={cohort} view={view} courseId={courseId} courseTab={courseTab} courseTaskId={courseTaskId}
+            agentSubject={agentSubject} readOnly={context.readOnly} selection={selection} onOpenModelSettings={() => { preloadPersonalModelSettings(); setSettingsTab('models'); setSettingsOpen(true) }}
+            onView={next => { setView(next); if (next === 'overview') setCourseId(null); setCourseTaskId(null) }}
+            onCourse={(id, tab = 'agent', taskId = null) => { setCourseId(id); setCourseTab(tab); setCourseTaskId(taskId); setView('workbench') }}
+            onBackToCourses={() => { setCourseId(null); setCourseTaskId(null) }} />
+  // 身份一到就挂正式外壳；目录还在路上时只替换内容区，避免整个品牌行和侧栏再挂载一次。
+  const showShell = Boolean(context?.account) && catalog?.available !== false
+
+  useEffect(() => {
+    if (!showShell) return
+    // 设置首开不依赖用户点中某个标签后才加载重模块；空闲时先预热，点击时直接给内容。
+    const timer = window.setTimeout(preloadPersonalModelSettings, 700)
+    return () => window.clearTimeout(timer)
+  }, [showShell])
 
   return <>
-    {catalog?.available && context?.account ? <ProductShell immersive={false} brandRole="教师" accountName={context.account.accountName}
+    {showShell ? <ProductShell immersive={false} brandRole="教师" accountName={context!.account!.accountName}
       accountSubtitle="教师 · 教学空间"
       active={settingsOpen ? 'settings' : undefined}
       onHome={() => { setSettingsOpen(false); setView('overview'); setCourseId(null); setCourseTaskId(null) }}
       onAgent={() => {}}
-      onSettings={() => setSettingsOpen(true)}
-      onProfile={() => { setSettingsTab('account'); setSettingsOpen(true) }}
-      onLogout={() => {
-        clearTeacherCache()
-        void logoutSession().then(() => {
-          if (getSessionState().status === 'login') location.replace('/')
-        })
-      }}
+      onSettings={() => { preloadPersonalModelSettings(); setSettingsOpen(true) }}
+      onProfile={() => { preloadPersonalModelSettings(); setSettingsTab('account'); setSettingsOpen(true) }}
+      onUnbindSchool={() => { setUnbindError(''); setUnbindOpen(true) }}
       navItems={[{ id: 'overview', label: '教学概览', icon: 'home-2', activeIcon: 'home-2' },
         { id: 'workbench', label: '工作台', icon: 'workbench', activeIcon: 'workbench' }]}
       onNavItem={id => { setSettingsOpen(false); setView(id as TeacherView); setCourseId(null); setCourseTaskId(null) }}
       activeNavItem={settingsOpen ? undefined : view}>
-      {settingsOpen ? <TeacherSettingsPage context={context} account={context.account} tab={settingsTab}
-        onTab={setSettingsTab} onClose={() => setSettingsOpen(false)} identity={agentSubject?.identity} spaceKey={agentSubject?.spaceKey ?? ''} selection={selection} /> : content}
+      {settingsOpen ? <TeacherSettingsPage context={context!} account={context!.account!} tab={settingsTab}
+        onTab={setSettingsTab} onClose={() => setSettingsOpen(false)} identity={agentSubject?.identity} spaceKey={agentSubject?.spaceKey ?? ''}
+        selection={selection} cache={settingsCache} /> : content}
     </ProductShell> : content}
+    {showShell && <ConfirmationDialog open={unbindOpen} title="断开学校连接？"
+      description={<>断开后，将无法在此访问<strong>「{shellSchool}」</strong>的教学内容。本机数据会保留，重新绑定原账号后可继续教学。</>}
+      confirmLabel="确认断开" busy={unbindBusy} error={unbindError}
+      onClose={() => { if (!unbindBusy) { setUnbindOpen(false); setUnbindError('') } }}
+      onConfirm={() => void unbindSchool()} />}
   </>
 }
 
@@ -769,14 +805,151 @@ function materialIcon(mediaType: string) {
   return 'file-text' as const
 }
 
-/** Read-only library of the files fixed in each task's newest published release. */
+/** 资料库里的本机行：与本机拖入的文件共存，刷新后仍只展示学校发布版本。 */
+type LibraryMaterial = CourseMaterialEntry & { local?: boolean; file?: File }
+
+const UPLOAD_GENERAL_LABEL = '课程通用材料'
+const UPLOAD_GENERAL_VALUE = '__course_general__'
+const UPLOAD_FILE_LIMIT = 50 * 1024 * 1024
+const UPLOAD_FILE_LIMIT_TEXT = '50 MB'
+
+function nextFrame(callback: () => void) {
+  return typeof window.requestAnimationFrame === 'function' ? window.requestAnimationFrame(callback) : window.setTimeout(callback, 0)
+}
+
+const FILE_MEDIA_TYPES: Record<string, string> = {
+  md: 'text/markdown', markdown: 'text/markdown', txt: 'text/plain', csv: 'text/csv', json: 'application/json',
+  pdf: 'application/pdf', ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
+  zip: 'application/zip', mp4: 'video/mp4', mov: 'video/quicktime', mp3: 'audio/mpeg', wav: 'audio/wav', html: 'text/html',
+}
+
+function fileMediaType(file: File) {
+  const extension = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : ''
+  return file.type || FILE_MEDIA_TYPES[extension] || 'application/octet-stream'
+}
+
+/**
+ * 资料库上传：沿用模型配置弹窗的壳与表单，只保留投放区和归属选择。
+ * 第一项固定为课程通用材料（不指定任务），上传后落进课程通用组。
+ */
+function LibraryUploadPanel({ open, course, destination, onDestination, onFiles, onClose, notice }: {
+  open: boolean; course: TeacherCourse; destination: string | null
+  onDestination: (value: string | null) => void; onFiles: (files: File[]) => void; onClose: () => void; notice: string
+}) {
+  const [dragging, setDragging] = useState(false)
+  const dragDepth = useRef(0)
+  const zoneRef = useRef<HTMLButtonElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const destinationOptions: SelectChoice[] = [
+    { value: UPLOAD_GENERAL_VALUE, label: UPLOAD_GENERAL_LABEL, icon: <Icon name="folder-with-files" size={16} /> },
+    ...course.tasks.map((task, index) => ({
+      value: task.taskId, label: task.title, icon: <Icon name="task-design" size={16} />,
+      ...(index === 0 ? { dividerBefore: true } : {}),
+    })),
+  ]
+
+  useEffect(() => {
+    if (open) return
+    setDragging(false)
+    dragDepth.current = 0
+  }, [open])
+
+  const resetDrag = () => {
+    dragDepth.current = 0
+    setDragging(false)
+  }
+
+  return <Dialog.Root open={open} onOpenChange={next => { if (!next) onClose() }}>
+    <Dialog.Portal>
+      <Dialog.Overlay className="overlay pc-overlay" />
+      <Dialog.Content id="t-library-upload-panel" className="st-dialog t-upload-dialog" aria-describedby="t-upload-note"
+        onOpenAutoFocus={event => { event.preventDefault(); zoneRef.current?.focus({ preventScroll: true }) }}
+        onEscapeKeyDown={event => {
+          // 归属下拉自己处理 Esc；Radix 只在最外层关闭弹窗。
+          if (document.querySelector('.ui-select-popup:not([data-closed])')) event.preventDefault()
+        }}
+        onDragOver={event => { event.preventDefault() }}
+        onDrop={event => { event.preventDefault() }}>
+        <div className="st-dialog-head">
+          <Dialog.Title className="st-dialog-title">上传资料</Dialog.Title>
+          <Dialog.Close asChild>
+            <button type="button" className="pc-x" aria-label="关闭上传面板"><Icon name="close" size={18} /></button>
+          </Dialog.Close>
+        </div>
+        <div className="st-dialog-body t-upload-dialog-body">
+          <button ref={zoneRef} type="button" className={'t-upload-zone' + (dragging ? ' is-dragging' : '')}
+            aria-label="选择要上传的文件" aria-describedby="t-upload-zone-hint"
+            onClick={() => fileRef.current?.click()}
+            onDragEnter={event => {
+              if (!event.dataTransfer.types.includes('Files')) return
+              event.preventDefault(); dragDepth.current += 1; setDragging(true)
+            }}
+            onDragOver={event => {
+              if (!event.dataTransfer.types.includes('Files')) return
+              event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; if (!dragging) setDragging(true)
+            }}
+            onDragLeave={event => {
+              event.preventDefault()
+              dragDepth.current = Math.max(0, dragDepth.current - 1)
+              if (!dragDepth.current) setDragging(false)
+            }}
+            onDrop={event => {
+              event.preventDefault()
+              event.stopPropagation()
+              resetDrag()
+              const files = Array.from(event.dataTransfer.files)
+              if (files.length) onFiles(files)
+            }}>
+            <span className="t-upload-zone-icon" aria-hidden="true"><Icon name="upload-minimalistic" size={24} /></span>
+            <span className="t-upload-zone-title">{dragging ? '松开即可加入资料库' : '拖入文件，或点击选择'}</span>
+            <span className="t-upload-zone-hint" id="t-upload-zone-hint">单个文件不超过 {UPLOAD_FILE_LIMIT_TEXT}</span>
+          </button>
+          <input ref={fileRef} className="t-upload-input" type="file" multiple tabIndex={-1} hidden aria-hidden="true"
+            onChange={event => {
+              const files = Array.from(event.currentTarget.files ?? [])
+              event.currentTarget.value = ''
+              if (files.length) {
+                onFiles(files)
+                zoneRef.current?.focus({ preventScroll: true })
+              }
+            }} />
+          <Field label="归属任务">
+            <SelectField label="归属任务" value={destination ?? UPLOAD_GENERAL_VALUE} options={destinationOptions}
+              onChange={value => onDestination(value === UPLOAD_GENERAL_VALUE ? null : value)} />
+          </Field>
+          <p className="t-upload-status" role="status" aria-live="polite">
+            {notice && <><Icon name="check-circle" size={14} /><span>{notice}</span></>}
+          </p>
+        </div>
+        <div className="st-dialog-foot t-upload-dialog-foot">
+          <p className="t-upload-note" id="t-upload-note"><Icon name="info-circle" size={13} /><span>上传仅加入本机预览，不会同步到学校。</span></p>
+          <Dialog.Close asChild><button type="button" className="primary">完成</button></Dialog.Close>
+        </div>
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>
+}
+
+/** 课程资料库：学校发布版本的只读资料，叠加本机预览中拖入的文件。 */
 function LibraryPane({ course, namespace, spaceKey }: { course: TeacherCourse; namespace: string; spaceKey: string }) {
   const [entries, setEntries] = useState<CourseMaterialEntry[] | null>(null)
+  const [localEntries, setLocalEntries] = useState<LibraryMaterial[]>([])
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [taskFilter, setTaskFilter] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
   const [recentTasks, setRecentTasks] = useState<string[]>(() => readRecentTasks(course))
+  const [uploadOpen, setUploadOpen] = useState(false)
+  const [destination, setDestination] = useState<string | null>(null)
+  const [uploadNotice, setUploadNotice] = useState('')
+  const uploadTrigger = useRef<HTMLButtonElement | null>(null)
+  const toolbarUpload = useRef<HTMLButtonElement>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
   useEffect(() => {
     let cancelled = false
     let inFlight = false
@@ -803,18 +976,34 @@ function LibraryPane({ course, namespace, spaceKey }: { course: TeacherCourse; n
       document.removeEventListener('visibilitychange', onForeground)
     }
   }, [course, namespace, spaceKey, attempt])
+  useEffect(() => {
+    if (!uploadOpen) return
+    // 弹窗打开时拦住页面级投放，避免文件被浏览器当作导航目标。
+    const pageDrop = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes('Files')) event.preventDefault()
+    }
+    document.addEventListener('dragover', pageDrop)
+    document.addEventListener('drop', pageDrop)
+    return () => {
+      document.removeEventListener('dragover', pageDrop)
+      document.removeEventListener('drop', pageDrop)
+    }
+  }, [uploadOpen])
+  const allEntries = useMemo<LibraryMaterial[]>(() => [...localEntries, ...(entries ?? [])], [localEntries, entries])
   const groups = useMemo(() => {
-    const grouped = new Map<string, { taskId: string; taskTitle: string; publishedAt: string; items: CourseMaterialEntry[] }>()
-    for (const entry of entries ?? []) {
+    const grouped = new Map<string, { taskId: string; taskTitle: string; publishedAt: string; items: LibraryMaterial[] }>()
+    for (const entry of allEntries) {
       const group = grouped.get(entry.taskId) ?? { taskId: entry.taskId, taskTitle: entry.taskTitle, publishedAt: entry.publishedAt, items: [] }
       group.items.push(entry)
+      if ((entry.publishedAt ?? '') > (group.publishedAt ?? '')) group.publishedAt = entry.publishedAt
       grouped.set(entry.taskId, group)
     }
     return [...grouped.values()].sort((a, b) => (b.publishedAt ?? '').localeCompare(a.publishedAt ?? ''))
-  }, [entries])
-  const visibleGroups = taskFilter ? groups.filter(group => group.taskId === taskFilter) : groups
-  const visibleEntries = visibleGroups.flatMap(group => group.items)
-  const showTaskContext = !taskFilter && visibleGroups.length > 1
+  }, [allEntries])
+  const normalizedQuery = query.trim().toLocaleLowerCase()
+  const visibleEntries = allEntries.filter(entry => (!taskFilter || entry.taskId === taskFilter)
+    && (!normalizedQuery || `${entry.title} ${materialTypeText(entry.mediaType)}`.toLocaleLowerCase().includes(normalizedQuery)))
+  const showTaskContext = !taskFilter && groups.length > 1
   const chooseTask = (id: string | null) => {
     setTaskFilter(id)
     if (!id || recentTasks.includes(id)) return
@@ -823,8 +1012,57 @@ function LibraryPane({ course, namespace, spaceKey }: { course: TeacherCourse; n
     rememberTask(course.courseId, next)
   }
   const loading = entries === null && !error
-  const download = async (entry: CourseMaterialEntry) => {
+  const openUpload = (event?: MouseEvent<HTMLButtonElement>) => {
+    uploadTrigger.current = event?.currentTarget ?? null
+    setDestination(taskFilter)
+    setUploadNotice('')
+    setUploadOpen(true)
+  }
+  const closeUpload = () => {
+    setUploadOpen(false)
+    const trigger = uploadTrigger.current?.isConnected ? uploadTrigger.current : toolbarUpload.current
+    nextFrame(() => trigger?.focus({ preventScroll: true }))
+  }
+  const uploadFiles = (files: File[]) => {
+    setUploadNotice('')
+    const target = destination ? course.tasks.find(task => task.taskId === destination) ?? null : null
+    const taskId = target?.taskId ?? ''
+    const taskTitle = target?.title ?? UPLOAD_GENERAL_LABEL
+    const accepted: LibraryMaterial[] = []
+    let oversized = 0
+    let empty = 0
+    files.forEach((file, index) => {
+      if (!file.size) { empty += 1; return }
+      if (file.size > UPLOAD_FILE_LIMIT) { oversized += 1; return }
+      accepted.push({ materialId: `local-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 7)}`,
+        title: file.name, mediaType: fileMediaType(file), byteLength: file.size, taskId, taskTitle,
+        releaseId: 'local-preview', publishedAt: new Date().toISOString(), local: true, file })
+    })
+    if (oversized || empty) {
+      const reasons = [oversized ? `${oversized} 份超过 ${UPLOAD_FILE_LIMIT_TEXT}` : '',
+        empty ? `${empty} 份为空文件` : ''].filter(Boolean)
+      toast.error(`未加入：${reasons.join('，')}。`)
+    }
+    if (!accepted.length) return
+    setLocalEntries(current => [...accepted, ...current])
+    if (taskId) chooseTask(taskId)
+    else setTaskFilter(null)
+    setQuery('')
+    setUploadNotice(`已加入「${taskTitle}」· ${accepted.length} 份资料`)
+  }
+  const download = async (entry: LibraryMaterial) => {
     if (busyId) return
+    if (entry.local && entry.file) {
+      const url = URL.createObjectURL(entry.file)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = entry.title
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 0)
+      return
+    }
     setBusyId(entry.materialId)
     try {
       const data = await readCourseMaterial(course.courseId, entry, namespace, spaceKey)
@@ -842,23 +1080,57 @@ function LibraryPane({ course, namespace, spaceKey }: { course: TeacherCourse; n
       toast.error(reason instanceof Error ? reason.message : '资料暂时无法读取。')
     } finally { setBusyId(null) }
   }
+  const clearEmptyFilters = () => {
+    if (normalizedQuery) {
+      setQuery('')
+      nextFrame(() => searchInput.current?.focus({ preventScroll: true }))
+    }
+    if (taskFilter) setTaskFilter(null)
+  }
+  const emptyFilterLabel = normalizedQuery && taskFilter ? '清除筛选' : normalizedQuery ? '清空搜索' : '查看全部资料'
   return <div className="t-library" aria-busy={loading || undefined}>
-    <TaskScopeBar tasks={course.tasks} recents={recentTasks} value={taskFilter} onSelect={chooseTask} />
+    <div className="t-library-toolbar">
+      <div className="t-library-scope">
+        <TaskScopeBar tasks={course.tasks} recents={recentTasks} value={taskFilter} onSelect={chooseTask} />
+      </div>
+      <div className="t-library-tools">
+        <div className="t-list-search">
+          <Icon name="minimalistic-magnifier" size={15} />
+          <input ref={searchInput} aria-label="搜索资料" placeholder="搜索资料" value={query}
+            onChange={event => setQuery(event.target.value)} />
+          {query && <button type="button" aria-label="清空资料搜索"
+            onClick={() => { setQuery(''); searchInput.current?.focus() }}><Icon name="close" size={13} /></button>}
+        </div>
+        <Button ref={toolbarUpload} type="button" variant="primary" className="t-library-upload-button"
+          aria-haspopup="dialog" aria-expanded={uploadOpen}
+          aria-controls={uploadOpen ? 't-library-upload-panel' : undefined} onClick={openUpload}>
+          <Icon name="upload-minimalistic" size={15} />上传资料
+        </Button>
+        <LibraryUploadPanel open={uploadOpen} course={course} destination={destination}
+          onDestination={value => { setDestination(value); setUploadNotice('') }} onFiles={uploadFiles}
+          onClose={closeUpload} notice={uploadNotice} />
+      </div>
+    </div>
     {loading && <p role="status" className="t-library-notice">正在读取课程资料…</p>}
     {error && <div role="alert" className="t-library-error">
       <p>{error}</p>
       <Button type="button" variant="outline" onClick={() => setAttempt(value => value + 1)}>重试</Button>
     </div>}
-    {entries && !entries.length && <div className="t-library-empty">
+    {!loading && !error && allEntries.length === 0 && <div className="t-library-empty">
       <span className="t-library-empty-icon" aria-hidden="true"><Icon name="folder-with-files" size={22} /></span>
-      <strong>这门课程还没有已发布的资料</strong>
-      <p>任务发布后，随版本固定的资料会出现在这里。</p>
+      <strong>这门课程还没有资料</strong>
+      <p>上传第一份资料，或等任务发布后随版本固定的资料出现在这里。</p>
+      <Button type="button" variant="outline" onClick={openUpload}
+        aria-haspopup="dialog" aria-expanded={uploadOpen}
+        aria-controls={uploadOpen ? 't-library-upload-panel' : undefined}>
+        <Icon name="upload-minimalistic" size={15} />上传资料
+      </Button>
     </div>}
-    {entries && entries.length > 0 && !visibleEntries.length && <div className="t-library-empty">
-      <span className="t-library-empty-icon" aria-hidden="true"><Icon name="folder-with-files" size={22} /></span>
-      <strong>这个任务还没有已发布资料</strong>
-      <p>换一个任务，或查看全部资料。</p>
-      <Button type="button" variant="outline" onClick={() => setTaskFilter(null)}>查看全部资料</Button>
+    {allEntries.length > 0 && !visibleEntries.length && <div className="t-library-empty">
+      <span className="t-library-empty-icon" aria-hidden="true"><Icon name={normalizedQuery ? 'folder-search' : 'folder-with-files'} size={22} /></span>
+      <strong>{normalizedQuery ? '没有匹配的资料' : '这个任务还没有资料'}</strong>
+      <p>{normalizedQuery ? `没有找到与“${query.trim()}”相关的资料。` : '换一个任务，或查看全部资料。'}</p>
+      <Button type="button" variant="outline" onClick={clearEmptyFilters}>{emptyFilterLabel}</Button>
     </div>}
     {visibleEntries.length > 0 && <div className="t-library-list">
       {visibleEntries.map(entry => <button key={entry.materialId} type="button" className="t-library-row"
@@ -867,6 +1139,7 @@ function LibraryPane({ course, namespace, spaceKey }: { course: TeacherCourse; n
         <span className="t-library-row-main">
           <strong>{entry.title}</strong>
           <small>
+            {entry.local && <span className="t-library-row-local" title="仅在本机预览中显示">本机</span>}
             {materialTypeText(entry.mediaType)} · {materialSizeText(entry.byteLength)}
             {showTaskContext && entry.taskTitle && <><span className="t-library-row-sep">·</span><span className="t-library-row-task">{entry.taskTitle}</span></>}
           </small>
@@ -885,7 +1158,7 @@ const filters: { id: ReviewView; label: string }[] = [
   { id: 'inbox', label: '待处理' }, { id: 'all', label: '全部' }, { id: 'pending', label: '待审阅' }, { id: 'revised', label: '待复核' },
   { id: 'feedback', label: '已反馈' }, { id: 'done', label: '已完成' },
 ]
-const revisionHelp = '勾选后，发送反馈会允许学生修订任务提交。'
+const revisionHelp = '打开后，发送反馈会允许学生修订任务提交。'
 
 type ReviewSendPhase = 'idle' | 'leaving' | 'entering'
 type ReviewSendRecord = {
@@ -904,11 +1177,13 @@ type ReviewSendRecord = {
 const SEND_SWITCH_DELAY = SEND_MOTION_DURATION + 120
 const SEND_LEAVE_DURATION = 240
 const SEND_ENTER_DURATION = 350
+const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent)
 
 function ReviewPane({ course, submissions, taskId, onChange }: {
   course: TeacherCourse; submissions: TeacherSubmission[]; taskId?: string | null; onChange: (submission: TeacherSubmission) => void
 }) {
   const scoped = taskId ? submissions.filter(item => item.taskId === taskId) : submissions
+  const taskTitles = new Map(course.tasks.map(task => [task.taskId, task.title]))
   const hasPending = scoped.some(item => item.state === 'pending')
   const hasRevised = scoped.some(item => item.state === 'revised')
   // 默认进处理队列；待审阅与待复核都属待处理，不能被漏在默认视图外。
@@ -919,7 +1194,7 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
   const visibleFor = (items: TeacherSubmission[], status: ReviewView, search: string) => {
     const normalizedQuery = search.trim().toLocaleLowerCase()
     return orderSubmissions(items.filter(item => matchesFilter(item, status)
-      && (!normalizedQuery || item.studentName.toLocaleLowerCase().includes(normalizedQuery))), status)
+      && (!normalizedQuery || `${item.studentName} ${taskTitles.get(item.taskId) ?? ''}`.toLocaleLowerCase().includes(normalizedQuery))), status)
   }
   const initialVisible = visibleFor(scoped, initialFilter, '')
   const [filter, setFilter] = useState<ReviewView>(initialFilter)
@@ -927,6 +1202,8 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
   const [selectedId, setSelectedId] = useState<string | undefined>(() => initialVisible[0]?.submissionId)
   const [drafts, setDrafts] = useState<Record<string, string>>(() => Object.fromEntries(scoped.map(item => [item.submissionId, item.feedback])))
   const [revisionChecks, setRevisionChecks] = useState<Record<string, boolean>>({})
+  /** 审阅对象默认是学生最新一份；从这里可以回到同一位学生更早的提交。 */
+  const [versionPicks, setVersionPicks] = useState<Record<string, number>>({})
   const [saved, setSaved] = useState<{ id: string; message: string } | null>(null)
   const [sendMotion, setSendMotion] = useState(0)
   const [sendLocked, setSendLocked] = useState(false)
@@ -934,6 +1211,7 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
   const [sendPhase, setSendPhase] = useState<ReviewSendPhase>('idle')
   const [sendReset, setSendReset] = useState(0)
   const detailRef = useRef<HTMLElement>(null)
+  const feedbackRef = useRef<HTMLTextAreaElement>(null)
   const pendingSend = useRef<ReviewSendRecord | null>(null)
   const sendTimer = useRef<number | null>(null)
   const enterTimer = useRef<number | null>(null)
@@ -954,10 +1232,25 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
   const inboxCleared = filter === 'inbox' && !query.trim() && visible.length === 0
   const selected = visible.find(item => item.submissionId === selectedId) ?? visible[0]
   const selectedIndex = selected ? visible.findIndex(item => item.submissionId === selected.submissionId) : -1
+  // 学生说明的时间线只讲当前这位学生的版本历史；审阅队列仍是一位学生一行。
+  const noteTimeline = [...(selected?.history ?? [])]
+    .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt))
+    .map(item => ({
+      version: item.version,
+      timeLabel: timeText(item.submittedAt),
+      note: item.note,
+    }))
+  const versionTotal = selected?.history.length ?? 1
+  const reviewVersion = selected ? Math.min(versionPicks[selected.submissionId] ?? selected.version, selected.version) : 0
+  const reviewEntry = selected?.history.find(item => item.version === reviewVersion)
+  const reviewNote = reviewEntry?.note ?? selected?.note ?? ''
+  const reviewAt = reviewEntry?.submittedAt ?? selected?.submittedAt ?? ''
   const selectedKinds = selected ? artifactKinds(selected.artifacts) : []
-  const selectedClock = clockHands(selected?.submittedAt ?? '')
+  const selectedClock = clockHands(reviewAt)
   const segmentedProgress = !!selected && selected.progress.total > 0 && selected.progress.total <= 8
   const feedback = selected ? drafts[selected.submissionId] ?? selected.feedback : ''
+  const draftChanged = !!selected && !!feedback.trim() && feedback !== selected.feedback
+  const noteQuoted = !!reviewNote.trim() && feedback.includes(studentNoteQuote(reviewNote))
   const revisionChecked = selected ? !!revisionChecks[selected.submissionId] : false
   const primaryState: SubmissionState | null = selected
     ? revisionChecked ? 'feedback' : selected.state === 'revised' ? 'done' : selected.state === 'done' ? 'done' : 'feedback'
@@ -966,6 +1259,46 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
   const primaryDisabled = !selected || !feedback.trim()
     || (!revisionChecked && (selected.state === 'feedback' || selected.state === 'done') && feedback === selected.feedback)
   const detailMotionClass = sendPhase === 'idle' ? '' : sendPhase === 'leaving' ? ' is-send-leaving' : ' is-send-entering'
+  // 把学生说明带回反馈框：老师说“关于你写的……”，比另起一段更自然。
+  const pickVersion = (version: number) => {
+    if (!selected || version < 1 || version > versionTotal) return
+    setVersionPicks(current => ({ ...current, [selected.submissionId]: version }))
+  }
+  const quoteNoteIntoFeedback = (note: string) => {
+    if (!selected || sendLocked) return
+    const text = note.trim()
+    if (!text) return
+    const quoted = studentNoteQuote(text)
+    if (feedback.includes(quoted)) {
+      toast.info('这段学生说明已经在反馈里了。')
+      return
+    }
+    const next = feedback.trimEnd() ? `${feedback.trimEnd()}\n\n${quoted}\n\n` : `${quoted}\n\n`
+    setDrafts(current => ({ ...current, [selected.submissionId]: next }))
+    setSaved(null)
+    toast.success('已引用到教师反馈')
+    window.setTimeout(() => {
+      const field = feedbackRef.current
+      if (!field) return
+      field.focus()
+      field.setSelectionRange(field.value.length, field.value.length)
+    }, 0)
+  }
+  // 换到另一份提交时从详情顶部开始读，不沿用上一份的阅读位置。
+  useEffect(() => {
+    if (detailRef.current) detailRef.current.scrollTop = 0
+  }, [selected?.submissionId])
+  // 反馈框按内容长高，换行不出现原生拖拽手柄；超过上限后改为内部滚动。
+  useLayoutEffect(() => {
+    const field = feedbackRef.current
+    if (!field) return
+    field.style.height = 'auto'
+    // 上限取 36 + 26×11：纸高始终落在 26px 格线上，撕口与最后一条格线同距
+    const limit = 322
+    const height = Math.min(field.scrollHeight, limit)
+    field.style.height = `${height}px`
+    field.style.overflowY = field.scrollHeight > limit ? 'auto' : 'hidden'
+  }, [feedback, selected?.submissionId])
 
   const cancelSendTimers = () => {
     if (sendTimer.current !== null) { window.clearTimeout(sendTimer.current); sendTimer.current = null }
@@ -1181,7 +1514,7 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
           <div className="t-review-tools">
             <div className="t-review-search">
               <Icon name="minimalistic-magnifier" size={15} />
-              <input aria-label="搜索学生" placeholder="搜索学生" value={query} onChange={event => changeView(filter, event.target.value)} />
+              <input aria-label="搜索学生或任务" placeholder="搜索学生或任务" value={query} onChange={event => changeView(filter, event.target.value)} />
               {query && <button type="button" aria-label="清空搜索" onClick={() => changeView(filter, '')}><Icon name="close" size={13} /></button>}
             </div>
             <SelectField className="t-review-filter" label="按状态筛选" value={filter}
@@ -1205,12 +1538,17 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
               {group.items.map(item => {
                 const hasDraft = (drafts[item.submissionId] ?? item.feedback) !== item.feedback
                 const queued = item.state === 'pending' || item.state === 'revised'
+                const taskTitle = taskTitles.get(item.taskId)
                 return <button key={item.submissionId} type="button"
                   className={'t-submission-row' + (selected?.submissionId === item.submissionId ? ' on' : '')} aria-current={selected?.submissionId === item.submissionId ? 'true' : undefined}
                   onClick={() => selectSubmission(item.submissionId)}>
                   <span className="t-submission-avatar" aria-hidden="true">{item.studentName.slice(0, 1)}</span>
                   <span className="t-submission-main">
-                    <span className="t-submission-title"><strong>{item.studentName}</strong>{hasDraft && <span className="t-draft-mark" title="有未保存反馈">草稿</span>}</span>
+                    <span className="t-submission-title">
+                      <strong>{item.studentName}</strong>
+                      {taskTitle && <span className="t-submission-task" title={taskTitle}>{taskTitle}</span>}
+                      {hasDraft && <span className="t-draft-mark" title="有未保存反馈">草稿</span>}
+                    </span>
                     <small title={`提交于 ${timeText(item.submittedAt)}`}>
                       {queued ? submissionWaitingText(item.submittedAt) : `提交 ${timeText(item.submittedAt).split(' ')[0]}`}
                       <span>·</span>v{item.version}
@@ -1225,84 +1563,108 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
       </div>
     </aside>
     {selected ? <section ref={detailRef} className={'t-review-detail' + detailMotionClass} aria-label="提交详情" aria-busy={sendPhase !== 'idle' || undefined}>
-      <header className="t-detail-head">
-        <div className="t-detail-heading"><h2>{selected.studentName}的提交</h2><p>{taskTitleOf([course], selected.taskId)}</p></div>
-        <div className="t-detail-head-side">
-          <span className={`t-state t-state-${selected.state}`}>{submissionLabel[selected.state]}</span>
-          <div className="t-detail-nav" aria-label="切换提交">
-            <button type="button" aria-label="上一份提交" disabled={selectedIndex <= 0} onClick={() => selectRelative(-1)}><Icon name="alt-arrow-left" size={15} /></button>
-            <button type="button" aria-label="下一份提交" disabled={selectedIndex < 0 || selectedIndex >= visible.length - 1} onClick={() => selectRelative(1)}><Icon name="alt-arrow-right" size={15} /></button>
-          </div>
-        </div>
-      </header>
-      <div className="t-facts" role="group" aria-label="提交概况">
-        <div className="t-fact">
-          <span className="t-fact-label">提交时间</span>
-          <span className="t-fact-icon t-fact-icon--time t-fact-clock" aria-hidden="true" style={{
-            '--t-clock-minute': `${selectedClock.minute}deg`,
-            '--t-clock-hour': `${selectedClock.hour}deg`,
-          } as CSSProperties}>
-            <Icon name="clock" size={18} />
-          </span>
-          <span className="t-fact-value">{dateText(selected.submittedAt)}</span>
-          <span className="t-fact-note">{clockText(selected.submittedAt)}</span>
-        </div>
-        <div className="t-fact">
-          <span className="t-fact-label">提交版本</span>
-          <span className="t-fact-icon t-fact-icon--version" aria-hidden="true"><Icon name="layers" size={18} /></span>
-          <span className="t-fact-value">第 {selected.version} 次提交</span>
-          <span className="t-fact-note">共 {selected.version} 次</span>
-        </div>
-        <div className="t-fact">
-          <span className="t-fact-label">目标进度</span>
-          <span className="t-fact-icon t-fact-icon--progress" aria-hidden="true"><Icon name="target" size={18} /></span>
-          <span className="t-fact-value">{selected.progress.done}<span className="t-fact-sub"> / {selected.progress.total}</span></span>
-          <span className="t-fact-bar">
-            <span className={'t-fact-track' + (segmentedProgress ? ' is-segmented' : '')} role="progressbar" aria-label="目标进度" aria-valuemin={0}
-              aria-valuemax={selected.progress.total} aria-valuenow={selected.progress.done}>
-              {segmentedProgress
-                ? Array.from({ length: selected.progress.total }, (_, index) => (
-                  <span key={index} className={'t-fact-seg' + (index < selected.progress.done ? ' is-on' : '')} aria-hidden="true" />
-                ))
-                : <span className="t-fact-fill" style={{
-                  width: `${selected.progress.total ? Math.round((selected.progress.done / selected.progress.total) * 100) : 0}%`,
-                }} />}
+      <p className="t-sr-only" role="status">{selected.studentName}的提交，{taskTitleOf([course], selected.taskId)}，{submissionLabel[selected.state]}，第 {selectedIndex + 1} 份，共 {visible.length} 份</p>
+      <div className="t-review-cover">
+        <header className="t-detail-head">
+          <div className="t-detail-ident">
+            <span className={'t-detail-avatar' + ((selected.state === 'pending' || selected.state === 'revised') ? ' has-open' : '')} aria-hidden="true">
+              {selected.studentName.slice(0, 1)}
+              {(selected.state === 'pending' || selected.state === 'revised') && <span className="t-detail-avatar-mark" data-state={selected.state} />}
             </span>
-          </span>
+            <div className="t-detail-heading">
+              <div className="t-detail-title">
+                <h2>{selected.studentName}的提交</h2>
+                <span className="t-detail-task" title={taskTitleOf([course], selected.taskId)}>
+                  <span>{taskTitleOf([course], selected.taskId)}</span>
+                </span>
+              </div>
+            </div>
+          </div>
+          <div className="t-detail-head-side">
+            <span className={`t-state t-state--lead t-state-${selected.state}`}><span className="t-state-dot" aria-hidden="true" />{submissionLabel[selected.state]}</span>
+            <div className="t-detail-nav" role="group" aria-label="切换提交">
+              <button type="button" aria-label="上一份提交" disabled={selectedIndex <= 0} onClick={() => selectRelative(-1)}><Icon name="alt-arrow-left" size={15} /></button>
+              <span className="t-detail-nav-count" aria-label={`第 ${selectedIndex + 1} 份，共 ${visible.length} 份`}>
+                <strong>{selectedIndex + 1}</strong><span>/</span>{visible.length}
+              </span>
+              <button type="button" aria-label="下一份提交" disabled={selectedIndex < 0 || selectedIndex >= visible.length - 1} onClick={() => selectRelative(1)}><Icon name="alt-arrow-right" size={15} /></button>
+            </div>
+          </div>
+        </header>
+        <div className="t-facts" role="group" aria-label="提交概况">
+          <div className="t-fact">
+            <span className="t-fact-label">提交时间</span>
+            <span className="t-fact-icon t-fact-icon--time t-fact-clock" aria-hidden="true" style={{
+              '--t-clock-minute': `${selectedClock.minute}deg`,
+              '--t-clock-hour': `${selectedClock.hour}deg`,
+            } as CSSProperties}>
+              <Icon name="clock" size={18} />
+            </span>
+            <span className="t-fact-value">{dateText(reviewAt)}</span>
+            <span className="t-fact-note">{clockText(reviewAt)}</span>
+          </div>
+          <div className="t-fact t-fact--version">
+            <span className="t-fact-label">提交版本</span>
+            <span className="t-fact-icon t-fact-icon--version" aria-hidden="true"><Icon name="layers" size={18} /></span>
+            <span className="t-fact-value">
+              {versionTotal > 1 && <button type="button" className="t-fact-step" aria-label="查看这位学生上一次提交"
+                disabled={reviewVersion <= 1} onClick={() => pickVersion(reviewVersion - 1)}><Icon name="alt-arrow-left" size={13} /></button>}
+              <span>第 {reviewVersion} 次提交</span>
+              {versionTotal > 1 && <button type="button" className="t-fact-step" aria-label="查看这位学生下一次提交"
+                disabled={reviewVersion >= versionTotal} onClick={() => pickVersion(reviewVersion + 1)}><Icon name="alt-arrow-right" size={13} /></button>}
+            </span>
+            <span className="t-fact-note">共 {versionTotal} 次</span>
+          </div>
+          <div className="t-fact">
+            <span className="t-fact-label">目标进度</span>
+            <span className="t-fact-icon t-fact-icon--progress" aria-hidden="true"><Icon name="target" size={18} /></span>
+            <span className="t-fact-value">{selected.progress.done}<span className="t-fact-sub"> / {selected.progress.total}</span></span>
+            <span className="t-fact-bar">
+              <span className={'t-fact-track' + (segmentedProgress ? ' is-segmented' : '')} role="progressbar" aria-label="目标进度" aria-valuemin={0}
+                aria-valuemax={selected.progress.total} aria-valuenow={selected.progress.done}>
+                {segmentedProgress
+                  ? Array.from({ length: selected.progress.total }, (_, index) => (
+                    <span key={index} className={'t-fact-seg' + (index < selected.progress.done ? ' is-on' : '')} aria-hidden="true" />
+                  ))
+                  : <span className="t-fact-fill" style={{
+                    width: `${selected.progress.total ? Math.round((selected.progress.done / selected.progress.total) * 100) : 0}%`,
+                  }} />}
+              </span>
+            </span>
+          </div>
+          <button type="button" className="t-fact t-fact-action" disabled={!selected.artifacts.length}
+            aria-label={`查看提交附件，共 ${selected.artifacts.length} 个${selected.artifacts.length ? `：${artifactKindText(selected.artifacts)}` : ''}`}
+            onClick={() => {
+              const section = document.getElementById('t-submission-files-section')
+              if (!section) return
+              const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false
+              section.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' })
+              section.focus({ preventScroll: true })
+            }}>
+            <span className="t-fact-label">附件</span>
+            <span className="t-fact-icon t-fact-icon--files" aria-hidden="true"><Icon name="submission-paperclip" size={18} /></span>
+            <span className="t-fact-value">{selected.artifacts.length}<span className="t-fact-sub"> 个</span>
+              {selected.artifacts.length > 0 && <span className="t-fact-jump" aria-hidden="true"><Icon name="alt-arrow-down" size={13} /></span>}
+            </span>
+            <span className="t-fact-note t-fact-types">
+              {selectedKinds.length ? <>
+                {selectedKinds.slice(0, 2).map(kind => <span className="t-fact-type" key={kind}>
+                  <Icon name={artifactIconName(kind)} size={12} />
+                  <span>{kind}</span>
+                </span>)}
+                {selectedKinds.length > 2 && <span className="t-fact-type t-fact-type--more">+{selectedKinds.length - 2}</span>}
+              </> : '本次没有附件'}
+            </span>
+          </button>
         </div>
-        <button type="button" className="t-fact t-fact-action" disabled={!selected.artifacts.length}
-          aria-label={`查看提交附件，共 ${selected.artifacts.length} 个${selected.artifacts.length ? `：${artifactKindText(selected.artifacts)}` : ''}`}
-          onClick={() => {
-            const section = document.getElementById('t-submission-files-section')
-            if (!section) return
-            const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false
-            section.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' })
-            section.focus({ preventScroll: true })
-          }}>
-          <span className="t-fact-label">附件</span>
-          <span className="t-fact-icon t-fact-icon--files" aria-hidden="true"><Icon name="submission-paperclip" size={18} /></span>
-          <span className="t-fact-value">{selected.artifacts.length}<span className="t-fact-sub"> 个</span>
-            {selected.artifacts.length > 0 && <span className="t-fact-jump" aria-hidden="true"><Icon name="alt-arrow-down" size={13} /></span>}
-          </span>
-          <span className="t-fact-note t-fact-types">
-            {selectedKinds.length ? <>
-              {selectedKinds.slice(0, 2).map(kind => <span className="t-fact-type" key={kind}>
-                <Icon name={artifactIconName(kind)} size={12} />
-                <span>{kind}</span>
-              </span>)}
-              {selectedKinds.length > 2 && <span className="t-fact-type t-fact-type--more">+{selectedKinds.length - 2}</span>}
-            </> : '本次没有附件'}
-          </span>
-        </button>
       </div>
       <div className="t-submission-content">
-        <section className="t-detail-section" aria-labelledby="t-student-note">
-          <h3 id="t-student-note"><Icon name="clipboard-text" size={16} />学生说明</h3>
-          <p className="t-student-note">{selected.note || '学生没有填写提交说明。'}</p>
-        </section>
+        <StudentNote key={selected.submissionId} studentName={selected.studentName} note={reviewNote}
+          timeline={noteTimeline} currentVersion={reviewVersion} quoted={noteQuoted} feedbackLocked={sendLocked}
+          onQuote={quoteNoteIntoFeedback} />
         <section className="t-detail-section" id="t-submission-files-section" aria-labelledby="t-submission-files" tabIndex={-1}>
           <h3 id="t-submission-files"><Icon name="submission-paperclip" size={16} />提交附件<span>{selected.artifacts.length}</span></h3>
-          {selected.artifacts.length ? <ul className="t-artifacts">
+          {selected.artifacts.length ? <ul className={'t-artifacts' + (selected.artifacts.length > 1 ? ' is-paired' : '')}>
             {selected.artifacts.map(artifact => <li key={artifact.name}>
               <span className="t-artifact-icon"><Icon name={artifactIconName(artifact.kind)} size={18} /></span>
               <span className="t-artifact-copy"><strong>{artifact.name}</strong><small>{artifact.kind} · {artifact.size}</small></span>
@@ -1310,44 +1672,62 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
           </ul> : <p className="t-detail-empty-copy">本次提交没有附件。</p>}
         </section>
       </div>
-      <section className="t-feedback" aria-labelledby="t-feedback-title">
+      <section className={'t-feedback' + (sendLocked ? ' is-locked' : '')} aria-labelledby="t-feedback-title">
         <div className="t-feedback-head">
-          <div><h3 id="t-feedback-title">教师反馈</h3></div>
-          {saved?.id === selected.submissionId && <span role="status" className="t-saved"><Icon name="check-circle" size={14} />{saved.message}</span>}
+          <div className="t-feedback-title">
+            <Icon name="feedback-message" size={16} />
+            <h3 id="t-feedback-title">教师反馈</h3>
+            {draftChanged && !sendLocked && <span className="t-feedback-status">未发送</span>}
+          </div>
+          {saved?.id === selected.submissionId && <span role="status" className="t-saved">
+            <Icon name="check-circle" size={13} />{saved.message}
+          </span>}
         </div>
-        <textarea aria-label="反馈" value={feedback} rows={4} readOnly={sendLocked} placeholder="写清做得好的地方，以及下一步怎么改。"
-          aria-keyshortcuts="Meta+Enter Control+Enter"
-          onChange={event => {
-            const value = event.target.value
-            setDrafts(current => ({ ...current, [selected.submissionId]: value }))
-            setSaved(null)
-          }}
-          onKeyDown={event => {
-            if (event.nativeEvent.isComposing || !(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return
-            event.preventDefault()
-            if (!primaryDisabled && primaryState) save(primaryState, revisionChecked ? 'revise' : 'review')
-          }} />
-        <div className="t-feedback-footer">
-          {feedback.trim() && <span className="t-feedback-hint">⌘ / Ctrl + Enter</span>}
-          <div className="t-actions">
-            <div className={'t-revision-control' + (revisionChecked ? ' is-checked' : '')}>
-              <label className="t-revision-check">
-                <input type="checkbox" checked={revisionChecked} disabled={sendLocked} onChange={event => {
-                  setRevisionChecks(current => ({ ...current, [selected.submissionId]: event.target.checked }))
-                  setSaved(null)
-                }} />
-                <span className="t-revision-check-box" aria-hidden="true">{revisionChecked && <Icon name="check" size={12} />}</span>
-                <span>允许修订</span>
-              </label>
-              <span className="t-feedback-tip" tabIndex={0} aria-label={revisionHelp} data-tip={revisionHelp}>
-                <Icon name="info-circle" size={16} />
-              </span>
+        <div className={'t-feedback-sheet' + (sendLocked ? ' is-locked' : '')}>
+          <textarea ref={feedbackRef} aria-label="教师反馈" value={feedback} rows={2} readOnly={sendLocked}
+            placeholder="写清做得好的地方，以及下一步怎么改。"
+            aria-keyshortcuts="Meta+Enter Control+Enter"
+            onChange={event => {
+              const value = event.target.value
+              setDrafts(current => ({ ...current, [selected.submissionId]: value }))
+              setSaved(null)
+            }}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing || !(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return
+              event.preventDefault()
+              if (!primaryDisabled && primaryState) save(primaryState, revisionChecked ? 'revise' : 'review')
+            }} />
+          <div className="t-feedback-footer">
+            <div className="t-feedback-actions">
+              <div className={'t-revision-control' + (revisionChecked ? ' is-checked' : '')}>
+                <label className="t-revision-check">
+                  <input type="checkbox" checked={revisionChecked} disabled={sendLocked} onChange={event => {
+                    setRevisionChecks(current => ({ ...current, [selected.submissionId]: event.target.checked }))
+                    setSaved(null)
+                  }} />
+                  <span className="t-revision-check-box" aria-hidden="true">{revisionChecked && <Icon name="check" size={12} />}</span>
+                  <span>允许修订</span>
+                </label>
+                <span className="t-feedback-tip" tabIndex={0} aria-label={revisionHelp} data-tip={revisionHelp}>
+                  <Icon name="info-circle" size={16} />
+                </span>
+              </div>
+              {!primaryDisabled && !sendLocked && <span className="t-send-keys" aria-hidden="true">
+                <kbd>{IS_MAC ? '⌘' : 'Ctrl'}</kbd><kbd>↵</kbd>
+              </span>}
+              <Button type="button" variant="primary" className={'t-send-btn' + (sendFlash ? ' is-sending' : '')}
+                disabled={primaryDisabled || sendLocked} aria-busy={sendFlash || undefined}
+                aria-keyshortcuts="Meta+Enter Control+Enter"
+                onClick={() => primaryState && save(primaryState, revisionChecked ? 'revise' : 'review')}>
+                {primaryLabel === '完成复核'
+                  ? <Icon name="check" size={14} />
+                  : <AnimatedSendIcon playKey={sendMotion} resetKey={sendReset} />}
+                <span className="t-send-label">
+                  <span className="t-send-label-idle" aria-hidden={sendFlash ? 'true' : undefined}>{primaryLabel}</span>
+                  <span className="t-send-label-done" aria-hidden={sendFlash ? undefined : 'true'}>已发送</span>
+                </span>
+              </Button>
             </div>
-            <Button type="button" variant="primary" className={sendFlash ? 'is-sending' : undefined}
-              disabled={primaryDisabled || sendLocked} aria-busy={sendFlash || undefined} aria-keyshortcuts="Meta+Enter Control+Enter"
-              onClick={() => primaryState && save(primaryState, revisionChecked ? 'revise' : 'review')}>{primaryLabel === '完成复核'
-                ? <Icon name="check" size={14} />
-                : <AnimatedSendIcon playKey={sendMotion} resetKey={sendReset} />}{primaryLabel}</Button>
           </div>
         </div>
       </section>
@@ -1442,13 +1822,14 @@ function TaskScopeBar({ tasks, recents, value, onSelect }: {
     onSelect(id)
     trigger.current?.focus({ preventScroll: true })
   }
+  const showMore = tasks.length > 3
   return <div className="t-task-scope">
     <div className="t-task-scope-pills" role="group" aria-label="按任务筛选资料">
       <button type="button" className={'t-task-filter-all' + (value === null ? ' on' : '')} aria-pressed={value === null}
         onClick={() => onSelect(null)}>全部</button>
       {quick.map(task => <TaskFilterTab key={task.taskId} task={task} active={value === task.taskId}
         onSelect={() => onSelect(task.taskId)} />)}
-      <div className="t-task-more" ref={more}>
+      {showMore && <div className="t-task-more" ref={more}>
         <button ref={trigger} type="button" className={'t-task-more-trigger' + (open ? ' open' : '')}
           disabled={!tasks.length} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? 't-task-scope-more' : undefined}
           onClick={() => setOpen(current => !current)}>
@@ -1473,7 +1854,7 @@ function TaskScopeBar({ tasks, recents, value, onSelect }: {
             <span className="t-task-more-label">没有更多任务</span>
           </button>}
         </div>
-      </div>
+      </div>}
     </div>
   </div>
 }
@@ -1520,7 +1901,7 @@ function DesignPane({ course, projects, openId, onOpen, onProjects, onDiscuss }:
         </button>)}
       </div>
       <div className="t-project-tools">
-        <div className="t-project-search">
+        <div className="t-list-search">
           <Icon name="minimalistic-magnifier" size={15} />
           <input aria-label="搜索任务" placeholder="搜索任务" value={query} onChange={event => setQuery(event.target.value)} />
           {query && <button type="button" aria-label="清空任务搜索" onClick={() => setQuery('')}><Icon name="close" size={13} /></button>}
@@ -1734,35 +2115,46 @@ function taskTitleOf(courses: TeacherCourse[], id: string) {
   return '任务'
 }
 
-function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, spaceKey, selection }: {
+async function revokeSchoolConnection(key: string, namespace: string) {
+  const connectionId = key.startsWith('school:') ? key.slice(7) : ''
+  if (!connectionId) throw new Error('当前设备没有可解绑的学校连接。')
+  const response = await fetch('/api/learning/connections/revoke', { method: 'POST', credentials: 'same-origin', redirect: 'error',
+    headers: { 'content-type': 'application/json', 'x-xj-space': key, 'x-xj-namespace': namespace },
+    body: JSON.stringify({ connectionId }) })
+  if (!response.ok) {
+    const value = await response.json().catch(() => ({})) as { error?: string }
+    throw new Error(value.error === 'forbidden' ? '当前账号已失效，请重新登录学校。' : '操作尚未完成，请稍后重试。')
+  }
+}
+
+function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, spaceKey, selection, cache }: {
   context: TeacherContext; account: { key: string; accountName: string; schoolName?: string }
   tab: ProductSettingsTab; onTab: (tab: ProductSettingsTab) => void; onClose: () => void
-  identity?: SpaceIdentity; spaceKey: string; selection: ReturnType<typeof useModelSelection>
+  identity?: SpaceIdentity; spaceKey: string; selection: ReturnType<typeof useModelSelection>; cache: LearningReadCache
 }) {
   const settingsIdentity = identity
   const settingsKey = spaceKey
-  const cache = useMemo(() => new LearningReadCache(), [context.clientNamespace, settingsKey])
   const [mode, setMode] = useState<'disconnect' | 'replace' | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const school = (account.schoolName ?? account.accountName).replace(/学习空间/g, '教学空间')
 
-  const request = async (route: string, body: unknown) => {
-    const response = await fetch('/api/learning/' + route, { method: 'POST', credentials: 'same-origin', redirect: 'error',
-      headers: { 'content-type': 'application/json', 'x-xj-space': account.key, 'x-xj-namespace': context.clientNamespace },
-      body: JSON.stringify(body) })
-    if (!response.ok) {
-      const value = await response.json().catch(() => ({})) as { error?: string }
-      throw new Error(value.error === 'forbidden' ? '当前账号已失效，请重新登录学校。' : '操作尚未完成，请稍后重试。')
-    }
-  }
+  useEffect(() => {
+    if (!settingsIdentity) return
+    let cancelled = false
+    // The account surface opens first; warm both personal tabs while it is being read.
+    void import('../product/personal-settings-prefetch').then(({ prefetchPersonalSettings }) => {
+      if (cancelled) return
+      return prefetchPersonalSettings({ identity: settingsIdentity, spaceKey: settingsKey,
+        namespace: context.clientNamespace, cache, teacher: true })
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [cache, context.clientNamespace, settingsIdentity, settingsKey])
 
   const revoke = async () => {
     setBusy(true); setError('')
     try {
-      const connectionId = account.key.startsWith('school:') ? account.key.slice(7) : ''
-      if (!connectionId) throw new Error('当前设备没有可解绑的学校连接。')
-      await request('connections/revoke', { connectionId })
+      await revokeSchoolConnection(account.key, context.clientNamespace)
       clearTeacherCache()
       try { sessionStorage.removeItem('xj.works-context.v1') } catch { /* Optional reopening hint only. */ }
       if (mode === 'replace') location.assign('/?settings=school')
@@ -1779,7 +2171,7 @@ function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, 
         onRebind={() => { setError(''); setMode('replace') }}
         onDisconnect={() => { setError(''); setMode('disconnect') }} />}
       modelSettings={settingsIdentity ? <SettingsFailureBoundary key={context.clientNamespace + settingsKey + settingsIdentity.principalId} onBack={onClose}><Suspense
-        fallback={<SettingsStatus tone="loading" title="正在读取个人设置" />}><PersonalModelSettings identity={settingsIdentity}
+        fallback={<SettingsSkeleton variant={tab === 'models' ? 'models' : 'skills'} />}><PersonalModelSettings identity={settingsIdentity}
         spaceKey={settingsKey} namespace={context.clientNamespace} selection={selection} readOnly={context.readOnly} cache={cache} teacher />
       </Suspense></SettingsFailureBoundary> : null} />
     <ConfirmationDialog open={!!mode} title={mode === 'replace' ? '换绑学校？' : '断开学校连接？'}

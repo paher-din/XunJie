@@ -23,6 +23,7 @@
     "./dashboard": "./src/dashboard/index.ts",
     "./settings": "./src/settings/index.ts",
     "./settings/model-presentation": "./src/settings/modelPresentation.ts",
+    "./settings/provider-mark": "./src/settings/ProviderMark.tsx",
     "./teacher": "./src/teacher/index.ts",
     "./teacher-shell": "./src/teacher-shell/index.ts",
     "./teacher-design": "./src/teacher-design/index.ts",

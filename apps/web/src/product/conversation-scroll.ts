@@ -9,6 +9,10 @@ export function useConversationScroll() {
   const scroller = useRef<HTMLDivElement>(null), stick = useRef(true), ours = useRef(-1)
   const [atBottom, setAtBottom] = useState(true)
   useFollowBottom({ scroller, stick, ours })
+  const pauseFollowing = useCallback(() => {
+    stick.current = false
+    setAtBottom(false)
+  }, [])
   const backToBottom = useCallback(() => {
     stick.current = true; setAtBottom(true)
     const element = scroller.current
@@ -35,5 +39,5 @@ export function useConversationScroll() {
     if (last) backToBottom()
     else { stick.current = false; setAtBottom(false); element.scrollIntoView({ block: 'center' }) }
   }, [backToBottom])
-  return { scroller, atBottom, backToBottom, restore, onScroll, onJump }
+  return { scroller, atBottom, backToBottom, pauseFollowing, restore, onScroll, onJump }
 }

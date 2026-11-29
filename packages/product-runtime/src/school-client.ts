@@ -1,3 +1,4 @@
+import { teacherTaskSummarySchema } from '@xunjie/contracts/teacher-agent';
 import { teachingArtifactSchema, teachingArtifactRevisionSchema, teachingArtifactCandidateSchema, teachingArtifactReceiptSchema, teachingArtifactResourceSchema } from '@xunjie/contracts/teaching-artifacts';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, readdir, rm, unlink } from 'node:fs/promises';
@@ -388,7 +389,8 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     // this ceiling cannot be borrowed by an operation that was never sized for a toolchain file.
     if (runtimeResourceRoute.test(route)) return boundedJsonResponse(response, runtimeResourceResponseBytes);
     if(executionArtifactRoute.test(route))return boundedJsonResponse(response,executionArtifactResponseBytes);
-    if (route === 'manage/teacher-course-read') return boundedJsonResponse(response, 16*1024*1024);
+    if (route === 'manage/teacher-course-read' || route === 'manage/teacher-task-design')
+      return boundedJsonResponse(response, 16*1024*1024);
     if (route.startsWith('agent-sessions')) return boundedJsonResponse(response, 16*1024*1024);
     if (route.startsWith('artifacts/')) return boundedJsonResponse(response, 2000000);
     if (route.startsWith('materials/')) return boundedJsonResponse(response, 3*1024*1024);
@@ -1662,30 +1664,26 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     return localForward(connection, route, body, learning);
   }
   async function teacherCatalog(identity: SpaceIdentity) {
-    return courseCatalogSchema.parse(await call(await identityConnection(identity, false), 'manage/course-catalog', {}, true));
+    const connection = await identityConnection(identity, false);
+    // 教师目录的 scope 是较新的学校接口；学校侧尚未升级时会以 invalid 拒绝，退回旧请求体继续读取。
+    try {
+      return courseCatalogSchema.parse(await call(connection, 'manage/course-catalog', { scope: 'teacher-agent' }, true));
+    } catch (error) {
+      if (!(error instanceof StorageError) || error.code !== 'invalid') throw error;
+      return courseCatalogSchema.parse(await call(connection, 'manage/course-catalog', {}, true));
+    }
+  }
+  async function teacherDesign(identity: SpaceIdentity, courseId: string, command: unknown) {
+    return call(await identityConnection(identity, false), 'manage/teacher-task-design', { courseId, command }, true);
   }
   function teacherPublished(identity: SpaceIdentity, courseId: string) {
     async function readPublished(releaseId: string, materialId?: string) {
       const connection = await identityConnection(identity, false);
-      try {
-        return await call(connection, 'manage/teacher-course-read', { courseId, releaseId, ...(materialId ? { materialId } : {}) }, true);
-      } catch (error) {
-        if (!(error instanceof StorageError) || !['forbidden', 'missing'].includes(error.code)) throw error;
-        // Older schools may authorize the same teacher through their existing course access list.
-        const course = (await teacherCatalog(identity)).courses.find(item => item.courseId === courseId);
-        if (!course?.tasks.some(task => task.releases.some(release => release.releaseId === releaseId))) throw error;
-        return call(connection, 'releases/' + releaseId + (materialId ? '/materials/' + materialId : ''), undefined, true);
-      }
+      return call(connection, 'manage/teacher-course-read', { courseId, releaseId, ...(materialId ? { materialId } : {}) }, true);
     }
     return {
-      async find(query: string) {
-        const course = (await teacherCatalog(identity)).courses.find(item => item.courseId === courseId);
-        if (!course) throw new StorageError('forbidden');
-        const needle = query.toLowerCase();
-        return course.tasks.filter(task => task.title.toLowerCase().includes(needle)).flatMap(task => task.releases.map(release => ({
-          taskId: task.taskId, title: task.title, releaseId: release.releaseId, publishedAt: release.publishedAt,
-        }))).slice(0, 21);
-      },
+      list: (offset: number, limit: number) => queryCourse(offset, limit),
+      find: (query: string, offset = 0, limit = 21) => queryCourse(offset, limit, query),
       async release(releaseId: string) {
         const release = courseReleaseSchema.parse(await readPublished(z.uuid().parse(releaseId)));
         if (release.courseId !== courseId || release.releaseId !== releaseId) throw new StorageError('identity-conflict');
@@ -1697,6 +1695,10 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
         return material;
       },
     };
+    async function queryCourse(offset: number, limit: number, query?: string) {
+      return teacherTaskSummarySchema.array().parse(await call(await identityConnection(identity, false),
+        'manage/teacher-course-query', { courseId, offset, limit, ...(query === undefined ? {} : { query }) }, true));
+    }
   }
   async function forward(connectionId: string, route: string, body?: unknown, expectedSubject?: string, search = '', contractVersion?: unknown) {
     if (/^(agent|skills)(\/|$)/.test(route)) throw new StorageError('incompatible');
@@ -1968,6 +1970,6 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     await rememberCleanupDestination(connection);
     return call(connection, `native-channel/${operation}`, input, true);
   }
-  return { list, account, start, complete, configureLocal, configureModel, configureAgent, forward, teacherCatalog, teacherPublished, nativeChannelCall,
+  return { list, account, start, complete, configureLocal, configureModel, configureAgent, forward, teacherCatalog, teacherPublished, teacherDesign, nativeChannelCall,
     authorizeModel, authorizeModelDispatch, authorizePermit, inRemoteModelTask: () => !!modelTaskAuthorization.getStore() || !!pairedModelScope.getStore(), schoolModel, pollModelTasks, agentDependency, sessionDependency, sessionDirectory, sessionAgent, sessionSkills, learningSources, openActivity, dependenciesForSession, querySource, identityForAgent, publishExecutionRecord, executionEnvironmentFor };
 }

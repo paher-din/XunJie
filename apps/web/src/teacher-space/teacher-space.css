@@ -1117,7 +1117,9 @@ small.t-pulse-counts {
   --tab-face: var(--paper);
   /* 选中轮廓外圈的投影：浅色用一点冷灰，深色改白色微光才立得起来 */
   --tab-shadow: rgba(28, 36, 48, 0.1);
-  position: relative;
+  /* 标签条吸在主卡顶：滚动只带动标签条以下的内容，标签条本身保持不动 */
+  position: sticky;
+  top: 0;
   z-index: 2;
   display: flex;
   align-items: flex-end;
@@ -1910,6 +1912,166 @@ small.t-pulse-counts {
   }
 }
 
+/* 资料库首行：任务范围在左，搜索与上传在右，与任务设计共用同一条内容线与行高。 */
+.t-library-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding-bottom: 8px;
+}
+.t-library-scope {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.t-library-toolbar .t-task-scope {
+  padding-bottom: 0;
+}
+.t-library-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.t-library-row-local {
+  display: inline-flex;
+  height: 16px;
+  margin-right: 8px;
+  padding: 0 5px;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--chip-bg);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+/* 上传资料：沿用模型配置弹窗的壳、表单和底部动作。 */
+.t-upload-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.t-upload-dialog-body .st-field {
+  margin-bottom: 0;
+}
+.t-upload-zone {
+  display: flex;
+  width: 100%;
+  min-height: 184px;
+  padding: 24px 20px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 12px;
+  background: var(--sunken);
+  color: var(--ink-soft);
+  text-align: center;
+  transition: border-color 150ms var(--ease-s), background-color 150ms var(--ease-s), color 150ms var(--ease-s);
+}
+.t-upload-zone:hover {
+  filter: none;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.t-upload-zone.is-dragging {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.t-upload-zone:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.t-upload-zone-icon {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--accent-deep);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: background-color 150ms var(--ease-s), box-shadow 150ms var(--ease-s);
+}
+.t-upload-zone:hover .t-upload-zone-icon,
+.t-upload-zone.is-dragging .t-upload-zone-icon {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.t-upload-zone-title {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.t-upload-zone-hint {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.t-upload-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.t-upload-status {
+  display: flex;
+  min-height: 18px;
+  margin: 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.t-upload-status svg {
+  flex: none;
+  color: var(--indicator-green);
+}
+.t-upload-dialog-foot {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+.t-upload-note {
+  display: flex;
+  margin: 0;
+  align-items: center;
+  gap: 6px;
+  max-width: 360px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.t-upload-note svg {
+  flex: none;
+  color: var(--faint);
+}
+@media (max-width: 760px) {
+  .t-library-tools {
+    width: 100%;
+    margin-left: 0;
+  }
+  .t-library-tools .t-list-search {
+    width: auto;
+    min-width: 0;
+    flex: 1;
+  }
+}
+
 /* ---------- 作业审阅 ---------- */
 /* 双栏审阅工作台：内容区左右 24、上 20；标签栏回贴同一左缘，底距 12，标题合计上距 20。 */
 .content--review-workspace {
@@ -2205,9 +2367,25 @@ small.t-pulse-counts {
   gap: 6px;
 }
 .t-submission-main strong {
+  flex: none;
   overflow: hidden;
   font-size: 13px;
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.t-submission-task {
+  /* 只占任务名本身的宽度，单列清单变宽时不跟着铺满整行。 */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--chip-bg);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2298,7 +2476,9 @@ small.t-pulse-counts {
   width: 100%;
   max-width: 880px;
   min-width: 0;
-  padding: 4px 28px 32px 0;
+  /* 右侧与左侧同一档 24：折叠时贴主卡内缘，展开时让出与右栏之间的分隔缝；
+     28 是旧单列页的左留白翻面后留下的值，和本类型左缘 24 不齐。 */
+  padding: 4px 24px 32px 0;
   transition: max-width 350ms var(--ease-s), padding 350ms var(--ease-s);
 }
 .t-review-detail.is-send-leaving {
@@ -2319,7 +2499,7 @@ small.t-pulse-counts {
 }
 .t-review.is-list-collapsed .t-review-detail {
   max-width: 100%;
-  padding-right: 28px;
+  padding-right: 24px;
   transition: max-width 240ms var(--ease-s), padding 240ms var(--ease-s);
 }
 @media (prefers-reduced-motion: reduce) {
@@ -2336,27 +2516,108 @@ small.t-pulse-counts {
     transition: none;
   }
 }
+.t-review-cover {
+  overflow: hidden;
+  margin-bottom: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: linear-gradient(180deg, var(--tint-blue-bg) 0%, var(--paper) 100%);
+  box-shadow: var(--panel-shadow);
+  container-type: inline-size;
+}
+.t-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
 .t-detail-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  min-height: 56px;
-  margin-bottom: 16px;
+  gap: 20px;
+  min-height: 0;
+  margin: 0;
+  padding: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.t-detail-ident {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+.t-detail-avatar {
+  position: relative;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--chip-bg);
+  color: var(--ink-soft);
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.t-detail-avatar-mark {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--paper);
+  border-radius: 50%;
+  transition: background-color 150ms var(--ease-s);
+}
+.t-detail-avatar-mark[data-state='pending'] {
+  background: var(--tint-blue-mark);
+}
+.t-detail-avatar-mark[data-state='revised'] {
+  background: var(--tint-amber-fg);
 }
 .t-detail-heading {
   min-width: 0;
 }
-.t-detail-head h2 {
-  margin: 0 0 4px;
-  font-size: 20px;
-  line-height: 1.5;
+.t-detail-title {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
 }
-.t-detail-head p {
-  overflow: hidden;
+.t-detail-head h2 {
   margin: 0;
-  color: var(--muted);
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.35;
+}
+.t-detail-task {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  height: 26px;
+  align-items: center;
+  padding: 0 9px;
+  border-radius: 6px;
+  background: var(--chip-bg);
+  color: var(--ink-soft);
+  font-family: var(--font-sans);
   font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+}
+.t-detail-task > span {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2364,10 +2625,24 @@ small.t-pulse-counts {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+}
+.t-detail-head .t-state--lead {
+  height: 24px;
+  gap: 6px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+.t-state--lead .t-state-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
 }
 .t-detail-nav {
   display: flex;
+  align-items: center;
   overflow: hidden;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
@@ -2377,12 +2652,34 @@ small.t-pulse-counts {
   display: grid;
   width: 32px;
   height: 32px;
+  flex: none;
   place-items: center;
   color: var(--ink-soft);
   transition: background-color 150ms var(--ease-s), color 150ms var(--ease-s);
 }
-.t-detail-nav button + button {
+.t-detail-nav button:first-child {
+  border-right: 1px solid var(--line);
+}
+.t-detail-nav button:last-child {
   border-left: 1px solid var(--line);
+}
+.t-detail-nav-count {
+  display: flex;
+  min-width: 48px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.t-detail-nav-count strong {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
 }
 .t-detail-nav button:hover:not(:disabled) {
   background: var(--hover-bg);
@@ -2406,11 +2703,40 @@ small.t-pulse-counts {
 .t-facts {
   display: grid;
   grid-template-columns: 1.2fr 1.05fr 1.2fr 1.05fr;
-  gap: 1px;
+  gap: 0;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: var(--line);
+  background: transparent;
+}
+.t-review-cover .t-facts {
+  border: 0;
+  border-radius: 0;
+}
+/* 双栏审阅里清单展开时详情可能被压窄，抬头与概况按自身宽度换行，不依赖视口宽度。
+   600 以下「头像 + 标题 + 任务标签」与「状态 + 队列导航」同排虽能放下，但中间余量
+   不足 32px，标题和状态会挤在一起；概况在 560 以下才收成 2×2，避免中等宽度浪费纵向空间。 */
+@container (max-width: 600px) {
+  .t-detail-head {
+    flex-wrap: wrap;
+    row-gap: 12px;
+  }
+  .t-detail-head-side {
+    width: 100%;
+    margin-left: 0;
+    justify-content: space-between;
+  }
+}
+@container (max-width: 560px) {
+  .t-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .t-facts .t-fact:nth-child(3) {
+    box-shadow: inset 0 1px 0 var(--line);
+  }
+  .t-facts .t-fact:nth-child(4) {
+    box-shadow: inset 1px 0 0 var(--line), inset 0 1px 0 var(--line);
+  }
 }
 .t-fact {
   position: relative;
@@ -2421,10 +2747,14 @@ small.t-pulse-counts {
   gap: 3px;
   padding: 12px 15px 13px;
   border: 0;
-  background: var(--sunken);
+  /* 概况格不铺底，让封面的蓝色渐变一整块透下来；分隔线由相邻格的内阴影画。 */
+  background: transparent;
   color: inherit;
   font: inherit;
   text-align: left;
+}
+.t-fact + .t-fact {
+  box-shadow: inset 1px 0 0 var(--line);
 }
 .t-fact-icon {
   position: absolute;
@@ -2492,6 +2822,37 @@ small.t-pulse-counts {
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0;
+}
+/* 提交版本可以在同一位学生的几次提交之间来回翻，按钮压在数值行里，不另占高度。 */
+.t-fact--version .t-fact-value {
+  gap: 2px;
+  align-items: center;
+}
+.t-fact-step {
+  display: inline-grid;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-s), color 150ms var(--ease-s);
+}
+.t-fact-step:hover:not(:disabled) {
+  background: var(--hover-bg);
+  color: var(--ink);
+}
+.t-fact-step:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+.t-fact-step:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 .t-fact-note {
   overflow: hidden;
@@ -2634,14 +2995,353 @@ small.t-pulse-counts {
   font-size: 11px;
   font-weight: 400;
 }
-.t-student-note {
-  max-width: 70ch;
+/* ── 学生说明 ─────────────────────────────────────────────────────────────
+   作者身份由上方封面承担，这里不再重复姓名与头像。说明纸是这一份提交的
+   原文，左侧墨线只陪正文这一段，不跟着底栏一起往下走；“全部提交”贴在
+   正文左下方，展开后的时间线才有一条随条目向下延伸的线。 */
+.t-note h3 {
+  margin-bottom: 10px;
+}
+.t-note-all {
+  display: inline-flex;
+  height: 28px;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  margin-left: -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-soft);
+  font: 500 12px/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-s), color 150ms var(--ease-s);
+}
+.t-note-all-count {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.t-note-all .ui-icon {
+  color: var(--muted);
+  transition: transform 150ms var(--ease-s);
+}
+.t-note-all:hover {
+  background: var(--hover-bg);
+  color: var(--ink);
+}
+.t-note-all:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.t-note-all.is-open .ui-icon {
+  transform: rotate(180deg);
+}
+.t-note-sheet {
   margin: 0;
-  padding-left: 22px;
+  padding: 16px 18px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: linear-gradient(180deg, var(--tint-blue-bg) 0%, var(--paper) 100%);
+  box-shadow: var(--panel-shadow);
+}
+/* 墨线跟着正文盒走，正文几行它就几行；展开时间线时不参与动画。 */
+.t-note-text {
+  position: relative;
+}
+.t-note-text::before {
+  content: '';
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  left: -9px;
+  width: 2px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--tint-blue-mark) 0%, var(--tint-blue-mark) 55%, var(--accent-line) 100%);
+}
+.t-note-quote {
+  /* 和展开态当前卡同一量度：卡片给右上「当前」章留了 48px，
+     这里也让出来，展开/收起时正文不会重新折行，纸面高度也不会跳。 */
+  max-width: 66ch;
+  padding-right: 48px;
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  white-space: pre-wrap;
+}
+.t-note-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 4px -8px -4px 0;
+}
+.t-note-foot .t-note-tools {
+  margin: 0;
+}
+.t-note-tools {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 2px;
+  margin: 6px -8px -4px 0;
+}
+.t-note-tool {
+  display: inline-flex;
+  height: 28px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 12px/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-s), color 150ms var(--ease-s);
+}
+.t-note-tool .ui-icon {
+  flex: none;
+}
+.t-note-tool:hover:not(:disabled) {
+  background: var(--hover-bg);
+  color: var(--ink);
+}
+.t-note-tool:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+.t-note-tool.is-quoted {
+  color: var(--accent-deep);
+  cursor: default;
+}
+.t-note-tool:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.t-note-tool.is-copied {
+  color: var(--accent-deep);
+}
+.t-note-tool.is-copied .ui-icon {
+  animation: t-note-check-pop 240ms var(--ease-s);
+}
+@keyframes t-note-check-pop {
+  0% { opacity: 0; transform: scale(0.6); }
+  60% { transform: scale(1.18); }
+  100% { opacity: 1; transform: scale(1); }
+}
+.t-note-sheet.is-empty {
+  display: block;
+  padding: 14px 16px 10px;
+  background: transparent;
+  border-style: dashed;
+  box-shadow: none;
+  animation: none;
+}
+.t-note-empty-body {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.t-note-sheet.is-empty .t-note-foot {
+  margin: 4px 0 -2px;
+}
+.t-note-empty-icon {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--chip-bg);
+  color: var(--muted);
+}
+.t-note-empty-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.t-note-empty-copy strong {
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 500;
+}
+.t-note-empty-copy small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+/* 展开后的全部提交：当前这份留在原处当锚点，更早的提交从它背后向上展开。
+   墨线从当前这份的正文一路往上接，卡片只被推着往下走，不自己动。 */
+.t-note-timeline {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.t-note-tl-rise {
+  height: 0;
+  overflow: hidden;
+}
+/* 展开只在「打开」这一下：纸沿的渐变蒙版由 JS 随高度过渡一起装卸，
+   这里只排每条的字——按纸沿经过它的时刻，从纸下 6px 浮回原位。 */
+.t-note-tl-rise.is-opening.is-up .t-note-tl-item { --rise-from: 6px; }
+.t-note-tl-rise.is-opening.is-down .t-note-tl-item { --rise-from: -6px; }
+.t-note-tl-rise.is-opening .t-note-tl-item {
+  animation: t-note-tl-rise-in 170ms var(--ease-s) both;
+  animation-delay: var(--rise-delay, 0ms);
+}
+@keyframes t-note-tl-rise-in {
+  from { opacity: 0; transform: translateY(var(--rise-from, 6px)); }
+  to { opacity: 1; transform: none; }
+}
+.t-note-tl-rise-inner {
+  display: flex;
+  flex-direction: column;
+}
+.t-note-tl-rise.is-down .t-note-tl-item:first-child::before {
+  top: 0;
+}
+/* 更新的一次收在它自己的正文末尾，不往下拖一截空线。 */
+.t-note-tl-rise.is-down .t-note-tl-item:last-child::before {
+  bottom: 12px;
+}
+.t-note-tl-item {
+  position: relative;
+  flex: none;
+}
+.t-note-tl-item::before {
+  content: '';
+  position: absolute;
+  top: 22px;
+  bottom: -22px;
+  left: 10px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--tint-blue-mark);
+}
+.t-note-tl-item.is-current::before {
+  content: none;
+}
+.t-note-tl-dot {
+  position: absolute;
+  z-index: 1;
+  top: 22px;
+  left: 7.5px;
+  width: 7px;
+  height: 7px;
+  margin-top: -3.5px;
+  border-radius: 50%;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1.5px var(--tint-blue-mark);
+}
+.t-note-tl-item.is-current .t-note-tl-dot {
+  top: 30px;
+  left: 7px;
+  width: 8px;
+  height: 8px;
+  margin-top: -4px;
+  background: var(--accent);
+  box-shadow: none;
+}
+.t-note-tl-body {
+  position: relative;
+  padding: 12px 0 12px 19px;
+}
+.t-note-tl-item.is-current .t-note-tl-body {
+  padding: 16px 18px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: linear-gradient(180deg, var(--tint-blue-bg) 0%, var(--paper) 100%);
+  box-shadow: var(--panel-shadow);
+}
+/* 卡片里的墨线：从卡片上沿穿进正文，停在这段说明的最后一行。 */
+.t-note-tl-main {
+  position: relative;
+  display: flow-root;
+}
+.t-note-tl-main::before {
+  content: '';
+  position: absolute;
+  top: -17px;
+  bottom: 0;
+  left: -9px;
+  width: 2px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--tint-blue-mark) 0%, var(--tint-blue-mark) 55%, var(--accent-line) 100%);
+}
+.t-note-tl-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.t-note-tl-sep {
+  color: var(--faint);
+}
+.t-note-tl-time {
+  font-variant-numeric: tabular-nums;
+}
+.t-note-tl-now {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: inline-flex;
+  height: 18px;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  font: 500 11px/1 var(--font-sans);
+}
+.t-note-tl-note {
+  max-width: 66ch;
+  margin: 6px 0 0;
   color: var(--ink-soft);
   font-size: 15px;
   line-height: 1.7;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
   white-space: pre-wrap;
+}
+.t-note-tl-item.is-current .t-note-tl-note {
+  /* padding 给右上角「当前」章让位，正文量仍是 66ch。 */
+  margin-top: 0;
+  padding-right: 48px;
+  color: var(--ink);
+}
+.t-note-tl-note.is-empty {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-note-tool.is-copied .ui-icon {
+    animation: none;
+  }
+  .t-note-tl-rise {
+    transition: none !important;
+  }
+  .t-note-tl-rise.is-opening .t-note-tl-item {
+    animation: none;
+  }
+  .t-note-tool,
+  .t-note-all,
+  .t-note-all .ui-icon {
+    transition: none;
+  }
 }
 .t-detail-empty-copy {
   margin: 0;
@@ -2655,6 +3355,9 @@ small.t-pulse-counts {
   padding: 0;
   list-style: none;
 }
+.t-artifacts.is-paired {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .t-artifacts li {
   display: flex;
   align-items: center;
@@ -2663,7 +3366,8 @@ small.t-pulse-counts {
   padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--sunken);
+  /* 附件行不铺灰底，与所在白卡同色，只留 hairline 勾边。 */
+  background: transparent;
 }
 .t-artifact-icon {
   display: grid;
@@ -2692,86 +3396,148 @@ small.t-pulse-counts {
   color: var(--muted);
   font-size: 11px;
 }
+/* ── 教师反馈：一张写反馈的备忘纸 ───────────────────────────────────────
+   与学生说明的“原文纸”相对：同一档 12px 圆角、hairline 和微阴影，但这张
+   是暖色横格纸——纸面、格线、撕纸虚线全由 amber tint 混出，深浅两套主题
+   各校准一次，页面里没有第二处用到这组纸色。
+   横格按正文 26px 行高排，线落在基线下方 3px；长文内滚时格线跟着字走
+   （background-attachment: local），顶部 13px 用纸色盖掉，纸口留一条空
+   白，不会在边框内侧多出一道线。
+   格线是虚线：3px 实、3px 空（6px 周期），和撕口同一节奏，整张纸上只有
+   这一种虚线。它得用 SVG 铺：CSS 渐变一次只能画一个方向的重复，横虚线段
+   × 纵向 26px 铺排单层渐变做不到。
+   输入框不套第二层边框，纸的边缘就是它的边缘：聚焦不加光效，只留光标。 */
 .t-feedback {
-  margin-top: 20px;
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--sunken);
+  --memo-paper: var(--tint-amber-bg);
+  /* SVG 里取不到 CSS 变量，%23c8b98a 就是 --tint-amber-mark，改 token 时同步这里 */
+  --memo-dash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='26'%3E%3Crect y='25' width='3' height='1' fill='%23c8b98a' fill-opacity='.42'/%3E%3C/svg%3E");
+  --memo-edge: color-mix(in srgb, var(--tint-amber-mark) 38%, var(--tint-amber-line));
+  --memo-edge-hover: color-mix(in srgb, var(--tint-amber-mark) 58%, var(--tint-amber-line));
+  --memo-perf-dash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='1'%3E%3Crect width='3' height='1' fill='%23c8b98a' fill-opacity='.66'/%3E%3C/svg%3E");
+  --memo-muted: color-mix(in srgb, var(--tint-amber-fg) 52%, var(--muted));
+  margin-top: 24px;
 }
-.t-feedback-head,
-.t-feedback-head > div,
-.t-feedback-footer,
-.t-actions {
-  display: flex;
-  align-items: center;
+:root[data-theme='dark'] .t-feedback {
+  --memo-paper: color-mix(in srgb, var(--tint-amber-bg) 36%, var(--paper));
+  --memo-dash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='26'%3E%3Crect y='25' width='3' height='1' fill='%23c8b98a' fill-opacity='.34'/%3E%3C/svg%3E");
+  --memo-edge: color-mix(in srgb, var(--tint-amber-mark) 24%, var(--line));
+  --memo-edge-hover: color-mix(in srgb, var(--tint-amber-mark) 40%, var(--line));
+  --memo-perf-dash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='1'%3E%3Crect width='3' height='1' fill='%23c8b98a' fill-opacity='.56'/%3E%3C/svg%3E");
+  --memo-muted: color-mix(in srgb, var(--tint-amber-fg) 52%, var(--muted));
 }
 .t-feedback-head {
+  display: flex;
+  min-height: 22px;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
+  margin-bottom: 8px;
 }
-.t-feedback-head > div {
+.t-feedback-title {
+  display: flex;
   min-width: 0;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
 }
-.t-feedback-head h3 {
+.t-feedback-title > svg {
+  flex: none;
+  color: var(--muted);
+}
+/* 与「提交附件」「学生说明」的 h3 同一档：13px、600、ink-soft */
+.t-feedback-title h3 {
   margin: 0;
+  color: var(--ink-soft);
   font-family: var(--font-sans);
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 600;
 }
-.t-feedback textarea {
-  width: 100%;
-  min-height: 112px;
-  max-height: 320px;
-  margin-top: 12px;
-  padding: 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  outline: 0;
-  background: var(--raised);
-  color: var(--ink);
-  font: 13px/1.7 var(--font-sans);
-  resize: vertical;
-  caret-color: var(--accent);
+/* 有未发送的改动时才出现的状态字；与右侧的“已记录”互斥。 */
+.t-feedback-status {
+  display: inline-flex;
+  height: 20px;
+  align-items: center;
+  margin-left: 2px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--tint-amber-mark) 10%, var(--memo-paper));
+  color: var(--tint-amber-fg);
+  font-size: 11px;
+  font-weight: 500;
+  animation: t-feedback-status-in 150ms var(--ease-s);
+}
+@keyframes t-feedback-status-in {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 1; transform: none; }
+}
+.t-feedback-sheet {
+  border: 1px solid var(--memo-edge);
+  border-radius: 12px;
+  background: var(--memo-paper);
+  box-shadow: var(--panel-shadow);
   transition: border-color 150ms var(--ease-s), box-shadow 150ms var(--ease-s);
 }
+.t-feedback-sheet:hover:not(:focus-within) {
+  border-color: var(--memo-edge-hover);
+}
+/* 纸上不加焦点光效：纸色本身就是落笔的地方，聚焦只由光标指示，
+   描边保持纸的边缘，不随焦点变色。 */
+.t-feedback textarea {
+  display: block;
+  width: 100%;
+  /* 高度永远落在格线上：14 + 26n + 22 = 36 + 26n，撕口正好是下一条格线 */
+  min-height: 88px;
+  max-height: 322px;
+  padding: 14px 16px 22px;
+  border: 0;
+  outline: 0;
+  border-radius: 11px 11px 0 0;
+  background-color: transparent;
+  background-image:
+    linear-gradient(to bottom, var(--memo-paper) 0 13px, transparent 13px),
+    var(--memo-dash);
+  background-size: 100% 100%, 6px 26px;
+  background-position: 0 0, 0 11px;
+  background-attachment: scroll, local;
+  background-repeat: no-repeat, repeat;
+  color: var(--ink);
+  font: 15px/26px var(--font-sans);
+  resize: none;
+  caret-color: var(--accent);
+  overflow-y: hidden;
+}
 .t-feedback textarea::placeholder {
-  color: var(--muted);
+  color: var(--memo-muted);
   opacity: 1;
 }
-.t-feedback textarea:focus {
-  border-color: var(--accent);
-  box-shadow: var(--focus-glow);
-}
+/* 工具条是纸的一部分：不做底色分区，只用一条撕纸虚线隔开，工具落回纸面。
+   撕口自己画而不是 border：原生 1px dashed 的空隙固定 2px，跟纸上的 3px 空隙对不上。 */
 .t-feedback-footer {
-  justify-content: space-between;
+  display: flex;
+  align-items: center;
   gap: 16px;
-  margin-top: 10px;
-}
-.t-feedback-hint {
-  color: var(--muted);
-  font-size: 11px;
-}
-.t-actions {
-  flex: none;
-  margin-left: auto;
-  gap: 8px;
-}
-.t-send-icon {
-  display: inline-flex;
-  flex: none;
+  min-height: 52px;
+  padding: 9px 10px 8px 16px;
+  border-radius: 0 0 11px 11px;
+  background-color: transparent;
+  background-image: var(--memo-perf-dash);
+  background-repeat: repeat-x;
+  background-size: 6px 1px;
+  background-position: 0 0;
 }
 .t-revision-control {
   display: inline-flex;
-  align-items: center;
-  gap: 1px;
   flex: none;
   height: 32px;
+  align-items: center;
+  gap: 1px;
   padding: 0 10px;
   border: 1px dashed var(--line-strong);
   border-radius: 8px;
   background: var(--raised);
+  transition: border-color 150ms var(--ease-s), background-color 150ms var(--ease-s);
+}
+.t-revision-control:hover:not(:has(input:disabled)) {
+  border-color: var(--muted);
 }
 .t-revision-control.is-checked {
   border-style: solid;
@@ -2803,14 +3569,15 @@ small.t-pulse-counts {
 }
 .t-revision-check-box {
   display: grid;
-  place-items: center;
-  flex: none;
   width: 16px;
   height: 16px;
+  flex: none;
+  place-items: center;
   border: 1px solid var(--muted);
   border-radius: 4px;
-  color: var(--on-primary);
   background: var(--raised);
+  color: var(--on-primary);
+  transition: border-color 150ms var(--ease-s), background-color 150ms var(--ease-s);
 }
 .t-revision-check input:checked + .t-revision-check-box {
   border-color: var(--accent-deep);
@@ -2819,6 +3586,12 @@ small.t-pulse-counts {
 .t-revision-check input:focus-visible + .t-revision-check-box {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+}
+.t-feedback-sheet.is-locked .t-revision-control {
+  opacity: 0.55;
+}
+.t-feedback-sheet.is-locked .t-revision-check {
+  cursor: default;
 }
 .t-feedback-tip {
   position: relative;
@@ -2838,7 +3611,7 @@ small.t-pulse-counts {
 .t-feedback-tip::after {
   content: attr(data-tip);
   position: absolute;
-  right: 0;
+  right: -4px;
   bottom: calc(100% + 8px);
   z-index: 40;
   width: max-content;
@@ -2858,47 +3631,152 @@ small.t-pulse-counts {
   transform: translateY(4px) scale(0.96);
   transform-origin: right bottom;
   transition:
-    opacity 150ms cubic-bezier(0.3, 1, 0.35, 1),
-    transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
+    opacity 150ms var(--ease-s),
+    transform 240ms var(--ease-b);
 }
 .t-feedback-tip:hover::after,
 .t-feedback-tip:focus-visible::after {
   opacity: 1;
   transform: none;
 }
-.t-actions button:hover:not(:disabled) {
-  filter: brightness(0.96);
+.t-feedback-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
 }
-.t-actions button:focus-visible {
+/* 快捷键提示只在有草稿时出现，正好是它能用的时刻。 */
+.t-send-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--memo-muted);
+  font-size: 11px;
+  animation: t-send-keys-in 150ms var(--ease-s);
+}
+.t-send-keys kbd {
+  display: inline-grid;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 4px;
+  place-items: center;
+  border-radius: 4px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--memo-edge);
+  color: var(--memo-muted);
+  font: 500 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+@keyframes t-send-keys-in {
+  from { opacity: 0; transform: translateX(4px); }
+  to { opacity: 1; transform: none; }
+}
+.t-send-btn {
+  min-width: 104px;
+  height: 32px;
+  padding: 0 14px;
+  transition:
+    background-color 150ms var(--ease-s),
+    color 150ms var(--ease-s),
+    transform 120ms var(--ease-s),
+    box-shadow 150ms var(--ease-s);
+}
+.t-send-btn:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+.t-send-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.t-send-btn:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
-.t-actions button:disabled {
-  cursor: default;
-  filter: none;
+.t-send-btn:disabled {
+  background: color-mix(in srgb, var(--ink) 6%, var(--memo-paper));
+  color: var(--memo-muted);
+  box-shadow: inset 0 0 0 1px var(--memo-edge);
   opacity: 1;
 }
-.t-actions .primary:disabled,
-.t-actions .outline:disabled {
-  background: var(--chip-bg);
-  color: var(--muted);
+:root[data-theme='dark'] .t-send-btn:disabled {
+  background: color-mix(in srgb, var(--ink) 9%, var(--memo-paper));
 }
-.t-actions .primary:disabled:hover,
-.t-actions .outline:disabled:hover {
-  filter: none;
-}
-.t-actions .primary.is-sending:disabled {
+/* 发送中的回执由既有的 sendFlash 驱动，不额外占用状态机。 */
+.t-send-btn.is-sending:disabled {
   background: var(--primary);
   color: var(--on-primary);
+  box-shadow: none;
+  opacity: 1;
+}
+.t-send-label {
+  display: grid;
+  align-items: center;
+}
+.t-send-label-idle,
+.t-send-label-done {
+  grid-area: 1 / 1;
+  transition: opacity 150ms var(--ease-s), transform 150ms var(--ease-s);
+}
+.t-send-label-done {
+  opacity: 0;
+  transform: translateY(6px);
+}
+.t-send-btn.is-sending .t-send-label-idle {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+.t-send-btn.is-sending .t-send-label-done {
+  opacity: 1;
+  transform: none;
+}
+.t-send-icon {
+  display: inline-flex;
+  flex: none;
 }
 .t-saved {
   display: inline-flex;
+  flex: none;
+  height: 22px;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--tint-green-bg);
   color: var(--tint-green-fg);
+  box-shadow: inset 0 0 0 1px var(--tint-green-line);
   font-size: 12px;
+  font-weight: 500;
   white-space: nowrap;
+  animation: t-saved-in 240ms var(--ease-b);
 }
+@keyframes t-saved-in {
+  from { opacity: 0; transform: scale(0.92); }
+  to { opacity: 1; transform: none; }
+}
+@media (max-width: 560px) {
+  .t-feedback-footer {
+    flex-wrap: wrap;
+    gap: 8px 10px;
+  }
+  .t-send-keys {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-feedback-sheet,
+  .t-revision-control,
+  .t-revision-check-box,
+  .t-send-label-idle,
+  .t-send-label-done,
+  .t-feedback-tip {
+    transition: none;
+  }
+  .t-feedback-status,
+  .t-send-keys,
+  .t-saved {
+    animation: none;
+  }
+}
+
 .t-preview-note {
   display: flex;
   align-items: flex-start;
@@ -2955,13 +3833,6 @@ small.t-pulse-counts {
   }
   .t-facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .t-feedback-footer {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .t-feedback-footer .t-actions {
-    align-self: flex-end;
   }
 }
 @media (max-width: 680px) {
@@ -3263,12 +4134,12 @@ small.t-pulse-counts {
   font-variant-numeric: tabular-nums;
 }
 .t-project-filters > button:focus-visible,
-.t-project-search button:focus-visible,
+.t-list-search button:focus-visible,
 .t-project-main:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
-.t-project-search {
+.t-list-search {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3281,15 +4152,15 @@ small.t-pulse-counts {
   color: var(--muted);
   transition: border-color 150ms var(--ease-s), box-shadow 150ms var(--ease-s);
 }
-.t-project-search:focus-within {
+.t-list-search:focus-within {
   border-color: var(--accent);
   box-shadow: var(--focus-glow);
   color: var(--accent-deep);
 }
-.t-project-search > svg {
+.t-list-search > svg {
   flex: none;
 }
-.t-project-search input {
+.t-list-search input {
   width: 100%;
   min-width: 0;
   border: 0;
@@ -3299,11 +4170,11 @@ small.t-pulse-counts {
   font-size: 13px;
   caret-color: var(--accent);
 }
-.t-project-search input::placeholder {
+.t-list-search input::placeholder {
   color: var(--muted);
   opacity: 1;
 }
-.t-project-search button {
+.t-list-search button {
   display: grid;
   place-items: center;
   flex: none;
@@ -3312,7 +4183,7 @@ small.t-pulse-counts {
   border-radius: 6px;
   color: var(--muted);
 }
-.t-project-search button:hover {
+.t-list-search button:hover {
   background: var(--hover-bg);
   color: var(--ink);
 }
@@ -3979,7 +4850,7 @@ button.t-project-main {
   .t-project-tools {
     width: 100%;
   }
-  .t-project-search {
+  .t-list-search {
     width: auto;
     min-width: 0;
     flex: 1;

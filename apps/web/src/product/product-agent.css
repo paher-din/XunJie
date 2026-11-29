@@ -5,7 +5,7 @@
 .product-agent-settings-link { color: var(--accent-deep); margin-left: 6px; text-decoration: underline; text-underline-offset: 3px; }
 .product-agent-pending { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .product-agent-pending p { flex: 1 1 100%; }
-.product-agent .chat-composer { flex: none; }
+.product-agent .chat-composer { flex: none; padding-bottom: 15px; }
 .product-agent .prompt-actions { margin-left: auto; }
 .product-model-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .product-model-feedback { color: var(--muted); font-size: 12px; line-height: 1.5; }

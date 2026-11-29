@@ -18,6 +18,29 @@ export type WorkspaceMaterialScope = z.infer<typeof workspaceMaterialScopeSchema
 export type MaterialScopeInput = MaterialScope | string;
 
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
+export const sessionMessageMaterialSchema = z.strictObject({
+  kind: z.enum(['pdf', 'personal-material']), scope: sessionMaterialScopeSchema,
+  objectId: z.uuid(), requestId: z.uuid(), version: z.union([z.number().int().positive(), sha256]), sha256,
+});
+const attachmentNameSchema = z.string().min(1).max(240);
+export const sessionMessageAttachmentNamesSchema = z.array(z.strictObject({
+  requestId: z.uuid(), name: attachmentNameSchema,
+})).max(64);
+export const conversationAttachmentNamesSchema = z.array(attachmentNameSchema).max(64);
+
+/** Display labels refer only to the material references submitted with this exact input. */
+export function sessionMessageAttachmentNames(context: Record<string, unknown>, sessionId: string): string[] {
+  const labels = sessionMessageAttachmentNamesSchema.safeParse(context.attachmentNames).data;
+  if (!labels?.length || !Array.isArray(context.materials)) return [];
+  const names = new Map(labels.map(label => [label.requestId, label.name]));
+  return context.materials.slice(0, 64).flatMap(raw => {
+    const material = sessionMessageMaterialSchema.safeParse(raw).data;
+    if (material?.scope.sessionId !== sessionId) return [];
+    const name = names.get(material.requestId);
+    names.delete(material.requestId);
+    return name ? [name] : [];
+  });
+}
 export const adoptSessionMaterialSchema = z.discriminatedUnion('kind', [
   z.object({ requestId: z.uuid(), kind: z.literal('personal-material'), materialId: z.uuid(),
     source: z.object({ scope: materialScopeSchema, materialId: z.uuid(), version: z.number().int().positive(), sha256 }).strict() }).strict(),

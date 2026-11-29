@@ -30,9 +30,9 @@ import { loadTeacherCatalog } from '../teacher-space/data'
 import { clearTeacherCache } from '../teacher-space/teacher-cache'
 import { Toaster, toast, useToastFeedback } from '@xunjie/ui/feedback'
 import { SettingsStatus, TextInput } from '@xunjie/ui/settings'
+import { SettingsSkeleton } from '../components/settings/SettingsSkeleton'
 import { createBrowserRouter, RouterProvider, useBlocker, useLocation, useNavigate } from 'react-router-dom'
 import { LearningReadCache } from './learning-read-cache'
-import { skillCatalogCacheKey, skillCatalogSchema } from './skills'
 import { learningSubjectRequest } from './learningTransport'
 import { useAgentSessionHistory } from './useAgentSession'
 import { AgentSessionsClient, SessionOutbox } from './agent-sessions'
@@ -303,6 +303,12 @@ function LearningView() {
   const pendingStatus = useRef(new Set<string>())
   const currentView = useRef({ context, key, opened })
   currentView.current = { context, key, opened }
+  useEffect(() => {
+    if (typeof window.requestIdleCallback !== 'function') return
+    // Warm the settings module while the app is idle. Opening 设置 should not wait for a chunk.
+    const handle = window.requestIdleCallback(() => { void loadModelSettings().catch(() => {}) }, { timeout: 3000 })
+    return () => window.cancelIdleCallback(handle)
+  }, [])
   useEffect(() => {
     if (!context || context.profile === 'school') return
     const params = new URLSearchParams(location.search)
@@ -985,6 +991,8 @@ function LearningView() {
   }
 
   const schoolIdentities = context?.identities.filter(item => item.identity.kind === 'school') ?? []
+  const menuSchool = schoolIdentities.find(item => item.key === context?.account?.key)
+    ?? (schoolIdentities.length === 1 ? schoolIdentities[0] : undefined)
   function openSchoolForm(section: HTMLElement | null) {
     setError(''); setSchoolFormOpen(true)
     requestAnimationFrame(() => section?.querySelector<HTMLInputElement>('.product-school-connect-form input')?.focus())
@@ -1155,10 +1163,10 @@ function LearningView() {
   }
   const openSettings = (tab: ProductSettingsTab | 'school' = 'account') => void action(async () => {
     void loadModelSettings().catch(() => {})
-    // Warm the personal skill catalog so the Agent pane opens from cache instead of a cold read.
-    if (context && identity) void readCache.read(key, skillCatalogCacheKey(context.clientNamespace, identity),
-      () => learningSubjectRequest(identity, key, context.clientNamespace, 'skills').then(value => skillCatalogSchema.parse(value)),
-      { maxAgeMs: 0 }).catch(() => {})
+    // Open settings means both personal tabs are likely next; warm their reads in parallel.
+    if (context && identity) void import('./personal-settings-prefetch').then(({ prefetchPersonalSettings }) =>
+      prefetchPersonalSettings({ identity, spaceKey: key, namespace: context.clientNamespace, cache: readCache }))
+      .catch(() => {})
     await protectActivity()
     const params = new URLSearchParams(currentSearch.current); params.set('settings', tab)
     const search = params.toString()
@@ -1174,6 +1182,8 @@ function LearningView() {
     navigate({ pathname: route.pathname, search })
   }
   const selectSettingsTab = (tab: ProductSettingsTab) => {
+    // A tab-only switch bypasses openSettings; keep the personal pane warm here too.
+    if (tab === 'agent' || tab === 'models') void loadModelSettings().catch(() => {})
     const params = new URLSearchParams(currentSearch.current); params.set('settings', tab)
     const search = params.toString()
     approvedSearch.current = search ? '?' + search : ''
@@ -1263,6 +1273,12 @@ function LearningView() {
     onRestoreSession={() => void action(async generation => { await refreshContext(undefined, generation) })} />
 
   return <HomeNavigationProvider scope={homeScope}><ProductShell immersive={!modelsOpen && (opened ? !conversationOpen : !!routeActivityId && !agentOpen)} accountName={accountName}
+    onUnbindSchool={menuSchool ? () => {
+      disconnectTrigger.current = null
+      disconnectSection.current = null
+      setDisconnectError('')
+      setDisconnectTarget({ key: menuSchool.key, name: context?.account?.schoolName ?? menuSchool.identity.name })
+    } : undefined}
     active={modelsOpen ? 'settings' : agentOpen ? 'agent' : 'home'}
     onHome={goHome} onAgent={openAgent} onSettings={() => openSettings()} onProfile={() => setProfileOpen(true)}
     onAgentIntent={prepareAgent}
@@ -1298,7 +1314,7 @@ function LearningView() {
       schoolName={context?.account?.schoolName} isLocal={!!context && !context.account}
       schoolControls={schoolControls ?? (error ? <button type="button" className="outline" onClick={() => void action(async generation => { await refreshContext(undefined, generation) })}>重新连接</button> : null)}
       modelSettings={context && identity ? <SettingsFailureBoundary key={context.clientNamespace + key + identity.principalId} onBack={closeModels}>
-        <Suspense fallback={<SettingsStatus tone="loading" title="正在读取个人设置" />}><PersonalModelSettings
+        <Suspense fallback={<SettingsSkeleton variant={settingsTab === 'models' ? 'models' : 'agent'} />}><PersonalModelSettings
         identity={identity} spaceKey={key} namespace={context.clientNamespace} selection={modelSelection}
         readOnly={context.readOnly} activityId={opened?.activityId} courseId={opened?.course?.courseId} cache={readCache} /></Suspense>
       </SettingsFailureBoundary> : null} />}

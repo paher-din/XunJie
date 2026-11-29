@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 
 /** 刻度行距上限（px）：与 app.css `.msg-rail-tick` 的内联 height 一致。 */
 const ITEM_H_MAX = 14
@@ -6,7 +6,11 @@ const ITEM_H_MAX = 14
 const ITEM_H_MIN = 5
 /** 贴近顶 / 底多少像素算首 / 末条（px）。 */
 const EDGE_PX = 56
-/** 放大镜阶梯：锚条（指针下那条；无指针时为滚动位置那条）满长，两侧逐级收短（对照 beUI Message Scroller）。 */
+/** 导轨上下留边（px）：与 app.css `.msg-rail` 的兜底值一致。 */
+const RAIL_INSET = 12
+/** 无指针时的统一刻度长：所有消息一样短、右缘齐平，仅当前条用黑色标出。 */
+const IDLE_SCALE = 0.4
+/** 放大镜阶梯：指针下那条满长，两侧逐级收短（对照 beUI Message Scroller）。 */
 const SCALES = [1, 0.68, 0.44, 0.25]
 /** 预览卡高度与上下安全边（px）：与 app.css `.msg-rail-card` 一致，用于纵向夹取。 */
 const CARD_H = 80
@@ -24,8 +28,8 @@ interface RailState {
 
 /**
  * 消息导航导轨（2026-10-11 用户指定，对照 beUI Message Scroller，落在对话流左侧）：
- * 一条消息一枚刻度，指针悬停满长、邻条按 0.68 / 0.44 / 0.25 逐级收短（放大镜）；
- * 无指针时锚条落在滚动位置那条上（同样满长、两侧逐级收短），不悬停也看得出读到哪。
+ * 一条消息一枚刻度；无指针时全部短齐平，只有当前条以深色标出读到哪；
+ * 指针悬停才展开放大镜：指针下满长，邻条按 0.68 / 0.44 / 0.25 逐级收短。
  * 悬停 / 聚焦出预览卡（本条摘要 + 对侧回复摘要），点击跳到该条；会话没超出一屏整条收隐身。
  * 滚动位置所在条随滚动更新（贴顶 / 贴底吸首末条，中间取视口中心最近）。
  * 刻度取自渲染结果（.chat-message 与 .turn-body / .bubble），流式追加、卡片挂载都自动跟上，
@@ -46,6 +50,26 @@ export function MessageRail({
   const [hover, setHover] = useState<number | null>(null)
   const [focus, setFocus] = useState<number | null>(null)
   const [active, setActive] = useState(-1)
+
+  /**
+   * 整列导轨的中轴压在侧栏拖动柄的轴心上（拖动柄整列居中于窗口，所以就是窗口中轴）。
+   * 输入区高度会变（多行草稿、附件、建议卡），对话视口跟着缩短；导轨要是只跟着视口走，
+   * 中心就会随输入区往上飘。这里按窗口算轴心，再把上下留边对半分，视口怎么变都不跑偏。
+   */
+  const alignRail = useCallback(() => {
+    const rail = railRef.current
+    if (!rail) return
+    const host = rail.offsetParent as HTMLElement | null
+    if (!host) return
+    const box = host.getBoundingClientRect()
+    if (!box.height) return
+    const axis = document.documentElement.clientHeight / 2 - box.top
+    const half = Math.max(0, Math.min(axis - RAIL_INSET, box.height - RAIL_INSET - axis))
+    rail.style.top = `${Math.round(axis - half)}px`
+    rail.style.bottom = `${Math.round(box.height - axis - half)}px`
+  }, [])
+
+  useLayoutEffect(() => { alignRail() }, [alignRail])
 
   const sync = useCallback(() => {
     const scroller = scrollerRef.current
@@ -109,6 +133,7 @@ export function MessageRail({
       if (frame) return
       frame = requestAnimationFrame(() => {
         frame = 0
+        alignRail()
         sync()
         updateActive()
       })
@@ -116,17 +141,20 @@ export function MessageRail({
     schedule()
     const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
     resizeObserver?.observe(scroller)
+    resizeObserver?.observe(railRef.current?.offsetParent ?? scroller)
     if (content) resizeObserver?.observe(content)
     const mutationObserver = typeof MutationObserver === 'undefined' ? null : new MutationObserver(schedule)
     mutationObserver?.observe(scroller, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] })
     scroller.addEventListener('scroll', schedule, { passive: true })
+    window.addEventListener('resize', schedule)
     return () => {
       if (frame) cancelAnimationFrame(frame)
       resizeObserver?.disconnect()
       mutationObserver?.disconnect()
       scroller.removeEventListener('scroll', schedule)
+      window.removeEventListener('resize', schedule)
     }
-  }, [scrollerRef, sync, updateActive])
+  }, [scrollerRef, alignRail, sync, updateActive])
 
   const jump = (index: number) => {
     const el = state.els[index]
@@ -136,7 +164,7 @@ export function MessageRail({
   }
 
   const displayed = hover ?? focus
-  // 放大镜的锚：指针 / 焦点优先，空手时落在滚动位置那条（对照 beUI 的 highlightActive）
+  // 放大镜只在指针 / 焦点落上来时展开；空手时所有刻度等高，当前条靠颜色（.lit）定位
   const anchor = displayed ?? (active >= 0 ? active : null)
   const shown = displayed === null ? undefined : state.els[displayed]
   const count = state.els.length
@@ -172,7 +200,10 @@ export function MessageRail({
               onBlur={() => setFocus(null)}
               onClick={() => jump(i)}
             >
-              <i style={{ '--s': scaleAt(i, anchor) } as CSSProperties} aria-hidden="true" />
+              <i
+                style={{ '--s': displayed === null ? IDLE_SCALE : scaleAt(i, anchor) } as CSSProperties}
+                aria-hidden="true"
+              />
             </button>
           )
         })}
@@ -189,9 +220,9 @@ export function MessageRail({
   )
 }
 
-/** 到锚条的距离查阶梯：锚条满长，两侧按 1 / 0.68 / 0.44 / 0.25 递减；无锚（空会话）一律最短。 */
+/** 到锚条的距离查阶梯：锚条满长，两侧按 1 / 0.68 / 0.44 / 0.25 递减；无锚时取静止态长度。 */
 function scaleAt(index: number, anchor: number | null) {
-  if (anchor === null) return SCALES[SCALES.length - 1]
+  if (anchor === null) return IDLE_SCALE
   return SCALES[Math.min(Math.abs(index - anchor), SCALES.length - 1)]
 }
 

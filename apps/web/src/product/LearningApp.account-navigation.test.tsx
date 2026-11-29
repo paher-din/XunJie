@@ -400,3 +400,14 @@ it('unbinds before rebinding, keeps local data, and restores the same account co
   expect(host.querySelector('[data-testid="workspace"]')?.textContent).toBe('学校任务')
   expect(new URLSearchParams(location.search).get('space')).toBe('school:reconnected')
 })
+
+it('unbinds the school from the account menu after confirmation', async () => {
+  await mount()
+  await clickSelector('.account-pill')
+  expect([...host.querySelectorAll('.account-menu button')].map(item => item.textContent?.trim())).toContain('解绑学校')
+  await click('解绑学校')
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('断开后，将无法在此访问')
+  await click('确认断开')
+  expect(accountLabel()).toBe('本地学习空间')
+  expect(connected).toBe(false)
+})

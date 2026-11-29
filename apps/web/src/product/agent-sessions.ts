@@ -143,7 +143,7 @@ export class SessionOutbox {
     this.freshStartId = value.create.requestId
     return value
   }
-  async deliverStart(value = this.start()) {
+  async deliverStart(value = this.start(), accepted?: () => Promise<void>) {
     if (!value) throw fail('missing', '没有待发送的首问。')
     const fresh = this.freshStartId === value.create.requestId
     this.freshStartId = undefined
@@ -158,13 +158,22 @@ export class SessionOutbox {
       if (canonical(original.input) !== canonical(value.input)) throw fail('identity-conflict', '原请求已绑定其他内容，不能替换后重发。')
       return { session, receipt: original.receipt }
     }
-    const result = (fresh ? null : await recover()) ?? await this.client.startSession(value.create, value.input)
+    let result = fresh ? null : await recover()
+    if (!result) {
+      try { result = await this.client.startSession(value.create, value.input) }
+      catch (cause) {
+        if (cause instanceof AgentSessionRequestError && cause.rejected) throw cause
+        result = await recover().catch(() => null)
+        if (!result) throw cause
+      }
+    }
     if (!fresh) {
       // Older builds also stored the first input in the per-session queue.
       const saved = this.pending(value.input.sessionId)
       if (saved.some(input => input.requestId === value.input.requestId))
         this.storage.setItem(this.key + '.' + value.input.sessionId, JSON.stringify(saved.filter(input => input.requestId !== value.input.requestId)))
     }
+    await accepted?.()
     this.discardStart(value.input.requestId)
     return result
   }
@@ -172,20 +181,31 @@ export class SessionOutbox {
     if (this.start()?.input.requestId === requestId) this.storage.removeItem(this.key + '.first')
   }
   pending(sessionId: string): AgentInput[] { return z.array(agentInputSchema).parse(JSON.parse(this.storage.getItem(this.key + '.' + sessionId) ?? '[]')) }
-  async send(value: AgentInput) {
+  async send(value: AgentInput, accepted?: (input: AgentInput, inputId: string) => Promise<void> | void) {
     const input = agentInputSchema.parse(value), key = this.key + '.' + input.sessionId
     const saved = this.pending(input.sessionId), prior = saved.find(item => item.requestId === input.requestId)
     if (prior && canonical(prior) !== canonical(input)) throw fail('identity-conflict', '待发请求不能改换内容。')
     if (!prior) this.storage.setItem(key, JSON.stringify([...saved, input]))
     const clear = () => this.storage.setItem(key, JSON.stringify(this.pending(input.sessionId).filter(item => item.requestId !== input.requestId)))
-    try {
-      const receipt = await this.client.send(input, !!prior)
+    const accept = async (receipt: Awaited<ReturnType<AgentSessionsClient['send']>>) => {
+      await accepted?.(input, receipt.inputId)
       clear()
       return receipt
-    } catch (cause) {
-      if (this.client.subject.teacherCourseId && cause instanceof AgentSessionRequestError && cause.rejected) clear()
+    }
+    let receipt: Awaited<ReturnType<AgentSessionsClient['send']>>
+    try { receipt = await this.client.send(input, !!prior) }
+    catch (cause) {
+      if (cause instanceof AgentSessionRequestError && cause.rejected) {
+        clear()
+        throw cause
+      }
+      const accepted = await this.client.original(input.sessionId, input.requestId).catch(() => null)
+      if (accepted && canonical(accepted.input) === canonical(input)) {
+        return accept(accepted.receipt)
+      }
       throw cause
     }
+    return accept(receipt)
   }
 }
 export function mergeAgentConversation(previous: AgentConversation | null, next: AgentConversation): AgentConversation {

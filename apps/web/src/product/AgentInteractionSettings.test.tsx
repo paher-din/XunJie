@@ -45,7 +45,9 @@ it('covers loading, read-only and unreadable interaction settings', async () => 
     await act(async () => root.render(<AgentInteractionSettings controller={{
       settings: null, loading: true, writable: true, busy: false, error: '', save: vi.fn(), reload,
     } as unknown as AgentInteractionController} />))
-    expect(host.textContent).toContain('正在读取发送方式')
+    expect(host.textContent).not.toContain('正在读取发送方式')
+    expect(host.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe('正在读取发送方式')
+    expect(host.querySelector('.settings-skeleton--interaction')).not.toBeNull()
     expect(host.querySelectorAll('[role="radio"]')).toHaveLength(0)
 
     await act(async () => root.render(<AgentInteractionSettings controller={{

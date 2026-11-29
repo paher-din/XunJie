@@ -6,6 +6,7 @@ import { useToastFeedback } from '@xunjie/ui/feedback'
 import type { ModelTestRun } from './useModelConfigurationTests'
 import { captureModelSettingsOrder, inIdOrder, type ModelSettingsOrder } from './modelOrdering'
 import { useSupplierChecks, type TestSupplierConnection } from './useSupplierChecks'
+import { SettingsSkeleton } from './SettingsSkeleton'
 
 type SchoolModel = { kind: 'school'; connection: ModelConnection; policy: ModelCheckPolicy }
 type ModelTestState = { disabled: boolean; reason: string }
@@ -51,7 +52,7 @@ export function ModelTab({ providers, order, schoolModels = [], onSchoolCheck, a
     <div className="st-section" aria-busy={loading || retrying || undefined}>
       <div className="product-model-settings-stack">
       {readOnly && <SettingsStatus tone="neutral" title="当前学习空间为只读" />}
-      {loading && !hasConfiguration && <SettingsStatus tone="loading" title="正在读取模型配置" />}
+      {loading && !hasConfiguration && <SettingsSkeleton variant="models" label="正在读取模型配置" />}
       {recoveryError && <SettingsStatus tone="error"
         title={hasConfiguration ? '模型配置可能不是最新' : '模型配置暂时无法读取'}
         description={recoveryError}
