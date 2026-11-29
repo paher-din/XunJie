@@ -1664,8 +1664,14 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     return localForward(connection, route, body, learning);
   }
   async function teacherCatalog(identity: SpaceIdentity) {
-    return courseCatalogSchema.parse(await call(await identityConnection(identity, false), 'manage/course-catalog',
-      { scope: 'teacher-agent' }, true));
+    const connection = await identityConnection(identity, false);
+    // 教师目录的 scope 是较新的学校接口；学校侧尚未升级时会以 invalid 拒绝，退回旧请求体继续读取。
+    try {
+      return courseCatalogSchema.parse(await call(connection, 'manage/course-catalog', { scope: 'teacher-agent' }, true));
+    } catch (error) {
+      if (!(error instanceof StorageError) || error.code !== 'invalid') throw error;
+      return courseCatalogSchema.parse(await call(connection, 'manage/course-catalog', {}, true));
+    }
   }
   async function teacherDesign(identity: SpaceIdentity, courseId: string, command: unknown) {
     return call(await identityConnection(identity, false), 'manage/teacher-task-design', { courseId, command }, true);
