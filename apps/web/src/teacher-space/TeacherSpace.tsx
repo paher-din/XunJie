@@ -1201,6 +1201,8 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
   const [selectedId, setSelectedId] = useState<string | undefined>(() => initialVisible[0]?.submissionId)
   const [drafts, setDrafts] = useState<Record<string, string>>(() => Object.fromEntries(scoped.map(item => [item.submissionId, item.feedback])))
   const [revisionChecks, setRevisionChecks] = useState<Record<string, boolean>>({})
+  /** 审阅对象默认是学生最新一份；从这里可以回到同一位学生更早的提交。 */
+  const [versionPicks, setVersionPicks] = useState<Record<string, number>>({})
   const [saved, setSaved] = useState<{ id: string; message: string } | null>(null)
   const [sendMotion, setSendMotion] = useState(0)
   const [sendLocked, setSendLocked] = useState(false)
@@ -1237,12 +1239,17 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
       timeLabel: timeText(item.submittedAt),
       note: item.note,
     }))
+  const versionTotal = selected?.history.length ?? 1
+  const reviewVersion = selected ? Math.min(versionPicks[selected.submissionId] ?? selected.version, selected.version) : 0
+  const reviewEntry = selected?.history.find(item => item.version === reviewVersion)
+  const reviewNote = reviewEntry?.note ?? selected?.note ?? ''
+  const reviewAt = reviewEntry?.submittedAt ?? selected?.submittedAt ?? ''
   const selectedKinds = selected ? artifactKinds(selected.artifacts) : []
-  const selectedClock = clockHands(selected?.submittedAt ?? '')
+  const selectedClock = clockHands(reviewAt)
   const segmentedProgress = !!selected && selected.progress.total > 0 && selected.progress.total <= 8
   const feedback = selected ? drafts[selected.submissionId] ?? selected.feedback : ''
   const draftChanged = !!selected && !!feedback.trim() && feedback !== selected.feedback
-  const noteQuoted = !!selected?.note.trim() && feedback.includes(studentNoteQuote(selected.note))
+  const noteQuoted = !!reviewNote.trim() && feedback.includes(studentNoteQuote(reviewNote))
   const revisionChecked = selected ? !!revisionChecks[selected.submissionId] : false
   const primaryState: SubmissionState | null = selected
     ? revisionChecked ? 'feedback' : selected.state === 'revised' ? 'done' : selected.state === 'done' ? 'done' : 'feedback'
@@ -1252,6 +1259,10 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
     || (!revisionChecked && (selected.state === 'feedback' || selected.state === 'done') && feedback === selected.feedback)
   const detailMotionClass = sendPhase === 'idle' ? '' : sendPhase === 'leaving' ? ' is-send-leaving' : ' is-send-entering'
   // 把学生说明带回反馈框：老师说“关于你写的……”，比另起一段更自然。
+  const pickVersion = (version: number) => {
+    if (!selected || version < 1 || version > versionTotal) return
+    setVersionPicks(current => ({ ...current, [selected.submissionId]: version }))
+  }
   const quoteNoteIntoFeedback = (note: string) => {
     if (!selected || sendLocked) return
     const text = note.trim()
@@ -1583,14 +1594,20 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
             } as CSSProperties}>
               <Icon name="clock" size={18} />
             </span>
-            <span className="t-fact-value">{dateText(selected.submittedAt)}</span>
-            <span className="t-fact-note">{clockText(selected.submittedAt)}</span>
+            <span className="t-fact-value">{dateText(reviewAt)}</span>
+            <span className="t-fact-note">{clockText(reviewAt)}</span>
           </div>
-          <div className="t-fact">
+          <div className="t-fact t-fact--version">
             <span className="t-fact-label">提交版本</span>
             <span className="t-fact-icon t-fact-icon--version" aria-hidden="true"><Icon name="layers" size={18} /></span>
-            <span className="t-fact-value">第 {selected.version} 次提交</span>
-            <span className="t-fact-note">共 {selected.version} 次</span>
+            <span className="t-fact-value">
+              {versionTotal > 1 && <button type="button" className="t-fact-step" aria-label="查看这位学生上一次提交"
+                disabled={reviewVersion <= 1} onClick={() => pickVersion(reviewVersion - 1)}><Icon name="alt-arrow-left" size={13} /></button>}
+              <span>第 {reviewVersion} 次提交</span>
+              {versionTotal > 1 && <button type="button" className="t-fact-step" aria-label="查看这位学生下一次提交"
+                disabled={reviewVersion >= versionTotal} onClick={() => pickVersion(reviewVersion + 1)}><Icon name="alt-arrow-right" size={13} /></button>}
+            </span>
+            <span className="t-fact-note">共 {versionTotal} 次</span>
           </div>
           <div className="t-fact">
             <span className="t-fact-label">目标进度</span>
@@ -1636,8 +1653,8 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
         </div>
       </div>
       <div className="t-submission-content">
-        <StudentNote key={selected.submissionId} studentName={selected.studentName} note={selected.note}
-          timeline={noteTimeline} currentVersion={selected.version} quoted={noteQuoted} feedbackLocked={sendLocked}
+        <StudentNote key={selected.submissionId} studentName={selected.studentName} note={reviewNote}
+          timeline={noteTimeline} currentVersion={reviewVersion} quoted={noteQuoted} feedbackLocked={sendLocked}
           onQuote={quoteNoteIntoFeedback} />
         <section className="t-detail-section" id="t-submission-files-section" aria-labelledby="t-submission-files" tabIndex={-1}>
           <h3 id="t-submission-files"><Icon name="submission-paperclip" size={16} />提交附件<span>{selected.artifacts.length}</span></h3>

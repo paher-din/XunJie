@@ -2940,7 +2940,8 @@ small.t-pulse-counts {
 }
 /* ── 学生说明 ─────────────────────────────────────────────────────────────
    作者身份由上方封面承担，这里不再重复姓名与头像。说明纸是这一份提交的
-   原文；“全部提交”贴在正文左下方，展开后同一条线落到时间线末尾。 */
+   原文，左侧墨线只陪正文这一段，不跟着底栏一起往下走；“全部提交”贴在
+   正文左下方，展开后的时间线才有一条随条目向下延伸的线。 */
 .t-note h3 {
   margin-bottom: 10px;
 }
@@ -2983,28 +2984,32 @@ small.t-pulse-counts {
   transform: rotate(180deg);
 }
 .t-note-sheet {
-  position: relative;
   margin: 0;
-  padding: 16px 18px 12px 21px;
+  padding: 16px 18px 12px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: linear-gradient(180deg, var(--tint-blue-bg) 0%, var(--paper) 100%);
   box-shadow: var(--panel-shadow);
 }
-.t-note-sheet::before {
+/* 墨线跟着正文盒走，正文几行它就几行；展开时间线时不参与动画。 */
+.t-note-text {
+  position: relative;
+}
+.t-note-text::before {
   content: '';
   position: absolute;
-  top: 16px;
-  bottom: 12px;
-  left: 9px;
+  top: 1px;
+  bottom: 1px;
+  left: -9px;
   width: 2px;
   border-radius: 2px;
-  background: linear-gradient(180deg, var(--tint-blue-mark) 0%, var(--tint-blue-mark) 45%, var(--accent-line) 100%);
-  transform-origin: top;
-  animation: t-note-rail-in 350ms var(--ease-s);
+  background: linear-gradient(180deg, var(--tint-blue-mark) 0%, var(--tint-blue-mark) 55%, var(--accent-line) 100%);
 }
 .t-note-quote {
+  /* 和展开态当前卡同一量度：卡片给右上「当前」章留了 48px，
+     这里也让出来，展开/收起时正文不会重新折行，纸面高度也不会跳。 */
   max-width: 66ch;
+  padding-right: 48px;
   margin: 0;
   color: var(--ink);
   font-size: 15px;
@@ -3091,9 +3096,6 @@ small.t-pulse-counts {
 .t-note-sheet.is-empty .t-note-foot {
   margin: 4px 0 -2px;
 }
-.t-note-sheet.is-empty::before {
-  content: none;
-}
 .t-note-empty-icon {
   display: grid;
   width: 32px;
@@ -3119,62 +3121,104 @@ small.t-pulse-counts {
   font-size: 12px;
   line-height: 1.5;
 }
-/* 展开后的全部提交：一条按提交时间向下生长的时间线，当前这份是唯一有纸面的行。 */
+/* 展开后的全部提交：当前这份留在原处当锚点，更早的提交从它背后向上展开。
+   墨线从当前这份的正文一路往上接，卡片只被推着往下走，不自己动。 */
 .t-note-timeline {
   position: relative;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.t-note-timeline::before {
-  content: '';
-  position: absolute;
-  top: 22px;
+.t-note-tl-rise {
+  height: 0;
+  overflow: hidden;
+}
+/* 展开只在「打开」这一下：纸沿的渐变蒙版由 JS 随高度过渡一起装卸，
+   这里只排每条的字——按纸沿经过它的时刻，从纸下 6px 浮回原位。 */
+.t-note-tl-rise.is-opening.is-up .t-note-tl-item { --rise-from: 6px; }
+.t-note-tl-rise.is-opening.is-down .t-note-tl-item { --rise-from: -6px; }
+.t-note-tl-rise.is-opening .t-note-tl-item {
+  animation: t-note-tl-rise-in 170ms var(--ease-s) both;
+  animation-delay: var(--rise-delay, 0ms);
+}
+@keyframes t-note-tl-rise-in {
+  from { opacity: 0; transform: translateY(var(--rise-from, 6px)); }
+  to { opacity: 1; transform: none; }
+}
+.t-note-tl-rise-inner {
+  display: flex;
+  flex-direction: column;
+}
+.t-note-tl-rise.is-down .t-note-tl-item:first-child::before {
+  top: 0;
+}
+/* 更新的一次收在它自己的正文末尾，不往下拖一截空线。 */
+.t-note-tl-rise.is-down .t-note-tl-item:last-child::before {
   bottom: 12px;
-  left: 9px;
-  width: 2px;
-  border-radius: 2px;
-  background: linear-gradient(180deg, var(--tint-blue-mark) 0%, var(--tint-blue-mark) 45%, var(--accent-line) 100%);
-  transform-origin: top;
-  animation: t-note-line-in 500ms var(--ease-s) both;
 }
 .t-note-tl-item {
   position: relative;
-  animation: t-note-item-in 350ms var(--ease-s) both;
-  animation-delay: calc(var(--note-i) * 70ms);
+  flex: none;
+}
+.t-note-tl-item::before {
+  content: '';
+  position: absolute;
+  top: 22px;
+  bottom: -22px;
+  left: 10px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--tint-blue-mark);
+}
+.t-note-tl-item.is-current::before {
+  content: none;
 }
 .t-note-tl-dot {
   position: absolute;
+  z-index: 1;
   top: 22px;
-  left: 6px;
+  left: 7.5px;
   width: 7px;
   height: 7px;
   margin-top: -3.5px;
   border-radius: 50%;
   background: var(--paper);
   box-shadow: inset 0 0 0 1.5px var(--tint-blue-mark);
-  animation: t-note-dot-in 240ms var(--ease-b) both;
-  animation-delay: calc(var(--note-i) * 70ms + 40ms);
 }
 .t-note-tl-item.is-current .t-note-tl-dot {
-  left: 5.5px;
-  width: 9px;
-  height: 9px;
-  margin-top: -4.5px;
+  top: 30px;
+  left: 7px;
+  width: 8px;
+  height: 8px;
+  margin-top: -4px;
   background: var(--accent);
   box-shadow: none;
 }
 .t-note-tl-body {
   position: relative;
-  padding: 12px 0 12px 28px;
+  padding: 12px 0 12px 19px;
 }
 .t-note-tl-item.is-current .t-note-tl-body {
-  margin-left: 17px;
-  padding: 12px 18px 12px 10px;
+  padding: 16px 18px 12px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: linear-gradient(180deg, var(--tint-blue-bg) 0%, var(--paper) 100%);
   box-shadow: var(--panel-shadow);
+}
+/* 卡片里的墨线：从卡片上沿穿进正文，停在这段说明的最后一行。 */
+.t-note-tl-main {
+  position: relative;
+  display: flow-root;
+}
+.t-note-tl-main::before {
+  content: '';
+  position: absolute;
+  top: -17px;
+  bottom: 0;
+  left: -9px;
+  width: 2px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--tint-blue-mark) 0%, var(--tint-blue-mark) 55%, var(--accent-line) 100%);
 }
 .t-note-tl-meta {
   display: flex;
@@ -3193,10 +3237,12 @@ small.t-pulse-counts {
   font-variant-numeric: tabular-nums;
 }
 .t-note-tl-now {
+  position: absolute;
+  top: 0;
+  right: 0;
   display: inline-flex;
   height: 18px;
   align-items: center;
-  margin-left: auto;
   padding: 0 6px;
   border-radius: 4px;
   background: var(--accent-soft);
@@ -3214,6 +3260,9 @@ small.t-pulse-counts {
   white-space: pre-wrap;
 }
 .t-note-tl-item.is-current .t-note-tl-note {
+  /* padding 给右上角「当前」章让位，正文量仍是 66ch。 */
+  margin-top: 0;
+  padding-right: 48px;
   color: var(--ink);
 }
 .t-note-tl-note.is-empty {
@@ -3221,28 +3270,14 @@ small.t-pulse-counts {
   font-size: 13px;
   line-height: 1.5;
 }
-@keyframes t-note-rail-in {
-  from { transform: scaleY(0); }
-  to { transform: none; }
-}
-@keyframes t-note-line-in {
-  from { transform: scaleY(0); }
-  to { transform: none; }
-}
-@keyframes t-note-item-in {
-  from { opacity: 0.55; transform: translateY(6px); }
-  to { opacity: 1; transform: none; }
-}
-@keyframes t-note-dot-in {
-  from { transform: scale(0.4); }
-  to { transform: none; }
-}
 @media (prefers-reduced-motion: reduce) {
-  .t-note-sheet::before,
-  .t-note-tool.is-copied .ui-icon,
-  .t-note-timeline::before,
-  .t-note-tl-item,
-  .t-note-tl-dot {
+  .t-note-tool.is-copied .ui-icon {
+    animation: none;
+  }
+  .t-note-tl-rise {
+    transition: none !important;
+  }
+  .t-note-tl-rise.is-opening .t-note-tl-item {
     animation: none;
   }
   .t-note-tool,
@@ -3274,7 +3309,8 @@ small.t-pulse-counts {
   padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--sunken);
+  /* 附件行不铺灰底，与所在白卡同色，只留 hairline 勾边。 */
+  background: transparent;
 }
 .t-artifact-icon {
   display: grid;
