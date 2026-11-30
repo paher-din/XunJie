@@ -4644,6 +4644,22 @@ button.t-project-main {
   font-size: 13px;
   font-weight: 500;
 }
+/* 关掉面板时把没提交的暂存放进这枚计数里，重新打开就能接着加。 */
+.t-material-add-count {
+  display: grid;
+  flex: none;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
 .t-material-tile {
   display: grid;
   flex: none;
@@ -4741,14 +4757,178 @@ button.t-project-main {
   transition: width 150ms linear;
 }
 
-/* 添加面板：上传常驻在上，类型滑轨与表单在下。 */
+/* 添加面板：上传与表单常驻在左，待添加清单从右侧长出来。
+   整块板子始终居中，加宽时向两侧对称推开，右栏就是新长出来的那块。 */
 .t-material-dialog {
-  width: 560px;
+  width: min(560px, calc(100vw - 48px));
+  transition: width 300ms var(--ease-s);
+}
+.t-material-dialog.is-expanded {
+  transition-duration: 380ms;
+}
+@media (min-width: 1000px) {
+  .t-material-dialog.is-expanded {
+    width: min(900px, calc(100vw - 48px));
+  }
+}
+.t-material-main {
+  display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) 0px;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas: 'body tray' 'foot tray';
+  transition: grid-template-columns 300ms var(--ease-s);
+}
+.t-material-dialog.is-expanded .t-material-main {
+  grid-template-columns: minmax(0, 1fr) 340px;
+  transition-duration: 380ms;
 }
 .t-material-dialog-body {
   display: flex;
+  grid-area: body;
   flex-direction: column;
   gap: 20px;
+}
+.t-material-actions {
+  grid-area: foot;
+}
+/* 清单和板子同底，只靠一条 1px 分隔线分开。 */
+.t-material-tray {
+  display: flex;
+  position: relative;
+  z-index: 2;
+  grid-area: tray;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--raised);
+  box-shadow: inset 1px 0 0 var(--line);
+  visibility: hidden;
+  transition: visibility 0s 300ms;
+}
+.t-material-dialog.is-expanded .t-material-tray {
+  visibility: visible;
+  transition: visibility 0s;
+}
+.t-material-tray-head {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: 8px;
+  padding: 14px 16px 8px;
+}
+.t-material-tray-title {
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 500;
+}
+.t-material-tray-count {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.t-material-tray-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 8px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.t-material-tray-list {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  flex-direction: column;
+  gap: 2px;
+  list-style: none;
+}
+.t-material-tray-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  animation: t-material-tray-row-in 240ms var(--ease-s) both;
+  transition: background-color 150ms var(--ease-s);
+}
+@keyframes t-material-tray-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.t-material-tray-row:hover {
+  background: var(--hover-bg);
+}
+/* 刚传完的那一行接在进度行原来的位置上，不再补一次入场；只让换进来的那截信息淡入。 */
+.t-material-tray-row.is-quiet {
+  animation: none;
+}
+.t-material-tray-row.is-quiet .t-material-meta,
+.t-material-tray-row.is-quiet .t-material-stage-remove {
+  animation: t-material-row-settle 160ms var(--ease-s) both;
+}
+@keyframes t-material-row-settle {
+  from {
+    opacity: 0;
+  }
+}
+.t-material-tray-row .t-material-tile {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+.t-material-tray-row .t-material-name {
+  font-size: 13px;
+}
+.t-material-stage-remove {
+  display: grid;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--faint);
+  transition: background-color 150ms var(--ease-s), color 150ms var(--ease-s);
+}
+.t-material-tray-row:hover .t-material-stage-remove {
+  color: var(--muted);
+}
+.t-material-stage-remove:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger-deep);
+  filter: none;
+}
+.t-material-stage-remove:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.t-material-stage-remove .ui-icon {
+  color: inherit;
+}
+.t-material-tray-card {
+  padding: 4px 8px 2px;
+  animation: t-material-tray-row-in 240ms var(--ease-s) both;
+}
+.t-material-tray-card .t-material-upload-error {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.t-material-tray-foot {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  padding: 10px 16px 14px;
+}
+.t-material-dialog.is-expanded .t-material-tray > * {
+  animation: t-material-tray-in 260ms var(--ease-s) 90ms both;
+}
+@keyframes t-material-tray-in {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
 }
 .t-material-drop {
   min-height: 148px;
@@ -4757,46 +4937,19 @@ button.t-project-main {
 .t-material-dialog .st-dialog-foot {
   justify-content: flex-end;
 }
-.t-material-progress-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--sunken);
-}
-.t-material-progress-head {
+/* 上传中的行和已放进清单的行同一副骨架：名字一行，进度条一行；
+   传完只是第二行从“细条 + 百分比”换成“类型 · 大小”，尺寸一点不变。 */
+.t-material-progress-line {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
-}
-.t-material-progress-name {
-  display: inline-flex;
-  min-width: 0;
-  align-items: center;
   gap: 8px;
-  overflow: hidden;
-  color: var(--ink);
-  font-size: 15px;
-  font-weight: 500;
-  line-height: 1.4;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* 与 .t-material-meta 同高（12px × 1.4），换行时行高不跳。 */
+  block-size: calc(12px * 1.4);
 }
-.t-material-progress-name .ui-icon { flex: none; color: var(--tint-blue-fg); }
-.t-material-progress-value {
-  flex: none;
-  color: var(--muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.t-material-progress-meta {
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
+.t-material-progress-line .t-material-progress {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
 }
 .t-material-upload-error {
   display: flex;
@@ -4809,30 +4962,15 @@ button.t-project-main {
 }
 .t-material-upload-notice {
   display: flex;
-  margin: 0;
-  align-items: center;
+  /* 贴在上传框下面，不让它漂在区块中间。 */
+  margin: -10px 0 0;
+  align-items: flex-start;
   gap: 6px;
-  color: var(--ink-soft);
+  color: var(--danger-deep);
   font-size: 12px;
   line-height: 1.5;
 }
-.t-material-upload-notice .ui-icon { flex: none; color: var(--tint-amber-fg); }
-.t-material-added {
-  display: flex;
-  margin: 0;
-  align-items: center;
-  gap: 6px;
-  color: var(--tint-green-fg);
-  font-size: 12px;
-  line-height: 1.5;
-}
-.t-material-added .ui-icon { flex: none; }
-.t-material-added span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.t-material-upload-notice .ui-icon { flex: none; margin-top: 2px; color: var(--danger-deep); }
 .t-material-or {
   display: flex;
   margin: 0;
@@ -4954,6 +5092,39 @@ button.t-project-main {
   font-size: 12px;
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+/* 窄窗口放不下两栏：清单落到表单下面，表单收成整幅，底栏始终在最后。 */
+@media (max-width: 999px) {
+  .t-material-main,
+  .t-material-dialog.is-expanded .t-material-main {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto auto;
+    grid-template-areas: 'body' 'tray' 'foot';
+  }
+  .t-material-dialog .t-material-tray {
+    display: none;
+    box-shadow: none;
+  }
+  .t-material-dialog.is-expanded .t-material-tray {
+    display: flex;
+    max-height: 320px;
+    border-top: 1px solid var(--line);
+  }
+  /* 堆叠时清单整幅铺开，内容与表单同一条左缘（24px）。 */
+  .t-material-dialog.is-expanded .t-material-tray-head {
+    padding-inline: 24px;
+  }
+  .t-material-dialog.is-expanded .t-material-tray-scroll {
+    padding-inline: 16px;
+  }
+  .t-material-dialog.is-expanded .t-material-tray-foot {
+    padding: 12px 24px 16px;
+  }
+  /* 表单被清单顶住时是滚动区，底边收一道微光，别让输入框被硬切。 */
+  .t-material-dialog.is-expanded .t-material-dialog-body {
+    -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 16px), transparent);
+    mask-image: linear-gradient(to bottom, black calc(100% - 16px), transparent);
+  }
 }
 @media (max-width: 520px) {
   .t-material-kind {

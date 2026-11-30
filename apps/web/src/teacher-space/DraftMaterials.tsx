@@ -9,7 +9,8 @@ type MaterialKind = 'text' | 'link' | 'reference'
 type ReleaseMaterials = { materials: { materialId: string; title: string }[] }
 type FieldKey = 'title' | 'text' | 'url' | 'source' | 'material'
 type FieldErrors = Partial<Record<FieldKey, string>>
-type Progress = { name: string; mediaType: string; offset: number; size: number; index: number; count: number }
+type Progress = { name: string; mediaType: string; offset: number; size: number }
+type StagedItem = { key: number; material: PublicMaterial }
 
 const UPLOAD_LIMIT = 50 * 1024 * 1024
 const UPLOAD_LIMIT_TEXT = '50 MB'
@@ -18,7 +19,6 @@ const kinds: { value: MaterialKind; label: string; icon: IconName }[] = [
   { value: 'link', label: '链接', icon: 'link' },
   { value: 'reference', label: '课程资料库', icon: 'library' },
 ]
-const submitLabels: Record<MaterialKind, string> = { text: '添加文本', link: '添加链接', reference: '引用材料' }
 const codeExtensions = new Set(['sv', 'svh', 'v', 'vh', 'py', 'ts', 'tsx', 'js', 'jsx', 'json', 'c', 'h', 'cpp', 'hpp', 'java', 'rs', 'go', 'sh', 'sql'])
 const fieldOrder: FieldKey[] = ['title', 'text', 'url', 'source', 'material']
 
@@ -42,6 +42,10 @@ function glyphOf(item: PublicMaterial): IconName {
   if ('releaseId' in item) return 'library'
   if ('url' in item) return 'link'
   return 'text-square'
+}
+
+function kindOf(item: PublicMaterial) {
+  return 'assetId' in item ? 'file' : 'releaseId' in item ? 'release' : 'url' in item ? 'link' : 'text'
 }
 
 function metaOf(item: PublicMaterial, releaseTitles: Map<string, string>): string {
@@ -111,12 +115,14 @@ export function DraftMaterials({ course, client, draftId, ensureDraft, materials
   const [sourceState, setSourceState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [errors, setErrors] = useState<FieldErrors>({})
   const [uploading, setUploading] = useState(false)
-  const [progress, setProgress] = useState<Progress>({ name: '', mediaType: '', offset: 0, size: 0, index: 0, count: 0 })
+  const [progress, setProgress] = useState<Progress>({ name: '', mediaType: '', offset: 0, size: 0 })
   const [uploadError, setUploadError] = useState('')
   const [uploadNotice, setUploadNotice] = useState('')
-  const [addedNames, setAddedNames] = useState<string[]>([])
+  const [staged, setStaged] = useState<StagedItem[]>([])
   const pending = useRef<DraftUpload[]>([])
-  const latestMaterials = useRef(materials)
+  const nextStageKey = useRef(0)
+  const quietKey = useRef<number | null>(null)
+  const trayScroll = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const zone = useRef<HTMLButtonElement>(null)
   const panelObserver = useRef<ResizeObserver | null>(null)
@@ -125,6 +131,7 @@ export function DraftMaterials({ course, client, draftId, ensureDraft, materials
   const [panelHeight, setPanelHeight] = useState<number>()
   const sourceRequest = useRef(0)
   const queueRunning = useRef(false)
+  const lastDraft = useRef(draftId)
   const releases = course.tasks.flatMap(task => task.releases.map(release => ({ ...release, taskId: task.taskId, title: task.title })))
   const releaseTitles = new Map(releases.map(release => [release.releaseId, release.title]))
   const releaseOptions: SelectChoice[] = releases.map(release => ({
@@ -135,8 +142,8 @@ export function DraftMaterials({ course, client, draftId, ensureDraft, materials
   const canRetry = pending.current.length > 0 && !uploading
   const percent = progress.size ? Math.min(100, Math.round(progress.offset / progress.size * 100)) : 0
   const kindIndex = kinds.findIndex(entry => entry.value === kind)
-
-  useEffect(() => { latestMaterials.current = materials }, [materials])
+  // 待添加面板只在有东西可等的时候长出来：暂存、上传中、或者上次上传没成功。
+  const trayOpen = staged.length > 0 || uploading || !!uploadError
 
   // 类型切换与错误插入都会改变表单高度：面板高度跟内容走，过渡把它接住而不是跳一帧。
   // 观察器挂在内容节点上而不是靠挂载时机测一次——浮窗重开时内容会先以 0 高挂上。
@@ -151,6 +158,26 @@ export function DraftMaterials({ course, client, draftId, ensureDraft, materials
     observer.observe(node)
     panelObserver.current = observer
   }, [])
+
+  // 换到别的任务时，上一份任务里还没提交的暂存不能跟过去。
+  useEffect(() => {
+    if (lastDraft.current === draftId) return
+    lastDraft.current = draftId
+    setStaged([])
+  }, [draftId])
+
+  // 新的一行落在面板底部，面板自己跟过去，不然要点开才看得见刚放进去的东西。
+  // 只在“变多”或“开始上传”时滚：重开面板不该把看过的位置甩到底部。
+  const traySeen = useRef({ count: staged.length, uploading })
+  useEffect(() => {
+    const seen = traySeen.current
+    const grew = staged.length > seen.count || (uploading && !seen.uploading)
+    traySeen.current = { count: staged.length, uploading }
+    const node = trayScroll.current
+    if (!grew || !node) return
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    node.scrollTo({ top: node.scrollHeight, behavior: reduce ? 'auto' : 'smooth' })
+  }, [staged.length, uploading])
 
   const clearError = (key: FieldKey) => setErrors(current => {
     if (!current[key]) return current
@@ -185,6 +212,14 @@ export function DraftMaterials({ course, client, draftId, ensureDraft, materials
     else fieldRefs.current[key]?.focus()
   }
 
+  /** quietRow：刚传完的那一行接在进度行原来的位置上，不再重放一次入场。 */
+  const stage = (material: PublicMaterial, quietRow = false) => {
+    const key = nextStageKey.current++
+    if (quietRow) quietKey.current = key
+    setStaged(current => [...current, { key, material }])
+  }
+
+  /** 表单只负责把材料放进待添加；真正写进任务草稿的是面板右下角的「全部添加」。 */
   const submit = () => {
     if (busy) return
     const name = title.trim()
@@ -201,9 +236,26 @@ export function DraftMaterials({ course, client, draftId, ensureDraft, materials
     const material: PublicMaterial = kind === 'text' ? { title: name, text }
       : kind === 'link' ? { title: name, url: link }
         : { title: name, releaseId: source, materialId }
-    onChange([...materials, material])
+    stage(material)
     setTitle(''); setText(''); setUrl(''); setMaterialId(''); setErrors({})
+    fieldRefs.current.title?.focus()
+  }
+
+  const commitAll = () => {
+    if (!staged.length || busy) return
+    onChange([...materials, ...staged.map(item => item.material)])
+    setStaged([])
     setOpen(false)
+  }
+
+  const removeStaged = (key: number) => {
+    const index = staged.findIndex(item => item.key === key)
+    setStaged(current => current.filter(item => item.key !== key))
+    requestAnimationFrame(() => {
+      const buttons = document.querySelectorAll<HTMLButtonElement>('.t-material-tray [data-stage-remove]')
+      if (!buttons.length) { zone.current?.focus({ preventScroll: true }); return }
+      buttons[Math.min(Math.max(index, 0), buttons.length - 1)]?.focus({ preventScroll: true })
+    })
   }
 
   /** 顺序上传待处理队列；失败时队列保留，重试从原字节位置继续。 */
@@ -211,23 +263,19 @@ export function DraftMaterials({ course, client, draftId, ensureDraft, materials
     if (queueRunning.current || disabled || !pending.current.length) return
     queueRunning.current = true
     setUploadError(''); setUploading(true); onBusy(true)
-    const count = pending.current.length
     try {
       while (pending.current.length) {
         const item = pending.current[0]!
         const targetDraftId = ensureDraft ? await ensureDraft() : draftId
-        const index = count - pending.current.length + 1
-        setProgress({ name: item.file.name, mediaType: item.file.type, offset: item.offset, size: item.file.size, index, count })
+        setProgress({ name: item.file.name, mediaType: item.file.type, offset: item.offset, size: item.file.size })
         const material = await uploadDraftFile(client, targetDraftId, item, offset =>
           setProgress(current => ({ ...current, offset })))
         pending.current.shift()
-        latestMaterials.current = [...latestMaterials.current, material]
-        onChange(latestMaterials.current)
-        setAddedNames(current => [...current, material.title])
+        stage(material, true)
         setProgress(current => ({ ...current, offset: item.file.size }))
       }
     } catch {
-      setUploadError('文件上传没有完成，已保留在待上传队列里，可以重试。')
+      setUploadError('上传没有完成，可以重试。')
     } finally {
       queueRunning.current = false
       setUploading(false); onBusy(false)
@@ -236,12 +284,12 @@ export function DraftMaterials({ course, client, draftId, ensureDraft, materials
 
   const addFiles = (files: File[]) => {
     if (disabled || queueRunning.current) return
-    setUploadError(''); setUploadNotice(''); setAddedNames([])
+    setUploadError(''); setUploadNotice('')
     const accepted = files.filter(file => file.size <= UPLOAD_LIMIT)
     const oversized = files.length - accepted.length
     if (oversized) setUploadNotice(oversized === 1
-      ? `「${files.find(file => file.size > UPLOAD_LIMIT)!.name}」超过 ${UPLOAD_LIMIT_TEXT}，没有加入。`
-      : `${oversized} 个文件超过 ${UPLOAD_LIMIT_TEXT}，没有加入。`)
+      ? `「${files.find(file => file.size > UPLOAD_LIMIT)!.name}」超过 ${UPLOAD_LIMIT_TEXT}，无法上传。`
+      : `${oversized} 个文件超过 ${UPLOAD_LIMIT_TEXT}，无法上传。`)
     if (accepted.length) pending.current.push(...accepted.map(draftUpload))
     void runQueue()
   }
@@ -260,19 +308,23 @@ export function DraftMaterials({ course, client, draftId, ensureDraft, materials
     kindButtons.current[next]?.focus()
   }
 
-  const uploadingRow = <li className="t-material-item t-material-uploading">
-    <span className="t-material-tile" data-kind="file" aria-hidden="true"><Icon name={fileGlyph(progress.name, progress.mediaType)} size={16} /></span>
-    <span className="t-material-copy">
-      <span className="t-material-name">{progress.name}</span>
-      <span className="t-material-progress" role="progressbar" aria-label={`正在上传 ${progress.name}`}
-        aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${percent}%` }} /></span>
+  const progressRow = (rowClass: string, glyphSize: number) => <li className={`${rowClass} t-material-uploading`}>
+    <span className="t-material-tile" data-kind="file" aria-hidden="true">
+      <Icon name={fileGlyph(progress.name, progress.mediaType)} size={glyphSize} />
     </span>
-    <span className="t-material-upload-value">{percent}%</span>
+    <span className="t-material-copy">
+      <span className="t-material-name" title={progress.name}>{progress.name}</span>
+      <span className="t-material-progress-line">
+        <span className="t-material-progress" role="progressbar" aria-label={`正在上传 ${progress.name}`}
+          aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${percent}%` }} /></span>
+        <span className="t-material-upload-value">{percent}%</span>
+      </span>
+    </span>
   </li>
 
   return <section className="t-editor-section">
     <header className="t-editor-section-head"><h3>学习材料</h3></header>
-    <Dialog.Root open={open} onOpenChange={next => { setOpen(next); if (next) setAddedNames([]) }}>
+    <Dialog.Root open={open} onOpenChange={setOpen}>
       {materials.length || (uploading && !open)
         ? <ul className="t-material-list" {...listDrop.handlers}>
           <li className="t-material-item">
@@ -280,13 +332,14 @@ export function DraftMaterials({ course, client, draftId, ensureDraft, materials
               <button type="button" className={'t-material-add' + (listDrop.dragging ? ' is-dragging' : '')} aria-label="添加学习材料" disabled={disabled}>
                 <span className="t-material-tile is-add" aria-hidden="true"><Icon name="add" size={16} /></span>
                 <span className="t-material-add-label">{listDrop.dragging ? '松开即可上传' : '添加'}</span>
+                {staged.length > 0 && <span className="t-material-add-count" aria-hidden="true">{staged.length}</span>}
               </button>
             </Dialog.Trigger>
           </li>
           {materials.map((item, index) => {
             const meta = metaOf(item, releaseTitles)
             return <li className="t-material-item" key={index}>
-              <span className="t-material-tile" data-kind={'assetId' in item ? 'file' : 'releaseId' in item ? 'release' : 'url' in item ? 'link' : 'text'} aria-hidden="true">
+              <span className="t-material-tile" data-kind={kindOf(item)} aria-hidden="true">
                 <Icon name={glyphOf(item)} size={16} />
               </span>
               <span className="t-material-copy">
@@ -299,19 +352,20 @@ export function DraftMaterials({ course, client, draftId, ensureDraft, materials
               </button>
             </li>
           })}
-          {uploading && !open && uploadingRow}
+          {uploading && !open && progressRow('t-material-item', 16)}
         </ul>
         : <Dialog.Trigger asChild>
           <button type="button" className={'t-material-empty' + (listDrop.dragging ? ' is-dragging' : '')}
             aria-label="添加学习材料" disabled={disabled} {...listDrop.handlers}>
             <span className="t-material-empty-tile" aria-hidden="true"><Icon name="add" size={20} /></span>
             <span className="t-material-empty-label">{listDrop.dragging ? '松开即可上传' : '添加'}</span>
+            {staged.length > 0 && <span className="t-material-add-count" aria-hidden="true">{staged.length}</span>}
           </button>
         </Dialog.Trigger>}
 
       <Dialog.Portal>
         <Dialog.Overlay className="overlay pc-overlay" />
-        <Dialog.Content className="st-dialog t-material-dialog" aria-describedby={undefined}
+        <Dialog.Content className={'st-dialog t-material-dialog' + (trayOpen ? ' is-expanded' : '')} aria-describedby={undefined}
           {...zoneDrop.handlers}
           onOpenAutoFocus={event => { event.preventDefault(); zone.current?.focus({ preventScroll: true }) }}
           onEscapeKeyDown={event => {
@@ -325,119 +379,146 @@ export function DraftMaterials({ course, client, draftId, ensureDraft, materials
             <Dialog.Title className="st-dialog-title">添加学习材料</Dialog.Title>
             <Dialog.Close asChild><button type="button" className="pc-x" aria-label="关闭添加材料面板"><Icon name="close" size={18} /></button></Dialog.Close>
           </div>
-          <div className="st-dialog-body t-material-dialog-body">
-            <button ref={zone} type="button" className={'t-upload-zone t-material-drop' + (zoneDrop.dragging ? ' is-dragging' : '')}
-              aria-label="选择要上传的文件" aria-describedby={`t-material-drop-hint-${draftId}`} disabled={busy}
-              onClick={() => fileInput.current?.click()}>
-              <span className="t-upload-zone-icon" aria-hidden="true"><Icon name="upload-minimalistic" size={24} /></span>
-              <span className="t-upload-zone-title">{zoneDrop.dragging ? '松开即可上传' : '拖入文件，或点击选择'}</span>
-              <span className="t-upload-zone-hint" id={`t-material-drop-hint-${draftId}`}>单个文件不超过 {UPLOAD_LIMIT_TEXT}</span>
-            </button>
-            <input ref={fileInput} className="t-upload-input" type="file" multiple hidden tabIndex={-1} aria-hidden="true"
-              onChange={event => {
-                const files = Array.from(event.currentTarget.files ?? [])
-                event.currentTarget.value = ''
-                if (files.length) addFiles(files)
-              }} />
-            {uploading && <div className="t-material-progress-card">
-              <span className="t-material-progress-head">
-                <span className="t-material-progress-name"><Icon name={fileGlyph(progress.name, progress.mediaType)} size={14} />{progress.name}</span>
-                <span className="t-material-progress-value">{percent}%</span>
-              </span>
-              <span className="t-material-progress"><span style={{ width: `${percent}%` }} /></span>
-              <span className="t-material-progress-meta">{sizeText(progress.offset)} / {sizeText(progress.size)} · 第 {progress.index} / {progress.count} 个</span>
-            </div>}
-            {uploadError && <p className="t-material-upload-error" role="alert">{uploadError}
-              {canRetry && <Button variant="outline" onClick={() => addFiles([])}>重试上传</Button>}</p>}
-            {uploadNotice && <p className="t-material-upload-notice" role="status">
-              <Icon name="danger-triangle" size={13} /><span>{uploadNotice}</span></p>}
-            {!uploading && addedNames.length > 0 && <p className="t-material-added" role="status">
-              <Icon name="check-circle" size={14} />
-              <span>{addedNames.length === 1 ? `已加入「${addedNames[0]}」` : `已加入 ${addedNames.length} 个文件`}</span>
-            </p>}
-            <p className="t-material-or"><span>或按类型添加</span></p>
-            <div className="t-material-kinds" role="tablist" aria-label="材料类型">
-              <span className="t-material-kinds-thumb" aria-hidden="true" style={{ transform: `translateX(${kindIndex * 100}%)` }} />
-              {kinds.map((entry, index) => <button key={entry.value} ref={node => { kindButtons.current[index] = node }} type="button"
-                role="tab" id={`t-material-tab-${entry.value}-${draftId}`} aria-selected={kind === entry.value}
-                aria-controls={`t-material-panel-${entry.value}-${draftId}`} tabIndex={kind === entry.value ? 0 : -1}
-                className="t-material-kind" disabled={busy} onClick={() => { setKind(entry.value); setErrors({}) }}
-                onKeyDown={event => onKindKey(event, index)}>
-                <Icon name={entry.icon} size={15} /><span>{entry.label}</span>
-              </button>)}
-            </div>
-            <div className="t-material-form">
-              <label className="t-field">
-                <span className="t-field-heading">材料名称</span>
-                <input ref={node => { fieldRefs.current.title = node }} value={title} maxLength={300} disabled={busy}
-                  aria-invalid={!!errors.title || undefined}
-                  aria-describedby={errors.title ? `t-material-error-title-${draftId}` : undefined}
-                  onChange={event => { setTitle(event.target.value); clearError('title') }} />
-                {errors.title && <span className="t-material-error" id={`t-material-error-title-${draftId}`}>{errors.title}</span>}
-              </label>
-              <div className="t-material-panel" style={panelHeight === undefined ? undefined : { height: panelHeight }}>
-                <div className="t-material-panel-inner" ref={attachPanel}>
-                  <div role="tabpanel" id={`t-material-panel-text-${draftId}`} aria-labelledby={`t-material-tab-text-${draftId}`} hidden={kind !== 'text'}>
-                    <label className="t-field">
-                      <span className="t-field-heading">材料内容</span>
-                      <textarea ref={node => { fieldRefs.current.text = node }} rows={4} maxLength={20000} value={text} disabled={busy}
-                        aria-invalid={!!errors.text || undefined}
-                        aria-describedby={errors.text ? `t-material-error-text-${draftId}` : undefined}
-                        onChange={event => { setText(event.target.value); clearError('text') }} />
-                      {errors.text && <span className="t-material-error" id={`t-material-error-text-${draftId}`}>{errors.text}</span>}
-                    </label>
-                  </div>
-                  <div role="tabpanel" id={`t-material-panel-link-${draftId}`} aria-labelledby={`t-material-tab-link-${draftId}`} hidden={kind !== 'link'}>
-                    <label className="t-field">
-                      <span className="t-field-heading">链接地址</span>
-                      <input ref={node => { fieldRefs.current.url = node }} type="url" value={url} disabled={busy} placeholder="https://"
-                        aria-invalid={!!errors.url || undefined} aria-describedby={errors.url ? `t-material-error-url-${draftId}` : undefined}
-                        onChange={event => { setUrl(event.target.value); clearError('url') }} />
-                      {errors.url && <span className="t-material-error" id={`t-material-error-url-${draftId}`}>{errors.url}</span>}
-                    </label>
-                  </div>
-                  <div role="tabpanel" id={`t-material-panel-reference-${draftId}`} aria-labelledby={`t-material-tab-reference-${draftId}`} hidden={kind !== 'reference'}>
-                    {releases.length ? <>
-                      <div className="t-field">
-                        <span className="t-field-heading">来源任务</span>
-                        <SelectField label="来源任务" id={`t-material-source-${draftId}`} value={source} options={releaseOptions}
-                          placeholder="选择任务版本" disabled={busy} aria-invalid={!!errors.source || undefined}
-                          aria-describedby={errors.source ? `t-material-error-source-${draftId}` : undefined}
-                          onChange={value => void loadSource(value)} />
-                        {errors.source && <span className="t-material-error" id={`t-material-error-source-${draftId}`}>{errors.source}</span>}
-                      </div>
-                      <div className="t-field">
-                        <span className="t-field-heading">已有材料</span>
-                        <SelectField label="已有材料" id={`t-material-existing-${draftId}`} value={materialId} placeholder="选择材料"
-                          disabled={busy || !source || sourceState === 'loading'} aria-invalid={!!errors.material || undefined}
-                          aria-describedby={errors.material ? `t-material-error-material-${draftId}` : undefined}
-                          options={available.map(item => ({ value: item.materialId, label: item.title }))}
-                          onChange={value => {
-                            setMaterialId(value); clearError('material')
-                            const item = available.find(row => row.materialId === value)
-                            if (item && !title.trim()) setTitle(item.title)
-                          }} />
-                        {errors.material
-                          ? <span className="t-material-error" id={`t-material-error-material-${draftId}`}>{errors.material}</span>
-                          : source && (sourceState === 'loading' || sourceState === 'error' || !available.length) && <span className="t-material-hint">
-                            {sourceState === 'loading' ? '正在读取该版本的材料…'
-                              : sourceState === 'error' ? <span role="alert">无法读取该任务的材料。
-                                <button type="button" className="t-material-retry" onClick={() => void loadSource(source)}>重试</button></span>
-                                : '这个版本没有公开材料。'}
-                          </span>}
-                      </div>
-                    </> : <p className="t-material-hint">本课程还没有已发布的任务版本，暂时不能引用已有材料。</p>}
+          <div className="t-material-main">
+            <div className="st-dialog-body t-material-dialog-body">
+              <button ref={zone} type="button" className={'t-upload-zone t-material-drop' + (zoneDrop.dragging ? ' is-dragging' : '')}
+                aria-label="选择要上传的文件" aria-describedby={`t-material-drop-hint-${draftId}`} disabled={busy}
+                onClick={() => fileInput.current?.click()}>
+                <span className="t-upload-zone-icon" aria-hidden="true"><Icon name="upload-minimalistic" size={24} /></span>
+                <span className="t-upload-zone-title">{zoneDrop.dragging ? '松开即可上传' : '拖入文件，或点击选择'}</span>
+                <span className="t-upload-zone-hint" id={`t-material-drop-hint-${draftId}`}>单个文件不超过 {UPLOAD_LIMIT_TEXT}</span>
+              </button>
+              <input ref={fileInput} className="t-upload-input" type="file" multiple hidden tabIndex={-1} aria-hidden="true"
+                onChange={event => {
+                  const files = Array.from(event.currentTarget.files ?? [])
+                  event.currentTarget.value = ''
+                  if (files.length) addFiles(files)
+                }} />
+              {uploadNotice && <p className="t-material-upload-notice" role="status">
+                <Icon name="danger-triangle" size={13} /><span>{uploadNotice}</span></p>}
+              <p className="t-material-or"><span>或按类型添加</span></p>
+              <div className="t-material-kinds" role="tablist" aria-label="材料类型">
+                <span className="t-material-kinds-thumb" aria-hidden="true" style={{ transform: `translateX(${kindIndex * 100}%)` }} />
+                {kinds.map((entry, index) => <button key={entry.value} ref={node => { kindButtons.current[index] = node }} type="button"
+                  role="tab" id={`t-material-tab-${entry.value}-${draftId}`} aria-selected={kind === entry.value}
+                  aria-controls={`t-material-panel-${entry.value}-${draftId}`} tabIndex={kind === entry.value ? 0 : -1}
+                  className="t-material-kind" disabled={busy} onClick={() => { setKind(entry.value); setErrors({}) }}
+                  onKeyDown={event => onKindKey(event, index)}>
+                  <Icon name={entry.icon} size={15} /><span>{entry.label}</span>
+                </button>)}
+              </div>
+              <div className="t-material-form">
+                <label className="t-field">
+                  <span className="t-field-heading">材料名称</span>
+                  <input ref={node => { fieldRefs.current.title = node }} value={title} maxLength={300} disabled={busy}
+                    aria-invalid={!!errors.title || undefined}
+                    aria-describedby={errors.title ? `t-material-error-title-${draftId}` : undefined}
+                    onChange={event => { setTitle(event.target.value); clearError('title') }} />
+                  {errors.title && <span className="t-material-error" id={`t-material-error-title-${draftId}`}>{errors.title}</span>}
+                </label>
+                <div className="t-material-panel" style={panelHeight === undefined ? undefined : { height: panelHeight }}>
+                  <div className="t-material-panel-inner" ref={attachPanel}>
+                    <div role="tabpanel" id={`t-material-panel-text-${draftId}`} aria-labelledby={`t-material-tab-text-${draftId}`} hidden={kind !== 'text'}>
+                      <label className="t-field">
+                        <span className="t-field-heading">材料内容</span>
+                        <textarea ref={node => { fieldRefs.current.text = node }} rows={4} maxLength={20000} value={text} disabled={busy}
+                          aria-invalid={!!errors.text || undefined}
+                          aria-describedby={errors.text ? `t-material-error-text-${draftId}` : undefined}
+                          onChange={event => { setText(event.target.value); clearError('text') }} />
+                        {errors.text && <span className="t-material-error" id={`t-material-error-text-${draftId}`}>{errors.text}</span>}
+                      </label>
+                    </div>
+                    <div role="tabpanel" id={`t-material-panel-link-${draftId}`} aria-labelledby={`t-material-tab-link-${draftId}`} hidden={kind !== 'link'}>
+                      <label className="t-field">
+                        <span className="t-field-heading">链接地址</span>
+                        <input ref={node => { fieldRefs.current.url = node }} type="url" value={url} disabled={busy} placeholder="https://"
+                          aria-invalid={!!errors.url || undefined} aria-describedby={errors.url ? `t-material-error-url-${draftId}` : undefined}
+                          onChange={event => { setUrl(event.target.value); clearError('url') }} />
+                        {errors.url && <span className="t-material-error" id={`t-material-error-url-${draftId}`}>{errors.url}</span>}
+                      </label>
+                    </div>
+                    <div role="tabpanel" id={`t-material-panel-reference-${draftId}`} aria-labelledby={`t-material-tab-reference-${draftId}`} hidden={kind !== 'reference'}>
+                      {releases.length ? <>
+                        <div className="t-field">
+                          <span className="t-field-heading">来源任务</span>
+                          <SelectField label="来源任务" id={`t-material-source-${draftId}`} value={source} options={releaseOptions}
+                            placeholder="选择任务版本" disabled={busy} aria-invalid={!!errors.source || undefined}
+                            aria-describedby={errors.source ? `t-material-error-source-${draftId}` : undefined}
+                            onChange={value => void loadSource(value)} />
+                          {errors.source && <span className="t-material-error" id={`t-material-error-source-${draftId}`}>{errors.source}</span>}
+                        </div>
+                        <div className="t-field">
+                          <span className="t-field-heading">已有材料</span>
+                          <SelectField label="已有材料" id={`t-material-existing-${draftId}`} value={materialId} placeholder="选择材料"
+                            disabled={busy || !source || sourceState === 'loading'} aria-invalid={!!errors.material || undefined}
+                            aria-describedby={errors.material ? `t-material-error-material-${draftId}` : undefined}
+                            options={available.map(item => ({ value: item.materialId, label: item.title }))}
+                            onChange={value => {
+                              setMaterialId(value); clearError('material')
+                              const item = available.find(row => row.materialId === value)
+                              if (item && !title.trim()) setTitle(item.title)
+                            }} />
+                          {errors.material
+                            ? <span className="t-material-error" id={`t-material-error-material-${draftId}`}>{errors.material}</span>
+                            : source && (sourceState === 'loading' || sourceState === 'error' || !available.length) && <span className="t-material-hint">
+                              {sourceState === 'loading' ? '正在读取该版本的材料…'
+                                : sourceState === 'error' ? <span role="alert">无法读取该任务的材料。
+                                  <button type="button" className="t-material-retry" onClick={() => void loadSource(source)}>重试</button></span>
+                                  : '这个版本没有公开材料。'}
+                            </span>}
+                        </div>
+                      </> : <p className="t-material-hint">本课程还没有已发布的任务版本，暂时不能引用已有材料。</p>}
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
-          </div>
-          <div className="st-dialog-foot">
-            <div className="st-dialog-foot-right">
-              <Dialog.Close asChild><Button variant="outline">完成</Button></Dialog.Close>
-              <Button variant="primary" disabled={busy} onClick={submit}>{submitLabels[kind]}</Button>
+
+            <div className="st-dialog-foot t-material-actions">
+              <Button variant="primary" disabled={busy} onClick={submit}>上传</Button>
             </div>
+
+            <aside className="t-material-tray" aria-label="待添加的材料" aria-hidden={trayOpen ? undefined : true}>
+              <div className="t-material-tray-head">
+                <span className="t-material-tray-title">待添加</span>
+                {staged.length > 0 && <span className="t-material-tray-count">{staged.length}</span>}
+              </div>
+              <div className="t-material-tray-scroll" ref={trayScroll}>
+                <ul className="t-material-tray-list">
+                  {staged.map(item => {
+                    const meta = metaOf(item.material, releaseTitles)
+                    return <li className={'t-material-tray-row' + (item.key === quietKey.current ? ' is-quiet' : '')} key={item.key}>
+                      <span className="t-material-tile" data-kind={kindOf(item.material)} aria-hidden="true">
+                        <Icon name={glyphOf(item.material)} size={15} />
+                      </span>
+                      <span className="t-material-copy">
+                        <span className="t-material-name" title={item.material.title}>{item.material.title}</span>
+                        <span className="t-material-meta" title={meta}>{meta}</span>
+                      </span>
+                      <button type="button" className="t-material-stage-remove" data-stage-remove={item.key}
+                        aria-label={`从待添加中移除：${item.material.title}`} disabled={disabled}
+                        onClick={() => removeStaged(item.key)}>
+                        <Icon name="close" size={13} />
+                      </button>
+                    </li>
+                  })}
+                  {uploading && progressRow('t-material-tray-row', 15)}
+                  {uploadError && <li className="t-material-tray-card">
+                    <p className="t-material-upload-error" role="alert">
+                      <span>{uploadError}</span>
+                      {canRetry && <button type="button" className="t-material-retry" onClick={() => addFiles([])}>重试</button>}
+                    </p>
+                  </li>}
+                </ul>
+              </div>
+              <div className="t-material-tray-foot">
+                <Button variant="primary" disabled={!staged.length || busy} onClick={commitAll}>全部添加</Button>
+              </div>
+            </aside>
           </div>
+          <p className="t-sr-only" role="status">
+            {staged.length ? `待添加 ${staged.length} 项` : ''}
+          </p>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
