@@ -1,0 +1,325 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import * as Dialog from '@radix-ui/react-dialog'
+import { Button, SelectField } from '@xunjie/ui/foundation'
+import { Icon } from '@xunjie/ui/icons'
+import { toast } from '@xunjie/ui/feedback'
+import type { SessionSubject } from '../product/agent-sessions'
+import type { TeacherCourse, TeacherTask } from './data'
+import { MaterialAddPanel } from './MaterialAddPanel'
+import { LibraryItemEditor } from './LibraryItemEditor'
+import { libraryError, TeacherLibraryClient, type TeacherLibraryItem, type TeacherLibraryList } from './teacher-library'
+
+const MATERIAL_TYPE_LABELS: [RegExp, string][] = [
+  [/pdf/, 'PDF'], [/markdown/, 'Markdown'], [/presentation|powerpoint/, '演示文稿'],
+  [/spreadsheet|csv|excel/, '表格'], [/zip|compressed/, '压缩包'],
+  [/^image\//, '图片'], [/^video\//, '视频'], [/^audio\//, '音频'], [/^text\//, '文本'],
+]
+
+function materialTypeText(mediaType: string) {
+  const normalized = mediaType.toLowerCase()
+  return MATERIAL_TYPE_LABELS.find(([pattern]) => pattern.test(normalized))?.[1] ?? (mediaType || '文件')
+}
+
+function materialSizeText(byteLength: number) {
+  if (!byteLength) return '大小未知'
+  if (byteLength < 1024) return `${byteLength} B`
+  if (byteLength < 1024 * 1024) return `${(byteLength / 1024).toFixed(1)} KB`
+  return `${(byteLength / 1024 / 1024).toFixed(1)} MB`
+}
+
+function materialFileName(title: string, mediaType: string) {
+  if (/\.\w{1,8}$/.test(title)) return title
+  const normalized = mediaType.toLowerCase()
+  const extension = normalized.includes('pdf') ? '.pdf' : normalized.includes('markdown') ? '.md'
+    : normalized.includes('presentation') ? '.pptx' : normalized.includes('spreadsheet') ? '.xlsx'
+      : normalized.includes('zip') ? '.zip' : normalized.startsWith('image/') ? '.png'
+        : normalized.startsWith('video/') ? '.mp4' : normalized.startsWith('audio/') ? '.mp3'
+          : normalized.startsWith('text/') ? '.txt' : ''
+  return title + extension
+}
+
+function materialIcon(mediaType: string) {
+  const normalized = mediaType.toLowerCase()
+  if (normalized.startsWith('image/')) return 'file-image' as const
+  if (normalized.startsWith('video/')) return 'file-video-camera' as const
+  if (/presentation|powerpoint/.test(normalized)) return 'file-presentation' as const
+  return 'file-text' as const
+}
+
+const TASK_RECENTS_KEY = 'xj.teacher-task-recents.v1'
+const recentTasksKey = (courseId: string) => `${TASK_RECENTS_KEY}:${courseId}`
+function readRecentTasks(course: TeacherCourse) {
+  let stored: unknown = []
+  try { stored = JSON.parse(window.localStorage.getItem(recentTasksKey(course.courseId)) ?? '[]') } catch { stored = [] }
+  const known = course.tasks.map(task => task.taskId)
+  const recent = Array.isArray(stored) ? stored.filter((id): id is string => typeof id === 'string' && known.includes(id)) : []
+  const unique = [...new Set(recent)]
+  for (const id of known) {
+    if (unique.length >= 3) break
+    if (!unique.includes(id)) unique.push(id)
+  }
+  return unique.slice(0, 3)
+}
+function rememberTask(courseId: string, ids: string[]) {
+  try { window.localStorage.setItem(recentTasksKey(courseId), JSON.stringify(ids)) } catch { /* private mode can reject writes */ }
+}
+
+function TaskFilterTab({ task, active, onSelect }: { task: Pick<TeacherTask, 'taskId' | 'title'>; active: boolean; onSelect(): void }) {
+  const label = useRef<HTMLSpanElement>(null)
+  const [truncated, setTruncated] = useState(false)
+  useLayoutEffect(() => {
+    const node = label.current
+    if (!node) return
+    const measure = () => setTruncated(node.scrollWidth > node.clientWidth + 1)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [task.title])
+  return <button type="button" className={'t-task-filter-tab' + (active ? ' on' : '')} aria-pressed={active}
+    data-task-title={truncated ? task.title : undefined} onClick={onSelect}>
+    <span ref={label} className="t-task-filter-label">{task.title}</span>
+  </button>
+}
+
+/** Three recent task shortcuts plus a menu that can reach every task. */
+function TaskScopeBar({ tasks, recents, value, onSelect }: {
+  tasks: Pick<TeacherTask, 'taskId' | 'title'>[]; recents: string[]; value: string | null; onSelect: (id: string | null) => void
+}) {  const [open, setOpen] = useState(false)
+  const more = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
+  const quick = recents.flatMap(id => tasks.filter(task => task.taskId === id))
+  const remaining = tasks.filter(task => !recents.includes(task.taskId))
+  useEffect(() => {
+    if (!open) return
+    const first = menu.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')
+    if (first) first.focus({ preventScroll: true })
+    else menu.current?.focus({ preventScroll: true })
+    const outside = (event: PointerEvent) => { if (!more.current?.contains(event.target as Node)) setOpen(false) }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      setOpen(false)
+      trigger.current?.focus({ preventScroll: true })
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [open])
+  const choose = (id: string) => {
+    setOpen(false)
+    onSelect(id)
+    trigger.current?.focus({ preventScroll: true })
+  }
+  const showMore = tasks.length > 3
+  return <div className="t-task-scope">
+    <div className="t-task-scope-pills" role="group" aria-label="按任务筛选资料">
+      <button type="button" className={'t-task-filter-all' + (value === null ? ' on' : '')} aria-pressed={value === null}
+        onClick={() => onSelect(null)}>全部</button>
+      {quick.map(task => <TaskFilterTab key={task.taskId} task={task} active={value === task.taskId}
+        onSelect={() => onSelect(task.taskId)} />)}
+      {showMore && <div className="t-task-more" ref={more}>
+        <button ref={trigger} type="button" className={'t-task-more-trigger' + (open ? ' open' : '')}
+          disabled={!tasks.length} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? 't-task-scope-more' : undefined}
+          onClick={() => setOpen(current => !current)}>
+          <span>更多</span><Icon name="alt-arrow-down" size={14} />
+        </button>
+        <div id="t-task-scope-more" ref={menu} className={'t-task-more-menu' + (open ? ' on' : '')} role="menu" aria-label="更多任务"
+          tabIndex={-1} inert={!open} onKeyDown={event => {
+            if (event.key === 'Tab') { setOpen(false); return }
+            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return
+            event.preventDefault()
+            const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
+            const index = items.indexOf(document.activeElement as HTMLButtonElement)
+            const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+              : index < 0 ? (event.key === 'ArrowDown' ? 0 : items.length - 1)
+                : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+            items[next]?.focus()
+          }}>
+          {remaining.length ? remaining.map(task => <button key={task.taskId} type="button" role="menuitemradio" aria-checked={false}
+            className="t-task-more-item" onClick={() => choose(task.taskId)}>
+            <span className="t-task-more-label">{task.title}</span>
+          </button>) : <button type="button" role="menuitemradio" aria-checked={false} disabled className="t-task-more-item">
+            <span className="t-task-more-label">没有更多任务</span>
+          </button>}
+        </div>
+      </div>}
+    </div>
+  </div>
+}
+
+export function LibraryPane({ course, subject, revision, readOnly }: {
+  course: TeacherCourse; subject: SessionSubject; revision: number; readOnly: boolean
+}) {
+  const client = useMemo(() => new TeacherLibraryClient(subject, course.courseId), [subject, course.courseId])
+  const [catalog, setCatalog] = useState<TeacherLibraryList | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const [error, setError] = useState('')
+  const [taskFilter, setTaskFilter] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  const [recents, setRecents] = useState(() => readRecentTasks(course))
+  const [adding, setAdding] = useState(false)
+  const [target, setTarget] = useState<string | null>(null)
+  const [editing, setEditing] = useState<TeacherLibraryItem | null>(null)
+  const [preview, setPreview] = useState<{ title: string; body: string; link: boolean } | null>(null)
+  const [reading, setReading] = useState('')
+  const readController = useRef<AbortController | null>(null)
+  const working = useRef(false)
+  const searchInput = useRef<HTMLInputElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const refresh = () => setAttempt(n => n + 1)
+  useEffect(() => () => { readController.current?.abort() }, [])
+  useEffect(() => {
+    const controller = new AbortController()
+    let loading = false
+    const pull = async () => {
+      if (loading) return
+      loading = true
+      try {
+        const list = await client.list(controller.signal)
+        if (!controller.signal.aborted) { setCatalog(list); setError('') }
+      } catch (reason) {
+        if (!controller.signal.aborted) {
+          if ((reason as { code?: string })?.code === 'forbidden') {
+            setCatalog(null); setAdding(false); setEditing(null); setPreview(null); readController.current?.abort()
+          }
+          setError(libraryError(reason))
+        }
+      } finally { loading = false }
+    }
+    const foreground = () => { if (document.visibilityState === 'visible') void pull() }
+    void pull()
+    const timer = window.setInterval(foreground, 60_000)
+    window.addEventListener('focus', foreground)
+    document.addEventListener('visibilitychange', foreground)
+    return () => {
+      controller.abort(); clearInterval(timer); window.removeEventListener('focus', foreground)
+      document.removeEventListener('visibilitychange', foreground)
+    }
+  }, [client, revision, attempt])
+
+  const tasks = [...new Map([...(catalog?.tasks ?? []), ...course.tasks]
+    .map(task => [task.taskId, task] as const)).values()]
+  const known = tasks.map(task => task.taskId)
+  const shortcuts = [...new Set([...recents.filter(id => known.includes(id)), ...known])].slice(0, 3)
+  const chooseTask = (id: string | null) => {
+    setTaskFilter(id)
+    if (!id || shortcuts.includes(id)) return
+    const next = [id, ...shortcuts].slice(0, 3)
+    setRecents(next); rememberTask(course.courseId, next)
+  }
+  const destinations = [{ value: 'general', label: '课程通用材料' }, ...tasks.map(t => ({ value: t.taskId, label: t.title }))]
+  const all = catalog?.items ?? []
+  const term = query.trim().toLocaleLowerCase()
+  const byGroup = new Map<string, TeacherLibraryItem>()
+  for (const item of all) {
+    const taskIds = item.taskIds ?? (item.taskId ? [item.taskId] : [])
+    if (taskFilter && !taskIds.includes(taskFilter)) continue
+    const titles = item.taskTitles ?? (item.taskTitle ? [item.taskTitle] : [])
+    if (term && ![item.title, ...titles, materialTypeText(item.mediaType), item.kind === 'link' ? '链接' : ''].join(' ')
+      .toLocaleLowerCase().includes(term)) continue
+    if (!byGroup.has(item.groupKey) || item.editable) byGroup.set(item.groupKey, item)
+  }
+  const failed = catalog?.tasks.filter(task => task.error && (!taskFilter || task.taskId === taskFilter))
+  const openItem = async (item: TeacherLibraryItem) => {
+    if (readController.current) return
+    const controller = new AbortController()
+    readController.current = controller; setReading(item.itemId)
+    try {
+      const blob = await client.read(item, controller.signal)
+      if (controller.signal.aborted) return
+      if (item.kind === 'file') {
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url; a.download = materialFileName(item.title, item.mediaType)
+        document.body.append(a); a.click(); a.remove()
+        setTimeout(() => URL.revokeObjectURL(url), 0)
+      } else {
+        const body = await blob.text()
+        if (controller.signal.aborted) return
+        if (item.kind === 'link' && !/^https?:\/\//i.test(body)) throw { code: 'invalid' }
+        setPreview({ title: item.title, body, link: item.kind === 'link' })
+      }
+    } catch (reason) { if (!controller.signal.aborted) toast.error(libraryError(reason)) }
+    finally { readController.current = null; setReading('') }
+  }
+  const openAdd = () => { setTarget(taskFilter); setAdding(true) }
+  const mayAdd = !readOnly && !!catalog
+  return <div className="t-library" aria-busy={!catalog && !error}>
+    <div className="t-library-toolbar">
+      <div className="t-library-scope"><TaskScopeBar tasks={tasks} recents={shortcuts} value={taskFilter} onSelect={chooseTask} /></div>
+      <div className="t-library-tools">
+        <div className="t-list-search"><Icon name="minimalistic-magnifier" size={15} />
+          <input ref={searchInput} aria-label="搜索资料" placeholder="搜索资料" value={query} onChange={e => setQuery(e.target.value)} />
+          {query && <button type="button" aria-label="清空资料搜索" onClick={() => { setQuery(''); searchInput.current?.focus() }}><Icon name="close" size={13} /></button>}
+        </div>
+        <Dialog.Root open={adding} onOpenChange={next => { if (!working.current) { if (next) openAdd(); else setAdding(false) } }}>
+          <Dialog.Trigger asChild><Button ref={trigger} variant="primary" className="t-library-upload-button" disabled={!mayAdd}>
+            <Icon name="upload-minimalistic" size={15} />上传资料
+          </Button></Dialog.Trigger>
+          {adding && <MaterialAddPanel id="t-library-upload-panel" title="上传资料" library={client} disabled={readOnly}
+            destination={locked => <div className="t-field"><span>归属任务</span>
+              <SelectField label="归属任务" options={destinations} value={target ?? 'general'} disabled={locked}
+                onChange={value => setTarget(value === 'general' ? null : value)} /></div>}
+            onBusy={value => { working.current = value }}
+            onClose={() => setAdding(false)}
+            onCommit={async ({ input, key, confirmDuplicate }, progress) => {
+              let result
+              if ('upload' in input) result = await client.upload(input.upload, target, progress, confirmDuplicate)
+              else if ('url' in input.material || 'text' in input.material)
+                result = await client.add(input.material, target, key, confirmDuplicate)
+              else throw new Error('Unexpected library input')
+              if (result.duplicate) return result.duplicate.item
+              if (!result.item) throw { code: 'corrupt' }
+              toast.success(`已添加「${result.item.title}」`)
+              chooseTask(target); setQuery(''); refresh()
+              return null
+            }} />}
+        </Dialog.Root>
+      </div>
+    </div>
+    {!catalog && !error && <p className="t-library-notice" role="status">正在读取课程资料…</p>}
+    {(error || !!failed?.length) && <div className="t-library-error" role="alert">
+      <p>{error || `暂时无法读取以下任务的资料：${failed?.map(task => task.title).join('、')}。`}</p>
+      <Button variant="outline" onClick={refresh}>重试</Button>
+    </div>}
+    {catalog && !byGroup.size && <div className="t-library-empty">
+      <span className="t-library-empty-icon"><Icon name={term ? 'folder-search' : 'folder-with-files'} size={22} /></span>
+      <strong>{term ? '没有匹配的资料' : taskFilter ? '这个任务还没有资料' : '这门课程还没有资料'}</strong>
+      {term || taskFilter ? <Button variant="outline" onClick={() => { setQuery(''); chooseTask(null) }}>清除筛选</Button>
+        : <Button variant="outline" disabled={!mayAdd} onClick={openAdd}>上传资料</Button>}
+    </div>}
+    {!!byGroup.size && <div className="t-library-list">{[...byGroup.values()].map(item =>
+      <div className="t-library-line" key={item.itemId}>
+        <button type="button" className="t-library-row" disabled={!!reading} onClick={() => void openItem(item)}
+          aria-label={`${item.kind === 'file' ? '下载资料' : '查看资料'}：${item.title}`}>
+          <span className="t-library-row-icon"><Icon name={item.kind === 'link' ? 'link' : materialIcon(item.mediaType)} size={18} /></span>
+          <span className="t-library-row-main"><strong>{item.title}</strong>
+            <small>{item.kind === 'link' ? '链接' : materialTypeText(item.mediaType)} · {materialSizeText(item.byteLength)}
+              {!taskFilter && <> · {(item.taskTitles?.length ?? 0) > 1
+                ? `${item.taskTitles!.length} 个任务`
+                : item.taskTitle ?? (item.taskId ? '原任务' : '课程通用材料')}</>}</small>
+          </span>
+          <span className="t-library-row-action">{reading === item.itemId ? '读取中…' :
+            <Icon name={item.kind === 'file' ? 'download-minimalistic' : 'alt-arrow-right'} size={16} />}</span>
+        </button>
+        {item.editable && !readOnly && <Button variant="outline" aria-label={`编辑资料：${item.title}`} onClick={() => setEditing(item)}>编辑</Button>}
+      </div>)}</div>}
+    {editing && <LibraryItemEditor item={editing} client={client} destinations={destinations}
+      onClose={() => { setEditing(null); trigger.current?.focus() }} onChanged={refresh} />}
+    {preview && <Dialog.Root open onOpenChange={next => { if (!next) setPreview(null) }}>
+      <Dialog.Portal><Dialog.Overlay className="overlay pc-overlay" />
+        <Dialog.Content className="st-dialog t-upload-dialog" aria-describedby={undefined}>
+          <div className="st-dialog-head"><Dialog.Title className="st-dialog-title">{preview.title}</Dialog.Title>
+            <Dialog.Close asChild><button className="pc-x" aria-label="关闭预览"><Icon name="close" size={18} /></button></Dialog.Close></div>
+          <div className="st-dialog-body t-library-preview">{preview.link ?
+            <a href={preview.body} target="_blank" rel="noopener noreferrer">{preview.body}</a> : preview.body}</div>
+        </Dialog.Content></Dialog.Portal>
+    </Dialog.Root>}
+  </div>
+}

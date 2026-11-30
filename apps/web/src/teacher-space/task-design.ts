@@ -1,4 +1,5 @@
 import type { TeacherDraftFields } from './task-design-types'
+import { teacherMaterialFileLimit, teacherMaterialChunkBytes } from '@xunjie/contracts/teacher-library'
 import { teacherDesignFieldsSignature } from '@xunjie/contracts/teacher-agent'
 import type { SessionSubject } from '../product/agent-sessions'
 import { learningSubjectRequest } from '../product/learningTransport'
@@ -23,10 +24,12 @@ export interface ReleaseDesignResult {
   selected: PublishedDesign; draft: TaskDraft | null
 }
 export interface ReleasePreview extends ReleaseSettings {
+  draftId: string; revision: number
   previewId: string; requestId: string; candidateReleaseId: string; blocking: string[]
   fields: TeacherDraftFields; visibleMaterialTitles?: string[]
 }
 export interface Publication { taskId: string; releaseId: string; publishedAt: string }
+export interface DraftPublicationState { preview: ReleasePreview; result: Publication | null }
 export interface RosterStudent { principalId: string; name: string }
 export const emptyDraftFields = (): TeacherDraftFields => ({ title: '', summary: '', requirements: '', objectives: [],
   checklist: [], publicMaterials: [], assessment: '', helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } })
@@ -75,7 +78,7 @@ export class TaskDesignClient {
   }
 }
 
-export const UPLOAD_CHUNK_SIZE = 1024 * 1024
+export const UPLOAD_CHUNK_SIZE = teacherMaterialChunkBytes
 export interface DraftUpload {
   file: File; uploadId: string; offset: number; requestId: string
 }
@@ -83,20 +86,25 @@ export function draftUpload(file: File): DraftUpload {
   return { file, uploadId: crypto.randomUUID(), offset: 0, requestId: crypto.randomUUID() }
 }
 
+export async function encodeUploadPart(file: File, offset: number, end: number) {
+  const bytes = new Uint8Array(await file.slice(offset, end).arrayBuffer())
+  let binary = ''
+  for (let start = 0; start < bytes.length; start += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000))
+  return btoa(binary)
+}
+
 /** At most one chunk is in flight. Offset and requestId advance only after an acknowledged write. */
 export async function uploadDraftFile(client: TaskDesignClient, draftId: string, upload: DraftUpload,
   onProgress: (offset: number) => void) {
+  if (!upload.file.size || upload.file.size > teacherMaterialFileLimit) throw new Error('文件大小不符合要求。')
   do {
     const end = Math.min(upload.offset + UPLOAD_CHUNK_SIZE, upload.file.size)
-    const bytes = new Uint8Array(await upload.file.slice(upload.offset, end).arrayBuffer())
-    let binary = ''
-    for (let start = 0; start < bytes.length; start += 0x8000)
-      binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000))
     const complete = end === upload.file.size
     const result = await client.request<{ offset: number; material?: import('./task-design-types').PublicMaterial }>({
       action: 'uploadChunk', requestId: upload.requestId, draftId, uploadId: upload.uploadId,
       title: upload.file.name, mediaType: upload.file.type || 'application/octet-stream',
-      offset: upload.offset, contentBase64: btoa(binary), complete,
+      offset: upload.offset, contentBase64: await encodeUploadPart(upload.file, upload.offset, end), complete,
     })
     if (result.offset !== end || (complete && !result.material)) throw new Error('Invalid upload acknowledgement')
     upload.offset = end

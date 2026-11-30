@@ -1,3 +1,4 @@
+import { contentResourceId } from '../content-address.js';
 import { historicalCourse, replaceCourse, sameTask } from './course-upgrades.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -292,7 +293,8 @@ function checkChunks(t: StudyTransfer, i: SpaceIdentity) {
 }
 function rowIds(tables: Record<string, Row[]>) {
   const ids = new Set<string>();
-  for (const rows of Object.values(tables)) for (const row of rows) for (const [field, value] of Object.entries(row)) {
+  for (const [table, rows] of Object.entries(tables)) for (const row of rows) for (const [field, value] of Object.entries(row)) {
+    if (table === 'pdf_documents' && field === 'resource_id') continue;
     if ((field === 'id' || field.endsWith('_id') || field === 'session_ref') && typeof value === 'string'
       && !['space_environment_id', 'space_id', 'principal_id', 'connection_id', 'installation_id', 'release_id', 'association_id'].includes(field)) ids.add(value);
   }
@@ -341,6 +343,8 @@ async function gather(db: Reader, i: SpaceIdentity, storage: OwnedStorage) {
       const ids = (tables[relation!] ?? []).map(row => row[column!]);
       rows = ids.length ? (await db.query(`SELECT ${projection} FROM ${quoted(table)} WHERE ${quoted(field)}=ANY($1::uuid[])`, [ids])).rows : [];
     }
+    // A frozen pre-migration export must reproduce its original digest and receipt.
+    if (table === 'pdf_documents') for (const row of rows) if (row.resource_id === null) delete row.resource_id;
     tables[table] = sortRows(rows);
   }
   const chunks = await gatherChunks(db, storage, i, new Set(tables.activities!.map(a => String(a.id))), true);
@@ -458,6 +462,33 @@ export async function studyExecutionRequests(storage: OwnedStorage, activity: Le
 }
 
 /** Host calls these methods only for its authenticated current school identity. */
+// Version and subject are carried by the cache row. Only the immutable payload
+// is shared. Other cached values (including local submission receipts) stay inline.
+function downloadPayload(route: string, value: unknown) {
+  if (!route.startsWith('releases/') || !value || typeof value !== 'object' || !('contentBase64' in value)) return null;
+  const { contentBase64, ...metadata } = value as Row;
+  if (typeof contentBase64 !== 'string') fail('corrupt');
+  const bytes = Buffer.from(contentBase64, 'base64'), digest = sha(bytes);
+  if (bytes.toString('base64') !== contentBase64 || (metadata.sha256 !== undefined && metadata.sha256 !== digest)
+    || (metadata.byteLength !== undefined && metadata.byteLength !== bytes.length)) fail('corrupt');
+  return { bytes, metadata, resourceId: contentResourceId(digest, bytes.length) };
+}
+const cacheReference = (scopeKey: string, route: string) => 'study-copy:cache/' + hash([scopeKey, route]);
+
+async function readDownload(storage: OwnedStorage, row: Row) {
+  if (row.resource_id == null) {
+    downloadPayload(String(row.cache_key), row.value);
+    return row.value;
+  }
+  if (!row.value || typeof row.value !== 'object' || Array.isArray(row.value) || 'contentBase64' in row.value) fail('corrupt');
+  const bytes = Buffer.from(await storage.readResource(String(row.resource_id)));
+  const metadata = row.value as Row, digest = sha(bytes);
+  if (contentResourceId(digest, bytes.length) !== row.resource_id
+    || (metadata.sha256 !== undefined && metadata.sha256 !== digest)
+    || (metadata.byteLength !== undefined && metadata.byteLength !== bytes.length)) fail('corrupt');
+  return { ...metadata, contentBase64: bytes.toString('base64') };
+}
+
 export function createStudyCopies(storage: OwnedStorage) {
   const db: Reader = { query: storage.read.bind(storage) };
   const localTarget = { ...storage.owner, version: 1 as const };
@@ -505,7 +536,11 @@ export function createStudyCopies(storage: OwnedStorage) {
     if (!same(Object.keys(t.tables).sort(), [...names].sort())) fail('invalid');
     for (const [table] of relations) {
       const fields = (await columns(db, table)).map(c => c.column_name as string).sort();
-      for (const row of t.tables[table]!) if (!same(Object.keys(row).sort(), fields)) fail('invalid');
+      for (const row of t.tables[table]!) {
+        const expected = table === 'pdf_documents' && !Object.hasOwn(row, 'resource_id')
+          ? fields.filter(name => name !== 'resource_id') : fields;
+        if (!same(Object.keys(row).sort(), expected)) fail('invalid');
+      }
       if (!linkedRows(table, t.tables[table]!, t.tables, i)) fail('forbidden');
     }
     await checkForeignKeys(db, t.tables);
@@ -526,6 +561,14 @@ export function createStudyCopies(storage: OwnedStorage) {
       if (!t.references.some(x => x.resourceId === r.reference.resourceId)) fail('invalid');
     }
     for (const r of t.references) if (!ownReference(r.referenceId, ids, t.tables) || !resources.has(r.resourceId)) fail('forbidden');
+    for (const row of t.tables.pdf_documents!) {
+      const id = String(row.resource_id ?? row.document_id);
+      const resource = resources.get(id)?.reference;
+      const body = row.body as Row;
+      if (!resource || resource.sha256 !== body.sha256 || resource.byteLength !== body.byteLength
+        || !t.references.some(r => r.referenceId === 'pdf-document:' + row.document_id && r.resourceId === id)
+        || (row.resource_id != null && id !== contentResourceId(resource.sha256, resource.byteLength))) fail('corrupt');
+    }
     checkChunks(t, i);
     if (new Set(t.receipts.map(r => r.requestId)).size !== t.receipts.length) fail('invalid');
     for (const r of t.receipts) if (!ownedReceipt(r.requestId, r.fingerprint, r.result, ids, i)) fail('forbidden');
@@ -545,12 +588,16 @@ export function createStudyCopies(storage: OwnedStorage) {
     const i = identity(value), t = await checkTransfer(i, input);
     const previous = (await db.query('SELECT digest FROM study_copy_imports WHERE scope_key=$1 AND digest=$2', [key(i), t.digest])).rows[0];
     if (previous) return { digest: t.digest, activityIds: t.tables.activities!.map(a => String(a.id)) };
+    const legacyOriginals = new Set(t.tables.pdf_documents!.filter(row => row.resource_id == null).map(row => row.document_id));
     const mapped = new Map<string, ResourceReference>();
     for (const r of t.resources) {
-      const local = await storage.stageResource({ uploadId: r.reference.resourceId, scope: r.reference.scope,
-        bytes: Buffer.from(r.base64, 'base64'), mediaType: r.reference.mediaType, contentVersion: r.reference.contentVersion });
+      const ref = r.reference, bytes = Buffer.from(r.base64, 'base64');
+      const local = legacyOriginals.has(ref.resourceId)
+        ? await storage.stageResource({ uploadId: contentResourceId(ref.sha256, ref.byteLength), scope: 'content',
+          bytes, mediaType: 'application/octet-stream', contentVersion: 1 })
+        : await storage.stageResource({ uploadId: ref.resourceId, scope: ref.scope, bytes, mediaType: ref.mediaType, contentVersion: ref.contentVersion });
       if (sha(await storage.readResource(local.resourceId)) !== r.reference.sha256) fail('corrupt');
-      mapped.set(local.resourceId, local);
+      mapped.set(r.reference.resourceId, local);
     }
     function relocate(v: unknown): unknown {
       if (Array.isArray(v)) return v.map(relocate);
@@ -565,14 +612,19 @@ export function createStudyCopies(storage: OwnedStorage) {
       await lockTables(tx);
       for (const [table] of relations) {
         if (historical.has(table)) continue;
-        for (const row of t.tables[table]!) await insertRow(tx, table, relocate(row) as Row);
+        for (const row of t.tables[table]!) {
+          const record = relocate(row) as Row;
+          if (table === 'pdf_documents' && record.resource_id == null)
+            record.resource_id = mapped.get(String(record.document_id))!.resourceId;
+          await insertRow(tx, table, record);
+        }
       }
       for (const r of t.receipts) {
         // Preserve fingerprints and unknown outcomes. A receipt is not permission to redispatch.
         await insertRow(tx, '_storage_requests', { request_id: r.requestId, fingerprint: r.fingerprint,
           result: relocate(r.result), committed_at: r.committedAt });
       }
-      for (const r of t.references) await tx.reference(r.referenceId, r.resourceId);
+      for (const r of t.references) await tx.reference(r.referenceId, mapped.get(r.resourceId)!.resourceId);
       for (const row of t.tables.activities!) await tx.query(`INSERT INTO study_copy_sources VALUES($1,$2,$3,$4,$5)`,
         [row.id, key(i), JSON.stringify(row.body), JSON.stringify(t.sourceOwner), JSON.stringify(storage.owner)]);
       // Original execution ledgers/outbox and receipt identities remain auditable, without executable local queues.
@@ -677,17 +729,62 @@ export function createStudyCopies(storage: OwnedStorage) {
     });
     return receipt.result as StudyImportReceipt;
   }
-  async function cache(value: SpaceIdentity, cacheKey: string, input: unknown) {
-    const i = identity(value), name = z.string().min(1).max(1000).parse(cacheKey), valueJson = z.json().parse(input);
-    await storage.request({ requestId: `study-copy:cache:${randomUUID()}`, fingerprint: hash([key(i), name, valueJson]) }, async tx => {
-      await tx.query(`INSERT INTO study_copy_cache VALUES($1,$2,$3,$4) ON CONFLICT(scope_key,cache_key)
-        DO UPDATE SET value=EXCLUDED.value`, [key(i), JSON.stringify(i), name, JSON.stringify(valueJson)]);
+  async function writeCache(i: SpaceIdentity, name: string, input: unknown, migrateInline = false) {
+    const scopeKey = key(i), payload = downloadPayload(name, input);
+    if (payload) await storage.stageResource({ uploadId: payload.resourceId, bytes: payload.bytes,
+      scope: 'content', mediaType: 'application/octet-stream', contentVersion: 1 });
+    const resourceId = payload?.resourceId ?? null;
+    await storage.request({ requestId: `study-copy:cache:${randomUUID()}`, fingerprint: hash([scopeKey, name]) }, async tx => {
+      const metadata = JSON.stringify(payload?.metadata ?? input);
+      if (migrateInline) {
+        // Do not overwrite a concurrent refresh of this route while upgrading a legacy read.
+        const updated = await tx.query(`UPDATE study_copy_cache SET value=$3,resource_id=$4
+          WHERE scope_key=$1 AND cache_key=$2 AND resource_id IS NULL AND value=$5::jsonb`,
+        [scopeKey, name, metadata, resourceId, JSON.stringify(input)]);
+        if (!updated.rowCount) return null;
+      } else {
+        await tx.query(`INSERT INTO study_copy_cache(scope_key,identity,cache_key,value,resource_id) VALUES($1,$2,$3,$4,$5)
+          ON CONFLICT(scope_key,cache_key) DO UPDATE SET value=EXCLUDED.value,resource_id=EXCLUDED.resource_id`,
+        [scopeKey, JSON.stringify(i), name, metadata, resourceId]);
+      }
+      const pin = cacheReference(scopeKey, name);
+      if (resourceId) await tx.reference(pin, resourceId);
+      else await tx.unreference(pin);
+      if (payload && /^releases\/[^/]+\/materials\/[^/]+$/.test(name)) {
+        // Once the verified whole is durable it also serves part reads.
+        const parts = await tx.query(`DELETE FROM study_copy_cache WHERE scope_key=$1 AND starts_with(cache_key,$2) RETURNING cache_key`,
+          [scopeKey, name + '/parts/']);
+        for (const part of parts.rows) await tx.unreference(cacheReference(scopeKey, String(part.cache_key)));
+      }
       return null;
     });
   }
+  async function cache(value: SpaceIdentity, cacheKey: string, input: unknown) {
+    const i = identity(value), name = z.string().min(1).max(1000).parse(cacheKey);
+    await writeCache(i, name, z.json().parse(input));
+  }
   async function cached<T = unknown>(value: SpaceIdentity, cacheKey: string): Promise<T | null> {
     const i = identity(value);
-    return ((await db.query('SELECT value FROM study_copy_cache WHERE scope_key=$1 AND cache_key=$2', [key(i), cacheKey])).rows[0]?.value ?? null) as T | null;
+    const row = (await db.query('SELECT cache_key,value,resource_id FROM study_copy_cache WHERE scope_key=$1 AND cache_key=$2',
+      [key(i), cacheKey])).rows[0];
+    if (!row) return null;
+    try {
+      const result = await readDownload(storage, row);
+      if (row.resource_id == null && cacheKey.startsWith('releases/') && !cacheKey.includes('/parts/') && result && typeof result === 'object' && 'contentBase64' in result)
+        await writeCache(i, cacheKey, result, true);
+      return result as T;
+    } catch (error) {
+      if (error instanceof StorageError && ['missing', 'corrupt', 'resource-gone'].includes(error.code)) return null;
+      throw error;
+    }
+  }
+  async function uncache(value: SpaceIdentity, cacheKey: string) {
+    const i = identity(value), name = z.string().min(1).max(1000).parse(cacheKey);
+    await storage.request({ requestId: `study-copy:uncache:${randomUUID()}`, fingerprint: hash([key(i), name]) }, async tx => {
+      await tx.query('DELETE FROM study_copy_cache WHERE scope_key=$1 AND cache_key=$2', [key(i), name]);
+      await tx.unreference(cacheReference(key(i), name));
+      return null;
+    });
   }
   async function hasIdentity(value: SpaceIdentity) {
     const i = identity(value);
@@ -724,7 +821,7 @@ export function createStudyCopies(storage: OwnedStorage) {
     }
     return true;
   }
-  return { exportScope, importScope, acknowledgeExport, assertWritable, cache, cached, hasIdentity, assertCourse, importActivities,
+  return { exportScope, importScope, acknowledgeExport, assertWritable, cache, cached, uncache, hasIdentity, assertCourse, importActivities,
     hasExecutionRequest, sourceActivity: (value: SpaceIdentity, activityId: string) => readSourceActivity(storage, value, activityId) };
 }
 
@@ -762,8 +859,17 @@ export async function validateStudyCopies(storage: OwnedStorage) {
       || !same(row.source_owner, t.sourceOwner) || !same(row.target_owner, storage.owner)
       || !same(Object.keys(t.tables).sort(), [...names].sort())) fail('corrupt');
     for (const [table] of relations) if (!linkedRows(table, t.tables[table]!, t.tables, i)) fail('corrupt');
+    // Reconstruct the original wire manifest (and its digest) from local bytes.
+    // Imports predating shared content still resolve through their legacy document row.
+    const legacyOriginals = new Set(t.tables.pdf_documents!.filter(doc => doc.resource_id == null).map(doc => doc.document_id));
     for (const r of t.resources) {
-      const bytes = await storage.readResource(r.reference.resourceId);
+      let id = r.reference.resourceId;
+      if (legacyOriginals.has(id)) {
+        const doc = (await storage.read('SELECT resource_id FROM pdf_documents WHERE document_id=$1', [id])).rows[0];
+        if (!doc) fail('corrupt');
+        id = String(doc.resource_id ?? id);
+      }
+      const bytes = await storage.readResource(id);
       if (sha(bytes) !== r.reference.sha256 || bytes.length !== r.reference.byteLength) fail('corrupt');
       r.base64 = Buffer.from(bytes).toString('base64');
     }
@@ -772,6 +878,12 @@ export async function validateStudyCopies(storage: OwnedStorage) {
   }
   for (const row of (await storage.read('SELECT * FROM study_copy_cache')).rows) {
     if (row.scope_key !== key(identity(spaceIdentitySchema.parse(row.identity)))) fail('corrupt');
-    z.string().min(1).max(1000).parse(row.cache_key); z.json().parse(row.value);
+    const name = z.string().min(1).max(1000).parse(row.cache_key);
+    z.json().parse(await readDownload(storage, row));
+    if (row.resource_id != null) {
+      const pin = (await storage.read('SELECT resource_id FROM _storage_references WHERE reference_id=$1',
+        [cacheReference(String(row.scope_key), name)])).rows[0];
+      if (pin?.resource_id !== row.resource_id) fail('corrupt');
+    }
   }
 }

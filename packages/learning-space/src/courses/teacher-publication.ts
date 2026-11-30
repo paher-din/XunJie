@@ -40,6 +40,13 @@ export const teacherPublicationMigration: Migration = { version: 14, name: 'teac
   );
 ` };
 
+export const courseMaterialDedupMigration: Migration = { version: 15, name: 'course-material-content-address', sql: `
+  ALTER TABLE course_release_materials ADD COLUMN resource_id uuid;
+  UPDATE course_release_materials SET resource_id=material_id WHERE resource_id IS NULL;
+  ALTER TABLE course_release_materials ALTER COLUMN resource_id SET NOT NULL;
+  CREATE INDEX course_release_materials_resource ON course_release_materials(resource_id);
+` };
+
 export type PublicationSettings = z.infer<typeof teacherPublicationSettingsSchema>;
 export type TeacherPublication = PublicationSettings & { teacherId: string; previousReleaseId?: string };
 

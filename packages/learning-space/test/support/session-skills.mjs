@@ -3,10 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { createFileBackend, openStorage, provisionStorage, StorageError } from '@xunjie/storage';
 import { nativeFixture } from '../../../storage/test/native-fixture.mjs';
 import { createLearningData, learningMigrations } from '../../dist/learning-data/index.js';
-import { createAgentSessions, agentSessionMigration } from '../../dist/learning-data/agent-sessions.js';
-import { sessionMaterialMigration } from '../../dist/learning-data/session-materials.js';
-import { personalProjectMigration } from '../../dist/learning-data/personal-projects.js';
-import { createSkills, learningSkillsMigration } from '../../dist/learning-data/skills.js';
+import { createAgentSessions } from '../../dist/learning-data/agent-sessions.js';
+import { createSkills } from '../../dist/learning-data/skills.js';
 
 export const packageInput = (name, extra = {}) => ({ requestId: randomUUID(), source: 'local:' + name, packageVersion: '1',
   files: [{ path: 'SKILL.md', encoding: 'utf8', content: `---\nname: ${name}\ndescription: Fixed student guidance\n---\nOriginal ${name} body` },
@@ -14,7 +12,11 @@ export const packageInput = (name, extra = {}) => ({ requestId: randomUUID(), so
 export async function skillFixture(t) {
   const pg = await nativeFixture(), handles = [], cleanups = [];
   t.after(async () => { try { for (const cleanup of cleanups.reverse()) await cleanup(); for (const storage of handles.reverse()) await storage.close(); } finally { await pg.close(); } });
-  const migrations = [...learningMigrations.filter(m => m.version < 31), agentSessionMigration, sessionMaterialMigration, personalProjectMigration, learningSkillsMigration];
+  // The fixture mirrors the shipped schema: PDF originals now live under the
+  // content-addressed `resource_id` added by the shared-material-originals
+  // migration, so a pinned subset would provision a schema the code no longer
+  // writes to.
+  const migrations = learningMigrations;
   const owner = { environmentId: randomUUID(), serviceId: randomUUID() }, target = { ...owner, version: 1 };
   const binding = await provisionStorage({ admin: pg.admin, owner, password: randomUUID(), migrations });
   const backend = createFileBackend({ id: 'skills', root: pg.root + '/objects' });

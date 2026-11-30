@@ -1,4 +1,5 @@
 import { teacherDesignCommandSchema, teacherDesignProposalSchema, type TeacherAttachment } from '@xunjie/contracts/teacher-agent';
+import { courseCatalogSchema } from '@xunjie/contracts/courses';
 import { createSkillDescriptionTranslator } from '@xunjie/model-gateway/skill-description';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
@@ -7,7 +8,7 @@ import { createFileBackend, openStorage, provisionStorage, StorageError } from '
 import pg from 'pg';
 import { z } from 'zod';
 import type { OwnedStorage, StorageBinding, DatabaseConnection } from '@xunjie/storage';
-import { createSpaces, spaceMigrations, createLearningData, learningMigrations, validateLearningData, createCourses, spaceCourseMigrations, linuxSessionEntry, productNativeAdapters, createNativeChannel, collectExecutionBoundary, validateExecutionBoundary, collectLearningSources, validateLearningSources } from '@xunjie/learning-space';
+import { createSpaces, spaceMigrations, createLearningData, learningMigrations, validateLearningData, createCourses, spaceCourseMigrations, linuxSessionEntry, productNativeAdapters, createNativeChannel, collectExecutionBoundary, validateExecutionBoundary, collectLearningSources, validateLearningSources, createTeacherWorkspace } from '@xunjie/learning-space';
 import { createLearningEntry } from './learning-http/index.js';
 import { createLearningAuthority } from './learning-http/authority.js';
 import type { RuntimeEnvironment } from '@xunjie/contracts/product-runtime';
@@ -308,6 +309,7 @@ export async function createProductLearningApplication(context: {
       sessionRoot: join(root, 'native-sessions'),
       nodeId: environment.profile === 'school' ? `school-${environment.installationId}` : `local-${process.platform}` } : undefined;
     let learning: ReturnType<typeof createLearningData> | undefined;
+    let teacherWorkspace: ReturnType<typeof createTeacherWorkspace> | undefined;
     function connectedSchool() { if (!client) throw new StorageError('unavailable'); return schoolClient ?? client; }
     const executionModule = retained('tool-execution') && configuration.deployment
       ? await owner('tool-execution', executionOwnerMigrations) : undefined;
@@ -507,7 +509,7 @@ export async function createProductLearningApplication(context: {
     async function authorizeTeacherCourse(identity: SpaceIdentity, courseId: string) {
       if (!agent || !models || !enabled.has('teaching-agent') || !enabled.has('model-connection') || !enabled.has('learning-data'))
         throw new StorageError('unavailable');
-      await authorizeTeacherCourseAuthority(identity, courseId);
+      await (teacherWorkspace ? teacherWorkspace.authorize(identity, courseId) : authorizeTeacherCourseAuthority(identity, courseId));
     }
     async function authorizeTeacherCourseAuthority(identity: SpaceIdentity, courseId: string) {
       const catalog = await authorizeTeacher(identity);
@@ -667,7 +669,7 @@ export async function createProductLearningApplication(context: {
           throw new StorageError('forbidden');
       }
     }
-    async function teacherDesign(identity: SpaceIdentity, courseId: string, value: unknown) {
+    async function delegateTeacherDesign(identity: SpaceIdentity, courseId: string, value: unknown) {
       await authorizeTeacherCourseAuthority(identity, courseId);
       const command = teacherDesignCommandSchema.parse(value);
       const verify = async ({ attachment }: { attachment: TeacherAttachment }) => {
@@ -697,6 +699,53 @@ export async function createProductLearningApplication(context: {
       if (evidence.some(source => 'kind' in source)) throw new StorageError('forbidden');
       return connectedSchool().teacherDesign(identity, courseId, command);
     }
+    async function verifyTeacherWorkspaceEvidence(identity: SpaceIdentity, courseId: string,
+      evidence: z.infer<typeof teacherDesignProposalSchema>['proposal']['evidence']) {
+      for (const source of evidence) {
+        if ('kind' in source) {
+          if (!directory) throw new StorageError('unavailable');
+          const session = await directory.read(identity, source.attachment.scope.sessionId);
+          if (session.scenario !== 'teacher-assistant' || session.courseId !== courseId) throw new StorageError('forbidden');
+          await verifyTeacherAttachment(session, source.attachment);
+          continue;
+        }
+        const release = await (isBoundTeacher(identity)
+          ? connectedSchool().teacherPublished(identity, courseId).release(source.releaseId)
+          : courses.teacherPublished(identity, courseId, async () => {}).release(source.releaseId));
+        if (release.taskId !== source.taskId) throw new StorageError('invalid');
+        if (source.materialId && !release.materials.some(material => material.materialId === source.materialId))
+          throw new StorageError('missing');
+      }
+    }
+    async function teacherWorkspaceCatalog(identity: SpaceIdentity) {
+      return courseCatalogSchema.parse(isBoundTeacher(identity)
+        ? await connectedSchool().teacherCatalog(identity)
+        : await courses.listTeacherCourses(identity));
+    }
+    async function teacherDesign(identity: SpaceIdentity, courseId: string, value: unknown) {
+      return teacherWorkspace ? teacherWorkspace.execute(identity, courseId, value) : delegateTeacherDesign(identity, courseId, value);
+    }
+    async function teacherLibrary(identity: SpaceIdentity, courseId: string, value: unknown) {
+      if (!teacherWorkspace) throw new StorageError('unavailable');
+      return teacherWorkspace.library(identity, courseId, value);
+    }
+    if (data && learning) teacherWorkspace = createTeacherWorkspace(data.storage, {
+      authorize: authorizeTeacherCourseAuthority,
+      catalog: teacherWorkspaceCatalog,
+      readRelease: async (identity, courseId, releaseId) => (isBoundTeacher(identity)
+        ? connectedSchool().teacherPublished(identity, courseId).release(releaseId)
+        : courses.teacherPublished(identity, courseId, async () => {}).release(releaseId)),
+      readReleaseMaterial: async (identity, courseId, releaseId, materialId) => (isBoundTeacher(identity)
+        ? connectedSchool().teacherPublished(identity, courseId).material(releaseId, materialId)
+        : courses.teacherPublished(identity, courseId, async () => {}).material(releaseId, materialId)),
+      readReleaseMaterialPart: async (identity, courseId, releaseId, materialId, offset) => (isBoundTeacher(identity)
+        ? connectedSchool().teacherPublished(identity, courseId).materialPart(releaseId, materialId, offset)
+        : courses.readTeacherMaterialPart(identity, courseId, releaseId, materialId, offset)),
+      roster: async (identity, courseId) => z.array(z.object({ principalId: z.uuid(), name: z.string() }))
+        .parse(await delegateTeacherDesign(identity, courseId, { action: 'roster' })),
+      delegate: delegateTeacherDesign,
+      verifyEvidence: verifyTeacherWorkspaceEvidence,
+    });
     const experimentGrantKey = (identity: SpaceIdentity, sessionId: string, originRequestId: string | null,
       { activityId, requestId, executionRef, inputDigest, source }: z.infer<typeof experimentReferenceSchema>) =>
       canonicalDigest({ subject: [identity.environmentId, identity.spaceId, identity.principalId], sessionId, originRequestId,
@@ -1413,6 +1462,7 @@ export async function createProductLearningApplication(context: {
         }, authorizeExperimentInput } : {}),
         authorizeTeacher,
         teacherDesign,
+        teacherLibrary,
         authorizeTeacherCourse: authorizeTeacherCourseAuthority,
         async teacherCatalog(identity) {
           const catalog = await courses.listTeacherCourses(identity);

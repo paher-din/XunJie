@@ -1131,6 +1131,10 @@ small.t-pulse-counts {
   gap: var(--tab-gap);
   /* 顶部导航按参考标签条比例：tab 36 + 上方 8 + 下方 7（6 空隙 + 1px 分隔线）= 51 */
   height: var(--t-tabbar-height, 51px);
+  /* 51 是定值，不许被压：任务设计详情态把 .content 变成 flex 列后它成了 flex 项，
+     默认 flex-shrink: 1 + min-height: auto 会把它压到 min-content（36 + 7 = 43），
+     标签块整体上移 8px，标签条的形就变了。 */
+  flex: none;
   margin: -28px calc(-1 * clamp(24px, 2.4vw, 32px)) 21px;
   /* 左内缩 8 与上方 8 同一格，返回块的灰面离左上两边一样远；右侧仍 12（右缘没有要对齐的块） */
   padding: 0 12px 7px 8px;
@@ -1922,7 +1926,7 @@ small.t-pulse-counts {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px 12px;
-  padding-bottom: 8px;
+  padding: 12px 0 8px;
 }
 .t-library-scope {
   min-width: 0;
@@ -2080,9 +2084,13 @@ small.t-pulse-counts {
 .content--review-workspace {
   position: relative;
 }
-/* 列表型内容页：标签栏下距固定 21，任务设计与资料库的首行从同一条线开始。 */
+/* 列表型内容页：标签栏不再叠一层下距，首行（工具条、详情标题行）自己带 12px 上距、
+   并在滚动时吸在标签条下沿；列表与详情仍从同一条线开始，只是这条线比原来贴近标签条。
+   左右负边距与内容留白取同一个 --list-gutter，标签栏横向上仍铺满主卡。 */
 .content--list-workspace .t-tabbar {
-  margin-bottom: 21px;
+  margin-right: calc(-1 * var(--list-gutter, 20px));
+  margin-bottom: 0;
+  margin-left: calc(-1 * var(--list-gutter, 20px));
 }
 .content--review-workspace .t-tabbar {
   margin: -20px -24px 12px;
@@ -3545,7 +3553,7 @@ small.t-pulse-counts {
 .t-revision-control.is-checked {
   border-style: solid;
 }
-.t-revision-control .t-feedback-tip {
+.t-revision-control .t-tip {
   margin-left: -2px;
 }
 .t-revision-check {
@@ -3596,7 +3604,7 @@ small.t-pulse-counts {
 .t-feedback-sheet.is-locked .t-revision-check {
   cursor: default;
 }
-.t-feedback-tip {
+.t-tip {
   position: relative;
   display: grid;
   width: 24px;
@@ -3607,11 +3615,11 @@ small.t-pulse-counts {
   color: var(--muted);
   cursor: help;
 }
-.t-feedback-tip:focus-visible {
+.t-tip:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
-.t-feedback-tip::after {
+.t-tip::after {
   content: attr(data-tip);
   position: absolute;
   right: -4px;
@@ -3637,8 +3645,8 @@ small.t-pulse-counts {
     opacity 150ms var(--ease-s),
     transform 240ms var(--ease-b);
 }
-.t-feedback-tip:hover::after,
-.t-feedback-tip:focus-visible::after {
+.t-tip:hover::after,
+.t-tip:focus-visible::after {
   opacity: 1;
   transform: none;
 }
@@ -3770,7 +3778,7 @@ small.t-pulse-counts {
   .t-revision-check-box,
   .t-send-label-idle,
   .t-send-label-done,
-  .t-feedback-tip {
+  .t-tip {
     transition: none;
   }
   .t-feedback-status,
@@ -4086,7 +4094,8 @@ small.t-pulse-counts {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 0 0 8px;
+  /* 标签条下沿到首行的 12px 由这一行自己给：详情标题行同值，切换时不跳 */
+  padding: 12px 0 8px;
 }
 .t-project-tools {
   display: flex;
@@ -4254,13 +4263,13 @@ small.t-pulse-counts {
   top: -24px;
 }
 .t-project-row.is-published .t-project-watermark {
-  color: color-mix(in srgb, var(--tint-green-fg) 12%, transparent);
+  color: color-mix(in srgb, var(--icon-green) 16%, transparent);
 }
 .t-project-row:not(.is-locked):hover .t-project-watermark {
   color: color-mix(in srgb, var(--ink) 11%, transparent);
 }
 .t-project-row.is-published:hover .t-project-watermark {
-  color: color-mix(in srgb, var(--tint-green-fg) 16%, transparent);
+  color: color-mix(in srgb, var(--icon-green) 22%, transparent);
 }
 .t-project-body {
   display: flex;
@@ -4476,13 +4485,68 @@ small.t-pulse-counts {
 .t-skeleton-checklist { display: grid; gap: 16px; margin-top: 20px; }
 .t-skeleton-facts { display: grid; gap: 10px; margin-top: 24px; }
 
+/* 详情态：滚动交给「标题行以下」，主卡自己不再滚。
+   这样滚动条从分隔线开始往下画，不会越过首行去贴住主卡顶边；
+   定高链 content → 面板 →（可能隔一层 t-projects）→ t-designer → t-designer-body，
+   每一环都要能收缩（min-height: 0），最后一环才是真正的滚动区。
+   详情容器有两种落位：加载好的草稿直接挂在面板下，错误与骨架分支多包一层 t-projects。 */
+.main:has(#t-panel-design:not([hidden]) .t-designer:not([hidden])) {
+  padding-bottom: 0;
+}
+.content--list-workspace:has(#t-panel-design:not([hidden]) .t-designer:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding-bottom: 0;
+}
+#t-panel-design:not([hidden]):has(.t-designer:not([hidden])),
+#t-panel-design:not([hidden]) > .t-projects:has(> .t-designer:not([hidden])),
+#t-panel-design:not([hidden]) > .t-designer:not([hidden]),
+#t-panel-design:not([hidden]) > .t-projects > .t-designer:not([hidden]) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  padding-bottom: 0;
+}
+
+/* 详情首行：固定带压在滚动区上沿，与标签条上下相接；12px 上内距把标题
+   压在标签条下 12px。分隔线不做常显边框——静止时是干净的纸面，
+   等正文真滚起来才亮起（见 .is-scrolled）。 */
+.t-designer {
+  /* 标题带实际占位：12 上距 + 32 行高 + 10 下距。
+     它在滚动区之外，只约束右栏吸顶的高度上限；改上/下内距时同步改这里。 */
+  --t-detail-head-height: 54px;
+}
 .t-designer-head {
+  /* 它就是滚动区上沿的固定带，不再吸顶：sticky 在这里只会把带子按
+     标签条高度往下顶，反倒在分割线上方留出一条缝隙。
+     relative 是给那条 1px 分隔线做定位锚的，摘掉它线会跑去别处。 */
+  position: relative;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 24px;
-  padding: 20px 0;
-  border-bottom: 1px solid var(--line);
+  /* 与标签条同宽：左右负边距吃掉内容留白，标题带的底色和那条 hairline
+     都贯穿到主卡边，两端不留空；内距补回同样的宽度，首行仍在内容左缘。 */
+  margin: 0 calc(-1 * var(--list-gutter, 16px));
+  padding: 12px var(--list-gutter, 16px) 10px;
+  background: var(--paper);
+}
+.t-designer-head::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 1px;
+  background: var(--line);
+  opacity: 0;
+  transition: opacity 150ms var(--ease-s);
+}
+.t-designer-head.is-scrolled::after {
+  opacity: 1;
 }
 .t-designer[hidden] {
   display: none;
@@ -4490,27 +4554,37 @@ small.t-pulse-counts {
 .t-designer-heading {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
   min-width: 0;
 }
-.t-back-link {
-  display: inline-flex;
-  align-items: center;
+/* 详情返回：32px 次级按钮盒，与右侧文字按钮同一套描边语言。
+   不用标签栏那枚裸箭头：同一列的第二个同形图标会被读成重复控件。 */
+.t-detail-back {
+  display: grid;
+  place-items: center;
   flex: none;
-  gap: 4px;
-  min-height: 32px;
-  margin-left: -8px;
-  padding: 0 8px;
-  border-radius: 6px;
-  color: var(--muted);
-  font-size: 13px;
-  transition: color 150ms var(--ease-s), background-color 150ms var(--ease-s);
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--ink-soft);
+  transition: background-color 150ms var(--ease-s), border-color 150ms var(--ease-s), color 150ms var(--ease-s);
 }
-.t-back-link:hover {
+.t-detail-back:hover:not(:disabled) {
+  border-color: var(--faint);
   background: var(--hover-bg);
   color: var(--ink);
+  filter: none;
 }
-.t-back-link:focus-visible {
+.t-detail-back:active:not(:disabled) {
+  background: var(--chip-active);
+}
+.t-detail-back:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+.t-detail-back:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -4522,11 +4596,15 @@ small.t-pulse-counts {
 }
 .t-designer-title h2 {
   margin: 0;
+  min-width: 0;
   overflow: hidden;
   font-size: 20px;
   line-height: 1.5;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.t-designer-title .t-state {
+  flex: none;
 }
 .t-designer-actions {
   display: flex;
@@ -4563,32 +4641,44 @@ small.t-pulse-counts {
   border-color: var(--tint-green-fg);
   background: var(--tint-green-bg);
 }
+/* 正文就是详情自己的滚动区：滚动条从这里（分隔线下方）开始，不再去贴主卡顶边。
+   左右负边距让滚动条落在主卡右内缘，等宽内距把内容留白补回来。 */
 .t-designer-body {
   display: grid;
+  flex: 1 1 auto;
   grid-template-columns: minmax(0, 1fr) 280px;
   align-items: start;
   gap: 32px;
-  padding-top: 24px;
+  min-height: 0;
+  margin: 0 calc(-1 * var(--list-gutter, 16px));
+  padding: 20px var(--list-gutter, 16px) 32px;
+  overflow-y: auto;
+  overscroll-behavior-y: none;
 }
 .t-designer-main {
   min-width: 0;
 }
+/* 光学对齐：分区标题 17/25.5 的墨迹距盒顶 5px（上半个行距 + 字面上留白），
+   整列上提这 5px，首行标题的字顶才与右栏卡片上沿落在同一行；下面跟着一起上移，
+   列内 20/16/32 的节奏不动。必须带 t-designer-body 前缀：草稿列是 fieldset，
+   .t-design-fields 的 margin: 0 排在后面，同权重的 margin-top 会被它清零。 */
+.t-designer-body > .t-designer-main {
+  margin-top: -5px;
+}
+/* 分区只靠间距分组，不画横线：分区之间 32、标题下 16，
+   读起来是一份连续的表单，而不是被切成几段的卡片。 */
 .t-editor-section {
-  margin-bottom: 28px;
-  padding-bottom: 28px;
-  border-bottom: 1px solid var(--line);
+  margin-bottom: 32px;
 }
 .t-editor-section:last-child {
   margin-bottom: 0;
-  padding-bottom: 0;
-  border-bottom: 0;
 }
 .t-editor-section-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 20px;
+  margin-bottom: 16px;
 }
 .t-editor-section-head h3 {
   margin: 0;
@@ -4627,6 +4717,8 @@ small.t-pulse-counts {
 .t-objective-row input {
   width: 100%;
   min-height: 36px;
+  /* 右栏跳转会聚焦字段：字段停在正文滚动区上沿往下 12px，不被标题带压住。 */
+  scroll-margin-top: 12px;
   padding: 8px 12px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
@@ -4654,11 +4746,6 @@ small.t-pulse-counts {
   outline: 0;
   box-shadow: var(--focus-glow);
 }
-.t-field-hint {
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
-}
 .t-rule-row {
   display: flex;
   align-items: center;
@@ -4666,10 +4753,11 @@ small.t-pulse-counts {
   gap: 24px;
   min-height: 40px;
 }
+/* 名称与 ⓘ 同行：说明收进提示，不再占第二行；图标盒自带 4px 留白，
+   名称和圆圈之间不再另加间距。 */
 .t-rule-copy {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
   min-width: 0;
 }
 .t-rule-title {
@@ -4677,10 +4765,19 @@ small.t-pulse-counts {
   font-size: 13px;
   font-weight: 500;
 }
-.t-rule-copy small {
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
+/* 气泡在图标右侧展开：这一行上边紧贴分区标题、下边跟着提问范围，
+   上下都会压住别的文字，右侧是唯一的空白带。 */
+.t-rule-copy .t-tip::after {
+  top: 4px;
+  right: auto;
+  bottom: auto;
+  left: calc(100% + 2px);
+  transform: translateX(-4px) scale(0.96);
+  transform-origin: left top;
+}
+.t-rule-copy .t-tip:hover::after,
+.t-rule-copy .t-tip:focus-visible::after {
+  transform: none;
 }
 .t-rule-control {
   display: flex;
@@ -4788,8 +4885,9 @@ small.t-pulse-counts {
   border-radius: 8px;
   transition: background-color 150ms var(--ease-s);
 }
-.t-material-item:hover,
-.t-material-item:has(:focus-visible) {
+/* 添加入口不铺整行底色：悬停只点亮方块和文字，与学习清单那条添加入口同一反应。 */
+.t-material-item:not(.is-add):hover,
+.t-material-item:not(.is-add):has(:focus-visible) {
   background: var(--hover-bg);
 }
 .t-material-add {
@@ -5314,9 +5412,111 @@ small.t-pulse-counts {
 .t-release-preview h3 { margin: 0 0 12px; font-size: 15px; }
 .t-objective-row {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
+  grid-template-columns: 24px 28px minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
+}
+/* 拖动柄：静止 muted，悬停加深，拖动中转 accent；命中区吃满行高，按住就能上下拖。 */
+.t-objective-handle {
+  display: grid;
+  width: 24px;
+  height: 40px;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+  transition: color 150ms var(--ease-s), background-color 150ms var(--ease-s);
+}
+.t-objective-handle:hover:not(:disabled) {
+  background: var(--chip-bg);
+  color: var(--ink);
+}
+.t-objective-handle:active:not(:disabled) {
+  background: var(--chip-active);
+  color: var(--accent);
+  cursor: grabbing;
+}
+.t-objective-handle:disabled {
+  cursor: default;
+  color: var(--faint);
+}
+.t-objective-handle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+/* 拖动中：被拖的行跟手且浮起，其余行按落点让位；松手当帧就换过位置，不再补动画。 */
+.t-objective-list[data-sorting] {
+  user-select: none;
+}
+.t-objective-list[data-sorting] .t-objective-row {
+  transition: transform 180ms var(--ease-s);
+}
+.t-objective-list[data-sorting] .t-objective-row.is-dragging {
+  position: relative;
+  z-index: 2;
+  transition: none;
+}
+/* 拖动中的行只靠浮起分层：边框保持静止值，accent 留给聚焦与拖动柄。 */
+.t-objective-list[data-sorting] .t-objective-row.is-dragging input {
+  box-shadow: var(--shadow-drag);
+}
+.t-objective-list[data-sorting] .t-objective-row.is-dragging .t-objective-handle {
+  background: var(--chip-active);
+  color: var(--accent);
+  cursor: grabbing;
+}
+/* 添加入口沿用学习材料那一行：虚线方块落在序号列，说明从输入框左缘起。 */
+.t-objective-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding-left: 32px;
+  color: var(--muted);
+  text-align: left;
+  transition: color 150ms var(--ease-s);
+}
+.t-objective-add-tile {
+  display: grid;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border: 1px dashed var(--line-strong);
+  border-radius: 6px;
+  color: var(--muted);
+  transition: border-color 150ms var(--ease-s), color 150ms var(--ease-s);
+}
+.t-objective-add:hover:not(:disabled) {
+  color: var(--ink);
+}
+.t-objective-add:hover:not(:disabled) .t-objective-add-tile {
+  border-style: solid;
+  border-color: var(--accent);
+  color: var(--accent-deep);
+}
+.t-objective-add:focus-visible {
+  border-radius: 6px;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.t-objective-add:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+.t-objective-add:disabled .t-objective-add-tile {
+  border-color: var(--line);
+  color: var(--faint);
+}
+.t-objective-add-label {
+  font-size: 13px;
+  font-weight: 500;
+}
+/* 空清单没有序号列可对，入口退回分区左缘：与学习材料那条添加行同一条左缘、同一个方块到文字的间距。 */
+.t-objective-list[data-empty] .t-objective-add {
+  gap: 12px;
+  padding-left: 0;
 }
 .t-objective-index {
   display: grid;
@@ -5360,121 +5560,426 @@ small.t-pulse-counts {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
+/* ---------- 发布准备：右栏的发布闸口 ---------- */
+/* 卡片是一张纸加一张存根：上半白纸上核对，下半的发布记录是撕下来的存根，
+   灰／绿只铺在存根上；层级靠 1px 描边与面板投影，不加装饰。 */
 .t-designer-rail {
   position: sticky;
-  /* 标签条吸在主卡顶且不透明：侧卡从标签条下沿再往下 24px 起吸，
-     否则滚动时侧卡上沿（圆角、描边、20px 内距和标题上半截）会被标签条整段盖住。 */
-  top: calc(var(--t-tabbar-height, 51px) + 24px);
-  padding: 20px;
-  border: 1px solid var(--line);
+  /* 侧卡吸在正文滚动区的内容盒上沿：sticky 的 top 从内容盒算起，正文的
+     20px 上内距已经把它推到与首段同一水平线，所以这里填 0——滚动一开始它就停在
+     原位，不会先向上跳。 */
+  top: 0;
+  /* 66 = 主卡上下边距 20 + 上下描边 2 + 内容上内距 28 + 吸顶间隙 16。 */
+  max-height: calc(100dvh - var(--t-tabbar-height, 51px) - var(--t-detail-head-height, 54px) - 66px);
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--line-strong);
   border-radius: 12px;
-  background: var(--sunken);
+  background: var(--paper);
+  box-shadow: var(--panel-shadow);
+}
+.t-designer-rail > .t-readiness {
+  padding: 20px;
 }
 .t-readiness > header {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: 12px;
 }
 .t-readiness h3 {
   margin: 0;
-  font-family: var(--font-sans);
-  font-size: 15px;
+  color: var(--ink);
+  font-family: 'LXGW WenKai', 'Kaiti SC', STKaiti, serif;
+  font-size: 17px;
   font-weight: 600;
+  line-height: 1.5;
 }
-.t-readiness > header > span {
+.t-readiness-count {
+  flex: none;
   color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+.t-readiness-count strong {
+  display: inline-block;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  animation: t-count-roll 240ms var(--ease-s);
+  transition: color 150ms var(--ease-s);
+}
+@keyframes t-count-roll {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.t-readiness.is-ready .t-readiness-count strong {
+  color: var(--tint-green-fg);
+}
+/* 三段刻度：每段对应一项必填，不做百分比——3 项是闸口，不是连续进度。
+   3px 高的短条，圆角按半高收成胶囊端，读作进度而不滑向图表。 */
+.t-readiness-meter {
+  display: flex;
+  gap: 4px;
+  margin-top: 10px;
+}
+.t-readiness-meter > span {
+  flex: 1;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--line-strong);
+}
+.t-readiness-meter > span::after {
+  content: '';
+  display: block;
+  height: 100%;
+  background: var(--tint-green-fg);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 350ms var(--ease-s);
+}
+.t-readiness-meter > span.is-on::after {
+  transform: scaleX(1);
+}
+.t-readiness-mark {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--faint);
+  transition: color 150ms var(--ease-s);
+}
+/* 勾在同一只圆环里画入：状态变化不换图形，只补一笔。 */
+.t-readiness-mark .t-readiness-tick {
+  stroke-dasharray: 10;
+  stroke-dashoffset: 10;
+  transition: stroke-dashoffset 240ms var(--ease-s) 40ms;
+}
+.t-readiness-mark.is-done {
+  color: var(--tint-green-fg);
+}
+.t-readiness-mark.is-done .t-readiness-tick {
+  stroke-dashoffset: 0;
+}
 .t-design-checklist {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   margin: 16px 0 0;
   padding: 0;
   list-style: none;
+}
+.t-readiness .t-design-checklist {
+  margin-top: 12px;
 }
 .t-design-checklist li > button,
 .t-design-checklist li > div {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
-  min-height: 36px;
-  padding: 6px;
+  min-height: 40px;
   border-radius: 6px;
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
   text-align: left;
 }
-.t-design-checklist li > button {
-  margin-inline: -6px;
-  width: calc(100% + 12px);
+/* 只有侧栏的可点击行向卡片内距外扩 8px，让悬停底色贴到内缘；
+   弹窗里的清单是只读陈列，不跟着外扩，保持与相邻字段同一条左线。 */
+.t-design-checklist.is-actionable li > button {
+  grid-template-columns: 16px minmax(0, 1fr) auto 13px;
+  width: calc(100% + 16px);
+  margin-inline: -8px;
+  padding: 0 8px;
+  transition: background-color 150ms var(--ease-s);
 }
-.t-design-checklist li > button:hover {
-  background: var(--hover-bg);
-  color: var(--ink);
+.t-design-checklist.is-actionable li > button:hover,
+.t-design-checklist.is-actionable li > button:focus-visible {
+  background: var(--chip-bg);
+}
+.t-design-checklist.is-actionable li > button:active {
+  background: var(--chip-active);
 }
 .t-design-checklist li > button:focus-visible {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
-.t-design-checklist li.is-done > button,
-.t-design-checklist li.is-done > div {
+.t-check-label {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.t-design-checklist li.is-done .t-check-label {
   color: var(--ink-soft);
 }
-.t-design-checklist li.is-done svg {
-  color: var(--tint-green-fg);
-}
-.t-design-checklist small {
+.t-check-state {
   color: var(--muted);
   font-size: 11px;
   white-space: nowrap;
+  transition: color 150ms var(--ease-s);
 }
-.t-readiness > p {
-  margin: 12px 0 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.7;
+.t-design-checklist li.is-done .t-check-state {
+  color: var(--tint-green-fg);
 }
-.t-design-facts {
+.t-design-checklist.is-actionable li:not(.is-done) > button:hover .t-check-state {
+  color: var(--ink);
+}
+/* 箭头槽常驻：待填写才有箭头，已完成留空，右缘文字因此始终对齐。 */
+.t-check-arrow {
+  display: grid;
+  place-items: center;
+  color: var(--faint);
+  transition: color 150ms var(--ease-s), transform 150ms var(--ease-s), opacity 150ms var(--ease-s);
+}
+/* 已完成行收起箭头：悬停或聚焦时才露出“回到该字段”的方向。 */
+.t-design-checklist li.is-done .t-check-arrow {
+  opacity: 0;
+}
+.t-design-checklist.is-actionable li > button:hover .t-check-arrow,
+.t-design-checklist.is-actionable li > button:focus-visible .t-check-arrow {
+  color: var(--ink);
+  opacity: 1;
+  transform: translateX(2px);
+}
+.t-readiness-hint {
   display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin: 20px 0 0;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
-}
-.t-design-facts dt {
+  margin: 12px 0 0;
+  align-items: center;
+  gap: 6px;
   color: var(--muted);
   font-size: 12px;
+  line-height: 1.5;
 }
-.t-design-facts dd {
-  margin: 4px 0 0;
+/* 就绪后的下一步：文字动作而非第二个主按钮，交代卡片自身的出口。 */
+.t-readiness-go {
+  display: inline-flex;
+  margin: 9px 0 0;
+  padding: 3px 0;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: none;
+  color: var(--tint-green-fg);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.t-readiness-go .ui-icon {
+  flex: none;
+  color: inherit;
+  transition: transform 150ms var(--ease-s);
+}
+.t-readiness-go:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.t-readiness-go:hover .ui-icon {
+  transform: translateX(2px);
+}
+.t-readiness-go:focus-visible {
+  border-radius: 6px;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+.t-readiness-go:disabled {
+  color: var(--faint);
+  text-decoration: none;
+  cursor: default;
+}
+.t-readiness-go:disabled .ui-icon {
+  display: none;
+}
+/* 发布记录是存根：日期戳在左，发放条款在竖线右，课程压在虚线页脚；
+   未发布时留白灰，发布后换成淡绿，像一联被盖章的回执。 */
+.t-release-record {
+  padding: 16px 20px 18px;
+  border-top: 1px solid var(--line);
+  background: var(--sunken);
+  container-type: inline-size;
+}
+.t-release-record.is-published {
+  border-top-color: var(--tint-green-line);
+  background: var(--tint-green-bg);
+}
+.t-record-kicker {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  letter-spacing: 0.1em;
+}
+.t-record-body {
+  display: grid;
+  grid-template-columns: 70px minmax(0, 1fr);
+  margin-top: 12px;
+}
+.t-record-date {
+  padding-right: 14px;
+  border-right: 1px solid var(--line-strong);
+}
+.t-release-record.is-published .t-record-date {
+  border-right-color: var(--tint-green-line);
+}
+.t-record-label {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.t-record-stamp {
+  display: flex;
+  margin-top: 2px;
+  flex-direction: column;
+  font-variant-numeric: tabular-nums;
+}
+.t-record-stamp strong {
+  color: var(--ink);
+  font-family: 'LXGW WenKai', 'Kaiti SC', STKaiti, serif;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+.t-record-month,
+.t-record-time {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.t-record-waiting {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-family: 'LXGW WenKai', 'Kaiti SC', STKaiti, serif;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.t-record-empty {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.t-record-terms {
+  display: grid;
+  margin: 0;
+  padding-left: 14px;
+  align-content: start;
+  gap: 12px;
+}
+.t-record-terms dt {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.t-record-terms dd {
+  margin: 2px 0 0;
   color: var(--ink-soft);
   font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.t-record-terms dd.is-pending {
+  color: var(--muted);
+}
+.t-record-course {
+  display: flex;
+  margin: 14px 0 0;
+  padding-top: 10px;
+  align-items: baseline;
+  gap: 6px;
+  border-top: 1px dashed var(--line-strong);
+  color: var(--muted);
+  font-size: 11px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.t-design-receipts {
-  margin-top: 16px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
+.t-release-record.is-published .t-record-course {
+  border-top-color: var(--tint-green-line);
+}
+.t-record-course > span {
+  flex: none;
+  color: var(--muted);
+}
+/* 存根变宽时（平板两栏 / 窄屏单栏），日期与两条条款并排，把横向空间用完。 */
+@container (min-width: 320px) {
+  .t-record-body {
+    grid-template-columns: 80px minmax(0, 1fr);
+  }
+  .t-record-terms {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 20px;
+  }
+}
+/* 历史版本的右栏只读一张规格表：不参与主卡的存根布局，维持旧的内嵌面。 */
+.t-designer-rail.t-history-rail {
+  position: static;
+  display: block;
+  padding: 20px;
+  max-height: none;
+  overflow: visible;
+  border-color: var(--line);
+  background: var(--sunken);
+  box-shadow: none;
+}
+.t-history-rail .t-design-facts {
+  display: flex;
+  margin: 0;
+  flex-direction: column;
+  gap: 10px;
+}
+.t-history-rail .t-design-facts > div {
+  display: grid;
+  grid-template-columns: 60px minmax(0, 1fr);
+  column-gap: 12px;
+}
+.t-history-rail .t-design-facts dt {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 20px;
+}
+.t-history-rail .t-design-facts dd {
+  margin: 0;
   color: var(--ink-soft);
   font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
-.t-design-receipts summary { cursor: pointer; font-weight: 600; }
-.t-design-receipts ul {
-  list-style: none;
-  max-height: 260px;
-  overflow: auto;
-  margin: 8px 0 0;
-  padding: 0;
+/* 减少动效时闸门直接落位：计数不滚、刻度不拉、勾不画、箭头不位移。 */
+@media (prefers-reduced-motion: reduce) {
+  .t-readiness-count strong {
+    animation: none;
+  }
+  .t-readiness-meter > span::after,
+  .t-readiness-mark .t-readiness-tick,
+  .t-readiness-mark,
+  .t-readiness-go .ui-icon,
+  .t-check-arrow,
+  .t-check-state {
+    transition: none;
+  }
+  .t-objective-list[data-sorting] .t-objective-row {
+    transition: none;
+  }
 }
-.t-design-receipts li { padding: 8px 0; border-bottom: 1px solid var(--line); }
-.t-design-receipts small { display: block; color: var(--muted); }
 
 /* ---------- 发布对话框 / 设置 ---------- */
 .t-publish-overlay,
@@ -5806,26 +6311,38 @@ small.t-pulse-counts {
   .t-designer-rail {
     position: static;
     display: grid;
+    max-height: none;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 24px;
+    gap: 0;
+    padding: 0;
+    overflow: hidden;
   }
-  .t-design-facts {
-    margin: 0;
-    padding: 0 0 0 24px;
+  .t-designer-rail > .t-readiness {
+    padding: 20px;
+  }
+  .t-release-record {
+    display: flex;
+    flex-direction: column;
+    padding: 20px;
     border-top: 0;
     border-left: 1px solid var(--line);
   }
+  .t-release-record.is-published {
+    border-left-color: var(--tint-green-line);
+  }
+  .t-record-course {
+    margin-top: auto;
+  }
 }
 @media (max-width: 760px) {
+  /* 窄窗标题行改两行：12 + 32 + 16 + 32 + 10。右栏此时已不吸顶，只有聚焦让位还用这个数。 */
+  .t-designer {
+    --t-detail-head-height: 102px;
+  }
   .t-designer-head {
-    align-items: flex-start;
+    align-items: stretch;
     flex-direction: column;
     gap: 16px;
-  }
-  .t-designer-heading {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 8px;
   }
   .t-designer-actions {
     justify-content: flex-start;
@@ -5861,19 +6378,16 @@ small.t-pulse-counts {
   .t-designer-rail {
     display: block;
   }
-  .t-design-facts {
-    margin-top: 20px;
-    padding: 16px 0 0;
+  .t-release-record {
+    margin-top: 0;
+    padding: 16px 20px 18px;
     border-top: 1px solid var(--line);
     border-left: 0;
   }
-  .t-objective-row {
-    grid-template-columns: 28px minmax(0, 1fr);
+  .t-record-course {
+    margin-top: 14px;
   }
-  .t-objective-actions {
-    grid-column: 2;
-    justify-self: end;
-  }
+  /* 行尾只剩删除一枚，窄屏也保持四列，不把操作折到输入框下面。 */
   .t-scope label > span {
     align-items: flex-start;
     flex-direction: column;
@@ -6253,3 +6767,11 @@ small.t-pulse-counts {
     transition: none;
   }
 }
+
+.t-material-kinds[data-kinds='2'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.t-material-kinds[data-kinds='2'] .t-material-kinds-thumb { width: calc((100% - 4px) / 2); }
+.t-library-line { display: flex; align-items: center; }
+.t-library-line + .t-library-line { border-top: 1px solid var(--line); }
+.t-library-line .t-library-row { min-width: 0; flex: 1; }
+.t-library-line > .btn, .t-library-line > button:last-child:not(.t-library-row) { margin-right: 16px; }
+.t-library-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
