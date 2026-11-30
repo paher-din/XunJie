@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { draftUpload, emptyDraftFields, normalizeDraft, TaskDesignClient, uploadDraftFile, UPLOAD_CHUNK_SIZE } from './task-design'
+import { designError, draftUpload, emptyDraftFields, normalizeDraft, TaskDesignClient,
+  uploadDraftFile, UPLOAD_CHUNK_SIZE } from './task-design'
 import type { SessionSubject } from '../product/agent-sessions'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -15,6 +16,15 @@ it('sends commands through the identity-aware learning endpoint', async () => {
     method: 'POST', body: JSON.stringify({ courseId: 'course', command: { action: 'roster' } }),
     headers: expect.objectContaining({ 'x-xj-expected-subject': 'environment.school.teacher', 'x-xj-space': 'connection' }),
   }))
+})
+
+it('reports an unsupported published-design action as a service version mismatch', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'invalid' }), { status: 400 })))
+  const client = new TaskDesignClient(subject, 'course')
+  await expect(client.request({ action: 'releaseDesign', taskId: 'task' }))
+    .rejects.toMatchObject({ code: 'incompatible' })
+  expect(designError({ code: 'incompatible' })).toBe('当前学校服务版本与任务设计不兼容，请更新服务后重试。')
+  expect(designError({ code: 'invalid' })).toBe('内容或发布设置不符合要求，请检查后重试。')
 })
 
 it('keeps legacy fields and material while making the optional checklist editable', () => {

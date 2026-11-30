@@ -44,6 +44,7 @@ export function designError(reason: unknown) {
   const code = (reason as { code?: string })?.code
   if (code === 'conflict') return '草稿或发布状态已变化，请返回任务列表重新读取；当前输入仍保留。'
   if (code === 'forbidden') return '当前账号没有此课程的管理权限。'
+  if (code === 'incompatible') return '当前学校服务版本与任务设计不兼容，请更新服务后重试。'
   if (code === 'invalid') return '内容或发布设置不符合要求，请检查后重试。'
   return '操作尚未确认，请重试。当前输入仍保留。'
 }
@@ -51,10 +52,17 @@ export function designError(reason: unknown) {
 export class TaskDesignClient {
   private pending = new Map<string, string>()
   constructor(readonly subject: SessionSubject, readonly courseId: string) {}
-  request<T>(command: object): Promise<T> {
+  async request<T>(command: object): Promise<T> {
     const { identity, spaceKey, namespace } = this.subject
-    return learningSubjectRequest(identity, spaceKey, namespace, 'teacher-task-design', { courseId: this.courseId, command },
-      30000, undefined, true) as Promise<T>
+    try {
+      return await learningSubjectRequest(identity, spaceKey, namespace, 'teacher-task-design', { courseId: this.courseId, command },
+        30000, undefined, true) as T
+    } catch (reason) {
+      if ((command as { action?: string }).action === 'releaseDesign' && (reason as { code?: string }).code === 'invalid') {
+        throw Object.assign(new Error('任务发布读取协议不兼容。'), { code: 'incompatible', cause: reason })
+      }
+      throw reason
+    }
   }
   /** A failed response must reuse its request ID, including when the mutation already reached the school. */
   async mutate<T>(command: object): Promise<T> {
