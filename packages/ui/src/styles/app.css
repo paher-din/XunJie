@@ -3393,7 +3393,7 @@ h3 {
 @container (max-width: 360px) {
   .prompt-panel-hint { display: none; }
 }
-.prompt-editor { position: relative; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; min-width: 0; padding: 18px 20px 0; }
+.prompt-editor { position: relative; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; min-width: 0; padding: 18px 14px 0; }
 .prompt-editor > textarea { flex: 1 1 160px; min-width: min(160px, 100%); width: auto; max-width: 100%; padding: 0; }
 /* 技能/附件是行内 token：textarea 里只放看不见的占位，标签绝对定位叠在占位上，
    所以它前后正文仍是一条正常文本流，换行后的下一行从容器左缘开始。 */
@@ -3824,7 +3824,7 @@ h3 {
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 8px;
-  padding: 16px 16px 8px;
+  padding: 16px 14px 8px;
 }
 .prompt-tile {
   position: relative;
@@ -3836,6 +3836,9 @@ h3 {
   background: var(--raised);
   animation: prompt-tile-in 0.24s cubic-bezier(0.3, 1, 0.35, 1) both;
   box-shadow: var(--panel-shadow);
+  transition:
+    background-color 0.24s cubic-bezier(0.3, 1, 0.35, 1),
+    border-color 0.24s cubic-bezier(0.3, 1, 0.35, 1);
 }
 @keyframes prompt-tile-in {
   from {
@@ -3871,10 +3874,14 @@ h3 {
   height: 100%;
   object-fit: cover;
   border-radius: 12px;
-  transition: opacity 0.35s cubic-bezier(0.3, 1, 0.35, 1);
+  transition:
+    opacity 0.35s cubic-bezier(0.3, 1, 0.35, 1),
+    filter 0.35s cubic-bezier(0.3, 1, 0.35, 1);
 }
 .pt-body {
-  transition: opacity 0.35s cubic-bezier(0.3, 1, 0.35, 1);
+  transition:
+    opacity 0.35s cubic-bezier(0.3, 1, 0.35, 1),
+    filter 0.35s cubic-bezier(0.3, 1, 0.35, 1);
 }
 .pt-icon {
   position: absolute;
@@ -3895,74 +3902,80 @@ h3 {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* 上传中：内容压暗，让描边环与百分比成为主角 */
-.prompt-tile.uploading .pt-img,
-.prompt-tile.uploading .pt-body {
-  opacity: 0.6;
+/* 上传中 / 失败：整块瓦片置灰，内容退成底纹；居中的圆环是唯一进度焦点。 */
+.prompt-tile.uploading,
+.prompt-tile.failed {
+  border-color: var(--line-faint);
+  background: color-mix(in srgb, var(--ink) 4%, var(--raised));
 }
-.pt-ring {
+.prompt-tile.uploading .pt-img,
+.prompt-tile.uploading .pt-body,
+.prompt-tile.failed .pt-img,
+.prompt-tile.failed .pt-body {
+  opacity: 0.26;
+  filter: grayscale(1);
+}
+.pt-progress {
   position: absolute;
-  inset: -1px;
-  width: 56px;
-  height: 56px;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.35s cubic-bezier(0.3, 1, 0.35, 1);
+  transition: opacity 0.28s cubic-bezier(0.3, 1, 0.35, 1);
 }
-.prompt-tile.uploading .pt-ring {
+.prompt-tile.uploading .pt-progress,
+.prompt-tile.failed .pt-progress {
   opacity: 1;
 }
-/* 已排队、尚无百分比：一小段弧线原地旋转，和带数字的确定进度区分开 */
-.prompt-tile.pending .pt-ring {
-  transform-origin: center;
-  animation: prompt-tile-ring-spin 1.1s linear infinite;
+.pt-progress-svg {
+  grid-area: 1 / 1;
+  width: 32px;
+  height: 32px;
+  overflow: visible;
 }
-@keyframes prompt-tile-ring-spin {
+.pt-progress-track,
+.pt-progress-arc {
+  fill: none;
+}
+.pt-progress-track {
+  stroke: color-mix(in srgb, var(--ink) 13%, transparent);
+  stroke-width: 2;
+}
+.pt-progress-arc {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  transition:
+    stroke-dasharray 0.2s linear,
+    stroke 0.2s linear;
+}
+.prompt-tile.pending .pt-progress-svg {
+  animation: prompt-tile-progress-spin 0.9s linear infinite;
+  transform-origin: center;
+}
+@keyframes prompt-tile-progress-spin {
   to { transform: rotate(360deg); }
 }
-/* 上传失败：环停住并转成危险色，关闭按钮重新出现，可移除后重试 */
-.prompt-tile.failed .pt-ring {
-  opacity: 1;
-}
-.prompt-tile.failed .pt-ring path {
+.prompt-tile.failed .pt-progress-arc {
   stroke: var(--danger);
-  transition: none;
+}
+.pt-pct {
+  grid-area: 1 / 1;
+  position: relative;
+  z-index: 1;
+  color: var(--accent-deep);
+  font-size: 9px;
+  line-height: 1;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  transition: color 0.2s linear;
 }
 .prompt-tile.failed .pt-pct {
-  opacity: 0;
-}
-.prompt-tile.failed .pt-dismiss {
-  opacity: 1;
-  filter: blur(0);
-}
-.pt-ring path {
-  transition: stroke-dasharray 0.24s linear;
-}
-/* 百分比 → 关闭按钮：同一位置（右上角），用透明度 + 模糊交叉切换 */
-.pt-pct {
-  position: absolute;
-  top: 3px;
-  right: 3px;
+  color: var(--danger);
   font-size: 11px;
-  line-height: 16px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--accent);
-  transition:
-    opacity 0.35s cubic-bezier(0.3, 1, 0.35, 1),
-    filter 0.35s cubic-bezier(0.3, 1, 0.35, 1);
-}
-.prompt-tile.image .pt-pct {
-  color: #fff;
-}
-.prompt-tile.uploading .pt-pct {
-  opacity: 1;
-  filter: blur(0);
-}
-.prompt-tile:not(.uploading) .pt-pct {
-  opacity: 0;
-  filter: blur(3px);
-  pointer-events: none;
 }
 .pt-dismiss {
   position: absolute;

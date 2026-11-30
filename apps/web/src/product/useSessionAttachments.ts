@@ -67,6 +67,28 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
   const [imageDraft, setImageDraft] = useState(() => ({ sessionId, images: readImageDraft(client.scope, sessionId) }))
   const images = imageDraft.sessionId === sessionId ? imageDraft.images : []
   const imagePreviews = useAgentImagePreviews(client.scope, images)
+  /** A local upload keeps its UUID for its whole life. Server keys change before the upload is ready. */
+  const uploadStableIds = useRef(new Map<string, string>())
+  const imageStableIds = useRef(new Map<string, string>())
+  const [uploadProgress, setUploadProgress] = useState<Record<string, number>>({})
+  /** Invalidates async list snapshots that started before a newer local upload state existed. */
+  const uploadRevision = useRef(0)
+  /** 附件在输入框里的顺序；本地上传与落位后的服务端记录共用同一个稳定 id。 */
+  const itemOrder = useRef(new Map<string, number>())
+  const nextOrder = useRef(0)
+  const ensureOrder = (id: string) => {
+    const current = itemOrder.current.get(id)
+    if (current !== undefined) return current
+    const order = nextOrder.current++
+    itemOrder.current.set(id, order)
+    return order
+  }
+  const forgetProgress = (id: string) => setUploadProgress(previous => {
+    if (previous[id] === undefined) return previous
+    const next = { ...previous }
+    delete next[id]
+    return next
+  })
   function updateMaterialDraft(id: string, update: (ids: string[]) => string[]) {
     const ids = update(readMaterialDraft(client.scope, id))
     const key = materialDraftKey(client.scope, id)
@@ -88,14 +110,27 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
   }
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   useEffect(() => {
+    uploadRevision.current += 1
     setUploads([])
+    setUploadProgress({})
     setMaterialDraft({ sessionId, ids: readMaterialDraft(client.scope, sessionId) })
     setImageDraft({ sessionId, images: readImageDraft(client.scope, sessionId) })
   }, [client, sessionId])
   useViewPolling(async () => {
     if (!sessionId) return
-    try { const items = await sessionUploads(client, sessionId); if (alive.current && route.current === viewKey) setUploads(items) }
-    catch (cause) { if (alive.current && route.current === viewKey) setError(sessionError(cause)) }
+    const revision = uploadRevision.current
+    try {
+      const items = await sessionUploads(client, sessionId)
+      if (alive.current && route.current === viewKey && revision === uploadRevision.current) {
+        // A poll can start after protect but before the server list contains the optimistic record.
+        // Never let that older snapshot remove an upload that is still becoming ready.
+        setUploads(current => {
+          const keys = new Set(items.map(item => item.key))
+          const optimistic = current.filter(item => !readySessionMaterial(item) && !keys.has(item.key))
+          return optimistic.length ? [...items, ...optimistic] : items
+        })
+      }
+    } catch (cause) { if (alive.current && route.current === viewKey) setError(sessionError(cause)) }
   }, viewKey + ':materials', 10000, !!sessionId && viewActive)
   async function ensureSession() {
     if (sessionId) return sessionId
@@ -118,11 +153,28 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
     setBusy(true); setError('')
     const firstDraft = sessionId ? undefined : composer.latest()
     const batch = files.map(file => ({ id: crypto.randomUUID(), sessionId, file, failed: false }))
+    for (const item of batch) itemOrder.current.set(item.id, nextOrder.current++)
     setLocalFiles(items => [...items, ...batch])
     const setFileState = (key: string, failed: boolean) => {
       if (!alive.current) return
       setLocalFiles(items => failed ? items.map(item => item.id === key ? { ...item, failed: true } : item)
         : items.filter(item => item.id !== key))
+    }
+    // 浏览器拿不到服务端处理阶段的进度；在真实字节进度之外补一条按时间推进的估算，
+    // 两者取大值，直到服务端回执把瓦片切成 ready。
+    const startProgress = (id: string) => {
+      const started = performance.now()
+      setUploadProgress(previous => ({ ...previous, [id]: 4 }))
+      const timer = window.setInterval(() => {
+        if (!alive.current || route.current !== viewKey) { window.clearInterval(timer); return }
+        const estimate = Math.min(92, 4 + (performance.now() - started) / 12)
+        setUploadProgress(previous => {
+          const current = previous[id] ?? 4
+          const next = Math.max(current, Math.round(estimate))
+          return next === current ? previous : { ...previous, [id]: next }
+        })
+      }, 80)
+      return timer
     }
     let failed = false
     try {
@@ -131,10 +183,12 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
       const draftImages = readImageDraft(client.scope, id)
       for (const item of batch) {
         const { file } = item
+        const timer = startProgress(item.id)
         try {
           if ('dataBase64' in file || isAgentImage(file)) {
             const image = await uploadAgentImage(client.scope, { kind: 'session', sessionId: id }, file,
               body => learningSubjectRequest(identity, spaceKey, namespace, 'models/images', body, 30000, undefined, !!teacherCourseId))
+            imageStableIds.current.set(image.imageId, item.id)
             if (!draftImages.some(saved => saved.sha256 === image.sha256 && saved.name === image.name)) {
               draftImages.push(image)
               writeImageDraft(client.scope, id, draftImages)
@@ -143,15 +197,27 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
             setFileState(item.id, false)
           } else {
             const record = await protectSessionUpload(client, id, file)
+            uploadStableIds.current.set(record.key, item.id)
             updateMaterialDraft(id, ids => [...new Set([...ids, record.input.requestId])])
+            uploadRevision.current += 1
             if (alive.current && route.current === viewKey) setUploads(items => [...items.filter(saved => saved.key !== record.key), record])
             setFileState(item.id, false)
-            try { await deliverSessionUpload(client, id, record) }
-            catch { failed = true }
+            try {
+              await deliverSessionUpload(client, id, record, percent => {
+                if (!alive.current || route.current !== viewKey) return
+                setUploadProgress(previous => {
+                  const current = previous[item.id] ?? 4
+                  return { ...previous, [item.id]: Math.max(current, Math.min(99, percent)) }
+                })
+              })
+            } catch { failed = true; forgetProgress(item.id) }
           }
         } catch {
           failed = true
           setFileState(item.id, true)
+          forgetProgress(item.id)
+        } finally {
+          window.clearInterval(timer)
         }
       }
       if (firstDraft) {
@@ -170,8 +236,22 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
       }
       localStorage.removeItem('xj.agent-material-session.' + scope)
       const items = await sessionUploads(client, id)
+      uploadRevision.current += 1
       if (alive.current && route.current === viewKey) {
-        setUploads(items)
+        setUploads(current => {
+          const keys = new Set(items.map(item => item.key))
+          const optimistic = current.filter(item => !keys.has(item.key)
+            && (uploadStableIds.current.has(item.key) || !readySessionMaterial(item)))
+          return optimistic.length ? [...items, ...optimistic] : items
+        })
+        setUploadProgress(previous => {
+          const next = { ...previous }
+          for (const item of batch) {
+            const active = items.find(record => uploadStableIds.current.get(record.key) === item.id)
+            if (!active || readySessionMaterial(active)) delete next[item.id]
+          }
+          return next
+        })
         if (failed) setError('有附件未上传成功，请重试或移除。')
       }
     } catch (cause) {
@@ -185,23 +265,56 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
   const notReady = activeUploads.filter(item => !readySessionMaterial(item))
   const uploadsPending = pendingFiles.length > 0 || selectedMaterials.some(id => !activeUploads.some(item =>
     item.input.requestId === id && readySessionMaterial(item)))
-  const files: PromptFiles = { items: [
-    ...pendingFiles.map(item => ({ id: item.id, name: item.file.name, pending: true, ...(item.failed ? { failed: true } : {}) })),
-    ...activeUploads.map(item => ({ id: item.key, name: item.input.name, pending: !readySessionMaterial(item),
-      size: sessionMaterialVersion(item)?.byteLength ?? Math.floor(item.input.dataBase64.length * 3 / 4) })),
-    ...images.map(image => ({ id: image.imageId, name: image.name, attachmentKind: 'image' as const, src: imagePreviews[image.imageId] })),
-  ], busy: attaching.current, error: '',
-  add: addFiles, remove: (id: string) => {
-    if (pendingFiles.some(item => item.id === id)) setLocalFiles(items => items.filter(item => item.id !== id))
-    else if (sessionId && images.some(image => image.imageId === id)) {
-      const remaining = readImageDraft(client.scope, sessionId).filter(image => image.imageId !== id)
-      writeImageDraft(client.scope, sessionId, remaining)
-      setImageDraft({ sessionId, images: remaining })
-    } else if (sessionId) {
-      const item = uploads.find(upload => upload.key === id)
-      if (item) updateMaterialDraft(sessionId, ids => ids.filter(key => key !== item.input.requestId))
-    }
-  } }
+  const pendingItems: PromptFiles['items'] = pendingFiles.map(item => ({
+    id: item.id, name: item.file.name, pending: true,
+    ...(uploadProgress[item.id] !== undefined ? { progress: uploadProgress[item.id] } : {}),
+    ...(item.failed ? { failed: true } : {}),
+  }))
+  const activeItems: PromptFiles['items'] = activeUploads.map(item => {
+    const stableId = uploadStableIds.current.get(item.key) ?? item.key
+    ensureOrder(stableId)
+    const progress = uploadProgress[stableId]
+    const ready = readySessionMaterial(item)
+    return { id: stableId, name: item.input.name, pending: !ready && progress === undefined,
+      ...(progress !== undefined && !ready ? { progress } : {}),
+      size: sessionMaterialVersion(item)?.byteLength ?? Math.floor(item.input.dataBase64.length * 3 / 4) }
+  })
+  const imageItems: PromptFiles['items'] = images.map(image => {
+    const stableId = imageStableIds.current.get(image.imageId) ?? image.imageId
+    ensureOrder(stableId)
+    return { id: stableId, name: image.name, attachmentKind: 'image' as const, src: imagePreviews[image.imageId] }
+  })
+  for (const item of [...pendingItems, ...activeItems, ...imageItems]) ensureOrder(item.id)
+  const uniqueItems = new Map<string, PromptFiles['items'][number]>()
+  for (const item of [...pendingItems, ...activeItems, ...imageItems]) uniqueItems.set(item.id, item)
+  const orderedItems = [...uniqueItems.values()].sort((left, right) => ensureOrder(left.id) - ensureOrder(right.id))
+  const files: PromptFiles = { items: orderedItems, busy: attaching.current, error: '',
+    add: addFiles, remove: (id: string) => {
+      if (pendingFiles.some(item => item.id === id)) {
+        setLocalFiles(items => items.filter(item => item.id !== id))
+        itemOrder.current.delete(id)
+        forgetProgress(id)
+        return
+      }
+      if (!sessionId) return
+      const image = images.find(image => (imageStableIds.current.get(image.imageId) ?? image.imageId) === id)
+      if (image) {
+        const remaining = readImageDraft(client.scope, sessionId).filter(saved => saved.imageId !== image.imageId)
+        writeImageDraft(client.scope, sessionId, remaining)
+        setImageDraft({ sessionId, images: remaining })
+        imageStableIds.current.delete(image.imageId)
+        itemOrder.current.delete(id)
+        forgetProgress(id)
+        return
+      }
+      const item = uploads.find(upload => (uploadStableIds.current.get(upload.key) ?? upload.key) === id)
+      if (item) {
+        updateMaterialDraft(sessionId, ids => ids.filter(key => key !== item.input.requestId))
+        uploadStableIds.current.delete(item.key)
+        itemOrder.current.delete(id)
+        forgetProgress(id)
+      }
+    } }
   return {
     uploads, images, files, uploadsPending, attaching, clearSentAttachments, addFiles,
     references: sessionId ? activeUploads.map(item => materialReference(item, sessionId)) : [],

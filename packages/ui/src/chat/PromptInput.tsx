@@ -120,7 +120,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   /** 一个空格（此处量的是不换行空格）的宽度：内联标签两侧各留这么宽的空隙。 */
   const spaceSize = useRef(0)
   const fileRef = useRef<HTMLInputElement>(null)
-  /** 从「添加」面板的附件入口打开的选择器，选中后生成正文引用标签；拖拽/粘贴不生成。 */
+  /** 从「添加」面板的附件入口打开的选择器；是否生成正文引用由宿主按 `@` / 加号入口决定。 */
   const referenceFiles = useRef(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -316,7 +316,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
     const observer = new ResizeObserver(sync)
     observer.observe(row)
     return () => observer.disconnect()
-  }, [])
+  }, [attachments.length])
 
   /** 移除：瓦片立刻转成 fixed 定在原位播 280ms 出场动效，腾出的空间当帧就开始收；280ms 后卸载并释放缩略图。 */
   const removeAttachment = (id: string, rect: TileRect) => {
@@ -417,14 +417,18 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
     let next = textRef.current
     let changed = false
     let changedSerial = 0
+    const textareaRect = el.getBoundingClientRect()
     for (const token of tokens) {
       const chip = chipRefs.current.get(token.serial)
       const width = chip?.getBoundingClientRect().width ?? 0
       if (width <= 0) continue
-      // 标签两侧各留一个空格宽的空隙，标签在整个占位里居中，前后间距才是同一个值。
-      // 文件和技能共用一套间距；行首也保留同样的右侧空隙，不因换行缩窄。
-      const pad = 2 * spaceWidth
-      const n = Math.max(1, Math.round((width + pad) / spaceWidth))
+      // 行首标签左缘要和正文起点对齐，只保留右侧一个空格；
+      // 向上取整，避免取整后右侧空隙反而小于一个空格。行中仍是两侧各一个空格。
+      const markerRect = markerRefs.current.get(token.serial)?.getBoundingClientRect()
+      const lineStart = token.plainStart === 0 || parsedText.plain[token.plainStart - 1] === '\n'
+        || (!!markerRect && markerRect.left <= textareaRect.left + 0.5)
+      const pad = (lineStart ? 1 : 2) * spaceWidth
+      const n = Math.max(1, lineStart ? Math.ceil((width + pad) / spaceWidth) : Math.round((width + pad) / spaceWidth))
       if (n === token.n) continue
       next = resizePromptToken(next, token.serial, n)
       const entry = tokenStore.current.bySerial.get(token.serial)
@@ -465,9 +469,12 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
       // inline span 的 rect 是字形内容盒，行盒还有上下 leading；用行盒中线对齐标签盒中线。
       const lineTop = rect.top - Math.max(0, lineHeight - rect.height) / 2
       const top = lineTop - editorRect.top - el.scrollTop + (lineHeight - 24) / 2
-      // 占位宽度是整数个空格，标签在占位里居中：左右两段间距一样宽，文件与技能一致。
+      // 行中标签在占位里居中：左右两段间距一样宽；行首（含软换行后的行首）
+      // 左缘贴正文起点，只把余量留在右侧，蓝色标签的起点才和文字起点对齐。
       const chipWidth = chipRefs.current.get(token.serial)?.getBoundingClientRect().width ?? 0
-      const gutter = Math.max(0, (token.n * spaceSize.current - chipWidth) / 2)
+      const lineStart = token.plainStart === 0 || parsedText.plain[token.plainStart - 1] === '\n'
+        || rect.left <= el.getBoundingClientRect().left + 0.5
+      const gutter = lineStart ? 0 : Math.max(0, (token.n * spaceSize.current - chipWidth) / 2)
       next[token.serial] = {
         left: rect.left - editorRect.left + gutter,
         top,
@@ -820,7 +827,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
             const selected = Array.from(e.target.files)
             if (reference) onAddFiles(selected, { reference: true })
             else onAddFiles(selected)
-            // 选完文件回到正文，文件引用标签随后落在 @ / 光标处，可直接继续写问题。
+            // 选完文件回到正文；从 @ 入口选择时引用标签落在 @ 处，加号入口只保留附件。
             textareaRef.current?.focus({ preventScroll: true })
           }
           e.target.value = ''

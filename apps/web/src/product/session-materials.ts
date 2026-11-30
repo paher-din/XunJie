@@ -52,7 +52,7 @@ export async function protectSessionUpload(client: AgentSessionsClient, sessionI
     input: { requestId, name: file.name, dataBase64: btoa(chunks.join('')), ...(pdf ? { documentId: id } : { materialId: id, mediaType: /\.(md|markdown)$/i.test(file.name) ? 'text/markdown' as const : 'text/plain' as const }) } }
   return store.change(record.key, saved => saved ?? record)
 }
-export async function deliverSessionUpload(client: AgentSessionsClient, sessionId: string, record: SessionMaterialUpload) {
+export async function deliverSessionUpload(client: AgentSessionsClient, sessionId: string, record: SessionMaterialUpload, onUploadProgress?: (percent: number) => void) {
   if (record.scope !== sessionMaterialScope(client, sessionId)) throw new Error('资料不属于当前会话。')
   if (record.remote && (!('state' in record.remote) || record.remote.state !== 'received')) return record.kind === 'pdf' ? sessionPdfDocumentSchema.parse(record.remote) : sessionPersonalMaterialSchema.parse(record.remote)
   let value: unknown
@@ -60,7 +60,9 @@ export async function deliverSessionUpload(client: AgentSessionsClient, sessionI
   catch (cause) { if ((cause as { code?: string }).code !== 'missing') throw cause; value = null }
   if (!value || record.kind === 'pdf' && sessionPdfDocumentSchema.parse(value).state === 'received') {
     if (!record.input.dataBase64) throw new Error('资料尚未准备好，请在原上传页面继续。')
-    value = await client.request(`${sessionId}/${record.kind}`, record.input)
+    value = onUploadProgress
+      ? await client.upload(`${sessionId}/${record.kind}`, record.input, onUploadProgress)
+      : await client.request(`${sessionId}/${record.kind}`, record.input)
   }
   const result = record.kind === 'pdf' ? sessionPdfDocumentSchema.parse(value) : sessionPersonalMaterialSchema.parse(value)
   if (result.scope.sessionId !== sessionId || result.requestId !== record.input.requestId

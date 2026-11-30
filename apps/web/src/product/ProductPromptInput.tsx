@@ -25,7 +25,7 @@ function promptAttachmentKind(name: string): PromptAttachmentKind {
   return 'document'
 }
 
-/** 文件引用在正文里的锚点：@ 指令带字符；加号入口按当前光标直接落位。 */
+/** 文件引用在正文里的锚点：只有 `@` 指令会创建；加号入口不生成正文引用。 */
 type FileAnchor = { offset: number; char: boolean; state: 'active' | 'consumed' | 'canceled' }
 type FileChip = {
   id: string
@@ -88,7 +88,7 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
   const plainCaret = useRef(0)
   /** 技能在纯文本里的锚点：用户在哪个 `/` 位置选中它，标签就出现在哪里。 */
   const skillAnchors = useRef(new Map<string, number>())
-  /** 通过 `@` / 加号附件入口选择的文件：选中即生成正文引用标签，附件 id 由绑定 effect 补上。 */
+  /** 通过 `@` 附件入口选择的文件：选中即生成正文引用标签，附件 id 由绑定 effect 补上。 */
   const [fileChips, setFileChips] = useState<FileChip[]>([])
   const fileSerial = useRef(0)
   const referenceTimers = useRef<number[]>([])
@@ -142,7 +142,7 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
   }
   const queueFileReferences = (selected: File[]) => {
     if (!selected.length) return
-    // 有 `@` 就落在 `@` 上；加号入口则落在当前光标处。整批文件共享同一个锚点。
+    // 文件引用落在 `@` 上；整批文件共享同一个锚点。
     const anchor: FileAnchor = atAnchor.current?.state === 'active' && atAnchor.current.char
       ? atAnchor.current
       : { offset: plainCaret.current, char: false, state: 'active' }
@@ -352,8 +352,8 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
   return <PromptInput {...input} inputRef={editor} attachments={attachments} showAttachments={allowFiles}
     onAddFiles={(selected, options) => {
       if (disabled) return
-      // 添加面板的附件入口会生成正文引用标签；拖拽、粘贴和独立回形针仍只是附件。
-      if (options?.reference) queueFileReferences(selected)
+      // 只有 `@` 唤起的附件入口生成正文引用；加号、回形针、拖拽和粘贴都只作为附件。
+      if (options?.reference && atAnchor.current?.state === 'active' && atAnchor.current.char) queueFileReferences(selected)
       void files.add(selected)
     }} onRemoveAttachment={files.remove}
     attachmentTitle={input.pasteImages ? '添加图片、UTF-8 文本、代码文件或 PDF' : '添加 UTF-8 文本、代码文件或 PDF'}

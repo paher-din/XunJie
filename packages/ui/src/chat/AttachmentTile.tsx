@@ -18,11 +18,11 @@ export interface PromptAttachment {
   kind: PromptAttachmentKind
   /** 图片缩略图的 object URL，仅 kind === 'image'。 */
   src?: string
-  /** 0–100 表示上传中（队列动画驱动）；undefined 表示已落位。 */
+  /** 0–100 表示上传中；undefined 表示没有可用的字节进度。 */
   progress?: number
-  /** 已排队、还没有百分比：画不定量描边环，落位后交给进度或静态瓦片。 */
+  /** 已排队、还没有百分比：居中圆环以短弧旋转。 */
   pending?: boolean
-  /** 上传失败：环停住并转成危险色，仍可用关闭按钮移除后重试。 */
+  /** 上传失败：居中圆环转为危险色。 */
   failed?: boolean
   file?:File
 }
@@ -38,21 +38,7 @@ const KIND_ICONS: Record<PromptAttachmentKind, IconName> = {
 /** 文件引用标签与附件瓦片共用同一套类型图标。 */
 export const ATTACHMENT_KIND_ICONS = KIND_ICONS
 
-/** 瓦片描边环路径：56×56 圆角方形（r=11），自顶边中点顺时针。 */
-const RING_PATH = [
-  'M 28 1',
-  'H 44',
-  'A 11 11 0 0 1 55 12',
-  'V 44',
-  'A 11 11 0 0 1 44 55',
-  'H 12',
-  'A 11 11 0 0 1 1 44',
-  'V 12',
-  'A 11 11 0 0 1 12 1',
-  'Z',
-].join(' ')
-
-/** 单个附件瓦片（56px）：图片缩略图或插件图标 + 文件名，上传时画环、跳百分比。 */
+/** 单个附件瓦片（56px）：图片缩略图或插件图标 + 文件名，上传时整块置灰并在正中画进度环。 */
 export interface AttachmentTileProps {
   attachment: PromptAttachment
   /** 已移除、退场中：瓦片固定在移除瞬间的视口矩形上播完动效（leaving 期间 CSS 给它 position: fixed） */
@@ -67,15 +53,15 @@ export function AttachmentTile({
 }: AttachmentTileProps) {
   const tileRef = useRef<HTMLDivElement>(null)
   const [imageFailed, setImageFailed] = useState(false)
-  const progress = attachment.progress
-  const pending = !!attachment.pending && !attachment.failed
+  const progress = attachment.progress === undefined ? undefined : Math.max(0, Math.min(100, attachment.progress))
   const failed = !!attachment.failed
-  const uploading = progress !== undefined || pending
+  const pending = !!attachment.pending && !failed && progress === undefined
+  const uploading = !failed && (progress !== undefined || pending)
   const src = attachment.kind === 'image' && !imageFailed ? attachment.src : undefined
   const icon = KIND_ICONS[attachment.kind]
-  // pathLength=100：dash 数值即百分比；pending 画一段固定弧线由 CSS 旋转出“仍在处理”的感觉；
-  // 落位时补到 102（整圈），随透明度一起淡出
-  const dash = pending ? 28 : uploading ? (progress! >= 100 ? 102 : progress!) : 102
+  // pathLength=100：dash 数值即百分比。未知进度用短弧旋转；失败时整圈转为危险色。
+  const dash = failed ? 100 : pending ? 24 : progress ?? 0
+  const label = failed ? '!' : uploading && progress !== undefined ? `${Math.round(progress)}%` : ''
   const className = [
     'prompt-tile',
     uploading ? 'uploading' : '',
@@ -111,20 +97,17 @@ export function AttachmentTile({
           <span className="pt-name">{attachment.name}</span>
         </div>
       )}
-      <svg className="pt-ring" viewBox="0 0 56 56" aria-hidden="true">
-        <path
-          d={RING_PATH}
-          fill="none"
-          stroke="var(--accent)"
-          strokeWidth={2}
-          strokeLinecap="round"
-          pathLength={100}
-          strokeDasharray={`${dash} 200`}
-        />
-      </svg>
-      <span className="pt-pct" aria-hidden="true">
-        {uploading ? (pending ? '' : `${progress}%`) : '100%'}
-      </span>
+      {(uploading || failed) && (
+        <span className="pt-progress" role="progressbar" aria-label={failed ? `${attachment.name} 上传失败` : `${attachment.name} 上传进度`}
+          aria-valuemin={0} aria-valuemax={100} {...(uploading && progress !== undefined ? { 'aria-valuenow': Math.round(progress) } : {})}>
+          <svg className="pt-progress-svg" viewBox="0 0 32 32" aria-hidden="true">
+            <circle className="pt-progress-track" cx="16" cy="16" r="13" />
+            <circle className="pt-progress-arc" cx="16" cy="16" r="13" transform="rotate(-90 16 16)"
+              pathLength={100} strokeDasharray={`${dash} 100`} />
+          </svg>
+          <span className="pt-pct" aria-hidden="true">{label}</span>
+        </span>
+      )}
       {onRemove && <button
         type="button"
         className="pt-dismiss"
