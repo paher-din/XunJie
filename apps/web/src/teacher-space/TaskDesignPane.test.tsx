@@ -11,7 +11,7 @@ const subject = { identity: { environmentId: 'env', spaceId: 'school', principal
 const settle = async () => { for (let index = 0; index < 6; index++) await new Promise(resolve => setTimeout(resolve, 0)) }
 const wait = async (ms: number) => { await act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) }) }
 const button = (name: string) => Array.from(document.querySelectorAll('button'))
-  .find(item => item.textContent?.trim() === name)!
+  .find(item => item.textContent?.trim() === name || item.getAttribute('aria-label') === name)!
 let courseSeq = 0
 const nextCourseId = () => `course-${++courseSeq}`
 
@@ -45,6 +45,50 @@ it('reads a school draft and previews publication for selected students', async 
   } finally {
     await act(async () => { root.unmount(); await settle() })
     host.remove(); vi.unstubAllGlobals()
+  }
+})
+
+it('recovers an unconfirmed local publication after reopening the draft', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const fields = { ...emptyDraftFields(), title: '待恢复任务', summary: '发布响应已丢失', requirements: '继续确认' }
+  const draft = { draftId: '00000000-0000-4000-8000-000000000201', courseId: 'course', revision: 1,
+    updatedAt: '2026-11-30T00:00:00.000Z', fields }
+  const preview = {
+    draftId: draft.draftId, revision: 1, previewId: '00000000-0000-4000-8000-000000000202',
+    requestId: '00000000-0000-4000-8000-000000000203',
+    candidateReleaseId: '00000000-0000-4000-8000-000000000204', blocking: [],
+    fields, scope: 'course',
+  }
+  const publication = { taskId: '00000000-0000-4000-8000-000000000205',
+    releaseId: '00000000-0000-4000-8000-000000000206', publishedAt: '2026-11-30T00:00:00.000Z' }
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    const { command } = JSON.parse(init.body as string)
+    const value = command.action === 'list' ? [draft]
+      : command.action === 'read' ? draft
+        : command.action === 'publicationForDraft' ? { preview, result: null }
+          : command.action === 'confirm' ? publication : null
+    return new Response(JSON.stringify(value), { status: 200 })
+  }))
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  const onPublished = vi.fn()
+  const props = { course: { courseId: nextCourseId(), name: '课程', tasks: [] }, subject,
+    onOpen: vi.fn(), onPublished, onDiscuss: vi.fn() }
+  try {
+    await act(async () => { root.render(<TaskDesignPane {...props} openId={null} />); await settle() })
+    await act(async () => { root.render(<TaskDesignPane {...props} openId={draft.draftId} />); await settle() })
+    expect(document.body.textContent).toContain('已恢复未完成的发布')
+    expect(document.body.textContent).toContain('学生将看到')
+    await act(async () => { button('确认发布').click(); await settle() })
+    expect(onPublished.mock.calls[0]?.[0]).toMatchObject({
+      taskId: publication.taskId,
+      title: fields.title,
+      releases: expect.arrayContaining([expect.objectContaining({ releaseId: publication.releaseId })]),
+    })
+    expect(onPublished).toHaveBeenCalledTimes(1)
+  } finally {
+    await act(async () => { root.unmount(); await settle() })
+    document.body.replaceChildren(); vi.unstubAllGlobals()
   }
 })
 
@@ -132,7 +176,7 @@ it('opens a published task and its history without creating an update draft', as
     })
     expect(document.body.textContent).toContain('当前发布 · 只读')
     const readerButtons = Array.from(document.querySelector('.t-history-reader')!.querySelectorAll('button'))
-      .map(item => item.textContent?.trim())
+      .map(item => item.textContent?.trim() || item.getAttribute('aria-label'))
     expect(readerButtons).toEqual(['返回当前设计'])
     expect(commands.some(command => command.action === 'releaseDesign' && command.releaseId === releaseId)).toBe(true)
     await act(async () => { button('返回当前设计').click(); await settle() })

@@ -35,7 +35,7 @@ const personalMaterialVersionResources: NonNullable<SourceSpec['resources']> = a
 };
 
 const pdfDocumentResources: NonNullable<SourceSpec['resources']> = async (row: SourceRow, read: ReadSourceResource) =>
-  typeof row.document_id === 'string' ? [await read(row.document_id)] : [];
+  typeof row.document_id === 'string' ? [await read(String(row.resource_id ?? row.document_id))] : [];
 
 async function releasedMaterials(storage: OwnedStorage) {
   const sessions = new Set<string>(), materials = new Set<string>();

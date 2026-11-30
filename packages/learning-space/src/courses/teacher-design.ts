@@ -4,12 +4,14 @@ import { StorageError, type Migration, type OwnedStorage, type OwnedTransaction 
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import { teacherDesignCommandSchema, teacherDesignProposalSchema, teacherDraftSchema,
   teacherReleasePreviewSchema, teacherReleaseDesignResultSchema, teacherDesignFieldsSignature,
-  pendingTeacherProposalFields, teacherCourseFileSchema, teacherCourseFileTypes,
+  pendingTeacherProposalFields, teacherCourseFileSchema, teacherCourseFileTypes, teacherDraftFileSchema,
+  legacyTeacherDraftListSchema, teacherDraftMaterialPartSchema,
   type TeacherDesignCommand, type TeacherDraftFields } from '@xunjie/contracts/teacher-agent';
 import type { CourseImport, CourseMaterialContent, CourseRegistrationResult, CourseRelease } from '@xunjie/contracts/courses';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { createTeacherUploads } from './teacher-upload.js';
 import { createTeacherPublications, type TeacherPublication } from './teacher-publication.js';
+import { contentResourceId, contentSha256 } from '../content-address.js';
 
 export const teacherDesignMigration: Migration = { version: 13, name: 'teacher-task-design', sql: `
   CREATE TABLE teacher_task_drafts (
@@ -36,11 +38,14 @@ type CourseDesignDependencies = {
   authorize(identity: SpaceIdentity, courseId: string): Promise<void>;
   verifyEvidence(identity: SpaceIdentity, courseId: string, evidence: Extract<z.infer<typeof teacherDesignProposalSchema>['proposal']['evidence'][number], { releaseId: string }>[]): Promise<void>;
   readRelease(identity: SpaceIdentity, courseId: string, releaseId: string): Promise<CourseRelease>;
+  materialResourceId(identity: SpaceIdentity, courseId: string, releaseId: string,
+    materialId: string): Promise<string>;
   prepare(identity: SpaceIdentity, value: Pick<CourseImport['release'], 'components' | 'executionPlan'> &
     { requestId: string; courseId: string; taskId: string; releaseId: string }):
     Promise<{ detail: string; state: string }[]>;
   register(value: CourseImport, guard: (tx: OwnedTransaction) => Promise<void>,
-    distribution?: TeacherPublication, existingMaterials?: ReadonlySet<string>): Promise<CourseRegistrationResult>;
+    distribution?: TeacherPublication, existingMaterials?: ReadonlySet<string>,
+    materialResources?: ReadonlyMap<string, string>): Promise<CourseRegistrationResult>;
   result(requestId: string): Promise<CourseRegistrationResult | null>;
   publications: ReturnType<typeof createTeacherPublications>;
 };
@@ -182,12 +187,97 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
       });
     }
     const materialReceiptId = (draftId: string, assetId: string) => operationId('draft-file:' + draftId + ':' + assetId);
-    async function assertDraftFile(draftId: string, file: z.infer<typeof teacherCourseFileSchema>) {
+    const fileBasis = (file: z.infer<typeof teacherDraftFileSchema>) => ({
+      title: file.title, assetId: file.assetId, mediaType: file.mediaType,
+      byteLength: file.byteLength, sha256: file.sha256,
+    });
+    async function assertDraftFile(draftId: string, file: z.infer<typeof teacherDraftFileSchema>) {
       const uploaded = await uploads.metadata(file.assetId);
-      if (uploaded && uploaded.draftId === draftId && canonicalDigest(uploaded.material) === canonicalDigest(file)) return;
+      if (uploaded && uploaded.draftId === draftId && canonicalDigest(uploaded.material) === canonicalDigest(fileBasis(file))) return;
       const receipt = await storage.receipt(materialReceiptId(draftId, file.assetId));
-      if (!receipt || canonicalDigest(teacherCourseFileSchema.parse(receipt.result)) !== canonicalDigest(file))
+      if (!receipt || canonicalDigest(teacherCourseFileSchema.parse(receipt.result)) !== canonicalDigest(fileBasis(file)))
         throw new StorageError('forbidden');
+    }
+    if (input.action === 'legacyDrafts') {
+      const { rows: headers } = await storage.read(`SELECT draft_id,author_id,revision,revision_of
+        FROM teacher_task_drafts WHERE course_id=$1 AND (author_id=$2 OR author_id IS NULL)
+        ORDER BY draft_id`, [courseId, identity.principalId]);
+      const drafts = [];
+      for (const header of headers) {
+        try {
+          const draftId = String(header.draft_id);
+          if (await isPublished(draftId)) continue;
+          const { rows: revisionRows } = await storage.read(`SELECT snapshot FROM teacher_task_draft_revisions
+            WHERE draft_id=$1 ORDER BY revision`, [draftId]);
+          const revisions = revisionRows.map(row => teacherDraftSchema.parse(row.snapshot));
+          const draft = revisions.find(item => item.revision === Number(header.revision));
+          if (!draft) throw new StorageError('corrupt');
+          const files = new Map<string, z.infer<typeof teacherCourseFileSchema>>();
+          for (const revision of revisions) for (const material of revision.fields.publicMaterials) {
+            if ('assetId' in material) {
+              files.set(material.assetId, teacherCourseFileSchema.parse({
+                title: material.title, assetId: material.assetId, mediaType: material.mediaType,
+                byteLength: material.byteLength, sha256: material.sha256,
+              }));
+            }
+          }
+          const { rows: proposalRows } = await storage.read(
+            'SELECT content FROM teacher_task_proposals WHERE draft_id=$1 ORDER BY proposal_id', [draftId]);
+          const proposals = proposalRows.map(row => teacherDesignProposalSchema.parse(row.content));
+          for (const proposal of proposals) for (const material of proposal.before.publicMaterials) {
+            if ('assetId' in material) {
+              files.set(material.assetId, teacherCourseFileSchema.parse({
+                title: material.title, assetId: material.assetId, mediaType: material.mediaType,
+                byteLength: material.byteLength, sha256: material.sha256,
+              }));
+            }
+          }
+          const { rows: conflictRows } = await storage.read(
+            'SELECT conflict_id,basis,decision FROM teacher_task_conflicts WHERE draft_id=$1 ORDER BY conflict_id', [draftId]);
+          const { rows: previewRows } = await storage.read(
+            'SELECT 1 FROM teacher_task_release_previews WHERE draft_id=$1 LIMIT 1', [draftId]);
+          const blank = !draft.fields.title.trim() && !draft.fields.summary.trim()
+            && !draft.fields.requirements.trim() && !draft.fields.objectives.some(Boolean)
+            && !(draft.fields.checklist ?? []).some(item => item.text.trim())
+            && !draft.fields.publicMaterials.length && !draft.fields.componentSource;
+          let identical = false;
+          if (!blank && draft.baseReleaseId) {
+            const release = await deps.readRelease(identity, courseId, draft.baseReleaseId);
+            const { rows: [task] } = await storage.read('SELECT summary FROM course_tasks WHERE task_id=$1', [release.taskId]);
+            identical = teacherDesignFieldsSignature(draft.fields)
+              === teacherDesignFieldsSignature(draftFieldsFromRelease(release, task ? String(task.summary) : undefined));
+          }
+          const artifactFree = !files.size && !proposals.length && !conflictRows.length && !previewRows.length;
+          drafts.push({
+            draft,
+            revisions,
+            files: [...files.values()],
+            proposals,
+            conflicts: conflictRows.map(row => ({ conflictId: String(row.conflict_id), basis: row.basis,
+              decision: row.decision === null ? null : String(row.decision) })),
+            safeToDiscard: header.author_id !== null && artifactFree && (blank || identical),
+            pending: previewRows.length > 0,
+            unowned: header.author_id === null,
+          });
+        } catch (error) {
+          if (!(error instanceof StorageError) || error.code !== 'corrupt') throw error;
+        }
+      }
+      return legacyTeacherDraftListSchema.parse({ drafts });
+    }
+    if (input.action === 'readDraftMaterial') {
+      const draft = await readDraft(input.draftId);
+      const uploaded = await uploads.metadata(input.assetId);
+      let file: z.infer<typeof teacherCourseFileSchema> | undefined;
+      if (uploaded?.draftId === draft.draftId) file = uploaded.material;
+      else {
+        const receipt = await storage.receipt(materialReceiptId(draft.draftId, input.assetId));
+        if (receipt) file = teacherCourseFileSchema.parse(receipt.result);
+      }
+      if (!file || input.offset >= file.byteLength) throw new StorageError('missing');
+      const bytes = await uploads.part(input.assetId, input.offset);
+      return teacherDraftMaterialPartSchema.parse({ offset: input.offset,
+        contentBase64: Buffer.from(bytes).toString('base64') });
     }
     if (input.action === 'uploadChunk') {
       await readDraft(input.draftId);
@@ -258,7 +348,33 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
         return basis.action === 'recordConflict' ? [{ conflictId: row.conflict_id, fields: basis.fields, note: basis.note, evidence: basis.evidence }] : [];
       });
     }
+    if (input.action === 'publicationForDraft') throw new StorageError('invalid');
     if (input.action === 'publication') return readPreview(input.requestId);
+    if (input.action === 'discardDraft') {
+      const draft = await readDraft(input.draftId);
+      if (await isPublished(input.draftId)) throw new StorageError('conflict');
+      const receipt = await storage.request({ requestId: operationId('teacher-discard:' + input.requestId),
+        fingerprint: canonicalDigest({ courseId, subject: identity.principalId, draftId: draft.draftId }) }, async tx => {
+        const { rows: uploads } = await tx.query(`SELECT asset_id FROM teacher_draft_uploads WHERE draft_id=$1 FOR UPDATE`,
+          [input.draftId]);
+        for (const upload of uploads) {
+          await tx.unreference('draft-material:' + upload.asset_id);
+          const { rows: parts } = await tx.query('SELECT part_offset FROM teacher_draft_upload_parts WHERE asset_id=$1',
+            [upload.asset_id]);
+          for (const part of parts) await tx.unreference(`draft-material-part:${upload.asset_id}:${part.part_offset}`);
+        }
+        await tx.query('DELETE FROM teacher_task_release_previews WHERE draft_id=$1', [input.draftId]);
+        await tx.query('DELETE FROM teacher_task_conflicts WHERE draft_id=$1', [input.draftId]);
+        await tx.query('DELETE FROM teacher_task_proposals WHERE draft_id=$1', [input.draftId]);
+        await tx.query('DELETE FROM teacher_draft_upload_parts WHERE asset_id IN (SELECT asset_id FROM teacher_draft_uploads WHERE draft_id=$1)',
+          [input.draftId]);
+        await tx.query('DELETE FROM teacher_draft_uploads WHERE draft_id=$1', [input.draftId]);
+        await tx.query('DELETE FROM teacher_task_draft_revisions WHERE draft_id=$1', [input.draftId]);
+        await tx.query('DELETE FROM teacher_task_drafts WHERE draft_id=$1', [input.draftId]);
+        return { discarded: true };
+      });
+      return receipt.result;
+    }
     if (input.action === 'result') {
       await readPreview(input.requestId);
       return deps.result(input.requestId);
@@ -281,34 +397,49 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
       const resources: CourseImport['resources'] = [];
       const materials: CourseImport['release']['materials'] = [];
       const existing = new Set<string>();
-      function retainMaterial(material: CourseRelease['materials'][number]) {
+      const materialResources = new Map<string, string>();
+      function retainMaterial(material: CourseRelease['materials'][number], resourceId: string) {
         if (materials.some(item => item.materialId === material.materialId)) return;
         existing.add(material.materialId);
-        materials.push({ ...material, path: 'materials/' + material.materialId, access: 'student' });
+        materialResources.set(material.materialId, resourceId);
+        const binary = !material.mediaType.startsWith('text/') && material.mediaType !== 'application/json';
+        materials.push({ ...material, path: 'materials/' + material.materialId, access: 'student',
+          ...(material.chunked || binary ? { chunked: true as const } : {}) });
       }
-      const addMaterial = (material: CourseMaterialContent) => {
+      const addMaterial = async (material: CourseMaterialContent) => {
         const { contentBase64, ...meta } = material;
-        const path = 'materials/' + material.materialId;
-        materials.push({ ...meta, path, access: 'student' });
-        resources.push({ path, contentBase64 });
+        const bytes = Buffer.from(contentBase64, 'base64');
+        const resourceId = contentResourceId(meta.sha256, meta.byteLength);
+        const resource = await storage.stageResource({ uploadId: resourceId,
+          scope: 'course-content/' + preview.candidateReleaseId, bytes,
+          mediaType: 'application/octet-stream', contentVersion: 1 });
+        if (resource.resourceId !== resourceId || resource.sha256 !== meta.sha256
+          || resource.byteLength !== meta.byteLength) throw new StorageError('corrupt');
+        materialResources.set(meta.materialId, resourceId);
+        existing.add(meta.materialId);
+        materials.push({ ...meta, path: 'materials/' + material.materialId, access: 'student' });
       };
       for (const [index, item] of fields.publicMaterials.entries()) {
         if ('releaseId' in item) {
           const source = await deps.readRelease(identity, courseId, item.releaseId);
           const material = source.materials.find(material => material.materialId === item.materialId);
           if (!material) throw new StorageError('missing');
-          retainMaterial({ ...material, title: item.title });
+          const resourceId = await deps.materialResourceId(identity, courseId, item.releaseId, item.materialId);
+          retainMaterial({ ...material, title: item.title }, resourceId);
           continue;
         }
         if ('assetId' in item) {
           await assertDraftFile(preview.draftId, item);
-          const { assetId, ...material } = item;
-          const uploaded = await uploads.metadata(assetId);
-          retainMaterial({ ...material, materialId: assetId, ...(uploaded ? { chunked: true } : {}) });
+          const { assetId, sourceLibraryItemId: _sourceLibraryItemId,
+            sourceLibraryVersion: _sourceLibraryVersion, ...material } = item;
+          const resourceId = await uploads.deduplicate(assetId);
+          retainMaterial({ ...material, chunked: true,
+            materialId: operationId(`teacher-file-material:${preview.candidateReleaseId}:${index}:${assetId}`),
+          }, resourceId);
           continue;
         }
         const bytes = Buffer.from('text' in item ? item.text : item.url);
-        addMaterial({ materialId: operationId('teacher-public-material:' + preview.candidateReleaseId + ':' + index),
+        await addMaterial({ materialId: operationId('teacher-public-material:' + preview.candidateReleaseId + ':' + index),
           title: item.title, mediaType: 'text' in item ? 'text/plain' : 'text/uri-list', byteLength: bytes.length,
           sha256: createHash('sha256').update(bytes).digest('hex'), contentBase64: bytes.toString('base64') });
       }
@@ -317,7 +448,10 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
       if (template) for (const material of template.materials) {
         const required = template.starterWorks.some(work => work.materialId === material.materialId)
           || template.components?.some(component => component.materialIds.includes(material.materialId));
-        if (!draft.baseReleaseId || required) retainMaterial(material);
+        if (!draft.baseReleaseId || required) {
+          const resourceId = await deps.materialResourceId(identity, courseId, template.releaseId, material.materialId);
+          retainMaterial(material, resourceId);
+        }
       }
       return deps.register({ formatVersion: 1, requestId: input.requestId, course: { courseId, name: String(course.name) },
         task: { taskId, title: fields.title, summary: fields.summary },
@@ -336,7 +470,7 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
         if (await isPublished(preview.draftId, tx)) throw new StorageError('conflict');
         if (distribution && !await deps.publications.assertAudience(identity, courseId, distribution, tx))
           throw new StorageError('conflict');
-      }, distribution, existing);
+      }, distribution, existing, materialResources);
     }
     if (input.action === 'create' && input.fields.publicMaterials.some(item => 'assetId' in item)) throw new StorageError('invalid');
     if (input.action === 'save') for (const item of input.fields.publicMaterials)

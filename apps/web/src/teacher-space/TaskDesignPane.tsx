@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Button, SelectField, type SelectChoice } from '@xunjie/ui/foundation'
 import { Toggle } from '@xunjie/ui/settings'
@@ -8,10 +8,11 @@ import { Icon } from '../icons'
 import { latestReleaseOf, type TeacherCourse, type TeacherRelease, type TeacherTask } from './data'
 import { TaskDesignClient, designError, emptyDraftFields, normalizeDraft, teacherDesignFieldsSignature,
   type TaskDraft, type TeacherDraftFields, type ReleaseSettings, type ReleasePreview, type Publication, type RosterStudent,
-  type ReleaseDesignResult, type ReleaseVersion } from './task-design'
+  type ReleaseDesignResult, type ReleaseVersion, type DraftPublicationState } from './task-design'
 import { forgetPublishedDraft, peekDesign, peekTaskList, readDesign, readTaskList, storeDesign,
   storeDraftInList, storeTaskList, type OpenedDesign } from './task-design-cache'
 import { DraftMaterials } from './DraftMaterials'
+import { ChecklistEditor } from './ChecklistEditor'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
 
 type DesignFilter = 'all' | 'published' | 'draft'
@@ -68,8 +69,9 @@ const localDate = (value?: string) => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
 
-export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPublished, onDiscuss }: {
+export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPublished, onDiscuss, onSaved }: {
   course: TeacherCourse; subject: SessionSubject; readOnly?: boolean; openId: string | null
+  onSaved?: () => void
   onOpen: (id: string | null) => void; onPublished: (task: TeacherTask) => void; onDiscuss: (seed: TeacherAgentSeed) => void
 }) {
   const client = useMemo(() => new TaskDesignClient(subject, course.courseId), [subject, course.courseId])
@@ -112,6 +114,19 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
   const warmDesign = (id: string) => {
     void readDesign(subject, course.courseId, id, course.tasks.some(task => task.taskId === id), client).catch(() => {})
   }
+  // 详情态主卡没有滚动量（滚动交给正文），进出详情时把列表的阅读位置接住：
+  // 进详情先记下主卡滚到哪儿，回列表再放回去，长列表不用从头重找。
+  const listScroll = useRef(0)
+  const openDesign = (id: string | null) => {
+    const main = () => document.querySelector<HTMLElement>('.main')
+    if (id) listScroll.current = main()?.scrollTop ?? 0
+    onOpen(id)
+    // 两帧：等列表重新排完版再落位，否则会被当次布局夹回 0。
+    if (!id) requestAnimationFrame(() => requestAnimationFrame(() => {
+      const target = main()
+      if (target) target.scrollTop = listScroll.current
+    }))
+  }
   const start = async () => {
     if (active.current || readOnly) return
     listGeneration.current += 1
@@ -121,7 +136,7 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
       storeDraftInList(subject, course.courseId, draft)
       storeDesign(subject, course.courseId, draft.draftId, { release: null, draft, versions: [] })
       setDrafts(items => [draft, ...(items ?? []).filter(item => item.draftId !== draft.draftId)])
-      onOpen(draft.draftId)
+      openDesign(draft.draftId)
     } catch (reason) { setError(designError(reason)) }
     finally { active.current = false; setBusy(false) }
   }
@@ -129,8 +144,9 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
   const showListSkeleton = useDelayedFlag(drafts === null && !error)
   const showDetailSkeleton = useDelayedFlag(!!openId && !design && !error)
   if (openId && design && !showDetailSkeleton) return <DraftDesigner key={openId} client={client} course={course} initial={design}
-    readOnly={readOnly} onBack={() => onOpen(null)} onDiscuss={onDiscuss}
+    readOnly={readOnly} onBack={() => openDesign(null)} onDiscuss={onDiscuss}
     onSaved={draft => {
+      onSaved?.()
       storeDesign(subject, course.courseId, openId, { ...design, draft })
       storeDraftInList(subject, course.courseId, draft)
       setDrafts(items => [draft, ...(items ?? []).filter(item => item.draftId !== draft.draftId)])
@@ -149,14 +165,14 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
       forgetPublishedDraft(subject, course.courseId, openId, result.taskId)
       listGeneration.current += 1
       setDrafts(items => (items ?? []).filter(item => item.taskId !== result.taskId && item.draftId !== openId))
-      setNotice(draftPublishedText(design.draft)); onOpen(null)
+      setNotice(draftPublishedText(design.draft)); openDesign(null)
     }} />
   if (openId) return <div className="t-projects" aria-busy={busy}>
     {error ? <>
-      <Button variant="outline" onClick={() => onOpen(null)}>任务列表</Button>
+      <Button variant="outline" onClick={() => openDesign(null)}>任务列表</Button>
       <div role="alert" className="t-design-error">{error}<Button variant="outline" onClick={() => setAttempt(value => value + 1)}>重试读取</Button></div>
     </> : showDetailSkeleton
-      ? <TaskDesignerSkeleton onBack={() => onOpen(null)} />
+      ? <TaskDesignerSkeleton onBack={() => openDesign(null)} />
       : <span className="t-sr-only" role="status" aria-label="正在读取任务" />}
   </div>
   const draftByTask = new Map((drafts ?? []).flatMap(draft => draft.taskId ? [[draft.taskId, draft] as const] : []))
@@ -220,7 +236,7 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
           <span className="t-project-row-arrow" aria-hidden="true"><Icon name="alt-arrow-right" size={16} /></span>
         </div>
         <button type="button" className="t-project-hit" disabled={!entry.release && !!readOnly}
-          aria-label={`${entry.kind === 'draft' ? '继续设计' : '打开任务'}：${entry.title}`} onClick={() => onOpen(entry.id)} />
+          aria-label={`${entry.kind === 'draft' ? '继续设计' : '打开任务'}：${entry.title}`} onClick={() => openDesign(entry.id)} />
       </article>)}
       {showListSkeleton && Array.from({ length: Math.max(1, 2 - visible.length) },
         (_, index) => <TaskListSkeletonCard key={'skeleton-' + index} />)}
@@ -235,6 +251,32 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
   </div>
 }
 function draftPublishedText(draft: TaskDraft | null) { return draft?.baseReleaseId ? '任务更新已发布' : '任务已发布' }
+
+/** 正文才是详情的滚动区（主卡在详情态不滚），分隔线跟着正文的滚动量亮灭：
+ *  停在顶部时保持纸面干净，不拿一条横线把标题和表单切开。 */
+function DetailHead({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLElement>(null)
+  const [scrolled, setScrolled] = useState(false)
+  useEffect(() => {
+    const scroller = ref.current?.closest<HTMLElement>('.t-designer')?.querySelector<HTMLElement>('.t-designer-body')
+    if (!scroller) return
+    // 2px 容差：触控板回弹和亚像素滚动不来回闪那条线。
+    const sync = () => setScrolled(scroller.scrollTop > 2)
+    sync()
+    scroller.addEventListener('scroll', sync, { passive: true })
+    return () => scroller.removeEventListener('scroll', sync)
+  }, [])
+  return <header ref={ref} className={'t-designer-head' + (scrolled ? ' is-scrolled' : '')}>{children}</header>
+}
+
+/** 详情层只有一枚返回，图标不带文字，去向写在 tooltip 与读屏名里。
+ *  标签栏那枚 chevron 表示「离开课程」，这枚 arrow-left 表示「回到任务列表」；
+ *  两枚上下相邻，图形不同才不会读成同一个控件被画了两遍。 */
+function DetailBack({ label, onClick, disabled }: { label: string; onClick: () => void; disabled?: boolean }) {
+  return <button type="button" className="t-detail-back" aria-label={label} title={label} disabled={disabled} onClick={onClick}>
+    <Icon name="arrow-left" size={16} />
+  </button>
+}
 
 /** 首帧骨架只画结构不写字；读屏靠外层 role="status" 得知正在读取。 */
 function TaskListSkeletonCard() {
@@ -254,9 +296,9 @@ function TaskListSkeletonCard() {
 function TaskDesignerSkeleton({ onBack }: { onBack: () => void }) {
   return <div className="t-designer t-designer--skeleton">
     <span className="t-sr-only" role="status" aria-label="正在读取任务" />
-    <header className="t-designer-head">
+    <DetailHead>
       <div className="t-designer-heading">
-        <button type="button" className="t-back-link" onClick={onBack}><Icon name="alt-arrow-left" size={15} />任务列表</button>
+        <DetailBack label="返回任务列表" onClick={onBack} />
         <div className="t-designer-title" aria-hidden="true">
           <span className="t-skeleton-line" style={{ width: 176, height: 20 }} />
           <span className="t-skeleton-chip" />
@@ -266,7 +308,7 @@ function TaskDesignerSkeleton({ onBack }: { onBack: () => void }) {
         <span className="t-skeleton-button" style={{ width: 96 }} />
         <span className="t-skeleton-button" style={{ width: 76 }} />
       </div>
-    </header>
+    </DetailHead>
     <div className="t-designer-body" aria-hidden="true">
       <div className="t-designer-main">
         {['基本信息', '任务内容'].map((section, index) => <section className="t-editor-section" key={section}>
@@ -380,6 +422,7 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
   const [historical, setHistorical] = useState<ReleaseDesignResult | null>(null)
   const cancelPublishRef = useRef<HTMLButtonElement>(null)
   const publishButtonRef = useRef<HTMLButtonElement>(null)
+  const recoveredPublication = useRef<string | null>(null)
   const release = initial.release
   const publishedSignature = release ? signature(release.fields) : null
   const differsFromPublished = !!release && signature(fields) !== publishedSignature
@@ -415,6 +458,33 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
     return created
   }
   const ensureDraftId = async () => (await ensureTaskDraft()).draftId
+  useEffect(() => {
+    const current = draftRef.current
+    if (!current || readOnly || recoveredPublication.current === current.draftId) return
+    recoveredPublication.current = current.draftId
+    let live = true
+    void client.request<DraftPublicationState | null>({
+      action: 'publicationForDraft', draftId: current.draftId,
+    }).then(state => {
+      if (!live || !state) return
+      if (state.result) {
+        onPublished(state.result, state.preview.fields)
+        return
+      }
+      if (state.preview.revision !== current.revision ||
+        teacherDesignFieldsSignature(state.preview.fields) !== teacherDesignFieldsSignature(current.fields)) return
+      setSettings({
+        scope: state.preview.scope,
+        ...(state.preview.studentIds?.length ? { studentIds: state.preview.studentIds } : {}),
+        ...(state.preview.deadlineAt ? { deadlineAt: state.preview.deadlineAt } : {}),
+      })
+      setPreview(state.preview)
+      setPublishMode('publish')
+      setPublishOpen(true)
+      setNote('已恢复未完成的发布，请确认后继续。')
+    }).catch(() => undefined)
+    return () => { live = false }
+  }, [client, onPublished, readOnly])
   useEffect(() => {
     if (!publishOpen) return
     let live = true
@@ -464,13 +534,6 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
   const focusCheck = (id: DesignCheck['id']) => {
     document.getElementById(`t-draft-${id}-${designKey}`)?.focus()
   }
-  const moveChecklistItem = (from: number, to: number) => {
-    if (to < 0 || to >= fields.checklist.length) return
-    const next = fields.checklist.slice()
-    const [moved] = next.splice(from, 1); next.splice(to, 0, moved!)
-    updateDraft({ checklist: next })
-    setTimeout(() => document.getElementById(`t-checklist-${moved!.itemId}`)?.focus(), 0)
-  }
   const changeSettings = (patch: Partial<ReleaseSettings>) => {
     setSettings(current => ({ ...current, ...patch, ...(patch.scope === 'course' ? { studentIds: [] } : {}) }))
     setPreview(null); setError('')
@@ -514,11 +577,11 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
   return <>
     {historical && <HistoricalDesign course={course} result={historical} onBack={() => setHistorical(null)} />}
     <div className="t-designer" aria-busy={locked} hidden={!!historical}>
-    <header className="t-designer-head">
+    <DetailHead>
       <div className="t-designer-heading">
-        <button type="button" className="t-back-link" disabled={locked} onClick={() => {
+        <DetailBack label="返回任务列表" disabled={locked} onClick={() => {
           if (dirty) void run(async () => { await save(); onBack() }); else onBack()
-        }}><Icon name="alt-arrow-left" size={15} />任务列表</button>
+        }} />
         <div className="t-designer-title"><h2>{fields.title.trim() || '未命名任务'}</h2>
           <span className={`t-state ${isPublished ? 't-state-done' : 't-state-draft'}`}>
             {isPublished ? '已发布' : differsFromPublished ? '更新草稿' : '草稿'}
@@ -540,7 +603,7 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
           {isPublished ? <><Icon name="check-circle" size={15} />已发布</> : differsFromPublished ? '更新' : '发布任务'}
         </Button>
       </div>
-    </header>
+    </DetailHead>
     {error && !publishOpen && <p role="alert" className="t-design-error">{error}</p>}
     <div className="t-designer-body">
       <fieldset disabled={locked} className="t-designer-main t-design-fields">
@@ -556,24 +619,14 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
         </section>
         <section className="t-editor-section">
           <header className="t-editor-section-head"><h3>学习清单</h3></header>
-          <div className="t-objective-list">{fields.checklist.map((item, index) => <div className="t-objective-row" key={item.itemId}>
-            <span className="t-objective-index" aria-hidden="true">{index + 1}</span>
-            <input id={`t-checklist-${item.itemId}`} aria-label={`清单项 ${index + 1}`} maxLength={500} value={item.text}
-              placeholder="例如：编译通过并核对波形" onChange={event => updateDraft({ checklist: fields.checklist.map(row => row.itemId === item.itemId ? { ...row, text: event.target.value } : row) })} />
-            <div className="t-objective-actions">
-              <button type="button" className="t-icon-btn" aria-label={`上移清单项 ${index + 1}`} disabled={!index} onClick={() => moveChecklistItem(index, index - 1)}><Icon name="arrow-up" size={14} /></button>
-              <button type="button" className="t-icon-btn" aria-label={`下移清单项 ${index + 1}`} disabled={index === fields.checklist.length - 1} onClick={() => moveChecklistItem(index, index + 1)}><Icon name="arrow-down" size={14} /></button>
-              <button type="button" className="t-icon-btn t-icon-btn-danger" aria-label={`删除清单项 ${index + 1}`} onClick={() => updateDraft({ checklist: fields.checklist.filter(row => row.itemId !== item.itemId) })}><Icon name="trash-bin-trash" size={14} /></button>
-            </div>
-          </div>)}</div>
-          <Button variant="outline" disabled={fields.checklist.length >= 20} onClick={() => {
-            const itemId = crypto.randomUUID()
-            updateDraft({ checklist: [...fields.checklist, { itemId, text: '' }] })
-            setTimeout(() => document.getElementById(`t-checklist-${itemId}`)?.focus(), 0)
-          }}><Icon name="add" size={14} />添加清单项</Button>
+          <ChecklistEditor items={fields.checklist} disabled={locked} onChange={checklist => updateDraft({ checklist })} />
         </section>
-        <DraftMaterials course={course} client={client} draftId={designKey} ensureDraft={ensureDraftId}
+        <DraftMaterials course={course} client={client} targetTaskId={draft?.taskId ?? release?.taskId ?? designKey} ensureDraft={ensureDraftId}
           materials={fields.publicMaterials} disabled={busy || !!readOnly}
+          onAppend={material => {
+            setFields(current => ({ ...current, publicMaterials: [...current.publicMaterials, material] }))
+            setPreview(null); setError(''); setNote('')
+          }}
           onBusy={setUploadBusy} onChange={materials => updateDraft({ publicMaterials: materials })} />
         <section className="t-editor-section">
           <header className="t-editor-section-head"><h3>Agent 辅导规则</h3></header>
@@ -757,15 +810,14 @@ function HistoricalDesign({ course, result, onBack }: {
   const { fields, settings } = selected
   const questionsAllowed = fields.helpPolicy.questions !== 'disabled'
   return <div className="t-designer t-history-reader">
-    <header className="t-designer-head">
+    <DetailHead>
       <div className="t-designer-heading">
-        <button type="button" className="t-back-link" onClick={onBack}>
-          <Icon name="alt-arrow-left" size={15} />返回当前设计</button>
+        <DetailBack label="返回当前设计" onClick={onBack} />
         <div className="t-designer-title"><h2>{fields.title.trim() || '未命名任务'}</h2>
           <span className="t-state t-state-done">{selected.isCurrent ? '当前发布 · 只读' : '历史发布 · 只读'}</span></div>
       </div>
       <span className="t-history-published">发布于 {dateTimeText(selected.publishedAt)}</span>
-    </header>
+    </DetailHead>
     <div className="t-designer-body">
       <div className="t-designer-main t-history-content">
         <section className="t-editor-section">

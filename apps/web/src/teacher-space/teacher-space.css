@@ -1131,6 +1131,10 @@ small.t-pulse-counts {
   gap: var(--tab-gap);
   /* 顶部导航按参考标签条比例：tab 36 + 上方 8 + 下方 7（6 空隙 + 1px 分隔线）= 51 */
   height: var(--t-tabbar-height, 51px);
+  /* 51 是定值，不许被压：任务设计详情态把 .content 变成 flex 列后它成了 flex 项，
+     默认 flex-shrink: 1 + min-height: auto 会把它压到 min-content（36 + 7 = 43），
+     标签块整体上移 8px，标签条的形就变了。 */
+  flex: none;
   margin: -28px calc(-1 * clamp(24px, 2.4vw, 32px)) 21px;
   /* 左内缩 8 与上方 8 同一格，返回块的灰面离左上两边一样远；右侧仍 12（右缘没有要对齐的块） */
   padding: 0 12px 7px 8px;
@@ -1922,7 +1926,7 @@ small.t-pulse-counts {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px 12px;
-  padding-bottom: 8px;
+  padding: 12px 0 8px;
 }
 .t-library-scope {
   min-width: 0;
@@ -2080,9 +2084,13 @@ small.t-pulse-counts {
 .content--review-workspace {
   position: relative;
 }
-/* 列表型内容页：标签栏下距固定 21，任务设计与资料库的首行从同一条线开始。 */
+/* 列表型内容页：标签栏不再叠一层下距，首行（工具条、详情标题行）自己带 12px 上距、
+   并在滚动时吸在标签条下沿；列表与详情仍从同一条线开始，只是这条线比原来贴近标签条。
+   左右负边距与内容留白取同一个 --list-gutter，标签栏横向上仍铺满主卡。 */
 .content--list-workspace .t-tabbar {
-  margin-bottom: 21px;
+  margin-right: calc(-1 * var(--list-gutter, 20px));
+  margin-bottom: 0;
+  margin-left: calc(-1 * var(--list-gutter, 20px));
 }
 .content--review-workspace .t-tabbar {
   margin: -20px -24px 12px;
@@ -4086,7 +4094,8 @@ small.t-pulse-counts {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 0 0 8px;
+  /* 标签条下沿到首行的 12px 由这一行自己给：详情标题行同值，切换时不跳 */
+  padding: 12px 0 8px;
 }
 .t-project-tools {
   display: flex;
@@ -4476,13 +4485,68 @@ small.t-pulse-counts {
 .t-skeleton-checklist { display: grid; gap: 16px; margin-top: 20px; }
 .t-skeleton-facts { display: grid; gap: 10px; margin-top: 24px; }
 
+/* 详情态：滚动交给「标题行以下」，主卡自己不再滚。
+   这样滚动条从分隔线开始往下画，不会越过首行去贴住主卡顶边；
+   定高链 content → 面板 →（可能隔一层 t-projects）→ t-designer → t-designer-body，
+   每一环都要能收缩（min-height: 0），最后一环才是真正的滚动区。
+   详情容器有两种落位：加载好的草稿直接挂在面板下，错误与骨架分支多包一层 t-projects。 */
+.main:has(#t-panel-design:not([hidden]) .t-designer:not([hidden])) {
+  padding-bottom: 0;
+}
+.content--list-workspace:has(#t-panel-design:not([hidden]) .t-designer:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding-bottom: 0;
+}
+#t-panel-design:not([hidden]):has(.t-designer:not([hidden])),
+#t-panel-design:not([hidden]) > .t-projects:has(> .t-designer:not([hidden])),
+#t-panel-design:not([hidden]) > .t-designer:not([hidden]),
+#t-panel-design:not([hidden]) > .t-projects > .t-designer:not([hidden]) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  padding-bottom: 0;
+}
+
+/* 详情首行：固定带压在滚动区上沿，与标签条上下相接；12px 上内距把标题
+   压在标签条下 12px。分隔线不做常显边框——静止时是干净的纸面，
+   等正文真滚起来才亮起（见 .is-scrolled）。 */
+.t-designer {
+  /* 标题带实际占位：12 上距 + 32 行高 + 10 下距。
+     它在滚动区之外，只约束右栏吸顶的高度上限；改上/下内距时同步改这里。 */
+  --t-detail-head-height: 54px;
+}
 .t-designer-head {
+  /* 它就是滚动区上沿的固定带，不再吸顶：sticky 在这里只会把带子按
+     标签条高度往下顶，反倒在分割线上方留出一条缝隙。
+     relative 是给那条 1px 分隔线做定位锚的，摘掉它线会跑去别处。 */
+  position: relative;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 24px;
-  padding: 20px 0;
-  border-bottom: 1px solid var(--line);
+  /* 与标签条同宽：左右负边距吃掉内容留白，标题带的底色和那条 hairline
+     都贯穿到主卡边，两端不留空；内距补回同样的宽度，首行仍在内容左缘。 */
+  margin: 0 calc(-1 * var(--list-gutter, 16px));
+  padding: 12px var(--list-gutter, 16px) 10px;
+  background: var(--paper);
+}
+.t-designer-head::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 1px;
+  background: var(--line);
+  opacity: 0;
+  transition: opacity 150ms var(--ease-s);
+}
+.t-designer-head.is-scrolled::after {
+  opacity: 1;
 }
 .t-designer[hidden] {
   display: none;
@@ -4490,27 +4554,37 @@ small.t-pulse-counts {
 .t-designer-heading {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
   min-width: 0;
 }
-.t-back-link {
-  display: inline-flex;
-  align-items: center;
+/* 详情返回：32px 次级按钮盒，与右侧文字按钮同一套描边语言。
+   不用标签栏那枚裸箭头：同一列的第二个同形图标会被读成重复控件。 */
+.t-detail-back {
+  display: grid;
+  place-items: center;
   flex: none;
-  gap: 4px;
-  min-height: 32px;
-  margin-left: -8px;
-  padding: 0 8px;
-  border-radius: 6px;
-  color: var(--muted);
-  font-size: 13px;
-  transition: color 150ms var(--ease-s), background-color 150ms var(--ease-s);
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--ink-soft);
+  transition: background-color 150ms var(--ease-s), border-color 150ms var(--ease-s), color 150ms var(--ease-s);
 }
-.t-back-link:hover {
+.t-detail-back:hover:not(:disabled) {
+  border-color: var(--faint);
   background: var(--hover-bg);
   color: var(--ink);
+  filter: none;
 }
-.t-back-link:focus-visible {
+.t-detail-back:active:not(:disabled) {
+  background: var(--chip-active);
+}
+.t-detail-back:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+.t-detail-back:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -4522,11 +4596,15 @@ small.t-pulse-counts {
 }
 .t-designer-title h2 {
   margin: 0;
+  min-width: 0;
   overflow: hidden;
   font-size: 20px;
   line-height: 1.5;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.t-designer-title .t-state {
+  flex: none;
 }
 .t-designer-actions {
   display: flex;
@@ -4563,32 +4641,44 @@ small.t-pulse-counts {
   border-color: var(--tint-green-fg);
   background: var(--tint-green-bg);
 }
+/* 正文就是详情自己的滚动区：滚动条从这里（分隔线下方）开始，不再去贴主卡顶边。
+   左右负边距让滚动条落在主卡右内缘，等宽内距把内容留白补回来。 */
 .t-designer-body {
   display: grid;
+  flex: 1 1 auto;
   grid-template-columns: minmax(0, 1fr) 280px;
   align-items: start;
   gap: 32px;
-  padding-top: 24px;
+  min-height: 0;
+  margin: 0 calc(-1 * var(--list-gutter, 16px));
+  padding: 20px var(--list-gutter, 16px) 32px;
+  overflow-y: auto;
+  overscroll-behavior-y: none;
 }
 .t-designer-main {
   min-width: 0;
 }
+/* 光学对齐：分区标题 17/25.5 的墨迹距盒顶 5px（上半个行距 + 字面上留白），
+   整列上提这 5px，首行标题的字顶才与右栏卡片上沿落在同一行；下面跟着一起上移，
+   列内 20/16/32 的节奏不动。必须带 t-designer-body 前缀：草稿列是 fieldset，
+   .t-design-fields 的 margin: 0 排在后面，同权重的 margin-top 会被它清零。 */
+.t-designer-body > .t-designer-main {
+  margin-top: -5px;
+}
+/* 分区只靠间距分组，不画横线：分区之间 32、标题下 16，
+   读起来是一份连续的表单，而不是被切成几段的卡片。 */
 .t-editor-section {
-  margin-bottom: 28px;
-  padding-bottom: 28px;
-  border-bottom: 1px solid var(--line);
+  margin-bottom: 32px;
 }
 .t-editor-section:last-child {
   margin-bottom: 0;
-  padding-bottom: 0;
-  border-bottom: 0;
 }
 .t-editor-section-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 20px;
+  margin-bottom: 16px;
 }
 .t-editor-section-head h3 {
   margin: 0;
@@ -4627,8 +4717,8 @@ small.t-pulse-counts {
 .t-objective-row input {
   width: 100%;
   min-height: 36px;
-  /* 右栏跳转会聚焦字段：让字段停在吸顶标签条下方，而不是被它盖住。 */
-  scroll-margin-top: calc(var(--t-tabbar-height, 51px) + 24px);
+  /* 右栏跳转会聚焦字段：字段停在正文滚动区上沿往下 12px，不被标题带压住。 */
+  scroll-margin-top: 12px;
   padding: 8px 12px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
@@ -5316,9 +5406,106 @@ small.t-pulse-counts {
 .t-release-preview h3 { margin: 0 0 12px; font-size: 15px; }
 .t-objective-row {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
+  grid-template-columns: 24px 28px minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
+}
+/* 拖动柄：静止 muted，悬停加深，拖动中转 accent；命中区吃满行高，按住就能上下拖。 */
+.t-objective-handle {
+  display: grid;
+  width: 24px;
+  height: 36px;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+  transition: color 150ms var(--ease-s), background-color 150ms var(--ease-s);
+}
+.t-objective-handle:hover:not(:disabled) {
+  background: var(--chip-bg);
+  color: var(--ink);
+}
+.t-objective-handle:active:not(:disabled) {
+  background: var(--chip-active);
+  color: var(--accent);
+  cursor: grabbing;
+}
+.t-objective-handle:disabled {
+  cursor: default;
+  color: var(--faint);
+}
+.t-objective-handle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+/* 拖动中：被拖的行跟手且浮起，其余行按落点让位；松手当帧就换过位置，不再补动画。 */
+.t-objective-list[data-sorting] {
+  user-select: none;
+}
+.t-objective-list[data-sorting] .t-objective-row {
+  transition: transform 180ms var(--ease-s);
+}
+.t-objective-list[data-sorting] .t-objective-row.is-dragging {
+  position: relative;
+  z-index: 2;
+  transition: none;
+}
+.t-objective-list[data-sorting] .t-objective-row.is-dragging input {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-menu);
+}
+.t-objective-list[data-sorting] .t-objective-row.is-dragging .t-objective-handle {
+  background: var(--chip-active);
+  color: var(--accent);
+  cursor: grabbing;
+}
+/* 添加入口沿用学习材料那一行：虚线方块落在序号列，说明从输入框左缘起。 */
+.t-objective-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding-left: 32px;
+  color: var(--muted);
+  text-align: left;
+  transition: color 150ms var(--ease-s);
+}
+.t-objective-add-tile {
+  display: grid;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border: 1px dashed var(--line-strong);
+  border-radius: 6px;
+  color: var(--muted);
+  transition: border-color 150ms var(--ease-s), color 150ms var(--ease-s);
+}
+.t-objective-add:hover:not(:disabled) {
+  color: var(--ink);
+}
+.t-objective-add:hover:not(:disabled) .t-objective-add-tile {
+  border-style: solid;
+  border-color: var(--accent);
+  color: var(--accent-deep);
+}
+.t-objective-add:focus-visible {
+  border-radius: 6px;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.t-objective-add:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+.t-objective-add:disabled .t-objective-add-tile {
+  border-color: var(--line);
+  color: var(--faint);
+}
+.t-objective-add-label {
+  font-size: 13px;
+  font-weight: 500;
 }
 .t-objective-index {
   display: grid;
@@ -5362,12 +5549,17 @@ small.t-pulse-counts {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
+/* ---------- 发布准备：右栏的发布闸口 ---------- */
+/* 卡片是一张纸加一张存根：上半白纸上核对，下半的发布记录是撕下来的存根，
+   灰／绿只铺在存根上；层级靠 1px 描边与面板投影，不加装饰。 */
 .t-designer-rail {
   position: sticky;
-  /* 标签条吸在主卡顶且不透明：侧卡从标签条下沿再往下 24px 起吸，
-     否则滚动时侧卡上沿（圆角、描边、20px 内距和标题上半截）会被标签条整段盖住。 */
-  top: calc(var(--t-tabbar-height, 51px) + 24px);
-  max-height: calc(100dvh - var(--t-tabbar-height, 51px) - 48px);
+  /* 侧卡吸在正文滚动区的内容盒上沿：sticky 的 top 从内容盒算起，正文的
+     20px 上内距已经把它推到与首段同一水平线，所以这里填 0——滚动一开始它就停在
+     原位，不会先向上跳。 */
+  top: 0;
+  /* 66 = 主卡上下边距 20 + 上下描边 2 + 内容上内距 28 + 吸顶间隙 16。 */
+  max-height: calc(100dvh - var(--t-tabbar-height, 51px) - var(--t-detail-head-height, 54px) - 66px);
   padding: 0;
   overflow-y: auto;
   border: 1px solid var(--line-strong);
@@ -5773,6 +5965,9 @@ small.t-pulse-counts {
   .t-check-state {
     transition: none;
   }
+  .t-objective-list[data-sorting] .t-objective-row {
+    transition: none;
+  }
 }
 
 /* ---------- 发布对话框 / 设置 ---------- */
@@ -6129,15 +6324,14 @@ small.t-pulse-counts {
   }
 }
 @media (max-width: 760px) {
+  /* 窄窗标题行改两行：12 + 32 + 16 + 32 + 10。右栏此时已不吸顶，只有聚焦让位还用这个数。 */
+  .t-designer {
+    --t-detail-head-height: 102px;
+  }
   .t-designer-head {
-    align-items: flex-start;
+    align-items: stretch;
     flex-direction: column;
     gap: 16px;
-  }
-  .t-designer-heading {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 8px;
   }
   .t-designer-actions {
     justify-content: flex-start;
@@ -6183,10 +6377,10 @@ small.t-pulse-counts {
     margin-top: 14px;
   }
   .t-objective-row {
-    grid-template-columns: 28px minmax(0, 1fr);
+    grid-template-columns: 24px 28px minmax(0, 1fr);
   }
   .t-objective-actions {
-    grid-column: 2;
+    grid-column: 3;
     justify-self: end;
   }
   .t-scope label > span {
@@ -6568,3 +6762,11 @@ small.t-pulse-counts {
     transition: none;
   }
 }
+
+.t-material-kinds[data-kinds='2'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.t-material-kinds[data-kinds='2'] .t-material-kinds-thumb { width: calc((100% - 4px) / 2); }
+.t-library-line { display: flex; align-items: center; }
+.t-library-line + .t-library-line { border-top: 1px solid var(--line); }
+.t-library-line .t-library-row { min-width: 0; flex: 1; }
+.t-library-line > .btn, .t-library-line > button:last-child:not(.t-library-row) { margin-right: 16px; }
+.t-library-preview { white-space: pre-wrap; overflow-wrap: anywhere; }

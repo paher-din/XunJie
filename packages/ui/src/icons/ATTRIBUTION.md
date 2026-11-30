@@ -28,6 +28,7 @@
 - `send-linear.svg` 取自 Kubai line `send`；图形路径未改，保留 `data-l` 图层用于「发送反馈」的发送动画。动画还原自 Kubai `packages/core/src/line-motion.js` 的 `keys` 效果（MIT）。
 - `feedback-message-linear.svg` 取自 Kubai line `message-square-text`；图形路径未改，用于「教师反馈」标题。
 - `student-quote-linear.svg` 取自 Kubai line `quote`；图形路径未改，用于「学生说明」标题。
+- `drag-handle-linear.svg` 取自 Kubai line `grip-horizontal`；六个圆点分两排三点，圆点位置与半径未改，只把每个圆写成独立 path，用于学习清单的拖动排序柄。
 
 ## OpenMoji
 

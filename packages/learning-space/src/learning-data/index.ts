@@ -37,6 +37,8 @@ import { nativeChannelMigration, nativeChannelTargetMigration, nativeChannelObse
 import type { createNativeChannel } from './native-channel.js';
 import { channelExecutionMigration, channelCheckpointMigration, validateChannelExecutions } from './channel-executions.js';
 import { sessionRecoveryMigration } from './session-checkpoints.js';
+import { teacherWorkspaceMigration, teacherWorkspaceRecoveryMigration, teacherWorkspaceSettingsMigration,
+  validateTeacherWorkspace } from './teacher-workspace.js';
 import type { NativeSessionHostOptions } from './native-sessions.js';
 export type { ActionIntentOptions } from './intents.js';
 export type { NativeSessionHostOptions } from './native-sessions.js';
@@ -44,6 +46,8 @@ export { collectExecutionBoundary, validateExecutionBoundary, executionMaintenan
 export type { ExecutionBoundaryMaterial, UnresolvedCommand, UnresolvedDisposition } from './maintenance.js';
 export { createMaterialSearch } from './material-search.js';
 export { createSkills, learningSkillsMigration, validateSkills } from './skills.js';
+export { createTeacherWorkspace, teacherWorkspaceMigration, teacherWorkspaceRecoveryMigration,
+  teacherWorkspaceSettingsMigration, validateTeacherWorkspace, type TeacherWorkspaceDependencies } from './teacher-workspace.js';
 export type { SkillsOwner } from './skills.js';
 
 export const learningMigrations: readonly Migration[] = [{ version: 1, name: 'course-free-activities', sql: `
@@ -62,7 +66,12 @@ export const learningMigrations: readonly Migration[] = [{ version: 1, name: 'co
 executionActionTextMigration, channelExecutionMigration, nativeChannelTargetMigration, nativeChannelObservationMigration,
 nativeChannelCancellationMigration, nativeChannelCleanupMigration, channelCheckpointMigration, agentExecutionMigration, activityAgentRouteMigration,
 { version: 19, name: 'learning-owner-agent-chunk-channel', sql: chunkChannelMigrationSql }, agentExecutionOriginMigration, agentPreferenceMigration, agentExecutionAuthorityMigration, pdfMaterialMigration, personalMaterialMigration, teachingArtifactMigration, conversationArchiveMigration, conversationHistoryMigration, executionRecordMigration, studyCopyMigration, schoolDeliveryMigration,
-agentSessionMigration, sessionMaterialMigration, personalProjectMigration, learningSkillsMigration, courseHistoryMigration];
+agentSessionMigration, sessionMaterialMigration, personalProjectMigration, learningSkillsMigration, courseHistoryMigration,
+teacherWorkspaceMigration, { version: 37, name: 'shared-material-originals', sql: `
+  -- NULL preserves the document-id locator and frozen wire representation of historical PDFs.
+  ALTER TABLE pdf_documents ADD COLUMN resource_id uuid;
+  ALTER TABLE study_copy_cache ADD COLUMN resource_id uuid;
+` }, teacherWorkspaceSettingsMigration, teacherWorkspaceRecoveryMigration];
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const scope = (identity: SpaceIdentity) => [identity.environmentId, identity.spaceId, identity.principalId];
 const fail = (code: 'missing' | 'forbidden' | 'identity-conflict' | 'invalid'): never => { throw new StorageError(code); };
@@ -82,6 +91,7 @@ function requestResult(row: Record<string, unknown>): CourseActivityResult {
 }
 
 export async function validateLearningData(storage: OwnedStorage) {
+  await validateTeacherWorkspace(storage);
   await validateSkills(storage);
   await validatePersonalProjects(storage);
   await validateAgentSessions(storage);

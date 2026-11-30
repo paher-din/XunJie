@@ -1,5 +1,5 @@
 import { verifySemanticReference } from './semantic-references.js';
-import { verifyPdfReference } from './pdf-materials.js';
+import { pdfOriginalResource, verifyPdfReference } from './pdf-materials.js';
 import { personalMaterialResourceId, verifyPersonalMaterialReference } from './personal-materials.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -92,7 +92,7 @@ export function createActionIntents(storage: OwnedStorage, options: {
         await tx.reference(`action/${input.requestId}/reference/${reference.referenceId}`, reference.source.contentId);
       for (const reference of input.draft.references) if (reference.source.kind === 'pdf') {
         await tx.reference(`action/${input.requestId}/reference/${reference.referenceId}`, reference.source.readingId);
-        await tx.reference(`action/${input.requestId}/reference/${reference.referenceId}/original`, reference.source.documentId);
+        await tx.reference(`action/${input.requestId}/reference/${reference.referenceId}/original`, await pdfOriginalResource(tx.query, reference.source.documentId));
       }
       for (const reference of input.draft.references) if (reference.source.kind === 'personal-material')
         await tx.reference(`action/${input.requestId}/reference/${reference.referenceId}`,
@@ -278,9 +278,10 @@ export async function validateActionIntents(storage: OwnedStorage) {
       if (source.kind === 'pdf') {
         await verifyPdfReference(storage, String(row.activity_id), reference);
         const pin = `action/${intent.input.requestId}/reference/${reference.referenceId}`;
+        const originalId = await pdfOriginalResource(storage.read, source.documentId);
         const { rows: links } = await storage.read('SELECT reference_id,resource_id FROM _storage_references WHERE reference_id=$1 OR reference_id=$2', [pin, pin + '/original']);
         if (links.length !== 2 || !links.some(link => link.reference_id === pin && link.resource_id === source.readingId)
-          || !links.some(link => link.reference_id === pin + '/original' && link.resource_id === source.documentId)) throw new StorageError('corrupt');
+          || !links.some(link => link.reference_id === pin + '/original' && link.resource_id === originalId)) throw new StorageError('corrupt');
       } else if (source.kind === 'component') {
         await verifySemanticReference(storage, body, reference, true);
         const { rows: links } = await storage.read('SELECT resource_id FROM _storage_references WHERE reference_id=$1',

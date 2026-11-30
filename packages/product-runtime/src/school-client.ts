@@ -9,8 +9,7 @@ import { StorageError } from '@xunjie/storage';
 import { spaceIdentitySchema, learningTargetSchema, schoolAccountSchema } from '@xunjie/contracts/spaces';
 import { activitySchema, courseActivityResultSchema, conversationArchiveStateSchema, conversationHistoryStateSchema, conversationHistoryUpdateSchema,
   conversationArchiveSetSchema, conversationArchiveImportSchema } from '@xunjie/contracts/learning-data';
-import { courseCatalogSchema, courseMaterialContentSchema, courseMaterialPartSchema, courseReleaseSchema,
-  type CourseMaterial } from '@xunjie/contracts/courses';
+import { courseCatalogSchema, courseMaterialContentSchema, courseMaterialPartSchema, courseReleaseSchema } from '@xunjie/contracts/courses';
 import { manifestResources, componentAlgorithmBundleSchema, componentBundleSchema, componentDependencyContentSchema,
   componentRuntimeResourceContentSchema, componentPreparationReportsSchema,
   componentPreparationReportReceiptSchema, componentPreparationReportSubmissionSchema } from '@xunjie/contracts/components';
@@ -188,7 +187,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     return createDownloadedCourses(local!.studyCopies!, async identity => {
       if (!connection.grant || subject(identity) !== subject(connection.grant.identity)) throw new StorageError('forbidden');
       await assertStudyIdentity(connection);
-    });
+    }, (_identity, route) => call(connection, route, undefined, true));
   }
   function studyLearning(connection: Connection) {
     if (!local?.create || !connection.grant) throw new StorageError('unavailable');
@@ -211,20 +210,6 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       throw error;
     }
   }
-  async function downloadMaterialParts(connection: Connection, releaseId: string, material: CourseMaterial) {
-    const hash = createHash('sha256');
-    const path = `releases/${releaseId}/materials/${material.materialId}/parts`;
-    for (let offset = 0; offset < material.byteLength;) {
-      const part = courseMaterialPartSchema.parse(await cacheSchoolRead(connection, `${path}/${offset}`));
-      const bytes = Buffer.from(part.contentBase64, 'base64');
-      if (part.offset !== offset || !bytes.length || bytes.length > 1024 * 1024
-        || bytes.toString('base64') !== part.contentBase64 || offset + bytes.length > material.byteLength)
-        throw new StorageError('corrupt');
-      hash.update(bytes);
-      offset += bytes.length;
-    }
-    if (hash.digest('hex') !== material.sha256) throw new StorageError('corrupt');
-  }
   async function downloadActivity(connection: Connection, activity: import('@xunjie/contracts/learning-data').LearningActivity) {
     const fixed = activity.course;
     if (!fixed) return;
@@ -233,15 +218,9 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       throw new StorageError('corrupt');
     const courses = studyCourses(connection);
     for (const material of fixed.materials) {
-      if (material.chunked) {
-        await downloadMaterialParts(connection, fixed.releaseId, material);
-        continue;
-      }
-      await courses.readMaterial!(activity.identity, fixed.releaseId, material.materialId).catch(async error => {
-        if (!(error instanceof StorageError) || error.code !== 'unavailable') throw error;
-        await cacheSchoolRead(connection, `releases/${fixed.releaseId}/materials/${material.materialId}`);
-        await courses.readMaterial!(activity.identity, fixed.releaseId, material.materialId);
-      });
+      const downloaded = await courses.readMaterial(activity.identity, fixed.releaseId, material.materialId);
+      if (downloaded.sha256 !== material.sha256 || downloaded.byteLength !== material.byteLength
+        || downloaded.mediaType !== material.mediaType) throw new StorageError('corrupt');
     }
     for (const binding of fixed.components ?? []) {
       const path = `releases/${fixed.releaseId}/components/${binding.key}`;
@@ -336,9 +315,9 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       }
       const imported = await local!.studyCopies!.importScope(latest.grant!.identity, transfer);
       const importedLearning = studyLearning(latest);
-      await importedLearning.validate();
       const activities = await importedLearning.list(latest.grant!.identity);
       for (const activity of activities) await downloadActivity(latest, activity);
+      await importedLearning.validate();
       await local!.studyCopies!.cache(latest.grant!.identity, 'study-copy-ready', { digest: imported.digest });
       await update(latest.requestId, async () => {
         const current = await read(latest.requestId);
@@ -1613,6 +1592,15 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
         try { await finishStudyCleanup(connection); }
         catch (error) { if (!(error instanceof StorageError) || error.code !== 'unavailable') throw error; }
       }
+      const material = /^releases\/([^/]+)\/materials\/([^/]+)(?:\/parts\/(\d+))?$/.exec(route);
+      if (material) {
+        await cacheSchoolRead(connection, 'releases/' + material[1]);
+        const content = await studyCourses(connection).readMaterial(identity, material[1]!, material[2]!);
+        if (material[3] === undefined) return content;
+        const offset = Number(material[3]);
+        if (!Number.isSafeInteger(offset) || offset >= content.byteLength) throw new StorageError('invalid');
+        return { offset, contentBase64: Buffer.from(content.contentBase64, 'base64').subarray(offset, offset + 1024 * 1024).toString('base64') };
+      }
       return cacheSchoolRead(connection, route, route === 'courses');
     }
     if (route === 'activities') {
@@ -1706,22 +1694,39 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     return localForward(connection, route, body, learning);
   }
   async function teacherCatalog(identity: SpaceIdentity) {
-    const connection = await identityConnection(identity, false);
-    // 教师目录的 scope 是较新的学校接口；学校侧尚未升级时会以 invalid 拒绝，退回旧请求体继续读取。
+    const cache = local?.studyCopies;
     try {
-      return courseCatalogSchema.parse(await call(connection, 'manage/course-catalog', { scope: 'teacher-agent' }, true));
+      const connection = await identityConnection(identity, false);
+      let catalog;
+      // 教师目录的 scope 是较新的学校接口；学校侧尚未升级时会以 invalid 拒绝，退回旧请求体继续读取。
+      try {
+        catalog = courseCatalogSchema.parse(await call(connection, 'manage/course-catalog', { scope: 'teacher-agent' }, true));
+      } catch (error) {
+        if (!(error instanceof StorageError) || error.code !== 'invalid') throw error;
+        catalog = courseCatalogSchema.parse(await call(connection, 'manage/course-catalog', {}, true));
+      }
+      await cache?.cache(identity, 'teacher/catalog/current', catalog);
+      return catalog;
     } catch (error) {
-      if (!(error instanceof StorageError) || error.code !== 'invalid') throw error;
-      return courseCatalogSchema.parse(await call(connection, 'manage/course-catalog', {}, true));
+      const transient = !(error instanceof StorageError)
+        || ['unavailable', 'maintenance', 'resource-busy'].includes(error.code);
+      if (!transient) {
+        await cache?.uncache(identity, 'teacher/catalog/current').catch(() => undefined);
+        throw error;
+      }
+      const cached = await cache?.cached(identity, 'teacher/catalog/current');
+      if (!cached) throw error;
+      return courseCatalogSchema.parse(cached);
     }
   }
   async function teacherDesign(identity: SpaceIdentity, courseId: string, command: unknown) {
     return call(await identityConnection(identity, false), 'manage/teacher-task-design', { courseId, command }, true);
   }
   function teacherPublished(identity: SpaceIdentity, courseId: string) {
-    async function readPublished(releaseId: string, materialId?: string) {
+    async function readPublished(releaseId: string, materialId?: string, offset?: number) {
       const connection = await identityConnection(identity, false);
-      return call(connection, 'manage/teacher-course-read', { courseId, releaseId, ...(materialId ? { materialId } : {}) }, true);
+      return call(connection, 'manage/teacher-course-read', { courseId, releaseId,
+        ...(materialId ? { materialId } : {}), ...(offset === undefined ? {} : { offset }) }, true);
     }
     return {
       list: (offset: number, limit: number) => queryCourse(offset, limit),
@@ -1735,6 +1740,12 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
         const material = courseMaterialContentSchema.parse(await readPublished(z.uuid().parse(releaseId), z.uuid().parse(materialId)));
         if (material.materialId !== materialId) throw new StorageError('identity-conflict');
         return material;
+      },
+      async materialPart(releaseId: string, materialId: string, offset: number) {
+        const part = courseMaterialPartSchema.parse(await readPublished(
+          z.uuid().parse(releaseId), z.uuid().parse(materialId), z.number().int().nonnegative().parse(offset)));
+        if (part.offset !== offset) throw new StorageError('identity-conflict');
+        return part;
       },
     };
     async function queryCourse(offset: number, limit: number, query?: string) {

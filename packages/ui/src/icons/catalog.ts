@@ -1986,6 +1986,28 @@ export const iconCatalog = {
     "sourceUrl": "",
     "modified": false
   },
+  "drag-handle": {
+    "label": "拖动排序",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "任务设计 · 学习清单拖动排序",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "drag-handle-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": false,
+    "notes": "2026-12-01 学习清单拖动柄取自 Kubai line grip-horizontal：六个圆点两排三点，24px 画布、圆点半径 2；只把圆点路径写成同几何的独立 path，位置与半径未改。"
+  },
   "link": {
     "label": "外部链接 / 引用材料",
     "tone": "neutral",

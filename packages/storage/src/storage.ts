@@ -5,6 +5,7 @@ import { resourceReferenceSchema } from '@xunjie/contracts/storage';
 import type { ResourceReference, StorageManifest, StorageReceipt } from '@xunjie/contracts/storage';
 import type { BlobBackend } from './blobs.js';
 import { BlobError } from './blobs.js';
+import { contentResourceId } from './identity.js';
 import { identifier, migrationPlan, verifyBinding } from './database.js';
 import { StorageError, storageFailure } from './errors.js';
 import type { HostLock, Migration, OwnedStorage, OwnedTransaction, QueryResult, StorageBinding } from './types.js';
@@ -150,6 +151,16 @@ async function open(options: OpenOptions, restoring: boolean): Promise<OwnedStor
   async function deleteClaim(resourceId: string): Promise<void> {
     const row = await transaction(client => resourceRow(client, resourceId), { readOnly: true });
     if (row.state !== 'deleting') return;
+    if (row.reference.resourceId === contentResourceId(row.reference.sha256, row.reference.byteLength)) {
+      // Refetch can restore this exact byte identity after collection. Serialize even
+      // overlapping collectors so a delayed DELETE cannot remove the restored object.
+      await transaction(async client => {
+        if ((await resourceRow(client, resourceId, true)).state !== 'deleting') return;
+        try { await backend.remove(row.reference.locator.key); } catch (error) { throw blobFailure(error); }
+        await client.query("UPDATE _storage_resources SET state='deleted',error_code=NULL WHERE resource_id=$1", [resourceId]);
+      });
+      return;
+    }
     try { await backend.remove(row.reference.locator.key); } catch (error) { throw blobFailure(error); }
     await transaction(async client => {
       await client.query("UPDATE _storage_resources SET state='deleted',error_code=NULL WHERE resource_id=$1 AND state='deleting'", [resourceId]);
@@ -265,8 +276,11 @@ async function open(options: OpenOptions, restoring: boolean): Promise<OwnedStor
       }, { readOnly: true });
     },
     async stageResource(input) {
+      const sha256 = hash(input.bytes);
+      const shared = input.mediaType === 'application/octet-stream' && input.contentVersion === 1
+        && input.uploadId === contentResourceId(sha256, input.bytes.length);
       const parsed = resourceReferenceSchema.safeParse({ formatVersion: 1, resourceId: input.uploadId,
-        owner, scope: input.scope, sha256: hash(input.bytes), byteLength: input.bytes.byteLength,
+        owner, scope: shared ? 'content' : input.scope, sha256, byteLength: input.bytes.byteLength,
         mediaType: input.mediaType, contentVersion: input.contentVersion,
         locator: { backendId: backend.id, key: `${ownerPrefix}/${input.uploadId}`, writeId: randomUUID() } });
       if (!parsed.success) throw new StorageError('invalid');
@@ -276,15 +290,41 @@ async function open(options: OpenOptions, restoring: boolean): Promise<OwnedStor
         const row = await resourceRow(client, input.uploadId, true);
         // A duplicate supplies the same content identity, but must reuse the
         // original durable write receipt instead of manufacturing a new one.
-        const expected = { ...proposed, locator: { ...proposed.locator, writeId: row.reference.locator.writeId } };
+        const expected = { ...proposed, scope: shared ? row.reference.scope : proposed.scope, locator: { ...proposed.locator, writeId: row.reference.locator.writeId } };
         if (json(row.reference) !== json(expected)) throw new StorageError('identity-conflict');
+        if (shared && row.state === 'deleted') return { reference: row.reference, action: 'restore' };
         if (row.state === 'deleting' || row.state === 'deleted') throw new StorageError('resource-gone');
         if (row.state === 'ready') return { reference: row.reference, action: 'ready' };
         // Only the transaction that created the durable identity can issue PUT.
         // A retry observes that one operation, including after a process crash.
         return { reference: row.reference, action: inserted.rowCount ? 'put' : 'observe' };
       }, { write: true });
-      if (action === 'ready') { await verifiedBytes(reference); return reference; }
+      if (action === 'ready') {
+        try { await verifiedBytes(reference); return reference; }
+        catch (error) {
+          if (!shared || !['missing', 'corrupt'].includes(blobFailure(error).code)) throw error;
+        }
+      }
+      if (action === 'ready' || action === 'restore') {
+        // The caller supplied the original digest AND length. Preserve the immutable
+        // envelope (including writeId) for all existing pins and backup manifests.
+        return transaction(async client => {
+          const current = await resourceRow(client, input.uploadId, true);
+          if (current.state !== 'ready' && current.state !== 'deleted') throw new StorageError('resource-busy');
+          try { await verifiedBytes(reference); }
+          catch (error) {
+            const code = blobFailure(error).code;
+            if (code !== 'missing' && code !== 'corrupt') throw error;
+            try {
+              if (code === 'corrupt') await backend.remove(reference.locator.key);
+              await backend.put(reference.locator.key, Buffer.concat([resourceHeader(reference), input.bytes]));
+            } catch (failure) { throw blobFailure(failure); }
+            await verifiedBytes(reference);
+          }
+          await client.query("UPDATE _storage_resources SET state='ready',error_code=NULL WHERE resource_id=$1", [input.uploadId]);
+          return reference;
+        }, { write: true });
+      }
       if (action === 'observe') {
         const deadline = Date.now() + 15_000;
         for (;;) {
