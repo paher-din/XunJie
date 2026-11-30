@@ -11,6 +11,8 @@ const subject = { identity: { environmentId: 'env', spaceId: 'school', principal
 const settle = async () => { for (let index = 0; index < 6; index++) await new Promise(resolve => setTimeout(resolve, 0)) }
 const button = (name: string) => Array.from(document.querySelectorAll('button'))
   .find(item => item.textContent?.trim() === name)!
+let courseSeq = 0
+const nextCourseId = () => `course-${++courseSeq}`
 
 it('reads a school draft and previews publication for selected students', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -27,7 +29,7 @@ it('reads a school draft and previews publication for selected students', async 
   }))
   const host = document.createElement('div'); document.body.append(host)
   const root = createRoot(host)
-  const props = { course: { courseId: 'course', name: '课程', tasks: [] }, subject, onOpen: vi.fn(), onPublished: vi.fn(), onDiscuss: vi.fn() }
+  const props = { course: { courseId: nextCourseId(), name: '课程', tasks: [] }, subject, onOpen: vi.fn(), onPublished: vi.fn(), onDiscuss: vi.fn() }
   try {
     await act(async () => { root.render(<TaskDesignPane {...props} openId={null} />); await settle() })
     expect(host.textContent).toContain('实验')
@@ -56,7 +58,7 @@ it('merges a working update into its task row and shows the latest publication',
   const host = document.createElement('div'); document.body.append(host)
   const root = createRoot(host)
   const props = {
-    course: { courseId: 'course', name: '课程', tasks: [{
+    course: { courseId: nextCourseId(), name: '课程', tasks: [{
       taskId, title: '实验', summary: '已发布内容',
       releases: [{ releaseId: 'release', publishedAt: '2026-11-29T01:00:00.000Z', objectives: ['核对结果'] }],
     }] },
@@ -98,7 +100,7 @@ it('opens a published task and its history without creating an update draft', as
   const host = document.createElement('div'); document.body.append(host)
   const root = createRoot(host)
   const props = {
-    course: { courseId: 'course', name: '课程', tasks: [{
+    course: { courseId: nextCourseId(), name: '课程', tasks: [{
       taskId, title: '实验', summary: '已发布内容',
       releases: [{ releaseId, publishedAt: '2026-11-29T01:00:00.000Z', objectives: ['核对结果'] }],
     }] },
@@ -172,7 +174,7 @@ it('saves current inputs before opening the setting-only publication flow', asyn
   const host = document.createElement('div'); document.body.append(host)
   const root = createRoot(host)
   const props = {
-    course: { courseId: 'course', name: '课程', tasks: [{
+    course: { courseId: nextCourseId(), name: '课程', tasks: [{
       taskId, title: '实验', summary: '已发布内容',
       releases: [{ releaseId, publishedAt: '2026-11-29T01:00:00.000Z', objectives: ['核对结果'] }],
     }] },
@@ -235,7 +237,7 @@ it('creates an update draft only after a published task is changed and saved', a
   const host = document.createElement('div'); document.body.append(host)
   const root = createRoot(host)
   const props = {
-    course: { courseId: 'course', name: '课程', tasks: [{
+    course: { courseId: nextCourseId(), name: '课程', tasks: [{
       taskId, title: '实验', summary: '已发布内容',
       releases: [{ releaseId, publishedAt: '2026-11-29T01:00:00.000Z', objectives: ['核对结果'] }],
     }] },
@@ -257,5 +259,56 @@ it('creates an update draft only after a published task is changed and saved', a
   } finally {
     await act(async () => { root.unmount(); await settle() })
     document.body.replaceChildren(); vi.unstubAllGlobals()
+  }
+})
+
+it('holds the first list paint with structure instead of loading copy', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  let release: (() => void) | undefined
+  const gate = new Promise<void>(resolve => { release = resolve })
+  vi.stubGlobal('fetch', vi.fn(async () => { await gate; return new Response(JSON.stringify([]), { status: 200 }) }))
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  const props = { course: { courseId: nextCourseId(), name: '课程', tasks: [] }, subject,
+    onOpen: vi.fn(), onPublished: vi.fn(), onDiscuss: vi.fn() }
+  try {
+    await act(async () => { root.render(<TaskDesignPane {...props} openId={null} />); await settle() })
+    expect(host.querySelectorAll('.t-project-row--skeleton')).toHaveLength(2)
+    expect(host.querySelector('[role=status]')?.getAttribute('aria-label')).toBe('正在读取任务')
+    expect(host.textContent).not.toContain('正在读取任务')
+    await act(async () => { release?.(); await settle() })
+    expect(host.querySelectorAll('.t-project-row--skeleton')).toHaveLength(0)
+    expect(host.textContent).toContain('从第一份任务开始')
+  } finally {
+    await act(async () => { root.unmount(); await settle() })
+    host.remove(); vi.unstubAllGlobals()
+  }
+})
+
+it('reopens a just-read draft straight from cache', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const fields = { ...emptyDraftFields(), title: '实验', summary: '完成实验', requirements: '提交结果' }
+  const draft = { draftId: 'draft', courseId: 'course', revision: 1, updatedAt: '2026-01-01', fields }
+  const commands: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    const { command } = JSON.parse(init.body as string)
+    commands.push(command)
+    return new Response(JSON.stringify(command.action === 'list' ? [draft] : draft), { status: 200 })
+  }))
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  const props = { course: { courseId: nextCourseId(), name: '课程', tasks: [] }, subject,
+    onOpen: vi.fn(), onPublished: vi.fn(), onDiscuss: vi.fn() }
+  try {
+    await act(async () => { root.render(<TaskDesignPane {...props} openId={null} />); await settle() })
+    await act(async () => { root.render(<TaskDesignPane {...props} openId="draft" />); await settle() })
+    await act(async () => { root.render(<TaskDesignPane {...props} openId={null} />); await settle() })
+    await act(async () => { root.render(<TaskDesignPane {...props} openId="draft" />) })
+    expect(host.querySelector('.t-designer--skeleton')).toBeNull()
+    expect(host.querySelector('.t-designer')).toBeTruthy()
+    expect(commands.filter(command => command.action === 'read')).toHaveLength(1)
+  } finally {
+    await act(async () => { root.unmount(); await settle() })
+    host.remove(); vi.unstubAllGlobals()
   }
 })

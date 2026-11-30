@@ -3864,7 +3864,6 @@ small.t-pulse-counts {
   padding-bottom: 48px;
 }
 .t-project-tools .primary,
-.t-project-actions button,
 .t-designer-actions button,
 .t-add-objective {
   display: inline-flex;
@@ -4129,8 +4128,7 @@ small.t-pulse-counts {
   font-variant-numeric: tabular-nums;
 }
 .t-project-filters > button:focus-visible,
-.t-list-search button:focus-visible,
-.t-project-main:focus-visible {
+.t-list-search button:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -4183,88 +4181,205 @@ small.t-pulse-counts {
   color: var(--ink);
 }
 .t-project-list {
-  padding-top: 6px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
+  gap: 12px;
+  padding-top: 12px;
 }
 .t-project-row {
-  display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 16px;
-  min-height: 96px;
-  padding: 16px 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 8px;
-  transition: background-color 150ms var(--ease-s);
-}
-.t-project-row:hover,
-.t-project-row:focus-within {
-  background: var(--hover-bg);
-}
-.t-project-mark {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  background: var(--chip-bg);
-  color: var(--muted);
-}
-.t-project-mark.is-published {
-  background: var(--tint-green-bg);
-  color: var(--tint-green-fg);
-}
-.t-project-main {
+  position: relative;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+  isolation: isolate;
+  padding: 18px 20px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  cursor: pointer;
+  transition: border-color 150ms var(--ease-s), background-color 150ms var(--ease-s);
+}
+.t-project-row:hover {
+  border-color: var(--line-strong);
+  background: var(--hover-bg);
+}
+.t-project-row:active {
+  background: var(--chip-active);
+}
+.t-project-row:has(.t-project-hit:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.t-project-row.is-locked,
+.t-project-row.is-locked:hover {
+  border-color: var(--line);
+  background: var(--paper);
+  cursor: default;
+}
+.t-project-head {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: 1;
   align-items: flex-start;
-  gap: 4px;
+  gap: 16px;
+}
+.t-project-foot {
+  position: relative;
+  z-index: 1;
+}
+.t-project-watermark {
+  position: absolute;
+  top: -14px;
+  right: -26px;
+  z-index: 0;
+  width: 128px;
+  height: 128px;
+  color: color-mix(in srgb, var(--ink) 8%, transparent);
+  transform: rotate(-6deg);
+  transform-origin: 50% 50%;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(225deg, var(--ink) 68%, transparent 100%);
+  mask-image: linear-gradient(225deg, var(--ink) 68%, transparent 100%);
+  user-select: none;
+  transition: color 150ms var(--ease-s);
+}
+.t-project-watermark > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.t-project-row.is-draft .t-project-watermark {
+  top: -8px;
+}
+.t-project-row.is-published .t-project-watermark {
+  color: color-mix(in srgb, var(--tint-green-fg) 12%, transparent);
+}
+.t-project-row:not(.is-locked):hover .t-project-watermark {
+  color: color-mix(in srgb, var(--ink) 11%, transparent);
+}
+.t-project-row.is-published:hover .t-project-watermark {
+  color: color-mix(in srgb, var(--tint-green-fg) 16%, transparent);
+}
+.t-project-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 5px;
   min-width: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   text-align: left;
 }
-button.t-project-main {
+.t-project-hit {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
   cursor: pointer;
 }
+.t-project-hit:focus-visible {
+  outline: none;
+}
+.t-project-hit:disabled {
+  cursor: default;
+}
 .t-project-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  max-width: 100%;
+  display: block;
+  min-width: 0;
 }
 .t-project-title strong {
+  display: -webkit-box;
+  overflow: hidden;
   color: var(--ink);
   font-size: 15px;
   font-weight: 600;
   line-height: 1.5;
   overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .t-project-summary {
-  width: 100%;
+  display: -webkit-box;
   overflow: hidden;
   color: var(--muted);
   font-size: 13px;
   line-height: 1.5;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.t-project-summary.is-empty {
+  color: var(--faint);
+}
+.t-project-status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 22px;
+  margin-top: 1px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--chip-bg);
+  color: var(--ink-soft);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
   white-space: nowrap;
+}
+.t-project-status.is-published {
+  background: var(--tint-green-bg);
+  color: var(--tint-green-fg);
+  box-shadow: none;
+}
+.t-project-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
 }
 .t-project-meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  column-gap: 14px;
+  row-gap: 4px;
+  min-width: 0;
   color: var(--muted);
   font-size: 12px;
   font-weight: 400;
+  line-height: 1.5;
+}
+.t-project-fact {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  white-space: nowrap;
+}
+.t-project-fact + .t-project-fact {
+  position: relative;
+  padding-left: 15px;
+}
+.t-project-fact + .t-project-fact::before {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 1px;
+  height: 10px;
+  margin-top: -5px;
+  background: var(--line-strong);
+  content: '';
+}
+.t-project-fact-value {
+  color: var(--ink-soft);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
-}
-.t-recent-release {
-  color: var(--tint-green-fg);
-}
-.t-project-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 .t-project-row-arrow {
   display: grid;
@@ -4278,6 +4393,9 @@ button.t-project-main {
 .t-project-row:focus-within .t-project-row-arrow {
   color: var(--ink);
   transform: translateX(2px);
+}
+.t-project-row.is-locked .t-project-row-arrow {
+  display: none;
 }
 .t-projects-empty {
   display: flex;
@@ -4305,6 +4423,49 @@ button.t-project-main {
   color: var(--muted);
   font-size: 13px;
 }
+
+/* 任务设计首帧：列表卡与编辑器骨架只用同构色块占位，不放可见加载文案，也不做动画。 */
+.t-skeleton-line {
+  display: block;
+  flex: none;
+  border-radius: 5px;
+  background: linear-gradient(90deg, var(--line-strong), var(--sunken) 82%);
+}
+.t-skeleton-chip {
+  flex: none;
+  width: 44px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--chip-bg);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.t-skeleton-button {
+  flex: none;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--chip-bg);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.t-skeleton-input,
+.t-skeleton-area {
+  display: block;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+}
+.t-skeleton-input { height: 38px; }
+.t-skeleton-area { height: 132px; }
+.t-skeleton-area--short { height: 88px; }
+.t-project-row--skeleton {
+  pointer-events: none;
+  cursor: default;
+}
+.t-project-row--skeleton .t-project-body { gap: 8px; }
+.t-project-row--skeleton .t-project-foot { border-top-color: var(--line); }
+.t-designer--skeleton .t-editor-section { display: grid; gap: 14px; }
+.t-designer--skeleton .t-field { gap: 6px; }
+.t-skeleton-checklist { display: grid; gap: 16px; margin-top: 20px; }
+.t-skeleton-facts { display: grid; gap: 10px; margin-top: 24px; }
 
 .t-designer-head {
   display: flex;
@@ -5675,18 +5836,14 @@ button.t-project-main {
 }
 @media (max-width: 620px) {
   .t-project-row {
-    grid-template-columns: 32px minmax(0, 1fr);
-    gap: 12px;
+    padding: 16px 16px 12px;
   }
-  .t-project-actions,
-  .t-project-row-arrow {
-    grid-column: 2;
-    justify-self: start;
+  .t-project-foot {
+    flex-wrap: wrap;
+    row-gap: 10px;
   }
   .t-project-summary {
-    overflow: visible;
-    text-overflow: clip;
-    white-space: normal;
+    -webkit-line-clamp: 3;
   }
   .t-designer-rail {
     display: block;

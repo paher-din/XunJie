@@ -17,6 +17,7 @@ import type { ConversationScrollPosition } from '../product/conversation-scroll'
 import type { SessionSubject } from '../product/agent-sessions'
 import { TeacherCourseAgent } from './TeacherCourseAgent'
 import { TaskDesignPane } from './TaskDesignPane'
+import { warmTaskList } from './task-design-cache'
 import { StudentNote, studentNoteQuote } from './StudentNote'
 import { readTeacherEntryRoute, TeacherContentSkeleton, TeacherEntrySkeleton } from './TeacherEntrySkeleton'
 import { startTeacherContext } from './teacher-startup'
@@ -666,6 +667,18 @@ function CourseWorkspace({ course, courses, cohort, agentSubject, readOnly, onPu
   const [submissions, setSubmissions] = useState<TeacherSubmission[]>(() => cohort.submissions.filter(item => item.courseId === course.courseId))
   const [designVisited, setDesignVisited] = useState(initialTab === 'design')
   useEffect(() => { if (tab === 'design') setDesignVisited(true) }, [tab])
+  // 课程一打开就预热「任务设计」列表；切页签时命中缓存直接出内容，失败静默留给页签自己报错。
+  useEffect(() => {
+    if (!agentSubject) return
+    const warm = () => { void warmTaskList(agentSubject, course.courseId).catch(() => {}) }
+    if (typeof window.requestIdleCallback !== 'function') {
+      const timer = window.setTimeout(warm, 600)
+      return () => window.clearTimeout(timer)
+    }
+    const handle = window.requestIdleCallback(warm, { timeout: 2500 })
+    return () => window.cancelIdleCallback(handle)
+  }, [agentSubject, course.courseId])
+  const warmDesignList = () => { if (agentSubject) void warmTaskList(agentSubject, course.courseId).catch(() => {}) }
   const scopedTask = taskScope ? course.tasks.find(item => item.taskId === taskScope) : undefined
   const scopedCount = scopedTask ? submissions.filter(item => item.taskId === scopedTask.taskId).length : 0
   const tabIds: Record<TeacherTab, string> = { agent: 't-tab-agent', review: 't-tab-review', design: 't-tab-design', library: 't-tab-library' }
@@ -741,7 +754,8 @@ function CourseWorkspace({ course, courses, cohort, agentSubject, readOnly, onPu
       </button>
       <button type="button" role="tab" id="t-tab-design" aria-selected={tab === 'design'} aria-controls="t-panel-design"
         tabIndex={tab === 'design' ? 0 : -1} className={'t-btab t-btab-design' + (tab === 'design' ? ' on' : '')}
-        data-tab-active={tab === 'design' ? '' : undefined} onClick={() => setTab('design')} onKeyDown={onTabKey('design')}>
+        data-tab-active={tab === 'design' ? '' : undefined} onClick={() => setTab('design')} onKeyDown={onTabKey('design')}
+        onPointerEnter={warmDesignList} onFocus={warmDesignList}>
         <span className="t-tab-icon t-tab-icon-design" aria-hidden="true"><Icon name="task-design" variant="linear" tone="neutral" size={16} /></span>
         <span className="t-btab-label">任务设计</span>
       </button>
