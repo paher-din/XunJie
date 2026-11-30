@@ -3810,14 +3810,6 @@ small.t-pulse-counts {
   line-height: 1.55;
   resize: vertical;
 }
-.t-field textarea:focus,
-.t-field input:focus,
-.t-objective-row input:focus {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
-  border-color: transparent;
-}
-
 @media (max-width: 820px) {
   .t-review {
     grid-template-columns: 240px minmax(0, 1fr);
@@ -4476,6 +4468,7 @@ button.t-project-main {
 .t-field input:focus,
 .t-objective-row input:focus {
   border-color: var(--accent);
+  outline: 0;
   box-shadow: var(--focus-glow);
 }
 .t-field-hint {
