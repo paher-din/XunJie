@@ -4521,24 +4521,430 @@ button.t-project-main {
   gap: 12px;
   margin-bottom: 16px;
 }
-.t-draft-materials {
+/* ---------- 学习材料：空态、列表与添加面板 ---------- */
+/* 空态就是一枚放大的“添加”：虚线慢半拍地让位给内容，不额外写说明文字。 */
+.t-material-empty {
+  display: flex;
+  width: 100%;
+  min-height: 104px;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 12px;
+  background: var(--sunken);
+  color: var(--ink-soft);
+  transition: border-color 150ms var(--ease-s), background-color 150ms var(--ease-s), color 150ms var(--ease-s);
+}
+.t-material-empty:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+  filter: none;
+}
+.t-material-empty.is-dragging {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.t-material-empty:focus-visible,
+.t-material-add:focus-visible,
+.t-material-kind:focus-visible,
+.t-material-remove:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.t-material-empty-tile {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--accent);
+  transition: box-shadow 150ms var(--ease-s), color 150ms var(--ease-s);
+}
+.t-material-empty:hover:not(:disabled) .t-material-empty-tile,
+.t-material-empty.is-dragging .t-material-empty-tile {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--accent-deep);
+}
+.t-material-empty:disabled,
+.t-material-add:disabled {
+  cursor: default;
+  filter: none;
+}
+.t-material-empty:disabled .t-material-empty-tile { color: var(--muted); }
+.t-material-empty-label {
+  font-size: 15px;
+  font-weight: 500;
+}
+
+/* 有材料后，“添加”变成列表第一行：与下方条目共用同一条左缘和同一个类型方块。 */
+.t-material-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin: 0 0 20px;
+  margin: 0 -8px;
   padding: 0;
   list-style: none;
 }
-.t-draft-materials li {
+.t-material-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  border-radius: 8px;
+  transition: background-color 150ms var(--ease-s);
+}
+.t-material-item:hover,
+.t-material-item:has(:focus-visible) {
+  background: var(--hover-bg);
+}
+.t-material-add {
+  display: flex;
+  width: 100%;
+  min-height: 30px;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--muted);
+  text-align: left;
+  transition: color 150ms var(--ease-s);
+}
+.t-material-add:hover:not(:disabled),
+.t-material-add.is-dragging {
+  color: var(--ink);
+  filter: none;
+}
+.t-material-add:disabled .t-material-tile.is-add {
+  border-color: var(--line);
+  color: var(--faint);
+}
+.t-material-add-label {
+  font-size: 13px;
+  font-weight: 500;
+}
+.t-material-tile {
+  display: grid;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--chip-bg);
+  color: var(--ink-soft);
+}
+.t-material-tile[data-kind='file'] {
+  background: var(--tint-blue-bg);
+  color: var(--tint-blue-fg);
+}
+.t-material-tile .ui-icon { color: inherit; }
+.t-material-tile.is-add {
+  border: 1px dashed var(--line-strong);
+  background: transparent;
+  color: var(--muted);
+  transition: border-color 150ms var(--ease-s), color 150ms var(--ease-s);
+}
+.t-material-add:hover .t-material-tile.is-add,
+.t-material-add.is-dragging .t-material-tile.is-add {
+  border-style: solid;
+  border-color: var(--accent);
+  color: var(--accent-deep);
+}
+.t-material-copy {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.t-material-name {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.t-material-meta {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.t-material-remove {
+  display: grid;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-right: 2px;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--muted);
+  transition: background-color 150ms var(--ease-s), color 150ms var(--ease-s);
+}
+.t-material-remove:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger-deep);
+  filter: none;
+}
+.t-material-remove:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+.t-material-remove .ui-icon { color: inherit; }
+.t-material-uploading {
+  cursor: progress;
+}
+.t-material-upload-value {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.t-material-progress {
+  display: block;
+  width: 100%;
+  height: 3px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--progress-bg);
+}
+.t-material-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--progress-fill);
+  transition: width 150ms linear;
+}
+
+/* 添加面板：上传常驻在上，类型滑轨与表单在下。 */
+.t-material-dialog {
+  width: 560px;
+}
+.t-material-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.t-material-drop {
+  min-height: 148px;
+  padding: 20px;
+}
+.t-material-dialog .st-dialog-foot {
+  justify-content: flex-end;
+}
+.t-material-progress-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--sunken);
+}
+.t-material-progress-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--line);
+  min-width: 0;
 }
-.t-draft-materials li span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
-.t-draft-materials small { color: var(--muted); }
+.t-material-progress-name {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.t-material-progress-name .ui-icon { flex: none; color: var(--tint-blue-fg); }
+.t-material-progress-value {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.t-material-progress-meta {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.t-material-upload-error {
+  display: flex;
+  margin: 0;
+  align-items: center;
+  gap: 12px;
+  color: var(--danger-deep);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.t-material-upload-notice {
+  display: flex;
+  margin: 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.t-material-upload-notice .ui-icon { flex: none; color: var(--tint-amber-fg); }
+.t-material-added {
+  display: flex;
+  margin: 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--tint-green-fg);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.t-material-added .ui-icon { flex: none; }
+.t-material-added span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.t-material-or {
+  display: flex;
+  margin: 0;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.t-material-or::before,
+.t-material-or::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+/* 类型滑轨：轨道下沉、滑块上浮；切换时滑块平移，表单高度同步收放。 */
+.t-material-kinds {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--chip-bg);
+}
+.t-material-kinds-thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc((100% - 4px) / 3);
+  border-radius: 6px;
+  background: var(--chip-on);
+  box-shadow: var(--shadow-control);
+  transition: transform 240ms var(--ease-s);
+}
+.t-material-kind {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  transition: color 150ms var(--ease-s);
+}
+.t-material-kind:hover {
+  color: var(--ink-soft);
+  filter: none;
+}
+.t-material-kind .ui-icon {
+  color: var(--muted);
+  transition: color 150ms var(--ease-s);
+}
+.t-material-kind:hover .ui-icon { color: var(--ink-soft); }
+.t-material-kind[aria-selected='true'] {
+  color: var(--ink);
+  font-weight: 500;
+}
+.t-material-kind[aria-selected='true'] .ui-icon {
+  color: var(--accent-deep);
+}
+.t-material-form {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.t-material-form .t-field {
+  margin-bottom: 0;
+}
+.t-material-form .t-field textarea {
+  min-height: 96px;
+}
+.t-material-form input:disabled,
+.t-material-form textarea:disabled {
+  background: var(--sunken);
+  color: var(--muted);
+  cursor: default;
+}
+.t-material-form [aria-invalid='true'] {
+  border-color: var(--danger);
+}
+.t-material-form [aria-invalid='true']:focus {
+  border-color: var(--danger);
+  box-shadow: var(--danger-glow);
+}
+.t-material-panel {
+  /* 上下各留 4px 给输入框的聚焦柔光，负外边距抵回布局，不动 20px 节奏。 */
+  margin-block: -4px;
+  padding-block: 4px;
+  overflow: hidden;
+  transition: height 240ms var(--ease-s);
+}
+.t-material-panel-inner {
+  display: block;
+}
+.t-material-panel-inner > [role='tabpanel']:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.t-material-error {
+  color: var(--danger-deep);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.t-material-hint {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.t-material-retry {
+  margin-left: 4px;
+  color: var(--accent-deep);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+@media (max-width: 520px) {
+  .t-material-kind {
+    gap: 4px;
+    font-size: 12px;
+  }
+}
 .t-design-fields { padding: 0; border: 0; margin: 0; }
 .t-design-error { color: var(--danger-deep); font-size: 13px; }
 .t-publish-students { margin: 12px 0 20px; }
