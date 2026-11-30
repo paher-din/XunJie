@@ -37,6 +37,17 @@ const publishedText = (value: string) => {
   return date.getFullYear() === new Date().getFullYear() ? monthDay
     : `${date.getFullYear()}年${monthDay}`
 }
+/** 发布记录里的日期戳：日号单列，月与时刻压在下面；跨年时补一行年份。 */
+const releaseStamp = (value: string) => {
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return null
+  return {
+    day: pad2(date.getDate()),
+    month: `${date.getMonth() + 1}月`,
+    time: `${pad2(date.getHours())}:${pad2(date.getMinutes())}`,
+    year: date.getFullYear() === new Date().getFullYear() ? null : String(date.getFullYear()),
+  }
+}
 const activityText = (value: string) => {
   const date = new Date(value)
   if (!Number.isFinite(date.getTime())) return ''
@@ -373,6 +384,7 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
   const publishedSignature = release ? signature(release.fields) : null
   const differsFromPublished = !!release && signature(fields) !== publishedSignature
   const isPublished = !!release && !differsFromPublished
+  const stamp = release ? releaseStamp(release.publishedAt) : null
   const dirty = signature(fields) !== savedSignature
   const locked = busy || uploadBusy || !!readOnly
   const designKey = draft?.draftId ?? release?.taskId ?? 'new'
@@ -615,14 +627,31 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
             : <p className="t-readiness-hint">{readOnly ? '内容尚未完整' : completedCount === 0
               ? '完成后即可发布' : `还差${checks.filter(check => !check.done).map(check => `「${check.short}」`).join('')}`}</p>}
         </section>
-        <dl className="t-design-facts">
-          <div><dt>所属课程</dt><dd>{course.name}</dd></div>
-          <div><dt>发放范围</dt><dd className={release ? undefined : 'is-pending'}>{release
-            ? release.settings.scope === 'selected' ? `指定学生 · ${release.settings.studentIds?.length ?? 0} 人` : '本课程全部学生'
-            : '发布时选择'}</dd></div>
-          {release && <div><dt>发布于</dt><dd><time dateTime={release.publishedAt}>{publishedText(release.publishedAt)}</time></dd></div>}
-          {release && <div><dt>截止时间</dt><dd>{release.settings.deadlineAt ? dateTimeText(release.settings.deadlineAt) : '不设截止时间'}</dd></div>}
-        </dl>
+        <section className={`t-release-record${release ? ' is-published' : ''}`} aria-labelledby={`t-record-title-${designKey}`}>
+          <h4 className="t-record-kicker" id={`t-record-title-${designKey}`}>发布记录</h4>
+          <div className="t-record-body">
+            <div className="t-record-date">
+              <span className="t-record-label">发布于</span>
+              {release && stamp
+                ? <time className="t-record-stamp" dateTime={release.publishedAt} aria-label={publishedText(release.publishedAt)}>
+                  <strong>{stamp.day}</strong>
+                  <span className="t-record-month">{stamp.year ? `${stamp.year}年` : ''}{stamp.month}</span>
+                  <span className="t-record-time">{stamp.time}</span>
+                </time>
+                : <><span className="t-record-waiting">待发布</span>
+                  <span className="t-record-empty">尚无记录</span></>}
+            </div>
+            <dl className="t-record-terms">
+              <div><dt>发放范围</dt><dd className={release ? undefined : 'is-pending'}>{release
+                ? release.settings.scope === 'selected' ? `指定学生 · ${release.settings.studentIds?.length ?? 0} 人` : '本课程全部学生'
+                : '发布时选择'}</dd></div>
+              <div><dt>截止时间</dt><dd className={release ? undefined : 'is-pending'}>{release
+                ? release.settings.deadlineAt ? publishedText(release.settings.deadlineAt) : '不设截止时间'
+                : '发布时设置'}</dd></div>
+            </dl>
+          </div>
+          <p className="t-record-course"><span>课程</span>{course.name}</p>
+        </section>
       </aside>
     </div>
     <Dialog.Root open={publishOpen} onOpenChange={open => { if (!busy) setPublishOpen(open) }}>
@@ -769,7 +798,7 @@ function HistoricalDesign({ course, result, onBack }: {
           </>}
         </section>
       </div>
-      <aside className="t-designer-rail" aria-label="历史发布信息">
+      <aside className="t-designer-rail t-history-rail" aria-label="历史发布信息">
         <dl className="t-design-facts">
           <div><dt>所属课程</dt><dd>{course.name}</dd></div>
           <div><dt>发放范围</dt><dd>{settings.scope === 'selected'

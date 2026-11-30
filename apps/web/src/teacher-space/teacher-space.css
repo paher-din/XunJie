@@ -5368,11 +5368,15 @@ small.t-pulse-counts {
      否则滚动时侧卡上沿（圆角、描边、20px 内距和标题上半截）会被标签条整段盖住。 */
   top: calc(var(--t-tabbar-height, 51px) + 24px);
   max-height: calc(100dvh - var(--t-tabbar-height, 51px) - 48px);
-  padding: 20px;
+  padding: 0;
   overflow-y: auto;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: 12px;
-  background: var(--sunken);
+  background: var(--paper);
+  box-shadow: var(--panel-shadow);
+}
+.t-designer-rail > .t-readiness {
+  padding: 20px;
 }
 .t-readiness > header {
   display: flex;
@@ -5596,35 +5600,165 @@ small.t-pulse-counts {
 .t-readiness-go:disabled .ui-icon {
   display: none;
 }
-/* 发布上下文按规格表排：左列标签固定 60px，值从同一条线起排，比上下堆叠少一半高度。 */
-.t-design-facts {
+/* 发布记录是存根：日期戳在左，发放条款在竖线右，课程压在虚线页脚；
+   未发布时留白灰，发布后换成淡绿，像一联被盖章的回执。 */
+.t-release-record {
+  padding: 16px 20px 18px;
+  border-top: 1px solid var(--line);
+  background: var(--sunken);
+  container-type: inline-size;
+}
+.t-release-record.is-published {
+  border-top-color: var(--tint-green-line);
+  background: var(--tint-green-bg);
+}
+.t-record-kicker {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  letter-spacing: 0.1em;
+}
+.t-record-body {
+  display: grid;
+  grid-template-columns: 70px minmax(0, 1fr);
+  margin-top: 12px;
+}
+.t-record-date {
+  padding-right: 14px;
+  border-right: 1px solid var(--line-strong);
+}
+.t-release-record.is-published .t-record-date {
+  border-right-color: var(--tint-green-line);
+}
+.t-record-label {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.t-record-stamp {
   display: flex;
-  margin: 20px 0 0;
-  padding-top: 16px;
+  margin-top: 2px;
+  flex-direction: column;
+  font-variant-numeric: tabular-nums;
+}
+.t-record-stamp strong {
+  color: var(--ink);
+  font-family: 'LXGW WenKai', 'Kaiti SC', STKaiti, serif;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+.t-record-month,
+.t-record-time {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.t-record-waiting {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-family: 'LXGW WenKai', 'Kaiti SC', STKaiti, serif;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.t-record-empty {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.t-record-terms {
+  display: grid;
+  margin: 0;
+  padding-left: 14px;
+  align-content: start;
+  gap: 12px;
+}
+.t-record-terms dt {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.t-record-terms dd {
+  margin: 2px 0 0;
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.t-record-terms dd.is-pending {
+  color: var(--muted);
+}
+.t-record-course {
+  display: flex;
+  margin: 14px 0 0;
+  padding-top: 10px;
+  align-items: baseline;
+  gap: 6px;
+  border-top: 1px dashed var(--line-strong);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.t-release-record.is-published .t-record-course {
+  border-top-color: var(--tint-green-line);
+}
+.t-record-course > span {
+  flex: none;
+  color: var(--muted);
+}
+/* 存根变宽时（平板两栏 / 窄屏单栏），日期与两条条款并排，把横向空间用完。 */
+@container (min-width: 320px) {
+  .t-record-body {
+    grid-template-columns: 80px minmax(0, 1fr);
+  }
+  .t-record-terms {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 20px;
+  }
+}
+/* 历史版本的右栏只读一张规格表：不参与主卡的存根布局，维持旧的内嵌面。 */
+.t-designer-rail.t-history-rail {
+  position: static;
+  display: block;
+  padding: 20px;
+  max-height: none;
+  overflow: visible;
+  border-color: var(--line);
+  background: var(--sunken);
+  box-shadow: none;
+}
+.t-history-rail .t-design-facts {
+  display: flex;
+  margin: 0;
   flex-direction: column;
   gap: 10px;
-  border-top: 1px solid var(--line);
 }
-.t-design-facts > div {
+.t-history-rail .t-design-facts > div {
   display: grid;
   grid-template-columns: 60px minmax(0, 1fr);
   column-gap: 12px;
 }
-.t-design-facts dt {
+.t-history-rail .t-design-facts dt {
   color: var(--muted);
   font-size: 12px;
   line-height: 20px;
 }
-.t-design-facts dd {
+.t-history-rail .t-design-facts dd {
   margin: 0;
   color: var(--ink-soft);
   font-size: 13px;
   line-height: 20px;
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
-}
-.t-design-facts dd.is-pending {
-  color: var(--muted);
 }
 /* 减少动效时闸门直接落位：计数不滚、刻度不拉、勾不画、箭头不位移。 */
 @media (prefers-reduced-motion: reduce) {
@@ -5973,14 +6107,25 @@ small.t-pulse-counts {
     display: grid;
     max-height: none;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 24px;
-    overflow: visible;
+    gap: 0;
+    padding: 0;
+    overflow: hidden;
   }
-  .t-design-facts {
-    margin: 0;
-    padding: 0 0 0 24px;
+  .t-designer-rail > .t-readiness {
+    padding: 20px;
+  }
+  .t-release-record {
+    display: flex;
+    flex-direction: column;
+    padding: 20px;
     border-top: 0;
     border-left: 1px solid var(--line);
+  }
+  .t-release-record.is-published {
+    border-left-color: var(--tint-green-line);
+  }
+  .t-record-course {
+    margin-top: auto;
   }
 }
 @media (max-width: 760px) {
@@ -6028,11 +6173,14 @@ small.t-pulse-counts {
   .t-designer-rail {
     display: block;
   }
-  .t-design-facts {
-    margin-top: 20px;
-    padding: 16px 0 0;
+  .t-release-record {
+    margin-top: 0;
+    padding: 16px 20px 18px;
     border-top: 1px solid var(--line);
     border-left: 0;
+  }
+  .t-record-course {
+    margin-top: 14px;
   }
   .t-objective-row {
     grid-template-columns: 28px minmax(0, 1fr);
