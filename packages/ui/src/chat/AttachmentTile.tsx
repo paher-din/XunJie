@@ -20,6 +20,10 @@ export interface PromptAttachment {
   src?: string
   /** 0–100 表示上传中（队列动画驱动）；undefined 表示已落位。 */
   progress?: number
+  /** 已排队、还没有百分比：画不定量描边环，落位后交给进度或静态瓦片。 */
+  pending?: boolean
+  /** 上传失败：环停住并转成危险色，仍可用关闭按钮移除后重试。 */
+  failed?: boolean
   file?:File
 }
 
@@ -30,6 +34,9 @@ const KIND_ICONS: Record<PromptAttachmentKind, IconName> = {
   document: 'file-text', spreadsheet: 'file-spreadsheet', presentation: 'file-presentation',
   code: 'file-code', video: 'file-video-camera', image: 'file-image',
 }
+
+/** 文件引用标签与附件瓦片共用同一套类型图标。 */
+export const ATTACHMENT_KIND_ICONS = KIND_ICONS
 
 /** 瓦片描边环路径：56×56 圆角方形（r=11），自顶边中点顺时针。 */
 const RING_PATH = [
@@ -61,14 +68,19 @@ export function AttachmentTile({
   const tileRef = useRef<HTMLDivElement>(null)
   const [imageFailed, setImageFailed] = useState(false)
   const progress = attachment.progress
-  const uploading = progress !== undefined
+  const pending = !!attachment.pending && !attachment.failed
+  const failed = !!attachment.failed
+  const uploading = progress !== undefined || pending
   const src = attachment.kind === 'image' && !imageFailed ? attachment.src : undefined
   const icon = KIND_ICONS[attachment.kind]
-  // pathLength=100：dash 数值即百分比；落位时补到 102（整圈），随透明度一起淡出
-  const dash = uploading ? (progress >= 100 ? 102 : progress) : 102
+  // pathLength=100：dash 数值即百分比；pending 画一段固定弧线由 CSS 旋转出“仍在处理”的感觉；
+  // 落位时补到 102（整圈），随透明度一起淡出
+  const dash = pending ? 28 : uploading ? (progress! >= 100 ? 102 : progress!) : 102
   const className = [
     'prompt-tile',
     uploading ? 'uploading' : '',
+    pending ? 'pending' : '',
+    failed ? 'failed' : '',
     src ? 'image' : '',
     leavingRect ? 'leaving' : '',
   ]
@@ -111,7 +123,7 @@ export function AttachmentTile({
         />
       </svg>
       <span className="pt-pct" aria-hidden="true">
-        {uploading ? progress : 100}%
+        {uploading ? (pending ? '' : `${progress}%`) : '100%'}
       </span>
       {onRemove && <button
         type="button"

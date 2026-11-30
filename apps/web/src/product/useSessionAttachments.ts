@@ -186,8 +186,8 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
   const uploadsPending = pendingFiles.length > 0 || selectedMaterials.some(id => !activeUploads.some(item =>
     item.input.requestId === id && readySessionMaterial(item)))
   const files: PromptFiles = { items: [
-    ...pendingFiles.map(item => ({ id: item.id, name: item.file.name })),
-    ...activeUploads.map(item => ({ id: item.key, name: item.input.name,
+    ...pendingFiles.map(item => ({ id: item.id, name: item.file.name, pending: true, ...(item.failed ? { failed: true } : {}) })),
+    ...activeUploads.map(item => ({ id: item.key, name: item.input.name, pending: !readySessionMaterial(item),
       size: sessionMaterialVersion(item)?.byteLength ?? Math.floor(item.input.dataBase64.length * 3 / 4) })),
     ...images.map(image => ({ id: image.imageId, name: image.name, attachmentKind: 'image' as const, src: imagePreviews[image.imageId] })),
   ], busy: attaching.current, error: '',

@@ -1,12 +1,20 @@
 import { useEffect, useId, useRef, useState, type RefObject } from 'react'
-import { Icon } from '../icons'
+import { Icon, type IconName } from '../icons'
 
 export interface PromptContextItem {
   id: string
   label: string
   kind: 'attachment' | 'skill'
+  /** 引用标签左侧的图标：文件用对应类型的文件图标，技能沿用 skill 图标。 */
+  icon?: IconName
   /** 纯文本里的插入位置；同一位置的标记按数组顺序排列。缺省贴在开头。 */
   offset?: number
+  /**
+   * 新标签插入后的光标位置：默认落到标签右侧；preserve 回到 caretAt（纯文本偏移）；
+   * none 交给同一批里的其它标签决定，避免多个标签同时抢光标。
+   */
+  caret?: 'token' | 'preserve' | 'none'
+  caretAt?: number
   remove?: () => void
 }
 
