@@ -1,10 +1,15 @@
 import { useRef, useState } from 'react'
-import { Button } from '@xunjie/ui/foundation'
+import { Button, SelectField, type SelectChoice } from '@xunjie/ui/foundation'
 import { Icon } from '@xunjie/ui/icons'
 import type { TeacherCourse } from './data'
 import { draftUpload, uploadDraftFile, type DraftUpload, type PublicMaterial, type TaskDesignClient } from './task-design'
 
 type ReleaseMaterials = { materials: { materialId: string; title: string }[] }
+const kindChoices: SelectChoice[] = [
+  { value: 'text', label: '文本', description: '直接在这里填写材料内容。' },
+  { value: 'url', label: '链接', description: '填写材料所在的网页地址。' },
+  { value: 'reference', label: '从课程资料库选取', description: '引用已发布任务中的材料。' },
+]
 
 export function DraftMaterials({ course, client, draftId, materials, disabled, onBusy, onChange }: {
   course: TeacherCourse; client: TaskDesignClient; draftId: string; materials: PublicMaterial[]; disabled: boolean
@@ -75,13 +80,20 @@ export function DraftMaterials({ course, client, draftId, materials, disabled, o
       <Button variant="outline" disabled={disabled || uploading} aria-label={`删除材料：${item.title}`} onClick={() => onChange(materials.filter((_, i) => i !== index))}>删除</Button>
     </li>)}</ul>}
     <div className="t-draft-material-editor">
-      <label className="t-field"><span className="t-field-heading">材料类型</span><select value={kind} disabled={disabled || uploading} onChange={event => { setKind(event.target.value as typeof kind); setError('') }}>
-        <option value="text">文本</option><option value="url">链接</option><option value="reference">从课程资料库选取</option>
-      </select></label>
+      <div className="t-field"><span className="t-field-heading">材料类型</span>
+        <SelectField label="材料类型" value={kind} options={kindChoices} disabled={disabled || uploading} onChange={value => { setKind(value as typeof kind); setError('') }} />
+      </div>
       <label className="t-field"><span className="t-field-heading">材料名称</span><input maxLength={300} value={title} disabled={disabled || uploading} onChange={event => setTitle(event.target.value)} /></label>
       {kind === 'reference' ? <>
-        <label className="t-field"><span className="t-field-heading">来源任务</span><select value={source} disabled={disabled || uploading} onChange={event => void loadSource(event.target.value)}><option value="">选择任务版本</option>{releases.map(release => <option key={release.releaseId} value={release.releaseId}>{release.title} · {new Date(release.publishedAt).toLocaleDateString('zh-CN')}</option>)}</select></label>
-        <label className="t-field"><span className="t-field-heading">已有材料</span><select value={materialId} disabled={disabled || uploading || !source} onChange={event => { setMaterialId(event.target.value); const item = available.find(row => row.materialId === event.target.value); if (item && !title) setTitle(item.title) }}><option value="">选择材料</option>{available.map(item => <option key={item.materialId} value={item.materialId}>{item.title}</option>)}</select></label>
+        <div className="t-field"><span className="t-field-heading">来源任务</span>
+          <SelectField label="来源任务" value={source} placeholder="选择任务版本" disabled={disabled || uploading} options={releases.map(release => ({
+            value: release.releaseId, label: release.title, description: `发布于 ${new Date(release.publishedAt).toLocaleDateString('zh-CN')}`,
+          }))} onChange={value => void loadSource(value)} />
+        </div>
+        <div className="t-field"><span className="t-field-heading">已有材料</span>
+          <SelectField label="已有材料" value={materialId} placeholder="选择材料" disabled={disabled || uploading || !source} options={available.map(item => ({ value: item.materialId, label: item.title }))}
+            onChange={value => { setMaterialId(value); const item = available.find(row => row.materialId === value); if (item && !title) setTitle(item.title) }} />
+        </div>
       </> : <label className="t-field"><span className="t-field-heading">{kind === 'text' ? '材料内容' : '链接地址'}</span>{kind === 'text'
         ? <textarea rows={3} maxLength={20000} value={content} disabled={disabled || uploading} onChange={event => setContent(event.target.value)} />
         : <input type="url" value={content} disabled={disabled || uploading} onChange={event => setContent(event.target.value)} />}</label>}

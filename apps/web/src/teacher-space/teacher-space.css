@@ -4411,12 +4411,6 @@ button.t-project-main {
   font-size: 13px;
   line-height: 1.7;
 }
-.t-editor-section-head > span {
-  flex: none;
-  padding-top: 4px;
-  color: var(--muted);
-  font-size: 12px;
-}
 .t-field {
   display: flex;
   flex-direction: column;
@@ -4476,6 +4470,51 @@ button.t-project-main {
   font-size: 12px;
   line-height: 1.5;
 }
+.t-rule-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 40px;
+}
+.t-rule-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.t-rule-title {
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 500;
+}
+.t-rule-copy small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.t-rule-control {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+}
+.t-rule-state {
+  color: var(--muted);
+  font-size: 12px;
+}
+.t-rule-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  margin-top: 24px;
+}
+.t-rule-fields .t-field {
+  margin-bottom: 0;
+}
+.t-rule-fields textarea {
+  min-height: 88px;
+}
 .t-objective-list {
   display: flex;
   flex-direction: column;
@@ -4500,11 +4539,6 @@ button.t-project-main {
 }
 .t-draft-materials li span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 .t-draft-materials small { color: var(--muted); }
-.t-draft-material-editor select {
-  width: 100%; min-height: 36px; padding: 8px 12px; border: 1px solid var(--line-strong);
-  border-radius: 8px; background: var(--raised); color: var(--ink); font: 13px var(--font-sans);
-}
-.t-draft-material-editor select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .t-design-fields { padding: 0; border: 0; margin: 0; }
 .t-design-error { color: var(--danger-deep); font-size: 13px; }
 .t-publish-students { margin: 12px 0 20px; }

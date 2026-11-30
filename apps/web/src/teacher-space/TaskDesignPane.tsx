@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Button } from '@xunjie/ui/foundation'
+import { Button, SelectField, type SelectChoice } from '@xunjie/ui/foundation'
+import { Toggle } from '@xunjie/ui/settings'
 import type { SessionSubject } from '../product/agent-sessions'
 import type { TeacherAgentSeed } from '../product/ProductAgent'
 import { Icon } from '../icons'
@@ -11,6 +12,10 @@ import { DraftMaterials } from './DraftMaterials'
 
 type DesignFilter = 'all' | 'published' | 'draft'
 type DesignCheck = { id: 'title' | 'summary' | 'requirements'; label: string; done: boolean }
+const scopeChoices: SelectChoice[] = [
+  { value: 'course', label: '仅限本课程', description: '只回答与本课程材料、任务有关的问题。' },
+  { value: 'general', label: '可使用课程外知识', description: '也可以回答课程之外的通用学习问题。' },
+]
 const dateText = (value: string) => new Date(value).toLocaleDateString('zh-CN')
 const signature = (fields: TeacherDraftFields) => JSON.stringify(fields)
 const localDate = (value?: string) => {
@@ -212,6 +217,8 @@ function DraftDesigner({ course, draft: initial, client, readOnly, onBack, onSav
   const completedCount = checks.filter(check => check.done).length
   const ready = completedCount === checks.length
   const objectiveCount = fields.checklist.filter(item => item.text.trim()).length
+  const questionsAllowed = fields.helpPolicy.questions !== 'disabled'
+  const scopeChoice = scopeChoices.find(choice => choice.value === fields.helpPolicy.scope) ?? scopeChoices[0]!
   useEffect(() => {
     if (!initial.baseReleaseId) return
     let live = true
@@ -315,15 +322,15 @@ function DraftDesigner({ course, draft: initial, client, readOnly, onBack, onSav
         <section className="t-editor-section">
           <header className="t-editor-section-head"><h3>基本信息</h3></header>
           <label className="t-field" htmlFor={`t-draft-title-${draft.draftId}`}><span className="t-field-heading">任务标题<small>必填</small></span>
-            <input id={`t-draft-title-${draft.draftId}`} maxLength={300} value={fields.title} placeholder="例如：设计并验证 4 位 ALU" onChange={event => updateDraft({ title: event.target.value })} />
+            <input id={`t-draft-title-${draft.draftId}`} maxLength={300} value={fields.title} onChange={event => updateDraft({ title: event.target.value })} />
           </label>
           <label className="t-field" htmlFor={`t-draft-summary-${draft.draftId}`}><span className="t-field-heading">任务内容<small>必填</small></span>
-            <textarea id={`t-draft-summary-${draft.draftId}`} rows={5} maxLength={4000} value={fields.summary} placeholder="说明要解决的问题、需要完成的实践与交付成果。" onChange={event => updateDraft({ summary: event.target.value })} />
+            <textarea id={`t-draft-summary-${draft.draftId}`} rows={5} maxLength={4000} value={fields.summary} placeholder="交代背景与目标：学生需要完成什么任务、解决什么问题。" onChange={event => updateDraft({ summary: event.target.value })} />
           </label>
-          <label className="t-field"><span className="t-field-heading">任务要求<small>必填</small></span><textarea id={`t-draft-requirements-${draft.draftId}`} rows={4} maxLength={17000} value={fields.requirements} onChange={event => updateDraft({ requirements: event.target.value })} /></label>
+          <label className="t-field"><span className="t-field-heading">任务要求<small>必填</small></span><textarea id={`t-draft-requirements-${draft.draftId}`} rows={4} maxLength={17000} value={fields.requirements} placeholder="列出完成标准：步骤、约束、交付物和验收方式。" onChange={event => updateDraft({ requirements: event.target.value })} /></label>
         </section>
         <section className="t-editor-section">
-          <header className="t-editor-section-head"><h3>学习清单</h3><span>{objectiveCount} 项</span></header>
+          <header className="t-editor-section-head"><h3>学习清单</h3></header>
           <div className="t-objective-list">{fields.checklist.map((item, index) => <div className="t-objective-row" key={item.itemId}>
             <span className="t-objective-index" aria-hidden="true">{index + 1}</span>
             <input id={`t-checklist-${item.itemId}`} aria-label={`清单项 ${index + 1}`} maxLength={500} value={item.text}
@@ -344,23 +351,33 @@ function DraftDesigner({ course, draft: initial, client, readOnly, onBack, onSav
           onBusy={setUploadBusy} onChange={materials => updateDraft({ publicMaterials: materials })} />
         <section className="t-editor-section">
           <header className="t-editor-section-head"><h3>Agent 辅导规则</h3></header>
-          <label className="t-field"><span className="t-field-heading">允许学生提问</span>
-            <select value={fields.helpPolicy.questions} onChange={event => updateDraft({
-              helpPolicy: { ...fields.helpPolicy, questions: event.target.value === 'disabled' ? 'disabled' : 'allowed' },
-            })}><option value="allowed">允许</option><option value="disabled">关闭</option></select>
-          </label>
-          {fields.helpPolicy.questions === 'allowed' && <>
-            <label className="t-field"><span className="t-field-heading">提问范围</span>
-              <select value={fields.helpPolicy.scope} onChange={event => updateDraft({
-                helpPolicy: { ...fields.helpPolicy, scope: event.target.value === 'general' ? 'general' : 'course' },
-              })}><option value="course">仅限本课程</option><option value="general">可使用课程外知识</option></select>
-            </label>
-            <label className="t-field"><span className="t-field-heading">补充规则</span>
-              <textarea rows={3} maxLength={2000} value={fields.helpPolicy.note ?? ''} onChange={event => updateDraft({
-                helpPolicy: { ...fields.helpPolicy, note: event.target.value },
+          <div className="t-rule-row">
+            <div className="t-rule-copy">
+              <span className="t-rule-title">允许学生提问</span>
+              <small>关闭后，学生在本任务中无法向 Agent 提问。</small>
+            </div>
+            <div className="t-rule-control">
+              <span className="t-rule-state">{questionsAllowed ? '允许' : '关闭'}</span>
+              <Toggle checked={questionsAllowed} label="允许学生提问" onChange={value => updateDraft({
+                helpPolicy: { ...fields.helpPolicy, questions: value ? 'allowed' : 'disabled' },
               })} />
+            </div>
+          </div>
+          {questionsAllowed && <div className="t-rule-fields">
+            <div className="t-field">
+              <span className="t-field-heading">提问范围</span>
+              <SelectField label="提问范围" value={fields.helpPolicy.scope} options={scopeChoices}
+                aria-describedby={`t-scope-hint-${draft.draftId}`}
+                onChange={value => updateDraft({
+                  helpPolicy: { ...fields.helpPolicy, scope: value === 'general' ? 'general' : 'course' },
+                })} />
+              <p className="t-field-hint" id={`t-scope-hint-${draft.draftId}`}>{scopeChoice.description}</p>
+            </div>
+            <label className="t-field"><span className="t-field-heading">补充规则</span>
+              <textarea rows={3} maxLength={2000} value={fields.helpPolicy.note ?? ''} placeholder="例如：先让学生说清思路，再给出提示。"
+                onChange={event => updateDraft({ helpPolicy: { ...fields.helpPolicy, note: event.target.value } })} />
             </label>
-          </>}
+          </div>}
         </section>
       </fieldset>
       <aside className="t-designer-rail" aria-label="任务发布信息">
