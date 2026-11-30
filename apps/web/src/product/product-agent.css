@@ -48,7 +48,6 @@
 .session-tool summary { cursor: pointer; }
 .session-material-reading img { max-width: 100%; height: auto; }
 .product-agent-notices > select { max-width: 240px; }
-.product-agent-notices details { margin: 8px 0; }
 /* 对话载入骨架：先给形状，不用“正在打开…”之类的中间文案。 */
 .conversation-skeleton {
   display: flex;

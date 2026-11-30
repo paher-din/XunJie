@@ -17,7 +17,7 @@ import { ConversationUserMessage, SessionConversation } from './SessionConversat
 import { readTeacherTask, readTeacherTaskPage, TeacherTaskResults } from './TeacherTaskResults'
 import { ConversationSkeleton } from './ConversationSkeleton'
 import { toolResultData } from './workspace-conversation'
-import { readSessionMaterial, readySessionMaterial, type SessionMaterialUpload } from './session-materials'
+import { readSessionMaterial, type SessionMaterialUpload } from './session-materials'
 import { useSessionAttachments } from './useSessionAttachments'
 import { clearStoredComposerDraft, migrateComposerDraft, useSessionDraft, type TeacherDraftTarget } from './session-drafts'
 import { IMAGE_MODEL_HINT } from '../reliable-workspace/agent-images'
@@ -124,7 +124,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const [sending, setSending] = useState(false)
   const busy = working || sending
   const attachments = useSessionAttachments({ client, sessionId, scope, viewActive, writable, busy, setBusy, setError, composer, skills, onSession })
-  const { uploads, selectedMaterials, images, uploadsPending, attaching, clearSentAttachments } = attachments
+  const { uploads, images, uploadsPending, attaching, clearSentAttachments } = attachments
   const needsImageModel = images.length > 0 && !picker.supportsImages
   const clearDeliveredDraft = async (input: AgentInput, inputId: string) => {
     clearSentAttachments(input.sessionId, input.context)
@@ -563,13 +563,6 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         <button type="button" className="product-agent-settings-link" onClick={onSettings}>管理模型</button></p>}
       {!teacher && !picker.models.length && !readOnly && !selection.stale && <p>尚未配置模型。<button type="button" className="product-agent-settings-link" onClick={onSettings}>打开设置</button></p>}
       {!writable && <p role="status">{ownMetadata?.archived ? '这段对话已归档，恢复后可以继续。' : '当前会话只读。'}</p>}
-      {sessionId && uploads.length > 0 && <details><summary>会话资料</summary>{uploads.map(item => <div key={item.key}>
-        <button type="button" disabled={busy} onClick={() => void openMaterial(item)}>{item.input.name}</button>
-        {readySessionMaterial(item) && !selectedMaterials.includes(item.input.requestId) && <Button variant="outline" disabled={busy || !writable}
-          onClick={() => attachments.reattach(item)}>添加至消息</Button>}
-        {!item.confirmed && <button type="button" disabled={busy || !writable} onClick={() => void attachments.retryMaterial(sessionId, item)}>继续上传</button>}
-      </div>)}</details>}
-
     </div>
     <ProductComposerDock atBottom={atBottom} onBackToBottom={backToBottom}>
       {pendingQuestion ? <SessionQuestionBox key={pendingQuestion.questionId + ':' + pendingQuestion.version}

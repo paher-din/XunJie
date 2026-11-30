@@ -181,17 +181,6 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
     }
     finally { attaching.current = false; if (alive.current && route.current === viewKey) setBusy(false) }
   }
-  async function retryMaterial(id: string, item: SessionMaterialUpload) {
-    if (busy || !writable) return
-    const current = () => alive.current && route.current === viewKey
-    setBusy(true); setError('')
-    try {
-      await deliverSessionUpload(client, id, item)
-      const items = await sessionUploads(client, id)
-      if (current()) setUploads(items)
-    } catch (cause) { if (current()) setError(sessionError(cause)) }
-    finally { if (current()) setBusy(false) }
-  }
   const activeUploads = uploads.filter(item => selectedMaterials.includes(item.input.requestId))
   const notReady = activeUploads.filter(item => !readySessionMaterial(item))
   const uploadsPending = pendingFiles.length > 0 || selectedMaterials.some(id => !activeUploads.some(item =>
@@ -214,7 +203,7 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
     }
   } }
   return {
-    uploads, selectedMaterials, images, files, uploadsPending, attaching, clearSentAttachments, retryMaterial, addFiles,
+    uploads, images, files, uploadsPending, attaching, clearSentAttachments, addFiles,
     references: sessionId ? activeUploads.map(item => materialReference(item, sessionId)) : [],
     attachmentNames: activeUploads.map(item => ({ requestId: item.input.requestId, name: item.input.name })),
     failedFiles: pendingFiles.filter(item => item.failed),
@@ -224,9 +213,6 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
       if (!item || busy || !writable || attaching.current) return
       setLocalFiles(items => items.filter(file => file.id !== id))
       void addFiles([item.file])
-    },
-    reattach(item: SessionMaterialUpload) {
-      if (sessionId) updateMaterialDraft(sessionId, ids => [...new Set([...ids, item.input.requestId])])
     },
   }
 }

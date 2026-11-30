@@ -501,8 +501,6 @@ test('学生对话发送文本附件后只清空待发送选择，刷新和下�
   await page.reload()
   await expect(studentFiles.getByText('学生笔记.txt')).toBeVisible()
   await expect(page.getByRole('button', { name: '移除附件 学生笔记.txt' })).toHaveCount(0)
-  await page.getByText('会话资料', { exact: true }).click()
-  await expect(page.getByRole('button', { name: '学生笔记.txt', exact: true })).toBeVisible()
   await input.fill('下一条普通消息')
   const plain = page.waitForRequest(request => request.url().endsWith('/inputs') && request.method() === 'POST')
   await submit.click()
