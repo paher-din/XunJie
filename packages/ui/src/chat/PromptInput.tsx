@@ -68,10 +68,11 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   const [modelOpen, setModelOpen] = useState(false)
   const [effortOpen, setEffortOpen] = useState(false)
   const [effortClosing, setEffortClosing] = useState(false)
-  /** 面板内容在收起动画结束前继续挂载；open 只控制 grid 高度。 */
+  /** 面板内容在收起动画结束前继续挂载；open 只控制覆盖层的滑出/滑回。 */
   const [panelView, setPanelView] = useState<Exclude<PromptAdditionsProps['view'], null> | null>(null)
   const [panelExpanded, setPanelExpanded] = useState(false)
   const panelMounted = useRef(false)
+  const slotRef = useRef<HTMLDivElement>(null)
   const additionsView = additions?.view ?? null
   const additionsRef = useRef(additions)
   additionsRef.current = additions
@@ -181,19 +182,14 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
     }
   }, [effortOpen, effortClosing])
 
-  // 命令面板：面板层先挂载（自身从输入框上沿下方位移 100% 藏住），下一帧再滑出；收起动画播完才卸载。
-  // 已经挂在页面上时直接换到新视图，收起中途重新打开会从当前位置接上。
+  // 命令面板：面板与 slot 同一次挂载，挂载即展开；入场由 CSS @starting-style 从输入框上沿下方位移 100% 起滑，
+  // 不再等两帧 state，避免第一次绘制前先空等一帧。收起时只把面板滑回，动画播完才卸载。
   useEffect(() => {
     if (additionsView) {
-      const alreadyMounted = panelMounted.current
       setPanelView(additionsView)
-      if (alreadyMounted) { setPanelExpanded(true); return }
+      setPanelExpanded(true)
       panelMounted.current = true
-      let inner = 0
-      const outer = requestAnimationFrame(() => { inner = requestAnimationFrame(() => setPanelExpanded(true)) })
-      // rAF 在后台/被遮挡的窗口会被暂停；补一条超时兜底，面板不会永远停在藏起来的初始位移。
-      const fallback = window.setTimeout(() => setPanelExpanded(true), 64)
-      return () => { cancelAnimationFrame(outer); cancelAnimationFrame(inner); window.clearTimeout(fallback) }
+      return
     }
     setPanelExpanded(false)
     if (!panelMounted.current) return
@@ -205,15 +201,16 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   }, [additionsView])
 
   // slot 的裁切窗口高度 = 面板内容实测高度 + 1px 分隔线；面板本身按内容全高，用 transform 开合。
-  // 挂载 / 收起 / 内容变短时直接贴合，不播高度过渡（否则会先露出窗口比内容高的空白底）；
-  // 只有展开态内容变长（技能加载、筛出更多行）才走 slot 高度过渡，新行从输入框上沿逐步长出来。
+  // 首次测量必须直接贴合（不能从 0 长高），否则会变成「高度展开」而不是整层滑盖；
+  // 挂载 / 收起 / 内容变短时也直接贴合，只有展开态内容真的变长才走高度过渡。
   // slot 是绝对定位覆盖层，这一高度不参与 form 布局，对话视口和滚动条不会跟着动。
   useLayoutEffect(() => {
     const panel = panelRef.current
-    const slot = panel?.closest<HTMLElement>('.prompt-panel-slot')
+    const slot = slotRef.current
     const inner = panel?.querySelector<HTMLElement>('.prompt-panel-inner')
     if (!panel || !slot || !inner) return
     panel.style.removeProperty('--panel-height')
+    let measured = false
     const snap = (height: number) => {
       slot.style.transition = 'none'
       slot.style.setProperty('--panel-height', `${height}px`)
@@ -223,10 +220,13 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
     const sync = () => {
       const next = inner.offsetHeight + 1
       const current = slot.getBoundingClientRect().height
-      if (slot.dataset.open !== 'true' || next < current - 0.5) {
+      // 第一次测量、窗口还没高度、或内容变短：直接贴合，不能播高度过渡。
+      if (!measured || current < 1 || next < current - 0.5) {
         snap(next)
+        if (next > 0) measured = true
         return
       }
+      if (slot.dataset.open !== 'true') { snap(next); return }
       slot.style.setProperty('--panel-height', `${next}px`)
     }
     sync()
@@ -605,9 +605,9 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
         if (showAttachments) onAddFiles(Array.from(e.dataTransfer.files))
       }}
     >
-      {/* 命令面板：整块从输入框上沿滑出/滑回，slot 只改变占位高度，面板内容不压扁 */}
+      {/* 命令面板：整块从输入框上沿滑出/滑回；slot 是绝对定位裁切层，不参与 form 布局 */}
       {panelView && additions && (
-        <div className="prompt-panel-slot" data-open={panelExpanded}>
+        <div ref={slotRef} className="prompt-panel-slot" data-open={panelExpanded}>
           <PromptAddPanel rootRef={panelRef} view={panelView} open={panelExpanded}
             skills={additions.skills} skillStatus={additions.skillStatus} focusSkills={additions.focusSkills}
             listId={additions.listId} activeSkillId={additions.activeSkillId} onActiveSkill={additions.onActiveSkill}

@@ -56,7 +56,7 @@ export function PromptAddTrigger({ view, allowFiles = true, disabled, listId, on
 
 /**
  * 从输入框顶端长出来的命令面板：「添加」在上、「技能」在下，用分组标题和一条 hairline
- * 与输入区分开。高度由外层 grid 过渡控制，关闭时内容保留到收起动画结束。
+ * 与输入区分开。高度由外层覆盖层实测，关闭时内容保留到收起动画结束。
  */
 export function PromptAddPanel({ view, open, skills, skillStatus, onSkill, onFiles, focusSkills,
   listId: suppliedId, activeSkillId, onActiveSkill, isSlash, restoreFocus, rootRef }: {

@@ -3191,18 +3191,30 @@ h3 {
   transition:
     border-color 0.15s cubic-bezier(0.3, 1, 0.35, 1),
     box-shadow 0.24s cubic-bezier(0.3, 1, 0.35, 1),
-    background 0.15s cubic-bezier(0.3, 1, 0.35, 1);
+    background 0.15s cubic-bezier(0.3, 1, 0.35, 1),
+    border-top-left-radius 0.15s cubic-bezier(0.3, 1, 0.35, 1),
+    border-top-right-radius 0.15s cubic-bezier(0.3, 1, 0.35, 1);
 }
 .prompt-input:focus-within {
   border-color: var(--line-faint);
 }
-/* 面板是输入框的向上延伸段：面板在场时输入框顶边让给 1px 分隔线，上圆角收平，
+/* 面板是输入框的向上延伸段：面板在场时输入框顶边让给 1px 分隔线，
    两侧边框与面板边框同色，整张卡只留最外一圈。 */
 .prompt-input:has(> .prompt-panel-slot) {
   border-color: var(--panel-border);
   border-top-color: var(--line);
+}
+/* 滑盖打开时上圆角立即收平（不跟着面板慢慢变方）；关闭时走上面 150ms 的圆角过渡，
+   与面板下滑同时完成，避免面板已经落到输入框上沿、两个角还卡在直角上。 */
+.prompt-input:has(> .prompt-panel-slot[data-open='true']) {
   border-top-left-radius: 0;
   border-top-right-radius: 0;
+  transition:
+    border-color 0.15s cubic-bezier(0.3, 1, 0.35, 1),
+    box-shadow 0.24s cubic-bezier(0.3, 1, 0.35, 1),
+    background 0.15s cubic-bezier(0.3, 1, 0.35, 1),
+    border-top-left-radius 0s,
+    border-top-right-radius 0s;
 }
 .prompt-input.dragging {
   border: 1.5px dashed var(--accent);
@@ -3259,8 +3271,11 @@ h3 {
   z-index: 3;
   transition: height 0.24s cubic-bezier(0.3, 1, 0.35, 1);
 }
-/* 滑动中的最后 22px 用同底色轻轻化开，避免一整行字在输入框上沿被硬切；
-   展开后遮罩退场，静止态不压暗最后一项。 */
+/* 关闭态不允许 slot 从 0 长高：开合必须由面板整层位移完成，不能退化成高度展开。 */
+.prompt-panel-slot[data-open='false'] { transition: none; }
+/* 滑动中的最后 22px 用同底色轻轻化开，避免一整行字在输入框上沿被硬切。
+   遮罩只在开合过程中出现：展开时停留到面板接近落位再退场，收起时先浮出、随面板离场一起消失，
+   不再在面板已经收起后留一条 22px 的浅色带。 */
 .prompt-panel-slot::after {
   content: '';
   position: absolute;
@@ -3269,12 +3284,25 @@ h3 {
   bottom: 0;
   height: 22px;
   background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--raised) 78%, transparent));
-  opacity: 1;
+  opacity: 0;
   pointer-events: none;
-  transition: opacity 0.24s cubic-bezier(0.3, 1, 0.35, 1);
   z-index: 2;
 }
-.prompt-panel-slot[data-open='true']::after { opacity: 0; }
+.prompt-panel-slot[data-open='true']::after {
+  animation: prompt-panel-mask-in 0.24s cubic-bezier(0.3, 1, 0.35, 1) both;
+}
+.prompt-panel-slot[data-open='false']::after {
+  animation: prompt-panel-mask-out 0.24s cubic-bezier(0.3, 1, 0.35, 1) both;
+}
+@keyframes prompt-panel-mask-in {
+  0%, 58% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes prompt-panel-mask-out {
+  0% { opacity: 0; }
+  18%, 72% { opacity: 1; }
+  100% { opacity: 0; }
+}
 .prompt-panel {
   position: absolute;
   inset: 0;
@@ -3290,6 +3318,11 @@ h3 {
   pointer-events: auto;
 }
 .prompt-panel-slot[data-open='true'] .prompt-panel { transform: translateY(0); }
+/* 首次插入时从输入框上沿下方 100% 起滑：入场不依赖两帧 React state，挂载即开始。
+   关闭仍用上面的 transform 过渡；中途重开从当前位移接力。 */
+@starting-style {
+  .prompt-panel-slot[data-open='true'] .prompt-panel { transform: translateY(100%); }
+}
 .prompt-panel-clip { position: relative; height: 100%; min-height: 0; overflow: hidden; }
 .prompt-panel-inner { padding: 6px 6px 4px; }
 .prompt-panel-scroll {
