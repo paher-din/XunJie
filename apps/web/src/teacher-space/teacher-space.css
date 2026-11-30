@@ -5,6 +5,9 @@
   --t-pending: var(--accent);
   --t-feedback: var(--muted);
   --t-missing: var(--line);
+  /* 吸顶标签条的实际占位高度。滚到上面时，其他吸顶元素要按这段高度让开，
+     各自写死数字会在标签条改高后重新叠回去。 */
+  --t-tabbar-height: 51px;
 }
 
 .t-section {
@@ -1127,7 +1130,7 @@ small.t-pulse-counts {
   --tab-gap: 6px;
   gap: var(--tab-gap);
   /* 顶部导航按参考标签条比例：tab 36 + 上方 8 + 下方 7（6 空隙 + 1px 分隔线）= 51 */
-  height: 51px;
+  height: var(--t-tabbar-height, 51px);
   margin: -28px calc(-1 * clamp(24px, 2.4vw, 32px)) 21px;
   /* 左内缩 8 与上方 8 同一格，返回块的灰面离左上两边一样远；右侧仍 12（右缘没有要对齐的块） */
   padding: 0 12px 7px 8px;
@@ -5189,7 +5192,9 @@ button.t-project-main {
 }
 .t-designer-rail {
   position: sticky;
-  top: 24px;
+  /* 标签条吸在主卡顶且不透明：侧卡从标签条下沿再往下 24px 起吸，
+     否则滚动时侧卡上沿（圆角、描边、20px 内距和标题上半截）会被标签条整段盖住。 */
+  top: calc(var(--t-tabbar-height, 51px) + 24px);
   padding: 20px;
   border: 1px solid var(--line);
   border-radius: 12px;
