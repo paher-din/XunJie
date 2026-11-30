@@ -14,9 +14,10 @@ import { useEffect, type RefObject } from 'react'
  * 两者靠视线锚点区分：取滚动内容最末元素所在的那个块，比对它上一帧在文档里的位置。
  * 它被顶下去 = 上方插了东西；它原地不动 = 只是往下长。
  *
- * 只跟「长高」，不跟「离底」：每帧比对新旧底部位置，内容把底缘推下去了才欠下一段跟随，
+ * 只跟「内容长高」，不跟「视口变矮」：每帧比对新旧 scrollHeight，正文真的变长了才欠下一段跟随，
  * 滑到底之前一直记着这笔账（只在长高那一帧动一下会滑不完）；学生自己上滑不算长高，
- * 否则他一上滑就被自己拽回来。
+ * 否则他一上滑就被自己拽回来。输入框、命令面板、附件区长高只会压缩 chat-wrap 的可视高度，
+ * scrollHeight 不变——这时把内容留在原处，面板从输入框顶端向上盖住正文，而不是把整段对话推上去。
  *
  * ours（出参）：滑行途中的离底可以上百 px，而对话流用「离底 80px」判定学生接手
  * （AgentPage 的 RELEASE_PX）——不区分就会把滑行读成接手，跟随当场断掉。
@@ -64,7 +65,8 @@ export function useFollowBottom({
     const mo = new MutationObserver(mark)
     let raf = 0
     let last = performance.now()
-    let target = -1
+    /** 上一次量到的内容高度。只跟它变长，不跟 clientHeight 变矮：后者是输入区在长高，不是新内容。 */
+    let contentHeight = -1
     let anchor: Element | null = null
     let anchorTop = 0
     /** 欠一段跟随：内容长高时挂上，滑到底才摘。只在长高的那一帧动一下会滑不完（实测落定停在半路）。 */
@@ -78,7 +80,7 @@ export function useFollowBottom({
       if (el.firstElementChild) ro.observe(el.firstElementChild)
       mo.observe(el, { childList: true, subtree: true, characterData: true })
       bound = el
-      target = -1
+      contentHeight = -1
       anchor = null
       pending = true
       dirty = true
@@ -90,7 +92,8 @@ export function useFollowBottom({
       if (el && el !== bound) rebind(el)
       if (el && (dirty || pending)) {
         dirty = false
-        const bottom = el.scrollHeight - el.clientHeight
+        const height = el.scrollHeight
+        const bottom = height - el.clientHeight
         // 视线锚点：最末一个元素所在的块（末字 span 会被重挂载换掉，块不会）。
         // 它被顶下去多少 = 上方插进了多大一块。
         if (anchor?.isConnected && stick.current) {
@@ -102,8 +105,9 @@ export function useFollowBottom({
         }
         anchor = lastLeaf(el)?.parentElement ?? null
         anchorTop = anchor ? anchor.getBoundingClientRect().top + el.scrollTop : 0
-        if (target >= 0 && bottom > target + 0.5) pending = true
-        target = bottom
+        // 只有内容真的变长才欠跟随；输入区变高压缩视口时 scrollHeight 不变，正文原地不动。
+        if (contentHeight >= 0 && height > contentHeight + 0.5) pending = true
+        contentHeight = height
         if (pending && stick.current) {
           const gap = bottom - el.scrollTop
           if (gap > 0.5) {
