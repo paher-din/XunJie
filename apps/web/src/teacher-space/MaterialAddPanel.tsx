@@ -6,6 +6,7 @@ import { teacherMaterialFileLimit } from '@xunjie/contracts/teacher-library'
 import { draftUpload, type DraftUpload, type PublicMaterial } from './task-design'
 import { fileGlyph, glyphOf, kindOf, metaOf, sizeText } from './material-display'
 import { libraryError, type TeacherLibraryClient, type TeacherLibraryItem, type TeacherLibraryList } from './teacher-library'
+import { peekLibraryList, readLibraryList } from './library-cache'
 
 type MaterialKind = 'text' | 'link' | 'reference'
 type FieldKey = 'title' | 'text' | 'url' | 'material'
@@ -78,7 +79,8 @@ export function MaterialAddPanel({ id: draftId, title: heading, disabled, initia
   const [url, setUrl] = useState('')
   const [materialId, setMaterialId] = useState('')
   const [scope, setScope] = useState('all')
-  const [catalog, setCatalog] = useState<TeacherLibraryList | null>(null)
+  const [catalog, setCatalog] = useState<TeacherLibraryList | null>(() =>
+    library.subject && library.courseId ? peekLibraryList(library.subject, library.courseId) ?? null : null)
   const [attempt, setAttempt] = useState(0)
   const [sourceError, setSourceError] = useState('')
   const [errors, setErrors] = useState<FieldErrors>({})
@@ -104,12 +106,16 @@ export function MaterialAddPanel({ id: draftId, title: heading, disabled, initia
   const trayOpen = staged.length > 0 || !!uploadError
   useEffect(() => {
     if (kind !== 'reference') return
-    const controller = new AbortController()
-    setCatalog(null); setSourceError('')
-    void library.list(controller.signal).then(value => {
-      if (!controller.signal.aborted) setCatalog(value)
-    }).catch(reason => { if (!controller.signal.aborted) setSourceError(libraryError(reason)) })
-    return () => controller.abort()
+    let live = true
+    setSourceError('')
+    // 与资料库列表共用同一份读缓存：刚看过资料库再打开面板，直接就有可选材料。
+    const load = library.subject && library.courseId
+      ? readLibraryList(library.subject, library.courseId, library)
+      : library.list()
+    void Promise.resolve(load).then(value => {
+      if (live && value) setCatalog(value)
+    }).catch(reason => { if (live) setSourceError(libraryError(reason)) })
+    return () => { live = false }
   }, [library, kind, attempt])
 
   const available = (catalog?.items ?? []).filter(item => {
@@ -327,17 +333,18 @@ export function MaterialAddPanel({ id: draftId, title: heading, disabled, initia
                         ]} onChange={value => { setScope(value); setMaterialId('') }} />
                       </div>
                       <div className="t-field"><span className="t-field-heading">已有材料</span>
-                        <SelectField label="已有材料" value={materialId} disabled={busy || !uniqueItems.length}
-                          placeholder={catalog && !uniqueItems.length ? '没有可选资料' : '选择资料'}
-                          options={uniqueItems.map(item => ({ value: item.itemId, label: item.title,
-                            description: item.taskTitle ?? '课程通用材料' }))}
-                          onChange={value => { setMaterialId(value); clearError('material') }} />
+                        {!catalog && !sourceError
+                          ? <span className="t-skeleton-input t-skeleton-select" aria-hidden="true" />
+                          : <SelectField label="已有材料" value={materialId} disabled={busy || !uniqueItems.length}
+                            placeholder={catalog && !uniqueItems.length ? '没有可选资料' : '选择资料'}
+                            options={uniqueItems.map(item => ({ value: item.itemId, label: item.title,
+                              description: item.taskTitle ?? '课程通用材料' }))}
+                            onChange={value => { setMaterialId(value); clearError('material') }} />}
                         {errors.material && <span role="alert" className="t-material-error">{errors.material}</span>}
                         {(sourceError || catalog?.tasks.some(task => task.error)) && <span role="alert" className="t-material-error">
                           {sourceError || '部分任务资料暂时无法读取。'}
                           <button type="button" className="t-material-retry" onClick={() => setAttempt(n => n + 1)}>重试</button>
                         </span>}
-                        {!sourceError && !catalog && <span role="status">正在读取课程资料…</span>}
                       </div>
                     </div>}
                   </div>

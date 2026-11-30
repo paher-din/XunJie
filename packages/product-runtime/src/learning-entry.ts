@@ -490,19 +490,21 @@ export async function createProductLearningApplication(context: {
           target: { ...descriptor, capabilities: [...new Set([...descriptor.capabilities, agentSessionsCapability])] } };
     }
     const isBoundTeacher = (identity: SpaceIdentity) => identity.kind === 'school' && identity.environmentId !== environment.environmentId;
+    /** 一个教师请求里只向学校读一次目录：鉴权与业务读取共用同一份在途结果。 */
+    async function readSchoolTeacherCatalog(identity: SpaceIdentity) {
+      const scope = teacherCatalogReads.getStore();
+      if (!scope?.open) return connectedSchool().teacherCatalog(identity);
+      const key = [identity.environmentId, identity.spaceId, identity.principalId].join('.');
+      let pending = scope.reads.get(key);
+      if (!pending) {
+        pending = connectedSchool().teacherCatalog(identity);
+        scope.reads.set(key, pending);
+      }
+      return pending;
+    }
     async function authorizeTeacher(identity: SpaceIdentity) {
       if (identity.kind !== 'school') throw new StorageError('forbidden');
-      if (isBoundTeacher(identity)) {
-        const scope = teacherCatalogReads.getStore();
-        if (!scope?.open) return connectedSchool().teacherCatalog(identity);
-        const key = [identity.environmentId, identity.spaceId, identity.principalId].join('.');
-        let pending = scope.reads.get(key);
-        if (!pending) {
-          pending = connectedSchool().teacherCatalog(identity);
-          scope.reads.set(key, pending);
-        }
-        return pending;
-      }
+      if (isBoundTeacher(identity)) return readSchoolTeacherCatalog(identity);
       if (!await spaces.hasMemberPermission(identity, 'course.manage')) throw new StorageError('forbidden');
       return undefined;
     }
@@ -719,7 +721,7 @@ export async function createProductLearningApplication(context: {
     }
     async function teacherWorkspaceCatalog(identity: SpaceIdentity) {
       return courseCatalogSchema.parse(isBoundTeacher(identity)
-        ? await connectedSchool().teacherCatalog(identity)
+        ? await readSchoolTeacherCatalog(identity)
         : await courses.listTeacherCourses(identity));
     }
     async function teacherDesign(identity: SpaceIdentity, courseId: string, value: unknown) {

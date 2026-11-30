@@ -7,6 +7,8 @@ import type { SessionSubject } from '../product/agent-sessions'
 import type { TeacherCourse, TeacherTask } from './data'
 import { MaterialAddPanel } from './MaterialAddPanel'
 import { LibraryItemEditor } from './LibraryItemEditor'
+import { forgetLibraryList, peekLibraryList, readLibraryList, storeLibraryList } from './library-cache'
+import { useDelayedFlag } from '../lib/useDelayedFlag'
 import { libraryError, TeacherLibraryClient, type TeacherLibraryItem, type TeacherLibraryList } from './teacher-library'
 
 const MATERIAL_TYPE_LABELS: [RegExp, string][] = [
@@ -157,7 +159,8 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
   course: TeacherCourse; subject: SessionSubject; revision: number; readOnly: boolean
 }) {
   const client = useMemo(() => new TeacherLibraryClient(subject, course.courseId), [subject, course.courseId])
-  const [catalog, setCatalog] = useState<TeacherLibraryList | null>(null)
+  // 上一份列表先上屏：页签切回来是零等待，只有完全没读过才让骨架承接。
+  const [catalog, setCatalog] = useState<TeacherLibraryList | null>(() => peekLibraryList(subject, course.courseId) ?? null)
   const [attempt, setAttempt] = useState(0)
   const [error, setError] = useState('')
   const [taskFilter, setTaskFilter] = useState<string | null>(null)
@@ -172,36 +175,47 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
   const working = useRef(false)
   const searchInput = useRef<HTMLInputElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
-  const refresh = () => setAttempt(n => n + 1)
+  const refresh = () => { forgetLibraryList(subject, course.courseId); setAttempt(n => n + 1) }
   useEffect(() => () => { readController.current?.abort() }, [])
   useEffect(() => {
     const controller = new AbortController()
+    let live = true
     let loading = false
-    const pull = async () => {
+    setError('')
+    const pull = async (force: boolean) => {
       if (loading) return
       loading = true
       try {
-        const list = await client.list(controller.signal)
-        if (!controller.signal.aborted) { setCatalog(list); setError('') }
+        const list = force
+          ? await client.list(controller.signal)
+          : await readLibraryList(subject, course.courseId, client)
+        if (!live || controller.signal.aborted) return
+        storeLibraryList(subject, course.courseId, list)
+        setCatalog(list); setError('')
       } catch (reason) {
-        if (!controller.signal.aborted) {
-          if ((reason as { code?: string })?.code === 'forbidden') {
-            setCatalog(null); setAdding(false); setEditing(null); setPreview(null); readController.current?.abort()
-          }
+        if (!live || controller.signal.aborted) return
+        if ((reason as { code?: string })?.code === 'forbidden') {
+          forgetLibraryList(subject, course.courseId)
+          setCatalog(null); setAdding(false); setEditing(null); setPreview(null); readController.current?.abort()
           setError(libraryError(reason))
+          return
         }
+        // 已画出的列表不被一次失败的校准清掉；只有完全没有内容时才让错误状态接管。
+        if (peekLibraryList(subject, course.courseId) === undefined) setError(libraryError(reason))
       } finally { loading = false }
     }
-    const foreground = () => { if (document.visibilityState === 'visible') void pull() }
-    void pull()
+    // 任务设计里存过稿或发布过，列表的归属任务可能已变；手动刷新与提交后同理。旧列表继续在屏上。
+    void pull(revision > 0 || attempt > 0)
+    const foreground = () => { if (document.visibilityState === 'visible') void pull(false) }
     const timer = window.setInterval(foreground, 60_000)
     window.addEventListener('focus', foreground)
     document.addEventListener('visibilitychange', foreground)
     return () => {
+      live = false
       controller.abort(); clearInterval(timer); window.removeEventListener('focus', foreground)
       document.removeEventListener('visibilitychange', foreground)
     }
-  }, [client, revision, attempt])
+  }, [client, subject, course.courseId, revision, attempt])
 
   const tasks = [...new Map([...(catalog?.tasks ?? []), ...course.tasks]
     .map(task => [task.taskId, task] as const)).values()]
@@ -250,7 +264,10 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
   }
   const openAdd = () => { setTarget(taskFilter); setAdding(true) }
   const mayAdd = !readOnly && !!catalog
-  return <div className="t-library" aria-busy={!catalog && !error}>
+  const loading = !catalog && !error
+  const showSkeleton = useDelayedFlag(loading)
+  const showReading = useDelayedFlag(!!reading)
+  return <div className="t-library" aria-busy={loading || undefined}>
     <div className="t-library-toolbar">
       <div className="t-library-scope"><TaskScopeBar tasks={tasks} recents={shortcuts} value={taskFilter} onSelect={chooseTask} /></div>
       <div className="t-library-tools">
@@ -283,7 +300,8 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
         </Dialog.Root>
       </div>
     </div>
-    {!catalog && !error && <p className="t-library-notice" role="status">正在读取课程资料…</p>}
+    {loading && <>{showSkeleton && <LibraryListSkeleton />}
+      <span className="t-sr-only" role="status" aria-label="正在读取课程资料" /></>}
     {(error || !!failed?.length) && <div className="t-library-error" role="alert">
       <p>{error || `暂时无法读取以下任务的资料：${failed?.map(task => task.title).join('、')}。`}</p>
       <Button variant="outline" onClick={refresh}>重试</Button>
@@ -297,7 +315,8 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
     {!!byGroup.size && <div className="t-library-list">{[...byGroup.values()].map(item =>
       <div className="t-library-line" key={item.itemId}>
         <button type="button" className="t-library-row" disabled={!!reading} onClick={() => void openItem(item)}
-          aria-label={`${item.kind === 'file' ? '下载资料' : '查看资料'}：${item.title}`}>
+          aria-busy={reading === item.itemId || undefined}
+          aria-label={`${reading === item.itemId ? '正在读取资料' : item.kind === 'file' ? '下载资料' : '查看资料'}：${item.title}`}>
           <span className="t-library-row-icon"><Icon name={item.kind === 'link' ? 'link' : materialIcon(item.mediaType)} size={18} /></span>
           <span className="t-library-row-main"><strong>{item.title}</strong>
             <small>{item.kind === 'link' ? '链接' : materialTypeText(item.mediaType)} · {materialSizeText(item.byteLength)}
@@ -305,8 +324,9 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
                 ? `${item.taskTitles!.length} 个任务`
                 : item.taskTitle ?? (item.taskId ? '原任务' : '课程通用材料')}</>}</small>
           </span>
-          <span className="t-library-row-action">{reading === item.itemId ? '读取中…' :
-            <Icon name={item.kind === 'file' ? 'download-minimalistic' : 'alt-arrow-right'} size={16} />}</span>
+          <span className="t-library-row-action">{reading === item.itemId && showReading
+            ? <span className="t-library-row-spinner" aria-hidden="true" />
+            : <Icon name={item.kind === 'file' ? 'download-minimalistic' : 'alt-arrow-right'} size={16} />}</span>
         </button>
         {item.editable && !readOnly && <Button variant="outline" aria-label={`编辑资料：${item.title}`} onClick={() => setEditing(item)}>编辑</Button>}
       </div>)}</div>}
@@ -321,5 +341,22 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
             <a href={preview.body} target="_blank" rel="noopener noreferrer">{preview.body}</a> : preview.body}</div>
         </Dialog.Content></Dialog.Portal>
     </Dialog.Root>}
+  </div>
+}
+
+/** 首帧只画列表结构：行高、图标位与两行文字和正式行一致，不留任何可见加载文案。 */
+function LibraryListSkeleton() {
+  const widths = [[216, 292], [168, 236]]
+  return <div className="t-library-list t-library-list--skeleton" aria-hidden="true">
+    {widths.map(([title, meta], index) => <div className="t-library-line" key={index}>
+      <div className="t-library-row t-library-row--skeleton">
+        <span className="t-library-row-icon" />
+        <span className="t-library-row-main">
+          <span className="t-skeleton-line" style={{ width: title, height: 14 }} />
+          <span className="t-skeleton-line" style={{ width: meta, height: 11 }} />
+        </span>
+        <span className="t-library-row-action"><span className="t-skeleton-line" style={{ width: 14, height: 14 }} /></span>
+      </div>
+    </div>)}
   </div>
 }

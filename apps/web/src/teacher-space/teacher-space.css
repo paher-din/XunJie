@@ -1907,6 +1907,34 @@ small.t-pulse-counts {
 .t-library-row:hover:not(:disabled) .t-library-row-action {
   color: var(--ink-soft);
 }
+/* 首帧只画列表结构：行高与正式行一致，图标位换成同尺寸色块。 */
+.t-library-row--skeleton {
+  pointer-events: none;
+  cursor: default;
+}
+.t-library-row--skeleton .t-library-row-icon {
+  background: linear-gradient(90deg, var(--line-strong), var(--sunken) 82%);
+}
+.t-library-row--skeleton .t-library-row-main {
+  gap: 8px;
+}
+.t-library-row-spinner {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-strong);
+  border-top-color: var(--muted);
+  animation: t-library-spin 0.7s linear infinite;
+}
+@keyframes t-library-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-library-row-spinner { animation: none; }
+}
+.t-skeleton-select {
+  height: 36px;
+}
 @media (max-width: 700px) {
   .t-library-row {
     grid-template-columns: 32px minmax(0, 1fr) auto;

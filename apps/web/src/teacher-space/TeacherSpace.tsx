@@ -18,6 +18,7 @@ import type { SessionSubject } from '../product/agent-sessions'
 import { TeacherCourseAgent } from './TeacherCourseAgent'
 import { TaskDesignPane } from './TaskDesignPane'
 import { warmTaskList } from './task-design-cache'
+import { warmLibraryList } from './library-cache'
 import { StudentNote, studentNoteQuote } from './StudentNote'
 import { readTeacherEntryRoute, TeacherContentSkeleton, TeacherEntrySkeleton } from './TeacherEntrySkeleton'
 import { resetTeacherContext, startTeacherContext } from './teacher-startup'
@@ -682,10 +683,13 @@ function CourseWorkspace({ course, courses, cohort, agentSubject, readOnly, onPu
   const [libraryRevision, setLibraryRevision] = useState(0)
   const [designVisited, setDesignVisited] = useState(initialTab === 'design')
   useEffect(() => { if (tab === 'design') setDesignVisited(true) }, [tab])
-  // 课程一打开就预热「任务设计」列表；切页签时命中缓存直接出内容，失败静默留给页签自己报错。
+  // 课程一打开就预热「任务设计」列表与「资料库」：切页签时命中缓存直接出内容，失败静默留给页签自己报错。
   useEffect(() => {
     if (!agentSubject) return
-    const warm = () => { void warmTaskList(agentSubject, course.courseId).catch(() => {}) }
+    const warm = () => {
+      void warmTaskList(agentSubject, course.courseId).catch(() => {})
+      void warmLibraryList(agentSubject, course.courseId)
+    }
     if (typeof window.requestIdleCallback !== 'function') {
       const timer = window.setTimeout(warm, 600)
       return () => window.clearTimeout(timer)
@@ -694,6 +698,7 @@ function CourseWorkspace({ course, courses, cohort, agentSubject, readOnly, onPu
     return () => window.cancelIdleCallback(handle)
   }, [agentSubject, course.courseId])
   const warmDesignList = () => { if (agentSubject) void warmTaskList(agentSubject, course.courseId).catch(() => {}) }
+  const warmLibrary = () => { if (agentSubject) void warmLibraryList(agentSubject, course.courseId) }
   const scopedTask = taskScope ? course.tasks.find(item => item.taskId === taskScope) : undefined
   const scopedCount = scopedTask ? submissions.filter(item => item.taskId === scopedTask.taskId).length : 0
   const tabIds: Record<TeacherTab, string> = { agent: 't-tab-agent', review: 't-tab-review', design: 't-tab-design', library: 't-tab-library' }
@@ -776,7 +781,8 @@ function CourseWorkspace({ course, courses, cohort, agentSubject, readOnly, onPu
       </button>
       <button type="button" role="tab" id="t-tab-library" aria-selected={tab === 'library'} aria-controls="t-panel-library"
         tabIndex={tab === 'library' ? 0 : -1} className={'t-btab t-btab-library' + (tab === 'library' ? ' on' : '')}
-        data-tab-active={tab === 'library' ? '' : undefined} onClick={() => setTab('library')} onKeyDown={onTabKey('library')}>
+        data-tab-active={tab === 'library' ? '' : undefined} onClick={() => setTab('library')} onKeyDown={onTabKey('library')}
+        onPointerEnter={warmLibrary} onFocus={warmLibrary}>
         <span className="t-tab-icon t-tab-icon-library" aria-hidden="true"><Icon name="library" variant="linear" tone="neutral" size={16} /></span>
         <span className="t-btab-label">资料库</span>
       </button>
