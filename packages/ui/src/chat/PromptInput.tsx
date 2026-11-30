@@ -219,8 +219,8 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
     if (event.key === 'Escape') {
       event.preventDefault()
       additions.onView(null)
-      if (additionsView === 'skills') textareaRef.current?.focus({ preventScroll: true })
-      else triggerRef.current?.focus({ preventScroll: true })
+      // 键盘（含 @）唤起的面板收起后回到正文，不把焦点甩到左下角加号。
+      textareaRef.current?.focus({ preventScroll: true })
       return
     }
     if ((event.target as HTMLElement).tagName === 'TEXTAREA') return

@@ -3296,8 +3296,8 @@ h3 {
 }
 .prompt-panel-check { display: grid; place-items: center; color: var(--accent); }
 .prompt-panel-item[data-active='true'] { background: var(--accent-soft); }
-.prompt-panel-item[data-kind='skill'][data-active='true'] .prompt-panel-icon,
-.prompt-panel-item[data-kind='skill'][data-active='true'] .prompt-panel-copy strong { color: var(--accent-deep); }
+.prompt-panel-item[data-active='true'] .prompt-panel-icon,
+.prompt-panel-item[data-active='true'] .prompt-panel-copy strong { color: var(--accent-deep); }
 .prompt-panel-item[data-kind='skill']:not(:disabled):hover .prompt-panel-copy strong { color: var(--accent-deep); }
 .prompt-panel-status { margin: 0; padding: 8px 14px; color: var(--muted); font-size: 13px; }
 .prompt-panel-footer { padding: 7px 14px 3px; color: var(--muted); font-size: 12px; }
@@ -3387,7 +3387,7 @@ h3 {
 .prompt-attach:active {
   transform: scale(0.975);
 }
-/* 面板开着时加号转成关闭符号，底色提一档，入口本身也给出“已展开”的状态 */
+/* 加号面板（添加 / @）开着时加号转成关闭符号，底色提一档；斜杠只唤起技能检索，不改变加号形态 */
 .prompt-attach > .ui-icon {
   transition: transform 0.24s cubic-bezier(0.3, 1, 0.35, 1);
 }

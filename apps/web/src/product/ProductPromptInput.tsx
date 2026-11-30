@@ -147,7 +147,16 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
       onCompositionEnd: event => { composing.current = false; input.textareaProps?.onCompositionEnd?.(event); updateCommand(input.value, plainCaret.current) },
       onKeyDown: event => {
         input.textareaProps?.onKeyDown?.(event)
-        if (event.defaultPrevented || menu !== 'slash') return
+        if (event.defaultPrevented) return
+        // @ 是左下角加号面板的键盘入口：吞掉字符，直接打开「添加」；斜杠仍只检索技能。
+        if (event.key === '@' && !disabled && !event.metaKey && !event.ctrlKey && !event.altKey) {
+          event.preventDefault()
+          command.current = null
+          setActiveSkill('')
+          setMenu('add')
+          return
+        }
+        if (menu !== 'slash') return
         if (event.key === 'Escape') { event.preventDefault(); command.current = null; setMenu(null) }
         if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
           event.preventDefault()
