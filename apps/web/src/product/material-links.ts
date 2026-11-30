@@ -1,7 +1,20 @@
 /** Keep navigable source links outside the original-text selection root, so quote offsets stay exact. */
-export function materialLinks(text: string): { href: string; label: string }[] {
+export function materialLinks(text: string, uriList = false): { href: string; label: string }[] {
   const links: { href: string; label: string }[] = []
   const seen = new Set<string>()
+  if (uriList) {
+    for (const line of text.split(/\r?\n/)) {
+      const value = line.trim()
+      if (!/^https?:\/\/\S+$/.test(value)) continue
+      try {
+        const url = new URL(value)
+        if (url.username || url.password || seen.has(url.href)) continue
+        seen.add(url.href); links.push({ href: url.href, label: url.href })
+      } catch { continue }
+      if (links.length === 32) break
+    }
+    return links
+  }
   for (const match of text.matchAll(/\[([^\]\n]{1,160})\]\((https:\/\/[^\s)]+)\)/g)) {
     let url: URL
     try { url = new URL(match[2]) } catch { continue }

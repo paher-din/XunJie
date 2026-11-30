@@ -1,9 +1,13 @@
+import { createTeacherDesign, teacherDesignMigration } from './teacher-design.js';
+import { createTeacherUploads } from './teacher-upload.js';
+import { createTeacherPublications, publicationCatalogVisibility, publicationVisibilityJoin,
+  teacherPublicationMigration, type TeacherPublication } from './teacher-publication.js';
 import { courseComponentReferenceVerificationSchema } from '@xunjie/contracts/courses';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { parseTeachingSkillPackage } from '../skill-packages.js';
 import { StorageError } from '@xunjie/storage';
-import type { Migration, OwnedStorage } from '@xunjie/storage';
+import type { Migration, OwnedStorage, OwnedTransaction } from '@xunjie/storage';
 import {
   courseAccessInputSchema, courseActivityBindingSchema, courseBindingStateSchema, courseImportSchema,
   courseMaterialContentSchema, courseReferenceTextSourceSchema, courseRegistrationResultSchema, courseReleaseSchema,
@@ -21,7 +25,7 @@ import { memberAgentBindingMigration } from '../spaces/agent-bindings.js';
 import { referenceTextSelection, referenceSelectionDigest } from '../reference-text.js';
 import { componentBindingsSchema, componentPreparationReportSubmissionSchema } from '@xunjie/contracts/components';
 import type { ComponentBinding } from '@xunjie/contracts/components';
-import { courseDeploymentMigration, validateCourseDeployments, verifyCourseExecutionDesign, assertCourseDeploymentPrepared } from './execution-design.js';
+import { createCourseExecutionDesign, courseDeploymentMigration, validateCourseDeployments, verifyCourseExecutionDesign, assertCourseDeploymentPrepared } from './execution-design.js';
 import type { CoursePublicationOptions } from './execution-design.js';
 export type { CoursePublicationOptions } from './execution-design.js';
 import { createComponents, componentMigration, componentStatusMigration, componentReportMigration } from './components.js';
@@ -55,7 +59,7 @@ export const courseMigrations: readonly Migration[] = [{ version: 5, name: 'cour
 ` }];
 
 /** The school/course owner migration set: existing space versions plus the course domain. */
-export const spaceCourseMigrations: readonly Migration[] = [...spaceMigrations, ...courseMigrations, componentMigration, componentStatusMigration, componentReportMigration, memberAgentBindingMigration, courseDeploymentMigration, memberPermissionMigration];
+export const spaceCourseMigrations: readonly Migration[] = [...spaceMigrations, ...courseMigrations, componentMigration, componentStatusMigration, componentReportMigration, memberAgentBindingMigration, courseDeploymentMigration, memberPermissionMigration, teacherDesignMigration, teacherPublicationMigration];
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const uuid = z.uuid();
@@ -68,11 +72,12 @@ const storedMaterialSchema = z.object({
   materialId: uuid, title: z.string().min(1).max(300), mediaType: z.string().min(1).max(200),
   access: z.enum(['student', 'private']), sha256: digestSchema,
   byteLength: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  chunked: z.literal(true).optional(),
 }).strict();
 const storedContentSchema = z.object({
   formatVersion: z.literal(1), courseId: uuid, taskId: uuid, releaseId: uuid,
-  objectives: z.array(z.string().min(1).max(500)).min(1).max(20), requirements: z.string().min(1).max(20000),
-  materials: z.array(storedMaterialSchema).max(100), starterWorks: z.array(z.object({
+  objectives: courseReleaseSchema.shape.objectives, requirements: courseReleaseSchema.shape.requirements,
+  materials: z.array(storedMaterialSchema), starterWorks: z.array(z.object({
     workId: uuid, title: z.string().min(1).max(300), description: z.string().max(4000), materialId: uuid.nullable(),
   }).strict()).max(50), capabilities: z.array(z.object({
     kind: z.enum(['component', 'executor']), objectId: uuid, version: z.number().int().positive(),
@@ -81,6 +86,9 @@ const storedContentSchema = z.object({
   executionPlan: courseExecutionPlanSchema.optional(),
   helpPolicy: courseReleaseSchema.shape.helpPolicy,
   deadlineAt: courseReleaseSchema.shape.deadlineAt,
+  taskTitle: courseReleaseSchema.shape.taskTitle.optional(),
+  taskContent: courseReleaseSchema.shape.taskContent,
+  checklist: courseReleaseSchema.shape.checklist,
 }).strict();
 type StoredContent = z.infer<typeof storedContentSchema>;
 
@@ -97,7 +105,7 @@ function parseContent(value: unknown): StoredContent {
 
 function studentMaterials(content: StoredContent) {
   return content.materials.filter(item => item.access === 'student')
-    .map(({ materialId, title, mediaType, byteLength, sha256 }) => ({ materialId, title, mediaType, byteLength, sha256 }));
+    .map(({ access: _access, ...material }) => material);
 }
 
 /** The plan and configuration digests share the contract's canonicalisation rule. */
@@ -163,11 +171,17 @@ function verifyExecutionPlan(content: StoredContent) {
   })) fail('invalid');
 }
 
+function taskDetails(content: StoredContent) {
+  return { ...(content.taskContent !== undefined ? { taskContent: content.taskContent } : {}),
+    ...(content.checklist ? { checklist: content.checklist } : {}),
+    ...(content.deadlineAt ? { deadlineAt: content.deadlineAt } : {}) };
+}
+
 function bindingOf(associationId: string, courseName: string, taskTitle: string, content: StoredContent) {
   return courseActivityBindingSchema.parse({ associationId, courseId: content.courseId, courseName,
     taskId: content.taskId, taskTitle, releaseId: content.releaseId, contentDigest: contentDigest(content),
     objectives: content.objectives, requirements: content.requirements, materials: studentMaterials(content),
-    starterWorks: content.starterWorks, capabilities: content.capabilities, helpPolicy: content.helpPolicy,
+    starterWorks: content.starterWorks, capabilities: content.capabilities, helpPolicy: content.helpPolicy, ...taskDetails(content),
     ...(content.components ? { components: content.components } : {}),
     ...(content.skills ? { skills: content.skills } : {}),
     ...(content.executionPlan ? { executionPlan: content.executionPlan } : {}) });
@@ -209,7 +223,7 @@ function planImport(value: unknown) {
   if (input.release.starterWorks.some(work => work.materialId !== null && !studentIds.has(work.materialId))) fail('invalid');
   const materials: StoredContent['materials'] = input.release.materials.map(material => ({ materialId: material.materialId,
     title: material.title, mediaType: material.mediaType, access: material.access,
-    sha256: material.sha256, byteLength: material.byteLength }));
+    sha256: material.sha256, byteLength: material.byteLength, ...(material.chunked ? { chunked: true as const } : {}) }));
   // Key order is part of the persisted content digest; follow storedContentSchema exactly.
   const content: StoredContent = { formatVersion: 1, courseId: input.course.courseId, taskId: input.task.taskId,
     releaseId: input.release.releaseId, objectives: input.release.objectives, requirements: input.release.requirements,
@@ -218,7 +232,9 @@ function planImport(value: unknown) {
     ...(input.release.skills ? { skills: input.release.skills } : {}),
     ...(input.release.executionPlan ? { executionPlan: input.release.executionPlan } : {}),
     helpPolicy: input.release.helpPolicy,
-    ...(input.release.deadlineAt ? { deadlineAt: input.release.deadlineAt } : {}) };
+    ...(input.release.deadlineAt ? { deadlineAt: input.release.deadlineAt } : {}),
+    ...(input.release.taskContent !== undefined ? { taskTitle: input.task.title, taskContent: input.release.taskContent } : {}),
+    ...(input.release.checklist ? { checklist: input.release.checklist } : {}) };
   storedContentSchema.parse(content);
   for (const skill of content.skills ?? []) parseTeachingSkillPackage({ requestId: skill.skillId, skillId: skill.skillId,
     source: skill.source, packageVersion: skill.packageVersion, files: skill.files });
@@ -231,14 +247,15 @@ function registrationFingerprint(plan: ReturnType<typeof planImport>) {
       materials: plan.materials.map(item => ({ materialId: item.materialId, access: item.access,
         sha256: item.sha256, byteLength: item.byteLength, mediaType: item.mediaType })) } });
 }
-function readImportResources(input: CourseImport): Map<string, Buffer> {
+function readImportResources(input: CourseImport, existing: ReadonlySet<string>): Map<string, Buffer> {
   const uploaded = new Map<string, Buffer>();
   for (const resource of input.resources) {
     if (uploaded.has(resource.path)) fail('invalid');
     uploaded.set(resource.path, decodeBase64(resource.contentBase64));
   }
-  if (uploaded.size !== input.release.materials.length) fail('invalid');
+  if (uploaded.size !== input.release.materials.filter(material => !existing.has(material.materialId)).length) fail('invalid');
   for (const material of input.release.materials) {
+    if (existing.has(material.materialId)) continue;
     const bytes = uploaded.get(material.path);
     if (!bytes || bytes.byteLength !== material.byteLength
       || createHash('sha256').update(bytes).digest('hex') !== material.sha256) fail('invalid');
@@ -251,6 +268,8 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
   hasMemberPermission?(identity: SpaceIdentity, permission: 'course.manage'): Promise<boolean>;
   schoolSpace(): Promise<string> }, publication: CoursePublicationOptions = {}) {
   const components = createComponents(storage);
+  const teacherPublications = createTeacherPublications(storage);
+  const teacherUploads = createTeacherUploads(storage);
   async function accessActive(identity: SpaceIdentity, courseId: string): Promise<boolean> {
     const { rows } = await storage.read('SELECT 1 FROM course_access WHERE course_id=$1 AND space_id=$2 AND principal_id=$3 AND active',
       [courseId, identity.spaceId, identity.principalId]);
@@ -277,7 +296,8 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
     return row ? String(row.course_id) : null;
   }
   async function releaseRow(releaseId: string) {
-    const { rows: [row] } = await storage.read(`SELECT r.content_digest,r.content,r.published_at,t.task_id,t.title AS task_title,
+    const { rows: [row] } = await storage.read(`SELECT r.content_digest,r.content,r.published_at,t.task_id,
+      COALESCE(r.content->>'taskTitle',r.task_title,t.title) AS task_title,
       c.course_id,c.name AS course_name,c.space_id FROM course_releases r JOIN course_tasks t ON t.task_id=r.task_id
       JOIN courses c ON c.course_id=t.course_id WHERE r.release_id=$1`, [releaseId]);
     return row as { content_digest: string; content: unknown; published_at: Date; task_id: string; task_title: string;
@@ -307,24 +327,29 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
     const row = await releaseRow(releaseId);
     if (!row || row.space_id !== identity.spaceId) return fail('missing');
     if (teacherCourseId ? identity.kind !== 'school' || row.course_id !== teacherCourseId
-      : !await accessActive(identity, row.course_id)) return fail('forbidden');
+      : !await accessActive(identity, row.course_id) || !await teacherPublications.allows(identity.principalId, releaseId)) return fail('forbidden');
+    if (teacherCourseId) {
+      const settings = await teacherPublications.settings(releaseId);
+      if (settings && settings.teacherId !== identity.principalId) return fail('forbidden');
+    }
     const content = parseContent(row.content);
     if (content.releaseId !== releaseId || content.courseId !== row.course_id || content.taskId !== row.task_id
       || contentDigest(content) !== row.content_digest) fail('corrupt');
     return { row, content };
   }
 
-  async function registerRelease(value: unknown): Promise<CourseRegistrationResult> {
+  async function registerRelease(value: unknown, guard?: (tx: OwnedTransaction) => Promise<void>,
+    distribution?: TeacherPublication, existingMaterials: ReadonlySet<string> = new Set()): Promise<CourseRegistrationResult> {
     const plan = planImport(value);
     const { input, content, materials, contentHash } = plan;
-    const fingerprint = registrationFingerprint(plan);
+    const fingerprint = distribution ? digest([registrationFingerprint(plan), distribution]) : registrationFingerprint(plan);
     // A repeated operation returns its stored result before any resource file is needed.
     const existing = await storage.receipt(input.requestId, fingerprint);
     if (existing) {
       const result = courseRegistrationResultSchema.safeParse(existing.result);
       return result.success ? result.data : fail('identity-conflict');
     }
-    const resources = readImportResources(input);
+    const resources = readImportResources(input, existingMaterials);
     for (const binding of content.components ?? []) {
       await components.assertEnabled(binding.definition.manifest.componentId, binding.definition.manifest.version);
       await components.verify(binding.definition);
@@ -333,6 +358,8 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
     const paths = new Map(input.release.materials.map(item => [item.materialId, item.path]));
     const spaceId = await spaces.schoolSpace();
     for (const material of materials) {
+      if (existingMaterials.has(material.materialId)) continue;
+      if (material.chunked) fail('invalid');
       const reference = await storage.stageResource({ uploadId: material.materialId,
         scope: `course/${content.courseId}`, bytes: resources.get(paths.get(material.materialId)!)!,
         mediaType: material.mediaType, contentVersion: 1 });
@@ -340,6 +367,7 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
         || reference.byteLength !== material.byteLength || reference.mediaType !== material.mediaType) fail('invalid');
     }
     const receipt = await storage.request({ requestId: input.requestId, fingerprint }, async tx => {
+      await guard?.(tx);
       // A stored preparation is historical evidence; disabled or unavailable school targets cannot
       // authorize a new publication. Cached successful requests return before this fresh check.
       if (content.executionPlan && isCourseExecutionPlanV2(content.executionPlan))
@@ -354,10 +382,18 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
         const { rows: [created] } = await tx.query('SELECT space_id,name FROM courses WHERE course_id=$1', [content.courseId]);
         if (!created || created.space_id !== spaceId || created.name !== input.course.name) fail('identity-conflict');
       }
-      const { rows: [task] } = await tx.query('SELECT course_id,title,summary FROM course_tasks WHERE task_id=$1', [content.taskId]);
+      const { rows: [task] } = await tx.query('SELECT course_id,title,summary FROM course_tasks WHERE task_id=$1 FOR UPDATE', [content.taskId]);
       if (task) {
-        if (task.course_id !== content.courseId || task.title !== input.task.title || task.summary !== input.task.summary) {
+        if (task.course_id !== content.courseId || (!distribution?.previousReleaseId
+          && (task.title !== input.task.title || task.summary !== input.task.summary))) {
           fail('identity-conflict');
+        }
+        if (distribution?.previousReleaseId) {
+          const { rows: [latest] } = await tx.query(`SELECT release_id FROM course_releases WHERE task_id=$1
+            ORDER BY published_at DESC,release_id LIMIT 1`, [content.taskId]);
+          if (latest?.release_id !== distribution.previousReleaseId) throw new StorageError('conflict');
+          await tx.query('UPDATE course_tasks SET title=$2,summary=$3 WHERE task_id=$1',
+            [content.taskId,input.task.title,input.task.summary]);
         }
       } else {
         await tx.query(`INSERT INTO course_tasks(task_id,course_id,title,summary) VALUES($1,$2,$3,$4)
@@ -368,9 +404,9 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
           || created.summary !== input.task.summary) fail('identity-conflict');
       }
       let publishedAt: Date;
-      const inserted = await tx.query(`INSERT INTO course_releases(release_id,task_id,content_digest,content)
-        VALUES($1,$2,$3,$4) ON CONFLICT(release_id) DO NOTHING RETURNING release_id`,
-        [content.releaseId, content.taskId, contentHash, JSON.stringify(content)]);
+      const inserted = await tx.query(`INSERT INTO course_releases(release_id,task_id,content_digest,content,task_title)
+        VALUES($1,$2,$3,$4,$5) ON CONFLICT(release_id) DO NOTHING RETURNING release_id`,
+        [content.releaseId, content.taskId, contentHash, JSON.stringify(content), input.task.title]);
       if (!inserted.rowCount) {
         const { rows: [release] } = await tx.query(`SELECT task_id,content_digest,published_at FROM course_releases
           WHERE release_id=$1`, [content.releaseId]);
@@ -387,6 +423,11 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
           [content.releaseId]);
         publishedAt = stamp!.published_at as Date;
       }
+      if (distribution && inserted.rowCount) await tx.query(`INSERT INTO teacher_course_publications
+        (release_id,task_id,course_id,teacher_id,previous_release_id,scope,student_ids)
+        VALUES($1,$2,$3,$4,$5,$6,$7)`,
+      [content.releaseId,content.taskId,content.courseId,distribution.teacherId,distribution.previousReleaseId ?? null,
+        distribution.scope,distribution.studentIds ?? []]);
       const result = courseRegistrationResultSchema.parse({ kind: 'course-release', requestId: input.requestId,
         courseId: content.courseId, taskId: content.taskId, releaseId: content.releaseId, contentDigest: contentHash,
         publishedAt: publishedAt.toISOString(), materials: materials.map(item => ({ ...item })) });
@@ -403,22 +444,14 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
     return row ? courseRegistrationResultSchema.parse(row.result) : null;
   }
 
-  async function listCourses(identity: SpaceIdentity, manage = false) {
-    await spaces.authorize(identity);
-    if (manage && !await spaces.hasMemberPermission?.(identity, 'course.manage')) fail('forbidden');
-    const { rows } = await storage.read(`SELECT c.course_id,c.name,t.task_id,t.title,t.summary,
-      r.release_id,r.content_digest,r.content,r.published_at FROM courses c
-      JOIN course_tasks t ON t.course_id=c.course_id
-      JOIN course_releases r ON r.task_id=t.task_id
-      WHERE c.space_id=$1 AND ($3::boolean OR EXISTS (SELECT 1 FROM course_access a
-        WHERE a.course_id=c.course_id AND a.space_id=c.space_id AND a.principal_id=$2 AND a.active))
-      ORDER BY c.name,t.title,r.published_at DESC,r.release_id`, [identity.spaceId, identity.principalId, manage]);
+  function catalogFromRows(rows: Record<string, unknown>[]) {
     const courses = new Map<string, { courseId: string; name: string; tasks: Map<string, { taskId: string; title: string;
       summary: string; releases: unknown[] }> }>();
     for (const row of rows) {
-      const content = parseContent(row.content);
       let course = courses.get(row.course_id as string);
       if (!course) { course = { courseId: row.course_id as string, name: row.name as string, tasks: new Map() }; courses.set(course.courseId, course); }
+      if (!row.release_id) continue;
+      const content = parseContent(row.content);
       let task = course.tasks.get(row.task_id as string);
       if (!task) { task = { taskId: row.task_id as string, title: row.title as string, summary: row.summary as string, releases: [] }; course.tasks.set(task.taskId, task); }
       task.releases.push({ releaseId: row.release_id, contentDigest: row.content_digest, objectives: content.objectives,
@@ -427,6 +460,41 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
     }
     return { courses: [...courses.values()].map(course => ({ courseId: course.courseId, name: course.name,
       tasks: [...course.tasks.values()] })) };
+  }
+
+  async function listCourses(identity: SpaceIdentity, manage = false) {
+    await spaces.authorize(identity);
+    if (manage && !await spaces.hasMemberPermission?.(identity, 'course.manage')) fail('forbidden');
+    const { rows } = await storage.read(`SELECT c.course_id,c.name,t.task_id,t.title,t.summary,
+      r.release_id,r.content_digest,r.content,r.published_at FROM courses c
+      LEFT JOIN course_tasks t ON t.course_id=c.course_id
+      ${publicationVisibilityJoin}
+      LEFT JOIN course_releases r ON r.task_id=t.task_id AND ($3::boolean OR ${publicationCatalogVisibility})
+      WHERE c.space_id=$1 AND ($3::boolean OR EXISTS (SELECT 1 FROM course_access a
+        WHERE a.course_id=c.course_id AND a.space_id=c.space_id AND a.principal_id=$2 AND a.active))
+      ORDER BY c.name,t.title,r.published_at DESC,r.release_id`, [identity.spaceId, identity.principalId, manage]);
+    return catalogFromRows(rows);
+  }
+
+  /** Teacher catalogs stay inside the current teacher's course assignments and publications. */
+  async function listTeacherCourses(identity: SpaceIdentity) {
+    await spaces.authorize(identity);
+    const { rows } = await storage.read(`SELECT c.course_id,c.name,t.task_id,t.title,t.summary,
+      r.release_id,r.content_digest,r.content,r.published_at FROM courses c
+      LEFT JOIN course_tasks t ON t.course_id=c.course_id
+      LEFT JOIN LATERAL (
+        SELECT release.*, publication.teacher_id AS publisher_id
+        FROM course_releases release
+        LEFT JOIN teacher_course_publications publication ON publication.release_id=release.release_id
+        WHERE release.task_id=t.task_id
+        ORDER BY release.published_at DESC,release.release_id
+        LIMIT 1
+      ) r ON true
+      WHERE c.space_id=$1 AND EXISTS (SELECT 1 FROM course_teachers teacher
+        WHERE teacher.course_id=c.course_id AND teacher.teacher_id=$2)
+        AND (t.task_id IS NULL OR (r.release_id IS NOT NULL AND (r.publisher_id IS NULL OR r.publisher_id=$2)))
+      ORDER BY c.name,t.title`, [identity.spaceId, identity.principalId]);
+    return catalogFromRows(rows);
   }
 
   async function readRelease(identity: SpaceIdentity, releaseId: string, teacherCourseId?: string): Promise<CourseRelease> {
@@ -439,7 +507,7 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
       ...(content.components ? { components: content.components } : {}),
       ...(content.skills ? { skills: content.skills } : {}),
       ...(content.executionPlan ? { executionPlan: content.executionPlan } : {}),
-      ...(content.deadlineAt ? { deadlineAt: content.deadlineAt } : {}),
+      ...taskDetails(content),
       publishedAt: row.published_at.toISOString(), courseName: row.course_name,
       taskTitle: row.task_title });
   }
@@ -452,13 +520,22 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
     // Private material identity is indistinguishable from a missing one.
     if (!material || material.access !== 'student') return fail('missing');
     let bytes: Uint8Array;
-    try { bytes = await storage.readResource(materialId); } catch (error) {
+    try { bytes = await teacherUploads.read(materialId); } catch (error) {
       if (error instanceof StorageError && ['resource-gone', 'missing'].includes(error.code)) fail('missing');
       throw error;
     }
     if (bytes.byteLength !== Number(material.byte_length) || createHash('sha256').update(bytes).digest('hex') !== material.sha256) fail('corrupt');
     return courseMaterialContentSchema.parse({ materialId, title: material.title, mediaType: material.media_type,
       byteLength: Number(material.byte_length), sha256: material.sha256, contentBase64: Buffer.from(bytes).toString('base64') });
+  }
+
+  async function readMaterialPart(identity: SpaceIdentity, releaseId: string, materialId: string, offset: number,
+    teacherCourseId?: string) {
+    const { content } = await authorizedRelease(identity, uuid.parse(releaseId), teacherCourseId);
+    const material = studentMaterials(content).find(item => item.materialId === uuid.parse(materialId));
+    if (!material?.chunked || !Number.isSafeInteger(offset) || offset < 0 || offset >= material.byteLength) return fail('missing');
+    const bytes = await teacherUploads.part(materialId, offset);
+    return { offset, contentBase64: Buffer.from(bytes).toString('base64') };
   }
 
   async function setAccess(value: CourseAccessInput) {    const input = courseAccessInputSchema.parse(value);
@@ -495,7 +572,7 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
     if (material.sha256 !== source.materialSha256 || material.media_type !== source.mediaType) return fail('identity-conflict');
     if (!readableText(material.media_type as string)) return fail('invalid');
     let bytes: Uint8Array;
-    try { bytes = await storage.readResource(source.materialId); }
+    try { bytes = await teacherUploads.read(source.materialId); }
     catch (error) {
       if (error instanceof StorageError && ['resource-gone', 'missing'].includes(error.code)) return fail('missing');
       throw error;
@@ -572,7 +649,7 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
         if (!member) return reject('forbidden');
         const { rows: [access] } = await tx.query(`SELECT 1 FROM course_access WHERE course_id=$1 AND space_id=$2
           AND principal_id=$3 AND active`, [parsed.course_id, identity.spaceId, identity.principalId]);
-        if (!access) return reject('forbidden');
+        if (!access || !await teacherPublications.allows(identity.principalId, parsed.release_id, tx)) return reject('forbidden');
         const { rows: [release] } = await tx.query('SELECT content_digest FROM course_releases WHERE release_id=$1', [parsed.release_id]);
         if (!release) return reject('missing');
         if (release.content_digest !== binding.contentDigest) return reject('corrupt');
@@ -731,16 +808,38 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
     const bundle = await readComponent(identity, input.releaseId, input.key);
     if (bundle.definition.digest !== input.definitionDigest) return fail('identity-conflict');
   }
+  function taskSummary(row: Record<string, unknown>) {
+    return { taskId: String(row.task_id), releaseId: String(row.release_id), title: String(row.title),
+      publishedAt: (row.published_at as Date).toISOString() };
+  }
+
   function teacherPublished(identity: SpaceIdentity, courseId: string, authorize: () => Promise<void>) {
     return {
-      async find(query: string) {
+      async list(offset: number, limit: number) {
         await authorize();
-        const { rows } = await storage.read(`SELECT t.task_id, t.title, r.release_id, r.published_at
+        const { rows } = await storage.read(`SELECT task_id, title, release_id, published_at FROM (
+          SELECT DISTINCT ON (t.task_id) t.task_id, t.title, r.release_id, r.published_at, p.teacher_id AS publisher_id
           FROM courses c JOIN course_tasks t ON t.course_id=c.course_id JOIN course_releases r ON r.task_id=t.task_id
-          WHERE c.space_id=$1 AND c.course_id=$2 AND strpos(lower(t.title), lower($3)) > 0
-          ORDER BY t.title, t.task_id, r.published_at DESC, r.release_id LIMIT 21`, [identity.spaceId, courseId, query]);
-        return rows.map(row => ({ taskId: String(row.task_id), releaseId: String(row.release_id),
-          title: String(row.title), publishedAt: (row.published_at as Date).toISOString() }));
+          LEFT JOIN teacher_course_publications p ON p.release_id=r.release_id
+          WHERE c.space_id=$1 AND c.course_id=$2
+          ORDER BY t.task_id, r.published_at DESC, r.release_id
+        ) latest WHERE publisher_id IS NULL OR publisher_id=$5 ORDER BY title, task_id LIMIT $3 OFFSET $4`,
+        [identity.spaceId, courseId, limit, offset, identity.principalId]);
+        return rows.map(taskSummary);
+      },
+      async find(query: string, offset = 0, limit = 21) {
+        await authorize();
+        const { rows } = await storage.read(`SELECT task_id, title, release_id, published_at FROM (
+          SELECT DISTINCT ON (t.task_id) t.task_id, t.title, r.release_id, r.published_at, p.teacher_id AS publisher_id
+          FROM courses c JOIN course_tasks t ON t.course_id=c.course_id JOIN course_releases r ON r.task_id=t.task_id
+          LEFT JOIN teacher_course_publications p ON p.release_id=r.release_id
+          WHERE c.space_id=$1 AND c.course_id=$2 AND
+            strpos(regexp_replace(lower(normalize(t.title, NFKC)), '[[:space:]]', '', 'g'),
+              regexp_replace(lower(normalize($3::text, NFKC)), '[[:space:]]', '', 'g')) > 0
+          ORDER BY t.task_id, r.published_at DESC, r.release_id
+        ) latest WHERE publisher_id IS NULL OR publisher_id=$6 ORDER BY title, task_id LIMIT $4 OFFSET $5`,
+          [identity.spaceId, courseId, query, limit, offset, identity.principalId]);
+        return rows.map(taskSummary);
       },
       async release(releaseId: string) {
         await authorize();
@@ -754,9 +853,40 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
   }
   return { verifyComponentReference, components, readComponent, readComponentAlgorithm, readComponentDependency,
     readComponentRuntimeResource, submitComponentReport, readComponentReports,
-    registerRelease, registrationResult, listCourses,
+    registerRelease, registrationResult, listCourses, listTeacherCourses, teacherPublications, readMaterialPart,
+    async latestEligibleRelease(identity: SpaceIdentity, binding: { taskId: string }) {
+      await spaces.authorize(identity);
+      return teacherPublications.latestEligibleRelease(identity, binding.taskId);
+    },
     readRelease: (identity: SpaceIdentity, releaseId: string) => readRelease(identity, releaseId),
     readMaterial: (identity: SpaceIdentity, releaseId: string, materialId: string) => readMaterial(identity, releaseId, materialId),
-    teacherPublished, referenceText, verifyReference, setAccess, hasAccess, courseInSchool, courseForActivity,
+    teacherPublished, teacherDesign: createTeacherDesign(storage, {
+      async authorize(identity, courseId) {
+        await spaces.authorize(identity);
+        if (identity.kind !== 'school' || !await spaces.hasMemberPermission?.(identity, 'course.manage')
+          || !await courseInSchool(identity, courseId)) fail('forbidden');
+      },
+      async verifyEvidence(identity, courseId, evidence) {
+        for (const source of evidence) {
+          const release = await readRelease(identity, source.releaseId, courseId);
+          if (release.taskId !== source.taskId) fail('invalid');
+          if (source.materialId) await readMaterial(identity, source.releaseId, source.materialId, courseId);
+        }
+      },
+      readRelease: (identity, courseId, releaseId) => readRelease(identity, releaseId, courseId),
+      async prepare(identity, prepared) {
+        const { executionPlan, ...target } = prepared;
+        for (const binding of target.components ?? []) {
+          const { componentId, version } = binding.definition.manifest;
+          await components.assertEnabled(componentId, version);
+          await components.verify(binding.definition);
+        }
+        if (!executionPlan || !isCourseExecutionPlanV2(executionPlan))
+          return [{ state: 'ready', detail: '已核对发布所需的固定组件资源。' }];
+        const owner = createCourseExecutionDesign(storage, { authorize: actor => spaces.authorize(actor) });
+        return (await owner.prepareCourseDeployment(identity, { ...target, components: target.components ?? [], plan: executionPlan })).targets;
+      },
+      register: registerRelease, result: registrationResult, publications: teacherPublications,
+    }).execute, referenceText, verifyReference, setAccess, hasAccess, courseInSchool, courseForActivity,
     prepare, confirm, confirmForMember, bindingResult, authorize, validate };
 }

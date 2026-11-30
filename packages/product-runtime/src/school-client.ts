@@ -1,3 +1,4 @@
+import { teacherTaskSummarySchema } from '@xunjie/contracts/teacher-agent';
 import { teachingArtifactSchema, teachingArtifactRevisionSchema, teachingArtifactCandidateSchema, teachingArtifactReceiptSchema, teachingArtifactResourceSchema } from '@xunjie/contracts/teaching-artifacts';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, readdir, rm, unlink } from 'node:fs/promises';
@@ -8,7 +9,8 @@ import { StorageError } from '@xunjie/storage';
 import { spaceIdentitySchema, learningTargetSchema, schoolAccountSchema } from '@xunjie/contracts/spaces';
 import { activitySchema, courseActivityResultSchema, conversationArchiveStateSchema, conversationHistoryStateSchema, conversationHistoryUpdateSchema,
   conversationArchiveSetSchema, conversationArchiveImportSchema } from '@xunjie/contracts/learning-data';
-import { courseCatalogSchema, courseMaterialContentSchema, courseReleaseSchema } from '@xunjie/contracts/courses';
+import { courseCatalogSchema, courseMaterialContentSchema, courseMaterialPartSchema, courseReleaseSchema,
+  type CourseMaterial } from '@xunjie/contracts/courses';
 import { manifestResources, componentAlgorithmBundleSchema, componentBundleSchema, componentDependencyContentSchema,
   componentRuntimeResourceContentSchema, componentPreparationReportsSchema,
   componentPreparationReportReceiptSchema, componentPreparationReportSubmissionSchema } from '@xunjie/contracts/components';
@@ -209,6 +211,20 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       throw error;
     }
   }
+  async function downloadMaterialParts(connection: Connection, releaseId: string, material: CourseMaterial) {
+    const hash = createHash('sha256');
+    const path = `releases/${releaseId}/materials/${material.materialId}/parts`;
+    for (let offset = 0; offset < material.byteLength;) {
+      const part = courseMaterialPartSchema.parse(await cacheSchoolRead(connection, `${path}/${offset}`));
+      const bytes = Buffer.from(part.contentBase64, 'base64');
+      if (part.offset !== offset || !bytes.length || bytes.length > 1024 * 1024
+        || bytes.toString('base64') !== part.contentBase64 || offset + bytes.length > material.byteLength)
+        throw new StorageError('corrupt');
+      hash.update(bytes);
+      offset += bytes.length;
+    }
+    if (hash.digest('hex') !== material.sha256) throw new StorageError('corrupt');
+  }
   async function downloadActivity(connection: Connection, activity: import('@xunjie/contracts/learning-data').LearningActivity) {
     const fixed = activity.course;
     if (!fixed) return;
@@ -216,12 +232,17 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     if (release.contentDigest !== fixed.contentDigest || release.courseId !== fixed.courseId || release.taskId !== fixed.taskId)
       throw new StorageError('corrupt');
     const courses = studyCourses(connection);
-    for (const material of fixed.materials) await courses.readMaterial!(activity.identity, fixed.releaseId, material.materialId)
-      .catch(async error => {
+    for (const material of fixed.materials) {
+      if (material.chunked) {
+        await downloadMaterialParts(connection, fixed.releaseId, material);
+        continue;
+      }
+      await courses.readMaterial!(activity.identity, fixed.releaseId, material.materialId).catch(async error => {
         if (!(error instanceof StorageError) || error.code !== 'unavailable') throw error;
         await cacheSchoolRead(connection, `releases/${fixed.releaseId}/materials/${material.materialId}`);
         await courses.readMaterial!(activity.identity, fixed.releaseId, material.materialId);
       });
+    }
     for (const binding of fixed.components ?? []) {
       const path = `releases/${fixed.releaseId}/components/${binding.key}`;
       await cacheSchoolRead(connection, path);
@@ -251,6 +272,21 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
         }
       }
     }
+  }
+
+  async function acknowledgeCourseDownload(connection: Connection, activity: import('@xunjie/contracts/learning-data').LearningActivity,
+    basis: string) {
+    const fixed = activity.course;
+    if (!fixed || activity.purpose) return;
+    const hash = createHash('sha256').update(`school-acquisition/1/${activity.activityId}/${basis}`).digest('hex');
+    const requestId = `${hash.slice(0,8)}-${hash.slice(8,12)}-5${hash.slice(13,16)}-8${hash.slice(17,20)}-${hash.slice(20,32)}`;
+    const key = `outbox/acquisition/${activity.activityId}/${basis}`;
+    const identity = connection.grant!.identity, copies = local!.studyCopies!;
+    if ((await copies.cached<{ receipt?: unknown }>(identity, key))?.receipt) return;
+    const input = schoolAcquisitionInputSchema.parse({ requestId, releaseId: fixed.releaseId, contentDigest: fixed.contentDigest });
+    await copies.cache(identity, key, input);
+    const receipt = schoolAcquisitionReceiptSchema.parse(await call(connection, `activity-receipts/${activity.activityId}`, input, true));
+    await copies.cache(identity, key, { input, receipt });
   }
   async function finishStudyCleanup(connection: Connection) {
     if (!connection.localStudy?.cleanupPending || !connection.localStudy.exportDigest) return;
@@ -388,7 +424,8 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     // this ceiling cannot be borrowed by an operation that was never sized for a toolchain file.
     if (runtimeResourceRoute.test(route)) return boundedJsonResponse(response, runtimeResourceResponseBytes);
     if(executionArtifactRoute.test(route))return boundedJsonResponse(response,executionArtifactResponseBytes);
-    if (route === 'manage/teacher-course-read') return boundedJsonResponse(response, 16*1024*1024);
+    if (route === 'manage/teacher-course-read' || route === 'manage/teacher-task-design')
+      return boundedJsonResponse(response, 16*1024*1024);
     if (route.startsWith('agent-sessions')) return boundedJsonResponse(response, 16*1024*1024);
     if (route.startsWith('artifacts/')) return boundedJsonResponse(response, 2000000);
     if (route.startsWith('materials/')) return boundedJsonResponse(response, 3*1024*1024);
@@ -1582,19 +1619,33 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       if (body !== undefined) throw new StorageError('forbidden');
       try {
         const remote = z.array(activitySchema).parse(await call(connection, route, undefined, true));
-        await copies.importActivities(identity, remote);
-        for (const activity of remote) await downloadActivity(connection, activity);
+        const localActivities = await learning.list(identity);
+        for (const activity of remote) {
+          const previous = localActivities.find(item => item.activityId === activity.activityId);
+          if (previous?.course?.releaseId === activity.course?.releaseId && previous) continue;
+          await downloadActivity(connection, activity);
+          if (previous?.course && activity.course) await acknowledgeCourseDownload(connection, activity, activity.course.releaseId);
+          await copies.importActivities(identity, [activity]);
+        }
       } catch (error) {
         if (!(error instanceof StorageError) || error.code !== 'unavailable') throw error;
       }
       return learning.list(identity);
     }
     if (/^activities\/[0-9a-f-]{36}$/.test(route)) {
-      try { return await learning.open(identity, route.slice('activities/'.length)); }
-      catch (error) { if (!(error instanceof StorageError) || error.code !== 'missing') throw error; }
-      const activity = activitySchema.parse(await call(connection, route, undefined, true));
-      await copies.importActivities(identity, [activity]);
+      const current = await learning.open(identity, route.slice('activities/'.length)).catch(error => {
+        if (!(error instanceof StorageError) || error.code !== 'missing') throw error;
+        return null;
+      });
+      if (current && !current.course) return current;
+      const activity = await call(connection, route, undefined, true).then(value => activitySchema.parse(value)).catch(error => {
+        if (!current || !(error instanceof StorageError) || !['forbidden','missing','unavailable'].includes(error.code)) throw error;
+        return current;
+      });
+      if (current?.course?.releaseId === activity.course?.releaseId && current) return current;
       await downloadActivity(connection, activity);
+      if (current?.course && activity.course) await acknowledgeCourseDownload(connection, activity, activity.course.releaseId);
+      await copies.importActivities(identity, [activity]);
       return learning.open(identity, activity.activityId);
     }
     if (route === 'course-activities' || route.startsWith('course-activity-results/')) {
@@ -1611,19 +1662,12 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       const result = route === 'course-activities' ? { requestId, state: 'accepted' as const,
         activity: activitySchema.parse(value), error: null } : courseActivityResultSchema.nullable().parse(value);
       if (!result?.activity) return result;
-      await copies.importActivities(identity, [result.activity]);
       await downloadActivity(connection, result.activity);
+      await copies.importActivities(identity, [result.activity]);
       const activity = await learning.open(identity, result.activity.activityId);
       if (!activity.course) throw new StorageError('corrupt');
       // Registration and download acknowledgement are distinct durable school operations.
-      const acquisitionDigest = createHash('sha256').update(`school-acquisition/1/${activity.activityId}/${requestId}`).digest('hex');
-      const acquisitionRequestId = `${acquisitionDigest.slice(0, 8)}-${acquisitionDigest.slice(8, 12)}-5${acquisitionDigest.slice(13, 16)}-8${acquisitionDigest.slice(17, 20)}-${acquisitionDigest.slice(20, 32)}`;
-      const input = schoolAcquisitionInputSchema.parse({ requestId: acquisitionRequestId, releaseId: activity.course.releaseId,
-        contentDigest: activity.course.contentDigest });
-      const acquisitionKey = `outbox/acquisition/${activity.activityId}/${requestId}`;
-      await copies.cache(identity, acquisitionKey, input);
-      const receipt = schoolAcquisitionReceiptSchema.parse(await call(connection, 'activity-receipts/' + activity.activityId, input, true));
-      await copies.cache(identity, acquisitionKey, { input, receipt });
+      await acknowledgeCourseDownload(connection, activity, requestId);
       const localResult = { ...result, activity };
       await copies.cache(identity, cacheKey, localResult);
       return route === 'course-activities' ? activity : localResult;
@@ -1662,30 +1706,26 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     return localForward(connection, route, body, learning);
   }
   async function teacherCatalog(identity: SpaceIdentity) {
-    return courseCatalogSchema.parse(await call(await identityConnection(identity, false), 'manage/course-catalog', {}, true));
+    const connection = await identityConnection(identity, false);
+    // 教师目录的 scope 是较新的学校接口；学校侧尚未升级时会以 invalid 拒绝，退回旧请求体继续读取。
+    try {
+      return courseCatalogSchema.parse(await call(connection, 'manage/course-catalog', { scope: 'teacher-agent' }, true));
+    } catch (error) {
+      if (!(error instanceof StorageError) || error.code !== 'invalid') throw error;
+      return courseCatalogSchema.parse(await call(connection, 'manage/course-catalog', {}, true));
+    }
+  }
+  async function teacherDesign(identity: SpaceIdentity, courseId: string, command: unknown) {
+    return call(await identityConnection(identity, false), 'manage/teacher-task-design', { courseId, command }, true);
   }
   function teacherPublished(identity: SpaceIdentity, courseId: string) {
     async function readPublished(releaseId: string, materialId?: string) {
       const connection = await identityConnection(identity, false);
-      try {
-        return await call(connection, 'manage/teacher-course-read', { courseId, releaseId, ...(materialId ? { materialId } : {}) }, true);
-      } catch (error) {
-        if (!(error instanceof StorageError) || !['forbidden', 'missing'].includes(error.code)) throw error;
-        // Older schools may authorize the same teacher through their existing course access list.
-        const course = (await teacherCatalog(identity)).courses.find(item => item.courseId === courseId);
-        if (!course?.tasks.some(task => task.releases.some(release => release.releaseId === releaseId))) throw error;
-        return call(connection, 'releases/' + releaseId + (materialId ? '/materials/' + materialId : ''), undefined, true);
-      }
+      return call(connection, 'manage/teacher-course-read', { courseId, releaseId, ...(materialId ? { materialId } : {}) }, true);
     }
     return {
-      async find(query: string) {
-        const course = (await teacherCatalog(identity)).courses.find(item => item.courseId === courseId);
-        if (!course) throw new StorageError('forbidden');
-        const needle = query.toLowerCase();
-        return course.tasks.filter(task => task.title.toLowerCase().includes(needle)).flatMap(task => task.releases.map(release => ({
-          taskId: task.taskId, title: task.title, releaseId: release.releaseId, publishedAt: release.publishedAt,
-        }))).slice(0, 21);
-      },
+      list: (offset: number, limit: number) => queryCourse(offset, limit),
+      find: (query: string, offset = 0, limit = 21) => queryCourse(offset, limit, query),
       async release(releaseId: string) {
         const release = courseReleaseSchema.parse(await readPublished(z.uuid().parse(releaseId)));
         if (release.courseId !== courseId || release.releaseId !== releaseId) throw new StorageError('identity-conflict');
@@ -1697,6 +1737,10 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
         return material;
       },
     };
+    async function queryCourse(offset: number, limit: number, query?: string) {
+      return teacherTaskSummarySchema.array().parse(await call(await identityConnection(identity, false),
+        'manage/teacher-course-query', { courseId, offset, limit, ...(query === undefined ? {} : { query }) }, true));
+    }
   }
   async function forward(connectionId: string, route: string, body?: unknown, expectedSubject?: string, search = '', contractVersion?: unknown) {
     if (/^(agent|skills)(\/|$)/.test(route)) throw new StorageError('incompatible');
@@ -1704,7 +1748,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     if (route === 'agent-sources' && body !== undefined) throw new StorageError('missing');
     const id = '[0-9a-f-]{36}';
     const key = '[a-z][a-z0-9-]{0,47}';
-    if (!new RegExp(`^(?:agent-sources|execution-environment|activities(?:/${id})?|activity-status|course-progress|receipts/${id}|courses|releases/${id}` +
+    if (!new RegExp(`^(?:agent-sources|execution-environment|activities(?:/${id})?|activity-status|course-progress|receipts/${id}|courses|course-notifications|releases/${id}` +
       `|artifacts/${id}(?:/(?:check|adopt|shelf|checks/${id}|candidates/${id}|receipts/${id}|${id}(?:/revisions/${id}(?:/resource)?)?))?` +
       `|agent-settings(?:/receipts/${id})?` +
       `|conversation-archives(?:/(?:set|import))?` +
@@ -1713,7 +1757,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       `|agent-sessions(?:/(?:update|workspace|${id}(?:/(?:conversation|events|skills(?:/select)?|materials(?:/.*)?|pdf(?:/.*)?|inputs(?:/${id}/control)?|runs/${id}(?:/(?:stop|continue))?|snapshots/${id}|requests/${id}|waits/${id}/responses))?))?` +
       `|pdf/${id}(?:/read|/find|/course|/(?:documents|reads|originals)/${id})?` +
       `|materials/${id}(?:/requests/${id}|/${id}(?:/remove|/versions/[1-9][0-9]*(?:/read)?)?)?` +
-      `|releases/${id}/materials/${id}|releases/${id}/components/${key}(?:/algorithm|/dependencies/${key}|/preparation-reports?` +
+      `|releases/${id}/materials/${id}(?:/parts/(?:0|[1-9][0-9]*))?|releases/${id}/components/${key}(?:/algorithm|/dependencies/${key}|/preparation-reports?` +
       `|/resources/${runtimeResourcePathPattern})?` +
       `|course-activities|course-activity-results/${id}|workspaces/${id}(?:/(?:receipts|contents)/${id})?` +
       `|drafts/${id}(?:/(?:receipts|revisions)/${id})?|intents/${id}(?:/capabilities|/${id}(?:/(?:dispatch|cancel))?)?|executions/${id}(?:/(?:agent-pending|agent-stops/${id}|agent/${id}/(?:claim|accept)|sessions|history(?:/${id})?|checkpoints(?:/${id})?|${id}(?:/(?:report|stop|result|control|artifact)|/controls/${id})?))?` +
@@ -1766,6 +1810,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
         : call(connection, `intents/${legacyQuestion[1]}/${legacyQuestion[2]}`, undefined, true)));
       if (original?.input.receiver.kind === 'question') throw new StorageError('incompatible');
     }
+    if (route === 'course-notifications') return call(connection, route, body, true);
     if (localStudyMode(connection) && route !== 'connections/revoke' && !route.startsWith('manage/')) return studyForward(connection, route, body, search);
     if (route.startsWith('models/')) return modelForward(connection, route, body);
     if (connection.agentBinding || connection.localBinding) {
@@ -1943,6 +1988,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
         if (parts[4] === 'preparation-report') return parsed(componentPreparationReportReceiptSchema, value);
         return parsed(componentBundleSchema, value);
       }
+      if (parts[4] === 'parts') return parsed(courseMaterialPartSchema, value);
       return parts.length === 2 ? parsed(courseReleaseSchema, value) : parsed(courseMaterialContentSchema, value);
     }
     if (route.startsWith('course-activity-results/')) {
@@ -1968,6 +2014,6 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     await rememberCleanupDestination(connection);
     return call(connection, `native-channel/${operation}`, input, true);
   }
-  return { list, account, start, complete, configureLocal, configureModel, configureAgent, forward, teacherCatalog, teacherPublished, nativeChannelCall,
+  return { list, account, start, complete, configureLocal, configureModel, configureAgent, forward, teacherCatalog, teacherPublished, teacherDesign, nativeChannelCall,
     authorizeModel, authorizeModelDispatch, authorizePermit, inRemoteModelTask: () => !!modelTaskAuthorization.getStore() || !!pairedModelScope.getStore(), schoolModel, pollModelTasks, agentDependency, sessionDependency, sessionDirectory, sessionAgent, sessionSkills, learningSources, openActivity, dependenciesForSession, querySource, identityForAgent, publishExecutionRecord, executionEnvironmentFor };
 }

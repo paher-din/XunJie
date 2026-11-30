@@ -3,6 +3,7 @@ import { AccountAvatar } from '@xunjie/ui/foundation'
 import { XunjieLogo } from '@xunjie/ui/brand'
 import { Icon, IconText, type IconName } from '@xunjie/ui/icons'
 import { Section, SettingsEmptyState, SettingsStatus } from '@xunjie/ui/settings'
+import { SettingsSkeleton } from '../components/settings/SettingsSkeleton'
 import './product-settings.css'
 
 export type ProductSettingsTab = 'account' | 'portrait' | 'agent' | 'models' | 'about'
@@ -121,7 +122,7 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
           hidden={active !== 'agent' && active !== 'models'} inert={active !== 'agent' && active !== 'models'}
           data-settings-section={active} className="product-settings-pane product-settings-model">
           {(personalVisited || active === 'agent' || active === 'models') && (accountState.status === 'loading'
-            ? <SettingsStatus tone="loading" title="正在读取个人设置" />
+            ? <SettingsSkeleton variant={active === 'models' ? 'models' : 'agent'} />
             : accountState.status === 'error'
               ? <SettingsStatus tone="error" title="个人设置暂时无法读取" description={accountState.message}
                 action={accountState.onRetry && <button type="button" className="outline" disabled={accountState.busy}

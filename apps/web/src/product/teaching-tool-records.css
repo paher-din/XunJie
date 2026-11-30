@@ -1,10 +1,17 @@
+/* 工具返回面板：把一次调用的结果框成一块，和上面的步骤条分成两层。
+   只留一层框——面板本身就是「这是工具给的」的边界，里面不再套小白卡，避免框套框。 */
+.teaching-tool-panel { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--line-strong); border-radius: var(--panel-radius); background: var(--sunken); }
+.teaching-tool-panel-label { margin: 0; color: var(--muted); font-size: 12px; font-weight: 500; line-height: 1.5; }
+.teaching-tool-panel .teaching-tool-body { gap: 8px; }
+.teaching-tool-panel .teaching-tool-excerpt { max-height: 240px; padding: 0; background: transparent; border: 0; color: var(--ink-soft); }
+.teaching-tool-panel .teaching-tool-source { margin: 0; padding-top: 8px; border-top: 1px solid var(--line); }
 .teaching-tool-body { display: grid; gap: 10px; color: var(--ink-soft); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
 .teaching-tool-summary { margin: 0; }
-.teaching-tool-summary-list { display: grid; gap: 8px; max-height: 280px; overflow: auto; margin: 0; padding-left: 18px; overscroll-behavior: contain; }
+.teaching-tool-summary-list { display: grid; gap: 8px; max-height: 280px; overflow: auto; margin: 0; padding-left: 18px; }
 .teaching-tool-summary-list li { padding-left: 2px; }
 .teaching-tool-summary-list span { display: block; }
 .teaching-tool-item-source { color: var(--muted); font-size: 12px; }
-.teaching-tool-excerpt { box-sizing: border-box; width: 100%; max-height: 240px; overflow: auto; margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--paper); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.65 var(--font-mono); overscroll-behavior: contain; }
+.teaching-tool-excerpt { box-sizing: border-box; width: 100%; max-height: 240px; overflow: auto; margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--paper); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.65 var(--font-mono); }
 .teaching-tool-source { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
 .teaching-tool-record summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 .teaching-native-summary > summary { cursor: pointer; color: var(--muted); font-size: 12px; }

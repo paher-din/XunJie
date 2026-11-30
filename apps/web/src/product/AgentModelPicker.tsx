@@ -1,9 +1,15 @@
+import type { ReactNode } from 'react'
 import { PromptModelPicker, type PromptModelOption } from '@xunjie/ui/chat'
 import { useToastFeedback } from '@xunjie/ui/feedback'
+import { ProviderMark } from '@xunjie/ui/settings/provider-mark'
 import type { Choice, ModelSelectionController } from './ModelSelection'
 import { modelAllowsImages } from '@xunjie/contracts/model-connections'
 
 export const modelChoiceId = (choice: Choice) => `${choice.kind}:${choice.connection.connectionId}`
+
+/** Only a preset provider has a brand mark; a custom connection keeps the default model icon. */
+const providerMark = (presetId: string | undefined): { logo?: ReactNode } =>
+  presetId && presetId !== 'custom' ? { logo: <ProviderMark providerId={presetId} /> } : {}
 
 export function useAgentModelPicker(selection: ModelSelectionController) {
   const byId = new Map<string, Choice>()
@@ -15,10 +21,13 @@ export function useAgentModelPicker(selection: ModelSelectionController) {
   }
   const choices = [...byId.values()]
   const models: PromptModelOption[] = choices.map(choice => ({ id: modelChoiceId(choice), name: choice.connection.modelId,
-    note: choice.kind === 'school' ? '学校' : choice.connection.name, icon: 'model' }))
+    note: choice.kind === 'school' ? '学校' : choice.connection.name, icon: 'model',
+    group: choice.kind === 'school' ? '学校' : choice.connection.name,
+    ...providerMark(choice.connection.presetId) }))
   const selected = selection.selection?.selected
   const model = models.find(option => option.id === (selected && modelChoiceId(selected)))
-    ?? { id: selected ? modelChoiceId(selected) : '', name: selected?.connection.modelId ?? '选择模型', note: '', icon: 'model' as const }
+    ?? { id: selected ? modelChoiceId(selected) : '', name: selected?.connection.modelId ?? '选择模型', note: '', icon: 'model' as const,
+      ...providerMark(selected?.connection.presetId) }
   const change = (id: string) => { const choice = byId.get(id); if (choice) void selection.choose(choice) }
   useToastFeedback(!selection.stale ? selection.error : '')
   return { model, models, change, busy: selection.busy, stale: selection.stale,

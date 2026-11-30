@@ -1,10 +1,11 @@
 /** Teacher-space data: real school course catalog plus labelled synthetic student work. */
+import { fetchTeacherCatalog, takeTeacherCatalogRequest } from './teacher-catalog-request'
+
 export interface TeacherRelease {
   releaseId: string
   publishedAt: string
   objectives: string[]
 }
-
 export interface TeacherTask {
   taskId: string
   title: string
@@ -20,6 +21,12 @@ export interface TeacherCourse {
 
 export type SubmissionState = 'pending' | 'feedback' | 'revised' | 'done'
 
+export interface SubmissionVersion {
+  version: number
+  submittedAt: string
+  note: string
+}
+
 export interface TeacherSubmission {
   submissionId: string
   courseId: string
@@ -29,6 +36,7 @@ export interface TeacherSubmission {
   submittedAt: string
   state: SubmissionState
   version: number
+  history: SubmissionVersion[]
   progress: { done: number; total: number }
   note: string
   artifacts: { name: string; kind: string; size: string }[]
@@ -87,11 +95,7 @@ export function loadTeacherCatalog(namespace: string, connectionKey: string): Pr
   const cacheKey = namespace + ':' + connectionKey
   const cached = catalogCache.get(cacheKey)
   if (cached) return cached
-  const request = fetch('/api/learning/manage/course-catalog', {
-    method: 'POST', credentials: 'same-origin',
-    headers: { 'content-type': 'application/json', 'x-xj-space': connectionKey, 'x-xj-namespace': namespace },
-    body: '{}',
-  }).then(async response => {
+  const request = (takeTeacherCatalogRequest(namespace, connectionKey) ?? fetchTeacherCatalog(namespace, connectionKey)).then(async response => {
     if (response.status === 403) {
       // Permission can be granted while this tab stays open. A denial is not a catalog fact.
       catalogCache.delete(cacheKey)
@@ -134,6 +138,95 @@ function parseCourses(value: unknown): TeacherCourse[] {
   })
 }
 
+/** One file inside the latest published release of a task. Read-only view of what students received. */
+export interface CourseMaterialEntry {
+  materialId: string
+  title: string
+  mediaType: string
+  byteLength: number
+  taskId: string
+  taskTitle: string
+  releaseId: string
+  publishedAt: string
+}
+
+/** Releases are immutable; the newest published release carries the task's current material set. */
+export function latestReleaseOf(task: TeacherTask): TeacherRelease | null {
+  const publishedTime = (release: TeacherRelease) => {
+    const time = release.publishedAt ? new Date(release.publishedAt).getTime() : 0
+    return Number.isFinite(time) ? time : 0
+  }
+  return task.releases.reduce<TeacherRelease | null>((latest, release) => !latest
+    || publishedTime(release) > publishedTime(latest) ? release : latest, null)
+}
+
+function courseHeaders(namespace: string, connectionKey: string) {
+  return { 'content-type': 'application/json', 'x-xj-space': connectionKey, 'x-xj-namespace': namespace }
+}
+
+/** Teacher channel first; a space that does not grant it still serves the same fixed release to course members. */
+async function readCourseRelease(namespace: string, connectionKey: string, courseId: string, releaseId: string) {
+  const response = await fetch('/api/learning/manage/teacher-course-read', {
+    method: 'POST', credentials: 'same-origin', headers: courseHeaders(namespace, connectionKey),
+    body: JSON.stringify({ courseId, releaseId }),
+  })
+  if (response.status === 403) {
+    const fallback = await fetch(`/api/learning/releases/${releaseId}`, { credentials: 'same-origin',
+      headers: courseHeaders(namespace, connectionKey) })
+    if (!fallback.ok) throw new Error('课程资料暂时无法读取。')
+    return fallback.json()
+  }
+  if (!response.ok) throw new Error('课程资料暂时无法读取。')
+  return response.json()
+}
+
+/** Reads each task's newest release through the teacher channel; the catalog itself omits materials. */
+export function loadCourseMaterials(namespace: string, connectionKey: string, course: TeacherCourse) {
+  return Promise.all(course.tasks.map(async task => {
+    const release = latestReleaseOf(task)
+    if (!release) return []
+    const body = await readCourseRelease(namespace, connectionKey, course.courseId, release.releaseId) as { materials?: unknown }
+    if (!Array.isArray(body.materials)) return []
+    return body.materials.flatMap((value): CourseMaterialEntry[] => {
+      const material = value as { materialId?: unknown; title?: unknown; mediaType?: unknown; byteLength?: unknown }
+      if (typeof material.materialId !== 'string' || typeof material.title !== 'string') return []
+      return [{
+        materialId: material.materialId, title: material.title,
+        mediaType: typeof material.mediaType === 'string' ? material.mediaType : '',
+        byteLength: typeof material.byteLength === 'number' ? material.byteLength : 0,
+        taskId: task.taskId, taskTitle: task.title, releaseId: release.releaseId, publishedAt: release.publishedAt,
+      }]
+    })
+  })).then(groups => groups.flat())
+}
+
+/** Material bytes stay on the school; the teacher channel returns the fixed version's content. */
+export async function readCourseMaterial(courseId: string, entry: CourseMaterialEntry, namespace: string, connectionKey: string) {
+  type MaterialBody = { contentBase64?: unknown; mediaType?: unknown; title?: unknown }
+  const response = await fetch('/api/learning/manage/teacher-course-read', {
+    method: 'POST', credentials: 'same-origin', headers: courseHeaders(namespace, connectionKey),
+    body: JSON.stringify({ courseId, releaseId: entry.releaseId, materialId: entry.materialId }),
+  })
+  let body: MaterialBody
+  if (response.status === 403) {
+    const fallback = await fetch(`/api/learning/releases/${entry.releaseId}/materials/${entry.materialId}`,
+      { credentials: 'same-origin', headers: courseHeaders(namespace, connectionKey) })
+    if (!fallback.ok) throw new Error('资料暂时无法读取。')
+    body = await fallback.json() as MaterialBody
+  } else {
+    if (!response.ok) throw new Error('资料暂时无法读取。')
+    body = await response.json() as MaterialBody
+  }
+  if (typeof body.contentBase64 !== 'string') throw new Error('资料内容为空。')
+  const binary = atob(body.contentBase64)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+  return {
+    bytes, mediaType: typeof body.mediaType === 'string' ? body.mediaType : entry.mediaType,
+    title: typeof body.title === 'string' ? body.title : entry.title,
+  }
+}
+
 const STUDENT_NAMES = ['陈一鸣', '林知远', '苏念', '周予安', '郑亦然', '何知微', '许清和', '唐莞', '顾行舟', '沈砚', '江晚', '罗屿']
 
 const STUDENT_OFFSETS = [0, 4, 2]
@@ -151,6 +244,13 @@ const NOTES = [
   '按课上的提示改成了超前进位，附上真值表和仿真波形。',
   '只完成了加法部分，减法借位仍在调试，先提交当前版本。',
   '补齐了标志位 Z/C/V，并核对了 8 组输入输出。',
+]
+
+/** Earlier notes for a student's version history; the newest version keeps its own note. */
+const EARLY_NOTES = [
+  '先把 4 位加法器的接线搭起来了，减法还没开始。',
+  '补了第一版真值表，进位链的延迟还没有测。',
+  '减法借位仍在调试，先提交当前版本。',
 ]
 
 function seedOf(value: string) {
@@ -177,15 +277,24 @@ export function teacherCohort(courses: TeacherCourse[]) {
       const seed = seedOf(course.courseId + index)
       const state = STATE_CYCLE[index % STATE_CYCLE.length]!
       const studentIndex = (index + (STUDENT_OFFSETS[courseIndex] ?? 0)) % STUDENT_NAMES.length
+      const version = 1 + (seed % 3)
+      const note = NOTES[seed % NOTES.length]!
+      const submitted = new Date(Date.UTC(2026, 10, 20 - index * 2, seed % 12, (seed % 60)))
+      const history: SubmissionVersion[] = Array.from({ length: version }, (_, step) => ({
+        version: step + 1,
+        submittedAt: new Date(submitted.getTime() - (version - step - 1) * 2 * 86_400_000).toISOString(),
+        note: step === version - 1 ? note : EARLY_NOTES[step % EARLY_NOTES.length]!,
+      }))
       submissions.push({
         submissionId: `${course.courseId}-submission-${index + 1}`,
         courseId: course.courseId, taskId: task.taskId,
         studentId: 'student-' + (studentIndex + 1),
         studentName: STUDENT_NAMES[studentIndex]!,
-        submittedAt: new Date(Date.UTC(2026, 10, 20 - index * 2, seed % 12, (seed % 60))).toISOString(),
-        state, version: 1 + (seed % 3),
+        submittedAt: submitted.toISOString(),
+        state, version,
+        history,
         progress: { done: Math.min(release?.objectives.length ?? 4, 2 + (seed % 3)), total: release?.objectives.length ?? 4 },
-        note: NOTES[seed % NOTES.length]!,
+        note,
         artifacts: ARTIFACT_SETS[seed % ARTIFACT_SETS.length]!,
         feedback: state === 'pending' ? '' : state === 'done'
           ? '结构与标志位验证通过，可以收尾。'

@@ -4,6 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>循阶</title>
+    <style>
+      /* 主题脚本执行前也先铺应用底色，避免深色模式首次进入闪白。 */
+      html, body { background: #f9f9f8; }
+      html[data-theme="dark"], html[data-theme="dark"] body { background: #181818; }
+    </style>
     <link rel="icon" type="image/png" sizes="32x32" href="%BASE_URL%brand/xunjie-logo/favicon-32.png" />
     <link rel="icon" type="image/svg+xml" sizes="any" href="%BASE_URL%brand/xunjie-logo/mark-color.svg" />
     <script>
@@ -27,6 +32,15 @@
         el.setAttribute('data-theme', theme)
         el.setAttribute('data-theme-pref', pref)
         el.style.colorScheme = theme
+      })()
+    </script>
+    <script>
+      // 教师入口在 HTML 阶段就开始读身份，与应用代码里的懒加载并行；
+      // 应用加载失败时仍会由 teacher-startup 直接重试一次。
+      ;(function () {
+        if (!new URLSearchParams(location.search).has('teacher')) return
+        window.__teacherContextPromise = fetch('/api/learning/context', { credentials: 'same-origin' })
+        window.__teacherContextPromise.catch(function () {})
       })()
     </script>
   </head>

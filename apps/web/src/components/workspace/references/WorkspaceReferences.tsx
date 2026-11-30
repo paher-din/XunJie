@@ -44,7 +44,7 @@ export interface ReferencesController {
 export interface DraftSkillsController {
   selected: QuestionSkill[]
   defaults?: QuestionSkill[]; explicit?: boolean
-  options: { skillId: string; version: number; name: string; description: string; unavailable?: string; fixed?: boolean }[]
+  options: { skillId: string; version: number; name: string; description: string; unavailable?: string; fixed?: boolean; disabled?: boolean }[]
   loading: boolean; error: string; reload(): void; choose(skills?: QuestionSkill[]): void
   consumeVisible?(): void; restoreVisible?(): void
   isCurrent?(): boolean

@@ -1,3 +1,4 @@
+import { historicalCourse, replaceCourse, sameTask } from './course-upgrades.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { StorageError, type Migration, type OwnedStorage, type OwnedTransaction } from '@xunjie/storage';
@@ -408,6 +409,15 @@ async function readSourceActivity(storage: OwnedStorage, value: SpaceIdentity, a
   return checkedSource(storage, rows[0]!, i);
 }
 
+async function verifyTransferredActivity(storage: OwnedStorage, current: LearningActivity, body: unknown) {
+  const saved = activitySchema.parse(body);
+  if (same(saved, current)) return saved;
+  if (!same(saved.identity, current.identity) || !same(saved.target, current.target) || saved.activityId !== current.activityId
+    || saved.createdAt !== current.createdAt || !saved.course || !sameTask(saved.course, current.course)) fail('corrupt');
+  await historicalCourse(storage, current, binding => same(binding, saved.course));
+  return saved;
+}
+
 /** Read-only legacy facts. They deliberately never enter execution_commands or an executor queue. */
 export async function readStudyExecution(storage: OwnedStorage, activity: LearningActivity, requestId: string) {
   if (activity.identity.kind !== 'school') return null;
@@ -429,10 +439,11 @@ export async function readStudyExecution(storage: OwnedStorage, activity: Learni
   const saved = transfer.tables.activities?.find(a => a.id === activity.activityId);
   const commands = transfer.tables.execution_commands?.filter(c => c.request_id === requestId) ?? [];
   const results = transfer.tables.execution_results?.filter(r => r.request_id === requestId) ?? [];
-  if (!saved || !same(saved.body, original) || commands.length !== 1 || results.length > 1) fail('corrupt');
+  if (!saved || commands.length !== 1 || results.length > 1) fail('corrupt');
   const command = commands[0]!;
   if (command.activity_id !== activity.activityId || results.some(r => r.activity_id !== activity.activityId)) fail('forbidden');
-  return { activity: original, command, result: results[0] ?? null };
+  const basis = await verifyTransferredActivity(storage, original, saved.body);
+  return { activity: basis, command, result: results[0] ?? null };
 }
 
 export async function studyExecutionRequests(storage: OwnedStorage, activity: LearningActivity, cursor?: string): Promise<string[]> {
@@ -625,7 +636,7 @@ export function createStudyCopies(storage: OwnedStorage) {
         await tx.query(`UPDATE _storage_requests SET result=$2 WHERE result->>'activityId'=$1
           AND request_id IN (SELECT request_id::text FROM activity_requests WHERE space_environment_id=$3 AND space_id=$4 AND principal_id=$5)`,
           [a.activityId, JSON.stringify(clean), ...scope(i)]);
-        await tx.query('UPDATE course_activity_requests SET result=$2 WHERE activity_id=$1 AND state=\'accepted\'', [a.activityId, JSON.stringify(clean)]);
+        await tx.query('UPDATE course_activity_requests SET result=$2 WHERE activity_id=$1 AND release_id=$3 AND state=\'accepted\'', [a.activityId, JSON.stringify(clean), a.course?.releaseId ?? null]);
       }
       await tx.query("UPDATE study_copy_exports SET state='acknowledged',resource_ids=$2 WHERE scope_key=$1",
         [key(i), JSON.stringify(expected.resources.map(r => r.reference.resourceId))]);
@@ -640,10 +651,21 @@ export function createStudyCopies(storage: OwnedStorage) {
     const digest = hash(activities);
     const receipt = await storage.request({ requestId: `study-copy:activities:${key(i)}:${digest}`, fingerprint: digest }, async tx => {
       for (const a of activities) {
-        const found = (await tx.query('SELECT scope_key,source_activity FROM study_copy_sources WHERE activity_id=$1', [a.activityId])).rows[0];
+        const found = (await tx.query(`SELECT s.*,l.body,l.course_history,l.space_environment_id,l.space_id,l.principal_id
+          FROM study_copy_sources s JOIN activities l ON l.id=s.activity_id WHERE activity_id=$1 FOR UPDATE OF s,l`,
+          [a.activityId])).rows[0];
         if (found) {
-          const source = activitySchema.parse(found.source_activity);
-          if (found.scope_key !== key(i) || !same(source.course ?? null, a.course ?? null) || !same(source.target, a.target)) fail('identity-conflict');
+          const source = checkedSource(storage, found, i);
+          if (!same(source.target, a.target) || source.purpose !== a.purpose || source.createdAt !== a.createdAt)
+            fail('identity-conflict');
+          if (!same(source.course ?? null, a.course ?? null)) {
+            if (!a.course || !sameTask(source.course, a.course) || source.course!.releaseId === a.course.releaseId)
+              fail('identity-conflict');
+            // A delayed school response can name a previously imported release.
+            if (Object.hasOwn(found.course_history ?? {}, a.course.releaseId)) continue;
+            await replaceCourse(tx, activitySchema.parse(found.body), a.course);
+            await tx.query('UPDATE study_copy_sources SET source_activity=$2 WHERE activity_id=$1', [a.activityId, JSON.stringify(a)]);
+          }
           continue;
         }
         await insertRow(tx, 'activities', { id: a.activityId, space_environment_id: i.environmentId, space_id: i.spaceId,
@@ -695,7 +717,8 @@ export function createStudyCopies(storage: OwnedStorage) {
         || !scopedIdentity(spaceIdentitySchema.parse(row.identity), i) || !same(row.source_owner, transfer.sourceOwner)
         || !same(row.target_owner, storage.owner) || !same(source.target, { ...transfer.sourceOwner, version: 1 })) fail('corrupt');
       const original = transfer.tables.activities?.find(a => a.id === activityId);
-      if (!original || !same(original.body, source)) fail('forbidden');
+      if (!original) fail('forbidden');
+      await verifyTransferredActivity(storage, source, original.body);
       for (const table of tables) for (const record of transfer.tables[table] ?? [])
         if (record.request_id === requestId && record.activity_id !== activityId) fail('forbidden');
     }

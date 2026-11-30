@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { AgentError } from '@xunjie/agent-runtime';
 import type { LearningModelPort } from '@xunjie/model-gateway/service';
+import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 
 const positive = z.number().int().positive();
 const configSchema = z.object({
@@ -20,6 +21,12 @@ export async function readTeacherChatConfig(root: string) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   }
+}
+
+export async function teacherCourseGrants(root: string, identity: SpaceIdentity) {
+  const config = await readTeacherChatConfig(root);
+  return new Set(config?.grants.filter(grant => grant.spaceId === identity.spaceId
+    && grant.principalId === identity.principalId).map(grant => grant.courseId));
 }
 
 export function teacherChatGateway(gateway: LearningModelPort,

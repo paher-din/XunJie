@@ -34,7 +34,7 @@ export const schoolSubmissionArtifactSchema = z.object({ artifactId: z.uuid(), r
 const submissionFields = { works: workFilesSchema,
   artifacts: z.array(schoolSubmissionArtifactSchema).max(16).default([]),
   evidence: z.array(schoolSubmissionEvidenceSchema).max(8).default([]) };
-export const schoolSubmissionInputSchema = z.object({ requestId: z.uuid(), ...submissionFields }).strict()
+export const schoolSubmissionInputSchema = z.object({ requestId: z.uuid(), releaseId: z.uuid().optional(), ...submissionFields }).strict()
   .refine(value => value.works.length + value.artifacts.length + value.evidence.length > 0, 'Select at least one work or result')
   .refine(value => utf8Bytes(JSON.stringify(value)) <= 24 * 1024 * 1024,
     'Submission exceeds the supported transport envelope')
@@ -44,7 +44,9 @@ export const schoolSubmissionInputSchema = z.object({ requestId: z.uuid(), ...su
     && new Set(value.evidence.map(evidence => evidence.executionRef)).size === value.evidence.length,
   'Artifact and evidence identities must be unique');
 export type SchoolSubmissionInput = z.infer<typeof schoolSubmissionInputSchema>;
-export const schoolSubmissionReceiptSchema = z.object({ ...receiptFields, submissionId: z.uuid(), contentDigest: digest }).strict();
+export const schoolSubmissionReceiptSchema = z.object({
+  ...receiptFields, submissionId: z.uuid(), contentDigest: digest, late: z.boolean().optional(),
+}).strict();
 export type SchoolSubmissionReceipt = z.infer<typeof schoolSubmissionReceiptSchema>;
 export const schoolSubmissionSchema = schoolSubmissionReceiptSchema.extend(submissionFields);
 export type SchoolSubmission = z.infer<typeof schoolSubmissionSchema>;

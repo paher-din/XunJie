@@ -106,6 +106,11 @@ function studentStatus(record: TeachingToolRecord) {
   return record.outcome ? outcomeLabels[record.outcome] : stateLabels[record.state]
 }
 
+/** 结果面板的小标题：只有确实拿到了返回内容才说「工具返回」。 */
+function panelLabel(record: TeachingToolRecord) {
+  return !record.outcome || record.outcome === 'completed' || record.outcome === 'unknown' ? '工具返回' : '等待返回'
+}
+
 function StudentNote({ children }: { children: ReactNode }) {
   return <p className="teaching-tool-summary">{children}</p>
 }
@@ -139,7 +144,8 @@ function StudentToolResult({ record }: { record: TeachingToolRecord }) {
   if (record.name === 'read_design_material' || record.name === 'read_course_task') {
     const content = record.name === 'read_course_task' ? objectValue(record.result?.requirements)?.text : record.result?.text
     const excerpt = textValue(content)
-    return excerpt ? <StudentExcerpt>{excerpt}</StudentExcerpt> : null
+    // 面板不能空着：没有正文时也交代一句，避免只剩一个「工具返回」的标题
+    return excerpt ? <StudentExcerpt>{excerpt}</StudentExcerpt> : <StudentNote>这次调用没有返回正文。</StudentNote>
   }
   if (record.name === 'student_ask') return <StudentNote>已在对话中提出问题，可在对应的问题卡片中查看和回应。</StudentNote>
   if (record.outcome && !['completed', 'unknown'].includes(record.outcome))
@@ -296,8 +302,12 @@ const ToolRecord = memo(function ToolRecord({ record, onLocate }: { record: Teac
     tone={cancelled ? 'neutral' : record.outcome === 'completed' ? 'done' : record.outcome === 'failed' ? 'error' : record.state === 'dispatching' ? 'running' : 'waiting'}
     title={<span className="teaching-tool-title">{studentToolTitle(record)}</span>}
     status={<span className="teaching-tool-status">{label}</span>}>
-    <div className="teaching-tool-body">
-      <StudentToolResult record={record} />
+    {/* 一次调用的返回内容框成独立面板：与上面的步骤条分层，读的时候一眼看出「这段是工具给的」 */}
+    <div className="teaching-tool-panel">
+      <p className="teaching-tool-panel-label">{record.outcome === 'failed' ? '没有返回结果' : panelLabel(record)}</p>
+      <div className="teaching-tool-body">
+        <StudentToolResult record={record} />
+      </div>
       {action && onLocate && <div className="teaching-tool-source">
         <button type="button" className="outline" disabled={locating} onClick={() => void locate()}>{action}</button>
       </div>}

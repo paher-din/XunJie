@@ -10,6 +10,7 @@ export const courseDigestSchema = z.string().regex(/^[a-f0-9]{64}$/);
 export const courseMaterialSchema = z.object({
   materialId: z.uuid(), title: z.string().min(1).max(300), mediaType: z.string().min(1).max(200),
   byteLength: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), sha256: courseDigestSchema,
+  chunked: z.literal(true).optional(),
 }).strict();
 export type CourseMaterial = z.infer<typeof courseMaterialSchema>;
 
@@ -24,8 +25,12 @@ export const courseCapabilitySchema = z.object({
 }).strict();
 export type CourseCapability = z.infer<typeof courseCapabilitySchema>;
 
-const objectivesSchema = z.array(z.string().min(1).max(500)).min(1).max(20);
+const objectivesSchema = z.array(z.string().min(1).max(500)).max(20);
 const requirementsSchema = z.string().min(1).max(20000);
+export const courseChecklistSchema = z.array(z.strictObject({
+  itemId: z.uuid(), text: z.string().trim().min(1).max(500),
+})).max(20).refine(items => new Set(items.map(item => item.itemId)).size === items.length);
+export const courseTaskContentSchema = z.string().trim().min(1).max(4000);
 const starterWorksSchema = z.array(courseStarterWorkSchema).max(50);
 const capabilitiesSchema = z.array(courseCapabilitySchema).max(50);
 const deadlineAtSchema = z.iso.datetime({ offset: true }).optional();
@@ -34,7 +39,8 @@ const deadlineAtSchema = z.iso.datetime({ offset: true }).optional();
 export const courseReleaseSchema = z.object({
   formatVersion: z.literal(1), courseId: z.uuid(), taskId: z.uuid(), releaseId: z.uuid(),
   contentDigest: courseDigestSchema, objectives: objectivesSchema, requirements: requirementsSchema,
-  materials: z.array(courseMaterialSchema).max(100), starterWorks: starterWorksSchema,
+  taskContent: courseTaskContentSchema.optional(), checklist: courseChecklistSchema.optional(),
+  materials: z.array(courseMaterialSchema), starterWorks: starterWorksSchema,
   capabilities: capabilitiesSchema, publishedAt: z.string(), courseName: z.string().min(1).max(200),
   deadlineAt: deadlineAtSchema,
   components: componentBindingsSchema.optional(),
@@ -73,6 +79,10 @@ export const courseMaterialContentSchema = z.object({
   contentBase64: z.string(),
 }).strict();
 export type CourseMaterialContent = z.infer<typeof courseMaterialContentSchema>;
+export const courseMaterialPartSchema = z.strictObject({
+  offset: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  contentBase64: z.string().min(1).max(Math.ceil(1024 * 1024 / 3) * 4),
+});
 
 const safeResourcePath = z.string().min(1).max(300).refine(value =>
   !value.startsWith('/') && !value.includes('\\') && !value.split('/').some(part => part === '' || part === '.' || part === '..'),
@@ -83,6 +93,7 @@ export const courseImportMaterialSchema = z.object({
   materialId: z.uuid(), title: z.string().min(1).max(300), path: safeResourcePath,
   mediaType: z.string().min(1).max(200), access: z.enum(['student', 'private']),
   sha256: courseDigestSchema, byteLength: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  chunked: z.literal(true).optional(),
 }).strict();
 export const courseImportResourceSchema = z.object({
   path: safeResourcePath, contentBase64: z.string().max(64 * 1024 * 1024),
@@ -93,7 +104,8 @@ export const courseImportSchema = z.object({
   task: z.object({ taskId: z.uuid(), title: z.string().min(1).max(300), summary: z.string().max(4000) }).strict(),
   release: z.object({
     releaseId: z.uuid(), objectives: objectivesSchema, requirements: requirementsSchema, deadlineAt: deadlineAtSchema,
-    materials: z.array(courseImportMaterialSchema).max(100), starterWorks: starterWorksSchema,
+    taskContent: courseTaskContentSchema.optional(), checklist: courseChecklistSchema.optional(),
+    materials: z.array(courseImportMaterialSchema), starterWorks: starterWorksSchema,
     capabilities: capabilitiesSchema,
     components: componentBindingsSchema.optional(),
     skills: courseSkillPackagesSchema.optional(),
@@ -124,7 +136,7 @@ export type CourseDeployment = z.infer<typeof courseDeploymentSchema>;
 export const courseRegistrationResultSchema = z.object({
   kind: z.literal('course-release'), requestId: z.uuid(), courseId: z.uuid(), taskId: z.uuid(),
   releaseId: z.uuid(), contentDigest: courseDigestSchema, publishedAt: z.string(),
-  materials: z.array(courseMaterialSchema.extend({ access: z.enum(['student', 'private']) })).max(100),
+  materials: z.array(courseMaterialSchema.extend({ access: z.enum(['student', 'private']) })),
 }).strict();
 export type CourseRegistrationResult = z.infer<typeof courseRegistrationResultSchema>;
 
@@ -140,7 +152,8 @@ export type CreateCourseActivity = z.infer<typeof createCourseActivitySchema>;
 export const courseActivityBindingSchema = z.object({
   associationId: z.uuid(), courseId: z.uuid(), courseName: z.string().min(1).max(200),
   taskId: z.uuid(), taskTitle: z.string().min(1).max(300), releaseId: z.uuid(), contentDigest: courseDigestSchema,
-  objectives: objectivesSchema, requirements: requirementsSchema, materials: z.array(courseMaterialSchema).max(100),
+  objectives: objectivesSchema, requirements: requirementsSchema, materials: z.array(courseMaterialSchema),
+  taskContent: courseTaskContentSchema.optional(), checklist: courseChecklistSchema.optional(), deadlineAt: deadlineAtSchema,
   starterWorks: starterWorksSchema, capabilities: capabilitiesSchema,
   components: componentBindingsSchema.optional(),
   skills: courseSkillPackagesSchema.optional(),

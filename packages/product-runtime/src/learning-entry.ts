@@ -1,3 +1,4 @@
+import { teacherDesignCommandSchema, teacherDesignProposalSchema, type TeacherAttachment } from '@xunjie/contracts/teacher-agent';
 import { createSkillDescriptionTranslator } from '@xunjie/model-gateway/skill-description';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
@@ -68,7 +69,7 @@ import { createWorkspaceAgentAuthority } from './workspace-agent-authority.js';
 import { createSkills } from '@xunjie/learning-space/learning-data/skills';
 import { createSkillTools, selectedSkillInstruction } from '@xunjie/agents/capabilities/skills/index';
 import { createAgentSessionApplication, type AgentSessionDirectory } from './agent-sessions.js';
-import { readTeacherChatConfig, teacherChatGateway } from './teacher-chat.js';
+import { readTeacherChatConfig, teacherChatGateway, teacherCourseGrants } from './teacher-chat.js';
 import { createTeacherAssistant } from '@xunjie/agents/teacher-assistant/index';
 import { createAgentDependencyChannel, createAgentDependencyClient, type AgentSessionDependencies } from '@xunjie/agents/transport/session-dependencies';
 import { workFileSchema } from '@xunjie/contracts/learning-data';
@@ -506,15 +507,17 @@ export async function createProductLearningApplication(context: {
     async function authorizeTeacherCourse(identity: SpaceIdentity, courseId: string) {
       if (!agent || !models || !enabled.has('teaching-agent') || !enabled.has('model-connection') || !enabled.has('learning-data'))
         throw new StorageError('unavailable');
+      await authorizeTeacherCourseAuthority(identity, courseId);
+    }
+    async function authorizeTeacherCourseAuthority(identity: SpaceIdentity, courseId: string) {
       const catalog = await authorizeTeacher(identity);
       if (catalog) {
         if (!catalog.courses.some(course => course.courseId === courseId)) throw new StorageError('forbidden');
         return;
       }
-      const config = await readTeacherChatConfig(root);
-      if (!config?.grants.some(grant => grant.spaceId === identity.spaceId
-        && grant.principalId === identity.principalId && grant.courseId === courseId)
-        || !await courses.courseInSchool(identity, courseId)) throw new StorageError('forbidden');
+      if (!await courses.courseInSchool(identity, courseId)) throw new StorageError('forbidden');
+      if (!await courses.teacherPublications.teaches(identity, courseId)
+        && !(await teacherCourseGrants(root, identity)).has(courseId)) throw new StorageError('forbidden');
     }
     const localDirectory = data ? createAgentSessions(data.storage, { authorize: authorizeSessionIdentity,
       openActivity: workspaceOpen, resolveOwner: resolveSessionOwner, authorizeTeacherCourse }) : undefined;
@@ -650,6 +653,49 @@ export async function createProductLearningApplication(context: {
         readingId: fixed.readingId, range: fixed.range });
       if (!detail.pdf) throw new StorageError(detail.missing.includes('pdf-out-of-range') ? 'missing' : 'unavailable');
       return detail.pdf;
+    }
+    async function verifyTeacherAttachment(session: AgentSession, item: TeacherAttachment) {
+      if (!sessionMaterials || item.scope.sessionId !== session.sessionId || session.deleted) throw new StorageError('forbidden');
+      if (item.kind === 'pdf') {
+        const fixed = await sessionMaterials.pdf.document(session.identity, item.scope, item.objectId);
+        if (fixed.requestId !== item.requestId || fixed.sha256 !== item.sha256 || item.version !== item.sha256)
+          throw new StorageError('forbidden');
+      } else {
+        const fixed = await sessionMaterials.personal.material(session.identity, item.scope, item.objectId);
+        if (fixed.removedAt || fixed.requestId !== item.requestId ||
+          !fixed.versions.some(version => version.version === item.version && version.sha256 === item.sha256))
+          throw new StorageError('forbidden');
+      }
+    }
+    async function teacherDesign(identity: SpaceIdentity, courseId: string, value: unknown) {
+      await authorizeTeacherCourseAuthority(identity, courseId);
+      const command = teacherDesignCommandSchema.parse(value);
+      const verify = async ({ attachment }: { attachment: TeacherAttachment }) => {
+        if (!directory) throw new StorageError('unavailable');
+        const session = await directory.read(identity, attachment.scope.sessionId);
+        if (session.scenario !== 'teacher-assistant' || session.courseId !== courseId) throw new StorageError('forbidden');
+        await verifyTeacherAttachment(session, attachment);
+      };
+      if (!isBoundTeacher(identity)) {
+        if (command.action === 'submissionReceipts') {
+          if (!learning) throw new StorageError('unavailable');
+          const release = await courses.teacherPublished(identity, courseId, async () => {}).release(command.releaseId);
+          const settings = await courses.teacherPublications.settings(release.releaseId);
+          if (!settings) return { receipts: [] };
+          if (settings.teacherId !== identity.principalId) throw new StorageError('forbidden');
+          const receipts = await learning.schoolDeliveries.teacherTaskReceipts(identity, courseId, release.taskId);
+          const names = await courses.teacherPublications.names(identity, [...new Set(receipts.map(item => item.scope.principalId))]);
+          return { receipts: receipts.map(item => ({ submissionId: item.submissionId, releaseId: item.course.releaseId,
+            studentName: names.get(item.scope.principalId) ?? '学生', receivedAt: item.receivedAt, late: item.late ?? false })) };
+        }
+        return courses.teacherDesign(identity, courseId, command, verify);
+      }
+      const evidence = command.action === 'propose' ? command.proposal.evidence : command.action === 'recordConflict' ? command.evidence
+        : command.action === 'adopt' ? teacherDesignProposalSchema.parse(await connectedSchool().teacherDesign(identity, courseId,
+          { action: 'proposal', proposalId: command.proposalId })).proposal.evidence : [];
+      // Private device attachments can inform chat, but the school cannot verify them as persisted evidence.
+      if (evidence.some(source => 'kind' in source)) throw new StorageError('forbidden');
+      return connectedSchool().teacherDesign(identity, courseId, command);
     }
     const experimentGrantKey = (identity: SpaceIdentity, sessionId: string, originRequestId: string | null,
       { activityId, requestId, executionRef, inputDigest, source }: z.infer<typeof experimentReferenceSchema>) =>
@@ -924,18 +970,27 @@ export async function createProductLearningApplication(context: {
       };
       sessionAgent = createProductAgent({ storage: agent.storage, directory,
         models: gatewayForSession,
-        teacherScene(session) {
+        async validateTeacherMaterials(session, references) {
+          for (const item of references) await verifyTeacherAttachment(session, item);
+        },
+        async teacherScene(session) {
           if (!session.courseId) throw new StorageError('corrupt');
           const course = isBoundTeacher(session.identity) ? connectedSchool().teacherPublished(session.identity, session.courseId)
             : courses.teacherPublished(session.identity, session.courseId, async () => {
               await directory.read(session.identity, session.sessionId);
             });
-          return createTeacherAssistant({ course,
+          const gateway = await gatewayForSession(session.identity, session.sessionId);
+          const documents = (attachments: readonly import('@xunjie/contracts/teacher-agent').TeacherAttachment[]) =>
+            createDocumentTools({ materials: sessionMaterials, models: gateway, attachments,
+            scope: { kind: 'session', sessionId: session.sessionId },
+            source: { sourceId: 'local-personal', owner: { ...data!.storage.owner, version: 1 } } });
+          return createTeacherAssistant({ course, documents, canSaveAttachmentEvidence: !isBoundTeacher(session.identity),
+            design: command => teacherDesign(session.identity, session.courseId!, command),
             ...(sessionSkills ? { skills: { owner: { ...data!.storage.owner, version: 1 },
-              scope: selection => ({
-                resolveSession: (identity, sessionId, names) => sessionSkills.resolveSession(identity, sessionId, names, [selection]),
+              scope: selections => ({
+                resolveSession: (identity, sessionId, names) => sessionSkills.resolveSession(identity, sessionId, names, selections),
                 loadSession: (identity, sessionId, value, guard) =>
-                  sessionSkills.loadSession(identity, sessionId, value, { ...guard, references: [selection] }),
+                  sessionSkills.loadSession(identity, sessionId, value, { ...guard, references: selections }),
               }),
             } } : {}),
           });
@@ -1357,6 +1412,21 @@ export async function createProductLearningApplication(context: {
           return { ...sessionHttp, sessions: { ...sessionHttp.sessions, list: localDirectory.list, read: localDirectory.read } };
         }, authorizeExperimentInput } : {}),
         authorizeTeacher,
+        teacherDesign,
+        authorizeTeacherCourse: authorizeTeacherCourseAuthority,
+        async teacherCatalog(identity) {
+          const catalog = await courses.listTeacherCourses(identity);
+          const granted = await teacherCourseGrants(root, identity);
+          const allowed = await Promise.all(catalog.courses.map(async course =>
+            granted.has(course.courseId) || await courses.teacherPublications.teaches(identity, course.courseId)));
+          return { courses: catalog.courses.filter((_, index) => allowed[index]) };
+        },
+        async teacherCourseQuery(identity, courseId, query, offset, limit) {
+          await authorizeTeacherCourseAuthority(identity, courseId);
+          const source = isBoundTeacher(identity) ? connectedSchool().teacherPublished(identity, courseId)
+            : courses.teacherPublished(identity, courseId, async () => {});
+          return query === undefined ? source.list(offset, limit) : source.find(query, offset, limit);
+        },
         ...(sessionInspection ? { agentInspection: sessionInspection } : {}),
         async agentSources(identity) {
           if (identity.environmentId !== environment.environmentId) {

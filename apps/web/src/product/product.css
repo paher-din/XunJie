@@ -196,7 +196,12 @@
 .product-discussion-input .chat-composer { padding: 0; }
 .product-discussion-input .session-question-box { max-height: min(55dvh, 620px); }
 .product-discussion .prompt-input { padding: 10px 10px 8px; border-color: var(--line-strong); box-shadow: var(--panel-shadow); }
-.product-discussion .prompt-input:focus-within { border-color: var(--accent); }
+.product-discussion .prompt-input:has(> .prompt-editor > textarea:focus):not(:has(> .prompt-panel-slot)) { border-color: var(--accent); }
+/* 命令面板展开时焦点在选项上，不是正文聚焦：保持输入框的静止边框，不要整块蓝框。 */
+.product-discussion .prompt-input:has(> .prompt-panel-slot[data-open='true']):not(:has(> .prompt-editor > textarea:focus)) {
+  border-color: var(--line-strong);
+  box-shadow: var(--panel-shadow);
+}
 .product-discussion .prompt-input textarea::placeholder { color: var(--muted); }
 .product-discussion .wr-inline-composer { min-width: 0; }
 .product-discussion .wr-inline-composer .wr-references ol { max-height: 120px; }

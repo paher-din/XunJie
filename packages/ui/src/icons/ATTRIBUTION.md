@@ -20,6 +20,14 @@
 - `course-agent-linear.svg` 取自 Kubai line `whiteboard`；仅补动画 class 与 `pathLength`，图形路径未改。
 - `task-design-linear.svg` 取自 Kubai line `layout-template`；仅补动画 class，图形路径未改。
 - `student-review-linear.svg` 取自 Kubai line `user-pen`；仅补动画 class，图形路径未改。
+- `library-linear.svg` 取自 Kubai line `library`；仅补动画 class，图形路径未改。
+- `clock-linear.svg` 取自 Kubai line `clock`；图形路径未改，保留时针、分针图层供提交时刻旋转。
+- `layers-linear.svg` 取自 Kubai line `layers`；图形路径未改。
+- `target-linear.svg` 取自 Kubai line `target`；图形路径未改。
+- `submission-paperclip-linear.svg` 取自 Kubai line `paperclip`；图形路径未改，用于作业审阅提交概况与附件区。
+- `send-linear.svg` 取自 Kubai line `send`；图形路径未改，保留 `data-l` 图层用于「发送反馈」的发送动画。动画还原自 Kubai `packages/core/src/line-motion.js` 的 `keys` 效果（MIT）。
+- `feedback-message-linear.svg` 取自 Kubai line `message-square-text`；图形路径未改，用于「教师反馈」标题。
+- `student-quote-linear.svg` 取自 Kubai line `quote`；图形路径未改，用于「学生说明」标题。
 
 ## OpenMoji
 
@@ -46,6 +54,8 @@
 `sun` 为 2026-10-11 深色模式「外观」入口时新增的项目自绘图形：本地图标快照没有太阳图形（Iconify 检索在本机不可达），按 Solar Linear 同风格补绘——中心圆加八向短芒，与 Solar 的 `moon` 配对表达浅色 / 深色；归属与许可同上。
 
 `model` 为 2026-10-11「模型」图标重设计时新增的项目自绘图形：等轴测立方体表示模型这一产物 / 模块，顶面菱形加两条立面棱线；沿用 24px 画布、1.5px 线宽及圆润端点与转角，归属与许可同上。
+
+`upload-minimalistic` 为资料库上传入口补绘的 Solar 衍生图形：保留 `download-minimalistic` 的底部托盘轮廓与 24px 画布、1.5px 线宽，箭头翻转为向上，与下载导出形成方向配对；按 CC BY 4.0 标注。
 
 ## 既有品牌资源
 

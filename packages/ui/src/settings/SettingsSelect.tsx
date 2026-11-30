@@ -4,20 +4,8 @@ import { SelectField, type SelectChoice, type SelectFieldProps } from '../founda
 import { Icon } from '../icons'
 import './settings-select.css'
 
-const providerLogos: Record<string, string> = {
-  deepseek: new URL('../assets/providers/deepseek-color.svg', import.meta.url).href,
-  kimi: new URL('../assets/providers/kimi-color.svg', import.meta.url).href,
-  'opencode-go': new URL('../assets/providers/opencode.svg', import.meta.url).href,
-  'command-code': new URL('../assets/providers/commandcode.svg', import.meta.url).href,
-  zhipu: new URL('../assets/providers/zhipu-color.svg', import.meta.url).href,
-}
-
-/** Locally bundled provider marks and the product's dedicated custom-connection icon. */
-export function ModelProviderLogo({ providerId }: { providerId: string }) {
-  const src = providerLogos[providerId]
-  return src ? <img alt="" src={src} className={['opencode-go', 'command-code', 'kimi'].includes(providerId) ? 'st-provider-icon-mono' : undefined} />
-    : <Icon name={providerId === 'mimo' ? 'brand-mimo' : 'provider-custom'} size={20} />
-}
+/** Settings keeps the established name; the mark itself is shared with the composer's model picker. */
+export { ProviderMark as ModelProviderLogo } from './ProviderMark'
 
 export type SettingsChoice = SelectChoice
 

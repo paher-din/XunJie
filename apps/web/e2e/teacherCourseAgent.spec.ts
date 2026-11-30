@@ -41,10 +41,15 @@ async function startRuntime(profile: 'local' | 'school') {
   const runtime = openProductRuntime({ root, resources: { nodePath: process.execPath, nodeVersion: '24.21.0',
     postgresBin, postgresVersion: '18.6', webRoot: resolve('dist-runtime'),
     windowsPrerequisitePath: resolve('../../scripts/windows-prereq-prepare.ps1') } })
+  try {
+    await runtime.install({ profile, ...(profile === 'school' ? {
+      deployment: { formatVersion: 1, modules: ['space-course', 'learning-data'], dependencies: {} },
+    } : {}) })
+  } catch (error) {
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 })
+    throw error
+  }
   roots.push({ root, runtime })
-  await runtime.install({ profile, ...(profile === 'school' ? {
-    deployment: { formatVersion: 1, modules: ['space-course', 'learning-data'], dependencies: {} },
-  } : {}) })
   return { root, endpoint: (await runtime.start()).endpoint! }
 }
 
@@ -79,7 +84,8 @@ test.beforeAll(async () => {
       readingTools = true
       const calls: [string, object, string][] = [
         ['skill_load', skill, 'teacher-load'], ['skill_read', { ...skill, path: 'references/lesson.md' }, 'teacher-skill-ref'],
-        ['read_course_task', {}, 'teacher-task'], ['list_design_materials', {}, 'teacher-list'],
+        ['read_course_task', { mode: 'list', limit: 1 }, 'teacher-task-page'],
+        ['read_course_task', {}, 'teacher-task'], ['read_design_material', { mode: 'list' }, 'teacher-list'],
         ['read_design_material', { materialId }, 'teacher-material'],
         ['cite_source', { toolCallId: 'teacher-material', claim: '讲义讨论进位' }, 'teacher-citation'],
       ]
@@ -114,7 +120,7 @@ test.beforeAll(async () => {
     permission: 'course.manage', enabled: true }, schoolAdmin)
   const cookie = (await api(school, 'login', { loginName, password })).cookie!
   const text = Buffer.from('ALU 通过进位位检测无符号溢出。')
-  for (const [courseId, name] of [[firstCourse, '数字逻辑'], [secondCourse, '计算机组成']] as const) {
+  for (const [courseId, name] of [[firstCourse, '数字逻辑'], [secondCourse, '计算机组成'], [forbiddenCourse, '未授权课程']] as const) {
     const hasMaterial = courseId === firstCourse
     await api(school, 'manage/course-import', { formatVersion: 1, requestId: id(), course: { courseId, name },
       task: { taskId: hasMaterial ? taskId : id(), title: hasMaterial ? 'ALU 设计' : '课程任务', summary: '' },
@@ -125,6 +131,19 @@ test.beforeAll(async () => {
       resources: hasMaterial ? [{ path: 'alu.md', contentBase64: text.toString('base64') }] : [],
     }, schoolAdmin)
   }
+  await api(school, 'manage/course-import', { formatVersion: 1, requestId: id(), course: { courseId: firstCourse, name: '数字逻辑' },
+    task: { taskId: id(), title: '移位练习', summary: '' },
+    release: { releaseId: id(), objectives: ['验证移位'], requirements: '比较移位结果。', materials: [], starterWorks: [],
+      capabilities: [], helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } }, resources: [],
+  }, schoolAdmin)
+  for (const courseId of [firstCourse, secondCourse]) {
+    await api(school, 'manage/course-teaching-roster', { requestId: id(), courseId,
+      teacherId: teacherIdentity.principalId, studentIds: [], active: true }, schoolAdmin)
+  }
+  await writeFile(join(schoolRuntime.root, 'teacher-chat.json'), JSON.stringify({
+    grants: [firstCourse, secondCourse].map(courseId => ({ spaceId: teacherIdentity.spaceId, principalId: teacherIdentity.principalId, courseId })),
+    budget: { maxSteps: 12, maxToolCalls: 12, maxInputTokens: 96000, maxOutputTokens: 8000, maxCallMs: 25000, hardDeadlineMs: 60000 },
+  }), { mode: 0o600 })
   modelConfig = { requestId: id(), connectionId: id(), expectedVersion: 0, name: '学生端先前配置的本机供应商',
     protocol: 'chat-completions', baseUrl: 'http://127.0.0.1:' + port + '/v1', path: '/chat/completions', modelId: 'teacher-local-model',
     dialect: 'standard', parameterMode: 'plain', enabled: true, contextWindow: 32000, maxOutputTokens: 1024,
@@ -134,7 +153,7 @@ test.beforeAll(async () => {
   sharedProviderInput = { requestId: id(), providerId: sharedProviderId, expectedVersion: 0,
     name: modelConfig.name, protocol: modelConfig.protocol, baseUrl: modelConfig.baseUrl, enabled: true,
     credential: modelConfig.credential, models: [{ connectionId: modelConfig.connectionId, expectedVersion: 0,
-      modelId: modelConfig.modelId, enabled: true, contextWindow: 32000, maxOutputTokens: 1024 }] }
+      modelId: modelConfig.modelId, enabled: true, imageInput: true, contextWindow: 32000, maxOutputTokens: 1024 }] }
   await api(device, 'models/providers', sharedProviderInput, personalHeaders)
   const pending = (await api(device, 'client/start', { requestId: id(), schoolEndpoint: school })).body
   await api(school, 'connections/approve', { requestId: pending.requestId }, { cookie })
@@ -159,7 +178,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   provider?.closeAllConnections()
   await Promise.all(roots.reverse().map(async ({ root, runtime }) => {
-    try { await runtime.stop() } finally { await rm(root, { recursive: true, force: true }) }
+    try { await runtime.stop() } finally { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 }) }
   }))
   if (provider?.listening) await new Promise<void>(resolve => provider.close(() => resolve()))
 })
@@ -169,6 +188,25 @@ const send = async (page: Page, text?: string) => {
   if (text) await composer(page).fill(text)
   await page.getByRole('button', { name: '发送消息', exact: true }).click()
 }
+
+test('教师任务设计保持一项任务一行并可回看只读发布历史', async ({ page }) => {
+  await page.goto(device)
+  await page.getByRole('button', { name: '工作台', exact: true }).click()
+  await page.getByRole('button', { name: /数字逻辑/ }).click()
+  await expect(page).toHaveURL(new RegExp(firstCourse))
+  await page.getByRole('tab', { name: '任务设计' }).click()
+  await expect(page.getByRole('button', { name: '打开任务：ALU 设计' })).toHaveCount(1)
+  await page.getByRole('button', { name: '打开任务：ALU 设计' }).click()
+  await expect(page.getByRole('button', { name: '已发布', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '发布历史' }).click()
+  const historyPanel = page.getByRole('dialog', { name: '发布历史' })
+  await expect(historyPanel.getByText('当前发布')).toBeVisible()
+  await historyPanel.locator('.t-history-list button').click()
+  await expect(page.getByText('当前发布 · 只读')).toBeVisible()
+  const reader = page.locator('.t-history-reader')
+  await expect(reader.getByRole('button', { name: '返回当前设计' })).toBeVisible()
+  await expect(reader.getByRole('button', { name: /保存草稿|更新|发布任务/ })).toHaveCount(0)
+})
 
 test('教师工作台使用未登录时配置的本机模型和本机技能', async ({ page }) => {
   await api(device, 'agent-sessions?courseId=' + firstCourse, undefined, { ...teacherHeaders, 'x-xj-agent-contract': '3' })
@@ -216,12 +254,13 @@ test('教师工作台使用未登录时配置的本机模型和本机技能', as
   await page.getByRole('tab', { name: '任务设计' }).click()
   await page.getByRole('button', { name: '和 Agent 讨论ALU 设计' }).click()
   await expect(page.getByText(/本条消息参考发布任务/)).toBeVisible()
-  await page.getByRole('button', { name: '选择技能' }).click()
+  await page.getByRole('button', { name: '添加', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^技能/ }).click()
   await page.getByRole('option', { name: /项目式备课/ }).click()
   const received = page.waitForRequest(request => /\/agent-sessions\/[^/]+\/inputs$/.test(request.url()) && request.method() === 'POST')
   await send(page)
   expect((await received).postDataJSON().context).toEqual({
-    teacherTarget: { kind: 'release', taskId, releaseId }, teacherSkill: { skillId: skill.skillId, version: skill.version },
+    teacherTarget: { kind: 'release', taskId, releaseId }, teacherSkills: [{ skillId: skill.skillId, version: skill.version }],
   })
   const session = (await api(device, 'agent-sessions?courseId=' + firstCourse, undefined, {
     ...teacherHeaders, 'x-xj-agent-contract': '3',
@@ -235,7 +274,7 @@ test('教师工作台使用未登录时配置的本机模型和本机技能', as
   }, { timeout: 25_000 }).toBe('completed')
   const history = await readHistory()
   const tools = Object.fromEntries(history.tools.map((tool: { name: string; result: { data?: unknown; outcome?: string } }) => [tool.name, tool.result]))
-  for (const name of ['skill_load', 'skill_read', 'read_course_task', 'list_design_materials', 'read_design_material'])
+  for (const name of ['skill_load', 'skill_read', 'read_course_task', 'read_design_material'])
     expect(tools[name]?.outcome, name + ' · ' + [...toolInvocations].join(', ')).toBe('success')
   expect(tools.read_design_material.data.text).toContain('无符号溢出')
   expect(history.citations).toHaveLength(1)
@@ -246,10 +285,97 @@ test('教师工作台使用未登录时配置的本机模型和本机技能', as
   await page.getByRole('button', { name: /讲义讨论进位/ }).click()
   await expect(page.getByRole('region', { name: 'ALU 公开讲义' }).getByText(/无符号溢出/)).toBeVisible()
   await page.getByRole('button', { name: '返回对话' }).click()
+  const taskResults = page.getByRole('region', { name: '课程任务查询结果' })
+  await expect(taskResults.getByText(/发布时间/)).toHaveCount(1)
+  await taskResults.getByRole('button', { name: '加载更多' }).click()
+  await expect(taskResults.getByText(/发布时间/)).toHaveCount(2)
+  await send(page, '先继续讨论，再回看这项任务。')
+  const laterMessage = page.locator('.chat-message.user').filter({ hasText: '先继续讨论，再回看这项任务。' })
+  await expect(laterMessage).toBeVisible()
+  await expect.poll(async () => (await readHistory()).turns.at(-1)?.state).toBe('completed')
+  await page.route('**/api/learning/teacher-task-design', route =>
+    route.fulfill({ status: 403, json: { error: 'forbidden' } }), { times: 1 })
+  await taskResults.getByRole('button', { name: '查看任务：ALU 设计' }).click()
+  const taskDetail = taskResults.getByRole('region', { name: 'ALU 设计' })
+  await expect(taskDetail.getByRole('alert')).toHaveText('暂时无法读取该任务。')
+  await taskDetail.getByRole('button', { name: '重试读取' }).click()
+  await expect(taskDetail.getByText('设计并验证算术逻辑单元。')).toBeVisible()
+  await expect(taskDetail.getByText('允许学生向 Agent 提问。')).toBeVisible()
+  const collapseTask = taskResults.getByRole('button', { name: '收起详情：ALU 设计' })
+  await expect(collapseTask).toBeInViewport()
+  expect(await laterMessage.evaluate(element =>
+    !!(document.querySelector('.msg-task-detail')!.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true)
+  const evidence = process.env.XUNJIE_TEACHER_EVIDENCE
+  if (evidence) await page.screenshot({ path: join(evidence, 'teacher-task.png') })
+  await collapseTask.click()
+  await expect(taskDetail).toHaveCount(0)
+  await page.reload()
+  await expect(taskResults.getByRole('button', { name: '加载更多' })).toBeVisible()
 
+  const submit = page.getByRole('button', { name: '发送消息', exact: true })
+  let releaseUpload!: () => void
+  const uploadGate = new Promise<void>(resolve => { releaseUpload = resolve })
+  await page.route('**/agent-sessions/*/materials', async route => {
+    if (route.request().method() === 'POST') await uploadGate
+    await route.continue()
+  })
+  try {
+    await composer(page).fill('请读取这两个附件')
+    await page.locator('.product-agent input[type=file]').setInputFiles([
+      { name: '讲义甲.txt', mimeType: 'text/plain', buffer: Buffer.from('甲：先预测进位。') },
+      { name: '讲义乙.txt', mimeType: 'text/plain', buffer: Buffer.from('乙：观察进位输出。') },
+    ])
+    await expect(page.getByText('讲义甲.txt', { exact: true })).toBeVisible()
+    await expect(submit).toBeDisabled()
+  } finally { releaseUpload() }
+  await expect(submit).toBeEnabled()
+  await composer(page).fill('')
+  await expect(submit).toBeDisabled()
+  await composer(page).fill('请读取这两个附件')
+  const outgoingAttachmentMessage = page.locator('.chat-message.user .bubble').getByText('请读取这两个附件', { exact: true })
+  const sentFiles = page.locator('.chat-message.user').filter({ hasText: '请读取这两个附件' }).getByRole('group', { name: '本条消息的附件' })
+  const expectSentFiles = async () => {
+    await expect(sentFiles.locator('.chat-user-file')).toHaveCount(2)
+    await expect(sentFiles.getByText('讲义甲.txt', { exact: true })).toBeVisible()
+    await expect(sentFiles.getByText('讲义乙.txt', { exact: true })).toBeVisible()
+  }
+  const screenshot = process.env.XUNJIE_TEACHER_UI_SCREENSHOT
+  if (screenshot) await page.screenshot({ path: screenshot })
+  let rejectSend!: () => void
+  const sendGate = new Promise<void>(resolve => { rejectSend = resolve })
+  await page.route('**/agent-sessions/*/inputs', async route => {
+    await sendGate
+    await route.fulfill({ status: 400, json: { error: 'invalid' } })
+  }, { times: 1 })
+  try {
+    await send(page)
+    await expect(outgoingAttachmentMessage).toBeVisible()
+    await expectSentFiles()
+    await expect(composer(page)).toHaveValue('')
+    await expect(page.getByRole('button', { name: '移除附件 讲义甲.txt' })).toHaveCount(0)
+    if (evidence) {
+      await sentFiles.scrollIntoViewIfNeeded()
+      await page.screenshot({ path: join(evidence, 'teacher-attachment.png') })
+    }
+  } finally { rejectSend() }
+  await expect(composer(page)).toHaveValue('请读取这两个附件')
+  await expect(outgoingAttachmentMessage).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '移除附件 讲义甲.txt' })).toBeVisible()
+  const attached = page.waitForRequest(request => request.url().endsWith('/inputs') && request.method() === 'POST')
+  await send(page)
+  expect((await attached).postDataJSON().context.materials).toHaveLength(2)
+  await expect(page.getByRole('button', { name: '移除附件 讲义甲.txt' })).toHaveCount(0)
+  await expect(composer(page)).toHaveValue('')
+  await expect.poll(async () => (await readHistory()).turns.at(-1)?.state, { timeout: 15000 }).toBe('completed')
+  await page.reload()
+  await expectSentFiles()
   const callCount = providerCalls.length
+  const plain = page.waitForRequest(request => request.url().endsWith('/inputs') && request.method() === 'POST', { timeout: 15000 })
   await send(page, '下一条普通消息')
+  expect((await plain).postDataJSON().context.materials).toBeUndefined()
   await expect(page.getByText('普通消息已回复。', { exact: true })).toBeVisible()
+  await expect(page.locator('.chat-message.user').filter({ hasText: '下一条普通消息' })
+    .getByRole('group', { name: '本条消息的附件' })).toHaveCount(0)
   expect(providerCalls.slice(callCount).flat()).not.toContain('skill_load')
 
   // Drop the response after the school commits the input. Reload must query the original receipt.
@@ -272,6 +398,7 @@ test('教师工作台使用未登录时配置的本机模型和本机技能', as
   await expect(page.getByText('刚才的代号是琥珀。', { exact: true })).toHaveCount(0)
   await api(device, 'agent-sessions?courseId=' + forbiddenCourse, undefined,
     { ...teacherHeaders, 'x-xj-agent-contract': '3' }, 403)
+  await api(device, 'teacher-course-query', { courseId: forbiddenCourse, offset: 0, limit: 1 }, teacherHeaders, 403)
   await page.getByRole('button', { name: '切换课程，当前计算机组成' }).click()
   await page.getByRole('menuitemradio', { name: /数字逻辑/ }).click()
   await expect(page.getByText('刚才的代号是琥珀。', { exact: true })).toBeVisible()
@@ -368,4 +495,55 @@ test('跨账号及解绑后共用本机供应商并各自保存模型选择', as
   }, headers)
   await api(device, 'models/checks/' + attemptId + '/dispatch', {}, headers)
   await expect.poll(async () => (await api(device, 'models/checks/' + attemptId, undefined, headers)).body.state).toBe('completed')
+})
+
+test('学生对话发送文本附件后只清空待发送选择，刷新和下一条消息均不重带', async ({ page }) => {
+  const endpoint = device
+  const bound = (await api(endpoint, 'context')).body.account?.key as string | undefined
+  if (bound) await api(endpoint, 'connections/revoke', { connectionId: bound.slice('school:'.length) }, { 'x-xj-space': bound })
+  const selection = (await api(endpoint, 'models/selection', undefined, personalHeaders)).body
+  await api(endpoint, 'models/selection', { requestId: id(), expectedVersion: selection.version,
+    source: { kind: 'personal', owner: 'self', connectionId: modelConfig.connectionId } }, personalHeaders)
+  await page.goto(endpoint + '/?space=personal&view=agent')
+  const input = page.getByRole('textbox', { name: '向 Agent 提问', exact: true })
+  const submit = page.getByRole('button', { name: '发送消息', exact: true })
+  await expect(input).toBeEnabled()
+  await page.locator('.product-agent input[type=file]').setInputFiles({
+    name: '学生笔记.txt', mimeType: 'text/plain', buffer: Buffer.from('学生先预测，再比较结果。'),
+  })
+  await expect(page.getByRole('button', { name: '移除附件 学生笔记.txt' })).toBeVisible()
+  await expect(submit).toBeDisabled()
+  await input.fill('请查看这份学生笔记')
+  await expect(submit).toBeEnabled()
+  const attached = page.waitForRequest(request => request.url().endsWith('/inputs') && request.method() === 'POST')
+  await submit.click()
+  expect((await attached).postDataJSON().context.materials).toHaveLength(1)
+  const studentFiles = page.locator('.chat-message.user').filter({ hasText: '请查看这份学生笔记' }).getByRole('group', { name: '本条消息的附件' })
+  await expect(studentFiles.getByText('学生笔记.txt')).toBeVisible()
+  await expect(page.getByText('确认代号琥珀。', { exact: true })).toBeVisible()
+  await page.reload()
+  await expect(studentFiles.getByText('学生笔记.txt')).toBeVisible()
+  await expect(page.getByRole('button', { name: '移除附件 学生笔记.txt' })).toHaveCount(0)
+  await input.fill('下一条普通消息')
+  const plain = page.waitForRequest(request => request.url().endsWith('/inputs') && request.method() === 'POST')
+  await submit.click()
+  expect((await plain).postDataJSON().context.materials).toEqual([])
+  await expect(page.getByText('普通消息已回复。', { exact: true })).toBeVisible()
+
+  const image = { name: '学生截图.png', mimeType: 'image/png', buffer: await page.screenshot({ clip: { x: 0, y: 0, width: 12, height: 12 } }) }
+  const picker = page.locator('.product-agent input[type=file]')
+  await picker.setInputFiles(image)
+  await expect(page.getByRole('img', { name: '学生截图.png' })).toBeVisible()
+  await input.fill('请查看图片')
+  const imageSent = page.waitForRequest(request => request.url().endsWith('/inputs') && request.method() === 'POST')
+  await submit.click()
+  expect((await imageSent).postDataJSON().context.messageImages).toHaveLength(1)
+  const sentImage = page.locator('.chat-message.user').filter({ hasText: '请查看图片' }).getByRole('img', { name: '学生截图.png' })
+  await expect(sentImage).toBeVisible()
+  await page.reload()
+  await expect(sentImage).toBeVisible()
+  await expect(input).toBeEnabled()
+  await expect(page.getByRole('button', { name: '移除附件 学生截图.png' })).toHaveCount(0)
+  await picker.setInputFiles(image)
+  await expect(page.getByRole('button', { name: '移除附件 学生截图.png' })).toBeVisible()
 })
