@@ -97,7 +97,36 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const [metadata, setMetadata] = useState<AgentSession | null>(null)
   const ownMetadata = directorySession?.sessionId === sessionId ? directorySession : metadata?.sessionId === sessionId ? metadata : null
   const writable = !readOnly && (!sessionId || !!ownMetadata && !ownMetadata.archived && !ownMetadata.deleted)
+  const layoutRef = useRef<HTMLDivElement>(null)
+  const atBottomRef = useRef(false)
+  /** 输入区改成浮层后，聊天区要一直铺到页面底部；用输入区的实际高度给消息流留出同级底距，
+      避免最后一条消息被输入卡盖住，同时让右侧滚动条走完整页高。 */
+  useLayoutEffect(() => {
+    const root = layoutRef.current
+    if (!root) return
+    const composer = root.querySelector<HTMLElement>(':scope > .chat-composer')
+    const scroller = root.querySelector<HTMLElement>('.chat-wrap')
+    if (!composer) return
+    let frame = 0
+    let measured = false
+    const sync = () => {
+      const height = composer.getBoundingClientRect().height
+      if (height <= 0) return
+      const next = `${Math.ceil(height)}px`
+      if (root.style.getPropertyValue('--product-composer-height') === next) return
+      root.style.setProperty('--product-composer-height', next)
+      if (!measured) { measured = true; return }
+      if (!atBottomRef.current || !scroller) return
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => { scroller.scrollTop = scroller.scrollHeight })
+    }
+    sync()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync)
+    observer?.observe(composer)
+    return () => { observer?.disconnect(); cancelAnimationFrame(frame) }
+  }, [])
   const { scroller: scroll, atBottom, onScroll, onJump, backToBottom, pauseFollowing, restore } = useConversationScroll()
+  atBottomRef.current = atBottom
   const sessionRef = useRef(sessionId); sessionRef.current = sessionId
   const rememberScroll = useCallback(() => {
     const element = scroll.current, id = sessionRef.current
@@ -512,7 +541,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const conversationPending = !!teacher && !!sessionId && !controller.conversation && !controller.error
   const directoryLoading = !!directoryPending && !sessionId && pendingMessages.length === 0
   const showSkeleton = !pendingMessages.length && (directoryLoading || conversationPending)
-  return <div className="agent-layout product-conversation product-agent">
+  return <div className="agent-layout product-conversation product-agent" ref={layoutRef}>
     {!teacher && (ownMetadata || firstMessage) && <header className="product-conversation-head"><h1>{ownMetadata?.title ?? firstMessage?.title ?? '新对话'}</h1>{ownMetadata?.archived && <span>已归档</span>}</header>}
     {pendingMessages.length > 0 || directoryLoading
       || sessionId && (!teacher || !controller.conversation || controller.conversation.messages.length > 0 || controller.conversation.turns.length > 0)

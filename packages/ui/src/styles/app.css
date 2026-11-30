@@ -2904,36 +2904,36 @@ h3 {
      释放」判成学生上滑——改写消息后重新生成实测就是这样把跟随掐断、正文停在半路（离底 592）。 */
   overflow-anchor: none;
   padding: 34px 38px 30px;
-  /* 底缘渐隐（2026-10-11）：内容不再被输入框上沿一刀切断，最下 72px 内渐次溶进背景。
+  /* 底缘渐隐（2026-10-11；2026-11-30 由 72px 收到 36px，再收到 14px）：内容不再被输入框上沿一刀切断，只在最下 14px 内快速溶进背景。
      用 mask（alpha 通道）而不是盖一层「背景色 → 透明」的渐变：遮罩只改不透明度，
      浅色 / 深色 / 高对比都同一套值；盖色层一换主题就露馅。遮罩挂在滚动容器自身——
      相对容器盒子固定、不随内容滚动，所以每一行都只在「确实被切在底缘」时才被淡到。
-     曲线：带顶 alpha = 1，往下按 1-u^2.6 衰减（u = 带内深度归一化），停靠点即该函数取值；
-     减速衰减把「糊成灰纱」的一段压到带尾，中段仍是可读行（线性渐变两行一起变灰）。
+     曲线：输入框上沿保留 0.25 的内容不透明度（白色只到 75%，不是实白），
+     向上按 1-(1-u)^4 快速抬到 1（u = 距上沿高度 / 14px）；前 6px 已基本不透明，只有很短的羽化。
      只做底缘：顶缘渐隐会把滚到顶部的首条消息无谓淡掉。 */
   mask-image: linear-gradient(
     to bottom,
-    #000 calc(100% - 72px),
-    rgba(0, 0, 0, 0.996) calc(100% - 63px),
-    rgba(0, 0, 0, 0.973) calc(100% - 54px),
-    rgba(0, 0, 0, 0.922) calc(100% - 45px),
-    rgba(0, 0, 0, 0.835) calc(100% - 36px),
-    rgba(0, 0, 0, 0.705) calc(100% - 27px),
-    rgba(0, 0, 0, 0.527) calc(100% - 18px),
-    rgba(0, 0, 0, 0.293) calc(100% - 9px),
-    transparent 100%
+    #000 calc(100% - 14px),
+    rgba(0, 0, 0, 0.999) calc(100% - 12px),
+    rgba(0, 0, 0, 0.993) calc(100% - 10px),
+    rgba(0, 0, 0, 0.966) calc(100% - 8px),
+    rgba(0, 0, 0, 0.894) calc(100% - 6px),
+    rgba(0, 0, 0, 0.770) calc(100% - 4px),
+    rgba(0, 0, 0, 0.550) calc(100% - 2px),
+    rgba(0, 0, 0, 0.400) calc(100% - 1px),
+    rgba(0, 0, 0, 0.250) 100%
   );
   -webkit-mask-image: linear-gradient(
     to bottom,
-    #000 calc(100% - 72px),
-    rgba(0, 0, 0, 0.996) calc(100% - 63px),
-    rgba(0, 0, 0, 0.973) calc(100% - 54px),
-    rgba(0, 0, 0, 0.922) calc(100% - 45px),
-    rgba(0, 0, 0, 0.835) calc(100% - 36px),
-    rgba(0, 0, 0, 0.705) calc(100% - 27px),
-    rgba(0, 0, 0, 0.527) calc(100% - 18px),
-    rgba(0, 0, 0, 0.293) calc(100% - 9px),
-    transparent 100%
+    #000 calc(100% - 14px),
+    rgba(0, 0, 0, 0.999) calc(100% - 12px),
+    rgba(0, 0, 0, 0.993) calc(100% - 10px),
+    rgba(0, 0, 0, 0.966) calc(100% - 8px),
+    rgba(0, 0, 0, 0.894) calc(100% - 6px),
+    rgba(0, 0, 0, 0.770) calc(100% - 4px),
+    rgba(0, 0, 0, 0.550) calc(100% - 2px),
+    rgba(0, 0, 0, 0.400) calc(100% - 1px),
+    rgba(0, 0, 0, 0.250) 100%
   );
 }
 .chat-inner {
@@ -3283,7 +3283,8 @@ h3 {
   right: 0;
   bottom: 0;
   height: 22px;
-  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--raised) 78%, transparent));
+  /* 透明度从下往上连续收：贴底 80% 白，顶端 0，不再在末尾留一段同透明度的实白平台。 */
+  background: linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--raised) 80%, transparent) 100%);
   opacity: 0;
   pointer-events: none;
   z-index: 2;
@@ -10787,6 +10788,18 @@ button.st-check.checked:hover {
 .agent-layout .prompt-input:has(> .prompt-editor > textarea:focus):not(:has(> .prompt-panel-slot)) {
   border-color: var(--accent);
   box-shadow: var(--panel-shadow), var(--prompt-input-glow, var(--focus-glow));
+}
+/* 教师课程对话输入区：输入卡保持原样，卡外直接透出页面白底，不再铺额外底色。
+   渐隐只留在卡上沿之上。 */
+.agent-layout.product-agent .composer-anchor::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 14px;
+  background: linear-gradient(to top, color-mix(in srgb, var(--raised) 80%, transparent) 0%, transparent 100%);
+  pointer-events: none;
 }
 .student-settings .st-effort-panel {
   margin-top: 16px;
