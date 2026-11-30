@@ -26,6 +26,7 @@ const scopeChoices: SelectChoice[] = [
   { value: 'course', label: '仅限本课程', description: '只回答与本课程材料、任务有关的问题。' },
   { value: 'general', label: '可使用课程外知识', description: '也可以回答课程之外的通用学习问题。' },
 ]
+const questionRuleHelp = '关闭后，学生在本任务中无法向 Agent 提问。'
 const pad2 = (value: number) => String(value).padStart(2, '0')
 const dateTimeText = (value: string) => new Date(value).toLocaleString('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
@@ -440,7 +441,6 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
   const ready = completedCount === checks.length
   const objectiveCount = fields.checklist.filter(item => item.text.trim()).length
   const questionsAllowed = fields.helpPolicy.questions !== 'disabled'
-  const scopeChoice = scopeChoices.find(choice => choice.value === fields.helpPolicy.scope) ?? scopeChoices[0]!
   const settingsChanged = !release || settingsSignature(settings) !== settingsSignature(release.settings)
   const selectedStudentsValid = settings.scope !== 'selected' || !!roster && !rosterError
     && !!settings.studentIds?.length
@@ -633,7 +633,9 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
           <div className="t-rule-row">
             <div className="t-rule-copy">
               <span className="t-rule-title">允许学生提问</span>
-              <small>关闭后，学生在本任务中无法向 Agent 提问。</small>
+              <span className="t-tip" tabIndex={0} aria-label={questionRuleHelp} data-tip={questionRuleHelp}>
+                <Icon name="info-circle" size={16} />
+              </span>
             </div>
             <div className="t-rule-control">
               <span className="t-rule-state">{questionsAllowed ? '允许' : '关闭'}</span>
@@ -646,11 +648,9 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
             <div className="t-field">
               <span className="t-field-heading">提问范围</span>
               <SelectField label="提问范围" value={fields.helpPolicy.scope} options={scopeChoices}
-                aria-describedby={`t-scope-hint-${designKey}`}
                 onChange={value => updateDraft({
                   helpPolicy: { ...fields.helpPolicy, scope: value === 'general' ? 'general' : 'course' },
                 })} />
-              <p className="t-field-hint" id={`t-scope-hint-${designKey}`}>{scopeChoice.description}</p>
             </div>
             <label className="t-field"><span className="t-field-heading">补充规则</span>
               <textarea rows={3} maxLength={2000} value={fields.helpPolicy.note ?? ''} placeholder="例如：先让学生说清思路，再给出提示。"

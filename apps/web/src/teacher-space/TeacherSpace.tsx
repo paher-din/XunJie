@@ -1366,7 +1366,7 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
                   <span className="t-revision-check-box" aria-hidden="true">{revisionChecked && <Icon name="check" size={12} />}</span>
                   <span>允许修订</span>
                 </label>
-                <span className="t-feedback-tip" tabIndex={0} aria-label={revisionHelp} data-tip={revisionHelp}>
+                <span className="t-tip" tabIndex={0} aria-label={revisionHelp} data-tip={revisionHelp}>
                   <Icon name="info-circle" size={16} />
                 </span>
               </div>

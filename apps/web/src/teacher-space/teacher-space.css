@@ -3553,7 +3553,7 @@ small.t-pulse-counts {
 .t-revision-control.is-checked {
   border-style: solid;
 }
-.t-revision-control .t-feedback-tip {
+.t-revision-control .t-tip {
   margin-left: -2px;
 }
 .t-revision-check {
@@ -3604,7 +3604,7 @@ small.t-pulse-counts {
 .t-feedback-sheet.is-locked .t-revision-check {
   cursor: default;
 }
-.t-feedback-tip {
+.t-tip {
   position: relative;
   display: grid;
   width: 24px;
@@ -3615,11 +3615,11 @@ small.t-pulse-counts {
   color: var(--muted);
   cursor: help;
 }
-.t-feedback-tip:focus-visible {
+.t-tip:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
-.t-feedback-tip::after {
+.t-tip::after {
   content: attr(data-tip);
   position: absolute;
   right: -4px;
@@ -3645,8 +3645,8 @@ small.t-pulse-counts {
     opacity 150ms var(--ease-s),
     transform 240ms var(--ease-b);
 }
-.t-feedback-tip:hover::after,
-.t-feedback-tip:focus-visible::after {
+.t-tip:hover::after,
+.t-tip:focus-visible::after {
   opacity: 1;
   transform: none;
 }
@@ -3778,7 +3778,7 @@ small.t-pulse-counts {
   .t-revision-check-box,
   .t-send-label-idle,
   .t-send-label-done,
-  .t-feedback-tip {
+  .t-tip {
     transition: none;
   }
   .t-feedback-status,
@@ -4746,11 +4746,6 @@ small.t-pulse-counts {
   outline: 0;
   box-shadow: var(--focus-glow);
 }
-.t-field-hint {
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
-}
 .t-rule-row {
   display: flex;
   align-items: center;
@@ -4758,10 +4753,11 @@ small.t-pulse-counts {
   gap: 24px;
   min-height: 40px;
 }
+/* 名称与 ⓘ 同行：说明收进提示，不再占第二行；图标盒自带 4px 留白，
+   名称和圆圈之间不再另加间距。 */
 .t-rule-copy {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
   min-width: 0;
 }
 .t-rule-title {
@@ -4769,10 +4765,19 @@ small.t-pulse-counts {
   font-size: 13px;
   font-weight: 500;
 }
-.t-rule-copy small {
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
+/* 气泡在图标右侧展开：这一行上边紧贴分区标题、下边跟着提问范围，
+   上下都会压住别的文字，右侧是唯一的空白带。 */
+.t-rule-copy .t-tip::after {
+  top: 4px;
+  right: auto;
+  bottom: auto;
+  left: calc(100% + 2px);
+  transform: translateX(-4px) scale(0.96);
+  transform-origin: left top;
+}
+.t-rule-copy .t-tip:hover::after,
+.t-rule-copy .t-tip:focus-visible::after {
+  transform: none;
 }
 .t-rule-control {
   display: flex;
