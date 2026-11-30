@@ -15,7 +15,7 @@ import { DraftMaterials } from './DraftMaterials'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
 
 type DesignFilter = 'all' | 'published' | 'draft'
-type DesignCheck = { id: 'title' | 'summary' | 'requirements'; label: string; done: boolean }
+type DesignCheck = { id: 'title' | 'summary' | 'requirements'; label: string; short: string; done: boolean }
 type TaskEntry = {
   id: string; kind: 'published' | 'draft'
   title: string; summary: string; updatedAt: string
@@ -312,44 +312,25 @@ function TaskFacts({ entry }: { entry: TaskEntry }) {
   </div>
 }
 
+/** 与 Solar Linear 同一几何：24 画布、r=10、1.5 笔触；勾随状态在同一圆环内画入。 */
+function ReadinessMark({ done }: { done: boolean }) {
+  return <svg className={`t-readiness-mark${done ? ' is-done' : ''}`} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+    <circle cx="12" cy="12" r="10" />
+    <path className="t-readiness-tick" d="M8.5 12.5L10.5 14.5L15.5 9.5" />
+  </svg>
+}
+
 function DesignChecklist({ checks, onSelect }: { checks: DesignCheck[]; onSelect?: (id: DesignCheck['id']) => void }) {
-  return <ul className="t-design-checklist">{checks.map(check => {
-    const content = <><Icon name={check.done ? 'check-circle' : 'info-circle'} size={15} /><span>{check.label}</span><small>{check.done ? '已完成' : '待完善'}</small></>
+  return <ul className={`t-design-checklist${onSelect ? ' is-actionable' : ''}`}>{checks.map(check => {
+    const content = <>
+      <ReadinessMark done={check.done} />
+      <span className="t-check-label">{onSelect ? check.short : check.label}</span>
+      <span className="t-check-state">{check.done ? '已完成' : onSelect ? '去填写' : '待完善'}</span>
+      {onSelect && <span className="t-check-arrow" aria-hidden="true"><Icon name="alt-arrow-right" size={13} /></span>}
+    </>
     return <li key={check.id} className={check.done ? 'is-done' : ''}>{onSelect
       ? <button type="button" onClick={() => onSelect(check.id)}>{content}</button> : <div>{content}</div>}</li>
   })}</ul>
-}
-
-type SubmissionReceipt = { submissionId: string; releaseId: string; studentName: string; receivedAt: string; late: boolean }
-
-function SubmissionReceipts({ client, task, releaseId }: {
-  client: TaskDesignClient; task: TeacherCourse['tasks'][number] | undefined; releaseId: string
-}) {
-  const [receipts, setReceipts] = useState<SubmissionReceipt[] | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(false)
-  const load = async () => {
-    if (busy) return
-    setBusy(true); setError(false)
-    try {
-      setReceipts((await client.request<{ receipts: SubmissionReceipt[] }>({ action: 'submissionReceipts', releaseId })).receipts)
-    } catch { setError(true) }
-    finally { setBusy(false) }
-  }
-  return <details className="t-design-receipts" onToggle={event => { if (event.currentTarget.open) void load() }}>
-    <summary>提交回执</summary>
-    {busy && <p role="status">正在读取提交回执…</p>}
-    {error && <p role="alert">提交回执暂时无法读取。 <Button variant="outline" onClick={() => void load()}>重试</Button></p>}
-    {receipts?.length ? <ul>{receipts.map(item => {
-      const publishedAt = task?.releases.find(release => release.releaseId === item.releaseId)?.publishedAt
-      const version = item.releaseId === releaseId ? '当前版本' : publishedAt
-        ? `${new Date(publishedAt).toLocaleString('zh-CN')} 发布` : '更新前版本'
-      return <li key={item.submissionId}><strong>{item.studentName}</strong><br />
-        <time dateTime={item.receivedAt}>{new Date(item.receivedAt).toLocaleString('zh-CN')}</time>
-        <small>{version}{item.late ? ' · 迟交' : ''}</small>
-      </li>
-    })}</ul> : !busy && !error && receipts && <p>暂无提交回执。</p>}
-  </details>
 }
 
 type PublishMode = 'details' | 'publish' | 'settings'
@@ -395,11 +376,10 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
   const dirty = signature(fields) !== savedSignature
   const locked = busy || uploadBusy || !!readOnly
   const designKey = draft?.draftId ?? release?.taskId ?? 'new'
-  const baseReleaseId = draft?.baseReleaseId ?? release?.releaseId
   const checks: DesignCheck[] = [
-    { id: 'title', label: '填写任务标题', done: !!fields.title.trim() },
-    { id: 'summary', label: '填写任务内容', done: !!fields.summary.trim() },
-    { id: 'requirements', label: '填写任务要求', done: !!fields.requirements.trim() },
+    { id: 'title', label: '填写任务标题', short: '任务标题', done: !!fields.title.trim() },
+    { id: 'summary', label: '填写任务内容', short: '任务内容', done: !!fields.summary.trim() },
+    { id: 'requirements', label: '填写任务要求', short: '任务要求', done: !!fields.requirements.trim() },
   ]
   const completedCount = checks.filter(check => check.done).length
   const ready = completedCount === checks.length
@@ -615,14 +595,34 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
         </section>
       </fieldset>
       <aside className="t-designer-rail" aria-label="任务发布信息">
-        <section className="t-readiness"><header><h3>发布准备</h3><span>{completedCount} / {checks.length}</span></header>
-          <DesignChecklist checks={checks} onSelect={focusCheck} />
+        <section className={`t-readiness${ready ? ' is-ready' : ''}`} aria-labelledby={`t-readiness-title-${designKey}`}>
+          <header>
+            <h3 id={`t-readiness-title-${designKey}`}>发布准备</h3>
+            <span className="t-readiness-count" aria-hidden="true"><strong key={completedCount}>{completedCount}</strong><span> / {checks.length}</span></span>
+          </header>
+          <div className="t-readiness-meter" aria-hidden="true">
+            {checks.map((check, index) => <span key={check.id} className={index < completedCount ? 'is-on' : ''} />)}
+          </div>
+          <span className="t-sr-only" role="status">已完成 {completedCount} 项，共 {checks.length} 项</span>
+          <DesignChecklist checks={checks} onSelect={readOnly ? undefined : focusCheck} />
+          {ready
+            ? readOnly
+              ? <p className="t-readiness-hint">内容已就绪</p>
+              : <button type="button" className="t-readiness-go" disabled={locked} onClick={openPublish}>
+                {release ? differsFromPublished ? '预览并更新' : '查看发布详情' : '预览并发布'}
+                <Icon name="alt-arrow-right" size={12} />
+              </button>
+            : <p className="t-readiness-hint">{readOnly ? '内容尚未完整' : completedCount === 0
+              ? '完成后即可发布' : `还差${checks.filter(check => !check.done).map(check => `「${check.short}」`).join('')}`}</p>}
         </section>
-        <dl className="t-design-facts"><div><dt>所属课程</dt><dd>{course.name}</dd></div>
-          <div><dt>发放范围</dt><dd>{release ? release.settings.scope === 'selected'
-            ? `指定学生 · ${release.settings.studentIds?.length ?? 0} 人` : '本课程全部学生' : '发布时选择'}</dd></div></dl>
-        {baseReleaseId && <SubmissionReceipts client={client} releaseId={baseReleaseId}
-          task={course.tasks.find(task => task.taskId === (draft?.taskId ?? release?.taskId))} />}
+        <dl className="t-design-facts">
+          <div><dt>所属课程</dt><dd>{course.name}</dd></div>
+          <div><dt>发放范围</dt><dd className={release ? undefined : 'is-pending'}>{release
+            ? release.settings.scope === 'selected' ? `指定学生 · ${release.settings.studentIds?.length ?? 0} 人` : '本课程全部学生'
+            : '发布时选择'}</dd></div>
+          {release && <div><dt>发布于</dt><dd><time dateTime={release.publishedAt}>{publishedText(release.publishedAt)}</time></dd></div>}
+          {release && <div><dt>截止时间</dt><dd>{release.settings.deadlineAt ? dateTimeText(release.settings.deadlineAt) : '不设截止时间'}</dd></div>}
+        </dl>
       </aside>
     </div>
     <Dialog.Root open={publishOpen} onOpenChange={open => { if (!busy) setPublishOpen(open) }}>
