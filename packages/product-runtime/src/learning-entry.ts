@@ -516,7 +516,8 @@ export async function createProductLearningApplication(context: {
         return;
       }
       if (!await courses.courseInSchool(identity, courseId)) throw new StorageError('forbidden');
-      if (!(await teacherCourseGrants(root, identity)).has(courseId)) throw new StorageError('forbidden');
+      if (!await courses.teacherPublications.teaches(identity, courseId)
+        && !(await teacherCourseGrants(root, identity)).has(courseId)) throw new StorageError('forbidden');
     }
     const localDirectory = data ? createAgentSessions(data.storage, { authorize: authorizeSessionIdentity,
       openActivity: workspaceOpen, resolveOwner: resolveSessionOwner, authorizeTeacherCourse }) : undefined;
@@ -675,7 +676,20 @@ export async function createProductLearningApplication(context: {
         if (session.scenario !== 'teacher-assistant' || session.courseId !== courseId) throw new StorageError('forbidden');
         await verifyTeacherAttachment(session, attachment);
       };
-      if (!isBoundTeacher(identity)) return courses.teacherDesign(identity, courseId, command, verify);
+      if (!isBoundTeacher(identity)) {
+        if (command.action === 'submissionReceipts') {
+          if (!learning) throw new StorageError('unavailable');
+          const release = await courses.teacherPublished(identity, courseId, async () => {}).release(command.releaseId);
+          const settings = await courses.teacherPublications.settings(release.releaseId);
+          if (!settings) return { receipts: [] };
+          if (settings.teacherId !== identity.principalId) throw new StorageError('forbidden');
+          const receipts = await learning.schoolDeliveries.teacherTaskReceipts(identity, courseId, release.taskId);
+          const names = await courses.teacherPublications.names(identity, [...new Set(receipts.map(item => item.scope.principalId))]);
+          return { receipts: receipts.map(item => ({ submissionId: item.submissionId, releaseId: item.course.releaseId,
+            studentName: names.get(item.scope.principalId) ?? '学生', receivedAt: item.receivedAt, late: item.late ?? false })) };
+        }
+        return courses.teacherDesign(identity, courseId, command, verify);
+      }
       const evidence = command.action === 'propose' ? command.proposal.evidence : command.action === 'recordConflict' ? command.evidence
         : command.action === 'adopt' ? teacherDesignProposalSchema.parse(await connectedSchool().teacherDesign(identity, courseId,
           { action: 'proposal', proposalId: command.proposalId })).proposal.evidence : [];
@@ -1403,7 +1417,9 @@ export async function createProductLearningApplication(context: {
         async teacherCatalog(identity) {
           const catalog = await courses.listCourses(identity, true);
           const granted = await teacherCourseGrants(root, identity);
-          return { courses: catalog.courses.filter(course => granted.has(course.courseId)) };
+          const allowed = await Promise.all(catalog.courses.map(async course =>
+            granted.has(course.courseId) || await courses.teacherPublications.teaches(identity, course.courseId)));
+          return { courses: catalog.courses.filter((_, index) => allowed[index]) };
         },
         async teacherCourseQuery(identity, courseId, query, offset, limit) {
           await authorizeTeacherCourseAuthority(identity, courseId);

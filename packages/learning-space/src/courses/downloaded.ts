@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { StorageError } from '@xunjie/storage';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
-import { courseReleaseSchema, courseMaterialContentSchema, courseReferenceTextSourceSchema,
+import { courseReleaseSchema, courseMaterialContentSchema, courseMaterialPartSchema, courseReferenceTextSourceSchema,
   courseReferenceVerificationSchema, courseComponentReferenceVerificationSchema } from '@xunjie/contracts/courses';
 import type { CourseBindingAuthority } from '@xunjie/contracts/courses';
 import { componentBundleSchema, componentAlgorithmBundleSchema } from '@xunjie/contracts/components';
@@ -33,6 +33,21 @@ export function createDownloadedCourses(copies: {
     const fixed = await release(identity, releaseId);
     const material = fixed.materials.find(item => item.materialId === materialId);
     if (!material) throw new StorageError('forbidden');
+    if (material.chunked) {
+      const { chunked: _chunked, ...metadata } = material;
+      const chunks: Buffer[] = [];
+      for (let offset = 0; offset < material.byteLength;) {
+        const part = courseMaterialPartSchema.parse(await read(identity, `releases/${releaseId}/materials/${materialId}/parts/${offset}`));
+        const bytes = Buffer.from(part.contentBase64, 'base64');
+        if (part.offset !== offset || !bytes.length || bytes.toString('base64') !== part.contentBase64
+          || offset + bytes.length > material.byteLength) throw new StorageError('corrupt');
+        chunks.push(bytes);
+        offset += bytes.length;
+      }
+      const bytes = Buffer.concat(chunks);
+      if (createHash('sha256').update(bytes).digest('hex') !== material.sha256) throw new StorageError('corrupt');
+      return { ...metadata, contentBase64: bytes.toString('base64') };
+    }
     const content = courseMaterialContentSchema.parse(await read(identity, `releases/${releaseId}/materials/${materialId}`));
     if (content.materialId !== material.materialId || content.mediaType !== material.mediaType
       || content.sha256 !== material.sha256 || content.byteLength !== material.byteLength)

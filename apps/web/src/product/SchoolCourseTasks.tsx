@@ -5,6 +5,8 @@ import { toast } from '@xunjie/ui/feedback'
 import { ConfirmationDialog } from '@xunjie/ui/foundation'
 import { ActivityCardMenu, HomeStatus, HomeTaskCard, LearningCardGrid, TaskToolbar } from '@xunjie/ui/home'
 import { formatDeadline, progressPercent } from '../lib/tasks'
+import { courseChecklist } from './course-content'
+import type { SchoolNotice } from './SchoolNotifications'
 
 const taskFilters = ['全部', '进行中', '未开始', '已提交', '已关闭'] as const
 type TaskStatus = Exclude<(typeof taskFilters)[number], '全部'>
@@ -57,7 +59,7 @@ export function courseReleaseDate(value: string) {
 
 export function courseTaskProgress(total: number, completedObjectives?: readonly number[]) {
   if (!total) return
-  const completed = completedObjectives?.length ?? 0
+  const completed = [...new Set(completedObjectives)].filter(index => Number.isInteger(index) && index >= 0 && index < total).length
   return {
     label: `任务进度 · 已勾选 ${completed}/${total} 项`,
     percent: progressPercent({ stepsDone: completed, stepsTotal: total }),
@@ -65,7 +67,8 @@ export function courseTaskProgress(total: number, completedObjectives?: readonly
   }
 }
 
-export function SchoolCourseTasks({ course, activities, busy, readSubmission, onOpen, onOpenActivity, onStatus }: {
+export function SchoolCourseTasks({ course, activities, busy, readSubmission, onOpen, onOpenActivity, onStatus, notices = [] }: {
+  notices?: SchoolNotice[]
   course: Course
   activities: LearningActivity[] | null
   busy: boolean
@@ -85,7 +88,7 @@ export function SchoolCourseTasks({ course, activities, busy, readSubmission, on
   const term = query.trim().toLocaleLowerCase()
   const rows = useMemo(() => course.tasks.map(task => {
     const entry = courseTaskEntry(activities, course.courseId, task.taskId, task.releases.map(release => release.releaseId))
-    const release = task.releases.find(item => item.releaseId === entry.activity?.course?.releaseId) ?? task.releases[0]
+    const release = task.releases[0]
     return { task, entry, release }
   }), [activities, course])
   const [submissions, setSubmissions] = useState<{ rows: typeof rows; values: Record<string, boolean> }>()
@@ -140,6 +143,10 @@ export function SchoolCourseTasks({ course, activities, busy, readSubmission, on
     {tasks.length === 0 ? <HomeStatus kind="empty" message={course.tasks.length === 0 ? '此课程暂无已发布的任务。' : '此课程没有匹配的任务'} searchIcon />
       : <LearningCardGrid>{tasks.map(({ task, entry, release, submitted, due, status }) => {
         const activity = entry.activity
+        const previousRelease = !!activity?.course && release?.releaseId !== activity.course.releaseId
+        const updated = previousRelease || notices.some(notice => notice.courseId === course.courseId && notice.taskId === task.taskId
+          && notice.releaseId === release?.releaseId && notice.kind === 'updated')
+        const progressContent = activity?.course?.releaseId === release?.releaseId ? activity.course : release
         return <HomeTaskCard key={task.taskId} title={task.title} goal={task.summary || release?.objectives[0]} status={release ? status : undefined}
           activityId={activity?.activityId}
           opensDialog={!!release} disabled={!release || busy}
@@ -149,9 +156,9 @@ export function SchoolCourseTasks({ course, activities, busy, readSubmission, on
               else { confirmTrigger.current = trigger; setStatusError(''); setClosing(activity) }
             }} />}
           overdue={submitted === false && due < now}
-          progress={release && entry.status ? courseTaskProgress(release.objectives.length, entry.activity?.completedObjectives) : undefined}
-          footer={release?.deadlineAt ? <time dateTime={release.deadlineAt}>截止 {formatDeadline(release.deadlineAt)}</time>
-            : release ? '无截止时间' : undefined}
+          progress={progressContent && entry.status && !previousRelease ? courseTaskProgress(courseChecklist(progressContent).length, entry.activity?.completedObjectives) : undefined}
+          footer={<>{updated && <span className="course-update-label">任务已更新 · </span>}{release?.deadlineAt ? <time dateTime={release.deadlineAt}>截止 {formatDeadline(release.deadlineAt)}</time>
+            : release ? '无截止时间' : undefined}</>}
           action={release ? entry.action : '尚未发布'} onOpen={() => {
             if (release) onOpen({ courseId: course.courseId, courseName: course.name, task, releaseId: release.releaseId })
           }} />

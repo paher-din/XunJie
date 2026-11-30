@@ -1,3 +1,4 @@
+import { allowRegistrationUpdate, courseHistoryMigration, replaceCourse, sameTask } from './course-upgrades.js';
 import { createTeachingArtifacts, teachingArtifactMigration, validateTeachingArtifacts, type ArtifactAdoptionGuard } from './teaching-artifacts.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { studyCopyMigration, createStudyCopies, validateStudyCopies } from './study-copies.js';
@@ -20,7 +21,7 @@ import type { CreateActivity, LearningActivity, CourseActivityResult } from '@xu
 import { teachingDependencyCallSchema } from '@xunjie/contracts/teaching-agent';
 import { isTeachingDependencyRead } from './dependency-semantics.js';
 import { createCourseActivitySchema, courseActivityBindingSchema } from '@xunjie/contracts/courses';
-import type { CourseBindingAuthority } from '@xunjie/contracts/courses';
+import type { CourseActivityBinding, CourseBindingAuthority } from '@xunjie/contracts/courses';
 import type { SpaceIdentity, SpaceAuthority } from '@xunjie/contracts/spaces';
 import { createWorks, workMigration, validateWorks } from './works.js';
 import { createPdfMaterials, pdfMaterialMigration, validatePdfMaterials } from './pdf-materials.js';
@@ -61,7 +62,7 @@ export const learningMigrations: readonly Migration[] = [{ version: 1, name: 'co
 executionActionTextMigration, channelExecutionMigration, nativeChannelTargetMigration, nativeChannelObservationMigration,
 nativeChannelCancellationMigration, nativeChannelCleanupMigration, channelCheckpointMigration, agentExecutionMigration, activityAgentRouteMigration,
 { version: 19, name: 'learning-owner-agent-chunk-channel', sql: chunkChannelMigrationSql }, agentExecutionOriginMigration, agentPreferenceMigration, agentExecutionAuthorityMigration, pdfMaterialMigration, personalMaterialMigration, teachingArtifactMigration, conversationArchiveMigration, conversationHistoryMigration, executionRecordMigration, studyCopyMigration, schoolDeliveryMigration,
-agentSessionMigration, sessionMaterialMigration, personalProjectMigration, learningSkillsMigration];
+agentSessionMigration, sessionMaterialMigration, personalProjectMigration, learningSkillsMigration, courseHistoryMigration];
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const scope = (identity: SpaceIdentity) => [identity.environmentId, identity.spaceId, identity.principalId];
 const fail = (code: 'missing' | 'forbidden' | 'identity-conflict' | 'invalid'): never => { throw new StorageError(code); };
@@ -133,7 +134,9 @@ export async function validateLearningData(storage: OwnedStorage) {
 }
 
 /** Only this module writes activities. Authority supplies a narrow, current member binding. */
-export function createLearningData(storage: OwnedStorage, authority: SpaceAuthority, courses?: CourseBindingAuthority,
+export function createLearningData(storage: OwnedStorage, authority: SpaceAuthority, courses?: CourseBindingAuthority & {
+    latestEligibleRelease?(identity: SpaceIdentity, binding: CourseActivityBinding): Promise<string | null>;
+  },
   actions: ActionIntentOptions = {}, native?: NativeSessionHostOptions, channel?: ReturnType<typeof createNativeChannel>,
   assertArtifactAdoption?: ArtifactAdoptionGuard) {
   async function access(identity: SpaceIdentity) {
@@ -147,14 +150,41 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
     if (!courseAuthority) return fail('forbidden');
     await courseAuthority.authorize(identity, activity.course);
   }
-  async function open(identity: SpaceIdentity, activityId: string): Promise<LearningActivity> {
-    await access(identity); z.uuid().parse(activityId);
-    const { rows: [row] } = await storage.read(`SELECT body FROM activities
-      WHERE space_environment_id=$1 AND space_id=$2 AND principal_id=$3 AND id=$4`, [...scope(identity), activityId]);
-    if (!row) return fail('missing');
-    const activity = activitySchema.parse(row.body);
+  async function currentCourse(identity: SpaceIdentity, activity: LearningActivity) {
+    const previous = activity.course;
+    if (previous && !activity.purpose && courses?.latestEligibleRelease) {
+      const releaseId = await courses.latestEligibleRelease(identity, previous);
+      if (releaseId && releaseId !== previous.releaseId) {
+        const { target, activityId } = activity;
+        const requestId = operationId(`upgrade:${activityId}:${previous.releaseId}:${releaseId}`);
+        const associationId = operationId(`course-association:${requestId}`);
+        const inputDigest = fingerprint({ identity, target, activityId, releaseId });
+        const prepared = await courses.prepare({ associationId, requestId, identity, target, activityId, releaseId, inputDigest });
+        if (!prepared.binding || prepared.binding.associationId !== associationId || prepared.binding.releaseId !== releaseId
+          || !sameTask(previous, prepared.binding)) return fail('identity-conflict');
+        const confirmed = await courses.confirm({ associationId, requestId, inputDigest });
+        const next = confirmed.binding;
+        if (confirmed.state !== 'accepted' || !next || next.associationId !== associationId || next.releaseId !== releaseId
+          || !sameTask(previous, next)) return fail('forbidden');
+        await courses.authorize(identity, next);
+        await storage.request({ requestId: `course-upgrade:${requestId}`, fingerprint: inputDigest }, async tx => {
+          const { rows: [row] } = await tx.query('SELECT body FROM activities WHERE id=$1 FOR UPDATE', [activityId]);
+          if (!row) return fail('missing');
+          const locked = activitySchema.parse(row.body);
+          if (locked.course?.releaseId === previous.releaseId) {
+            await allowRegistrationUpdate(tx, locked);
+            await replaceCourse(tx, locked, next);
+          }
+          return null;
+        });
+        activity = await readForInspection(identity, activityId);
+      }
+    }
     await courseAuthorize(identity, activity);
     return activity;
+  }
+  async function open(identity: SpaceIdentity, activityId: string): Promise<LearningActivity> {
+    return currentCourse(identity, await readForInspection(identity, activityId));
   }
   /**
    * Host-only fixed activity metadata for a controlled inspection authorization decision. It does
@@ -177,7 +207,7 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
       const activity = activitySchema.parse(row.body);
       if (activity.purpose === 'preview') continue;
       if (!activity.course) { visible.push(activity); continue; }
-      try { await courseAuthorize(identity, activity); visible.push(activity); }
+      try { visible.push(await currentCourse(identity, activity)); }
       catch (error) {
         // Revoked eligibility hides the course projection. A lost or corrupt version still
         // appears in the owner's own list; opening it reports the missing/corrupt basis.
@@ -281,11 +311,7 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
       WHERE request_id=$1 AND space_environment_id=$2 AND space_id=$3 AND principal_id=$4`, [requestId, ...scope(identity)]);
     if (!row) return null;
     const result = requestResult(row);
-    if (result.state === 'accepted' && row.binding) {
-      const courseAuthority = courses;
-      if (!courseAuthority) return fail('forbidden');
-      await courseAuthority.authorize(identity, courseActivityBindingSchema.parse(row.binding));
-    }
+    if (result.activity) return { ...result, activity: await open(identity, result.activity.activityId) };
     return result;
   }
   async function receipt(identity: SpaceIdentity, requestId: string): Promise<LearningActivity | null> {
@@ -329,7 +355,7 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
     const before = await open(identity, input.activityId);
     const course = before.course;
     if (!course || before.purpose === 'preview') return fail('forbidden');
-    if (input.objectiveIndex >= course.objectives.length) return fail('invalid');
+    if (input.objectiveIndex >= (course.checklist ?? course.objectives).length) return fail('invalid');
     await storage.request({ requestId: input.requestId, fingerprint: fingerprint({ identity, input }) }, async tx => {
       const { rows: [row] } = await tx.query(`SELECT body FROM activities WHERE space_environment_id=$1
         AND space_id=$2 AND principal_id=$3 AND id=$4 FOR UPDATE`, [...scope(identity), input.activityId]);

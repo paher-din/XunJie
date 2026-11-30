@@ -1,3 +1,4 @@
+import { historicalCourse } from './course-upgrades.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { StorageError, type Migration, type OwnedStorage, type OwnedTransaction } from '@xunjie/storage';
@@ -94,13 +95,18 @@ async function guardActivity(storage: OwnedStorage, tx: OwnedTransaction, expect
   assertActivity(storage, actual, expected.identity, expected.activityId);
   if (actual.status !== 'open' || !same(courseOf(actual), courseOf(expected))) fail('forbidden');
 }
+async function checkCourse(storage: OwnedStorage, activity: LearningActivity, course: SchoolSubmission['course']) {
+  return historicalCourse(storage, activity, binding => binding.releaseId === course.releaseId
+    && binding.contentDigest === course.contentDigest && binding.courseId === course.courseId && binding.taskId === course.taskId);
+}
 async function projectAcquisition(storage: OwnedStorage, row: Record<string, unknown>, activity: LearningActivity) {
   try {
     const fixed = schoolAcquisitionReceiptSchema.parse(row.body);
     const input = { requestId: fixed.requestId, releaseId: fixed.course.releaseId, contentDigest: fixed.course.contentDigest };
+    await checkCourse(storage, activity, fixed.course);
     const original = await storage.receipt(fixed.requestId, fingerprint('acquire', activity, input));
     if (row.request_id !== fixed.requestId || row.activity_id !== activity.activityId
-      || !same(fixed.scope, scopeOf(activity)) || !same(fixed.course, courseOf(activity))
+      || !same(fixed.scope, scopeOf(activity))
       || !original || !same(original.result, fixed)) fail('corrupt');
     return fixed;
   } catch { return fail('corrupt'); }
@@ -109,9 +115,10 @@ async function projectSubmission(storage: OwnedStorage, row: Record<string, unkn
   try {
     const fixed = schoolSubmissionSchema.parse(row.body), input = schoolSubmissionInputSchema.parse(submissionInput(fixed));
     const { requestId: _requestId, ...content } = input;
+    await checkCourse(storage, activity, fixed.course);
     const original = await storage.receipt(fixed.requestId, fingerprint('submit', activity, input));
     if (row.submission_id !== fixed.submissionId || row.request_id !== fixed.requestId || row.activity_id !== activity.activityId
-      || !same(fixed.scope, scopeOf(activity)) || !same(fixed.course, courseOf(activity)) || fixed.contentDigest !== hash(content)
+      || !same(fixed.scope, scopeOf(activity)) || fixed.contentDigest !== hash(content)
       || !original || !same(original.result, submissionReceipt(fixed))) fail('corrupt');
     for (const value of originals(input)) await verifyOriginal(storage, activity.activityId, input.requestId, value, true);
     return fixed;
@@ -135,12 +142,12 @@ export function createSchoolDeliveries(storage: OwnedStorage, options: {
   }
   async function acquire(identity: SpaceIdentity, activityId: string, value: SchoolAcquisitionInput): Promise<SchoolAcquisitionReceipt> {
     const current = await activity(identity, activityId, true), input = schoolAcquisitionInputSchema.parse(value), course = courseOf(current);
-    if (input.releaseId !== course.releaseId || input.contentDigest !== course.contentDigest) fail('identity-conflict');
     const fp = fingerprint('acquire', current, input);
     if (await storage.receipt(input.requestId, fp)) {
       const found = await acquisitionReceipt(identity, activityId, input.requestId);
       return found ?? fail('identity-conflict');
     }
+    if (input.releaseId !== course.releaseId || input.contentDigest !== course.contentDigest) fail('identity-conflict');
     const saved = await storage.request({ requestId: input.requestId, fingerprint: fp }, async tx => {
       await activity(identity, activityId, true); await guardActivity(storage, tx, current);
       const result = schoolAcquisitionReceiptSchema.parse({ version: 1, state: 'accepted', requestId: input.requestId,
@@ -158,11 +165,14 @@ export function createSchoolDeliveries(storage: OwnedStorage, options: {
   async function submit(identity: SpaceIdentity, activityId: string, value: SchoolSubmissionInput): Promise<SchoolSubmissionReceipt> {
     // Authorization precedes even the idempotency lookup: an old receipt is not an access grant.
     const current = await activity(identity, activityId, true), input = schoolSubmissionInputSchema.parse(value);
-    const fp = fingerprint('submit', current, input);
+    const { releaseId, ...originalInput } = input;
+    const fp = fingerprint('submit', current, originalInput);
     if (await storage.receipt(input.requestId, fp)) {
       const found = await receipt(identity, activityId, input.requestId);
+      if (releaseId && found?.course.releaseId !== releaseId) fail('identity-conflict');
       return found ?? fail('identity-conflict');
     }
+    if (releaseId && current.course!.releaseId !== releaseId) fail('identity-conflict');
     const resources = originals(input);
     for (const resource of resources) {
       await storage.stageResource({ uploadId: resourceId(input.requestId, resource.key), scope: resourceScope(activityId, input.requestId),
@@ -172,10 +182,12 @@ export function createSchoolDeliveries(storage: OwnedStorage, options: {
     const saved = await storage.request({ requestId: input.requestId, fingerprint: fp }, async tx => {
       await activity(identity, activityId, true); await guardActivity(storage, tx, current);
       for (const resource of resources) await tx.reference(pin(input.requestId, resource.key), resourceId(input.requestId, resource.key));
-      const { requestId: _requestId, ...content } = input;
+      const { requestId: _requestId, ...content } = originalInput;
+      const receivedAt = new Date().toISOString();
+      const deadlineAt = current.course!.deadlineAt;
       const fixed = schoolSubmissionSchema.parse({ version: 1, state: 'accepted', requestId: input.requestId,
         submissionId: resourceId(input.requestId, 'submission'), scope: scopeOf(current), course: courseOf(current),
-        receivedAt: new Date().toISOString(), contentDigest: hash(content), ...content });
+        receivedAt, late: !!deadlineAt && Date.parse(receivedAt) > Date.parse(deadlineAt), contentDigest: hash(content), ...content });
       await tx.query('INSERT INTO school_submissions VALUES($1,$2,$3,$4)', [fixed.submissionId, input.requestId, activityId, JSON.stringify(fixed)]);
       return submissionReceipt(fixed);
     });
@@ -193,7 +205,16 @@ export function createSchoolDeliveries(storage: OwnedStorage, options: {
     const { rows: [row] } = await storage.read('SELECT * FROM school_submissions WHERE activity_id=$1 AND submission_id=$2', [activityId, submissionId]);
     return row ? projectSubmission(storage, row, current) : fail('missing');
   }
-  return { acquire, acquisitionReceipt, submit, receipt, list, read };
+  /** Caller authorizes the teacher against the publisher of the requested task. */
+  async function teacherTaskReceipts(identity: SpaceIdentity, courseId: string, taskId: string) {
+    const { rows } = await storage.read(`SELECT s.body - ARRAY['works','artifacts','evidence'] AS receipt
+      FROM school_submissions s JOIN activities a ON a.id=s.activity_id
+      WHERE a.space_environment_id=$1 AND a.space_id=$2
+        AND s.body->'course'->>'courseId'=$3 AND s.body->'course'->>'taskId'=$4
+      ORDER BY s.body->>'receivedAt' DESC,s.submission_id`, [identity.environmentId, identity.spaceId, courseId, taskId]);
+    return rows.map(row => schoolSubmissionReceiptSchema.parse(row.receipt));
+  }
+  return { acquire, acquisitionReceipt, submit, receipt, list, read, teacherTaskReceipts };
 }
 
 /** Restore validation checks the same owner's original bytes, pins, immutable scope and request receipts. */

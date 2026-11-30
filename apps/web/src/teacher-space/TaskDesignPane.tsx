@@ -1,0 +1,421 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import * as Dialog from '@radix-ui/react-dialog'
+import { Button } from '@xunjie/ui/foundation'
+import type { SessionSubject } from '../product/agent-sessions'
+import type { TeacherAgentSeed } from '../product/ProductAgent'
+import { Icon } from '../icons'
+import { latestReleaseOf, type TeacherCourse, type TeacherTask } from './data'
+import { TaskDesignClient, designError, emptyDraftFields, normalizeDraft,
+  type TaskDraft, type TeacherDraftFields, type ReleaseSettings, type ReleasePreview, type Publication, type RosterStudent } from './task-design'
+import { DraftMaterials } from './DraftMaterials'
+
+type DesignFilter = 'all' | 'published' | 'draft'
+type DesignCheck = { id: 'title' | 'summary' | 'requirements'; label: string; done: boolean }
+const dateText = (value: string) => new Date(value).toLocaleDateString('zh-CN')
+const signature = (fields: TeacherDraftFields) => JSON.stringify(fields)
+const localDate = (value?: string) => {
+  if (!value) return ''
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return ''
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}
+
+export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPublished, onDiscuss }: {
+  course: TeacherCourse; subject: SessionSubject; readOnly?: boolean; openId: string | null
+  onOpen: (id: string | null) => void; onPublished: (task: TeacherTask) => void; onDiscuss: (seed: TeacherAgentSeed) => void
+}) {
+  const client = useMemo(() => new TaskDesignClient(subject, course.courseId), [subject, course.courseId])
+  const [drafts, setDrafts] = useState<TaskDraft[] | null>(null)
+  const [opened, setOpened] = useState<TaskDraft | null>(null)
+  const [filter, setFilter] = useState<DesignFilter>('all')
+  const [query, setQuery] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const active = useRef(false)
+  const [notice, setNotice] = useState('')
+  useEffect(() => {
+    let live = true
+    setError('')
+    void client.request<TaskDraft[]>({ action: 'list' }).then(items => {
+      if (live) setDrafts(items.map(normalizeDraft))
+    }).catch(reason => { if (live) setError(designError(reason)) })
+    return () => { live = false }
+  }, [client, attempt])
+  useEffect(() => {
+    if (!openId) { setOpened(null); return }
+    let live = true
+    setOpened(null); setError(''); setBusy(true)
+    void client.request<TaskDraft>({ action: 'read', draftId: openId }).then(value => {
+      if (live) setOpened(normalizeDraft(value))
+    }).catch(reason => { if (live) setError(designError(reason)) }).finally(() => { if (live) setBusy(false) })
+    return () => { live = false }
+  }, [client, openId, attempt])
+  const start = async (releaseId?: string) => {
+    if (active.current || readOnly) return
+    active.current = true; setBusy(true); setError(''); setNotice('')
+    try {
+      const draft = normalizeDraft(await client.mutate<TaskDraft>(releaseId
+        ? { action: 'revise', releaseId } : { action: 'create', fields: emptyDraftFields() }))
+      setDrafts(items => [draft, ...(items ?? []).filter(item => item.draftId !== draft.draftId)])
+      onOpen(draft.draftId)
+    } catch (reason) { setError(designError(reason)) }
+    finally { active.current = false; setBusy(false) }
+  }
+  if (openId && opened?.draftId === openId) return <DraftDesigner key={openId} client={client} course={course} draft={opened}
+    readOnly={readOnly} onBack={() => onOpen(null)} onDiscuss={onDiscuss}
+    onSaved={draft => setDrafts(items => [draft, ...(items ?? []).filter(item => item.draftId !== draft.draftId)])}
+    onPublished={(result, fields) => {
+      const previous = course.tasks.find(task => task.taskId === result.taskId)
+      onPublished({ taskId: result.taskId, title: fields.title, summary: fields.summary,
+        releases: [{ releaseId: result.releaseId, publishedAt: result.publishedAt, objectives: fields.checklist.map(item => item.text) },
+          ...(previous?.releases ?? []).filter(release => release.releaseId !== result.releaseId)] })
+      setDrafts(items => (items ?? []).filter(item => item.draftId !== openId))
+      setNotice(draftPublishedText(opened)); onOpen(null)
+    }} />
+  if (openId) return <div className="t-projects" aria-busy={busy}>
+    <Button variant="outline" onClick={() => onOpen(null)}>任务列表</Button>
+    {error ? <div role="alert" className="t-design-error">{error}<Button variant="outline" onClick={() => setAttempt(value => value + 1)}>重试读取</Button></div>
+      : <p role="status">正在读取任务草稿…</p>}
+  </div>
+  const entries = [
+    ...course.tasks.flatMap(task => {
+      const release = latestReleaseOf(task)
+      return release ? [{ id: task.taskId, kind: 'published' as const, title: task.title, summary: task.summary,
+        updatedAt: release.publishedAt, objectiveCount: release.objectives.length, task, release }] : []
+    }),
+    ...(drafts ?? []).map(draft => ({ id: draft.draftId, kind: 'draft' as const, title: draft.fields.title || '未命名任务',
+      summary: draft.fields.summary, updatedAt: draft.updatedAt, objectiveCount: draft.fields.checklist.filter(item => item.text.trim()).length,
+      task: undefined, release: undefined })),
+  ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  const term = query.trim().toLocaleLowerCase()
+  const visible = entries.filter(entry => (filter === 'all' || entry.kind === filter)
+    && (!term || `${entry.title} ${entry.summary}`.toLocaleLowerCase().includes(term)))
+  return <div className="t-projects" aria-busy={busy}>
+    <div className="t-project-toolbar">
+      <div className="t-project-filters" role="group" aria-label="按状态筛选任务">
+        {([['all', '全部'], ['published', '已发布'], ['draft', '草稿']] as const).map(([id, label]) => <button key={id} type="button"
+          className={filter === id ? 'on' : ''} aria-pressed={filter === id} onClick={() => setFilter(id)}>
+          {label}<small>{id === 'all' ? entries.length : entries.filter(entry => entry.kind === id).length}</small>
+        </button>)}
+      </div>
+      <div className="t-project-tools">
+        <div className="t-list-search"><Icon name="minimalistic-magnifier" size={15} />
+          <input aria-label="搜索任务" placeholder="搜索任务" value={query} onChange={event => setQuery(event.target.value)} />
+          {query && <button type="button" aria-label="清空任务搜索" onClick={() => setQuery('')}><Icon name="close" size={13} /></button>}
+        </div>
+        <Button type="button" variant="primary" disabled={busy || !!readOnly || drafts === null} onClick={() => void start()}><Icon name="add" size={15} />新建任务</Button>
+      </div>
+    </div>
+    {notice && <p role="status">{notice}</p>}
+    {error && <div role="alert" className="t-design-error">{error}<Button variant="outline" onClick={() => setAttempt(value => value + 1)}>重新读取任务</Button></div>}
+    {drafts === null && !error && <p role="status">正在读取任务…</p>}
+    {visible.length > 0 && <div className="t-project-list">{visible.map(entry => <article key={entry.id} className="t-project-row">
+      <span className={`t-project-mark ${entry.kind === 'published' ? 'is-published' : ''}`}><Icon name={entry.kind === 'published' ? 'check-circle' : 'pen-new-square'} size={17} /></span>
+      {entry.kind === 'draft' ? <button type="button" className="t-project-main" aria-label={`继续设计：${entry.title}`} onClick={() => onOpen(entry.id)}>
+        <EntryContent entry={entry} /></button> : <button type="button" className="t-project-main" disabled={busy || !!readOnly} aria-label={`更新任务：${entry.title}`} onClick={() => entry.release && void start(entry.release.releaseId)}><EntryContent entry={entry} /></button>}
+      {entry.kind === 'published' && entry.release && entry.task ? <div className="t-project-actions">
+        <Button variant="outline" aria-label={`和 Agent 讨论${entry.title}`} onClick={() => onDiscuss({
+          text: `帮我梳理任务「${entry.title}」的目标、要求和公开材料。`,
+          target: { kind: 'release', taskId: entry.task.taskId, releaseId: entry.release.releaseId, title: entry.title },
+        })}><Icon name="chat-round-dots" size={15} />和 Agent 讨论</Button>
+      </div> : <span className="t-project-row-arrow" aria-hidden="true"><Icon name="alt-arrow-right" size={16} /></span>}
+    </article>)}</div>}
+    {drafts !== null && !visible.length && <div className="t-projects-empty">
+      <Icon name={entries.length ? 'folder-search' : 'checklist'} size={24} />
+      <h3>{entries.length ? '没有匹配的任务' : '从第一份任务开始'}</h3>
+      <Button variant="outline" disabled={busy || !!readOnly} onClick={() => {
+        if (entries.length) { setFilter('all'); setQuery('') } else void start()
+      }}>{entries.length ? '清除筛选' : '新建任务'}</Button>
+    </div>}
+  </div>
+}
+function draftPublishedText(draft: TaskDraft) { return draft.baseReleaseId ? '任务更新已发布' : '任务已发布' }
+function EntryContent({ entry }: { entry: { title: string; kind: 'published' | 'draft'; summary: string; updatedAt: string; objectiveCount: number } }) {
+  return <><span className="t-project-title"><strong>{entry.title}</strong><span className={`t-state ${entry.kind === 'published' ? 't-state-done' : 't-state-draft'}`}>{entry.kind === 'published' ? '已发布' : '草稿'}</span></span>
+    <span className="t-project-summary">{entry.summary || '尚未填写任务内容'}</span>
+    <small className="t-project-meta">{entry.kind === 'published' ? '发布于' : '更新于'} {dateText(entry.updatedAt)}<span>·</span>{entry.objectiveCount} 项学习清单</small></>
+}
+
+function DesignChecklist({ checks, onSelect }: { checks: DesignCheck[]; onSelect?: (id: DesignCheck['id']) => void }) {
+  return <ul className="t-design-checklist">{checks.map(check => {
+    const content = <><Icon name={check.done ? 'check-circle' : 'info-circle'} size={15} /><span>{check.label}</span><small>{check.done ? '已完成' : '待完善'}</small></>
+    return <li key={check.id} className={check.done ? 'is-done' : ''}>{onSelect
+      ? <button type="button" onClick={() => onSelect(check.id)}>{content}</button> : <div>{content}</div>}</li>
+  })}</ul>
+}
+
+type SubmissionReceipt = { submissionId: string; releaseId: string; studentName: string; receivedAt: string; late: boolean }
+
+function SubmissionReceipts({ client, task, releaseId }: {
+  client: TaskDesignClient; task: TeacherCourse['tasks'][number] | undefined; releaseId: string
+}) {
+  const [receipts, setReceipts] = useState<SubmissionReceipt[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(false)
+  const load = async () => {
+    if (busy) return
+    setBusy(true); setError(false)
+    try {
+      setReceipts((await client.request<{ receipts: SubmissionReceipt[] }>({ action: 'submissionReceipts', releaseId })).receipts)
+    } catch { setError(true) }
+    finally { setBusy(false) }
+  }
+  return <details className="t-design-receipts" onToggle={event => { if (event.currentTarget.open) void load() }}>
+    <summary>提交回执</summary>
+    {busy && <p role="status">正在读取提交回执…</p>}
+    {error && <p role="alert">提交回执暂时无法读取。 <Button variant="outline" onClick={() => void load()}>重试</Button></p>}
+    {receipts?.length ? <ul>{receipts.map(item => {
+      const publishedAt = task?.releases.find(release => release.releaseId === item.releaseId)?.publishedAt
+      const version = item.releaseId === releaseId ? '当前版本' : publishedAt
+        ? `${new Date(publishedAt).toLocaleString('zh-CN')} 发布` : '更新前版本'
+      return <li key={item.submissionId}><strong>{item.studentName}</strong><br />
+        <time dateTime={item.receivedAt}>{new Date(item.receivedAt).toLocaleString('zh-CN')}</time>
+        <small>{version}{item.late ? ' · 迟交' : ''}</small>
+      </li>
+    })}</ul> : !busy && !error && receipts && <p>暂无提交回执。</p>}
+  </details>
+}
+
+function DraftDesigner({ course, draft: initial, client, readOnly, onBack, onSaved, onPublished, onDiscuss }: {
+  course: TeacherCourse; draft: TaskDraft; client: TaskDesignClient; readOnly?: boolean; onBack: () => void
+  onSaved: (draft: TaskDraft) => void; onPublished: (result: Publication, fields: TeacherDraftFields) => void
+  onDiscuss: (seed: TeacherAgentSeed) => void
+}) {
+  const [draft, setDraft] = useState(initial)
+  const [fields, setFields] = useState(initial.fields)
+  const [savedSignature, setSavedSignature] = useState(signature(initial.fields))
+  const [publishOpen, setPublishOpen] = useState(false)
+  const [settings, setSettings] = useState<ReleaseSettings>({ scope: 'course' })
+  const [settingsReady, setSettingsReady] = useState(!initial.baseReleaseId)
+  const [settingsAttempt, setSettingsAttempt] = useState(0)
+  const [settingsError, setSettingsError] = useState('')
+  const [roster, setRoster] = useState<RosterStudent[] | null>(null)
+  const [rosterError, setRosterError] = useState('')
+  const [rosterAttempt, setRosterAttempt] = useState(0)
+  const [studentQuery, setStudentQuery] = useState('')
+  const [preview, setPreview] = useState<ReleasePreview | null>(null)
+  const [busy, setBusy] = useState(false)
+  const active = useRef(false)
+  const [uploadBusy, setUploadBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [note, setNote] = useState('')
+  const cancelPublishRef = useRef<HTMLButtonElement>(null)
+  const publishButtonRef = useRef<HTMLButtonElement>(null)
+  const dirty = signature(fields) !== savedSignature
+  const locked = busy || uploadBusy || !!readOnly
+  const checks: DesignCheck[] = [
+    { id: 'title', label: '填写任务标题', done: !!fields.title.trim() },
+    { id: 'summary', label: '填写任务内容', done: !!fields.summary.trim() },
+    { id: 'requirements', label: '填写任务要求', done: !!fields.requirements.trim() },
+  ]
+  const completedCount = checks.filter(check => check.done).length
+  const ready = completedCount === checks.length
+  const objectiveCount = fields.checklist.filter(item => item.text.trim()).length
+  useEffect(() => {
+    if (!initial.baseReleaseId) return
+    let live = true
+    setSettingsReady(false); setSettingsError('')
+    void client.request<ReleaseSettings>({ action: 'releaseSettings', releaseId: initial.baseReleaseId }).then(value => {
+      if (live) { setSettings(value); setSettingsReady(true) }
+    }).catch(() => { if (live) setSettingsError('发布设置暂时无法读取，请重试。') })
+    return () => { live = false }
+  }, [client, initial.baseReleaseId, settingsAttempt])
+  useEffect(() => {
+    if (!publishOpen) return
+    let live = true
+    setRosterError('')
+    void client.request<RosterStudent[]>({ action: 'roster' }).then(items => { if (live) setRoster(items) })
+      .catch(() => { if (live) setRosterError('学生名单暂时无法读取，请重试。') })
+    return () => { live = false }
+  }, [client, publishOpen, rosterAttempt])
+  useEffect(() => {
+    if (!dirty) return
+    const protect = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
+    window.addEventListener('beforeunload', protect)
+    return () => window.removeEventListener('beforeunload', protect)
+  }, [dirty])
+  const updateDraft = (patch: Partial<TeacherDraftFields>) => {
+    setFields(current => ({ ...current, ...patch })); setPreview(null); setNote(''); setError('')
+  }
+  const save = async (next = fields) => {
+    if (signature(next) === savedSignature && !draft.requiresChecklistUpgrade) return draft
+    const checklist = next.checklist.filter(item => item.text.trim())
+    const value = normalizeDraft(await client.mutate<TaskDraft>({ action: 'save', draftId: draft.draftId, revision: draft.revision,
+      fields: { ...next, checklist, objectives: checklist.map(item => item.text.trim()) } }))
+    setDraft(value); setFields(value.fields); setSavedSignature(signature(value.fields)); onSaved(value)
+    return value
+  }
+  const run = async (operation: () => Promise<void>) => {
+    if (active.current || readOnly || uploadBusy) return
+    active.current = true; setBusy(true); setError(''); setNote('')
+    try { await operation() } catch (reason) { setError(designError(reason)) }
+    finally { active.current = false; setBusy(false) }
+  }
+  const saveDraft = () => run(async () => { await save(); setNote('草稿已保存') })
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLocaleLowerCase() !== 's') return
+      event.preventDefault(); if (!locked && dirty && !publishOpen) void saveDraft()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  })
+  const focusCheck = (id: DesignCheck['id']) => {
+    document.getElementById(`t-draft-${id}-${draft.draftId}`)?.focus()
+  }
+  const moveChecklistItem = (from: number, to: number) => {
+    if (to < 0 || to >= fields.checklist.length) return
+    const next = fields.checklist.slice()
+    const [moved] = next.splice(from, 1); next.splice(to, 0, moved!)
+    updateDraft({ checklist: next })
+    setTimeout(() => document.getElementById(`t-checklist-${moved!.itemId}`)?.focus(), 0)
+  }
+  const changeSettings = (patch: Partial<ReleaseSettings>) => { setSettings(current => ({ ...current, ...patch })); setPreview(null); setError('') }
+  const previewRelease = () => run(async () => {
+    const saved = await save()
+    const value = await client.mutate<ReleasePreview>({ action: 'preview', draftId: saved.draftId, revision: saved.revision,
+      scope: settings.scope, ...(settings.scope === 'selected' ? { studentIds: settings.studentIds ?? [] } : {}),
+      ...(settings.deadlineAt ? { deadlineAt: settings.deadlineAt } : {}) })
+    setPreview(value)
+  })
+  const confirmRelease = () => run(async () => {
+    if (!preview || preview.blocking.length) return
+    const command = { action: 'confirm', requestId: preview.requestId, previewId: preview.previewId }
+    let result: Publication | null
+    try { result = await client.request<Publication>(command) }
+    catch (reason) {
+      // A response can be lost after publication. Read the original receipt before permitting a retry.
+      result = await client.request<Publication | null>({ action: 'result', requestId: preview.requestId }).catch(() => null)
+      if (!result) throw reason
+    }
+    if (!result?.releaseId || !result.taskId || !result.publishedAt) throw new Error('Incomplete publication receipt')
+    onPublished(result, preview.fields)
+  })
+  return <div className="t-designer" aria-busy={locked}>
+    <header className="t-designer-head">
+      <div className="t-designer-heading">
+        <button type="button" className="t-back-link" disabled={locked} onClick={() => {
+          if (dirty) void run(async () => { await save(); onBack() }); else onBack()
+        }}><Icon name="alt-arrow-left" size={15} />任务列表</button>
+        <div className="t-designer-title"><h2>{fields.title.trim() || '未命名任务'}</h2><span className="t-state t-state-draft">{draft.baseReleaseId ? '更新草稿' : '草稿'}</span></div>
+      </div>
+      <div className="t-designer-actions">
+        <span role="status" className={`t-designer-save-state${note ? ' is-saved' : ''}`}>{busy ? '正在提交…' : note || (dirty ? '有未保存的更改' : '')}</span>
+        <Button variant="outline" onClick={() => onDiscuss({
+          text: `帮我看看这份任务草稿的内容、要求和学习清单。\n\n任务：${fields.title.trim() || '未命名任务'}\n任务内容：${fields.summary}\n任务要求：${fields.requirements}\n学习清单：${fields.checklist.map(item => item.text).filter(Boolean).join('、')}`,
+        })}><Icon name="chat-round-dots" size={15} />和 Agent 讨论</Button>
+        <Button variant="outline" disabled={!dirty || locked} aria-keyshortcuts="Meta+S Control+S" onClick={() => void saveDraft()}>保存草稿</Button>
+        <Button ref={publishButtonRef} variant="primary" disabled={locked} onClick={() => { setError(''); setPublishOpen(true) }}>{draft.baseReleaseId ? '更新' : '发布任务'}</Button>
+      </div>
+    </header>
+    {error && !publishOpen && <p role="alert" className="t-design-error">{error}</p>}
+    <div className="t-designer-body">
+      <fieldset disabled={locked} className="t-designer-main t-design-fields">
+        <section className="t-editor-section">
+          <header className="t-editor-section-head"><h3>基本信息</h3></header>
+          <label className="t-field" htmlFor={`t-draft-title-${draft.draftId}`}><span className="t-field-heading">任务标题<small>必填</small></span>
+            <input id={`t-draft-title-${draft.draftId}`} maxLength={300} value={fields.title} placeholder="例如：设计并验证 4 位 ALU" onChange={event => updateDraft({ title: event.target.value })} />
+          </label>
+          <label className="t-field" htmlFor={`t-draft-summary-${draft.draftId}`}><span className="t-field-heading">任务内容<small>必填</small></span>
+            <textarea id={`t-draft-summary-${draft.draftId}`} rows={5} maxLength={4000} value={fields.summary} placeholder="说明要解决的问题、需要完成的实践与交付成果。" onChange={event => updateDraft({ summary: event.target.value })} />
+          </label>
+          <label className="t-field"><span className="t-field-heading">任务要求<small>必填</small></span><textarea id={`t-draft-requirements-${draft.draftId}`} rows={4} maxLength={17000} value={fields.requirements} onChange={event => updateDraft({ requirements: event.target.value })} /></label>
+        </section>
+        <section className="t-editor-section">
+          <header className="t-editor-section-head"><h3>学习清单</h3><span>{objectiveCount} 项</span></header>
+          <div className="t-objective-list">{fields.checklist.map((item, index) => <div className="t-objective-row" key={item.itemId}>
+            <span className="t-objective-index" aria-hidden="true">{index + 1}</span>
+            <input id={`t-checklist-${item.itemId}`} aria-label={`清单项 ${index + 1}`} maxLength={500} value={item.text}
+              placeholder="例如：编译通过并核对波形" onChange={event => updateDraft({ checklist: fields.checklist.map(row => row.itemId === item.itemId ? { ...row, text: event.target.value } : row) })} />
+            <div className="t-objective-actions">
+              <button type="button" className="t-icon-btn" aria-label={`上移清单项 ${index + 1}`} disabled={!index} onClick={() => moveChecklistItem(index, index - 1)}><Icon name="arrow-up" size={14} /></button>
+              <button type="button" className="t-icon-btn" aria-label={`下移清单项 ${index + 1}`} disabled={index === fields.checklist.length - 1} onClick={() => moveChecklistItem(index, index + 1)}><Icon name="arrow-down" size={14} /></button>
+              <button type="button" className="t-icon-btn t-icon-btn-danger" aria-label={`删除清单项 ${index + 1}`} onClick={() => updateDraft({ checklist: fields.checklist.filter(row => row.itemId !== item.itemId) })}><Icon name="trash-bin-trash" size={14} /></button>
+            </div>
+          </div>)}</div>
+          <Button variant="outline" disabled={fields.checklist.length >= 20} onClick={() => {
+            const itemId = crypto.randomUUID()
+            updateDraft({ checklist: [...fields.checklist, { itemId, text: '' }] })
+            setTimeout(() => document.getElementById(`t-checklist-${itemId}`)?.focus(), 0)
+          }}><Icon name="add" size={14} />添加清单项</Button>
+        </section>
+        <DraftMaterials course={course} client={client} draftId={draft.draftId} materials={fields.publicMaterials} disabled={busy || !!readOnly}
+          onBusy={setUploadBusy} onChange={materials => updateDraft({ publicMaterials: materials })} />
+        <section className="t-editor-section">
+          <header className="t-editor-section-head"><h3>Agent 辅导规则</h3></header>
+          <label className="t-field"><span className="t-field-heading">允许学生提问</span>
+            <select value={fields.helpPolicy.questions} onChange={event => updateDraft({
+              helpPolicy: { ...fields.helpPolicy, questions: event.target.value === 'disabled' ? 'disabled' : 'allowed' },
+            })}><option value="allowed">允许</option><option value="disabled">关闭</option></select>
+          </label>
+          {fields.helpPolicy.questions === 'allowed' && <>
+            <label className="t-field"><span className="t-field-heading">提问范围</span>
+              <select value={fields.helpPolicy.scope} onChange={event => updateDraft({
+                helpPolicy: { ...fields.helpPolicy, scope: event.target.value === 'general' ? 'general' : 'course' },
+              })}><option value="course">仅限本课程</option><option value="general">可使用课程外知识</option></select>
+            </label>
+            <label className="t-field"><span className="t-field-heading">补充规则</span>
+              <textarea rows={3} maxLength={2000} value={fields.helpPolicy.note ?? ''} onChange={event => updateDraft({
+                helpPolicy: { ...fields.helpPolicy, note: event.target.value },
+              })} />
+            </label>
+          </>}
+        </section>
+      </fieldset>
+      <aside className="t-designer-rail" aria-label="任务发布信息">
+        <section className="t-readiness"><header><h3>发布准备</h3><span>{completedCount} / {checks.length}</span></header>
+          <DesignChecklist checks={checks} onSelect={focusCheck} />
+        </section>
+        <dl className="t-design-facts"><div><dt>所属课程</dt><dd>{course.name}</dd></div><div><dt>发放范围</dt><dd>发布时选择</dd></div></dl>
+        {draft.baseReleaseId && <SubmissionReceipts client={client} releaseId={draft.baseReleaseId}
+          task={course.tasks.find(task => task.taskId === draft.taskId)} />}
+      </aside>
+    </div>
+    <Dialog.Root open={publishOpen} onOpenChange={open => { if (!busy) setPublishOpen(open) }}>
+      <Dialog.Portal><Dialog.Overlay className="t-publish-overlay" />
+        <Dialog.Content className="t-publish-dialog" onOpenAutoFocus={event => { event.preventDefault(); cancelPublishRef.current?.focus() }}
+          onCloseAutoFocus={event => { event.preventDefault(); publishButtonRef.current?.focus() }}>
+          <div className="t-publish-head"><div><Dialog.Title>{draft.baseReleaseId ? '发布更新' : '发布任务'}</Dialog.Title>
+            <Dialog.Description>核对任务内容、发放范围与截止时间后发布。</Dialog.Description></div>
+            <Dialog.Close asChild><button type="button" className="t-icon-btn" disabled={busy} aria-label="关闭发布对话框"><Icon name="close" size={16} /></button></Dialog.Close>
+          </div>
+          <div className="t-publish-summary"><Icon name="clipboard-check" size={20} /><div><strong>{fields.title || '未命名任务'}</strong><small>{course.name} · {objectiveCount} 项学习清单</small></div></div>
+          <DesignChecklist checks={checks} />
+          {settingsError && <div role="alert" className="t-design-error">{settingsError}<Button variant="outline" onClick={() => setSettingsAttempt(value => value + 1)}>重试读取发布设置</Button></div>}
+          <fieldset className="t-scope" disabled={busy || !settingsReady}><legend>发放范围</legend>
+            <label><input type="radio" name={`scope-${draft.draftId}`} checked={settings.scope === 'course'} onChange={() => changeSettings({ scope: 'course' })} /><span><strong>本课程全部学生</strong>{roster && <small>{roster.length} 人</small>}</span></label>
+            <label><input type="radio" name={`scope-${draft.draftId}`} checked={settings.scope === 'selected'} onChange={() => changeSettings({ scope: 'selected' })} /><span><strong>指定学生</strong><small>{settings.studentIds?.length ?? 0} 人已选</small></span></label>
+          </fieldset>
+          {settings.scope === 'selected' && <div className="t-publish-students">
+            {rosterError ? <div role="alert">{rosterError}<Button variant="outline" onClick={() => setRosterAttempt(value => value + 1)}>重试读取名单</Button></div>
+              : roster === null ? <p role="status">正在读取学生名单…</p> : <>
+                <label className="t-field"><span className="t-field-heading">搜索学生</span><input value={studentQuery} onChange={event => setStudentQuery(event.target.value)} /></label>
+                <div className="t-student-choices">{roster.filter(student => `${student.name} ${student.principalId}`.toLocaleLowerCase().includes(studentQuery.trim().toLocaleLowerCase())).map(student => <label key={student.principalId}>
+                  <input type="checkbox" disabled={busy} checked={settings.studentIds?.includes(student.principalId) ?? false} onChange={event => changeSettings({ studentIds: event.target.checked
+                    ? [...(settings.studentIds ?? []), student.principalId] : settings.studentIds?.filter(id => id !== student.principalId) })} />{student.name}
+                </label>)}</div>
+                {!roster.length && <p>课程中还没有学生。</p>}
+                {!!settings.studentIds?.some(id => !roster.some(student => student.principalId === id)) && <p role="alert">原发放范围中有学生已不在课程名单中。<Button variant="outline" onClick={() => changeSettings({ studentIds: settings.studentIds?.filter(id => roster.some(student => student.principalId === id)) })}>移除已离课学生</Button></p>}
+              </>}
+          </div>}
+          <label className="t-field"><span className="t-field-heading">截止时间（可选）</span><input type="datetime-local" disabled={busy || !settingsReady} value={localDate(settings.deadlineAt)} onChange={event => changeSettings({ deadlineAt: event.target.value ? new Date(event.target.value).toISOString() : undefined })} /></label>
+          {preview && <section className="t-release-preview" aria-label="发布预览"><h3>学生将看到</h3>
+            <strong>{preview.fields.title}</strong><p>{preview.fields.summary}</p>
+            {preview.fields.requirements && <p>{preview.fields.requirements}</p>}
+            <ul>{preview.fields.objectives.filter(Boolean).map((item, index) => <li key={index}>{item}</li>)}</ul>
+            <ul>{preview.fields.checklist?.map(item => <li key={item.itemId}>{item.text}</li>)}</ul>
+            {!!preview.visibleMaterialTitles?.length && <p>公开材料：{preview.visibleMaterialTitles.join('、')}</p>}
+            <p>{preview.scope === 'selected' ? `指定学生 · ${preview.studentIds?.length ?? settings.studentIds?.length ?? 0} 人` : '本课程全部学生'}{preview.deadlineAt ? ` · 截止 ${new Date(preview.deadlineAt).toLocaleString('zh-CN')}` : ' · 不设截止时间'}</p>
+            {preview.blocking.map((message, index) => <p role="alert" className="t-design-error" key={index}>{message}</p>)}
+          </section>}
+          {error && <p role="alert" className="t-design-error">{error}</p>}
+          <div className="t-dialog-actions"><Dialog.Close asChild><Button ref={cancelPublishRef} variant="outline" disabled={busy}>返回编辑</Button></Dialog.Close>
+            {preview ? <Button variant="primary" disabled={busy || !!preview.blocking.length || !!readOnly} onClick={() => void confirmRelease()}>{busy ? '正在发布…' : '确认发布'}</Button>
+              : <Button variant="primary" disabled={busy || !ready || !settingsReady || !!readOnly || settings.scope === 'selected' && (!roster || !!rosterError || !settings.studentIds?.length || settings.studentIds.some(id => !roster.some(student => student.principalId === id)))} onClick={() => void previewRelease()}>{busy ? '正在准备…' : '预览发布'}</Button>}
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  </div>
+}

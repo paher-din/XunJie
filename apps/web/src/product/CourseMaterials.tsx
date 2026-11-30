@@ -153,7 +153,8 @@ export function useCourseMaterials({ activity, spaceKey, namespace, authorized, 
 function CourseMaterialBody({ reading }: { reading: Extract<Reading, { state: 'ready' }> }) {
   const markdown = /\.(md|markdown)$/i.test(reading.material.title)
     || reading.material.mediaType.split(';', 1)[0].trim().toLowerCase() === 'text/markdown'
-  const links = markdown ? [] : materialLinks(reading.text)
+  const uriList = reading.material.mediaType.split(';', 1)[0].trim().toLowerCase() === 'text/uri-list'
+  const links = markdown ? [] : materialLinks(reading.text, uriList)
   const sourceId = questionReferenceSourceId(reading.source)
   const body = useRef<HTMLDivElement>(null)
   useTextReferenceSource(body, sourceId, reading.material.title, reading.text, reading.source, {
@@ -161,7 +162,7 @@ function CourseMaterialBody({ reading }: { reading: Extract<Reading, { state: 'r
   })
   return <>
     {links.length > 0 && <details className="course-reader-links">
-      <summary>打开补学资料来源</summary>
+      <summary>{uriList ? '打开附件链接' : '打开补学资料来源'}</summary>
       <ul>{links.map(link => <li key={link.href}><a href={link.href} target="_blank" rel="noopener noreferrer">{link.label}</a></li>)}</ul>
     </details>}
     <div className="course-reader-body" role="document" tabIndex={0} aria-label={reading.material.title}
