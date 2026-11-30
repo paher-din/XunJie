@@ -281,7 +281,7 @@ function TaskDesignerSkeleton({ onBack }: { onBack: () => void }) {
 
 function WatermarkPencil() {
   return <svg viewBox="0 0 200 200" aria-hidden="true">
-    <g transform="rotate(28 100 100)" fill="currentColor" fillRule="evenodd">
+    <g transform="rotate(38 100 100)" fill="currentColor" fillRule="evenodd">
       <path d="M82 20H118V140L100 184L82 140ZM82 34H118V44H82ZM82 138H118V140H82Z" />
     </g>
   </svg>
