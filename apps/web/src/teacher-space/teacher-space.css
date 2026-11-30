@@ -4254,13 +4254,13 @@ small.t-pulse-counts {
   top: -24px;
 }
 .t-project-row.is-published .t-project-watermark {
-  color: color-mix(in srgb, var(--tint-green-fg) 12%, transparent);
+  color: color-mix(in srgb, var(--icon-green) 16%, transparent);
 }
 .t-project-row:not(.is-locked):hover .t-project-watermark {
   color: color-mix(in srgb, var(--ink) 11%, transparent);
 }
 .t-project-row.is-published:hover .t-project-watermark {
-  color: color-mix(in srgb, var(--tint-green-fg) 16%, transparent);
+  color: color-mix(in srgb, var(--icon-green) 22%, transparent);
 }
 .t-project-body {
   display: flex;
