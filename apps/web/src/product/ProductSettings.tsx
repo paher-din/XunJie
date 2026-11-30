@@ -4,6 +4,7 @@ import { XunjieLogo } from '@xunjie/ui/brand'
 import { Icon, IconText, type IconName } from '@xunjie/ui/icons'
 import { Section, SettingsEmptyState, SettingsStatus } from '@xunjie/ui/settings'
 import { SettingsSkeleton } from '../components/settings/SettingsSkeleton'
+import { SkeletonSwap } from '../components/SkeletonGate'
 import './product-settings.css'
 
 export type ProductSettingsTab = 'account' | 'portrait' | 'agent' | 'models' | 'about'
@@ -121,15 +122,18 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
         <section id={`${id}-personal`} aria-labelledby={`${id}-${active === 'agent' ? 'agent' : 'models'}-nav`}
           hidden={active !== 'agent' && active !== 'models'} inert={active !== 'agent' && active !== 'models'}
           data-settings-section={active} className="product-settings-pane product-settings-model">
-          {(personalVisited || active === 'agent' || active === 'models') && (accountState.status === 'loading'
-            ? <SettingsSkeleton variant={active === 'models' ? 'models' : 'agent'} />
-            : accountState.status === 'error'
-              ? <SettingsStatus tone="error" title="个人设置暂时无法读取" description={accountState.message}
-                action={accountState.onRetry && <button type="button" className="outline" disabled={accountState.busy}
-                  aria-busy={accountState.busy || undefined} onClick={accountState.onRetry}>
-                  {accountState.busy ? '正在重新读取…' : '重新读取账号'}
-                </button>} />
-              : modelSettings ?? <SettingsStatus tone="neutral" title="个人设置暂不可用" />)}
+          {(personalVisited || active === 'agent' || active === 'models') && (
+            <SkeletonSwap loading={accountState.status === 'loading'} label="正在读取个人设置"
+              skeleton={<SettingsSkeleton variant={active === 'models' ? 'models' : 'agent'} />}>
+              {accountState.status === 'error'
+                ? <SettingsStatus tone="error" title="个人设置暂时无法读取" description={accountState.message}
+                  action={accountState.onRetry && <button type="button" className="outline" disabled={accountState.busy}
+                    aria-busy={accountState.busy || undefined} onClick={accountState.onRetry}>
+                    {accountState.busy ? '正在重新读取…' : '重新读取账号'}
+                  </button>} />
+                : modelSettings ?? <SettingsStatus tone="neutral" title="个人设置暂不可用" />}
+            </SkeletonSwap>
+          )}
         </section>
         <section id={`${id}-about`} aria-labelledby={`${id}-about-nav`} hidden={active !== 'about'} inert={active !== 'about'} className="product-settings-pane">
           <div className="st-brand"><XunjieLogo format="stacked" className="st-brand-logo" label="循阶" /></div>

@@ -6,6 +6,7 @@ import { toast } from '@xunjie/ui/feedback'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { Field } from '@xunjie/ui/settings'
 import { ProductShell } from '../components/ProductShell'
+import { DelayedSkeleton } from '../components/SkeletonGate'
 import { Icon } from '../icons'
 import { SettingsSkeleton } from '../components/settings/SettingsSkeleton'
 import { AnimatedSendIcon, SEND_MOTION_DURATION } from './AnimatedSendIcon'
@@ -23,6 +24,7 @@ import { readTeacherEntryRoute, TeacherContentSkeleton, TeacherEntrySkeleton } f
 import { startTeacherContext } from './teacher-startup'
 import { useModelSelection, type ModelSelectionController } from '../product/ModelSelection'
 import { LearningReadCache } from '../product/learning-read-cache'
+import { useDelayedFlag } from '../lib/useDelayedFlag'
 import './teacher-space.css'
 import {
   latestTaskOf, loadCourseMaterials, loadTeacherCatalog, readCourseMaterial, submissionLabel, teacherCohort,
@@ -281,15 +283,18 @@ export function TeacherSpace() {
   const errorContent = <div className="content teacher-page">
     <div role="alert" className="t-inline-error"><p>{error}</p><button type="button" className="outline" onClick={retry}>重试</button></div>
   </div>
-  const content = !context
-    ? (error ? errorContent : <TeacherEntrySkeleton route={entryRoute} />)
-    : !context.account
-      ? <TeacherEntrySkeleton label="正在返回学生端" route={entryRoute} />
-      : !catalog
-        ? (error ? errorContent : <div role="status" aria-label="正在打开教学空间"><TeacherContentSkeleton route={entryRoute} /></div>)
-        : !catalog.available
-          ? <TeacherEntrySkeleton label="正在返回学生端" route={entryRoute} />
-          : <TeacherWorkspace catalog={catalog} cohort={cohort} view={view} courseId={courseId} courseTab={courseTab} courseTaskId={courseTaskId}
+  // 首帧骨架走 300/500 闸门：缓存或快请求直接出内容，慢请求才出现骨架。
+  const entryLoading = !error && (!context || !context.account || !catalog || catalog.available === false)
+  const showEntrySkeleton = useDelayedFlag(entryLoading)
+  // 外壳是页面结构，不是加载态：首帧就画出来，只有内容区走 300/500 闸门。
+  const entrySkeleton = <TeacherEntrySkeleton route={entryRoute}
+    label={!context || (context.account && catalog?.available !== false) ? '正在打开教学空间' : '正在返回学生端'}
+    content={showEntrySkeleton ? <TeacherContentSkeleton route={entryRoute} /> : null} />
+  const content = entryLoading
+    ? entrySkeleton
+    : error ? errorContent
+      : context && context.account && catalog && catalog.available
+        ? <TeacherWorkspace catalog={catalog} cohort={cohort} view={view} courseId={courseId} courseTab={courseTab} courseTaskId={courseTaskId}
             agentSubject={agentSubject} readOnly={context.readOnly} onPublished={(courseId, task) => setCatalog(current => {
               if (!current) return current
               const next = { ...current, courses: current.courses.map(course => course.courseId !== courseId ? course : { ...course,
@@ -300,6 +305,8 @@ export function TeacherSpace() {
             onView={next => { setView(next); if (next === 'overview') setCourseId(null); setCourseTaskId(null) }}
             onCourse={(id, tab = 'agent', taskId = null) => { setCourseId(id); setCourseTab(tab); setCourseTaskId(taskId); setView('workbench') }}
             onBackToCourses={() => { setCourseId(null); setCourseTaskId(null) }} />
+        : errorContent
+
   // 身份一到就挂正式外壳；目录还在路上时只替换内容区，避免整个品牌行和侧栏再挂载一次。
   const showShell = Boolean(context?.account) && catalog?.available !== false
 
@@ -1943,7 +1950,7 @@ function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, 
         onRebind={() => { setError(''); setMode('replace') }}
         onDisconnect={() => { setError(''); setMode('disconnect') }} />}
       modelSettings={settingsIdentity ? <SettingsFailureBoundary key={context.clientNamespace + settingsKey + settingsIdentity.principalId} onBack={onClose}><Suspense
-        fallback={<SettingsSkeleton variant={tab === 'models' ? 'models' : 'skills'} />}><PersonalModelSettings identity={settingsIdentity}
+        fallback={<DelayedSkeleton label="正在读取个人设置"><SettingsSkeleton variant={tab === 'models' ? 'models' : 'skills'} /></DelayedSkeleton>}><PersonalModelSettings identity={settingsIdentity}
         spaceKey={settingsKey} namespace={context.clientNamespace} selection={selection} readOnly={context.readOnly} cache={cache} teacher />
       </Suspense></SettingsFailureBoundary> : null} />
     <ConfirmationDialog open={!!mode} title={mode === 'replace' ? '换绑学校？' : '断开学校连接？'}

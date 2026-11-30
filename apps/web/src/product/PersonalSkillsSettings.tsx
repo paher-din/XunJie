@@ -7,6 +7,7 @@ import { Icon } from '@xunjie/ui/icons'
 import { toast, useToastFeedback } from '@xunjie/ui/feedback'
 import { readSkillPackage, skillImportInput, skillImportErrorMessage, useSkillCatalog, type SkillCatalogEntry } from './skills'
 import { SettingsSkeleton } from '../components/settings/SettingsSkeleton'
+import { DelayedSkeleton } from '../components/SkeletonGate'
 import { learningSubjectRequest } from './learningTransport'
 import { LocalSkillImportBatch, type LocalSkillImportProgress } from './skill-import'
 import type { LearningReadCache } from './learning-read-cache'
@@ -314,7 +315,7 @@ function SkillsSettingsBody({ identity, spaceKey, namespace, readOnly = false, a
   return <Section title="技能">
     <div ref={rootElement} className="personal-skills" aria-busy={catalog.loading || busy || undefined}>
       {readOnly && <SettingsStatus tone="neutral" title="当前学习空间为只读" />}
-      {catalog.loading && !catalog.data && <SettingsSkeleton variant="skills" label="正在读取技能" showTitle={false} />}
+      {catalog.loading && !catalog.data && <DelayedSkeleton label="正在读取技能"><SettingsSkeleton variant="skills" label="正在读取技能" showTitle={false} /></DelayedSkeleton>}
       {catalog.error && !catalog.data && <SettingsStatus tone="error" title="技能暂时无法读取"
         description={catalog.error}
         action={<button className="outline" type="button" disabled={catalog.loading}

@@ -23,6 +23,7 @@ const taskCourse = {
 let root: Root, host: HTMLDivElement
 let catalogStatus: number, namespace: string
 const settle = async () => { for (let turn = 0; turn < 4; turn++) await new Promise(resolve => setTimeout(resolve, 0)) }
+const wait = async (ms: number) => { await act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) }) }
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -134,17 +135,21 @@ it('paints the workbench shape, not the overview shape, before the workbench rou
 
   await act(async () => { root.render(<TeacherSpace />); await settle() })
   expect(host.querySelector('.teacher-entry--workbench')).not.toBeNull()
+  expect(host.querySelector('.teacher-entry-content--workbench')).toBeNull()
+  expect(host.querySelectorAll('.teacher-entry-nav-item')[1]?.classList.contains('is-active')).toBe(true)
+  expect(host.textContent).not.toContain('正在打开')
+
+  await wait(320)
   expect(host.querySelector('.teacher-entry-content--workbench')).not.toBeNull()
   expect(host.querySelector('.teacher-entry-panel-inbox')).toBeNull()
   expect(host.querySelectorAll('.teacher-entry-tile').length).toBe(3)
-  expect(host.querySelectorAll('.teacher-entry-nav-item')[1]?.classList.contains('is-active')).toBe(true)
-  expect(host.textContent).not.toContain('正在打开')
 
   await act(async () => {
     resolveContext(new Response(JSON.stringify({ clientNamespace: 'namespace-b', account: accountB, identities: [] }),
       { status: 200, headers: { 'content-type': 'application/json' } }))
     await settle()
   })
+  await wait(520)
   expect(host.textContent).toContain('乙的课程')
 })
 
@@ -161,16 +166,21 @@ it('keeps the workbench shape while the catalog is still loading', async () => {
   }))
 
   await act(async () => { root.render(<TeacherSpace />); await settle() })
+  expect(host.querySelector('.teacher-entry--workbench')).not.toBeNull()
+  expect(host.querySelector('.teacher-entry-content--workbench')).toBeNull()
+  expect(host.textContent).not.toContain('正在打开')
+
+  await wait(320)
   expect(host.querySelector('.teacher-entry-content--workbench')).not.toBeNull()
   expect(host.querySelector('.teacher-entry-panel-inbox')).toBeNull()
   expect(host.querySelector('.teacher-entry-tile')).not.toBeNull()
-  expect(host.textContent).not.toContain('正在打开')
 
   await act(async () => {
     resolveCatalog(new Response(JSON.stringify({ courses: catalogB.courses }),
       { status: 200, headers: { 'content-type': 'application/json' } }))
     await settle()
   })
+  await wait(520)
   expect(host.textContent).toContain('乙的课程')
 })
 

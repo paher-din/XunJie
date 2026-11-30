@@ -16,6 +16,7 @@ import { useAgentSession, sessionError } from './useAgentSession'
 import { ConversationUserMessage, SessionConversation } from './SessionConversation'
 import { readTeacherTask, readTeacherTaskPage, TeacherTaskResults } from './TeacherTaskResults'
 import { ConversationSkeleton } from './ConversationSkeleton'
+import { SkeletonSwap } from '../components/SkeletonGate'
 import { toolResultData } from './workspace-conversation'
 import { readSessionMaterial, type SessionMaterialUpload } from './session-materials'
 import { useSessionAttachments } from './useSessionAttachments'
@@ -547,15 +548,17 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       || sessionId && (!teacher || !controller.conversation || controller.conversation.messages.length > 0 || controller.conversation.turns.length > 0)
       ? <ChatViewport scrollerRef={scroll} onScroll={handleScroll} onJump={onJump} phase={controller.active ? 'streaming' : undefined}
       busy={controller.active || conversationPending || directoryLoading} padSuggestions={false} queued={false}>
-      {showSkeleton ? <ConversationSkeleton /> : <SessionConversation controller={controller} readOnly={!writable} onOpenWorkspace={onWorkspace}
-        onWorkspaceCreated={onWorkspaceCreated} onOpenCitation={openCitation}
-        renderReplyTools={teacher ? tools => tools
-          .filter(tool => tool.name === 'read_course_task')
-          .map(tool => <TeacherTaskResults key={viewKey + ':' + tool.toolCallId} result={toolResultData(tool)}
-            readPage={(input, signal) => readTeacherTaskPage(client.subject, teacher.courseId, input, signal)}
-            readTask={(task, signal) => readTeacherTask(client.subject, teacher.courseId, task, signal)}
-            onExpand={pauseFollowing} />) : undefined}
-        pendingMessages={pendingMessages.length ? pendingMessages : undefined} />}
+      <SkeletonSwap loading={showSkeleton} label="正在读取对话" skeleton={<ConversationSkeleton />}>
+        <SessionConversation controller={controller} readOnly={!writable} onOpenWorkspace={onWorkspace}
+          onWorkspaceCreated={onWorkspaceCreated} onOpenCitation={openCitation}
+          renderReplyTools={teacher ? tools => tools
+            .filter(tool => tool.name === 'read_course_task')
+            .map(tool => <TeacherTaskResults key={viewKey + ':' + tool.toolCallId} result={toolResultData(tool)}
+              readPage={(input, signal) => readTeacherTaskPage(client.subject, teacher.courseId, input, signal)}
+              readTask={(task, signal) => readTeacherTask(client.subject, teacher.courseId, task, signal)}
+              onExpand={pauseFollowing} />) : undefined}
+          pendingMessages={pendingMessages.length ? pendingMessages : undefined} />
+      </SkeletonSwap>
       {courseReading && <section className="product-conversation-inner session-material-reading" aria-label={courseReading.name}>
         <h2>{courseReading.name}</h2>
         <Button variant="outline" onClick={() => setCourseReading(null)}>返回对话</Button>

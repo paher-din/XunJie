@@ -12,6 +12,7 @@ import { TaskDesignClient, designError, emptyDraftFields, normalizeDraft, teache
 import { forgetPublishedDraft, peekDesign, peekTaskList, readDesign, readTaskList, storeDesign,
   storeDraftInList, storeTaskList, type OpenedDesign } from './task-design-cache'
 import { DraftMaterials } from './DraftMaterials'
+import { useDelayedFlag } from '../lib/useDelayedFlag'
 
 type DesignFilter = 'all' | 'published' | 'draft'
 type DesignCheck = { id: 'title' | 'summary' | 'requirements'; label: string; done: boolean }
@@ -114,7 +115,9 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
     finally { active.current = false; setBusy(false) }
   }
   const design = openId ? (opened?.id === openId ? opened.design : peekDesign(subject, course.courseId, openId)?.value) : undefined
-  if (openId && design) return <DraftDesigner key={openId} client={client} course={course} initial={design}
+  const showListSkeleton = useDelayedFlag(drafts === null && !error)
+  const showDetailSkeleton = useDelayedFlag(!!openId && !design && !error)
+  if (openId && design && !showDetailSkeleton) return <DraftDesigner key={openId} client={client} course={course} initial={design}
     readOnly={readOnly} onBack={() => onOpen(null)} onDiscuss={onDiscuss}
     onSaved={draft => {
       storeDesign(subject, course.courseId, openId, { ...design, draft })
@@ -141,7 +144,9 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
     {error ? <>
       <Button variant="outline" onClick={() => onOpen(null)}>任务列表</Button>
       <div role="alert" className="t-design-error">{error}<Button variant="outline" onClick={() => setAttempt(value => value + 1)}>重试读取</Button></div>
-    </> : <TaskDesignerSkeleton onBack={() => onOpen(null)} />}
+    </> : showDetailSkeleton
+      ? <TaskDesignerSkeleton onBack={() => onOpen(null)} />
+      : <span className="t-sr-only" role="status" aria-label="正在读取任务" />}
   </div>
   const draftByTask = new Map((drafts ?? []).flatMap(draft => draft.taskId ? [[draft.taskId, draft] as const] : []))
   const publishedEntries: TaskEntry[] = course.tasks.flatMap(task => {
@@ -206,7 +211,7 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
         <button type="button" className="t-project-hit" disabled={!entry.release && !!readOnly}
           aria-label={`${entry.kind === 'draft' ? '继续设计' : '打开任务'}：${entry.title}`} onClick={() => onOpen(entry.id)} />
       </article>)}
-      {drafts === null && !error && Array.from({ length: Math.max(1, 2 - visible.length) },
+      {showListSkeleton && Array.from({ length: Math.max(1, 2 - visible.length) },
         (_, index) => <TaskListSkeletonCard key={'skeleton-' + index} />)}
     </div>}
     {drafts !== null && !visible.length && <div className="t-projects-empty">

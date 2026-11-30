@@ -9,6 +9,7 @@ import type { SessionSubject } from '../product/agent-sessions'
 const subject = { identity: { environmentId: 'env', spaceId: 'school', principalId: 'teacher' },
   spaceKey: 'key', namespace: 'ns' } as SessionSubject
 const settle = async () => { for (let index = 0; index < 6; index++) await new Promise(resolve => setTimeout(resolve, 0)) }
+const wait = async (ms: number) => { await act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) }) }
 const button = (name: string) => Array.from(document.querySelectorAll('button'))
   .find(item => item.textContent?.trim() === name)!
 let courseSeq = 0
@@ -273,10 +274,13 @@ it('holds the first list paint with structure instead of loading copy', async ()
     onOpen: vi.fn(), onPublished: vi.fn(), onDiscuss: vi.fn() }
   try {
     await act(async () => { root.render(<TaskDesignPane {...props} openId={null} />); await settle() })
-    expect(host.querySelectorAll('.t-project-row--skeleton')).toHaveLength(2)
+    expect(host.querySelectorAll('.t-project-row--skeleton')).toHaveLength(0)
     expect(host.querySelector('[role=status]')?.getAttribute('aria-label')).toBe('正在读取任务')
     expect(host.textContent).not.toContain('正在读取任务')
+    await wait(320)
+    expect(host.querySelectorAll('.t-project-row--skeleton')).toHaveLength(2)
     await act(async () => { release?.(); await settle() })
+    await wait(520)
     expect(host.querySelectorAll('.t-project-row--skeleton')).toHaveLength(0)
     expect(host.textContent).toContain('从第一份任务开始')
   } finally {
