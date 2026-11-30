@@ -4885,8 +4885,9 @@ small.t-pulse-counts {
   border-radius: 8px;
   transition: background-color 150ms var(--ease-s);
 }
-.t-material-item:hover,
-.t-material-item:has(:focus-visible) {
+/* 添加入口不铺整行底色：悬停只点亮方块和文字，与学习清单那条添加入口同一反应。 */
+.t-material-item:not(.is-add):hover,
+.t-material-item:not(.is-add):has(:focus-visible) {
   background: var(--hover-bg);
 }
 .t-material-add {
@@ -5419,7 +5420,7 @@ small.t-pulse-counts {
 .t-objective-handle {
   display: grid;
   width: 24px;
-  height: 36px;
+  height: 40px;
   place-items: center;
   border-radius: 6px;
   color: var(--muted);
@@ -5456,9 +5457,9 @@ small.t-pulse-counts {
   z-index: 2;
   transition: none;
 }
+/* 拖动中的行只靠浮起分层：边框保持静止值，accent 留给聚焦与拖动柄。 */
 .t-objective-list[data-sorting] .t-objective-row.is-dragging input {
-  border-color: var(--accent);
-  box-shadow: var(--shadow-menu);
+  box-shadow: var(--shadow-drag);
 }
 .t-objective-list[data-sorting] .t-objective-row.is-dragging .t-objective-handle {
   background: var(--chip-active);
@@ -5511,6 +5512,11 @@ small.t-pulse-counts {
 .t-objective-add-label {
   font-size: 13px;
   font-weight: 500;
+}
+/* 空清单没有序号列可对，入口退回分区左缘：与学习材料那条添加行同一条左缘、同一个方块到文字的间距。 */
+.t-objective-list[data-empty] .t-objective-add {
+  gap: 12px;
+  padding-left: 0;
 }
 .t-objective-index {
   display: grid;
@@ -6381,13 +6387,7 @@ small.t-pulse-counts {
   .t-record-course {
     margin-top: 14px;
   }
-  .t-objective-row {
-    grid-template-columns: 24px 28px minmax(0, 1fr);
-  }
-  .t-objective-actions {
-    grid-column: 3;
-    justify-self: end;
-  }
+  /* 行尾只剩删除一枚，窄屏也保持四列，不把操作折到输入框下面。 */
   .t-scope label > span {
     align-items: flex-start;
     flex-direction: column;

@@ -109,7 +109,8 @@ export function ChecklistEditor({ items, disabled, onChange }: {
   }
 
   return <>
-    <div className="t-objective-list" ref={list} data-sorting={view ? '' : undefined}>
+    <div className="t-objective-list" ref={list} data-sorting={view ? '' : undefined}
+      data-empty={items.length === 0 ? '' : undefined}>
       {items.map((item, index) => <div key={item.itemId} data-checklist-row=""
         className={view?.index === index ? 't-objective-row is-dragging' : 't-objective-row'}
         style={view ? { transform: `translateY(${shift(index)}px)` } as CSSProperties : undefined}>

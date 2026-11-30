@@ -27,7 +27,7 @@ export function DraftMaterials({ course, client, targetTaskId, ensureDraft, mate
     <Dialog.Root open={open} onOpenChange={changeOpen}>
       {materials.length
         ? <ul className="t-material-list" {...listDrop.handlers}>
-          <li className="t-material-item">
+          <li className="t-material-item is-add">
             <Dialog.Trigger asChild>
               <button type="button" className={'t-material-add' + (listDrop.dragging ? ' is-dragging' : '')} aria-label="添加学习材料" disabled={disabled}>
                 <span className="t-material-tile is-add" aria-hidden="true"><Icon name="add" size={16} /></span>

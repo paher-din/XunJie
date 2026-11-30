@@ -2006,7 +2006,7 @@ export const iconCatalog = {
     "license": "MIT",
     "sourceUrl": "https://github.com/kubai087/kubai-icons",
     "modified": false,
-    "notes": "2026-12-01 学习清单拖动柄取自 Kubai line grip-horizontal：六个圆点两排三点，24px 画布、圆点半径 2；只把圆点路径写成同几何的独立 path，位置与半径未改。"
+    "notes": "2026-12-01 学习清单拖动柄取自 Kubai line grip-vertical：六个圆点两列三点（竖握），24px 画布、圆点半径 2；只把圆点路径写成同几何的独立 path，位置与半径未改。"
   },
   "link": {
     "label": "外部链接 / 引用材料",
