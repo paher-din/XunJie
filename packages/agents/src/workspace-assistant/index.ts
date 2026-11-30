@@ -80,6 +80,7 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
         ...(course ? { course: {
           courseName: course.courseName, taskTitle: course.taskTitle, releaseId: course.releaseId,
           contentDigest: course.contentDigest, objectives: course.objectives, requirements: course.requirements,
+          taskContent: course.taskContent, checklist: course.checklist, deadlineAt: course.deadlineAt,
           materials: course.materials, helpPolicy: course.helpPolicy,
           components: course.components?.map(item => ({ key: item.key, title: item.configuration.title,
             version: item.definition.manifest.version, digest: item.definition.digest })),

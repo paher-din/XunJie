@@ -47,6 +47,12 @@ it('附件瓦片保留进度、图片失败回退和移除尺寸回调', () => {
   expect(container.querySelector('[data-icon="file-image"]')).not.toBeNull()
   act(() => (container.querySelector('.pt-dismiss') as HTMLButtonElement).click())
   expect(onRemove).toHaveBeenCalledWith({ left: 0, top: 0, width: 0, height: 0 })
+  act(() => root.render(<AttachmentTile attachment={{ id: 'b', name: '报告.pdf', kind: 'document', size: 1, pending: true }} onRemove={onRemove} />))
+  expect(container.querySelector('.prompt-tile.pending.uploading')).not.toBeNull()
+  expect(container.querySelector('.pt-pct')?.textContent).toBe('')
+  act(() => root.render(<AttachmentTile attachment={{ id: 'b', name: '报告.pdf', kind: 'document', size: 1, failed: true }} onRemove={onRemove} />))
+  expect(container.querySelector('.prompt-tile.failed')).not.toBeNull()
+  expect(container.querySelector('.prompt-tile.uploading')).toBeNull()
 })
 
 it('生成卡通过宿主接口挂载、取快照、超时重试并清理', async () => {

@@ -111,16 +111,19 @@ export function createTeacherCourseTools(course: TeacherPublishedCourse, current
         const draft = await readDraft(current);
         const materials = draft.fields.publicMaterials.map((item, index) => ({ ...item,
           materialId: operationId('teacher-draft-material:' + draft.draftId + ':' + draft.revision + ':' + index) }));
+        const mediaType = (item: (typeof materials)[number]) => 'text' in item ? 'text/plain'
+          : 'url' in item ? 'text/uri-list' : 'mediaType' in item ? item.mediaType : 'application/octet-stream';
         const source = { kind: 'teacher-course-draft-material', courseId: draft.courseId, draftId: draft.draftId, revision: draft.revision };
         if (input.mode === 'list') {
           const end = input.offset + (input.limit ?? 3);
-          return { source, materials: materials.slice(input.offset, end).map(item => ({ title: item.title, materialId: item.materialId, mediaType: 'text' in item ? 'text/plain' : item.mediaType })),
+          return { source, materials: materials.slice(input.offset, end).map(item => ({ title: item.title, materialId: item.materialId, mediaType: mediaType(item) })),
             nextOffset: end < materials.length ? end : null };
         }
         const entry = materials.find(item => item.materialId === input.materialId);
-        if (entry && !('text' in entry)) return { status: 'unsupported-format', materialId: entry.materialId, mediaType: entry.mediaType };
+        if (entry && !('text' in entry) && !('url' in entry))
+          return { status: 'unsupported-format', materialId: entry.materialId, mediaType: mediaType(entry) };
         if (entry) return { source: { ...source, materialId: entry.materialId }, title: entry.title,
-          ...textRange(entry.text, input.offset, input.length) };
+          ...textRange('text' in entry ? entry.text : entry.url, input.offset, input.length) };
         throw new StorageError('missing');
       }
       const release = await releaseOf(input);

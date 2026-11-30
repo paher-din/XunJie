@@ -49,7 +49,8 @@ it('filters independent school and personal lists without changing route or requ
     const taskCard = host.querySelector<HTMLButtonElement>('.course-region button[aria-haspopup="dialog"]')!
     expect(taskCard.textContent).toContain('继续任务')
     await act(async () => taskCard.click())
-    expect(onOpenTask).toHaveBeenCalledExactlyOnceWith({ courseId: 'course-1', courseName: '真实课程', task, releaseId: 'release-1' })
+    expect(taskCard.textContent).toContain('任务已更新')
+    expect(onOpenTask).toHaveBeenCalledExactlyOnceWith({ courseId: 'course-1', courseName: '真实课程', task, releaseId: 'release-2' })
     await render(props)
     expect(host.querySelector('[aria-label="我的学习活动"]')).toBeNull()
     await click('个人')

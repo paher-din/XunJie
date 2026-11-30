@@ -7,7 +7,7 @@ import { AttachmentTile, type PromptAttachment, type TileRect } from './Attachme
 import { PromptAddPanel, PromptAddTrigger, type PromptAdditionsProps, type PromptContextItem } from './PromptAdditions'
 import {
   buildPromptTokens, insertPromptToken, parsePromptTokens, plainCaretFromVisible,
-  removePromptToken, resizePromptToken,
+  removePromptToken, resizePromptToken, visibleCaretFromPlain,
 } from './promptTokens'
 
 export interface PromptInputProps<Effort extends string = string> {
@@ -35,7 +35,7 @@ export interface PromptInputProps<Effort extends string = string> {
   attachments: readonly PromptAttachment[]
   /** 未接入附件的宿主可以移除入口和拖放行为。 */
   showAttachments?: boolean
-  onAddFiles: (files: File[]) => void
+  onAddFiles: (files: File[], options?: { reference?: boolean }) => void
   /** 退场动画完成后通知宿主移除；文件与 object URL 归宿主管理。 */
   onRemoveAttachment: (id: string) => void
   accept?: string
@@ -68,10 +68,11 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   const [modelOpen, setModelOpen] = useState(false)
   const [effortOpen, setEffortOpen] = useState(false)
   const [effortClosing, setEffortClosing] = useState(false)
-  /** 面板内容在收起动画结束前继续挂载；open 只控制 grid 高度。 */
+  /** 面板内容在收起动画结束前继续挂载；open 只控制覆盖层的滑出/滑回。 */
   const [panelView, setPanelView] = useState<Exclude<PromptAdditionsProps['view'], null> | null>(null)
   const [panelExpanded, setPanelExpanded] = useState(false)
   const panelMounted = useRef(false)
+  const slotRef = useRef<HTMLDivElement>(null)
   const additionsView = additions?.view ?? null
   const additionsRef = useRef(additions)
   additionsRef.current = additions
@@ -112,13 +113,15 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   const [scrollTop, setScrollTop] = useState(0)
   const [editorWidth, setEditorWidth] = useState(0)
   const [editorHeight, setEditorHeight] = useState(0)
-  const pendingCaret = useRef<{ serial?: number; at?: number } | null>(null)
+  const pendingCaret = useRef<{ serial?: number; at?: number; plainAt?: number } | null>(null)
   const composing = useRef(false)
   const parsedText = useMemo(() => parsePromptTokens(text), [text])
   const tokens = parsedText.tokens
   /** 一个空格（此处量的是不换行空格）的宽度：内联标签两侧各留这么宽的空隙。 */
   const spaceSize = useRef(0)
   const fileRef = useRef<HTMLInputElement>(null)
+  /** 从「添加」面板的附件入口打开的选择器；是否生成正文引用由宿主按 `@` / 加号入口决定。 */
+  const referenceFiles = useRef(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const effortRef = useRef<HTMLDivElement>(null)
@@ -179,17 +182,14 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
     }
   }, [effortOpen, effortClosing])
 
-  // 命令面板：内容先以 0 高度挂载，下一帧再展开；收起动画播完才卸载。
-  // 已经挂在页面上时立即改回 1fr，收起中途重新打开会从当前高度接上。
+  // 命令面板：面板与 slot 同一次挂载，挂载即展开；入场由 CSS @starting-style 从输入框上沿下方位移 100% 起滑，
+  // 不再等两帧 state，避免第一次绘制前先空等一帧。收起时只把面板滑回，动画播完才卸载。
   useEffect(() => {
     if (additionsView) {
-      const alreadyMounted = panelMounted.current
       setPanelView(additionsView)
-      if (alreadyMounted) { setPanelExpanded(true); return }
+      setPanelExpanded(true)
       panelMounted.current = true
-      let inner = 0
-      const outer = requestAnimationFrame(() => { inner = requestAnimationFrame(() => setPanelExpanded(true)) })
-      return () => { cancelAnimationFrame(outer); cancelAnimationFrame(inner) }
+      return
     }
     setPanelExpanded(false)
     if (!panelMounted.current) return
@@ -199,6 +199,41 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
     }, 260)
     return () => window.clearTimeout(timer)
   }, [additionsView])
+
+  // slot 的裁切窗口高度 = 面板内容实测高度 + 1px 分隔线；面板本身按内容全高，用 transform 开合。
+  // 首次测量必须直接贴合（不能从 0 长高），否则会变成「高度展开」而不是整层滑盖；
+  // 挂载 / 收起 / 内容变短时也直接贴合，只有展开态内容真的变长才走高度过渡。
+  // slot 是绝对定位覆盖层，这一高度不参与 form 布局，对话视口和滚动条不会跟着动。
+  useLayoutEffect(() => {
+    const panel = panelRef.current
+    const slot = slotRef.current
+    const inner = panel?.querySelector<HTMLElement>('.prompt-panel-inner')
+    if (!panel || !slot || !inner) return
+    panel.style.removeProperty('--panel-height')
+    let measured = false
+    const snap = (height: number) => {
+      slot.style.transition = 'none'
+      slot.style.setProperty('--panel-height', `${height}px`)
+      void slot.offsetHeight
+      slot.style.transition = ''
+    }
+    const sync = () => {
+      const next = inner.offsetHeight + 1
+      const current = slot.getBoundingClientRect().height
+      // 第一次测量、窗口还没高度、或内容变短：直接贴合，不能播高度过渡。
+      if (!measured || current < 1 || next < current - 0.5) {
+        snap(next)
+        if (next > 0) measured = true
+        return
+      }
+      if (slot.dataset.open !== 'true') { snap(next); return }
+      slot.style.setProperty('--panel-height', `${next}px`)
+    }
+    sync()
+    const observer = new ResizeObserver(sync)
+    observer.observe(inner)
+    return () => observer.disconnect()
+  }, [panelView])
 
   // 点进正文、模型菜单或页面其它位置都收起面板；点面板自身与加号不触发。
   // 依赖只留开合状态，悬停切换高亮时不必反复装卸 document 监听。
@@ -219,8 +254,8 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
     if (event.key === 'Escape') {
       event.preventDefault()
       additions.onView(null)
-      if (additionsView === 'skills') textareaRef.current?.focus({ preventScroll: true })
-      else triggerRef.current?.focus({ preventScroll: true })
+      // 键盘（含 @）唤起的面板收起后回到正文，不把焦点甩到左下角加号。
+      textareaRef.current?.focus({ preventScroll: true })
       return
     }
     if ((event.target as HTMLElement).tagName === 'TEXTAREA') return
@@ -281,7 +316,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
     const observer = new ResizeObserver(sync)
     observer.observe(row)
     return () => observer.disconnect()
-  }, [])
+  }, [attachments.length])
 
   /** 移除：瓦片立刻转成 fixed 定在原位播 280ms 出场动效，腾出的空间当帧就开始收；280ms 后卸载并释放缩略图。 */
   const removeAttachment = (id: string, rect: TileRect) => {
@@ -342,7 +377,9 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
       next = insertPromptToken(next, offset, serial, n)
       tokenStore.current.bySerial.set(serial, { id: item.id, n })
       tokenStore.current.serialById.set(item.id, serial)
-      pendingCaret.current = { serial }
+      if (item.caret !== 'none') pendingCaret.current = item.caret === 'preserve' && item.caretAt !== undefined
+        ? { plainAt: item.caretAt }
+        : { serial }
       changed = true
     }
     if (changed) {
@@ -359,7 +396,9 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
     pendingCaret.current = null
     const parsed = parsePromptTokens(textRef.current)
     const token = pending.serial === undefined ? undefined : parsed.tokens.find(item => item.serial === pending.serial)
-    const position = token ? token.end : pending.at
+    const position = token ? token.end
+      : pending.plainAt !== undefined ? visibleCaretFromPlain(textRef.current, pending.plainAt)
+      : pending.at
     if (position === undefined) return
     el.setSelectionRange(position, position)
     onSelectionChange?.(plainCaretFromVisible(textRef.current, position), plainCaretFromVisible(textRef.current, position))
@@ -378,14 +417,18 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
     let next = textRef.current
     let changed = false
     let changedSerial = 0
+    const textareaRect = el.getBoundingClientRect()
     for (const token of tokens) {
       const chip = chipRefs.current.get(token.serial)
       const width = chip?.getBoundingClientRect().width ?? 0
       if (width <= 0) continue
-      // 标签两侧各留一个空格宽的空隙，标签在整个占位里居中，前后间距才是同一个值。
-      // 行首没有前文，只留右侧，标签和正文左缘对齐。
-      const pad = (token.plainStart === 0 || parsedText.plain[token.plainStart - 1] === '\n' ? 1 : 2) * spaceWidth
-      const n = Math.max(1, Math.round((width + pad) / spaceWidth))
+      // 行首标签左缘要和正文起点对齐，只保留右侧一个空格；
+      // 向上取整，避免取整后右侧空隙反而小于一个空格。行中仍是两侧各一个空格。
+      const markerRect = markerRefs.current.get(token.serial)?.getBoundingClientRect()
+      const lineStart = token.plainStart === 0 || parsedText.plain[token.plainStart - 1] === '\n'
+        || (!!markerRect && markerRect.left <= textareaRect.left + 0.5)
+      const pad = (lineStart ? 1 : 2) * spaceWidth
+      const n = Math.max(1, lineStart ? Math.ceil((width + pad) / spaceWidth) : Math.round((width + pad) / spaceWidth))
       if (n === token.n) continue
       next = resizePromptToken(next, token.serial, n)
       const entry = tokenStore.current.bySerial.get(token.serial)
@@ -426,9 +469,11 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
       // inline span 的 rect 是字形内容盒，行盒还有上下 leading；用行盒中线对齐标签盒中线。
       const lineTop = rect.top - Math.max(0, lineHeight - rect.height) / 2
       const top = lineTop - editorRect.top - el.scrollTop + (lineHeight - 24) / 2
-      // 占位宽度是整数个空格，标签在占位里居中：左右两段间距一样宽；行首不放左侧空隙。
+      // 行中标签在占位里居中：左右两段间距一样宽；行首（含软换行后的行首）
+      // 左缘贴正文起点，只把余量留在右侧，蓝色标签的起点才和文字起点对齐。
       const chipWidth = chipRefs.current.get(token.serial)?.getBoundingClientRect().width ?? 0
       const lineStart = token.plainStart === 0 || parsedText.plain[token.plainStart - 1] === '\n'
+        || rect.left <= el.getBoundingClientRect().left + 0.5
       const gutter = lineStart ? 0 : Math.max(0, (token.n * spaceSize.current - chipWidth) / 2)
       next[token.serial] = {
         left: rect.left - editorRect.left + gutter,
@@ -567,17 +612,22 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
         if (showAttachments) onAddFiles(Array.from(e.dataTransfer.files))
       }}
     >
-      {/* 命令面板从输入框顶端向上长出来，和正文之间只隔一条 hairline */}
-      {panelView && additions && <PromptAddPanel rootRef={panelRef} view={panelView} open={panelExpanded}
-        skills={additions.skills} skillStatus={additions.skillStatus} focusSkills={additions.focusSkills}
-        listId={additions.listId} activeSkillId={additions.activeSkillId} onActiveSkill={additions.onActiveSkill}
-        isSlash={additions.isSlash} onSkill={additions.onSkill}
-        onFiles={() => {
-          additions.onView(null)
-          triggerRef.current?.focus({ preventScroll: true })
-          fileRef.current?.click()
-        }}
-        restoreFocus={() => textareaRef.current?.focus({ preventScroll: true })} />}
+      {/* 命令面板：整块从输入框上沿滑出/滑回；slot 是绝对定位裁切层，不参与 form 布局 */}
+      {panelView && additions && (
+        <div ref={slotRef} className="prompt-panel-slot" data-open={panelExpanded}>
+          <PromptAddPanel rootRef={panelRef} view={panelView} open={panelExpanded}
+            skills={additions.skills} skillStatus={additions.skillStatus} focusSkills={additions.focusSkills}
+            listId={additions.listId} activeSkillId={additions.activeSkillId} onActiveSkill={additions.onActiveSkill}
+            isSlash={additions.isSlash} onSkill={additions.onSkill}
+            onFiles={() => {
+              additions.onView(null)
+              triggerRef.current?.focus({ preventScroll: true })
+              referenceFiles.current = true
+              fileRef.current?.click()
+            }}
+            restoreFocus={() => textareaRef.current?.focus({ preventScroll: true })} />
+        </div>
+      )}
       {/* 附件区常挂载：高度在 0 与内容实测高度之间过渡（CSS transition），
           空时也占 0 高度，所以长/缩都是动画而不是挂载切换 */}
       <div
@@ -659,7 +709,8 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
         >
           {item.kind === 'skill'
             ? <ChatComposerTokenElement token={{ value: `/${item.label}`, label: item.label, variant: 'blue', icon: <Icon name="skill" size={13} /> }} />
-            : <><Icon name="paperclip" size={14} /><span>{item.label}</span></>}
+            : <ChatComposerTokenElement token={{ value: item.label, label: item.label, variant: 'blue',
+                icon: <Icon name={item.icon ?? 'paperclip'} size={13} /> }} />}
         </span>
       })}
       <textarea
@@ -679,7 +730,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
           aria-label="添加附件"
           title={attachmentTitle}
           disabled={submitting}
-          onClick={() => fileRef.current?.click()}
+          onClick={() => { referenceFiles.current = false; fileRef.current?.click() }}
         >
           <Icon name="paperclip" size={16} />
         </button>}
@@ -770,7 +821,15 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
         multiple
         hidden
         onChange={(e) => {
-          if (showAttachments && e.target.files) onAddFiles(Array.from(e.target.files))
+          const reference = referenceFiles.current
+          referenceFiles.current = false
+          if (showAttachments && e.target.files) {
+            const selected = Array.from(e.target.files)
+            if (reference) onAddFiles(selected, { reference: true })
+            else onAddFiles(selected)
+            // 选完文件回到正文；从 @ 入口选择时引用标签落在 @ 处，加号入口只保留附件。
+            textareaRef.current?.focus({ preventScroll: true })
+          }
           e.target.value = ''
         }}
       />

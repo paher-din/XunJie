@@ -31,8 +31,11 @@ export function useConversationScroll() {
   }, [])
   const onScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
     const element = event.currentTarget
-    if (Math.abs(element.scrollTop - ours.current) <= 1) return
     const bottom = element.scrollHeight - element.clientHeight - element.scrollTop < 64
+    // 只有跟随时写下的位置才是自己搬的：滑行途中离底不能当成用户接手。
+    // 反过来，用户松手/回滚到上一次自动滚动停下的同一位置时，位置虽然相等，却不是我们写的；
+    // 只看位置相等就跳过，会让“回到底部”卡在离底挡位（上滑再滑回底部，按钮不退）。
+    if (stick.current && Math.abs(element.scrollTop - ours.current) <= 1) return
     stick.current = bottom; setAtBottom(bottom)
   }, [])
   const onJump = useCallback((element: HTMLElement, last: boolean) => {

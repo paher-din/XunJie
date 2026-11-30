@@ -471,6 +471,9 @@ export function createLearningEntry(options: {
         } else if (route === 'manage/course-access') {
           if (!options.courses) throw new StorageError('forbidden');
           result = await options.courses.setAccess(await readLearningBody(request) as never);
+        } else if (route === 'manage/course-teaching-roster') {
+          if (!admin || !options.courses) throw new StorageError('forbidden');
+          result = await options.courses.teacherPublications.setRoster(await readLearningBody(request));
         } else if (route === 'manage/teacher-course-query') {
           if (!options.teacherCourseQuery || !actor) throw new StorageError('forbidden');
           const input = z.strictObject({ courseId: z.uuid(), query: z.string().trim().min(1).max(200).optional(),
@@ -488,11 +491,10 @@ export function createLearningEntry(options: {
           result = input.materialId ? await published.material(input.releaseId, input.materialId) : await published.release(input.releaseId);
         } else if (route === 'manage/course-catalog') {
           if (!options.courses || !actor) throw new StorageError('forbidden');
-          const input = z.strictObject({ scope: z.literal('teacher-agent').optional() }).parse(await readLearningBody(request));
-          if (input.scope) {
-            if (!options.teacherCatalog) throw new StorageError('unavailable');
-            result = await options.teacherCatalog(actor);
-          } else result = await options.courses.listCourses(actor, true);
+          z.strictObject({ scope: z.literal('teacher-agent').optional() }).parse(await readLearningBody(request));
+          result = options.teacherCatalog
+            ? await options.teacherCatalog(actor)
+            : await options.courses.listCourses(actor, true);
         } else {
           const body = await readLearningBody(request);
           if (route === 'manage/members') {
@@ -546,6 +548,15 @@ export function createLearningEntry(options: {
       } else if (route === 'courses' && method === 'GET') {
         if (!options.courses) throw new StorageError('forbidden');
         result = await options.courses.listCourses(await current(request));
+      } else if (route === 'course-notifications' && (method === 'GET' || method === 'POST')) {
+        if (!options.courses || environment.profile !== 'school') throw new StorageError('forbidden');
+        const identity = await current(request);
+        const expected = request.headers['x-xj-expected-subject'];
+        if (expected !== undefined && expected !== [identity.environmentId, identity.spaceId, identity.principalId].join('.'))
+          throw new StorageError('forbidden');
+        const readIds = method === 'POST' ? z.strictObject({ noticeIds: z.array(z.uuid()).max(200) })
+          .parse(await readLearningBody(request)).noticeIds : undefined;
+        result = await options.courses.teacherPublications.notices(identity, readIds);
       } else if (route.startsWith('releases/') && (method === 'GET' || componentReport)) {
         if (!options.courses) throw new StorageError('forbidden');
         const identity = await current(request);
@@ -562,6 +573,8 @@ export function createLearningEntry(options: {
         }
         else if (parts.length === 3 && parts[1] === 'materials') {
           result = await options.courses.readMaterial(await current(request), parts[0]!, parts[2]!);
+        } else if (parts.length === 5 && parts[1] === 'materials' && parts[3] === 'parts' && /^[0-9]+$/.test(parts[4]!)) {
+          result = await options.courses.readMaterialPart(identity, parts[0]!, parts[2]!, Number(parts[4]));
         } else if (componentDependency && parts.length === 5 && parts[1] === 'components' && parts[3] === 'dependencies') {
           result = await options.courses.readComponentDependency(identity, parts[0]!, parts[2]!, parts[4]!);
         } else if (componentRuntimeResource && parts.length >= 5 && parts[1] === 'components' && parts[3] === 'resources') {

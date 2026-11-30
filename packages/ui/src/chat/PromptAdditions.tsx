@@ -1,12 +1,20 @@
 import { useEffect, useId, useRef, useState, type RefObject } from 'react'
-import { Icon } from '../icons'
+import { Icon, type IconName } from '../icons'
 
 export interface PromptContextItem {
   id: string
   label: string
   kind: 'attachment' | 'skill'
+  /** 引用标签左侧的图标：文件用对应类型的文件图标，技能沿用 skill 图标。 */
+  icon?: IconName
   /** 纯文本里的插入位置；同一位置的标记按数组顺序排列。缺省贴在开头。 */
   offset?: number
+  /**
+   * 新标签插入后的光标位置：默认落到标签右侧；preserve 回到 caretAt（纯文本偏移）；
+   * none 交给同一批里的其它标签决定，避免多个标签同时抢光标。
+   */
+  caret?: 'token' | 'preserve' | 'none'
+  caretAt?: number
   remove?: () => void
 }
 
@@ -28,6 +36,8 @@ export interface PromptAdditionsProps {
 }
 
 type PanelView = Exclude<PromptAdditionsProps['view'], null>
+/** 添加分组里的附件项在本地高亮状态中的哨兵值；技能 id 都是外部 id，不会与它冲突。 */
+const FILE_ITEM = '__files'
 
 /** 输入框左下角的加号：只负责开合，面板本身在输入框顶部展开。 */
 export function PromptAddTrigger({ view, allowFiles = true, disabled, listId, onClick, triggerRef }: {
@@ -41,12 +51,12 @@ export function PromptAddTrigger({ view, allowFiles = true, disabled, listId, on
   return <button ref={triggerRef} type="button" className="prompt-attach" aria-label={view ? '关闭面板' : allowFiles ? '添加' : '选择技能'}
     aria-haspopup={!allowFiles || view === 'skills' ? 'listbox' : 'menu'}
     aria-expanded={!!view} aria-controls={view ? listId : undefined} disabled={disabled}
-    data-open={!!view} data-view={view ?? undefined} onClick={onClick}><Icon name="add" size={18} /></button>
+    data-open={view === 'add'} data-view={view ?? undefined} onClick={onClick}><Icon name="add" size={18} /></button>
 }
 
 /**
- * 从输入框顶端长出来的命令面板：技能与快捷功能同层，用分组标题和一条 hairline
- * 与输入区分开。高度由外层 grid 过渡控制，关闭时内容保留到收起动画结束。
+ * 从输入框顶端长出来的命令面板：「添加」在上、「技能」在下，用分组标题和一条 hairline
+ * 与输入区分开。高度由外层覆盖层实测，关闭时内容保留到收起动画结束。
  */
 export function PromptAddPanel({ view, open, skills, skillStatus, onSkill, onFiles, focusSkills,
   listId: suppliedId, activeSkillId, onActiveSkill, isSlash, restoreFocus, rootRef }: {
@@ -67,10 +77,11 @@ export function PromptAddPanel({ view, open, skills, skillStatus, onSkill, onFil
   const fallbackId = useId(), listId = suppliedId ?? fallbackId
   const [localActive, setLocalActive] = useState('')
   const active = skills.find(skill => skill.id === (view === 'skills' ? activeSkillId || localActive : localActive) && !skill.disabled)?.id
+  const fileActive = view === 'add' && localActive === FILE_ITEM
   const firstEnabledId = skills.find(skill => !skill.disabled)?.id
   const hasEnabled = skills.some(skill => !skill.disabled)
   const highlight = (id: string) => { setLocalActive(id); onActiveSkill?.(id) }
-  const clearActive = () => { setLocalActive(''); onActiveSkill?.('') }
+  const highlightFile = () => { setLocalActive(FILE_ITEM); onActiveSkill?.('') }
   const scroller = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -78,14 +89,16 @@ export function PromptAddPanel({ view, open, skills, skillStatus, onSkill, onFil
     document.getElementById(`${listId}-${active}`)?.scrollIntoView?.({ block: 'nearest' })
   }, [open, view, active, listId])
 
-  // 加号打开时默认落在第一项，并把焦点送进去；斜杠唤起时焦点留在正文，方向键由输入框接管。
+  // 加号 / @ 打开时默认落在第一项，并把焦点送进去；斜杠唤起时焦点留在正文，方向键由输入框接管。
   // 面板刚挂载时行还是 0 高度，focus 不一定派发 focus 事件，所以高亮状态单独设一次。
+  // 「添加」在上后第一项是附件，用 FILE_ITEM 哨兵让高亮和焦点指向同一行；allowFiles=false 时回落到首个技能。
   useEffect(() => {
     if (!open) return
-    if (view === 'add') setLocalActive(firstEnabledId ?? '')
-    if (view === 'add' || view === 'skills' && focusSkills) {
-      scroller.current?.querySelector<HTMLButtonElement>('.prompt-panel-item:not(:disabled)')?.focus({ preventScroll: true })
-    }
+    if (!(view === 'add' || view === 'skills' && focusSkills)) return
+    const first = scroller.current?.querySelector<HTMLButtonElement>('.prompt-panel-item:not(:disabled)')
+    if (!first) { if (view === 'add') setLocalActive(''); return }
+    setLocalActive(first.dataset.kind === 'file' ? FILE_ITEM : first.dataset.skill ?? '')
+    first.focus({ preventScroll: true })
   }, [open, view, focusSkills, firstEnabledId])
 
   const skillRow = (skill: PromptAdditionsProps['skills'][number]) => <button key={skill.id} id={`${listId}-${skill.id}`} type="button"
@@ -111,6 +124,22 @@ export function PromptAddPanel({ view, open, skills, skillStatus, onSkill, onFil
         <div className="prompt-panel-scroll" ref={scroller} id={listId}
           role={view === 'add' ? 'menu' : 'listbox'}
           aria-multiselectable={view === 'skills' ? true : undefined} aria-label={view === 'add' ? '添加' : '选择技能'}>
+          {view === 'add' && <div role="group" aria-labelledby={`${listId}-actions`}>
+            <div className="prompt-panel-group" id={`${listId}-actions`}>
+              <span className="prompt-panel-label">添加</span>
+              <span className="prompt-panel-hint" aria-hidden="true">输入 @ 快速调用</span>
+            </div>
+            <button type="button" className="prompt-panel-item" data-kind="file" role="menuitem" data-active={fileActive}
+              aria-label="附件" aria-describedby={`${listId}-files-desc`}
+              onFocus={highlightFile} onPointerEnter={event => {
+                highlightFile()
+                if (open && view === 'add') event.currentTarget.focus({ preventScroll: true })
+              }}
+              onClick={() => onFiles()}>
+              <span className="prompt-panel-icon"><Icon name="paperclip" size={18} /></span>
+              <span className="prompt-panel-copy"><strong>附件</strong><small id={`${listId}-files-desc`}>添加文本、代码文件或 PDF</small></span>
+            </button>
+          </div>}
           <div role="group" aria-labelledby={`${listId}-skills`}>
             <div className="prompt-panel-group" id={`${listId}-skills`}>
               <span className="prompt-panel-label">技能</span>
@@ -121,21 +150,6 @@ export function PromptAddPanel({ view, open, skills, skillStatus, onSkill, onFil
             {skillStatus ? <p className="prompt-panel-status" role="status">{skillStatus}</p>
               : !skills.length && <p className="prompt-panel-status" role="status">{isSlash ? '没有匹配的技能' : '暂无可用技能'}</p>}
           </div>
-          {view === 'add' && <div role="group" aria-labelledby={`${listId}-actions`}>
-            <div className="prompt-panel-group" id={`${listId}-actions`}>
-              <span className="prompt-panel-label">快捷功能</span>
-            </div>
-            <button type="button" className="prompt-panel-item" data-kind="file" role="menuitem"
-              aria-label="附件" aria-describedby={`${listId}-files-desc`}
-              onFocus={clearActive} onPointerEnter={event => {
-                clearActive()
-                if (open && view === 'add') event.currentTarget.focus({ preventScroll: true })
-              }}
-              onClick={() => onFiles()}>
-              <span className="prompt-panel-icon"><Icon name="paperclip" size={18} /></span>
-              <span className="prompt-panel-copy"><strong>附件</strong><small id={`${listId}-files-desc`}>添加文本、代码文件或 PDF</small></span>
-            </button>
-          </div>}
         </div>
         {view === 'skills' && isSlash && hasEnabled && <div className="prompt-panel-footer" aria-hidden="true">↑↓ 选择 · Enter 确认 · Esc 关闭</div>}
       </div>

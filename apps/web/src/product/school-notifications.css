@@ -1,0 +1,15 @@
+.school-notifications { position: relative; color: var(--ink); font-size: 13px; }
+.school-notification-panel { position: absolute; top: calc(100% + 8px); right: 0; z-index: 65; width: min(420px, calc(100vw - 48px)); max-height: min(560px, 70vh); overflow: auto; padding: 16px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-menu); white-space: normal; scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+.school-notification-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.school-notification-heading h2 { margin: 0; font-size: 17px; }
+.school-notification-panel ul { list-style: none; margin: 12px 0 0; padding: 0; }
+.school-notification-panel li { padding: 12px 0; border-top: 1px solid var(--line); }
+.school-notification-open { display: grid; gap: 6px; width: 100%; padding: 8px; border: 0; border-radius: 8px; text-align: left; font: inherit; color: var(--ink); background: transparent; cursor: pointer; overflow-wrap: anywhere; }
+.school-notification-open:hover { background: var(--hover-bg); }
+.school-notification-open:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.school-notification-open:disabled { cursor: wait; opacity: .6; }
+.school-notification-meta { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.school-notification-meta time { display: block; margin-top: 4px; }
+.school-notification-panel li > button + button { margin: 6px 8px 0; }
+.product-home-date { display: inline-flex; align-items: center; gap: 12px; }
+.course-update-label { color: var(--accent-deep); font-size: 12px; font-weight: 500; }

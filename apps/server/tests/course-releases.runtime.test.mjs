@@ -48,15 +48,201 @@ function releaseFixture({ courseId, taskId, releaseId, requirements = '实现四
   };
 }
 
-async function withRuntime(t, run) {
+async function withRuntime(t, run, profile = 'local') {
   const root = await mkdtemp(join(tmpdir(), 'xunjie-course-'));
   const runtime = openProductRuntime({ root, resources: resources() });
   try {
-    await runtime.install({ profile: 'local' });
+    await runtime.install({ profile });
     const started = await runtime.start();
     await run({ root, runtime, endpoint: started.endpoint, environmentId: started.environment.environmentId });
   } finally { await runtime.stop().catch(() => {}); }
 }
+
+test('teacher publication distributes files and upgrades the same school activity', { timeout: 120000 }, async t => {
+  await withRuntime(t, async ({ root, endpoint }) => {
+    const admin = { authorization: `Bearer ${await resolveCredential(root, 'control')}` };
+    async function call(path, input, headers = {}, status = 200) {
+      const response = await fetch(new URL('/api/learning/' + path, endpoint), {
+        method: input === undefined ? 'GET' : 'POST', headers: { ...headers, 'content-type': 'application/json' },
+        ...(input === undefined ? {} : { body: JSON.stringify(input) }),
+      });
+      const body = await response.json();
+      assert.equal(response.status, status, `${path}: ${JSON.stringify(body).slice(0,300)}`);
+      return { body, cookie: response.headers.get('set-cookie')?.split(';')[0] };
+    }
+    const courseId = randomUUID();
+    await call('manage/course-import', releaseFixture({ courseId, taskId: randomUUID(), releaseId: randomUUID() }).manifest, admin);
+    async function member(loginName) {
+      const password = randomUUID();
+      const { body } = await call('manage/members', { requestId: randomUUID(), loginName, password }, admin);
+      const { cookie } = await call('login', { loginName, password });
+      return { principalId: body.principalId, headers: { cookie } };
+    }
+    const teacher = await member('publication-teacher'), student = await member('publication-student');
+    const later = await member('publication-later');
+    const otherTeacher = await member('publication-other-teacher');
+    await call('manage/member-permissions', { requestId: randomUUID(), principalId: teacher.principalId,
+      permission: 'course.manage', enabled: true }, admin);
+    await call('manage/member-permissions', { requestId: randomUUID(), principalId: otherTeacher.principalId,
+      permission: 'course.manage', enabled: true }, admin);
+    for (const principalId of [student.principalId, later.principalId]) {
+      await call('manage/course-access', { requestId: randomUUID(), courseId, principalId, active: true }, admin);
+    }
+    const roster = (studentIds, active = true) => call('manage/course-teaching-roster',
+      { requestId: randomUUID(), courseId, teacherId: teacher.principalId, studentIds, active }, admin);
+    await roster([student.principalId]);
+    await call('manage/course-teaching-roster',
+      { requestId: randomUUID(), courseId, teacherId: otherTeacher.principalId, studentIds: [later.principalId], active: true }, admin);
+    const design = async command => (await call('manage/teacher-task-design', { courseId, command }, teacher.headers)).body;
+    const { principalId } = (await design({ action: 'roster' }))[0];
+    assert.equal(principalId, student.principalId);
+    const first = { itemId: randomUUID(), text: '编译作品' }, second = { itemId: randomUUID(), text: '核对波形' };
+    const fields = { title: '真实任务', summary: '编写并调试作品。', requirements: '提交代码和波形。', objectives: [],
+      checklist: [first, second], assessment: '', helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } };
+    let draft = await design({ action: 'create', requestId: randomUUID(), fields });
+    const uploadId = randomUUID();
+    const upload = { action: 'uploadChunk', draftId: draft.draftId, uploadId, title: '波形.bin', mediaType: 'application/octet-stream' };
+    const firstPart = { ...upload, requestId: randomUUID(), offset: 0, contentBase64: 'YWJj', complete: false };
+    assert.deepEqual(await design(firstPart), { offset: 3 });
+    assert.deepEqual(await design(firstPart), { offset: 3 });
+    const { material } = await design({ ...upload, requestId: randomUUID(), offset: 3, contentBase64: 'ZA==', complete: true });
+    const largeUpload = { ...upload, uploadId: randomUUID(), title: '大文件.bin' };
+    const unit = 1024 * 1024;
+    const largeHash = createHash('sha256');
+    let largeMaterial;
+    for (let index = 0; index < 51; index++) {
+      const bytes = Buffer.alloc(unit, index);
+      largeHash.update(bytes);
+      const response = await design({ ...largeUpload, requestId: randomUUID(), offset: index * unit,
+        contentBase64: bytes.toString('base64'), complete: index === 50 });
+      assert.equal(response.offset, (index + 1) * unit);
+      largeMaterial = response.material;
+    }
+    assert.equal(largeMaterial.sha256, largeHash.digest('hex'));
+    const additionalFiles = [];
+    for (let index = 0; index < 100; index++) {
+      const { material: file } = await design({ ...upload, title: `补充资料-${index}.txt`, mediaType: 'text/plain',
+        uploadId: randomUUID(), requestId: randomUUID(), offset: 0, contentBase64: 'eA==', complete: true });
+      additionalFiles.push(file);
+    }
+    draft = await design({ action: 'save', requestId: randomUUID(), draftId: draft.draftId, revision: draft.revision,
+      fields: { ...fields, publicMaterials: [material, largeMaterial, ...additionalFiles, { title: '参考链接', url: 'https://example.org/' }] } });
+    const publish = async (draft, settings) => {
+      const preview = await design({ action: 'preview', requestId: randomUUID(), draftId: draft.draftId, revision: draft.revision, ...settings });
+      assert.deepEqual(preview.blocking, []);
+      const confirm = { action: 'confirm', requestId: preview.requestId, previewId: preview.previewId };
+      const result = await design(confirm);
+      assert.deepEqual(await design(confirm), result);
+      return result;
+    };
+    const published = await publish(draft, { scope: 'selected', studentIds: [student.principalId],
+      deadlineAt: '2020-01-01T00:00:00Z' });
+    assert.equal(published.materials.length, 103);
+    const initialDesign = await design({ action: 'releaseDesign', taskId: published.taskId });
+    assert.equal(initialDesign.selected.releaseId, published.releaseId);
+    assert.equal(initialDesign.selected.isCurrent, true);
+    assert.deepEqual(initialDesign.selected.settings.studentIds, [student.principalId]);
+    assert.equal(initialDesign.draft, null);
+    assert.deepEqual(initialDesign.versions.map(version => [version.releaseId, version.isCurrent]),
+      [[published.releaseId, true]]);
+    assert.equal((await design({ action: 'list' })).length, 0);
+    const ownCatalog = (await call('manage/course-catalog', { scope: 'teacher-agent' }, teacher.headers)).body;
+    assert.ok(ownCatalog.courses.flatMap(course => course.tasks).some(task => task.taskId === published.taskId));
+    const otherCatalog = (await call('manage/course-catalog', { scope: 'teacher-agent' }, otherTeacher.headers)).body;
+    assert.ok(!otherCatalog.courses.flatMap(course => course.tasks).some(task => task.taskId === published.taskId));
+    const otherTaskPage = (await call('manage/teacher-course-query',
+      { courseId, offset: 0, limit: 5 }, otherTeacher.headers)).body;
+    assert.ok(Array.isArray(otherTaskPage));
+    assert.ok(!otherTaskPage.some(task => task.taskId === published.taskId));
+    await call('manage/teacher-course-read',
+      { courseId, releaseId: published.releaseId }, otherTeacher.headers, 403);
+    await call('manage/teacher-task-design',
+      { courseId, command: { action: 'releaseSettings', releaseId: published.releaseId } }, otherTeacher.headers, 403);
+    await call('manage/teacher-task-design',
+      { courseId, command: { action: 'revise', requestId: randomUUID(), releaseId: published.releaseId } }, otherTeacher.headers, 403);
+    await call('manage/teacher-task-design',
+      { courseId, command: { action: 'releaseDesign', taskId: published.taskId } }, otherTeacher.headers, 403);
+    const releasePath = `releases/${published.releaseId}`;
+    const partPath = `${releasePath}/materials/${material.assetId}/parts/3`;
+    assert.deepEqual((await call(partPath, undefined, student.headers)).body, { offset: 3, contentBase64: 'ZA==' });
+    await call(partPath, undefined, later.headers, 403);
+    const receivedHash = createHash('sha256');
+    for (let offset = 0; offset < largeMaterial.byteLength; offset += unit) {
+      const part = (await call(`${releasePath}/materials/${largeMaterial.assetId}/parts/${offset}`, undefined, student.headers)).body;
+      assert.equal(part.offset, offset);
+      receivedHash.update(Buffer.from(part.contentBase64, 'base64'));
+    }
+    assert.equal(receivedHash.digest('hex'), largeMaterial.sha256);
+    assert.equal((await call('course-notifications', undefined, student.headers)).body.notices[0].kind, 'new');
+    const activity = (await call('course-activities', { requestId: randomUUID(), releaseId: published.releaseId }, student.headers)).body;
+    for (const objectiveIndex of [0, 1]) {
+      await call('course-progress', { requestId: randomUUID(), activityId: activity.activityId, objectiveIndex, completed: true }, student.headers);
+    }
+    const submissionPath = `submissions/${activity.activityId}`;
+    const work = { objectId: randomUUID(), contentId: randomUUID(), name: 'works.txt', kind: 'text',
+      encoding: 'utf8', mediaType: 'text/plain', value: '保留这份作品' };
+    await call(`workspaces/${activity.activityId}`, { requestId: randomUUID(), baseRevision: 0, files: [work] }, student.headers);
+    const submitted = (await call(submissionPath, { requestId: randomUUID(), releaseId: published.releaseId,
+      works: [work] }, student.headers)).body;
+    assert.equal(submitted.late, true);
+    draft = await design({ action: 'revise', requestId: randomUUID(), releaseId: published.releaseId });
+    assert.equal((await design({ action: 'list' })).length, 0);
+    assert.equal((await design({ action: 'releaseDesign', taskId: published.taskId })).draft.draftId, draft.draftId);
+    const noChangePreview = await design({ action: 'preview', requestId: randomUUID(), draftId: draft.draftId,
+      revision: draft.revision, scope: 'selected', studentIds: [student.principalId],
+      deadlineAt: '2020-01-01T00:00:00Z' });
+    assert.ok(noChangePreview.blocking.includes('任务内容与发布设置均未变化。'));
+    const changedFields = { ...draft.fields, title: '修订任务', checklist: [second, { ...first, text: '编译并验证进位' }] };
+    draft = await design({ action: 'save', requestId: randomUUID(), draftId: draft.draftId, revision: draft.revision,
+      fields: changedFields });
+    const changedList = await design({ action: 'list' });
+    assert.deepEqual(changedList.map(item => item.taskId), [published.taskId]);
+    draft = await design({ action: 'save', requestId: randomUUID(), draftId: draft.draftId, revision: draft.revision,
+      fields: initialDesign.selected.fields });
+    assert.equal((await design({ action: 'list' })).length, 0);
+    assert.equal((await design({ action: 'releaseDesign', taskId: published.taskId })).draft.draftId, draft.draftId);
+    draft = await design({ action: 'save', requestId: randomUUID(), draftId: draft.draftId, revision: draft.revision,
+      fields: changedFields });
+    const updated = await publish(draft, { scope: 'course' });
+    assert.equal(updated.taskId, published.taskId);
+    const updatedDesign = await design({ action: 'releaseDesign', taskId: published.taskId });
+    assert.deepEqual(updatedDesign.versions.map(version => version.releaseId), [updated.releaseId, published.releaseId]);
+    assert.equal(updatedDesign.currentReleaseId, updated.releaseId);
+    assert.equal(updatedDesign.selected.isCurrent, true);
+    const historicalDesign = await design({ action: 'releaseDesign', taskId: published.taskId, releaseId: published.releaseId });
+    assert.equal(historicalDesign.selected.isCurrent, false);
+    assert.equal(historicalDesign.selected.fields.title, '真实任务');
+    assert.equal(historicalDesign.draft, null);
+    assert.equal((await call('course-notifications', undefined, student.headers)).body.notices[0].kind, 'updated');
+    const opened = (await call(`activities/${activity.activityId}`, undefined, student.headers)).body;
+    assert.equal(opened.course.releaseId, updated.releaseId);
+    assert.deepEqual(opened.completedObjectives, [0]);
+    assert.equal((await call(`workspaces/${activity.activityId}`, undefined, student.headers)).body.files[0].value, work.value);
+    assert.equal((await call(submissionPath, undefined, student.headers)).body.submissions[0].course.releaseId, published.releaseId);
+    assert.equal((await call(submissionPath, { requestId: randomUUID(), releaseId: updated.releaseId,
+      works: [work] }, student.headers)).body.late, false);
+    const { receipts } = await design({ action: 'submissionReceipts', releaseId: updated.releaseId });
+    assert.deepEqual(receipts.map(item => [item.studentName, item.releaseId, item.late]),
+      [['publication-student', updated.releaseId, false], ['publication-student', published.releaseId, true]]);
+    await roster([later.principalId]);
+    assert.equal((await call('course-notifications', undefined, later.headers)).body.notices[0].kind, 'new');
+    await roster([student.principalId], false);
+    await call(`releases/${updated.releaseId}`, undefined, student.headers, 403);
+    await call(submissionPath, { requestId: randomUUID(), works: [work] }, student.headers, 403);
+    const settingsDraft = await design({ action: 'revise', requestId: randomUUID(), releaseId: updated.releaseId });
+    const settingsPreview = await design({ action: 'preview', requestId: randomUUID(), draftId: settingsDraft.draftId,
+      revision: settingsDraft.revision, scope: 'course', deadlineAt: '2028-01-01T00:00:00Z' });
+    assert.deepEqual(settingsPreview.blocking, []);
+    const settingsUpdated = await design({ action: 'confirm', requestId: settingsPreview.requestId,
+      previewId: settingsPreview.previewId });
+    assert.equal(settingsUpdated.taskId, updated.taskId);
+    const finalDesign = await design({ action: 'releaseDesign', taskId: updated.taskId });
+    assert.equal(finalDesign.currentReleaseId, settingsUpdated.releaseId);
+    assert.equal(finalDesign.selected.fields.title, '修订任务');
+    assert.equal(finalDesign.selected.settings.deadlineAt, '2028-01-01T00:00:00Z');
+    assert.equal(finalDesign.versions.length, 3);
+  }, 'school');
+});
 
 test('course releases pin versions, project only open material and follow current eligibility', { timeout: 300000 }, async t => {
   await withRuntime(t, async ({ root, runtime, endpoint }) => {

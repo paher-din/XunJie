@@ -28,6 +28,16 @@
 - **executionMode（执行模式）**：支持长任务工具公开 schema 中的可选字段，缺省 `foreground`，可显式 `background`。不支持的工具传入 background 返回参数错误。注意：参考仓库 DSH 的同名 `executionMode` 指并行/独占，与此处前台/后台业务参数含义不同。
 - **宿主级独占 owner（host owner lock）**：对同一 Agent 存储 owner（environment/service/binding）用一条专用 PostgreSQL 连接持有稳定键的 `pg_try_advisory_lock`。未取得锁的进程不运行该存储的 Agent 循环，也不执行启动修复。
 
+## 课程任务与发布
+
+- **CourseTask（课程任务）**：教师课程中拥有稳定 `taskId` 的持续教学单元。任务可以形成多个发布版本，任务设计列表按 `taskId` 保持一行。Agent 内核的长任务继续使用上方 **Task**。
+  _Avoid_: 把发布版本或更新草稿建成另一项课程任务
+- **UpdateDraft（更新草稿）**：基于某个发布版本继续编辑、尚未发布的课程任务设计。它保存当前可编辑内容，并归属于原 `taskId`。
+  _Avoid_: 新任务、新发布版本
+- **Release（发布版本）**：课程任务在某一时点不可变的学生可见快照，包含当时的任务内容、学习清单、材料和 Agent 辅导规则。
+  _Avoid_: 当前草稿、可覆盖的发布内容
+- **发布历史**：同一课程任务全部有权查看的发布版本，按发布时间倒序排列，并标出当前发布版本。历史版本以只读方式打开。
+
 ## 预算默认值
 
 每 Turn 最多 16 个逻辑主模型 Step、64 个 ToolCall、累计输入 1,048,576 tokens、输出 65,536 tokens、普通模型/工具调用 10 分钟、Turn 硬截止 24 小时。提问等待保留 24h 上限。压缩等辅助调用计入总 token 预算，但不增加主循环 Step。

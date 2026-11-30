@@ -67,8 +67,11 @@ export function TutoringPane({ client, state, open, onClose, objectRef, objectLa
   const rows = tutorTranscript(ledger?.commands ?? [], visibleMessages)
   return <TutoringPaneView preparation={client?.context.mode === 'preparation'} expanded={expanded} atBottom={atBottom}
     hasMessages={!!ledger?.messages.length} scrollerRef={scroller} onScroll={() => {
-      const el = scroller.current; if (!el || Math.abs(el.scrollTop - ours.current) < 2) return
-      stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; setAtBottom(stick.current)
+      const el = scroller.current; if (!el) return
+      const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60
+      // 只有跟随时写下的位置才是自己搬的；用户回滚到同一位置时不能再按“自己写的”跳过。
+      if (stick.current && Math.abs(el.scrollTop - ours.current) < 2) return
+      stick.current = bottom; setAtBottom(bottom)
     }} exchanges={rows.map(row => ({ key: row.key, messageIds: row.messages.map(message => message.payload.actionId),
       command: row.command && { question: row.command.question, error: row.command.error,
         statusLabel: row.command.state === 'confirmed' ? '已受理' : row.command.state === 'pending'

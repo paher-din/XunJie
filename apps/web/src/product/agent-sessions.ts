@@ -25,25 +25,53 @@ export class AgentSessionsClient {
     this.scope = JSON.stringify([subject.namespace, subject.spaceKey, subject.identity.kind, subject.identity.environmentId,
       subject.identity.spaceId, subject.identity.principalId, ...(subject.teacherCourseId ? [subject.teacherCourseId] : [])])
   }
-  async request(route = '', body?: unknown): Promise<unknown> {
+  private endpoint(route: string) {
+    return '/api/learning/agent-sessions' + (route && !route.startsWith('?') ? '/' + route : route)
+  }
+  private headers() {
     const { identity, spaceKey, namespace } = this.subject
-    const suffix = route && !route.startsWith('?') ? '/' + route : route
-    const response = await fetch('/api/learning/agent-sessions' + suffix, {
+    return { 'content-type': 'application/json', 'x-xj-agent-contract': '3', 'x-xj-space': spaceKey, 'x-xj-namespace': namespace,
+      ...(this.subject.teacherCourseId ? { 'x-xj-teacher-agent': '1' } : {}),
+      'x-xj-expected-subject': [identity.environmentId, identity.spaceId, identity.principalId].join('.') }
+  }
+  private failure(value: unknown, status: number) {
+    const failure = z.object({ error: z.string() }).safeParse(value)
+    const code = failure.success ? failure.data.error : 'unavailable'
+    return new AgentSessionRequestError(code, status, ({ incompatible: '对话服务版本不兼容，请更新后继续。', forbidden: this.subject.teacherCourseId ? '当前账号没有这门课程的教师 Agent 访问权限。' : '当前会话的访问资格已失效，请恢复原账号。',
+      conflict: '会话或输入已变化，请刷新后再操作。', missing: '原会话或请求暂时无法读取。',
+      unavailable: this.subject.teacherCourseId ? '教师 Agent 暂时不可用，请检查本机服务或学校连接。' : '对话服务暂时不可用，请稍后重试。' } as Record<string, string>)[code] ?? '操作结果尚未确认，原请求已保留，请重试。')
+  }
+  async request(route = '', body?: unknown): Promise<unknown> {
+    const response = await fetch(this.endpoint(route), {
       method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
-      headers: { 'content-type': 'application/json', 'x-xj-agent-contract': '3', 'x-xj-space': spaceKey, 'x-xj-namespace': namespace,
-        ...(this.subject.teacherCourseId ? { 'x-xj-teacher-agent': '1' } : {}),
-        'x-xj-expected-subject': [identity.environmentId, identity.spaceId, identity.principalId].join('.') },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(60000),
+      headers: this.headers(), ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(60000),
     })
     const value = await response.json()
-    if (!response.ok) {
-      const failure = z.object({ error: z.string() }).safeParse(value)
-      const code = failure.success ? failure.data.error : 'unavailable'
-      throw new AgentSessionRequestError(code, response.status, ({ incompatible: '对话服务版本不兼容，请更新后继续。', forbidden: this.subject.teacherCourseId ? '当前账号没有这门课程的教师 Agent 访问权限。' : '当前会话的访问资格已失效，请恢复原账号。',
-        conflict: '会话或输入已变化，请刷新后再操作。', missing: '原会话或请求暂时无法读取。',
-        unavailable: this.subject.teacherCourseId ? '教师 Agent 暂时不可用，请检查本机服务或学校连接。' : '对话服务暂时不可用，请稍后重试。' } as Record<string, string>)[code] ?? '操作结果尚未确认，原请求已保留，请重试。')
-    }
+    if (!response.ok) throw this.failure(value, response.status)
     return value
+  }
+  /** 上传类请求走 XHR，只为了拿到真实的上行字节进度；响应校验与 request 保持一致。 */
+  async upload(route: string, body: unknown, onProgress: (percent: number) => void): Promise<unknown> {
+    return await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', this.endpoint(route))
+      xhr.timeout = 60000
+      for (const [name, value] of Object.entries(this.headers())) xhr.setRequestHeader(name, value)
+      xhr.upload.onprogress = event => {
+        if (event.lengthComputable && event.total > 0) onProgress(Math.max(0, Math.min(100, Math.round(event.loaded / event.total * 100))))
+      }
+      xhr.onload = () => {
+        let value: unknown
+        try { value = JSON.parse(xhr.responseText) }
+        catch { reject(this.failure({}, xhr.status)); return }
+        if (xhr.status >= 200 && xhr.status < 300) resolve(value)
+        else reject(this.failure(value, xhr.status))
+      }
+      xhr.onerror = () => reject(new AgentSessionRequestError('unavailable', 0, '上传连接中断，请重试。'))
+      xhr.ontimeout = () => reject(new AgentSessionRequestError('unavailable', 0, '上传超时，请重试。'))
+      onProgress(0)
+      xhr.send(JSON.stringify(body))
+    })
   }
   private session(value: unknown) {
     const result = agentSessionSchema.parse(value)

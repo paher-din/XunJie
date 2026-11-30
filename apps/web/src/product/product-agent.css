@@ -5,6 +5,56 @@
 .product-agent-settings-link { color: var(--accent-deep); margin-left: 6px; text-decoration: underline; text-underline-offset: 3px; }
 .product-agent-pending { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .product-agent-pending p { flex: 1 1 100%; }
+/* 输入区是悬浮层：消息区铺到页面底部，输入卡浮在消息之上；
+   聊天区用输入区实际高度留出底距，最后一条不会被卡片盖住，右侧滚动条也走完整页高。 */
+.product-agent > .chat-composer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+.product-agent > .chat-composer .chat-composer-inner { position: relative; pointer-events: auto; }
+.product-agent > .chat-composer .chat-composer-inner::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: var(--paper);
+  pointer-events: none;
+}
+/* 卡片下方留白再铺一层页面白，盖住滚动到卡片底缘后面的消息；
+   高度含卡片底部 12px 圆角，圆角缺口里也不露正文。 */
+.product-agent > .chat-composer::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  left: 38px;
+  right: 38px;
+  bottom: 0;
+  height: 27px;
+  background: var(--paper);
+  pointer-events: none;
+}
+.product-agent > .product-agent-notices {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: var(--product-composer-height, 0px);
+  z-index: 3;
+  width: min(780px, calc(100% - 76px));
+  max-height: 40dvh;
+  overflow-y: auto;
+  margin: 0 auto;
+  padding: 10px 14px;
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: var(--panel-shadow);
+}
+.product-agent > .product-agent-notices:empty { display: none; }
+.product-agent .chat-wrap { padding-bottom: calc(30px + var(--product-composer-height, 0px)); }
 .product-agent .chat-composer { flex: none; padding-bottom: 15px; }
 .product-agent .prompt-actions { margin-left: auto; }
 .product-model-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
@@ -39,7 +89,7 @@
 .product-conversation-input .wr-notice:empty { display: none; }
 @media (max-width: 760px) { .product-conversation-head { padding: 16px 20px; } }
 
-.product-agent { min-height: 0; height: calc(100dvh - 22px); }
+.product-agent { position: relative; min-height: 0; height: calc(100dvh - 22px); }
 .product-agent .product-conversation-scroll { width: 100%; }
 .session-input-actions { display: flex; justify-content: flex-end; gap: 12px; color: var(--muted); font-size: 12px; }
 .session-input-state { margin: 4px 0 0; color: var(--muted); font-size: 12px; text-align: right; }
@@ -48,7 +98,6 @@
 .session-tool summary { cursor: pointer; }
 .session-material-reading img { max-width: 100%; height: auto; }
 .product-agent-notices > select { max-width: 240px; }
-.product-agent-notices details { margin: 8px 0; }
 /* 对话载入骨架：先给形状，不用“正在打开…”之类的中间文案。 */
 .conversation-skeleton {
   display: flex;

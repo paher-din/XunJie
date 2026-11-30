@@ -23,10 +23,12 @@ export function useViewPolling(read: () => Promise<unknown>, scope: string, inte
     const resume = () => { if (!document.hidden && running.current?.scope !== scope) void poll() }
     void poll()
     window.addEventListener('focus', resume)
+    window.addEventListener('online', resume)
     document.addEventListener('visibilitychange', resume)
     return () => {
       live = false; clearTimeout(timer)
       window.removeEventListener('focus', resume)
+      window.removeEventListener('online', resume)
       document.removeEventListener('visibilitychange', resume)
     }
   }, [scope, enabled, wake, interval])

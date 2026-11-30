@@ -145,6 +145,37 @@ it('输入框按镜像测量高度增减、封顶与内部滚动条切换，保�
   expect(props.onStop).toHaveBeenCalledOnce()
 })
 
+it('文件引用与技能共用行内 token：带文件类型图标、占位一致，并保留退格移除', () => {
+  const remove = vi.fn()
+  props.contextItems = [{ id: 'file:key', label: '《个人成长报告》.pdf', kind: 'attachment', icon: 'file-text', remove }]
+  render()
+  const chip = node.querySelector('.prompt-inline-token')!
+  expect(chip.getAttribute('data-kind')).toBe('attachment')
+  const token = node.querySelector('[data-astryx-token]')!
+  expect(token.textContent).toBe('《个人成长报告》.pdf')
+  expect(token.querySelector('[data-icon="file-text"]')).not.toBeNull()
+  expect(button('移除文件 《个人成长报告》.pdf')).toBeNull()
+  const field = node.querySelector('textarea')!
+  const after = field.value.indexOf('问')
+  field.setSelectionRange(after, after)
+  act(() => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true })))
+  expect(remove).toHaveBeenCalledOnce()
+  expect(node.querySelector('.prompt-inline-token')).toBeNull()
+})
+
+it('添加面板的附件入口标记为引用，并回到正文让用户接着描述文件', () => {
+  props.additions = { view: 'add', allowFiles: true, skills: [], onView: vi.fn(), onSkill: vi.fn() }
+  render()
+  act(() => button('附件').click())
+  const field = node.querySelector('textarea')!
+  const file = new File(['x'], '报告.pdf', { type: 'application/pdf' })
+  const input = node.querySelector('input[type="file"]') as HTMLInputElement
+  Object.defineProperty(input, 'files', { value: [file] })
+  act(() => input.dispatchEvent(new Event('change', { bubbles: true })))
+  expect(props.onAddFiles).toHaveBeenCalledWith([file], { reference: true })
+  expect(document.activeElement).toBe(field)
+})
+
 it('文件选择和拖入只交给宿主，保留拖拽反馈和队列可见性', () => {
   props.accept = 'image/png'; render()
   const file = new File(['x'], 'one.png', { type: 'image/png' })
