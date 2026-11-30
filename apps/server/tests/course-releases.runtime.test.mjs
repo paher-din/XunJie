@@ -138,6 +138,14 @@ test('teacher publication distributes files and upgrades the same school activit
     const published = await publish(draft, { scope: 'selected', studentIds: [student.principalId],
       deadlineAt: '2020-01-01T00:00:00Z' });
     assert.equal(published.materials.length, 103);
+    const initialDesign = await design({ action: 'releaseDesign', taskId: published.taskId });
+    assert.equal(initialDesign.selected.releaseId, published.releaseId);
+    assert.equal(initialDesign.selected.isCurrent, true);
+    assert.deepEqual(initialDesign.selected.settings.studentIds, [student.principalId]);
+    assert.equal(initialDesign.draft, null);
+    assert.deepEqual(initialDesign.versions.map(version => [version.releaseId, version.isCurrent]),
+      [[published.releaseId, true]]);
+    assert.equal((await design({ action: 'list' })).length, 0);
     const ownCatalog = (await call('manage/course-catalog', { scope: 'teacher-agent' }, teacher.headers)).body;
     assert.ok(ownCatalog.courses.flatMap(course => course.tasks).some(task => task.taskId === published.taskId));
     const otherCatalog = (await call('manage/course-catalog', { scope: 'teacher-agent' }, otherTeacher.headers)).body;
@@ -152,6 +160,8 @@ test('teacher publication distributes files and upgrades the same school activit
       { courseId, command: { action: 'releaseSettings', releaseId: published.releaseId } }, otherTeacher.headers, 403);
     await call('manage/teacher-task-design',
       { courseId, command: { action: 'revise', requestId: randomUUID(), releaseId: published.releaseId } }, otherTeacher.headers, 403);
+    await call('manage/teacher-task-design',
+      { courseId, command: { action: 'releaseDesign', taskId: published.taskId } }, otherTeacher.headers, 403);
     const releasePath = `releases/${published.releaseId}`;
     const partPath = `${releasePath}/materials/${material.assetId}/parts/3`;
     assert.deepEqual((await call(partPath, undefined, student.headers)).body, { offset: 3, contentBase64: 'ZA==' });
@@ -176,10 +186,33 @@ test('teacher publication distributes files and upgrades the same school activit
       works: [work] }, student.headers)).body;
     assert.equal(submitted.late, true);
     draft = await design({ action: 'revise', requestId: randomUUID(), releaseId: published.releaseId });
+    assert.equal((await design({ action: 'list' })).length, 0);
+    assert.equal((await design({ action: 'releaseDesign', taskId: published.taskId })).draft.draftId, draft.draftId);
+    const noChangePreview = await design({ action: 'preview', requestId: randomUUID(), draftId: draft.draftId,
+      revision: draft.revision, scope: 'selected', studentIds: [student.principalId],
+      deadlineAt: '2020-01-01T00:00:00Z' });
+    assert.ok(noChangePreview.blocking.includes('任务内容与发布设置均未变化。'));
+    const changedFields = { ...draft.fields, title: '修订任务', checklist: [second, { ...first, text: '编译并验证进位' }] };
     draft = await design({ action: 'save', requestId: randomUUID(), draftId: draft.draftId, revision: draft.revision,
-      fields: { ...draft.fields, title: '修订任务', checklist: [second, { ...first, text: '编译并验证进位' }] } });
+      fields: changedFields });
+    const changedList = await design({ action: 'list' });
+    assert.deepEqual(changedList.map(item => item.taskId), [published.taskId]);
+    draft = await design({ action: 'save', requestId: randomUUID(), draftId: draft.draftId, revision: draft.revision,
+      fields: initialDesign.selected.fields });
+    assert.equal((await design({ action: 'list' })).length, 0);
+    assert.equal((await design({ action: 'releaseDesign', taskId: published.taskId })).draft.draftId, draft.draftId);
+    draft = await design({ action: 'save', requestId: randomUUID(), draftId: draft.draftId, revision: draft.revision,
+      fields: changedFields });
     const updated = await publish(draft, { scope: 'course' });
     assert.equal(updated.taskId, published.taskId);
+    const updatedDesign = await design({ action: 'releaseDesign', taskId: published.taskId });
+    assert.deepEqual(updatedDesign.versions.map(version => version.releaseId), [updated.releaseId, published.releaseId]);
+    assert.equal(updatedDesign.currentReleaseId, updated.releaseId);
+    assert.equal(updatedDesign.selected.isCurrent, true);
+    const historicalDesign = await design({ action: 'releaseDesign', taskId: published.taskId, releaseId: published.releaseId });
+    assert.equal(historicalDesign.selected.isCurrent, false);
+    assert.equal(historicalDesign.selected.fields.title, '真实任务');
+    assert.equal(historicalDesign.draft, null);
     assert.equal((await call('course-notifications', undefined, student.headers)).body.notices[0].kind, 'updated');
     const opened = (await call(`activities/${activity.activityId}`, undefined, student.headers)).body;
     assert.equal(opened.course.releaseId, updated.releaseId);
@@ -196,6 +229,18 @@ test('teacher publication distributes files and upgrades the same school activit
     await roster([student.principalId], false);
     await call(`releases/${updated.releaseId}`, undefined, student.headers, 403);
     await call(submissionPath, { requestId: randomUUID(), works: [work] }, student.headers, 403);
+    const settingsDraft = await design({ action: 'revise', requestId: randomUUID(), releaseId: updated.releaseId });
+    const settingsPreview = await design({ action: 'preview', requestId: randomUUID(), draftId: settingsDraft.draftId,
+      revision: settingsDraft.revision, scope: 'course', deadlineAt: '2028-01-01T00:00:00Z' });
+    assert.deepEqual(settingsPreview.blocking, []);
+    const settingsUpdated = await design({ action: 'confirm', requestId: settingsPreview.requestId,
+      previewId: settingsPreview.previewId });
+    assert.equal(settingsUpdated.taskId, updated.taskId);
+    const finalDesign = await design({ action: 'releaseDesign', taskId: updated.taskId });
+    assert.equal(finalDesign.currentReleaseId, settingsUpdated.releaseId);
+    assert.equal(finalDesign.selected.fields.title, '修订任务');
+    assert.equal(finalDesign.selected.settings.deadlineAt, '2028-01-01T00:00:00Z');
+    assert.equal(finalDesign.versions.length, 3);
   }, 'school');
 });
 

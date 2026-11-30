@@ -136,6 +136,10 @@ test.beforeAll(async () => {
     release: { releaseId: id(), objectives: ['验证移位'], requirements: '比较移位结果。', materials: [], starterWorks: [],
       capabilities: [], helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } }, resources: [],
   }, schoolAdmin)
+  for (const courseId of [firstCourse, secondCourse]) {
+    await api(school, 'manage/course-teaching-roster', { requestId: id(), courseId,
+      teacherId: teacherIdentity.principalId, studentIds: [], active: true }, schoolAdmin)
+  }
   await writeFile(join(schoolRuntime.root, 'teacher-chat.json'), JSON.stringify({
     grants: [firstCourse, secondCourse].map(courseId => ({ spaceId: teacherIdentity.spaceId, principalId: teacherIdentity.principalId, courseId })),
     budget: { maxSteps: 12, maxToolCalls: 12, maxInputTokens: 96000, maxOutputTokens: 8000, maxCallMs: 25000, hardDeadlineMs: 60000 },
@@ -184,6 +188,25 @@ const send = async (page: Page, text?: string) => {
   if (text) await composer(page).fill(text)
   await page.getByRole('button', { name: '发送消息', exact: true }).click()
 }
+
+test('教师任务设计保持一项任务一行并可回看只读发布历史', async ({ page }) => {
+  await page.goto(device)
+  await page.getByRole('button', { name: '工作台', exact: true }).click()
+  await page.getByRole('button', { name: /数字逻辑/ }).click()
+  await expect(page).toHaveURL(new RegExp(firstCourse))
+  await page.getByRole('tab', { name: '任务设计' }).click()
+  await expect(page.getByRole('button', { name: '打开任务：ALU 设计' })).toHaveCount(1)
+  await page.getByRole('button', { name: '打开任务：ALU 设计' }).click()
+  await expect(page.getByRole('button', { name: '已发布', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '发布历史' }).click()
+  const historyPanel = page.getByRole('dialog', { name: '发布历史' })
+  await expect(historyPanel.getByText('当前发布')).toBeVisible()
+  await historyPanel.locator('.t-history-list button').click()
+  await expect(page.getByText('当前发布 · 只读')).toBeVisible()
+  const reader = page.locator('.t-history-reader')
+  await expect(reader.getByRole('button', { name: '返回当前设计' })).toBeVisible()
+  await expect(reader.getByRole('button', { name: /保存草稿|更新|发布任务/ })).toHaveCount(0)
+})
 
 test('教师工作台使用未登录时配置的本机模型和本机技能', async ({ page }) => {
   await api(device, 'agent-sessions?courseId=' + firstCourse, undefined, { ...teacherHeaders, 'x-xj-agent-contract': '3' })

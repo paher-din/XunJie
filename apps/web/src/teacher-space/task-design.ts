@@ -1,14 +1,27 @@
 import type { TeacherDraftFields } from './task-design-types'
+import { teacherDesignFieldsSignature } from '@xunjie/contracts/teacher-agent'
 import type { SessionSubject } from '../product/agent-sessions'
 import { learningSubjectRequest } from '../product/learningTransport'
 
 export type { TeacherDraftFields, PublicMaterial } from './task-design-types'
+export { teacherDesignFieldsSignature }
 export interface TaskDraft {
   draftId: string; revision: number; courseId: string; updatedAt: string
   taskId?: string; baseReleaseId?: string; fields: TeacherDraftFields
   requiresChecklistUpgrade?: boolean
 }
 export interface ReleaseSettings { scope: 'course' | 'selected'; studentIds?: string[]; deadlineAt?: string }
+export interface ReleaseVersion {
+  releaseId: string; publishedAt: string; title: string; isCurrent: boolean
+}
+export interface PublishedDesign {
+  taskId: string; releaseId: string; publishedAt: string; isCurrent: boolean
+  fields: TeacherDraftFields; settings: ReleaseSettings
+}
+export interface ReleaseDesignResult {
+  taskId: string; currentReleaseId: string; versions: ReleaseVersion[]
+  selected: PublishedDesign; draft: TaskDraft | null
+}
 export interface ReleasePreview extends ReleaseSettings {
   previewId: string; requestId: string; candidateReleaseId: string; blocking: string[]
   fields: TeacherDraftFields; visibleMaterialTitles?: string[]
@@ -18,11 +31,14 @@ export interface RosterStudent { principalId: string; name: string }
 export const emptyDraftFields = (): TeacherDraftFields => ({ title: '', summary: '', requirements: '', objectives: [],
   checklist: [], publicMaterials: [], assessment: '', helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } })
 
-export function normalizeDraft(draft: TaskDraft): TaskDraft {
-  const checklist = draft.fields.checklist ?? draft.fields.objectives.filter(text => text.trim())
+export function normalizeFields(fields: TeacherDraftFields): TeacherDraftFields {
+  const checklist = fields.checklist ?? fields.objectives.filter(text => text.trim())
     .map(text => ({ itemId: crypto.randomUUID(), text }))
+  return { ...fields, objectives: checklist.map(item => item.text), checklist, publicMaterials: fields.publicMaterials ?? [] }
+}
+export function normalizeDraft(draft: TaskDraft): TaskDraft {
   return { ...draft, requiresChecklistUpgrade: draft.fields.checklist === undefined,
-    fields: { ...draft.fields, checklist, publicMaterials: draft.fields.publicMaterials ?? [] } }
+    fields: normalizeFields(draft.fields) }
 }
 export function designError(reason: unknown) {
   const code = (reason as { code?: string })?.code

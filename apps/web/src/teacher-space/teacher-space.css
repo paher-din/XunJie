@@ -4248,11 +4248,15 @@ button.t-project-main {
 .t-project-meta {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   color: var(--muted);
   font-size: 12px;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
+}
+.t-recent-release {
+  color: var(--tint-green-fg);
 }
 .t-project-actions {
   display: flex;
@@ -4306,6 +4310,9 @@ button.t-project-main {
   gap: 24px;
   padding: 20px 0;
   border-bottom: 1px solid var(--line);
+}
+.t-designer[hidden] {
+  display: none;
 }
 .t-designer-heading {
   display: flex;
@@ -4373,6 +4380,15 @@ button.t-project-main {
   color: var(--muted);
   cursor: default;
   opacity: 1;
+}
+.t-designer-actions .t-published-action {
+  border-color: var(--tint-green-line);
+  background: var(--tint-green-bg);
+  color: var(--tint-green-fg);
+}
+.t-designer-actions .t-published-action:hover {
+  border-color: var(--tint-green-fg);
+  background: var(--tint-green-bg);
 }
 .t-designer-body {
   display: grid;
@@ -5142,6 +5158,22 @@ button.t-project-main {
   transform: translate(-50%, -50%);
   animation: t-publish-enter 240ms var(--ease-s);
 }
+.t-release-status {
+  margin-top: 20px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--sunken);
+}
+.t-release-status h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+.t-release-status p {
+  margin: 4px 0 0;
+  color: var(--ink-soft);
+  font-size: 13px;
+}
 .t-publish-head {
   display: flex;
   align-items: flex-start;
@@ -5291,6 +5323,135 @@ button.t-project-main {
 @keyframes t-publish-enter {
   from { transform: translate(-50%, calc(-50% + 8px)); }
   to { transform: translate(-50%, -50%); }
+}
+
+.t-history-dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 61;
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  padding: 24px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  outline: 0;
+  background: var(--raised);
+  box-shadow: var(--shadow-dialog);
+  transform: translate(-50%, -50%);
+  animation: t-publish-enter 240ms var(--ease-s);
+}
+.t-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 20px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.t-history-list button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 16px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  color: var(--ink);
+  text-align: left;
+  transition: border-color 150ms var(--ease-s), background-color 150ms var(--ease-s);
+}
+.t-history-list button:hover {
+  border-color: var(--line-strong);
+  background: var(--hover-bg);
+}
+.t-history-list button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.t-history-version {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+.t-history-version strong {
+  overflow: hidden;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.t-history-list time {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.t-history-list small {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 11px;
+}
+.t-history-published {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.t-history-content {
+  max-width: 760px;
+}
+.t-history-field {
+  margin-bottom: 18px;
+}
+.t-history-field > span {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 500;
+}
+.t-history-field > p {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+}
+.t-history-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding-left: 22px;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.t-history-materials {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.t-history-materials li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+.t-history-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
 }
 @media (max-width: 980px) {
   .t-designer-body {

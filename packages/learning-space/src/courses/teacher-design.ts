@@ -3,7 +3,9 @@ import { z } from 'zod';
 import { StorageError, type Migration, type OwnedStorage, type OwnedTransaction } from '@xunjie/storage';
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import { teacherDesignCommandSchema, teacherDesignProposalSchema, teacherDraftSchema,
-  teacherReleasePreviewSchema, pendingTeacherProposalFields, teacherCourseFileSchema, teacherCourseFileTypes, type TeacherDesignCommand } from '@xunjie/contracts/teacher-agent';
+  teacherReleasePreviewSchema, teacherReleaseDesignResultSchema, teacherDesignFieldsSignature,
+  pendingTeacherProposalFields, teacherCourseFileSchema, teacherCourseFileTypes,
+  type TeacherDesignCommand, type TeacherDraftFields } from '@xunjie/contracts/teacher-agent';
 import type { CourseImport, CourseMaterialContent, CourseRegistrationResult, CourseRelease } from '@xunjie/contracts/courses';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { createTeacherUploads } from './teacher-upload.js';
@@ -122,6 +124,63 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
       if (release.taskId !== input.taskId) throw new StorageError('invalid');
       return release;
     }
+    if (input.action === 'releaseDesign') {
+      const { rows: releases } = await storage.read(`SELECT r.release_id,r.published_at,
+        COALESCE(r.task_title,t.title) AS title,t.summary
+        FROM course_releases r JOIN course_tasks t USING(task_id)
+        JOIN courses c ON c.course_id=t.course_id
+        WHERE c.course_id=$1 AND c.space_id=$2 AND t.task_id=$3
+        ORDER BY r.published_at DESC,r.release_id DESC`,
+      [courseId, identity.spaceId, input.taskId]);
+      if (!releases.length) throw new StorageError('missing');
+      const currentReleaseId = String(releases[0]!.release_id);
+      const selectedRow = input.releaseId
+        ? releases.find(row => row.release_id === input.releaseId)
+        : releases[0];
+      if (!selectedRow) throw new StorageError('missing');
+      const release = await deps.readRelease(identity, courseId, String(selectedRow.release_id));
+      const settings = await deps.publications.settings(release.releaseId);
+      if (settings && settings.teacherId !== identity.principalId) throw new StorageError('forbidden');
+      const visibleReleases: typeof releases = [];
+      for (const row of releases) {
+        const versionSettings = await deps.publications.settings(String(row.release_id));
+        if (!versionSettings || versionSettings.teacherId === identity.principalId) visibleReleases.push(row);
+      }
+      const selectedFields = draftFieldsFromRelease(release,
+        release.releaseId === currentReleaseId ? String(releases[0]!.summary) : undefined);
+      let draft: z.infer<typeof teacherDraftSchema> | null = null;
+      if (release.releaseId === currentReleaseId) {
+        const { rows: [row] } = await storage.read(`SELECT r.snapshot
+          FROM teacher_task_drafts d JOIN teacher_task_draft_revisions r
+            ON r.draft_id=d.draft_id AND r.revision=d.revision
+          WHERE d.course_id=$1 AND d.revision_of=$2 AND d.author_id=$3`,
+        [courseId, currentReleaseId, identity.principalId]);
+        if (row) draft = teacherDraftSchema.parse(row.snapshot);
+      }
+      return teacherReleaseDesignResultSchema.parse({
+        taskId: input.taskId,
+        currentReleaseId,
+        versions: visibleReleases.map(row => ({
+          releaseId: String(row.release_id),
+          publishedAt: (row.published_at as Date).toISOString(),
+          title: String(row.title),
+          isCurrent: row.release_id === currentReleaseId,
+        })),
+        selected: {
+          taskId: input.taskId,
+          releaseId: release.releaseId,
+          publishedAt: release.publishedAt,
+          isCurrent: release.releaseId === currentReleaseId,
+          fields: selectedFields,
+          settings: {
+            scope: settings?.scope ?? 'course',
+            studentIds: settings?.studentIds ?? [],
+            ...(release.deadlineAt ? { deadlineAt: release.deadlineAt } : {}),
+          },
+        },
+        draft,
+      });
+    }
     const materialReceiptId = (draftId: string, assetId: string) => operationId('draft-file:' + draftId + ':' + assetId);
     async function assertDraftFile(draftId: string, file: z.infer<typeof teacherCourseFileSchema>) {
       const uploaded = await uploads.metadata(file.assetId);
@@ -166,7 +225,28 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
         WHERE d.course_id=$1 AND d.revision_of IS NULL AND (d.author_id IS NULL OR d.author_id=$2) AND NOT EXISTS (
           SELECT 1 FROM course_tasks t WHERE t.task_id=d.draft_id AND t.course_id=d.course_id
         ) ORDER BY d.draft_id`, [courseId, identity.principalId]);
-      return rows.map(row => teacherDraftSchema.parse(row.snapshot));
+      const drafts = rows.map(row => teacherDraftSchema.parse(row.snapshot));
+      const { rows: revisions } = await storage.read(`SELECT r.snapshot,t.summary
+        FROM teacher_task_drafts d
+        JOIN teacher_task_draft_revisions r ON r.draft_id=d.draft_id AND r.revision=d.revision
+        JOIN course_releases release ON release.release_id=d.revision_of
+        JOIN course_tasks t ON t.task_id=release.task_id
+        LEFT JOIN teacher_course_publications p ON p.release_id=release.release_id
+        WHERE d.course_id=$1 AND d.author_id=$2 AND d.revision_of IS NOT NULL
+          AND release.release_id=(
+            SELECT current.release_id FROM course_releases current
+            WHERE current.task_id=release.task_id
+            ORDER BY current.published_at DESC,current.release_id DESC LIMIT 1
+          )
+          AND (p.release_id IS NULL OR p.teacher_id=$2)
+        ORDER BY t.task_id`, [courseId, identity.principalId]);
+      for (const row of revisions) {
+        const draft = teacherDraftSchema.parse(row.snapshot);
+        const release = await deps.readRelease(identity, courseId, draft.baseReleaseId!);
+        const publishedFields = draftFieldsFromRelease(release, String(row.summary));
+        if (teacherDesignFieldsSignature(draft.fields) !== teacherDesignFieldsSignature(publishedFields)) drafts.push(draft);
+      }
+      return drafts;
     }
     if (input.action === 'read') return readDraft(input.draftId, input.revision);
     if (input.action === 'proposal') return readProposal(input.proposalId);
@@ -340,9 +420,24 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
         return proposal;
       }
       const { fields } = draft;
+      const settings = { scope: input.scope ?? 'course' as const,
+        ...(input.studentIds?.length ? { studentIds: input.studentIds } : {}),
+        ...(input.deadlineAt ? { deadlineAt: input.deadlineAt } : {}) };
       const blocking = [...preparation?.blocking ?? []];
       if ((await blockedFields(tx, draft.draftId)).size) blocking.push('请先裁定任务草稿的讲义冲突。');
       if (published) blocking.push('该任务已发布。');
+      if (!published && draft.baseReleaseId) {
+        const baseRelease = await deps.readRelease(identity, courseId, draft.baseReleaseId);
+        const { rows: [task] } = await tx.query('SELECT summary FROM course_tasks WHERE task_id=$1', [baseRelease.taskId]);
+        const baseFields = draftFieldsFromRelease(baseRelease, task ? String(task.summary) : undefined);
+        const baseSettings = await deps.publications.settings(baseRelease.releaseId);
+        const sameContent = teacherDesignFieldsSignature(fields) === teacherDesignFieldsSignature(baseFields);
+        const sameAudience = (baseSettings?.scope ?? 'course') === settings.scope
+          && JSON.stringify([...(baseSettings?.studentIds ?? [])].sort())
+            === JSON.stringify([...(settings.studentIds ?? [])].sort());
+        const sameDeadline = (baseRelease.deadlineAt ?? '') === (settings.deadlineAt ?? '');
+        if (sameContent && sameAudience && sameDeadline) blocking.push('任务内容与发布设置均未变化。');
+      }
       if (!fields.title) blocking.push('请填写任务标题。');
       if (fields.checklist !== undefined) {
         if (!fields.summary) blocking.push('请填写任务内容。');
@@ -352,9 +447,6 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
         if (!fields.objectives.some(Boolean)) blocking.push('请填写至少一个学习目标。');
         if (input.scope !== undefined) blocking.push('请先保存本次任务草稿。');
       }
-      const settings = { scope: input.scope ?? 'course' as const,
-        ...(input.studentIds?.length ? { studentIds: input.studentIds } : {}),
-        ...(input.deadlineAt ? { deadlineAt: input.deadlineAt } : {}) };
       if (!await deps.publications.assertAudience(identity, courseId, settings, tx))
         blocking.push('请从当前教学名单选择发布对象。');
       const preview = teacherReleasePreviewSchema.parse({ draftId: draft.draftId, revision: draft.revision, fields,
@@ -371,6 +463,24 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
       const release = await deps.readRelease(identity, courseId, source.releaseId);
       if (release.taskId !== source.taskId || !release.components?.length) throw new StorageError('invalid');
       return release;
+    }
+
+    function draftFieldsFromRelease(release: CourseRelease, taskSummary?: string): TeacherDraftFields {
+      const checklist = release.checklist ?? release.objectives.map((text, index) => ({
+        itemId: operationId(`legacy-checklist:${release.releaseId}:${index}`), text,
+      }));
+      return {
+        title: release.taskTitle,
+        summary: release.taskContent ?? taskSummary ?? '',
+        requirements: release.requirements.slice(0, 17000),
+        objectives: checklist.map(item => item.text),
+        checklist,
+        publicMaterials: release.materials.map(material => ({
+          title: material.title, releaseId: release.releaseId, materialId: material.materialId,
+        })),
+        assessment: '',
+        helpPolicy: release.helpPolicy,
+      };
     }
     async function prepare(draftId: string, revision: number) {
       const draft = await readDraft(draftId, revision);

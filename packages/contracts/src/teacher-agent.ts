@@ -71,6 +71,42 @@ export const teacherDraftSchema = teacherDraftReferenceSchema.extend({
   courseId: z.uuid(), updatedAt: z.string(), fields: teacherDraftFieldsSchema,
   taskId: z.uuid().optional(), baseReleaseId: z.uuid().optional(),
 });
+export type TeacherDraftFields = z.infer<typeof teacherDraftFieldsSchema>;
+
+/**
+ * Compare authored task content independently of draft revisions and storage timestamps.
+ * Checklist identity stays significant so reordered or replaced rows remain visible as an update.
+ */
+export function teacherDesignFieldsSignature(fields: TeacherDraftFields): string {
+  const trim = (value: string) => value.trim();
+  const checklist = (fields.checklist ?? []).filter(item => item.text.trim()).map(item => ({
+    itemId: item.itemId, text: trim(item.text),
+  }));
+  const publicMaterials = fields.publicMaterials.map(item => {
+    if ('text' in item) return { kind: 'text', title: trim(item.title), text: item.text };
+    if ('url' in item) return { kind: 'url', title: trim(item.title), url: item.url };
+    if ('releaseId' in item) return { kind: 'release', title: trim(item.title),
+      releaseId: item.releaseId, materialId: item.materialId };
+    return { kind: 'file', title: trim(item.title), mediaType: item.mediaType,
+      byteLength: item.byteLength, sha256: item.sha256 };
+  });
+  return JSON.stringify({
+    title: trim(fields.title),
+    summary: trim(fields.summary),
+    requirements: trim(fields.requirements),
+    objectives: fields.objectives.map(trim).filter(Boolean),
+    checklist,
+    publicMaterials,
+    componentSource: fields.componentSource ?? null,
+    assessment: trim(fields.assessment),
+    helpPolicy: {
+      version: fields.helpPolicy.version,
+      questions: fields.helpPolicy.questions,
+      scope: fields.helpPolicy.scope,
+      note: trim(fields.helpPolicy.note ?? ''),
+    },
+  });
+}
 const proposalFields = teacherDraftFieldsSchema.omit({ publicMaterials: true, componentSource: true });
 export const teacherDraftFieldSchema = proposalFields.keyof();
 export const teacherEvidenceSchema = z.union([
@@ -92,6 +128,7 @@ export const teacherDesignCommandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('list') }).strict(),
   z.strictObject({ action: z.literal('roster') }),
   z.strictObject({ action: z.literal('releaseSettings'), releaseId: z.uuid() }),
+  z.strictObject({ action: z.literal('releaseDesign'), taskId: z.uuid(), releaseId: z.uuid().optional() }),
   z.strictObject({ action: z.literal('submissionReceipts'), releaseId: z.uuid() }),
   z.strictObject({ action: z.literal('revise'), ...request, releaseId: z.uuid() }),
   z.strictObject({ action: z.literal('uploadChunk'), ...request, draftId: z.uuid(), uploadId: z.uuid(),
@@ -126,6 +163,18 @@ export const teacherReleasePreviewSchema = teacherDraftReferenceSchema.extend({
   componentPreparation: z.array(z.object({ detail: z.string(), state: z.string() })).default([]),
   visibleMaterialTitles: z.array(z.string()).default([]),
 });
+export const teacherReleaseVersionSchema = z.strictObject({
+  releaseId: z.uuid(), publishedAt: z.string(), title: z.string().min(1).max(300), isCurrent: z.boolean(),
+});
+export const teacherPublishedDesignSchema = z.strictObject({
+  taskId: z.uuid(), releaseId: z.uuid(), publishedAt: z.string(), isCurrent: z.boolean(),
+  fields: teacherDraftFieldsSchema, settings: teacherPublicationSettingsSchema,
+});
+export const teacherReleaseDesignResultSchema = z.strictObject({
+  taskId: z.uuid(), currentReleaseId: z.uuid(), versions: z.array(teacherReleaseVersionSchema),
+  selected: teacherPublishedDesignSchema, draft: teacherDraftSchema.nullable(),
+});
+export type TeacherReleaseDesignResult = z.infer<typeof teacherReleaseDesignResultSchema>;
 
 export function pendingTeacherProposalFields(proposal?: z.infer<typeof teacherProposalInputSchema>): readonly string[] {
   if (!proposal?.pending.length) return [];
