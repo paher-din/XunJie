@@ -491,11 +491,10 @@ export function createLearningEntry(options: {
           result = input.materialId ? await published.material(input.releaseId, input.materialId) : await published.release(input.releaseId);
         } else if (route === 'manage/course-catalog') {
           if (!options.courses || !actor) throw new StorageError('forbidden');
-          const input = z.strictObject({ scope: z.literal('teacher-agent').optional() }).parse(await readLearningBody(request));
-          if (input.scope) {
-            if (!options.teacherCatalog) throw new StorageError('unavailable');
-            result = await options.teacherCatalog(actor);
-          } else result = await options.courses.listCourses(actor, true);
+          z.strictObject({ scope: z.literal('teacher-agent').optional() }).parse(await readLearningBody(request));
+          result = options.teacherCatalog
+            ? await options.teacherCatalog(actor)
+            : await options.courses.listCourses(actor, true);
         } else {
           const body = await readLearningBody(request);
           if (route === 'manage/members') {

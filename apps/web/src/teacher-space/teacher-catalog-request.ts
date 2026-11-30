@@ -11,7 +11,7 @@ export function fetchTeacherCatalog(namespace: string, connectionKey: string): P
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json', 'x-xj-space': connectionKey, 'x-xj-namespace': namespace },
-    body: '{}',
+    body: JSON.stringify({ scope: 'teacher-agent' }),
   })
 }
 

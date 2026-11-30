@@ -328,6 +328,10 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
     if (!row || row.space_id !== identity.spaceId) return fail('missing');
     if (teacherCourseId ? identity.kind !== 'school' || row.course_id !== teacherCourseId
       : !await accessActive(identity, row.course_id) || !await teacherPublications.allows(identity.principalId, releaseId)) return fail('forbidden');
+    if (teacherCourseId) {
+      const settings = await teacherPublications.settings(releaseId);
+      if (settings && settings.teacherId !== identity.principalId) return fail('forbidden');
+    }
     const content = parseContent(row.content);
     if (content.releaseId !== releaseId || content.courseId !== row.course_id || content.taskId !== row.task_id
       || contentDigest(content) !== row.content_digest) fail('corrupt');
@@ -440,17 +444,7 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
     return row ? courseRegistrationResultSchema.parse(row.result) : null;
   }
 
-  async function listCourses(identity: SpaceIdentity, manage = false) {
-    await spaces.authorize(identity);
-    if (manage && !await spaces.hasMemberPermission?.(identity, 'course.manage')) fail('forbidden');
-    const { rows } = await storage.read(`SELECT c.course_id,c.name,t.task_id,t.title,t.summary,
-      r.release_id,r.content_digest,r.content,r.published_at FROM courses c
-      LEFT JOIN course_tasks t ON t.course_id=c.course_id
-      ${publicationVisibilityJoin}
-      LEFT JOIN course_releases r ON r.task_id=t.task_id AND ($3::boolean OR ${publicationCatalogVisibility})
-      WHERE c.space_id=$1 AND ($3::boolean OR EXISTS (SELECT 1 FROM course_access a
-        WHERE a.course_id=c.course_id AND a.space_id=c.space_id AND a.principal_id=$2 AND a.active))
-      ORDER BY c.name,t.title,r.published_at DESC,r.release_id`, [identity.spaceId, identity.principalId, manage]);
+  function catalogFromRows(rows: Record<string, unknown>[]) {
     const courses = new Map<string, { courseId: string; name: string; tasks: Map<string, { taskId: string; title: string;
       summary: string; releases: unknown[] }> }>();
     for (const row of rows) {
@@ -466,6 +460,41 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
     }
     return { courses: [...courses.values()].map(course => ({ courseId: course.courseId, name: course.name,
       tasks: [...course.tasks.values()] })) };
+  }
+
+  async function listCourses(identity: SpaceIdentity, manage = false) {
+    await spaces.authorize(identity);
+    if (manage && !await spaces.hasMemberPermission?.(identity, 'course.manage')) fail('forbidden');
+    const { rows } = await storage.read(`SELECT c.course_id,c.name,t.task_id,t.title,t.summary,
+      r.release_id,r.content_digest,r.content,r.published_at FROM courses c
+      LEFT JOIN course_tasks t ON t.course_id=c.course_id
+      ${publicationVisibilityJoin}
+      LEFT JOIN course_releases r ON r.task_id=t.task_id AND ($3::boolean OR ${publicationCatalogVisibility})
+      WHERE c.space_id=$1 AND ($3::boolean OR EXISTS (SELECT 1 FROM course_access a
+        WHERE a.course_id=c.course_id AND a.space_id=c.space_id AND a.principal_id=$2 AND a.active))
+      ORDER BY c.name,t.title,r.published_at DESC,r.release_id`, [identity.spaceId, identity.principalId, manage]);
+    return catalogFromRows(rows);
+  }
+
+  /** Teacher catalogs stay inside the current teacher's course assignments and publications. */
+  async function listTeacherCourses(identity: SpaceIdentity) {
+    await spaces.authorize(identity);
+    const { rows } = await storage.read(`SELECT c.course_id,c.name,t.task_id,t.title,t.summary,
+      r.release_id,r.content_digest,r.content,r.published_at FROM courses c
+      LEFT JOIN course_tasks t ON t.course_id=c.course_id
+      LEFT JOIN LATERAL (
+        SELECT release.*, publication.teacher_id AS publisher_id
+        FROM course_releases release
+        LEFT JOIN teacher_course_publications publication ON publication.release_id=release.release_id
+        WHERE release.task_id=t.task_id
+        ORDER BY release.published_at DESC,release.release_id
+        LIMIT 1
+      ) r ON true
+      WHERE c.space_id=$1 AND EXISTS (SELECT 1 FROM course_teachers teacher
+        WHERE teacher.course_id=c.course_id AND teacher.teacher_id=$2)
+        AND (t.task_id IS NULL OR (r.release_id IS NOT NULL AND (r.publisher_id IS NULL OR r.publisher_id=$2)))
+      ORDER BY c.name,t.title`, [identity.spaceId, identity.principalId]);
+    return catalogFromRows(rows);
   }
 
   async function readRelease(identity: SpaceIdentity, releaseId: string, teacherCourseId?: string): Promise<CourseRelease> {
@@ -788,23 +817,28 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
     return {
       async list(offset: number, limit: number) {
         await authorize();
-        const { rows } = await storage.read(    `SELECT task_id, title, release_id, published_at FROM (
-          SELECT DISTINCT ON (t.task_id) t.task_id, t.title, r.release_id, r.published_at
+        const { rows } = await storage.read(`SELECT task_id, title, release_id, published_at FROM (
+          SELECT DISTINCT ON (t.task_id) t.task_id, t.title, r.release_id, r.published_at, p.teacher_id AS publisher_id
           FROM courses c JOIN course_tasks t ON t.course_id=c.course_id JOIN course_releases r ON r.task_id=t.task_id
+          LEFT JOIN teacher_course_publications p ON p.release_id=r.release_id
           WHERE c.space_id=$1 AND c.course_id=$2
           ORDER BY t.task_id, r.published_at DESC, r.release_id
-        ) latest ORDER BY title, task_id LIMIT $3 OFFSET $4`, [identity.spaceId, courseId, limit, offset]);
+        ) latest WHERE publisher_id IS NULL OR publisher_id=$5 ORDER BY title, task_id LIMIT $3 OFFSET $4`,
+        [identity.spaceId, courseId, limit, offset, identity.principalId]);
         return rows.map(taskSummary);
       },
       async find(query: string, offset = 0, limit = 21) {
         await authorize();
-        const { rows } = await storage.read(`SELECT t.task_id, t.title, r.release_id, r.published_at
+        const { rows } = await storage.read(`SELECT task_id, title, release_id, published_at FROM (
+          SELECT DISTINCT ON (t.task_id) t.task_id, t.title, r.release_id, r.published_at, p.teacher_id AS publisher_id
           FROM courses c JOIN course_tasks t ON t.course_id=c.course_id JOIN course_releases r ON r.task_id=t.task_id
+          LEFT JOIN teacher_course_publications p ON p.release_id=r.release_id
           WHERE c.space_id=$1 AND c.course_id=$2 AND
             strpos(regexp_replace(lower(normalize(t.title, NFKC)), '[[:space:]]', '', 'g'),
               regexp_replace(lower(normalize($3::text, NFKC)), '[[:space:]]', '', 'g')) > 0
-          ORDER BY t.title, t.task_id, r.published_at DESC, r.release_id LIMIT $4 OFFSET $5`,
-          [identity.spaceId, courseId, query, limit, offset]);
+          ORDER BY t.task_id, r.published_at DESC, r.release_id
+        ) latest WHERE publisher_id IS NULL OR publisher_id=$6 ORDER BY title, task_id LIMIT $4 OFFSET $5`,
+          [identity.spaceId, courseId, query, limit, offset, identity.principalId]);
         return rows.map(taskSummary);
       },
       async release(releaseId: string) {
@@ -819,7 +853,7 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
   }
   return { verifyComponentReference, components, readComponent, readComponentAlgorithm, readComponentDependency,
     readComponentRuntimeResource, submitComponentReport, readComponentReports,
-    registerRelease, registrationResult, listCourses, teacherPublications, readMaterialPart,
+    registerRelease, registrationResult, listCourses, listTeacherCourses, teacherPublications, readMaterialPart,
     async latestEligibleRelease(identity: SpaceIdentity, binding: { taskId: string }) {
       await spaces.authorize(identity);
       return teacherPublications.latestEligibleRelease(identity, binding.taskId);

@@ -1415,7 +1415,7 @@ export async function createProductLearningApplication(context: {
         teacherDesign,
         authorizeTeacherCourse: authorizeTeacherCourseAuthority,
         async teacherCatalog(identity) {
-          const catalog = await courses.listCourses(identity, true);
+          const catalog = await courses.listTeacherCourses(identity);
           const granted = await teacherCourseGrants(root, identity);
           const allowed = await Promise.all(catalog.courses.map(async course =>
             granted.has(course.courseId) || await courses.teacherPublications.teaches(identity, course.courseId)));

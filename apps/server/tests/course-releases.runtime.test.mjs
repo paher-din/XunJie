@@ -80,7 +80,10 @@ test('teacher publication distributes files and upgrades the same school activit
     }
     const teacher = await member('publication-teacher'), student = await member('publication-student');
     const later = await member('publication-later');
+    const otherTeacher = await member('publication-other-teacher');
     await call('manage/member-permissions', { requestId: randomUUID(), principalId: teacher.principalId,
+      permission: 'course.manage', enabled: true }, admin);
+    await call('manage/member-permissions', { requestId: randomUUID(), principalId: otherTeacher.principalId,
       permission: 'course.manage', enabled: true }, admin);
     for (const principalId of [student.principalId, later.principalId]) {
       await call('manage/course-access', { requestId: randomUUID(), courseId, principalId, active: true }, admin);
@@ -88,6 +91,8 @@ test('teacher publication distributes files and upgrades the same school activit
     const roster = (studentIds, active = true) => call('manage/course-teaching-roster',
       { requestId: randomUUID(), courseId, teacherId: teacher.principalId, studentIds, active }, admin);
     await roster([student.principalId]);
+    await call('manage/course-teaching-roster',
+      { requestId: randomUUID(), courseId, teacherId: otherTeacher.principalId, studentIds: [later.principalId], active: true }, admin);
     const design = async command => (await call('manage/teacher-task-design', { courseId, command }, teacher.headers)).body;
     const { principalId } = (await design({ action: 'roster' }))[0];
     assert.equal(principalId, student.principalId);
@@ -133,6 +138,20 @@ test('teacher publication distributes files and upgrades the same school activit
     const published = await publish(draft, { scope: 'selected', studentIds: [student.principalId],
       deadlineAt: '2020-01-01T00:00:00Z' });
     assert.equal(published.materials.length, 103);
+    const ownCatalog = (await call('manage/course-catalog', { scope: 'teacher-agent' }, teacher.headers)).body;
+    assert.ok(ownCatalog.courses.flatMap(course => course.tasks).some(task => task.taskId === published.taskId));
+    const otherCatalog = (await call('manage/course-catalog', { scope: 'teacher-agent' }, otherTeacher.headers)).body;
+    assert.ok(!otherCatalog.courses.flatMap(course => course.tasks).some(task => task.taskId === published.taskId));
+    const otherTaskPage = (await call('manage/teacher-course-query',
+      { courseId, offset: 0, limit: 5 }, otherTeacher.headers)).body;
+    assert.ok(Array.isArray(otherTaskPage));
+    assert.ok(!otherTaskPage.some(task => task.taskId === published.taskId));
+    await call('manage/teacher-course-read',
+      { courseId, releaseId: published.releaseId }, otherTeacher.headers, 403);
+    await call('manage/teacher-task-design',
+      { courseId, command: { action: 'releaseSettings', releaseId: published.releaseId } }, otherTeacher.headers, 403);
+    await call('manage/teacher-task-design',
+      { courseId, command: { action: 'revise', requestId: randomUUID(), releaseId: published.releaseId } }, otherTeacher.headers, 403);
     const releasePath = `releases/${published.releaseId}`;
     const partPath = `${releasePath}/materials/${material.assetId}/parts/3`;
     assert.deepEqual((await call(partPath, undefined, student.headers)).body, { offset: 3, contentBase64: 'ZA==' });
