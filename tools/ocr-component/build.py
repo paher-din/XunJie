@@ -1,5 +1,6 @@
 """Build the separate Windows x64 CPU component using hash-pinned release artifacts."""
 import argparse
+import csv
 import hashlib
 from importlib import metadata
 import json
@@ -104,6 +105,14 @@ def populate(stage, cache, vc_redist):
     script_dir = site / "bin"
     if script_dir.is_dir():
         shutil.rmtree(script_dir)
+        # pip records hashes of launcher EXEs it generated on this build host.
+        for record in site.glob("*.dist-info/RECORD"):
+            with record.open(encoding="utf-8", newline="") as stream:
+                rows = list(csv.reader(stream))
+            retained = [row for row in rows if not row[0].startswith("../../bin/")]
+            if len(retained) != len(rows):
+                with record.open("w", encoding="utf-8", newline="") as stream:
+                    csv.writer(stream).writerows(retained)
     path_file, = runtime.glob("python*._pth")
     path_file.write_text("python313.zip\n.\nLib/site-packages\nimport site\n", encoding="ascii")
     for resource in LOCK["models"].values():
