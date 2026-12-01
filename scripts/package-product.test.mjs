@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -17,6 +18,25 @@ test('main product excludes OCR payloads from bundles and copied resources', () 
   assert.throws(() => packaging.assertOcrFreeFiles([vendor]), /OCR payload/);
   assert.doesNotThrow(() => packaging.assertOcrFreeFiles([vendor], new Set([vendor])));
   assert.throws(() => packaging.assertProductionGraph({ inputs: { 'node_modules/onnxruntime-web/index.js': {} }, outputs: {} }), /OCR payload/);
+});
+
+test('Windows packaging verifies the bytes students download before recording the OCR release', async t => {
+  const body = Buffer.from('candidate from the release origin');
+  const pin = { version: '0.1.0', protocolVersion: 1, archiveBytes: body.length, sha256: createHash('sha256').update(body).digest('hex') };
+  let served = body;
+  const get = t.mock.method(globalThis, 'fetch', async url => {
+    if (url.pathname === '/component.zip') return new Response(null, { status: 302, headers: { location: '/asset' } });
+    return new Response(served, { headers: { 'content-length': String(served.length) } });
+  });
+  assert.deepEqual(await packaging.verifyPublishedOcr('', pin), { ...pin, delivery: 'offline-import' });
+  await assert.rejects(packaging.verifyPublishedOcr('http://cdn.example.test/component.zip', pin), /stable HTTPS/);
+  assert.equal(get.mock.callCount(), 0);
+  const url = 'https://cdn.example.test/component.zip';
+  assert.deepEqual(await packaging.verifyPublishedOcr(url, pin), { ...pin, delivery: 'verified-download', url });
+  served = Buffer.alloc(body.length);
+  await assert.rejects(packaging.verifyPublishedOcr(url, pin), /invalid-package/);
+  served = body.subarray(1);
+  await assert.rejects(packaging.verifyPublishedOcr(url, pin), /invalid-package/);
 });
 
 test('product packaging invokes npm so passthrough arguments survive shell layers', async t => {

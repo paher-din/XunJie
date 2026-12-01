@@ -3,13 +3,16 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { builtinModules, createRequire } from 'node:module';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+
+import { downloadArchive, validateArchive } from '../packages/product-runtime/src/ocr-component/transfer.ts';
+import { winX64OcrRelease } from '../packages/product-runtime/src/ocr-component/windows.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const catalogPath = join(root, 'scripts/product-resources.json');
@@ -334,6 +337,30 @@ async function workspaceSource(sourceRoot, specifier) {
   return join(directory, target.replace(/^\.\/dist\//, 'src/').replace(/\.js$/, '.ts').replace(/\.mjs$/, '.mts').replace(/\.cjs$/, '.cts'));
 }
 
+function packagedOcrUrl(value) {
+  if (!value) return undefined;
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
+    throw new Error('A packaged OCR release requires a stable HTTPS URL without credentials, query or fragment.');
+  return url.href;
+}
+
+/** Verify the configured origin with the student's download and integrity checks before embedding it. */
+export async function verifyPublishedOcr(value, release = winX64OcrRelease) {
+  const url = packagedOcrUrl(value);
+  const pin = { version: release.version, protocolVersion: release.protocolVersion, archiveBytes: release.archiveBytes, sha256: release.sha256 };
+  if (!url) return { ...pin, delivery: 'offline-import' };
+  const directory = await mkdtemp(join(tmpdir(), 'xunjie-ocr-release-'));
+  try {
+    const archive = join(directory, 'component.zip');
+    await downloadArchive(url, archive, pin.archiveBytes, 0, async () => {}, AbortSignal.timeout(10 * 60_000));
+    await validateArchive(archive, pin.archiveBytes, pin.sha256);
+    return { ...pin, delivery: 'verified-download', url };
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+}
+
 /** Bundle the production source graph without downloading platform resources. */
 export async function bundleApplication(app, { sourceRoot = root, entryPoints = {
   cli: 'apps/local-runtime/src/cli.ts', daemon: 'packages/product-runtime/src/daemon.ts',
@@ -341,12 +368,7 @@ export async function bundleApplication(app, { sourceRoot = root, entryPoints = 
   'pdf-engine-worker': 'packages/learning-space/src/pdf-engine/pdf-engine-worker.ts',
 } } = {}) {
   sourceRoot = await realpath(sourceRoot);
-  const sourceUrl = process.env.XUNJIE_OCR_RELEASE_URL;
-  if (sourceUrl) {
-    const release = new URL(sourceUrl);
-    if (release.protocol !== 'https:' || release.username || release.password || release.search || release.hash)
-      throw new Error('A packaged OCR release requires a stable HTTPS URL without credentials, query or fragment.');
-  }
+  const sourceUrl = packagedOcrUrl(process.env.XUNJIE_OCR_RELEASE_URL);
   const { build } = await import('esbuild');
   const result = await build({
     absWorkingDir: sourceRoot, entryPoints,
@@ -462,6 +484,7 @@ export async function packageProduct(options) {
   const out = resolve(options.out ?? join(root, `dist/product-${platform}${postgresVersion === catalog.postgres.version ? '' : `-pg${postgresVersion}`}`));
   // Never delete arbitrary output paths, another agent's package, or a previous candidate.
   if (await exists(out)) throw new Error(`Output already exists; choose a new --out: ${out}`);
+  const ocrComponent = platform === 'win32-x64' ? await verifyPublishedOcr(process.env.XUNJIE_OCR_RELEASE_URL) : undefined;
   await mkdir(dirname(out), { recursive: true });
   const staging = await mkdtemp(join(dirname(out), '.product-'));
   try {
@@ -552,6 +575,7 @@ export async function packageProduct(options) {
       formatVersion: 1, status: 'unsigned-candidate', platform, profile, createdAt: new Date().toISOString(),
       os: catalog.platforms[platform].os, architecture: catalog.platforms[platform].architecture,
       signing: catalog.signing,
+      ...(ocrComponent ? { ocrComponent } : {}),
       prerequisites: catalog.platforms[platform].prerequisites,
       upstreamSignature: catalog.platforms[platform].upstreamSignature.replace(`PostgreSQL ${catalog.postgres.distributionVersion}`, `PostgreSQL ${postgres.distributionVersion}`),
       resources, application, entryHashes, resourceCatalogSha256: await sha256(catalogPath),

@@ -4,7 +4,11 @@ import { open, stat } from 'node:fs/promises';
 import type { OcrInstallStatus } from '@xunjie/contracts/ocr-component';
 
 export class InstallFailure extends Error {
-  constructor(readonly reason: NonNullable<OcrInstallStatus['reason']> | 'network') { super(reason); }
+  readonly reason: NonNullable<OcrInstallStatus['reason']> | 'network';
+  constructor(reason: InstallFailure['reason']) {
+    super(reason);
+    this.reason = reason;
+  }
 }
 export async function fileSize(path: string) {
   try { return (await stat(path)).size; }
