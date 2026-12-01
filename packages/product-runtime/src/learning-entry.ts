@@ -10,6 +10,7 @@ import { z } from 'zod';
 import type { OwnedStorage, StorageBinding, DatabaseConnection } from '@xunjie/storage';
 import { createSpaces, spaceMigrations, createLearningData, learningMigrations, validateLearningData, createCourses, spaceCourseMigrations, linuxSessionEntry, productNativeAdapters, createNativeChannel, collectExecutionBoundary, validateExecutionBoundary, collectLearningSources, validateLearningSources, createTeacherWorkspace } from '@xunjie/learning-space';
 import { createLearningEntry } from './learning-http/index.js';
+import { createOcrInstaller } from './ocr-component/installer.js';
 import { createLearningAuthority } from './learning-http/authority.js';
 import type { RuntimeEnvironment } from '@xunjie/contracts/product-runtime';
 import type { ExecutionDevice } from '@xunjie/contracts/execution';
@@ -96,6 +97,8 @@ const modelTaskRequest = z.discriminatedUnion('operation', [
 /** Normal product composition; no test hosts, account fixtures or legacy SQLite dependencies. */
 export async function createProductLearningApplication(context: {
   root: string; environment: RuntimeEnvironment; configuration: InstalledConfiguration;
+  /** A host can isolate device components from the signed-in Windows user's default installation. */
+  ocr?: { root: string; url?: string };
   readOnly?: () => Promise<boolean>;
 }, actions: ActionIntentOptions = {}) {
   const { root, environment, configuration } = context;
@@ -472,6 +475,8 @@ export async function createProductLearningApplication(context: {
         await (schoolClient ?? client).authorizeModel(identity);
       }
     }
+    const deviceOcr = environment.profile === 'local' && learning && process.platform === 'win32' && process.arch === 'x64'
+      ? createOcrInstaller(context.ocr) : undefined;
     const workspaceOpen = (identity: SpaceIdentity, activityId: string) => identity.environmentId === environment.environmentId
       ? learning!.open(identity, activityId) : connectedSchool().openActivity(identity, activityId);
     async function resolveSessionOwner(identity: SpaceIdentity, scenario?: AgentSession['scenario']): Promise<AgentSession['owner']> {
@@ -1409,6 +1414,7 @@ export async function createProductLearningApplication(context: {
         if (standaloneAgent) await standaloneAgent.lifecycle.resume(); else await sessionAgent?.resume();
       },
       async close() {
+        await deviceOcr?.close();
         if (standaloneAgent) await standaloneAgent.lifecycle.close(); else await sessionAgent?.close();
         await lifecycle?.close();
       },
@@ -1455,6 +1461,7 @@ export async function createProductLearningApplication(context: {
         if (schoolClient && models && isOpen()) await schoolClient.pollModelTasks(isOpen);
       },
       handle: withLearningRequestScope(createLearningEntry({ environment, spaces, ...(learning ? { learning, readCoursePdfCitation } : {}), courses,
+        ...(deviceOcr ? { deviceOcr: { installer: deviceOcr, openActivity: workspaceOpen } } : {}),
         ...(sessionHttp ? { async agentSessions(_identity: SpaceIdentity, teacher?: boolean) {
           if (!teacher) return sessionHttp;
           if (!localDirectory || !sessionAgent) throw new StorageError('unavailable');

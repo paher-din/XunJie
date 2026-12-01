@@ -51,6 +51,7 @@ const loadActivityPage = () => import('./ActivityPage')
 const loadReferences = () => import('./ActivityReferences')
 const loadAgent = () => import('./ProductAgent')
 const loadModelSettings = () => import('./PersonalModelSettings')
+const OcrSettings = lazy(() => import('./OcrSettings'))
 const prepareAgent = () => { void loadAgent().catch(() => {}) }
 const ProductAgent = lazy(() => loadAgent().then(module => ({ default: module.ProductAgent })))
 const ActivityPage = lazy(() => loadActivityPage().then(module => ({ default: module.ActivityPage })))
@@ -59,7 +60,7 @@ const CourseRequirementsReference = lazy(() => loadReferences().then(module => (
 const PersonalModelSettings = lazy(() => loadModelSettings().then(module => ({ default: module.PersonalModelSettings })))
 
 type Account = { key: string; accountName: string; schoolName: string }
-type Context = { clientNamespace: string; profile: string; readOnly?: boolean; identities: { key: string; identity: SpaceIdentity }[]; account?: Account | null }
+type Context = { clientNamespace: string; profile: string; readOnly?: boolean; deviceOcr?: boolean; identities: { key: string; identity: SpaceIdentity }[]; account?: Account | null }
 
 function activityBelongsTo(activity: LearningActivity, identity: SpaceIdentity) {
   return activity.identity.kind === identity.kind && activity.identity.environmentId === identity.environmentId
@@ -460,6 +461,18 @@ function LearningView() {
   const coursePendingKey = context && identity?.kind === 'school'
     ? `xj.course-activity-request.${context.clientNamespace}.${identity.environmentId}.${identity.spaceId}.${identity.principalId}` : ''
   const activityAuthorized = !!opened && !!identity && contextVerified && activityBelongsTo(opened, identity)
+
+  const ocrNamespace = contextVerified && context?.profile === 'local' && context.deviceOcr && !context.readOnly
+    ? context.clientNamespace : undefined
+  const ocrActivityId = activityAuthorized && !modelsOpen && !authorize ? opened?.activityId : undefined
+  useEffect(() => {
+    if (!ocrNamespace || !ocrActivityId || !identity || !key) return
+    const prepare = () => { void learningSubjectRequest(identity, key, ocrNamespace, 'ocr/prepare',
+      { activityId: ocrActivityId }).catch(() => {}) }
+    prepare()
+    window.addEventListener('online', prepare)
+    return () => window.removeEventListener('online', prepare)
+  }, [ocrActivityId, identity, key, ocrNamespace])
 
   useEffect(() => { setArchiveOpen(false); setHistoryQuery('') }, [pendingKey])
 
@@ -1383,6 +1396,9 @@ function LearningView() {
         <Suspense fallback={<DelayedSkeleton label="正在读取个人设置"><SettingsSkeleton variant={settingsTab === 'models' ? 'models' : 'agent'} /></DelayedSkeleton>}><PersonalModelSettings
         identity={identity} spaceKey={key} namespace={context.clientNamespace} selection={modelSelection}
         readOnly={context.readOnly} activityId={opened?.activityId} courseId={opened?.course?.courseId} cache={readCache} /></Suspense>
+        {settingsTab === 'models' && ocrNamespace && <Suspense fallback={null}>
+          <OcrSettings identity={identity} spaceKey={key} namespace={ocrNamespace} />
+        </Suspense>}
       </SettingsFailureBoundary> : null} />}
     {context && identity && opened ? <div style={{ display: modelsOpen ? 'none' : 'contents' }} inert={modelsOpen} aria-hidden={modelsOpen || undefined}>
       <Suspense fallback={<div className="content" role="status" aria-label="正在打开学习活动" />}>

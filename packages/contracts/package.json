@@ -32,6 +32,10 @@
       "types": "./dist/agent-skills.d.ts",
       "import": "./dist/agent-skills.js"
     },
+    "./ocr-component": {
+      "types": "./dist/ocr-component.d.ts",
+      "import": "./dist/ocr-component.js"
+    },
     "./pdf-materials": {
       "types": "./dist/pdf-materials.d.ts",
       "import": "./dist/pdf-materials.js"

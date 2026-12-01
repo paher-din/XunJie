@@ -8,6 +8,17 @@ import { pathToFileURL } from 'node:url';
 import * as packaging from './package-product.mjs';
 const { npmCommand } = packaging;
 
+test('main product excludes OCR payloads from bundles and copied resources', () => {
+  for (const file of ['resources/components/ocr/worker.py', 'web/assets/PP-OCRv6_rec_small.onnx',
+    'app/onnxruntime.dll', 'resources/python313.zip', 'app/xunjie-ocr-win32-x64-0.1.0.zip'])
+    assert.throws(() => packaging.assertOcrFreeFiles([file]), /OCR payload/);
+  assert.doesNotThrow(() => packaging.assertOcrFreeFiles(['app/product-runtime.js', 'app/pdf-engine-worker.js']));
+  const vendor = 'resources/postgres/bin/python.exe';
+  assert.throws(() => packaging.assertOcrFreeFiles([vendor]), /OCR payload/);
+  assert.doesNotThrow(() => packaging.assertOcrFreeFiles([vendor], new Set([vendor])));
+  assert.throws(() => packaging.assertProductionGraph({ inputs: { 'node_modules/onnxruntime-web/index.js': {} }, outputs: {} }), /OCR payload/);
+});
+
 test('product packaging invokes npm so passthrough arguments survive shell layers', async t => {
   const root = await mkdtemp(join(tmpdir(), 'xunjie-package-'));
   t.after(() => rm(root, { recursive: true, force: true }));
