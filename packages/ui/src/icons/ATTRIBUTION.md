@@ -29,6 +29,9 @@
 - `feedback-message-linear.svg` 取自 Kubai line `message-square-text`；图形路径未改，用于「教师反馈」标题。
 - `student-quote-linear.svg` 取自 Kubai line `quote`；图形路径未改，用于「学生说明」标题。
 - `drag-handle-linear.svg` 取自 Kubai line `grip-vertical`；六个圆点分两列、每列三点（竖握），圆点位置与半径未改，只把每个圆写成独立 path，用于学习清单的拖动排序柄。
+- `readiness-todo-linear.svg` 取自 Kubai line `clipboard-list`；`readiness-ready-linear.svg` 取自 Kubai line `clipboard-check`。两者路径未改，用于任务发布准备的未完成／已就绪两态。
+- `release-record-linear.svg`、`release-audience-linear.svg`、`release-deadline-linear.svg`、`release-course-linear.svg` 分别取自 Kubai line `receipt`、`users`、`alarm-clock`、`graduation-cap`；路径未改，用于发布记录、发放范围、截止时间与所属课程。
+- `publish-gate-linear.svg` 取自 Kubai line `lock-keyhole`；路径未改，用于发布准备未完成时的闸口提示。
 
 ## OpenMoji
 

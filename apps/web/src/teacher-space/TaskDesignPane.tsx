@@ -686,7 +686,12 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
       <aside className="t-designer-rail" aria-label="任务发布信息">
         <section className={`t-readiness${ready ? ' is-ready' : ''}`} aria-labelledby={`t-readiness-title-${designKey}`}>
           <header>
-            <h3 id={`t-readiness-title-${designKey}`}>发布准备</h3>
+            <div className="t-readiness-heading">
+              <span className={`t-readiness-glyph${ready ? ' is-ready' : ''}`} aria-hidden="true">
+                <Icon name={ready ? 'readiness-ready' : 'readiness-todo'} size={16} />
+              </span>
+              <h3 id={`t-readiness-title-${designKey}`}>发布准备</h3>
+            </div>
             <span className="t-readiness-count" aria-hidden="true"><strong key={completedCount}>{completedCount}</strong><span> / {checks.length}</span></span>
           </header>
           <div className="t-readiness-meter" aria-hidden="true">
@@ -696,16 +701,16 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
           <DesignChecklist checks={checks} onSelect={readOnly ? undefined : focusCheck} />
           {ready
             ? readOnly
-              ? <p className="t-readiness-hint">内容已就绪</p>
+              ? <p className="t-readiness-hint is-ready"><Icon name="check-circle" size={13} />内容已就绪</p>
               : <button type="button" className="t-readiness-go" disabled={locked} onClick={openPublish}>
                 {release ? differsFromPublished ? '预览并更新' : '查看发布详情' : '预览并发布'}
                 <Icon name="alt-arrow-right" size={12} />
               </button>
-            : <p className="t-readiness-hint">{readOnly ? '内容尚未完整' : completedCount === 0
+            : <p className="t-readiness-hint"><Icon name="publish-gate" size={13} />{readOnly ? '内容尚未完整' : completedCount === 0
               ? '完成后即可发布' : `还差${checks.filter(check => !check.done).map(check => `「${check.short}」`).join('')}`}</p>}
         </section>
         <section className={`t-release-record${release ? ' is-published' : ''}`} aria-labelledby={`t-record-title-${designKey}`}>
-          <h4 className="t-record-kicker" id={`t-record-title-${designKey}`}>发布记录</h4>
+          <h4 className="t-record-kicker" id={`t-record-title-${designKey}`}><Icon name="release-record" size={12} />发布记录</h4>
           <div className="t-record-body">
             <div className="t-record-date">
               <span className="t-record-label">发布于</span>
@@ -719,15 +724,15 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
                   <span className="t-record-empty">尚无记录</span></>}
             </div>
             <dl className="t-record-terms">
-              <div><dt>发放范围</dt><dd className={release ? undefined : 'is-pending'}>{release
+              <div><dt><Icon name="release-audience" size={12} />发放范围</dt><dd className={release ? undefined : 'is-pending'}>{release
                 ? release.settings.scope === 'selected' ? `指定学生 · ${release.settings.studentIds?.length ?? 0} 人` : '本课程全部学生'
                 : '发布时选择'}</dd></div>
-              <div><dt>截止时间</dt><dd className={release ? undefined : 'is-pending'}>{release
+              <div><dt><Icon name="release-deadline" size={12} />截止时间</dt><dd className={release ? undefined : 'is-pending'}>{release
                 ? release.settings.deadlineAt ? publishedText(release.settings.deadlineAt) : '不设截止时间'
                 : '发布时设置'}</dd></div>
             </dl>
           </div>
-          <p className="t-record-course"><span>课程</span>{course.name}</p>
+          <p className="t-record-course"><span className="t-record-course-label"><Icon name="release-course" size={12} />课程</span><span className="t-record-course-name">{course.name}</span></p>
         </section>
       </aside>
     </div>
@@ -764,7 +769,7 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
               <Button variant="primary" onClick={() => { setPreview(null); setPublishMode('settings') }}>调整发布设置</Button>
             </div>
           </> : <>
-            <div className="t-publish-summary"><Icon name="clipboard-check" size={20} /><div><strong>{fields.title || '未命名任务'}</strong><small>{course.name} · {objectiveCount} 项学习清单</small></div></div>
+            <div className="t-publish-summary"><Icon name="readiness-ready" size={20} /><div><strong>{fields.title || '未命名任务'}</strong><small>{course.name} · {objectiveCount} 项学习清单</small></div></div>
             <DesignChecklist checks={checks} />
             <fieldset className="t-scope" disabled={busy}><legend>发放范围</legend>
               <label><input type="radio" name={`scope-${designKey}`} checked={settings.scope === 'course'} onChange={() => changeSettings({ scope: 'course' })} /><span><strong>本课程全部学生</strong>{roster && <small>{roster.length} 人</small>}</span></label>

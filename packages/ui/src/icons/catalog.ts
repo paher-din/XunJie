@@ -2649,7 +2649,161 @@ export const iconCatalog = {
     "license": "CC-BY-4.0",
     "sourceUrl": "https://github.com/iconify/icon-sets/blob/master/json/solar.json",
     "modified": false
-  }
+  },
+  "readiness-todo": {
+    "label": "发布准备 · 待完成",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "任务发布准备清单",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "readiness-todo-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": false,
+    "notes": "取自 Kubai line clipboard-list；24px 画布、1.5px 圆润线条，路径未改。"
+  },
+  "readiness-ready": {
+    "label": "发布准备 · 已就绪",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "任务发布准备清单",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "readiness-ready-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": false,
+    "notes": "取自 Kubai line clipboard-check；24px 画布、1.5px 圆润线条，路径未改。"
+  },
+  "release-record": {
+    "label": "发布记录",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "任务设计 · 发布记录",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "release-record-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": false,
+    "notes": "取自 Kubai line receipt；24px 画布、1.5px 圆润线条，路径未改。"
+  },
+  "release-audience": {
+    "label": "发放范围",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "任务设计 · 发布记录",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "release-audience-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": false,
+    "notes": "取自 Kubai line users；24px 画布、1.5px 圆润线条，路径未改。"
+  },
+  "release-deadline": {
+    "label": "截止时间",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "任务设计 · 发布记录",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "release-deadline-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": false,
+    "notes": "取自 Kubai line alarm-clock；24px 画布、1.5px 圆润线条，路径未改。"
+  },
+  "release-course": {
+    "label": "所属课程",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "任务设计 · 发布记录",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "release-course-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": false,
+    "notes": "取自 Kubai line graduation-cap；24px 画布、1.5px 圆润线条，路径未改。"
+  },
+  "publish-gate": {
+    "label": "发布闸口",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "任务设计 · 发布准备",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "publish-gate-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": false,
+    "notes": "取自 Kubai line lock-keyhole；24px 画布、1.5px 圆润线条，路径未改。"
+  },
 } as const
 
 export type IconName = keyof typeof iconCatalog

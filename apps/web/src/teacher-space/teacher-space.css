@@ -6107,7 +6107,7 @@ small.t-pulse-counts {
   display: flex;
   margin: 14px 0 0;
   padding-top: 10px;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
   border-top: 1px dashed var(--line-strong);
   color: var(--muted);
@@ -6130,6 +6130,11 @@ small.t-pulse-counts {
 .t-record-course-label > .ui-icon {
   color: var(--muted);
   transition: color 150ms var(--ease-s);
+}
+/* 课程名是这行的值：比「课程」标签重一档，和上方条款值同样有分量。 */
+.t-record-course-name {
+  min-width: 0;
+  font-weight: 500;
 }
 /* 存根变宽时（平板两栏 / 窄屏单栏），日期与两条条款并排，把横向空间用完。 */
 @container (min-width: 320px) {
