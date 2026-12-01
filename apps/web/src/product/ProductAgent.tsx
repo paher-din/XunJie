@@ -15,7 +15,7 @@ import { teacherConversationCache } from './agent-conversation-cache'
 import { useAgentSession, sessionError } from './useAgentSession'
 import { ConversationUserMessage, SessionConversation } from './SessionConversation'
 import { readTeacherTask, readTeacherTaskPage, TeacherTaskResults } from './TeacherTaskResults'
-import { ConversationSkeleton } from './ConversationSkeleton'
+import { CONVERSATION_SKELETON_CLASS, ConversationSkeleton } from './ConversationSkeleton'
 import { SkeletonSwap } from '../components/SkeletonGate'
 import { toolResultData } from './workspace-conversation'
 import { readSessionMaterial, type SessionMaterialUpload } from './session-materials'
@@ -180,31 +180,10 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const controller = useAgentSession(client, sessionId, writable, viewActive,
     { ready: composer.ready, delivered: clearDeliveredDraft },
     teacher ? teacherConversationCache : undefined)
-  // 教师课程页签回来时恢复上次阅读位置；换课程没有记忆，落到底部。只在这段会话第一次可见时做一次。
-  const restoredSession = useRef<string | null>(null)
+  // 教师课程页签回来时恢复上次阅读位置；换课程没有记忆，落到底部。只在这段会话第一次真正上屏时做一次。
+  const presentedSession = useRef<string | null>(null)
   const settleTimers = useRef<number[]>([])
   useEffect(() => () => { for (const timer of settleTimers.current) window.clearTimeout(timer) }, [])
-  useLayoutEffect(() => {
-    if (!teacher || !sessionId || !controller.conversation) return
-    if (restoredSession.current === sessionId) return
-    restoredSession.current = sessionId
-    const saved = scrollMemory?.current
-    const position = saved?.sessionId === sessionId ? saved : null
-    if (position && !position.atBottom) restore(position)
-    else backToBottom()
-    rememberScroll()
-    // 消息落版会让高度在提交后再补足；开场直接补到底，别先露出半截再滑。只补底部，不碰用户选中的历史位置。
-    if (!position || position.atBottom) {
-      const settle = (delay: number) => {
-        const timer = window.setTimeout(() => {
-          if (restoredSession.current !== sessionId || scrollMemory?.current?.atBottom === false) return
-          backToBottom(); rememberScroll()
-        }, delay)
-        settleTimers.current.push(timer)
-      }
-      settle(0); settle(120)
-    }
-  }, [teacher, sessionId, controller.conversation?.sessionId, scrollMemory, restore, backToBottom, rememberScroll])
   const controls = sessionComposerActions(controller, !writable)
   const pendingQuestion = controller.conversation?.questions.find(question => question.state === 'pending')
   const appliedSeed = useRef<TeacherAgentSeed | null>(null)
@@ -542,13 +521,43 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const conversationPending = !!teacher && !!sessionId && !controller.conversation && !controller.error
   const directoryLoading = !!directoryPending && !sessionId && pendingMessages.length === 0
   const showSkeleton = !pendingMessages.length && (directoryLoading || conversationPending)
+  // 会话首次真正上屏时恢复阅读位置或落到底，且必须赶在绘制前写位置。
+  // 骨架在场时不能写：骨架与视口同高，scrollTop 被夹回 0，还会把这当成「已经摆过位」；
+  // 必须等 SkeletonSwap 交班（onReveal）后再来一次。只在这段会话第一次上屏落位。
+  const hasConversation = !!controller.conversation
+  const landConversation = useCallback(() => {
+    if (!teacher || !sessionId || !hasConversation || !scroll.current) return
+    if (layoutRef.current?.querySelector('.' + CONVERSATION_SKELETON_CLASS)) return
+    if (presentedSession.current === sessionId) return
+    presentedSession.current = sessionId
+    const saved = scrollMemory?.current
+    const position = saved?.sessionId === sessionId ? saved : null
+    if (position && !position.atBottom) restore(position)
+    else backToBottom()
+    rememberScroll()
+    // 消息落版会让高度在提交后再补足；开场直接补到底，别先露出半截再滑。只补底部，不碰用户选中的历史位置。
+    if (!position || position.atBottom) {
+      const settle = (delay: number) => {
+        const timer = window.setTimeout(() => {
+          if (presentedSession.current !== sessionId || scrollMemory?.current?.atBottom === false) return
+          backToBottom(); rememberScroll()
+        }, delay)
+        settleTimers.current.push(timer)
+      }
+      settle(0); settle(120)
+    }
+  }, [teacher, sessionId, hasConversation, scrollMemory, restore, backToBottom, rememberScroll, scroll])
+  useLayoutEffect(() => {
+    if (showSkeleton) return
+    landConversation()
+  }, [showSkeleton, landConversation])
   return <div className="agent-layout product-conversation product-agent" ref={layoutRef}>
     {!teacher && (ownMetadata || firstMessage) && <header className="product-conversation-head"><h1>{ownMetadata?.title ?? firstMessage?.title ?? '新对话'}</h1>{ownMetadata?.archived && <span>已归档</span>}</header>}
     {pendingMessages.length > 0 || directoryLoading
       || sessionId && (!teacher || !controller.conversation || controller.conversation.messages.length > 0 || controller.conversation.turns.length > 0)
       ? <ChatViewport scrollerRef={scroll} onScroll={handleScroll} onJump={onJump} phase={controller.active ? 'streaming' : undefined}
       busy={controller.active || conversationPending || directoryLoading} padSuggestions={false} queued={false}>
-      <SkeletonSwap loading={showSkeleton} label="正在读取对话" skeleton={<ConversationSkeleton />}>
+      <SkeletonSwap loading={showSkeleton} label="正在读取对话" skeleton={<ConversationSkeleton />} onReveal={landConversation}>
         <SessionConversation controller={controller} readOnly={!writable} onOpenWorkspace={onWorkspace}
           onWorkspaceCreated={onWorkspaceCreated} onOpenCitation={openCitation}
           renderReplyTools={teacher ? tools => tools
