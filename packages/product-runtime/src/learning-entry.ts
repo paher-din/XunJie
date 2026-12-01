@@ -10,6 +10,7 @@ import { z } from 'zod';
 import type { OwnedStorage, StorageBinding, DatabaseConnection } from '@xunjie/storage';
 import { createSpaces, spaceMigrations, createLearningData, learningMigrations, validateLearningData, createCourses, spaceCourseMigrations, linuxSessionEntry, productNativeAdapters, createNativeChannel, collectExecutionBoundary, validateExecutionBoundary, collectLearningSources, validateLearningSources, createTeacherWorkspace } from '@xunjie/learning-space';
 import { createLearningEntry } from './learning-http/index.js';
+import { createDevicePdfIndex, pdfIndexCacheTables, type PdfIndexNotice } from '@xunjie/learning-space/learning-data/pdf-index';
 import { createOcrInstaller } from './ocr-component/installer.js';
 import { createLearningAuthority } from './learning-http/authority.js';
 import type { RuntimeEnvironment } from '@xunjie/contracts/product-runtime';
@@ -312,6 +313,10 @@ export async function createProductLearningApplication(context: {
       sessionRoot: join(root, 'native-sessions'),
       nodeId: environment.profile === 'school' ? `school-${environment.installationId}` : `local-${process.platform}` } : undefined;
     let learning: ReturnType<typeof createLearningData> | undefined;
+    let deviceIndex: ReturnType<typeof createDevicePdfIndex> | undefined;
+    const indexNotice: PdfIndexNotice = (who, scope, id) => deviceIndex?.notice(who, scope, id);
+    const pdfIndexHooks = environment.profile === 'local' && process.platform === 'win32' && process.arch === 'x64'
+      ? { notice: indexNotice, wake: (who: SpaceIdentity) => deviceIndex?.wake(who) } : undefined;
     let teacherWorkspace: ReturnType<typeof createTeacherWorkspace> | undefined;
     function connectedSchool() { if (!client) throw new StorageError('unavailable'); return schoolClient ?? client; }
     const executionModule = retained('tool-execution') && configuration.deployment
@@ -406,7 +411,7 @@ export async function createProductLearningApplication(context: {
     const receivers = [...(actions.receivers ?? [])];
     const assertArtifactAdoption = workspaceAuthority.assertArtifactAdoption;
     learning = data && enabled.has('learning-data') ? createLearningData(data.storage, spaces, courses,
-      { ...actions, receivers }, executionModule ? undefined : native, executionModule ? undefined : nativeChannel, assertArtifactAdoption) : undefined;
+      { ...actions, receivers }, executionModule ? undefined : native, executionModule ? undefined : nativeChannel, assertArtifactAdoption, pdfIndexHooks) : undefined;
     const dataDescriptor = data ? environment.services.find(item => item.serviceId === data.storage.owner.serviceId)! : undefined;
     const sourceAuthority = dataDescriptor ? createConnectionAuthority({ root, service: { ...dataDescriptor,
       capabilities: [agentDependenciesCapability] }, handlers: {} }) : undefined;
@@ -558,7 +563,29 @@ export async function createProductLearningApplication(context: {
       update: async (identity, input) => (await directoryForSession(identity, input.sessionId)).update(identity, input),
       markReady: async (identity, input) => (await directoryForSession(identity, input.sessionId)).markReady(identity, input),
     } : undefined;
+    if (data && deviceOcr && learning) {
+      const openIndexWorkspace = (who: SpaceIdentity, id: string) => who.environmentId === environment.environmentId
+        ? learning!.open(who, id) : connectedSchool().openDeviceStudy(who, id);
+      const indexSessions = createAgentSessions(data.storage, {
+        async authorize(who) {
+          if (who.environmentId === environment.environmentId) await spaces.authorize(who);
+          else await connectedSchool().authorizeDeviceStudy(who);
+        },
+        openActivity: openIndexWorkspace, resolveOwner: resolveSessionOwner,
+      });
+      deviceIndex = createDevicePdfIndex(data.storage, {
+        temporaryDirectory: join(root, 'temporary', 'pdf-index'), runtime: deviceOcr.runtime, writable: async () => !await readOnly(),
+        openScope: (who, scope) => scope.kind === 'workspace'
+          ? openIndexWorkspace(who, scope.activityId) : indexSessions.read(who, scope.sessionId),
+        async prepareScope({ identity, scope }) {
+          if (scope.kind === 'workspace' && identity.environmentId !== environment.environmentId)
+            await connectedSchool().openDeviceStudy(identity, scope.activityId, true);
+        },
+      });
+      deviceOcr.onReady(() => deviceIndex?.wake());
+    }
     const sessionMaterials = data && directory ? createSessionMaterials(data.storage, { courses,
+      ...(pdfIndexHooks ? { pdfIndexNotice: indexNotice } : {}),
       openScope: (identity, scope) => scope.kind === 'session' ? directory.read(identity, scope.sessionId) : workspaceOpen(identity, scope.activityId),
     }) : undefined;
     const sessionSkills = data && directory ? createSkills(data.storage, { authorize: authorizeSessionIdentity,
@@ -1240,6 +1267,7 @@ export async function createProductLearningApplication(context: {
       ...(executionModule ? [[executionModule, () => validateExecutionOwner(executionModule.storage)] as const] : [])] as const;
     for (const [module, validate] of modules) {
       const recoveryOwner = createStorageRecoveryOwner({ storage: module.storage, binding: module.binding, migrations: module.migrations,
+        ...(module === data ? { derivedTables: pdfIndexCacheTables } : {}),
         resources: configuration.resources, resourceRoots: [join(root, 'learning-resources',
           module === space ? 'space-course' : module === data ? 'learning-data' : module === model ? 'model-connection'
             : module === executionModule ? 'tool-execution' : 'teaching-agent')],
@@ -1317,8 +1345,10 @@ export async function createProductLearningApplication(context: {
     const localTarget = { ...targetOwner.storage.owner, version: 1 as const };
     schoolClient = environment.profile === 'school' ? undefined : createSchoolClient(root, environment, {
       target: localTarget, ...(model ? { modelTarget: { ...model.storage.owner, version: 1 as const } } : {}), ...(data ? { create: (authority, courseAuthority) => createLearningData(data.storage, authority, courseAuthority,
-        actions, undefined, undefined, assertArtifactAdoption) } : {}),
+        actions, undefined, undefined, assertArtifactAdoption, pdfIndexHooks)
+      } : {}),
       ...(environment.profile === 'local' && learning ? { studyCopies: learning.studyCopies } : {}),
+      ...(deviceIndex ? { forgetPdfIndex: deviceIndex.forget } : {}),
       models, personal: spaces.personal,
       ...(sessionHttp ? { sessions: sessionHttp } : {}),
       executionCommandAuthorization: assertWorkspaceCommand,
@@ -1414,6 +1444,7 @@ export async function createProductLearningApplication(context: {
         if (standaloneAgent) await standaloneAgent.lifecycle.resume(); else await sessionAgent?.resume();
       },
       async close() {
+        await deviceIndex?.close();
         await deviceOcr?.close();
         if (standaloneAgent) await standaloneAgent.lifecycle.close(); else await sessionAgent?.close();
         await lifecycle?.close();
@@ -1461,7 +1492,7 @@ export async function createProductLearningApplication(context: {
         if (schoolClient && models && isOpen()) await schoolClient.pollModelTasks(isOpen);
       },
       handle: withLearningRequestScope(createLearningEntry({ environment, spaces, ...(learning ? { learning, readCoursePdfCitation } : {}), courses,
-        ...(deviceOcr ? { deviceOcr: { installer: deviceOcr, openActivity: workspaceOpen } } : {}),
+        ...(deviceOcr ? { deviceOcr: { installer: deviceOcr, openActivity: workspaceOpen, index: deviceIndex! } } : {}),
         ...(sessionHttp ? { async agentSessions(_identity: SpaceIdentity, teacher?: boolean) {
           if (!teacher) return sessionHttp;
           if (!localDirectory || !sessionAgent) throw new StorageError('unavailable');

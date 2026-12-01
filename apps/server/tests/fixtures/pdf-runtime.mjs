@@ -40,6 +40,26 @@ export function modelReply(protocol, call, text = '只根据已经读取的固�
   { headers: { 'content-type': 'text/event-stream' } });
 }
 
+async function seedPdfReading(api, pdfBytes) {
+  const activity = await api('activities', { requestId: randomUUID(), goal: 'PDF 固定依据', question: '', references: [] });
+  const pdfRoute = `pdf/${activity.activityId}`;
+  const document = await api(pdfRoute, { requestId: randomUUID(), documentId: randomUUID(), name: 'lesson.pdf', dataBase64: pdfBytes.toString('base64') });
+  const reading = await api(pdfRoute + '/read', { requestId: randomUUID(), documentId: document.documentId, pages: [2], region: null });
+  const copy = pdfReferenceCopy(reading);
+  const reference = { referenceId: randomUUID(), source: { kind: 'pdf', activityId: activity.activityId,
+    documentId: document.documentId, documentSha256: document.sha256, readingId: reading.readingId },
+    range: { kind: 'semantic', formatVersion: 1, typeId: 'pdf-pages', version: 1,
+      target: { pages: [2], region: null, coordinates: reading.coordinates }, start: 0, end: copy.length }, copy, sourceName: document.name };
+  return { activity, document, reading, reference };
+}
+
+/** Seed fixed PDF evidence through the HTTP reader without provisioning an Agent. */
+export async function pdfReadingRuntime() {
+  const fixture = await pdfRuntime();
+  try { return { ...fixture, ...await seedPdfReading(fixture.api, fixedPdf()) }; }
+  catch (error) { await fixture.close(); throw error; }
+}
+
 /** Only the upstream fetch is controlled; every product owner, HTTP handler and PDF process is real. */
 export async function pdfRuntime(answer, protocol = 'chat-completions', pdfBytes = fixedPdf()) {
   assert.ok(process.env.XUNJIE_PRODUCT_POSTGRES_BIN);
@@ -83,7 +103,8 @@ export async function pdfRuntime(answer, protocol = 'chat-completions', pdfBytes
       dns.lookup = originalLookup; syncBuiltinESMExports();
       await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     };
-    if (!answer) return { root, resources, endpoint: host.endpoint, api, request, close };
+    const restart = async () => { await host.stop(); host = await createProductRuntimeHost({ root, createApplication: createProductLearningApplication }); };
+    if (!answer) return { root, resources, get endpoint() { return host.endpoint; }, api, request, payloads, restart, close };
     const connectionId = randomUUID(), grantId = randomUUID();
     const connection = await api('models/connections', { requestId: randomUUID(), connectionId, expectedVersion: 0,
       name: 'PDF transport fixture', protocol, baseUrl: 'https://api.deepseek.com/' + (protocol === 'messages' ? 'anthropic' : 'v1'),
@@ -93,15 +114,7 @@ export async function pdfRuntime(answer, protocol = 'chat-completions', pdfBytes
     assert.equal(connection.capabilities.images, 'verified');
     await api('models/grants', { requestId: randomUUID(), grantId, connectionId, owner: 'self' });
     await api('models/selection', { requestId: randomUUID(), expectedVersion: 0, source: { kind: 'personal', connectionId, grantId } });
-    const activity = await api('activities', { requestId: randomUUID(), goal: 'PDF 固定依据', question: '', references: [] });
-    const pdfRoute = `pdf/${activity.activityId}`;
-    const document = await api(pdfRoute, { requestId: randomUUID(), documentId: randomUUID(), name: 'lesson.pdf', dataBase64: pdfBytes.toString('base64') });
-    const reading = await api(pdfRoute + '/read', { requestId: randomUUID(), documentId: document.documentId, pages: [2], region: null });
-    const copy = pdfReferenceCopy(reading);
-    const reference = { referenceId: randomUUID(), source: { kind: 'pdf', activityId: activity.activityId,
-      documentId: document.documentId, documentSha256: document.sha256, readingId: reading.readingId },
-      range: { kind: 'semantic', formatVersion: 1, typeId: 'pdf-pages', version: 1,
-        target: { pages: [2], region: null, coordinates: reading.coordinates }, start: 0, end: copy.length }, copy, sourceName: document.name };
+    const { activity, document, reading, reference } = await seedPdfReading(api, pdfBytes);
     const receiver = (await api(`agent/${activity.activityId}/capabilities`)).receiver;
     const input = { requestId: randomUUID(), scope: { environmentId: activity.identity.environmentId, spaceId: activity.identity.spaceId,
       principalId: activity.identity.principalId, activityId: activity.activityId }, receiver,
@@ -122,8 +135,7 @@ export async function pdfRuntime(answer, protocol = 'chat-completions', pdfBytes
         }
         throw new Error('PDF Agent did not complete');
       },
-      async restart() { await host.stop(); host = await createProductRuntimeHost({ root, createApplication: createProductLearningApplication }); },
-      close };
+      restart, close };
   } catch (error) {
     await host?.stop(); await runtime.stop(); globalThis.fetch = originalFetch;
     dns.lookup = originalLookup; syncBuiltinESMExports();

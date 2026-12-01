@@ -24,6 +24,8 @@ import { createCourseActivitySchema, courseActivityBindingSchema } from '@xunjie
 import type { CourseActivityBinding, CourseBindingAuthority } from '@xunjie/contracts/courses';
 import type { SpaceIdentity, SpaceAuthority } from '@xunjie/contracts/spaces';
 import { createWorks, workMigration, validateWorks } from './works.js';
+import type { PdfIndexNotice } from './pdf-index.js';
+import { pdfIndexMigration } from './pdf-index-schema.js';
 import { createPdfMaterials, pdfMaterialMigration, validatePdfMaterials } from './pdf-materials.js';
 import { createPersonalMaterials, personalMaterialMigration, validatePersonalMaterials } from './personal-materials.js';
 import { createMaterialSearch } from './material-search.js';
@@ -71,7 +73,7 @@ teacherWorkspaceMigration, { version: 37, name: 'shared-material-originals', sql
   -- NULL preserves the document-id locator and frozen wire representation of historical PDFs.
   ALTER TABLE pdf_documents ADD COLUMN resource_id uuid;
   ALTER TABLE study_copy_cache ADD COLUMN resource_id uuid;
-` }, teacherWorkspaceSettingsMigration, teacherWorkspaceRecoveryMigration];
+` }, teacherWorkspaceSettingsMigration, teacherWorkspaceRecoveryMigration, pdfIndexMigration];
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const scope = (identity: SpaceIdentity) => [identity.environmentId, identity.spaceId, identity.principalId];
 const fail = (code: 'missing' | 'forbidden' | 'identity-conflict' | 'invalid'): never => { throw new StorageError(code); };
@@ -148,7 +150,7 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
     latestEligibleRelease?(identity: SpaceIdentity, binding: CourseActivityBinding): Promise<string | null>;
   },
   actions: ActionIntentOptions = {}, native?: NativeSessionHostOptions, channel?: ReturnType<typeof createNativeChannel>,
-  assertArtifactAdoption?: ArtifactAdoptionGuard) {
+  assertArtifactAdoption?: ArtifactAdoptionGuard, pdfIndex?: { notice: PdfIndexNotice; wake(identity: SpaceIdentity): void }) {
   async function access(identity: SpaceIdentity) {
     const target = await authority.resolveBinding(identity);
     if (target.environmentId !== storage.owner.environmentId || target.serviceId !== storage.owner.serviceId || target.version !== 1) fail('forbidden');
@@ -383,7 +385,7 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
     return open(identity, input.activityId);
   }
   const works = createWorks(storage, open);
-  const pdf = createPdfMaterials(storage, open, courses);
+  const pdf = createPdfMaterials(storage, open, courses, pdfIndex?.notice);
   const materials = createPersonalMaterials(storage, open);
   const search = createMaterialSearch({ open, ...(courses ? { courses } : {}), pdf, personal: materials });
   const drafts = createQuestionDrafts(storage, { activity: open, works, courses });
@@ -397,7 +399,7 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
           key: action.execution.instance.key, definitionDigest: action.execution.instance.definitionDigest });
       } } } : {}) });
   return { create, createCourse, courseResult, list, open, readForInspection, receipt, setStatus, setCourseProgress, artifacts: createTeachingArtifacts(storage, open, assertArtifactAdoption), works, pdf, materials, search, drafts, intents, executions, executionRecords,
-    studyCopies: createStudyCopies(storage), schoolDeliveries: createSchoolDeliveries(storage, { activity: open }),
+    studyCopies: createStudyCopies(storage, pdfIndex), schoolDeliveries: createSchoolDeliveries(storage, { activity: open }),
     agentPreferences: createAgentPreferences(storage, access),
     conversationArchives: createConversationArchives(storage, access),
     conversationHistory: createConversationHistory(storage, access),

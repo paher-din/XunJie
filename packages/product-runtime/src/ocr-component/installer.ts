@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { ocrInstallStatusSchema, type OcrInstallStatus } from '@xunjie/contracts/ocr-component';
 import { acquireLock, atomicJson, exists, ownsProcess, processIdentity, readJson } from '../io.js';
 import { downloadArchive, fileSize, InstallFailure, validateArchive, writeArchive } from './transfer.js';
+import { startOcrBatch } from './reader.js';
 import { winX64OcrRelease, windowsOcrRoot, unpackOcr, testOcr } from './windows.js';
 
 const pinSchema = z.object({ version: z.string().regex(/^\d+\.\d+\.\d+$/), sha256: z.string().regex(/^[a-f0-9]{64}$/), protocolVersion: z.literal(1) });
@@ -23,6 +24,12 @@ export function createOcrInstaller({
   const halt = new AbortController();
   let automatic: Promise<void> | undefined, download: AbortController | undefined;
   let timer: NodeJS.Timeout | undefined, failures = 0;
+  const listeners = new Set<() => void>();
+  async function runtime() {
+    const current = await active();
+    if (!current) return null;
+    return { model: 'ocr-v1/' + current.sha256, start: (signal: AbortSignal) => startOcrBatch(root, versionDir(current), signal) };
+  }
   const imports = new Set<Promise<OcrInstallStatus>>();
   const empty = (phase: OcrInstallStatus['phase'], activeVersion: string | null, receivedBytes = 0): OcrInstallStatus =>
     ({ phase, targetVersion: pin.version, activeVersion, receivedBytes, totalBytes: release.archiveBytes });
@@ -170,7 +177,7 @@ export function createOcrInstaller({
   function prepare(forceRetry = false) {
     if (halt.signal.aborted || automatic || imports.size || timer && !forceRetry) return;
     cancelRetry();
-    automatic = install().then(() => {}, () => { scheduleRetry(); }).finally(() => { automatic = undefined; });
+    automatic = install().then(result => { if (result.phase === 'ready') listeners.forEach(listener => listener()); }, () => { scheduleRetry(); }).finally(() => { automatic = undefined; });
   }
   async function importArchive(input: Source) {
     if (halt.signal.aborted) throw new InstallFailure('storage');
@@ -178,13 +185,14 @@ export function createOcrInstaller({
     download?.abort();
     const job = install(input);
     imports.add(job);
-    try { return await job; }
+    try { const result = await job; if (result.phase === 'ready') listeners.forEach(listener => listener()); return result; }
     finally { imports.delete(job); }
   }
   async function close() {
     halt.abort(); cancelRetry();
     await Promise.allSettled([automatic, ...imports]);
   }
-  return { status, prepare, importArchive, close };
+  return { status, prepare, importArchive, close, runtime,
+    onReady(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; } };
 }
 export type OcrInstaller = ReturnType<typeof createOcrInstaller>;

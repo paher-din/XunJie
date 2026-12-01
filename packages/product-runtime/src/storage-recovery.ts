@@ -60,6 +60,8 @@ export interface StorageBoundaryEvidence {
 export function createStorageRecoveryOwner(options: {
   storage: OwnedStorage; binding: StorageBinding; migrations: readonly Migration[]; resources: RuntimeResources;
   resourceRoots?: string[];
+  /** Derived caches are rebuilt from this owner's verified originals after restore. */
+  derivedTables?: readonly string[];
   /** The installation this owner belongs to; boundary evidence names it explicitly. */
   installationId: string;
   /** Boundary evidence read through the owner's own tables while its gates are closed. */
@@ -110,7 +112,8 @@ export function createStorageRecoveryOwner(options: {
           databaseIdentity = { systemIdentifier: `${options.binding.connection.host}:${options.binding.connection.port}`, databaseOid: `${row.name}/${row.oid}` };
         } finally { await client.end(); }
         await recoveryPg({ resources: options.resources, connection: options.binding.connection, tool: 'pg_dump', signal,
-          args: ['--format=custom', '--no-owner', '--no-acl', `--schema=${options.binding.schema}`, `--snapshot=${databaseSnapshot}`, '-f', join(directory, 'schema.dump')] });
+          args: ['--format=custom', '--no-owner', '--no-acl', `--schema=${options.binding.schema}`,
+            ...(options.derivedTables ?? []).map(table => `--exclude-table-data=${options.binding.schema}.${table}`), `--snapshot=${databaseSnapshot}`, '-f', join(directory, 'schema.dump')] });
         for (const reference of manifest.resources) {
           signal.throwIfAborted();
           const bytes = await options.storage.readResourceObject(reference.resourceId);

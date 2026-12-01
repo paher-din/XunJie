@@ -12,10 +12,14 @@ import { createOcrInstaller } from '../dist/ocr-component/installer.js';
 const bytes = Buffer.from('verified fixture archive payload');
 async function setup(t, version = '0.1.0') {
   const root = await mkdtemp(join(tmpdir(), 'xj-ocr-host-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const devices = [];
+  t.after(async () => {
+    await Promise.all(devices.map(device => device.close()));
+    await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 60 });
+  });
   const release = { platform: 'win32-x64', protocolVersion: 1, version,
     sha256: createHash('sha256').update(bytes).digest('hex'), archiveBytes: bytes.length, installedBytes: 10, requiredFreeBytes: 1024 };
-  return { root, release, retryMs: 50, freeBytes: async () => 10000,
+  return { root, release, devices, retryMs: 50, freeBytes: async () => 10000,
     async unpack(_archive, stage) {
       await mkdir(join(stage, 'runtime'));
       await writeFile(join(stage, 'runtime/python.exe'), '');
@@ -23,9 +27,9 @@ async function setup(t, version = '0.1.0') {
       await writeFile(join(stage, 'component.json'), JSON.stringify(release));
     }, async selfTest() {} };
 }
-function installer(t, options) {
+function installer(_t, { devices, ...options }) {
   const device = createOcrInstaller(options);
-  t.after(() => device.close());
+  devices.push(device);
   return device;
 }
 async function serve(t, handler) {

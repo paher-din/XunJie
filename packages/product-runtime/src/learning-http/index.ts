@@ -436,12 +436,14 @@ export function createLearningEntry(options: {
           recoverySessions.set(login.token, { identity, expiresAt: Date.now() + 8 * 3600000 });
         } else login = await spaces.login(input.loginName, input.password);
         response.setHeader('set-cookie', `${cookieName}=${login.token}${cookieFlags}; Max-Age=28800`);
+        options.deviceOcr?.index?.reset();
         result = { identity: login.identity };
       } else if (route === 'logout' && method === 'POST') {
         await readLearningBody(request);
         if (readOnly) recoverySessions.delete(session(request));
         else await spaces.logout(session(request), personalProfile ? 'local-school-account' : 'browser');
         response.setHeader('set-cookie', `${cookieName}=${cookieFlags}; Max-Age=0`);
+        options.deviceOcr?.index?.reset();
         result = { loggedOut: true };
       } else if (route.startsWith('manage/') && method === 'POST') {
         const admin = request.headers.authorization === `Bearer ${options.administratorToken}`;
