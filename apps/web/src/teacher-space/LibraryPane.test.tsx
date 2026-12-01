@@ -103,3 +103,42 @@ it('re-enters from the read cache without a request or a skeleton', async () => 
   expect(host.querySelectorAll('.t-library-row').length).toBe(1)
   expect(fetchMock).toHaveBeenCalledTimes(1)
 })
+
+it('splits course-general material from task material and tints only the task one', async () => {
+  const courseId = '00000000-0000-4000-8000-000000000043'
+  const taskId = '00000000-0000-4000-8000-000000000143'
+  const stamp = '2026-11-20T00:00:00.000Z'
+  const general = {
+    itemId: '00000000-0000-4000-8000-000000000303', courseId, taskId: null, taskIds: [], taskTitles: [],
+    title: '课程须知.md', version: 1, kind: 'file', mediaType: 'text/markdown', byteLength: 64,
+    source: 'manual', editable: true, groupKey: 'manual-303', createdAt: stamp, updatedAt: stamp,
+  }
+  const fetchMock = vi.fn(async () => reply({ items: [{ ...listOf(courseId, taskId).items[0] }, general], tasks: [] }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  await act(async () => {
+    root.render(<LibraryPane course={courseOf(courseId, taskId)} subject={subject} revision={0} readOnly={false} />)
+    await settle(); await settle()
+  })
+  expect(host.querySelectorAll('.t-library-row').length).toBe(2)
+  const tags = [...host.querySelectorAll('.t-library-row-tag')]
+  expect(tags.map(tag => tag.textContent)).toEqual(['任务一', '课程通用材料'])
+  expect(tags[0]!.hasAttribute('data-tone')).toBe(true)
+  expect(tags[1]!.hasAttribute('data-tone')).toBe(false)
+
+  const click = async (label: string) => {
+    const button = [...host.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === label)!
+    await act(async () => { button.click(); await settle() })
+  }
+  await click('课程通用')
+  expect(host.querySelectorAll('.t-library-row').length).toBe(1)
+  expect(host.textContent).toContain('课程须知.md')
+  expect(host.querySelector('.t-library-row--flat')).toBeTruthy()
+
+  await click('任务一')
+  expect(host.querySelectorAll('.t-library-row').length).toBe(1)
+  expect(host.textContent).toContain('讲义.md')
+
+  await click('全部')
+  expect(host.querySelectorAll('.t-library-row').length).toBe(2)
+})

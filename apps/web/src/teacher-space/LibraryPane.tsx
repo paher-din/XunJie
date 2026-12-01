@@ -10,6 +10,22 @@ import { LibraryItemEditor } from './LibraryItemEditor'
 import { forgetLibraryList, peekLibraryList, readLibraryList, storeLibraryList } from './library-cache'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
 import { libraryError, TeacherLibraryClient, type TeacherLibraryItem, type TeacherLibraryList } from './teacher-library'
+import { FilePreviewDialog } from '../product/file-preview/FilePreviewDialog'
+import { previewKind, type PreviewFile, type RelativePreviewAsset } from '../product/file-preview/file-kind'
+
+/* 归属色签：同一任务恒定同色——用 taskId 的稳定散列取色，与列表顺序、任务改名都无关。
+   课程通用与「多个任务」落不到唯一任务，走中性 chip 不占色。 */
+const TAG_TONES = ['blue', 'teal', 'green', 'amber', 'rose', 'violet'] as const
+
+function toneOfTask(taskId?: string | null) {
+  if (!taskId) return null
+  let hash = 2166136261
+  for (let index = 0; index < taskId.length; index += 1) {
+    hash ^= taskId.charCodeAt(index)
+    hash = Math.imul(hash, 16777619)
+  }
+  return TAG_TONES[(hash >>> 0) % TAG_TONES.length]
+}
 
 const MATERIAL_TYPE_LABELS: [RegExp, string][] = [
   [/pdf/, 'PDF'], [/markdown/, 'Markdown'], [/presentation|powerpoint/, '演示文稿'],
@@ -49,6 +65,8 @@ function materialIcon(mediaType: string) {
 }
 
 const TASK_RECENTS_KEY = 'xj.teacher-task-recents.v1'
+/* 筛选里的「课程通用」是一个伪任务号：它和新增面板的目标取值一致，真任务号都是 UUID，不会撞。 */
+const GENERAL_SCOPE = 'general'
 const recentTasksKey = (courseId: string) => `${TASK_RECENTS_KEY}:${courseId}`
 function readRecentTasks(course: TeacherCourse) {
   let stored: unknown = []
@@ -120,9 +138,11 @@ function TaskScopeBar({ tasks, recents, value, onSelect }: {
   }
   const showMore = tasks.length > 3
   return <div className="t-task-scope">
-    <div className="t-task-scope-pills" role="group" aria-label="按任务筛选资料">
+    <div className="t-task-scope-pills" role="group" aria-label="按归属筛选资料">
       <button type="button" className={'t-task-filter-all' + (value === null ? ' on' : '')} aria-pressed={value === null}
         onClick={() => onSelect(null)}>全部</button>
+      {tasks.length > 0 && <button type="button" className={'t-task-filter-general' + (value === GENERAL_SCOPE ? ' on' : '')}
+        aria-pressed={value === GENERAL_SCOPE} onClick={() => onSelect(GENERAL_SCOPE)}>课程通用</button>}
       {quick.map(task => <TaskFilterTab key={task.taskId} task={task} active={value === task.taskId}
         onSelect={() => onSelect(task.taskId)} />)}
       {showMore && <div className="t-task-more" ref={more}>
@@ -170,6 +190,8 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
   const [target, setTarget] = useState<string | null>(null)
   const [editing, setEditing] = useState<TeacherLibraryItem | null>(null)
   const [preview, setPreview] = useState<{ title: string; body: string; link: boolean } | null>(null)
+  const [filePreview, setFilePreview] = useState<PreviewFile | null>(null)
+  const [filePreviewAssets, setFilePreviewAssets] = useState<RelativePreviewAsset[]>([])
   const [reading, setReading] = useState('')
   const readController = useRef<AbortController | null>(null)
   const working = useRef(false)
@@ -220,26 +242,30 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
   const tasks = [...new Map([...(catalog?.tasks ?? []), ...course.tasks]
     .map(task => [task.taskId, task] as const)).values()]
   const known = tasks.map(task => task.taskId)
+  const taskTitleById = new Map(tasks.map(task => [task.taskId, task.title] as const))
   const shortcuts = [...new Set([...recents.filter(id => known.includes(id)), ...known])].slice(0, 3)
   const chooseTask = (id: string | null) => {
     setTaskFilter(id)
-    if (!id || shortcuts.includes(id)) return
+    // 「课程通用」不是任务，不进最近任务槽。
+    if (!id || id === GENERAL_SCOPE || shortcuts.includes(id)) return
     const next = [id, ...shortcuts].slice(0, 3)
     setRecents(next); rememberTask(course.courseId, next)
   }
-  const destinations = [{ value: 'general', label: '课程通用材料' }, ...tasks.map(t => ({ value: t.taskId, label: t.title }))]
+  const destinations = [{ value: GENERAL_SCOPE, label: '课程通用材料' }, ...tasks.map(t => ({ value: t.taskId, label: t.title }))]
   const all = catalog?.items ?? []
   const term = query.trim().toLocaleLowerCase()
   const byGroup = new Map<string, TeacherLibraryItem>()
   for (const item of all) {
     const taskIds = item.taskIds ?? (item.taskId ? [item.taskId] : [])
-    if (taskFilter && !taskIds.includes(taskFilter)) continue
+    // 「课程通用」只看没有任务归属的资料；选中具体任务时仍按任务号过滤。
+    if (taskFilter === GENERAL_SCOPE ? taskIds.length > 0 : taskFilter && !taskIds.includes(taskFilter)) continue
     const titles = item.taskTitles ?? (item.taskTitle ? [item.taskTitle] : [])
     if (term && ![item.title, ...titles, materialTypeText(item.mediaType), item.kind === 'link' ? '链接' : ''].join(' ')
       .toLocaleLowerCase().includes(term)) continue
     if (!byGroup.has(item.groupKey) || item.editable) byGroup.set(item.groupKey, item)
   }
-  const failed = catalog?.tasks.filter(task => task.error && (!taskFilter || task.taskId === taskFilter))
+  const failed = catalog?.tasks.filter(task => task.error
+    && (!taskFilter || (taskFilter !== GENERAL_SCOPE && task.taskId === taskFilter)))
   const openItem = async (item: TeacherLibraryItem) => {
     if (readController.current) return
     const controller = new AbortController()
@@ -248,16 +274,31 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
       const blob = await client.read(item, controller.signal)
       if (controller.signal.aborted) return
       if (item.kind === 'file') {
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url; a.download = materialFileName(item.title, item.mediaType)
-        document.body.append(a); a.click(); a.remove()
-        setTimeout(() => URL.revokeObjectURL(url), 0)
+        const file = { blob, name: materialFileName(item.title, item.mediaType), mediaType: item.mediaType }
+        let assets: RelativePreviewAsset[] = []
+        if (previewKind(file.name, file.mediaType) === 'html') {
+          const siblings = all.filter(candidate => candidate.itemId !== item.itemId && candidate.kind === 'file'
+            && candidate.groupKey === item.groupKey && previewKind(candidate.title, candidate.mediaType) !== 'unsupported'
+            && /^(?:text\/|image\/|audio\/|video\/|application\/(?:json|javascript|xml|octet-stream))/.test(candidate.mediaType))
+            .slice(0, 48)
+          const loaded = await Promise.allSettled(siblings.map(async sibling => ({
+            name: sibling.title,
+            mediaType: sibling.mediaType,
+            blob: await client.read(sibling, controller.signal),
+          })))
+          assets = loaded.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
+        }
+        if (controller.signal.aborted) return
+        setFilePreviewAssets(assets)
+        setFilePreview(file)
       } else {
         const body = await blob.text()
         if (controller.signal.aborted) return
-        if (item.kind === 'link' && !/^https?:\/\//i.test(body)) throw { code: 'invalid' }
-        setPreview({ title: item.title, body, link: item.kind === 'link' })
+        if (/^https?:\/\//i.test(body)) setPreview({ title: item.title, body, link: true })
+        else {
+          setFilePreviewAssets([])
+          setFilePreview({ blob, name: materialFileName(item.title, item.mediaType), mediaType: item.mediaType || 'text/plain' })
+        }
       }
     } catch (reason) { if (!controller.signal.aborted) toast.error(libraryError(reason)) }
     finally { readController.current = null; setReading('') }
@@ -300,7 +341,7 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
         </Dialog.Root>
       </div>
     </div>
-    {loading && <>{showSkeleton && <LibraryListSkeleton />}
+    {loading && <>{showSkeleton && <LibraryListSkeleton belong={!taskFilter} />}
       <span className="t-sr-only" role="status" aria-label="正在读取课程资料" /></>}
     {(error || !!failed?.length) && <div className="t-library-error" role="alert">
       <p>{error || `暂时无法读取以下任务的资料：${failed?.map(task => task.title).join('、')}。`}</p>
@@ -308,28 +349,44 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
     </div>}
     {catalog && !byGroup.size && <div className="t-library-empty">
       <span className="t-library-empty-icon"><Icon name={term ? 'folder-search' : 'folder-with-files'} size={22} /></span>
-      <strong>{term ? '没有匹配的资料' : taskFilter ? '这个任务还没有资料' : '这门课程还没有资料'}</strong>
+      <strong>{term ? '没有匹配的资料'
+        : taskFilter === GENERAL_SCOPE ? '课程还没有通用资料'
+          : taskFilter ? '这个任务还没有资料' : '这门课程还没有资料'}</strong>
       {term || taskFilter ? <Button variant="outline" onClick={() => { setQuery(''); chooseTask(null) }}>清除筛选</Button>
         : <Button variant="outline" disabled={!mayAdd} onClick={openAdd}>上传资料</Button>}
     </div>}
-    {!!byGroup.size && <div className="t-library-list">{[...byGroup.values()].map(item =>
-      <div className="t-library-line" key={item.itemId}>
-        <button type="button" className="t-library-row" disabled={!!reading} onClick={() => void openItem(item)}
+    {!!byGroup.size && <div className="t-library-list">{[...byGroup.values()].map(item => {
+      const editable = item.editable && !readOnly
+      // 归属与筛选同源：都以 taskIds 为基准。任务名优先取条目自带的，缺失时用目录里的任务名补；
+      // 只有任务号、名字已经查不到（任务被删）才落「原任务」，一个任务号都没有才是课程通用材料。
+      const taskIds = item.taskIds ?? (item.taskId ? [item.taskId] : [])
+      const titles = item.taskTitles?.length ? item.taskTitles : item.taskTitle ? [item.taskTitle] : []
+      const onlyTaskId = taskIds.length === 1 ? taskIds[0] : null
+      const belong = taskIds.length > 1
+        ? `${taskIds.length} 个任务`
+        : onlyTaskId ? titles[0] ?? taskTitleById.get(onlyTaskId) ?? '原任务' : '课程通用材料'
+      const tone = onlyTaskId ? toneOfTask(onlyTaskId) : null
+      return <div className="t-library-line" key={item.itemId}>
+        <button type="button" className={`t-library-row${taskFilter ? ' t-library-row--flat' : ''}`}
+          disabled={!!reading} onClick={() => void openItem(item)}
           aria-busy={reading === item.itemId || undefined}
-          aria-label={`${reading === item.itemId ? '正在读取资料' : item.kind === 'file' ? '下载资料' : '查看资料'}：${item.title}`}>
+          aria-label={`${reading === item.itemId ? '正在读取资料' : item.kind === 'file' ? '查看资料' : '查看链接'}：${item.title}`}>
           <span className="t-library-row-icon"><Icon name={item.kind === 'link' ? 'link' : materialIcon(item.mediaType)} size={18} /></span>
           <span className="t-library-row-main"><strong>{item.title}</strong>
-            <small>{item.kind === 'link' ? '链接' : materialTypeText(item.mediaType)} · {materialSizeText(item.byteLength)}
-              {!taskFilter && <> · {(item.taskTitles?.length ?? 0) > 1
-                ? `${item.taskTitles!.length} 个任务`
-                : item.taskTitle ?? (item.taskId ? '原任务' : '课程通用材料')}</>}</small>
+            <small>{item.kind === 'link' ? '链接' : materialTypeText(item.mediaType)} · {materialSizeText(item.byteLength)}</small>
           </span>
+          {!taskFilter && <span className="t-library-row-belong">
+            <span className="t-library-row-tag" data-tone={tone ?? undefined} title={belong}>{belong}</span>
+          </span>}
           <span className="t-library-row-action">{reading === item.itemId && showReading
             ? <span className="t-library-row-spinner" aria-hidden="true" />
-            : <Icon name={item.kind === 'file' ? 'download-minimalistic' : 'alt-arrow-right'} size={16} />}</span>
+            : <Icon name={item.kind === 'file' ? 'eye' : 'alt-arrow-right'} size={16} />}</span>
         </button>
-        {item.editable && !readOnly && <Button variant="outline" aria-label={`编辑资料：${item.title}`} onClick={() => setEditing(item)}>编辑</Button>}
-      </div>)}</div>}
+        {editable && <button type="button" className="t-icon-btn t-library-line-edit"
+          aria-label={`编辑资料：${item.title}`} onClick={() => setEditing(item)}>
+          <Icon name="pen" size={16} /></button>}
+      </div>
+    })}</div>}
     {editing && <LibraryItemEditor item={editing} client={client} destinations={destinations}
       onClose={() => { setEditing(null); trigger.current?.focus() }} onChanged={refresh} />}
     {preview && <Dialog.Root open onOpenChange={next => { if (!next) setPreview(null) }}>
@@ -341,20 +398,25 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
             <a href={preview.body} target="_blank" rel="noopener noreferrer">{preview.body}</a> : preview.body}</div>
         </Dialog.Content></Dialog.Portal>
     </Dialog.Root>}
+    <FilePreviewDialog file={filePreview} relativeAssets={filePreviewAssets} open={!!filePreview}
+      onOpenChange={next => { if (!next) { setFilePreview(null); setFilePreviewAssets([]) } }} />
   </div>
 }
 
-/** 首帧只画列表结构：行高、图标位与两行文字和正式行一致，不留任何可见加载文案。 */
-function LibraryListSkeleton() {
+/** 首帧只画列表结构：行高、图标位、归属列与两行文字和正式行一致，不留任何可见加载文案。 */
+function LibraryListSkeleton({ belong }: { belong: boolean }) {
   const widths = [[216, 292], [168, 236]]
   return <div className="t-library-list t-library-list--skeleton" aria-hidden="true">
     {widths.map(([title, meta], index) => <div className="t-library-line" key={index}>
-      <div className="t-library-row t-library-row--skeleton">
+      <div className={`t-library-row t-library-row--skeleton${belong ? '' : ' t-library-row--flat'}`}>
         <span className="t-library-row-icon" />
         <span className="t-library-row-main">
           <span className="t-skeleton-line" style={{ width: title, height: 14 }} />
           <span className="t-skeleton-line" style={{ width: meta, height: 11 }} />
         </span>
+        {belong && <span className="t-library-row-belong">
+          <span className="t-skeleton-line" style={{ width: 72, height: 20, borderRadius: 6 }} />
+        </span>}
         <span className="t-library-row-action"><span className="t-skeleton-line" style={{ width: 14, height: 14 }} /></span>
       </div>
     </div>)}

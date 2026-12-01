@@ -1831,7 +1831,10 @@ small.t-pulse-counts {
 }
 .t-library-row {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) 40px;
+  /* 图标 / 标题 / 归属 / 空档 / 行尾动作。归属列按标签自身宽度自适应，左右各一份 1fr，
+     于是不论标签多宽，它的中心都落在标题起点与动作区之间的中线上——居中对齐，不是靠头对齐。
+     第 4 轨是留给动作区的前庭，动作格用 grid-column 钉在第 5 轨。 */
+  grid-template-columns: 36px minmax(0, 1fr) auto minmax(0, 1fr) 52px;
   align-items: center;
   gap: 14px;
   width: 100%;
@@ -1898,6 +1901,7 @@ small.t-pulse-counts {
 }
 .t-library-row-action {
   display: flex;
+  grid-column: 5;
   min-width: 32px;
   justify-content: flex-end;
   color: var(--muted);
@@ -1906,6 +1910,81 @@ small.t-pulse-counts {
 }
 .t-library-row:hover:not(:disabled) .t-library-row-action {
   color: var(--ink-soft);
+}
+/* 归属列：任务范围筛选时整列退场，标题接管省下的宽度。 */
+.t-library-row--flat {
+  grid-template-columns: 36px minmax(0, 1fr) 52px;
+}
+.t-library-row--flat .t-library-row-action {
+  grid-column: 3;
+}
+/* 属性列按内容左对齐：文字类属性从同一条竖线起排，比右贴动作区更像一张表；
+   列宽随行宽按比例伸缩，窄窗口下退到 148px 并截断。 */
+.t-library-row-belong {
+  display: flex;
+  grid-column: 3;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+}
+/* 归属是一枚「范围标签」：取设计系统的状态徽章规格（20 高 / 4×8 内边距 / 6px 圆角）。
+   没有具体任务时用中性 chip，安安静静当属性值；一旦能指认到某个任务，就换成该任务的色签——
+   色只落在字与 1px 描边上，面积小到不影响阅读，却足以让同任务的资料在长列表里连成一条。 */
+.t-library-row-tag {
+  display: block;
+  max-width: 200px;
+  height: 20px;
+  padding: 0 8px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--chip-bg);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 六支色签同明度、同对比档，单支由 data-tone 挑；色值见 tokens.css 的 --tag-*。 */
+.t-library-row-tag[data-tone] {
+  background: var(--tag-bg);
+  box-shadow: inset 0 0 0 1px var(--tag-line);
+  color: var(--tag-fg);
+}
+.t-library-row-tag[data-tone='blue'] {
+  --tag-bg: var(--tag-blue-bg);
+  --tag-line: var(--tag-blue-line);
+  --tag-fg: var(--tag-blue-fg);
+}
+.t-library-row-tag[data-tone='teal'] {
+  --tag-bg: var(--tag-teal-bg);
+  --tag-line: var(--tag-teal-line);
+  --tag-fg: var(--tag-teal-fg);
+}
+.t-library-row-tag[data-tone='green'] {
+  --tag-bg: var(--tag-green-bg);
+  --tag-line: var(--tag-green-line);
+  --tag-fg: var(--tag-green-fg);
+}
+.t-library-row-tag[data-tone='amber'] {
+  --tag-bg: var(--tag-amber-bg);
+  --tag-line: var(--tag-amber-line);
+  --tag-fg: var(--tag-amber-fg);
+}
+.t-library-row-tag[data-tone='rose'] {
+  --tag-bg: var(--tag-rose-bg);
+  --tag-line: var(--tag-rose-line);
+  --tag-fg: var(--tag-rose-fg);
+}
+.t-library-row-tag[data-tone='violet'] {
+  --tag-bg: var(--tag-violet-bg);
+  --tag-line: var(--tag-violet-line);
+  --tag-fg: var(--tag-violet-fg);
+}
+.t-library-row-belong .t-skeleton-line {
+  margin: 0;
 }
 /* 首帧只画列表结构：行高与正式行一致，图标位换成同尺寸色块。 */
 .t-library-row--skeleton {
@@ -1937,9 +2016,18 @@ small.t-pulse-counts {
 }
 @media (max-width: 700px) {
   .t-library-row {
-    grid-template-columns: 32px minmax(0, 1fr) auto;
+    grid-template-columns: 32px minmax(0, 1fr) auto 72px;
     gap: 12px;
     padding: 12px 14px;
+  }
+  .t-library-row-action {
+    grid-column: 4;
+  }
+  .t-library-row-tag {
+    max-width: 140px;
+  }
+  .t-library-row--flat {
+    grid-template-columns: 32px minmax(0, 1fr) 72px;
   }
   .t-library-row-icon {
     width: 32px;
@@ -3923,6 +4011,7 @@ small.t-pulse-counts {
   background: var(--chip-bg);
 }
 .t-task-filter-all,
+.t-task-filter-general,
 .t-task-filter-tab,
 .t-task-more-trigger {
   height: 28px;
@@ -3931,7 +4020,8 @@ small.t-pulse-counts {
   font-size: 12px;
   transition: color 150ms var(--ease-s), background-color 150ms var(--ease-s), box-shadow 150ms var(--ease-s);
 }
-.t-task-filter-all {
+.t-task-filter-all,
+.t-task-filter-general {
   flex: none;
   padding: 0 12px;
 }
@@ -3946,11 +4036,13 @@ small.t-pulse-counts {
   justify-content: flex-start;
 }
 .t-task-filter-all:hover,
+.t-task-filter-general:hover,
 .t-task-filter-tab:hover,
 .t-task-more-trigger:hover:not(:disabled) {
   color: var(--ink);
 }
 .t-task-filter-all.on,
+.t-task-filter-general.on,
 .t-task-filter-tab.on {
   background: var(--chip-on);
   color: var(--ink);
@@ -5626,9 +5718,46 @@ small.t-pulse-counts {
 }
 .t-readiness > header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+.t-readiness-heading {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 9px;
+}
+.t-readiness-glyph {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--sunken);
+  color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: background-color 180ms var(--ease-s), color 180ms var(--ease-s), box-shadow 180ms var(--ease-s);
+}
+.t-readiness-glyph.is-ready {
+  background: var(--tint-green-bg);
+  color: var(--tint-green-fg);
+  box-shadow: inset 0 0 0 1px var(--tint-green-line);
+}
+/* 最后一格填完时，剪贴板从「待办」换成「已核」，只做一次很轻的落位。 */
+.t-readiness-glyph.is-ready > .ui-icon {
+  animation: t-readiness-glyph-in 220ms var(--ease-s) both;
+}
+@keyframes t-readiness-glyph-in {
+  from {
+    opacity: 0.35;
+    transform: scale(0.82);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 .t-readiness h3 {
   margin: 0;
@@ -5805,6 +5934,16 @@ small.t-pulse-counts {
   font-size: 12px;
   line-height: 1.5;
 }
+.t-readiness-hint > .ui-icon {
+  flex: none;
+  color: var(--muted);
+}
+.t-readiness-hint.is-ready {
+  color: var(--tint-green-fg);
+}
+.t-readiness-hint.is-ready > .ui-icon {
+  color: var(--tint-green-fg);
+}
 /* 就绪后的下一步：文字动作而非第二个主按钮，交代卡片自身的出口。 */
 .t-readiness-go {
   display: inline-flex;
@@ -5853,18 +5992,33 @@ small.t-pulse-counts {
   border-top: 1px solid var(--line);
   background: var(--sunken);
   container-type: inline-size;
+  transition: background-color 220ms var(--ease-s), border-color 220ms var(--ease-s);
 }
 .t-release-record.is-published {
   border-top-color: var(--tint-green-line);
   background: var(--tint-green-bg);
 }
 .t-record-kicker {
+  display: flex;
   margin: 0;
+  align-items: center;
+  gap: 4px;
   color: var(--muted);
   font-size: 11px;
   font-weight: 500;
   line-height: 1.5;
   letter-spacing: 0.1em;
+  transition: color 180ms var(--ease-s);
+}
+.t-record-kicker > .ui-icon {
+  color: var(--muted);
+  transition: color 150ms var(--ease-s);
+}
+.t-release-record.is-published .t-record-kicker {
+  color: var(--tint-green-fg);
+}
+.t-release-record.is-published .t-record-kicker > .ui-icon {
+  color: var(--tint-green-fg);
 }
 .t-record-body {
   display: grid;
@@ -5927,9 +6081,16 @@ small.t-pulse-counts {
   gap: 12px;
 }
 .t-record-terms dt {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   color: var(--muted);
   font-size: 11px;
   line-height: 1.5;
+}
+.t-record-terms dt > .ui-icon {
+  color: var(--muted);
+  transition: color 150ms var(--ease-s);
 }
 .t-record-terms dd {
   margin: 2px 0 0;
@@ -5960,6 +6121,15 @@ small.t-pulse-counts {
 .t-record-course > span {
   flex: none;
   color: var(--muted);
+}
+.t-record-course-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.t-record-course-label > .ui-icon {
+  color: var(--muted);
+  transition: color 150ms var(--ease-s);
 }
 /* 存根变宽时（平板两栏 / 窄屏单栏），日期与两条条款并排，把横向空间用完。 */
 @container (min-width: 320px) {
@@ -6006,14 +6176,17 @@ small.t-pulse-counts {
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
-/* 减少动效时闸门直接落位：计数不滚、刻度不拉、勾不画、箭头不位移。 */
+/* 减少动效时闸门直接落位：计数不滚、刻度不拉、角标不弹、箭头不位移。 */
 @media (prefers-reduced-motion: reduce) {
   .t-readiness-count strong {
     animation: none;
   }
   .t-readiness-meter > span::after,
-  .t-readiness-mark .t-readiness-tick,
+  .t-readiness-glyph.is-ready > .ui-icon,
+  .t-release-record,
+  .t-record-kicker,
   .t-readiness-mark,
+  .t-readiness-mark .t-readiness-tick,
   .t-readiness-go .ui-icon,
   .t-check-arrow,
   .t-check-state {
@@ -6813,8 +6986,20 @@ small.t-pulse-counts {
 
 .t-material-kinds[data-kinds='2'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .t-material-kinds[data-kinds='2'] .t-material-kinds-thumb { width: calc((100% - 4px) / 2); }
-.t-library-line { display: flex; align-items: center; }
+/* 资料行：可编辑项在行尾动作区多一枚编辑图标（28px 点击区），排在箭头之前，
+   箭头始终贴在行尾；动作列定宽，归属标签的右缘因此逐行对齐。 */
+.t-library-line { position: relative; display: flex; align-items: center; }
 .t-library-line + .t-library-line { border-top: 1px solid var(--line); }
 .t-library-line .t-library-row { min-width: 0; flex: 1; }
-.t-library-line > .btn, .t-library-line > button:last-child:not(.t-library-row) { margin-right: 16px; }
+.t-library-line-edit {
+  position: absolute;
+  top: 50%;
+  right: 40px;
+  transform: translateY(-50%);
+}
+/* 整行悬停时，编辑图标与行尾箭头同档提亮，两者不出现一深一浅。 */
+.t-library-line:hover .t-library-line-edit { color: var(--ink-soft); }
+@media (max-width: 700px) {
+  .t-library-line-edit { right: 38px; }
+}
 .t-library-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
