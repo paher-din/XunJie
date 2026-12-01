@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,19 +53,23 @@ test('Agent searches fixed personal notes and reads explicit student facts throu
       const observed = JSON.parse(result.content);
       assert.equal(observed.search.matches[0].source.label, '电路笔记.md');
       assert.equal(observed.search.matches[0].source.kind, 'personal-material');
+      assert.equal(observed.search.matches[0].locator.start, noteIndex);
       assert.ok(observed.search.sources.some(source => source.state === 'searched' && source.source.label === '电路笔记.md'));
       assert.equal(observed.search.coverage.searchedSourceCount >= 1, true);
       chat(response, { call: { id: 'read-note', name: 'read_personal_material',
-        arguments: { materialId, version: 1, start: noteIndex, length: 3 } } });
+        arguments: { materialId, version: 1, sha256: observed.search.matches[0].source.sha256, start: noteIndex, length: 3 } } });
     } else if (index === 3) {
       const result = payload.messages.find(message => message.role === 'tool' && message.tool_call_id === 'read-note');
       assert.match(result.content, /节点法/);
       assert.match(result.content, /stored-text-range/);
-      chat(response, { call: { id: 'read-facts', name: 'read_student_facts', arguments: { query: null, scope: 'eligible' } } });
+      const note = JSON.parse(result.content);
+      assert.equal(note.text, '节点法'); assert.equal(note.name, '电路笔记.md');
+      chat(response, { call: { id: 'read-facts', name: 'read_student_facts', arguments: { query: null, scope: 'current-activity' } } });
     } else {
       const result = payload.messages.find(message => message.role === 'tool' && message.tool_call_id === 'read-facts');
       assert.match(result.content, /先画图再写公式/);
       assert.match(result.content, /unreviewed/);
+      assert.ok(JSON.parse(result.content).facts.some(fact => fact.statement.includes('先画图再写公式') && fact.source.eventId));
       chat(response, { text: '已按你的明确偏好先画图，并引用个人笔记中的串联电路说明。' });
     }
   });
@@ -81,7 +85,7 @@ test('Agent searches fixed personal notes and reads explicit student facts throu
     let endpoint = (await runtime.start()).endpoint;
     const api = async (route, body) => {
       const response = await fetch(new URL('/api/learning/' + route, endpoint), { headers: {
-        'content-type': 'application/json', 'x-xj-space': 'personal' },
+        'content-type': 'application/json', 'x-xj-space': 'personal', 'x-xj-agent-contract': '3' },
       ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }) });
       const value = await response.json();
       assert.equal(response.status, 200, route + ': ' + JSON.stringify(value)); return value;
@@ -104,50 +108,30 @@ test('Agent searches fixed personal notes and reads explicit student facts throu
     const draft = await api(`drafts/${activity.activityId}`);
     const savedDraft = await api(`drafts/${activity.activityId}`, { requestId: randomUUID(), draftId: draft.draftId,
       baseRevision: 0, question: '请记住：我喜欢先画图再写公式。', references: [reference], bases: [] });
-    const receiver = (await api(`agent/${activity.activityId}/capabilities`)).receiver;
+    const session = await api('agent-sessions/workspace', { activityId: activity.activityId, target: activity.target });
+    const receiver = { receiverId: 'teaching-agent:' + session.owner.target.serviceId, location: 'local', kind: 'question' };
     const input = { requestId: randomUUID(), scope: { environmentId: activity.identity.environmentId, spaceId: activity.identity.spaceId,
       principalId: activity.identity.principalId, activityId: activity.activityId }, receiver,
       draft: { token: randomUUID(), question: savedDraft.question, references: [reference], bases: [] }, works: [], evidence: [] };
-    const intent = await api(`intents/${activity.activityId}`, input);
-    const dispatched = await api(`intents/${activity.activityId}/${input.requestId}/dispatch`, {});
-    assert.equal(dispatched.state, 'accepted');
-    const runId = JSON.parse(dispatched.receipt.detail).runId;
-    let conversation;
-    try {
-      conversation = await until(async () => {
-        const value = await api(`agent/${activity.activityId}/conversation`);
-        const run = value.runs.find(item => item.runId === runId);
-        if (run && ['failed', 'paused', 'stopped'].includes(run.state))
-          throw new Error('Run did not complete: ' + JSON.stringify(value) + '\n' + await readFile(join(root, 'logs', 'runtime.log'), 'utf8'));
-        return run?.state === 'completed' ? value : null;
-      }, 'The Agent did not complete search and facts tools.');
-    } catch (error) {
-      const value = await api(`agent/${activity.activityId}/conversation`);
-      throw new Error(error.message + '\nNOW ' + JSON.stringify(value) + '\nPAYLOADS ' + payloads.length);
-    }
+    const receipt = await api(`agent-sessions/${session.sessionId}/inputs`, { requestId: randomUUID(), sessionId: session.sessionId,
+      text: savedDraft.question, context: { action: input } });
+    const snapshotPath = `agent-sessions/${session.sessionId}/snapshots/${receipt.turnId}`;
+    const snapshot = await until(async () => {
+      const value = await api(snapshotPath), turn = value.turns.find(item => item.turnId === receipt.turnId);
+      if (turn && ['failed', 'stopped'].includes(turn.state)) throw new Error('Workspace turn ' + turn.state + ' after ' + payloads.length + ' supplier calls: ' + JSON.stringify(value.toolCalls.map(call => [call.name, call.state, call.result?.outcome])));
+      return turn?.state === 'completed' ? value : null;
+    }, 'The workspace session did not complete its search and fact tools.');
     assert.equal(payloads.length, 4);
     assert.ok(payloads[0].tools.some(tool => tool.function.name === 'search_materials'));
     assert.ok(payloads[0].tools.some(tool => tool.function.name === 'read_personal_material'));
     assert.ok(payloads[0].tools.some(tool => tool.function.name === 'read_student_facts'));
-    assert.equal(conversation.tools.length, 3);
-    assert.deepEqual(conversation.tools.map(item => item.outcome), ['completed', 'completed', 'completed']);
-    const search = conversation.tools.find(item => item.name === 'search_materials');
-    assert.equal(search.result.search.matches[0].source.kind, 'personal-material');
-    assert.equal(search.result.search.matches[0].source.label, '电路笔记.md');
-    assert.equal(search.result.search.matches[0].locator.start, noteIndex);
-    const note = conversation.tools.find(item => item.name === 'read_personal_material');
-    assert.equal(note.result.name, '电路笔记.md');
-    assert.equal(note.result.text, '节点法');
-    assert.equal(note.result.readMethod, 'stored-text-range');
-    const facts = conversation.tools.find(item => item.name === 'read_student_facts');
-    assert.ok(facts.result.facts.some(fact => fact.statement.includes('先画图再写公式')));
-    assert.equal(facts.result.facts[0].reviewStatus, 'unreviewed');
-    assert.ok(facts.result.facts[0].source.eventId);
+    assert.deepEqual(snapshot.toolCalls.map(call => call.name), ['search_materials', 'read_personal_material', 'read_student_facts']);
+    assert.ok(snapshot.toolCalls.every(call => call.result?.kind === 'completed' && call.result.outcome === 'success'));
     const payloadsBeforeRestart = payloads.length;
     await runtime.stop();
     endpoint = (await runtime.start()).endpoint;
-    assert.deepEqual(await api(`agent/${activity.activityId}/conversation`), conversation,
-      'Restart re-reads the retained tool records and search/fact selection without rewriting them.');
+    assert.deepEqual((await api(snapshotPath)).toolCalls, snapshot.toolCalls,
+      'Restart re-reads the retained tool records without executing the calls again.');
     assert.equal(payloads.length, payloadsBeforeRestart, 'Restart must not search again or call the model.');
   } finally {
     await runtime.stop(); upstream.closeAllConnections(); await new Promise(resolve => upstream.close(resolve));

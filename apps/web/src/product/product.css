@@ -47,6 +47,19 @@
 .workspace-resource-nav > button[aria-pressed='true'] { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }
 .workspace-resource-content { flex: 1; display: flex; min-width: 0; min-height: 0; }
 .workspace-resource-content[hidden] { display: none; }
+.workspace-material-search { display: grid; gap: 6px; min-width: 0; flex: none; padding: 8px clamp(12px, 3%, 24px); }
+.workspace-material-search form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.workspace-material-search label { display: flex; align-items: center; gap: 8px; flex: 1 1 13rem; height: 34px; padding-inline: 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); background: var(--paper); }
+.workspace-material-search label:focus-within { outline: 2px solid var(--accent-deep); outline-offset: 1px; }
+.workspace-material-search input { min-width: 0; width: 100%; background: transparent; border: 0; color: var(--ink); font: inherit; outline: 0; }
+.workspace-material-results { max-height: min(36vh, 22rem); overflow: auto; border-block-end: 1px solid var(--line); padding-block: 4px 8px; }
+.workspace-material-results p, .workspace-material-results li span { margin: 0; color: var(--muted); font-size: 12px; }
+.workspace-material-results ol { list-style: none; margin: 4px 0; padding: 0; }
+.workspace-material-results li + li { border-block-start: 1px solid var(--line); }
+.workspace-material-results li button { display: block; width: 100%; padding: 8px 6px; border: 0; background: transparent; color: var(--ink); text-align: start; font: inherit; overflow-wrap: anywhere; }
+.workspace-material-results li button:hover, .workspace-material-results li button:focus-visible { background: var(--hover-bg); }
+.workspace-material-results li strong { margin-inline-end: 8px; }
+.workspace-material-results li small { display: block; margin-block-start: 2px; font-size: 13px; }
 .workspace-study-links { margin: 0; padding-inline-start: 20px; line-height: 1.9; }
 .workspace-study-links a { color: var(--accent-deep); text-underline-offset: 2px; }
 .learning-workspace { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 276px; overflow: auto; }

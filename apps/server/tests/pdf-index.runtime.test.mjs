@@ -6,6 +6,10 @@ import { createReadStream } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { createStudentAssistant } from '@xunjie/agents/student-assistant/index';
+import { createDocumentTools, attachedSearchDocuments } from '@xunjie/agents/capabilities/documents/index';
+import { createWorkspaceDataClient, createWorkspaceDataService } from '@xunjie/agents/transport/workspace-data';
+import { agentDependencyMaterialSelectionSchema, agentDependencyDataResultSchemas } from '@xunjie/contracts/agent-dependencies';
 import { createLearningData } from '@xunjie/learning-space';
 import { createDevicePdfIndex } from '@xunjie/learning-space/learning-data/pdf-index';
 import { createSessionMaterials } from '@xunjie/learning-space/learning-data/session-materials';
@@ -35,8 +39,8 @@ test('page index backfills, gives native hits without a model, resumes completed
   const options = { temporaryDirectory, runtime: async () => reader, openScope, writable: async () => true };
   f.beforeClose(async () => { await index?.close(); await rm(temporaryDirectory, { recursive: true, force: true }); });
   index = createDevicePdfIndex(f.storage, options);
-  const hooks = { notice: (...args) => index.notice(...args), wake: who => index.wake(who) };
-  const sessionMaterials = createSessionMaterials(f.storage, { openScope, pdfIndexNotice: hooks.notice });
+  const hooks = { notice: (...args) => index.notice(...args), wake: who => index.wake(who), lookup: (...args) => index.lookup(...args) };
+  const sessionMaterials = createSessionMaterials(f.storage, { openScope, pdfIndexNotice: hooks.notice, pdfIndexLookup: hooks.lookup });
   const data = createLearningData(f.storage, f.spaces, f.courses, {}, undefined, undefined, undefined, hooks);
   const query = (text) => index.find(actor, 'document/' + existing.documentId, sha, text);
   const count = async table => (await f.storage.read('SELECT count(*)::int AS n FROM ' + table + ' WHERE sha=$1', [sha])).rows[0].n;
@@ -85,6 +89,36 @@ test('page index backfills, gives native hits without a model, resumes completed
     'subsequent uploads must enqueue without reopening the project');
   const session = await openSession(directory, identity), sessionScope = { kind: 'session', sessionId: session.sessionId };
   const sessionDoc = await sessionMaterials.pdf.upload(identity, sessionScope, upload(bytes));
+  const sessionRef = { documentId: sessionDoc.documentId, sha256: sha };
+  const retained = await sessionMaterials.pdf.read(identity, sessionScope, { documentId: sessionDoc.documentId, requestId: randomUUID(), pages: [2], region: null });
+  const region = await sessionMaterials.pdf.read(identity, sessionScope, { documentId: sessionDoc.documentId, requestId: randomUUID(), pages: [2],
+    region: { x: 0, y: 0, width: 0.4, height: 0.4 } });
+  const turn = { identity, sessionId: session.sessionId, turnId: randomUUID(), originInput: { context: { materials: [{ kind: 'pdf', scope: sessionScope,
+    objectId: sessionDoc.documentId, version: sha, requestId: sessionDoc.requestId, sha256: sha }] } } };
+  const searchTool = grants => createDocumentTools({ scope: sessionScope, source: { sourceId: 'student', owner: f.target },
+    pdfDocuments: grants, materials: { ...sessionMaterials, search: (who, s, input, selected) =>
+      sessionMaterials.search(who, s, input, agentDependencyMaterialSelectionSchema.parse(selected)) } }).find(t => t.definition.name === 'search_materials');
+  const execute = async (grants, query, extra = {}) => (await searchTool(grants).execute({ input: { query, ...extra } }, turn)).data;
+  const fixed = { pdfReferences: [{ ...sessionRef, readingId: retained.readingId }] };
+  assert.deepEqual((await execute([], '4072', fixed)).matches.map(m => [m.locator.page, m.readMethod]), [[2, 'ocr-pdf-text']]);
+  assert.equal((await execute([], 'Native caption', fixed)).matches.length, 0);
+  assert.equal((await execute([], 'Fixed lab header', { pdfReferences: [{ ...sessionRef, readingId: region.readingId }] })).matches.length, 0);
+  assert.equal((await execute([], '4072', { pdfReferences: [] })).matches.length, 0);
+  assert.equal((await execute(attachedSearchDocuments(turn), '4072')).matches.length, 0);
+  await assert.rejects(execute([], '4072', { ...fixed, pdfDocuments: [sessionRef] }), { code: 'forbidden' });
+  assert.deepEqual(attachedSearchDocuments({ ...turn, sessionId: randomUUID() }), []);
+  const whole = await execute(attachedSearchDocuments(turn), '4072', { pdfDocuments: [sessionRef] });
+  assert.ok(whole.matches.some(m => m.locator.page === 3 && m.source.documentId === sessionDoc.documentId && !m.source.readingId));
+  const assistant = createStudentAssistant({ materialSearchOwner: sessionMaterials, compaction: false });
+  const history = [{ id: 'search', role: 'tool', sources: [{ source: { kind: 'tool-call', toolName: 'search_materials', source: whole.source } }] }];
+  const retainsSearch = async input => (await assistant.authorizeHistory(input, history)).some(entry => entry.id === 'search');
+  assert.equal(await retainsSearch(turn), true);
+  assert.equal(await retainsSearch({ ...turn, originInput: { context: { materials: [] } } }), false);
+  assert.equal(await retainsSearch({ ...turn, turnId: randomUUID() }), false);
+  assert.equal(await retainsSearch({ ...turn, identity: { ...identity, principalId: randomUUID() } }), false);
+  assert.deepEqual(await sessionMaterials.pdf.reading(identity, sessionScope, retained.readingId), retained);
+  assert.equal(retained.pages[0].textOrigin, 'native');
+  assert.equal(retained.pages[0].ocr, 'not-performed');
   const adopted = await sessionMaterials.adopt(identity, scope, {
     kind: 'pdf', requestId: randomUUID(), documentId: randomUUID(),
     source: { scope: sessionScope, documentId: sessionDoc.documentId, sha256: sha }
@@ -95,6 +129,7 @@ test('page index backfills, gives native hits without a model, resumes completed
   await data.pdf.remove(identity, activity.activityId, adopted.documentId, { requestId: randomUUID() });
   assert.equal(await count('pdf_index_ocr'), 8, 'independent session binding retains output');
   await directory.update(identity, { requestId: randomUUID(), sessionId: session.sessionId, deleted: true });
+  assert.equal(await retainsSearch(turn), false);
   assert.equal(await count('pdf_index_files'), 0);
   assert.equal(await count('pdf_index_ocr'), 0);
 });
@@ -115,10 +150,10 @@ test('verified downloaded release and personal source index locally under their 
   };
   delete activity.course.formatVersion; delete activity.course.publishedAt;
   let index, runtime = null;
-  const hooks = { notice: (...args) => index?.notice(...args), wake: who => index?.wake(who) };
+  const hooks = { notice: (...args) => index?.notice(...args), wake: who => index?.wake(who), lookup: (...args) => index.lookup(...args) };
   const copies = createLearningData(f.storage, f.spaces, undefined, {}, undefined, undefined, undefined, hooks).studyCopies;
   const downloaded = createDownloadedCourses(copies, async who => assert.equal(who.principalId, actor.principalId));
-  const local = createLearningData(f.storage, { resolveBinding: async () => f.target }, downloaded);
+  const local = createLearningData(f.storage, { resolveBinding: async () => f.target }, downloaded, {}, undefined, undefined, undefined, hooks);
   const installer = createOcrInstaller({ root: join(root, 'component') });
   f.beforeClose(async () => { await index?.close(); await installer.close(); await rm(root, { recursive: true, force: true, maxRetries: 4 }); });
   index = createDevicePdfIndex(f.storage, {
@@ -139,6 +174,15 @@ test('verified downloaded release and personal source index locally under their 
   const courseHits = await until(async () => { const hits = await index.find(actorScope, id, sha, '4072'); return hits.length === 2 && hits; }, 'course download completion triggers indexing');
   assert.deepEqual(courseHits.map(h => [h.page, h.origin]), [[2, 'ocr'], [3, 'ocr']]);
   assert.ok((await index.find(actorScope, id, sha, '进位标志')).length === 2);
+  const courseSearch = await local.search.library(actor, activity.activityId, '进位标志');
+  assert.deepEqual(courseSearch.matches.map(m => [m.source.releaseId, m.source.materialId, m.locator.page, m.readMethod]), [
+    [release.releaseId, material.materialId, 2, 'ocr-pdf-text'], [release.releaseId, material.materialId, 3, 'ocr-pdf-text']]);
+  const service = createWorkspaceDataService({ learning: local, courses: downloaded, assertWritable: async () => {} });
+  const client = createWorkspaceDataClient(async call => {
+    const raw = await service(call);
+    return call.operation === 'data' ? agentDependencyDataResultSchemas[call.args[0]].parse(raw) : raw;
+  });
+  assert.deepEqual((await client.data.search.search(actor, activity.activityId, { query: '进位标志' })).matches, courseSearch.matches);
   const project = await f.data.create(f.identity, { requestId: randomUUID(), goal: 'Personal', question: '', references: [] });
   const personal = { identity: f.identity, scope: scopeOf(project) };
   await assert.rejects(index.find(personal, id, sha, '4072'));
@@ -147,6 +191,19 @@ test('verified downloaded release and personal source index locally under their 
   await until(async () => (await index.find(personal, 'document/' + doc.documentId, sha, '进位标志')).length === 2, 'the same PDF is indexed under the personal account');
   assert.equal((await f.storage.read('SELECT count(DISTINCT subject)::int AS n FROM pdf_index_ocr')).rows[0].n, 2);
   assert.equal((await f.storage.read('SELECT count(*)::int AS n FROM pdf_readings')).rows[0].n, 0);
+  const personalFilter = { query: '4072', scope: { courseMaterials: false, pdfDocumentIds: [doc.documentId], skillAttachments: false } };
+  const outside = await local.search.search(actor, activity.activityId, personalFilter, { pdfDocuments: [{ documentId: doc.documentId, sha256: sha }] });
+  assert.equal(outside.matches.length, 0);
+  assert.ok(outside.sources.every(s => !s.source?.label));
+  const inWorkspace = await local.pdf.upload(actor, activity.activityId, upload(bytes, '我的实验.pdf'));
+  const old = await local.pdf.read(actor, activity.activityId, { requestId: randomUUID(), documentId: inWorkspace.documentId, pages: [2], region: null });
+  const pdfRef = { source: { kind: 'pdf', activityId: activity.activityId, documentId: inWorkspace.documentId, documentSha256: sha, readingId: old.readingId } };
+  const within = await client.data.search.search(actor, activity.activityId, { query: '进位标志', scope: { courseMaterials: false } }, { pdfReferences: [pdfRef] });
+  assert.deepEqual(within.matches.map(m => [m.locator.page, m.source.readingId]), [[2, old.readingId]]);
+  const both = await local.search.library(actor, activity.activityId, '进位标志');
+  assert.deepEqual(both.matches.map(m => [m.source.kind, m.locator.page]), [['course-material', 2], ['course-material', 3], ['pdf', 2], ['pdf', 3]]);
+  await local.pdf.remove(actor, activity.activityId, inWorkspace.documentId, { requestId: randomUUID() });
+  assert.ok((await local.search.library(actor, activity.activityId, '进位标志')).matches.every(m => m.source.kind === 'course-material'));
   await copies.observePdfAccess(actor, [activity.activityId], []);
   await assert.rejects(index.find(actorScope, id, sha, '4072'));
   assert.equal((await f.storage.read('SELECT count(DISTINCT subject)::int AS n FROM pdf_index_ocr')).rows[0].n, 1);

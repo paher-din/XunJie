@@ -201,5 +201,5 @@ export function createDevicePdfIndex(storage: OwnedStorage, options: Options) {
     await store.forget(identity);
   }
   async function close() { closed = true; reset(); await Promise.all([running, cleanup]); }
-  return { focus, notice, wake, reset, forget, close, find: store.find, coverage };
+  return { focus, notice, wake, reset, forget, close, find: store.find, lookup: store.lookup, coverage };
 }

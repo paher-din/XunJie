@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { SpaceIdentity } from './spaces.js';
 import type { PersonalMaterialSave, PersonalMaterialUpdate, PersonalMaterialRemove, PersonalMaterialReadResult,
   ScopedPersonalMaterial, ScopedPersonalMaterialVersionContent, ScopedPersonalMaterialReferenceSource,
-  MaterialSearchInput, MaterialSearchResult, personalMaterialReadSchema } from './personal-materials.js';
+  FixedPdfDocument, MaterialSearchInput, MaterialSearchResult, personalMaterialReadSchema } from './personal-materials.js';
 import type { ScopedPdfDocument, ScopedPdfReading, ScopedPdfSearchResult, ScopedPdfReferenceSource,
   pdfUploadSchema, pdfCourseInputSchema, pdfReadInputSchema, pdfFindInputSchema } from './pdf-materials.js';
 import type { QuestionReferenceInput } from './question-drafts.js';
@@ -75,6 +75,8 @@ export interface PdfMaterialPort {
   find(identity: SpaceIdentity, scope: MaterialScopeInput, input: z.infer<typeof pdfFindInputSchema>): Promise<ScopedPdfSearchResult>;
 }
 export interface MaterialSearchSelection {
+  /** Fixed documents explicitly granted by the owning caller, independent of reading references. */
+  pdfDocuments?: FixedPdfDocument[];
   pdfReferences?: (QuestionReferenceInput | { source: ScopedPdfReferenceSource })[];
   personalReferences?: (QuestionReferenceInput | { source: ScopedPersonalMaterialReferenceSource })[];
   skillReferences?: TeachingSkillReference[];

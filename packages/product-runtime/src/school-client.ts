@@ -17,7 +17,7 @@ import { executionQuerySchema, executionControlReceiptSchema, checkpointPageSche
   executionArtifactSchema, type ExecutionQuery } from '@xunjie/contracts/execution';
 import { questionDraftViewSchema } from '@xunjie/contracts/question-drafts';
 import { pdfDocumentSchema, pdfReadingSchema, pdfSearchResultSchema } from '@xunjie/contracts/pdf-materials';
-import { personalMaterialSchema, personalMaterialVersionContentSchema, personalMaterialReadResultSchema } from '@xunjie/contracts/personal-materials';
+import { personalMaterialSchema, personalMaterialVersionContentSchema, personalMaterialReadResultSchema, materialSearchInputSchema, materialSearchResultSchema } from '@xunjie/contracts/personal-materials';
 import { actionViewSchema, actionReceiverSchema } from '@xunjie/contracts/action-intents';
 import { teachingInteractionSettingsSchema } from '@xunjie/contracts/teaching-agent';
 import { sessionSkillSelectSchema, sessionSkillStateSchema, type SessionSkillsPort } from '@xunjie/contracts/agent-skills';
@@ -1472,6 +1472,8 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     if (route.startsWith('course-activity-results/')) return learning.courseResult(identity, route.slice('course-activity-results/'.length));
     const parts = route.split('/');
     if (parts[0] === 'materials') {
+      if (parts.length === 3 && parts[2] === 'search' && body !== undefined)
+        return learning.search.library(identity, parts[1]!, materialSearchInputSchema.pick({ query: true }).parse(body).query);
       if (parts.length === 2) return body === undefined ? learning.materials.list(identity, parts[1]!) : learning.materials.receive(identity, parts[1]!, body);
       if (parts.length === 3 && body !== undefined) return learning.materials.update(identity, parts[1]!, parts[2]!, body);
       if (parts.length === 4 && parts[2] === 'requests' && body === undefined) return learning.materials.receipt(identity, parts[1]!, parts[3]!);
@@ -1802,7 +1804,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       `|activity-receipts/${id}(?:/${id})?|submissions/${id}(?:/${id}|/receipts/${id})?` +
       `|agent-sessions(?:/(?:update|workspace|${id}(?:/(?:conversation|events|skills(?:/select)?|materials(?:/.*)?|pdf(?:/.*)?|inputs(?:/${id}/control)?|runs/${id}(?:/(?:stop|continue))?|snapshots/${id}|requests/${id}|waits/${id}/responses))?))?` +
       `|pdf/${id}(?:/read|/find|/course|/(?:documents|reads|originals)/${id})?` +
-      `|materials/${id}(?:/requests/${id}|/${id}(?:/remove|/versions/[1-9][0-9]*(?:/read)?)?)?` +
+      `|materials/${id}(?:/search|/requests/${id}|/${id}(?:/remove|/versions/[1-9][0-9]*(?:/read)?)?)?` +
       `|releases/${id}/materials/${id}(?:/parts/(?:0|[1-9][0-9]*))?|releases/${id}/components/${key}(?:/algorithm|/dependencies/${key}|/preparation-reports?` +
       `|/resources/${runtimeResourcePathPattern})?` +
       `|course-activities|course-activity-results/${id}|workspaces/${id}(?:/(?:receipts|contents)/${id})?` +
@@ -1818,6 +1820,8 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     if (!connection.grant) throw new StorageError('forbidden');
     if (expectedSubject !== undefined && expectedSubject !== [connection.grant.identity.environmentId, connection.grant.identity.spaceId,
       connection.grant.identity.principalId].join('.')) throw new StorageError('forbidden');
+    if (/^materials\/[0-9a-f-]{36}\/search$/.test(route) && !localStudyMode(connection) && !connection.localBinding)
+      throw new StorageError('forbidden');
     if (route === 'agent-sources') return sourceDescription(connection);
     if (route === 'conversation-archives' && body !== undefined
       || (route === 'conversation-archives/set' || route === 'conversation-archives/import') && body === undefined) throw new StorageError('invalid');
@@ -1955,6 +1959,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     }
     if (route.startsWith('materials/')) {
       const parts = route.split('/');
+      if (parts[2] === 'search') return parsed(materialSearchResultSchema, value);
       if (value === null) return null;
       if (parts.length === 2 && body === undefined) return parsed(z.array(personalMaterialSchema), value);
       if (parts.length === 6) return parsed(personalMaterialReadResultSchema, value);

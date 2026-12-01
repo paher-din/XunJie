@@ -385,7 +385,8 @@ export function createAgentDependencyService(options: AgentDependencyServiceOpti
               if ('scope' in reference ? canonicalDigest(reference.scope) !== canonicalDigest(scope)
                 : scope.kind !== 'workspace' || reference.activityId !== scope.activityId) throw new StorageError('forbidden');
             }
-            return options.materials.search(call.identity, scope, input, selection);
+            const { pdfDocuments, ...fixed } = selection;
+            return options.materials.search(call.identity, scope, input, { ...fixed, ...(pdfDocuments ? { pdfDocuments } : {}) });
           }
           case 'personal.list': return personal.list(call.identity, scope);
           case 'personal.material': return personal.material(call.identity, scope, id());

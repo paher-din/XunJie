@@ -4,6 +4,7 @@ import { routeOcr, type DeviceOcr } from './ocr-http.js';
 import { artifactViewDocument } from './artifacts-view.js';
 import { fetchGithubSkill, GithubSkillImportError } from './github-skill.js';
 export { routeArtifacts };
+import { materialSearchInputSchema } from '@xunjie/contracts/personal-materials';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
@@ -225,6 +226,9 @@ export function createLearningEntry(options: {
       if (readOnly && typeof remote === 'string' && remote.startsWith('school:')) throw new StorageError('forbidden');
       if (environment.profile === 'school' && (route.startsWith('client/') || typeof remote === 'string' && remote.startsWith('school:'))) throw new StorageError('forbidden');
       const teacher = request.headers['x-xj-teacher-agent'] === '1';
+      if (/^materials\/[0-9a-f-]{36}\/search$/.test(route) && (method !== 'POST' || environment.profile !== 'local'
+        || !options.deviceOcr || readOnly || teacher || request.headers.authorization || !request.headers['x-xj-expected-subject']
+        || request.headers['x-xj-namespace'] !== environment.clientNamespace)) throw new StorageError('forbidden');
       if (route.startsWith('ocr/')) {
         // The install owner is the user's desktop, including when the open workspace is a school course.
         if (environment.profile !== 'local' || !options.deviceOcr || readOnly || teacher || request.headers.authorization
@@ -814,6 +818,8 @@ export function createLearningEntry(options: {
           [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
         if (parts.length === 2 && method === 'GET') result = await learning.materials.list(identity, parts[1]!);
         else if (parts.length === 2 && method === 'POST') result = await learning.materials.receive(identity, parts[1]!, await readLearningBody(request, 3*1024*1024));
+        else if (parts.length === 3 && parts[2] === 'search' && method === 'POST')
+          result = await learning.search.library(identity, parts[1]!, materialSearchInputSchema.pick({ query: true }).parse(await readLearningBody(request)).query);
         else if (parts.length === 3 && method === 'POST') result = await learning.materials.update(identity, parts[1]!, parts[2]!, await readLearningBody(request, 3*1024*1024));
         else if (parts.length === 4 && parts[2] === 'requests' && method === 'GET') result = await learning.materials.receipt(identity, parts[1]!, parts[3]!);
         else if (parts.length === 4 && parts[3] === 'remove' && method === 'POST') result = await learning.materials.remove(identity, parts[1]!, parts[2]!, await readLearningBody(request));

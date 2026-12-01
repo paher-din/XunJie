@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { openProductRuntime, createProductRuntimeHost, createProductLearningApplication, resolveCredential } from '@xunjie/product-runtime'
+import { indexedStudyPdf } from '../../server/tests/fixtures/pdf-edge-cases.mjs'
 import { selectProductSpace } from './support/product-ui'
 
 const archive = process.env.XUNJIE_E2E_OCR_ARCHIVE
@@ -45,6 +46,7 @@ for (const mode of ['download', 'import'] as const) test('desktop student prepar
       ...app, ocr: { root: join(directory, 'components'), url: 'http://127.0.0.1:' + address.port + '/component.zip' },
     }) })
     const endpoint = host.endpoint
+    const pdfBytes = mode === 'import' ? await indexedStudyPdf(3) : undefined
     const goal = '识别扫描资料 ' + randomUUID().slice(0, 8)
     if (mode === 'download') {
       const activity = await page.request.post(endpoint + '/api/learning/activities', {
@@ -72,10 +74,12 @@ for (const mode of ['download', 'import'] as const) test('desktop student prepar
       const schoolContext = await (await page.request.get(schoolEndpoint + '/api/learning/context')).json()
       expect(schoolContext.deviceOcr).toBeUndefined()
       const courseId = randomUUID(), releaseId = randomUUID(), connection = randomUUID()
+      const material = { materialId: randomUUID(), title: '实验讲义.pdf', path: 'lab.pdf', mediaType: 'application/pdf',
+        access: 'student', sha256: createHash('sha256').update(pdfBytes!).digest('hex'), byteLength: pdfBytes!.length }
       await post(schoolEndpoint, 'manage/course-import', { formatVersion: 1, requestId: randomUUID(), course: { courseId, name: '文字识别课程' },
         task: { taskId: randomUUID(), title: goal, summary: '' }, release: { releaseId, objectives: ['打开工作区'],
-          requirements: '核对资料', materials: [], starterWorks: [], capabilities: [],
-          helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } }, resources: [] }, admin)
+          requirements: '核对资料', materials: [material], starterWorks: [], capabilities: [],
+          helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } }, resources: [{ path: material.path, contentBase64: pdfBytes!.toString('base64') }] }, admin)
       await post(schoolEndpoint, 'manage/course-access', { requestId: randomUUID(), courseId, principalId: who.principalId, active: true }, admin)
       const { activityId } = await post(schoolEndpoint, 'course-activities', { requestId: randomUUID(), releaseId }, { 'x-xj-space': 'school' })
       await post(endpoint, 'client/start', { requestId: connection, schoolEndpoint })
@@ -84,6 +88,9 @@ for (const mode of ['download', 'import'] as const) test('desktop student prepar
       const space = 'school:' + connection
       const copies = await (await page.request.get(endpoint + '/api/learning/activities', { headers: { 'x-xj-space': space } })).json()
       expect(copies.some((copy: { activityId: string }) => copy.activityId === activityId)).toBe(true)
+      const fixed = await page.request.get(endpoint + '/api/learning/releases/' + releaseId + '/materials/' + material.materialId, { headers: { 'x-xj-space': space } })
+      expect(fixed.status()).toBe(200)
+      expect((await fixed.json()).sha256).toBe(material.sha256)
       await schoolHost.stop(); schoolHost = undefined
       expect(requests).toBe(0)
       await page.goto(endpoint + '/?' + new URLSearchParams({ space, course: courseId, activity: activityId }))
@@ -104,6 +111,15 @@ for (const mode of ['download', 'import'] as const) test('desktop student prepar
       await expect(second.getByText('等待联网准备 OCR', { exact: true })).toBeVisible()
       await second.getByLabel('选择 OCR 离线包').setInputFiles({ name: 'incorrect.zip', mimeType: 'application/zip', buffer: Buffer.from('invalid') })
       await expect(second.getByText('文件与当前版本不匹配，请重新选择组件包。')).toBeVisible()
+      await page.getByText('学习资料', { exact: true }).first().click()
+      const field = page.getByRole('searchbox', { name: '搜索全部资料' })
+      await field.fill('Native course evidence')
+      const search = page.getByRole('button', { name: '搜索', exact: true })
+      await expect(async () => {
+        await search.click()
+        await expect(page.getByRole('button', { name: /实验讲义.pdf.*第 1 页.*原生文字/ })).toBeVisible({ timeout: 3000 })
+        await expect(page.getByRole('region', { name: '资料搜索结果' })).toContainText('2 页待处理')
+      }).toPass({ timeout: 45000 })
       await second.getByLabel('选择 OCR 离线包').setInputFiles(file)
     }
     await expect(second.getByText('已就绪，可离线识别', { exact: true })).toBeVisible({ timeout: 120000 })
@@ -113,6 +129,28 @@ for (const mode of ['download', 'import'] as const) test('desktop student prepar
     await second.reload()
     await expect(second.getByText('已就绪，可离线识别', { exact: true })).toBeVisible()
     await second.close()
+    if (mode === 'import') {
+      await page.getByText('学习资料', { exact: true }).first().click()
+      await page.getByRole('button', { name: '个人 PDF', exact: true }).click()
+      await page.locator('input[type=file][accept*="application/pdf"]').setInputFiles({ name: '我的实验.pdf', mimeType: 'application/pdf', buffer: pdfBytes! })
+      await expect(page.getByLabel('实际 PDF 页码')).toHaveValue('1', { timeout: 30000 })
+      await page.getByRole('searchbox', { name: '搜索全部资料' }).fill('进位标志')
+      const courseHit = page.getByRole('button', { name: /实验讲义.pdf.*第 2 页.*OCR 识别/ })
+      const personalHit = page.getByRole('button', { name: /我的实验.pdf.*第 3 页.*OCR 识别/ })
+      await expect(async () => {
+        await page.getByRole('button', { name: '搜索', exact: true }).click()
+        await expect(courseHit).toBeVisible({ timeout: 3000 })
+        await expect(personalHit).toBeVisible({ timeout: 3000 })
+        await expect(page.getByRole('region', { name: '资料搜索结果' })).toContainText('4 条匹配')
+      }).toPass({ timeout: 60000 })
+      for (const [hit, expected] of [[courseHit, '2'], [personalHit, '3']] as const) {
+        await hit.click()
+        await expect(page.getByRole('region', { name: '资料搜索结果' })).toBeHidden()
+        await expect(page.getByLabel('实际 PDF 页码')).toHaveValue(expected)
+        await expect(page.locator(`[data-pdf-page="${expected}"]`).filter({ visible: true }).first()).toBeInViewport()
+        await page.getByRole('button', { name: '查看结果', exact: true }).click()
+      }
+    }
   } finally {
     releaseDownload()
     await host?.stop()

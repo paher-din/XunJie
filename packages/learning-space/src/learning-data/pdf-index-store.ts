@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { StorageError, type OwnedStorage, type OwnedTransaction } from '@xunjie/storage';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import type { MaterialScope } from '@xunjie/contracts/session-materials';
+import { pdfPageHit } from './pdf-search-text.js';
+import type { IndexedPdfResult } from '@xunjie/contracts/personal-materials';
 import { ENGINE } from '../pdf-engine/protocol.js';
 import { createMaterialScopeAccess, materialScopeId, type MaterialScopeOptions } from './session-materials.js';
 
@@ -98,8 +100,7 @@ export function createPdfIndexStore(storage: OwnedStorage, host: MaterialScopeOp
     });
   }
 
-  /** Owner-only lookup of a complete authorized original. Reading/region grants must never call this port. */
-  async function find(c: IndexScope, source: string, expectedSha: string, query: string) {
+  async function lookup(c: IndexScope, source: string, expectedSha: string, query: string, allowed?: readonly number[]): Promise<IndexedPdfResult> {
     await authorize(c);
     if (!query.trim() || query.length > 240) throw new StorageError('invalid');
     const params = [...args(c), source, expectedSha];
@@ -107,20 +108,36 @@ export function createPdfIndexStore(storage: OwnedStorage, host: MaterialScopeOp
     const current = (await storage.read<Source>('SELECT v.*' + from, params)).rows[0];
     if (!current?.original) throw new StorageError('missing');
     await original(current);
-    const { rows } = await storage.read<{ page: number; native_text: string; ocr_text: string }>(`SELECT p.page,p.native_text,coalesce(o.ocr_text,'') AS ocr_text
-      FROM pdf_index_pages p JOIN pdf_index_files f USING(subject,sha,extractor)
+    // Page restriction precedes both matching and coverage. A single snapshot pins the OCR generation.
+    const { rows } = await storage.read<{ pages: number | null; page: number | null; file_error: string | null;
+      complete: boolean; failed: boolean; chars: number; native_text: string; ocr_text: string }>(`SELECT f.pages, n.page, f.reason AS file_error,
+      p.page IS NOT NULL AND p.reason IS NULL AND (NOT p.needs_ocr OR o.page IS NOT NULL AND o.reason IS NULL) AS complete,
+      p.reason IS NOT NULL OR o.reason IS NOT NULL AS failed,
+      length(coalesce(p.native_text,''))+length(coalesce(o.ocr_text,'')) AS chars,
+      CASE WHEN strpos(lower(p.native_text),lower($8))>0 THEN p.native_text ELSE '' END AS native_text,
+      CASE WHEN o.reason IS NULL AND strpos(lower(o.ocr_text),lower($8))>0 THEN o.ocr_text ELSE '' END AS ocr_text
+      FROM pdf_index_sources v LEFT JOIN pdf_index_files f ON (f.subject,f.sha,f.extractor)=(v.subject,v.sha,$6)
+      LEFT JOIN LATERAL (SELECT g AS page FROM generate_series(1,f.pages) g
+        WHERE $9::int[] IS NULL OR g=ANY($9)) n ON true
+      LEFT JOIN pdf_index_pages p ON (p.subject,p.sha,p.extractor,p.page)=(f.subject,f.sha,f.extractor,n.page)
       LEFT JOIN pdf_index_ocr o ON (o.subject,o.sha,o.extractor,o.page,o.model)=(p.subject,p.sha,p.extractor,p.page,f.active_model)
-      WHERE p.subject=$1 AND p.sha=$5 AND p.extractor=$6 AND p.reason IS NULL AND
-      EXISTS(SELECT 1`+ from + ` AND v.original=$7) AND
-      (strpos(lower(p.native_text),lower($8))>0 OR strpos(lower(o.ocr_text),lower($8))>0) ORDER BY p.page`,
-      [...params, extractor, current.original, query]);
+      WHERE ` + sourceColumns + ` AND v.source=$4 AND v.sha=$5 AND v.original=$7 ORDER BY n.page`,
+      [...params, extractor, current.original, query, allowed ?? null]);
     await authorize(c);
-    if (!(await storage.read('SELECT 1' + from + ' AND v.original=$6', [...params, current.original])).rowCount) throw new StorageError('missing');
-    return rows.map(row => {
-      const native = row.native_text.toLowerCase().includes(query.toLowerCase());
-      const text = native ? row.native_text : row.ocr_text, pos = text.toLowerCase().indexOf(query.toLowerCase());
-      return { page: row.page, origin: native ? 'native' as const : 'ocr' as const, excerpt: text.slice(Math.max(0, pos - 64), pos + query.length + 96) };
-    });
+    if (!rows.length || !(await storage.read('SELECT 1' + from + ' AND v.original=$6', [...params, current.original])).rowCount)
+      throw new StorageError('missing');
+    if (rows[0]!.file_error) throw new StorageError('unavailable');
+    const totalPages = allowed ? new Set(allowed).size : rows[0]!.pages;
+    const pages = rows.filter(row => row.page !== null);
+    const completedPages = pages.filter(row => row.complete).length, failedPages = pages.filter(row => row.failed).length;
+    const searchedPages = pages.filter(row => row.complete || row.chars > 0).length;
+    const hits = pages.flatMap(row => pdfPageHit(row.page!, query, row.native_text, row.ocr_text) ?? []);
+    return { hits, ...(allowed ? { searchablePageNumbers: pages.filter(row => row.complete || row.chars > 0).map(row => row.page!) } : {}), searchedChars: pages.reduce((n, row) => n + row.chars, 0),
+      coverage: { totalPages, searchedPages, completedPages, failedPages,
+        pendingPages: totalPages === null ? null : Math.max(0, totalPages - completedPages - failedPages) } };
+  }
+  async function find(c: IndexScope, source: string, expectedSha: string, query: string) {
+    return (await lookup(c, source, expectedSha, query)).hits.map(({ page, origin, excerpt }) => ({ page, origin, excerpt }));
   }
   async function coverage(c: IndexScope, source: string, expectedSha: string, model: string | null) {
     await authorize(c);
@@ -154,5 +171,5 @@ export function createPdfIndexStore(storage: OwnedStorage, host: MaterialScopeOp
       return null;
     });
   }
-  return { next, original, commit, find, forget, coverage };
+  return { next, original, commit, find, lookup, forget, coverage };
 }

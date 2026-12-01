@@ -13,7 +13,7 @@ import './teaching-tool-records.css'
 
 export type TeachingToolRecordView = Pick<FullTeachingToolRecord, 'commandId' | 'runId' | 'name' | 'state' | 'outcome' | 'result' | 'feedback' | 'arguments' | 'basis' | 'source'>
 type TeachingToolRecord = TeachingToolRecordView
-export type TeachingToolLocator = (record: TeachingToolRecord) => LocateResult | Promise<LocateResult>
+export type TeachingToolLocator = (record: TeachingToolRecord, matchIndex?: number) => LocateResult | Promise<LocateResult>
 
 const outcomeLabels = {
   'not-dispatched': '尚未开始', accepted: '处理中', completed: '已完成',
@@ -127,7 +127,7 @@ function failedStudentNote(record: TeachingToolRecord) {
   return '这次操作没有完成，已有内容仍然保留。'
 }
 
-function StudentToolResult({ record }: { record: TeachingToolRecord }) {
+function StudentToolResult({ record, openMatch, locating }: { record: TeachingToolRecord; openMatch?: (index: number) => void; locating?: boolean }) {
   if (record.outcome === 'failed') return <StudentNote>{failedStudentNote(record)}</StudentNote>
   if (record.name === 'read_course_task' && record.result?.status === 'missing') return <StudentNote>没有找到匹配的发布任务。</StudentNote>
   if (record.name === 'read_course_task' && record.result?.status === 'ambiguous') {
@@ -178,14 +178,17 @@ function StudentToolResult({ record }: { record: TeachingToolRecord }) {
       if (matches.length) return <>
         <StudentNote>找到 {search.data.matches.length} 处与「{search.data.query}」相关的内容。</StudentNote>
         <ul className="teaching-tool-summary-list">{matches.map((match, index) => <li key={`${match.source.id}-${index}`}>
-          <span className="teaching-tool-item-source">{match.source.label ?? match.source.path ?? '学习资料'}</span>
+          <span className="teaching-tool-item-source">{match.source.label ?? match.source.path ?? '学习资料'}{match.locator.page
+            ? ` · 第 ${match.locator.page} 页 · ${match.readMethod === 'ocr-pdf-text' ? 'OCR 识别' : '原生文字'}` : ''}</span>
           <span>{match.excerpt}</span>
+          {openMatch && match.source.kind !== 'skill-attachment' && <button type="button" className="outline" disabled={locating}
+            onClick={() => openMatch(index)}>{match.locator.page ? '打开原页' : '打开资料'}</button>}
         </li>)}</ul>
         {remaining > 0 && <StudentNote>还有 {remaining} 处相关内容未展开显示。</StudentNote>}
       </>
       const examined = search.data.coverage.searchedSourceCount
       return <StudentNote>{examined
-        ? `检查了 ${examined} 份可用资料，没有找到与「${search.data.query}」直接相关的内容。`
+        ? `在 ${examined} 份资料的已查范围内未找到「${search.data.query}」。`
         : '当前没有可以检查的学习资料。'}</StudentNote>
     }
   }
@@ -288,11 +291,11 @@ const ToolRecord = memo(function ToolRecord({ record, onLocate }: { record: Teac
     ? sessionStopped ? '实验已结束' : cleanup ? '正在停止实验' : '实验进行中'
     : studentStatus(record)
   const action = sourceActionLabel(record)
-  const locate = async () => {
+  const locate = async (matchIndex?: number) => {
     if (!onLocate) return
     setLocating(true)
     try {
-      const result = await onLocate(record)
+      const result = await onLocate(record, matchIndex)
       if (!result.ok) toast.error(result.reason)
     } catch { toast.error('暂时找不到原始内容，已有答复仍会保留。') }
     finally { setLocating(false) }
@@ -306,7 +309,7 @@ const ToolRecord = memo(function ToolRecord({ record, onLocate }: { record: Teac
     <div className="teaching-tool-panel">
       <p className="teaching-tool-panel-label">{record.outcome === 'failed' ? '没有返回结果' : panelLabel(record)}</p>
       <div className="teaching-tool-body">
-        <StudentToolResult record={record} />
+        <StudentToolResult record={record} {...(onLocate ? { openMatch: (index: number) => void locate(index), locating } : {})} />
       </div>
       {action && onLocate && <div className="teaching-tool-source">
         <button type="button" className="outline" disabled={locating} onClick={() => void locate()}>{action}</button>

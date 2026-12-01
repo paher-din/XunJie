@@ -10,7 +10,7 @@ import type { PdfIndexNotice } from './pdf-index.js';
 import { createPdfMaterials, validatePdfMaterials } from './pdf-materials.js';
 import { scopedPersonalMaterialVersionContentSchema, type ScopedPersonalMaterialVersionContent } from '@xunjie/contracts/personal-materials';
 import { scopedPdfDocumentSchema, type ScopedPdfDocument } from '@xunjie/contracts/pdf-materials';
-import { createMaterialSearch } from './material-search.js';
+import { createIndexedMaterialReader, createMaterialSearch, type PdfPageLookup } from './material-search.js';
 import type { CourseBindingAuthority } from '@xunjie/contracts/courses';
 
 export const sessionMaterialMigration: Migration = { version: 32, name: 'session-and-workspace-material-scopes', sql: `
@@ -38,6 +38,7 @@ export interface MaterialScopeOptions {
 }
 export interface SessionMaterialOptions extends MaterialScopeOptions {
   pdfIndexNotice?: PdfIndexNotice;
+  pdfIndexLookup?: PdfPageLookup;
   courses?: CourseBindingAuthority;
   /** Trusted host routing. Browser/model input never supplies bytes or an owner descriptor. */
   sources?: {
@@ -213,6 +214,7 @@ export function createSessionMaterials(storage: OwnedStorage, options: SessionMa
     });
   }
   const { search } = createMaterialSearch({ storage, openScope: options.openScope, personal, pdf,
+    ...(options.pdfIndexLookup ? { indexedPages: createIndexedMaterialReader(options.pdfIndexLookup, pdf.reading) } : {}),
     ...(options.courses ? { courses: options.courses } : {}) });
   return { personal, pdf, search, adopt, releaseDeleted, validate: async () => {
     await validatePersonalMaterials(storage); await validatePdfMaterials(storage); await validateSessionMaterials(storage);

@@ -68,6 +68,7 @@ export function usePdfMaterials({ activity, spaceKey, namespace, authorized, rev
   const [document, setDocument] = useState<PdfDocument | null>(null)
   const [lastOpenedPersonalId, setLastOpenedPersonalId] = useState<string | null>(null)
   const [reading, setReading] = useState<PdfReading | null>(null)
+  const [pageJump, setPageJump] = useState<{ documentId: string; page: number } | null>(null)
   const [referenceReadingId, setReferenceReadingId] = useState<string | null>(null)
   const [pendingRead, setPendingRead] = useState<ReadRequest | null>(null)
   const [busy, setBusy] = useState(false)
@@ -241,7 +242,7 @@ export function usePdfMaterials({ activity, spaceKey, namespace, authorized, rev
     if (cached && cacheKey) {
       rememberPageRead(cache, cacheKey, cached)
       setReading(cached); setReferenceReadingId(null); setPendingRead(null); setError(''); setNotice('')
-      return
+      return true
     }
     const background = preloading.current
     const prefetched = !retry && background?.key === cacheKey ? background : null
@@ -264,6 +265,7 @@ export function usePdfMaterials({ activity, spaceKey, namespace, authorized, rev
         // Registering the source is an effect; queue the explicit add until it is registered.
         quoteAfterRead.current = fixed.readingId
       }
+      return availableReading(fixed)
     } catch (error) { if (alive.current && epoch === readEpoch.current) setError(failureText(error)) }
     finally { operation.current = false; if (alive.current && epoch === readEpoch.current) setBusy(false) }
   }
@@ -296,7 +298,7 @@ export function usePdfMaterials({ activity, spaceKey, namespace, authorized, rev
       if (alive.current && epoch === readEpoch.current) setBusy(false)
     }
   }
-  async function openDocument(doc: PdfDocument) {
+  async function openDocument(doc: PdfDocument, targetPage?: number) {
     if (!alive.current || operation.current) return
     syncing.current?.controller.abort(); syncing.current = null
     operation.current = true; setBusy(true)
@@ -306,11 +308,16 @@ export function usePdfMaterials({ activity, spaceKey, namespace, authorized, rev
       setDocument(doc); setReading(null); setReferenceReadingId(null); setPendingRead(null); setError(''); setNotice('')
       if (!doc.courseSource) setLastOpenedPersonalId(doc.documentId)
       operation.current = false; setBusy(false)
-      if (doc.state === 'ready') await read({ requestId: crypto.randomUUID(), documentId: doc.documentId, pages: [1], region: null }, false, doc)
+      setPageJump(null)
+      if (doc.state === 'ready') {
+        const ok = await read({ requestId: crypto.randomUUID(), documentId: doc.documentId, pages: [targetPage ?? 1], region: null }, false, doc)
+        if (ok && targetPage && alive.current) setPageJump({ documentId: doc.documentId, page: targetPage })
+        return ok
+      }
     } catch (error) { if (alive.current) setError(failureText(error)) }
     finally { operation.current = false; if (alive.current) setBusy(false) }
   }
-  async function receive(record: PdfMaterialRequest) {
+  async function receive(record: PdfMaterialRequest, targetPage?: number) {
     if (!canWrite() || operation.current) return
     ++listEpoch.current; setLoading(false)
     operation.current = true; setBusy(true); setError(''); setNotice('')
@@ -337,7 +344,7 @@ export function usePdfMaterials({ activity, spaceKey, namespace, authorized, rev
       if (!alive.current) return
       adopt(doc); setRequests(saved)
       operation.current = false; setBusy(false)
-      if (!doc.removedAt) await openDocument(doc)
+      if (!doc.removedAt) return await openDocument(doc, targetPage)
     } catch (error) { if (alive.current) setError(failureText(error)) }
     finally { operation.current = false; if (alive.current) setBusy(false) }
   }
@@ -381,10 +388,10 @@ export function usePdfMaterials({ activity, spaceKey, namespace, authorized, rev
         ? error.message : '尚未确认 PDF 是否已移除，请刷新列表核对。')
     } finally { operation.current = false; if (alive.current) setBusy(false) }
   }
-  async function openCourse(materialId: string) {
+  async function openCourse(materialId: string, targetPage?: number) {
     if (!canWrite() || operation.current) return
     const existing = documents.find(doc => doc.courseSource?.releaseId === activity.course?.releaseId && doc.courseSource?.materialId === materialId)
-    if (existing && existing.state !== 'received') { await openDocument(existing); return }
+    if (existing && existing.state !== 'received') return openDocument(existing, targetPage)
     ++listEpoch.current; setLoading(false)
     operation.current = true; setBusy(true); setError('')
     try {
@@ -396,9 +403,27 @@ export function usePdfMaterials({ activity, spaceKey, namespace, authorized, rev
       if (!canWrite()) return
       setRequests(saved)
       operation.current = false; setBusy(false)
-      await receive(record)
+      return await receive(record, targetPage)
     } catch (error) { if (alive.current) setError(failureText(error)) }
     finally { operation.current = false; if (alive.current) setBusy(false) }
+  }
+  async function openSearchPage(source: { documentId?: string; materialId?: string; releaseId?: string; sha256?: string }, page: number) {
+    if (!canWrite() || operation.current) return { ok: false as const, reason: '请等待读取完成并确认当前空间可用。' }
+    let opened = false
+    try {
+      if (source.releaseId && source.materialId) {
+        const course = activity.course, material = course?.materials.find(m => m.materialId === source.materialId)
+        if (!course || !material || course.releaseId !== source.releaseId || material.sha256 !== source.sha256)
+          return { ok: false as const, reason: '该结果对应的课程材料版本已变化。' }
+        opened = !!await openCourse(source.materialId, page)
+      } else if (source.documentId) {
+        const doc = pdfDocumentSchema.parse(await api('/documents/' + source.documentId))
+        if (!canWrite() || doc.activityId !== activity.activityId || doc.documentId !== source.documentId || doc.sha256 !== source.sha256
+          || doc.removedAt || doc.courseSource || page < 1 || page > doc.pageCount) return { ok: false as const, reason: '该版本的个人 PDF 已不可用。' }
+        opened = !!await openDocument(doc, page)
+      }
+    } catch { /* The reader retains its detailed error; the search result can be retried. */ }
+    return opened ? { ok: true as const } : { ok: false as const, reason: '未能打开原页，请刷新资料后重试。' }
   }
   const locate = async (value: unknown, targetPage?: number) => {
     const parsed = pdfReferenceSourceSchema.safeParse(value)
@@ -458,7 +483,7 @@ export function usePdfMaterials({ activity, spaceKey, namespace, authorized, rev
     }
   }, [reading])
 
-  return { documents, requests, document, lastOpenedPersonalId, reading, referenceReadingId, pendingRead, busy, loading, error, loadError, notice,
+  return { documents, requests, document, lastOpenedPersonalId, reading, referenceReadingId, pageJump, openSearchPage, pendingRead, busy, loading, error, loadError, notice,
     authorized, loadOriginal, writable: authorized && !references.readOnly, draftReady: references.draftReady,
     canQuote: references.draftReady && availableReading(reading),
     imageAttachments: !!references.addImages, addingImages: !!references.addingImages,
@@ -795,6 +820,13 @@ export function PdfMaterials({ pdf, active, onBackToList }: {
     }
     area.scrollTo(0, 0)
   }, [doc?.documentId, reading?.readingId, continuous, layoutMode, scrollToPage])
+  useLayoutEffect(() => {
+    const jump = pdf.pageJump
+    if (!jump || jump.documentId !== doc?.documentId) return
+    setCurrentPage(jump.page)
+    setPageInput(String(jump.page))
+    scrollToPage(jump.page)
+  }, [pdf.pageJump, doc?.documentId, scrollToPage])
   useEffect(() => {
     const area = viewport.current
     if (!continuous || !area) return

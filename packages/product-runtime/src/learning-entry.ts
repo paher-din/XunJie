@@ -81,7 +81,7 @@ import { agentDependenciesCapability, isAgentDependencyRead, type AgentDependenc
 import { createWorkspaceTools, workspaceToolNames, type WorkspaceToolOptions } from '@xunjie/agents/workspace-assistant/index';
 import { createLearningTools, learningToolNames, type LearningToolsHost } from '@xunjie/agents/student-assistant/tools/learning-tools';
 import { createUserQuestions } from '@xunjie/agents/capabilities/user-questions/index';
-import { createDocumentTools } from '@xunjie/agents/capabilities/documents/index';
+import { createDocumentTools, attachedSearchDocuments } from '@xunjie/agents/capabilities/documents/index';
 import { createStudentFacts } from '@xunjie/agents/capabilities/student-facts/index';
 import type { ChunkConnectionSource } from '@xunjie/storage/chunk-channel';
 import { sameAgentSubject } from '@xunjie/contracts/agent-service';
@@ -315,8 +315,12 @@ export async function createProductLearningApplication(context: {
     let learning: ReturnType<typeof createLearningData> | undefined;
     let deviceIndex: ReturnType<typeof createDevicePdfIndex> | undefined;
     const indexNotice: PdfIndexNotice = (who, scope, id) => deviceIndex?.notice(who, scope, id);
+    const indexLookup: ReturnType<typeof createDevicePdfIndex>['lookup'] = async (...args) => {
+      if (!deviceIndex || await readOnly()) throw new StorageError('missing');
+      return deviceIndex.lookup(...args);
+    };
     const pdfIndexHooks = environment.profile === 'local' && process.platform === 'win32' && process.arch === 'x64'
-      ? { notice: indexNotice, wake: (who: SpaceIdentity) => deviceIndex?.wake(who) } : undefined;
+      ? { notice: indexNotice, lookup: indexLookup, wake: (who: SpaceIdentity) => deviceIndex?.wake(who) } : undefined;
     let teacherWorkspace: ReturnType<typeof createTeacherWorkspace> | undefined;
     function connectedSchool() { if (!client) throw new StorageError('unavailable'); return schoolClient ?? client; }
     const executionModule = retained('tool-execution') && configuration.deployment
@@ -585,7 +589,7 @@ export async function createProductLearningApplication(context: {
       deviceOcr.onReady(() => deviceIndex?.wake());
     }
     const sessionMaterials = data && directory ? createSessionMaterials(data.storage, { courses,
-      ...(pdfIndexHooks ? { pdfIndexNotice: indexNotice } : {}),
+      ...(pdfIndexHooks ? { pdfIndexNotice: indexNotice, pdfIndexLookup: indexLookup } : {}),
       openScope: (identity, scope) => scope.kind === 'session' ? directory.read(identity, scope.sessionId) : workspaceOpen(identity, scope.activityId),
     }) : undefined;
     const sessionSkills = data && directory ? createSkills(data.storage, { authorize: authorizeSessionIdentity,
@@ -1121,14 +1125,15 @@ export async function createProductLearningApplication(context: {
         },
         async scene(session) {
           const gateway = await gatewayForSession(session.identity, session.sessionId);
-          const documents = createDocumentTools({ materials: sessionMaterials, models: gateway,
+          const documentsForInput = (input?: ScenarioInput) => createDocumentTools({ materials: sessionMaterials, models: gateway,
+            ...(input ? { pdfDocuments: attachedSearchDocuments(input) } : {}),
             scope: session.scenario === 'student-assistant' ? { kind: 'session', sessionId: session.sessionId }
               : { kind: 'workspace', activityId: z.uuid().parse(session.workspace?.activityId) },
             source: { sourceId: 'local-personal', owner: { ...data!.storage.owner, version: 1 } } });
+          const documents = documentsForInput();
           // Only names actually assembled for this scene, never a wildcard of all potential tools.
-          const toolNames = session.scenario === 'student-assistant'
-            ? [...learningToolNames, ...documents.map(tool => tool.definition.name), 'student_ask']
-            : [...workspaceToolNames, ...documents.map(tool => tool.definition.name), 'student_ask'];
+          const sceneNames = session.scenario === 'student-assistant' ? learningToolNames : workspaceToolNames;
+          const toolNames = [...new Set([...sceneNames, ...documents.map(tool => tool.definition.name), 'student_ask'])];
           const skills = sessionSkills ? createSkillTools({ owner: { ...data!.storage.owner, version: 1 }, skills: sessionSkills,
             toolNames: async () => toolNames }) : undefined;
           const contextExtension = async (input: ScenarioInput) => {
@@ -1140,7 +1145,7 @@ export async function createProductLearningApplication(context: {
             return parts.length ? parts.join('\n\n') : undefined;
           };
           if (session.scenario === 'student-assistant') {
-            return { student: await studentToolsHost(), documents, ...(skills ? { skills } : {}),
+            return { student: await studentToolsHost(), documentsForInput, materialSearchOwner: sessionMaterials, ...(skills ? { skills } : {}),
               contextExtension, experimentMaterials };
           }
           return { workspace: await workspaceOptions(session), documents, ...(skills ? { skills } : {}),
