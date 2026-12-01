@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { teachingSkillReferenceSchema, teachingSkillReferencesSchema, type TeachingSkillReference } from './agent-skills.js';
 import { modelMessageImagesSchema } from './model-connections.js';
-import { teachingHelpPolicySchema } from './course-help.js';
+import { answerLevel, teachingHelpPolicySchema } from './course-help.js';
 import { courseChecklistSchema, courseRegistrationResultSchema } from './courses.js';
 import { sessionMessageAttachmentNamesSchema, sessionMessageMaterialSchema } from './session-materials.js';
 
@@ -128,6 +128,8 @@ export function teacherDesignFieldsSignature(fields: TeacherDraftFields): string
       questions: fields.helpPolicy.questions,
       scope: fields.helpPolicy.scope,
       note: trim(fields.helpPolicy.note ?? ''),
+      workspaceOps: fields.helpPolicy.workspaceOps ?? 'allowed',
+      answers: answerLevel(fields.helpPolicy),
     },
   });
 }

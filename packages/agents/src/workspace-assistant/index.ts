@@ -3,6 +3,7 @@ import { StorageError } from '@xunjie/storage';
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import type { AgentScenario, AgentTool, Facts, MessageImages, ScenarioInput } from '@xunjie/agent-runtime';
 import { activitySchema } from '@xunjie/contracts/learning-data';
+import { workspaceOperationsAllowed } from '@xunjie/contracts/course-help';
 import { actionInputSchema, type ActionInput } from '@xunjie/contracts/action-intents';
 import { PDF_LIMITS, pdfReferenceTargetSchema } from '@xunjie/contracts/pdf-materials';
 import { questionReferenceSourceSchema, type QuestionReferenceInput } from '@xunjie/contracts/question-drafts';
@@ -12,6 +13,7 @@ import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { createUserQuestions, validateTeachingAnswer } from '../capabilities/user-questions/index.js';
 import { createConversationCompaction, type CompactionOptions } from '../capabilities/context-compaction/conversation.js';
 import { buildContext } from './context.js';
+import { workspaceOperationToolNames } from './help-policy.js';
 import { authorizedWorkspace, createWorkspaceTools, resolveWorkspace, workspaceFacts, type WorkspaceToolOptions } from './tools/module.js';
 import { ruleVersions } from '../rules.js';
 import { allowsExecutionResult, authorizedPredictionPhase, capturedPrediction, predictionPhase, resultsHidden, stageNotice } from '../teaching-stage.js';
@@ -161,8 +163,11 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
         // Remote owner tools never include kernel-local questions or capabilities; merge by name,
         // preserving the owner's order and never letting a remote duplicate shadow local ownership.
         const remote = await options.tools(input);
+        const current = await options.workspace(input.sessionId);
+        const permitted = workspaceOperationsAllowed(current.course?.helpPolicy) ? remote
+          : remote.filter(tool => !workspaceOperationToolNames.includes(tool.definition.name));
         const owned = [questions, ...(options.documents ?? []), ...(options.skills ?? [])];
-        return [...remote, ...owned.filter(tool => !remote.some(item => item.definition.name === tool.definition.name))];
+        return [...permitted, ...owned.filter(tool => !permitted.some(item => item.definition.name === tool.definition.name))];
       }
       return [...await createWorkspaceTools(options, input), questions, ...(options.documents ?? []), ...(options.skills ?? [])];
     },

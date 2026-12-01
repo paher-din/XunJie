@@ -32,7 +32,8 @@ export interface Publication { taskId: string; releaseId: string; publishedAt: s
 export interface DraftPublicationState { preview: ReleasePreview; result: Publication | null }
 export interface RosterStudent { principalId: string; name: string }
 export const emptyDraftFields = (): TeacherDraftFields => ({ title: '', summary: '', requirements: '', objectives: [],
-  checklist: [], publicMaterials: [], assessment: '', helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } })
+  checklist: [], publicMaterials: [], assessment: '',
+  helpPolicy: { version: 1, questions: 'allowed', scope: 'course', workspaceOps: 'allowed', answers: 'full' } })
 
 export function normalizeFields(fields: TeacherDraftFields): TeacherDraftFields {
   const checklist = fields.checklist ?? fields.objectives.filter(text => text.trim())
@@ -41,7 +42,10 @@ export function normalizeFields(fields: TeacherDraftFields): TeacherDraftFields 
 }
 export function normalizeDraft(draft: TaskDraft): TaskDraft {
   return { ...draft, requiresChecklistUpgrade: draft.fields.checklist === undefined,
-    fields: normalizeFields(draft.fields) }
+    fields: { ...normalizeFields(draft.fields), helpPolicy: { ...draft.fields.helpPolicy,
+      scope: 'course',
+      workspaceOps: draft.fields.helpPolicy.workspaceOps ?? 'allowed',
+      answers: draft.fields.helpPolicy.answers ?? 'full' } } }
 }
 export function designError(reason: unknown) {
   const code = (reason as { code?: string })?.code

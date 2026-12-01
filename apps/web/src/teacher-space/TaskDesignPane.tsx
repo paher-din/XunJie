@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Button, SelectField, type SelectChoice } from '@xunjie/ui/foundation'
+import { Button, SelectField } from '@xunjie/ui/foundation'
 import { Toggle } from '@xunjie/ui/settings'
+import { answerLevel } from '@xunjie/contracts/course-help'
+import { answerLevelChoices, answerLevelText, isAnswerLevel } from '../lib/answer-levels'
 import type { SessionSubject } from '../product/agent-sessions'
 import type { TeacherAgentSeed } from '../product/ProductAgent'
 import { Icon } from '../icons'
@@ -22,11 +24,9 @@ type TaskEntry = {
   title: string; summary: string; updatedAt: string
   release?: TeacherRelease; recentPublishedAt?: string
 }
-const scopeChoices: SelectChoice[] = [
-  { value: 'course', label: '仅限本课程', description: '只回答与本课程材料、任务有关的问题。' },
-  { value: 'general', label: '可使用课程外知识', description: '也可以回答课程之外的通用学习问题。' },
-]
 const questionRuleHelp = '关闭后，学生在本任务中无法向 Agent 提问。'
+const workspaceRuleHelp = '关闭后，Agent 仍可查看代码与资料，但不能替学生编写或修改代码、运行编译、做开发板模拟、提交任务或执行组件操作。'
+const answerRuleHelp = '越靠前越克制：反问只追问，概念只解释，步骤给思路，局部示例可给片段，完整答案可直接给成品。'
 const pad2 = (value: number) => String(value).padStart(2, '0')
 const dateTimeText = (value: string) => new Date(value).toLocaleString('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
@@ -399,11 +399,12 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
   onSaved: (draft: TaskDraft) => void; onPublished: (result: Publication, fields: TeacherDraftFields) => void
   onDiscuss: (seed: TeacherAgentSeed) => void
 }) {
-  const initialFields = initial.draft?.fields ?? initial.release?.fields ?? emptyDraftFields()
+  const openedFields = initial.draft?.fields ?? initial.release?.fields ?? emptyDraftFields()
+  const initialFields: TeacherDraftFields = { ...openedFields, helpPolicy: { ...openedFields.helpPolicy, scope: 'course' } }
   const [draft, setDraft] = useState<TaskDraft | null>(initial.draft)
   const draftRef = useRef<TaskDraft | null>(initial.draft)
   const [fields, setFields] = useState(initialFields)
-  const [savedSignature, setSavedSignature] = useState(signature(initial.draft?.fields ?? initialFields))
+  const [savedSignature, setSavedSignature] = useState(signature(initialFields))
   const [publishOpen, setPublishOpen] = useState(false)
   const [publishMode, setPublishMode] = useState<PublishMode>(initial.release ? 'details' : 'publish')
   const [settings, setSettings] = useState<ReleaseSettings>(initial.release?.settings ?? { scope: 'course' })
@@ -441,6 +442,8 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
   const ready = completedCount === checks.length
   const objectiveCount = fields.checklist.filter(item => item.text.trim()).length
   const questionsAllowed = fields.helpPolicy.questions !== 'disabled'
+  const workspaceOpsAllowed = fields.helpPolicy.workspaceOps !== 'disabled'
+  const answerDepth = answerLevel(fields.helpPolicy)
   const settingsChanged = !release || settingsSignature(settings) !== settingsSignature(release.settings)
   const selectedStudentsValid = settings.scope !== 'selected' || !!roster && !rosterError
     && !!settings.studentIds?.length
@@ -644,19 +647,40 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
               })} />
             </div>
           </div>
-          {questionsAllowed && <div className="t-rule-fields">
-            <div className="t-field">
-              <span className="t-field-heading">提问范围</span>
-              <SelectField label="提问范围" value={fields.helpPolicy.scope} options={scopeChoices}
-                onChange={value => updateDraft({
-                  helpPolicy: { ...fields.helpPolicy, scope: value === 'general' ? 'general' : 'course' },
-                })} />
+          <div className="t-rule-row">
+            <div className="t-rule-copy">
+              <span className="t-rule-title">允许 Agent 操作工作区</span>
+              <span className="t-tip" tabIndex={0} aria-label={workspaceRuleHelp} data-tip={workspaceRuleHelp}>
+                <Icon name="info-circle" size={16} />
+              </span>
             </div>
+            <div className="t-rule-control">
+              <span className="t-rule-state">{workspaceOpsAllowed ? '允许' : '关闭'}</span>
+              <Toggle checked={workspaceOpsAllowed} label="允许 Agent 操作工作区" onChange={value => updateDraft({
+                helpPolicy: { ...fields.helpPolicy, workspaceOps: value ? 'allowed' : 'disabled' },
+              })} />
+            </div>
+          </div>
+          <div className="t-rule-row">
+            <div className="t-rule-copy">
+              <span className="t-rule-title">Agent 回答深度</span>
+              <span className="t-tip" tabIndex={0} aria-label={answerRuleHelp} data-tip={answerRuleHelp}>
+                <Icon name="info-circle" size={16} />
+              </span>
+            </div>
+            <div className="t-rule-control">
+              <SelectField className="t-rule-select" popupClassName="t-rule-select-popup" label="Agent 回答深度" value={answerDepth} options={answerLevelChoices}
+                onChange={value => { if (isAnswerLevel(value)) updateDraft({
+                  helpPolicy: { ...fields.helpPolicy, answers: value },
+                }) }} />
+            </div>
+          </div>
+          <div className="t-rule-fields">
             <label className="t-field"><span className="t-field-heading">补充规则</span>
               <textarea rows={3} maxLength={2000} value={fields.helpPolicy.note ?? ''} placeholder="例如：先让学生说清思路，再给出提示。"
                 onChange={event => updateDraft({ helpPolicy: { ...fields.helpPolicy, note: event.target.value } })} />
             </label>
-          </div>}
+          </div>
         </section>
       </fieldset>
       <aside className="t-designer-rail" aria-label="任务发布信息">
@@ -809,6 +833,8 @@ function HistoricalDesign({ course, result, onBack }: {
   const { selected } = result
   const { fields, settings } = selected
   const questionsAllowed = fields.helpPolicy.questions !== 'disabled'
+  const workspaceOpsAllowed = fields.helpPolicy.workspaceOps !== 'disabled'
+  const answerDepth = answerLevel(fields.helpPolicy)
   return <div className="t-designer t-history-reader">
     <DetailHead>
       <div className="t-designer-heading">
@@ -843,11 +869,9 @@ function HistoricalDesign({ course, result, onBack }: {
         <section className="t-editor-section">
           <header className="t-editor-section-head"><h3>Agent 辅导规则</h3></header>
           <div className="t-history-field"><span>允许学生提问</span><p>{questionsAllowed ? '允许' : '关闭'}</p></div>
-          {questionsAllowed && <>
-            <div className="t-history-field"><span>提问范围</span>
-              <p>{fields.helpPolicy.scope === 'course' ? '仅限本课程' : '可使用课程外知识'}</p></div>
-            <div className="t-history-field"><span>补充规则</span><p>{fields.helpPolicy.note || '未填写补充规则。'}</p></div>
-          </>}
+          <div className="t-history-field"><span>允许 Agent 操作工作区</span><p>{workspaceOpsAllowed ? '允许' : '关闭'}</p></div>
+          <div className="t-history-field"><span>Agent 回答深度</span><p>{answerLevelText(answerDepth)}</p></div>
+          <div className="t-history-field"><span>补充规则</span><p>{fields.helpPolicy.note || '未填写补充规则。'}</p></div>
         </section>
       </div>
       <aside className="t-designer-rail t-history-rail" aria-label="历史发布信息">

@@ -4781,6 +4781,9 @@ small.t-pulse-counts {
   gap: 24px;
   min-height: 40px;
 }
+.t-rule-row + .t-rule-row {
+  margin-top: 4px;
+}
 /* 名称与 ⓘ 同行：说明收进提示，不再占第二行；图标盒自带 4px 留白，
    名称和圆圈之间不再另加间距。 */
 .t-rule-copy {
@@ -4812,6 +4815,18 @@ small.t-pulse-counts {
   flex: none;
   align-items: center;
   gap: 10px;
+}
+.t-rule-select {
+  width: 200px;
+}
+/* 五档回答深度一次看全：不加内滚动，也不让说明挤成两行 */
+.t-rule-select-popup {
+  max-width: 360px;
+  max-height: none;
+}
+.t-rule-select-popup .ui-select-list {
+  max-height: none;
+  overflow: visible;
 }
 .t-rule-state {
   color: var(--muted);

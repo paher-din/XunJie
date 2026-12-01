@@ -21,13 +21,15 @@ export interface SelectFieldProps extends Pick<AriaAttributes, 'aria-invalid' | 
   disabled?: boolean
   placeholder?: string
   className?: string
+  /** Extra class on the portaled popup, for callers that need a wider or non-scrolling menu. */
+  popupClassName?: string
   id?: string
   name?: string
 }
 
 /** Shared student-facing selection control. Callers own values, options and actions. */
 export function SelectField({ label, value, options, onChange, onOpen, disabled = false, placeholder = '请选择',
-  className, id, name, 'aria-invalid': invalid, 'aria-describedby': describedBy }: SelectFieldProps) {
+  className, popupClassName, id, name, 'aria-invalid': invalid, 'aria-describedby': describedBy }: SelectFieldProps) {
   const [open, setOpen] = useState(false), trigger = useRef<HTMLButtonElement>(null)
   const selected = options.find(option => option.value === value)
   const groups: SelectChoice[][] = []
@@ -48,7 +50,7 @@ export function SelectField({ label, value, options, onChange, onOpen, disabled 
       <Select.Positioner className="ui-select-positioner" sideOffset={6} align="start" alignItemWithTrigger={false}
         collisionBoundary={trigger.current?.closest<HTMLElement>('[role="dialog"]') ?? 'clipping-ancestors'}
         collisionPadding={12}>
-        <Select.Popup className="ui-select-popup" data-ui-select-popup="">
+        <Select.Popup className={'ui-select-popup' + (popupClassName ? ` ${popupClassName}` : '')} data-ui-select-popup="">
           <Select.List className="ui-select-list">{groups.map((group, index) => <Fragment key={group[0]!.value}>
             {index > 0 && <Select.Separator className="ui-select-divider" />}
             <Select.Group>{group.map(option => <Select.Item key={option.value} value={option.value} label={option.label}
