@@ -7,7 +7,7 @@ import { modelBaseUrlError, modelConfigurationSchema, saveModelProviderSchema, r
   type ModelConfiguration, type ModelProvider, type ModelProfile, type ModelAttempt, type SaveModelProvider, type ReasoningEffort } from '@xunjie/contracts/model-connections'
 import { ConnectionModelFields, Field, TextInput, SettingsSelect, SettingsStatus, ModelProviderLogo, ModelChoiceCard, ModelTestFeedback, ModelTestButton } from '@xunjie/ui/settings'
 import { ProviderIdentityFields } from './ProviderIdentityFields'
-import { Icon } from '../../icons'
+import { Icon } from '@xunjie/ui/icons'
 import { toast, useToastFeedback } from '@xunjie/ui/feedback'
 import { ConfirmationDialog } from '@xunjie/ui/foundation'
 import { useModelDirectory, type ReadModelDirectory } from './useModelDirectory'

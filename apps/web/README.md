@@ -202,7 +202,7 @@ src/
   bridge/     类型化本地接口（learningApi）+ Mock 适配器与演示数据（导入来源）
   brand/      定稿 Logo、双叶芽原图图层、动作与保真对照页（导入来源）
   components/ 外壳、输入框、状态/进度、工作区容器（导入来源 + C 容器适配）
-  icons/      本地图标库与维护看板（导入来源，见 src/icons/README.md）
+  icon-board/ 图标维护看板（图标实现与目录在 packages/ui/src/icons）
   lib/        纯函数领域规则（排序、逾期、继续任务选择），Vitest 覆盖（导入来源）
   pages/      首页、Agent 对话页、设置页、任务工作区、任务入口分发、C 准备工作区
   styles/     语义令牌与组件样式（导入来源 + I0-A 准备场景样式，见 app.css 末尾分节）
@@ -302,7 +302,7 @@ CI 一律新起，避免断言打在陈旧进程上）。首次使用需安装�
 基准是上面这个固定提交；它们不是本仓库的失效链接，也没有随导入复制过来。其中桌面宿主、
 匿名本地使用、自动引导、能力百分比等描述与主仓库基线冲突，不作为正式契约继承。
 
-图标库的来源、许可与补绘说明见 [src/icons/ATTRIBUTION.md](src/icons/ATTRIBUTION.md)；
+图标库的来源、许可与补绘说明见 [packages/ui/src/icons/ATTRIBUTION.md](../../packages/ui/src/icons/ATTRIBUTION.md)；
 字体许可正文见 [public/fonts/OFL.txt](public/fonts/OFL.txt)。
 
 ## 技术选择

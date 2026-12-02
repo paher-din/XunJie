@@ -1,7 +1,7 @@
 import { Popover } from '@base-ui/react/popover'
 import { useEffect, useId, useRef, useState } from 'react'
 import { ConfirmationDialog } from '../foundation/ConfirmationDialog'
-import { Icon } from '../icons'
+import { fileIconName, Icon } from '../icons'
 import { FileTabs, type FileTabDisplay } from './FileTabs'
 import './file-strip-view.css'
 
@@ -17,10 +17,6 @@ export interface FileStripViewProps {
   onRename(id: string, name: string): string | undefined
   onDelete(id: string): Promise<void>
   onExport(): void
-}
-
-function fileIconName(name: string): 'file-text' | 'file-code' {
-  return /\.(txt|md)$/i.test(name) ? 'file-text' : 'file-code'
 }
 
 export function FileStripView({

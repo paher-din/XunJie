@@ -1245,135 +1245,418 @@ export const iconCatalog = {
     "modified": false
   },
   "file-text": {
-    "label": "通用文档附件",
+    "label": "纯文本",
     "tone": "blue",
-    "variant": "bold-duotone",
+    "variant": "linear",
     "usages": [
       {
-        "label": "通用文档附件",
+        "label": "纯文本附件",
         "group": "Agent 对话与输入",
         "scope": "现有",
-        "reviewId": "I049"
+        "reviewId": ""
+      },
+      {
+        "label": "工作区纯文本文件",
+        "group": "任务工作区",
+        "scope": "现有",
+        "reviewId": ""
       }
     ],
     "files": {
-      "linear": "file-text-linear.svg",
-      "bold-duotone": "file-text-bold-duotone.svg"
+      "linear": "file-text-linear.svg"
     },
     "source": "Solar",
-    "author": "480 Design",
+    "author": "480 Design / 学习空间项目",
     "license": "CC-BY-4.0",
     "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
-    "modified": false
+    "modified": true,
+    "notes": "2026-12-02 文件图标系统（Solar 页壳衍生，内部标志项目自绘）：折角页壳 + 三行正文；24px 画布、折角 6.5、圆角 7.0。"
   },
-  "file-spreadsheet": {
-    "label": "表格附件",
+  "file-pdf": {
+    "label": "PDF",
+    "tone": "red",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "PDF 附件",
+        "group": "Agent 对话与输入",
+        "scope": "现有",
+        "reviewId": ""
+      },
+      {
+        "label": "课程材料 PDF",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "file-pdf-linear.svg"
+    },
+    "source": "Solar",
+    "author": "480 Design / 学习空间项目",
+    "license": "CC-BY-4.0",
+    "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
+    "modified": true,
+    "notes": "2026-12-02 文件图标系统（Solar 页壳衍生，内部标志项目自绘）：折角页壳 + Acrobat A；24px 画布、折角 6.5、圆角 7.0。"
+  },
+  "file-word": {
+    "label": "Word 文档",
+    "tone": "blue",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "Word 附件",
+        "group": "Agent 对话与输入",
+        "scope": "现有",
+        "reviewId": ""
+      },
+      {
+        "label": "课程材料 Word",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "file-word-linear.svg"
+    },
+    "source": "Solar",
+    "author": "480 Design / 学习空间项目",
+    "license": "CC-BY-4.0",
+    "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
+    "modified": true,
+    "notes": "2026-12-02 文件图标系统（Solar 页壳衍生，内部标志项目自绘）：折角页壳 + W 标志；24px 画布、折角 6.5、圆角 7.0。"
+  },
+  "file-slides": {
+    "label": "演示文稿",
+    "tone": "orange",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "演示文稿附件",
+        "group": "Agent 对话与输入",
+        "scope": "现有",
+        "reviewId": ""
+      },
+      {
+        "label": "课程材料 PPT",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "file-slides-linear.svg"
+    },
+    "source": "Solar",
+    "author": "480 Design / 学习空间项目",
+    "license": "CC-BY-4.0",
+    "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
+    "modified": true,
+    "notes": "2026-12-02 文件图标系统（Solar 页壳衍生，内部标志项目自绘）：折角页壳 + 投影幕与折线；24px 画布、折角 6.5、圆角 7.0。"
+  },
+  "file-sheet": {
+    "label": "表格",
     "tone": "green",
-    "variant": "bold-duotone",
+    "variant": "linear",
     "usages": [
       {
         "label": "表格附件",
         "group": "Agent 对话与输入",
         "scope": "现有",
-        "reviewId": "I050"
+        "reviewId": ""
+      },
+      {
+        "label": "课程材料表格",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
       }
     ],
     "files": {
-      "linear": "file-spreadsheet-linear.svg",
-      "bold-duotone": "file-spreadsheet-bold-duotone.svg"
+      "linear": "file-sheet-linear.svg"
     },
     "source": "Solar",
-    "author": "480 Design",
-    "license": "CC-BY-4.0",
-    "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
-    "modified": false
-  },
-  "file-presentation": {
-    "label": "演示附件",
-    "tone": "orange",
-    "variant": "linear",
-    "usages": [
-      {
-        "label": "演示附件",
-        "group": "Agent 对话与输入",
-        "scope": "现有",
-        "reviewId": "I051"
-      }
-    ],
-    "files": {
-      "linear": "file-presentation-linear.svg"
-    },
-    "source": "Solar 衍生",
     "author": "480 Design / 学习空间项目",
     "license": "CC-BY-4.0",
     "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
-    "modified": true
+    "modified": true,
+    "notes": "2026-12-02 文件图标系统（Solar 页壳衍生，内部标志项目自绘）：折角页壳 + 2×2 网格；24px 画布、折角 6.5、圆角 7.0。"
   },
-  "file-code": {
-    "label": "代码附件",
-    "tone": "violet",
-    "variant": "bold-duotone",
+  "file-image": {
+    "label": "图片",
+    "tone": "teal",
+    "variant": "linear",
     "usages": [
       {
-        "label": "代码附件",
+        "label": "图片附件",
         "group": "Agent 对话与输入",
         "scope": "现有",
-        "reviewId": "I052"
+        "reviewId": ""
+      },
+      {
+        "label": "课程材料图片",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
       }
     ],
     "files": {
-      "linear": "file-code-linear.svg",
-      "bold-duotone": "file-code-bold-duotone.svg"
+      "linear": "file-image-linear.svg"
     },
     "source": "Solar",
-    "author": "480 Design",
+    "author": "480 Design / 学习空间项目",
     "license": "CC-BY-4.0",
     "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
-    "modified": false
+    "modified": true,
+    "notes": "2026-12-02 文件图标系统（Solar 页壳衍生，内部标志项目自绘）：折角页壳 + 山线与太阳；24px 画布、折角 6.5、圆角 7.0。"
   },
-  "file-video-camera": {
-    "label": "视频附件",
+  "file-video": {
+    "label": "视频",
     "tone": "rose",
-    "variant": "bold-duotone",
+    "variant": "linear",
     "usages": [
       {
         "label": "视频附件",
         "group": "Agent 对话与输入",
         "scope": "现有",
-        "reviewId": "I053"
+        "reviewId": ""
+      },
+      {
+        "label": "课程材料视频",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
       }
     ],
     "files": {
-      "linear": "file-video-camera-linear.svg",
-      "bold-duotone": "file-video-camera-bold-duotone.svg"
+      "linear": "file-video-linear.svg"
     },
     "source": "Solar",
-    "author": "480 Design",
+    "author": "480 Design / 学习空间项目",
     "license": "CC-BY-4.0",
     "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
-    "modified": false
+    "modified": true,
+    "notes": "2026-12-02 文件图标系统（Solar 页壳衍生，内部标志项目自绘）：折角页壳 + 播放三角；24px 画布、折角 6.5、圆角 7.0。"
   },
-  "file-image": {
-    "label": "图片附件回退",
-    "tone": "teal",
-    "variant": "bold-duotone",
+  "file-audio": {
+    "label": "音频",
+    "tone": "violet",
+    "variant": "linear",
     "usages": [
       {
-        "label": "图片附件回退",
+        "label": "音频附件",
         "group": "Agent 对话与输入",
-        "scope": "建议",
-        "reviewId": "I055"
+        "scope": "现有",
+        "reviewId": ""
+      },
+      {
+        "label": "课程材料音频",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
       }
     ],
     "files": {
-      "linear": "file-image-linear.svg",
-      "bold-duotone": "file-image-bold-duotone.svg"
+      "linear": "file-audio-linear.svg"
     },
     "source": "Solar",
-    "author": "480 Design",
+    "author": "480 Design / 学习空间项目",
     "license": "CC-BY-4.0",
     "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
-    "modified": false
+    "modified": true,
+    "notes": "2026-12-02 文件图标系统（Solar 页壳衍生，内部标志项目自绘）：折角页壳 + 双音符；24px 画布、折角 6.5、圆角 7.0。"
+  },
+  "file-archive": {
+    "label": "压缩包",
+    "tone": "amber",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "压缩包附件",
+        "group": "Agent 对话与输入",
+        "scope": "现有",
+        "reviewId": ""
+      },
+      {
+        "label": "课程材料压缩包",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "file-archive-linear.svg"
+    },
+    "source": "Solar",
+    "author": "480 Design / 学习空间项目",
+    "license": "CC-BY-4.0",
+    "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
+    "modified": true,
+    "notes": "2026-12-02 文件图标系统（Solar 页壳衍生，内部标志项目自绘）：无折角页壳 + 拉链；24px 画布、圆角 7.0。"
+  },
+  "file-markdown": {
+    "label": "Markdown",
+    "tone": "blue",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "Markdown 附件",
+        "group": "Agent 对话与输入",
+        "scope": "现有",
+        "reviewId": ""
+      },
+      {
+        "label": "课程材料 Markdown",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "file-markdown-linear.svg"
+    },
+    "source": "Solar",
+    "author": "480 Design / 学习空间项目",
+    "license": "CC-BY-4.0",
+    "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
+    "modified": true,
+    "notes": "2026-12-02 文件图标系统（Solar 页壳衍生，内部标志项目自绘）：折角页壳 + M↓；24px 画布、折角 6.5、圆角 7.0。"
+  },
+  "file-code": {
+    "label": "代码",
+    "tone": "violet",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "代码附件",
+        "group": "Agent 对话与输入",
+        "scope": "现有",
+        "reviewId": ""
+      },
+      {
+        "label": "工作区代码文件",
+        "group": "任务工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "file-code-linear.svg"
+    },
+    "source": "Solar",
+    "author": "480 Design / 学习空间项目",
+    "license": "CC-BY-4.0",
+    "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
+    "modified": true,
+    "notes": "2026-12-02 文件图标系统（Solar 页壳衍生，内部标志项目自绘）：折角页壳 + 代码尖括号；24px 画布、折角 6.5、圆角 7.0。"
+  },
+  "file-html": {
+    "label": "网页",
+    "tone": "teal",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "网页附件",
+        "group": "Agent 对话与输入",
+        "scope": "现有",
+        "reviewId": ""
+      },
+      {
+        "label": "课程材料网页",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "file-html-linear.svg"
+    },
+    "source": "Solar",
+    "author": "480 Design / 学习空间项目",
+    "license": "CC-BY-4.0",
+    "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
+    "modified": true,
+    "notes": "2026-12-02 文件图标系统（Solar 页壳衍生，内部标志项目自绘）：折角页壳 + 地球经线；24px 画布、折角 6.5、圆角 7.0。"
+  },
+  "file-unknown": {
+    "label": "未知文件",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "未知文件兜底",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "file-unknown-linear.svg"
+    },
+    "source": "Solar",
+    "author": "480 Design / 学习空间项目",
+    "license": "CC-BY-4.0",
+    "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
+    "modified": true,
+    "notes": "2026-12-02 文件图标系统（Solar 页壳衍生，内部标志项目自绘）：无折角页壳 + 问号；24px 画布、圆角 7.0。"
+  },
+  "file-multi": {
+    "label": "多文件",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "批量文件",
+        "group": "Agent 对话与输入",
+        "scope": "现有",
+        "reviewId": ""
+      },
+      {
+        "label": "多文件汇总",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "file-multi-linear.svg"
+    },
+    "source": "Solar",
+    "author": "480 Design / 学习空间项目",
+    "license": "CC-BY-4.0",
+    "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
+    "modified": true,
+    "notes": "2026-12-02 文件图标系统（Solar 页壳衍生，内部标志项目自绘）：两张 12.5×16 竖版页、圆角 4.2、错开 4.5；24px 画布。"
+  },
+  "material-text": {
+    "label": "文本材料",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "文本材料",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      },
+      {
+        "label": "任务设计学习材料",
+        "group": "任务设计",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "material-text-linear.svg"
+    },
+    "source": "Solar",
+    "author": "480 Design / 学习空间项目",
+    "license": "CC-BY-4.0",
+    "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
+    "modified": true,
+    "notes": "2026-12-02 文件图标系统（Solar 页壳衍生，内部标志项目自绘）：无折角页壳 + T 主体；T 竖笔到 y=16.9，24px 画布。"
   },
   "insert-prompt": {
     "label": "建议问题填入",
@@ -1910,6 +2193,12 @@ export const iconCatalog = {
         "group": "教师课程工作区",
         "scope": "现有",
         "reviewId": ""
+      },
+      {
+        "label": "课程资料库引用",
+        "group": "任务设计学习材料",
+        "scope": "现有",
+        "reviewId": ""
       }
     ],
     "files": {
@@ -2009,25 +2298,32 @@ export const iconCatalog = {
     "notes": "2026-12-01 学习清单拖动柄取自 Kubai line grip-vertical：六个圆点两列三点（竖握），24px 画布、圆点半径 2；只把圆点路径写成同几何的独立 path，位置与半径未改。"
   },
   "link": {
-    "label": "外部链接 / 引用材料",
-    "tone": "neutral",
+    "label": "链接 / 引用材料",
+    "tone": "blue",
     "variant": "linear",
     "usages": [
       {
-        "label": "外部链接 / 引用材料",
-        "group": "后续对话设计储备",
-        "scope": "后续",
+        "label": "链接材料",
+        "group": "教师课程工作区",
+        "scope": "现有",
         "reviewId": "I106"
+      },
+      {
+        "label": "证据引用",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
       }
     ],
     "files": {
       "linear": "link-linear.svg"
     },
-    "source": "Solar",
-    "author": "480 Design",
-    "license": "CC-BY-4.0",
-    "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
-    "modified": false
+    "source": "Project",
+    "author": "学习空间项目",
+    "license": "Project",
+    "sourceUrl": "",
+    "modified": false,
+    "notes": "2026-12-02 文件图标系统：三段圆角链环，24px 画布、描边 1.5；不套页壳。"
   },
   "calculator": {
     "label": "可交互数字计数器",
@@ -2169,27 +2465,6 @@ export const iconCatalog = {
     ],
     "files": {
       "linear": "cpu-linear.svg"
-    },
-    "source": "Solar",
-    "author": "480 Design",
-    "license": "CC-BY-4.0",
-    "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
-    "modified": false
-  },
-  "text-square": {
-    "label": "文本词频分析",
-    "tone": "neutral",
-    "variant": "linear",
-    "usages": [
-      {
-        "label": "文本词频分析",
-        "group": "数据预留（未显示）",
-        "scope": "数据预留",
-        "reviewId": "I114"
-      }
-    ],
-    "files": {
-      "linear": "text-square-linear.svg"
     },
     "source": "Solar",
     "author": "480 Design",
@@ -2807,5 +3082,5 @@ export const iconCatalog = {
 } as const
 
 export type IconName = keyof typeof iconCatalog
-export type IconTone = 'neutral' | 'blue' | 'green' | 'orange' | 'violet' | 'rose' | 'teal' | 'amber' | 'emoji'
+export type IconTone = 'neutral' | 'blue' | 'green' | 'orange' | 'red' | 'violet' | 'rose' | 'teal' | 'amber' | 'emoji'
 export type IconVariant = 'linear' | 'bold' | 'line-duotone' | 'bold-duotone' | 'native'

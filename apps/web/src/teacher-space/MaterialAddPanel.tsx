@@ -20,7 +20,7 @@ export type StagedMaterial = {
 }
 const fieldOrder: FieldKey[] = ['title', 'text', 'url', 'material']
 const allKinds: { value: MaterialKind; label: string; icon: IconName }[] = [
-  { value: 'text', label: '文本', icon: 'text-square' },
+  { value: 'text', label: '文本', icon: 'material-text' },
   { value: 'link', label: '链接', icon: 'link' },
   { value: 'reference', label: '课程资料库', icon: 'library' },
 ]

@@ -6,7 +6,7 @@ import { answerLevel } from '@xunjie/contracts/course-help'
 import { answerLevelChoices, answerLevelText, isAnswerLevel } from '../lib/answer-levels'
 import type { SessionSubject } from '../product/agent-sessions'
 import type { TeacherAgentSeed } from '../product/ProductAgent'
-import { Icon } from '../icons'
+import { Icon } from '@xunjie/ui/icons'
 import { latestReleaseOf, type TeacherCourse, type TeacherRelease, type TeacherTask } from './data'
 import { readSurface, runSurfaceMorph, type SurfaceHandoff } from './morph'
 import { TaskDesignClient, designError, emptyDraftFields, normalizeDraft, teacherDesignEditorSignature, teacherDesignFieldsSignature,
@@ -16,6 +16,7 @@ import { forgetPublishedDraft, peekDesign, peekTaskList, readDesign, readTaskLis
   storeDraftInList, storeTaskList, type OpenedDesign } from './task-design-cache'
 import { registerDesignExitGuard, registerDesignExitHost, requestDesignExit } from './design-exit'
 import { DraftMaterials } from './DraftMaterials'
+import { glyphOf } from './material-display'
 import { ChecklistEditor } from './ChecklistEditor'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
 
@@ -1051,7 +1052,7 @@ function HistoricalDesign({ course, result, onBack }: {
           <header className="t-editor-section-head"><h3>学习材料</h3></header>
           {fields.publicMaterials.length
             ? <ul className="t-history-materials">{fields.publicMaterials.map((item, index) => <li key={index}>
-              <Icon name={'assetId' in item ? 'file-text' : 'releaseId' in item ? 'library' : 'url' in item ? 'link' : 'text-square'} size={16} />
+              <Icon name={glyphOf(item)} size={16} />
               <span>{item.title}</span></li>)}</ul>
             : <p className="t-history-empty">该版本没有公开材料。</p>}
         </section>

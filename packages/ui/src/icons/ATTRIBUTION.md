@@ -9,7 +9,6 @@
 - 本次 SVG 分发来源：Iconify Solar 集合，本次评审的本地快照。
 - 个人资料语义复核补入 `star-linear`、`graph-up-linear`、`folder-with-files-linear` 与 `chat-square-line-linear`，直接取自 [Iconify 的 Solar 数据](https://github.com/iconify/icon-sets/blob/master/json/solar.json)，路径未修改；资产摘要随 `provenance.json` 归档。
 - 许可：[Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/)。[完整条款](https://creativecommons.org/licenses/by/4.0/legalcode)。
-- `file-presentation-linear.svg` 是衍生图形：保留 Solar `file-text-bold-duotone` 的文件轮廓，补绘内部演示框，继续按 CC BY 4.0 标注。
 - 其余 Solar 图形未修改路径；显示尺寸、颜色与实例化时的内部 ID 调整由组件控制。
 
 ## Kubai Icons
@@ -51,7 +50,7 @@
 
 `eye-linear.svg` 为密钥显隐按钮补绘的项目图形，沿用 24px 画布、1.5px 线宽及圆润端点，归属与许可同本节其他项目图形。
 
-`learning-space`、`assistant-mark`、`virtual-board`、`digital-waveform`、`load-board`、`insert-prompt`、`unpin` 是本项目确认的自绘图形；归属学习空间项目，未另行指定公共开源许可。`file-presentation` 单独遵循上述 Solar 衍生许可。
+`learning-space`、`assistant-mark`、`virtual-board`、`digital-waveform`、`load-board`、`insert-prompt`、`unpin` 是本项目确认的自绘图形；归属学习空间项目，未另行指定公共开源许可。
 
 `analogy` 为个人资料复核时新增的项目自绘图形，用圆形与菱形的对应关系表达类比解释；沿用 24px 画布、1.5px 线宽及圆润端点与转角，归属与许可同上述项目专属图形。
 
@@ -60,6 +59,12 @@
 `model` 为 2026-10-11「模型」图标重设计时新增的项目自绘图形：等轴测立方体表示模型这一产物 / 模块，顶面菱形加两条立面棱线；沿用 24px 画布、1.5px 线宽及圆润端点与转角，归属与许可同上。
 
 `upload-minimalistic` 为资料库上传入口补绘的 Solar 衍生图形：保留 `download-minimalistic` 的底部托盘轮廓与 24px 画布、1.5px 线宽，箭头翻转为向上，与下载导出形成方向配对；按 CC BY 4.0 标注。
+
+## 文件图标系统（2026-12-02）
+
+- `file-text`、`file-pdf`、`file-word`、`file-slides`、`file-sheet`、`file-image`、`file-video`、`file-audio`、`file-archive`、`file-markdown`、`file-code`、`file-html`、`file-unknown`、`file-multi`、`material-text` 沿用 Solar `file-text-bold-duotone` 的 24px 页壳轮廓（圆角 7.0、折角 6.5），内部类型标志为学习空间项目自绘。按 CC BY 4.0 继续标注，作者记为 480 Design / 学习空间项目。
+- `link` 为项目自绘的三段圆角链环；`library` 继续沿用 Kubai `library`，图形路径未改。
+- 24px 画布、页壳 20 × 20、描边 1.5；无折角类型（archive / unknown / multi / material-text）不套折角与范围框。
 
 ## 既有品牌资源
 

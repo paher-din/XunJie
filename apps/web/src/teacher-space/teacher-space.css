@@ -1867,13 +1867,11 @@ small.t-pulse-counts {
   width: 36px;
   height: 36px;
   place-items: center;
-  border-radius: 9px;
-  background: var(--sunken);
-  color: var(--muted);
+  color: var(--ink-soft);
   transition: color 150ms var(--ease-s);
 }
 .t-library-row:hover:not(:disabled) .t-library-row-icon {
-  color: var(--ink-soft);
+  color: var(--ink);
 }
 .t-library-row-main {
   display: flex;
@@ -1992,6 +1990,7 @@ small.t-pulse-counts {
   cursor: default;
 }
 .t-library-row--skeleton .t-library-row-icon {
+  border-radius: 9px;
   background: linear-gradient(90deg, var(--line-strong), var(--sunken) 82%);
 }
 .t-library-row--skeleton .t-library-row-main {

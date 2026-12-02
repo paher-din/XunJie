@@ -44,11 +44,13 @@ git -C <XunJie_Design> archive a9bb1dd016489d3e60e0b45933e440296c1194d8 app \
 
 ### 导入清单
 
+> 2026-12-02：图标已迁入 `packages/ui/src/icons`，旧 `src/icons` 的重复 SVG、目录与来源文件已删除；下表保留导入时的历史记录。
+
 227 个文件，按目录：
 
 | 目录 | 文件数 | 内容 |
 | --- | --- | --- |
-| `src/icons` | 120 | 图标组件、目录、来源与许可说明、SVG 资产 |
+| `src/icons` | 0 | 已迁入 `packages/ui/src/icons`，旧重复资产删除 |
 | `src/components` | 41 | 外壳、输入框、聊天块、看板、设置页、工作区容器 |
 | `public/brand` | 19 | 双叶芽 IP 图层与 Logo 资产 |
 | `src/brand` | 12 | IP 动画、Logo 组件与保真对照页 |
@@ -99,12 +101,12 @@ git -C <XunJie_Design> archive a9bb1dd016489d3e60e0b45933e440296c1194d8 app \
 
 | 资产 | 位置 | 许可 | 说明 |
 | --- | --- | --- | --- |
-| Solar 图标 | `src/icons/svg/*-linear.svg` 等 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | 作者 480 Design；`file-presentation-linear.svg` 是保留 Solar 轮廓的衍生图形，同许可 |
-| OpenMoji 图标 | `src/icons/svg/emoji-*-native.svg` | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) | 作者 HfG Schwäbisch Gmünd 与 OpenMoji contributors；原路径保留 |
+| Solar 图标 | `packages/ui/src/icons/svg/*-linear.svg` 等 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | 作者 480 Design；文件图标保留 Solar 页壳轮廓，内部标志项目自绘，同许可 |
+| OpenMoji 图标 | `packages/ui/src/icons/svg/emoji-*-native.svg` | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) | 作者 HfG Schwäbisch Gmünd 与 OpenMoji contributors；原路径保留 |
 | 霞鹜文楷 | `public/fonts/lxgw-wenkai-regular.woff2` | [SIL OFL 1.1](https://openfontlicense.org/) | 许可正文随资产存于 `public/fonts/OFL.txt` |
-| 项目自绘图形 | `learning-space`、`assistant-mark`、`virtual-board`、`digital-waveform`、`load-board`、`insert-prompt`、`unpin`、`analogy`、`sun` | 归属学习空间项目，未另行指定公共开源许可 | 见 `src/icons/ATTRIBUTION.md` |
+| 项目自绘图形 | `learning-space`、`assistant-mark`、`virtual-board`、`digital-waveform`、`load-board`、`insert-prompt`、`unpin`、`analogy`、`sun`、文件图标内部标志 | 归属学习空间项目，未另行指定公共开源许可 | 见 `packages/ui/src/icons/ATTRIBUTION.md` |
 
-逐项来源、作者与改动说明以 [`src/icons/ATTRIBUTION.md`](src/icons/ATTRIBUTION.md) 与 [`src/icons/provenance.json`](src/icons/provenance.json) 为准，本表不重复维护。
+逐项来源、作者与改动说明以 [`packages/ui/src/icons/ATTRIBUTION.md`](../../packages/ui/src/icons/ATTRIBUTION.md) 与 [`packages/ui/src/icons/provenance.json`](../../packages/ui/src/icons/provenance.json) 为准，本表不重复维护。
 
 ### 依赖与来源仓库
 

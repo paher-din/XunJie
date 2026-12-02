@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Button, SelectField } from '@xunjie/ui/foundation'
-import { Icon } from '@xunjie/ui/icons'
+import { fileIconName, Icon } from '@xunjie/ui/icons'
 import { toast } from '@xunjie/ui/feedback'
 import type { SessionSubject } from '../product/agent-sessions'
 import type { TeacherCourse, TeacherTask } from './data'
@@ -56,12 +56,8 @@ function materialFileName(title: string, mediaType: string) {
   return title + extension
 }
 
-function materialIcon(mediaType: string) {
-  const normalized = mediaType.toLowerCase()
-  if (normalized.startsWith('image/')) return 'file-image' as const
-  if (normalized.startsWith('video/')) return 'file-video-camera' as const
-  if (/presentation|powerpoint/.test(normalized)) return 'file-presentation' as const
-  return 'file-text' as const
+function materialIcon(title: string, mediaType: string) {
+  return fileIconName(title, mediaType)
 }
 
 const TASK_RECENTS_KEY = 'xj.teacher-task-recents.v1'
@@ -372,7 +368,7 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
           disabled={!!reading} onClick={event => { previewTrigger.current = event.currentTarget; void openItem(item) }}
           aria-busy={reading === item.itemId || undefined}
           aria-label={`${reading === item.itemId ? '正在读取资料' : item.kind === 'file' ? '查看资料' : '查看链接'}：${item.title}`}>
-          <span className="t-library-row-icon"><Icon name={item.kind === 'link' ? 'link' : materialIcon(item.mediaType)} size={18} /></span>
+          <span className="t-library-row-icon"><Icon name={item.kind === 'link' ? 'link' : materialIcon(item.title, item.mediaType)} size={24} /></span>
           <span className="t-library-row-main"><strong>{item.title}</strong>
             <small>{item.kind === 'link' ? '链接' : materialTypeText(item.mediaType)} · {materialSizeText(item.byteLength)}</small>
           </span>

@@ -7,7 +7,7 @@ import { LibraryPane } from './LibraryPane'
 import { ProductShell } from '../components/ProductShell'
 import { requestDesignExit } from './design-exit'
 import { DelayedSkeleton } from '../components/SkeletonGate'
-import { Icon } from '../icons'
+import { fileIconName, Icon } from '@xunjie/ui/icons'
 import { SettingsSkeleton } from '../components/settings/SettingsSkeleton'
 import { AnimatedSendIcon, SEND_MOTION_DURATION } from './AnimatedSendIcon'
 import { ProductSettings, type ProductSettingsTab } from '../product/ProductSettings'
@@ -105,8 +105,26 @@ const artifactKinds = (artifacts: TeacherSubmission['artifacts']) =>
 
 const artifactKindText = (artifacts: TeacherSubmission['artifacts']) => artifactKinds(artifacts).join('、')
 
-const artifactIconName = (kind: string) =>
-  kind === 'CSV' ? 'file-spreadsheet' : kind === '图片' ? 'file-image' : kind === 'Logisim 电路' ? 'file-code' : 'file-text'
+const artifactIconName = (kind: string) => {
+  if (kind === 'CSV' || kind === 'Excel' || kind === '表格') return 'file-sheet'
+  if (kind === '图片') return 'file-image'
+  if (kind === '音频') return 'file-audio'
+  if (kind === '视频') return 'file-video'
+  if (kind === '压缩包') return 'file-archive'
+  if (kind === 'Logisim 电路') return 'file-code'
+  if (kind === 'PDF') return 'file-pdf'
+  if (kind === 'Word') return 'file-word'
+  if (kind === 'PPT' || kind === '演示文稿') return 'file-slides'
+  if (kind === 'Markdown') return 'file-markdown'
+  if (kind === 'HTML' || kind === '网页') return 'file-html'
+  if (kind === '链接') return 'link'
+  return 'file-text'
+}
+
+const artifactIcon = (artifact: TeacherSubmission['artifacts'][number]) => {
+  const named = fileIconName(artifact.name)
+  return named === 'file-unknown' ? artifactIconName(artifact.kind) : named
+}
 
 const waitingText = (iso?: string) => {
   if (!iso) return ''
@@ -1516,7 +1534,7 @@ function ReviewPane({ course, submissions, client, taskId, onChange }: {
               section.focus({ preventScroll: true })
             }}>
             <span className="t-fact-label">附件</span>
-            <span className="t-fact-icon t-fact-icon--files" aria-hidden="true"><Icon name="submission-paperclip" size={18} /></span>
+            <span className="t-fact-icon t-fact-icon--files" aria-hidden="true"><Icon name={reviewAttachments.length > 1 ? 'file-multi' : 'submission-paperclip'} size={18} /></span>
             <span className="t-fact-value">{reviewAttachments.length}<span className="t-fact-sub"> 个</span>
               {reviewAttachments.length > 0 && <span className="t-fact-jump" aria-hidden="true"><Icon name="alt-arrow-down" size={13} /></span>}
             </span>
@@ -1547,7 +1565,7 @@ function ReviewPane({ course, submissions, client, taskId, onChange }: {
                   attachmentTrigger.current = event.currentTarget
                   void openAttachment(artifact, reviewAttachments)
                 }}>
-                <span className="t-artifact-icon"><Icon name={artifactIconName(artifact.kind)} size={18} /></span>
+                <span className="t-artifact-icon"><Icon name={artifactIcon(artifact)} size={18} /></span>
                 <span className="t-artifact-copy"><strong>{artifact.name}</strong><small>{artifact.kind}{artifact.size ? ' · ' + artifact.size : ''}</small></span>
                 <span className="t-artifact-action">查看</span>
               </button>

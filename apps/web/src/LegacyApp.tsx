@@ -9,12 +9,12 @@ import TaskRoute from './pages/TaskRoute'
 import './styles/tokens.css'
 import './styles/fonts.css'
 import './styles/app.css'
-import './icons/icons.css'
+import '@xunjie/ui/icons.css'
 import { PREP_BUILD } from './workspace/mode'
 import { Toaster } from '@xunjie/ui/feedback'
 
 const AgentPage = PREP_BUILD ? lazy(() => import('./pages/AgentPage')) : null
-const IconBoardPage = lazy(() => import('./icons/IconBoard'))
+const IconBoardPage = lazy(() => import('./icon-board/IconBoard'))
 const BrandBoardPage = lazy(() => import('./brand/BrandBoard'))
 const TeacherApp = lazy(() => import('./teacher/TeacherApp'))
 const TeacherPreview = import.meta.env.DEV ? lazy(() => import('./teacher/TeacherPreview')) : null
