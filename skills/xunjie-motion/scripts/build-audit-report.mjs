@@ -44,6 +44,8 @@ try {
     if (!item.title) throw new Error(`${label} 缺少 title`);
     if (!item.current) throw new Error(`${label} 缺少 current（现状）`);
     if (!Array.isArray(item.after) || item.after.length === 0) throw new Error(`${label} 缺少 after 数组（改动后）`);
+    if (!item.benefitDetail || !String(item.benefitDetail).trim()) throw new Error(`${label} 缺少 benefitDetail（改完有什么用，用自然语言写用户收益）`);
+    if (item.benefit != null && !['高', '中', '低'].includes(String(item.benefit))) throw new Error(`${label} 的 benefit 只能是 高 / 中 / 低`);
     if (!Number.isFinite(Number(item.rank))) throw new Error(`${label} 缺少数字 rank（优先级顺序）`);
     const id = String(item.id);
     if (ids.has(id)) throw new Error(`重复 id：${id}`);
@@ -74,7 +76,9 @@ const normalized = {
     patterns: Array.isArray(item.patterns) ? item.patterns : (item.patterns ? [item.patterns] : []),
     after: Array.isArray(item.after) ? item.after : [item.after],
     acceptance: Array.isArray(item.acceptance) ? item.acceptance : (item.acceptance ? [item.acceptance] : []),
-    tags: Array.isArray(item.tags) ? item.tags : (item.tags ? [item.tags] : [])
+    tags: Array.isArray(item.tags) ? item.tags : (item.tags ? [item.tags] : []),
+    benefit: String(item.benefit || '中'),
+    benefitDetail: String(item.benefitDetail)
   }))
 };
 
