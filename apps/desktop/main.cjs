@@ -1,9 +1,13 @@
 const { app, BrowserWindow, session } = require('electron')
 const { register: registerNativeFiles } = require('./native-files.cjs')
 const { spawn, spawnSync } = require('node:child_process')
-const { existsSync } = require('node:fs')
+const { existsSync, readFileSync, realpathSync } = require('node:fs')
 const { dirname, join } = require('node:path')
+const { homedir } = require('node:os')
 
+const repository = join(__dirname, '..', '..')
+const packagedCli = join(process.resourcesPath, 'xunjie', 'app', 'cli.js')
+const packaged = app.isPackaged && existsSync(packagedCli)
 let runtimeOrigin = ''
 let ownsRuntime = false
 let rootWindow
@@ -20,9 +24,22 @@ else app.on('second-instance', () => {
 })
 
 function runtimeCli() {
-  const development = join(__dirname, '..', 'local-runtime', 'dist', 'cli.js')
-  const packaged = join(process.resourcesPath, 'xunjie', 'app', 'cli.js')
-  return existsSync(packaged) ? packaged : development
+  return packaged ? packagedCli : join(repository, 'apps', 'local-runtime', 'dist', 'cli.js')
+}
+
+function defaultRoot() {
+  const base = process.platform === 'win32' ? process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')
+    : process.platform === 'darwin' ? join(homedir(), 'Library', 'Application Support')
+      : process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share')
+  return join(base, 'XunJie', 'environments', 'default')
+}
+
+function environmentRoot() {
+  return process.env.XUNJIE_DESKTOP_ROOT || defaultRoot()
+}
+
+function realpathSafe(path) {
+  try { return realpathSync(path) } catch { return null }
 }
 
 function runtimeActive(cli) {
@@ -53,9 +70,46 @@ function runtimeEntryOrigin(endpoint) {
   return url.origin
 }
 
-function launchRuntime() {
-  const configured = process.env.XUNJIE_DESKTOP_URL
-  if (configured) return Promise.resolve(runtimeEntryOrigin(configured))
+function environmentOrigin() {
+  const root = environmentRoot()
+  let environment
+  try { environment = JSON.parse(readFileSync(join(root, 'environment.json'), 'utf8')) }
+  catch {
+    throw new Error(`未找到本机产品环境（${root}）。源码桌面版需要当前 checkout 的开发预览：请先在仓库运行 npm run dev:product。`)
+  }
+  const endpoint = environment?.services?.[0]?.endpoint
+  if (typeof endpoint !== 'string') throw new Error(`本机产品环境缺少服务入口（${root}）。请运行 npm run dev:product 重新提供入口。`)
+  return runtimeEntryOrigin(endpoint)
+}
+
+async function runtimeStatus(origin) {
+  const response = await fetch(new URL('/runtime/status', origin), { signal: AbortSignal.timeout(3000) })
+  if (!response.ok) throw new Error(`运行状态接口返回 HTTP ${response.status}`)
+  return response.json()
+}
+
+// A source window may only open the checkout's own development preview. Being
+// reachable is not enough: an old packaged runtime can hold the same address.
+async function developmentRuntime() {
+  const origin = environmentOrigin()
+  let status
+  try { status = await runtimeStatus(origin) }
+  catch {
+    throw new Error(`本机服务 ${origin} 未运行或未就绪。请在仓库运行 npm run dev:product，再打开源码桌面版。`)
+  }
+  if (!['ready', 'degraded'].includes(status.state)) {
+    throw new Error(`本机服务 ${origin} 当前状态为 ${status.state}，尚未提供开发预览。请等待 npm run dev:product 就绪后重试。`)
+  }
+  const frontend = status.frontend
+  if (frontend?.source === 'development' && realpathSafe(frontend.root) !== null
+    && realpathSafe(frontend.root) === realpathSafe(repository)) return origin
+  const served = frontend?.source === 'development' ? `另一个 checkout 的源码预览（${frontend.root}）`
+    : frontend ? `打包前端（${frontend.root}）` : '未上报前端版本的旧运行时'
+  throw new Error(`当前 ${origin} 提供的是${served}，不是当前 checkout 的开发预览。`
+    + `请先停止占用该端口的旧运行时（可运行 xunjie stop --root "${environmentRoot()}"），再运行 npm run dev:product。`)
+}
+
+function packagedRuntime() {
   const cli = runtimeCli()
   if (!existsSync(cli)) return Promise.reject(new Error(`未找到循阶本机运行时：${cli}`))
   const wasActive = runtimeActive(cli)
@@ -90,6 +144,12 @@ function launchRuntime() {
       reject(new Error('本机运行时没有返回可打开的入口。'))
     })
   })
+}
+
+function launchRuntime() {
+  const configured = process.env.XUNJIE_DESKTOP_URL
+  if (configured) return Promise.resolve(runtimeEntryOrigin(configured))
+  return packaged ? packagedRuntime() : developmentRuntime()
 }
 
 function webPreferences(partition) {

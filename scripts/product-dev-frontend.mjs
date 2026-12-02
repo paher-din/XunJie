@@ -1,8 +1,13 @@
 import { createServer as createHttpServer } from 'node:http';
+import { realpath } from 'node:fs/promises';
 import { createServer } from 'vite';
 
 /** Serve Vite through the product host, keeping the browser and API on one origin. */
-export async function createProductDevFrontend({ webRoot, cacheDir, configFile } = {}) {
+export async function createProductDevFrontend({ webRoot, checkoutRoot, cacheDir, configFile } = {}) {
+  if (!checkoutRoot) throw new Error('Product development frontend requires its checkout root.');
+  // The host reports this path so a source Electron window can prove that the
+  // service it found belongs to the checkout it was launched from.
+  const root = await realpath(checkoutRoot);
   // Vite needs an upgrade listener in middleware mode. Reserve a separate loopback port
   // so two product previews can run on the same machine.
   const hmrServer = createHttpServer((_request, response) => { response.writeHead(404); response.end(); });
@@ -31,6 +36,7 @@ export async function createProductDevFrontend({ webRoot, cacheDir, configFile }
     throw error;
   }
   return {
+    root,
     handle(request, response) {
       return new Promise((resolve, reject) => {
         let settled = false;

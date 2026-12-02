@@ -48,9 +48,9 @@ WP04 的正式 ALU 单次实验已接入同一活动页、作品和组件工具�
 
 WP06 #164 已在同一外壳加入“模型设置”（`?settings=models`），通过 `PersonalModelSettings` / 纯展示 `ModelTab` 消费独立模型 owner：管理本人连接，保存前或保存后进行有限 Chat 文本检查，查询原检查及取消。普通正式 Web 和独立产品包使用同一实现。检查成功不验证图像/工具/strict schema，也不启用真实 Agent；模型未配置不阻止活动、作品和问题草稿。协议、凭据及恢复边界见[模型连接模块](../../packages/model-gateway/README.md)。旧设置控制器显式使用 `LegacyModelTab`，不与正式配置双写或相互回退。
 
-正式交付执行 `npm run build:runtime -w @xunjie/web` 与 `npm run package:product -- --platform <目标平台>`，后者提供真实宿主与同源 API；单独运行 Vite 默认页只提供前端，须由产品宿主提供 `/api/learning`。`npm run dev:prep -w @xunjie/web` 是原已确认 UI 的隔离参考。新界面与证据见 #159 实施与验收。
+正式交付执行 `npm run build:runtime -w @xunjie/web` 与 `npm run package:product -- --platform <目标平台>`，后者提供真实宿主与同源 API；单独运行 Vite 默认页只提供前端，须由产品宿主提供 `/api/learning`。`npm run dev:prep -w @xunjie/web` 是浏览器回归与组件实屏使用的旧版 UI 测试夹具，不是正式产品入口。新界面与证据见 #159 实施与验收。
 
-开发新版界面时，先停止已有本机产品服务，再用 Node 24.21.0 从仓库根执行 `npm run dev:product`。该命令沿用已有本机环境和地址，在同一入口提供真实 API 与当前工作树的前端源码；保存修改后刷新页面即可看到，无需打包。按 Ctrl+C 停止服务并保留数据；`-- --root <目录>` 可指定其他已安装的本机环境。
+开发新版界面时，先停止已有本机产品服务，再用 Node 24.21.0 从仓库根执行 `npm run dev:product`。该命令沿用已有本机环境和地址，在同一入口提供真实 API 与当前工作树的前端源码；保存修改后刷新页面即可看到，无需打包。它不会读取安装记录里的旧前端产物；源码桌面版也校验该入口确由当前 checkout 提供后才打开。按 Ctrl+C 停止服务并保留数据；`-- --root <目录>` 可指定其他已安装的本机环境。
 
 ## 尚未替换的教学与执行入口
 
@@ -78,7 +78,7 @@ WP06 #164 已在同一外壳加入“模型设置”（`?settings=models`），�
 
 ```sh
 npm ci
-npm run dev:prep -w @xunjie/web  # http://127.0.0.1:5601，隔离准备数据
+npm run dev:prep -w @xunjie/web  # http://127.0.0.1:5601，旧版 UI 测试夹具（浏览器回归）
 npm run dev -w @xunjie/web       # http://127.0.0.1:5180，同源真实 /api
 npm run typecheck               # 公共契约、后端与 Web 类型检查
 npm run build                   # 依次构建公共契约、后端、Web
