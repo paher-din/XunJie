@@ -3,6 +3,8 @@ import { isTerminalExecutionState } from '@xunjie/contracts/execution'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { useRef, useSyncExternalStore } from 'react'
 import { toast } from '@xunjie/ui/feedback'
+import { EmptyState } from '@xunjie/ui/empty'
+import { Icon } from '@xunjie/ui/icons'
 import type { ExecutionRecord } from '../tool-execution/ledger'
 import { stateLabel } from '../tool-execution/ledger'
 import { observeExecutionDevice } from '../tool-execution/device'
@@ -83,7 +85,8 @@ export function ExecutionPanel({ activity, binding, authorized, requestIds }: {
       {supported && <button type="button" className="ws-btn ghost" disabled={!canRun}
         onClick={() => void rerun()}>用当前表格重新运行</button>}
     </header>
-    {state.error && <p role="alert" className="execution-warn">{state.error}</p>}
+    {state.error && <EmptyState scale="row" tone="danger" role="alert" icon={<Icon name="danger-triangle" size={16} />}
+      title="执行记录没有读出来" description="已保留本机原有记录，刷新页面后可以再读一次。" />}
     {!state.ready ? <p className="execution-hint" role="status" aria-label="正在读取本机执行记录" />
       : records.length === 0 ? <p className="execution-hint">{supported
         ? '还没有计算记录。在上方表格视图里选好分组列与数值列后运行计算。'

@@ -1420,6 +1420,30 @@ h3 {
   color: var(--muted);
   margin-top: 10px;
 }
+.db-empty-stat {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 4px;
+  color: var(--muted);
+}
+.db-empty-stat svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--ink-soft);
+}
+.db-empty-stat strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.db-empty-stat span {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.55;
+}
 .db-big {
   font-size: 28px;
   font-weight: 600;

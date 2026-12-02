@@ -37,6 +37,7 @@ import { learningSubjectRequest } from './learningTransport'
 import { courseChecklist, type CourseInstructionsContent } from './course-content'
 import { SchoolNotifications, useSchoolNotifications, type SchoolNotice } from './SchoolNotifications'
 import { readCourseCatalogCache, writeCourseCatalogCache } from './course-catalog-cache'
+import { EmptyState } from '@xunjie/ui/empty'
 import { clearOfflineContext, clearOfflineLearning, listOfflineActivities, offlineReleaseSynced, readOfflineActivity, readOfflineContext,
   readOfflineRelease,
   setOfflineReleaseSynced, writeOfflineActivity, writeOfflineContext, writeOfflineRelease, type OfflineProductContext } from './offline-learning-cache'
@@ -48,7 +49,7 @@ import type { AcceptedFirstMessage, CourseCitationDocument, CourseCitationLocati
 import { materialCache } from '../component-preparation/materials'
 import { previewable, previewKind, type PreviewFile, type RelativePreviewAsset } from './file-preview/file-kind'
 import { readCoursePreviewAssets } from './file-preview/course-preview-assets'
-import { startSchoolAuthorization, rememberSchoolConnection, restoreSchoolConnection, schoolAuthorizationReturnUrl, returnToSchoolClient,
+import { desktopSchoolAuthorization, openSchoolAuthorization, startSchoolAuthorization, rememberSchoolConnection, restoreSchoolConnection, schoolAuthorizationReturnUrl, returnToSchoolClient,
   type PendingSchoolConnection } from './school-authorization'
 
 const loadActivityPage = () => import('./ActivityPage')
@@ -366,6 +367,16 @@ function LearningView() {
       params.delete('schoolAuthorization')
       navigate({ pathname: route.pathname, search: params.toString() }, { replace: true })
     }
+  }, [context?.clientNamespace, context?.profile])
+  useEffect(() => {
+    if (!context || context.profile === 'school') return
+    const namespace = context.clientNamespace
+    return desktopSchoolAuthorization()?.onSchoolAuthorized?.(requestId => {
+      const pending = restoreSchoolConnection(namespace, requestId)
+      if (!pending || pending.expired) return
+      rememberSchoolConnection(namespace, pending)
+      setPendingConnection(pending)
+    })
   }, [context?.clientNamespace, context?.profile])
   function rememberPendingConnection(pending: PendingConnection | null) {
     if (context) rememberSchoolConnection(context.clientNamespace, pending)
@@ -873,7 +884,7 @@ function LearningView() {
       }
     }).catch(cause => { if (applies()) setError(errorText(cause)) })
     return retire
-  }, [route.search, context?.clientNamespace, key, pendingKey, contextVerified, schoolKey, personalKey])
+  }, [route.search, context?.clientNamespace, key, pendingKey, contextVerified, schoolKey, personalKey, reload])
 
   async function action(operation: (generation: number) => Promise<void>) {
     const generation = epoch.current
@@ -1286,7 +1297,11 @@ function LearningView() {
           }
         })}>{busy ? pendingConnection.connectionId ? '正在读取连接…' : '正在完成连接…'
           : pendingConnection.connectionId ? '重新读取连接' : '已完成认证，连接学校'}</button>}
-      {!pendingConnection.connectionId && !pendingExpired && <a className="outline product-school-auth-link" href={pendingConnection.authorizationUrl} target="_blank" rel="noreferrer">重新打开学校认证页面</a>}
+      {!pendingConnection.connectionId && !pendingExpired && <a className="outline product-school-auth-link" href={pendingConnection.authorizationUrl} target="_blank" rel="noreferrer" onClick={event => {
+        if (!desktopSchoolAuthorization()?.openSchoolAuthorization) return
+        event.preventDefault()
+        void openSchoolAuthorization(pendingConnection.authorizationUrl).catch(cause => toast.error(errorText(schoolAuthorizationError(cause))))
+      }}>重新打开学校认证页面</a>}
     </div>
     {!pendingConnection.connectionId && <button type="button" className="product-school-text-action" disabled={busy} onClick={event => {
       rememberPendingConnection(null); openSchoolForm(event.currentTarget.closest<HTMLElement>('.product-school'))
@@ -1603,11 +1618,22 @@ function LearningView() {
             {opened.question && opened.goal && <><h3>起始问题</h3><p className="preserve-lines">{opened.question}</p></>}
           </>}
         </>} />}
-    </ActivityReferences></Suspense></div> : modelsOpen ? null : unavailableRoute ? <div className="content home-page"><p>此活动属于未绑定的学校账号。请在设置中绑定原账号后打开，本机学习内容会保留。</p><Button onClick={() => openSettings('school')}>管理学校连接</Button><Button variant="outline" onClick={goHome}>返回首页</Button></div> : !context || !identity ? <div className="content home-page product-home">
+    </ActivityReferences></Suspense></div> : modelsOpen ? null : unavailableRoute ? <div className="content home-page"><EmptyState art="connect" artWidth={190}
+      title="这个活动属于另一个学校账号"
+      description="活动在原学校账号下；绑定原账号后就能打开，本机内容都还在。"
+      actions={<><Button onClick={() => openSettings('school')}>去绑定学校</Button><Button variant="outline" onClick={goHome}>返回首页</Button></>} /></div> : !context || !identity ? <div className="content home-page product-home">
       {!context && !error && <p role="status" aria-label="正在连接学习空间" />}
-      {!context && error && <button type="button" className="outline" onClick={() => void action(async generation => { await refreshContext(undefined, generation) })}>重新连接</button>}
+      {!context && error && <EmptyState art="connect" artWidth={190}
+        title="还没有连上学习空间"
+        description="本机学习服务没有响应。确认客户端在运行，再点重新连接。"
+        actions={<button type="button" className="outline" onClick={() => void action(async generation => { await refreshContext(undefined, generation) })}>重新连接</button>} />}
       {schoolControls}
-    </div> : routeActivityId ? <div className="content" role="status">{error ? '学习活动暂时无法打开。' : ''}{error && <Button variant="outline" onClick={goHome}>返回首页</Button>}</div>
+    </div> : routeActivityId ? <div className="content">{error
+      ? <EmptyState tone="danger" icon={<Icon name="danger-triangle" size={24} />}
+        title="这个活动暂时打不开"
+        description="读取这次学习活动时出错了；可以重试，或先回首页。"
+        actions={<><Button variant="outline" onClick={() => { setError(''); setReload(value => value + 1) }}>重试</Button><Button variant="outline" onClick={goHome}>返回首页</Button></>} />
+      : <span role="status" aria-label="正在打开学习活动" />}</div>
     : agentOpen && (!personalKey || key !== personalKey) ? <div className="content home-page"><p>请在本机客户端开始个人学习；学校课程请从首页进入。</p><Button onClick={goHome}>返回首页</Button></div> : agentOpen ? <Suspense fallback={<div className="content" role="status" aria-label="正在准备对话" />}><ProductAgent
       key={context.clientNamespace + identity.principalId} identity={identity} spaceKey={key} namespace={context.clientNamespace}
       sessionId={routeSessionId} session={conversationHistory.items.find(item => item.sessionId === routeSessionId)}

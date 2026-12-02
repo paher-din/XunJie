@@ -3,7 +3,9 @@ import type { Course, CourseTask } from '@xunjie/contracts/courses'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { toast } from '@xunjie/ui/feedback'
 import { ConfirmationDialog } from '@xunjie/ui/foundation'
-import { ActivityCardMenu, HomeStatus, HomeTaskCard, LearningCardGrid, TaskToolbar } from '@xunjie/ui/home'
+import { ActivityCardMenu, HomeTaskCard, LearningCardGrid, TaskToolbar } from '@xunjie/ui/home'
+import { EmptyState } from '@xunjie/ui/empty'
+import { Icon } from '@xunjie/ui/icons'
 import { formatDeadline, progressPercent } from '../lib/tasks'
 import { courseChecklist } from './course-content'
 import type { SchoolNotice } from './SchoolNotifications'
@@ -122,7 +124,13 @@ export function SchoolCourseTasks({ course, activities, busy, onOpen, onOpenActi
 
   return <>
     <div ref={toolbar}><TaskToolbar filters={taskFilters} value={filter} onFilter={setFilter} query={query} onQuery={setQuery} /></div>
-    {tasks.length === 0 ? <HomeStatus kind="empty" message={course.tasks.length === 0 ? '此课程暂无已发布的任务。' : '此课程没有匹配的任务'} searchIcon />
+    {tasks.length === 0 ? (course.tasks.length === 0
+      ? <EmptyState art="tasks" headingLevel={3} title="这门课还没有发布任务"
+        description="老师发布任务后，这里才会出现可以开始的任务。" />
+      : <EmptyState icon={<Icon name="folder-search" size={24} />} headingLevel={3}
+        title={query.trim() ? `没有匹配「${query.trim()}」的任务` : '没有匹配的任务'}
+        description="搜索会看任务标题、摘要和目标；也可以把筛选切回全部。"
+        actions={<button type="button" className="outline" onClick={() => { setFilter('全部'); setQuery('') }}>清除筛选</button>} />)
       : <LearningCardGrid>{tasks.map(({ task, entry, release, submitted, due, status }) => {
         const activity = entry.activity
         const previousRelease = !!activity?.course && release?.releaseId !== activity.course.releaseId

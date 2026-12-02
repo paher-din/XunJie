@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { CourseTiles, HomeSectionHeading, HomeStatus } from '@xunjie/ui/home'
+import { CourseTiles, HomeSectionHeading } from '@xunjie/ui/home'
+import { EmptyState } from '@xunjie/ui/empty'
 import { Button, ConfirmationDialog, SelectField } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
@@ -312,7 +313,10 @@ export function TeacherSpace() {
   }
   const entryRoute = { view, courseId }
   const errorContent = <div className="content teacher-page">
-    <div role="alert" className="t-inline-error"><p>{error}</p><button type="button" className="outline" onClick={retry}>重试</button></div>
+    <EmptyState tone="danger" role="alert" icon={<Icon name="danger-triangle" size={24} />}
+      title="页面没有加载出来"
+      description="读取账号或课程目录时出错了；重试会重新连一次。"
+      actions={<Button type="button" onClick={retry}>重新加载</Button>} />
   </div>
   // 首帧骨架走 300/500 闸门：缓存或快请求直接出内容，慢请求才出现骨架。
   const entryLoading = !error && (!context || !context.account || !catalog || catalog.available === false)
@@ -513,7 +517,8 @@ function Overview({ courses, cohort, onCourse, onWorkbench }: {
             onClick={() => setInboxFilter(filter.id)}>{filter.label}<small>{filter.count}</small></button>)}
         </div>}
       </div>
-      {inboxRows.length === 0 ? <p className="t-inbox-empty">当前没有待处理的提交、待发布草稿或需要跟进的学生。</p>
+      {inboxRows.length === 0 ? <EmptyState scale="row" title="没有待处理的事项"
+        description="没有待审阅的提交、待发布的草稿，也没有要跟进的学生。" />
         : <div className="t-inbox-list" key={inboxFilter}>
           {visibleGroups.map(group => <section className="t-inbox-group" aria-label={group.label} key={group.id}>
             {inboxFilter === 'all' && <div className="t-inbox-group-head"><span>{group.label}</span></div>}
@@ -660,7 +665,9 @@ function Workbench({ courses, cohort, onCourse }: { courses: TeacherCourse[]; co
   return <div className="content teacher-page">
     <section className="t-section t-section-flush">
       <HomeSectionHeading title="我的课程" count={`${courses.length} 门`} />
-      {courses.length === 0 ? <HomeStatus kind="empty" message="学校还没有可管理的课程。" />
+      {courses.length === 0 ? <EmptyState art="courses" artWidth={190}
+        title="还没有可管理的课程"
+        description="学校把课程分配到这个账号后，刷新页面就会出现。" />
         : <CourseTiles courses={courses.map(course => course.courseId)} toneOf={id => indexOf(id)}
           titleOf={id => courses[indexOf(id)]!.name}
           summaryOf={id => `${cohort.submissions.filter(item => item.courseId === id && item.state === 'pending').length} 份待审阅 · ${courses[indexOf(id)]!.tasks.length} 个任务 · ${cohort.students.length} 名学生`}
@@ -856,12 +863,13 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
         : <p role="alert" className="t-loading">无法确认当前学校账号，请重新连接学校。</p>}
     </div>}
     {tab === 'review' && <div id="t-panel-review" role="tabpanel" aria-labelledby="t-tab-review">
-      {!reviewClient || reviewState === 'error' ? <div className="t-inline-error" role="alert">
-        <p>暂时无法读取课程提交。</p>
-        {reviewClient && <button type="button" className="outline"
-          onClick={() => { setReviewState('loading'); setReviewAttempt(value => value + 1) }}>重试</button>}
-      </div> : reviewState === 'ready' ? <ReviewPane key={scopedTask?.taskId ?? 'all'} course={course}
-        submissions={submissions} client={reviewClient} taskId={scopedTask?.taskId ?? null} />
+      {!reviewClient || reviewState === 'error' ? <EmptyState tone="danger" role="alert" icon={<Icon name="danger-triangle" size={24} />}
+        title="提交列表没有读出来"
+        description="学校这次没有返回提交；重试会重新请求一次。"
+        actions={reviewClient ? <Button type="button" onClick={() => { setReviewState('loading'); setReviewAttempt(value => value + 1) }}>重试</Button> : undefined} />
+        : reviewState === 'ready' ? <ReviewPane key={scopedTask?.taskId ?? 'all'} course={course}
+        submissions={submissions} client={reviewClient} taskId={scopedTask?.taskId ?? null}
+        onOpenDesign={() => setTab('design')} onClearScope={() => setTaskScope(null)} />
         : showReviewLoading ? <div className="t-loading" role="status">正在读取课程提交</div> : null}
     </div>}
     {(tab === 'design' || designVisited) && <div hidden={tab !== 'design'} id="t-panel-design" role="tabpanel" aria-labelledby="t-tab-design">
@@ -903,9 +911,11 @@ const SEND_LEAVE_DURATION = 240
 const SEND_ENTER_DURATION = 350
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent)
 
-function ReviewPane({ course, submissions, client, taskId, onChange }: {
+function ReviewPane({ course, submissions, client, taskId, onChange, onOpenDesign, onClearScope }: {
   course: TeacherCourse; submissions: TeacherSubmission[]; client: TaskDesignClient; taskId?: string | null
   onChange?: (submission: TeacherSubmission) => void
+  onOpenDesign?: () => void
+  onClearScope?: () => void
 }) {
   const [filePreview, setFilePreview] = useState<PreviewFile | null>(null)
   const [filePreviewAssets, setFilePreviewAssets] = useState<RelativePreviewAsset[]>([])
@@ -1371,9 +1381,12 @@ function ReviewPane({ course, submissions, client, taskId, onChange }: {
   }, [])
 
   if (scoped.length === 0) return <div className="t-review-empty">
-    <Icon name="folder-search" size={28} />
-    <h3>{taskId ? '这个任务还没有提交' : '还没有学生提交'}</h3>
-    <p>{taskId ? '学生提交后，会按状态出现在这里。' : '发布任务后，学生的提交会按状态进入这里。'}</p>
+    <EmptyState art="review" artWidth={190}
+      title={taskId ? '这个任务还没有提交' : '还没有学生提交'}
+      description={taskId ? '学生提交这个任务后，会出现在左侧；看全部可以切回这一轮的所有提交。' : '学生提交后会出现在左侧；也可以先去任务设计确认任务已发布。'}
+      actions={taskId
+        ? <Button variant="outline" type="button" onClick={() => onClearScope?.()}>查看全部提交</Button>
+        : <Button type="button" onClick={() => onOpenDesign?.()}>去任务设计</Button>} />
   </div>
 
   return <div className={'t-review' + (listCollapsed ? ' is-list-collapsed' : '')}>
@@ -1412,10 +1425,8 @@ function ReviewPane({ course, submissions, client, taskId, onChange }: {
               onChange={value => changeView(value as ReviewView, query)} />
           </div>
           <div className="t-submission-list">
-            {visible.length === 0 ? <div className="t-list-empty">
-              <strong>{inboxCleared ? '待处理已清空' : '没有符合条件的提交'}</strong>
-              <span>{inboxCleared ? '新的提交与复核会回到这里。' : '换个关键词或状态试试。'}</span>
-              {inboxCleared && <button type="button" className="t-list-empty-link" onClick={() => changeView('all', '')}>查看全部提交</button>}
+            {visible.length === 0 ? <div className="t-list-empty-wrap">
+              <EmptyState scale="row" title={inboxCleared ? '待处理已清空' : '没有匹配的提交'} />
             </div> : groups.map(group => <div key={group.id} className="t-submission-group">
               {showGroupTitles && <div className="t-review-group">
                 <span className="t-review-group-dot" data-state={group.id} aria-hidden="true" />
@@ -1635,10 +1646,13 @@ function ReviewPane({ course, submissions, client, taskId, onChange }: {
       <FilePreviewDialog file={filePreview} relativeAssets={filePreviewAssets} returnFocus={attachmentTrigger.current} open={!!filePreview}
         onOpenChange={next => { if (!next) { setFilePreview(null); setFilePreviewAssets([]) } }} />
     </section> : <section ref={detailRef} className={'t-review-detail t-review-detail--empty' + detailMotionClass} aria-label="提交详情" aria-busy={sendPhase !== 'idle' || undefined}>
-      <Icon name="folder-search" size={28} />
-      <h2>{inboxCleared ? '待处理已清空' : '没有匹配的提交'}</h2>
-      <p>{inboxCleared ? '新的提交与复核会回到这里。' : '调整搜索词或状态，找到需要审阅的内容。'}</p>
-      <Button type="button" variant="outline" onClick={() => changeView('all', '')}>查看全部提交</Button>
+      {inboxCleared
+        ? <EmptyState art="review" artWidth={140} title="这一轮批完了"
+          description="这一轮已经批完；学生的新提交刷新页面后才会进来。"
+          actions={<Button type="button" variant="outline" onClick={() => changeView('all', '')}>查看全部提交</Button>} />
+        : <EmptyState icon={<Icon name="folder-search" size={24} />} title="没有符合条件的提交"
+          description="当前筛选下没有提交；清除筛选可以看这轮的全部提交。"
+          actions={<Button type="button" variant="outline" onClick={() => changeView('all', '')}>清除筛选</Button>} />}
     </section>}
   </div>
 }

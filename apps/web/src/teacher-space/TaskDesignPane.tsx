@@ -7,6 +7,7 @@ import { answerLevelChoices, answerLevelText, isAnswerLevel } from '../lib/answe
 import type { SessionSubject } from '../product/agent-sessions'
 import type { TeacherAgentSeed } from '../product/ProductAgent'
 import { Icon } from '@xunjie/ui/icons'
+import { EmptyState } from '@xunjie/ui/empty'
 import { latestReleaseOf, type TeacherCourse, type TeacherRelease, type TeacherTask } from './data'
 import { readSurface, runSurfaceMorph, type SurfaceHandoff } from './morph'
 import { TaskDesignClient, designError, emptyDraftFields, normalizeDraft, teacherDesignEditorSignature, teacherDesignFieldsSignature,
@@ -331,11 +332,14 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
         (_, index) => <TaskListSkeletonCard key={'skeleton-' + index} />)}
     </div>}
     {drafts !== null && !visible.length && <div className="t-projects-empty">
-      <Icon name={entries.length ? 'folder-search' : 'checklist'} size={24} />
-      <h3>{entries.length ? '没有匹配的任务' : '从第一份任务开始'}</h3>
-      <Button variant="outline" disabled={busy || !!readOnly} onClick={event => {
-        if (entries.length) { setFilter('all'); setQuery('') } else void start(event.currentTarget.getBoundingClientRect())
-      }}>{entries.length ? '清除筛选' : '新建任务'}</Button>
+      {entries.length
+        ? <EmptyState icon={<Icon name="folder-search" size={24} />}
+          title={term ? `没有匹配「${query.trim()}」的任务` : '没有匹配的任务'}
+          description="搜索只看任务标题和摘要；换个词，或把筛选调回全部。"
+          actions={<Button variant="outline" onClick={() => { setFilter('all'); setQuery('') }}>清除筛选</Button>} />
+        : <EmptyState art="tasks" title="还没有任务"
+          description="任务写清要求并发布后，学生才能在课程页开始。"
+          actions={<Button disabled={busy || !!readOnly} onClick={event => void start(event.currentTarget.getBoundingClientRect())}>新建任务</Button>} />}
     </div>}
   </div>
 }

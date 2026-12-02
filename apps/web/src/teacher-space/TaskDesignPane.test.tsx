@@ -334,7 +334,7 @@ it('holds the first list paint with structure instead of loading copy', async ()
     await act(async () => { release?.(); await settle() })
     await wait(520)
     expect(host.querySelectorAll('.t-project-row--skeleton')).toHaveLength(0)
-    expect(host.textContent).toContain('从第一份任务开始')
+    expect(host.textContent).toContain('任务写清要求并发布后')
   } finally {
     await act(async () => { root.unmount(); await settle() })
     host.remove(); vi.unstubAllGlobals()

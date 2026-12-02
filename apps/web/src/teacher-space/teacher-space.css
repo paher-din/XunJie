@@ -326,13 +326,8 @@
 .t-inbox-item:focus-visible .t-inbox-item-action svg {
   transform: translateX(2px);
 }
-.t-inbox-empty {
-  margin: 0;
-  padding: 28px 18px;
-  border: 1px dashed var(--line-strong);
-  border-radius: 12px;
-  color: var(--ink-soft);
-  font-size: 13px;
+.t-inbox-card > .xj-empty--row {
+  padding: 4px 2px 8px;
 }
 .t-inbox-list {
   animation: t-inbox-list-in 160ms var(--ease-s) both;
@@ -1778,43 +1773,11 @@ small.t-pulse-counts {
 }
 .t-library-empty {
   display: flex;
-  min-height: 260px;
-  margin-top: 8px;
-  padding: 36px 24px;
+  padding: 64px 24px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--raised);
   text-align: center;
-}
-.t-library-empty-icon {
-  display: grid;
-  width: 44px;
-  height: 44px;
-  margin-bottom: 14px;
-  place-items: center;
-  border-radius: 12px;
-  background: var(--chip-bg);
-  color: var(--muted);
-}
-.t-library-empty strong {
-  max-width: 100%;
-  color: var(--ink-soft);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.5;
-}
-.t-library-empty p {
-  max-width: 34ch;
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 12.5px;
-  line-height: 1.6;
-}
-.t-library-empty button {
-  margin-top: 14px;
 }
 .t-library-row-sep {
   margin: 0 5px;
@@ -2536,64 +2499,18 @@ small.t-pulse-counts {
   align-items: center;
   justify-content: center;
   flex-direction: column;
-  color: var(--muted);
   text-align: center;
 }
 .t-review-empty {
   min-height: 420px;
 }
-.t-review-empty > svg,
-.t-review-detail--empty > svg {
-  margin-bottom: 12px;
-  color: var(--muted);
+.t-review-detail--empty {
+  width: 100%;
+  padding: 24px;
 }
-.t-review-empty h3,
-.t-review-detail--empty h2 {
-  margin: 0 0 6px;
-  color: var(--ink);
-  font-size: 17px;
+.t-list-empty-wrap {
+  padding: 20px 12px;
 }
-.t-review-empty p,
-.t-review-detail--empty p {
-  margin: 0;
-  font-size: 13px;
-}
-.t-review-detail--empty .outline {
-  margin-top: 16px;
-}
-.t-list-empty {
-  display: flex;
-  align-items: center;
-  flex-direction: column;
-  gap: 4px;
-  padding: 32px 12px;
-  color: var(--muted);
-  text-align: center;
-}
-.t-list-empty strong {
-  color: var(--ink-soft);
-  font-size: 13px;
-  font-weight: 500;
-}
-.t-list-empty span {
-  font-size: 12px;
-}
-.t-list-empty-link {
-  margin-top: 6px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--accent-deep);
-  font-family: inherit;
-  font-size: 12px;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  cursor: pointer;
-}
-.t-list-empty-link:hover {
-  color: var(--ink);
-}
-
 .t-review-detail {
   order: 1;
   width: 100%;
@@ -4559,27 +4476,8 @@ small.t-pulse-counts {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 64px 24px;
+  padding: 56px 24px;
   text-align: center;
-}
-.t-projects-empty-icon {
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  margin-bottom: 16px;
-  border-radius: 12px;
-  background: var(--chip-bg);
-  color: var(--muted);
-}
-.t-projects-empty h3 {
-  margin: 0;
-  font-size: 17px;
-}
-.t-projects-empty p {
-  margin: 8px 0 20px;
-  color: var(--muted);
-  font-size: 13px;
 }
 
 /* 任务设计首帧：列表卡与编辑器骨架只用同构色块占位，不放可见加载文案，也不做动画。 */

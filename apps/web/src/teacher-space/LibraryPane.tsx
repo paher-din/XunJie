@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Button, SelectField } from '@xunjie/ui/foundation'
 import { fileIconName, Icon } from '@xunjie/ui/icons'
+import { EmptyState } from '@xunjie/ui/empty'
 import { toast } from '@xunjie/ui/feedback'
 import type { SessionSubject } from '../product/agent-sessions'
 import type { TeacherCourse, TeacherTask } from './data'
@@ -340,17 +341,26 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
     </div>
     {loading && <>{showSkeleton && <LibraryListSkeleton belong={!taskFilter} />}
       <span className="t-sr-only" role="status" aria-label="正在读取课程资料" /></>}
-    {(error || !!failed?.length) && <div className="t-library-error" role="alert">
-      <p>{error || `暂时无法读取以下任务的资料：${failed?.map(task => task.title).join('、')}。`}</p>
-      <Button variant="outline" onClick={refresh}>重试</Button>
-    </div>}
+    {(error || !!failed?.length) && <EmptyState scale="row" tone="danger" role="alert" icon={<Icon name="danger-triangle" size={16} />}
+      title={failed?.length ? '部分任务的资料没有读出来' : '资料列表没有读出来'}
+      description={failed?.length
+        ? `其他资料照常可用；重试会重新读取缺的那部分：${failed.map(task => task.title).join('、')}。`
+        : '学校这次没有返回资料列表；重试会重新读取一次。'}
+      actions={<Button variant="outline" onClick={refresh}>重试</Button>} />}
     {catalog && !byGroup.size && <div className="t-library-empty">
-      <span className="t-library-empty-icon"><Icon name={term ? 'folder-search' : 'folder-with-files'} size={22} /></span>
-      <strong>{term ? '没有匹配的资料'
-        : taskFilter === GENERAL_SCOPE ? '课程还没有通用资料'
-          : taskFilter ? '这个任务还没有资料' : '这门课程还没有资料'}</strong>
-      {term || taskFilter ? <Button variant="outline" onClick={() => { setQuery(''); chooseTask(null) }}>清除筛选</Button>
-        : <Button variant="outline" disabled={!mayAdd} onClick={openAdd}>上传资料</Button>}
+      {term
+        ? <EmptyState icon={<Icon name="folder-search" size={24} />}
+          title={`没有匹配「${query.trim()}」的资料`}
+          description={taskFilter && taskFilter !== GENERAL_SCOPE
+            ? `搜索匹配资料名、所属任务和类型；也可以清除「${taskTitleById.get(taskFilter) ?? '当前任务'}」筛选。`
+            : '搜索匹配资料名、所属任务和类型；也可以切回全部任务。'}
+          actions={<Button variant="outline" onClick={() => { setQuery(''); chooseTask(null) }}>清除筛选</Button>} />
+        : <EmptyState art="library"
+          title={taskFilter === GENERAL_SCOPE ? '课程还没有通用资料' : taskFilter ? '这个任务还没有资料' : '这门课程还没有资料'}
+          description={taskFilter === GENERAL_SCOPE
+            ? '不归属任何任务的资料会放在这里，供任务设计时引用。'
+            : taskFilter ? '补一份和这个任务相关的材料；在任务里引用并发布后，学生才能读到。' : '上传的资料先留在资料库；在任务设计里引用并发布后，学生才能看到。'}
+          actions={<Button disabled={!mayAdd} onClick={openAdd}>上传资料</Button>} />}
     </div>}
     {!!byGroup.size && <div className="t-library-list">{[...byGroup.values()].map(item => {
       const editable = item.editable && !readOnly

@@ -104,10 +104,11 @@ it('does not paint the old workspace when the live context read fails, and retri
     context: { clientNamespace: 'namespace-a', account: accountA }, catalog: catalogA, savedAt: Date.now(),
   }))
   await act(async () => { root.render(<TeacherSpace />); await settle() })
-  expect(host.textContent).toContain('教学空间暂时无法连接')
+  expect(host.textContent).toContain('页面没有加载出来')
+  expect(host.textContent).toContain('读取账号或课程目录时出错了')
   expect(host.textContent).not.toContain('甲的课程')
   expect(sessionStorage.getItem('xj.teacher-space.v1')).toBeNull()
-  const retry = [...host.querySelectorAll('button')].find(item => item.textContent === '重试')
+  const retry = [...host.querySelectorAll('button')].find(item => item.textContent === '重新加载')
   expect(retry).toBeDefined()
   await act(async () => { retry!.click(); await settle() })
   expect(host.textContent).toContain('乙的课程')

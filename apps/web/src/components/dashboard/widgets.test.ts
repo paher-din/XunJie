@@ -44,7 +44,7 @@ describe('原首页看板的真实数据空态', () => {
     expect(html).toContain('真实任务入口')
     expect(html).toContain('每日')
     expect(html).toContain('每周')
-    expect(html).toContain('暂无学习时长统计')
+    expect(html).toContain('暂无学习时长')
     expect(html).not.toContain('0%')
     expect(html).not.toMatch(/NaN|undefined/)
   })
@@ -62,14 +62,14 @@ describe('原首页看板的真实数据空态', () => {
 
   it('无时长序列保留切换与空态，真实零时长日期仍显示原热力图', () => {
     const empty = renderToStaticMarkup(createElement(HeatWidget, { ...props, data: { activity: [] } }))
-    expect(empty).toContain('暂无学习时长统计')
-    expect(empty).not.toMatch(/<svg|NaN|undefined/)
+    expect(empty).toContain('暂无学习时长')
+    expect(empty).not.toMatch(/db-hm-col|NaN|undefined/)
     const zeroDay = renderToStaticMarkup(createElement(HeatWidget, {
       ...props, data: { activity: [{ date: '2026-10-15', hours: 0 }] },
     }))
     expect(zeroDay).toContain('db-hm-col')
     expect(zeroDay).toContain('today')
-    expect(zeroDay).not.toContain('暂无学习时长统计')
+    expect(zeroDay).not.toContain('暂无学习时长')
   })
 
   it('未接通的趋势与成长等级不生成空曲线或虚构 XP', () => {

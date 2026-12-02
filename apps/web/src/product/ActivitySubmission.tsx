@@ -17,6 +17,7 @@ import type { ExecutionController } from '../tool-execution/controller'
 import { createExecutionTransport, createSessionTransport } from './executionTransport'
 import { learningRequest, workspaceScope } from './learningTransport'
 import './activity-submission.css'
+import { EmptyState } from '@xunjie/ui/empty'
 
 export interface ActivitySubmissionTransport {
   list(): Promise<unknown>
@@ -374,7 +375,8 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
               <span>学校已接收 <time dateTime={receipt.receivedAt}>{date(receipt.receivedAt)}</time>
                 {receipt.late ? ' · 迟交' : ''}{receipt.course.releaseId !== activity.course!.releaseId ? ' · 更新前版本' : ''}</span>
               <button type="button" className="ws-btn ghost" disabled={busy} onClick={() => void read(receipt)}>查看提交内容</button>
-            </li>)}</ol> : <p>还没有学校已确认的提交。</p>}
+            </li>)}</ol> : <EmptyState scale="row" title="还没有提交记录"
+              description="学校确认接收后才会记在这里，按时间从新到旧排。" />}
           </section>
           {reading && <section className="activity-submission-section" aria-label="已提交作品（只读）"><h3>已提交作品 · 只读</h3><SubmissionContents input={reading} activityId={activity.activityId} /></section>}
           <div className="xj-confirm-actions"><Dialog.Close asChild><Button type="button" variant="outline" disabled={busy}>返回作品</Button></Dialog.Close></div>

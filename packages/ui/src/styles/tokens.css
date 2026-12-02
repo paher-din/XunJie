@@ -29,6 +29,13 @@
   --dialog-rim: rgba(255, 255, 255, 0.8); /* 对话框外缘亮边（压在遮罩上） */
   --outline-soft: rgba(0, 0, 0, 0.08);
 
+  /* ── 空态线稿 ───────────────────────────── */
+  --art-line: #9ca0a6; /* 轮廓：与 --faint 同档，1.2px 时在白底仍清晰 */
+  --art-face: #fffefa; /* 受光面：暖白纸感，不抢正文 */
+  --art-side: #f1ece4; /* 侧壁：暖一级，靠一档差表达体积 */
+  --art-sunk: #e6e0d5; /* 凹槽/孔位：再深一档 */
+  --art-ink: #656d76; /* 语义墨线：标题线、勾选线 */
+
   /* ── 实底与反白 ─────────────────────────── */
   --primary: #1f2328; /* 主按钮底 */
   --primary-hover: #3a3e47; /* 实底按钮悬停（浅色下变亮，深色下变暗） */
@@ -220,6 +227,13 @@
   --veil-page: rgba(24, 24, 24, 0.86);
   --dialog-rim: rgba(255, 255, 255, 0.12);
   --outline-soft: rgba(255, 255, 255, 0.12);
+
+  /* 空态线稿：面比底亮一档表达体积，轮廓压到 55% 灰仍可读 */
+  --art-line: #8b8b8b;
+  --art-face: #2b2b2b;
+  --art-side: #252525;
+  --art-sunk: #1b1b1b;
+  --art-ink: #acacac;
 
   --primary: #ededed;
   --primary-hover: #d5d5d5;
