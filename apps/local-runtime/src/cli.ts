@@ -60,6 +60,7 @@ const commands: Record<string, readonly string[]> = {
   'component-read': ['file', 'resources'],
   'component-status': ['file', 'resources'],
   'course-access': ['file', 'resources'],
+  'course-teaching-roster': ['file', 'resources'],
   'course-result': ['file', 'resources'],
   'course-execution-compile': ['file', 'resources'],
   'course-deployment-prepare': ['file', 'resources'],
@@ -424,6 +425,7 @@ async function main(): Promise<void> {
     case 'school-member':
     case 'school-membership':
     case 'school-permissions':
+    case 'course-teaching-roster':
     case 'school-connection':
     case 'learning-binding':
     case 'agent-binding':

@@ -20,6 +20,7 @@ export function draftSkillOption(skill: SkillCatalogEntry) {
   const unavailable = skill.disabled ? '已停用'
     : skill.unavailable && skill.unavailable.reason !== 'not-selected' ? skill.unavailable.detail || '当前不可用' : undefined
   return { skillId: skill.skillId, version: skill.version, name: skill.name, description: skill.description, fixed: skill.origin === 'course',
+    ...(skill.disabled ? { disabled: true } : {}),
     ...(unavailable ? { unavailable } : {}) }
 }
 

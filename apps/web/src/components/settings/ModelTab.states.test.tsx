@@ -41,8 +41,12 @@ async function render(props: Partial<React.ComponentProps<typeof ModelTab>> = {}
 
 it('separates initial loading from a genuinely empty model list', async () => {
   await render({ loading: true })
-  expect(host.textContent).toContain('正在读取模型配置')
+  expect(host.textContent).not.toContain('正在读取模型配置')
+  expect(host.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe('正在读取模型配置')
+  expect(host.querySelector('.settings-skeleton--models')).toBeNull()
   expect(host.textContent).not.toContain('还没有可用模型')
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 320)) })
+  expect(host.querySelector('.settings-skeleton--models')).not.toBeNull()
 
   const onNew = vi.fn()
   await render({ onNew })

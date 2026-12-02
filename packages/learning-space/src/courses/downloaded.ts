@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { StorageError } from '@xunjie/storage';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
-import { courseReleaseSchema, courseMaterialContentSchema, courseReferenceTextSourceSchema,
+import { courseReleaseSchema, courseMaterialContentSchema, courseMaterialPartSchema, courseReferenceTextSourceSchema,
   courseReferenceVerificationSchema, courseComponentReferenceVerificationSchema } from '@xunjie/contracts/courses';
 import type { CourseBindingAuthority } from '@xunjie/contracts/courses';
 import { componentBundleSchema, componentAlgorithmBundleSchema } from '@xunjie/contracts/components';
@@ -10,9 +10,10 @@ import { referenceSelectionDigest, referenceTextSelection } from '../reference-t
 
 /** A downloaded release supplies the same narrow course authority without a school round trip. */
 export function createDownloadedCourses(copies: {
+  cache?(identity: SpaceIdentity, key: string, value: unknown): Promise<void>;
   cached(identity: SpaceIdentity, key: string): Promise<unknown | null>;
   assertCourse(identity: SpaceIdentity, pointer: { associationId: string; releaseId: string; contentDigest: string }): Promise<void>;
-}, authorize: (identity: SpaceIdentity) => Promise<void>) {
+}, authorize: (identity: SpaceIdentity) => Promise<void>, fetchMaterial?: (identity: SpaceIdentity, route: string) => Promise<unknown>) {
   const same = (a: unknown, b: unknown) => JSON.stringify(canonicalValue(a)) === JSON.stringify(canonicalValue(b));
   function verified(base64: string, expected: { byteLength: number; sha256: string }) {
     const bytes = Buffer.from(base64, 'base64');
@@ -33,11 +34,45 @@ export function createDownloadedCourses(copies: {
     const fixed = await release(identity, releaseId);
     const material = fixed.materials.find(item => item.materialId === materialId);
     if (!material) throw new StorageError('forbidden');
-    const content = courseMaterialContentSchema.parse(await read(identity, `releases/${releaseId}/materials/${materialId}`));
-    if (content.materialId !== material.materialId || content.mediaType !== material.mediaType
-      || content.sha256 !== material.sha256 || content.byteLength !== material.byteLength)
-      throw new StorageError('corrupt');
-    verified(content.contentBase64, material);
+    const path = `releases/${releaseId}/materials/${materialId}`;
+    const { chunked, ...metadata } = material;
+    const check = (value: unknown) => {
+      const parsed = courseMaterialContentSchema.safeParse(value);
+      if (!parsed.success || parsed.data.materialId !== materialId || parsed.data.mediaType !== metadata.mediaType
+        || parsed.data.sha256 !== metadata.sha256 || parsed.data.byteLength !== metadata.byteLength)
+        throw new StorageError('corrupt');
+      verified(parsed.data.contentBase64, metadata);
+      return { ...metadata, contentBase64: parsed.data.contentBase64 };
+    };
+    async function parts(readPart: (route: string) => Promise<unknown>) {
+      const chunks: Buffer[] = [];
+      for (let offset = 0; offset < metadata.byteLength;) {
+        const value = await readPart(`${path}/parts/${offset}`);
+        if (value == null) throw new StorageError('unavailable');
+        const part = courseMaterialPartSchema.safeParse(value);
+        if (!part.success || part.data.offset !== offset) throw new StorageError('corrupt');
+        const bytes = Buffer.from(part.data.contentBase64, 'base64');
+        if (!bytes.length || bytes.length > 1024 * 1024 || bytes.toString('base64') !== part.data.contentBase64
+          || offset + bytes.length > metadata.byteLength) throw new StorageError('corrupt');
+        chunks.push(bytes);
+        offset += bytes.length;
+      }
+      return check({ ...metadata, contentBase64: Buffer.concat(chunks).toString('base64') });
+    }
+    let content;
+    try {
+      const cached = await copies.cached(identity, path);
+      if (cached !== null) return check(cached);
+      if (!chunked) throw new StorageError('unavailable');
+      // Older devices cached each part separately. Verify the assembled release
+      // before atomically replacing those rows with the shared original.
+      content = await parts(route => copies.cached(identity, route));
+    } catch (error) {
+      if (!fetchMaterial || !(error instanceof StorageError) || !['unavailable', 'corrupt'].includes(error.code)) throw error;
+      const fetch = (route: string) => fetchMaterial(identity, route);
+      content = chunked ? await parts(fetch) : check(await fetch(path));
+    }
+    await copies.cache?.(identity, path, content);
     return content;
   }
   async function referenceText(identity: SpaceIdentity, value: unknown) {

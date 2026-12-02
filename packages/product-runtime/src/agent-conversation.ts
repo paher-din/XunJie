@@ -6,6 +6,7 @@ import { operationId } from '@xunjie/storage/identity';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { modelMessageImagesSchema, type ModelMessageImage } from '@xunjie/contracts/model-connections';
 import { questionReferenceSourceSchema } from '@xunjie/contracts/question-drafts';
+import { sessionMessageAttachmentNames } from '@xunjie/contracts/session-materials';
 import { importedAgentConversation } from './legacy-agent-history.js';
 
 type Message = AgentConversation['messages'][number];
@@ -112,8 +113,23 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         const prior = messages.get(messageId);
         const state = turn?.state === 'stopped' ? 'stopped' : turn?.state === 'failed' ? 'failed'
           : event.kind === 'model-progress' && turn?.state === 'active' ? 'streaming' : 'settled';
-        messages.set(messageId, { messageId, turnId, ...(step ? { stepId: step.stepId } : {}), attemptId,
+        messages.set(messageId, { messageId, turnId, ...(step ? { stepId: step.stepId } : {}), ...(inputId ? { inputId } : {}), attemptId,
           role: 'assistant', text: body.text, createdAt: prior?.createdAt ?? event.createdAt, state });
+      }
+      // 思考的落定时刻：同一 Step 在思考之后派发的工具调用、本 Step 回答落地、回合结束，取最早的一个。
+      // 三者都还没有，说明这一轮仍在思考，completedAt 留空，界面按逐秒推进。
+      const earliest = (candidates: Array<string | undefined>) =>
+        candidates.filter((value): value is string => typeof value === 'string').sort()[0];
+      for (const [messageId, item] of thinking) {
+        if (item.completedAt) continue;
+        const toolAt = earliest(snapshot.toolCalls
+          .filter(call => call.stepId === item.stepId && call.createdAt >= item.createdAt).map(call => call.createdAt));
+        const answerAt = earliest([...messages.values()]
+          .filter(message => message.role === 'assistant' && message.turnId === item.turnId
+            && (!item.stepId || message.stepId === item.stepId) && message.createdAt >= item.createdAt)
+          .map(message => message.createdAt));
+        const completedAt = earliest([toolAt, answerAt, turns.get(item.turnId)?.completedAt ?? undefined]);
+        if (completedAt) thinking.set(messageId, { ...item, completedAt });
       }
       const tools: AgentConversation['tools'] = [...archive?.tools ?? []];
       const workspaces: AgentConversation['workspaces'] = [...archive?.workspaces ?? []];
@@ -203,8 +219,10 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         turns: [...archive?.turns ?? [], ...snapshot.turns],
         inputs: [...archive?.inputs ?? [], ...snapshot.inputs.map(input => {
           const images = input.state === 'removed' ? [] : inputImages(input.input.context);
+          const attachmentNames = input.state === 'removed' ? [] : sessionMessageAttachmentNames(input.input.context, sessionId);
           return { inputId: input.inputId, turnId: input.turnId, version: input.version, state: input.state,
-            text: input.input.text, createdAt: input.createdAt, canEdit: input.inputId === editableInput, ...(images.length ? { images } : {}) };
+            text: input.input.text, createdAt: input.createdAt, canEdit: input.inputId === editableInput,
+            ...(images.length ? { images } : {}), ...(attachmentNames.length ? { attachmentNames } : {}) };
         })],
         questions: snapshot.questions.filter(question => !retired.has(question.turnId)), tools, workspaces,
         thinking: [...thinking.values()], ...(projectedCitations.length ? { citations: projectedCitations } : {}),

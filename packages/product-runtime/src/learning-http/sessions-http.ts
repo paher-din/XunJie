@@ -154,7 +154,7 @@ export async function routeAgentSessions(host: SessionHttpPort, identity: SpaceI
   if (parts[2] === 'materials' || parts[2] === 'pdf') {
     if (!host.materials) throw new StorageError('unavailable');
     const session = await host.sessions.read(identity, sessionId);
-    if (session.deleted || session.scenario !== 'student-assistant') throw new StorageError('missing');
+    if (session.deleted || session.scenario !== (teacher ? 'teacher-assistant' : 'student-assistant')) throw new StorageError('missing');
     if (method !== 'GET' && session.archived) throw new StorageError('conflict');
     return routeSessionMaterials(await host.materials(identity, sessionId), identity, sessionId, parts.slice(2), method, body);
   }

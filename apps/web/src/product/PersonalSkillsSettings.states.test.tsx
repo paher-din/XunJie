@@ -19,6 +19,7 @@ const skill: TeachingSkillCatalogEntry = {
 }
 const response = (value: unknown) => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } })
 const settle = async () => { await new Promise(resolve => setTimeout(resolve, 0)); await new Promise(resolve => setTimeout(resolve, 0)) }
+const wait = async (ms: number) => { await act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) }) }
 
 let root: Root, host: HTMLDivElement
 beforeEach(() => {
@@ -41,10 +42,15 @@ it('shows initial loading before distinguishing an empty library', async () => {
   let finish!: (value: Response) => void
   vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { finish = resolve })))
   await mount()
-  expect(host.textContent).toContain('正在读取技能')
+  expect(host.textContent).not.toContain('正在读取技能')
+  expect(host.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe('正在读取技能')
+  expect(host.querySelector('.settings-skeleton--skills')).toBeNull()
   expect(host.textContent).not.toContain('还没有技能')
+  await wait(320)
+  expect(host.querySelector('.settings-skeleton--skills')).not.toBeNull()
   await act(async () => { finish(response({ skills: [], selections: [] })); await settle() })
   expect(host.textContent).toContain('还没有技能')
+  expect(host.querySelector('[role="status"]')).toBeNull()
   expect(host.querySelector('.skill-toolbar')).toBeNull()
   expect(host.querySelector('.product-settings-heading')).toBeNull()
   await act(async () => host.querySelector<HTMLButtonElement>('.primary')!.click())

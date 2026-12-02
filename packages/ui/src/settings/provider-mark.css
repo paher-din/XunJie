@@ -1,0 +1,2 @@
+/* 单色供应商图形随主题反相；彩色品牌图形保持原样 */
+:root[data-theme='dark'] .st-provider-icon-mono { filter: brightness(0) invert(1); }

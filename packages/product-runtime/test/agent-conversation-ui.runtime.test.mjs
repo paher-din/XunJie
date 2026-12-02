@@ -87,6 +87,8 @@ test('conversation projection keeps Step order and tool timestamps for one chron
   assert.deepEqual(conversation.thinking.map(item => ({ stepNo: item.stepNo, createdAt: item.createdAt })), [
     { stepNo: 1, createdAt: at(1) }, { stepNo: 2, createdAt: at(4) },
   ]);
+  // 思考落到同一 Step 派发的工具调用为止，界面据此算「思考 xm xs」，不再靠相邻记录猜。
+  assert.deepEqual(conversation.thinking.map(item => item.completedAt), [at(2), at(5)]);
   assert.deepEqual(conversation.tools.map(item => ({ stepNo: item.stepNo, createdAt: item.createdAt })), [
     { stepNo: 2, createdAt: at(5) }, { stepNo: 1, createdAt: at(2) },
   ]);

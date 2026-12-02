@@ -11,6 +11,8 @@ import type {ChatImage} from './types'
 export interface UserMessageProps {
   text: string
   images?:ChatImage[]
+  attachmentNames?: readonly string[]
+  unavailableImages?: readonly string[]
   /** 这条说出来的时刻；有就标在操作键左侧。 */
   at?: string
   /** 保存改写；不传则不给编辑键。 */
@@ -29,6 +31,8 @@ export function UserMessage({
   onEdit,
   busy,
   images,
+  attachmentNames,
+  unavailableImages,
   editDraft,
   onEditDraftChange,
   onRequestEdit,
@@ -75,7 +79,18 @@ export function UserMessage({
 
   return (
     <div className={'chat-message user' + (editing ? ' editing' : '')}>
-      {!!images?.length&&<div className="chat-user-images">{images.map((image,index)=><a key={index} href={image.dataUrl} download={image.name} title={`下载图片：${image.name}`}><img src={image.dataUrl} alt={image.name} /></a>)}</div>}
+      {!!(images?.length || attachmentNames?.length || unavailableImages?.length) &&
+        <div className="chat-user-images" role="group" aria-label="本条消息的附件">
+          {images?.map((image, index) => <a key={index} href={image.dataUrl} download={image.name} title={`下载图片：${image.name}`}>
+            <img src={image.dataUrl} alt={image.name} />
+          </a>)}
+          {attachmentNames?.map((name, index) => <span className="chat-user-file" key={index} title={name}>
+            <Icon name="file-text" size={16} /><span>{name}</span>
+          </span>)}
+          {unavailableImages?.map((name, index) => <span className="chat-user-file" key={index} title={name}>
+            <Icon name="file-image" size={16} /><span>{name}</span>
+          </span>)}
+        </div>}
       {text&&<div className="bubble">{text}</div>}
       {editing ? (
         <div className="user-edit">

@@ -3,7 +3,7 @@ import { sessionInputProtection } from '../reliable-workspace/input-protection'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { activitySchema, courseActivityResultSchema } from '@xunjie/contracts/learning-data'
 import type { LearningActivity, CourseActivityResult } from '@xunjie/contracts/learning-data'
-import { courseCatalogSchema, courseReleaseSchema, courseMaterialContentSchema, createCourseActivitySchema } from '@xunjie/contracts/courses'
+import { courseCatalogSchema, courseReleaseSchema, courseMaterialContentSchema, courseMaterialPartSchema, createCourseActivitySchema } from '@xunjie/contracts/courses'
 import type { Course, CourseRelease, CourseMaterial } from '@xunjie/contracts/courses'
 import { schoolSubmissionListSchema } from '@xunjie/contracts/school-deliveries'
 import { spaceIdentitySchema, type SpaceIdentity } from '@xunjie/contracts/spaces'
@@ -30,10 +30,13 @@ import { loadTeacherCatalog } from '../teacher-space/data'
 import { clearTeacherCache } from '../teacher-space/teacher-cache'
 import { Toaster, toast, useToastFeedback } from '@xunjie/ui/feedback'
 import { SettingsStatus, TextInput } from '@xunjie/ui/settings'
+import { SettingsSkeleton } from '../components/settings/SettingsSkeleton'
+import { DelayedSkeleton } from '../components/SkeletonGate'
 import { createBrowserRouter, RouterProvider, useBlocker, useLocation, useNavigate } from 'react-router-dom'
 import { LearningReadCache } from './learning-read-cache'
-import { skillCatalogCacheKey, skillCatalogSchema } from './skills'
 import { learningSubjectRequest } from './learningTransport'
+import { courseChecklist, type CourseInstructionsContent } from './course-content'
+import { SchoolNotifications, useSchoolNotifications, type SchoolNotice } from './SchoolNotifications'
 import { useAgentSessionHistory } from './useAgentSession'
 import { AgentSessionsClient, SessionOutbox } from './agent-sessions'
 import type { AgentSession } from '@xunjie/contracts/agent-sessions'
@@ -179,22 +182,27 @@ function saveMaterialFile(material: MaterialDownload) {
   anchor.href = material.url; anchor.download = material.title; anchor.click()
 }
 function CourseInstructions({ content, busy, requirementsContent, objectiveProgress }: {
-  content: Pick<CourseRelease, 'objectives' | 'requirements'>; busy: boolean
+  content: CourseInstructionsContent; busy: boolean
   requirementsContent?: ReactNode
   objectiveProgress?: { completed: readonly number[]; onChange?: (index: number, completed: boolean) => void }
 }) {
+  const checklist = courseChecklist(content)
+  const modern = content.taskContent !== undefined || content.checklist !== undefined
   return <div className="course-content-main">
-    <section className="course-content-section"><h3>学习目标</h3>
+    {content.taskContent !== undefined && <section className="course-content-section"><h3>学习内容</h3>
+      <p className="preserve-lines">{content.taskContent}</p>
+    </section>}
+    {checklist.length > 0 && <section className="course-content-section"><h3>{modern ? '学习清单' : '学习目标'}</h3>
       <ul className={objectiveProgress ? 'course-points course-objectives' : 'course-points'}>
-        {content.objectives.map((item, index) => <li key={index}>{objectiveProgress ? <label>
+        {checklist.map((item, index) => <li key={item.itemId}>{objectiveProgress ? <label>
           <input type="checkbox" checked={objectiveProgress.completed.includes(index)} disabled={!objectiveProgress.onChange}
             aria-disabled={busy || undefined} onChange={event => {
               if (!busy) objectiveProgress.onChange?.(index, event.currentTarget.checked)
             }} />
-          <span>{item}</span>
-        </label> : item}</li>)}
+          <span>{item.text}</span>
+        </label> : item.text}</li>)}
       </ul>
-    </section>
+    </section>}
     <section className="course-content-section"><h3>任务要求</h3>
       {requirementsContent ?? <p className="preserve-lines">{content.requirements}</p>}
     </section>
@@ -304,6 +312,12 @@ function LearningView() {
   const currentView = useRef({ context, key, opened })
   currentView.current = { context, key, opened }
   useEffect(() => {
+    if (typeof window.requestIdleCallback !== 'function') return
+    // Warm the settings module while the app is idle. Opening 设置 should not wait for a chunk.
+    const handle = window.requestIdleCallback(() => { void loadModelSettings().catch(() => {}) }, { timeout: 3000 })
+    return () => window.cancelIdleCallback(handle)
+  }, [])
+  useEffect(() => {
     if (!context || context.profile === 'school') return
     const params = new URLSearchParams(location.search)
     const returned = params.get('schoolAuthorization')
@@ -391,6 +405,9 @@ function LearningView() {
   const accountName = context ? context.account?.accountName ?? '本地学习空间' : '本地学习空间'
   const personalKey = context?.identities.find(item => item.identity.kind === 'personal')?.key
   const schoolKey = context?.account?.key
+  const schoolIdentity = context?.identities.find(item => item.key === schoolKey)?.identity
+  const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const [pendingNotice, setPendingNotice] = useState<{ scope: string; notice: SchoolNotice } | null>(null)
   useEffect(() => {
     if (!context?.account?.key || authorize || context.profile === 'school') return
     let alive = true
@@ -586,6 +603,27 @@ function LearningView() {
     return () => controller.abort()
   }, [homeVisible, readCache, selectedCourseId])
   const visibleHome = homeData?.scope === homeScope ? homeData : null
+  const schoolNotifications = useSchoolNotifications({ identity: schoolIdentity, spaceKey: schoolKey,
+    namespace: context?.clientNamespace ?? '', enabled: !!contextVerified && !context?.readOnly && !authorize,
+    onShow: () => { setNotificationsOpen(true); goHome() },
+    refreshCatalog: async () => {
+      if (!schoolKey || !schoolIdentity || !context) return
+      const scope = homeScope
+      const results = await Promise.allSettled([
+        readCourses(schoolKey, true),
+        readCache.read<LearningActivity[]>(schoolKey, 'activities', async () =>
+          (await learningSubjectRequest(schoolIdentity, schoolKey, context.clientNamespace, 'activities') as unknown[])
+            .map(item => activitySchema.parse(item)), { maxAgeMs: 0 }),
+      ])
+      if (activityView.current.homeScope !== scope || activityView.current.readCache !== readCache) return
+      const [catalog, schoolActivities] = results
+      setHomeData(previous => {
+        const current = previous?.scope === scope ? previous : { scope, personal: null, school: null, courses: null, personalError: '', courseError: '' }
+        return { ...current, ...(catalog.status === 'fulfilled' ? { courses: catalog.value, courseError: '' } : {}),
+          ...(schoolActivities.status === 'fulfilled' ? { school: schoolActivities.value } : {}) }
+      })
+    },
+  })
   const projectTitles = usePersonalProjectTitles(visibleHome?.personal ?? null, personalKey, context?.clientNamespace ?? '', contextVerified)
 
   useEffect(() => {
@@ -744,7 +782,7 @@ function LearningView() {
       let pending = readCoursePending(coursePendingKey) ?? coursePending
       let existing: LearningActivity | undefined
       if (!pending && previewAtStart) {
-        existing = previewEntry?.activity
+        existing = previewEntry?.activity?.course?.releaseId === releaseId ? previewEntry.activity : undefined
         if (!existing) {
           const list = await api('activities', undefined, selected) as unknown[]
           const { courseId, task } = previewAtStart
@@ -866,6 +904,25 @@ function LearningView() {
       if (applies()) setTaskPreview({ ...preview, error: errorText(cause) })
     }
   }
+  async function openSchoolNotice(notice: SchoolNotice) {
+    if (!schoolKey || !contextVerified) throw new Error('请重新连接学校后打开任务。')
+    await protectActivity()
+    setPendingNotice({ scope: homeScope, notice })
+    setNotificationsOpen(false)
+    selectCourse(notice.courseId)
+  }
+  useEffect(() => {
+    if (!pendingNotice) return
+    if (pendingNotice.scope !== homeScope) { setPendingNotice(null); return }
+    if (key !== schoolKey || selectedCourseId !== pendingNotice.notice.courseId || !visibleHome?.courses) return
+    const course = visibleHome.courses.find(item => item.courseId === pendingNotice.notice.courseId)
+    const task = course?.tasks.find(item => item.taskId === pendingNotice.notice.taskId)
+    const release = task?.releases[0]
+    setPendingNotice(null)
+    if (!course || !task || !release) { toast.error('这项任务当前不可访问，请刷新学校课程后重试。'); return }
+    void viewRelease({ courseId: course.courseId, courseName: course.name, task, releaseId: release.releaseId })
+    if (!pendingNotice.notice.read) void schoolNotifications.markRead([pendingNotice.notice.noticeId]).catch(() => {})
+  }, [pendingNotice, homeScope, key, schoolKey, selectedCourseId, visibleHome?.courses])
   function closeTaskPreview() {
     ++contentReadEpoch.current
     setTaskPreview(null); rememberMaterial(null)
@@ -882,13 +939,26 @@ function LearningView() {
     const reading = { releaseId, materialId: item.materialId }
     setReadingMaterial(reading); setError(''); setNotice('')
     try {
-      const content = courseMaterialContentSchema.parse(await api(`releases/${releaseId}/materials/${item.materialId}`, undefined, key))
-      if (generation !== epoch.current || contentGeneration !== contentReadEpoch.current || startedSearch !== currentSearch.current) return
-      const binary = atob(content.contentBase64)
-      const data = new Uint8Array(binary.length)
-      for (let index = 0; index < binary.length; index++) data[index] = binary.charCodeAt(index)
-      const url = URL.createObjectURL(new Blob([data], { type: content.mediaType }))
-      const downloaded = { ...reading, title: content.title, url }
+      const path = `releases/${releaseId}/materials/${item.materialId}`
+      const current = () => generation === epoch.current && contentGeneration === contentReadEpoch.current
+        && startedSearch === currentSearch.current
+      const chunks: BlobPart[] = []
+      const decode = (base64: string) => Uint8Array.from(atob(base64), character => character.charCodeAt(0))
+      if (item.chunked) {
+        for (let offset = 0; offset < item.byteLength;) {
+          const part = courseMaterialPartSchema.parse(await api(`${path}/parts/${offset}`, undefined, key))
+          if (!current()) return
+          const bytes = decode(part.contentBase64)
+          if (part.offset !== offset || !bytes.length || offset + bytes.length > item.byteLength) throw new Error('corrupt')
+          chunks.push(bytes)
+          offset += bytes.length
+        }
+      } else {
+        chunks.push(decode(courseMaterialContentSchema.parse(await api(path, undefined, key)).contentBase64))
+      }
+      if (!current()) return
+      const url = URL.createObjectURL(new Blob(chunks, { type: item.mediaType }))
+      const downloaded = { ...reading, title: item.title, url }
       rememberMaterial(downloaded)
       saveMaterialFile(downloaded)
     } catch (cause) {
@@ -985,6 +1055,8 @@ function LearningView() {
   }
 
   const schoolIdentities = context?.identities.filter(item => item.identity.kind === 'school') ?? []
+  const menuSchool = schoolIdentities.find(item => item.key === context?.account?.key)
+    ?? (schoolIdentities.length === 1 ? schoolIdentities[0] : undefined)
   function openSchoolForm(section: HTMLElement | null) {
     setError(''); setSchoolFormOpen(true)
     requestAnimationFrame(() => section?.querySelector<HTMLInputElement>('.product-school-connect-form input')?.focus())
@@ -1105,10 +1177,12 @@ function LearningView() {
   const enteringCourse = busy && !!preview && courseStart?.releaseId === preview.releaseId
   const courseRecovery = enteringCourse && coursePending?.releaseId === preview.releaseId ? null : coursePending
   const visibleActivities = activitiesFor === pendingKey ? activities : null
-  const previewEntry = preview && courseTaskEntry(visibleHome?.school ?? visibleActivities, preview.courseId, preview.task.taskId, [preview.releaseId])
+  const previewEntry = preview && courseTaskEntry(visibleHome?.school ?? visibleActivities, preview.courseId, preview.task.taskId,
+    preview.task.releases.map(release => release.releaseId))
   const previewRelease = preview?.task.releases.find(release => release.releaseId === preview.releaseId)
   const previewProgress = previewRelease && previewEntry?.status
-    ? courseTaskProgress(previewRelease.objectives.length, previewEntry.activity?.completedObjectives) : undefined
+    && (!previewEntry.activity || previewEntry.activity.course?.releaseId === previewRelease.releaseId)
+    ? courseTaskProgress(courseChecklist(preview?.detail ?? previewRelease).length, previewEntry.activity?.completedObjectives) : undefined
   const openedObjectives = opened && (recordedProgress?.activity === opened ? recordedProgress.completed : opened.completedObjectives)
   const changePage = (page: 'home' | 'agent', options?: { experiment?: ExperimentReference; question?: string }) => void action(async generation => {
     const startedSearch = currentSearch.current
@@ -1155,10 +1229,10 @@ function LearningView() {
   }
   const openSettings = (tab: ProductSettingsTab | 'school' = 'account') => void action(async () => {
     void loadModelSettings().catch(() => {})
-    // Warm the personal skill catalog so the Agent pane opens from cache instead of a cold read.
-    if (context && identity) void readCache.read(key, skillCatalogCacheKey(context.clientNamespace, identity),
-      () => learningSubjectRequest(identity, key, context.clientNamespace, 'skills').then(value => skillCatalogSchema.parse(value)),
-      { maxAgeMs: 0 }).catch(() => {})
+    // Open settings means both personal tabs are likely next; warm their reads in parallel.
+    if (context && identity) void import('./personal-settings-prefetch').then(({ prefetchPersonalSettings }) =>
+      prefetchPersonalSettings({ identity, spaceKey: key, namespace: context.clientNamespace, cache: readCache }))
+      .catch(() => {})
     await protectActivity()
     const params = new URLSearchParams(currentSearch.current); params.set('settings', tab)
     const search = params.toString()
@@ -1174,6 +1248,8 @@ function LearningView() {
     navigate({ pathname: route.pathname, search })
   }
   const selectSettingsTab = (tab: ProductSettingsTab) => {
+    // A tab-only switch bypasses openSettings; keep the personal pane warm here too.
+    if (tab === 'agent' || tab === 'models') void loadModelSettings().catch(() => {})
     const params = new URLSearchParams(currentSearch.current); params.set('settings', tab)
     const search = params.toString()
     approvedSearch.current = search ? '?' + search : ''
@@ -1263,6 +1339,12 @@ function LearningView() {
     onRestoreSession={() => void action(async generation => { await refreshContext(undefined, generation) })} />
 
   return <HomeNavigationProvider scope={homeScope}><ProductShell immersive={!modelsOpen && (opened ? !conversationOpen : !!routeActivityId && !agentOpen)} accountName={accountName}
+    onUnbindSchool={menuSchool ? () => {
+      disconnectTrigger.current = null
+      disconnectSection.current = null
+      setDisconnectError('')
+      setDisconnectTarget({ key: menuSchool.key, name: context?.account?.schoolName ?? menuSchool.identity.name })
+    } : undefined}
     active={modelsOpen ? 'settings' : agentOpen ? 'agent' : 'home'}
     onHome={goHome} onAgent={openAgent} onSettings={() => openSettings()} onProfile={() => setProfileOpen(true)}
     onAgentIntent={prepareAgent}
@@ -1298,7 +1380,7 @@ function LearningView() {
       schoolName={context?.account?.schoolName} isLocal={!!context && !context.account}
       schoolControls={schoolControls ?? (error ? <button type="button" className="outline" onClick={() => void action(async generation => { await refreshContext(undefined, generation) })}>重新连接</button> : null)}
       modelSettings={context && identity ? <SettingsFailureBoundary key={context.clientNamespace + key + identity.principalId} onBack={closeModels}>
-        <Suspense fallback={<SettingsStatus tone="loading" title="正在读取个人设置" />}><PersonalModelSettings
+        <Suspense fallback={<DelayedSkeleton label="正在读取个人设置"><SettingsSkeleton variant={settingsTab === 'models' ? 'models' : 'agent'} /></DelayedSkeleton>}><PersonalModelSettings
         identity={identity} spaceKey={key} namespace={context.clientNamespace} selection={modelSelection}
         readOnly={context.readOnly} activityId={opened?.activityId} courseId={opened?.course?.courseId} cache={readCache} /></Suspense>
       </SettingsFailureBoundary> : null} />}
@@ -1311,7 +1393,7 @@ function LearningView() {
         nativeAvailable={context.profile === 'local'}
         workspaceRef={workspace} busy={busy} onBack={returnFromWorkspace} onStatus={() => void action(() => changeStatus(opened))}
         taskInfoEntryRef={setTaskInfoEntry}
-        taskProgress={opened.course && !opened.purpose ? courseTaskProgress(opened.course.objectives.length, openedObjectives ?? []) : undefined}
+        taskProgress={opened.course && !opened.purpose ? courseTaskProgress(courseChecklist(opened.course).length, openedObjectives ?? []) : undefined}
         onRefresh={() => void action(async generation => { await refreshContext(undefined, generation) })} onModels={openModels}
         onAskHome={askHomeFromExperiment} account={schoolControls}
         requestedExperiment={requestedExperimentId && requestedExperimentKey ? { requestId: requestedExperimentId, bindingKey: requestedExperimentKey } : undefined}
@@ -1325,6 +1407,9 @@ function LearningView() {
             <header className="product-task-details-heading">
               <h2>{opened.course.taskTitle}</h2>
               <p className="detail">{opened.course.courseName}</p>
+              {opened.course.deadlineAt && <p className="detail">截止 {formatDeadline(opened.course.deadlineAt)}</p>}
+              {schoolNotifications.notices.some(notice => notice.courseId === opened.course!.courseId && notice.taskId === opened.course!.taskId
+                && notice.kind === 'updated') && <p className="course-update-label">任务已更新</p>}
             </header>
             <CourseInstructions content={opened.course} busy={busy}
               objectiveProgress={opened.purpose ? undefined : {
@@ -1383,6 +1468,10 @@ function LearningView() {
           <button type="button" className="outline" disabled={busy} onClick={discardCoursePending}>放弃这次请求</button></div>}
       </div>}
       <ProductHome projectTitles={projectTitles} accountName={accountName} personalActivities={visibleHome?.personal ?? null} schoolActivities={visibleHome?.school ?? null}
+        schoolNotices={schoolNotifications.notices}
+        notifications={schoolKey && <SchoolNotifications notices={schoolNotifications.notices} ready={schoolNotifications.ready}
+          error={schoolNotifications.error} open={notificationsOpen} onOpenChange={setNotificationsOpen}
+          onRefresh={() => void schoolNotifications.refresh()} onRead={schoolNotifications.markRead} onOpen={openSchoolNotice} />}
         courses={visibleHome?.courses ?? null} selectedCourseId={selectedCourseId} personalKey={personalKey} schoolKey={schoolKey}
         initialCategory={schoolKey ? 'school' : 'personal'} dashboardKey={(context.clientNamespace + ':home-dashboard')}
         busy={busy || !!selectedCourseId && key !== schoolKey} personalError={visibleHome?.personalError} courseError={visibleHome?.courseError}
@@ -1391,6 +1480,7 @@ function LearningView() {
         onActivityStatus={contextVerified && !context.readOnly ? changeStatus : undefined}
         onOpenTask={selection => void viewRelease(selection)} readTaskSubmission={readTaskSubmission}
         onStartConversation={openAgent} onConnectSchool={() => openSettings('school')}
+        demoStatistics={import.meta.env.DEV || new URLSearchParams(window.location.search).has('demo')}
         onRefresh={() => void action(async generation => { await refreshContext(undefined, generation) })} />
       {homeVisible && !authorize && contextVerified && !context.readOnly && personalKey && <ProductHomeAssistant onOpen={prepareAgent} onSend={question => {
         prepareAgent()
@@ -1417,6 +1507,9 @@ function LearningView() {
         {courseRecovery.releaseId === preview.releaseId && <Button variant="outline" disabled={busy} onClick={discardCoursePending}>放弃这次请求</Button>}
       </div>}
       {preview.detail ? <>
+        {(previewEntry.activity?.course?.releaseId !== preview.releaseId && previewEntry.activity
+          || schoolNotifications.notices.some(notice => notice.releaseId === preview.releaseId && notice.kind === 'updated'))
+          && <p className="course-update-label">任务已更新</p>}
         <div className="product-course-sections">
           <CourseInstructions content={preview.detail} busy={busy || !!preview.activityId} />
           <CourseResources content={preview.detail} busy={busy || !!preview.activityId} readingMaterial={readingMaterial}

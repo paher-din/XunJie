@@ -129,12 +129,13 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
     if (receipt.scope.environmentId !== identity.environmentId || receipt.scope.spaceId !== identity.spaceId
       || receipt.scope.principalId !== identity.principalId || receipt.scope.activityId !== activity.activityId
       || receipt.course.courseId !== course.courseId || receipt.course.taskId !== course.taskId
-      || receipt.course.releaseId !== course.releaseId || receipt.course.contentDigest !== course.contentDigest)
+      || (receipt.course.releaseId === course.releaseId && receipt.course.contentDigest !== course.contentDigest))
       throw new Error('提交回执不属于当前课程与账号。')
   }
   async function acknowledge(input: SchoolSubmissionInput, value: unknown) {
     const receipt = schoolSubmissionReceiptSchema.parse(value); assertScope(receipt)
-    if (receipt.requestId !== input.requestId || receipt.contentDigest !== await digest(contentOf(input)))
+    if (receipt.requestId !== input.requestId || receipt.course.releaseId !== (input.releaseId ?? activity.course!.releaseId)
+      || receipt.contentDigest !== await digest(contentOf(input)))
       throw new Error('学校回执与这次固定内容不一致，请核对原提交。')
     const saved = await records.change(journalKey, saved => {
       if (!saved?.entries.some(entry => entry.input.requestId === input.requestId)) throw new Error('本机原提交记录不可用。')
@@ -288,7 +289,7 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
           evidence.push({ requestId, executionRef: original.executionRef, mediaType: original.mediaType, text: original.text,
             ...(original.resources ? { resources: original.resources } : {}) })
         }
-        const parsed = schoolSubmissionInputSchema.safeParse({ requestId: crypto.randomUUID(), works: draft.works,
+        const parsed = schoolSubmissionInputSchema.safeParse({ requestId: crypto.randomUUID(), releaseId: activity.course!.releaseId, works: draft.works,
           artifacts: draft.artifacts.filter(item => selectedArtifacts.includes(item.artifactId)), evidence })
         if (!parsed.success) throw new Error('请至少选择一份作品或结果，并将提交内容控制在 24 MiB 以内。')
         prepared.current = structuredClone(parsed.data)
@@ -364,7 +365,8 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
           <section className="activity-submission-section" aria-label="我的提交记录"><header><h3>提交记录</h3>
             <button type="button" className="ws-btn ghost" disabled={busy} onClick={() => void loadList()}>刷新记录</button></header>
             {receipts.length ? <ol className="activity-submission-records">{receipts.map(receipt => <li key={receipt.submissionId}>
-              <span>学校已接收 <time dateTime={receipt.receivedAt}>{date(receipt.receivedAt)}</time></span>
+              <span>学校已接收 <time dateTime={receipt.receivedAt}>{date(receipt.receivedAt)}</time>
+                {receipt.late ? ' · 迟交' : ''}{receipt.course.releaseId !== activity.course!.releaseId ? ' · 更新前版本' : ''}</span>
               <button type="button" className="ws-btn ghost" disabled={busy} onClick={() => void read(receipt)}>查看提交内容</button>
             </li>)}</ol> : <p>还没有学校已确认的提交。</p>}
           </section>

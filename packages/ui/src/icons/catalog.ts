@@ -529,6 +529,72 @@ export const iconCatalog = {
     "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
     "modified": false
   },
+  "clock": {
+    "label": "提交时间",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "作业审阅提交时刻",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "clock-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": false,
+    "notes": "取自 Kubai line clock：时针与分针拆为独立图层，供提交概况按真实提交时刻旋转指针；24px 画布、1.5px 圆润线条，路径未改。"
+  },
+  "layers": {
+    "label": "提交版本",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "作业审阅提交版本",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "layers-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": false,
+    "notes": "取自 Kubai line layers：三层叠放，表示同一任务的多次提交版本；24px 画布、1.5px 圆润线条，路径未改。"
+  },
+  "target": {
+    "label": "目标进度",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "作业审阅目标进度",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "target-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": false,
+    "notes": "取自 Kubai line target：靶心表示任务目标，配合分段进度条读完成数量；24px 画布、1.5px 圆润线条，路径未改。"
+  },
   "play-circle": {
     "label": "任务状态：进行中",
     "tone": "blue",
@@ -1041,6 +1107,94 @@ export const iconCatalog = {
     "license": "CC-BY-4.0",
     "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
     "modified": false
+  },
+  "send": {
+    "label": "发送反馈",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "教师反馈发送主操作",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "send-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": false,
+    "notes": "取自 Kubai line send：纸飞机，用于教师反馈发送主操作；24px 画布、1.5px 圆润线条，路径未改，保留 data-l 图层供发送动画使用。"
+  },
+  "feedback-message": {
+    "label": "教师反馈",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "作业审阅教师反馈标题",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "feedback-message-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": false,
+    "notes": "取自 Kubai line message-square-text：带文字的方对话框，表示写给学生的一段评语；24px 画布、1.5px 圆润线条，路径未改。"
+  },
+  "student-quote": {
+    "label": "学生说明",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "作业审阅学生说明标题",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "student-quote-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": false,
+    "notes": "取自 Kubai line quote：一对引号，表示可被引用回反馈的学生原话；24px 画布、1.5px 圆润线条，路径未改。"
+  },
+  "submission-paperclip": {
+    "label": "提交附件",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "作业审阅提交概况与附件区",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "submission-paperclip-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": false,
+    "notes": "取自 Kubai line paperclip：竖向回形针，用于教师端提交附件入口；24px 画布、1.5px 圆润线条，路径未改。"
   },
   "alt-arrow-down": {
     "label": "选择器展开",
@@ -1746,6 +1900,50 @@ export const iconCatalog = {
     "modified": true,
     "notes": "2026-11-27 作业审阅页签改用 Kubai line user-pen：人像 + 笔，表示给学生写反馈；仅补动画 class，路径未改；24px 画布、1.5px 圆润线条。"
   },
+  "library": {
+    "label": "资料库",
+    "tone": "teal",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "资料库页签",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "library-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": true,
+    "notes": "2026-11-27 资料库页签取自 Kubai line library：三本竖排书与斜放的一本，表示课程资料的书架；仅补动画 class，路径未改；24px 画布、1.5px 圆润线条。"
+  },
+  "review-list": {
+    "label": "提交清单",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "作业审阅提交清单开合",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "review-list-linear.svg"
+    },
+    "source": "Project",
+    "author": "学习空间项目",
+    "license": "Project",
+    "sourceUrl": "",
+    "modified": false,
+    "notes": "2026-11-27 按用户参考图绘制：左侧栏内三条清单线；24px 画布、1.5px 圆润线条。"
+  },
   "trash-bin-trash": {
     "label": "删除历史会话",
     "tone": "neutral",
@@ -1787,6 +1985,28 @@ export const iconCatalog = {
     "license": "Project",
     "sourceUrl": "",
     "modified": false
+  },
+  "drag-handle": {
+    "label": "拖动排序",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "任务设计 · 学习清单拖动排序",
+        "group": "教师课程工作区",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "drag-handle-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": false,
+    "notes": "2026-12-01 学习清单拖动柄取自 Kubai line grip-vertical：六个圆点两列三点（竖握），24px 画布、圆点半径 2；只把圆点路径写成同几何的独立 path，位置与半径未改。"
   },
   "link": {
     "label": "外部链接 / 引用材料",
@@ -2316,6 +2536,28 @@ export const iconCatalog = {
     "license": "CC-BY-4.0",
     "sourceUrl": "https://github.com/iconify/icon-sets/blob/master/json/solar.json",
     "modified": false
+  },
+  "upload-minimalistic": {
+    "label": "上传资料",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "资料库上传入口",
+        "group": "教师资料库",
+        "scope": "现有",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "upload-minimalistic-linear.svg"
+    },
+    "source": "Solar",
+    "author": "480 Design",
+    "license": "CC-BY-4.0",
+    "sourceUrl": "https://github.com/iconify/icon-sets/blob/master/json/solar.json",
+    "modified": true,
+    "notes": "2026-11-28 衍生图形：保留 download-minimalistic 的底部托盘与 1.5px 圆润线条，箭头翻转为向上，与本地上传的语义配对。"
   },
   "laptop": {
     "label": "本机登录状态",

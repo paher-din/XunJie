@@ -4,7 +4,7 @@ import { createAgentRuntime, type AgentRuntimeOptions, type AgentScenario, type 
 import type { AgentSession } from '@xunjie/contracts/agent-sessions';
 import type { AgentSessionPort } from '@xunjie/contracts/agent-service';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
-import { teacherChatInputContextSchema } from '@xunjie/contracts/teacher-agent';
+import { teacherCourseChatInputContextSchema } from '@xunjie/contracts/teacher-agent';
 import { createAgentSessionApplication, type AgentSessionApplicationHost, type AgentSessionDirectory } from './agent-sessions.js';
 import { createAgentConversationProjection } from './agent-conversation.js';
 
@@ -20,6 +20,7 @@ export interface SessionRuntimeHostOptions {
   taskCancellation?: TaskCancellationPort;
   remote?(session: AgentSession): Promise<AgentSessionPort>;
   deleted?(session: AgentSession): Promise<void>;
+  validateTeacherMaterials?(session: AgentSession, materials: NonNullable<ReturnType<typeof teacherCourseChatInputContextSchema.parse>['materials']>): Promise<void>;
   readOnly?: boolean;
   workspaceRequest?: AgentSessionApplicationHost['workspaceRequest'];
 }
@@ -42,9 +43,12 @@ export function createSessionRuntimeHost(options: SessionRuntimeHostOptions) {
     ...(options.taskCancellation ? { taskCancellation: options.taskCancellation } : {}),
     ...(options.readOnly ? { readOnly: options.readOnly } : {}) });
   const projection = createAgentConversationProjection(runtime);
-  function validateInputContext(session: AgentSession, context: unknown) {
-    if (session.scenario === 'teacher-assistant' && !teacherChatInputContextSchema.safeParse(context).success)
+  async function validateInputContext(session: AgentSession, context: unknown) {
+    if (session.scenario !== 'teacher-assistant') return;
+    const parsed = teacherCourseChatInputContextSchema.safeParse(context);
+    if (!parsed.success || parsed.data.materials?.some(item => item.scope.sessionId !== session.sessionId))
       throw new StorageError('invalid');
+    if (parsed.data.materials?.length) await options.validateTeacherMaterials?.(session, parsed.data.materials);
   }
   const localPort: AgentSessionPort = { ...runtime, conversation: projection.conversation,
     async initialize(input) {
@@ -55,7 +59,7 @@ export function createSessionRuntimeHost(options: SessionRuntimeHostOptions) {
     },
     async submit(identity, input) {
       const session = await saved(identity, input.sessionId, true);
-      validateInputContext(session, input.context);
+      await validateInputContext(session, input.context);
       return runtime.submit(identity, input);
     },
     async answerQuestion(identity, sessionId, response) {
@@ -72,7 +76,7 @@ export function createSessionRuntimeHost(options: SessionRuntimeHostOptions) {
     },
     async inputControl(identity, sessionId, inputId, control) {
       const session = await saved(identity, sessionId, true);
-      if (control.operation === 'edit' && control.context !== undefined) validateInputContext(session, control.context);
+      if (control.operation === 'edit' && control.context !== undefined) await validateInputContext(session, control.context);
       return runtime.inputControl(identity, sessionId, inputId, control);
     },
     async registerNotification(identity, sessionId, originTurnId, fact) {

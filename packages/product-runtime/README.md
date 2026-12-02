@@ -156,3 +156,15 @@ node scripts/probe-recovery.mjs --help
 ```
 
 独立原生验收使用实际产品包与仓库外新 root，完整命令与证据见 #145 维护验收。普通回归、独立分发恢复、浏览器和教学结果分别记录，未执行不算通过。
+
+### 教师任务查询、附件与任务设计
+
+- `read_course_task` 通过 `mode: list / search / detail` 读取当前课程。列表和搜索使用 `pageOffset`、`limit` 及返回的 `nextOffset`。旧任务名与固定版本调用继续可用。`read_design_material` 使用 `list` 列公开材料，使用 `detail` 加 `materialId` 读取 UTF-8 正文。PDF、Word 和 PowerPoint 作为学生可见原件发布，正文工具对这类材料返回 `unsupported-format`。
+- 教师消息沿用会话 `materials`、`pdf` 和 `models/images` 上传。页面接入草稿和附件时使用共用契约 `teacherCourseChatInputContextSchema`，发送时附带 `context.materials`、`context.messageImages`。文本引用固定版本与 SHA256，PDF 引用固定文件摘要。资料工具只读取本条消息授权的固定附件。学生可见资料由任务设计页单独提交。
+- 教师 Agent 在学校侧同时校验 `course.manage` 和 `teacher-chat.json` 中按学校、教师和课程配置的 `grants`。连接学校使用 `POST /api/learning/manage/course-catalog` 和 `{ "scope": "teacher-agent" }` 查询获准课程。普通课程管理目录继续使用空请求体。
+- 教师页面用 `POST /api/learning/teacher-task-design` 提交 `{ courseId, command }`，沿用教师会话请求标头。`command.action` 支持 `list`、`release`、`create`、`read`、`save`、`uploadMaterial`、`proposal`、`adopt`、`conflicts`、`recordConflict`、`resolveConflict`、`preview`、`confirm`、`result` 和 `publication`。修改命令附稳定 `requestId`，涉及草稿修订的命令附 `draftId` 和 `revision`。`uploadMaterial` 另收 `title` 和 `contentBase64`，返回供 `save.fields.publicMaterials` 引用的原件信息，单份最多 8 MiB。
+- 草稿页发问附 `context.teacherTarget: { kind: 'draft', draftId, revision }`。`create_design_proposal` 返回待审阅的 `proposalId`，页面 `adopt` 时提交选中的字段。学校可核验的附件才能成为正式出处。连接学校时设备私有附件可用于会话讨论，作为提案或冲突出处提交时返回 `forbidden`。预览返回 `previewId`、确认用 `requestId`、候选发布版本、公开材料、组件准备和阻断。确认用预览 ID 与原请求 ID，结果不明时用 `result` 查询原回执，刷新后可用 `publication` 找回原预览。旧修订返回 `conflict`，越权或缺失返回 `forbidden` 或 `missing`。已发布草稿退出 `list`，仍可按固定修订读取历史。
+- 页面在消息获接收回执后清理本次已发送的待发送附件，发送失败保留选择供重试。草稿编辑需保护离页或版本冲突时的未保存输入，正式状态以服务回执为准。
+- 新任务可选择本课一个固定发布版本来复用组件与公开资源。课程服务重新核对组件登记和发布条件。
+
+联调前可通过现有技能设置导入 [项目式备课 V3](../../skills/project-lesson-design/SKILL.md)。一条消息选用一个固定版本。

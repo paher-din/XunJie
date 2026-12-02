@@ -16,6 +16,11 @@ export class LearningReadCache {
     return entry?.value as Value | undefined
   }
 
+  /** Forget a confirmed value after a write that the next read must see as new. */
+  drop(space: string, path: string) {
+    this.entries.delete(JSON.stringify([space, path]))
+  }
+
   set<Value>(space: string, path: string, value: Value) {
     const key = JSON.stringify([space, path])
     const entry = this.entries.get(key) ?? { updatedAt: 0, revision: 0 }

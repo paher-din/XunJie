@@ -84,7 +84,9 @@ async function fixture(additionalWorks?: (activity: LearningActivity, workspace:
     submit: vi.fn(async input => {
       posts.push(structuredClone(input))
       if (offline || failPost) throw new Error('offline')
-      const receipt = await receiptFor(input); submissions.set(input.requestId, { ...receipt, ...structuredClone(input) })
+      const receipt = await receiptFor(input)
+      const { works, artifacts, evidence } = structuredClone(input)
+      submissions.set(input.requestId, { ...receipt, works, artifacts, evidence })
       if (drop) throw new Error('response lost')
       return receipt
     }),
@@ -139,7 +141,8 @@ it('fixes current works before confirmation, excludes private sources by default
   await click('确认提交')
   await waitFor(() => expect(document.body.textContent).toContain('学校已接收。'))
   expect(f.posts).toHaveLength(1); expect(f.posts[0].works[0].value).toBe(f.file.value)
-  expect(Object.keys(f.posts[0]).sort()).toEqual(['artifacts', 'evidence', 'requestId', 'works'])
+  expect(Object.keys(f.posts[0]).sort()).toEqual(['artifacts', 'evidence', 'releaseId', 'requestId', 'works'])
+  expect(f.posts[0].releaseId).toBe(f.activity.course!.releaseId)
   expect(f.posts[0].artifacts).toEqual([]); expect(f.posts[0].evidence).toEqual([])
   await click('查看提交内容')
   expect(document.querySelector('[aria-label="已提交作品（只读）"]')?.textContent).toContain(f.file.value)
@@ -160,7 +163,9 @@ it('recovers a lost POST response by querying its original receipt without creat
 it('uses cached accepted receipt, list and original payload while the school is offline without another POST', async () => {
   const f = await fixture(); f.failPost(true); await mount(f.props); await click('提交作品'); await click('确认提交')
   await waitFor(() => expect(document.body.textContent).toContain('学校尚未确认接收。'))
-  const original = structuredClone(f.posts[0]), receipt = await f.receiptFor(original), payload = { ...receipt, ...original }
+  const original = structuredClone(f.posts[0]), receipt = await f.receiptFor(original)
+  const { works, artifacts, evidence } = original
+  const payload = { ...receipt, works, artifacts, evidence }
   // Fake transport models the runtime's persistent school-read cache; IndexedDB remains real.
   f.offline(true)
   vi.mocked(f.transport.receipt).mockResolvedValue(structuredClone(receipt))
@@ -386,7 +391,8 @@ it('can query an existing school receipt after the activity closes, without rese
   await mount({ ...f.props, activity: { ...f.activity, status: 'closed' } })
   await waitFor(() => expect(button('核对提交').disabled).toBe(false))
   expect(f.posts).toHaveLength(1)
-  f.submissions.set(original.requestId, { ...await f.receiptFor(original), ...original })
+  const { works, artifacts, evidence } = original
+  f.submissions.set(original.requestId, { ...await f.receiptFor(original), works, artifacts, evidence })
   await click('核对提交'); await click('核对并重试原提交')
   await waitFor(() => expect(document.body.textContent).toContain('学校已接收。'))
   expect(f.posts).toHaveLength(1)

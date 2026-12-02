@@ -20,6 +20,13 @@ let server: Selection, loseReceipt: boolean, holdReceipt: Promise<void> | undefi
 let requests: { path: string; body: any }[], receipts: Map<string, Selection>
 const response = (value: unknown) => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } })
 const settle = () => new Promise(resolve => setTimeout(resolve, 0))
+async function waitFor(check: () => boolean, message: string) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (check()) return
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
+  }
+  throw new Error(message)
+}
 function Harness({ subject = identity }: { subject?: SpaceIdentity }) {
   controller = useModelSelection(subject, 'personal', 'test')
   return <><Toaster /><ProductAgent identity={subject} spaceKey="personal" namespace="test"
@@ -28,8 +35,12 @@ function Harness({ subject = identity }: { subject?: SpaceIdentity }) {
 }
 const render = async (subject = identity) => act(async () => { root.render(<Harness subject={subject} />); await settle() })
 async function choose(index: number) {
-  await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="切换模型"]')!.click(); await settle() })
-  await act(async () => { document.querySelectorAll<HTMLElement>('.prompt-model-menu [role="menuitemradio"]')[index]!.click(); await settle() })
+  const trigger = () => host.querySelector<HTMLButtonElement>('[aria-label="切换模型"]')!
+  await waitFor(() => !trigger().disabled, 'Model picker did not become enabled')
+  await act(async () => { trigger().click(); await settle() })
+  const items = () => document.querySelectorAll<HTMLElement>('.prompt-model-menu [role="menuitemradio"]')
+  await waitFor(() => items().length > index, 'Model menu did not open')
+  await act(async () => { items()[index]!.click(); await settle() })
   await act(async () => { await settle() })
 }
 beforeEach(async () => {

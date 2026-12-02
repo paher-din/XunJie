@@ -9,8 +9,8 @@ const id = n => `19200000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const componentVersion = 4;
 // A new machine-enforced help policy is a new immutable course publication.
 const componentRequestId = id(184);
-const courseRequestId = id(304);
-const courseReleaseId = id(306);
+const courseRequestId = id(307);
+const courseReleaseId = id(308);
 // Machine rules live in the course release; the component stays byte-identical to v4.
 const resourceId = n => id(componentVersion * 100 + n);
 const runBudgets={compileTimeoutMs:30000,simulateTimeoutMs:5000,jobTimeoutMs:40000,memoryMiB:256,inputBytes:1048576,
@@ -92,11 +92,19 @@ export async function aluCoursePackage() {
     capabilities:['workspace.read','workspace.change','execution.submit'],resources:{browser:{features:['worker','webassembly','sandboxed-frame']},native:null},
     locations:['browser'],remote:null};
   executionPlan.planDigest=hash(JSON.stringify(courseExecutionPlanBasis(executionPlan)));
+  const taskContent = '设计一个支持五种组合运算的 4 位 ALU。编写 SystemVerilog，在虚拟板上观察输出，并用仿真检查实现。';
+  const checklist = [
+    '补全 alu.sv 中的五种运算并编译通过。',
+    '在虚拟板上改变输入，核对运算选择和进位边界的 F、Cout。',
+    '运行 4096 组输入检查，根据结果定位并修正问题。',
+    '记录一条边界用例和一条能区分两种运算的用例，解释你的预测与观察。',
+  ].map((text, index) => ({ itemId: id(309 + index), text }));
   return {formatVersion:1,requestId:courseRequestId,course:{courseId:id(71),name:'数字逻辑与部件设计'},task:{taskId:id(72),title:'设计并验证 4 位 ALU',
     summary:'公开五种操作，编辑 SystemVerilog，用虚拟板自由观察并运行完整的 4096 组真实行为检查。'},
     release:{releaseId:courseReleaseId,helpPolicy:{version:1,questions:'allowed',scope:'course',
       predictionGate:{formatVersion:1,hideResultsBeforePrediction:true},
-      note:'只解释，不修改学生 SystemVerilog，不自写测试代码，不应用补丁或提供整份可提交答案。Agent 验证与学生预测分开保留，不据验证推断掌握或教师接收。提交预测前只说明执行状态。'},objectives:['理解运算选择、固定位宽与进位','使用真实观察检验自己的实现','用完整输入域发现遗漏赋值和未知输出','用一条边界用例和一条操作区别用例说明自己的选择与观察'],
+      note:'只解释，不修改学生 SystemVerilog，不自写测试代码，不应用补丁或提供整份可提交答案。Agent 验证与学生预测分开保留，不据验证推断掌握或教师接收。提交预测前只说明执行状态。'},taskContent,checklist,
+      objectives:checklist.map(item => item.text),
       requirements:'编辑 alu.sv，实现公开的五种组合 ALU 操作。点击运行启用当时的作品；之后在虚拟板上改变 A/B/M/S/Cin 观察真实 F/Cout，或对已启用作品运行全部 4096 组输入检查。允许内置加法，保留组合必须归零。完整行为表、映射、采样与检查说明位于 ALU 实验的「公开行为与采样规则」，按需补学资料位于学习索引。Agent 只解释，不修改学生代码。',
       materials,starterWorks:[{workId:resourceId(74),title:'alu.sv',description:'仅含端口与 TODO 的学生骨架',materialId:resourceId(61)}],
       capabilities:[{kind:'component',objectId:component.manifest.componentId,version:component.manifest.version}],

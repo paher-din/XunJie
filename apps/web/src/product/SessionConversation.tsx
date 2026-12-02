@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import type { AgentConversation } from '@xunjie/contracts/agent-service'
+import type { ModelMessageImage } from '@xunjie/contracts/model-connections'
 import { AgentMessage, UserMessage, MessageTaskCard, AgentTrace, AgentThinking, AgentSkillRead, WaitTail } from '@xunjie/ui/chat'
 import { Button } from '@xunjie/ui/foundation'
 import { workspaceCard } from './agent-sessions'
@@ -12,8 +13,9 @@ import { orderedAgentTrace } from './trace-order'
 import { AgentQuestionRecord } from './SessionQuestion'
 import { MessageCitations, type CitationRecord } from '@xunjie/ui/chat'
 
-export function SessionConversation({ controller, readOnly = false, onOpenWorkspace, onWorkspaceCreated, renderTool, onOpenCitation, pendingMessages }: {
+export function SessionConversation({ controller, readOnly = false, onOpenWorkspace, onWorkspaceCreated, renderTool, renderReplyTools, onOpenCitation, pendingMessages }: {
   renderTool?: (tool: AgentConversation['tools'][number]) => ReactNode
+  renderReplyTools?: (tools: AgentConversation['tools']) => ReactNode
   controller: AgentSessionController; readOnly?: boolean; onOpenWorkspace?: (activityId: string) => void; onWorkspaceCreated?: () => void
   onOpenCitation?: (citation: CitationRecord) => void | Promise<void>
   pendingMessages?: ReactNode
@@ -32,9 +34,25 @@ export function SessionConversation({ controller, readOnly = false, onOpenWorksp
   const inputs = new Map(conversation.inputs.map(input => [input.inputId, input]))
   const latestInputs = new Map<string, string>()
   for (const input of conversation.inputs) if (input.state !== 'removed') latestInputs.set(input.turnId, input.inputId)
-  const messages = conversation.messages.filter(message => !message.inputId || inputs.get(message.inputId)?.state !== 'removed')
+  const messages = conversation.messages.filter(message => message.role === 'assistant' ||
+    !message.inputId || inputs.get(message.inputId)?.state !== 'removed')
   const lastAssistants = new Map<string, string>()
   for (const message of messages) if (message.role === 'assistant') lastAssistants.set(message.turnId, message.messageId)
+  const replyTools = new Map<string, AgentConversation['tools']>()
+  if (renderReplyTools) {
+    const assistants = messages.filter(message => message.role === 'assistant')
+    for (const tool of conversation.tools) {
+      const replies = assistants.filter(message => message.turnId === tool.turnId &&
+        (!tool.inputId || !message.inputId || tool.inputId === message.inputId))
+      const match = replies.filter(message => message.stepId === tool.stepId).at(-1) ??
+        (tool.createdAt ? replies.find(message => tool.createdAt && message.createdAt >= tool.createdAt) : replies.at(-1))
+      if (match) {
+        const tools = replyTools.get(match.messageId) ?? []
+        tools.push(tool)
+        replyTools.set(match.messageId, tools)
+      }
+    }
+  }
   const renderedCards = new Set<string>()
   // Citations belong to the exact assistant response that produced them. Fall back to the
   // message's Step only for older projections that predate attempt identity.
@@ -64,13 +82,13 @@ export function SessionConversation({ controller, readOnly = false, onOpenWorksp
       if (input?.state === 'removed') return null
       const lastAssistant = lastAssistants.get(message.turnId) === message.messageId
       const messageCitations = citationsFor(message)
-      return <div key={message.messageId} data-message-id={message.messageId} data-turn-id={message.turnId} data-state={message.state}>
+      return <div key={message.messageId} className={initial.current?.messages.has(message.messageId) ? 'message-history' : undefined} data-message-id={message.messageId} data-turn-id={message.turnId} data-state={message.state}>
         {message.role === 'user' ? <>
           {input ? <SessionUserMessage input={input} at={message.editedAt ?? message.createdAt} controller={controller} readOnly={readOnly} />
             : <UserMessage text={message.text} at={message.editedAt ?? message.createdAt} busy={busy || readOnly} />}
           {(!input || latestInputs.get(message.turnId) === input.inputId)
             && <SessionTrace controller={controller} runId={message.turnId} inputId={input?.inputId} renderTool={renderTool} />}
-        </> : <>{!messages.some(item => item.turnId === message.turnId && item.role === 'user') && messages.find(item => item.turnId === message.turnId && item.role === 'assistant')?.messageId === message.messageId && <SessionTrace controller={controller} runId={message.turnId} renderTool={renderTool} />}<AgentMessage reveal={!initial.current?.messages.has(message.messageId)} message={{ role: 'agent', text: message.text, at: message.createdAt, phase: message.state }} markdownVariant="astryx" showStopActions={false}>{lastAssistant ? cards(message.turnId) : null}{messageCitations.length ? <MessageCitations citations={messageCitations} onOpen={onOpenCitation} /> : null}</AgentMessage></>}
+        </> : <>{!messages.some(item => item.turnId === message.turnId && item.role === 'user') && messages.find(item => item.turnId === message.turnId && item.role === 'assistant')?.messageId === message.messageId && <SessionTrace controller={controller} runId={message.turnId} renderTool={renderTool} />}<AgentMessage reveal={!initial.current?.messages.has(message.messageId)} message={{ role: 'agent', text: message.text, at: message.createdAt, phase: message.state }} markdownVariant="astryx" showStopActions={false}>{lastAssistant ? cards(message.turnId) : null}{renderReplyTools?.(replyTools.get(message.messageId) ?? [])}{messageCitations.length ? <MessageCitations citations={messageCitations} onOpen={onOpenCitation} /> : null}</AgentMessage></>}
       </div>
     })}
     {conversation.turns.filter(run => !messages.some(message => message.turnId === run.turnId))
@@ -82,6 +100,17 @@ export function SessionConversation({ controller, readOnly = false, onOpenWorksp
 }
 function DraftProtectionFeedback({ error, retry }: { error: string; retry: () => Promise<void> }) {
   return error ? <p role="alert" className="learning-error">{error} <button type="button" onClick={() => void retry().catch(() => {})}>重试保留输入</button></p> : null
+}
+export function ConversationUserMessage({ scope, imageReferences = [], ...message }: Omit<ComponentProps<typeof UserMessage>, 'images' | 'unavailableImages'> & {
+  scope: string; imageReferences?: readonly ModelMessageImage[]
+}) {
+  const previews = useAgentImagePreviews(scope, imageReferences)
+  const images = imageReferences.flatMap(image => {
+    const dataUrl = previews[image.imageId]
+    return dataUrl ? [{ name: image.name, dataUrl }] : []
+  })
+  const unavailableImages = imageReferences.filter(image => !previews[image.imageId]).map(image => image.name)
+  return <UserMessage {...message} images={images} unavailableImages={unavailableImages} />
 }
 function SessionUserMessage({ input, at, controller, readOnly }: { input: AgentConversation['inputs'][number]; at: string; controller: AgentSessionController; readOnly: boolean }) {
   const draft = useSessionDraft(controller.client.scope, controller.sessionId, 'input:' + input.inputId,
@@ -104,17 +133,14 @@ function SessionUserMessage({ input, at, controller, readOnly }: { input: AgentC
     } catch (cause) { setError(cause instanceof Error ? cause.message : '停止尚未确认。'); throw cause }
     finally { setStopping(false) }
   }
-  const previews = useAgentImagePreviews(controller.client.scope, input.images ?? [])
-  const images = (input.images ?? []).flatMap(image => previews[image.imageId] ? [{ name: image.name, dataUrl: previews[image.imageId]! }] : [])
-  const missing = (input.images ?? []).filter(image => !previews[image.imageId])
-  return <><UserMessage text={input.text} at={at} images={images} busy={controller.busy || stopping || !draft.ready}
+  return <><ConversationUserMessage scope={controller.client.scope} text={input.text} at={at}
+    imageReferences={input.images} attachmentNames={input.attachmentNames} busy={controller.busy || stopping || !draft.ready}
     editDraft={draft.value} onRequestEdit={stopForEdit} onEditDraftChange={value => {
       void draft.change({ ...value, expectedVersion: value.editing && !draft.value.editing ? input.version : draft.value.expectedVersion }).catch(() => {})
     }} onEdit={editable ? async text => {
       await draft.protect()
       await controller.inputControl(input.inputId, draft.value.expectedVersion, 'edit', { text })
     } : undefined} />
-    {missing.length > 0 && <p className="wr-hint" aria-label="图片附件">{missing.map(image => image.name).join('、')}</p>}
     {error && <p role="alert" className="learning-error">{error}</p>}
     <DraftProtectionFeedback error={draft.error} retry={draft.protect} /></>
 }
@@ -131,6 +157,34 @@ function SessionTrace({ controller, runId, inputId, renderTool }: { controller: 
     && questionsByTool.get(item.toolCallId)?.state !== 'pending')
   const ordered = orderedAgentTrace(thinking, tools)
   const active = (!inputId || lastInput?.inputId === inputId) && !!run && run.state === 'active'
+  /* 「已执行」口径：本轮开始 → 结束；还没结束时每秒走一格，行宽按秒位补零不跳 */
+  const [tick, setTick] = useState(() => Date.now())
+  useEffect(() => {
+    if (!active) return
+    const timer = setInterval(() => setTick(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [active])
+  const startedAt = run ? Date.parse(run.createdAt) : NaN
+  const endedAt = run?.completedAt ? Date.parse(run.completedAt) : null
+  const durationMs = Number.isFinite(startedAt) ? Math.max(0, (endedAt ?? tick) - startedAt) : undefined
+  /* 「思考」口径：数据层的 completedAt（同一 Step 的工具派发 / 回答落地 / 回合结束）优先；
+     旧会话没有这个字段时退回下一条记录出现的时间；仍在思考时每秒走一格 */
+  const answeredAt = conversation.messages
+    .filter(message => message.turnId === runId && message.role === 'assistant' && (!inputId || !message.inputId || message.inputId === inputId))
+    .map(message => Date.parse(message.createdAt)).filter(Number.isFinite).sort((left, right) => left - right)
+  const thinkingDuration = (index: number) => {
+    const entry = ordered[index]
+    if (entry.kind !== 'thinking') return undefined
+    const start = Date.parse(entry.item.createdAt)
+    if (!Number.isFinite(start)) return undefined
+    const settled = entry.item.completedAt ? Date.parse(entry.item.completedAt) : NaN
+    if (Number.isFinite(settled)) return Math.max(0, settled - start)
+    const next = ordered[index + 1] ? Date.parse(ordered[index + 1].item.createdAt ?? '') : NaN
+    const end = entry.item.active && !endedAt ? tick
+      : Number.isFinite(next) ? next
+        : answeredAt.find(at => at >= start) ?? endedAt ?? tick
+    return Math.max(0, end - start)
+  }
   const waitingForReply = active && !thinking.length && !tools.length
     && !conversation.questions.some(question => question.turnId === runId && question.state === 'pending')
     && !conversation.messages.some(message => message.turnId === runId && message.role === 'assistant'
@@ -144,9 +198,9 @@ function SessionTrace({ controller, runId, inputId, renderTool }: { controller: 
       : '这次回答未能完成，原问题和内容已保留，可以稍后继续。' : ''
   if (waitingForReply) return <div className="turn-status workspace-waiting"><WaitTail /></div>
   if (!thinking.length && !tools.length) return failure ? <p role="status" className="learning-error">{failure}</p> : null
-  return <><AgentTrace grouped active={active} label="思考与执行" aria-label="思考与执行记录" data-turn-id={runId}>
-    {ordered.map(entry => {
-      if (entry.kind === 'thinking') return <AgentThinking key={entry.item.messageId} text={entry.item.text} active={entry.item.active} />
+  return <><AgentTrace grouped active={active} label="思考与执行" durationMs={durationMs} aria-label="思考与执行记录" data-turn-id={runId}>
+    {ordered.map((entry, index) => {
+      if (entry.kind === 'thinking') return <AgentThinking key={entry.item.messageId} text={entry.item.text} active={entry.item.active} durationMs={thinkingDuration(index)} />
       const question = questionsByTool.get(entry.item.toolCallId)
       return <div key={entry.item.toolCallId}>{question ? <AgentQuestionRecord question={question} />
         : entry.item.skill && entry.item.skill.path === 'SKILL.md' ? <AgentSkillRead document={entry.item.skill} />

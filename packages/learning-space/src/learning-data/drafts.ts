@@ -1,7 +1,7 @@
 import { activitySchema } from '@xunjie/contracts/learning-data';
 import { actionInputSchema } from '@xunjie/contracts/action-intents';
 import { verifySemanticReference } from './semantic-references.js';
-import { verifyPdfReference } from './pdf-materials.js';
+import { pdfOriginalResource, verifyPdfReference } from './pdf-materials.js';
 import { personalMaterialResourceId, verifyPersonalMaterialReference } from './personal-materials.js';
 import { validateComponentFiles } from './component-state.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -245,7 +245,7 @@ export function createQuestionDrafts(storage: OwnedStorage, options: {
           await tx.reference(`question-reference/${draftId}/${revisionId}/${reference.referenceId}`, reference.source.contentId);
         if (reference.source.kind === 'pdf') {
           await tx.reference(`question-reference/${draftId}/${revisionId}/${reference.referenceId}`, reference.source.readingId);
-          await tx.reference(`question-reference/${draftId}/${revisionId}/${reference.referenceId}/original`, reference.source.documentId);
+          await tx.reference(`question-reference/${draftId}/${revisionId}/${reference.referenceId}/original`, await pdfOriginalResource(tx.query, reference.source.documentId));
         }
         if (reference.source.kind === 'personal-material') {
           await tx.reference(`question-reference/${draftId}/${revisionId}/${reference.referenceId}`,
@@ -318,11 +318,12 @@ async function validateSemanticRevision(storage: OwnedStorage, activityId: strin
       const source = reference.source;
       await verifyPdfReference(storage, activityId, reference);
       if (reference.copyDigest !== copyDigest(reference.copy)) return fail('corrupt');
+      const originalId = await pdfOriginalResource(storage.read, source.documentId);
       const { rows: pins } = await storage.read('SELECT reference_id,resource_id FROM _storage_references WHERE reference_id=$1 OR reference_id=$2',
         [`question-reference/${draft.draftId}/${draft.revisionId}/${reference.referenceId}`,
           `question-reference/${draft.draftId}/${draft.revisionId}/${reference.referenceId}/original`]);
       if (pins.length !== 2 || !pins.some(pin => pin.resource_id === source.readingId)
-        || !pins.some(pin => pin.resource_id === source.documentId)) return fail('corrupt');
+        || !pins.some(pin => pin.resource_id === originalId)) return fail('corrupt');
       continue;
     }
     if (reference.source.kind === 'personal-material') {
