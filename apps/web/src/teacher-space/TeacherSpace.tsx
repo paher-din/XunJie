@@ -875,6 +875,10 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
   const [sendPhase, setSendPhase] = useState<ReviewSendPhase>('idle')
   const [sendReset, setSendReset] = useState(0)
   const detailRef = useRef<HTMLElement>(null)
+  const rowHandoff = useRef<{ id: string; avatar: DOMRect } | null>(null)
+  const navStep = useRef(0)
+  const flipRows = useRef<Map<string, DOMRect> | null>(null)
+  const [flipTick, setFlipTick] = useState(0)
   const feedbackRef = useRef<HTMLTextAreaElement>(null)
   const pendingSend = useRef<ReviewSendRecord | null>(null)
   const sendTimer = useRef<number | null>(null)
@@ -949,9 +953,134 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
     }, 0)
   }
   // 换到另一份提交时从详情顶部开始读，不沿用上一份的阅读位置。
-  useEffect(() => {
+  // 放在 layout 阶段：先归零再让浏览器画新内容，不会先闪一下旧滚动位。
+  useLayoutEffect(() => {
     if (detailRef.current) detailRef.current.scrollTop = 0
   }, [selected?.submissionId])
+  // 审阅行 → 详情：头像从行里那张飞过去，正文等它落位后再进来。
+  useLayoutEffect(() => {
+    const root = detailRef.current
+    const step = navStep.current
+    navStep.current = 0
+    if (!root) return
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false
+    const handoff = rowHandoff.current
+    if (!handoff || handoff.id !== selected?.submissionId) {
+      rowHandoff.current = null
+      // 上一份/下一份：头像不动，正文沿翻页方向 ±6px 入场。
+      if (!step || reduced) return
+      const parts = root.querySelectorAll<HTMLElement>('.t-facts, .t-submission-content')
+      const dir = step > 0 ? 6 : -6
+      parts.forEach(part => {
+        part.style.transition = 'none'
+        part.style.opacity = '0'
+        part.style.transform = `translateX(${dir}px)`
+      })
+      const raf = window.requestAnimationFrame(() => {
+        parts.forEach(part => {
+          part.style.transition = 'opacity 150ms var(--ease-s) 40ms, transform 150ms var(--ease-s) 40ms'
+          part.style.opacity = '1'
+          part.style.transform = ''
+        })
+      })
+      const cleanup = window.setTimeout(() => {
+        parts.forEach(part => {
+          part.style.transition = ''
+          part.style.opacity = ''
+          part.style.transform = ''
+        })
+      }, 240)
+      return () => { window.cancelAnimationFrame(raf); window.clearTimeout(cleanup) }
+    }
+    rowHandoff.current = null
+    const avatar = root.querySelector<HTMLElement>('.t-detail-avatar')
+    if (!avatar || reduced) return
+    root.classList.add('is-handoff')
+    const list = document.querySelector<HTMLElement>('.t-review-list')
+    list?.classList.add('is-handoff')
+    const timer = window.setTimeout(() => {
+      root.classList.remove('is-handoff')
+      list?.classList.remove('is-handoff')
+    }, 620)
+    const to = avatar.getBoundingClientRect()
+    if (!to.width || !to.height) return () => {
+      window.clearTimeout(timer)
+      root.classList.remove('is-handoff')
+      list?.classList.remove('is-handoff')
+    }
+    const scale = handoff.avatar.width / to.width
+    const dx = handoff.avatar.left - to.left
+    const dy = handoff.avatar.top - to.top
+    const heading = root.querySelector<HTMLElement>('.t-detail-heading')
+    avatar.style.transition = 'none'
+    avatar.style.transformOrigin = 'top left'
+    avatar.style.transform = `translate(${dx}px, ${dy}px) scale(${scale})`
+    if (heading) {
+      heading.style.transition = 'none'
+      heading.style.opacity = '0'
+      heading.style.transform = 'translateX(-6px)'
+    }
+    const raf = window.requestAnimationFrame(() => {
+      avatar.style.transition = 'transform 240ms var(--ease-s)'
+      avatar.style.transform = ''
+      if (heading) {
+        heading.style.transition = 'opacity 240ms var(--ease-s), transform 240ms var(--ease-s)'
+        heading.style.opacity = '1'
+        heading.style.transform = ''
+      }
+    })
+    const cleanup = window.setTimeout(() => {
+      avatar.style.transition = ''
+      avatar.style.transformOrigin = ''
+      avatar.style.transform = ''
+      if (heading) {
+        heading.style.transition = ''
+        heading.style.opacity = ''
+        heading.style.transform = ''
+      }
+    }, 300)
+    return () => {
+      window.clearTimeout(timer)
+      window.clearTimeout(cleanup)
+      window.cancelAnimationFrame(raf)
+      root.classList.remove('is-handoff')
+      list?.classList.remove('is-handoff')
+    }
+  }, [selected?.submissionId])
+
+  // 行换组前先记旧位置；换完用 FLIP 从旧位置走回去，跨组不瞬移。
+  const snapshotRows = () => {
+    const rects = new Map<string, DOMRect>()
+    document.querySelectorAll<HTMLElement>('.t-submission-row[data-submission-id]').forEach(row => {
+      const id = row.dataset.submissionId
+      if (id) rects.set(id, row.getBoundingClientRect())
+    })
+    flipRows.current = rects
+    setFlipTick(tick => tick + 1)
+  }
+  useLayoutEffect(() => {
+    const before = flipRows.current
+    if (!before) return
+    flipRows.current = null
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return
+    document.querySelectorAll<HTMLElement>('.t-submission-row[data-submission-id]').forEach(row => {
+      const id = row.dataset.submissionId
+      const previous = id ? before.get(id) : null
+      if (!previous) return
+      const next = row.getBoundingClientRect()
+      const dx = previous.left - next.left
+      const dy = previous.top - next.top
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return
+      row.style.transition = 'none'
+      row.style.transform = `translate(${dx}px, ${dy}px)`
+      row.style.zIndex = '2'
+      window.requestAnimationFrame(() => {
+        row.style.transition = 'transform 350ms var(--ease-s)'
+        row.style.transform = ''
+        window.setTimeout(() => { row.style.transition = ''; row.style.zIndex = '' }, 380)
+      })
+    })
+  }, [flipTick])
   // 反馈框按内容长高，换行不出现原生拖拽手柄；超过上限后改为内部滚动。
   useLayoutEffect(() => {
     const field = feedbackRef.current
@@ -972,6 +1101,7 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
   const applySendRecord = (record: ReviewSendRecord, selectId: string | undefined, animate: boolean) => {
     pendingSend.current = null
     record.committed = true
+    if (animate) snapshotRows()
     if (detailRef.current) detailRef.current.scrollTop = 0
     onChange(record.updated)
     setSelectedId(selectId)
@@ -1032,6 +1162,7 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
     const record = pendingSend.current
     if (!record) return false
     cancelSendTimers()
+    snapshotRows()
     pendingSend.current = null
     record.committed = true
     if (detailRef.current) detailRef.current.scrollTop = 0
@@ -1071,7 +1202,9 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
   }
   const selectRelative = (step: number) => {
     const next = visible[selectedIndex + step]
-    if (next) selectSubmission(next.submissionId)
+    if (!next) return
+    navStep.current = step
+    selectSubmission(next.submissionId)
   }
   const save = (state: SubmissionState, intent: 'review' | 'revise' = 'review') => {
     if (!selected || !feedback.trim() || sendLocked) return
@@ -1087,6 +1220,7 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
     const isSend = primaryLabel !== '完成复核'
 
     if (!isSend) {
+      snapshotRows()
       if (detailRef.current) detailRef.current.scrollTop = 0
       onChange(next)
       setSelectedId(nextId)
@@ -1197,15 +1331,20 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
               {showGroupTitles && <div className="t-review-group">
                 <span className="t-review-group-dot" data-state={group.id} aria-hidden="true" />
                 <span>{group.label}</span>
-                <small>{group.items.length}</small>
+                <small key={group.items.length} className="t-review-group-count">{group.items.length}</small>
               </div>}
               {group.items.map(item => {
                 const hasDraft = (drafts[item.submissionId] ?? item.feedback) !== item.feedback
                 const queued = item.state === 'pending' || item.state === 'revised'
                 const taskTitle = taskTitles.get(item.taskId)
-                return <button key={item.submissionId} type="button"
+                return <button key={item.submissionId} type="button" data-submission-id={item.submissionId}
                   className={'t-submission-row' + (selected?.submissionId === item.submissionId ? ' on' : '')} aria-current={selected?.submissionId === item.submissionId ? 'true' : undefined}
-                  onClick={() => selectSubmission(item.submissionId)}>
+                  onClick={event => {
+                    const avatar = event.currentTarget.querySelector<HTMLElement>('.t-submission-avatar')
+                    if (avatar) rowHandoff.current = { id: item.submissionId, avatar: avatar.getBoundingClientRect() }
+                    navStep.current = 0
+                    selectSubmission(item.submissionId)
+                  }}>
                   <span className="t-submission-avatar" aria-hidden="true">{item.studentName.slice(0, 1)}</span>
                   <span className="t-submission-main">
                     <span className="t-submission-title">

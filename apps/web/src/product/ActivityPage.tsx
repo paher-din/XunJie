@@ -27,7 +27,7 @@ import { NativeSessionPanel } from './NativeSessionPanel'
 import { learningRequest, workspaceScope } from './learningTransport'
 import { ActivityPromptComposer } from './ActivityPromptComposer'
 import { ProductComposerDock } from './ProductPromptInput'
-import { SessionQuestionBox } from './SessionQuestion'
+import { SessionQuestionBox, useClosingQuestion } from './SessionQuestion'
 import type { ModelSelectionController } from './ModelSelection'
 import { waitForComposerComposition } from '../components/workspace/references/composer-view'
 import { PdfMaterials, PendingCoursePdfs, PersonalPdfLibrary, usePdfMaterials, type PdfOrigin } from './PdfMaterials'
@@ -225,6 +225,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, native
     } else void courseMaterials.open(materialId)
   }
   const pendingQuestion = agent?.conversation?.questions.find(question => question.state === 'pending')
+  const closingQuestion = useClosingQuestion(pendingQuestion)
   const waitText = typeof pendingQuestion?.presentation.question === 'string' ? pendingQuestion.presentation.question : 'Agent 有一个问题想与你确认。'
   const [focusQuestionId, setFocusQuestionId] = useState<string | null>(null)
   const questionBox = useRef<HTMLElement>(null)
@@ -590,7 +591,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, native
           <RuntimeTool compact key={binding.key} activity={activity} binding={binding} spaceKey={spaceKey} namespace={namespace} authorized={authorized}/>)}
           <ActivityWorkspace activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized} location={workLocation} /></>} />}
       <aside className="product-discussion" aria-label="问题与引用" inert={!references.open}
-        style={references.open ? undefined : { display: 'none' }}>
+        data-open={references.open ? 'true' : undefined}>
         <header className="product-discussion-header">
           <h2><Icon name="chat-round-dots" size={17} />与 Agent 对话</h2>
           <Button type="button" variant="outline" onClick={() => { references.setOpen(false); ask.current?.focus() }}>
@@ -608,9 +609,10 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, native
         </ChatViewport>
         <div className="product-discussion-input">
           <ProductComposerDock atBottom={conversationScroll.atBottom} onBackToBottom={conversationScroll.backToBottom}>
-            {agent && pendingQuestion && references.open
-              ? <SessionQuestionBox key={pendingQuestion.questionId + ':' + pendingQuestion.version} focusRef={questionBox}
-                question={pendingQuestion} controller={agent} readOnly={readOnly || !authorized || activity.status !== 'open'} />
+            {agent && closingQuestion && references.open
+              ? <SessionQuestionBox key={closingQuestion.value.questionId + ':' + closingQuestion.value.version} focusRef={questionBox}
+                closing={closingQuestion.closing}
+                question={closingQuestion.value} controller={agent} readOnly={readOnly || !authorized || activity.status !== 'open'} />
               : <ActivityPromptComposer activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized}
                 selection={selection} onModels={onModels} active={conversationActive}
                 sending={sending} closeFocusRef={ask} onSend={conversationScroll.backToBottom} />}

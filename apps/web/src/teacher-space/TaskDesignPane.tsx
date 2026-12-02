@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Button, SelectField } from '@xunjie/ui/foundation'
 import { Toggle } from '@xunjie/ui/settings'
@@ -8,6 +8,7 @@ import type { SessionSubject } from '../product/agent-sessions'
 import type { TeacherAgentSeed } from '../product/ProductAgent'
 import { Icon } from '../icons'
 import { latestReleaseOf, type TeacherCourse, type TeacherRelease, type TeacherTask } from './data'
+import { readSurface, runSurfaceMorph, type SurfaceHandoff } from './morph'
 import { TaskDesignClient, designError, emptyDraftFields, normalizeDraft, teacherDesignFieldsSignature,
   type TaskDraft, type TeacherDraftFields, type ReleaseSettings, type ReleasePreview, type Publication, type RosterStudent,
   type ReleaseDesignResult, type ReleaseVersion, type DraftPublicationState } from './task-design'
@@ -118,9 +119,21 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
   // 详情态主卡没有滚动量（滚动交给正文），进出详情时把列表的阅读位置接住：
   // 进详情先记下主卡滚到哪儿，回列表再放回去，长列表不用从头重找。
   const listScroll = useRef(0)
+  const designHandoff = useRef<SurfaceHandoff | null>(null)
+  const backHandoff = useRef<{ id: string; surface: SurfaceHandoff } | null>(null)
+  const morphCleanup = useRef<(() => void) | null>(null)
+  const backToList = () => {
+    const el = document.querySelector<HTMLElement>('.t-designer')
+    if (openId && el) {
+      const surface = readSurface(el, el.querySelector('.t-designer-title h2'))
+      if (surface) backHandoff.current = { id: openId, surface }
+    }
+    openDesign(null)
+  }
   const openDesign = (id: string | null) => {
     const main = () => document.querySelector<HTMLElement>('.main')
     if (id) listScroll.current = main()?.scrollTop ?? 0
+    else designHandoff.current = null
     onOpen(id)
     // 两帧：等列表重新排完版再落位，否则会被当次布局夹回 0。
     if (!id) requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -128,8 +141,9 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
       if (target) target.scrollTop = listScroll.current
     }))
   }
-  const start = async () => {
+  const start = async (origin?: DOMRect) => {
     if (active.current || readOnly) return
+    if (origin) designHandoff.current = { frame: origin, title: origin, titleFont: 15, titleText: '' }
     listGeneration.current += 1
     active.current = true; setBusy(true); setError(''); setNotice('')
     try {
@@ -138,14 +152,54 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
       storeDesign(subject, course.courseId, draft.draftId, { release: null, draft, versions: [] })
       setDrafts(items => [draft, ...(items ?? []).filter(item => item.draftId !== draft.draftId)])
       openDesign(draft.draftId)
-    } catch (reason) { setError(designError(reason)) }
+    } catch (reason) { designHandoff.current = null; setError(designError(reason)) }
     finally { active.current = false; setBusy(false) }
   }
   const design = openId ? (opened?.id === openId ? opened.design : peekDesign(subject, course.courseId, openId)?.value) : undefined
+  // 列表卡 → 编辑器：真实的卡不缩放，纸面与标题各走一条 350ms 轨道。
+  useLayoutEffect(() => {
+    if (!openId || !design) return
+    const handoff = designHandoff.current
+    if (!handoff) return
+    designHandoff.current = null
+    const el = document.querySelector<HTMLElement>('.t-designer')
+    if (!el) return
+    const surface = readSurface(el, el.querySelector('.t-designer-title h2'))
+    if (!surface) return
+    morphCleanup.current?.()
+    morphCleanup.current = runSurfaceMorph(handoff, surface, el)
+    el.classList.add('is-handoff')
+    const timer = window.setTimeout(() => el.classList.remove('is-handoff'), 620)
+    return () => {
+      window.clearTimeout(timer)
+      morphCleanup.current?.()
+      morphCleanup.current = null
+    }
+  }, [openId, design])
+  // 编辑器 → 卡片：同一对轨道反向走，卡片本体不参与缩放。
+  // 滚动位置在这一帧先落定，否则会先看到卡片在原位闪一下再被交接层盖住。
+  useLayoutEffect(() => {
+    if (openId) return
+    const handoff = backHandoff.current
+    if (!handoff) return
+    backHandoff.current = null
+    const main = document.querySelector<HTMLElement>('.main')
+    if (main) main.scrollTop = listScroll.current
+    const row = document.querySelector<HTMLElement>(`.t-project-row[data-task-id="${CSS.escape(handoff.id)}"]`)
+    if (!row) return
+    const surface = readSurface(row, row.querySelector('.t-project-title strong'))
+    if (!surface) return
+    morphCleanup.current?.()
+    morphCleanup.current = runSurfaceMorph(handoff.surface, surface, row)
+    return () => {
+      morphCleanup.current?.()
+      morphCleanup.current = null
+    }
+  }, [openId])
   const showListSkeleton = useDelayedFlag(drafts === null && !error)
   const showDetailSkeleton = useDelayedFlag(!!openId && !design && !error)
   if (openId && design && !showDetailSkeleton) return <DraftDesigner key={openId} client={client} course={course} initial={design}
-    readOnly={readOnly} onBack={() => openDesign(null)} onDiscuss={onDiscuss}
+    readOnly={readOnly} onBack={backToList} onDiscuss={onDiscuss}
     onSaved={draft => {
       onSaved?.()
       storeDesign(subject, course.courseId, openId, { ...design, draft })
@@ -210,7 +264,7 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
           <input aria-label="搜索任务" placeholder="搜索任务" value={query} onChange={event => setQuery(event.target.value)} />
           {query && <button type="button" aria-label="清空任务搜索" onClick={() => setQuery('')}><Icon name="close" size={13} /></button>}
         </div>
-        <Button type="button" variant="primary" disabled={busy || !!readOnly || drafts === null} onClick={() => void start()}><Icon name="add" size={15} />新建任务</Button>
+        <Button type="button" variant="primary" disabled={busy || !!readOnly || drafts === null} onClick={event => void start(event.currentTarget.getBoundingClientRect())}><Icon name="add" size={15} />新建任务</Button>
       </div>
     </div>
     {notice && <p role="status">{notice}</p>}
@@ -218,6 +272,7 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
     {drafts === null && !error && <span className="t-sr-only" role="status" aria-label="正在读取任务" />}
     {(visible.length > 0 || (drafts === null && !error)) && <div className="t-project-list">
       {visible.map(entry => <article key={entry.id}
+        data-task-id={entry.id}
         className={`t-project-row is-${entry.kind}${!entry.release && readOnly ? ' is-locked' : ''}`}
         onPointerEnter={() => warmDesign(entry.id)} onFocus={() => warmDesign(entry.id)}>
         <span className="t-project-watermark" aria-hidden="true">
@@ -237,7 +292,15 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
           <span className="t-project-row-arrow" aria-hidden="true"><Icon name="alt-arrow-right" size={16} /></span>
         </div>
         <button type="button" className="t-project-hit" disabled={!entry.release && !!readOnly}
-          aria-label={`${entry.kind === 'draft' ? '继续设计' : '打开任务'}：${entry.title}`} onClick={() => openDesign(entry.id)} />
+          aria-label={`${entry.kind === 'draft' ? '继续设计' : '打开任务'}：${entry.title}`}
+          onClick={event => {
+            const row = event.currentTarget.closest<HTMLElement>('.t-project-row')
+            if (row) {
+              const surface = readSurface(row, row.querySelector('.t-project-title strong'))
+              if (surface) designHandoff.current = surface
+            }
+            openDesign(entry.id)
+          }} />
       </article>)}
       {showListSkeleton && Array.from({ length: Math.max(1, 2 - visible.length) },
         (_, index) => <TaskListSkeletonCard key={'skeleton-' + index} />)}
@@ -245,8 +308,8 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
     {drafts !== null && !visible.length && <div className="t-projects-empty">
       <Icon name={entries.length ? 'folder-search' : 'checklist'} size={24} />
       <h3>{entries.length ? '没有匹配的任务' : '从第一份任务开始'}</h3>
-      <Button variant="outline" disabled={busy || !!readOnly} onClick={() => {
-        if (entries.length) { setFilter('all'); setQuery('') } else void start()
+      <Button variant="outline" disabled={busy || !!readOnly} onClick={event => {
+        if (entries.length) { setFilter('all'); setQuery('') } else void start(event.currentTarget.getBoundingClientRect())
       }}>{entries.length ? '清除筛选' : '新建任务'}</Button>
     </div>}
   </div>

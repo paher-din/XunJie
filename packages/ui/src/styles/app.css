@@ -9477,8 +9477,17 @@ button.st-check.checked:hover {
 .page-enter > .agent-layout > .agent-main > .chat-viewport {
   --enter-i: 0;
 }
+/* 切会话只换内容：输入框留在布局里，不跟着页面入场再上浮一次。
+   消息区淡入压到 150ms，先读到内容再看到容器。 */
 .page-enter > .agent-layout > .agent-main > .chat-composer {
-  --enter-i: 1;
+  animation: none;
+}
+.page-enter > .agent-layout > .agent-main > .chat-viewport {
+  animation: chat-view-fade 150ms var(--ease-s) backwards;
+}
+@keyframes chat-view-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 /* 历史消息整段到位：逐条重播会让回到旧会话读成「重新发出」；
    新消息的入场由 .chat-message 自己那条 enter 负责（流式新块不在此列） */

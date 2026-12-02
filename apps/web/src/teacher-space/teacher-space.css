@@ -7008,3 +7008,80 @@ small.t-pulse-counts {
   .t-library-line-edit { right: 38px; }
 }
 .t-library-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ── 审阅连续性：行 → 详情 ─────────────────────────────────────────────
+   头像用 FLIP 从行里飞到详情头（组件内测量），正文等 140ms 再淡入，
+   换人时不会一整棵树同时替换。 */
+.t-review-detail.is-handoff .t-facts,
+.t-review-detail.is-handoff .t-submission-content {
+  animation: t-review-part-in 150ms var(--ease-s) 140ms both;
+}
+
+/* 卡片 ↔ 编辑器的交接层：只走面与标题，不缩放真实内容。 */
+.t-morph-frame {
+  position: fixed;
+  z-index: 80;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 6%);
+  transform-origin: top left;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.t-morph-title {
+  position: fixed;
+  z-index: 81;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  transform-origin: top left;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+/* 行 → 详情交接期间，其余行退到 58%，视线只跟着被点的那一份。 */
+.t-review-list.is-handoff .t-submission-row {
+  opacity: .58;
+  transition: opacity 120ms var(--ease-s), background-color 120ms var(--ease-s), border-color 120ms var(--ease-s);
+}
+.t-review-list.is-handoff .t-submission-row.on { opacity: 1; }
+
+/* 分组计数换值时翻一下，行落位时数字不硬跳。 */
+.t-review-group-count {
+  display: inline-block;
+  animation: t-count-flip 240ms var(--ease-s);
+}
+
+@keyframes t-count-flip {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes t-review-part-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* 发送反馈：行先走，详情晚 120ms 到。 */
+.t-review-detail.is-send-entering {
+  animation-delay: 120ms;
+}
+
+/* 卡片长成编辑器：字段按 20ms 错峰进入，右侧发布区最后落位。 */
+.t-designer.is-handoff .t-designer-body > * {
+  animation: t-designer-field-in 150ms var(--ease-s) both;
+}
+.t-designer.is-handoff .t-designer-body > *:nth-child(1) { animation-delay: 120ms; }
+.t-designer.is-handoff .t-designer-body > *:nth-child(2) { animation-delay: 140ms; }
+.t-designer.is-handoff .t-designer-body > *:nth-child(3) { animation-delay: 160ms; }
+.t-designer.is-handoff .t-designer-body > *:nth-child(4) { animation-delay: 180ms; }
+.t-designer.is-handoff .t-designer-body > *:nth-child(5) { animation-delay: 200ms; }
+.t-designer.is-handoff .t-designer-body > *:nth-child(6) { animation-delay: 220ms; }
+
+@keyframes t-designer-field-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}

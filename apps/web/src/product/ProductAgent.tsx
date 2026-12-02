@@ -27,7 +27,7 @@ import { sessionComposerActions } from './session-composer'
 import { useSessionDraftSkills, sessionSkillResetKey, consumeSessionSkillSelection } from './session-draft-skills'
 import { sessionSkillStateSchema } from '@xunjie/contracts/agent-skills'
 import { useConversationScroll, type ConversationScrollPosition } from './conversation-scroll'
-import { SessionQuestionBox } from './SessionQuestion'
+import { SessionQuestionBox, useClosingQuestion } from './SessionQuestion'
 import './product-agent.css'
 import './conversation-empty-state.css'
 import type { CitationRecord } from '@xunjie/ui/chat'
@@ -186,6 +186,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   useEffect(() => () => { for (const timer of settleTimers.current) window.clearTimeout(timer) }, [])
   const controls = sessionComposerActions(controller, !writable)
   const pendingQuestion = controller.conversation?.questions.find(question => question.state === 'pending')
+  const closingQuestion = useClosingQuestion(pendingQuestion)
   const appliedSeed = useRef<TeacherAgentSeed | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
@@ -557,7 +558,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       || sessionId && (!teacher || !controller.conversation || controller.conversation.messages.length > 0 || controller.conversation.turns.length > 0)
       ? <ChatViewport scrollerRef={scroll} onScroll={handleScroll} onJump={onJump} phase={controller.active ? 'streaming' : undefined}
       busy={controller.active || conversationPending || directoryLoading} padSuggestions={false} queued={false}>
-      <SkeletonSwap loading={showSkeleton} label="正在读取对话" skeleton={<ConversationSkeleton />} onReveal={landConversation}>
+      <SkeletonSwap loading={showSkeleton} label="正在读取对话" delay={150} minVisible={300} skeleton={<ConversationSkeleton />} onReveal={landConversation}>
         <SessionConversation controller={controller} readOnly={!writable} onOpenWorkspace={onWorkspace}
           onWorkspaceCreated={onWorkspaceCreated} onOpenCitation={openCitation}
           renderReplyTools={teacher ? tools => tools
@@ -606,8 +607,9 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       {!writable && <p role="status">{ownMetadata?.archived ? '这段对话已归档，恢复后可以继续。' : '当前会话只读。'}</p>}
     </div>
     <ProductComposerDock atBottom={atBottom} onBackToBottom={backToBottom}>
-      {pendingQuestion ? <SessionQuestionBox key={pendingQuestion.questionId + ':' + pendingQuestion.version}
-        question={pendingQuestion} controller={controller} readOnly={!writable} />
+      {closingQuestion ? <SessionQuestionBox key={closingQuestion.value.questionId + ':' + closingQuestion.value.version}
+        closing={closingQuestion.closing}
+        question={closingQuestion.value} controller={controller} readOnly={!writable} />
         : <ProductPromptInput value={visibleText} inputRef={inputRef} onChange={value => {
           if (directoryPending && value.trim()) onNewConversation?.()
           void composer.change({ ...composer.value, text: value }).catch(() => {})
