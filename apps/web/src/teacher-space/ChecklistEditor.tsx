@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
-import { Icon } from '../icons'
+import { Icon } from '@xunjie/ui/icons'
 
 export type ChecklistItem = { itemId: string; text: string }
 

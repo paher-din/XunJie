@@ -44,7 +44,8 @@ export function ModelTestButton({ kind, running = false, restart = false, disabl
     aria-label={accessibleLabel} aria-describedby={open ? tooltipId : undefined}
     disabled={running ? !onStop : disabled} onClick={stoppable ? onStop : onTest}>
     <Icon name={stoppable ? 'stop' : running ? 'refresh' : restart ? 'restart' : kind === 'connection' ? 'link' : 'play-circle'}
-      size={compact && !iconOnly ? 14 : 16} tone="neutral" className={running && !stoppable ? 'st-model-test-button-spinner' : undefined} />
+      size={compact && !iconOnly ? 14 : 16} tone="neutral" data-motion={running && !stoppable ? 'essential' : undefined}
+      className={running && !stoppable ? 'st-model-test-button-spinner' : undefined} />
     {!iconOnly && <span>{stoppable ? '停止测试' : running ? '测试中…' : label}</span>}
     </Button>} />
     <Tooltip.Portal container={container ?? undefined}>

@@ -7,7 +7,7 @@ import { Button, StatusChip } from '@xunjie/ui/foundation'
 import { GuidancePresentation, SideDock, TaskInfo } from '@xunjie/ui/workspace'
 import { courseReleaseSchema } from '@xunjie/contracts/courses'
 import { workFileSchema, type LearningActivity } from '@xunjie/contracts/learning-data'
-import { Icon, IconText } from '../icons'
+import { Icon, IconText } from '@xunjie/ui/icons'
 import { CenterToolArea, type ToolKey, type ToolSpec, type CenterToolAreaHandle } from '../components/workspace/CenterToolArea'
 import { questionReferenceInputSchema, questionReferenceSchema, questionReferenceRangeSchema, questionReferenceSourceId, questionReferenceSourceSchema } from '@xunjie/contracts/question-drafts'
 import { executionQuerySchema } from '@xunjie/contracts/execution'
@@ -27,7 +27,7 @@ import { NativeSessionPanel } from './NativeSessionPanel'
 import { learningRequest, workspaceScope } from './learningTransport'
 import { ActivityPromptComposer } from './ActivityPromptComposer'
 import { ProductComposerDock } from './ProductPromptInput'
-import { SessionQuestionBox } from './SessionQuestion'
+import { SessionQuestionBox, useClosingQuestion } from './SessionQuestion'
 import type { ModelSelectionController } from './ModelSelection'
 import { waitForComposerComposition } from '../components/workspace/references/composer-view'
 import { PdfMaterials, PendingCoursePdfs, PersonalPdfLibrary, usePdfMaterials, type PdfOrigin } from './PdfMaterials'
@@ -82,9 +82,10 @@ async function focusLocation(root: HTMLDivElement | null, selector: string) {
 import { RuntimeTool, type ComponentResultLocation } from './RuntimeTool'
 
 /** The existing workspace container consumes the reliable session; it owns only layout and focus. */
-export function ActivityPage({ activity, spaceKey, namespace, authorized, nativeAvailable, workspaceRef, busy, onBack, onStatus, onRefresh,
+export function ActivityPage({ activity, spaceKey, namespace, authorized, courseMaterialsAvailable = true, nativeAvailable, workspaceRef, busy, onBack, onStatus, onRefresh,
   onModels, onAskHome, details, courseResources, account, requestedArtifactId, requestedExperiment, selection, taskInfoEntryRef, taskProgress }: {
   activity: LearningActivity; spaceKey: string; namespace: string; authorized: boolean; nativeAvailable: boolean
+  courseMaterialsAvailable?: boolean
   workspaceRef: RefObject<ActivityWorkspaceHandle | null>; busy: boolean
   onBack: () => void; onStatus: () => void; onRefresh: () => void
   onModels?: () => void; selection: ModelSelectionController
@@ -192,6 +193,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, native
   const revealPdf = useCallback(async (origin: PdfOrigin) => {
     await workspace.leave()
     if (origin === 'course') {
+      setDetailsOpen(false)
       setCoursePdfOpen(true)
       setResourceSection('course')
     } else setResourceSection('pdf')
@@ -210,21 +212,23 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, native
       throw cause
     }
     if (!isCurrent()) return
+    setDetailsOpen(false)
     setCoursePdfOpen(false)
     setResourceSection('course'); showResource()
     if (window.matchMedia('(width < 1024px)').matches) references.setOpen(false)
   }
   const courseMaterials = useCourseMaterials({ activity, spaceKey, namespace, authorized, reveal: revealCourse })
   const openCourseMaterial = (materialId: string) => {
+    if (!courseMaterialsAvailable) { toast.error('原发布版本已不对当前账号开放。'); return }
     const material = activity.course?.materials.find(item => item.materialId === materialId)
     if (!material) return
-    if (!authorized) toast.error('请重新连接学习空间后查看课程材料。')
-    else if (isCoursePdf(material.mediaType)) {
+    if (authorized && isCoursePdf(material.mediaType)) {
       if (pdf.writable) void pdf.openCourse(materialId)
       else toast.error('还原校验副本可下载课程 PDF。')
     } else void courseMaterials.open(materialId)
   }
   const pendingQuestion = agent?.conversation?.questions.find(question => question.state === 'pending')
+  const closingQuestion = useClosingQuestion(pendingQuestion)
   const waitText = typeof pendingQuestion?.presentation.question === 'string' ? pendingQuestion.presentation.question : 'Agent 有一个问题想与你确认。'
   const [focusQuestionId, setFocusQuestionId] = useState<string | null>(null)
   const questionBox = useRef<HTMLElement>(null)
@@ -425,7 +429,9 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, native
     : <PersonalPdfLibrary pdf={pdf} />
   let courseContent: ReactNode = null
   if (resourceTitle) {
-    courseContent = coursePdfOpen && pdf.document?.courseSource
+    courseContent = !courseMaterialsAvailable
+      ? <p className="detail" role="status">原发布版本已不对当前账号开放。</p>
+      : coursePdfOpen && pdf.document?.courseSource
       ? <PdfMaterials pdf={pdf} active={tool === PDF_TOOL && resourceSection === 'course'} onBackToList={() => {
         pdf.closeDocument()
         courseMaterials.close()
@@ -590,7 +596,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, native
           <RuntimeTool compact key={binding.key} activity={activity} binding={binding} spaceKey={spaceKey} namespace={namespace} authorized={authorized}/>)}
           <ActivityWorkspace activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized} location={workLocation} /></>} />}
       <aside className="product-discussion" aria-label="问题与引用" inert={!references.open}
-        style={references.open ? undefined : { display: 'none' }}>
+        data-open={references.open ? 'true' : undefined}>
         <header className="product-discussion-header">
           <h2><Icon name="chat-round-dots" size={17} />与 Agent 对话</h2>
           <Button type="button" variant="outline" onClick={() => { references.setOpen(false); ask.current?.focus() }}>
@@ -608,9 +614,10 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, native
         </ChatViewport>
         <div className="product-discussion-input">
           <ProductComposerDock atBottom={conversationScroll.atBottom} onBackToBottom={conversationScroll.backToBottom}>
-            {agent && pendingQuestion && references.open
-              ? <SessionQuestionBox key={pendingQuestion.questionId + ':' + pendingQuestion.version} focusRef={questionBox}
-                question={pendingQuestion} controller={agent} readOnly={readOnly || !authorized || activity.status !== 'open'} />
+            {agent && closingQuestion && references.open
+              ? <SessionQuestionBox key={closingQuestion.value.questionId + ':' + closingQuestion.value.version} focusRef={questionBox}
+                closing={closingQuestion.closing}
+                question={closingQuestion.value} controller={agent} readOnly={readOnly || !authorized || activity.status !== 'open'} />
               : <ActivityPromptComposer activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized}
                 selection={selection} onModels={onModels} active={conversationActive}
                 sending={sending} closeFocusRef={ask} onSend={conversationScroll.backToBottom} />}

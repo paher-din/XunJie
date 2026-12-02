@@ -1,5 +1,6 @@
 import type { ActionInput } from '@xunjie/contracts/action-intents';
 import type { LearningActivity } from '@xunjie/contracts/learning-data';
+import { answerLevel } from '@xunjie/contracts/course-help';
 import { teachingExplanationRules } from './help-policy.js';
 import type { AgentDefinition, ResolvedAgent } from '@xunjie/contracts/teaching-agent';
 import { platformRules as sharedPlatformRules, workspaceDuties, workspaceRunRules } from '../rules.js';
@@ -18,6 +19,21 @@ export interface BuiltContext {
 export const platformRules = sharedPlatformRules;
 export const runRules = `${workspaceDuties}\n\n${workspaceRunRules}`;
 
+function answerBoundary(activity: LearningActivity): string | null {
+  switch (answerLevel(activity.course?.helpPolicy)) {
+    case 'socratic':
+      return '答案边界：只通过反问、追问和检查性问题推进，不直接给出概念结论、步骤或答案；每次只问一个问题，等学生回应。';
+    case 'concept':
+      return '答案边界：只解释相关概念、原理、术语与判断依据，不给解题步骤、代码或最终答案。';
+    case 'steps':
+      return '答案边界：给出分步思路、操作顺序与验证方法，不写出可直接提交的完整答案、完整代码或成品，也不要用工具操作替学生写出完整解答。';
+    case 'example':
+      return '答案边界：可以给出关键片段、局部示例或简化例子，但不提供可直接提交的完整答案；其余部分由学生完成。';
+    default:
+      return null;
+  }
+}
+
 function courseRules(activity: LearningActivity) {
   const course = activity.course;
   if (!course) return '当前活动是个人自主学习，没有课程发布约束；按通用学习目标提供帮助。';
@@ -28,6 +44,10 @@ function courseRules(activity: LearningActivity) {
       : '回答可以超出本课程材料，但仍需围绕当前学习目标。';
     lines.push(`帮助策略（版本 ${course.helpPolicy.version}，范围 ${course.helpPolicy.scope}）：${course.helpPolicy.questions === 'allowed'
       ? `允许针对当前活动的问答；${scope}` : '本活动不允许问答；如果收到问题应说明原因。'}`);
+    if (course.helpPolicy.workspaceOps === 'disabled')
+      lines.push('操作边界：只可查看与讲解；不能替学生编写或修改代码、运行编译、做开发板模拟、提交任务，也不能执行组件操作。');
+    const boundary = answerBoundary(activity);
+    if (boundary) lines.push(boundary);
     if (course.helpPolicy.note) lines.push(`策略说明：${course.helpPolicy.note}`);
   }
   return lines.join('\n\n');

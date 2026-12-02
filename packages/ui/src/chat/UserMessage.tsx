@@ -1,4 +1,4 @@
-import { Icon } from '../icons'
+import { fileIconName, Icon } from '../icons'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { formatMessageTime } from './chatTime'
 import type {ChatImage} from './types'
@@ -85,10 +85,10 @@ export function UserMessage({
             <img src={image.dataUrl} alt={image.name} />
           </a>)}
           {attachmentNames?.map((name, index) => <span className="chat-user-file" key={index} title={name}>
-            <Icon name="file-text" size={16} /><span>{name}</span>
+            <Icon name={fileIconName(name)} size={16} /><span>{name}</span>
           </span>)}
           {unavailableImages?.map((name, index) => <span className="chat-user-file" key={index} title={name}>
-            <Icon name="file-image" size={16} /><span>{name}</span>
+            <Icon name={fileIconName(name) === 'file-unknown' ? 'file-image' : fileIconName(name)} size={16} /><span>{name}</span>
           </span>)}
         </div>}
       {text&&<div className="bubble">{text}</div>}

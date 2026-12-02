@@ -67,7 +67,7 @@ it('provides search recovery and a read-only explanation without removing the li
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, '不存在')
     search.dispatchEvent(new Event('input', { bubbles: true })); await settle()
   })
-  expect(host.textContent).toContain('没有找到匹配的技能')
+  expect(host.textContent).toContain('没有匹配「不存在」的技能')
   await act(async () => [...host.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === '清除搜索')!.click())
   expect(search.value).toBe('')
   expect(host.textContent).toContain('分析思路')

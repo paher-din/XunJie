@@ -1,6 +1,6 @@
 import { createTeacherDesign, teacherDesignMigration } from './teacher-design.js';
 import { createTeacherUploads } from './teacher-upload.js';
-import { createTeacherPublications, publicationCatalogVisibility, publicationVisibilityJoin,
+import { createTeacherPublications, publicationCatalogVisibility, publicationReadability, publicationVisibilityJoin,
   teacherPublicationMigration, courseMaterialDedupMigration, type TeacherPublication } from './teacher-publication.js';
 import { contentResourceId, contentSha256 } from '../content-address.js';
 import { courseComponentReferenceVerificationSchema } from '@xunjie/contracts/courses';
@@ -12,7 +12,7 @@ import type { Migration, OwnedStorage, OwnedTransaction } from '@xunjie/storage'
 import {
   courseAccessInputSchema, courseActivityBindingSchema, courseBindingStateSchema, courseImportSchema,
   courseMaterialContentSchema, courseReferenceTextSourceSchema, courseRegistrationResultSchema, courseReleaseSchema,
-  courseDigestSchema, courseReferenceVerificationSchema,
+  courseDigestSchema, courseMaterialSchema, courseReferenceVerificationSchema,
 } from '@xunjie/contracts/courses';
 import type {
   CourseAccessInput, CourseBindingPointer, CourseBindingState, CourseConfirmInput, CoursePrepareInput,
@@ -74,6 +74,7 @@ const storedMaterialSchema = z.object({
   access: z.enum(['student', 'private']), sha256: digestSchema,
   byteLength: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   chunked: z.literal(true).optional(),
+  previewPath: courseMaterialSchema.shape.previewPath,
 }).strict();
 const storedContentSchema = z.object({
   formatVersion: z.literal(1), courseId: uuid, taskId: uuid, releaseId: uuid,
@@ -208,7 +209,7 @@ function decodeBase64(value: string): Buffer {
   return bytes;
 }
 
-function planImport(value: unknown) {
+function planImport(value: unknown, includePreviewPaths = true) {
   let input: CourseImport;
   try { input = courseImportSchema.parse(value); } catch { return fail('invalid'); }
   const materialIds = new Set<string>(), paths = new Set<string>(), workIds = new Set<string>();
@@ -222,9 +223,12 @@ function planImport(value: unknown) {
   }
   const studentIds = new Set(input.release.materials.filter(item => item.access === 'student').map(item => item.materialId));
   if (input.release.starterWorks.some(work => work.materialId !== null && !studentIds.has(work.materialId))) fail('invalid');
+  const groupedPreview = includePreviewPaths && input.release.materials.some(material =>
+    material.mediaType === 'text/html' || /\.html?$/i.test(material.path) || /\.html?$/i.test(material.title));
   const materials: StoredContent['materials'] = input.release.materials.map(material => ({ materialId: material.materialId,
     title: material.title, mediaType: material.mediaType, access: material.access,
-    sha256: material.sha256, byteLength: material.byteLength, ...(material.chunked ? { chunked: true as const } : {}) }));
+    sha256: material.sha256, byteLength: material.byteLength, ...(material.chunked ? { chunked: true as const } : {}),
+    ...(groupedPreview && !material.path.endsWith('/' + material.materialId) ? { previewPath: material.path } : {}) }));
   // Key order is part of the persisted content digest; follow storedContentSchema exactly.
   const content: StoredContent = { formatVersion: 1, courseId: input.course.courseId, taskId: input.task.taskId,
     releaseId: input.release.releaseId, objectives: input.release.objectives, requirements: input.release.requirements,
@@ -351,7 +355,14 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
   async function registerRelease(value: unknown, guard?: (tx: OwnedTransaction) => Promise<void>,
     distribution?: TeacherPublication, existingMaterials: ReadonlySet<string> = new Set(),
     materialResources: ReadonlyMap<string, string> = new Map()): Promise<CourseRegistrationResult> {
-    const plan = planImport(value);
+    let plan = planImport(value);
+    if (plan.materials.some(material => material.previewPath)) {
+      const known = await releaseRow(plan.content.releaseId);
+      if (known && known.content_digest !== plan.contentHash) {
+        const previousPlan = planImport(value, false);
+        if (known.content_digest === previousPlan.contentHash) plan = previousPlan;
+      }
+    }
     const { input, content, materials, contentHash } = plan;
     const fingerprint = distribution ? digest([registrationFingerprint(plan), distribution]) : registrationFingerprint(plan);
     // A repeated operation returns its stored result before any resource file is needed.
@@ -474,17 +485,20 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
 
   function catalogFromRows(rows: Record<string, unknown>[]) {
     const courses = new Map<string, { courseId: string; name: string; tasks: Map<string, { taskId: string; title: string;
-      summary: string; releases: unknown[] }> }>();
+      summary: string; releases: unknown[]; readableHistory?: string[] }> }>();
     for (const row of rows) {
       let course = courses.get(row.course_id as string);
       if (!course) { course = { courseId: row.course_id as string, name: row.name as string, tasks: new Map() }; courses.set(course.courseId, course); }
       if (!row.release_id) continue;
-      const content = parseContent(row.content);
       let task = course.tasks.get(row.task_id as string);
       if (!task) { task = { taskId: row.task_id as string, title: row.title as string, summary: row.summary as string, releases: [] }; course.tasks.set(task.taskId, task); }
-      task.releases.push({ releaseId: row.release_id, contentDigest: row.content_digest, objectives: content.objectives,
+      if (row.listed === false) {
+        (task.readableHistory ??= []).push(String(row.release_id));
+        continue;
+      }
+      task.releases.push({ releaseId: row.release_id, contentDigest: row.content_digest, objectives: row.objectives,
         publishedAt: (row.published_at as Date).toISOString(),
-        ...(content.deadlineAt ? { deadlineAt: content.deadlineAt } : {}) });
+        ...(row.deadline_at ? { deadlineAt: row.deadline_at } : {}) });
     }
     return { courses: [...courses.values()].map(course => ({ courseId: course.courseId, name: course.name,
       tasks: [...course.tasks.values()] })) };
@@ -494,13 +508,18 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
     await spaces.authorize(identity);
     if (manage && !await spaces.hasMemberPermission?.(identity, 'course.manage')) fail('forbidden');
     const { rows } = await storage.read(`SELECT c.course_id,c.name,t.task_id,t.title,t.summary,
-      r.release_id,r.content_digest,r.content,r.published_at FROM courses c
+      r.release_id,r.content_digest,r.content->'objectives' AS objectives,r.content->>'deadlineAt' AS deadline_at,r.published_at,
+      ($3::boolean OR ${publicationCatalogVisibility}) AS listed FROM courses c
       LEFT JOIN course_tasks t ON t.course_id=c.course_id
       ${publicationVisibilityJoin}
-      LEFT JOIN course_releases r ON r.task_id=t.task_id AND ($3::boolean OR ${publicationCatalogVisibility})
+      LEFT JOIN LATERAL (
+        SELECT release.* FROM course_releases release
+        LEFT JOIN teacher_course_publications original ON original.release_id=release.release_id
+        WHERE release.task_id=t.task_id AND ($3::boolean OR ${publicationReadability})
+      ) r ON true
       WHERE c.space_id=$1 AND ($3::boolean OR EXISTS (SELECT 1 FROM course_access a
         WHERE a.course_id=c.course_id AND a.space_id=c.space_id AND a.principal_id=$2 AND a.active))
-      ORDER BY c.name,t.title,r.published_at DESC,r.release_id`, [identity.spaceId, identity.principalId, manage]);
+      ORDER BY c.name,c.course_id,t.title,t.task_id,r.published_at DESC,r.release_id`, [identity.spaceId, identity.principalId, manage]);
     return catalogFromRows(rows);
   }
 
@@ -508,7 +527,7 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
   async function listTeacherCourses(identity: SpaceIdentity) {
     await spaces.authorize(identity);
     const { rows } = await storage.read(`SELECT c.course_id,c.name,t.task_id,t.title,t.summary,
-      r.release_id,r.content_digest,r.content,r.published_at FROM courses c
+      r.release_id,r.content_digest,r.content->'objectives' AS objectives,r.content->>'deadlineAt' AS deadline_at,r.published_at FROM courses c
       LEFT JOIN course_tasks t ON t.course_id=c.course_id
       LEFT JOIN LATERAL (
         SELECT release.*, publication.teacher_id AS publisher_id

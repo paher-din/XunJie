@@ -29,6 +29,13 @@
   --dialog-rim: rgba(255, 255, 255, 0.8); /* 对话框外缘亮边（压在遮罩上） */
   --outline-soft: rgba(0, 0, 0, 0.08);
 
+  /* ── 空态线稿 ───────────────────────────── */
+  --art-line: #9ca0a6; /* 轮廓：与 --faint 同档，1.2px 时在白底仍清晰 */
+  --art-face: #fffefa; /* 受光面：暖白纸感，不抢正文 */
+  --art-side: #f1ece4; /* 侧壁：暖一级，靠一档差表达体积 */
+  --art-sunk: #e6e0d5; /* 凹槽/孔位：再深一档 */
+  --art-ink: #656d76; /* 语义墨线：标题线、勾选线 */
+
   /* ── 实底与反白 ─────────────────────────── */
   --primary: #1f2328; /* 主按钮底 */
   --primary-hover: #3a3e47; /* 实底按钮悬停（浅色下变亮，深色下变暗） */
@@ -86,6 +93,28 @@
   --tint-rose-mark: #c05f5f; /* 测验「答错」左竖线 / 选项徽标 */
   --tint-rose-icon: #e8a49d; /* 失败卡图标圆底 */
   --tint-amber-mark: #c8b98a; /* 概念卡要点前的圆点 */
+
+  /* ── 归属色签（同一任务恒定一色；只上小面积 chip，不铺面） ──
+     六支同明度、低彩度的浅底，字色压在同一对比档（5.4–6.0:1），
+     换取「一眼分得开、谁也不比谁响」；课程通用/多任务归属走中性 chip，不占色。 */
+  --tag-blue-bg: #eef4fc;
+  --tag-blue-fg: #45658f;
+  --tag-blue-line: #dfe9f7;
+  --tag-teal-bg: #edf6f5;
+  --tag-teal-fg: #3d6a64;
+  --tag-teal-line: #dcecea;
+  --tag-green-bg: #f0f7f1;
+  --tag-green-fg: #466c53;
+  --tag-green-line: #e2efe5;
+  --tag-amber-bg: #faf5e9;
+  --tag-amber-fg: #7a6136;
+  --tag-amber-line: #f1e8d5;
+  --tag-rose-bg: #fbf1f2;
+  --tag-rose-fg: #8f515a;
+  --tag-rose-line: #f3e0e2;
+  --tag-violet-bg: #f4f2fb;
+  --tag-violet-fg: #62548f;
+  --tag-violet-line: #e8e3f5;
 
   /* ── 状态指示与仪器读数（小面积、只表状态） ── */
   --indicator-green: #5aa77c; /* 运行中脉冲点 */
@@ -199,6 +228,13 @@
   --dialog-rim: rgba(255, 255, 255, 0.12);
   --outline-soft: rgba(255, 255, 255, 0.12);
 
+  /* 空态线稿：面比底亮一档表达体积，轮廓压到 55% 灰仍可读 */
+  --art-line: #8b8b8b;
+  --art-face: #2b2b2b;
+  --art-side: #252525;
+  --art-sunk: #1b1b1b;
+  --art-ink: #acacac;
+
   --primary: #ededed;
   --primary-hover: #d5d5d5;
   --on-primary: #1f1f1f;
@@ -250,6 +286,26 @@
   --tint-rose-mark: #e08b8b;
   --tint-rose-icon: #6b3a36;
   --tint-amber-mark: #8a7448;
+
+  /* 归属色签：深色下压成同亮度的深底 + 提亮的同族字，六支仍互不淹没。 */
+  --tag-blue-bg: #1a2432;
+  --tag-blue-fg: #a3bddf;
+  --tag-blue-line: #24303f;
+  --tag-teal-bg: #172a27;
+  --tag-teal-fg: #92c9c1;
+  --tag-teal-line: #213634;
+  --tag-green-bg: #1c2a21;
+  --tag-green-fg: #a1c9ab;
+  --tag-green-line: #26362a;
+  --tag-amber-bg: #2a2419;
+  --tag-amber-fg: #d8bd88;
+  --tag-amber-line: #373020;
+  --tag-rose-bg: #2c1f21;
+  --tag-rose-fg: #dfa9ae;
+  --tag-rose-line: #382a2c;
+  --tag-violet-bg: #221f30;
+  --tag-violet-fg: #b8abdd;
+  --tag-violet-line: #2c2840;
 
   --indicator-green: #71c6a1;
   --indicator-green-ring: rgba(113, 198, 161, 0.45);

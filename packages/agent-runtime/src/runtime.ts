@@ -5,7 +5,7 @@ import { agentInputSchema, agentQuestionResponseSchema, agentDispatchPermitSchem
   type AgentTurn, type AgentQuestionResponse, type AgentQuestionReceipt, type AgentEvent, type AgentDispatchPermit } from '@xunjie/contracts/agent-runtime';
 import { createAgentStore, type AgentStore, type AgentSessionSnapshot, type AgentSessionInput, type StoreOptions } from './store.js';
 import { createModelAdapter, type ModelGatewaySource } from './model.js';
-import { runTurn, type LoopDependencies } from './loop.js';
+import { runTurn, type LoopDependencies, type TraceTurn } from './loop.js';
 import { AgentError } from './errors.js';
 import { createCancellationRunner, type TaskCancellationPort } from './interruption.js';
 import type { AgentScenario, AgentCancellationTimers, AskInput, AskOutcome, Facts, TaskTerminalFact } from './ports.js';
@@ -23,6 +23,7 @@ export interface AgentRuntimeOptions {
   ownerInstanceId?: string;
   cancellationTimers?: AgentCancellationTimers;
   readOnly?: boolean;
+  traceTurn?: TraceTurn;
 }
 const subject = ({ environmentId, spaceId, principalId, kind }: AgentRuntimeSession['identity']) => canonicalDigest({ environmentId, spaceId, principalId, kind });
 
@@ -109,6 +110,7 @@ export function createAgentRuntime(storage: OwnedStorage, options: AgentRuntimeO
   }
   const deps: LoopDependencies = {
     store, model, gateway: options.gateway, scenario: options.scenario, taskFacts: options.taskFacts,
+    ...(options.traceTurn ? { traceTurn: options.traceTurn } : {}),
     isActive, signalFor, armTurn, disarmTurn, deadlineReached,
     ask: (turnId, stepId, toolCallId, input) => ask(turnId, stepId, toolCallId, input),
     onLateAcceptance: turnId => { void (async () => {

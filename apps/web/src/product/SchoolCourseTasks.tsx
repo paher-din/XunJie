@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { Course, CourseTask } from '@xunjie/contracts/courses'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { toast } from '@xunjie/ui/feedback'
 import { ConfirmationDialog } from '@xunjie/ui/foundation'
-import { ActivityCardMenu, HomeStatus, HomeTaskCard, LearningCardGrid, TaskToolbar } from '@xunjie/ui/home'
+import { ActivityCardMenu, HomeTaskCard, LearningCardGrid, TaskToolbar } from '@xunjie/ui/home'
+import { EmptyState } from '@xunjie/ui/empty'
+import { Icon } from '@xunjie/ui/icons'
 import { formatDeadline, progressPercent } from '../lib/tasks'
 import { courseChecklist } from './course-content'
 import type { SchoolNotice } from './SchoolNotifications'
@@ -67,12 +69,11 @@ export function courseTaskProgress(total: number, completedObjectives?: readonly
   }
 }
 
-export function SchoolCourseTasks({ course, activities, busy, readSubmission, onOpen, onOpenActivity, onStatus, notices = [] }: {
+export function SchoolCourseTasks({ course, activities, busy, onOpen, onOpenActivity, onStatus, notices = [] }: {
   notices?: SchoolNotice[]
   course: Course
   activities: LearningActivity[] | null
   busy: boolean
-  readSubmission: (activity: LearningActivity, signal: AbortSignal) => Promise<boolean>
   onOpen: (selection: CourseTaskSelection) => void
   onOpenActivity: (id: string) => void
   onStatus?: (activity: LearningActivity) => Promise<void>
@@ -91,21 +92,6 @@ export function SchoolCourseTasks({ course, activities, busy, readSubmission, on
     const release = task.releases[0]
     return { task, entry, release }
   }), [activities, course])
-  const [submissions, setSubmissions] = useState<{ rows: typeof rows; values: Record<string, boolean> }>()
-  useEffect(() => {
-    const controller = new AbortController()
-    for (const { entry: { activity } } of rows) {
-      if (!activity) continue
-      void readSubmission(activity, controller.signal).then(submitted => {
-        if (controller.signal.aborted) return
-        setSubmissions(current => ({
-          rows, values: { ...(current?.rows === rows ? current.values : {}), [activity.activityId]: submitted },
-        }))
-      }).catch(() => { /* Without a receipt list the submission status is unknown. */ })
-    }
-    return () => controller.abort()
-  }, [rows, readSubmission])
-
   async function updateStatus(activity: LearningActivity) {
     if (!onStatus || statusPending.current || busy) return
     statusPending.current = true
@@ -128,9 +114,7 @@ export function SchoolCourseTasks({ course, activities, busy, readSubmission, on
 
   const now = Date.now()
   const tasks = rows.map(({ task, entry, release }) => {
-    const submitted = entry.activity
-      ? (submissions?.rows === rows ? submissions.values[entry.activity.activityId] : undefined)
-      : entry.status === '未开始' ? false : undefined
+    const submitted = release?.submitted ?? (entry.status === '未开始' ? false : undefined)
     const due = release?.deadlineAt ? Date.parse(release.deadlineAt) : Infinity
     const status = submitted ? '已提交' as const : entry.status
     return { task, entry, release, submitted, due, status }
@@ -140,7 +124,13 @@ export function SchoolCourseTasks({ course, activities, busy, readSubmission, on
 
   return <>
     <div ref={toolbar}><TaskToolbar filters={taskFilters} value={filter} onFilter={setFilter} query={query} onQuery={setQuery} /></div>
-    {tasks.length === 0 ? <HomeStatus kind="empty" message={course.tasks.length === 0 ? '此课程暂无已发布的任务。' : '此课程没有匹配的任务'} searchIcon />
+    {tasks.length === 0 ? (course.tasks.length === 0
+      ? <EmptyState art="tasks" headingLevel={3} title="这门课还没有发布任务"
+        description="老师发布任务后，这里才会出现可以开始的任务。" />
+      : <EmptyState icon={<Icon name="folder-search" size={24} />} headingLevel={3}
+        title={query.trim() ? `没有匹配「${query.trim()}」的任务` : '没有匹配的任务'}
+        description="搜索会看任务标题、摘要和目标；也可以把筛选切回全部。"
+        actions={<button type="button" className="outline" onClick={() => { setFilter('全部'); setQuery('') }}>清除筛选</button>} />)
       : <LearningCardGrid>{tasks.map(({ task, entry, release, submitted, due, status }) => {
         const activity = entry.activity
         const previousRelease = !!activity?.course && release?.releaseId !== activity.course.releaseId

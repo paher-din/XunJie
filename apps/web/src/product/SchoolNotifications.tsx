@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { Button } from '@xunjie/ui/foundation'
+import { Icon } from '@xunjie/ui/icons'
 import { toast } from '@xunjie/ui/feedback'
 import { learningSubjectRequest } from './learningTransport'
 import { useViewPolling } from './useViewPolling'
+import { EmptyState } from '@xunjie/ui/empty'
 import './school-notifications.css'
 
 const noticesSchema = z.object({ notices: z.array(z.object({
@@ -118,10 +120,12 @@ export function SchoolNotifications({ notices, ready, error, open, onOpenChange,
       onClick={() => onOpenChange(!open)}>学校通知{unread.length ? ` · ${unread.length} 条未读` : ''}</Button>
     {open && <section id="school-notification-list" className="school-notification-panel" aria-label="学校通知" aria-busy={pending}>
       <div className="school-notification-heading"><h2>学校通知</h2>
-        <Button variant="outline" disabled={pending || !unread.length} onClick={() => void perform(() => onRead(unread.map(item => item.noticeId)))}>全部已读</Button></div>
-      {error && <p role="alert">{error} <Button variant="outline" disabled={pending} onClick={onRefresh}>重试</Button></p>}
+        {unread.length > 0 && <Button variant="outline" disabled={pending} onClick={() => void perform(() => onRead(unread.map(item => item.noticeId)))}>全部已读</Button>}</div>
+      {error && <EmptyState scale="row" tone="danger" role="alert" icon={<Icon name="danger-triangle" size={16} />}
+        title="通知没有读出来" description="连接还在就可以重试；学校连接已断开时，先去设置重连。"
+        actions={<Button variant="outline" disabled={pending} onClick={onRefresh}>重试</Button>} />}
       {!ready && !error && !notices.length && <p role="status">正在读取通知…</p>}
-      {ready && !notices.length && <p>暂无学校通知。</p>}
+      {ready && !notices.length && <EmptyState scale="menu" title="没有新通知" description="有新任务发布或任务更新时，会在这里提醒。" />}
       <ul>{[...notices].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(notice => <li key={notice.noticeId}>
         <button type="button" className="school-notification-open" disabled={pending} onClick={() => void perform(() => onOpen(notice))}>
           <span>{notice.title}</span><span className="school-notification-meta">{notice.kind === 'new' ? '新任务' : '任务已更新'} · {notice.read ? '已读' : '未读'}

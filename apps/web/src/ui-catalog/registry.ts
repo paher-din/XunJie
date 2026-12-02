@@ -1,6 +1,7 @@
 import { brandEntries } from './examples/brand'
 import { chatEntries } from './examples/chat'
 import { dashboardEntries } from './examples/dashboard'
+import { emptyEntries } from './examples/empty'
 import { foundationEntries } from './examples/foundation'
 import { feedbackEntries } from './examples/feedback'
 import { homeEntries } from './examples/home'
@@ -24,6 +25,7 @@ export const catalog: CatalogGroup[] = [
   { id: 'home', name: '首页', entries: homeEntries },
   { id: 'chat', name: '对话', entries: chatEntries },
   { id: 'dashboard', name: '学习看板', entries: dashboardEntries },
+  { id: 'empty', name: '空态', entries: emptyEntries },
   { id: 'settings', name: '学生设置', entries: settingsEntries },
   { id: 'teacher', name: '教师基础组件', entries: teacherEntries },
   { id: 'teacher-shell', name: '教师外壳', entries: teacherShellEntries },

@@ -414,7 +414,8 @@ export function createChatWork(storage: OwnedStorage, images: ReturnType<typeof 
       ...(item.role ? { role: item.role } : {}), ...(item.entryId ? { entryId: item.entryId } : {}),
       ...(item.resultRef ? { resultRef: item.resultRef } : {}) }));
     return { ...segment.snapshot, payload, tools: segment.prefix.tools, ...(options?.applicationSchema ? { applicationSchema: options.applicationSchema } : {}),
-      ...(portableSnapshot ? { projectedPortable: portableSnapshot } : {}), segment: { segmentId: input.segmentId, sequence: input.expectedSequence },
+      ...(portableSnapshot ? { projectedPortable: portableSnapshot } : {}), segment: { segmentId: input.segmentId, sequence: input.expectedSequence,
+        ...(segment.sessionId ? { sessionId: segment.sessionId } : {}) },
       async retain(tx) {
         const { rows: [row] } = await tx.query('SELECT body FROM model_segments WHERE id=$1 FOR UPDATE', [input.segmentId]);
         const current = row!.body as Segment;

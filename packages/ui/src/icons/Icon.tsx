@@ -4,7 +4,7 @@ import { iconCatalog, type IconName, type IconTone, type IconVariant } from './c
 const rawAssets = import.meta.glob<string>('./svg/*.svg', { query: '?raw', import: 'default', eager: true })
 
 export const ICON_COLORS = {
-  neutral: 'currentColor', blue: '#3268ca', green: '#25805c', orange: '#bc6424',
+  neutral: 'currentColor', blue: '#3268ca', green: '#25805c', orange: '#bc6424', red: '#c62828',
   violet: '#7752ba', rose: '#b64e79', teal: '#197f90', amber: '#a87519', emoji: 'currentColor',
 } as const
 

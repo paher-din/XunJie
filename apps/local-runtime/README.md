@@ -34,7 +34,7 @@ node apps/local-runtime/dist/cli.js --help
 
 不同环境使用不同 root。私有目录、资源与数据生命周期由运行库维护；服务进程启动由库负责，CLI 仅为 `launch` 通过 `shell: false` 调用系统浏览器入口。
 
-Mac ZIP 解包后的双击入口为 `循阶.command`，Windows 为 `xunjie.cmd`；无参数时均使用 `xunjie launch`，默认 local profile。首次缺少安装时先 install，再 start；已卸载环境重新安装时复用保存的资源，正常已安装环境直接 start。可传 `--config`、`--profile`、`--resources`，配置仅在需要安装时应用，不能据此更改已有环境的部署。CLI 保留 start 返回的完整 JSON status，仅当状态为 ready/degraded 且存在 endpoint 时，用 macOS `open`、Windows `explorer.exe` 或 Linux `xdg-open` 打开该实际地址。启动或打开浏览器出错均失败退出；浏览器打开失败时 stdout 仍保留已取得的 status，stderr 返回 message。关闭网页不会停止服务，停止需显式执行 `stop`。三平台双击与系统浏览器拉起矩阵仍待实际操作；手动打开 Chrome 的结果见运行交接。
+Mac ZIP 解包后的双击入口为 `循阶.command`，Windows 为 `xunjie.cmd`；无参数时均使用 `xunjie launch`，默认 local profile。首次缺少安装时先 install，再 start；已卸载环境重新安装时复用保存的资源，正常已安装环境直接 start。可传 `--config`、`--profile`、`--resources`，配置仅在需要安装时应用，不能据此更改已有环境的部署。`launch` / `start` 的前端取当前产品包入口相对的 `resources.json`，显式 `--resources` 使用指定清单；所选 `webRoot` 只作为本次启动参数，不改写已有安装记录。已有进程占用同一环境时，只有它确实提供所选前端才复用；版本不符时报错并保留原进程和其中的工作。源码 checkout 没有包内清单，直接执行这两个命令会提示使用 `npm run dev:product`，或通过 `--resources` 指定当前包清单。CLI 保留 start 返回的完整 JSON status，仅当状态为 ready/degraded 且存在 endpoint 时，用 macOS `open`、Windows `explorer.exe` 或 Linux `xdg-open` 打开该实际地址。启动或打开浏览器出错均失败退出；浏览器打开失败时 stdout 仍保留已取得的 status，stderr 返回 message。关闭网页不会停止服务，停止需显式执行 `stop`。三平台双击与系统浏览器拉起矩阵仍待实际操作；手动打开 Chrome 的结果见运行交接。
 
 ## 安装与资源
 
@@ -63,7 +63,7 @@ xunjie stop
 }
 ```
 
-版本值必须反映候选包实际资源，示例不代表包已具备对应版本。`nodePath`、`postgresBin`、`webRoot` 的相对路径均以 resources.json 所在目录解析；绝对路径保留。`postgresBin`、`postgresVersion` 可省略，是否需要 PostgreSQL 由安装配置和库判断。已有环境的生命周期命令使用安装时保存的资源；`--resources` 不直接替换已有安装配置。`restore` / `upgrade` 使用目标资源，未指定时读取入口相对的 `../resources.json`；独立目标升级见下文[维护、备份与恢复](#维护备份与恢复145)。
+版本值必须反映候选包实际资源，示例不代表包已具备对应版本。`nodePath`、`postgresBin`、`webRoot` 的相对路径均以 resources.json 所在目录解析；绝对路径保留。`postgresBin`、`postgresVersion` 可省略，是否需要 PostgreSQL 由安装配置和库判断。已有环境的生命周期命令使用安装时保存的 Node／PostgreSQL 等资源；前端由当前包清单在每次 `launch` / `start` 时选择，所选目录必须包含 `index.html`，不会回退到安装记录里的旧前端。`--resources` 不直接替换已有安装配置。`restore` / `upgrade` 使用目标资源，未指定时读取入口相对的 `../resources.json`；独立目标升级见下文[维护、备份与恢复](#维护备份与恢复145)。
 
 ## Windows 运行库准备
 

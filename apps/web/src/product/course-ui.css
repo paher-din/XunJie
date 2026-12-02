@@ -41,24 +41,32 @@
 .course-tool-technical code { font-size: inherit; overflow-wrap: anywhere; }
 .product-task-details-shell {
   --details-w: 360px;
-  flex: none;
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  z-index: 4;
   display: flex;
-  min-height: 0;
   width: var(--details-w);
+  min-height: 0;
   overflow: hidden;
-  opacity: 1;
-  transition:
-    width 240ms cubic-bezier(0.3, 1, 0.35, 1),
-    opacity 180ms cubic-bezier(0.3, 1, 0.35, 1);
+  background: var(--paper);
+  border-right: 1px solid var(--line);
+  box-shadow: 12px 0 32px rgb(0 0 0 / 6%);
+  transform: translateX(-100%);
+  visibility: hidden;
+  transition: transform 240ms cubic-bezier(0.3, 1, 0.35, 1), visibility 0s linear 240ms;
+  will-change: transform;
 }
-.product-task-details-shell[data-open='true'][data-animate='true'] {
-  animation: product-details-shell-in 320ms cubic-bezier(0.3, 1, 0.35, 1) both;
+.product-task-details-shell[data-open='true'] {
+  transform: none;
+  visibility: visible;
+  transition: transform 240ms cubic-bezier(0.3, 1, 0.35, 1);
 }
 .product-task-details-shell[data-open='false'] {
-  width: 0;
-  opacity: 0;
   pointer-events: none;
 }
+/* 任务栏停靠时给左侧 64px 工具轨让位，面板与正文左缘贴住，不盖住轨道按钮。 */
+.product-workspace .ws-body[data-task-dock] .product-task-details-shell { left: 64px; }
 .product-task-details {
   box-sizing: border-box;
   width: var(--details-w);
@@ -253,10 +261,6 @@
 .product-task-details ul { padding-left: 20px; }
 .product-task-details li { margin: 8px 0; font-size: 13px; }
 .product-task-details .wr-text-source { font-size: 13px; line-height: 1.9; }
-@keyframes product-details-shell-in {
-  from { width: 0; opacity: 0; }
-  to { width: var(--details-w); opacity: 1; }
-}
 @media (max-width: 1200px) {
   .product-task-details-shell { --details-w: 300px; }
   .product-task-details-bar { padding-inline: 20px 8px; }

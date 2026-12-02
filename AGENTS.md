@@ -2,7 +2,7 @@
 
 ## 常用命令
 - 已有本机产品环境时，改正式界面优先 `npm run dev:product`
-- 旧版 UI 预览 `npm run dev:prep -w @xunjie/web`（组件实屏为 `/ui-catalog.html`）；
+- 旧版 UI 测试夹具（浏览器回归，不是正式产品入口）`npm run dev:prep -w @xunjie/web`（组件实屏为 `/ui-catalog.html`）；
 - 统一检查 `npm run typecheck`、`npm test`、`npm run build`
 - 完整门禁 `npm run verify`（`-- --list` 查阶段，`-- --group <prepare|unit|server|tools|tests>` 跑单组）
 - 浏览器验收入口 `npm run test:e2e -w @xunjie/web`

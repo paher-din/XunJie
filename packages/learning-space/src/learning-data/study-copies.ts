@@ -778,6 +778,19 @@ export function createStudyCopies(storage: OwnedStorage) {
       throw error;
     }
   }
+  async function cachedOriginal(value: SpaceIdentity, digest: string, byteLength: number): Promise<string | null> {
+    const i = identity(value), resourceId = contentResourceId(digest, byteLength);
+    const row = (await db.query(`SELECT cache_key,value,resource_id FROM study_copy_cache
+      WHERE scope_key=$1 AND resource_id=$2 LIMIT 1`, [key(i), resourceId])).rows[0];
+    if (!row) return null;
+    try {
+      const prepared = await readDownload(storage, row) as { contentBase64: string };
+      return prepared.contentBase64;
+    } catch (error) {
+      if (error instanceof StorageError && ['missing', 'corrupt', 'resource-gone'].includes(error.code)) return null;
+      throw error;
+    }
+  }
   async function uncache(value: SpaceIdentity, cacheKey: string) {
     const i = identity(value), name = z.string().min(1).max(1000).parse(cacheKey);
     await storage.request({ requestId: `study-copy:uncache:${randomUUID()}`, fingerprint: hash([key(i), name]) }, async tx => {
@@ -821,7 +834,7 @@ export function createStudyCopies(storage: OwnedStorage) {
     }
     return true;
   }
-  return { exportScope, importScope, acknowledgeExport, assertWritable, cache, cached, uncache, hasIdentity, assertCourse, importActivities,
+  return { exportScope, importScope, acknowledgeExport, assertWritable, cache, cached, cachedOriginal, uncache, hasIdentity, assertCourse, importActivities,
     hasExecutionRequest, sourceActivity: (value: SpaceIdentity, activityId: string) => readSourceActivity(storage, value, activityId) };
 }
 

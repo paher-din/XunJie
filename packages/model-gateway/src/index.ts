@@ -9,6 +9,8 @@ import type { ModelConfiguration, ModelConnection, ModelCheckPolicy, SaveModelCo
 import { z } from 'zod';
 import { sealCredential, openCredential } from './vault.js';
 import { createChecks, checkMigrations, type CheckSnapshot } from './checks.js';
+export { modelSessionIdentity } from './checks.js';
+export { readModelTracingSettings, traceChainRun } from './tracing.js';
 import { learningAdmissionMigration, learningTransportMigration, type LearningAdmissionPolicy } from './learning-admission.js';
 export type { LearningAdmissionPolicy } from './learning-admission.js';
 export { learningAdmissionPolicySchema, defaultLearningAdmissionPolicy } from './learning-admission.js';
@@ -21,6 +23,7 @@ import { createModelRouting, modelRoutingMigrations } from './routing.js';
 import { measuredCapabilities } from './capabilities.js';
 import { createModelResults } from './results.js';
 import { adapterReady } from './transport.js';
+import { setupModelTracing } from './tracing.js';
 import { modelOriginMigration, modelOriginAuthorizationMigration, modelOriginSuccessionMigration, createModelOrigins } from './origins.js';
 export { modelOriginSuccessionSchema, modelOriginRecoveryOperationSchema, modelSessionOriginSchema } from './origins.js';
 import { pairedLearningMigration, validatePairedLearning } from './paired-learning.js';
@@ -99,6 +102,7 @@ export interface ModelGatewayOptions {
 
 /** Independently owned PostgreSQL schema/resources; no activity, Run or legacy Session is required. */
 export async function createModelGateway(storage: OwnedStorage, options: ModelGatewayOptions) {
+  await setupModelTracing();
   let writesClosed = false;
   const targetClass = (source?: ModelAttempt['source']): ModelTargetClass => source?.kind === 'school'
     ? 'school-approved' : options.holder === 'device' ? 'device' : 'public';

@@ -4,9 +4,10 @@ import type { IncomingMessage, ServerResponse, Server } from 'node:http';
 import { createServer as httpsServer } from 'node:https';
 import type { Socket } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
-import type { RuntimeDependencyStatus, RuntimeEnvironment, RuntimeStatus } from '@xunjie/contracts/product-runtime';
+import type { RuntimeDependencyStatus, RuntimeEnvironment, RuntimeFrontend, RuntimeStatus } from '@xunjie/contracts/product-runtime';
 import { createConnectionAuthority, createOutboundConnection } from './connections.js';
 import type { CapabilityHandler, SourceFenceProof } from './connections.js';
+import { developmentFrontend, inspectProductFrontend } from './frontend.js';
 import { acquireLock, assertRoot, atomicJson, exists, processIdentity, readJson, withLock } from './io.js';
 import { createMaintenanceCoordinator } from './maintenance.js';
 import type { MaintenanceParticipant } from './maintenance.js';
@@ -26,9 +27,13 @@ export interface ProductHostOptions {
   root: string;
   /** Optional frontend for local development; API and runtime routes stay on this host. */
   frontend?: {
+    /** Absolute real path of the checkout whose source this middleware serves. */
+    root: string;
     handle(request: IncomingMessage, response: ServerResponse): Promise<boolean>;
     close(): Promise<void>;
   };
+  /** Built web root selected for this launch; overrides the installation record. */
+  frontendRoot?: string;
   participants?: MaintenanceParticipant[];
   recoveryOwners?: readonly RecoveryOwner[];
   /** Compose real owner modules after native PostgreSQL is available. */
@@ -92,6 +97,11 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
     && (!config.tls || new URL(environment.services[0]!.endpoint).protocol !== 'https:')) throw new Error('A shared listener requires HTTPS.');
   if (environment.profile === 'agent' && config.database.mode === 'none') throw new Error('The agent profile requires PostgreSQL.');
   if (!config.installed) { await releaseOnce(); throw new Error('Product is uninstalled.'); }
+  // Resolve the frontend once, before any service starts. A missing selected
+  // web root fails the launch instead of falling back to an older installation.
+  const frontend: RuntimeFrontend = options.frontend
+    ? developmentFrontend(await realpath(options.frontend.root))
+    : await inspectProductFrontend(options.frontendRoot ?? config.resources.webRoot);
   const service = environment.services[0]!;
   const endpoint = service.endpoint;
   let initialized = false;
@@ -214,7 +224,7 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
       : await authorityClosed() ? 'maintenance' : dependencies.some(value => value.required && value.state !== 'ready') ? 'failed'
         : dependencies.some(value => value.state !== 'ready') ? 'degraded' : 'ready';
     const reason = startupFailure ?? (state === 'failed' ? maintenance.status().error : undefined);
-    return { state, environment, endpoint, dependencies, deployment: describeDeployment(environment, latest), ...(reason ? { reason } : {}) };
+    return { state, environment, endpoint, dependencies, frontend, deployment: describeDeployment(environment, latest), ...(reason ? { reason } : {}) };
   }
 
   const authorities = new Map<string, ReturnType<typeof createConnectionAuthority>>();
@@ -279,18 +289,29 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
       if (await target.handle(request, response)) return;
     }
     if (!['GET', 'HEAD'].includes(request.method ?? '') || pathname.startsWith('/runtime/')) { send(response, 404, { error: 'not_found' }); return; }
-    if (!pathname.startsWith('/api/') && options.frontend && await options.frontend.handle(request, response)) return;
+    if (!pathname.startsWith('/api/') && options.frontend) {
+      // A source preview owns every non-API GET. Falling through to a packaged
+      // web root here is how a stale installation used to serve old assets.
+      if (await options.frontend.handle(request, response)) return;
+      send(response, 404, { error: 'not_found' });
+      return;
+    }
     const relative = pathname === '/' ? 'index.html' : decodeURIComponent(pathname).slice(1);
-    const webRoot = await realpath(config.resources.webRoot);
-    const file = await realpath(resolve(webRoot, relative));
-    if (!file.startsWith(webRoot + sep) || !(await stat(file)).isFile()) { send(response, 404, { error: 'not_found' }); return; }
+    let file: string;
+    try { file = await realpath(resolve(frontend.root, relative)); }
+    catch { send(response, 404, { error: 'not_found' }); return; }
+    if (!file.startsWith(frontend.root + sep) || !(await stat(file)).isFile()) { send(response, 404, { error: 'not_found' }); return; }
     const contentType = ({ '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
       '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
       '.svg': 'image/svg+xml', '.woff2': 'font/woff2' } as Record<string, string>)[extname(file)] ?? 'application/octet-stream';
+    const previewFrame = relative === 'file-preview-frame.html';
     response.writeHead(200, { 'content-type': contentType, 'x-content-type-options': 'nosniff',
       // The execution path compiles a pinned, digest-checked WebAssembly algorithm in a dedicated
       // worker; `wasm-unsafe-eval` permits exactly that compilation. `unsafe-eval` stays forbidden.
-      'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' blob: 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; frame-ancestors 'none'", 'cache-control': 'no-cache' });
+      'content-security-policy': previewFrame
+        ? "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' data:; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'; sandbox allow-scripts; frame-ancestors 'self'"
+        : "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' blob: 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+      'cache-control': 'no-cache' });
     response.end(request.method === 'HEAD' ? undefined : await readFile(file));
   }
   const handle = (action: (req: IncomingMessage, res: ServerResponse) => Promise<void>) => (req: IncomingMessage, res: ServerResponse) => {

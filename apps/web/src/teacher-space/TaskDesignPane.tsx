@@ -1,17 +1,23 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Button, SelectField, type SelectChoice } from '@xunjie/ui/foundation'
+import { Button, DestructiveButton, SelectField, anchorDialogToTrigger } from '@xunjie/ui/foundation'
 import { Toggle } from '@xunjie/ui/settings'
+import { answerLevel } from '@xunjie/contracts/course-help'
+import { answerLevelChoices, answerLevelText, isAnswerLevel } from '../lib/answer-levels'
 import type { SessionSubject } from '../product/agent-sessions'
 import type { TeacherAgentSeed } from '../product/ProductAgent'
-import { Icon } from '../icons'
+import { Icon } from '@xunjie/ui/icons'
+import { EmptyState } from '@xunjie/ui/empty'
 import { latestReleaseOf, type TeacherCourse, type TeacherRelease, type TeacherTask } from './data'
-import { TaskDesignClient, designError, emptyDraftFields, normalizeDraft, teacherDesignFieldsSignature,
+import { readSurface, runSurfaceMorph, type SurfaceHandoff } from './morph'
+import { TaskDesignClient, designError, emptyDraftFields, normalizeDraft, teacherDesignEditorSignature, teacherDesignFieldsSignature,
   type TaskDraft, type TeacherDraftFields, type ReleaseSettings, type ReleasePreview, type Publication, type RosterStudent,
   type ReleaseDesignResult, type ReleaseVersion, type DraftPublicationState } from './task-design'
 import { forgetPublishedDraft, peekDesign, peekTaskList, readDesign, readTaskList, storeDesign,
   storeDraftInList, storeTaskList, type OpenedDesign } from './task-design-cache'
+import { registerDesignExitGuard, registerDesignExitHost, requestDesignExit } from './design-exit'
 import { DraftMaterials } from './DraftMaterials'
+import { glyphOf } from './material-display'
 import { ChecklistEditor } from './ChecklistEditor'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
 
@@ -22,11 +28,9 @@ type TaskEntry = {
   title: string; summary: string; updatedAt: string
   release?: TeacherRelease; recentPublishedAt?: string
 }
-const scopeChoices: SelectChoice[] = [
-  { value: 'course', label: '仅限本课程', description: '只回答与本课程材料、任务有关的问题。' },
-  { value: 'general', label: '可使用课程外知识', description: '也可以回答课程之外的通用学习问题。' },
-]
 const questionRuleHelp = '关闭后，学生在本任务中无法向 Agent 提问。'
+const workspaceRuleHelp = '关闭后，Agent 仍可查看代码与资料，但不能替学生编写或修改代码、运行编译、做开发板模拟、提交任务或执行组件操作。'
+const answerRuleHelp = '越靠前越克制：反问只追问，概念只解释，步骤给思路，局部示例可给片段，完整答案可直接给成品。'
 const pad2 = (value: number) => String(value).padStart(2, '0')
 const dateTimeText = (value: string) => new Date(value).toLocaleString('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
@@ -118,9 +122,21 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
   // 详情态主卡没有滚动量（滚动交给正文），进出详情时把列表的阅读位置接住：
   // 进详情先记下主卡滚到哪儿，回列表再放回去，长列表不用从头重找。
   const listScroll = useRef(0)
+  const designHandoff = useRef<SurfaceHandoff | null>(null)
+  const backHandoff = useRef<{ id: string; surface: SurfaceHandoff } | null>(null)
+  const morphCleanup = useRef<(() => void) | null>(null)
+  const backToList = () => {
+    const el = document.querySelector<HTMLElement>('.t-designer')
+    if (openId && el) {
+      const surface = readSurface(el, el.querySelector('.t-designer-title h2'))
+      if (surface) backHandoff.current = { id: openId, surface }
+    }
+    openDesign(null)
+  }
   const openDesign = (id: string | null) => {
     const main = () => document.querySelector<HTMLElement>('.main')
     if (id) listScroll.current = main()?.scrollTop ?? 0
+    else designHandoff.current = null
     onOpen(id)
     // 两帧：等列表重新排完版再落位，否则会被当次布局夹回 0。
     if (!id) requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -128,8 +144,9 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
       if (target) target.scrollTop = listScroll.current
     }))
   }
-  const start = async () => {
+  const start = async (origin?: DOMRect) => {
     if (active.current || readOnly) return
+    if (origin) designHandoff.current = { frame: origin, title: origin, titleFont: 15, titleText: '' }
     listGeneration.current += 1
     active.current = true; setBusy(true); setError(''); setNotice('')
     try {
@@ -138,14 +155,77 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
       storeDesign(subject, course.courseId, draft.draftId, { release: null, draft, versions: [] })
       setDrafts(items => [draft, ...(items ?? []).filter(item => item.draftId !== draft.draftId)])
       openDesign(draft.draftId)
-    } catch (reason) { setError(designError(reason)) }
+    } catch (reason) { designHandoff.current = null; setError(designError(reason)) }
     finally { active.current = false; setBusy(false) }
   }
   const design = openId ? (opened?.id === openId ? opened.design : peekDesign(subject, course.courseId, openId)?.value) : undefined
+  // 列表卡 → 编辑器：整块编辑器从卡片长出来（这条一直保留原样，收起才用交接层）。
+  useLayoutEffect(() => {
+    if (!openId || !design) return
+    const handoff = designHandoff.current
+    if (!handoff) return
+    designHandoff.current = null
+    const el = document.querySelector<HTMLElement>('.t-designer')
+    if (!el) return
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return
+    const to = el.getBoundingClientRect()
+    if (!to.width || !to.height) return
+    const { frame } = handoff
+    const dx = frame.left - to.left
+    const dy = frame.top - to.top
+    const scaleX = Math.min(1, frame.width / to.width)
+    const scaleY = Math.min(1, frame.height / to.height)
+    el.style.transition = 'none'
+    el.style.transformOrigin = 'top left'
+    el.style.transform = `translate(${dx}px, ${dy}px) scale(${scaleX}, ${scaleY})`
+    el.style.opacity = '0.55'
+    el.classList.add('is-handoff')
+    const raf = window.requestAnimationFrame(() => {
+      el.style.transition = 'transform 350ms var(--ease-s), opacity 150ms var(--ease-s)'
+      el.style.transform = ''
+      el.style.opacity = ''
+    })
+    const timer = window.setTimeout(() => {
+      el.style.transition = ''
+      el.style.transformOrigin = ''
+      el.style.transform = ''
+      el.style.opacity = ''
+      el.classList.remove('is-handoff')
+    }, 420)
+    return () => {
+      window.cancelAnimationFrame(raf)
+      window.clearTimeout(timer)
+      el.style.transition = ''
+      el.style.transformOrigin = ''
+      el.style.transform = ''
+      el.style.opacity = ''
+      el.classList.remove('is-handoff')
+    }
+  }, [openId, design])
+  // 编辑器 → 卡片：同一对轨道反向走，卡片本体不参与缩放。
+  // 滚动位置在这一帧先落定，否则会先看到卡片在原位闪一下再被交接层盖住。
+  useLayoutEffect(() => {
+    if (openId) return
+    const handoff = backHandoff.current
+    if (!handoff) return
+    backHandoff.current = null
+    const main = document.querySelector<HTMLElement>('.main')
+    if (main) main.scrollTop = listScroll.current
+    const row = document.querySelector<HTMLElement>(`.t-project-row[data-task-id="${CSS.escape(handoff.id)}"]`)
+    if (!row) return
+    const surface = readSurface(row, row.querySelector('.t-project-title strong'))
+    if (!surface) return
+    morphCleanup.current?.()
+    morphCleanup.current = runSurfaceMorph(handoff.surface, surface, row)
+    return () => {
+      morphCleanup.current?.()
+      morphCleanup.current = null
+    }
+  }, [openId])
   const showListSkeleton = useDelayedFlag(drafts === null && !error)
   const showDetailSkeleton = useDelayedFlag(!!openId && !design && !error)
   if (openId && design && !showDetailSkeleton) return <DraftDesigner key={openId} client={client} course={course} initial={design}
-    readOnly={readOnly} onBack={() => openDesign(null)} onDiscuss={onDiscuss}
+    readOnly={readOnly} onBack={backToList} onDiscuss={onDiscuss}
     onSaved={draft => {
       onSaved?.()
       storeDesign(subject, course.courseId, openId, { ...design, draft })
@@ -210,7 +290,7 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
           <input aria-label="搜索任务" placeholder="搜索任务" value={query} onChange={event => setQuery(event.target.value)} />
           {query && <button type="button" aria-label="清空任务搜索" onClick={() => setQuery('')}><Icon name="close" size={13} /></button>}
         </div>
-        <Button type="button" variant="primary" disabled={busy || !!readOnly || drafts === null} onClick={() => void start()}><Icon name="add" size={15} />新建任务</Button>
+        <Button type="button" variant="primary" disabled={busy || !!readOnly || drafts === null} onClick={event => void start(event.currentTarget.getBoundingClientRect())}><Icon name="add" size={15} />新建任务</Button>
       </div>
     </div>
     {notice && <p role="status">{notice}</p>}
@@ -218,6 +298,7 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
     {drafts === null && !error && <span className="t-sr-only" role="status" aria-label="正在读取任务" />}
     {(visible.length > 0 || (drafts === null && !error)) && <div className="t-project-list">
       {visible.map(entry => <article key={entry.id}
+        data-task-id={entry.id}
         className={`t-project-row is-${entry.kind}${!entry.release && readOnly ? ' is-locked' : ''}`}
         onPointerEnter={() => warmDesign(entry.id)} onFocus={() => warmDesign(entry.id)}>
         <span className="t-project-watermark" aria-hidden="true">
@@ -237,17 +318,28 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
           <span className="t-project-row-arrow" aria-hidden="true"><Icon name="alt-arrow-right" size={16} /></span>
         </div>
         <button type="button" className="t-project-hit" disabled={!entry.release && !!readOnly}
-          aria-label={`${entry.kind === 'draft' ? '继续设计' : '打开任务'}：${entry.title}`} onClick={() => openDesign(entry.id)} />
+          aria-label={`${entry.kind === 'draft' ? '继续设计' : '打开任务'}：${entry.title}`}
+          onClick={event => {
+            const row = event.currentTarget.closest<HTMLElement>('.t-project-row')
+            if (row) {
+              const surface = readSurface(row, row.querySelector('.t-project-title strong'))
+              if (surface) designHandoff.current = surface
+            }
+            openDesign(entry.id)
+          }} />
       </article>)}
       {showListSkeleton && Array.from({ length: Math.max(1, 2 - visible.length) },
         (_, index) => <TaskListSkeletonCard key={'skeleton-' + index} />)}
     </div>}
     {drafts !== null && !visible.length && <div className="t-projects-empty">
-      <Icon name={entries.length ? 'folder-search' : 'checklist'} size={24} />
-      <h3>{entries.length ? '没有匹配的任务' : '从第一份任务开始'}</h3>
-      <Button variant="outline" disabled={busy || !!readOnly} onClick={() => {
-        if (entries.length) { setFilter('all'); setQuery('') } else void start()
-      }}>{entries.length ? '清除筛选' : '新建任务'}</Button>
+      {entries.length
+        ? <EmptyState icon={<Icon name="folder-search" size={24} />}
+          title={term ? `没有匹配「${query.trim()}」的任务` : '没有匹配的任务'}
+          description="搜索只看任务标题和摘要；换个词，或把筛选调回全部。"
+          actions={<Button variant="outline" onClick={() => { setFilter('all'); setQuery('') }}>清除筛选</Button>} />
+        : <EmptyState art="tasks" title="还没有任务"
+          description="任务写清要求并发布后，学生才能在课程页开始。"
+          actions={<Button disabled={busy || !!readOnly} onClick={event => void start(event.currentTarget.getBoundingClientRect())}>新建任务</Button>} />}
     </div>}
   </div>
 }
@@ -394,16 +486,54 @@ const settingsSignature = (settings: ReleaseSettings) => JSON.stringify({
   deadlineAt: settings.deadlineAt ?? '',
 })
 
+/** 未保存离开的二选一：保存后再走，或明确放弃这次修改。 */
+function UnsavedDesignDialog({ open, taskTitle, busy, error, onSave, onDiscard, onClose }: {
+  open: boolean; taskTitle: string; busy: boolean; error: string
+  onSave: () => void; onDiscard: () => void; onClose: () => void
+}) {
+  const saveButton = useRef<HTMLButtonElement>(null)
+  const attachDialog = useCallback((node: HTMLDivElement | null) => {
+    if (node && open) anchorDialogToTrigger(node)
+  }, [open])
+  return <Dialog.Root open={open} onOpenChange={next => { if (!next && !busy) onClose() }}>
+    <Dialog.Portal>
+      <Dialog.Overlay className="xj-confirm-overlay" />
+      <Dialog.Content ref={attachDialog} className="xj-confirm-dialog" aria-busy={busy || undefined}
+        onOpenAutoFocus={event => { event.preventDefault(); saveButton.current?.focus() }}
+        onEscapeKeyDown={event => { if (busy) event.preventDefault() }}
+        onPointerDownOutside={event => { if (busy) event.preventDefault() }}>
+        <Dialog.Title className="xj-confirm-title">保存这次修改？</Dialog.Title>
+        <Dialog.Description className="xj-confirm-description">
+          「{taskTitle}」还有未保存的修改。直接退出会放弃它们，下次打开仍是上次保存的版本。
+        </Dialog.Description>
+        {error && <p className="xj-confirm-error" role="alert">{error}</p>}
+        <div className="xj-confirm-actions">
+          <DestructiveButton label="直接退出" disabled={busy} onClick={onDiscard} />
+          <Button ref={saveButton} type="button" variant="primary" disabled={busy}
+            aria-busy={busy || undefined} onClick={onSave}>{busy ? '正在保存…' : '保存后退出'}</Button>
+        </div>
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>
+}
+
 function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onPublished, onDiscuss }: {
   course: TeacherCourse; initial: OpenedDesign; client: TaskDesignClient; readOnly?: boolean; onBack: () => void
   onSaved: (draft: TaskDraft) => void; onPublished: (result: Publication, fields: TeacherDraftFields) => void
   onDiscuss: (seed: TeacherAgentSeed) => void
 }) {
-  const initialFields = initial.draft?.fields ?? initial.release?.fields ?? emptyDraftFields()
+  const openedFields = initial.draft?.fields ?? initial.release?.fields ?? emptyDraftFields()
+  const initialFields: TeacherDraftFields = { ...openedFields, helpPolicy: { ...openedFields.helpPolicy, scope: 'course' } }
   const [draft, setDraft] = useState<TaskDraft | null>(initial.draft)
   const draftRef = useRef<TaskDraft | null>(initial.draft)
   const [fields, setFields] = useState(initialFields)
-  const [savedSignature, setSavedSignature] = useState(signature(initial.draft?.fields ?? initialFields))
+  const fieldsRef = useRef(fields)
+  const [savedFields, setSavedFields] = useState(initialFields)
+  // 最近一次确认保存的字段也留一份 ref：离开守卫在重渲染前就要读到正确基线。
+  const savedFieldsRef = useRef(initialFields)
+  const dirtyRef = useRef(false)
+  const [exitAsk, setExitAsk] = useState<{ proceed: () => void } | null>(null)
+  const [exitError, setExitError] = useState('')
   const [publishOpen, setPublishOpen] = useState(false)
   const [publishMode, setPublishMode] = useState<PublishMode>(initial.release ? 'details' : 'publish')
   const [settings, setSettings] = useState<ReleaseSettings>(initial.release?.settings ?? { scope: 'course' })
@@ -423,13 +553,17 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
   const [historical, setHistorical] = useState<ReleaseDesignResult | null>(null)
   const cancelPublishRef = useRef<HTMLButtonElement>(null)
   const publishButtonRef = useRef<HTMLButtonElement>(null)
+  const attachPublishDialog = useCallback((node: HTMLDivElement | null) => {
+    if (node && publishOpen) anchorDialogToTrigger(node, publishButtonRef.current)
+  }, [publishOpen])
   const recoveredPublication = useRef<string | null>(null)
   const release = initial.release
   const publishedSignature = release ? signature(release.fields) : null
   const differsFromPublished = !!release && signature(fields) !== publishedSignature
   const isPublished = !!release && !differsFromPublished
   const stamp = release ? releaseStamp(release.publishedAt) : null
-  const dirty = signature(fields) !== savedSignature
+  const dirty = teacherDesignEditorSignature(fields) !== teacherDesignEditorSignature(savedFields)
+  dirtyRef.current = dirty
   const locked = busy || uploadBusy || !!readOnly
   const designKey = draft?.draftId ?? release?.taskId ?? 'new'
   const checks: DesignCheck[] = [
@@ -441,6 +575,8 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
   const ready = completedCount === checks.length
   const objectiveCount = fields.checklist.filter(item => item.text.trim()).length
   const questionsAllowed = fields.helpPolicy.questions !== 'disabled'
+  const workspaceOpsAllowed = fields.helpPolicy.workspaceOps !== 'disabled'
+  const answerDepth = answerLevel(fields.helpPolicy)
   const settingsChanged = !release || settingsSignature(settings) !== settingsSignature(release.settings)
   const selectedStudentsValid = settings.scope !== 'selected' || !!roster && !rosterError
     && !!settings.studentIds?.length
@@ -452,9 +588,9 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
   const ensureTaskDraft = async () => {
     if (draftRef.current) return draftRef.current
     if (!release) throw new Error('Missing release for revision')
+    // revise 只是把已发布内容复制成一份更新草稿；基线仍是这份已保存内容，不推进。
     const created = normalizeDraft(await client.mutate<TaskDraft>({ action: 'revise', releaseId: release.releaseId }))
     setWorkingDraft(created)
-    setSavedSignature(signature(created.fields))
     return created
   }
   const ensureDraftId = async () => (await ensureTaskDraft()).draftId
@@ -499,20 +635,42 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
     window.addEventListener('beforeunload', protect)
     return () => window.removeEventListener('beforeunload', protect)
   }, [dirty])
-  const updateDraft = (patch: Partial<TeacherDraftFields>) => {
-    setFields(current => ({ ...current, ...patch })); setPreview(null); setNote(''); setError('')
+  const commitFields = (mutate: (current: TeacherDraftFields) => TeacherDraftFields) => {
+    const next = mutate(fieldsRef.current)
+    fieldsRef.current = next
+    setFields(next)
+    dirtyRef.current = teacherDesignEditorSignature(next) !== teacherDesignEditorSignature(savedFieldsRef.current)
+    setPreview(null); setNote(''); setError('')
   }
-  const save = async (next = fields) => {
-    let current = await ensureTaskDraft()
-    if (signature(next) === signature(current.fields) && !current.requiresChecklistUpgrade) return current
+  const updateDraft = (patch: Partial<TeacherDraftFields>) => commitFields(current => ({ ...current, ...patch }))
+  const save = async (next = fieldsRef.current) => {
+    const current = await ensureTaskDraft()
+    const sent = teacherDesignEditorSignature(next)
+    // 语义上已与服务器一致时不再写版本；顺手把本地空白/旧清单 id 收敛到草稿。
+    if (teacherDesignFieldsSignature(next) === teacherDesignFieldsSignature(current.fields) && !current.requiresChecklistUpgrade) {
+      if (teacherDesignEditorSignature(fieldsRef.current) === sent) {
+        fieldsRef.current = current.fields
+        setFields(current.fields)
+      }
+      savedFieldsRef.current = current.fields
+      setSavedFields(current.fields)
+      dirtyRef.current = teacherDesignEditorSignature(fieldsRef.current) !== teacherDesignEditorSignature(current.fields)
+      return current
+    }
     const checklist = next.checklist.filter(item => item.text.trim())
     const value = normalizeDraft(await client.mutate<TaskDraft>({
       action: 'save', draftId: current.draftId, revision: current.revision,
       fields: { ...next, checklist, objectives: checklist.map(item => item.text.trim()) },
     }))
     setWorkingDraft(value)
-    setFields(value.fields)
-    setSavedSignature(signature(value.fields))
+    savedFieldsRef.current = value.fields
+    setSavedFields(value.fields)
+    // 请求期间若又产生了新输入，不用服务器响应把它盖掉。
+    if (teacherDesignEditorSignature(fieldsRef.current) === sent) {
+      fieldsRef.current = value.fields
+      setFields(value.fields)
+    }
+    dirtyRef.current = teacherDesignEditorSignature(fieldsRef.current) !== teacherDesignEditorSignature(value.fields)
     onSaved(value)
     return value
   }
@@ -531,6 +689,36 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   })
+  const saveForExit = async (): Promise<string | null> => {
+    if (readOnly) return '当前为只读模式，无法保存。'
+    if (active.current || uploadBusy) return '正在处理其他操作，请稍后再试。'
+    active.current = true; setBusy(true); setError(''); setNote('')
+    try { await save(); setNote('草稿已保存'); return null }
+    catch (reason) { const message = designError(reason); setError(message); return message }
+    finally { active.current = false; setBusy(false) }
+  }
+  const confirmSaveExit = async () => {
+    const ask = exitAsk
+    if (!ask || busy) return
+    setExitError('')
+    const failure = await saveForExit()
+    if (failure) { setExitError(failure); return }
+    setExitAsk(null)
+    ask.proceed()
+  }
+  const discardAndExit = () => {
+    const ask = exitAsk
+    if (!ask || busy) return
+    // 明确放弃本次输入：回到最近一次确认保存的内容，再执行离开动作。
+    fieldsRef.current = savedFields
+    setFields(savedFields)
+    dirtyRef.current = false
+    setPreview(null); setNote(''); setError('')
+    setExitError(''); setExitAsk(null)
+    ask.proceed()
+  }
+  useEffect(() => registerDesignExitGuard({ get dirty() { return dirtyRef.current } }), [])
+  useEffect(() => registerDesignExitHost(proceed => { setExitError(''); setExitAsk({ proceed }) }), [])
   const focusCheck = (id: DesignCheck['id']) => {
     document.getElementById(`t-draft-${id}-${designKey}`)?.focus()
   }
@@ -579,16 +767,15 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
     <div className="t-designer" aria-busy={locked} hidden={!!historical}>
     <DetailHead>
       <div className="t-designer-heading">
-        <DetailBack label="返回任务列表" disabled={locked} onClick={() => {
-          if (dirty) void run(async () => { await save(); onBack() }); else onBack()
-        }} />
+        <DetailBack label="返回任务列表" disabled={busy || uploadBusy} onClick={() => requestDesignExit(onBack)} />
         <div className="t-designer-title"><h2>{fields.title.trim() || '未命名任务'}</h2>
           <span className={`t-state ${isPublished ? 't-state-done' : 't-state-draft'}`}>
             {isPublished ? '已发布' : differsFromPublished ? '更新草稿' : '草稿'}
           </span></div>
       </div>
       <div className="t-designer-actions">
-        <span role="status" className={`t-designer-save-state${note ? ' is-saved' : ''}`}>{busy ? '正在提交…' : note || (dirty ? '有未保存的更改' : '')}</span>
+        <span role="status" className={`t-designer-save-state${note ? ' is-saved' : ''}`}>{busy ? '正在提交…'
+          : uploadBusy ? '正在上传材料…' : note || (dirty ? '有未保存的修改' : '')}</span>
         {initial.versions.length > 0 && <Button variant="outline" disabled={busy || uploadBusy}
           onClick={() => { setHistoryError(''); setHistoryOpen(true) }}>
           <Icon name="clock-circle" size={15} />发布历史</Button>}
@@ -623,10 +810,9 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
         </section>
         <DraftMaterials course={course} client={client} targetTaskId={draft?.taskId ?? release?.taskId ?? designKey} ensureDraft={ensureDraftId}
           materials={fields.publicMaterials} disabled={busy || !!readOnly}
-          onAppend={material => {
-            setFields(current => ({ ...current, publicMaterials: [...current.publicMaterials, material] }))
-            setPreview(null); setError(''); setNote('')
-          }}
+          onAppend={material => commitFields(current => ({
+            ...current, publicMaterials: [...current.publicMaterials, material],
+          }))}
           onBusy={setUploadBusy} onChange={materials => updateDraft({ publicMaterials: materials })} />
         <section className="t-editor-section">
           <header className="t-editor-section-head"><h3>Agent 辅导规则</h3></header>
@@ -644,25 +830,51 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
               })} />
             </div>
           </div>
-          {questionsAllowed && <div className="t-rule-fields">
-            <div className="t-field">
-              <span className="t-field-heading">提问范围</span>
-              <SelectField label="提问范围" value={fields.helpPolicy.scope} options={scopeChoices}
-                onChange={value => updateDraft({
-                  helpPolicy: { ...fields.helpPolicy, scope: value === 'general' ? 'general' : 'course' },
-                })} />
+          <div className="t-rule-row">
+            <div className="t-rule-copy">
+              <span className="t-rule-title">允许 Agent 操作工作区</span>
+              <span className="t-tip" tabIndex={0} aria-label={workspaceRuleHelp} data-tip={workspaceRuleHelp}>
+                <Icon name="info-circle" size={16} />
+              </span>
             </div>
+            <div className="t-rule-control">
+              <span className="t-rule-state">{workspaceOpsAllowed ? '允许' : '关闭'}</span>
+              <Toggle checked={workspaceOpsAllowed} label="允许 Agent 操作工作区" onChange={value => updateDraft({
+                helpPolicy: { ...fields.helpPolicy, workspaceOps: value ? 'allowed' : 'disabled' },
+              })} />
+            </div>
+          </div>
+          <div className="t-rule-row">
+            <div className="t-rule-copy">
+              <span className="t-rule-title">Agent 回答深度</span>
+              <span className="t-tip" tabIndex={0} aria-label={answerRuleHelp} data-tip={answerRuleHelp}>
+                <Icon name="info-circle" size={16} />
+              </span>
+            </div>
+            <div className="t-rule-control">
+              <SelectField className="t-rule-select" popupClassName="t-rule-select-popup" label="Agent 回答深度" value={answerDepth} options={answerLevelChoices}
+                onChange={value => { if (isAnswerLevel(value)) updateDraft({
+                  helpPolicy: { ...fields.helpPolicy, answers: value },
+                }) }} />
+            </div>
+          </div>
+          <div className="t-rule-fields">
             <label className="t-field"><span className="t-field-heading">补充规则</span>
               <textarea rows={3} maxLength={2000} value={fields.helpPolicy.note ?? ''} placeholder="例如：先让学生说清思路，再给出提示。"
                 onChange={event => updateDraft({ helpPolicy: { ...fields.helpPolicy, note: event.target.value } })} />
             </label>
-          </div>}
+          </div>
         </section>
       </fieldset>
       <aside className="t-designer-rail" aria-label="任务发布信息">
         <section className={`t-readiness${ready ? ' is-ready' : ''}`} aria-labelledby={`t-readiness-title-${designKey}`}>
           <header>
-            <h3 id={`t-readiness-title-${designKey}`}>发布准备</h3>
+            <div className="t-readiness-heading">
+              <span className={`t-readiness-glyph${ready ? ' is-ready' : ''}`} aria-hidden="true">
+                <Icon name={ready ? 'readiness-ready' : 'readiness-todo'} size={16} />
+              </span>
+              <h3 id={`t-readiness-title-${designKey}`}>发布准备</h3>
+            </div>
             <span className="t-readiness-count" aria-hidden="true"><strong key={completedCount}>{completedCount}</strong><span> / {checks.length}</span></span>
           </header>
           <div className="t-readiness-meter" aria-hidden="true">
@@ -672,16 +884,16 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
           <DesignChecklist checks={checks} onSelect={readOnly ? undefined : focusCheck} />
           {ready
             ? readOnly
-              ? <p className="t-readiness-hint">内容已就绪</p>
+              ? <p className="t-readiness-hint is-ready"><Icon name="check-circle" size={13} />内容已就绪</p>
               : <button type="button" className="t-readiness-go" disabled={locked} onClick={openPublish}>
                 {release ? differsFromPublished ? '预览并更新' : '查看发布详情' : '预览并发布'}
                 <Icon name="alt-arrow-right" size={12} />
               </button>
-            : <p className="t-readiness-hint">{readOnly ? '内容尚未完整' : completedCount === 0
+            : <p className="t-readiness-hint"><Icon name="publish-gate" size={13} />{readOnly ? '内容尚未完整' : completedCount === 0
               ? '完成后即可发布' : `还差${checks.filter(check => !check.done).map(check => `「${check.short}」`).join('')}`}</p>}
         </section>
         <section className={`t-release-record${release ? ' is-published' : ''}`} aria-labelledby={`t-record-title-${designKey}`}>
-          <h4 className="t-record-kicker" id={`t-record-title-${designKey}`}>发布记录</h4>
+          <h4 className="t-record-kicker" id={`t-record-title-${designKey}`}><Icon name="release-record" size={12} />发布记录</h4>
           <div className="t-record-body">
             <div className="t-record-date">
               <span className="t-record-label">发布于</span>
@@ -695,21 +907,24 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
                   <span className="t-record-empty">尚无记录</span></>}
             </div>
             <dl className="t-record-terms">
-              <div><dt>发放范围</dt><dd className={release ? undefined : 'is-pending'}>{release
+              <div><dt><Icon name="release-audience" size={12} />发放范围</dt><dd className={release ? undefined : 'is-pending'}>{release
                 ? release.settings.scope === 'selected' ? `指定学生 · ${release.settings.studentIds?.length ?? 0} 人` : '本课程全部学生'
                 : '发布时选择'}</dd></div>
-              <div><dt>截止时间</dt><dd className={release ? undefined : 'is-pending'}>{release
+              <div><dt><Icon name="release-deadline" size={12} />截止时间</dt><dd className={release ? undefined : 'is-pending'}>{release
                 ? release.settings.deadlineAt ? publishedText(release.settings.deadlineAt) : '不设截止时间'
                 : '发布时设置'}</dd></div>
             </dl>
           </div>
-          <p className="t-record-course"><span>课程</span>{course.name}</p>
+          <p className="t-record-course"><span className="t-record-course-label"><Icon name="release-course" size={12} />课程</span><span className="t-record-course-name">{course.name}</span></p>
         </section>
       </aside>
     </div>
     <Dialog.Root open={publishOpen} onOpenChange={open => { if (!busy) setPublishOpen(open) }}>
       <Dialog.Portal><Dialog.Overlay className="t-publish-overlay" />
-        <Dialog.Content className="t-publish-dialog" onOpenAutoFocus={event => { event.preventDefault(); cancelPublishRef.current?.focus() }}
+        <Dialog.Content ref={attachPublishDialog} className="t-publish-dialog" onOpenAutoFocus={event => {
+          event.preventDefault()
+          cancelPublishRef.current?.focus()
+        }}
           onCloseAutoFocus={event => { event.preventDefault(); publishButtonRef.current?.focus() }}>
           <div className="t-publish-head"><div>
             <Dialog.Title>{publishMode === 'details' ? '已发布' : publishMode === 'settings' ? '调整发布设置' : release ? '发布更新' : '发布任务'}</Dialog.Title>
@@ -740,7 +955,7 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
               <Button variant="primary" onClick={() => { setPreview(null); setPublishMode('settings') }}>调整发布设置</Button>
             </div>
           </> : <>
-            <div className="t-publish-summary"><Icon name="clipboard-check" size={20} /><div><strong>{fields.title || '未命名任务'}</strong><small>{course.name} · {objectiveCount} 项学习清单</small></div></div>
+            <div className="t-publish-summary"><Icon name="readiness-ready" size={20} /><div><strong>{fields.title || '未命名任务'}</strong><small>{course.name} · {objectiveCount} 项学习清单</small></div></div>
             <DesignChecklist checks={checks} />
             <fieldset className="t-scope" disabled={busy}><legend>发放范围</legend>
               <label><input type="radio" name={`scope-${designKey}`} checked={settings.scope === 'course'} onChange={() => changeSettings({ scope: 'course' })} /><span><strong>本课程全部学生</strong>{roster && <small>{roster.length} 人</small>}</span></label>
@@ -800,6 +1015,9 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
       </Dialog.Portal>
     </Dialog.Root>
     </div>
+    <UnsavedDesignDialog open={!!exitAsk} taskTitle={fields.title.trim() || '未命名任务'}
+      busy={busy} error={exitError} onSave={() => void confirmSaveExit()}
+      onDiscard={discardAndExit} onClose={() => { setExitAsk(null); setExitError('') }} />
   </>
 }
 
@@ -809,6 +1027,8 @@ function HistoricalDesign({ course, result, onBack }: {
   const { selected } = result
   const { fields, settings } = selected
   const questionsAllowed = fields.helpPolicy.questions !== 'disabled'
+  const workspaceOpsAllowed = fields.helpPolicy.workspaceOps !== 'disabled'
+  const answerDepth = answerLevel(fields.helpPolicy)
   return <div className="t-designer t-history-reader">
     <DetailHead>
       <div className="t-designer-heading">
@@ -836,18 +1056,16 @@ function HistoricalDesign({ course, result, onBack }: {
           <header className="t-editor-section-head"><h3>学习材料</h3></header>
           {fields.publicMaterials.length
             ? <ul className="t-history-materials">{fields.publicMaterials.map((item, index) => <li key={index}>
-              <Icon name={'assetId' in item ? 'file-text' : 'releaseId' in item ? 'library' : 'url' in item ? 'link' : 'text-square'} size={16} />
+              <Icon name={glyphOf(item)} size={16} />
               <span>{item.title}</span></li>)}</ul>
             : <p className="t-history-empty">该版本没有公开材料。</p>}
         </section>
         <section className="t-editor-section">
           <header className="t-editor-section-head"><h3>Agent 辅导规则</h3></header>
           <div className="t-history-field"><span>允许学生提问</span><p>{questionsAllowed ? '允许' : '关闭'}</p></div>
-          {questionsAllowed && <>
-            <div className="t-history-field"><span>提问范围</span>
-              <p>{fields.helpPolicy.scope === 'course' ? '仅限本课程' : '可使用课程外知识'}</p></div>
-            <div className="t-history-field"><span>补充规则</span><p>{fields.helpPolicy.note || '未填写补充规则。'}</p></div>
-          </>}
+          <div className="t-history-field"><span>允许 Agent 操作工作区</span><p>{workspaceOpsAllowed ? '允许' : '关闭'}</p></div>
+          <div className="t-history-field"><span>Agent 回答深度</span><p>{answerLevelText(answerDepth)}</p></div>
+          <div className="t-history-field"><span>补充规则</span><p>{fields.helpPolicy.note || '未填写补充规则。'}</p></div>
         </section>
       </div>
       <aside className="t-designer-rail t-history-rail" aria-label="历史发布信息">

@@ -35,7 +35,8 @@
     "./styles.css": "./src/styles/index.css",
     "./icons.css": "./src/icons/icons.css",
     "./styles/*": "./src/styles/*",
-    "./assets/*": "./src/assets/*"
+    "./assets/*": "./src/assets/*",
+    "./empty": "./src/empty/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",

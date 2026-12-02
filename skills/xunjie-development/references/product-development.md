@@ -12,12 +12,12 @@
 
 | 入口／位置 | 用途与归属 |
 | --- | --- |
-| `http://127.0.0.1:57417/` | 正式产品开发预览，源码取启动时的当前 checkout；分支以 `git status` 核对 |
+| `http://127.0.0.1:57417/` | 正式产品开发预览，源码取启动时的当前 checkout；分支以 `git status` 核对；宿主在 `/runtime/status` 上报实际服务的前端身份 |
 | `~/Library/Application Support/XunJie/environments/default` | 本机既有环境：PostgreSQL、个人及学校课程本地学习副本、Agent Run、个人模型凭据、执行记录和学校连接；保留原环境身份 |
 | `https://101.201.141.133/` | 团队开发学校公网入口；Nginx 转发学校回环 `3444`，由 systemd 管理学校服务与证书续签 |
 | 远端 `~/xunjie-school-dev.NK1GQlUI/school-v2` | 开发学校的 PostgreSQL 与学校业务资源；应用快照在同级 `app/` |
 | 远端 `~/wp04-211/product-linux-x64/` | 学校仍引用的 Node 与 PostgreSQL 运行资源；正在使用，继续保留。当前 Web 快照在学校同级 `web/`，PDF 资源随同级 `app/` 保留 |
-| `http://127.0.0.1:5601/#/` | 旧版 UI 对照页，不能拿它证明正式产品链路 |
+| `http://127.0.0.1:5601/#/` | 旧版 UI 测试夹具（浏览器回归与组件实屏）；不是正式产品入口，不能拿它证明正式产品链路 |
 
 以上入口用于定位既有开发环境；实际端口、资源目录和启用模块从安装／连接元数据及实时状态核实。公共产品部署不要求 SSH；正式跨机入口使用部署者提供的可达地址与认证配置。成员通过公网 HTTPS 连接开发学校；负责人 SSH 只用于维护。成员本机保持回环监听，学校不访问其 loopback。
 
@@ -28,7 +28,9 @@
 3. 从启动输出取得实际页面入口，读取 `/runtime/status`，同时核对 `deployment.configuration.modules` 与 `environment.services[].unit`，按 [连接前核对实际服务](school-access.md#连接前核对实际服务)确认五个服务均已启动。学校侧也核对其实际状态；仅页面 HTTP 200 或模块声明不能证明 Agent／模型／执行位置正确。
 4. 停止使用 `openProductRuntime({root}).stop()` 或当前产品 CLI 的 `stop --root ...`，让执行与数据库按正式流程排空。预览宿主退出前保留未保存输入；不要批量 kill Node／PostgreSQL 或删除数据目录。
 
-源码开发预览与分发包分别维护。先读 `installation.json.resources`，复用既有 Node／PostgreSQL 资源；清理时保留安装仍在引用的资源目录。
+源码开发预览与分发包分别维护。`dev:product` 的前端始终取当前 checkout，宿主在状态中上报该 checkout；源码桌面版只在核对到同一 checkout 的开发预览后才打开窗口，未启动或端口被旧包占用时提示先停止旧进程再运行 `dev:product`。
+
+`launch` / `start` 的前端从当前产品包的 `resources.json` 选择（显式 `--resources` 覆盖），把所选 `webRoot` 作为本次启动参数交给宿主，不改写已有安装记录。从源码 checkout 直接执行这两个命令且未指定清单时会提示使用 `dev:product`；已有进程占用同一环境时，只有它确实提供所选前端才复用，版本不符会报错并保留原进程与其中的工作。`installation.json.resources` 仍用于复用既有 Node／PostgreSQL 等数据环境资源；清理时保留安装仍在引用的资源目录。
 
 远端维护使用本机 `~/.config/xunjie-cloud/ssh.conf` 中的 `xunjie-cloud`。学校启停由 `sudo systemctl start|stop|restart|status xunjie-school.service` 管理；成员浏览器直接访问公网 HTTPS。固定 Node 执行同级 `app/cli.js`，带 `--root <学校目录>`，用于产品状态、成员权限和备份等维护操作。该服务只管理现有学校环境。
 

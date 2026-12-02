@@ -3,7 +3,12 @@
   inset: 0;
   z-index: 100;
   background: var(--overlay);
+}
+.xj-confirm-overlay[data-state='open'] {
   animation: xj-confirm-overlay-in 150ms var(--ease-s) both;
+}
+.xj-confirm-overlay[data-state='closed'] {
+  animation: xj-confirm-overlay-out 150ms var(--ease-s) both;
 }
 
 .xj-confirm-dialog {
@@ -12,6 +17,10 @@
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
+  /* 触发点相对弹窗中心的偏移，由 anchorDialogToTrigger 写入，限制在 ±24px。 */
+  transform-origin:
+    calc(50% + var(--xj-dialog-origin-x, 0px))
+    calc(50% + var(--xj-dialog-origin-y, 0px));
   box-sizing: border-box;
   width: min(440px, calc(100vw - 40px));
   max-height: calc(100dvh - 40px);
@@ -21,7 +30,12 @@
   background: var(--raised);
   color: var(--ink);
   box-shadow: var(--shadow-tray);
+}
+.xj-confirm-dialog[data-state='open'] {
   animation: xj-confirm-dialog-in 240ms var(--ease-s) both;
+}
+.xj-confirm-dialog[data-state='closed'] {
+  animation: xj-confirm-dialog-out 150ms var(--ease-s) both;
 }
 
 .xj-confirm-title { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.5; }
@@ -42,9 +56,33 @@
 .xj-confirm-actions .outline { min-height: 32px; padding: 6px 16px; font-size: 13px; }
 .xj-confirm-actions button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 @keyframes xj-confirm-overlay-in { from { opacity: 0; } }
+@keyframes xj-confirm-overlay-out { to { opacity: 0; } }
 @keyframes xj-confirm-dialog-in {
-  from { opacity: 0; transform: translate(-50%, -49%) scale(0.97); }
+  from {
+    opacity: 0;
+    transform:
+      translate(calc(-50% + var(--xj-dialog-shift-x, 0px)),
+        calc(-50% + var(--xj-dialog-shift-y, 0px)))
+      scale(var(--xj-dialog-scale, 0.94));
+  }
+}
+@keyframes xj-confirm-dialog-out {
+  to {
+    opacity: 0;
+    transform:
+      translate(calc(-50% + var(--xj-dialog-shift-x, 0px)),
+        calc(-50% + var(--xj-dialog-shift-y, 0px)))
+      scale(var(--xj-dialog-scale, 0.94));
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .xj-confirm-overlay, .xj-confirm-dialog { animation: none; }
+  /* 减弱动效：只留 150ms 透明度，去位移与缩放。 */
+  .xj-confirm-overlay[data-state='open'], .xj-confirm-dialog[data-state='open'] {
+    animation: xj-confirm-fade-in 150ms var(--ease-s) both !important;
+  }
+  .xj-confirm-overlay[data-state='closed'], .xj-confirm-dialog[data-state='closed'] {
+    animation: xj-confirm-fade-out 150ms var(--ease-s) both !important;
+  }
 }
+@keyframes xj-confirm-fade-in { from { opacity: 0; } }
+@keyframes xj-confirm-fade-out { to { opacity: 0; } }

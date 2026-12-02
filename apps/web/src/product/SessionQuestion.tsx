@@ -1,4 +1,4 @@
-import { useEffect, useState, type Ref } from 'react'
+import { useEffect, useRef, useState, type Ref } from 'react'
 import type { AgentQuestion } from '@xunjie/contracts/agent-runtime'
 import { teachingStudentAnswerSchema, teachingStudentAskInputSchema } from '@xunjie/contracts/student-questions'
 import { AgentQuestion as AgentQuestionControl, AgentTraceItem } from '@xunjie/ui/chat'
@@ -16,20 +16,37 @@ function DraftProtectionFeedback({ error, retry }: { error: string; retry: () =>
   return error ? <p role="alert" className="learning-error">{error} <button type="button" onClick={() => void retry().catch(() => {})}>重试保留输入</button></p> : null
 }
 
-export function SessionQuestionBox({ question, controller, readOnly, focusRef }: {
-  question: AgentQuestion; controller: AgentSessionController; readOnly: boolean; focusRef?: Ref<HTMLElement>
+/** 作答后保留旧问题 240ms：问答卡先收回成输入条，再换回输入框，两个形态之间不留硬切。 */
+export function useClosingQuestion<T>(question: T | null | undefined, duration = 240) {
+  const [state, setState] = useState<{ value: T; closing: boolean } | null>(
+    () => question ? { value: question, closing: false } : null)
+  const current = useRef(state)
+  current.current = state
+  useEffect(() => {
+    if (question) { setState({ value: question, closing: false }); return }
+    const existing = current.current
+    if (!existing) return
+    setState({ ...existing, closing: true })
+    const timer = window.setTimeout(() => setState(null), duration)
+    return () => window.clearTimeout(timer)
+  }, [question, duration])
+  return state
+}
+
+export function SessionQuestionBox({ question, controller, readOnly, focusRef, closing }: {
+  question: AgentQuestion; controller: AgentSessionController; readOnly: boolean; focusRef?: Ref<HTMLElement>; closing?: boolean
 }) {
   const parsed = presentationOf(question)
   const draft = useSessionDraft(controller.client.scope, controller.sessionId, 'question:' + question.questionId + ':' + question.version,
     { text: '', editing: true, expectedVersion: question.version })
-  if (!parsed.success) return <section ref={focusRef} tabIndex={focusRef ? -1 : undefined} className="session-question-box" aria-label="Agent 的问题">
+  if (!parsed.success) return <section ref={focusRef} tabIndex={focusRef ? -1 : undefined} className={'session-question-box' + (closing ? ' is-closing' : '')} aria-label="Agent 的问题">
     <p role="status" className="session-question-status">正在等待原问题结果，请稍候。</p>
   </section>
   const prompt = parsed.data
   const choice = prompt.options.find(option => option.id === draft.value.optionId)?.id ?? ''
   const answer = (value: Record<string, string>) => void draft.protect()
     .then(() => controller.respond(question.questionId, question.version, value)).catch(() => {})
-  return <section ref={focusRef} tabIndex={focusRef ? -1 : undefined} className="session-question-box" data-question-id={question.questionId} aria-label="Agent 的问题">
+  return <section ref={focusRef} tabIndex={focusRef ? -1 : undefined} className={'session-question-box' + (closing ? ' is-closing' : '')} data-question-id={question.questionId} aria-label="Agent 的问题">
     <header className="session-question-heading">
       <span className="session-question-icon" aria-hidden="true"><Icon name="chat-round-dots" tone="neutral" /></span>
       <span>Agent 向你提问</span>

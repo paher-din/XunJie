@@ -3,10 +3,9 @@ import { sessionInputProtection } from '../reliable-workspace/input-protection'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { activitySchema, courseActivityResultSchema } from '@xunjie/contracts/learning-data'
 import type { LearningActivity, CourseActivityResult } from '@xunjie/contracts/learning-data'
-import { courseCatalogSchema, courseReleaseSchema, courseMaterialContentSchema, courseMaterialPartSchema, createCourseActivitySchema } from '@xunjie/contracts/courses'
-import type { Course, CourseRelease, CourseMaterial } from '@xunjie/contracts/courses'
-import { schoolSubmissionListSchema } from '@xunjie/contracts/school-deliveries'
-import { spaceIdentitySchema, type SpaceIdentity } from '@xunjie/contracts/spaces'
+import { courseCatalogSchema, courseReleaseSchema, createCourseActivitySchema } from '@xunjie/contracts/courses'
+import type { Course, CourseCatalog, CourseRelease, CourseMaterial } from '@xunjie/contracts/courses'
+import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { Button, ConfirmationDialog, SelectField, SessionLogin } from '@xunjie/ui/foundation'
 import { WorkspaceResourceList, WorkspaceResourceRow, WorkspaceTaskIntro } from '@xunjie/ui/workspace'
 import { Icon, IconText } from '@xunjie/ui/icons'
@@ -37,14 +36,20 @@ import { LearningReadCache } from './learning-read-cache'
 import { learningSubjectRequest } from './learningTransport'
 import { courseChecklist, type CourseInstructionsContent } from './course-content'
 import { SchoolNotifications, useSchoolNotifications, type SchoolNotice } from './SchoolNotifications'
+import { readCourseCatalogCache, writeCourseCatalogCache } from './course-catalog-cache'
+import { EmptyState } from '@xunjie/ui/empty'
+import { clearOfflineContext, clearOfflineLearning, listOfflineActivities, offlineReleaseSynced, readOfflineActivity, readOfflineContext,
+  readOfflineRelease,
+  setOfflineReleaseSynced, writeOfflineActivity, writeOfflineContext, writeOfflineRelease, type OfflineProductContext } from './offline-learning-cache'
 import { useAgentSessionHistory } from './useAgentSession'
 import { AgentSessionsClient, SessionOutbox } from './agent-sessions'
 import type { AgentSession } from '@xunjie/contracts/agent-sessions'
 import type { ExperimentReference } from './experiment-reference'
 import type { AcceptedFirstMessage, CourseCitationDocument, CourseCitationLocation } from './ProductAgent'
-import { isCoursePdf } from './CourseMaterials'
-import { cacheableMaterial } from '../component-preparation/materials'
-import { startSchoolAuthorization, rememberSchoolConnection, restoreSchoolConnection, schoolAuthorizationReturnUrl, returnToSchoolClient,
+import { materialCache } from '../component-preparation/materials'
+import { previewable, previewKind, type PreviewFile, type RelativePreviewAsset } from './file-preview/file-kind'
+import { readCoursePreviewAssets } from './file-preview/course-preview-assets'
+import { desktopSchoolAuthorization, openSchoolAuthorization, startSchoolAuthorization, rememberSchoolConnection, restoreSchoolConnection, schoolAuthorizationReturnUrl, returnToSchoolClient,
   type PendingSchoolConnection } from './school-authorization'
 
 const loadActivityPage = () => import('./ActivityPage')
@@ -57,20 +62,20 @@ const ActivityPage = lazy(() => loadActivityPage().then(module => ({ default: mo
 const ActivityReferences = lazy(() => loadReferences().then(module => ({ default: module.ActivityReferences })))
 const CourseRequirementsReference = lazy(() => loadReferences().then(module => ({ default: module.CourseRequirementsReference })))
 const PersonalModelSettings = lazy(() => loadModelSettings().then(module => ({ default: module.PersonalModelSettings })))
+const FilePreviewDialog = lazy(() => import('./file-preview/FilePreviewDialog').then(module => ({ default: module.FilePreviewDialog })))
 
-type Account = { key: string; accountName: string; schoolName: string }
-type Context = { clientNamespace: string; profile: string; readOnly?: boolean; identities: { key: string; identity: SpaceIdentity }[]; account?: Account | null }
+type Context = OfflineProductContext
 
 function activityBelongsTo(activity: LearningActivity, identity: SpaceIdentity) {
   return activity.identity.kind === identity.kind && activity.identity.environmentId === identity.environmentId
     && activity.identity.spaceId === identity.spaceId && activity.identity.principalId === identity.principalId
 }
-// Explicit null means unbound. Older servers fall back to one school identity,
-// never the requested route, so a deep link cannot select a different account.
+// Local connection keys require an account binding. A verified direct school
+// session can also coexist with a local workspace before any account is bound.
 function normalizeContext(value: Context): Context {
   const schools = value.identities.filter(item => item.identity.kind === 'school')
   const school = schools[0]
-  const inferSchool = !!school && (value.account === undefined || value.account === null && schools.length === 1)
+  const inferSchool = !!school && (value.account === undefined || value.account === null && schools.length === 1 && school.key === 'school')
   const account = inferSchool ? { key: school!.key, accountName: school!.identity.name, schoolName: school!.identity.name } : value.account
   return { ...value, account, identities: value.identities.filter(item => item.identity.kind === 'personal' || item.key === account?.key) }
 }
@@ -80,8 +85,9 @@ function knownSpaceKey(context: Context, requested: string | null, activityId: s
   const bound = context.identities.find(item => item.key === context.account!.key)?.identity
   if (!bound || bound.kind !== 'school') return undefined
   try {
-    const cached = activitySchema.parse(JSON.parse(sessionStorage.getItem(
-      `xj.works-activity.${context.clientNamespace}.${requested}.${activityId}`) ?? 'null'))
+    const cached = readOfflineActivity(context.clientNamespace, requested, bound, activityId)
+      ?? activitySchema.parse(JSON.parse(sessionStorage.getItem(
+        `xj.works-activity.${context.clientNamespace}.${requested}.${activityId}`) ?? 'null'))
     if (cached.activityId === activityId && cached.identity.kind === 'school'
       && cached.identity.environmentId === bound.environmentId && cached.identity.spaceId === bound.spaceId
       && cached.identity.principalId === bound.principalId) return context.account.key
@@ -95,8 +101,13 @@ function preferredKey(context: Context, preferred: string | null, agent = false)
     ?? personal ?? context.identities[0]?.key ?? ''
 }
 type HomeData = { scope: string; personal: LearningActivity[] | null; school: LearningActivity[] | null; courses: Course[] | null;
-  personalError: string; courseError: string }
-type CourseTaskPreview = CourseTaskSelection & { search: string; detail?: CourseRelease; error?: string; activityId?: string }
+  personalError: string; courseError: string; courseSyncedAt?: string; courseSnapshot?: boolean }
+type CourseTaskPreview = CourseTaskSelection & { search: string; detail?: CourseRelease; error?: string; activityId?: string; synced?: boolean }
+type TaskPreviewFile = { releaseId: string; file: PreviewFile; assets: RelativePreviewAsset[]; opener: HTMLElement | null }
+function catalogAllowsRelease(courses: Course[], releaseId: string) {
+  return courses.some(course => course.tasks.some(task =>
+    task.readableHistory?.includes(releaseId) || task.releases.some(release => release.releaseId === releaseId)))
+}
 
 type PendingConnection = PendingSchoolConnection
 type CreateCourseActivity = { requestId: string; releaseId: string }
@@ -136,7 +147,25 @@ async function sendLearningRequest(path: string, body?: unknown, key?: string, s
   }
   return result
 }
+async function sendLearningNetworkRequest(path: string, body?: unknown, key?: string, signal?: AbortSignal,
+  namespace?: string): Promise<unknown> {
+  const timeout = path === 'course-activities' || path === 'activity-status' ? 60000 : 30000
+  const response = await fetch('/api/learning/' + path, { method: body === undefined ? 'GET' : 'POST',
+    headers: { 'content-type': 'application/json', ...(key ? { 'x-xj-space': key } : {}),
+      ...(namespace ? { 'x-xj-namespace': namespace } : {}) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: signal ?? AbortSignal.timeout(timeout),
+    credentials: 'same-origin' })
+    .catch(() => { throw Object.assign(new Error('network-offline'), { code: 'offline' }) })
+  const result = await response.json()
+  if (!response.ok) throw Object.assign(new Error(result.error ?? 'unavailable'), { code: result.error ?? 'unavailable' })
+  return result
+}
 const errorText = (error: unknown) => error instanceof Error ? error.message : '操作未完成，请重试。'
+function networkOffline(cause: unknown) {
+  const code = (cause as { code?: string })?.code
+  return code === 'offline' || code === 'unavailable' || code === 'maintenance'
+    || cause instanceof TypeError || cause instanceof DOMException && cause.name === 'AbortError'
+}
 const schoolAuthorizationError = (error: unknown) => {
   const code = (error as { code?: string })?.code
   if (code === 'expired') return new Error('学校认证请求已过期，请返回客户端重新发起认证。')
@@ -220,7 +249,7 @@ function CourseResources({ content, busy, onOpenMaterial, onDownload, readingMat
       {content.materials.length === 0 ? <p className="detail">这个版本没有开放材料。</p>
         : <WorkspaceResourceList>{content.materials.map(item => {
           const reading = readingMaterial?.releaseId === content.releaseId && readingMaterial.materialId === item.materialId
-          const canRead = onOpenMaterial && (cacheableMaterial(item.mediaType) || isCoursePdf(item.mediaType))
+          const canRead = onOpenMaterial && previewable(item)
           return <WorkspaceResourceRow key={item.materialId} name={item.title} disabled={busy}
             onOpen={canRead ? () => onOpenMaterial(item.materialId) : undefined}
             actions={<div className="material-action" data-reading={reading} aria-live="polite">
@@ -272,8 +301,10 @@ function LearningView() {
   const requestedExperimentId = new URLSearchParams(route.search).get('experiment')
   const requestedExperimentKey = new URLSearchParams(route.search).get('component')
   const [context, setContext] = useState<Context | null>(null)
-  const api = (path: string, body?: unknown, space?: string, signal?: AbortSignal) =>
-    requestLearning(path, body, space, signal, context?.clientNamespace)
+  const api = (path: string, body?: unknown, space?: string, signal?: AbortSignal, networkProbe = false) =>
+    networkProbe
+      ? sendLearningNetworkRequest(path, body, space, signal, context?.clientNamespace)
+      : requestLearning(path, body, space, signal, context?.clientNamespace)
   const [contextVerified, setContextVerified] = useState(true)
   const [key, setKey] = useState('')
   const [activities, setActivities] = useState<LearningActivity[] | null>(null)
@@ -282,6 +313,8 @@ function LearningView() {
   const [recordedProgress, setRecordedProgress] = useState<{ activity: LearningActivity; completed: readonly number[] }>()
   const [homeData, setHomeData] = useState<HomeData | null>(null)
   const [taskPreview, setTaskPreview] = useState<CourseTaskPreview | null>(null)
+  const [taskPreviewFile, setTaskPreviewFile] = useState<TaskPreviewFile | null>(null)
+  const taskFileRequest = useRef<object>(null)
   const [taskInfoEntry, setTaskInfoEntry] = useState<HTMLButtonElement | null>(null)
   const finishTaskDocking = useCallback(() => setTaskPreview(null), [])
   const [material, setMaterial] = useState<MaterialDownload | null>(null)
@@ -309,6 +342,7 @@ function LearningView() {
   const epoch = useRef(0)
   const authEpoch = useRef(0)
   const pendingStatus = useRef(new Set<string>())
+  const coursePrefetches = useRef(new Map<string, number | undefined>())
   const currentView = useRef({ context, key, opened })
   currentView.current = { context, key, opened }
   useEffect(() => {
@@ -316,6 +350,10 @@ function LearningView() {
     // Warm the settings module while the app is idle. Opening 设置 should not wait for a chunk.
     const handle = window.requestIdleCallback(() => { void loadModelSettings().catch(() => {}) }, { timeout: 3000 })
     return () => window.cancelIdleCallback(handle)
+  }, [])
+  useEffect(() => () => {
+    for (const timer of coursePrefetches.current.values()) window.clearTimeout(timer)
+    coursePrefetches.current.clear()
   }, [])
   useEffect(() => {
     if (!context || context.profile === 'school') return
@@ -329,6 +367,16 @@ function LearningView() {
       params.delete('schoolAuthorization')
       navigate({ pathname: route.pathname, search: params.toString() }, { replace: true })
     }
+  }, [context?.clientNamespace, context?.profile])
+  useEffect(() => {
+    if (!context || context.profile === 'school') return
+    const namespace = context.clientNamespace
+    return desktopSchoolAuthorization()?.onSchoolAuthorized?.(requestId => {
+      const pending = restoreSchoolConnection(namespace, requestId)
+      if (!pending || pending.expired) return
+      rememberSchoolConnection(namespace, pending)
+      setPendingConnection(pending)
+    })
   }, [context?.clientNamespace, context?.profile])
   function rememberPendingConnection(pending: PendingConnection | null) {
     if (context) rememberSchoolConnection(context.clientNamespace, pending)
@@ -376,6 +424,7 @@ function LearningView() {
       navigate({ pathname: route.pathname, search: url.search })
     }
     if (activity && context) {
+      writeOfflineActivity(context.clientNamespace, nextKey, activity)
       try { sessionStorage.setItem(`xj.works-activity.${context.clientNamespace}.${nextKey}.${activity.activityId}`, JSON.stringify(activity)) } catch { /* IndexedDB owns work protection. */ }
     }
     setOpened(activity)
@@ -438,15 +487,6 @@ function LearningView() {
     }).catch(() => { if (alive) setAuthorizationState('error') })
     return () => { alive = false; clearTimeout(abort); if (timer) clearTimeout(timer); controller.abort() }
   }, [authorize, authorizationAttempt])
-  const readTaskSubmission = useCallback(async (activity: LearningActivity, signal: AbortSignal) => {
-    const binding = activity.course
-    if (!schoolKey || !binding) throw new Error('无法核对任务提交状态。')
-    const { submissions } = schoolSubmissionListSchema.parse(await requestLearning(
-      'submissions/' + activity.activityId, undefined, schoolKey, signal, context?.clientNamespace))
-    return submissions.some(receipt => receipt.scope.activityId === activity.activityId
-      && receipt.scope.principalId === activity.identity.principalId
-      && receipt.course.releaseId === binding.releaseId && receipt.course.contentDigest === binding.contentDigest)
-  }, [context?.clientNamespace, schoolKey])
   const schoolLoginRequired = context?.profile === 'school' && !context.identities.some(item => item.key === 'school')
   useEffect(() => { if (schoolLoginRequired) schoolAccount.current?.focus() }, [schoolLoginRequired])
   const routeSpace = new URLSearchParams(route.search).get('space')
@@ -460,6 +500,40 @@ function LearningView() {
   const coursePendingKey = context && identity?.kind === 'school'
     ? `xj.course-activity-request.${context.clientNamespace}.${identity.environmentId}.${identity.spaceId}.${identity.principalId}` : ''
   const activityAuthorized = !!opened && !!identity && contextVerified && activityBelongsTo(opened, identity)
+
+  function scheduleCoursePrefetch(owner: SpaceIdentity, course: Pick<CourseRelease, 'releaseId' | 'contentDigest' | 'materials'>, spaceKey: string) {
+    if (!context || !course.materials.length) return
+    const namespace = context.clientNamespace
+    if (offlineReleaseSynced(namespace, spaceKey, owner, course)) return
+    const syncKey = JSON.stringify([namespace, spaceKey, course.releaseId])
+    if (coursePrefetches.current.has(syncKey)) return
+    const timer = window.setTimeout(() => {
+      const active = currentView.current.context
+      if (active?.clientNamespace !== namespace || !active.identities.some(item => item.key === spaceKey)) {
+        coursePrefetches.current.delete(syncKey)
+        return
+      }
+      coursePrefetches.current.set(syncKey, undefined)
+      void materialCache.prefetch(owner, course, spaceKey, namespace, course.materials).then(completed => {
+        const ready = course.materials.every(material => completed.has(material.sha256))
+        const synced = setOfflineReleaseSynced(namespace, spaceKey, owner, course.releaseId, ready)
+        const selected = currentView.current
+        if (selected.key === spaceKey && selected.context?.clientNamespace === namespace)
+          setTaskPreview(current => current?.releaseId === course.releaseId ? { ...current, synced } : current)
+      }).catch(() => {}).finally(() => coursePrefetches.current.delete(syncKey))
+    }, 600)
+    coursePrefetches.current.set(syncKey, timer)
+  }
+
+  useEffect(() => {
+    const course = opened?.course
+    if (!course || !contextVerified || !context) return
+    const owner = context.identities.find(item => item.identity.environmentId === opened.identity.environmentId
+        && item.identity.spaceId === opened.identity.spaceId
+        && item.identity.principalId === opened.identity.principalId)
+    if (!owner) return
+    scheduleCoursePrefetch(owner.identity, course, owner.key)
+  }, [opened?.activityId, opened?.course?.releaseId, contextVerified, context?.clientNamespace])
 
   useEffect(() => { setArchiveOpen(false); setHistoryQuery('') }, [pendingKey])
 
@@ -482,6 +556,7 @@ function LearningView() {
       : next.identities.some(item => item.key === key) ? key : next.identities[0]?.key ?? ''
     rememberActivity(null, nextKey); setActivities(null); setTaskPreview(null); rememberMaterial(null)
     try { sessionStorage.setItem('xj.works-context.v1', JSON.stringify(next)) } catch { /* Optional reopening hint only. */ }
+    writeOfflineContext(next)
     setContextVerified(true)
     setContext(next)
     setReload(value => value + 1)
@@ -490,7 +565,7 @@ function LearningView() {
   }
   useEffect(() => {
     let disposed = false
-    void api('context').then(async result => {
+      void api('context', undefined, undefined, undefined, true).then(async result => {
       const next = normalizeContext(result as Context)
       // Resolve the teacher surface before the student shell mounts. Redirecting
       // after rendering makes a direct visit visibly flash the student home first.
@@ -504,18 +579,25 @@ function LearningView() {
           if (catalog.available) { location.replace('/?teacher=overview'); return }
         } catch { /* A failed probe keeps the student surface available. */ }
       }
-      if (!disposed) { setContext(next);
+      if (!disposed) {
+        writeOfflineContext(next)
+        setContextVerified(true)
+        setContext(next)
         try { sessionStorage.setItem('xj.works-context.v1', JSON.stringify(next)) } catch { /* Optional hint. */ }
         const preferred = new URLSearchParams(location.search).get('space')
-        setKey(preferredKey(next, preferred, agentOpen && !requestedActivity.current)) }
+        setKey(preferredKey(next, preferred, agentOpen && !requestedActivity.current))
+      }
     }).catch(error => {
       if (disposed) return
       try {
-        if ((error as { code?: string }).code === 'forbidden') throw error
-        const stored = JSON.parse(sessionStorage.getItem('xj.works-context.v1') ?? 'null') as Context | null
-        const cached = stored ? normalizeContext(stored) : null
-        if (!cached || typeof cached.clientNamespace !== 'string') throw error
-        cached.identities.forEach(i => spaceIdentitySchema.parse(i.identity))
+        if (!networkOffline(error)) {
+          clearOfflineContext()
+          sessionStorage.removeItem('xj.works-context.v1')
+          throw error
+        }
+        const fallback = readOfflineContext()
+        if (!fallback) throw error
+        const cached = normalizeContext(fallback)
         const preferred = new URLSearchParams(location.search).get('space')
         const selected = cached.identities.find(i => i.key === preferredKey(cached, preferred, agentOpen && !requestedActivity.current))
         if (!selected) throw error
@@ -540,6 +622,7 @@ function LearningView() {
         // 恢复请求可能早于当前活动挂载完成；按最新视图保留已打开或 URL 请求的活动，避免恢复后落回列表。
         requestedActivity.current = currentView.current.opened?.activityId ?? requestedActivity.current
         reopenAfterReconnect.current = requestedActivity.current
+        writeOfflineContext(next)
         setContext(next); setContextVerified(true); setReload(n => n + 1)
         setKey(old => next.identities.some(i => i.key === old) ? old : next.identities[0]?.key ?? '')
         try { sessionStorage.setItem('xj.works-context.v1', JSON.stringify(next)) } catch { /* Optional hint. */ }
@@ -548,14 +631,38 @@ function LearningView() {
     return () => clearInterval(timer)
   }, [contextVerified, context, opened])
   const homeVisible = !agentOpen && !modelsOpen && !new URLSearchParams(route.search).has('activity') && !unavailableRoute
-  const homeScope = context ? JSON.stringify([context.clientNamespace, context.identities]) : ''
-  const readCache = useMemo(() => new LearningReadCache(), [homeScope, reload, contextVerified])
+  const homeScope = context ? JSON.stringify([context.clientNamespace, context.identities.map(({ key, identity }) =>
+    [key, identity.environmentId, identity.spaceId, identity.principalId])]) : ''
+  const readCache = useMemo(() => new LearningReadCache(), [homeScope, reload])
   const activityView = useRef({ homeScope, readCache, key, pendingKey })
   activityView.current = { homeScope, readCache, key, pendingKey }
-  const readActivities = (space: string) => readCache.read<LearningActivity[]>(space, 'activities', async () =>
-    (await api('activities', undefined, space) as unknown[]).map(item => activitySchema.parse(item)))
-  const readCourses = (space: string, refresh: boolean) => readCache.read<Course[]>(space, 'courses', async () =>
-    courseCatalogSchema.parse(await api('courses', undefined, space)).courses, { maxAgeMs: refresh ? 0 : undefined })
+  const offlineActivities = (space: string) => {
+    const owner = context?.identities.find(item => item.key === space)?.identity
+    return context && owner ? listOfflineActivities(context.clientNamespace, space, owner) : []
+  }
+  const rememberActivities = (space: string, values: LearningActivity[]) => {
+    if (!context) return
+    for (const activity of values) writeOfflineActivity(context.clientNamespace, space, activity)
+  }
+  const readActivities = (space: string) => {
+    if (!contextVerified) return Promise.resolve(offlineActivities(space))
+    return readCache.read<LearningActivity[]>(space, 'activities', async () =>
+      (await api('activities', undefined, space) as unknown[]).map(item => activitySchema.parse(item)))
+      .then(value => { rememberActivities(space, value); return value })
+      .catch(cause => {
+        if (context && networkOffline(cause)) return offlineActivities(space)
+        throw cause
+      })
+  }
+  const readCourses = (space: string) => readCache.read<CourseCatalog>(space, 'courses', async () => {
+    const catalog = courseCatalogSchema.parse(await api('courses', undefined, space))
+    if (catalog.offline) return { ...catalog, checkedAt: catalog.checkedAt ?? readCourseCatalogCache(homeScope)?.savedAt }
+    return { ...catalog, checkedAt: catalog.checkedAt ?? new Date().toISOString() }
+  }, { maxAgeMs: 1000, preferPending: true })
+  const catalogView = (catalog: CourseCatalog) => {
+    if (!catalog.offline && catalog.checkedAt) writeCourseCatalogCache(homeScope, catalog.courses, catalog.checkedAt)
+    return { courses: catalog.courses, courseSyncedAt: catalog.checkedAt, courseSnapshot: catalog.offline, courseError: '' }
+  }
   function publishActivity(activity: LearningActivity, space = key) {
     const view = activityView.current
     if (view.homeScope !== homeScope) return
@@ -581,10 +688,12 @@ function LearningView() {
   useEffect(() => {
     if (!context || !homeVisible) return
     const controller = new AbortController()
+    const persistentCourses = schoolKey ? readCourseCatalogCache(homeScope) : null
     const snapshot: HomeData = { scope: homeScope,
-      personal: personalKey ? readCache.peek(personalKey, 'activities') ?? null : [],
-      school: schoolKey ? readCache.peek(schoolKey, 'activities') ?? null : [],
-      courses: schoolKey ? readCache.peek(schoolKey, 'courses') ?? null : [], personalError: '', courseError: '' }
+      personal: personalKey ? readCache.peek(personalKey, 'activities') ?? offlineActivities(personalKey) : [],
+      school: schoolKey ? readCache.peek(schoolKey, 'activities') ?? offlineActivities(schoolKey) : [],
+      courses: schoolKey ? readCache.peek<CourseCatalog>(schoolKey, 'courses')?.courses ?? null : [],
+      personalError: '', courseError: '' }
     setHomeData(previous => previous?.scope === homeScope ? { ...previous, personalError: '', courseError: '' } : snapshot)
     const update = (patch: Partial<HomeData>) => {
       if (!controller.signal.aborted) setHomeData(previous => previous?.scope === homeScope ? { ...previous, ...patch } : previous)
@@ -593,15 +702,41 @@ function LearningView() {
       update({ personal: value })
     }).catch(cause => update({ personalError: errorText(cause) }))
     if (schoolKey) {
+      const revealCached = () => {
+        if (persistentCourses) update({ courses: persistentCourses.courses, courseSyncedAt: persistentCourses.savedAt, courseSnapshot: true })
+      }
+      const slowTimer = window.setTimeout(revealCached, 1000)
       void readActivities(schoolKey).then(value => {
         update({ school: value })
       }).catch(() => { /* Keep course status unknown when its activities cannot be read. */ })
-      void readCourses(schoolKey, !!selectedCourseId).then(value => {
-        update({ courses: value })
-      }).catch(cause => update({ courseError: errorText(cause) }))
+      if (contextVerified) void readCourses(schoolKey).then(value => {
+        if (!controller.signal.aborted) update(catalogView(value))
+      }).catch(cause => {
+        if (persistentCourses && networkOffline(cause)) revealCached()
+        else update({ courses: null, courseError: errorText(cause) })
+      }).finally(() => window.clearTimeout(slowTimer))
+      controller.signal.addEventListener('abort', () => window.clearTimeout(slowTimer), { once: true })
     }
     return () => controller.abort()
-  }, [homeVisible, readCache, selectedCourseId])
+  }, [homeVisible, readCache, contextVerified, selectedCourseId])
+  useEffect(() => {
+    if (!schoolKey || !contextVerified || !context) return
+    const accepted = (event: Event) => {
+      const releaseId = (event as CustomEvent<{ releaseId?: unknown }>).detail?.releaseId
+      if (typeof releaseId !== 'string') return
+      const submitted = (courses: Course[]) => courses.map(course => ({ ...course, tasks: course.tasks.map(task => ({
+        ...task, releases: task.releases.map(release => release.releaseId === releaseId ? { ...release, submitted: true } : release),
+      })) }))
+      const catalog = readCache.peek<CourseCatalog>(schoolKey, 'courses')
+      if (catalog) readCache.set(schoolKey, 'courses', { ...catalog, courses: submitted(catalog.courses) })
+      const snapshot = readCourseCatalogCache(homeScope)
+      if (snapshot) writeCourseCatalogCache(homeScope, submitted(snapshot.courses), snapshot.savedAt)
+      setHomeData(previous => previous?.scope === homeScope && previous.courses
+        ? { ...previous, courses: submitted(previous.courses) } : previous)
+    }
+    window.addEventListener('xj:submission-accepted', accepted)
+    return () => window.removeEventListener('xj:submission-accepted', accepted)
+  }, [context?.clientNamespace, contextVerified, homeScope, readCache, schoolKey])
   const visibleHome = homeData?.scope === homeScope ? homeData : null
   const schoolNotifications = useSchoolNotifications({ identity: schoolIdentity, spaceKey: schoolKey,
     namespace: context?.clientNamespace ?? '', enabled: !!contextVerified && !context?.readOnly && !authorize,
@@ -609,19 +744,16 @@ function LearningView() {
     refreshCatalog: async () => {
       if (!schoolKey || !schoolIdentity || !context) return
       const scope = homeScope
-      const results = await Promise.allSettled([
-        readCourses(schoolKey, true),
-        readCache.read<LearningActivity[]>(schoolKey, 'activities', async () =>
-          (await learningSubjectRequest(schoolIdentity, schoolKey, context.clientNamespace, 'activities') as unknown[])
-            .map(item => activitySchema.parse(item)), { maxAgeMs: 0 }),
-      ])
+      const catalog = await readCourses(schoolKey)
       if (activityView.current.homeScope !== scope || activityView.current.readCache !== readCache) return
-      const [catalog, schoolActivities] = results
-      setHomeData(previous => {
-        const current = previous?.scope === scope ? previous : { scope, personal: null, school: null, courses: null, personalError: '', courseError: '' }
-        return { ...current, ...(catalog.status === 'fulfilled' ? { courses: catalog.value, courseError: '' } : {}),
-          ...(schoolActivities.status === 'fulfilled' ? { school: schoolActivities.value } : {}) }
-      })
+      const patch = catalogView(catalog)
+      setHomeData(previous => previous?.scope === scope ? { ...previous, ...patch }
+        : { scope, personal: null, school: null, personalError: '', ...patch })
+      if (!catalog.offline && key === schoolKey) {
+        const fixed = taskPreview?.detail ?? opened?.course
+        if (fixed && catalogAllowsRelease(catalog.courses, fixed.releaseId))
+          scheduleCoursePrefetch(schoolIdentity, fixed, schoolKey)
+      }
     },
   })
   const projectTitles = usePersonalProjectTitles(visibleHome?.personal ?? null, personalKey, context?.clientNamespace ?? '', contextVerified)
@@ -661,14 +793,16 @@ function LearningView() {
       window.addEventListener('storage', restoreCoursePending)
     }
     if (key && pendingKey) {
-      if (!contextVerified && context) {
+      if (!contextVerified && context && identity) {
         try {
           const activityId = requestedActivity.current
-          const value = sessionStorage.getItem(`xj.works-activity.${context.clientNamespace}.${key}.${activityId}`)
-          if (value) {
-            const activity = activitySchema.parse(JSON.parse(value))
+          if (activityId) {
+            const activity = readOfflineActivity(context.clientNamespace, key, identity, activityId)
+              ?? activitySchema.parse(JSON.parse(sessionStorage.getItem(
+                `xj.works-activity.${context.clientNamespace}.${key}.${activityId}`) ?? 'null'))
             if (activity.identity.principalId !== identity?.principalId || activity.identity.spaceId !== identity?.spaceId
               || activity.identity.environmentId !== identity?.environmentId) throw new Error('活动归属不匹配。')
+            writeOfflineActivity(context.clientNamespace, key, activity)
             setOpened(activity)
           }
         } catch { setError('无法读取原活动定位。已保留的作品没有被改动。') }
@@ -679,7 +813,7 @@ function LearningView() {
   }, [key, pendingKey, coursePendingKey, reload, contextVerified])
 
   useEffect(() => {
-    if (!key || !pendingKey || !contextVerified || modelsOpen) return
+    if (!key || !pendingKey || modelsOpen) return
     let active = true
     void readActivities(key).then(value => {
       if (active) { setActivities(value); setActivitiesFor(pendingKey) }
@@ -726,23 +860,31 @@ function LearningView() {
     // The reset effect clears the offline view in the same commit. Re-read even if it is still mounted here.
     if (!restoring && activityId === (currentView.current.opened?.activityId ?? null)) return retire
     if (!activityId) { ++epoch.current; setOpened(null); setBusy(false); return retire }
-    if (!contextVerified) return retire
     const generation = ++epoch.current
     const search = route.search
+    const owner = context.identities.find(item => item.key === desiredKey)?.identity
+    const offline = owner ? readOfflineActivity(context.clientNamespace, desiredKey, owner, activityId) : null
     const applies = () => !controller.signal.aborted && generation === epoch.current
       && readGeneration === routeReadEpoch.current && currentSearch.current === search
     setOpened(null); setError(''); rememberMaterial(null)
-    void readCache.read(desiredKey, 'activities/' + activityId, async () =>
-      activitySchema.parse(await api('activities/' + activityId, undefined, desiredKey))).then(value => {
+    void readCache.read(desiredKey, 'activities/' + activityId, async () => {
+      if (!contextVerified && offline) return offline
+      try { return activitySchema.parse(await api('activities/' + activityId, undefined, desiredKey)) }
+      catch (cause) {
+        if (offline && networkOffline(cause)) return offline
+        throw cause
+      }
+    }).then(value => {
       if (applies()) {
         const activity = readCache.peek<LearningActivity>(desiredKey, 'activities/' + activityId) ?? value
+        writeOfflineActivity(context.clientNamespace, desiredKey, activity)
         try { sessionStorage.setItem(`xj.works-activity.${context.clientNamespace}.${desiredKey}.${activity.activityId}`, JSON.stringify(activity)) } catch { /* Optional reopening hint. */ }
         setOpened(activity)
         returnFocus.current ??= { key: desiredKey, activityId: activity.activityId, scrollTop: 0 }
       }
     }).catch(cause => { if (applies()) setError(errorText(cause)) })
     return retire
-  }, [route.search, context?.clientNamespace, key, pendingKey, contextVerified, schoolKey, personalKey])
+  }, [route.search, context?.clientNamespace, key, pendingKey, contextVerified, schoolKey, personalKey, reload])
 
   async function action(operation: (generation: number) => Promise<void>) {
     const generation = epoch.current
@@ -764,7 +906,7 @@ function LearningView() {
     if (generation === epoch.current) setCoursePending(current => current?.requestId === input.requestId ? null : current)
   }
   async function startCourse(releaseId: string) {
-    if (!coursePendingKey || !contextVerified || context?.readOnly) return
+    if (!coursePendingKey || context?.readOnly) return
     const generation = epoch.current
     const startedSearch = currentSearch.current
     const startedAction = actionEpoch.current
@@ -784,19 +926,32 @@ function LearningView() {
       if (!pending && previewAtStart) {
         existing = previewEntry?.activity?.course?.releaseId === releaseId ? previewEntry.activity : undefined
         if (!existing) {
-          const list = await api('activities', undefined, selected) as unknown[]
+          let values: LearningActivity[] = []
+          try {
+            values = (await api('activities', undefined, selected) as unknown[]).map(item => activitySchema.parse(item))
+            rememberActivities(selected, values)
+          } catch (cause) {
+            if (!offlineActivities(selected).length || !networkOffline(cause)) throw cause
+            values = offlineActivities(selected)
+          }
           const { courseId, task } = previewAtStart
-          existing = courseTaskEntry(list.map(item => activitySchema.parse(item)), courseId, task.taskId, [releaseId]).activity
+          existing = courseTaskEntry(values, courseId, task.taskId, [releaseId]).activity
           pending = readCoursePending(coursePendingKey)
         }
       }
       if (!applies()) return
       if (pending && pending.releaseId !== releaseId) { setCoursePending(pending); return }
       if (!pending && existing) {
-        enter(activitySchema.parse(await api('activities/' + existing.activityId, undefined, selected)))
+        enter(existing)
         return
       }
       if (!pending && !previewAtStart) return
+      if (!contextVerified) {
+        existing = offlineActivities(selected).find(activity => activity.course?.releaseId === releaseId)
+        if (!existing) throw new Error('这份任务尚未同步到本机。连接学校后可继续打开。')
+        enter(existing)
+        return
+      }
       const input = pending ?? createCourseActivitySchema.parse({ requestId: crypto.randomUUID(), releaseId })
       localStorage.setItem(coursePendingKey, JSON.stringify(input))
       setCoursePending(input)
@@ -867,6 +1022,7 @@ function LearningView() {
       // A navigation can retire the page that sent the write, but not its confirmed receipt.
       publishActivity(next, source)
       setOpened(current => currentView.current.key === source && current?.activityId === next.activityId ? next : current)
+      writeOfflineActivity(context.clientNamespace, source, next)
       try { sessionStorage.setItem(`xj.works-activity.${context.clientNamespace}.${source}.${next.activityId}`, JSON.stringify(next)) }
       catch { /* Optional reopening hint. */ }
     } finally {
@@ -881,25 +1037,36 @@ function LearningView() {
     setRecordedProgress({ activity, completed: next.completedObjectives ?? [] })
     publishActivity(next)
     if (context) {
+      writeOfflineActivity(context.clientNamespace, key, next)
       try { sessionStorage.setItem(`xj.works-activity.${context.clientNamespace}.${key}.${activity.activityId}`, JSON.stringify(next)) }
       catch { /* The learning-data owner keeps the confirmed progress. */ }
     }
   }
   async function viewRelease(selection: CourseTaskSelection, releaseId = selection.releaseId) {
-    if (!releaseId || identity?.kind !== 'school' || key !== schoolKey || selectedCourseId !== selection.courseId) return
+    if (!context || !releaseId || identity?.kind !== 'school' || key !== schoolKey || selectedCourseId !== selection.courseId) return
     const generation = epoch.current
     const contentGeneration = ++contentReadEpoch.current
     const preview: CourseTaskPreview = { courseId: selection.courseId, courseName: selection.courseName, task: selection.task,
       releaseId, search: currentSearch.current }
     const applies = () => generation === epoch.current && contentGeneration === contentReadEpoch.current && preview.search === currentSearch.current
-    setTaskPreview(preview); rememberMaterial(null)
+    setTaskPreview(preview); setTaskPreviewFile(null); rememberMaterial(null)
     try {
-      const detail = courseReleaseSchema.parse(await api('releases/' + releaseId, undefined, key))
+      let detail: CourseRelease
+      try {
+        const cached = readOfflineRelease(context.clientNamespace, key, identity, releaseId)
+        detail = !contextVerified && cached ? cached : courseReleaseSchema.parse(await api('releases/' + releaseId, undefined, key))
+      } catch (cause) {
+        const cached = readOfflineRelease(context.clientNamespace, key, identity, releaseId)
+        if (!cached || !networkOffline(cause)) throw cause
+        detail = cached
+      }
       if (!applies()) return
       if (detail.courseId !== preview.courseId || detail.taskId !== preview.task.taskId || detail.releaseId !== releaseId) {
         throw new Error('任务发布版本不匹配，请重新读取。')
       }
-      setTaskPreview({ ...preview, detail })
+      writeOfflineRelease(context.clientNamespace, key, identity, detail)
+      setTaskPreview({ ...preview, detail, synced: offlineReleaseSynced(context.clientNamespace, key, identity, detail) })
+      if (contextVerified) scheduleCoursePrefetch(identity, detail, key)
     } catch (cause) {
       if (applies()) setTaskPreview({ ...preview, error: errorText(cause) })
     }
@@ -925,45 +1092,67 @@ function LearningView() {
   }, [pendingNotice, homeScope, key, schoolKey, selectedCourseId, visibleHome?.courses])
   function closeTaskPreview() {
     ++contentReadEpoch.current
-    setTaskPreview(null); rememberMaterial(null)
+    setTaskPreview(null); setTaskPreviewFile(null); rememberMaterial(null)
   }
-  async function downloadMaterial(releaseId: string, item: CourseMaterial) {
-    if (material?.releaseId === releaseId && material.materialId === item.materialId) {
+  async function openTaskMaterial(course: CourseRelease, materialId: string) {
+    const item = course.materials.find(material => material.materialId === materialId)
+    if (!item || !identity || !context) return
+    const request = { releaseId: course.releaseId, materialId }
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const generation = contentReadEpoch.current, currentEpoch = epoch.current
+    taskFileRequest.current = request
+    setReadingMaterial(request)
+    const applies = () => taskFileRequest.current === request && generation === contentReadEpoch.current && currentEpoch === epoch.current
+    try {
+      const load = (sibling: CourseMaterial) => contextVerified
+        ? materialCache.blob(identity, course, key, context.clientNamespace, sibling) : materialCache.cachedBlob(sibling)
+      const blob = await load(item)
+      if (!blob) throw new Error('这份材料尚未同步到本机。连接学校后可继续打开。')
+      const assets = previewKind(item.title, item.mediaType) === 'html'
+        ? await readCoursePreviewAssets(item, course.materials, load) : []
+      if (applies()) setTaskPreviewFile({ releaseId: course.releaseId, file: {
+        name: item.title, mediaType: item.mediaType, path: item.previewPath, blob,
+      }, assets, opener })
+    } catch (reason) {
+      if (applies()) setError(errorText(reason))
+    } finally {
+      setReadingMaterial(current => current === request ? null : current)
+    }
+  }
+  async function downloadMaterial(course: Pick<CourseRelease, 'releaseId'>, item: CourseMaterial) {
+    if (visibleHome?.courses && !catalogAllowsRelease(visibleHome.courses, course.releaseId)) {
+      setError('原发布版本已不对当前账号开放。')
+      return
+    }
+    if (material?.releaseId === course.releaseId && material.materialId === item.materialId) {
       saveMaterialFile(material)
       return
     }
+    if (!identity || !context) throw new Error('请重新连接学习空间后下载课程材料。')
     const generation = epoch.current
     const contentGeneration = ++contentReadEpoch.current
     const startedSearch = currentSearch.current
     const startedAction = actionEpoch.current
-    const reading = { releaseId, materialId: item.materialId }
+    const reading = { releaseId: course.releaseId, materialId: item.materialId }
     setReadingMaterial(reading); setError(''); setNotice('')
     try {
-      const path = `releases/${releaseId}/materials/${item.materialId}`
       const current = () => generation === epoch.current && contentGeneration === contentReadEpoch.current
         && startedSearch === currentSearch.current
-      const chunks: BlobPart[] = []
-      const decode = (base64: string) => Uint8Array.from(atob(base64), character => character.charCodeAt(0))
-      if (item.chunked) {
-        for (let offset = 0; offset < item.byteLength;) {
-          const part = courseMaterialPartSchema.parse(await api(`${path}/parts/${offset}`, undefined, key))
-          if (!current()) return
-          const bytes = decode(part.contentBase64)
-          if (part.offset !== offset || !bytes.length || offset + bytes.length > item.byteLength) throw new Error('corrupt')
-          chunks.push(bytes)
-          offset += bytes.length
-        }
-      } else {
-        chunks.push(decode(courseMaterialContentSchema.parse(await api(path, undefined, key)).contentBase64))
-      }
+      const file = contextVerified
+        ? await materialCache.blob(identity, course, key, context.clientNamespace, item)
+        : await materialCache.cachedBlob(item)
+      if (!file) throw new Error('这份材料尚未同步到本机。连接学校后可继续下载。')
       if (!current()) return
-      const url = URL.createObjectURL(new Blob(chunks, { type: item.mediaType }))
+      const url = URL.createObjectURL(file)
       const downloaded = { ...reading, title: item.title, url }
       rememberMaterial(downloaded)
       saveMaterialFile(downloaded)
     } catch (cause) {
       if (generation === epoch.current && contentGeneration === contentReadEpoch.current
-        && startedSearch === currentSearch.current && startedAction === actionEpoch.current) setError(errorText(cause))
+        && startedSearch === currentSearch.current && startedAction === actionEpoch.current) {
+        const code = (cause as { code?: string })?.code
+        setError(code && messages[code] || errorText(cause))
+      }
     } finally {
       setReadingMaterial(current => current === reading ? null : current)
     }
@@ -982,28 +1171,24 @@ function LearningView() {
       await learningSubjectRequest(original.identity, original.key, context.clientNamespace, 'course-pdf-reading', source.pdfReading)
     }
     const detail = courseReleaseSchema.parse(await read('releases/' + encodeURIComponent(source.releaseId)))
+    const material = detail.materials.find(item => item.materialId === source.materialId
+      && item.sha256 === source.materialSha256)
     if (detail.releaseId !== source.releaseId || source.contentDigest && detail.contentDigest !== source.contentDigest
-      || !detail.materials.some(item => item.materialId === source.materialId && item.sha256 === source.materialSha256))
+      || !material)
       throw new Error('课程资料的固定版本已变化。')
-    const content = courseMaterialContentSchema.parse(await read(
-      `releases/${encodeURIComponent(source.releaseId)}/materials/${encodeURIComponent(source.materialId)}`))
-    if (content.materialId !== source.materialId || content.sha256 !== source.materialSha256) throw new Error('课程资料的固定版本已变化。')
-    const binary = atob(content.contentBase64), bytes = new Uint8Array(binary.length)
-    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
-    const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
-      byte => byte.toString(16).padStart(2, '0')).join('')
-    if (digest !== source.materialSha256) throw new Error('课程资料正文校验失败。')
-    const mediaType = content.mediaType.toLowerCase().split(';')[0]?.trim()
+    const file = await materialCache.blob(original.identity, detail, original.key, context.clientNamespace, material)
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    const mediaType = material.mediaType.toLowerCase().split(';')[0]?.trim()
     if (mediaType === 'application/pdf') {
       if (!source.page) throw new Error('课程 PDF 出处缺少固定页码。')
-      return { name: content.title, pdf: new Blob([bytes], { type: mediaType }), page: source.page }
+      return { name: material.title, pdf: file, page: source.page }
     }
     if (!mediaType || !/^(?:text\/|application\/(?:json|xml|xhtml\+xml)$)/.test(mediaType)) throw new Error('这份课程资料不是可读文本。')
     const text = new TextDecoder().decode(bytes)
     if (source.from !== undefined && source.to !== undefined
       && (!Number.isInteger(source.from) || !Number.isInteger(source.to) || source.from < 0
         || source.to < source.from || source.to > text.length)) throw new Error('引用范围当前不可读取。')
-    return { name: content.title, text: text.slice(source.from, source.to) }
+    return { name: material.title, text: text.slice(source.from, source.to) }
   }
 
   async function disconnectSchool(schoolKey: string) {
@@ -1017,6 +1202,8 @@ function LearningView() {
     if (authentication !== authEpoch.current || !current) return
     const next = { ...current, account: null, identities: current.identities.filter(item => item.key !== schoolKey) }
     try { sessionStorage.setItem('xj.works-context.v1', JSON.stringify(next)) } catch { /* Optional hint. */ }
+    if (next.identities.length) writeOfflineContext(next)
+    else if (context) clearOfflineLearning(context.clientNamespace)
     setContext(next)
     if (currentView.current.key === schoolKey) {
       const nextKey = next.identities.some(item => item.key === 'personal') ? 'personal' : next.identities[0]?.key ?? ''
@@ -1097,6 +1284,7 @@ function LearningView() {
             let connection: { connectionId: string }
             // A new connection must not inherit the previous account's offline context.
             try { sessionStorage.removeItem('xj.works-context.v1') } catch { /* Optional hint. */ }
+            if (context) clearOfflineLearning(context.clientNamespace)
             try { connection = await api('client/complete', { requestId: pendingConnection.requestId }) as { connectionId: string } }
             catch (cause) { throw schoolAuthorizationError(cause) }
             if (generation !== epoch.current) return
@@ -1109,7 +1297,11 @@ function LearningView() {
           }
         })}>{busy ? pendingConnection.connectionId ? '正在读取连接…' : '正在完成连接…'
           : pendingConnection.connectionId ? '重新读取连接' : '已完成认证，连接学校'}</button>}
-      {!pendingConnection.connectionId && !pendingExpired && <a className="outline product-school-auth-link" href={pendingConnection.authorizationUrl} target="_blank" rel="noreferrer">重新打开学校认证页面</a>}
+      {!pendingConnection.connectionId && !pendingExpired && <a className="outline product-school-auth-link" href={pendingConnection.authorizationUrl} target="_blank" rel="noreferrer" onClick={event => {
+        if (!desktopSchoolAuthorization()?.openSchoolAuthorization) return
+        event.preventDefault()
+        void openSchoolAuthorization(pendingConnection.authorizationUrl).catch(cause => toast.error(errorText(schoolAuthorizationError(cause))))
+      }}>重新打开学校认证页面</a>}
     </div>
     {!pendingConnection.connectionId && <button type="button" className="product-school-text-action" disabled={busy} onClick={event => {
       rememberPendingConnection(null); openSchoolForm(event.currentTarget.closest<HTMLElement>('.product-school'))
@@ -1162,6 +1354,8 @@ function LearningView() {
         const signedOut = { ...currentView.current.context, account: null, identities: currentView.current.context.identities.filter(item => item.key !== 'school') }
         // The logout response already confirms this fact; clearing it must not depend on a later context request.
         try { sessionStorage.setItem('xj.works-context.v1', JSON.stringify(signedOut)) } catch { /* Optional hint. */ }
+        if (signedOut.identities.length) writeOfflineContext(signedOut)
+        else if (context) clearOfflineLearning(context.clientNamespace)
         setContext(signedOut)
         if (currentView.current.key === 'school') {
           const nextKey = signedOut.identities.some(item => item.key === 'personal') ? 'personal' : signedOut.identities[0]?.key ?? ''
@@ -1389,6 +1583,7 @@ function LearningView() {
       <ActivityReferences key={context.clientNamespace + key + opened.activityId}
       activity={opened} spaceKey={key} namespace={context.clientNamespace} authorized={activityAuthorized} readOnly={context.readOnly} viewActive={!modelsOpen} readCache={readCache}>
       {<ActivityPage activity={opened} spaceKey={key} namespace={context.clientNamespace} authorized={activityAuthorized} selection={modelSelection}
+        courseMaterialsAvailable={!opened.course || !visibleHome?.courses || catalogAllowsRelease(visibleHome.courses, opened.course.releaseId)}
         requestedArtifactId={requestedArtifactId}
         nativeAvailable={context.profile === 'local'}
         workspaceRef={workspace} busy={busy} onBack={returnFromWorkspace} onStatus={() => void action(() => changeStatus(opened))}
@@ -1399,7 +1594,7 @@ function LearningView() {
         requestedExperiment={requestedExperimentId && requestedExperimentKey ? { requestId: requestedExperimentId, bindingKey: requestedExperimentKey } : undefined}
         courseResources={opened.course ? openCourseMaterial => <>
           <CourseResources content={opened.course!} busy={busy} readingMaterial={readingMaterial} showMaterialsHeading={false}
-            onDownload={item => void downloadMaterial(opened.course!.releaseId, item)} onOpenMaterial={openCourseMaterial} />
+            onDownload={item => void downloadMaterial(opened.course!, item)} onOpenMaterial={openCourseMaterial} />
           <CourseTools capabilities={opened.course!.capabilities} components={opened.course!.components} />
         </> : undefined}
         details={<>
@@ -1423,11 +1618,22 @@ function LearningView() {
             {opened.question && opened.goal && <><h3>起始问题</h3><p className="preserve-lines">{opened.question}</p></>}
           </>}
         </>} />}
-    </ActivityReferences></Suspense></div> : modelsOpen ? null : unavailableRoute ? <div className="content home-page"><p>此活动属于未绑定的学校账号。请在设置中绑定原账号后打开，本机学习内容会保留。</p><Button onClick={() => openSettings('school')}>管理学校连接</Button><Button variant="outline" onClick={goHome}>返回首页</Button></div> : !context || !identity ? <div className="content home-page product-home">
+    </ActivityReferences></Suspense></div> : modelsOpen ? null : unavailableRoute ? <div className="content home-page"><EmptyState art="connect" artWidth={190}
+      title="这个活动属于另一个学校账号"
+      description="活动在原学校账号下；绑定原账号后就能打开，本机内容都还在。"
+      actions={<><Button onClick={() => openSettings('school')}>去绑定学校</Button><Button variant="outline" onClick={goHome}>返回首页</Button></>} /></div> : !context || !identity ? <div className="content home-page product-home">
       {!context && !error && <p role="status" aria-label="正在连接学习空间" />}
-      {!context && error && <button type="button" className="outline" onClick={() => void action(async generation => { await refreshContext(undefined, generation) })}>重新连接</button>}
+      {!context && error && <EmptyState art="connect" artWidth={190}
+        title="还没有连上学习空间"
+        description="本机学习服务没有响应。确认客户端在运行，再点重新连接。"
+        actions={<button type="button" className="outline" onClick={() => void action(async generation => { await refreshContext(undefined, generation) })}>重新连接</button>} />}
       {schoolControls}
-    </div> : routeActivityId ? <div className="content" role="status">{error ? '学习活动暂时无法打开。' : ''}{error && <Button variant="outline" onClick={goHome}>返回首页</Button>}</div>
+    </div> : routeActivityId ? <div className="content">{error
+      ? <EmptyState tone="danger" icon={<Icon name="danger-triangle" size={24} />}
+        title="这个活动暂时打不开"
+        description="读取这次学习活动时出错了；可以重试，或先回首页。"
+        actions={<><Button variant="outline" onClick={() => { setError(''); setReload(value => value + 1) }}>重试</Button><Button variant="outline" onClick={goHome}>返回首页</Button></>} />
+      : <span role="status" aria-label="正在打开学习活动" />}</div>
     : agentOpen && (!personalKey || key !== personalKey) ? <div className="content home-page"><p>请在本机客户端开始个人学习；学校课程请从首页进入。</p><Button onClick={goHome}>返回首页</Button></div> : agentOpen ? <Suspense fallback={<div className="content" role="status" aria-label="正在准备对话" />}><ProductAgent
       key={context.clientNamespace + identity.principalId} identity={identity} spaceKey={key} namespace={context.clientNamespace}
       sessionId={routeSessionId} session={conversationHistory.items.find(item => item.sessionId === routeSessionId)}
@@ -1473,12 +1679,13 @@ function LearningView() {
           error={schoolNotifications.error} open={notificationsOpen} onOpenChange={setNotificationsOpen}
           onRefresh={() => void schoolNotifications.refresh()} onRead={schoolNotifications.markRead} onOpen={openSchoolNotice} />}
         courses={visibleHome?.courses ?? null} selectedCourseId={selectedCourseId} personalKey={personalKey} schoolKey={schoolKey}
+        courseSnapshotAt={visibleHome?.courseSnapshot ? visibleHome.courseSyncedAt : undefined}
         initialCategory={schoolKey ? 'school' : 'personal'} dashboardKey={(context.clientNamespace + ':home-dashboard')}
         busy={busy || !!selectedCourseId && key !== schoolKey} personalError={visibleHome?.personalError} courseError={visibleHome?.courseError}
         onOpenActivity={(id, source, courseId) => void action(() => openActivity(id, source === personalKey, source, courseId))}
         onOpenCourse={selectCourse}
         onActivityStatus={contextVerified && !context.readOnly ? changeStatus : undefined}
-        onOpenTask={selection => void viewRelease(selection)} readTaskSubmission={readTaskSubmission}
+        onOpenTask={selection => void viewRelease(selection)}
         onStartConversation={openAgent} onConnectSchool={() => openSettings('school')}
         demoStatistics={import.meta.env.DEV || new URLSearchParams(window.location.search).has('demo')}
         onRefresh={() => void action(async generation => { await refreshContext(undefined, generation) })} />
@@ -1494,7 +1701,8 @@ function LearningView() {
         : courseRecovery?.releaseId === preview.releaseId ? '核对并继续原请求' : previewEntry.action}
       onStart={() => void action(() => startCourse(preview.releaseId))}
       dialog={{ onClose: closeTaskPreview, busy: enteringCourse || !!preview.activityId,
-        startDisabled: busy || !!preview.activityId || !preview.detail || !contextVerified || !!context?.readOnly
+        startDisabled: busy || !!preview.activityId || !preview.detail || (!contextVerified && !previewEntry?.activity)
+          || !!context?.readOnly
           || !!coursePending && coursePending.releaseId !== preview.releaseId,
         dock: preview.activityId && taskInfoEntry ? { target: taskInfoEntry, onComplete: finishTaskDocking } : undefined }}>
       {preview.task.releases.length > 1 && <SelectField className="course-version-select" label="任务发布版本"
@@ -1510,10 +1718,12 @@ function LearningView() {
         {(previewEntry.activity?.course?.releaseId !== preview.releaseId && previewEntry.activity
           || schoolNotifications.notices.some(notice => notice.releaseId === preview.releaseId && notice.kind === 'updated'))
           && <p className="course-update-label">任务已更新</p>}
+        {preview.synced && <p className="detail">材料可离线阅读</p>}
         <div className="product-course-sections">
           <CourseInstructions content={preview.detail} busy={busy || !!preview.activityId} />
           <CourseResources content={preview.detail} busy={busy || !!preview.activityId} readingMaterial={readingMaterial}
-            onDownload={item => void downloadMaterial(preview.releaseId, item)} />
+            onOpenMaterial={materialId => void openTaskMaterial(preview.detail!, materialId)}
+            onDownload={item => void downloadMaterial({ releaseId: preview.releaseId }, item)} />
         </div>
         <CourseTools capabilities={preview.detail.capabilities} components={preview.detail.components} />
       </>
@@ -1521,5 +1731,9 @@ function LearningView() {
           <Button variant="outline" onClick={() => void viewRelease(preview, preview.releaseId)}>重新读取任务</Button></div>
           : <p className="course-preview-status" role="status">正在读取任务要求…</p>}
     </WorkspaceTaskIntro>}
+    {taskPreviewFile && preview?.releaseId === taskPreviewFile.releaseId && <Suspense>
+      <FilePreviewDialog file={taskPreviewFile.file} relativeAssets={taskPreviewFile.assets} returnFocus={taskPreviewFile.opener} open
+        onOpenChange={open => { if (!open) setTaskPreviewFile(null) }} />
+    </Suspense>}
   </ProductShell></HomeNavigationProvider>
 }

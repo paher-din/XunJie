@@ -2,6 +2,7 @@
 .icon-tone-blue { color: var(--icon-blue, #3268ca); }
 .icon-tone-green { color: var(--icon-green, #25805c); }
 .icon-tone-orange { color: var(--icon-orange, #bc6424); }
+.icon-tone-red { color: var(--icon-red, #c62828); }
 .icon-tone-violet { color: var(--icon-violet, #7752ba); }
 .icon-tone-rose { color: var(--icon-rose, #b64e79); }
 .icon-tone-teal { color: var(--icon-teal, #197f90); }

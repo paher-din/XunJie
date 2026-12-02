@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -248,6 +248,10 @@ test('teacher publication distributes files and upgrades the same school activit
     const submitted = (await call(submissionPath, { requestId: randomUUID(), releaseId: published.releaseId,
       works: [work] }, student.headers)).body;
     assert.equal(submitted.late, true);
+    const submittedCatalog = (await call('courses', undefined, student.headers)).body;
+    const submittedRelease = submittedCatalog.courses.flatMap(course => course.tasks)
+      .flatMap(task => task.releases).find(release => release.releaseId === published.releaseId);
+    assert.equal(submittedRelease.submitted, true);
     draft = await design({ action: 'revise', requestId: randomUUID(), releaseId: published.releaseId });
     assert.equal((await design({ action: 'list' })).length, 0);
     assert.equal((await design({ action: 'releaseDesign', taskId: published.taskId })).draft.draftId, draft.draftId);
@@ -287,6 +291,43 @@ test('teacher publication distributes files and upgrades the same school activit
     const { receipts } = await design({ action: 'submissionReceipts', releaseId: updated.releaseId });
     assert.deepEqual(receipts.map(item => [item.studentName, item.releaseId, item.late]),
       [['publication-student', updated.releaseId, false], ['publication-student', published.releaseId, true]]);
+    const reviews = (await design({ action: 'reviewSubmissions' })).submissions;
+    assert.equal(reviews.length, 2);
+    assert.deepEqual(reviews[0].attachments, [{
+      objectId: work.objectId, name: work.name, mediaType: work.mediaType, byteLength: Buffer.byteLength(work.value),
+    }]);
+    const command = { action: 'reviewAttachment', submissionId: reviews[0].submissionId, objectId: work.objectId };
+    assert.deepEqual(await design(command), work);
+    await call('manage/teacher-task-design', { courseId, command }, student.headers, 403);
+    await call('manage/teacher-task-design', { courseId, command }, otherTeacher.headers, 404);
+    const teacherClientRoot = await mkdtemp(join(tmpdir(), 'xunjie-course-teacher-client-'));
+    const teacherClient = openProductRuntime({ root: teacherClientRoot, resources: resources() });
+    try {
+      await teacherClient.install({ profile: 'local' });
+      const client = await teacherClient.start();
+      const invoke = async (path, input, headers = {}) => {
+        const response = await fetch(new URL('/api/learning/' + path, client.endpoint), {
+          method: input === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json', ...headers },
+          ...(input === undefined ? {} : { body: JSON.stringify(input) }),
+        });
+        const value = await response.json();
+        assert.equal(response.status, 200, `${path}: ${JSON.stringify(value).slice(0, 250)}`);
+        return value;
+      };
+      const pending = await invoke('client/start', { requestId: randomUUID(), schoolEndpoint: endpoint });
+      await call('connections/approve', { requestId: pending.requestId }, teacher.headers);
+      const connection = await invoke('client/complete', { requestId: pending.requestId });
+      const { clientNamespace } = await invoke('context');
+      const headers = { 'x-xj-space': 'school:' + connection.connectionId, 'x-xj-namespace': clientNamespace,
+        'x-xj-teacher-agent': '1', 'x-xj-expected-subject': [teacher.identity.environmentId,
+          teacher.identity.spaceId, teacher.identity.principalId].join('.') };
+      assert.deepEqual((await invoke('teacher-task-design', { courseId, command: { action: 'reviewSubmissions' } }, headers)).submissions,
+        reviews);
+      assert.deepEqual(await invoke('teacher-task-design', { courseId, command }, headers), work);
+    } finally {
+      await teacherClient.stop().catch(() => {});
+      await rm(teacherClientRoot, { recursive: true, force: true });
+    }
     await roster([later.principalId]);
     assert.equal((await call('course-notifications', undefined, later.headers)).body.notices[0].kind, 'new');
     await roster([student.principalId], false);
@@ -554,6 +595,10 @@ test('course releases pin versions, project only open material and follow curren
     const reusedActivity = await api('course-activities', { requestId: randomUUID(), releaseId: reusedReleaseId }, { cookie: second.cookie });
     assert.equal(reusedActivity.status, 200);
     assert.equal(reusedActivity.value.course.releaseId, reusedReleaseId);
+    const reusedCatalog = await api('courses', undefined, { cookie: second.cookie });
+    const reusedSummary = reusedCatalog.value.courses.flatMap(course => course.tasks)
+      .flatMap(task => task.releases).find(release => release.releaseId === reusedReleaseId);
+    assert.equal(reusedSummary.submitted, false);
     assert.equal((await api(`releases/${reusedReleaseId}/materials/${v1.ids.studentMaterialId}`, undefined, { cookie: second.cookie })).status, 200);
     assert.equal((await api('activities', undefined, { cookie: second.cookie })).value.length, 4);
   });
@@ -842,7 +887,7 @@ test('installed client forwards course discovery, materials and pinned activitie
 
     assert.equal((await call(school.endpoint, 'manage/course-access', { requestId: randomUUID(), courseId,
       principalId: member.value.principalId, active: false }, admin)).status, 200);
-    assert.deepEqual((await call(client.endpoint, 'courses', undefined, remote)).value, { courses: [] });
+    assert.deepEqual((await call(client.endpoint, 'courses', undefined, remote)).value.courses, []);
     assert.equal((await call(client.endpoint, 'releases/' + releaseId, undefined, remote)).status, 403);
     assert.equal((await call(client.endpoint, 'activities/' + created.value.activityId, undefined, remote)).status, 403);
     assert.equal((await call(client.endpoint, 'activity-status', { requestId: statusRequest,

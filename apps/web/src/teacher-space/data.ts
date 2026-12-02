@@ -1,4 +1,6 @@
-/** Teacher-space data: real school course catalog plus labelled synthetic student work. */
+/** Teacher-space data: real school course catalog plus review attachments. */
+import type { TeacherReviewList, TeacherReviewSource } from '@xunjie/contracts/school-deliveries'
+import { fileSizeLabel, previewKind } from '../product/file-preview/file-kind'
 import { fetchTeacherCatalog, takeTeacherCatalogRequest } from './teacher-catalog-request'
 
 export interface TeacherRelease {
@@ -25,6 +27,9 @@ export interface SubmissionVersion {
   version: number
   submittedAt: string
   note: string
+  artifacts?: TeacherSubmission['artifacts']
+  releaseId?: string
+  late?: boolean
 }
 
 export interface TeacherSubmission {
@@ -39,7 +44,8 @@ export interface TeacherSubmission {
   history: SubmissionVersion[]
   progress: { done: number; total: number }
   note: string
-  artifacts: { name: string; kind: string; size: string }[]
+  artifacts: { name: string; kind: string; size: string; objectId?: string; submissionId?: string
+    mediaType?: string; source?: TeacherReviewSource; evidenceId?: string }[]
   feedback: string
 }
 
@@ -219,7 +225,10 @@ export function teacherCohort(courses: TeacherCourse[]) {
         history,
         progress: { done: Math.min(release?.objectives.length ?? 4, 2 + (seed % 3)), total: release?.objectives.length ?? 4 },
         note,
-        artifacts: ARTIFACT_SETS[seed % ARTIFACT_SETS.length]!,
+        artifacts: ARTIFACT_SETS[seed % ARTIFACT_SETS.length]!.map((artifact, index) => ({
+          ...artifact,
+          submissionId: `${course.courseId}-submission-${index + 1}`,
+        })),
         feedback: state === 'pending' ? '' : state === 'done'
           ? '结构与标志位验证通过，可以收尾。'
           : '进位链解释得清楚，减法借位的边界情况还需要再验证一组。',
@@ -238,4 +247,31 @@ export function teacherCohort(courses: TeacherCourse[]) {
 
 export const submissionLabel: Record<SubmissionState, string> = {
   pending: '待审阅', feedback: '已反馈', revised: '待复核', done: '已完成',
+}
+
+const attachmentKinds = {
+  image: '图片', pdf: 'PDF', docx: 'Word', 'legacy-word': 'Word', presentation: 'PPT', spreadsheet: 'Excel',
+  markdown: 'Markdown', html: 'HTML', text: '文本', unsupported: '文件',
+}
+
+export function teacherReviewQueue(courseId: string, { submissions }: TeacherReviewList): TeacherSubmission[] {
+  const groups = new Map<string, TeacherSubmission>()
+  for (const row of submissions) {
+    const key = row.taskId + ':' + row.studentId
+    const previous = groups.get(key)
+    const version = (previous?.version ?? 0) + 1
+    const artifacts = row.attachments.map(attachment => ({
+      ...attachment, submissionId: row.submissionId,
+      kind: attachmentKinds[previewKind(attachment.name, attachment.mediaType)],
+      size: attachment.byteLength === undefined ? '' : fileSizeLabel(attachment.byteLength),
+    }))
+    groups.set(key, {
+      courseId, taskId: row.taskId, studentId: row.studentId, studentName: row.studentName,
+      submittedAt: row.submittedAt, submissionId: row.submissionId, state: 'pending', version,
+      history: [...(previous?.history ?? []), { version, submittedAt: row.submittedAt, note: '', artifacts,
+        releaseId: row.releaseId, late: row.late }],
+      progress: { done: 0, total: 0 }, note: '', artifacts, feedback: '',
+    })
+  }
+  return Array.from(groups.values())
 }

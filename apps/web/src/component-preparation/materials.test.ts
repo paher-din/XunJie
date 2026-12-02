@@ -58,4 +58,45 @@ describe('fixed course text material cache',()=>{
     expect(cacheableMaterial('application/pdf')).toBe(false)
     expect(cacheableMaterial('application/wasm')).toBe(false)
   })
+  it('caches an Office original and reuses its bytes when a later release changes the material id',async()=>{
+    const f=await fixture('%PDF original'),cache=createMaterialCache({store:f.memory})
+    const original={...f.material,mediaType:'application/octet-stream'} as CourseActivityBinding['materials'][number]
+    const first={...f.course,materials:[original]} as CourseActivityBinding
+    const fetch=vi.fn(async()=>new Response(JSON.stringify({...original,
+      contentBase64:Buffer.from(bytes('%PDF original')).toString('base64')})))
+    vi.stubGlobal('fetch',fetch)
+    const blob=await cache.blob(f.activity.identity,first,'school','ns',original)
+    expect(blob.type).toBe('application/octet-stream')
+    expect(await blob.text()).toBe('%PDF original')
+    expect(fetch).toHaveBeenCalledOnce()
+
+    const reused={...original,materialId:crypto.randomUUID()}
+    const nextRelease={...f.course,releaseId:crypto.randomUUID(),materials:[reused]} as CourseActivityBinding
+    expect(await (await cache.blob(f.activity.identity,nextRelease,'school','ns',reused)).text()).toBe('%PDF original')
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+  it('assembles and verifies a chunked original before storing it locally',async()=>{
+    const f=await fixture('chunked material'),material={...f.material,chunked:true as const}
+    const course={...f.course,materials:[material]} as CourseActivityBinding
+    const source=bytes(f.text)
+    vi.stubGlobal('fetch',vi.fn(async(input:string|URL|Request)=>{
+      const offset=Number(String(input).match(/parts\/(\d+)$/)?.[1])
+      const part=source.slice(offset,offset+5)
+      return new Response(JSON.stringify({offset,contentBase64:Buffer.from(part).toString('base64')}))
+    }))
+    const cache=createMaterialCache({store:f.memory})
+    expect(await (await cache.blob(f.activity.identity,course,'school','ns',material)).text()).toBe(f.text)
+    expect([...f.store.keys()]).toEqual([material.sha256])
+  })
+  it('serves a verified local original without entering the network download path',async()=>{
+    const f=await fixture('offline original')
+    const cache=createMaterialCache({store:f.memory})
+    const fetch=vi.fn(async()=>new Response(JSON.stringify({...f.material,contentBase64:Buffer.from(f.text).toString('base64')})))
+    vi.stubGlobal('fetch',fetch)
+    await cache.blob(f.activity.identity,f.course,'school','ns',f.material)
+    expect(fetch).toHaveBeenCalledOnce()
+    const offline=await cache.cachedBlob(f.material)
+    expect(await offline?.text()).toBe(f.text)
+    expect(fetch).toHaveBeenCalledOnce()
+  })
 })

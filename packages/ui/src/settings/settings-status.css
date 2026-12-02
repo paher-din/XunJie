@@ -80,9 +80,3 @@
     align-self: stretch;
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .st-status[data-tone='loading'] .st-status-title::before {
-    animation: none;
-  }
-}

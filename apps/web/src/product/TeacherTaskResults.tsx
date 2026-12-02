@@ -5,8 +5,10 @@ import { teacherTaskPageRequestSchema, teacherTaskPageSchema, teacherTaskQueryRe
   type TeacherTaskSummary } from '@xunjie/contracts/teacher-agent'
 import type { z } from 'zod'
 import { courseReleaseSchema } from '@xunjie/contracts/courses'
+import { answerLevel } from '@xunjie/contracts/course-help'
 import type { SessionSubject } from './agent-sessions'
 import { learningSubjectRequest } from './learningTransport'
+import { answerLevelText } from '../lib/answer-levels'
 
 export type TeacherTaskPageRequest = z.infer<typeof teacherTaskPageRequestSchema>
 
@@ -18,10 +20,12 @@ export async function readTeacherTask({ identity, spaceKey, namespace }: Session
   if (release.taskId !== taskId || release.releaseId !== releaseId || release.courseId !== courseId)
     throw new Error('任务版本不匹配。')
   const help = release.helpPolicy
+  const answerDepth = answerLevel(help)
   const text = [
     '### 学习目标', ...release.objectives.map(objective => '- ' + objective), '### 任务要求', release.requirements,
     '### 帮助规则', help.questions === 'allowed' ? '允许学生向 Agent 提问。' : '已关闭学生向 Agent 提问。',
-    help.questions === 'allowed' && (help.scope === 'course' ? '提问范围限于本课程。' : '允许一般学习问题。'),
+    help.workspaceOps === 'disabled' && '已关闭 Agent 操作工作区。',
+    answerDepth !== 'full' && `Agent 回答深度：${answerLevelText(answerDepth)}。`,
     help.predictionGate?.hideResultsBeforePrediction && '学生提交预测前隐藏运行结果。', help.note,
   ].filter(Boolean).join('\n\n')
   return { name: release.taskTitle, text }

@@ -25,6 +25,10 @@ import { useEffect, type RefObject } from 'react'
  *
  * 空转不读布局：DOM 或尺寸没变的那一帧直接跳过（读 scrollHeight / rect 是强制布局，
  * 且随历史长度增长），脏了才干活。减少动效时直接落位（⑦ 全局规则的 JS 侧对应）。
+ *
+ * 首次落位不是跟读：刷新 / 进入会话 / 骨架交班时，内容从空到有，此时要的是「这一帧就摆在底部」。
+ * 若也走滑行，读到的就是整页从顶部一路滑到底（实测 740px、约 0.5s）。所以只有已经贴过一次底
+ * （landed）之后的长高才交给缓动；首次有内容的贴底直接写到位。
  */
 const TAU_MS = 90
 /** 锚点被顶下这么多才算「上方插了一整块」。
@@ -71,6 +75,8 @@ export function useFollowBottom({
     let anchorTop = 0
     /** 欠一段跟随：内容长高时挂上，滑到底才摘。只在长高的那一帧动一下会滑不完（实测落定停在半路）。 */
     let pending = false
+    /** 这个容器是否已经真正贴过一次底（有内容、且位置在底）。首次贴底是摆位，不走缓动。 */
+    let landed = false
     /** 滚动容器可以是空 ref 起步、也可以在会话切换间重挂，所以按帧核对身份而不是只绑一次。 */
     let bound: HTMLElement | null = null
     const rebind = (el: HTMLElement) => {
@@ -83,6 +89,7 @@ export function useFollowBottom({
       contentHeight = -1
       anchor = null
       pending = true
+      landed = false
       dirty = true
     }
     const tick = (now: number) => {
@@ -112,15 +119,19 @@ export function useFollowBottom({
           const gap = bottom - el.scrollTop
           if (gap > 0.5) {
             const before = el.scrollTop
+            // 首次贴底直接摆到位：这一段不是「跟读」，而是内容第一次上屏。走缓动就是整页下滑。
             // Chrome rounds scroll positions. Keep the final steps moving even when a fast
             // frame gives the easing curve a subpixel delta.
-            el.scrollTop += reduce ? gap : Math.min(gap, Math.max(1, gap * (1 - Math.exp(-dt / TAU_MS))))
+            el.scrollTop = reduce || !landed ? bottom
+              : el.scrollTop + Math.min(gap, Math.max(1, gap * (1 - Math.exp(-dt / TAU_MS))))
             if (ours) ours.current = el.scrollTop
             // 写不动了就是到底：剩下的那点余距是 clientHeight 取整的零头，
             // 把它一直当欠账，这一钩子会在落定之后每帧白读一次布局（实测 240 次 / 4 秒）
             if (el.scrollTop === before) pending = false
           } else pending = false
         }
+        // 有内容且确实停在底部，才算完成首次摆位；空的骨架 / 空态不算，交班时仍要一次落位。
+        if (stick.current && bottom > 0.5 && bottom - el.scrollTop <= 0.5) landed = true
       }
       raf = requestAnimationFrame(tick)
     }

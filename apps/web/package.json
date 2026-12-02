@@ -21,17 +21,23 @@
     "predev:prep": "npm run build -w @xunjie/contracts"
   },
   "dependencies": {
+    "@base-ui/react": "^1.9.0",
     "@radix-ui/react-dialog": "^1.1.6",
     "@tanstack/react-query": "^5.66.0",
+    "@web-ppt/core": "^0.8.0",
+    "@web-ppt/viewer-core": "^0.8.0",
     "@xunjie/contracts": "0.1.0",
     "@xunjie/ui": "0.1.0",
+    "docx-preview": "^0.4.1",
     "marked": "^18.1.0",
     "monaco-editor": "0.57.0",
+    "parse5": "7.3.0",
     "pdfjs-dist": "6.5.438",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-router-dom": "^7.6.0",
-    "remend": "^1.4.0"
+    "remend": "^1.4.0",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@codemirror/view": "6.43.15",
@@ -40,11 +46,11 @@
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^5.0.0",
+    "@xunjie/model-gateway": "0.1.0",
     "fake-indexeddb": "^6.2.2",
     "jsdom": "26.1.0",
     "typescript": "~5.9.2",
     "vite": "^7.1.0",
-    "vitest": "^3.2.4",
-    "@xunjie/model-gateway": "0.1.0"
+    "vitest": "^3.2.4"
   }
 }

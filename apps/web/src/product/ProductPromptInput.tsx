@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ATTACHMENT_KIND_ICONS, ChatComposerDock, PromptInput, type PromptAttachment, type PromptAttachmentKind, type PromptInputProps, type PromptModelOption } from '@xunjie/ui/chat'
-import type { IconName } from '@xunjie/ui/icons'
+import { fileIconName, type IconName } from '@xunjie/ui/icons'
 import { ContextRing } from '@xunjie/ui/foundation'
 import { resolveModelProfile, type ModelReasoningEffort } from '@xunjie/contracts/model-connections'
 import type { DraftSkillsController } from '../components/workspace/references/WorkspaceReferences'
@@ -27,6 +27,11 @@ function promptAttachmentKind(name: string): PromptAttachmentKind {
 
 /** 文件引用在正文里的锚点：只有 `@` 指令会创建；加号入口不生成正文引用。 */
 type FileAnchor = { offset: number; char: boolean; state: 'active' | 'consumed' | 'canceled' }
+function fileChipIcon(name: string): IconName {
+  const icon = fileIconName(name)
+  return icon === 'file-unknown' ? ATTACHMENT_KIND_ICONS[promptAttachmentKind(name)] : icon
+}
+
 type FileChip = {
   id: string
   name: string
@@ -170,7 +175,7 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
     const created: FileChip[] = selected.map((file, index) => ({
       id: `file:${stamp}:${index}`,
       name: file.name,
-      icon: ATTACHMENT_KIND_ICONS[promptAttachmentKind(file.name)],
+      icon: fileChipIcon(file.name),
       offset: start,
       currentId: '',
       pending: true,
