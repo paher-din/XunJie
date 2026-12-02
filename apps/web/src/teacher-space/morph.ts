@@ -23,13 +23,19 @@ export function readSurface(root: Element, title: Element | null): SurfaceHandof
   const frame = root.getBoundingClientRect()
   if (!frame.width || !frame.height) return null
   const box = title.getBoundingClientRect()
-  const titleFont = parseFloat(getComputedStyle(title).fontSize)
+  const computedFont = parseFloat(getComputedStyle(title).fontSize)
+  // 编辑器可能正处在整块缩放的半途（用户开合连点），rect 是视觉尺寸；
+  // 用 offsetHeight 还原出容器缩放，标题幽灵才会从当前看到的字号接上。
+  const layoutHeight = (title as HTMLElement).offsetHeight || box.height
+  const rawScale = layoutHeight ? box.height / layoutHeight : 1
+  const scale = Math.abs(rawScale - 1) > 0.05 ? rawScale : 1
+  const titleFont = computedFont * scale
   return {
     frame,
     title: box,
     titleFont,
     titleText: title.textContent ?? '',
-    titleMultiline: box.height > titleFont * 2,
+    titleMultiline: box.height > computedFont * 2,
   }
 }
 

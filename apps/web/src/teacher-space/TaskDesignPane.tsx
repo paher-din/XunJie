@@ -156,7 +156,7 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
     finally { active.current = false; setBusy(false) }
   }
   const design = openId ? (opened?.id === openId ? opened.design : peekDesign(subject, course.courseId, openId)?.value) : undefined
-  // 列表卡 → 编辑器：真实的卡不缩放，纸面与标题各走一条 350ms 轨道。
+  // 列表卡 → 编辑器：整块编辑器从卡片长出来（这条一直保留原样，收起才用交接层）。
   useLayoutEffect(() => {
     if (!openId || !design) return
     const handoff = designHandoff.current
@@ -164,16 +164,39 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
     designHandoff.current = null
     const el = document.querySelector<HTMLElement>('.t-designer')
     if (!el) return
-    const surface = readSurface(el, el.querySelector('.t-designer-title h2'))
-    if (!surface) return
-    morphCleanup.current?.()
-    morphCleanup.current = runSurfaceMorph(handoff, surface, el)
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return
+    const to = el.getBoundingClientRect()
+    if (!to.width || !to.height) return
+    const { frame } = handoff
+    const dx = frame.left - to.left
+    const dy = frame.top - to.top
+    const scaleX = Math.min(1, frame.width / to.width)
+    const scaleY = Math.min(1, frame.height / to.height)
+    el.style.transition = 'none'
+    el.style.transformOrigin = 'top left'
+    el.style.transform = `translate(${dx}px, ${dy}px) scale(${scaleX}, ${scaleY})`
+    el.style.opacity = '0.55'
     el.classList.add('is-handoff')
-    const timer = window.setTimeout(() => el.classList.remove('is-handoff'), 620)
+    const raf = window.requestAnimationFrame(() => {
+      el.style.transition = 'transform 350ms var(--ease-s), opacity 150ms var(--ease-s)'
+      el.style.transform = ''
+      el.style.opacity = ''
+    })
+    const timer = window.setTimeout(() => {
+      el.style.transition = ''
+      el.style.transformOrigin = ''
+      el.style.transform = ''
+      el.style.opacity = ''
+      el.classList.remove('is-handoff')
+    }, 420)
     return () => {
+      window.cancelAnimationFrame(raf)
       window.clearTimeout(timer)
-      morphCleanup.current?.()
-      morphCleanup.current = null
+      el.style.transition = ''
+      el.style.transformOrigin = ''
+      el.style.transform = ''
+      el.style.opacity = ''
+      el.classList.remove('is-handoff')
     }
   }, [openId, design])
   // 编辑器 → 卡片：同一对轨道反向走，卡片本体不参与缩放。
