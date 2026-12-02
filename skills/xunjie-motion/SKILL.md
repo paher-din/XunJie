@@ -1,6 +1,6 @@
 ---
 name: xunjie-motion
-description: 扫描并改造循阶的界面转场与微动效，也用于写新界面时把动效一次做对。做法是先盘点现有动画与状态切换，按「使用频率 × 迷失感 × 改动成本」排出最多 10 条连续性候选，等用户选号后逐条实现；新 UI 则按共享元素、FLIP 与八种连续过渡模式落地，并遵守 DESIGN.md 的四档时长、S/B 曲线与 reduced-motion。用户提到动效、动画、转场、过渡、卡顿、掉帧、硬切、闪白、跳一下、卡片展开、抽屉、侧栏、列表换位、FLIP、新页面或新组件时使用；即使只是说「这里感觉不顺」「切过去很生硬」，也先按本 skill 扫描再动手。
+description: 扫描并改造循阶的界面转场与微动效，也用于写新界面时把动效一次做对。做法是先盘点现有动画与状态切换，按「使用频率 × 迷失感 × 改动成本」排出最多 10 条连续性候选，默认生成一份可勾选的交互审查页（现状/改动对比、收益、成本、优先级与标签，可复制选中项施工指令），用户选完再逐条实现；新 UI 则按共享元素、FLIP 与八种连续过渡模式落地，并遵守 DESIGN.md 的四档时长、S/B 曲线与 reduced-motion。用户提到动效、动画、转场、过渡、卡顿、掉帧、硬切、闪白、跳一下、卡片展开、抽屉、侧栏、列表换位、FLIP、新页面或新组件时使用；即使只是说「这里感觉不顺」「切过去很生硬」，也先按本 skill 扫描再动手。
 ---
 
 # 循阶 · 连续性动效
@@ -13,7 +13,7 @@ description: 扫描并改造循阶的界面转场与微动效，也用于写新�
 
 本 skill 有两种用法：
 
-- **扫描改造（Audit）**：读现有代码，找硬切，排出最多 10 条候选，等用户选号，再一条一条改。
+- **扫描改造（Audit）**：读现有代码，找硬切，排出最多 10 条候选，生成交互审查页；用户勾选后，再一条一条改。
 - **新 UI（Build）**：写新页面、新组件、新交互时，先确定它属于哪种状态变化，按共享元素与动效规则一次写对。
 
 原文（英文完整提示词、六模块、八种模式、说明与验收清单）保存在 [references/source-prompt.md](references/source-prompt.md)。**第一次为本项目做动效审查前，完整读一遍原文**，不要只依赖本文件的压缩版。
@@ -99,7 +99,7 @@ node skills/xunjie-motion/scripts/scan-motion.mjs
 # 可选：--root apps/web/src --root packages/ui/src --strict
 ```
 
-### 2. 诊断与排序（最多 10 条，然后停下）
+### 2. 诊断与排序（最多 10 条，先不写代码）
 
 按「使用频率 × 迷失感 × 改动成本」排序，高频、最让人失去方位、又便宜的先列。每条必须写清：
 
@@ -107,14 +107,34 @@ node skills/xunjie-motion/scripts/scan-motion.mjs
 - 现状：哪个元素消失、哪棵子树重建、有没有闪白/回流
 - 模式字母与承接元素（哪一行字、哪张图、哪个头像、哪个外框）
 - 运动路径：起点 → 终点、时长、曲线、错峰
-- 收益（高/中/低）与成本（高/中/低）
+- 收益（高/中/低）与成本（小/中/大）
 - 代码范围与风险（受控输入、iframe、Monaco、Radix popover、滚动容器、焦点）
 
-**列完就停，等用户选号。** 不要「顺手都改了」：一次改多条，出问题无法归因，也会把用户没选的区域卷进来。用户明确要全量时，主清单仍只列 10 条，其余放附录，不参与首轮选择。
+**列完就停，等用户在审查页里勾选。** 不要「顺手都改了」：一次改多条，出问题无法归因，也会把用户没选的区域卷进来。用户明确要全量时，主清单仍只列 10 条，其余放附录，不参与首轮选择。
 
-输出模板见 [references/audit-template.md](references/audit-template.md)。
+### 3. 生成审查页并交付
 
-### 3. 逐条实现
+把候选写成 JSON，生成单文件交互页，而不是只在对话里贴 Markdown 清单：
+
+```bash
+node skills/xunjie-motion/scripts/build-audit-report.mjs \
+  tmp/循阶动效审查.json \
+  tmp/循阶动效审查.html
+```
+
+页面必须让人一眼看到：
+
+- **现状 vs 改动后**双栏，现状写具体选择器/尺寸/断点，改动后写清谁先动、谁后动。
+- **收益（高/中/低）、成本（小/中/大）、优先级（P0/P1/P2）**，以及位置、平台、模式字母、自定义标签。
+- 默认按 `rank` 推荐顺序；可切优先级/收益/成本排序，可按位置、优先级、模式、收益、关键词、只看已选筛选。
+- 勾选条目后，底部汇总数量与成本；超过 10 条提示拆两轮；「生成施工指令」复制成可直接粘回对话的文本，未选中的不动。
+- 深浅色、窄屏、`localStorage` 勾选记忆、`Esc` 关闭浮层。
+
+用 `present_files` 交付 HTML。对话里只给 3–5 句摘要：扫了多少文件、主清单几条、P0 是哪几条、最值得先做的一条及原因。不要把页面里的卡片再贴一遍。
+
+候选字段、写作规则、页面验收与复制文本格式见 [references/audit-report.md](references/audit-report.md)。没有浏览器、Node 或只能看文本时，退回 [references/audit-template.md](references/audit-template.md) 的 Markdown 清单，并说明降级原因。
+
+### 4. 逐条实现
 
 对选中的每一条：
 
@@ -124,7 +144,7 @@ node skills/xunjie-motion/scripts/scan-motion.mjs
 
 实现时优先复用项目已有手法（`rowHandoff` 这类 ref + `useLayoutEffect` FLIP、`is-handoff` 类、CSS keyframes、`clip-path` 近似），不要为一条动效引入新的抽象层。
 
-### 4. 验收清单（逐项自检）
+### 5. 验收清单（逐项自检）
 
 - 首末帧与真实静止态一致；共享元素交接给真实节点时不跳 1px。
 - 长文本、短文本、缺图、第一项、最后一项、空列表、滚动后的列表都不破版。
@@ -171,7 +191,9 @@ node skills/xunjie-motion/scripts/scan-motion.mjs
 
 ### 扫描报告
 
-先 3–5 句盘点，再给候选清单。每条一个块：编号 + 标题（模式字母），下面按模板列全字段，最后一句「回复编号，我按号逐条改；未选中的不动」。
+默认交付交互审查页（`tmp/循阶动效审查.html`）：每条有编号、标题、位置、平台、模式、优先级、收益、成本、现状/改动后双栏、运动参数、落点、风险与验收；支持筛选、勾选、复制施工指令。对话里只给 3–5 句摘要与最值得先做的一条，最后说「在页里勾选后复制指令发我；未选中的不动」。
+
+纯文本环境才用 Markdown：先 3–5 句盘点，再给候选清单，每条一个块，最后一句「回复编号，我按号逐条改；未选中的不动」。
 
 ### 单条交付
 
@@ -184,8 +206,10 @@ node skills/xunjie-motion/scripts/scan-motion.mjs
 
 - [references/source-prompt.md](references/source-prompt.md)：文章八类场景、完整合并提示词、六模块原文、作者说明与三步操作法。**首次审查前通读。**
 - [references/pattern-map.md](references/pattern-map.md)：a–h 在循阶的常见落点、承接元素与代表文件。
-- [references/audit-template.md](references/audit-template.md)：候选表与单条交付模板。
+- [references/audit-report.md](references/audit-report.md)：候选 JSON schema、写作规则、审查页生成与验收、复制文本格式。
+- [references/audit-template.md](references/audit-template.md)：没有浏览器时的 Markdown 降级模板。
 - `scripts/scan-motion.mjs`：静态扫描布局属性动画、四档外时长、reduced-motion 覆盖与关键帧清单。
+- `scripts/build-audit-report.mjs` + `assets/audit-report-template.html`：把候选 JSON 渲染成单文件交互审查页。
 
 ## 边界
 

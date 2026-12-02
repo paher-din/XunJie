@@ -1,0 +1,668 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>循阶 · 连续性动效审查</title>
+<style>
+:root{
+  --bg:#f5f5f7; --surface:#fff; --ink:#1d1d1f; --muted:#6e6e73; --line:#d9d9de;
+  --chip:#f0f0f3; --accent:#0071e3; --accent-soft:#e8f1fd; --good:#1a7f37;
+  --warn:#a34d00; --p0:#b42318; --p1:#8a5a00; --p2:#4b5563;
+  --shadow:0 1px 2px rgba(0,0,0,.04),0 8px 24px rgba(0,0,0,.04);
+  --ease:cubic-bezier(.3,1,.35,1);
+}
+[data-theme="dark"]{
+  --bg:#111113; --surface:#1b1b1e; --ink:#f5f5f7; --muted:#a1a1a6; --line:#333338;
+  --chip:#26262b; --accent:#4da3ff; --accent-soft:#14263a; --good:#5fd38a;
+  --warn:#ffb26b; --p0:#ff8a80; --p1:#ffc46b; --p2:#b9b9c0;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px rgba(0,0,0,.24);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:inherit}
+[hidden]{display:none!important}
+.sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.wrap{max-width:1180px;margin:0 auto;padding:0 24px}
+
+.topbar{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--line)}
+.topbar-in{max-width:1180px;margin:0 auto;padding:12px 24px;display:flex;align-items:center;gap:16px;position:relative}
+.brand{font-weight:600;font-size:14px;letter-spacing:.01em;text-decoration:none}
+.top-actions{margin-left:auto;display:flex;align-items:center;gap:12px}
+.top-count{font-size:12px;color:var(--muted)}
+.top-count b{color:var(--ink);font-weight:600}
+.top-progress{position:absolute;left:0;right:0;bottom:-1px;height:2px;overflow:hidden}
+.top-progress i{display:block;height:100%;width:0;background:var(--accent);transition:width .24s var(--ease)}
+.icon-btn{width:34px;height:34px;border:1px solid var(--line);background:var(--surface);border-radius:9px;display:inline-flex;align-items:center;justify-content:center;font-size:16px;line-height:1}
+.icon-btn:hover{border-color:var(--muted)}
+
+.hero{padding:54px 0 22px}
+.eyebrow{margin:0 0 10px;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);font-weight:600}
+h1{margin:0 0 16px;font-size:clamp(32px,5vw,50px);line-height:1.08;letter-spacing:-.035em;font-weight:600}
+.lede{margin:0;max-width:850px;color:var(--muted);font-size:16.5px;line-height:1.72}
+.hero-meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.hero-meta span{font-size:12px;color:var(--muted);background:var(--chip);border-radius:999px;padding:5px 9px}
+
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding-bottom:16px}
+.stat{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px 16px;box-shadow:var(--shadow)}
+.stat b{display:block;font-size:26px;line-height:1.1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.stat span{display:block;margin-top:3px;font-size:12px;color:var(--muted)}
+
+.controls{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:14px;display:flex;flex-direction:column;gap:10px;box-shadow:var(--shadow)}
+.control-row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.control-row.soft{padding-top:2px}
+.grow{flex:1}
+.search{flex:1 1 280px;display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:0 12px;height:38px;min-width:200px}
+.search svg{flex:none;color:var(--muted)}
+.search input{border:0;background:transparent;outline:none;width:100%;font-size:13px}
+.search input::placeholder{color:var(--muted)}
+.select{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted)}
+.select select{height:38px;border:1px solid var(--line);background:var(--surface);border-radius:9px;padding:0 8px;font-size:12px;color:var(--ink)}
+.pill-label{font-size:11px;color:var(--muted);margin-right:2px;white-space:nowrap}
+.filter-set{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pill-group{display:flex;flex-wrap:wrap;gap:6px}
+.pill-group button{border:1px solid var(--line);background:transparent;border-radius:999px;padding:5px 12px;font-size:12px;color:var(--muted);line-height:1.4}
+.pill-group button[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.view-toggle{display:flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.view-toggle button{border:0;background:transparent;padding:7px 11px;font-size:12px;color:var(--muted)}
+.view-toggle button[aria-pressed="true"]{background:var(--chip);color:var(--ink);font-weight:500}
+.check{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);cursor:pointer}
+.check input{accent-color:var(--accent);width:15px;height:15px}
+.btn{border:1px solid transparent;border-radius:9px;padding:8px 14px;font-size:13px;font-weight:500;line-height:1.3;background:transparent;color:var(--ink)}
+.btn.ghost{border-color:var(--line);color:var(--muted)}
+.btn.ghost:hover{border-color:var(--muted);color:var(--ink)}
+.btn.primary{background:var(--accent);color:#fff}
+.btn.primary:hover{filter:brightness(1.04)}
+.btn:disabled{opacity:.38;cursor:not-allowed;filter:none}
+.btn:focus-visible,.icon-btn:focus-visible,.pill-group button:focus-visible,.view-toggle button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible,.copy-one:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.list-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:28px 0 12px}
+.list-head h2{margin:0;font-size:21px;letter-spacing:-.02em;font-weight:600}
+.list-head p{margin:0;font-size:12px;color:var(--muted)}
+.list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.item{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:15px 17px;box-shadow:var(--shadow);transition:border-color .15s var(--ease),box-shadow .15s var(--ease)}
+.item.is-picked{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft),var(--shadow)}
+.item-head{display:grid;grid-template-columns:22px 40px minmax(0,1fr) auto;gap:9px;align-items:start}
+.pick{display:flex;padding-top:3px}
+.pick input{width:17px;height:17px;accent-color:var(--accent);cursor:pointer}
+.rank{font-size:11px;line-height:1.6;color:var(--muted);font-variant-numeric:tabular-nums;padding-top:3px}
+.titles h3{margin:0 0 3px;font-size:16px;line-height:1.4;letter-spacing:-.01em;font-weight:600}
+.titles p{margin:0;font-size:12.5px;line-height:1.5;color:var(--muted)}
+.head-right{display:flex;flex-direction:column;align-items:flex-end;gap:7px;max-width:520px}
+.tags{display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end}
+.tag{font-size:10.5px;line-height:1;padding:5px 7px;border-radius:999px;background:var(--chip);color:var(--muted);white-space:nowrap;font-weight:500}
+.tag.p0{background:color-mix(in srgb,var(--p0) 12%,transparent);color:var(--p0)}
+.tag.p1{background:color-mix(in srgb,var(--p1) 12%,transparent);color:var(--p1)}
+.tag.p2{background:color-mix(in srgb,var(--p2) 12%,transparent);color:var(--p2)}
+.tag.good{background:color-mix(in srgb,var(--good) 12%,transparent);color:var(--good)}
+.tag.warn{background:color-mix(in srgb,var(--warn) 12%,transparent);color:var(--warn)}
+.tag.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:-.02em}
+.tag.accent{background:var(--accent-soft);color:var(--accent)}
+.copy-one{border:0;background:transparent;color:var(--muted);font-size:11px;padding:2px 0;text-decoration:underline;text-underline-offset:2px}
+.copy-one:hover{color:var(--ink)}
+
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:12px}
+.panel{border:1px solid var(--line);border-radius:11px;padding:11px 13px;background:var(--bg)}
+.panel.after{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 24%,var(--line))}
+.panel h4{margin:0 0 7px;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.panel p{margin:0;font-size:13px;line-height:1.65}
+.panel ol{margin:0;padding-left:17px;font-size:13px;line-height:1.65}
+.panel li+li{margin-top:4px}
+.list.view-after .panel.before{display:none}
+.list.view-after .compare{grid-template-columns:1fr}
+
+.motion{display:flex;align-items:baseline;gap:8px;margin-top:9px;padding:8px 11px;border-radius:9px;background:var(--chip);font-size:12.5px;color:var(--muted);line-height:1.55}
+.motion b{color:var(--ink);font-weight:600;white-space:nowrap;font-size:11px;letter-spacing:.04em}
+.more{margin-top:8px;border-top:1px solid var(--line);padding-top:7px}
+.more summary{cursor:pointer;list-style:none;font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:6px}
+.more summary::-webkit-details-marker{display:none}
+.more summary::before{content:"+";display:inline-flex;width:14px;height:14px;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:4px;font-size:11px;line-height:1}
+.more[open] summary::before{content:"−"}
+.meta-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:11px 0 0}
+.meta-grid dt{margin:0 0 3px;font-size:10.5px;color:var(--muted);letter-spacing:.04em}
+.meta-grid dd{margin:0;font-size:12.5px;line-height:1.55;word-break:break-word}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:12px}
+.two h5{margin:0 0 5px;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.two p,.two ul{margin:0;font-size:12.5px;line-height:1.6}
+.two ul{padding-left:17px}
+.two li+li{margin-top:3px}
+.empty{padding:44px 20px;text-align:center;color:var(--muted);background:var(--surface);border:1px solid var(--line);border-radius:16px}
+.foot{padding:32px 0 100px;color:var(--muted);font-size:12px;line-height:1.7}
+
+.actionbar{position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--surface);border-top:1px solid var(--line);box-shadow:0 -8px 26px rgba(0,0,0,.07)}
+.actionbar-in{max-width:1180px;margin:0 auto;padding:11px 24px;display:flex;align-items:center;gap:14px}
+.ab-summary{display:flex;flex-direction:column;min-width:132px;font-size:11.5px;color:var(--muted);line-height:1.4}
+.ab-summary b{color:var(--ink);font-size:14px;font-weight:600}
+.ab-summary b span{font-variant-numeric:tabular-nums}
+.ab-summary.warn b{color:var(--warn)}
+.ab-progress{flex:1;height:4px;border-radius:999px;background:var(--chip);overflow:hidden}
+.ab-progress i{display:block;height:100%;width:0;background:var(--accent);transition:width .24s var(--ease)}
+
+.scrim{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.42)}
+.sheet{position:fixed;left:50%;bottom:0;transform:translateX(-50%);z-index:41;width:min(900px,100%);max-height:88vh;background:var(--surface);border:1px solid var(--line);border-radius:20px 20px 0 0;box-shadow:0 -20px 60px rgba(0,0,0,.2);padding:17px 20px 20px;display:flex;flex-direction:column;gap:9px}
+.sheet-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.sheet-head .eyebrow{margin-bottom:4px}
+.sheet-head h2{margin:0;font-size:19px;letter-spacing:-.02em}
+.sheet-hint{margin:0;font-size:12px;color:var(--muted)}
+.sheet textarea{width:100%;min-height:300px;max-height:50vh;resize:vertical;border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--bg);color:var(--ink);font:12px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace}
+.sheet-foot{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.ok{font-size:12px;color:var(--good);opacity:0;transition:opacity .15s var(--ease)}
+.ok.show{opacity:1}
+body.sheet-open{overflow:hidden}
+body.sheet-open .actionbar{opacity:0;pointer-events:none}
+.actionbar{transition:opacity .15s var(--ease)}
+
+@media (max-width:760px){
+  .wrap{padding:0 16px}
+  .topbar-in{padding:10px 16px}
+  .hero{padding:36px 0 18px}
+  .stats{grid-template-columns:repeat(2,1fr)}
+  .control-row:first-child{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .control-row:first-child .search{grid-column:1/-1}
+  .control-row:first-child .select{flex-direction:column;align-items:stretch;gap:3px;font-size:11px}
+  .control-row:first-child .select select{width:100%}
+  .filter-set{width:100%;align-items:flex-start;flex-direction:column;gap:3px}
+  .item-head{grid-template-columns:22px minmax(0,1fr);gap:8px}
+  .pick{grid-column:1;grid-row:1}
+  .rank{grid-column:1;grid-row:2;padding-top:0;font-size:10px}
+  .titles{grid-column:2;grid-row:1}
+  .head-right{grid-column:2;grid-row:2;align-items:flex-start;max-width:none}
+  .tags{justify-content:flex-start}
+  .compare,.meta-grid,.two{grid-template-columns:1fr}
+  .actionbar-in{padding:10px 16px;gap:9px}
+  .ab-summary{min-width:104px}
+  .sheet{border-radius:16px 16px 0 0;padding:15px 14px 16px}
+}
+@media (prefers-reduced-motion:reduce){
+  *{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-in">
+    <a class="brand" href="#top">循阶 · 连续性动效</a>
+    <div class="top-actions">
+      <span class="top-count">已选 <b id="topCount">0</b> 条</span>
+      <button class="icon-btn" id="themeBtn" type="button" aria-label="切换深浅色" title="切换深浅色">◐</button>
+    </div>
+    <div class="top-progress" aria-hidden="true"><i id="topProgress"></i></div>
+  </div>
+</header>
+
+<main class="wrap" id="top">
+  <section class="hero">
+    <p class="eyebrow">XunJie · Motion Audit</p>
+    <h1 id="pageTitle">循阶 · 连续性动效审查</h1>
+    <p class="lede" id="pageLede"></p>
+    <div class="hero-meta" id="heroMeta"></div>
+  </section>
+
+  <section class="stats" id="stats" aria-label="审查概况"></section>
+
+  <section class="controls" aria-label="筛选与排序">
+    <div class="control-row">
+      <label class="search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><span class="sr">搜索</span><input id="q" type="search" placeholder="搜索编号、标题、现状、文件…" autocomplete="off"></label>
+      <label class="select"><span>模式</span><select id="patternSel"></select></label>
+      <label class="select"><span>收益</span><select id="benefitSel"></select></label>
+      <label class="select"><span>排序</span><select id="sortSel">
+        <option value="rank">推荐顺序</option>
+        <option value="priority">优先级</option>
+        <option value="benefit">收益优先</option>
+        <option value="cost">成本优先</option>
+      </select></label>
+    </div>
+    <div class="control-row">
+      <div class="filter-set"><span class="pill-label">位置</span><div class="pill-group" id="surfacePills" aria-label="按位置筛选"></div></div>
+      <div class="filter-set"><span class="pill-label">优先级</span><div class="pill-group" id="priorityPills" aria-label="按优先级筛选"></div></div>
+    </div>
+    <div class="control-row soft">
+      <label class="check"><input id="onlyPicked" type="checkbox"> 只看已选</label>
+      <div class="view-toggle" role="group" aria-label="对比视图">
+        <button type="button" data-view="split" aria-pressed="true">并排对比</button>
+        <button type="button" data-view="after" aria-pressed="false">只看改动</button>
+      </div>
+      <div class="grow"></div>
+      <button class="btn ghost" id="pickP0" type="button">勾选全部 P0</button>
+      <button class="btn ghost" id="clearAll" type="button">清空</button>
+    </div>
+  </section>
+
+  <div class="list-head">
+    <h2>候选清单</h2>
+    <p><span id="resultCount">0</span> 条<span id="filterNote"></span></p>
+  </div>
+  <ol class="list" id="list" aria-live="polite"></ol>
+  <div class="empty" id="empty" hidden>没有匹配的条目。清空搜索或切换筛选试试。</div>
+
+  <footer class="foot">
+    勾选你认可的条目 → 生成施工指令 → 复制回对话。Agent 会先列每条的文件与风险，确认后一次只改一条；未选中的不动。
+  </footer>
+</main>
+
+<div class="actionbar">
+  <div class="actionbar-in">
+    <div class="ab-summary" id="abSummary"><b><span id="abCount">0</span> 条已选</b><span id="abDetail">尚未选择</span></div>
+    <div class="ab-progress" aria-hidden="true"><i id="abProgress"></i></div>
+    <button class="btn primary" id="openCmd" type="button" disabled>生成施工指令</button>
+  </div>
+</div>
+
+<div class="scrim" id="scrim" hidden></div>
+<section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" hidden>
+  <div class="sheet-head">
+    <div>
+      <p class="eyebrow">Handoff</p>
+      <h2 id="sheetTitle">发给 agent 的施工指令</h2>
+    </div>
+    <button class="icon-btn" id="cmdClose" type="button" aria-label="关闭">×</button>
+  </div>
+  <p class="sheet-hint" id="cmdHint"></p>
+  <textarea id="cmdText" readonly aria-label="施工指令"></textarea>
+  <div class="sheet-foot">
+    <span class="ok" id="cmdOk" role="status"></span>
+    <div class="grow"></div>
+    <button class="btn ghost" id="cmdDownload" type="button">下载 .md</button>
+    <button class="btn primary" id="cmdCopy" type="button">复制选中项</button>
+  </div>
+</section>
+
+<!--__AUDIT_DATA__-->
+<script>
+const DATA = window.__AUDIT_DATA__ || {
+  meta: {
+    title: '循阶 · 连续性动效审查',
+    subtitle: '把扫描结果放进一张可勾选、可复制、可交接的审查页。',
+    scope: 'apps/web/src + packages/ui/src',
+    generatedAt: '',
+    storageKey: 'preview'
+  },
+  items: []
+};
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const safeClass = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9-]/g, '');
+const asArray = (v) => Array.isArray(v) ? v : (v == null || v === '' ? [] : [v]);
+const BENEFIT = { '高': 3, '中': 2, '低': 1 };
+const COST = { '小': 1, '中': 2, '大': 3 };
+const PRIORITY = { P0: 0, P1: 1, P2: 2 };
+
+const META = DATA.meta || {};
+const ITEMS = asArray(DATA.items).map((it, i) => ({
+  ...it,
+  id: String(it.id || `item-${i + 1}`),
+  rank: Number.isFinite(Number(it.rank)) ? Number(it.rank) : i + 1,
+  patterns: asArray(it.patterns).map(String),
+  after: asArray(it.after).map(String),
+  acceptance: asArray(it.acceptance).map(String),
+  tags: asArray(it.tags).map(String),
+  surface: String(it.surface || '未标注'),
+  platform: asArray(it.platform).map(String).join(' / ') || '桌面 / 窄屏',
+  priority: String(it.priority || 'P1'),
+  benefit: String(it.benefit || '中'),
+  cost: String(it.cost || '中'),
+  current: it.current || '',
+  motion: it.motion || '',
+  files: it.files || '',
+  risk: it.risk || ''
+}));
+const BY_ID = new Map(ITEMS.map(it => [it.id, it]));
+
+const STORE_PICKS = `xunjie-motion-audit:${META.storageKey || META.title || 'default'}:picks`;
+const STORE_THEME = `xunjie-motion-audit:${META.storageKey || META.title || 'default'}:theme`;
+
+function readStore(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+function writeStore(key, value) { try { localStorage.setItem(key, value); } catch (e) {} }
+
+const state = {
+  picks: new Set(),
+  surface: '全部',
+  priority: '全部',
+  pattern: '全部',
+  benefit: '全部',
+  q: '',
+  onlyPicked: false,
+  sort: 'rank',
+  view: 'split'
+};
+
+try {
+  const stored = JSON.parse(readStore(STORE_PICKS) || '[]');
+  if (Array.isArray(stored)) stored.forEach(id => { if (BY_ID.has(id)) state.picks.add(id); });
+} catch (e) {}
+
+function patternText(it) { return it.patterns.length ? it.patterns.join(' / ') : '—'; }
+function tag(text, cls) { return `<span class="tag ${safeClass(cls)}">${esc(text)}</span>`; }
+
+function itemTags(it) {
+  const tags = [];
+  tags.push(tag(it.priority, it.priority.toLowerCase()));
+  tags.push(tag(it.surface, ''));
+  tags.push(tag(it.platform, ''));
+  if (it.patterns.length) tags.push(tag(patternText(it), 'mono'));
+  tags.push(tag(`收益 ${it.benefit}`, it.benefit === '高' ? 'good' : ''));
+  tags.push(tag(`成本 ${it.cost}`, it.cost === '大' ? 'warn' : (it.cost === '小' ? 'good' : '')));
+  if (it.status) tags.push(tag(it.status, 'accent'));
+  it.tags.forEach(t => tags.push(tag(t, '')));
+  return tags.join('');
+}
+
+function renderItem(it) {
+  const picked = state.picks.has(it.id);
+  const after = it.after.length
+    ? `<ol>${it.after.map(x => `<li>${esc(x)}</li>`).join('')}</ol>`
+    : '<p>—</p>';
+  return `<li class="item${picked ? ' is-picked' : ''}" data-id="${esc(it.id)}">
+    <div class="item-head">
+      <label class="pick"><input type="checkbox" ${picked ? 'checked' : ''} aria-label="选择 ${esc(it.id)} ${esc(it.title)}"><span class="sr">选择</span></label>
+      <span class="rank">${String(it.rank).padStart(2, '0')}</span>
+      <div class="titles"><h3>${esc(it.title)}</h3><p>${esc(it.subtitle || '')}</p></div>
+      <div class="head-right">
+        <div class="tags">${itemTags(it)}</div>
+        <button class="copy-one" type="button" data-copy="${esc(it.id)}">复制此条</button>
+      </div>
+    </div>
+    <div class="compare">
+      <section class="panel before"><h4>现状</h4><p>${esc(it.current)}</p></section>
+      <section class="panel after"><h4>改动后</h4>${after}</section>
+    </div>
+    ${it.motion ? `<div class="motion"><b>运动</b><span>${esc(it.motion)}</span></div>` : ''}
+    <details class="more">
+      <summary>落点、风险与验收</summary>
+      <dl class="meta-grid">
+        <div><dt>代码落点</dt><dd>${esc(it.files || '—')}</dd></div>
+        <div><dt>模式</dt><dd>${esc(patternText(it))}</dd></div>
+      </dl>
+      <div class="two">
+        <section><h5>风险</h5><p>${esc(it.risk || '—')}</p></section>
+        <section><h5>验收</h5>${it.acceptance.length ? `<ul>${it.acceptance.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p>—</p>'}</section>
+      </div>
+    </details>
+  </li>`;
+}
+
+function matches(it) {
+  if (state.surface !== '全部' && it.surface !== state.surface) return false;
+  if (state.priority !== '全部' && it.priority !== state.priority) return false;
+  if (state.pattern !== '全部' && !it.patterns.includes(state.pattern)) return false;
+  if (state.benefit !== '全部' && it.benefit !== state.benefit) return false;
+  if (state.onlyPicked && !state.picks.has(it.id)) return false;
+  if (state.q) {
+    const q = state.q.toLowerCase();
+    const hay = [it.id, it.title, it.subtitle, it.current, it.motion, it.files, it.risk, it.surface, it.platform, ...it.patterns, ...it.after, ...it.acceptance, ...it.tags].join(' ').toLowerCase();
+    if (!hay.includes(q)) return false;
+  }
+  return true;
+}
+
+function sorter(a, b) {
+  if (state.sort === 'priority') {
+    const p = (PRIORITY[a.priority] ?? 9) - (PRIORITY[b.priority] ?? 9);
+    if (p) return p;
+  }
+  if (state.sort === 'benefit') {
+    const v = (BENEFIT[b.benefit] || 0) - (BENEFIT[a.benefit] || 0);
+    if (v) return v;
+    const c = (COST[a.cost] || 9) - (COST[b.cost] || 9);
+    if (c) return c;
+  }
+  if (state.sort === 'cost') {
+    const c = (COST[a.cost] || 9) - (COST[b.cost] || 9);
+    if (c) return c;
+    const v = (BENEFIT[b.benefit] || 0) - (BENEFIT[a.benefit] || 0);
+    if (v) return v;
+  }
+  return a.rank - b.rank;
+}
+
+function render() {
+  const rows = ITEMS.filter(matches).sort(sorter);
+  $('#list').innerHTML = rows.map(renderItem).join('');
+  $('#list').classList.toggle('view-after', state.view === 'after');
+  $('#empty').hidden = rows.length > 0;
+  $('#resultCount').textContent = rows.length;
+  $('#filterNote').textContent = rows.length === ITEMS.length ? '' : '（已过滤）';
+  $('#onlyPicked').checked = state.onlyPicked;
+  $$('#surfacePills button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === state.surface)));
+  $$('#priorityPills button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === state.priority)));
+  $$('.view-toggle button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === state.view)));
+  sync();
+}
+
+function sync() {
+  const n = state.picks.size;
+  $('#topCount').textContent = n;
+  $('#abCount').textContent = n;
+  $('#topProgress').style.width = `${n / Math.max(ITEMS.length, 1) * 100}%`;
+  $('#abProgress').style.width = `${n / Math.max(ITEMS.length, 1) * 100}%`;
+  const sel = ITEMS.filter(it => state.picks.has(it.id));
+  const costs = { 小: 0, 中: 0, 大: 0 };
+  sel.forEach(it => { costs[it.cost] = (costs[it.cost] || 0) + 1; });
+  const over = n > 10;
+  $('#abSummary').classList.toggle('warn', over);
+  $('#abDetail').textContent = n === 0 ? '尚未选择'
+    : over ? '超过单轮 10 条，建议拆两轮'
+    : `成本：${Object.entries(costs).filter(([, v]) => v).map(([k, v]) => `${k}×${v}`).join(' · ')}`;
+  $('#openCmd').disabled = n === 0;
+  $('#clearAll').disabled = n === 0;
+  writeStore(STORE_PICKS, JSON.stringify([...state.picks]));
+}
+
+function renderStats() {
+  const p0 = ITEMS.filter(it => it.priority === 'P0').length;
+  const high = ITEMS.filter(it => it.benefit === '高').length;
+  const stats = [
+    [ITEMS.length, '候选总数'],
+    [p0, 'P0 首批'],
+    [high, '高收益'],
+    [state.picks.size, '已勾选']
+  ];
+  $('#stats').innerHTML = stats.map(([n, label]) => `<div class="stat"><b>${n}</b><span>${label}</span></div>`).join('');
+}
+
+function fillFilterOptions() {
+  const surfaces = ['全部', ...new Set(ITEMS.map(it => it.surface))];
+  const priorities = ['全部', 'P0', 'P1', 'P2'];
+  const patterns = ['全部', ...new Set(ITEMS.flatMap(it => it.patterns))];
+  const benefits = ['全部', '高', '中', '低'];
+
+  $('#surfacePills').innerHTML = surfaces.map(v => `<button type="button" data-v="${esc(v)}" aria-pressed="${v === '全部'}">${esc(v)}</button>`).join('');
+  $('#priorityPills').innerHTML = priorities.map(v => `<button type="button" data-v="${esc(v)}" aria-pressed="${v === '全部'}">${v === '全部' ? '全部' : (v === 'P0' ? 'P0 首批' : v)}</button>`).join('');
+  $('#patternSel').innerHTML = patterns.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+  $('#benefitSel').innerHTML = benefits.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+}
+
+$('#surfacePills').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  state.surface = b.dataset.v; render();
+});
+$('#priorityPills').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  state.priority = b.dataset.v; render();
+});
+$('#patternSel').addEventListener('change', e => { state.pattern = e.target.value; render(); });
+$('#benefitSel').addEventListener('change', e => { state.benefit = e.target.value; render(); });
+$('#sortSel').addEventListener('change', e => { state.sort = e.target.value; render(); });
+$('#q').addEventListener('input', e => { state.q = e.target.value.trim(); render(); });
+$('#onlyPicked').addEventListener('change', e => { state.onlyPicked = e.target.checked; render(); });
+$$('.view-toggle button').forEach(b => b.addEventListener('click', () => { state.view = b.dataset.view; render(); }));
+
+$('#list').addEventListener('change', e => {
+  const cb = e.target.closest('input[type="checkbox"]'); if (!cb) return;
+  const li = cb.closest('.item'); if (!li) return;
+  if (cb.checked) state.picks.add(li.dataset.id); else state.picks.delete(li.dataset.id);
+  li.classList.toggle('is-picked', cb.checked);
+  sync();
+  renderStats();
+  if (state.onlyPicked) render();
+});
+
+$('#list').addEventListener('click', async e => {
+  const btn = e.target.closest('[data-copy]'); if (!btn) return;
+  const it = BY_ID.get(btn.dataset.copy); if (!it) return;
+  const ok = await copyText(itemBlock(it, 1));
+  const old = btn.textContent;
+  btn.textContent = ok ? '已复制' : '复制失败';
+  setTimeout(() => { btn.textContent = old; }, 1600);
+});
+
+$('#pickP0').addEventListener('click', () => {
+  ITEMS.filter(it => it.priority === 'P0').forEach(it => state.picks.add(it.id));
+  render(); renderStats();
+});
+$('#clearAll').addEventListener('click', () => {
+  state.picks.clear(); render(); renderStats();
+});
+
+function itemBlock(it, n) {
+  const lines = [];
+  lines.push(`${n}. ${it.id}｜${it.title}（模式 ${patternText(it)}）— 优先级 ${it.priority} / 收益 ${it.benefit} / 成本 ${it.cost}`);
+  lines.push(`   位置 / 平台：${it.surface} · ${it.platform}`);
+  if (it.subtitle) lines.push(`   ${it.subtitle}`);
+  lines.push(`   现状：${it.current || '—'}`);
+  lines.push('   改动后：');
+  (it.after.length ? it.after : ['—']).forEach(x => lines.push(`   - ${x}`));
+  lines.push(`   运动：${it.motion || '—'}`);
+  lines.push(`   落点：${it.files || '—'}`);
+  lines.push(`   风险：${it.risk || '—'}`);
+  lines.push(`   验收：${it.acceptance.length ? it.acceptance.join('；') : '—'}`);
+  return lines.join('\n');
+}
+
+function defaultConstraints() {
+  return [
+    '在现有代码、组件、token 与 DESIGN.md 内修改；不新增依赖（不引 framer-motion / GSAP / Motion One），不改路由结构与数据结构。',
+    '每条先列出待改文件与风险，等我确认后再写；一次只改一条，改完可运行再下一条。',
+    '时长只用 150 / 240 / 350 / 500ms；曲线用 --ease-s / --ease-b；同级条目错峰 20–50ms。',
+    '只动 transform / opacity / clip-path；不给 width、height、top、margin、grid-template 加动画；需要变尺寸用 FLIP 或结束后一次重排。',
+    '面板保持不透明，运动层临时高于相邻；禁止缩放整个应用窗口；窗口 resize 与断点切换不加动画。',
+    'prefers-reduced-motion 按项目全局直接换态（animation/transition: none），不擅自改全局约定。',
+    '每条完成后按该条验收清单自检，并报告改动文件与未完成项。'
+  ];
+}
+
+function buildCommand(items) {
+  const sel = [...items].sort((a, b) => a.rank - b.rank);
+  const lines = [];
+  lines.push(`【循阶 · 连续性动效改造】本轮按审查清单落实以下 ${sel.length} 条，未选中的不动。`);
+  lines.push('', '选中条目（按建议顺序，含验收口径）：');
+  sel.forEach((it, i) => { lines.push(''); lines.push(itemBlock(it, i + 1)); });
+  if (sel.length > 10) lines.push('', `注意：本轮 ${sel.length} 条超过单轮上限 10 条，请拆成两轮，先做前 10 条。`);
+  lines.push('', '执行约束：');
+  (asArray(META.constraints).length ? asArray(META.constraints) : defaultConstraints()).forEach(x => lines.push(`- ${x}`));
+  lines.push('', '本轮不做：审查清单里未勾选的条目；不顺手调整无关样式与文案。');
+  return lines.join('\n');
+}
+
+function openSheet() {
+  const sel = ITEMS.filter(it => state.picks.has(it.id));
+  $('#cmdText').value = buildCommand(sel);
+  $('#cmdHint').textContent = `仅含已勾选条目 · 按建议顺序 · ${sel.length} 条`;
+  $('#cmdOk').classList.remove('show');
+  $('#sheet').hidden = false;
+  $('#scrim').hidden = false;
+  document.body.classList.add('sheet-open');
+  $('main').inert = true;
+  $('.topbar').inert = true;
+  $('.actionbar').inert = true;
+  $('#cmdText').scrollTop = 0;
+  setTimeout(() => $('#cmdCopy').focus({ preventScroll: true }), 40);
+}
+function closeSheet() {
+  $('#sheet').hidden = true;
+  $('#scrim').hidden = true;
+  document.body.classList.remove('sheet-open');
+  $('main').inert = false;
+  $('.topbar').inert = false;
+  $('.actionbar').inert = false;
+  $('#openCmd').focus({ preventScroll: true });
+}
+$('#openCmd').addEventListener('click', openSheet);
+$('#cmdClose').addEventListener('click', closeSheet);
+$('#scrim').addEventListener('click', closeSheet);
+$('#sheet').addEventListener('keydown', e => {
+  if (e.key !== 'Tab') return;
+  const focusables = $$('button, textarea, input, select, [href], [tabindex]:not([tabindex="-1"])', $('#sheet'))
+    .filter(el => !el.disabled && el.offsetParent !== null);
+  if (!focusables.length) return;
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (e.shiftKey && document.activeElement === first) {
+    e.preventDefault(); last.focus();
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault(); first.focus();
+  }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet();
+});
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (err) {}
+    ta.remove();
+    return ok;
+  }
+}
+
+$('#cmdCopy').addEventListener('click', async () => {
+  const ok = await copyText($('#cmdText').value);
+  const hint = $('#cmdOk');
+  hint.textContent = ok ? '已复制，回到对话粘贴即可' : '复制失败，请手动全选';
+  hint.classList.add('show');
+  clearTimeout(window.__okTimer);
+  window.__okTimer = setTimeout(() => hint.classList.remove('show'), 2400);
+});
+
+$('#cmdDownload').addEventListener('click', () => {
+  const blob = new Blob([$('#cmdText').value + '\n'], { type: 'text/markdown;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = '循阶动效改造指令.md';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+
+const themeBtn = $('#themeBtn');
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  themeBtn.title = theme === 'dark' ? '切到浅色' : '切到深色';
+  themeBtn.setAttribute('aria-label', themeBtn.title);
+}
+applyTheme(readStore(STORE_THEME) || 'light');
+themeBtn.addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  applyTheme(next);
+  writeStore(STORE_THEME, next);
+});
+
+$('#pageTitle').textContent = META.title || '循阶 · 连续性动效审查';
+$('#pageLede').textContent = META.subtitle || '把扫描结果放进一张可勾选、可复制、可交接的审查页。';
+$('#heroMeta').innerHTML = [
+  META.scope ? `<span>范围：${esc(META.scope)}</span>` : '',
+  META.generatedAt ? `<span>生成：${esc(META.generatedAt)}</span>` : '',
+  META.owner ? `<span>执行：${esc(META.owner)}</span>` : ''
+].filter(Boolean).join('');
+
+fillFilterOptions();
+renderStats();
+render();
+</script>
+</body>
+</html>
