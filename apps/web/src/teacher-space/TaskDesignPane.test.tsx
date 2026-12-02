@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { TaskDesignPane } from './TaskDesignPane'
+import { requestDesignExit } from './design-exit'
 import { emptyDraftFields } from './task-design'
 import type { SessionSubject } from '../product/agent-sessions'
 
@@ -12,6 +13,13 @@ const settle = async () => { for (let index = 0; index < 6; index++) await new P
 const wait = async (ms: number) => { await act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) }) }
 const button = (name: string) => Array.from(document.querySelectorAll('button'))
   .find(item => item.textContent?.trim() === name || item.getAttribute('aria-label') === name)!
+const typeTitle = async (input: HTMLInputElement, value: string) => {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+  })
+}
 let courseSeq = 0
 const nextCourseId = () => `course-${++courseSeq}`
 
@@ -358,5 +366,163 @@ it('reopens a just-read draft straight from cache', async () => {
   } finally {
     await act(async () => { root.unmount(); await settle() })
     host.remove(); vi.unstubAllGlobals()
+  }
+})
+
+it('lights the save action for a trailing space and normalizes it back', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const fields = { ...emptyDraftFields(), title: '实验', summary: '完成实验', requirements: '提交结果' }
+  const draft = { draftId: 'draft', courseId: 'course', revision: 1, updatedAt: '2026-01-01', fields }
+  const commands: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    const { command } = JSON.parse(init.body as string)
+    commands.push(command)
+    return new Response(JSON.stringify(command.action === 'list' ? [draft] : draft), { status: 200 })
+  }))
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  const props = { course: { courseId: nextCourseId(), name: '课程', tasks: [] }, subject,
+    onOpen: vi.fn(), onPublished: vi.fn(), onDiscuss: vi.fn() }
+  try {
+    await act(async () => { root.render(<TaskDesignPane {...props} openId="draft" />); await settle() })
+    expect(button('保存草稿').disabled).toBe(true)
+    await typeTitle(document.getElementById('t-draft-title-draft') as HTMLInputElement, '实验 ')
+    expect(button('保存草稿').disabled).toBe(false)
+    expect(document.querySelector('.t-designer-save-state')?.textContent).toBe('有未保存的修改')
+    await act(async () => { button('保存草稿').click(); await settle() })
+    expect(commands.some(command => command.action === 'save')).toBe(false)
+    expect((document.getElementById('t-draft-title-draft') as HTMLInputElement).value).toBe('实验')
+    expect(button('保存草稿').disabled).toBe(true)
+    expect(document.querySelector('.t-designer-save-state')?.textContent).toBe('草稿已保存')
+  } finally {
+    await act(async () => { root.unmount(); await settle() })
+    document.body.replaceChildren(); vi.unstubAllGlobals()
+  }
+})
+
+it('asks before leaving unsaved edits and restores the saved version on discard', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const fields = { ...emptyDraftFields(), title: '实验', summary: '完成实验', requirements: '提交结果' }
+  const draft = { draftId: 'draft', courseId: 'course', revision: 1, updatedAt: '2026-01-01', fields }
+  const commands: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    const { command } = JSON.parse(init.body as string)
+    commands.push(command)
+    return new Response(JSON.stringify(command.action === 'list' ? [draft] : draft), { status: 200 })
+  }))
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  const onOpen = vi.fn()
+  const props = { course: { courseId: nextCourseId(), name: '课程', tasks: [] }, subject,
+    onOpen, onPublished: vi.fn(), onDiscuss: vi.fn() }
+  try {
+    await act(async () => { root.render(<TaskDesignPane {...props} openId="draft" />); await settle() })
+    await typeTitle(document.getElementById('t-draft-title-draft') as HTMLInputElement, '新标题')
+    await act(async () => { button('返回任务列表').click(); await settle() })
+    expect(document.body.textContent).toContain('保存这次修改？')
+    expect(document.body.textContent).toContain('「新标题」还有未保存的修改')
+    expect(onOpen).not.toHaveBeenCalled()
+    await act(async () => { button('直接退出').click(); await settle() })
+    expect(onOpen).toHaveBeenCalledWith(null)
+    expect(commands.some(command => command.action === 'save')).toBe(false)
+    expect((document.getElementById('t-draft-title-draft') as HTMLInputElement).value).toBe('实验')
+    await act(async () => { root.render(<TaskDesignPane {...props} openId={null} />); await settle() })
+    await act(async () => { root.render(<TaskDesignPane {...props} openId="draft" />); await settle() })
+    expect((document.getElementById('t-draft-title-draft') as HTMLInputElement).value).toBe('实验')
+  } finally {
+    await act(async () => { root.unmount(); await settle() })
+    document.body.replaceChildren(); vi.unstubAllGlobals()
+  }
+})
+
+it('saves before leaving and reopens with the saved title', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const fields = { ...emptyDraftFields(), title: '实验', summary: '完成实验', requirements: '提交结果' }
+  const draft = { draftId: 'draft', courseId: 'course', revision: 1, updatedAt: '2026-01-01', fields }
+  let stored = draft
+  const commands: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    const { command } = JSON.parse(init.body as string)
+    commands.push(command)
+    if (command.action === 'save') stored = { ...draft, revision: 2, fields: command.fields }
+    return new Response(JSON.stringify(command.action === 'list' ? [stored] : stored), { status: 200 })
+  }))
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  const onOpen = vi.fn()
+  const props = { course: { courseId: nextCourseId(), name: '课程', tasks: [] }, subject,
+    onOpen, onPublished: vi.fn(), onDiscuss: vi.fn() }
+  try {
+    await act(async () => { root.render(<TaskDesignPane {...props} openId="draft" />); await settle() })
+    await typeTitle(document.getElementById('t-draft-title-draft') as HTMLInputElement, '新标题')
+    await act(async () => { button('返回任务列表').click(); await settle() })
+    await act(async () => { button('保存后退出').click(); await settle() })
+    expect(commands.find(command => command.action === 'save')).toMatchObject({ fields: { title: '新标题' } })
+    expect(onOpen).toHaveBeenCalledWith(null)
+    await act(async () => { root.render(<TaskDesignPane {...props} openId={null} />); await settle() })
+    await act(async () => { root.render(<TaskDesignPane {...props} openId="draft" />); await settle() })
+    expect((document.getElementById('t-draft-title-draft') as HTMLInputElement).value).toBe('新标题')
+  } finally {
+    await act(async () => { root.unmount(); await settle() })
+    document.body.replaceChildren(); vi.unstubAllGlobals()
+  }
+})
+
+it('keeps the dialog open with the failure when saving before exit fails', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const fields = { ...emptyDraftFields(), title: '实验', summary: '完成实验', requirements: '提交结果' }
+  const draft = { draftId: 'draft', courseId: 'course', revision: 1, updatedAt: '2026-01-01', fields }
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    const { command } = JSON.parse(init.body as string)
+    if (command.action === 'save') return new Response(JSON.stringify({ error: 'unavailable' }), { status: 500 })
+    return new Response(JSON.stringify(command.action === 'list' ? [draft] : draft), { status: 200 })
+  }))
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  const onOpen = vi.fn()
+  const props = { course: { courseId: nextCourseId(), name: '课程', tasks: [] }, subject,
+    onOpen, onPublished: vi.fn(), onDiscuss: vi.fn() }
+  try {
+    await act(async () => { root.render(<TaskDesignPane {...props} openId="draft" />); await settle() })
+    await typeTitle(document.getElementById('t-draft-title-draft') as HTMLInputElement, '新标题')
+    await act(async () => { button('返回任务列表').click(); await settle() })
+    await act(async () => { button('保存后退出').click(); await settle() })
+    expect(onOpen).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('保存这次修改？')
+    expect(document.body.textContent).toContain('操作尚未确认，请重试。当前输入仍保留。')
+  } finally {
+    await act(async () => { root.unmount(); await settle() })
+    document.body.replaceChildren(); vi.unstubAllGlobals()
+  }
+})
+
+it('guards external navigation through the registered exit request', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const fields = { ...emptyDraftFields(), title: '实验', summary: '完成实验', requirements: '提交结果' }
+  const draft = { draftId: 'draft', courseId: 'course', revision: 1, updatedAt: '2026-01-01', fields }
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    const { command } = JSON.parse(init.body as string)
+    return new Response(JSON.stringify(command.action === 'list' ? [draft] : draft), { status: 200 })
+  }))
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  const props = { course: { courseId: nextCourseId(), name: '课程', tasks: [] }, subject,
+    onOpen: vi.fn(), onPublished: vi.fn(), onDiscuss: vi.fn() }
+  try {
+    await act(async () => { root.render(<TaskDesignPane {...props} openId="draft" />); await settle() })
+    const cleanProceed = vi.fn()
+    await act(async () => { requestDesignExit(cleanProceed); await settle() })
+    expect(cleanProceed).toHaveBeenCalledTimes(1)
+    await typeTitle(document.getElementById('t-draft-title-draft') as HTMLInputElement, '新标题')
+    const proceed = vi.fn()
+    await act(async () => { requestDesignExit(proceed); await settle() })
+    expect(proceed).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('保存这次修改？')
+    await act(async () => { button('直接退出').click(); await settle() })
+    expect(proceed).toHaveBeenCalledTimes(1)
+    expect((document.getElementById('t-draft-title-draft') as HTMLInputElement).value).toBe('实验')
+  } finally {
+    await act(async () => { root.unmount(); await settle() })
+    document.body.replaceChildren(); vi.unstubAllGlobals()
   }
 })

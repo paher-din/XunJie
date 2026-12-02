@@ -382,3 +382,46 @@ it('keeps the task shortcuts free of a more trigger when the course has three ta
   expect([...host.querySelectorAll('.t-task-filter-tab')].map(item => item.textContent)).toEqual(['任务一', '任务二', '任务三'])
   expect(host.querySelector('.t-task-more-trigger')).toBeNull()
 })
+
+it('asks before leaving the course while the design tab has unsaved edits', async () => {
+  const draftId = '00000000-0000-4000-8000-000000000900'
+  const draft = {
+    draftId, courseId, revision: 1, updatedAt: '2026-11-30T01:00:00.000Z',
+    fields: { title: '草稿任务', summary: '任务内容', requirements: '任务要求', objectives: [], checklist: [],
+      publicMaterials: [], assessment: '',
+      helpPolicy: { version: 1, questions: 'allowed', scope: 'course', workspaceOps: 'allowed', answers: 'full' } },
+  }
+  const json = (value: unknown) => new Response(JSON.stringify(value),
+    { status: 200, headers: { 'content-type': 'application/json' } })
+  history.replaceState(null, '', `/?teacher=workbench&course=${courseId}`)
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/learning/context') return json({
+      clientNamespace: 'namespace-design', account: accountB,
+      identities: [{ key: accountB.key, identity: {
+        environmentId: '00000000-0000-4000-8000-000000000001', spaceId: '00000000-0000-4000-8000-000000000002',
+        principalId: '00000000-0000-4000-8000-000000000003', kind: 'school', name: accountB.schoolName,
+      } }],
+    })
+    if (url === '/api/learning/manage/course-catalog') return json({ courses: [taskCourse] })
+    if (url === '/api/learning/teacher-library') return json({ items: [], tasks: [] })
+    if (url === '/api/learning/teacher-task-design') {
+      const { command } = JSON.parse(init!.body as string)
+      return json(command.action === 'list' ? [draft] : draft)
+    }
+    throw new Error('Unexpected ' + url)
+  }))
+  await act(async () => { root.render(<TeacherSpace />); await settle() })
+  await act(async () => { host.querySelector<HTMLButtonElement>('#t-tab-design')!.click(); await settle() })
+  const openButton = [...host.querySelectorAll<HTMLButtonElement>('button')]
+    .find(item => item.getAttribute('aria-label')?.startsWith('继续设计'))!
+  await act(async () => { openButton.click(); await settle() })
+  const title = host.querySelector<HTMLInputElement>(`#t-draft-title-${draftId}`)!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, '改过的标题')
+    title.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+  })
+  await act(async () => { host.querySelector<HTMLButtonElement>('.t-tabbar-back')!.click(); await settle() })
+  expect(document.body.textContent).toContain('保存这次修改？')
+  expect(host.querySelector(`#t-draft-title-${draftId}`)).not.toBeNull()
+})

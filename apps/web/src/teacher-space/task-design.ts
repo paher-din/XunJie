@@ -1,11 +1,11 @@
 import type { TeacherDraftFields } from './task-design-types'
 import { teacherMaterialFileLimit, teacherMaterialChunkBytes } from '@xunjie/contracts/teacher-library'
-import { teacherDesignFieldsSignature } from '@xunjie/contracts/teacher-agent'
+import { teacherDesignEditorSignature, teacherDesignFieldsSignature } from '@xunjie/contracts/teacher-agent'
 import type { SessionSubject } from '../product/agent-sessions'
 import { learningSubjectRequest } from '../product/learningTransport'
 
 export type { TeacherDraftFields, PublicMaterial } from './task-design-types'
-export { teacherDesignFieldsSignature }
+export { teacherDesignEditorSignature, teacherDesignFieldsSignature }
 export interface TaskDraft {
   draftId: string; revision: number; courseId: string; updatedAt: string
   taskId?: string; baseReleaseId?: string; fields: TeacherDraftFields

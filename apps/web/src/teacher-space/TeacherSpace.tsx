@@ -5,6 +5,7 @@ import { toast } from '@xunjie/ui/feedback'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { LibraryPane } from './LibraryPane'
 import { ProductShell } from '../components/ProductShell'
+import { requestDesignExit } from './design-exit'
 import { DelayedSkeleton } from '../components/SkeletonGate'
 import { Icon } from '../icons'
 import { SettingsSkeleton } from '../components/settings/SettingsSkeleton'
@@ -313,10 +314,16 @@ export function TeacherSpace() {
                   tasks: [task, ...course.tasks.filter(item => item.taskId !== task.taskId)] }) }
                 writeTeacherCache(context, next)
                 return next
-              })} selection={selection} onOpenModelSettings={() => { preloadPersonalModelSettings(); setSettingsTab('models'); setSettingsOpen(true) }}
-              onView={next => { setView(next); if (next === 'overview') setCourseId(null); setCourseTaskId(null) }}
-              onCourse={(id, tab = 'agent', taskId = null) => { setCourseId(id); setCourseTab(tab); setCourseTaskId(taskId); setView('workbench') }}
-              onBackToCourses={() => { setCourseId(null); setCourseTaskId(null) }} />
+              })} selection={selection} onOpenModelSettings={() => requestDesignExit(() => {
+                preloadPersonalModelSettings(); setSettingsTab('models'); setSettingsOpen(true)
+              })}
+              onView={next => requestDesignExit(() => {
+                setView(next); if (next === 'overview') setCourseId(null); setCourseTaskId(null)
+              })}
+              onCourse={(id, tab = 'agent', taskId = null) => requestDesignExit(() => {
+                setCourseId(id); setCourseTab(tab); setCourseTaskId(taskId); setView('workbench')
+              })}
+              onBackToCourses={() => requestDesignExit(() => { setCourseId(null); setCourseTaskId(null) })} />
         : errorContent
 
   // 身份一到就挂正式外壳；目录还在路上时只替换内容区，避免整个品牌行和侧栏再挂载一次。
@@ -333,14 +340,20 @@ export function TeacherSpace() {
     {showShell ? <ProductShell immersive={false} brandRole="教师" accountName={context!.account!.accountName}
       accountSubtitle="教师 · 教学空间"
       active={settingsOpen ? 'settings' : undefined}
-      onHome={() => { setSettingsOpen(false); setView('overview'); setCourseId(null); setCourseTaskId(null) }}
+      onHome={() => requestDesignExit(() => {
+        setSettingsOpen(false); setView('overview'); setCourseId(null); setCourseTaskId(null)
+      })}
       onAgent={() => {}}
-      onSettings={() => { preloadPersonalModelSettings(); setSettingsOpen(true) }}
-      onProfile={() => { preloadPersonalModelSettings(); setSettingsTab('account'); setSettingsOpen(true) }}
-      onUnbindSchool={() => { setUnbindError(''); setUnbindOpen(true) }}
+      onSettings={() => requestDesignExit(() => { preloadPersonalModelSettings(); setSettingsOpen(true) })}
+      onProfile={() => requestDesignExit(() => {
+        preloadPersonalModelSettings(); setSettingsTab('account'); setSettingsOpen(true)
+      })}
+      onUnbindSchool={() => requestDesignExit(() => { setUnbindError(''); setUnbindOpen(true) })}
       navItems={[{ id: 'overview', label: '教学概览', icon: 'home-2', activeIcon: 'home-2' },
         { id: 'workbench', label: '工作台', icon: 'workbench', activeIcon: 'workbench' }]}
-      onNavItem={id => { setSettingsOpen(false); setView(id as TeacherView); setCourseId(null); setCourseTaskId(null) }}
+      onNavItem={id => requestDesignExit(() => {
+        setSettingsOpen(false); setView(id as TeacherView); setCourseId(null); setCourseTaskId(null)
+      })}
       activeNavItem={settingsOpen ? undefined : view}>
       {settingsOpen ? <TeacherSettingsPage context={context!} account={context!.account!} tab={settingsTab}
         onTab={setSettingsTab} onClose={() => setSettingsOpen(false)} identity={agentSubject?.identity} spaceKey={agentSubject?.spaceKey ?? ''}

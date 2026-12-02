@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Button, SelectField, anchorDialogToTrigger } from '@xunjie/ui/foundation'
+import { Button, DestructiveButton, SelectField, anchorDialogToTrigger } from '@xunjie/ui/foundation'
 import { Toggle } from '@xunjie/ui/settings'
 import { answerLevel } from '@xunjie/contracts/course-help'
 import { answerLevelChoices, answerLevelText, isAnswerLevel } from '../lib/answer-levels'
@@ -9,11 +9,12 @@ import type { TeacherAgentSeed } from '../product/ProductAgent'
 import { Icon } from '../icons'
 import { latestReleaseOf, type TeacherCourse, type TeacherRelease, type TeacherTask } from './data'
 import { readSurface, runSurfaceMorph, type SurfaceHandoff } from './morph'
-import { TaskDesignClient, designError, emptyDraftFields, normalizeDraft, teacherDesignFieldsSignature,
+import { TaskDesignClient, designError, emptyDraftFields, normalizeDraft, teacherDesignEditorSignature, teacherDesignFieldsSignature,
   type TaskDraft, type TeacherDraftFields, type ReleaseSettings, type ReleasePreview, type Publication, type RosterStudent,
   type ReleaseDesignResult, type ReleaseVersion, type DraftPublicationState } from './task-design'
 import { forgetPublishedDraft, peekDesign, peekTaskList, readDesign, readTaskList, storeDesign,
   storeDraftInList, storeTaskList, type OpenedDesign } from './task-design-cache'
+import { registerDesignExitGuard, registerDesignExitHost, requestDesignExit } from './design-exit'
 import { DraftMaterials } from './DraftMaterials'
 import { ChecklistEditor } from './ChecklistEditor'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
@@ -480,6 +481,37 @@ const settingsSignature = (settings: ReleaseSettings) => JSON.stringify({
   deadlineAt: settings.deadlineAt ?? '',
 })
 
+/** 未保存离开的二选一：保存后再走，或明确放弃这次修改。 */
+function UnsavedDesignDialog({ open, taskTitle, busy, error, onSave, onDiscard, onClose }: {
+  open: boolean; taskTitle: string; busy: boolean; error: string
+  onSave: () => void; onDiscard: () => void; onClose: () => void
+}) {
+  const saveButton = useRef<HTMLButtonElement>(null)
+  const attachDialog = useCallback((node: HTMLDivElement | null) => {
+    if (node && open) anchorDialogToTrigger(node)
+  }, [open])
+  return <Dialog.Root open={open} onOpenChange={next => { if (!next && !busy) onClose() }}>
+    <Dialog.Portal>
+      <Dialog.Overlay className="xj-confirm-overlay" />
+      <Dialog.Content ref={attachDialog} className="xj-confirm-dialog" aria-busy={busy || undefined}
+        onOpenAutoFocus={event => { event.preventDefault(); saveButton.current?.focus() }}
+        onEscapeKeyDown={event => { if (busy) event.preventDefault() }}
+        onPointerDownOutside={event => { if (busy) event.preventDefault() }}>
+        <Dialog.Title className="xj-confirm-title">保存这次修改？</Dialog.Title>
+        <Dialog.Description className="xj-confirm-description">
+          「{taskTitle}」还有未保存的修改。直接退出会放弃它们，下次打开仍是上次保存的版本。
+        </Dialog.Description>
+        {error && <p className="xj-confirm-error" role="alert">{error}</p>}
+        <div className="xj-confirm-actions">
+          <DestructiveButton label="直接退出" disabled={busy} onClick={onDiscard} />
+          <Button ref={saveButton} type="button" variant="primary" disabled={busy}
+            aria-busy={busy || undefined} onClick={onSave}>{busy ? '正在保存…' : '保存后退出'}</Button>
+        </div>
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>
+}
+
 function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onPublished, onDiscuss }: {
   course: TeacherCourse; initial: OpenedDesign; client: TaskDesignClient; readOnly?: boolean; onBack: () => void
   onSaved: (draft: TaskDraft) => void; onPublished: (result: Publication, fields: TeacherDraftFields) => void
@@ -490,7 +522,13 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
   const [draft, setDraft] = useState<TaskDraft | null>(initial.draft)
   const draftRef = useRef<TaskDraft | null>(initial.draft)
   const [fields, setFields] = useState(initialFields)
-  const [savedSignature, setSavedSignature] = useState(signature(initialFields))
+  const fieldsRef = useRef(fields)
+  const [savedFields, setSavedFields] = useState(initialFields)
+  // 最近一次确认保存的字段也留一份 ref：离开守卫在重渲染前就要读到正确基线。
+  const savedFieldsRef = useRef(initialFields)
+  const dirtyRef = useRef(false)
+  const [exitAsk, setExitAsk] = useState<{ proceed: () => void } | null>(null)
+  const [exitError, setExitError] = useState('')
   const [publishOpen, setPublishOpen] = useState(false)
   const [publishMode, setPublishMode] = useState<PublishMode>(initial.release ? 'details' : 'publish')
   const [settings, setSettings] = useState<ReleaseSettings>(initial.release?.settings ?? { scope: 'course' })
@@ -519,7 +557,8 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
   const differsFromPublished = !!release && signature(fields) !== publishedSignature
   const isPublished = !!release && !differsFromPublished
   const stamp = release ? releaseStamp(release.publishedAt) : null
-  const dirty = signature(fields) !== savedSignature
+  const dirty = teacherDesignEditorSignature(fields) !== teacherDesignEditorSignature(savedFields)
+  dirtyRef.current = dirty
   const locked = busy || uploadBusy || !!readOnly
   const designKey = draft?.draftId ?? release?.taskId ?? 'new'
   const checks: DesignCheck[] = [
@@ -544,9 +583,9 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
   const ensureTaskDraft = async () => {
     if (draftRef.current) return draftRef.current
     if (!release) throw new Error('Missing release for revision')
+    // revise 只是把已发布内容复制成一份更新草稿；基线仍是这份已保存内容，不推进。
     const created = normalizeDraft(await client.mutate<TaskDraft>({ action: 'revise', releaseId: release.releaseId }))
     setWorkingDraft(created)
-    setSavedSignature(signature(created.fields))
     return created
   }
   const ensureDraftId = async () => (await ensureTaskDraft()).draftId
@@ -591,20 +630,42 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
     window.addEventListener('beforeunload', protect)
     return () => window.removeEventListener('beforeunload', protect)
   }, [dirty])
-  const updateDraft = (patch: Partial<TeacherDraftFields>) => {
-    setFields(current => ({ ...current, ...patch })); setPreview(null); setNote(''); setError('')
+  const commitFields = (mutate: (current: TeacherDraftFields) => TeacherDraftFields) => {
+    const next = mutate(fieldsRef.current)
+    fieldsRef.current = next
+    setFields(next)
+    dirtyRef.current = teacherDesignEditorSignature(next) !== teacherDesignEditorSignature(savedFieldsRef.current)
+    setPreview(null); setNote(''); setError('')
   }
-  const save = async (next = fields) => {
-    let current = await ensureTaskDraft()
-    if (signature(next) === signature(current.fields) && !current.requiresChecklistUpgrade) return current
+  const updateDraft = (patch: Partial<TeacherDraftFields>) => commitFields(current => ({ ...current, ...patch }))
+  const save = async (next = fieldsRef.current) => {
+    const current = await ensureTaskDraft()
+    const sent = teacherDesignEditorSignature(next)
+    // 语义上已与服务器一致时不再写版本；顺手把本地空白/旧清单 id 收敛到草稿。
+    if (teacherDesignFieldsSignature(next) === teacherDesignFieldsSignature(current.fields) && !current.requiresChecklistUpgrade) {
+      if (teacherDesignEditorSignature(fieldsRef.current) === sent) {
+        fieldsRef.current = current.fields
+        setFields(current.fields)
+      }
+      savedFieldsRef.current = current.fields
+      setSavedFields(current.fields)
+      dirtyRef.current = teacherDesignEditorSignature(fieldsRef.current) !== teacherDesignEditorSignature(current.fields)
+      return current
+    }
     const checklist = next.checklist.filter(item => item.text.trim())
     const value = normalizeDraft(await client.mutate<TaskDraft>({
       action: 'save', draftId: current.draftId, revision: current.revision,
       fields: { ...next, checklist, objectives: checklist.map(item => item.text.trim()) },
     }))
     setWorkingDraft(value)
-    setFields(value.fields)
-    setSavedSignature(signature(value.fields))
+    savedFieldsRef.current = value.fields
+    setSavedFields(value.fields)
+    // 请求期间若又产生了新输入，不用服务器响应把它盖掉。
+    if (teacherDesignEditorSignature(fieldsRef.current) === sent) {
+      fieldsRef.current = value.fields
+      setFields(value.fields)
+    }
+    dirtyRef.current = teacherDesignEditorSignature(fieldsRef.current) !== teacherDesignEditorSignature(value.fields)
     onSaved(value)
     return value
   }
@@ -623,6 +684,36 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   })
+  const saveForExit = async (): Promise<string | null> => {
+    if (readOnly) return '当前为只读模式，无法保存。'
+    if (active.current || uploadBusy) return '正在处理其他操作，请稍后再试。'
+    active.current = true; setBusy(true); setError(''); setNote('')
+    try { await save(); setNote('草稿已保存'); return null }
+    catch (reason) { const message = designError(reason); setError(message); return message }
+    finally { active.current = false; setBusy(false) }
+  }
+  const confirmSaveExit = async () => {
+    const ask = exitAsk
+    if (!ask || busy) return
+    setExitError('')
+    const failure = await saveForExit()
+    if (failure) { setExitError(failure); return }
+    setExitAsk(null)
+    ask.proceed()
+  }
+  const discardAndExit = () => {
+    const ask = exitAsk
+    if (!ask || busy) return
+    // 明确放弃本次输入：回到最近一次确认保存的内容，再执行离开动作。
+    fieldsRef.current = savedFields
+    setFields(savedFields)
+    dirtyRef.current = false
+    setPreview(null); setNote(''); setError('')
+    setExitError(''); setExitAsk(null)
+    ask.proceed()
+  }
+  useEffect(() => registerDesignExitGuard({ get dirty() { return dirtyRef.current } }), [])
+  useEffect(() => registerDesignExitHost(proceed => { setExitError(''); setExitAsk({ proceed }) }), [])
   const focusCheck = (id: DesignCheck['id']) => {
     document.getElementById(`t-draft-${id}-${designKey}`)?.focus()
   }
@@ -671,16 +762,15 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
     <div className="t-designer" aria-busy={locked} hidden={!!historical}>
     <DetailHead>
       <div className="t-designer-heading">
-        <DetailBack label="返回任务列表" disabled={locked} onClick={() => {
-          if (dirty) void run(async () => { await save(); onBack() }); else onBack()
-        }} />
+        <DetailBack label="返回任务列表" disabled={busy || uploadBusy} onClick={() => requestDesignExit(onBack)} />
         <div className="t-designer-title"><h2>{fields.title.trim() || '未命名任务'}</h2>
           <span className={`t-state ${isPublished ? 't-state-done' : 't-state-draft'}`}>
             {isPublished ? '已发布' : differsFromPublished ? '更新草稿' : '草稿'}
           </span></div>
       </div>
       <div className="t-designer-actions">
-        <span role="status" className={`t-designer-save-state${note ? ' is-saved' : ''}`}>{busy ? '正在提交…' : note || (dirty ? '有未保存的更改' : '')}</span>
+        <span role="status" className={`t-designer-save-state${note ? ' is-saved' : ''}`}>{busy ? '正在提交…'
+          : uploadBusy ? '正在上传材料…' : note || (dirty ? '有未保存的修改' : '')}</span>
         {initial.versions.length > 0 && <Button variant="outline" disabled={busy || uploadBusy}
           onClick={() => { setHistoryError(''); setHistoryOpen(true) }}>
           <Icon name="clock-circle" size={15} />发布历史</Button>}
@@ -715,10 +805,9 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
         </section>
         <DraftMaterials course={course} client={client} targetTaskId={draft?.taskId ?? release?.taskId ?? designKey} ensureDraft={ensureDraftId}
           materials={fields.publicMaterials} disabled={busy || !!readOnly}
-          onAppend={material => {
-            setFields(current => ({ ...current, publicMaterials: [...current.publicMaterials, material] }))
-            setPreview(null); setError(''); setNote('')
-          }}
+          onAppend={material => commitFields(current => ({
+            ...current, publicMaterials: [...current.publicMaterials, material],
+          }))}
           onBusy={setUploadBusy} onChange={materials => updateDraft({ publicMaterials: materials })} />
         <section className="t-editor-section">
           <header className="t-editor-section-head"><h3>Agent 辅导规则</h3></header>
@@ -921,6 +1010,9 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
       </Dialog.Portal>
     </Dialog.Root>
     </div>
+    <UnsavedDesignDialog open={!!exitAsk} taskTitle={fields.title.trim() || '未命名任务'}
+      busy={busy} error={exitError} onSave={() => void confirmSaveExit()}
+      onDiscard={discardAndExit} onClose={() => { setExitAsk(null); setExitError('') }} />
   </>
 }
 
