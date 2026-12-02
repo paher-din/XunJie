@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Button } from '@xunjie/ui/foundation'
+import { Button, anchorDialogToTrigger } from '@xunjie/ui/foundation'
 import type { LearningActivity, WorkFile } from '@xunjie/contracts/learning-data'
 import { acceptsState, componentInstanceId, componentStateSchema, componentStateMediaType, componentStateName, matchesComponentState } from '@xunjie/contracts/components'
 import { canonicalValue, executionQuerySchema, isTerminalExecutionState, type ExecutionHistoryEntry, type ExecutionQuery } from '@xunjie/contracts/execution'
@@ -118,6 +118,9 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
       title: '本机会话观察', detail: `${query.session!.observations.length} 条观察` })),
   ].sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
   const trigger = useRef<HTMLButtonElement>(null), alive = useRef(true), composing = useRef(false), running = useRef(false)
+  const attachDialog = useCallback((node: HTMLDivElement | null) => {
+    if (node && open) anchorDialogToTrigger(node, trigger.current)
+  }, [open])
   const artifactSource = useRef(artifacts); artifactSource.current = artifacts
   const prepared = useRef<SchoolSubmissionInput | null>(null), latest = useRef({ authorized, writable: activity.status === 'open' })
   latest.current = { authorized, writable: activity.status === 'open' && !workspace.isReadOnly() }
@@ -336,7 +339,7 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
     {!open && error && <span className="activity-submission-trigger-error" role="status">{error}</span>}
     <Dialog.Root open={open} onOpenChange={next => { if (!busy) setOpen(next) }}>
       <Dialog.Portal><Dialog.Overlay className="xj-confirm-overlay" />
-        <Dialog.Content className="xj-confirm-dialog activity-submission-dialog" aria-busy={busy || undefined}
+        <Dialog.Content ref={attachDialog} className="xj-confirm-dialog activity-submission-dialog" aria-busy={busy || undefined}
           onCloseAutoFocus={event => { event.preventDefault(); if (trigger.current?.isConnected) trigger.current.focus() }}>
           <Dialog.Title className="xj-confirm-title">提交作品</Dialog.Title>
           <Dialog.Description className="xj-confirm-description">将本次选定的作品版本交给学校。之后的修改不会改变这次提交。</Dialog.Description>

@@ -100,7 +100,7 @@ export function AttachmentTile({
       {(uploading || failed) && (
         <span className="pt-progress" role="progressbar" aria-label={failed ? `${attachment.name} 上传失败` : `${attachment.name} 上传进度`}
           aria-valuemin={0} aria-valuemax={100} {...(uploading && progress !== undefined ? { 'aria-valuenow': Math.round(progress) } : {})}>
-          <svg className="pt-progress-svg" viewBox="0 0 32 32" aria-hidden="true">
+          <svg className="pt-progress-svg" data-motion="essential" viewBox="0 0 32 32" aria-hidden="true">
             <circle className="pt-progress-track" cx="16" cy="16" r="13" />
             <circle className="pt-progress-arc" cx="16" cy="16" r="13" transform="rotate(-90 16 16)"
               pathLength={100} strokeDasharray={`${dash} 100`} />

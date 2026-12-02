@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Button, SelectField } from '@xunjie/ui/foundation'
+import { Button, SelectField, anchorDialogToTrigger } from '@xunjie/ui/foundation'
 import { Toggle } from '@xunjie/ui/settings'
 import { answerLevel } from '@xunjie/contracts/course-help'
 import { answerLevelChoices, answerLevelText, isAnswerLevel } from '../lib/answer-levels'
@@ -510,6 +510,9 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
   const [historical, setHistorical] = useState<ReleaseDesignResult | null>(null)
   const cancelPublishRef = useRef<HTMLButtonElement>(null)
   const publishButtonRef = useRef<HTMLButtonElement>(null)
+  const attachPublishDialog = useCallback((node: HTMLDivElement | null) => {
+    if (node && publishOpen) anchorDialogToTrigger(node, publishButtonRef.current)
+  }, [publishOpen])
   const recoveredPublication = useRef<string | null>(null)
   const release = initial.release
   const publishedSignature = release ? signature(release.fields) : null
@@ -824,7 +827,10 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
     </div>
     <Dialog.Root open={publishOpen} onOpenChange={open => { if (!busy) setPublishOpen(open) }}>
       <Dialog.Portal><Dialog.Overlay className="t-publish-overlay" />
-        <Dialog.Content className="t-publish-dialog" onOpenAutoFocus={event => { event.preventDefault(); cancelPublishRef.current?.focus() }}
+        <Dialog.Content ref={attachPublishDialog} className="t-publish-dialog" onOpenAutoFocus={event => {
+          event.preventDefault()
+          cancelPublishRef.current?.focus()
+        }}
           onCloseAutoFocus={event => { event.preventDefault(); publishButtonRef.current?.focus() }}>
           <div className="t-publish-head"><div>
             <Dialog.Title>{publishMode === 'details' ? '已发布' : publishMode === 'settings' ? '调整发布设置' : release ? '发布更新' : '发布任务'}</Dialog.Title>

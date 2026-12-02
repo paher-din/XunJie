@@ -380,7 +380,7 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
             <span className="t-library-row-tag" data-tone={tone ?? undefined} title={belong}>{belong}</span>
           </span>}
           <span className="t-library-row-action">{reading === item.itemId && showReading
-            ? <span className="t-library-row-spinner" aria-hidden="true" />
+            ? <span className="t-library-row-spinner" data-motion="essential" aria-hidden="true" />
             : <Icon name={item.kind === 'file' ? 'eye' : 'alt-arrow-right'} size={16} />}</span>
         </button>
         {editable && <button type="button" className="t-icon-btn t-library-line-edit"

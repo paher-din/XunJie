@@ -2008,9 +2008,6 @@ small.t-pulse-counts {
 @keyframes t-library-spin {
   to { transform: rotate(360deg); }
 }
-@media (prefers-reduced-motion: reduce) {
-  .t-library-row-spinner { animation: none; }
-}
 .t-skeleton-select {
   height: 36px;
 }
@@ -6236,6 +6233,12 @@ small.t-pulse-counts {
 .t-publish-overlay {
   background: var(--overlay);
 }
+.t-publish-overlay[data-state='open'] {
+  animation: t-publish-overlay-in 150ms var(--ease-s) both;
+}
+.t-publish-overlay[data-state='closed'] {
+  animation: t-publish-overlay-out 150ms var(--ease-s) both;
+}
 .t-publish-dialog {
   position: fixed;
   top: 50%;
@@ -6251,7 +6254,15 @@ small.t-pulse-counts {
   background: var(--raised);
   box-shadow: var(--shadow-dialog);
   transform: translate(-50%, -50%);
-  animation: t-publish-enter 240ms var(--ease-s);
+  transform-origin:
+    calc(50% + var(--xj-dialog-origin-x, 0px))
+    calc(50% + var(--xj-dialog-origin-y, 0px));
+}
+.t-publish-dialog[data-state='open'] {
+  animation: t-publish-origin-in 240ms var(--ease-s) both;
+}
+.t-publish-dialog[data-state='closed'] {
+  animation: t-publish-origin-out 150ms var(--ease-s) both;
 }
 .t-release-status {
   margin-top: 20px;
@@ -6419,6 +6430,37 @@ small.t-pulse-counts {
   from { transform: translate(-50%, calc(-50% + 8px)); }
   to { transform: translate(-50%, -50%); }
 }
+@keyframes t-publish-overlay-in { from { opacity: 0; } }
+@keyframes t-publish-overlay-out { to { opacity: 0; } }
+@keyframes t-publish-origin-in {
+  from {
+    opacity: 0;
+    transform:
+      translate(calc(-50% + var(--xj-dialog-shift-x, 0px)),
+        calc(-50% + var(--xj-dialog-shift-y, 0px)))
+      scale(var(--xj-dialog-scale, 0.94));
+  }
+}
+@keyframes t-publish-origin-out {
+  to {
+    opacity: 0;
+    transform:
+      translate(calc(-50% + var(--xj-dialog-shift-x, 0px)),
+        calc(-50% + var(--xj-dialog-shift-y, 0px)))
+      scale(var(--xj-dialog-scale, 0.94));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* 减弱动效：发布确认只留 150ms 透明度。 */
+  .t-publish-overlay[data-state='open'], .t-publish-dialog[data-state='open'] {
+    animation: t-publish-fade-in 150ms var(--ease-s) both !important;
+  }
+  .t-publish-overlay[data-state='closed'], .t-publish-dialog[data-state='closed'] {
+    animation: t-publish-fade-out 150ms var(--ease-s) both !important;
+  }
+}
+@keyframes t-publish-fade-in { from { opacity: 0; } }
+@keyframes t-publish-fade-out { to { opacity: 0; } }
 
 .t-history-dialog {
   position: fixed;

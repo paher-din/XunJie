@@ -636,7 +636,7 @@ export function ModelProviderDialog({ provider, addModel = false, onClose, onSav
           <button type="button" className="outline" disabled={saving} onClick={requestClose}>取消</button>
           <button type="button" className="primary" disabled={saving || !credentialReady || recovery !== null}
             aria-busy={saving || undefined} onClick={() => void save()}>
-            {saving && <span className="st-spinner" aria-hidden="true" />}{saving ? '正在保存…' : '保存'}
+            {saving && <span className="st-spinner" data-motion="essential" aria-hidden="true" />}{saving ? '正在保存…' : '保存'}
           </button></div></div>
     </Dialog.Content></Dialog.Portal></Dialog.Root>
     <ConfirmationDialog open={closeConfirm} title={dirty ? '放弃未保存的修改？' : '关闭供应商设置？'}

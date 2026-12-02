@@ -369,7 +369,7 @@ function SkillsSettingsBody({ identity, spaceKey, namespace, readOnly = false, a
           <button type="button" className="outline skill-update-button" aria-busy={updateBusy || undefined}
             disabled={readOnly || busy || documentRead.loading || !!localImportProgress?.uncertain || !!pending && !pendingUpdate}
             onClick={() => pendingUpdate ? retry(pendingUpdate) : updateSkill(opened)}>
-            <Icon name="restart" variant="linear" tone="neutral" size={16} className={updateBusy ? 'skill-update-spinning' : undefined} />
+            <Icon name="restart" variant="linear" tone="neutral" size={16} data-motion={updateBusy ? 'essential' : undefined} className={updateBusy ? 'skill-update-spinning' : undefined} />
             {updateBusy ? '正在更新…' : pendingUpdate || updateMessage && fromGithub(opened.source) ? '重试更新'
               : updateMessage ? '重新选择文件夹' : '更新技能'}
           </button>

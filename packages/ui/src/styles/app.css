@@ -4300,12 +4300,26 @@ h3 {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  /* 减弱动效：去掉位移、缩放与循环装饰，但状态切换仍用 150ms 透明度交代。 */
   *,
   *::before,
   *::after {
     animation: none !important;
-    transition: none !important;
+    transition: opacity 150ms var(--ease-s) !important;
   }
+  /* 加载指示不能一起冻住：只有显式声明 essential 的旋转类指示放行。
+     只转真正的 spinner 元素或 ::before 圆环，文字容器（如状态标题、下拉空态）
+     由伪元素转，容器本身不能整体旋转。 */
+  svg[data-motion='essential'],
+  [data-motion='essential']:is(.st-spinner, .pt-progress-svg, .t-library-row-spinner),
+  [data-motion='essential']::before,
+  [data-motion='essential']::after {
+    animation: xj-motion-essential 800ms linear infinite !important;
+    transform-origin: center;
+  }
+}
+@keyframes xj-motion-essential {
+  to { transform: rotate(360deg); }
 }
 
 /* ---------- 任务工作区（方向 D：左侧竖向胶囊 + 中心工具区 + 浮动 IP 引导） ---------- */

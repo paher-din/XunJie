@@ -99,7 +99,7 @@ export function ProviderDialogView({ open, onClose, provider, preparation, name,
           </div>
           <div className="st-dialog-foot">
             <button type="button" className="outline" disabled={testing || !baseUrl.trim()} onClick={runTest}>
-              {testing ? <span className="st-spinner" aria-hidden="true" /> : <Icon name="refresh" size={15} />}
+              {testing ? <span className="st-spinner" data-motion="essential" aria-hidden="true" /> : <Icon name="refresh" size={15} />}
               连接测试
             </button>
             <div className="st-dialog-foot-right">
