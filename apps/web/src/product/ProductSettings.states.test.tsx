@@ -20,6 +20,7 @@ afterEach(async () => {
 const render = async (props: Partial<ProductSettingsProps> = {}) => act(async () => {
   root.render(<ProductSettings accountName="示例同学" schoolControls={null} modelSettings={null} {...props} />)
 })
+const wait = async (ms: number) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) })
 const click = async (label: string) => act(async () => {
   const button = [...host.querySelectorAll('button')].find(item => item.textContent === label)
   expect(button).toBeDefined()
@@ -57,6 +58,8 @@ it('gives Agent and model panes a shape to hold while the account is still arriv
   await render({ accountState: { status: 'loading' } })
   await click('Agent 个性化')
   expect(host.textContent).not.toContain('正在读取个人设置')
+  expect(host.querySelector('.settings-skeleton--agent')).toBeNull()
+  await wait(320)
   expect(host.querySelector('.settings-skeleton--agent')).not.toBeNull()
   await click('模型')
   expect(host.textContent).not.toContain('正在读取个人设置')

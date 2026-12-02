@@ -9,7 +9,7 @@ npm run typecheck
 npm test -w @xunjie/web                     # 或至少跑对应组件的测试文件
 ```
 
-只改 UI 结构、没有新逻辑时，不额外造测试；首帧骨架和二次打开这类回归值得各留一条用例（见实现蓝图第 5 节）。
+只改 UI 结构、没有新逻辑时，不额外造测试；首帧骨架和二次打开这类回归值得各留一条用例（见实现蓝图第 7 节）。
 
 ## 2. 打开真实页面
 
@@ -35,8 +35,9 @@ import aha_browser_use as bu
 probe = r'''
 (() => {
   const now = () => performance.now();
-  window.__probe = { start: now(), firstSkeleton: null, loadingTextSeen: false,
-    listAt: null, detailSkeletonAt: null, detailAt: null };
+  window.__probe = { start: now(), firstSkeleton: null, skeletonHiddenAt: null,
+    loadingTextSeen: false, listAt: null, detailSkeletonAt: null, detailAt: null };
+  let skeletonUp = false;
   const tick = () => {
     const t = now() - window.__probe.start;
     const text = document.body.textContent || '';
@@ -44,8 +45,11 @@ probe = r'''
     if (!window.__probe.loadingTextSeen && phrases.some(p => text.indexOf(p) >= 0)) {
       window.__probe.loadingTextSeen = true;
     }
-    if (window.__probe.firstSkeleton === null &&
-        document.querySelector('.t-project-row--skeleton')) window.__probe.firstSkeleton = t;
+    const up = !!document.querySelector('.t-project-row--skeleton');
+    if (up && !skeletonUp && window.__probe.firstSkeleton === null) window.__probe.firstSkeleton = t;
+    if (!up && skeletonUp && window.__probe.firstSkeleton !== null &&
+        window.__probe.skeletonHiddenAt === null) window.__probe.skeletonHiddenAt = t;
+    skeletonUp = up;
     if (!window.__probe.listAt &&
         document.querySelector('.t-project-row:not(.t-project-row--skeleton)')) window.__probe.listAt = t;
     if (window.__probe.detailSkeletonAt === null &&
@@ -74,6 +78,8 @@ print(bu.js("JSON.stringify(window.__probe)"))
    - 首开若命中预热，`firstSkeleton === null` 且 `listAt` 很小；未命中时 `firstSkeleton` 有值但页面不空白
    - 详情冷读时 `detailSkeletonAt` 有值、`detailAt` 紧随其后；有缓存时 `detailSkeletonAt === null`
    - 回列表 `listAt` 接近 0
+   - 骨架若出现：`firstSkeleton >= 300`（快请求不该闪），且 `skeletonHiddenAt - firstSkeleton >= 500`
+   - 首开在 300ms 内出内容时，`firstSkeleton === null`
 4. `bu.screenshot()` 留一张骨架帧、一张内容帧，确认没有文字、没有错位。
 
 注意：
@@ -119,7 +125,50 @@ bu.navigate('reload')
 - 内容替换前后卡片/表单的宽高一致，不出现整页跳动。
 - 结束后必须移除注入脚本并重载，再确认 `window.fetch.toString()` 含 `[native code]`。
 
-## 5. 报告方式
+## 5. 阈值、动效与无障碍
+
+### 用真实慢网，而不是只延迟一个接口
+
+CDP 限速更接近用户环境（页面脚本、样式、接口一起慢）：
+
+```python
+bu.cdp('Network.enable')
+bu.cdp('Network.emulateNetworkConditions', offline=False, latency=400,
+       downloadThroughput=400 * 1024 // 8, uploadThroughput=400 * 1024 // 8)
+bu.navigate('reload')
+# …装探针、操作、读状态…
+bu.cdp('Network.emulateNetworkConditions', offline=False, latency=0,
+       downloadThroughput=-1, uploadThroughput=-1)
+```
+
+接口级延迟（第 4 节）适合稳定复现骨架帧；两种都跑一遍：限速验真实体感，接口延迟验骨架形态。
+
+### 减少动效
+
+```python
+bu.cdp('Emulation.setEmulatedMedia', features=[{'name': 'prefers-reduced-motion', 'value': 'reduce'}])
+bu.navigate('reload')
+```
+
+检查骨架/光带的 `getComputedStyle(el).animationName === 'none'`，状态与文案仍然完整。
+
+### 布局不跳
+
+- 内容到达前后量同一个容器和首行的 `getBoundingClientRect()`，宽高与 `top` 不变。
+- 或读 `PerformanceObserver` 的 `layout-shift`，内容替换帧不应有非零 `value`。
+
+### 无障碍
+
+- 加载区域有 `aria-busy="true"`，结束后移除。
+- 视觉骨架 `aria-hidden="true"`，读屏靠独立 `role="status"` 的 `aria-label`。
+- 完成/失败进入 polite live region；操作前后 `document.activeElement` 不丢。
+- 用一个只读 DOM 的检查即可，不要为此引入 axe 依赖。
+
+### 乐观更新（本次涉及才验）
+
+断网后触发可回退动作：界面先变、随后回滚到原状，原位出现原因与「重试」，网络恢复后重试成功。支付、永久删除、群发不适用。
+
+## 6. 报告方式
 
 交付说明里分开写：
 

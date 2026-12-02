@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { contentResourceId } from '../content-address.js';
 import { z } from 'zod';
 import { StorageError, type Migration, type OwnedStorage } from '@xunjie/storage';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
@@ -24,6 +25,12 @@ export const pdfMaterialMigration: Migration = { version: 23, name: 'fixed-pdf-m
 const hash = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 const digest = (value: unknown) => hash(JSON.stringify(value));
 const readInput = pdfReadInputSchema.extend({ preview: z.literal(true).optional() });
+
+export async function pdfOriginalResource(query: OwnedStorage['read'], documentId: string) {
+  const { rows: [row] } = await query("SELECT coalesce(to_jsonb(d)->>'resource_id',document_id::text) AS original FROM pdf_documents d WHERE document_id=$1", [documentId]);
+  if (!row) throw new StorageError('missing');
+  return String(row.original);
+}
 
 /** Fixed originals and derived pages stay with their actual session or workspace data owner. */
 type DocumentFor<S> = S extends string ? PdfDocument : ScopedPdfDocument;
@@ -60,17 +67,20 @@ export function createPdfMaterials(storage: OwnedStorage, host: WorkspaceMateria
     if (pageCache.size > 12) pageCache.delete(pageCache.keys().next().value!);
     return result;
   }
-  async function document(identity: SpaceIdentity, value: MaterialScopeInput, documentId: string): Promise<ScopedPdfDocument> {
+  async function documentRecord(identity: SpaceIdentity, value: MaterialScopeInput, documentId: string) {
     const { scope } = await access.open(identity, value); z.uuid().parse(documentId);
-    const { rows: [row] } = await storage.read(`SELECT body FROM pdf_documents WHERE document_id=$1 AND ${materialScopeColumn(scope)}=$2`, [documentId, materialScopeId(scope)]);
+    const { rows: [row] } = await storage.read(`SELECT body,to_jsonb(d)->>'resource_id' AS resource_id FROM pdf_documents d WHERE document_id=$1 AND ${materialScopeColumn(scope)}=$2`, [documentId, materialScopeId(scope)]);
     if (!row) throw new StorageError('missing');
     const doc = scopedPdfDocumentSchema.parse(row.body);
     if (doc.documentId !== documentId || !materialHasScope(doc, scope)) throw new StorageError('corrupt');
-    return doc;
+    return { doc, resourceId: String(row.resource_id ?? doc.documentId) };
+  }
+  async function document(identity: SpaceIdentity, scope: MaterialScopeInput, documentId: string) {
+    return (await documentRecord(identity, scope, documentId)).doc;
   }
   async function original(identity: SpaceIdentity, scope: MaterialScopeInput, documentId: string) {
-    const doc = await document(identity, scope, documentId);
-    const bytes = await storage.readResource(documentId);
+    const { doc, resourceId } = await documentRecord(identity, scope, documentId);
+    const bytes = await storage.readResource(resourceId);
     if (hash(bytes) !== doc.sha256 || bytes.length !== doc.byteLength) throw new StorageError('corrupt');
     return { document: doc, bytes };
   }
@@ -103,15 +113,15 @@ export function createPdfMaterials(storage: OwnedStorage, host: WorkspaceMateria
     const sha256 = hash(bytes), fingerprint = digest({ ...materialScopeKey(scope), ...input, dataBase64: sha256, ...(courseSource ? { courseSource } : {}) });
     const prior = await storage.receipt('pdf-upload:' + input.requestId, fingerprint);
     if (!prior) {
-      const resource = await storage.stageResource({ uploadId: input.documentId, scope: 'pdf-document:' + materialResourceScope(scope),
-        bytes, mediaType: 'application/pdf', contentVersion: 1 });
+      const resource = await storage.stageResource({ uploadId: contentResourceId(sha256, bytes.length), scope: 'content',
+        bytes, mediaType: 'application/octet-stream', contentVersion: 1 });
       const body = scopedPdfDocumentSchema.parse({ documentId: input.documentId, requestId: input.requestId, ...materialPlacement(scope), name: input.name,
         sha256, byteLength: bytes.length, state: 'received', pageCount: 0, pageLabels: [], ...(courseSource ? { courseSource } : {}) });
       await access.open(identity, scope);
       await storage.request({ requestId: 'pdf-upload:' + input.requestId, fingerprint }, async tx => {
         await access.lock(tx, identity, scope);
-        await tx.query(`INSERT INTO pdf_documents(document_id,${materialScopeColumn(scope)},request_id,input_digest,body) VALUES($1,$2,$3,$4,$5)`,
-          [input.documentId, materialScopeId(scope), input.requestId, fingerprint, body]);
+        await tx.query(`INSERT INTO pdf_documents(document_id,${materialScopeColumn(scope)},request_id,input_digest,body,resource_id) VALUES($1,$2,$3,$4,$5,$6)`,
+          [input.documentId, materialScopeId(scope), input.requestId, fingerprint, body, resource.resourceId]);
         await tx.reference('pdf-document:' + input.documentId, resource.resourceId);
         return body;
       });
@@ -183,7 +193,7 @@ export function createPdfMaterials(storage: OwnedStorage, host: WorkspaceMateria
       await access.lock(tx, identity, scope);
       await tx.query(`INSERT INTO pdf_readings(reading_id,${materialScopeColumn(scope)},document_id,input_digest,input) VALUES($1,$2,$3,$4,$5)`,
         [input.requestId, materialScopeId(scope), input.documentId, fingerprint, input]);
-      await tx.reference('pdf-reading-original:' + input.requestId, input.documentId); return input;
+      await tx.reference('pdf-reading-original:' + input.requestId, await pdfOriginalResource(tx.query, input.documentId)); return input;
     });
     // If conversion finished but its receipt was lost, adopt the already staged exact bytes.
     let retained: Uint8Array | null = null;
@@ -239,7 +249,9 @@ export async function verifyPdfReference(storage: OwnedStorage, activityId: stri
   if (source.kind !== 'pdf' || source.activityId !== activityId || range.kind !== 'semantic'
     || range.typeId !== 'pdf-pages' || range.version !== 1) throw new StorageError('invalid');
   const target = pdfReferenceTargetSchema.parse(range.target);
-  const { rows: [row] } = await storage.read('SELECT body FROM pdf_readings WHERE reading_id=$1 AND activity_id=$2 AND document_id=$3',
+  const { rows: [row] } = await storage.read(`SELECT r.body,coalesce(d.resource_id,d.document_id) AS original FROM pdf_readings r
+    JOIN pdf_documents d ON d.document_id=r.document_id AND d.activity_id=r.activity_id
+    WHERE r.reading_id=$1 AND r.activity_id=$2 AND r.document_id=$3`,
     [source.readingId, activityId, source.documentId]);
   if (!row?.body) throw new StorageError('missing');
   const reading = pdfReadingSchema.parse(row.body);
@@ -250,7 +262,7 @@ export async function verifyPdfReference(storage: OwnedStorage, activityId: stri
     || digest(target.pages) !== digest(reading.requestedPages) || digest(target.region) !== digest(reading.region)) throw new StorageError('invalid');
   const bytes = await storage.readResource(reading.readingId);
   if (JSON.stringify(pdfReadingSchema.parse(JSON.parse(Buffer.from(bytes).toString('utf8')))) !== JSON.stringify(reading)) throw new StorageError('corrupt');
-  const original = await storage.readResource(source.documentId);
+  const original = await storage.readResource(String(row.original));
   if (hash(original) !== source.documentSha256) throw new StorageError('corrupt');
   return reading;
 }
@@ -262,7 +274,7 @@ export async function validatePdfMaterials(storage: OwnedStorage) {
     const { scope, released } = await inspectMaterialScope(storage, row), doc = scopedPdfDocumentSchema.parse(row.body);
     if (doc.documentId !== row.document_id || !materialHasScope(doc, scope) || doc.requestId !== row.request_id) throw new StorageError('corrupt');
     if (released) continue;
-    const bytes = await storage.readResource(doc.documentId);
+    const bytes = await storage.readResource(String(row.resource_id ?? doc.documentId));
     if (hash(bytes) !== doc.sha256 || bytes.length !== doc.byteLength) throw new StorageError('corrupt');
   }
   const { rows: readings } = await storage.read('SELECT * FROM pdf_readings');

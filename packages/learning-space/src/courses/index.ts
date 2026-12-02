@@ -1,7 +1,8 @@
 import { createTeacherDesign, teacherDesignMigration } from './teacher-design.js';
 import { createTeacherUploads } from './teacher-upload.js';
 import { createTeacherPublications, publicationCatalogVisibility, publicationVisibilityJoin,
-  teacherPublicationMigration, type TeacherPublication } from './teacher-publication.js';
+  teacherPublicationMigration, courseMaterialDedupMigration, type TeacherPublication } from './teacher-publication.js';
+import { contentResourceId, contentSha256 } from '../content-address.js';
 import { courseComponentReferenceVerificationSchema } from '@xunjie/contracts/courses';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -59,7 +60,7 @@ export const courseMigrations: readonly Migration[] = [{ version: 5, name: 'cour
 ` }];
 
 /** The school/course owner migration set: existing space versions plus the course domain. */
-export const spaceCourseMigrations: readonly Migration[] = [...spaceMigrations, ...courseMigrations, componentMigration, componentStatusMigration, componentReportMigration, memberAgentBindingMigration, courseDeploymentMigration, memberPermissionMigration, teacherDesignMigration, teacherPublicationMigration];
+export const spaceCourseMigrations: readonly Migration[] = [...spaceMigrations, ...courseMigrations, componentMigration, componentStatusMigration, componentReportMigration, memberAgentBindingMigration, courseDeploymentMigration, memberPermissionMigration, teacherDesignMigration, teacherPublicationMigration, courseMaterialDedupMigration];
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const uuid = z.uuid();
@@ -247,15 +248,15 @@ function registrationFingerprint(plan: ReturnType<typeof planImport>) {
       materials: plan.materials.map(item => ({ materialId: item.materialId, access: item.access,
         sha256: item.sha256, byteLength: item.byteLength, mediaType: item.mediaType })) } });
 }
-function readImportResources(input: CourseImport, existing: ReadonlySet<string>): Map<string, Buffer> {
+function readImportResources(input: CourseImport, resourcesAlreadyPresent: ReadonlySet<string>): Map<string, Buffer> {
   const uploaded = new Map<string, Buffer>();
   for (const resource of input.resources) {
     if (uploaded.has(resource.path)) fail('invalid');
     uploaded.set(resource.path, decodeBase64(resource.contentBase64));
   }
-  if (uploaded.size !== input.release.materials.filter(material => !existing.has(material.materialId)).length) fail('invalid');
+  if (uploaded.size !== input.release.materials.filter(material => !resourcesAlreadyPresent.has(material.materialId)).length) fail('invalid');
   for (const material of input.release.materials) {
-    if (existing.has(material.materialId)) continue;
+    if (resourcesAlreadyPresent.has(material.materialId)) continue;
     const bytes = uploaded.get(material.path);
     if (!bytes || bytes.byteLength !== material.byteLength
       || createHash('sha256').update(bytes).digest('hex') !== material.sha256) fail('invalid');
@@ -304,23 +305,32 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
       course_id: string; course_name: string; space_id: string } | undefined;
   }
   async function materialRows(releaseId: string) {
-    const { rows } = await storage.read(`SELECT material_id,access,title,media_type,sha256,byte_length
+    const { rows } = await storage.read(`SELECT material_id,resource_id,access,title,media_type,sha256,byte_length
       FROM course_release_materials WHERE release_id=$1 ORDER BY material_id`, [releaseId]);
     return rows;
   }
+  async function readMaterialResource(resourceId: string) {
+    try {
+      return await teacherUploads.metadata(resourceId) ? await teacherUploads.read(resourceId) : await storage.readResource(resourceId);
+    } catch (error) {
+      if (!(error instanceof StorageError)) throw error;
+      if (['missing', 'resource-gone'].includes(error.code)) return fail('missing');
+      if (error.code === 'corrupt') return fail('corrupt');
+      throw error;
+    }
+  }
   async function verifyMaterialBytes(ids: string[]) {
     for (const id of ids) {
-      try { await storage.readResource(id); }
+      try { await readMaterialResource(id); }
       catch (error) {
-        if (!(error instanceof StorageError)) throw error;
-        if (['missing', 'resource-gone'].includes(error.code)) return fail('missing');
-        if (error.code === 'corrupt') return fail('corrupt');
         throw error;
       }
     }
   }
   async function ensureStudentResources(content: StoredContent) {
-    await verifyMaterialBytes(studentMaterials(content).map(item => item.materialId));
+    const rows = await materialRows(content.releaseId);
+    await verifyMaterialBytes(studentMaterials(content).map(item =>
+      String(rows.find(row => row.material_id === item.materialId)?.resource_id ?? item.materialId)));
   }
   async function authorizedRelease(identity: SpaceIdentity, releaseId: string, teacherCourseId?: string) {
     await spaces.authorize(identity);
@@ -339,7 +349,8 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
   }
 
   async function registerRelease(value: unknown, guard?: (tx: OwnedTransaction) => Promise<void>,
-    distribution?: TeacherPublication, existingMaterials: ReadonlySet<string> = new Set()): Promise<CourseRegistrationResult> {
+    distribution?: TeacherPublication, existingMaterials: ReadonlySet<string> = new Set(),
+    materialResources: ReadonlyMap<string, string> = new Map()): Promise<CourseRegistrationResult> {
     const plan = planImport(value);
     const { input, content, materials, contentHash } = plan;
     const fingerprint = distribution ? digest([registrationFingerprint(plan), distribution]) : registrationFingerprint(plan);
@@ -349,7 +360,8 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
       const result = courseRegistrationResultSchema.safeParse(existing.result);
       return result.success ? result.data : fail('identity-conflict');
     }
-    const resources = readImportResources(input, existingMaterials);
+    const alreadyPresent = new Set([...existingMaterials, ...materialResources.keys()]);
+    const resources = readImportResources(input, alreadyPresent);
     for (const binding of content.components ?? []) {
       await components.assertEnabled(binding.definition.manifest.componentId, binding.definition.manifest.version);
       await components.verify(binding.definition);
@@ -358,13 +370,25 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
     const paths = new Map(input.release.materials.map(item => [item.materialId, item.path]));
     const spaceId = await spaces.schoolSpace();
     for (const material of materials) {
-      if (existingMaterials.has(material.materialId)) continue;
+      const assigned = materialResources.get(material.materialId);
+      if (assigned) {
+        const bytes = await readMaterialResource(assigned);
+        if (bytes.byteLength !== material.byteLength || contentSha256(bytes) !== material.sha256) fail('corrupt');
+        continue;
+      }
+      if (existingMaterials.has(material.materialId)) {
+        const bytes = await readMaterialResource(material.materialId);
+        if (bytes.byteLength !== material.byteLength || contentSha256(bytes) !== material.sha256) fail('corrupt');
+        continue;
+      }
       if (material.chunked) fail('invalid');
-      const reference = await storage.stageResource({ uploadId: material.materialId,
-        scope: `course/${content.courseId}`, bytes: resources.get(paths.get(material.materialId)!)!,
-        mediaType: material.mediaType, contentVersion: 1 });
-      if (reference.resourceId !== material.materialId || reference.sha256 !== material.sha256
-        || reference.byteLength !== material.byteLength || reference.mediaType !== material.mediaType) fail('invalid');
+      const bytes = resources.get(paths.get(material.materialId)!)!;
+      const resourceId = contentResourceId(material.sha256, material.byteLength);
+      const reference = await storage.stageResource({ uploadId: resourceId,
+        scope: `course/${content.courseId}`, bytes,
+        mediaType: 'application/octet-stream', contentVersion: 1 });
+      if (reference.resourceId !== resourceId || reference.sha256 !== material.sha256
+        || reference.byteLength !== material.byteLength) fail('invalid');
     }
     const receipt = await storage.request({ requestId: input.requestId, fingerprint }, async tx => {
       await guard?.(tx);
@@ -414,10 +438,14 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
         publishedAt = release.published_at as Date;
       } else {
         for (const material of materials) {
-          await tx.query(`INSERT INTO course_release_materials(release_id,material_id,access,title,media_type,sha256,byte_length)
-            VALUES($1,$2,$3,$4,$5,$6,$7)`, [content.releaseId, material.materialId, material.access, material.title,
-            material.mediaType, material.sha256, material.byteLength]);
-          await tx.reference(`${content.releaseId}:${material.materialId}`, material.materialId);
+          const resourceId = materialResources.get(material.materialId)
+            ?? (existingMaterials.has(material.materialId) ? material.materialId
+              : contentResourceId(material.sha256, material.byteLength));
+          await tx.query(`INSERT INTO course_release_materials
+            (release_id,material_id,resource_id,access,title,media_type,sha256,byte_length)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, [content.releaseId, material.materialId, resourceId, material.access,
+            material.title, material.mediaType, material.sha256, material.byteLength]);
+          await tx.reference(`${content.releaseId}:${material.materialId}`, resourceId);
         }
         const { rows: [stamp] } = await tx.query('SELECT published_at FROM course_releases WHERE release_id=$1',
           [content.releaseId]);
@@ -515,27 +543,36 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
   async function readMaterial(identity: SpaceIdentity, releaseId: string, materialId: string, teacherCourseId?: string) {
     uuid.parse(releaseId); uuid.parse(materialId);
     const { row } = await authorizedRelease(identity, releaseId, teacherCourseId);
-    const { rows: [material] } = await storage.read(`SELECT access,title,media_type,sha256,byte_length
+    const { rows: [material] } = await storage.read(`SELECT resource_id,access,title,media_type,sha256,byte_length
       FROM course_release_materials WHERE release_id=$1 AND material_id=$2`, [releaseId, materialId]);
     // Private material identity is indistinguishable from a missing one.
     if (!material || material.access !== 'student') return fail('missing');
-    let bytes: Uint8Array;
-    try { bytes = await teacherUploads.read(materialId); } catch (error) {
-      if (error instanceof StorageError && ['resource-gone', 'missing'].includes(error.code)) fail('missing');
-      throw error;
-    }
+    const bytes = await readMaterialResource(String(material.resource_id));
     if (bytes.byteLength !== Number(material.byte_length) || createHash('sha256').update(bytes).digest('hex') !== material.sha256) fail('corrupt');
     return courseMaterialContentSchema.parse({ materialId, title: material.title, mediaType: material.media_type,
       byteLength: Number(material.byte_length), sha256: material.sha256, contentBase64: Buffer.from(bytes).toString('base64') });
   }
 
-  async function readMaterialPart(identity: SpaceIdentity, releaseId: string, materialId: string, offset: number,
-    teacherCourseId?: string) {
+  async function materialPart(identity: SpaceIdentity, releaseId: string, materialId: string, offset: number,
+    teacherCourseId: string | undefined, requireChunked: boolean) {
     const { content } = await authorizedRelease(identity, uuid.parse(releaseId), teacherCourseId);
     const material = studentMaterials(content).find(item => item.materialId === uuid.parse(materialId));
-    if (!material?.chunked || !Number.isSafeInteger(offset) || offset < 0 || offset >= material.byteLength) return fail('missing');
-    const bytes = await teacherUploads.part(materialId, offset);
+    if (!material || (requireChunked && !material.chunked)
+      || !Number.isSafeInteger(offset) || offset < 0 || offset >= material.byteLength) return fail('missing');
+    const { rows: [stored] } = await storage.read(`SELECT resource_id FROM course_release_materials
+      WHERE release_id=$1 AND material_id=$2`, [releaseId, materialId]);
+    if (!stored) return fail('missing');
+    const full = await readMaterialResource(String(stored.resource_id));
+    const bytes = full.subarray(offset, Math.min(offset + 1024 * 1024, full.byteLength));
+    if (!bytes.byteLength) return fail('missing');
     return { offset, contentBase64: Buffer.from(bytes).toString('base64') };
+  }
+  async function readMaterialPart(identity: SpaceIdentity, releaseId: string, materialId: string, offset: number) {
+    return materialPart(identity, releaseId, materialId, offset, undefined, true);
+  }
+  async function readTeacherMaterialPart(identity: SpaceIdentity, courseId: string, releaseId: string,
+    materialId: string, offset: number) {
+    return materialPart(identity, releaseId, materialId, offset, courseId, false);
   }
 
   async function setAccess(value: CourseAccessInput) {    const input = courseAccessInputSchema.parse(value);
@@ -566,17 +603,12 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
     if (row.course_id !== source.courseId || row.task_id !== source.taskId || row.content_digest !== source.contentDigest)
       return fail('identity-conflict');
     if (source.kind === 'course-field') return { text: content.requirements };
-    const { rows: [material] } = await storage.read(`SELECT access,media_type,sha256,byte_length
+    const { rows: [material] } = await storage.read(`SELECT resource_id,access,media_type,sha256,byte_length
       FROM course_release_materials WHERE release_id=$1 AND material_id=$2`, [source.releaseId, source.materialId]);
     if (!material || material.access !== 'student') return fail('missing');
     if (material.sha256 !== source.materialSha256 || material.media_type !== source.mediaType) return fail('identity-conflict');
     if (!readableText(material.media_type as string)) return fail('invalid');
-    let bytes: Uint8Array;
-    try { bytes = await teacherUploads.read(source.materialId); }
-    catch (error) {
-      if (error instanceof StorageError && ['resource-gone', 'missing'].includes(error.code)) return fail('missing');
-      throw error;
-    }
+    const bytes = await readMaterialResource(String(material.resource_id));
     if (bytes.byteLength !== Number(material.byte_length) || createHash('sha256').update(bytes).digest('hex') !== material.sha256)
       return fail('corrupt');
     return { text: Buffer.from(bytes).toString('utf8') };
@@ -627,7 +659,9 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
       [input.associationId]);
     if (stored?.binding) {
       const binding = courseActivityBindingSchema.parse(stored.binding);
-      await verifyMaterialBytes(binding.materials.map(material => material.materialId));
+      const rows = await materialRows(binding.releaseId);
+      await verifyMaterialBytes(binding.materials.map(material =>
+        String(rows.find(row => row.material_id === material.materialId)?.resource_id ?? material.materialId)));
     }
     const receipt = await storage.request({ requestId: `course-confirm:${input.associationId}`, fingerprint: digest(input) },
       async tx => {
@@ -717,7 +751,7 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
         // Retention links are owner facts; storage exposes no read API for them.
         const { rows: links } = await storage.read('SELECT resource_id FROM _storage_references WHERE reference_id=$1',
           [`${release.release_id}:${material.materialId}`]);
-        if (!links.length || links[0]!.resource_id !== material.materialId) fail('corrupt');
+        if (!links.length || links[0]!.resource_id !== stored!.resource_id) fail('corrupt');
       }
     }
     const { rows: access } = await storage.read('SELECT course_id,space_id,principal_id,active FROM course_access');
@@ -853,7 +887,8 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
   }
   return { verifyComponentReference, components, readComponent, readComponentAlgorithm, readComponentDependency,
     readComponentRuntimeResource, submitComponentReport, readComponentReports,
-    registerRelease, registrationResult, listCourses, listTeacherCourses, teacherPublications, readMaterialPart,
+    registerRelease, registrationResult, listCourses, listTeacherCourses, teacherPublications,
+    readMaterialPart, readTeacherMaterialPart,
     async latestEligibleRelease(identity: SpaceIdentity, binding: { taskId: string }) {
       await spaces.authorize(identity);
       return teacherPublications.latestEligibleRelease(identity, binding.taskId);
@@ -874,6 +909,13 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
         }
       },
       readRelease: (identity, courseId, releaseId) => readRelease(identity, releaseId, courseId),
+      async materialResourceId(identity, courseId, releaseId, materialId) {
+        await readRelease(identity, releaseId, courseId);
+        const { rows: [row] } = await storage.read(`SELECT resource_id FROM course_release_materials
+          WHERE release_id=$1 AND material_id=$2`, [releaseId, materialId]);
+        if (!row) fail('missing');
+        return String(row!.resource_id);
+      },
       async prepare(identity, prepared) {
         const { executionPlan, ...target } = prepared;
         for (const binding of target.components ?? []) {

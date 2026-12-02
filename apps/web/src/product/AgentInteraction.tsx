@@ -7,6 +7,7 @@ import { teachingInteractionSettingsSchema, type TeachingInteractionSettings } f
 import type { ActionInput } from '@xunjie/contracts/action-intents'
 import { Section, RadioCard } from '../components/settings/controls'
 import { SettingsSkeleton } from '../components/settings/SettingsSkeleton'
+import { DelayedSkeleton } from '../components/SkeletonGate'
 import { agentControlStore, protectAgentOperation, confirmAgentOperation, deliverAgentOperation,
   type PendingAgentOperation } from '../reliable-workspace/agent-controls'
 import { learningSubjectRequest } from './learningTransport'
@@ -115,7 +116,7 @@ export function AgentInteractionSettings({ controller }: { controller: AgentInte
   return <Section title="运行中发送方式">
     <div className="agent-interaction-settings">
       {!controller.writable && <SettingsStatus tone="neutral" title="当前学习空间为只读" />}
-      {!controller.settings && !controller.error && <SettingsSkeleton variant="interaction" label="正在读取发送方式" />}
+      {!controller.settings && !controller.error && <DelayedSkeleton label="正在读取发送方式"><SettingsSkeleton variant="interaction" label="正在读取发送方式" /></DelayedSkeleton>}
       {!controller.settings && controller.error && <SettingsStatus tone="error" title="发送方式暂时无法读取"
         description={controller.error} action={<button type="button" className="outline" disabled={controller.loading}
           aria-busy={controller.loading || undefined} onClick={() => void controller.reload()}>

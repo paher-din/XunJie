@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openProductRuntime, resolveCredential } from '@xunjie/product-runtime';
 import { createFileBackend, openStorage, provisionStorage, StorageError } from '@xunjie/storage';
+import { contentResourceId } from '@xunjie/storage/identity';
 import { spaceMigrations, spaceCourseMigrations, createSpaces, createCourses, learningMigrations, createLearningData } from '@xunjie/learning-space';
 
 const postgresBin = process.env.XUNJIE_PRODUCT_POSTGRES_BIN;
@@ -75,8 +76,8 @@ test('teacher publication distributes files and upgrades the same school activit
     async function member(loginName) {
       const password = randomUUID();
       const { body } = await call('manage/members', { requestId: randomUUID(), loginName, password }, admin);
-      const { cookie } = await call('login', { loginName, password });
-      return { principalId: body.principalId, headers: { cookie } };
+      const logged = await call('login', { loginName, password });
+      return { principalId: body.principalId, identity: logged.body.identity, headers: { cookie: logged.cookie } };
     }
     const teacher = await member('publication-teacher'), student = await member('publication-student');
     const later = await member('publication-later');
@@ -100,21 +101,36 @@ test('teacher publication distributes files and upgrades the same school activit
     const fields = { title: '真实任务', summary: '编写并调试作品。', requirements: '提交代码和波形。', objectives: [],
       checklist: [first, second], assessment: '', helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } };
     let draft = await design({ action: 'create', requestId: randomUUID(), fields });
+    const library = async (command, account = teacher) => call('teacher-library', { courseId, command }, {
+      ...account.headers, 'x-xj-teacher-agent': '1',
+      'x-xj-expected-subject': [account.identity.environmentId, account.identity.spaceId, account.identity.principalId].join('.'),
+    });
+    const seeded = (await library({ action: 'addText', requestId: randomUUID(), targetTaskId: draft.draftId,
+      title: '资料库讲义', text: '从资料库选入的固定版本' })).body.item;
+    const seededSelection = (await library({ action: 'select', requestId: randomUUID(), itemId: seeded.itemId,
+      version: seeded.version, targetTaskId: draft.draftId })).body.material;
     const uploadId = randomUUID();
     const upload = { action: 'uploadChunk', draftId: draft.draftId, uploadId, title: '波形.bin', mediaType: 'application/octet-stream' };
     const firstPart = { ...upload, requestId: randomUUID(), offset: 0, contentBase64: 'YWJj', complete: false };
     assert.deepEqual(await design(firstPart), { offset: 3 });
     assert.deepEqual(await design(firstPart), { offset: 3 });
     const { material } = await design({ ...upload, requestId: randomUUID(), offset: 3, contentBase64: 'ZA==', complete: true });
+    const libraryWave = (await library({
+      action: 'uploadChunk', requestId: randomUUID(), uploadId: randomUUID(), targetTaskId: draft.draftId,
+      title: '资料库波形.bin', mediaType: 'application/octet-stream', offset: 0,
+      contentBase64: Buffer.from('abcd').toString('base64'), complete: true,
+    })).body.item;
+    const libraryWaveSelection = (await library({ action: 'select', requestId: randomUUID(),
+      itemId: libraryWave.itemId, version: libraryWave.version, targetTaskId: draft.draftId })).body.material;
     const largeUpload = { ...upload, uploadId: randomUUID(), title: '大文件.bin' };
     const unit = 1024 * 1024;
     const largeHash = createHash('sha256');
     let largeMaterial;
-    for (let index = 0; index < 51; index++) {
+    for (let index = 0; index < 50; index++) {
       const bytes = Buffer.alloc(unit, index);
       largeHash.update(bytes);
       const response = await design({ ...largeUpload, requestId: randomUUID(), offset: index * unit,
-        contentBase64: bytes.toString('base64'), complete: index === 50 });
+        contentBase64: bytes.toString('base64'), complete: index === 49 });
       assert.equal(response.offset, (index + 1) * unit);
       largeMaterial = response.material;
     }
@@ -126,7 +142,20 @@ test('teacher publication distributes files and upgrades the same school activit
       additionalFiles.push(file);
     }
     draft = await design({ action: 'save', requestId: randomUUID(), draftId: draft.draftId, revision: draft.revision,
-      fields: { ...fields, publicMaterials: [material, largeMaterial, ...additionalFiles, { title: '参考链接', url: 'https://example.org/' }] } });
+      fields: { ...fields, publicMaterials: [seededSelection, material, libraryWaveSelection, largeMaterial, ...additionalFiles,
+        { title: '参考链接', url: 'https://example.org/' }] } });
+    const libraryList = (await library({ action: 'list' })).body;
+    const waveItem = libraryList.items.find(item => item.title === '波形.bin' && item.source === 'draft');
+    assert.ok(waveItem);
+    const wavePage = (await library({ action: 'read', itemId: waveItem.itemId,
+      version: waveItem.version, offset: 0 })).body;
+    assert.equal(Buffer.from(wavePage.contentBase64, 'base64').toString(), 'abcd');
+    assert.ok(!(await library({ action: 'list' }, otherTeacher)).body.items.some(item =>
+      item.source === 'draft' && item.itemId === waveItem.itemId));
+    await call('teacher-library', { courseId, command: { action: 'list' } }, {
+      ...student.headers, 'x-xj-teacher-agent': '1',
+      'x-xj-expected-subject': [student.identity.environmentId, student.identity.spaceId, student.identity.principalId].join('.'),
+    }, 403);
     const publish = async (draft, settings) => {
       const preview = await design({ action: 'preview', requestId: randomUUID(), draftId: draft.draftId, revision: draft.revision, ...settings });
       assert.deepEqual(preview.blocking, []);
@@ -137,7 +166,14 @@ test('teacher publication distributes files and upgrades the same school activit
     };
     const published = await publish(draft, { scope: 'selected', studentIds: [student.principalId],
       deadlineAt: '2020-01-01T00:00:00Z' });
-    assert.equal(published.materials.length, 103);
+    assert.equal(published.materials.length, 105);
+    const sameWaveBytes = published.materials.filter(item => item.sha256 ===
+      createHash('sha256').update('abcd').digest('hex'));
+    assert.deepEqual(sameWaveBytes.map(item => item.title).sort(), ['波形.bin', '资料库波形.bin'].sort());
+    const publishedWave = published.materials.find(item => item.title === '波形.bin');
+    const publishedLarge = published.materials.find(item => item.title === '大文件.bin');
+    assert.ok(publishedWave);
+    assert.ok(publishedLarge);
     const initialDesign = await design({ action: 'releaseDesign', taskId: published.taskId });
     assert.equal(initialDesign.selected.releaseId, published.releaseId);
     assert.equal(initialDesign.selected.isCurrent, true);
@@ -146,6 +182,33 @@ test('teacher publication distributes files and upgrades the same school activit
     assert.deepEqual(initialDesign.versions.map(version => [version.releaseId, version.isCurrent]),
       [[published.releaseId, true]]);
     assert.equal((await design({ action: 'list' })).length, 0);
+    const publishedLibrary = (await library({ action: 'list' })).body;
+    assert.equal(publishedLibrary.items.filter(item => item.title === seeded.title).length, 1);
+    const publishedLargeItem = publishedLibrary.items.find(item => item.title === publishedLarge.title);
+    assert.ok(publishedLargeItem);
+    const teacherDownloadHash = createHash('sha256');
+    for (let offset = 0; offset < publishedLarge.byteLength;) {
+      const page = (await library({ action: 'read', itemId: publishedLargeItem.itemId,
+        version: publishedLargeItem.version, offset })).body;
+      assert.equal(page.offset, offset);
+      const bytes = Buffer.from(page.contentBase64, 'base64');
+      assert.ok(bytes.byteLength);
+      teacherDownloadHash.update(bytes);
+      offset = page.nextOffset ?? offset + bytes.byteLength;
+    }
+    assert.equal(teacherDownloadHash.digest('hex'), publishedLarge.sha256);
+    const publishedSeed = publishedLibrary.items.find(item => item.title === seeded.title);
+    const publishedSeedPage = (await library({ action: 'read', itemId: publishedSeed.itemId,
+      version: publishedSeed.version, offset: 0 })).body;
+    assert.equal(Buffer.from(publishedSeedPage.contentBase64, 'base64').toString(), '从资料库选入的固定版本');
+    await library({ action: 'delete', requestId: randomUUID(), itemId: publishedSeed.itemId,
+      version: publishedSeed.version });
+    const retainedLibrary = (await library({ action: 'list' })).body;
+    const retainedSeed = retainedLibrary.items.find(item => item.title === seeded.title);
+    assert.equal(retainedSeed.source, 'release');
+    const retainedPage = (await library({ action: 'read', itemId: retainedSeed.itemId,
+      version: retainedSeed.version, offset: 0 })).body;
+    assert.equal(Buffer.from(retainedPage.contentBase64, 'base64').toString(), '从资料库选入的固定版本');
     const ownCatalog = (await call('manage/course-catalog', { scope: 'teacher-agent' }, teacher.headers)).body;
     assert.ok(ownCatalog.courses.flatMap(course => course.tasks).some(task => task.taskId === published.taskId));
     const otherCatalog = (await call('manage/course-catalog', { scope: 'teacher-agent' }, otherTeacher.headers)).body;
@@ -163,12 +226,12 @@ test('teacher publication distributes files and upgrades the same school activit
     await call('manage/teacher-task-design',
       { courseId, command: { action: 'releaseDesign', taskId: published.taskId } }, otherTeacher.headers, 403);
     const releasePath = `releases/${published.releaseId}`;
-    const partPath = `${releasePath}/materials/${material.assetId}/parts/3`;
+    const partPath = `${releasePath}/materials/${publishedWave.materialId}/parts/3`;
     assert.deepEqual((await call(partPath, undefined, student.headers)).body, { offset: 3, contentBase64: 'ZA==' });
     await call(partPath, undefined, later.headers, 403);
     const receivedHash = createHash('sha256');
-    for (let offset = 0; offset < largeMaterial.byteLength; offset += unit) {
-      const part = (await call(`${releasePath}/materials/${largeMaterial.assetId}/parts/${offset}`, undefined, student.headers)).body;
+    for (let offset = 0; offset < publishedLarge.byteLength; offset += unit) {
+      const part = (await call(`${releasePath}/materials/${publishedLarge.materialId}/parts/${offset}`, undefined, student.headers)).body;
       assert.equal(part.offset, offset);
       receivedHash.update(Buffer.from(part.contentBase64, 'base64'));
     }
@@ -241,7 +304,67 @@ test('teacher publication distributes files and upgrades the same school activit
     assert.equal(finalDesign.selected.fields.title, '修订任务');
     assert.equal(finalDesign.selected.settings.deadlineAt, '2028-01-01T00:00:00Z');
     assert.equal(finalDesign.versions.length, 3);
+    const afterSettingsLibrary = (await library({ action: 'list' })).body;
+    assert.equal(afterSettingsLibrary.items.filter(item => item.title === seeded.title).length, 1);
   }, 'school');
+});
+
+test('legacy teacher draft discovery keeps unowned data and verifies file parts before cleanup', { timeout: 120000 }, async t => {
+  await withRuntime(t, async ({ root, runtime, environmentId: environment }) => {
+    const database = await runtime.database();
+    const { credentialRef, ...connection } = database;
+    const admin = { ...connection, password: await resolveCredential(root, credentialRef) };
+    const binding = await provisionStorage({ admin, owner: { environmentId: environment, serviceId: randomUUID() },
+      password: randomUUID(), migrations: spaceCourseMigrations });
+    const storage = await openStorage({ binding, migrations: spaceCourseMigrations,
+      backend: createFileBackend({ id: 'legacy-space', root: join(root, 'legacy-space') }) });
+    t.after(() => storage.close());
+    const spaces = createSpaces(storage), courses = createCourses(storage, spaces);
+    const password = randomUUID();
+    const teacher = await spaces.createMember({ requestId: randomUUID(), loginName: 'legacy-teacher', password });
+    await spaces.setMemberPermission({ requestId: randomUUID(), principalId: teacher.principalId,
+      permission: 'course.manage', enabled: true });
+    const courseId = randomUUID();
+    await courses.registerRelease(releaseFixture({ courseId, taskId: randomUUID(), releaseId: randomUUID() }).manifest);
+    const fields = { title: '', summary: '', requirements: '', objectives: [], checklist: [],
+      publicMaterials: [], assessment: '', helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } };
+    const useful = await courses.teacherDesign(teacher, courseId, { action: 'create', requestId: randomUUID(), fields });
+    const bytes = Buffer.from('历史附件内容');
+    const uploaded = await courses.teacherDesign(teacher, courseId, {
+      action: 'uploadChunk', requestId: randomUUID(), draftId: useful.draftId, uploadId: randomUUID(),
+      title: '历史附件.txt', mediaType: 'text/plain', offset: 0,
+      contentBase64: bytes.toString('base64'), complete: true,
+    });
+    await courses.teacherDesign(teacher, courseId, {
+      action: 'save', requestId: randomUUID(), draftId: useful.draftId, revision: useful.revision,
+      fields: { ...fields, title: '有内容草稿', summary: '待迁移', requirements: '完成',
+        publicMaterials: [uploaded.material] },
+    });
+    const blank = await courses.teacherDesign(teacher, courseId, { action: 'create', requestId: randomUUID(), fields });
+    const unowned = await courses.teacherDesign(teacher, courseId, {
+      action: 'create', requestId: randomUUID(), fields: { ...fields, title: '归属未知', summary: '不得自动删除' },
+    });
+    await storage.request({ requestId: randomUUID(), fingerprint: 'make legacy draft unowned' }, tx =>
+      tx.query('UPDATE teacher_task_drafts SET author_id=NULL WHERE draft_id=$1', [unowned.draftId]).then(() => null));
+
+    const discovered = await courses.teacherDesign(teacher, courseId, { action: 'legacyDrafts' });
+    const usefulEntry = discovered.drafts.find(entry => entry.draft.draftId === useful.draftId);
+    const blankEntry = discovered.drafts.find(entry => entry.draft.draftId === blank.draftId);
+    const unownedEntry = discovered.drafts.find(entry => entry.draft.draftId === unowned.draftId);
+    assert.equal(usefulEntry.safeToDiscard, false);
+    assert.equal(usefulEntry.files.length, 1);
+    assert.equal(blankEntry.safeToDiscard, true);
+    assert.equal(unownedEntry.unowned, true);
+    assert.equal(unownedEntry.safeToDiscard, false);
+    const part = await courses.teacherDesign(teacher, courseId, {
+      action: 'readDraftMaterial', draftId: useful.draftId, assetId: uploaded.material.assetId, offset: 0,
+    });
+    assert.deepEqual(Buffer.from(part.contentBase64, 'base64'), bytes);
+    await courses.teacherDesign(teacher, courseId, { action: 'discardDraft', requestId: randomUUID(), draftId: blank.draftId });
+    const remaining = await courses.teacherDesign(teacher, courseId, { action: 'legacyDrafts' });
+    assert.ok(!remaining.drafts.some(entry => entry.draft.draftId === blank.draftId));
+    assert.ok(remaining.drafts.some(entry => entry.draft.draftId === unowned.draftId));
+  });
 });
 
 test('course releases pin versions, project only open material and follow current eligibility', { timeout: 300000 }, async t => {
@@ -343,8 +466,9 @@ test('course releases pin versions, project only open material and follow curren
 
     const environment = JSON.parse(await readFile(join(root, 'environment.json'), 'utf8'));
     const courseService = environment.services.find(service => service.unit === 'space-course');
+    const studentMaterial = v1.manifest.release.materials[0];
     const materialPath = join(root, 'learning-resources', 'space-course', environment.environmentId,
-      courseService.serviceId, v1.ids.studentMaterialId);
+      courseService.serviceId, contentResourceId(studentMaterial.sha256, studentMaterial.byteLength));
     const originalMaterial = await readFile(materialPath);
     await unlink(materialPath);
     assert.equal((await api(`releases/${releaseOne}/materials/${v1.ids.studentMaterialId}`, undefined, { cookie })).status, 404);

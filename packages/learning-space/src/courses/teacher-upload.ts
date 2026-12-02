@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { StorageError, type OwnedStorage } from '@xunjie/storage';
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import { teacherCourseFileSchema, type TeacherDesignCommand } from '@xunjie/contracts/teacher-agent';
+import { teacherMaterialFileLimit } from '@xunjie/contracts/teacher-library';
+import { contentResourceId } from '../content-address.js';
 
 type Upload = Extract<TeacherDesignCommand, { action: 'uploadChunk' }>;
 
@@ -9,16 +11,19 @@ export function createTeacherUploads(storage: OwnedStorage) {
   async function append(input: Upload) {
     const bytes = Buffer.from(input.contentBase64, 'base64');
     if (bytes.toString('base64') !== input.contentBase64 || bytes.length > 1024 * 1024
-      || (!input.complete && !bytes.length) || !Number.isSafeInteger(input.offset + bytes.length)) throw new StorageError('invalid');
+      || (!input.complete && !bytes.length) || !Number.isSafeInteger(input.offset + bytes.length)
+      || input.offset + bytes.length > teacherMaterialFileLimit
+      || (input.complete && !bytes.length)) throw new StorageError('invalid');
     const assetId = operationId('teacher-upload:' + input.draftId + ':' + input.uploadId);
-    const resourceId = operationId('teacher-upload-part:' + assetId + ':' + input.offset + ':' + canonicalDigest(input.contentBase64));
+    const partSha256 = createHash('sha256').update(bytes).digest('hex');
+    const resourceId = contentResourceId(partSha256, bytes.byteLength);
     const requestId = operationId('teacher-upload-request:' + input.draftId + ':' + input.requestId);
     const fingerprint = canonicalDigest(input);
     const previous = await storage.receipt(requestId, fingerprint);
     if (previous) return previous.result;
     const scope = 'teacher-draft/' + input.draftId;
-    if (bytes.length) await storage.stageResource({ uploadId: resourceId, scope, bytes,
-      mediaType: 'application/octet-stream', contentVersion: 1 });
+    if (bytes.length) await storage.stageResource({ uploadId: resourceId,
+      scope, bytes, mediaType: 'application/octet-stream', contentVersion: 1 });
     if (input.complete) await storage.stageResource({ uploadId: assetId, scope, bytes: Buffer.from(assetId),
       mediaType: 'application/vnd.xunjie.chunked-material', contentVersion: 1 });
     return (await storage.request({ requestId, fingerprint }, async tx => {
@@ -55,10 +60,16 @@ export function createTeacherUploads(storage: OwnedStorage) {
   }
 
   async function part(assetId: string, offset: number) {
-    const { rows: [row] } = await storage.read('SELECT resource_id FROM teacher_draft_upload_parts WHERE asset_id=$1 AND part_offset=$2',
-      [assetId,offset]);
-    if (!row) throw new StorageError('missing');
-    return storage.readResource(String(row.resource_id));
+    if (await metadata(assetId)) {
+      const { rows: [row] } = await storage.read(
+        'SELECT resource_id FROM teacher_draft_upload_parts WHERE asset_id=$1 AND part_offset=$2', [assetId, offset]);
+      if (!row) throw new StorageError('missing');
+      return storage.readResource(String(row.resource_id));
+    }
+    const bytes = await storage.readResource(assetId);
+    const part = bytes.subarray(offset, Math.min(offset + 1024 * 1024, bytes.byteLength));
+    if (!part.byteLength) throw new StorageError('missing');
+    return part;
   }
 
   async function read(assetId: string) {
@@ -69,5 +80,18 @@ export function createTeacherUploads(storage: OwnedStorage) {
     return Buffer.concat(buffers);
   }
 
-  return { append, metadata, part, read };
+  async function deduplicate(assetId: string) {
+    const metadataValue = await metadata(assetId);
+    if (!metadataValue) throw new StorageError('missing');
+    const bytes = await read(assetId);
+    const resourceId = contentResourceId(metadataValue.material.sha256, metadataValue.material.byteLength);
+    const resource = await storage.stageResource({ uploadId: resourceId,
+      scope: 'course-content/' + metadataValue.draftId, bytes,
+      mediaType: 'application/octet-stream', contentVersion: 1 });
+    if (resource.resourceId !== resourceId || resource.byteLength !== metadataValue.material.byteLength
+      || resource.sha256 !== metadataValue.material.sha256) throw new StorageError('corrupt');
+    return resourceId;
+  }
+
+  return { append, metadata, part, read, deduplicate };
 }

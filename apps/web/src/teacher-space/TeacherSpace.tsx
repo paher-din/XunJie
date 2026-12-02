@@ -1,11 +1,11 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
-import * as Dialog from '@radix-ui/react-dialog'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { CourseTiles, HomeSectionHeading, HomeStatus } from '@xunjie/ui/home'
-import { Button, ConfirmationDialog, SelectField, type SelectChoice } from '@xunjie/ui/foundation'
+import { Button, ConfirmationDialog, SelectField } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
-import { Field } from '@xunjie/ui/settings'
+import { LibraryPane } from './LibraryPane'
 import { ProductShell } from '../components/ProductShell'
+import { DelayedSkeleton } from '../components/SkeletonGate'
 import { Icon } from '../icons'
 import { SettingsSkeleton } from '../components/settings/SettingsSkeleton'
 import { AnimatedSendIcon, SEND_MOTION_DURATION } from './AnimatedSendIcon'
@@ -20,13 +20,14 @@ import { TaskDesignPane } from './TaskDesignPane'
 import { warmTaskList } from './task-design-cache'
 import { StudentNote, studentNoteQuote } from './StudentNote'
 import { readTeacherEntryRoute, TeacherContentSkeleton, TeacherEntrySkeleton } from './TeacherEntrySkeleton'
-import { startTeacherContext } from './teacher-startup'
+import { resetTeacherContext, startTeacherContext } from './teacher-startup'
 import { useModelSelection, type ModelSelectionController } from '../product/ModelSelection'
 import { LearningReadCache } from '../product/learning-read-cache'
+import { useDelayedFlag } from '../lib/useDelayedFlag'
 import './teacher-space.css'
 import {
-  latestTaskOf, loadCourseMaterials, loadTeacherCatalog, readCourseMaterial, submissionLabel, teacherCohort,
-  type CourseMaterialEntry, type SubmissionState, type TeacherCatalog, type TeacherCourse, type TeacherRelease, type TeacherSubmission, type TeacherTask,
+  latestTaskOf, loadTeacherCatalog, submissionLabel, teacherCohort,
+  type SubmissionState, type TeacherCatalog, type TeacherCourse, type TeacherRelease, type TeacherSubmission, type TeacherTask,
 } from './data'
 import { clearTeacherCache, readTeacherCache, writeTeacherCache, type TeacherContext } from './teacher-cache'
 import { orderSubmissions, submissionGroups, waitingText as submissionWaitingText, type ReviewView } from './review-order'
@@ -208,20 +209,23 @@ export function TeacherSpace() {
   const [unbindBusy, setUnbindBusy] = useState(false)
   const [unbindError, setUnbindError] = useState('')
   const [attempt, setAttempt] = useState(0)
+  const authGeneration = useRef(0)
 
   useEffect(() => {
+    const generation = ++authGeneration.current
     let cancelled = false
     startTeacherContext().then(value => {
-      if (cancelled) return
+      if (cancelled || generation !== authGeneration.current) return
       const changed = initialCache && (value.clientNamespace !== initialCache.context.clientNamespace
         || value.account?.key !== initialCache.context.account?.key)
       if (changed) { setCatalog(null); clearTeacherCache() }
       if (!value.account) { setCatalog(null); clearTeacherCache() }
       setError(''); setContext(value)
     }).catch(reason => {
-      if (cancelled) return
+      if (cancelled || generation !== authGeneration.current) return
       // A failed context check invalidates the painted cache; it must not keep
       // showing a previous account's workspace behind an error.
+      authGeneration.current += 1
       clearTeacherCache(); setContext(null); setCatalog(null)
       setError(reason instanceof Error ? reason.message : '教学空间暂时无法连接。')
     })
@@ -230,10 +234,11 @@ export function TeacherSpace() {
 
   useEffect(() => {
     if (!context?.account?.key) return
+    const generation = authGeneration.current
     let cancelled = false
     loadTeacherCatalog(context.clientNamespace, context.account.key)
       .then(value => {
-        if (cancelled) return
+        if (cancelled || generation !== authGeneration.current) return
         setCatalog(value)
         if (value.available) writeTeacherCache(context, value)
         else clearTeacherCache()
@@ -276,30 +281,39 @@ export function TeacherSpace() {
     }
   }
 
-  const retry = () => { clearTeacherCache(); setError(''); setContext(null); setCatalog(null); setAttempt(value => value + 1) }
+  const retry = () => {
+    authGeneration.current += 1
+    clearTeacherCache(); resetTeacherContext(); setError(''); setContext(null); setCatalog(null)
+    setAttempt(value => value + 1)
+  }
   const entryRoute = { view, courseId }
   const errorContent = <div className="content teacher-page">
     <div role="alert" className="t-inline-error"><p>{error}</p><button type="button" className="outline" onClick={retry}>重试</button></div>
   </div>
-  const content = !context
-    ? (error ? errorContent : <TeacherEntrySkeleton route={entryRoute} />)
-    : !context.account
-      ? <TeacherEntrySkeleton label="正在返回学生端" route={entryRoute} />
-      : !catalog
-        ? (error ? errorContent : <div role="status" aria-label="正在打开教学空间"><TeacherContentSkeleton route={entryRoute} /></div>)
-        : !catalog.available
-          ? <TeacherEntrySkeleton label="正在返回学生端" route={entryRoute} />
-          : <TeacherWorkspace catalog={catalog} cohort={cohort} view={view} courseId={courseId} courseTab={courseTab} courseTaskId={courseTaskId}
-            agentSubject={agentSubject} readOnly={context.readOnly} onPublished={(courseId, task) => setCatalog(current => {
-              if (!current) return current
-              const next = { ...current, courses: current.courses.map(course => course.courseId !== courseId ? course : { ...course,
-                tasks: [task, ...course.tasks.filter(item => item.taskId !== task.taskId)] }) }
-              writeTeacherCache(context, next)
-              return next
-            })} selection={selection} onOpenModelSettings={() => { preloadPersonalModelSettings(); setSettingsTab('models'); setSettingsOpen(true) }}
-            onView={next => { setView(next); if (next === 'overview') setCourseId(null); setCourseTaskId(null) }}
-            onCourse={(id, tab = 'agent', taskId = null) => { setCourseId(id); setCourseTab(tab); setCourseTaskId(taskId); setView('workbench') }}
-            onBackToCourses={() => { setCourseId(null); setCourseTaskId(null) }} />
+  // 首帧骨架走 300/500 闸门：缓存或快请求直接出内容，慢请求才出现骨架。
+  const entryLoading = !error && (!context || !context.account || !catalog || catalog.available === false)
+  const showEntrySkeleton = useDelayedFlag(entryLoading)
+  // 外壳是页面结构，不是加载态：首帧就画出来，只有内容区走 300/500 闸门。
+  const entrySkeleton = <TeacherEntrySkeleton route={entryRoute}
+    label={!context || (context.account && catalog?.available !== false) ? '正在打开教学空间' : '正在返回学生端'}
+    content={showEntrySkeleton ? <TeacherContentSkeleton route={entryRoute} /> : null} />
+  const content = entryLoading
+    ? entrySkeleton
+    : error ? errorContent
+      : context && context.account && catalog && catalog.available
+        ? <TeacherWorkspace catalog={catalog} cohort={cohort} view={view} courseId={courseId} courseTab={courseTab} courseTaskId={courseTaskId}
+              agentSubject={agentSubject} readOnly={context.readOnly} onPublished={(courseId, task) => setCatalog(current => {
+                if (!current) return current
+                const next = { ...current, courses: current.courses.map(course => course.courseId !== courseId ? course : { ...course,
+                  tasks: [task, ...course.tasks.filter(item => item.taskId !== task.taskId)] }) }
+                writeTeacherCache(context, next)
+                return next
+              })} selection={selection} onOpenModelSettings={() => { preloadPersonalModelSettings(); setSettingsTab('models'); setSettingsOpen(true) }}
+              onView={next => { setView(next); if (next === 'overview') setCourseId(null); setCourseTaskId(null) }}
+              onCourse={(id, tab = 'agent', taskId = null) => { setCourseId(id); setCourseTab(tab); setCourseTaskId(taskId); setView('workbench') }}
+              onBackToCourses={() => { setCourseId(null); setCourseTaskId(null) }} />
+        : errorContent
+
   // 身份一到就挂正式外壳；目录还在路上时只替换内容区，避免整个品牌行和侧栏再挂载一次。
   const showShell = Boolean(context?.account) && catalog?.available !== false
 
@@ -665,6 +679,7 @@ function CourseWorkspace({ course, courses, cohort, agentSubject, readOnly, onPu
   const [taskScope, setTaskScope] = useState<string | null>(initialTaskId ?? null)
   const [designOpenId, setDesignOpenId] = useState<string | null>(initialTab === 'design' ? initialTaskId ?? null : null)
   const [submissions, setSubmissions] = useState<TeacherSubmission[]>(() => cohort.submissions.filter(item => item.courseId === course.courseId))
+  const [libraryRevision, setLibraryRevision] = useState(0)
   const [designVisited, setDesignVisited] = useState(initialTab === 'design')
   useEffect(() => { if (tab === 'design') setDesignVisited(true) }, [tab])
   // 课程一打开就预热「任务设计」列表；切页签时命中缓存直接出内容，失败静默留给页签自己报错。
@@ -785,396 +800,12 @@ function CourseWorkspace({ course, courses, cohort, agentSubject, readOnly, onPu
       onChange={next => setSubmissions(current => current.map(item => item.submissionId === next.submissionId ? next : item))} /></div>}
     {(tab === 'design' || designVisited) && <div hidden={tab !== 'design'} id="t-panel-design" role="tabpanel" aria-labelledby="t-tab-design">
       {agentSubject ? <TaskDesignPane course={course} subject={agentSubject} readOnly={readOnly} openId={designOpenId} onOpen={setDesignOpenId}
-        onPublished={onPublished} onDiscuss={seed => { setAgentSeed(seed); setTab('agent') }} />
+        onSaved={() => setLibraryRevision(n => n + 1)} onPublished={onPublished} onDiscuss={seed => { setAgentSeed(seed); setTab('agent') }} />
         : <p role="alert" className="t-loading">无法确认当前学校账号，请重新连接学校。</p>}
     </div>}
     {tab === 'library' && <div id="t-panel-library" role="tabpanel" aria-labelledby="t-tab-library">
-      {agentSubject ? <LibraryPane course={course} namespace={agentSubject.namespace} spaceKey={agentSubject.spaceKey} />
+      {agentSubject ? <LibraryPane key={JSON.stringify([agentSubject, course.courseId])} course={course} subject={agentSubject} revision={libraryRevision} readOnly={!!readOnly} />
         : <p role="alert" className="t-loading">无法确认当前学校账号，请重新连接学校。</p>}
-    </div>}
-  </div>
-}
-
-const MATERIAL_TYPE_LABELS: [RegExp, string][] = [
-  [/pdf/, 'PDF'], [/markdown/, 'Markdown'], [/presentation|powerpoint/, '演示文稿'],
-  [/spreadsheet|csv|excel/, '表格'], [/zip|compressed/, '压缩包'],
-  [/^image\//, '图片'], [/^video\//, '视频'], [/^audio\//, '音频'], [/^text\//, '文本'],
-]
-
-function materialTypeText(mediaType: string) {
-  const normalized = mediaType.toLowerCase()
-  return MATERIAL_TYPE_LABELS.find(([pattern]) => pattern.test(normalized))?.[1] ?? (mediaType || '文件')
-}
-
-function materialSizeText(byteLength: number) {
-  if (!byteLength) return '大小未知'
-  if (byteLength < 1024) return `${byteLength} B`
-  if (byteLength < 1024 * 1024) return `${(byteLength / 1024).toFixed(1)} KB`
-  return `${(byteLength / 1024 / 1024).toFixed(1)} MB`
-}
-
-function materialFileName(title: string, mediaType: string) {
-  if (/\.\w{1,8}$/.test(title)) return title
-  const normalized = mediaType.toLowerCase()
-  const extension = normalized.includes('pdf') ? '.pdf' : normalized.includes('markdown') ? '.md'
-    : normalized.includes('presentation') ? '.pptx' : normalized.includes('spreadsheet') ? '.xlsx'
-      : normalized.includes('zip') ? '.zip' : normalized.startsWith('image/') ? '.png'
-        : normalized.startsWith('video/') ? '.mp4' : normalized.startsWith('audio/') ? '.mp3'
-          : normalized.startsWith('text/') ? '.txt' : ''
-  return title + extension
-}
-
-function materialIcon(mediaType: string) {
-  const normalized = mediaType.toLowerCase()
-  if (normalized.startsWith('image/')) return 'file-image' as const
-  if (normalized.startsWith('video/')) return 'file-video-camera' as const
-  if (/presentation|powerpoint/.test(normalized)) return 'file-presentation' as const
-  return 'file-text' as const
-}
-
-/** 资料库里的本机行：与本机拖入的文件共存，刷新后仍只展示学校发布版本。 */
-type LibraryMaterial = CourseMaterialEntry & { local?: boolean; file?: File }
-
-const UPLOAD_GENERAL_LABEL = '课程通用材料'
-const UPLOAD_GENERAL_VALUE = '__course_general__'
-const UPLOAD_FILE_LIMIT = 50 * 1024 * 1024
-const UPLOAD_FILE_LIMIT_TEXT = '50 MB'
-
-function nextFrame(callback: () => void) {
-  return typeof window.requestAnimationFrame === 'function' ? window.requestAnimationFrame(callback) : window.setTimeout(callback, 0)
-}
-
-const FILE_MEDIA_TYPES: Record<string, string> = {
-  md: 'text/markdown', markdown: 'text/markdown', txt: 'text/plain', csv: 'text/csv', json: 'application/json',
-  pdf: 'application/pdf', ppt: 'application/vnd.ms-powerpoint',
-  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
-  zip: 'application/zip', mp4: 'video/mp4', mov: 'video/quicktime', mp3: 'audio/mpeg', wav: 'audio/wav', html: 'text/html',
-}
-
-function fileMediaType(file: File) {
-  const extension = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : ''
-  return file.type || FILE_MEDIA_TYPES[extension] || 'application/octet-stream'
-}
-
-/**
- * 资料库上传：沿用模型配置弹窗的壳与表单，只保留投放区和归属选择。
- * 第一项固定为课程通用材料（不指定任务），上传后落进课程通用组。
- */
-function LibraryUploadPanel({ open, course, destination, onDestination, onFiles, onClose, notice }: {
-  open: boolean; course: TeacherCourse; destination: string | null
-  onDestination: (value: string | null) => void; onFiles: (files: File[]) => void; onClose: () => void; notice: string
-}) {
-  const [dragging, setDragging] = useState(false)
-  const dragDepth = useRef(0)
-  const zoneRef = useRef<HTMLButtonElement>(null)
-  const fileRef = useRef<HTMLInputElement>(null)
-  const destinationOptions: SelectChoice[] = [
-    { value: UPLOAD_GENERAL_VALUE, label: UPLOAD_GENERAL_LABEL, icon: <Icon name="folder-with-files" size={16} /> },
-    ...course.tasks.map((task, index) => ({
-      value: task.taskId, label: task.title, icon: <Icon name="task-design" size={16} />,
-      ...(index === 0 ? { dividerBefore: true } : {}),
-    })),
-  ]
-
-  useEffect(() => {
-    if (open) return
-    setDragging(false)
-    dragDepth.current = 0
-  }, [open])
-
-  const resetDrag = () => {
-    dragDepth.current = 0
-    setDragging(false)
-  }
-
-  return <Dialog.Root open={open} onOpenChange={next => { if (!next) onClose() }}>
-    <Dialog.Portal>
-      <Dialog.Overlay className="overlay pc-overlay" />
-      <Dialog.Content id="t-library-upload-panel" className="st-dialog t-upload-dialog" aria-describedby="t-upload-note"
-        onOpenAutoFocus={event => { event.preventDefault(); zoneRef.current?.focus({ preventScroll: true }) }}
-        onEscapeKeyDown={event => {
-          // 归属下拉自己处理 Esc；Radix 只在最外层关闭弹窗。
-          if (document.querySelector('.ui-select-popup:not([data-closed])')) event.preventDefault()
-        }}
-        onDragOver={event => { event.preventDefault() }}
-        onDrop={event => { event.preventDefault() }}>
-        <div className="st-dialog-head">
-          <Dialog.Title className="st-dialog-title">上传资料</Dialog.Title>
-          <Dialog.Close asChild>
-            <button type="button" className="pc-x" aria-label="关闭上传面板"><Icon name="close" size={18} /></button>
-          </Dialog.Close>
-        </div>
-        <div className="st-dialog-body t-upload-dialog-body">
-          <button ref={zoneRef} type="button" className={'t-upload-zone' + (dragging ? ' is-dragging' : '')}
-            aria-label="选择要上传的文件" aria-describedby="t-upload-zone-hint"
-            onClick={() => fileRef.current?.click()}
-            onDragEnter={event => {
-              if (!event.dataTransfer.types.includes('Files')) return
-              event.preventDefault(); dragDepth.current += 1; setDragging(true)
-            }}
-            onDragOver={event => {
-              if (!event.dataTransfer.types.includes('Files')) return
-              event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; if (!dragging) setDragging(true)
-            }}
-            onDragLeave={event => {
-              event.preventDefault()
-              dragDepth.current = Math.max(0, dragDepth.current - 1)
-              if (!dragDepth.current) setDragging(false)
-            }}
-            onDrop={event => {
-              event.preventDefault()
-              event.stopPropagation()
-              resetDrag()
-              const files = Array.from(event.dataTransfer.files)
-              if (files.length) onFiles(files)
-            }}>
-            <span className="t-upload-zone-icon" aria-hidden="true"><Icon name="upload-minimalistic" size={24} /></span>
-            <span className="t-upload-zone-title">{dragging ? '松开即可加入资料库' : '拖入文件，或点击选择'}</span>
-            <span className="t-upload-zone-hint" id="t-upload-zone-hint">单个文件不超过 {UPLOAD_FILE_LIMIT_TEXT}</span>
-          </button>
-          <input ref={fileRef} className="t-upload-input" type="file" multiple tabIndex={-1} hidden aria-hidden="true"
-            onChange={event => {
-              const files = Array.from(event.currentTarget.files ?? [])
-              event.currentTarget.value = ''
-              if (files.length) {
-                onFiles(files)
-                zoneRef.current?.focus({ preventScroll: true })
-              }
-            }} />
-          <Field label="归属任务">
-            <SelectField label="归属任务" value={destination ?? UPLOAD_GENERAL_VALUE} options={destinationOptions}
-              onChange={value => onDestination(value === UPLOAD_GENERAL_VALUE ? null : value)} />
-          </Field>
-          <p className="t-upload-status" role="status" aria-live="polite">
-            {notice && <><Icon name="check-circle" size={14} /><span>{notice}</span></>}
-          </p>
-        </div>
-        <div className="st-dialog-foot t-upload-dialog-foot">
-          <p className="t-upload-note" id="t-upload-note"><Icon name="info-circle" size={13} /><span>上传仅加入本机预览，不会同步到学校。</span></p>
-          <Dialog.Close asChild><button type="button" className="primary">完成</button></Dialog.Close>
-        </div>
-      </Dialog.Content>
-    </Dialog.Portal>
-  </Dialog.Root>
-}
-
-/** 课程资料库：学校发布版本的只读资料，叠加本机预览中拖入的文件。 */
-function LibraryPane({ course, namespace, spaceKey }: { course: TeacherCourse; namespace: string; spaceKey: string }) {
-  const [entries, setEntries] = useState<CourseMaterialEntry[] | null>(null)
-  const [localEntries, setLocalEntries] = useState<LibraryMaterial[]>([])
-  const [error, setError] = useState('')
-  const [attempt, setAttempt] = useState(0)
-  const [busyId, setBusyId] = useState<string | null>(null)
-  const [taskFilter, setTaskFilter] = useState<string | null>(null)
-  const [query, setQuery] = useState('')
-  const [recentTasks, setRecentTasks] = useState<string[]>(() => readRecentTasks(course))
-  const [uploadOpen, setUploadOpen] = useState(false)
-  const [destination, setDestination] = useState<string | null>(null)
-  const [uploadNotice, setUploadNotice] = useState('')
-  const uploadTrigger = useRef<HTMLButtonElement | null>(null)
-  const toolbarUpload = useRef<HTMLButtonElement>(null)
-  const searchInput = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    let cancelled = false
-    let inFlight = false
-    const pull = async (initial: boolean) => {
-      if (inFlight) return
-      inFlight = true
-      if (initial) { setEntries(null); setError('') }
-      try {
-        const value = await loadCourseMaterials(namespace, spaceKey, course)
-        if (!cancelled) { setEntries(value); setError('') }
-      } catch (reason) {
-        if (!cancelled && initial) setError(reason instanceof Error ? reason.message : '课程资料暂时无法读取。')
-      } finally { inFlight = false }
-    }
-    void pull(true)
-    // 资料随发布版本变化，页面不在时不必轮询；回到前台或窗口重新聚焦时立即对齐。
-    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void pull(false) }, 60_000)
-    const onForeground = () => { if (document.visibilityState === 'visible') void pull(false) }
-    window.addEventListener('focus', onForeground)
-    document.addEventListener('visibilitychange', onForeground)
-    return () => {
-      cancelled = true; window.clearInterval(timer)
-      window.removeEventListener('focus', onForeground)
-      document.removeEventListener('visibilitychange', onForeground)
-    }
-  }, [course, namespace, spaceKey, attempt])
-  useEffect(() => {
-    if (!uploadOpen) return
-    // 弹窗打开时拦住页面级投放，避免文件被浏览器当作导航目标。
-    const pageDrop = (event: DragEvent) => {
-      if (event.dataTransfer?.types.includes('Files')) event.preventDefault()
-    }
-    document.addEventListener('dragover', pageDrop)
-    document.addEventListener('drop', pageDrop)
-    return () => {
-      document.removeEventListener('dragover', pageDrop)
-      document.removeEventListener('drop', pageDrop)
-    }
-  }, [uploadOpen])
-  const allEntries = useMemo<LibraryMaterial[]>(() => [...localEntries, ...(entries ?? [])], [localEntries, entries])
-  const groups = useMemo(() => {
-    const grouped = new Map<string, { taskId: string; taskTitle: string; publishedAt: string; items: LibraryMaterial[] }>()
-    for (const entry of allEntries) {
-      const group = grouped.get(entry.taskId) ?? { taskId: entry.taskId, taskTitle: entry.taskTitle, publishedAt: entry.publishedAt, items: [] }
-      group.items.push(entry)
-      if ((entry.publishedAt ?? '') > (group.publishedAt ?? '')) group.publishedAt = entry.publishedAt
-      grouped.set(entry.taskId, group)
-    }
-    return [...grouped.values()].sort((a, b) => (b.publishedAt ?? '').localeCompare(a.publishedAt ?? ''))
-  }, [allEntries])
-  const normalizedQuery = query.trim().toLocaleLowerCase()
-  const visibleEntries = allEntries.filter(entry => (!taskFilter || entry.taskId === taskFilter)
-    && (!normalizedQuery || `${entry.title} ${materialTypeText(entry.mediaType)}`.toLocaleLowerCase().includes(normalizedQuery)))
-  const showTaskContext = !taskFilter && groups.length > 1
-  const chooseTask = (id: string | null) => {
-    setTaskFilter(id)
-    if (!id || recentTasks.includes(id)) return
-    const next = [id, ...recentTasks].slice(0, 3)
-    setRecentTasks(next)
-    rememberTask(course.courseId, next)
-  }
-  const loading = entries === null && !error
-  const openUpload = (event?: MouseEvent<HTMLButtonElement>) => {
-    uploadTrigger.current = event?.currentTarget ?? null
-    setDestination(taskFilter)
-    setUploadNotice('')
-    setUploadOpen(true)
-  }
-  const closeUpload = () => {
-    setUploadOpen(false)
-    const trigger = uploadTrigger.current?.isConnected ? uploadTrigger.current : toolbarUpload.current
-    nextFrame(() => trigger?.focus({ preventScroll: true }))
-  }
-  const uploadFiles = (files: File[]) => {
-    setUploadNotice('')
-    const target = destination ? course.tasks.find(task => task.taskId === destination) ?? null : null
-    const taskId = target?.taskId ?? ''
-    const taskTitle = target?.title ?? UPLOAD_GENERAL_LABEL
-    const accepted: LibraryMaterial[] = []
-    let oversized = 0
-    let empty = 0
-    files.forEach((file, index) => {
-      if (!file.size) { empty += 1; return }
-      if (file.size > UPLOAD_FILE_LIMIT) { oversized += 1; return }
-      accepted.push({ materialId: `local-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 7)}`,
-        title: file.name, mediaType: fileMediaType(file), byteLength: file.size, taskId, taskTitle,
-        releaseId: 'local-preview', publishedAt: new Date().toISOString(), local: true, file })
-    })
-    if (oversized || empty) {
-      const reasons = [oversized ? `${oversized} 份超过 ${UPLOAD_FILE_LIMIT_TEXT}` : '',
-        empty ? `${empty} 份为空文件` : ''].filter(Boolean)
-      toast.error(`未加入：${reasons.join('，')}。`)
-    }
-    if (!accepted.length) return
-    setLocalEntries(current => [...accepted, ...current])
-    if (taskId) chooseTask(taskId)
-    else setTaskFilter(null)
-    setQuery('')
-    setUploadNotice(`已加入「${taskTitle}」· ${accepted.length} 份资料`)
-  }
-  const download = async (entry: LibraryMaterial) => {
-    if (busyId) return
-    if (entry.local && entry.file) {
-      const url = URL.createObjectURL(entry.file)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = entry.title
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      setTimeout(() => URL.revokeObjectURL(url), 0)
-      return
-    }
-    setBusyId(entry.materialId)
-    try {
-      const data = await readCourseMaterial(course.courseId, entry, namespace, spaceKey)
-      const buffer = new ArrayBuffer(data.bytes.byteLength)
-      new Uint8Array(buffer).set(data.bytes)
-      const url = URL.createObjectURL(new Blob([buffer], { type: data.mediaType || 'application/octet-stream' }))
-      const link = document.createElement('a')
-      link.href = url
-      link.download = materialFileName(data.title, data.mediaType)
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      setTimeout(() => URL.revokeObjectURL(url), 0)
-    } catch (reason) {
-      toast.error(reason instanceof Error ? reason.message : '资料暂时无法读取。')
-    } finally { setBusyId(null) }
-  }
-  const clearEmptyFilters = () => {
-    if (normalizedQuery) {
-      setQuery('')
-      nextFrame(() => searchInput.current?.focus({ preventScroll: true }))
-    }
-    if (taskFilter) setTaskFilter(null)
-  }
-  const emptyFilterLabel = normalizedQuery && taskFilter ? '清除筛选' : normalizedQuery ? '清空搜索' : '查看全部资料'
-  return <div className="t-library" aria-busy={loading || undefined}>
-    <div className="t-library-toolbar">
-      <div className="t-library-scope">
-        <TaskScopeBar tasks={course.tasks} recents={recentTasks} value={taskFilter} onSelect={chooseTask} />
-      </div>
-      <div className="t-library-tools">
-        <div className="t-list-search">
-          <Icon name="minimalistic-magnifier" size={15} />
-          <input ref={searchInput} aria-label="搜索资料" placeholder="搜索资料" value={query}
-            onChange={event => setQuery(event.target.value)} />
-          {query && <button type="button" aria-label="清空资料搜索"
-            onClick={() => { setQuery(''); searchInput.current?.focus() }}><Icon name="close" size={13} /></button>}
-        </div>
-        <Button ref={toolbarUpload} type="button" variant="primary" className="t-library-upload-button"
-          aria-haspopup="dialog" aria-expanded={uploadOpen}
-          aria-controls={uploadOpen ? 't-library-upload-panel' : undefined} onClick={openUpload}>
-          <Icon name="upload-minimalistic" size={15} />上传资料
-        </Button>
-        <LibraryUploadPanel open={uploadOpen} course={course} destination={destination}
-          onDestination={value => { setDestination(value); setUploadNotice('') }} onFiles={uploadFiles}
-          onClose={closeUpload} notice={uploadNotice} />
-      </div>
-    </div>
-    {loading && <p role="status" className="t-library-notice">正在读取课程资料…</p>}
-    {error && <div role="alert" className="t-library-error">
-      <p>{error}</p>
-      <Button type="button" variant="outline" onClick={() => setAttempt(value => value + 1)}>重试</Button>
-    </div>}
-    {!loading && !error && allEntries.length === 0 && <div className="t-library-empty">
-      <span className="t-library-empty-icon" aria-hidden="true"><Icon name="folder-with-files" size={22} /></span>
-      <strong>这门课程还没有资料</strong>
-      <p>上传第一份资料，或等任务发布后随版本固定的资料出现在这里。</p>
-      <Button type="button" variant="outline" onClick={openUpload}
-        aria-haspopup="dialog" aria-expanded={uploadOpen}
-        aria-controls={uploadOpen ? 't-library-upload-panel' : undefined}>
-        <Icon name="upload-minimalistic" size={15} />上传资料
-      </Button>
-    </div>}
-    {allEntries.length > 0 && !visibleEntries.length && <div className="t-library-empty">
-      <span className="t-library-empty-icon" aria-hidden="true"><Icon name={normalizedQuery ? 'folder-search' : 'folder-with-files'} size={22} /></span>
-      <strong>{normalizedQuery ? '没有匹配的资料' : '这个任务还没有资料'}</strong>
-      <p>{normalizedQuery ? `没有找到与“${query.trim()}”相关的资料。` : '换一个任务，或查看全部资料。'}</p>
-      <Button type="button" variant="outline" onClick={clearEmptyFilters}>{emptyFilterLabel}</Button>
-    </div>}
-    {visibleEntries.length > 0 && <div className="t-library-list">
-      {visibleEntries.map(entry => <button key={entry.materialId} type="button" className="t-library-row"
-        aria-label={`下载资料：${entry.title}`} disabled={!!busyId} onClick={() => { void download(entry) }}>
-        <span className="t-library-row-icon" aria-hidden="true"><Icon name={materialIcon(entry.mediaType)} size={18} /></span>
-        <span className="t-library-row-main">
-          <strong>{entry.title}</strong>
-          <small>
-            {entry.local && <span className="t-library-row-local" title="仅在本机预览中显示">本机</span>}
-            {materialTypeText(entry.mediaType)} · {materialSizeText(entry.byteLength)}
-            {showTaskContext && entry.taskTitle && <><span className="t-library-row-sep">·</span><span className="t-library-row-task">{entry.taskTitle}</span></>}
-          </small>
-        </span>
-        <span className="t-library-row-action" aria-hidden="true">
-          {busyId === entry.materialId ? <small>读取中…</small> : <Icon name="download-minimalistic" size={16} />}
-        </span>
-      </button>)}
     </div>}
   </div>
 }
@@ -1735,7 +1366,7 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
                   <span className="t-revision-check-box" aria-hidden="true">{revisionChecked && <Icon name="check" size={12} />}</span>
                   <span>允许修订</span>
                 </label>
-                <span className="t-feedback-tip" tabIndex={0} aria-label={revisionHelp} data-tip={revisionHelp}>
+                <span className="t-tip" tabIndex={0} aria-label={revisionHelp} data-tip={revisionHelp}>
                   <Icon name="info-circle" size={16} />
                 </span>
               </div>
@@ -1767,114 +1398,6 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
     </section>}
   </div>
 }
-
-const TASK_RECENTS_KEY = 'xj.teacher-task-recents.v1'
-const recentTasksKey = (courseId: string) => `${TASK_RECENTS_KEY}:${courseId}`
-function readRecentTasks(course: TeacherCourse) {
-  let stored: unknown = []
-  try { stored = JSON.parse(window.localStorage.getItem(recentTasksKey(course.courseId)) ?? '[]') } catch { stored = [] }
-  const known = course.tasks.map(task => task.taskId)
-  const recent = Array.isArray(stored) ? stored.filter((id): id is string => typeof id === 'string' && known.includes(id)) : []
-  const unique = [...new Set(recent)]
-  for (const id of known) {
-    if (unique.length >= 3) break
-    if (!unique.includes(id)) unique.push(id)
-  }
-  return unique.slice(0, 3)
-}
-function rememberTask(courseId: string, ids: string[]) {
-  try { window.localStorage.setItem(recentTasksKey(courseId), JSON.stringify(ids)) } catch { /* private mode can reject writes */ }
-}
-
-function TaskFilterTab({ task, active, onSelect }: { task: TeacherTask; active: boolean; onSelect(): void }) {
-  const label = useRef<HTMLSpanElement>(null)
-  const [truncated, setTruncated] = useState(false)
-  useLayoutEffect(() => {
-    const node = label.current
-    if (!node) return
-    const measure = () => setTruncated(node.scrollWidth > node.clientWidth + 1)
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [task.title])
-  return <button type="button" className={'t-task-filter-tab' + (active ? ' on' : '')} aria-pressed={active}
-    data-task-title={truncated ? task.title : undefined} onClick={onSelect}>
-    <span ref={label} className="t-task-filter-label">{task.title}</span>
-  </button>
-}
-
-/** Three recent task shortcuts plus a menu that can reach every task. */
-function TaskScopeBar({ tasks, recents, value, onSelect }: {
-  tasks: TeacherTask[]; recents: string[]; value: string | null; onSelect: (id: string | null) => void
-}) {  const [open, setOpen] = useState(false)
-  const more = useRef<HTMLDivElement>(null)
-  const trigger = useRef<HTMLButtonElement>(null)
-  const menu = useRef<HTMLDivElement>(null)
-  const quick = recents.flatMap(id => tasks.filter(task => task.taskId === id))
-  const remaining = tasks.filter(task => !recents.includes(task.taskId))
-  useEffect(() => {
-    if (!open) return
-    const first = menu.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')
-    if (first) first.focus({ preventScroll: true })
-    else menu.current?.focus({ preventScroll: true })
-    const outside = (event: PointerEvent) => { if (!more.current?.contains(event.target as Node)) setOpen(false) }
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.stopPropagation()
-      setOpen(false)
-      trigger.current?.focus({ preventScroll: true })
-    }
-    document.addEventListener('pointerdown', outside)
-    document.addEventListener('keydown', escape)
-    return () => {
-      document.removeEventListener('pointerdown', outside)
-      document.removeEventListener('keydown', escape)
-    }
-  }, [open])
-  const choose = (id: string) => {
-    setOpen(false)
-    onSelect(id)
-    trigger.current?.focus({ preventScroll: true })
-  }
-  const showMore = tasks.length > 3
-  return <div className="t-task-scope">
-    <div className="t-task-scope-pills" role="group" aria-label="按任务筛选资料">
-      <button type="button" className={'t-task-filter-all' + (value === null ? ' on' : '')} aria-pressed={value === null}
-        onClick={() => onSelect(null)}>全部</button>
-      {quick.map(task => <TaskFilterTab key={task.taskId} task={task} active={value === task.taskId}
-        onSelect={() => onSelect(task.taskId)} />)}
-      {showMore && <div className="t-task-more" ref={more}>
-        <button ref={trigger} type="button" className={'t-task-more-trigger' + (open ? ' open' : '')}
-          disabled={!tasks.length} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? 't-task-scope-more' : undefined}
-          onClick={() => setOpen(current => !current)}>
-          <span>更多</span><Icon name="alt-arrow-down" size={14} />
-        </button>
-        <div id="t-task-scope-more" ref={menu} className={'t-task-more-menu' + (open ? ' on' : '')} role="menu" aria-label="更多任务"
-          tabIndex={-1} inert={!open} onKeyDown={event => {
-            if (event.key === 'Tab') { setOpen(false); return }
-            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return
-            event.preventDefault()
-            const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
-            const index = items.indexOf(document.activeElement as HTMLButtonElement)
-            const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
-              : index < 0 ? (event.key === 'ArrowDown' ? 0 : items.length - 1)
-                : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
-            items[next]?.focus()
-          }}>
-          {remaining.length ? remaining.map(task => <button key={task.taskId} type="button" role="menuitemradio" aria-checked={false}
-            className="t-task-more-item" onClick={() => choose(task.taskId)}>
-            <span className="t-task-more-label">{task.title}</span>
-          </button>) : <button type="button" role="menuitemradio" aria-checked={false} disabled className="t-task-more-item">
-            <span className="t-task-more-label">没有更多任务</span>
-          </button>}
-        </div>
-      </div>}
-    </div>
-  </div>
-}
-
 
 function courseName(courses: TeacherCourse[], id: string) {
   return courses.find(course => course.courseId === id)?.name ?? '课程'
@@ -1943,7 +1466,7 @@ function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, 
         onRebind={() => { setError(''); setMode('replace') }}
         onDisconnect={() => { setError(''); setMode('disconnect') }} />}
       modelSettings={settingsIdentity ? <SettingsFailureBoundary key={context.clientNamespace + settingsKey + settingsIdentity.principalId} onBack={onClose}><Suspense
-        fallback={<SettingsSkeleton variant={tab === 'models' ? 'models' : 'skills'} />}><PersonalModelSettings identity={settingsIdentity}
+        fallback={<DelayedSkeleton label="正在读取个人设置"><SettingsSkeleton variant={tab === 'models' ? 'models' : 'skills'} /></DelayedSkeleton>}><PersonalModelSettings identity={settingsIdentity}
         spaceKey={settingsKey} namespace={context.clientNamespace} selection={selection} readOnly={context.readOnly} cache={cache} teacher />
       </Suspense></SettingsFailureBoundary> : null} />
     <ConfirmationDialog open={!!mode} title={mode === 'replace' ? '换绑学校？' : '断开学校连接？'}

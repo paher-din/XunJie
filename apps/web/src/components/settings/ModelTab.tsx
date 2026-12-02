@@ -7,6 +7,7 @@ import type { ModelTestRun } from './useModelConfigurationTests'
 import { captureModelSettingsOrder, inIdOrder, type ModelSettingsOrder } from './modelOrdering'
 import { useSupplierChecks, type TestSupplierConnection } from './useSupplierChecks'
 import { SettingsSkeleton } from './SettingsSkeleton'
+import { DelayedSkeleton } from '../SkeletonGate'
 
 type SchoolModel = { kind: 'school'; connection: ModelConnection; policy: ModelCheckPolicy }
 type ModelTestState = { disabled: boolean; reason: string }
@@ -52,7 +53,7 @@ export function ModelTab({ providers, order, schoolModels = [], onSchoolCheck, a
     <div className="st-section" aria-busy={loading || retrying || undefined}>
       <div className="product-model-settings-stack">
       {readOnly && <SettingsStatus tone="neutral" title="当前学习空间为只读" />}
-      {loading && !hasConfiguration && <SettingsSkeleton variant="models" label="正在读取模型配置" />}
+      {loading && !hasConfiguration && <DelayedSkeleton label="正在读取模型配置"><SettingsSkeleton variant="models" label="正在读取模型配置" /></DelayedSkeleton>}
       {recoveryError && <SettingsStatus tone="error"
         title={hasConfiguration ? '模型配置可能不是最新' : '模型配置暂时无法读取'}
         description={recoveryError}

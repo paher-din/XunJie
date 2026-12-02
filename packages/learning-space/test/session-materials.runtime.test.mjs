@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { createFileBackend, openStorage, provisionStorage, StorageError } from '@xunjie/storage';
 import { nativeFixture } from '../../storage/test/native-fixture.mjs';
 import { createLearningData, learningMigrations } from '../dist/learning-data/index.js';
-import { agentSessionMigration, createAgentSessions } from '../dist/learning-data/agent-sessions.js';
-import { createSessionMaterials, sessionMaterialMigration } from '../dist/learning-data/session-materials.js';
+import { createAgentSessions } from '../dist/learning-data/agent-sessions.js';
+import { createSessionMaterials } from '../dist/learning-data/session-materials.js';
 import { createPersonalMaterials } from '../dist/learning-data/personal-materials.js';
 import { createPdfMaterials } from '../dist/learning-data/pdf-materials.js';
 import { fixedPdf } from '../../../apps/server/tests/fixtures/pdf-material.mjs';
@@ -15,7 +15,7 @@ const save = (text, extra = {}) => ({ requestId: randomUUID(), materialId: rando
 async function fixture(t, actorOverride) {
   const pg = await nativeFixture(), handles = [];
   t.after(async () => { try { for (const storage of handles.reverse()) await storage.close(); } finally { await pg.close(); } });
-  const migrations = [...learningMigrations.filter(m => m.version < 31), agentSessionMigration, sessionMaterialMigration];
+  const migrations = learningMigrations;
   const owner = { environmentId: randomUUID(), serviceId: randomUUID() };
   const binding = await provisionStorage({ admin: pg.admin, owner, password: randomUUID(), migrations });
   const backend = createFileBackend({ id: 'files', root: pg.root + '/objects' });
@@ -197,11 +197,11 @@ test('a separate workspace data owner adopts from trusted source ports and retai
   await importer.validate(); await source.materials.validate();
 });
 
-test('migration 32 preserves existing workspace originals, fixed readings and request fingerprints', { timeout: 60000 }, async t => {
+test('upgrading a pre-session database preserves existing workspace originals, fixed readings and request fingerprints', { timeout: 60000 }, async t => {
   const pg = await nativeFixture(), handles = [];
   t.after(async () => { try { for (const handle of handles.reverse()) await handle.close(); } finally { await pg.close(); } });
-  const previous = [...learningMigrations.filter(m => m.version < 31), agentSessionMigration];
-  const migrations = [...previous, sessionMaterialMigration];
+  const previous = learningMigrations.filter(m => m.version < 32);
+  const migrations = learningMigrations;
   const options = { admin: pg.admin, owner: { environmentId: randomUUID(), serviceId: randomUUID() }, password: randomUUID() };
   const binding = await provisionStorage({ ...options, migrations: previous });
   const backend = createFileBackend({ id: 'files', root: pg.root + '/objects' });
@@ -212,7 +212,19 @@ test('migration 32 preserves existing workspace originals, fixed readings and re
   const personal = createPersonalMaterials(old, before.open), pdf = createPdfMaterials(old, before.open), input = save('升级前的原始笔记');
   const text = await personal.receive(actor, workspace.activityId, input);
   const pdfInput = { requestId: randomUUID(), documentId: randomUUID(), name: 'old.pdf', dataBase64: fixedPdf().toString('base64') };
-  const doc = await pdf.upload(actor, workspace.activityId, pdfInput);
+  // Use the historical document-id layout and receipt, independently of the current writer.
+  const bytes = fixedPdf(), { activityId } = workspace;
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const fingerprint = createHash('sha256').update(JSON.stringify({ activityId, ...pdfInput, dataBase64: sha256 })).digest('hex');
+  const doc = { documentId: pdfInput.documentId, requestId: pdfInput.requestId, name: pdfInput.name, activityId,
+    sha256, byteLength: bytes.length, state: 'ready', pageCount: 2, pageLabels: ['Cover', '7'] };
+  await old.stageResource({ uploadId: doc.documentId, scope: 'pdf-document:' + activityId, bytes, mediaType: 'application/pdf', contentVersion: 1 });
+  await old.request({ requestId: 'pdf-upload:' + pdfInput.requestId, fingerprint }, async tx => {
+    await tx.query('INSERT INTO pdf_documents(document_id,activity_id,request_id,input_digest,body) VALUES($1,$2,$3,$4,$5)',
+      [doc.documentId, activityId, doc.requestId, fingerprint, doc]);
+    await tx.reference('pdf-document:' + doc.documentId, doc.documentId);
+    return doc;
+  });
   const read = { requestId: randomUUID(), documentId: doc.documentId, pages: [2], region: null };
   const reading = await pdf.read(actor, workspace.activityId, read);
   await old.participant().closeWrites(); await old.participant().closeDispatch();

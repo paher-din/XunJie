@@ -12,6 +12,10 @@
       "types": "./dist/teacher-agent.d.ts",
       "import": "./dist/teacher-agent.js"
     },
+    "./teacher-library": {
+      "types": "./dist/teacher-library.d.ts",
+      "import": "./dist/teacher-library.js"
+    },
     "./study-copies": {
       "types": "./dist/study-copies.d.ts",
       "import": "./dist/study-copies.js"

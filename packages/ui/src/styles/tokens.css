@@ -153,6 +153,7 @@
   --shadow-control: 0 1px 3px rgba(24, 34, 57, 0.16); /* 控件自身浮起（实底按钮 / 滑杆拇指） */
   --shadow-tip: 0 4px 12px rgba(28, 36, 48, 0.1);
   --shadow-menu: 0 12px 32px rgba(28, 36, 48, 0.14);
+  --shadow-drag: 0 10px 24px rgba(24, 34, 57, 0.16), 0 2px 6px rgba(24, 34, 57, 0.06); /* 拖动中的行：跟着指针浮起，压住让位的相邻行 */
   --shadow-tray: 0 20px 56px rgba(28, 36, 48, 0.18);
   --shadow-dialog: 0 28px 90px rgba(24, 31, 45, 0.2), 0 4px 14px rgba(24, 31, 45, 0.07);
   --shadow-soft: 0 4px 14px rgba(0, 0, 0, 0.07);
@@ -307,6 +308,7 @@
   --shadow-control: 0 1px 3px rgba(0, 0, 0, 0.45);
   --shadow-tip: 0 4px 12px rgba(0, 0, 0, 0.45);
   --shadow-menu: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --shadow-drag: 0 10px 24px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35);
   --shadow-tray: 0 20px 56px rgba(0, 0, 0, 0.55);
   --shadow-dialog: 0 28px 90px rgba(0, 0, 0, 0.6), 0 4px 14px rgba(0, 0, 0, 0.4);
   --shadow-soft: 0 4px 14px rgba(0, 0, 0, 0.45);

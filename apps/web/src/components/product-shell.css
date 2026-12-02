@@ -4,9 +4,13 @@
 }
 
 /* 列表型内容页：任务设计、资料库共用同一套外框与首行间距。
-   左右即产品壳标准留白；内容列与内容框同宽，不再在框内二次居中。 */
+   工作区比常规内容页再收一档：左右 16–20，把实宽让给表单列与右侧发布准备；
+   标签栏的负边距取同一个 --list-gutter，横向上仍与主卡同宽。 */
+.content--list-workspace {
+  --list-gutter: clamp(16px, 1.5vw, 20px);
+}
 .product-shell .content.content--list-workspace {
-  padding: 28px clamp(24px, 2.4vw, 32px) 32px;
+  padding: 28px var(--list-gutter) 32px;
 }
 
 /* 双栏审阅/处理工作台：首屏直接进入对象清单，左上边距比常规内容页收一档。 */

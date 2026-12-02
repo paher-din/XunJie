@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { ShellFrame } from '@xunjie/ui/foundation'
 import './teacher-entry-skeleton.css'
 
@@ -22,8 +23,8 @@ export function readTeacherEntryRoute(search?: string): TeacherEntryRoute {
  * 教师端首屏占位：用真实外壳的形状先给出空间感，不渲染任何可读的加载文案。
  * 身份和课程目录都就绪前一直停留在这一层，避免外壳重挂载造成闪烁。
  */
-export function TeacherEntrySkeleton({ label = '正在打开教学空间', brandRole = '教师', route = overviewRoute }: {
-  label?: string; brandRole?: string; route?: TeacherEntryRoute
+export function TeacherEntrySkeleton({ label = '正在打开教学空间', brandRole = '教师', route = overviewRoute, content }: {
+  label?: string; brandRole?: string; route?: TeacherEntryRoute; content?: ReactNode
 }) {
   const routeKey = !brandRole ? 'student' : route.courseId ? 'course' : route.view
   return <div className={`teacher-entry teacher-entry--${routeKey}`} role="status" aria-label={label}>
@@ -40,15 +41,15 @@ export function TeacherEntrySkeleton({ label = '正在打开教学空间', brand
         </div>}
         rail={<></>}
         toggle={<></>}>
-        <TeacherContentSkeleton route={route} />
+        {content === undefined ? <TeacherContentSkeleton route={route} /> : content}
       </ShellFrame>
     </div>
   </div>
 }
 
 /** 学生入口共用同一套外壳形状，只是不显示教师身份。 */
-export function LearningEntrySkeleton() {
-  return <TeacherEntrySkeleton label="正在打开学习空间" brandRole="" />
+export function LearningEntrySkeleton({ content }: { content?: ReactNode } = {}) {
+  return <TeacherEntrySkeleton label="正在打开学习空间" brandRole="" content={content} />
 }
 
 /** 只给区域轮廓和文本行形状；状态语义由外层负责。 */
