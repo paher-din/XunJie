@@ -24,7 +24,7 @@ py -3.13 verify.py "$out/xunjie-ocr-win32-x64-0.1.0.json"
 
 Windows x64 本机宿主在确认学生与活动后后台准备组件。设置 → 模型 → 扫描资料文字识别可查看进度、重试，或导入与本版摘要一致的 ZIP。安装目录为当前 Windows 用户的 `%LOCALAPPDATA%\XunJie\components\ocr`，同一用户的不同窗口和项目共享安装。安装成功后断网重开可以继续使用。
 
-打包主程序时，`XUNJIE_OCR_RELEASE_URL` 指定已上线且已验证的固定 HTTPS 组件地址。Windows 打包器先用学生端的下载器从该地址实际取包，并校验安装器固定的长度与 SHA-256。校验成功后，程序才写入地址，`distribution.json` 的 `ocrComponent` 同时记录版本、地址和摘要。未指定地址时记录 `offline-import`，候选客户端支持离线包导入。开发源码运行时可指定本机回环地址验证下载与断点续传。
+Windows x64 客户端默认从项目的 GitHub Releases 下载匹配版本的组件。学校镜像可通过 `XUNJIE_OCR_RELEASE_URL` 指定提供相同 ZIP 的固定 HTTPS 地址。打包器用学生端下载器校验文件长度和 SHA-256，并把交付地址与摘要写入 `distribution.json`。构建纯离线包时可将该变量显式设为空字符串，此时清单记录 `offline-import`。开发时可用回环地址验证下载和断点续传。[下载 Windows x64 OCR 组件 0.1.0](https://github.com/paher-din/XunJie/releases/download/ocr-v0.1.0-win32-x64/xunjie-ocr-win32-x64-0.1.0.zip)
 
 ### 组件回退
 

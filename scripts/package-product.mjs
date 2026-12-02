@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { downloadArchive, validateArchive } from '../packages/product-runtime/src/ocr-component/transfer.ts';
-import { winX64OcrRelease } from '../packages/product-runtime/src/ocr-component/windows.ts';
+import { winX64OcrRelease, windowsOcrDownloadUrl } from '../packages/product-runtime/src/ocr-component/windows.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const catalogPath = join(root, 'scripts/product-resources.json');
@@ -347,7 +347,7 @@ function packagedOcrUrl(value) {
 
 /** Verify the configured origin with the student's download and integrity checks before embedding it. */
 export async function verifyPublishedOcr(value, release = winX64OcrRelease) {
-  const url = packagedOcrUrl(value);
+  const url = packagedOcrUrl(value ?? windowsOcrDownloadUrl(release));
   const pin = { version: release.version, protocolVersion: release.protocolVersion, archiveBytes: release.archiveBytes, sha256: release.sha256 };
   if (!url) return { ...pin, delivery: 'offline-import' };
   const directory = await mkdtemp(join(tmpdir(), 'xunjie-ocr-release-'));
@@ -368,7 +368,7 @@ export async function bundleApplication(app, { sourceRoot = root, entryPoints = 
   'pdf-engine-worker': 'packages/learning-space/src/pdf-engine/pdf-engine-worker.ts',
 } } = {}) {
   sourceRoot = await realpath(sourceRoot);
-  const sourceUrl = packagedOcrUrl(process.env.XUNJIE_OCR_RELEASE_URL);
+  const sourceUrl = packagedOcrUrl(windowsOcrDownloadUrl());
   const { build } = await import('esbuild');
   const result = await build({
     absWorkingDir: sourceRoot, entryPoints,
@@ -377,7 +377,7 @@ export async function bundleApplication(app, { sourceRoot = root, entryPoints = 
     legalComments: 'eof', logLevel: 'warning',
     banner: { js: "import { createRequire as __productCreateRequire } from 'node:module'; const require = __productCreateRequire(import.meta.url);" },
     define: { 'process.env.NODE_PG_FORCE_NATIVE': 'undefined',
-      'process.env.XUNJIE_OCR_RELEASE_URL': sourceUrl ? JSON.stringify(sourceUrl) : 'undefined' },
+      'process.env.XUNJIE_OCR_RELEASE_URL': JSON.stringify(sourceUrl ?? '') },
     plugins: [{
       name: 'product-production-only',
       setup(plugin) {
@@ -484,7 +484,7 @@ export async function packageProduct(options) {
   const out = resolve(options.out ?? join(root, `dist/product-${platform}${postgresVersion === catalog.postgres.version ? '' : `-pg${postgresVersion}`}`));
   // Never delete arbitrary output paths, another agent's package, or a previous candidate.
   if (await exists(out)) throw new Error(`Output already exists; choose a new --out: ${out}`);
-  const ocrComponent = platform === 'win32-x64' ? await verifyPublishedOcr(process.env.XUNJIE_OCR_RELEASE_URL) : undefined;
+  const ocrComponent = platform === 'win32-x64' ? await verifyPublishedOcr() : undefined;
   await mkdir(dirname(out), { recursive: true });
   const staging = await mkdtemp(join(dirname(out), '.product-'));
   try {

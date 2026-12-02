@@ -5,7 +5,7 @@ import { ocrInstallStatusSchema, type OcrInstallStatus } from '@xunjie/contracts
 import { acquireLock, atomicJson, exists, ownsProcess, processIdentity, readJson } from '../io.js';
 import { downloadArchive, fileSize, InstallFailure, validateArchive, writeArchive } from './transfer.js';
 import { startOcrBatch } from './reader.js';
-import { winX64OcrRelease, windowsOcrRoot, unpackOcr, testOcr } from './windows.js';
+import { winX64OcrRelease, windowsOcrDownloadUrl, windowsOcrRoot, unpackOcr, testOcr } from './windows.js';
 
 const pinSchema = z.object({ version: z.string().regex(/^\d+\.\d+\.\d+$/), sha256: z.string().regex(/^[a-f0-9]{64}$/), protocolVersion: z.literal(1) });
 type Pin = z.infer<typeof pinSchema>;
@@ -13,7 +13,7 @@ const progressSchema = z.object({ sha256: z.string(), status: ocrInstallStatusSc
 type Source = AsyncIterable<Uint8Array>;
 
 export function createOcrInstaller({
-  root = windowsOcrRoot(), release = winX64OcrRelease, url = process.env.XUNJIE_OCR_RELEASE_URL,
+  root = windowsOcrRoot(), release = winX64OcrRelease, url = windowsOcrDownloadUrl(release),
   unpack = unpackOcr, selfTest = testOcr, retryMs = 15_000,
   freeBytes = async (dir: string) => { const fs = await statfs(dir); return fs.bavail * fs.bsize; },
 } = {}) {

@@ -5,11 +5,27 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 
-export const winX64OcrRelease = {
+type WindowsOcrRelease = {
+  platform: string;
+  version: string;
+  protocolVersion: number;
+  sha256: string;
+  archiveBytes: number;
+  installedBytes: number;
+  requiredFreeBytes: number;
+  downloadUrl?: string;
+};
+
+export const winX64OcrRelease: WindowsOcrRelease = {
   platform: 'win32-x64', version: '0.1.0', protocolVersion: 1,
   sha256: '611909cbbd2bcab265a17a157baa9e4a820e56d076e51ad7d969a2246fb3a5d5',
   archiveBytes: 126920527, installedBytes: 306718467, requiredFreeBytes: 455702351,
+  downloadUrl: 'https://github.com/paher-din/XunJie/releases/download/ocr-v0.1.0-win32-x64/xunjie-ocr-win32-x64-0.1.0.zip',
 };
+
+export function windowsOcrDownloadUrl(release = winX64OcrRelease) {
+  return process.env.XUNJIE_OCR_RELEASE_URL ?? release.downloadUrl;
+}
 
 export function windowsOcrRoot() {
   return join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'XunJie', 'components', 'ocr');

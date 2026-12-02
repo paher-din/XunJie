@@ -32,7 +32,15 @@ test('Windows packaging verifies the bytes students download before recording th
   await assert.rejects(packaging.verifyPublishedOcr('http://cdn.example.test/component.zip', pin), /stable HTTPS/);
   assert.equal(get.mock.callCount(), 0);
   const url = 'https://cdn.example.test/component.zip';
-  assert.deepEqual(await packaging.verifyPublishedOcr(url, pin), { ...pin, delivery: 'verified-download', url });
+  const download = { ...pin, delivery: 'verified-download', url };
+  assert.deepEqual(await packaging.verifyPublishedOcr(url, pin), download);
+  const override = process.env.XUNJIE_OCR_RELEASE_URL;
+  delete process.env.XUNJIE_OCR_RELEASE_URL;
+  try {
+    assert.deepEqual(await packaging.verifyPublishedOcr(undefined, { ...pin, downloadUrl: url }), download);
+  } finally {
+    if (override !== undefined) process.env.XUNJIE_OCR_RELEASE_URL = override;
+  }
   served = Buffer.alloc(body.length);
   await assert.rejects(packaging.verifyPublishedOcr(url, pin), /invalid-package/);
   served = body.subarray(1);
