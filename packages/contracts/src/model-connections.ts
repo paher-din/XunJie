@@ -356,7 +356,7 @@ export const modelAttemptSchema = z.object({ attemptId: z.uuid(), purpose: z.enu
   source: z.object({ kind: z.enum(['school', 'personal']), ownerScope: z.string().min(1).max(500),
     feeSource: z.string().min(1).max(500), grantId: z.uuid().optional(), grantVersion: z.number().int().positive().optional() }).strict().optional(),
   connection: modelConnectionSchema, limits: modelLearningInputSchema.shape.limits.extend({ maxOutputTokens: z.number().int().min(1).max(maximumModelTokenCount) }),
-  segment: z.object({ segmentId: z.uuid(), sequence: z.number().int().nonnegative() }).strict().optional(),
+  segment: z.object({ segmentId: z.uuid(), sequence: z.number().int().nonnegative(), sessionId: z.uuid().optional() }).strict().optional(),
   toolIntents: z.array(modelToolIntentSchema).max(8).optional(),
   state: z.enum(['accepted', 'dispatched', 'completed', 'incomplete', 'failed', 'cancelled', 'unknown']),
   dispatched: z.boolean(), cancelRequested: z.boolean(), physicalRequestEnded: z.boolean(),
