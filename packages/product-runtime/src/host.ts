@@ -287,10 +287,14 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
     const contentType = ({ '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
       '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
       '.svg': 'image/svg+xml', '.woff2': 'font/woff2' } as Record<string, string>)[extname(file)] ?? 'application/octet-stream';
+    const previewFrame = relative === 'file-preview-frame.html';
     response.writeHead(200, { 'content-type': contentType, 'x-content-type-options': 'nosniff',
       // The execution path compiles a pinned, digest-checked WebAssembly algorithm in a dedicated
       // worker; `wasm-unsafe-eval` permits exactly that compilation. `unsafe-eval` stays forbidden.
-      'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' blob: 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; frame-ancestors 'none'", 'cache-control': 'no-cache' });
+      'content-security-policy': previewFrame
+        ? "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' data:; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'; sandbox allow-scripts; frame-ancestors 'self'"
+        : "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' blob: 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+      'cache-control': 'no-cache' });
     response.end(request.method === 'HEAD' ? undefined : await readFile(file));
   }
   const handle = (action: (req: IncomingMessage, res: ServerResponse) => Promise<void>) => (req: IncomingMessage, res: ServerResponse) => {

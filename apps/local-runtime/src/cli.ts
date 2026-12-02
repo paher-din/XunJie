@@ -20,7 +20,7 @@ type Connection = Parameters<Runtime['connect']>[0];
 const commands: Record<string, readonly string[]> = {
   prepare: ['config', 'profile', 'resources'],
   install: ['config', 'profile', 'resources'],
-  launch: ['config', 'profile', 'resources'],
+  launch: ['config', 'profile', 'resources', 'no-open'],
   start: ['resources'],
   status: ['resources'],
   stop: ['resources'],
@@ -166,6 +166,7 @@ async function main(): Promise<void> {
         'grant-id': { type: 'string' }, 'service-id': { type: 'string' }, json: { type: 'boolean' },
         help: { type: 'boolean' },
         'dry-run': { type: 'boolean' },
+        'no-open': { type: 'boolean' },
       },
     });
   } catch {
@@ -418,7 +419,7 @@ async function main(): Promise<void> {
       if (!['ready', 'degraded'].includes(status.state) || !status.endpoint) {
         throw new Error('运行环境尚无可打开的就绪 endpoint；运行状态已输出');
       }
-      await openBrowser(status.endpoint);
+      if (!values['no-open']) await openBrowser(status.endpoint);
       break;
     }
     case 'start': output(await run(() => runtime.start())); break;

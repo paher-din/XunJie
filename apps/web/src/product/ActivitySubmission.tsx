@@ -144,6 +144,9 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
     if (!current()) return
     setJournal(saved); setReceipts(previous => [receipt, ...previous.filter(item => item.submissionId !== receipt.submissionId)])
     setDraft(null); prepared.current = null; setMessage('学校已接收。你可以继续修改作品，再提交新版本。'); setError('')
+    window.dispatchEvent(new CustomEvent('xj:submission-accepted', {
+      detail: { activityId: activity.activityId, releaseId: receipt.course.releaseId },
+    }))
   }
   async function deliver(input: SchoolSubmissionInput) {
     if (!current()) return

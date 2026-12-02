@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { Course, CourseTask } from '@xunjie/contracts/courses'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { toast } from '@xunjie/ui/feedback'
@@ -67,12 +67,11 @@ export function courseTaskProgress(total: number, completedObjectives?: readonly
   }
 }
 
-export function SchoolCourseTasks({ course, activities, busy, readSubmission, onOpen, onOpenActivity, onStatus, notices = [] }: {
+export function SchoolCourseTasks({ course, activities, busy, onOpen, onOpenActivity, onStatus, notices = [] }: {
   notices?: SchoolNotice[]
   course: Course
   activities: LearningActivity[] | null
   busy: boolean
-  readSubmission: (activity: LearningActivity, signal: AbortSignal) => Promise<boolean>
   onOpen: (selection: CourseTaskSelection) => void
   onOpenActivity: (id: string) => void
   onStatus?: (activity: LearningActivity) => Promise<void>
@@ -91,21 +90,6 @@ export function SchoolCourseTasks({ course, activities, busy, readSubmission, on
     const release = task.releases[0]
     return { task, entry, release }
   }), [activities, course])
-  const [submissions, setSubmissions] = useState<{ rows: typeof rows; values: Record<string, boolean> }>()
-  useEffect(() => {
-    const controller = new AbortController()
-    for (const { entry: { activity } } of rows) {
-      if (!activity) continue
-      void readSubmission(activity, controller.signal).then(submitted => {
-        if (controller.signal.aborted) return
-        setSubmissions(current => ({
-          rows, values: { ...(current?.rows === rows ? current.values : {}), [activity.activityId]: submitted },
-        }))
-      }).catch(() => { /* Without a receipt list the submission status is unknown. */ })
-    }
-    return () => controller.abort()
-  }, [rows, readSubmission])
-
   async function updateStatus(activity: LearningActivity) {
     if (!onStatus || statusPending.current || busy) return
     statusPending.current = true
@@ -128,9 +112,7 @@ export function SchoolCourseTasks({ course, activities, busy, readSubmission, on
 
   const now = Date.now()
   const tasks = rows.map(({ task, entry, release }) => {
-    const submitted = entry.activity
-      ? (submissions?.rows === rows ? submissions.values[entry.activity.activityId] : undefined)
-      : entry.status === '未开始' ? false : undefined
+    const submitted = release?.submitted ?? (entry.status === '未开始' ? false : undefined)
     const due = release?.deadlineAt ? Date.parse(release.deadlineAt) : Infinity
     const status = submitted ? '已提交' as const : entry.status
     return { task, entry, release, submitted, due, status }

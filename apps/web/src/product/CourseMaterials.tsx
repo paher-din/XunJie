@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { CourseActivityBinding, CourseMaterial } from '@xunjie/contracts/courses'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { questionReferenceSourceId, type QuestionReferenceSource } from '@xunjie/contracts/question-drafts'
@@ -9,6 +9,11 @@ import { locateDomRange, locateTextRange, useTextReferenceSource, useWorkspaceRe
 import { renderedMarkdownRange, selectedMarkdownOffsets } from '@xunjie/ui/workspace/markdown-selection'
 import { workspaceScope } from './learningTransport'
 import { materialLinks } from './material-links'
+import { FilePreview } from './file-preview/FilePreview'
+import { codeLanguage, previewable, previewKind, type RelativePreviewAsset } from './file-preview/file-kind'
+import { readCoursePreviewAssets } from './file-preview/course-preview-assets'
+import { downloadPreviewFile } from './file-preview/native-open-client'
+import { useDelayedFlag } from '../lib/useDelayedFlag'
 import './course-material-reader.css'
 
 const CourseMarkdown = lazy(() => import('./CourseMarkdown').catch(() => ({
@@ -20,7 +25,11 @@ type Reading = {
   scope: string
   material: CourseMaterial
   source: CourseSource
-} & ({ state: 'loading' } | { state: 'ready'; text: string } | { state: 'error'; reason: string })
+} & (
+  | { state: 'loading' }
+  | { state: 'ready'; file: Blob; text?: string; relativeAssets?: RelativePreviewAsset[] }
+  | { state: 'error'; reason: string }
+)
 
 export function isCoursePdf(mediaType: string) {
   return mediaType.split(';', 1)[0].trim().toLowerCase() === 'application/pdf'
@@ -60,19 +69,19 @@ export function useCourseMaterials({ activity, spaceKey, namespace, authorized, 
   const scope = JSON.stringify([workspaceScope(namespace, activity), spaceKey, course?.releaseId, course?.contentDigest])
   const references = useWorkspaceReferences()
   const [reading, setReading] = useState<Reading | null>(null)
-  const currentReading = authorized && reading?.scope === scope ? reading : null
+  const currentReading = reading?.scope === scope ? reading : null
   const scroll = useRef<HTMLDivElement>(null)
   const sequence = useRef(0)
   const access = useRef({ scope, authorized })
   access.current = { scope, authorized }
-  useEffect(() => () => { ++sequence.current }, [scope, authorized])
+  useEffect(() => () => { ++sequence.current }, [scope])
 
   async function show(materialId: string, position?: { range?: CourseMaterialRange }): Promise<LocateResult> {
-    if (!authorized) return { ok: false, reason: '请重新连接学习空间。引用副本仍保留。' }
-    const material = course?.materials.find(item => item.materialId === materialId && cacheableMaterial(item.mediaType))
+    const material = course?.materials.find(item => item.materialId === materialId
+      && (cacheableMaterial(item.mediaType) || previewable(item)))
     if (!course || !material) return { ok: false, reason: '这份材料当前无法读取。引用副本仍保留。' }
     const request = ++sequence.current
-    const isCurrent = () => request === sequence.current && access.current.scope === scope && access.current.authorized
+    const isCurrent = () => request === sequence.current && access.current.scope === scope
     const interrupted = { ok: false, reason: '已切换阅读位置。引用副本仍保留。' } as const
     const source = sourceOf(course, material)
     try { await reveal(isCurrent) }
@@ -81,22 +90,51 @@ export function useCourseMaterials({ activity, spaceKey, namespace, authorized, 
     if (scroll.current) scroll.current.scrollTop = 0
 
     const entry = { scope, material, source }
-    let text: string
-    if (currentReading?.state === 'ready' && sameSource(currentReading.source, source)) text = currentReading.text
+    let file: Blob
+    let text: string | undefined
+    let relativeAssets: RelativePreviewAsset[] | undefined
+    if (currentReading?.state === 'ready' && sameSource(currentReading.source, source)) {
+      file = currentReading.file
+      text = currentReading.text
+      relativeAssets = currentReading.relativeAssets
+    }
     else {
       setReading({ ...entry, state: 'loading' })
-      try { text = await materialCache.text(activity, course, spaceKey, namespace, material) }
-      catch {
+      try {
+        const textual = cacheableMaterial(material.mediaType)
+        const [loaded, loadedText] = await Promise.all([
+          authorized
+            ? materialCache.blob(activity.identity, course, spaceKey, namespace, material)
+            : materialCache.cachedBlob(material),
+          authorized && textual
+            ? materialCache.text(activity.identity, course, spaceKey, namespace, material)
+            : Promise.resolve(undefined),
+        ])
+        if (!loaded) throw new Error('material-not-synced')
+        file = loaded
+        text = textual
+          ? loadedText ?? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await loaded.arrayBuffer())
+          : undefined
+        if (previewKind(material.title, material.mediaType) === 'html') {
+          relativeAssets = await readCoursePreviewAssets(material, course.materials, sibling => authorized
+            ? materialCache.blob(activity.identity, course, spaceKey, namespace, sibling)
+            : materialCache.cachedBlob(sibling))
+        }
+      }
+      catch (cause) {
         if (!isCurrent()) return interrupted
-        const reason = '暂时无法读取课程材料。请重试或检查学校连接。'
+        const reason = !authorized || (cause instanceof Error && cause.message === 'material-not-synced')
+          ? '这份材料尚未同步到本机。连接学校后可继续打开。'
+          : '暂时无法读取课程材料。请重试或检查学校连接。'
         setReading({ ...entry, state: 'error', reason })
         return { ok: false, reason }
       }
     }
     if (!isCurrent()) return interrupted
-    setReading({ ...entry, state: 'ready', text })
+    setReading({ ...entry, state: 'ready', file, text, relativeAssets })
     if (!position) return { ok: true }
 
+    if (text === undefined) return { ok: true }
     const range = position.range && courseMaterialOffsets(text, position.range)
     if (range === null) return { ok: false, reason: '原选段与材料内容不一致。引用副本仍保留。' }
     const sourceId = questionReferenceSourceId(source)
@@ -127,7 +165,8 @@ export function useCourseMaterials({ activity, spaceKey, namespace, authorized, 
   latest.current = locate
   // The source can be located before any reader is open, including after a reload.
   const sourceIds = JSON.stringify([...new Set([
-    ...(course ? course.materials.filter(item => cacheableMaterial(item.mediaType)).map(item => questionReferenceSourceId(sourceOf(course, item))) : []),
+    ...(course ? course.materials.filter(item => cacheableMaterial(item.mediaType) || previewable(item))
+      .map(item => questionReferenceSourceId(sourceOf(course, item))) : []),
     ...references.references.filter(reference => reference.source?.kind === 'course-material').map(reference => reference.sourceId),
   ])].sort())
   useEffect(() => {
@@ -151,13 +190,26 @@ export function useCourseMaterials({ activity, spaceKey, namespace, authorized, 
 }
 
 function CourseMaterialBody({ reading }: { reading: Extract<Reading, { state: 'ready' }> }) {
+  const file = useMemo(() => ({ blob: reading.file, name: reading.material.title, mediaType: reading.material.mediaType,
+    path: reading.material.previewPath }), [reading.file, reading.material.title, reading.material.mediaType, reading.material.previewPath])
+  const kind = previewKind(file.name, file.mediaType)
   const markdown = /\.(md|markdown)$/i.test(reading.material.title)
     || reading.material.mediaType.split(';', 1)[0].trim().toLowerCase() === 'text/markdown'
   const uriList = reading.material.mediaType.split(';', 1)[0].trim().toLowerCase() === 'text/uri-list'
-  const links = markdown ? [] : materialLinks(reading.text, uriList)
+  if (!markdown && !['text', 'unsupported'].includes(kind))
+    return <div className="course-reader-file"><FilePreview file={file} relativeAssets={reading.relativeAssets}
+      onDownload={() => downloadPreviewFile(file)} /></div>
+  return <CourseMaterialText reading={reading} markdown={markdown} uriList={uriList} />
+}
+
+function CourseMaterialText({ reading, markdown, uriList }: {
+  reading: Extract<Reading, { state: 'ready' }>; markdown: boolean; uriList: boolean
+}) {
+  const text = reading.text ?? ''
+  const links = markdown ? [] : materialLinks(text, uriList)
   const sourceId = questionReferenceSourceId(reading.source)
   const body = useRef<HTMLDivElement>(null)
-  useTextReferenceSource(body, sourceId, reading.material.title, reading.text, reading.source, {
+  useTextReferenceSource(body, sourceId, reading.material.title, text, reading.source, {
     registerSource: false, renderedOffsets: markdown ? selectedMarkdownOffsets : undefined,
   })
   return <>
@@ -167,12 +219,53 @@ function CourseMaterialBody({ reading }: { reading: Extract<Reading, { state: 'r
     </details>}
     <div className="course-reader-body" role="document" tabIndex={0} aria-label={reading.material.title}
       data-course-material-body={sourceId} ref={body}>
-      {!reading.text.trim() ? <p className="detail">这份材料没有正文。</p>
+      {!text.trim() ? <p className="detail">这份材料没有正文。</p>
         : markdown ? <Suspense fallback={<p className="detail" role="status">正在排版…</p>}>
-          <CourseMarkdown text={reading.text} />
-        </Suspense> : <pre className="course-reader-plain">{reading.text}</pre>}
+          <CourseMarkdown text={text} />
+        </Suspense> : <HighlightedCourseText text={text} name={reading.material.title} mediaType={reading.material.mediaType} />}
     </div>
   </>
+}
+
+type CodeLine = { line: string; parts: { start: number; end: number; type: string }[] }
+
+function HighlightedCourseText({ text, name, mediaType }: { text: string; name: string; mediaType: string }) {
+  const [lines, setLines] = useState<CodeLine[] | null>(null)
+  useEffect(() => {
+    let live = true
+    const source = text.split('\n')
+    void import('@astryxdesign/core/CodeBlock').then(({ tokenize }) => {
+      if (!live) return
+      const highlighted = tokenize(text, codeLanguage(name, mediaType))
+      setLines(source.map((line, index) => ({ line, parts: highlighted[index] ?? [] })))
+    }).catch(() => {
+      if (live) setLines(source.map(line => ({ line, parts: [] })))
+    })
+    return () => { live = false }
+  }, [mediaType, name, text])
+
+  return <pre className="course-reader-plain course-reader-code">{lines
+    ? lines.map(({ line, parts }, lineIndex) => {
+      let offset = 0
+      const content: ReactNode[] = []
+      for (const part of parts) {
+        if (part.start > offset) content.push(line.slice(offset, part.start))
+        content.push(<span key={part.start} className={`ast-token-${part.type}`}>{line.slice(part.start, part.end)}</span>)
+        offset = part.end
+      }
+      if (offset < line.length) content.push(line.slice(offset))
+      return <Fragment key={lineIndex}>{content.length ? content : ' '}{lineIndex < lines.length - 1 ? '\n' : null}</Fragment>
+    })
+    : text}</pre>
+}
+
+function CourseMaterialPending() {
+  const visible = useDelayedFlag(true)
+  return <div className="file-preview-loading" aria-busy="true">
+    {visible && <div className="file-preview-skeleton" role="status" aria-label="正在准备课程材料">
+      {Array.from({ length: 9 }, (_, index) => <span key={index} className={index % 4 === 3 ? 'short' : undefined} />)}
+    </div>}
+  </div>
 }
 
 export function CourseMaterialReader({ reader, library, title, description }: {
@@ -186,7 +279,7 @@ export function CourseMaterialReader({ reader, library, title, description }: {
       <Button type="button" variant="outline" onClick={reader.close}>返回材料列表</Button>
     </header>
     <div className="course-reader-scroll" ref={reader.scroll}>
-      {reading.state === 'loading' ? <p className="detail" role="status">正在读取材料…</p>
+      {reading.state === 'loading' ? <CourseMaterialPending />
         : reading.state === 'error' ? <div className="course-reader-error">
           <p role="alert">{reading.reason}</p>
           <Button type="button" variant="outline" onClick={() => void reader.retry()}>重新读取</Button>

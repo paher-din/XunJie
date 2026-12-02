@@ -1,4 +1,5 @@
 import { teacherDesignCommandSchema, teacherDesignProposalSchema, type TeacherAttachment } from '@xunjie/contracts/teacher-agent';
+import { teacherReviewListSchema } from '@xunjie/contracts/school-deliveries';
 import { courseCatalogSchema } from '@xunjie/contracts/courses';
 import { createSkillDescriptionTranslator } from '@xunjie/model-gateway/skill-description';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -681,6 +682,20 @@ export async function createProductLearningApplication(context: {
         await verifyTeacherAttachment(session, attachment);
       };
       if (!isBoundTeacher(identity)) {
+        if (command.action === 'reviewSubmissions' || command.action === 'reviewAttachment') {
+          if (!learning) throw new StorageError('unavailable');
+          const releaseIds = await courses.teacherPublications.publishedReleaseIds(identity, courseId);
+          if (command.action === 'reviewAttachment')
+            return learning.schoolDeliveries.reviewAttachment(identity, courseId, releaseIds, command);
+          const rows = await learning.schoolDeliveries.reviewSubmissions(identity, courseId, releaseIds);
+          const names = await courses.teacherPublications.names(identity,
+            [...new Set(rows.map(row => row.receipt.scope.principalId))]);
+          return teacherReviewListSchema.parse({ submissions: rows.map(({ receipt, attachments }) => ({
+            submissionId: receipt.submissionId, taskId: receipt.course.taskId, studentId: receipt.scope.principalId,
+            studentName: names.get(receipt.scope.principalId) ?? '学生', submittedAt: receipt.receivedAt, attachments,
+            releaseId: receipt.course.releaseId, late: receipt.late === true,
+          })) });
+        }
         if (command.action === 'submissionReceipts') {
           if (!learning) throw new StorageError('unavailable');
           const release = await courses.teacherPublished(identity, courseId, async () => {}).release(command.releaseId);

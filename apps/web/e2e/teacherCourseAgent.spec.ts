@@ -80,7 +80,7 @@ test.beforeAll(async () => {
       if (response.destroyed) return
       send({ content: '停止后不应出现。' })
       send({}, 'stop')
-    } else if (readingTools || turnText.includes('目标、要求和公开材料')) {
+    } else if (readingTools || turnText.includes('任务：ALU 设计')) {
       readingTools = true
       const calls: [string, object, string][] = [
         ['skill_load', skill, 'teacher-load'], ['skill_read', { ...skill, path: 'references/lesson.md' }, 'teacher-skill-ref'],
@@ -252,11 +252,12 @@ test('教师工作台使用未登录时配置的本机模型和本机技能', as
   await expect(page.getByText('停止后不应出现。', { exact: true })).toHaveCount(0)
 
   await page.getByRole('tab', { name: '任务设计' }).click()
-  await page.getByRole('button', { name: '和 Agent 讨论ALU 设计' }).click()
+  await page.getByRole('button', { name: '打开任务：ALU 设计', exact: true }).click()
+  await page.getByRole('button', { name: '和 Agent 讨论', exact: true }).click()
   await expect(page.getByText(/本条消息参考发布任务/)).toBeVisible()
+  await expect(composer(page)).toHaveValue(/任务：ALU 设计/)
   await page.getByRole('button', { name: '添加', exact: true }).click()
-  await page.getByRole('menuitem', { name: /^技能/ }).click()
-  await page.getByRole('option', { name: /项目式备课/ }).click()
+  await page.getByRole('menuitemcheckbox', { name: /项目式备课/ }).click()
   const received = page.waitForRequest(request => /\/agent-sessions\/[^/]+\/inputs$/.test(request.url()) && request.method() === 'POST')
   await send(page)
   expect((await received).postDataJSON().context).toEqual({

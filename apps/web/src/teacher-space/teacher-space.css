@@ -3490,10 +3490,9 @@ small.t-pulse-counts {
   align-items: center;
   gap: 12px;
   min-width: 0;
-  padding: 8px 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  /* 附件行不铺灰底，与所在白卡同色，只留 hairline 勾边。 */
+  padding: 0;
+  border: 0;
+  border-radius: 0;
   background: transparent;
 }
 .t-artifact-icon {
@@ -3511,6 +3510,30 @@ small.t-pulse-counts {
   min-width: 0;
   flex-direction: column;
   gap: 2px;
+}
+
+.t-artifact-open {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+
+.t-artifact-open:hover:not(:disabled) { border-color: var(--ink); }
+
+.t-artifact-open:disabled { opacity: .62; cursor: progress; }
+
+.t-artifact-action {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--ink-soft);
 }
 .t-artifact-copy strong {
   overflow: hidden;

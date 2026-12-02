@@ -11,9 +11,11 @@ import { referenceSelectionDigest, referenceTextSelection } from '../reference-t
 /** A downloaded release supplies the same narrow course authority without a school round trip. */
 export function createDownloadedCourses(copies: {
   cache?(identity: SpaceIdentity, key: string, value: unknown): Promise<void>;
+  cachedOriginal?(identity: SpaceIdentity, digest: string, byteLength: number): Promise<string | null>;
   cached(identity: SpaceIdentity, key: string): Promise<unknown | null>;
   assertCourse(identity: SpaceIdentity, pointer: { associationId: string; releaseId: string; contentDigest: string }): Promise<void>;
-}, authorize: (identity: SpaceIdentity) => Promise<void>, fetchMaterial?: (identity: SpaceIdentity, route: string) => Promise<unknown>) {
+}, authorize: (identity: SpaceIdentity) => Promise<void>, fetchMaterial?: (identity: SpaceIdentity, route: string) => Promise<unknown>,
+authorizeRelease?: (identity: SpaceIdentity, releaseId: string) => Promise<void>) {
   const same = (a: unknown, b: unknown) => JSON.stringify(canonicalValue(a)) === JSON.stringify(canonicalValue(b));
   function verified(base64: string, expected: { byteLength: number; sha256: string }) {
     const bytes = Buffer.from(base64, 'base64');
@@ -28,6 +30,7 @@ export function createDownloadedCourses(copies: {
     return value;
   }
   async function release(identity: SpaceIdentity, releaseId: string) {
+    await authorizeRelease?.(identity, releaseId);
     return courseReleaseSchema.parse(await read(identity, `releases/${releaseId}`));
   }
   async function readMaterial(identity: SpaceIdentity, releaseId: string, materialId: string) {
@@ -35,7 +38,7 @@ export function createDownloadedCourses(copies: {
     const material = fixed.materials.find(item => item.materialId === materialId);
     if (!material) throw new StorageError('forbidden');
     const path = `releases/${releaseId}/materials/${materialId}`;
-    const { chunked, ...metadata } = material;
+    const { chunked, previewPath: _previewPath, ...metadata } = material;
     const check = (value: unknown) => {
       const parsed = courseMaterialContentSchema.safeParse(value);
       if (!parsed.success || parsed.data.materialId !== materialId || parsed.data.mediaType !== metadata.mediaType
@@ -69,8 +72,12 @@ export function createDownloadedCourses(copies: {
       content = await parts(route => copies.cached(identity, route));
     } catch (error) {
       if (!fetchMaterial || !(error instanceof StorageError) || !['unavailable', 'corrupt'].includes(error.code)) throw error;
-      const fetch = (route: string) => fetchMaterial(identity, route);
-      content = chunked ? await parts(fetch) : check(await fetch(path));
+      const original = await copies.cachedOriginal?.(identity, material.sha256, material.byteLength);
+      if (original != null) content = check({ ...metadata, contentBase64: original });
+      else {
+        const fetch = (route: string) => fetchMaterial(identity, route);
+        content = chunked ? await parts(fetch) : check(await fetch(path));
+      }
     }
     await copies.cache?.(identity, path, content);
     return content;

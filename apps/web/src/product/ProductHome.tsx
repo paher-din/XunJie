@@ -27,12 +27,12 @@ export interface ProductHomeProps {
   onActivityStatus?: (activity: LearningActivity, sourceKey: string) => Promise<void>
   onOpenCourse: (id: string | null) => void
   onOpenTask: (selection: CourseTaskSelection) => void
-  readTaskSubmission: (activity: LearningActivity, signal: AbortSignal) => Promise<boolean>
   onStartConversation: () => void
   onRefresh: () => void
   /** A failed read; null data without an error is still loading. */
   personalError?: string | null
   courseError?: string | null
+  courseSnapshotAt?: string
   onConnectSchool?: () => void
   /** 开发与演示环境使用演示统计；正式构建保持空态，避免展示虚构学习事实。 */
   demoStatistics?: boolean
@@ -54,8 +54,8 @@ function readLayout(key: string): DashboardLayout {
 
 export function ProductHome({ projectTitles = {}, accountName, personalActivities: personalData, schoolActivities: schoolData, courses, selectedCourseId = null,
   personalKey, schoolKey, initialCategory = schoolKey ? 'school' : 'personal', dashboardKey,
-  busy, onOpenActivity, onActivityStatus, onOpenCourse, onOpenTask, readTaskSubmission, onStartConversation, onRefresh,
-  personalError, courseError, onConnectSchool, notifications, schoolNotices, demoStatistics = false }: ProductHomeProps) {
+  busy, onOpenActivity, onActivityStatus, onOpenCourse, onOpenTask, onStartConversation, onRefresh,
+  personalError, courseError, courseSnapshotAt, onConnectSchool, notifications, schoolNotices, demoStatistics = false }: ProductHomeProps) {
   const [categoryFilter, setCategory] = useState(initialCategory)
   const category = selectedCourseId ? 'school' : categoryFilter
   const [layout, setLayout] = useState(() => readLayout(dashboardKey))
@@ -105,6 +105,9 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
     <HomeCourseRegion selected={!!selectedCourseId} regionRef={navigation.regionRef}>
       <HomeSectionHeading title={selectedCourseId ? '课程与任务' : '我的课程'} count={error ? '' : count} headingRef={navigation.headingRef}
         refresh={selectedCourseId ? undefined : { disabled: busy, onRefresh }} />
+      {courseSnapshotAt && <p className="product-home-course-snapshot">
+        本机资料 · 上次同步 {new Date(courseSnapshotAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+      </p>}
       {selectedCourseId ? <CourseBreadcrumb title={selectedCourse?.name ?? '课程'} onBack={keyboard => navigation.setCourse(null, keyboard)} />
         : <div className="product-home-categories" role="group" aria-label="课程分类">
         <button type="button" className={category === 'school' ? 'active' : ''} aria-pressed={category === 'school'} onClick={() => setCategory('school')}>学校</button>
@@ -115,7 +118,7 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
         : error ? <HomeStatus kind="error" message={error} retry={{ disabled: busy, onRetry: onRefresh }} />
         : category === 'school' ? courses === null ? <HomeStatus kind="loading" message="学校课程" />
           : selectedCourseId ? selectedCourse ? <SchoolCourseTasks key={selectedCourse.courseId} course={selectedCourse} activities={schoolActivities}
-              busy={busy} readSubmission={readTaskSubmission} onOpen={onOpenTask} notices={schoolNotices}
+              busy={busy} onOpen={onOpenTask} notices={schoolNotices}
               onOpenActivity={id => onOpenActivity(id, sourceKey, selectedCourse.courseId)}
               onStatus={onActivityStatus && (activity => onActivityStatus(activity, sourceKey))} /> : <HomeStatus kind="empty" message="无法找到这门课程。" />
           : courses.length === 0 ? <HomeStatus kind="empty" message="暂无学校课程。" />

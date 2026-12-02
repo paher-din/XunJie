@@ -29,6 +29,15 @@
   overscroll-behavior: contain;
   padding: 24px;
 }
+.course-reader-scroll:has(> .course-reader-file) {
+  overflow: hidden;
+  padding: 0;
+}
+.course-reader-file {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
 .course-reader-scroll > :first-child { margin-top: 0; }
 .course-reader-body, .course-reader-links {
   max-width: 74ch;
@@ -44,6 +53,7 @@
   white-space: pre-wrap;
   font: 13px/1.9 var(--font-mono);
 }
+.course-reader-code { tab-size: 2; }
 .course-reader-links { margin-bottom: 16px; color: var(--ink-soft); font-size: 13px; }
 .course-reader-links a { color: var(--accent-deep); }
 .course-reader-error { color: var(--danger-deep); }

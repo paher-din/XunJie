@@ -192,6 +192,7 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
   const [preview, setPreview] = useState<{ title: string; body: string; link: boolean } | null>(null)
   const [filePreview, setFilePreview] = useState<PreviewFile | null>(null)
   const [filePreviewAssets, setFilePreviewAssets] = useState<RelativePreviewAsset[]>([])
+  const previewTrigger = useRef<HTMLButtonElement>(null)
   const [reading, setReading] = useState('')
   const readController = useRef<AbortController | null>(null)
   const working = useRef(false)
@@ -368,7 +369,7 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
       const tone = onlyTaskId ? toneOfTask(onlyTaskId) : null
       return <div className="t-library-line" key={item.itemId}>
         <button type="button" className={`t-library-row${taskFilter ? ' t-library-row--flat' : ''}`}
-          disabled={!!reading} onClick={() => void openItem(item)}
+          disabled={!!reading} onClick={event => { previewTrigger.current = event.currentTarget; void openItem(item) }}
           aria-busy={reading === item.itemId || undefined}
           aria-label={`${reading === item.itemId ? '正在读取资料' : item.kind === 'file' ? '查看资料' : '查看链接'}：${item.title}`}>
           <span className="t-library-row-icon"><Icon name={item.kind === 'link' ? 'link' : materialIcon(item.mediaType)} size={18} /></span>
@@ -398,7 +399,7 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
             <a href={preview.body} target="_blank" rel="noopener noreferrer">{preview.body}</a> : preview.body}</div>
         </Dialog.Content></Dialog.Portal>
     </Dialog.Root>}
-    <FilePreviewDialog file={filePreview} relativeAssets={filePreviewAssets} open={!!filePreview}
+    <FilePreviewDialog file={filePreview} relativeAssets={filePreviewAssets} returnFocus={previewTrigger.current} open={!!filePreview}
       onOpenChange={next => { if (!next) { setFilePreview(null); setFilePreviewAssets([]) } }} />
   </div>
 }

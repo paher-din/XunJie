@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' data:; img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'">
+  <title>文件预览</title>
+</head>
+<body>
+  <script>
+    if (window.parent !== window) {
+      function receivePreview(event) {
+        if (event.source !== window.parent || event.data?.kind !== 'xunjie-file-preview'
+          || typeof event.data.html !== 'string') return
+        window.removeEventListener('message', receivePreview)
+        document.open()
+        document.write(event.data.html)
+        document.close()
+      }
+      window.addEventListener('message', receivePreview)
+    }
+  </script>
+</body>
+</html>

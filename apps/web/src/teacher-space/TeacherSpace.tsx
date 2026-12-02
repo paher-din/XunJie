@@ -24,10 +24,14 @@ import { readTeacherEntryRoute, TeacherContentSkeleton, TeacherEntrySkeleton } f
 import { resetTeacherContext, startTeacherContext } from './teacher-startup'
 import { useModelSelection, type ModelSelectionController } from '../product/ModelSelection'
 import { LearningReadCache } from '../product/learning-read-cache'
+import { teacherReviewFileSchema, teacherReviewListSchema } from '@xunjie/contracts/school-deliveries'
+import { FilePreviewDialog } from '../product/file-preview/FilePreviewDialog'
+import { previewKind, type PreviewFile, type RelativePreviewAsset } from '../product/file-preview/file-kind'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
+import { TaskDesignClient } from './task-design'
 import './teacher-space.css'
 import {
-  latestTaskOf, loadTeacherCatalog, submissionLabel, teacherCohort,
+  latestTaskOf, loadTeacherCatalog, submissionLabel, teacherCohort, teacherReviewQueue,
   type SubmissionState, type TeacherCatalog, type TeacherCourse, type TeacherRelease, type TeacherSubmission, type TeacherTask,
 } from './data'
 import { clearTeacherCache, readTeacherCache, writeTeacherCache, type TeacherContext } from './teacher-cache'
@@ -358,7 +362,8 @@ function TeacherWorkspace({ catalog, cohort, view, courseId, courseTab, courseTa
   onView: (view: TeacherView) => void; onCourse: (id: string, tab?: TeacherTab, taskId?: string | null) => void; onBackToCourses: () => void
 }) {
   const course = catalog.courses.find(item => item.courseId === courseId)
-  if (course) return <CourseWorkspace key={course.courseId + ':' + (courseTaskId ?? '')} course={course} courses={catalog.courses} cohort={cohort}
+  if (course) return <CourseWorkspace key={JSON.stringify([agentSubject?.namespace, agentSubject?.spaceKey, course.courseId, courseTaskId])}
+    course={course} courses={catalog.courses}
     agentSubject={agentSubject} readOnly={readOnly} onPublished={task => onPublished(course.courseId, task)} selection={selection} onOpenModelSettings={onOpenModelSettings} initialTab={courseTab} initialTaskId={courseTaskId} onBack={onBackToCourses} onSwitch={(id, tab) => onCourse(id, tab, null)} />
   return view === 'overview'
     ? <Overview courses={catalog.courses} cohort={cohort} onCourse={onCourse} onWorkbench={() => onView('workbench')} />
@@ -633,10 +638,10 @@ function Workbench({ courses, cohort, onCourse }: { courses: TeacherCourse[]; co
   </div>
 }
 
-function CourseWorkspace({ course, courses, cohort, agentSubject, readOnly, onPublished, selection, onOpenModelSettings, initialTab, initialTaskId, onBack, onSwitch }: {
+function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished, selection, onOpenModelSettings, initialTab, initialTaskId, onBack, onSwitch }: {
   agentSubject?: SessionSubject; readOnly?: boolean
   onPublished: (task: TeacherTask) => void
-  course: TeacherCourse; courses: TeacherCourse[]; cohort: ReturnType<typeof teacherCohort>; selection: ModelSelectionController; onOpenModelSettings: () => void
+  course: TeacherCourse; courses: TeacherCourse[]; selection: ModelSelectionController; onOpenModelSettings: () => void
   initialTab: TeacherTab; initialTaskId?: string | null
   onBack: () => void
   onSwitch: (id: string, tab: TeacherTab) => void
@@ -679,7 +684,24 @@ function CourseWorkspace({ course, courses, cohort, agentSubject, readOnly, onPu
   }, [tab, course.courseId])
   const [taskScope, setTaskScope] = useState<string | null>(initialTaskId ?? null)
   const [designOpenId, setDesignOpenId] = useState<string | null>(initialTab === 'design' ? initialTaskId ?? null : null)
-  const [submissions, setSubmissions] = useState<TeacherSubmission[]>(() => cohort.submissions.filter(item => item.courseId === course.courseId))
+  const [submissions, setSubmissions] = useState<TeacherSubmission[]>([])
+  const [reviewState, setReviewState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [reviewAttempt, setReviewAttempt] = useState(0)
+  const [reviewVisited, setReviewVisited] = useState(initialTab === 'review')
+  const reviewClient = useMemo(() => agentSubject ? new TaskDesignClient(agentSubject, course.courseId) : undefined,
+    [agentSubject, course.courseId])
+  const showReviewLoading = useDelayedFlag(tab === 'review' && reviewState === 'loading')
+  useEffect(() => { if (tab === 'review') setReviewVisited(true) }, [tab])
+  useEffect(() => {
+    if (!reviewVisited || !reviewClient) return
+    let cancelled = false
+    void reviewClient.request({ action: 'reviewSubmissions' }).then(raw => {
+      if (cancelled) return
+      setSubmissions(teacherReviewQueue(course.courseId, teacherReviewListSchema.parse(raw)))
+      setReviewState('ready')
+    }).catch(() => { if (!cancelled) setReviewState('error') })
+    return () => { cancelled = true }
+  }, [reviewVisited, reviewClient, reviewAttempt, course.courseId])
   const [libraryRevision, setLibraryRevision] = useState(0)
   const [designVisited, setDesignVisited] = useState(initialTab === 'design')
   useEffect(() => { if (tab === 'design') setDesignVisited(true) }, [tab])
@@ -802,8 +824,15 @@ function CourseWorkspace({ course, courses, cohort, agentSubject, readOnly, onPu
         onSeedApplied={() => setAgentSeed(null)} scrollMemory={agentScroll} />
         : <p role="alert" className="t-loading">无法确认当前学校账号，请重新连接学校。</p>}
     </div>}
-    {tab === 'review' && <div id="t-panel-review" role="tabpanel" aria-labelledby="t-tab-review"><ReviewPane key={scopedTask?.taskId ?? 'all'} course={course} submissions={submissions} taskId={scopedTask?.taskId ?? null}
-      onChange={next => setSubmissions(current => current.map(item => item.submissionId === next.submissionId ? next : item))} /></div>}
+    {tab === 'review' && <div id="t-panel-review" role="tabpanel" aria-labelledby="t-tab-review">
+      {!reviewClient || reviewState === 'error' ? <div className="t-inline-error" role="alert">
+        <p>暂时无法读取课程提交。</p>
+        {reviewClient && <button type="button" className="outline"
+          onClick={() => { setReviewState('loading'); setReviewAttempt(value => value + 1) }}>重试</button>}
+      </div> : reviewState === 'ready' ? <ReviewPane key={scopedTask?.taskId ?? 'all'} course={course}
+        submissions={submissions} client={reviewClient} taskId={scopedTask?.taskId ?? null} />
+        : showReviewLoading ? <div className="t-loading" role="status">正在读取课程提交</div> : null}
+    </div>}
     {(tab === 'design' || designVisited) && <div hidden={tab !== 'design'} id="t-panel-design" role="tabpanel" aria-labelledby="t-tab-design">
       {agentSubject ? <TaskDesignPane course={course} subject={agentSubject} readOnly={readOnly} openId={designOpenId} onOpen={setDesignOpenId}
         onSaved={() => setLibraryRevision(n => n + 1)} onPublished={onPublished} onDiscuss={seed => { setAgentSeed(seed); setTab('agent') }} />
@@ -843,9 +872,37 @@ const SEND_LEAVE_DURATION = 240
 const SEND_ENTER_DURATION = 350
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent)
 
-function ReviewPane({ course, submissions, taskId, onChange }: {
-  course: TeacherCourse; submissions: TeacherSubmission[]; taskId?: string | null; onChange: (submission: TeacherSubmission) => void
+function ReviewPane({ course, submissions, client, taskId, onChange }: {
+  course: TeacherCourse; submissions: TeacherSubmission[]; client: TaskDesignClient; taskId?: string | null
+  onChange?: (submission: TeacherSubmission) => void
 }) {
+  const [filePreview, setFilePreview] = useState<PreviewFile | null>(null)
+  const [filePreviewAssets, setFilePreviewAssets] = useState<RelativePreviewAsset[]>([])
+  const attachmentTrigger = useRef<HTMLButtonElement>(null)
+  const [attachmentBusy, setAttachmentBusy] = useState<string | null>(null)
+  const readAttachment = async ({ submissionId, objectId, source, evidenceId }: TeacherSubmission['artifacts'][number]) => {
+    const file = teacherReviewFileSchema.parse(await client.request({ action: 'reviewAttachment', submissionId, objectId, source, evidenceId }))
+    if (file.objectId !== objectId) throw new Error('attachment-mismatch')
+    const blob = file.encoding === 'base64'
+      ? new Blob([Uint8Array.from(atob(file.value), ch => ch.charCodeAt(0))], { type: file.mediaType })
+      : new Blob([file.value], { type: file.mediaType })
+    return { blob, name: file.name, mediaType: file.mediaType }
+  }
+  const openAttachment = async (attachment: TeacherSubmission['artifacts'][number], siblings: TeacherSubmission['artifacts']) => {
+    const { submissionId, objectId } = attachment
+    if (attachmentBusy || !submissionId || !objectId) return
+    setAttachmentBusy(objectId)
+    try {
+      const file = await readAttachment(attachment)
+      const assets = previewKind(file.name, file.mediaType) === 'html'
+        ? await Promise.allSettled(siblings.filter(item => item !== attachment && item.submissionId === submissionId
+          && /^(?:text\/|image\/|application\/(?:json|javascript|xml))/.test(item.mediaType ?? '')).map(readAttachment)) : []
+      setFilePreviewAssets(assets.flatMap(result => result.status === 'fulfilled' ? [result.value] : []))
+      setFilePreview(file)
+    } catch {
+      toast.error('附件暂时无法读取，请稍后重试。')
+    } finally { setAttachmentBusy(null) }
+  }
   const scoped = taskId ? submissions.filter(item => item.taskId === taskId) : submissions
   const taskTitles = new Map(course.tasks.map(task => [task.taskId, task.title]))
   const hasPending = scoped.some(item => item.state === 'pending')
@@ -911,9 +968,10 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
   const versionTotal = selected?.history.length ?? 1
   const reviewVersion = selected ? Math.min(versionPicks[selected.submissionId] ?? selected.version, selected.version) : 0
   const reviewEntry = selected?.history.find(item => item.version === reviewVersion)
+  const reviewAttachments = reviewEntry?.artifacts ?? selected?.artifacts ?? []
   const reviewNote = reviewEntry?.note ?? selected?.note ?? ''
   const reviewAt = reviewEntry?.submittedAt ?? selected?.submittedAt ?? ''
-  const selectedKinds = selected ? artifactKinds(selected.artifacts) : []
+  const selectedKinds = artifactKinds(reviewAttachments)
   const selectedClock = clockHands(reviewAt)
   const segmentedProgress = !!selected && selected.progress.total > 0 && selected.progress.total <= 8
   const feedback = selected ? drafts[selected.submissionId] ?? selected.feedback : ''
@@ -1103,7 +1161,7 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
     record.committed = true
     if (animate) snapshotRows()
     if (detailRef.current) detailRef.current.scrollTop = 0
-    onChange(record.updated)
+    onChange?.(record.updated)
     setSelectedId(selectId)
     setSaved({ id: record.updated.submissionId, message: record.message })
     setRevisionChecks(current => ({ ...current, [record.updated.submissionId]: false }))
@@ -1131,7 +1189,7 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
     cancelSendTimers()
     pendingSend.current = null
     activeToast.current = null
-    if (record.committed) onChange(record.original)
+    if (record.committed) onChange?.(record.original)
     setFilter(record.filter)
     setQuery(record.query)
     setSelectedId(record.original.submissionId)
@@ -1166,7 +1224,7 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
     pendingSend.current = null
     record.committed = true
     if (detailRef.current) detailRef.current.scrollTop = 0
-    onChange(record.updated)
+    onChange?.(record.updated)
     setSelectedId(selectId ?? record.nextId)
     setSaved(null)
     setRevisionChecks(current => ({ ...current, [record.updated.submissionId]: false }))
@@ -1222,7 +1280,7 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
     if (!isSend) {
       snapshotRows()
       if (detailRef.current) detailRef.current.scrollTop = 0
-      onChange(next)
+      onChange?.(next)
       setSelectedId(nextId)
       setSaved({ id: next.submissionId, message })
       setRevisionChecks(current => ({ ...current, [next.submissionId]: false }))
@@ -1276,7 +1334,7 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
     const record = pendingSend.current
     if (record && !record.committed) {
       record.committed = true
-      onChange(record.updated)
+      onChange?.(record.updated)
     }
     pendingSend.current = null
   }, [])
@@ -1416,9 +1474,9 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
               {versionTotal > 1 && <button type="button" className="t-fact-step" aria-label="查看这位学生下一次提交"
                 disabled={reviewVersion >= versionTotal} onClick={() => pickVersion(reviewVersion + 1)}><Icon name="alt-arrow-right" size={13} /></button>}
             </span>
-            <span className="t-fact-note">共 {versionTotal} 次</span>
+            <span className="t-fact-note">共 {versionTotal} 次{reviewEntry?.late ? ' · 逾期提交' : ''}</span>
           </div>
-          <div className="t-fact">
+          {selected.progress.total > 0 && <div className="t-fact">
             <span className="t-fact-label">目标进度</span>
             <span className="t-fact-icon t-fact-icon--progress" aria-hidden="true"><Icon name="target" size={18} /></span>
             <span className="t-fact-value">{selected.progress.done}<span className="t-fact-sub"> / {selected.progress.total}</span></span>
@@ -1434,9 +1492,9 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
                   }} />}
               </span>
             </span>
-          </div>
-          <button type="button" className="t-fact t-fact-action" disabled={!selected.artifacts.length}
-            aria-label={`查看提交附件，共 ${selected.artifacts.length} 个${selected.artifacts.length ? `：${artifactKindText(selected.artifacts)}` : ''}`}
+          </div>}
+          <button type="button" className="t-fact t-fact-action" disabled={!reviewAttachments.length}
+            aria-label={`查看提交附件，共 ${reviewAttachments.length} 个${reviewAttachments.length ? `：${artifactKindText(reviewAttachments)}` : ''}`}
             onClick={() => {
               const section = document.getElementById('t-submission-files-section')
               if (!section) return
@@ -1446,8 +1504,8 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
             }}>
             <span className="t-fact-label">附件</span>
             <span className="t-fact-icon t-fact-icon--files" aria-hidden="true"><Icon name="submission-paperclip" size={18} /></span>
-            <span className="t-fact-value">{selected.artifacts.length}<span className="t-fact-sub"> 个</span>
-              {selected.artifacts.length > 0 && <span className="t-fact-jump" aria-hidden="true"><Icon name="alt-arrow-down" size={13} /></span>}
+            <span className="t-fact-value">{reviewAttachments.length}<span className="t-fact-sub"> 个</span>
+              {reviewAttachments.length > 0 && <span className="t-fact-jump" aria-hidden="true"><Icon name="alt-arrow-down" size={13} /></span>}
             </span>
             <span className="t-fact-note t-fact-types">
               {selectedKinds.length ? <>
@@ -1462,20 +1520,29 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
         </div>
       </div>
       <div className="t-submission-content">
-        <StudentNote key={selected.submissionId} studentName={selected.studentName} note={reviewNote}
+        {noteTimeline.some(item => item.note.trim()) && <StudentNote key={selected.submissionId} studentName={selected.studentName} note={reviewNote}
           timeline={noteTimeline} currentVersion={reviewVersion} quoted={noteQuoted} feedbackLocked={sendLocked}
-          onQuote={quoteNoteIntoFeedback} />
+          onQuote={quoteNoteIntoFeedback} />}
         <section className="t-detail-section" id="t-submission-files-section" aria-labelledby="t-submission-files" tabIndex={-1}>
-          <h3 id="t-submission-files"><Icon name="submission-paperclip" size={16} />提交附件<span>{selected.artifacts.length}</span></h3>
-          {selected.artifacts.length ? <ul className={'t-artifacts' + (selected.artifacts.length > 1 ? ' is-paired' : '')}>
-            {selected.artifacts.map(artifact => <li key={artifact.name}>
-              <span className="t-artifact-icon"><Icon name={artifactIconName(artifact.kind)} size={18} /></span>
-              <span className="t-artifact-copy"><strong>{artifact.name}</strong><small>{artifact.kind} · {artifact.size}</small></span>
+          <h3 id="t-submission-files"><Icon name="submission-paperclip" size={16} />提交附件<span>{reviewAttachments.length}</span></h3>
+          {reviewAttachments.length ? <ul className={'t-artifacts' + (reviewAttachments.length > 1 ? ' is-paired' : '')}>
+            {reviewAttachments.map(artifact => <li key={JSON.stringify([artifact.source, artifact.evidenceId, artifact.objectId ?? artifact.name])}>
+              <button type="button" className="t-artifact-open" disabled={attachmentBusy !== null}
+                aria-busy={attachmentBusy === artifact.objectId || undefined}
+                aria-label={`打开附件 ${artifact.name}`}
+                onClick={event => {
+                  attachmentTrigger.current = event.currentTarget
+                  void openAttachment(artifact, reviewAttachments)
+                }}>
+                <span className="t-artifact-icon"><Icon name={artifactIconName(artifact.kind)} size={18} /></span>
+                <span className="t-artifact-copy"><strong>{artifact.name}</strong><small>{artifact.kind}{artifact.size ? ' · ' + artifact.size : ''}</small></span>
+                <span className="t-artifact-action">查看</span>
+              </button>
             </li>)}
           </ul> : <p className="t-detail-empty-copy">本次提交没有附件。</p>}
         </section>
       </div>
-      <section className={'t-feedback' + (sendLocked ? ' is-locked' : '')} aria-labelledby="t-feedback-title">
+      {onChange && <section className={'t-feedback' + (sendLocked ? ' is-locked' : '')} aria-labelledby="t-feedback-title">
         <div className="t-feedback-head">
           <div className="t-feedback-title">
             <Icon name="feedback-message" size={16} />
@@ -1533,8 +1600,9 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
             </div>
           </div>
         </div>
-      </section>
-      <p className="t-preview-note"><Icon name="info-circle" size={13} />审阅写接口尚未接入学校，这里的反馈与状态只保存在本次预览。</p>
+      </section>}
+      <FilePreviewDialog file={filePreview} relativeAssets={filePreviewAssets} returnFocus={attachmentTrigger.current} open={!!filePreview}
+        onOpenChange={next => { if (!next) { setFilePreview(null); setFilePreviewAssets([]) } }} />
     </section> : <section ref={detailRef} className={'t-review-detail t-review-detail--empty' + detailMotionClass} aria-label="提交详情" aria-busy={sendPhase !== 'idle' || undefined}>
       <Icon name="folder-search" size={28} />
       <h2>{inboxCleared ? '待处理已清空' : '没有匹配的提交'}</h2>
