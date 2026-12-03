@@ -115,7 +115,7 @@ export function CheckReportTool({ record, active, canStart, report, observations
         <button type="button" className="ws-btn solid" disabled={!canStart} onClick={onRecheck}>检查全部输入</button></header>
       <p className="alu-hint">{canStart
         ? '尚未运行全量检查。'
-        : '请先点击上方「运行」启用当前代码。'}</p>
+        : '请先在页头运行并启用作品。'}</p>
     </section>
   }
   const stateLabel = active ? (record.query.statusKnowledge === 'unknown' ? '检查状态待核实' : record.query.state === 'queued' ? '已接收，等待执行槽' : '正在检查已启用作品…')

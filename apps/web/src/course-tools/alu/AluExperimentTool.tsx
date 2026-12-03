@@ -16,17 +16,18 @@ import { isCompileFailure } from '../../tool-execution/compiler-log'
 import { ExecutionPanel } from '../../product/ExecutionPanel'
 import type { ComponentResultLocation } from '../../product/RuntimeTool'
 import { AluBoard, type AluReading } from './AluBoard'
+import { AluRulesPanel } from './AluRulesPanel'
 import { CheckReportTool, type AluCheckObservations, type AluCheckReport } from './CheckReport'
 import { NumericEditor } from './NumericEditor'
 import { aluAdmission } from './coordination'
 import { parseAluBoardMapping } from './mapping'
-import { checkPassEvidence, readCheckArtifact } from './check-report-reader'
+import { readCheckArtifact } from './check-report-reader'
 import { protectCompositionNavigation } from '../../components/workspace/compositionNavigation'
-import { aluCaseFromAction, newAluCaseDraft } from '@xunjie/contracts/alu-learning'
+import { aluCaseFromAction, isAluObservationAction, newAluCaseDraft } from '@xunjie/contracts/alu-learning'
 import { predictionResultsHidden } from '@xunjie/contracts/course-help'
 import type { ExecutionVisibility } from '../../tool-execution/retention'
 import { editCase, isCurrentComparison, priorCaseSources, readCaseDraft } from './cases'
-import { AluCaseEditor, AluCaseResults } from './AluCases'
+import { AluCaseEditor, AluCaseResults, AluComparisonTable } from './AluCases'
 import { componentSource, useSemanticSource } from '../../components/workspace/references/SemanticSource'
 import { useWorkspaceReferences } from '../../components/workspace/references'
 import { controlsOf, defaultAluState, encodeEnabledBasis, parseEnabledBasis, readAluState, sameControls,
@@ -36,7 +37,7 @@ import './alu.css'
 
 const operationName = (state: Pick<AluState, 'M' | 'S'>) => state.M === 0
   ? ['NOT A', 'A AND B', 'A OR B', 'A XOR B'][state.S] ?? '未知操作'
-  : state.S === 0 ? 'A + B + Cin' : '保留组合（F/Cout 应为 0）'
+  : state.S === 0 ? 'A + B + Cin' : '保留组合'
 const codeOf = (works: WorkFile[]) => works.filter(file => file.kind === 'code')
 const codeSignature = (works: WorkFile[]) => codeOf(works).map(file => `${file.name}:${file.contentId}`).sort().join('|')
 const sameCodeBasis = (left: ExecutionRecord, right: ExecutionRecord) =>
@@ -49,10 +50,11 @@ const executionStatusLabel: Partial<Record<ExecutionVisibility['state'], string>
 const LOCATION_QUERY_ATTEMPTS = 3
 
 function useResultVisibility(enabled: boolean, requestId: string | undefined, contentId: string | undefined,
-  token: string | undefined, workIds: string) {
+  token: string | undefined, workIds: string, freeObservationScope?: string) {
   const { workspace, execution } = useActivitySession()
   const key = JSON.stringify([requestId, contentId, token, workIds])
-  const [confirmed, setConfirmed] = useState<{ key: string; value: ExecutionVisibility | null }>()
+  const scope = freeObservationScope && JSON.stringify([workspace.key, requestId, contentId, freeObservationScope])
+  const [confirmed, setConfirmed] = useState<{ key: string; scope: string | undefined; execution: ExecutionController; value: ExecutionVisibility | null }>()
   useEffect(() => {
     if (!enabled || !requestId) return
     let active = true
@@ -63,18 +65,34 @@ function useResultVisibility(enabled: boolean, requestId: string | undefined, co
         if (!active) return
         const result = await execution.visibility(requestId)
         if (!active) return
-        if (result?.workIds.join(',') === workIds) {
-          setConfirmed({ key, value: result })
+        if (result?.workIds.join(',') === workIds && (!contentId
+          || result.statusKnowledge === 'confirmed' && isTerminalExecutionState(result.state))) {
+          setConfirmed({ key, scope, execution, value: result })
           return
         }
-        if (attempt < 3) { retry = setTimeout(() => void verify(attempt + 1), 300 * 2 ** attempt); return }
-      } catch { if (!active) return }
-      setConfirmed({ key, value: null })
+      } catch (error) {
+        if (!active) return
+        if ((error as { code?: string })?.code === 'forbidden') {
+          setConfirmed({ key, scope, execution, value: null })
+          return
+        }
+      }
+      // A completed local result can reach the learning-data owner after several sync cycles.
+      if (contentId || attempt < 3) {
+        const delay = attempt < 8 ? Math.min(200 * (attempt + 1), 650) : 4000
+        retry = setTimeout(() => void verify(attempt + 1), delay)
+        return
+      }
+      setConfirmed({ key, scope, execution, value: null })
     }
     void verify(0)
     return () => { active = false; clearTimeout(retry) }
-  }, [enabled, requestId, key, workIds, workspace, execution])
-  return enabled && confirmed?.key === key ? confirmed.value : undefined
+  }, [enabled, requestId, contentId, key, scope, workIds, workspace, execution])
+  if (!enabled || !confirmed || confirmed.execution !== execution) return undefined
+  if (confirmed.key === key) return confirmed.value
+  // Only an already confirmed free-observation result may survive an input-only recheck.
+  return scope && confirmed.scope === scope && confirmed.value?.phase === 'free-observation'
+    && confirmed.value.reveal && confirmed.value.statusKnowledge === 'confirmed' ? confirmed.value : undefined
 }
 
 function readingOf(record: ExecutionRecord | undefined, waiting: boolean): AluReading {
@@ -124,6 +142,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
   const tabsId = useId()
   const [activeTab, setActiveTab] = useState<'workbench' | 'check' | 'history'>('workbench')
   const [rulesOpen, setRulesOpen] = useState(false)
+  const rulesToggle = useRef<HTMLButtonElement>(null)
   const [historySubTab, setHistorySubTab] = useState<'alu' | 'exec'>('alu')
   const inputsId = useId()
   const [inputsOpen, setInputsOpen] = useState(true)
@@ -132,6 +151,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
   useEffect(() => { if (toolHost.current && manifest.stateVersion === 3) return protectCompositionNavigation(toolHost.current) }, [manifest.stateVersion])
   const instanceId = `${activity.activityId}:${binding.key}`
   const admission = useMemo(() => aluAdmission(workspace, instanceId), [workspace, instanceId])
+  const admitting = useSyncExternalStore(admission.subscribe, admission.isBusy)
   const mapping = useMemo(() => parseAluBoardMapping(binding.configuration.boardMapping), [binding.configuration])
   const [ready, setReady] = useState(false)
   const [preparationNote, setPreparationNote] = useState('正在准备实验环境…')
@@ -141,10 +161,9 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
   const [observeTick, setObserveTick] = useState(0)
   const [observationLimit, setObservationLimit] = useState(8)
   const [checkLimit, setCheckLimit] = useState(8)
-  const [reportState, setReportState] = useState<{ recordId: string; loading: boolean; error: string
+  const [reportState, setReportState] = useState<{ key: string; execution: ExecutionController; loading: boolean; error: string
     report: AluCheckReport | null; observations: AluCheckObservations | null; diagnostics: string | null
-    resources: ExecutionRetainedResource[]; primary: { name: string; mediaType: string; text: string } | null }>(
-    { recordId: '', loading: false, error: '', report: null, observations: null, diagnostics: null, resources: [], primary: null })
+    resources: ExecutionRetainedResource[]; primary: { name: string; mediaType: string; text: string } | null }>()
   const references = useWorkspaceReferences()
   const [counterexampleLocation, setCounterexampleLocation] = useState<{ index: number; token: string }>()
 
@@ -181,7 +200,9 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
     }
   }, [workspace, work.files, binding, instanceId, manifest])
   const [historyView, setHistoryView] = useState<{ key: string; selection: Partial<AluState> }>({ key: '', selection: {} })
-  const alu = { ...readAluState(current.content),
+  const hasPredictions = manifest.stateVersion === 3
+  const newExperiment = hasPredictions && !current.file && !current.stateError && !workspace.isReadOnly() && !location
+  const alu = { ...readAluState(current.content), ...(newExperiment ? { feedbackPolicy: 'hold' as const } : {}),
     ...(workspace.isReadOnly() && historyView.key === workspace.key ? historyView.selection : {}) }
   stateRef.current = alu
   const controls = controlsOf(alu)
@@ -209,12 +230,12 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
 
   // A pointer names a local or historical record. If the service still has it, query once; never rerun.
   useEffect(() => {
-    for (const requestId of [basis?.requestId, alu.pendingActivation, alu.selectedCase, alu.reflectionFor].filter(Boolean) as string[]) {
+    for (const requestId of [alu.pendingActivation, alu.selectedCase, alu.reflectionFor].filter(Boolean) as string[]) {
       if (records.some(record => record.requestId === requestId) || queried.current.has(requestId)) continue
       queried.current.add(requestId)
       void execution.query(requestId).catch(() => { /* The original pointer stays; the user may retry. */ })
     }
-  }, [basis?.requestId, alu.pendingActivation, alu.selectedCase, alu.reflectionFor, records, execution])
+  }, [alu.pendingActivation, alu.selectedCase, alu.reflectionFor, records, execution])
 
   const contentForBinding = (state: AluState) => manifest.stateShape.type === 'object'
     ? Object.fromEntries(Object.keys(manifest.stateShape.properties).map(key => [key, state[key as keyof AluState]])) : state
@@ -281,7 +302,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
         name: componentStateName(binding.key), kind: 'state', encoding: 'json', mediaType: componentStateMediaType,
         value: JSON.stringify({ formatVersion: 1, instanceId, componentId: manifest.componentId, version: manifest.version,
           definitionDigest: binding.definition.digest, stateVersion: manifest.stateVersion,
-          operationId: crypto.randomUUID(), content: contentForBinding(defaultAluState) }),
+          operationId: crypto.randomUUID(), content: contentForBinding(hasPredictions ? editCase(defaultAluState) : defaultAluState) }),
       }])
       setNote('')
       toast.success('已重建实验输入状态；作品、运行记录和检查报告均未删除。')
@@ -299,15 +320,17 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
     })
     return true
   }
-  const changeInput = (control: AluControl, value: number) => {
+  const changeInput = (control: AluControl, update: number | ((word: number) => number)) => {
     if (!canWrite) return
     const max = control === 'A' || control === 'B' ? 15 : control === 'S' ? 3 : 1
-    if (!Number.isInteger(value) || value < 0 || value > max) return
-    if (stateRef.current?.[control] === value) return
-    writeState(previous => ({ ...(manifest.stateVersion === 3 && previous.feedbackPolicy === 'hold' ? editCase(previous) : previous),
-      [control]: value, inputRevision: previous.inputRevision + 1, caseRequestId: '',
-      selectedCase: previous.feedbackPolicy === 'live' ? '' : previous.selectedCase,
-      selectedObservation: '', selectedObservationRevision: -1 }))
+    writeState(previous => {
+      const value = typeof update === 'function' ? update(previous[control]) : update
+      if (!Number.isInteger(value) || value < 0 || value > max || previous[control] === value) return previous
+      return { ...(manifest.stateVersion === 3 && previous.feedbackPolicy === 'hold' ? editCase(previous) : previous),
+        [control]: value, inputRevision: previous.inputRevision + 1, caseRequestId: '',
+        selectedCase: previous.feedbackPolicy === 'live' ? '' : previous.selectedCase,
+        selectedObservation: '', selectedObservationRevision: -1 }
+    })
   }
   const useInputs = (inputs: { A: number; B: number; M: number; S: number; Cin: number }) => {
     if (!canWrite) return
@@ -317,7 +340,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
       selectedObservation: '', selectedObservationRevision: -1 }))
     if (saved) {
       setActiveTab('workbench')
-      toast.success('已载入该输入至虚拟板；实际读数将随当前作品观察更新。')
+      toast.success(alu.feedbackPolicy === 'hold' ? '已载入输入，可以填写预测。' : '已载入输入，正在更新读数。')
     }
   }
 
@@ -325,10 +348,28 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
   const enabledUsable = !!basis && !!enabledRecord && enabledRecord.query.statusKnowledge === 'confirmed'
     && enabledRecord.query.state === 'succeeded' && enabledRecord.action.execution.operation.operationId === 'run-single'
     && basis.definitionDigest === binding.definition.digest
-  const codeChanged = !!enabledRecord && codeSignature(codeOf(work.files)) !== codeSignature(enabledCode)
+  const currentCodeSignature = codeSignature(work.files)
+  const codeChanged = !!enabledRecord && currentCodeSignature !== codeSignature(enabledCode)
   const historySelected = !!alu.selectedObservation && alu.selectedObservationRevision === -1
-  const canWrite = authorized && work.ready && work.files.some(file => file.kind === 'code') && !work.conflict
+  const canPractice = authorized && work.ready && work.files.some(file => file.kind === 'code')
     && !workspace.isReadOnly() && !workspace.accessDenied()
+  const canWrite = canPractice && !work.conflict
+  // Published definitions are immutable. Start a fresh workspace in prediction mode once,
+  // including when the compact editor and the lab mount together.
+  useEffect(() => {
+    if (canWrite && newExperiment && !workspace.snapshot().files.some(file => file.name === componentStateName(binding.key))) {
+      writeState(previous => editCase(previous), true)
+    }
+  }, [canWrite, newExperiment, workspace, binding.key])
+  const chooseMode = (mode: AluState['feedbackPolicy']) => {
+    if (!canWrite) return
+    writeState(previous => {
+      if (previous.feedbackPolicy === mode) return previous
+      const next = { ...previous, feedbackPolicy: mode, caseRequestId: '', selectedCase: '',
+        selectedObservation: '', selectedObservationRevision: -1 }
+      return mode === 'hold' ? editCase(next) : next
+    })
+  }
   const canAct = canWrite && ready && !current.stateError && !!mapping
   const busy = !!alu.pendingActivation || !!activeRun
   const canObserve = !!basis && enabledUsable && canAct && alu.feedbackPolicy === 'live' && !alu.pendingActivation
@@ -340,7 +381,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
   // the 500 ms bound prevents a continuously changing input from starving the observation.
   const dispatchRef = useRef<() => Promise<void>>(async () => {})
   dispatchRef.current = async () => {
-    if (admission.busy || pendingCheck || !canAct) return
+    if (admission.isBusy() || pendingCheck || !canAct) return
     const now = stateRef.current
     const pointer = now ? parseEnabledBasis(now.enabledBasis) : null
     const record = enabledRecordRef.current
@@ -349,7 +390,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
     if (activeCheckRef.current || activeRunRef.current || activeObservationRef.current) return
     const revision = now.inputRevision, inputs = controlsOf(now), savedBasis = now.enabledBasis
     const selection = now.selectedObservation, selectionRevision = now.selectedObservationRevision
-    admission.busy = true
+    admission.setBusy(true)
     try {
       const action = await runtimeAction(workspace, activity, binding, execution.receiver.identity.receiverId,
         { operationId: 'observe-enabled', parameters: inputs, basisWorks: codeOf(record.action.execution.basis.works),
@@ -363,18 +404,18 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
     } catch (error) {
       if (alive.current) setNote(`本次自由观察未提交：${errorText(error)}`)
     } finally {
-      admission.busy = false
+      admission.setBusy(false)
       if (alive.current) setObserveTick(value => value + 1)
     }
   }
   useEffect(() => {
-    if (!canObserve || admission.busy) { admission.candidateSince = null; return }
+    if (!canObserve || admitting) { admission.candidateSince = null; return }
     const now = Date.now()
     if (admission.candidateSince === null) admission.candidateSince = now
     const delay = Math.max(0, Math.min(150, 500 - (now - admission.candidateSince)))
     const timer = setTimeout(() => { admission.candidateSince = null; void dispatchRef.current() }, delay)
     return () => clearTimeout(timer)
-  }, [canObserve, alu.inputRevision, alu.selectedObservationRevision, alu.enabledBasis, alu.feedbackPolicy,
+  }, [canObserve, admitting, alu.inputRevision, alu.selectedObservationRevision, alu.enabledBasis, alu.feedbackPolicy,
     activeCheck?.requestId, activeRun?.requestId, activeObservation?.requestId, ready, canWrite, observeTick])
 
   // Finish a pending activation only after the accepted result is really succeeded and retained.
@@ -408,9 +449,11 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
       const saved = writeState(previous => previous.pendingActivation === record.requestId
         ? { ...previous, pendingActivation: '', pendingActivationRevision: 0, pendingActivationBase: 0 } : previous, true)
       if (saved && compact && isCompileFailure(record)) setNote('')
-      else if (saved) setNote(`本次未启用：${record.query.state === 'succeeded'
-        ? '运行完成但完整结果未确认保留'
-        : record.query.reason?.detail ?? '运行未完成'}。实验仍使用上次运行的作品。`)
+      else if (saved) {
+        const reason = record.query.state === 'succeeded' ? '运行完成但完整结果未确认保留' : record.query.reason?.detail ?? '运行未完成'
+        const previous = alu.enabledBasis ? '实验仍使用上次运行的作品。' : ''
+        setNote(`本次未启用：${reason.replace(/[。\s]+$/u, '')}。${previous}`)
+      }
     }
   }, [alu.pendingActivation, alu.pendingActivationBase, alu.pendingActivationRevision, records, binding.definition.digest])
 
@@ -429,11 +472,11 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
   }, [alu.selectedObservation, alu.pendingActivation, actionFacts.items, records])
 
   const run = async () => {
-    if (!canAct || busy || admission.busy) return
-    admission.busy = true
+    if (!canAct || busy || admission.isBusy()) return
+    admission.setBusy(true)
     // The run is assembled from the click-time files and the click-time inputs; later edits are independent.
     const click = stateRef.current
-    if (!click) { admission.busy = false; return }
+    if (!click) { admission.setBusy(false); return }
     const clickInputs = controlsOf(click), clickRevision = click.inputRevision, base = click.activationRevision
     let attemptedRequestId: string | undefined
     try {
@@ -448,12 +491,12 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
       if (attemptedRequestId) writeState(previous => previous.pendingActivation === attemptedRequestId
         ? { ...previous, pendingActivation: '', pendingActivationRevision: 0, pendingActivationBase: 0 } : previous, true)
       toast.error(`本次未能运行：${errorText(error)}`)
-    } finally { admission.busy = false; if (alive.current) setObserveTick(value => value + 1) }
+    } finally { admission.setBusy(false); if (alive.current) setObserveTick(value => value + 1) }
   }
 
   const check = async () => {
-    if (!canAct || !basis || !enabledRecord || !enabledUsable || activeCheck || pendingCheck || admission.busy) return
-    admission.busy = true
+    if (!canAct || !basis || !enabledRecord || !enabledUsable || activeCheck || pendingCheck || admission.isBusy()) return
+    admission.setBusy(true)
     try {
       const action = await runtimeAction(workspace, activity, binding, execution.receiver.identity.receiverId,
         { operationId: 'check-all', parameters: {}, basisWorks: codeOf(enabledRecord.action.execution.basis.works),
@@ -464,12 +507,12 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
       toast.info(codeChanged ? '本次检查针对上次启用的作品；当前修改需先运行并启用，再重新检查。' : '已发起全量检查，请以下方报告中的执行状态和检查结论为准。')
     } catch (error) {
       toast.error(`全量检查未提交：${errorText(error)}`)
-    } finally { admission.busy = false; if (alive.current) setObserveTick(value => value + 1) }
+    } finally { admission.setBusy(false); if (alive.current) setObserveTick(value => value + 1) }
   }
   const compare = async () => {
     const click = stateRef.current, enabled = enabledRecordRef.current
-    if (!click || !enabled || !canAct || !enabledUsable || admission.busy || busy || activeCheck || activeObservation) return
-    admission.busy = true
+    if (!click || !enabled || !canAct || !enabledUsable || admission.isBusy() || busy || activeCheck || activeObservation) return
+    admission.setBusy(true)
     const draft = readCaseDraft(click.caseDraft) ?? newAluCaseDraft(crypto.randomUUID(), crypto.randomUUID())
     const fixed = { ...draft, revisionId: crypto.randomUUID(), priorSources: priorCaseSources(records, enabled, controlsOf(click)) }
     try {
@@ -488,7 +531,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
           feedbackPolicy: 'hold', selectedObservation: action.requestId, selectedObservationRevision: click.inputRevision } : previous, true)
       toast.success('比较依据已在本机固定；结果归入原用例，期间的新草稿继续保留。')
     } catch (error) { toast.error(`比较尚未确认：${errorText(error)}。请核对原动作，不要重跑取回旧结果。`) }
-    finally { admission.busy = false; if (alive.current) setObserveTick(value => value + 1) }
+    finally { admission.setBusy(false); if (alive.current) setObserveTick(value => value + 1) }
   }
   const stopCheck = async (record: ExecutionRecord | undefined) => {
     if (!record) return
@@ -514,49 +557,54 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
   const submittedCase = records.find(record => record.requestId === alu.caseRequestId)
   const predictionHeld = alu.feedbackPolicy === 'hold' && !isCurrentComparison(alu, submittedCase)
   const normalCheck = predictionHeld ? undefined : alu.selectedCheck ? selectedCheckRecord : latestCheck ?? activeCheck
+  // All 4096 inputs were checked against the same code. Editing switches does not change that evidence.
+  const checkVisibilityScope = canLookUpRecord && enabledUsable && alu.feedbackPolicy === 'live'
+    && normalCheck?.query.output?.contentId && settled(normalCheck)
+    ? JSON.stringify([alu.enabledBasis, currentCodeSignature, normalCheck.query.state]) : undefined
   const checkVisibility = useResultVisibility(authorized && gated, normalCheck?.requestId,
-    normalCheck?.query.output?.contentId, undefined, workIds)
+    normalCheck?.query.output?.contentId, undefined, workIds, checkVisibilityScope)
   const displayCheckRecord = locatedCheck ?? (authorized && (!gated || !normalCheck?.query.output || checkVisibility?.reveal === true)
     ? normalCheck : undefined)
+  const awaitingCheckVisibility = !!normalCheck && !displayCheckRecord && authorized && !predictionHeld
   const checkActive = !!displayCheckRecord && !settled(displayCheckRecord)
   const checkMismatch = !!selectedCheckRecord && !!enabledRecord && !sameCodeBasis(selectedCheckRecord, enabledRecord)
+  const checkReportRequestId = displayCheckRecord && settled(displayCheckRecord) ? displayCheckRecord.requestId : undefined
+  const checkReportKey = JSON.stringify([checkReportRequestId, displayCheckRecord?.query.state, displayCheckRecord?.query.output?.contentId])
+  const currentReport = reportState?.key === checkReportKey && reportState.execution === execution ? reportState : undefined
 
   useEffect(() => {
-    if (!displayCheckRecord || !settled(displayCheckRecord)) {
-      if (reportState.recordId) setReportState({ recordId: '', loading: false, error: '', report: null, observations: null, diagnostics: null, resources: [], primary: null })
+    if (!checkReportRequestId) {
+      setReportState(undefined)
       return
     }
     let active = true
-    setReportState(previous => ({ ...previous, recordId: displayCheckRecord.requestId, loading: true, error: '',
-      report: null, observations: null, diagnostics: null, resources: [], primary: null }))
-    void execution.artifact(displayCheckRecord.requestId).then(artifact => {
+    const emptyReport = { key: checkReportKey, execution, loading: false, error: '', report: null, observations: null,
+      diagnostics: null, resources: [], primary: null }
+    setReportState({ ...emptyReport, loading: true })
+    void execution.artifact(checkReportRequestId).then(artifact => {
       if (!active) return
       if (!artifact) {
-        setReportState({ recordId: displayCheckRecord.requestId, loading: false,
-          error: '本机没有这次检查的结果资源；结果只在发起检查的浏览器或原服务中保留，不会重新仿真。',
-          report: null, observations: null, diagnostics: null, resources: [], primary: null })
+        setReportState({ ...emptyReport, error: '本机没有这次检查的结果资源；结果只在发起检查的浏览器或原服务中保留，不会重新仿真。' })
         return
       }
-      setReportState({ recordId: displayCheckRecord.requestId, loading: false,
+      setReportState({ ...emptyReport,
         primary: { name: artifact.name, mediaType: artifact.mediaType, text: artifact.text },
         ...readCheckArtifact(artifact) })
     }).catch(error => {
       if (!active) return
-      setReportState({ recordId: displayCheckRecord.requestId, loading: false,
-        error: `原检查报告暂时不可读：${errorText(error)}。原选择与元信息保留，不会重新仿真或替换成另一个报告。`,
-        report: null, observations: null, diagnostics: null, resources: [], primary: null })
+      setReportState({ ...emptyReport, error: `原检查报告暂时不可读：${errorText(error)}。原选择与元信息保留，不会重新仿真或替换成另一个报告。` })
     })
     return () => { active = false }
-  }, [displayCheckRecord?.requestId, displayCheckRecord?.query.state, displayCheckRecord?.query.output, execution])
+  }, [checkReportRequestId, checkReportKey, execution])
 
   const counterexampleSource = displayCheckRecord?.query.statusKnowledge === 'confirmed' && displayCheckRecord.query.output
-    && reportState.recordId === displayCheckRecord.requestId && reportState.primary && !reportState.error && !reportState.loading
+    && currentReport?.primary && !currentReport.error && !currentReport.loading
     ? componentSource(activity, binding, displayCheckRecord.requestId, displayCheckRecord.query.output.contentId,
       { requestId: displayCheckRecord.requestId, executionRef: displayCheckRecord.executionRef }) : null
   const selectCounterexample = useSemanticSource({ source: counterexampleSource, title: 'ALU 检查反例',
     content: displayCheckRecord ? { action: displayCheckRecord.action, output: displayCheckRecord.query.output?.output,
       state: displayCheckRecord.query.statusKnowledge === 'confirmed' ? displayCheckRecord.query.state : 'unknown',
-      ...reportState.primary, resources: reportState.resources } : null,
+      ...currentReport?.primary, resources: currentReport?.resources ?? [] } : null,
     locate: reference => {
       const index = reference.kind === 'semantic' ? reference.range.target?.index : undefined
       if (typeof index !== 'number') return { ok: false, reason: '原反例范围不可用，固定副本仍保留。' }
@@ -569,6 +617,8 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
     ? { index: resultLocation.range.target.index, token: resultLocation.token } : counterexampleLocation
 
   const selectedObservationRecord = alu.selectedObservation ? records.find(record => record.requestId === alu.selectedObservation) : undefined
+  const enabledLookup = useRecordLookup(execution,
+    canLookUpRecord && basis && !enabledRecord && !awaitingAcceptance(basis.requestId) ? basis.requestId : '')
   const observationLookup = useRecordLookup(execution,
     canLookUpRecord && !selectedObservationRecord && !awaitingAcceptance(alu.selectedObservation) ? alu.selectedObservation : '')
   const observationHistory = alu.selectedObservationRevision === -1 && !!selectedObservationRecord
@@ -592,7 +642,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
     boardCandidate?.query.output?.contentId, undefined, workIds)
   const boardRecord = authorized && (!gated || boardVisibility?.reveal === true) ? boardCandidate : undefined
   const currentReading = predictionHeld ? { state: 'none' as const }
-    : readingOf(boardRecord, waitingForObservation || (!boardRecord && !!basis))
+    : readingOf(boardRecord, waitingForObservation || (!boardRecord && !!basis && !enabledLookup.problem))
   const locatedObservation = locatedResult && !locatedCheck ? locatedResult : undefined
   const historyCandidate = !predictionHeld && observationHistory ? selectedObservationRecord : undefined
   const caseCandidate = !predictionHeld && alu.selectedCase ? selectedCase : historyCandidate
@@ -610,32 +660,31 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
   const checks = records.filter(record => record.action.execution.operation.operationId === 'check-all')
   const enabledInputs = enabledRecord?.action.execution.parameters
   const readout = useRef<HTMLParagraphElement>(null)
+  const observationTarget = useRef<HTMLElement>(null)
   const displayed = useRef(new Set<string>())
   const visibleReading = shownReading.state === 'binary' || shownReading.state === 'unknown'
+  const predicting = hasPredictions && alu.feedbackPolicy === 'hold'
+  const showRuleValues = !predicting || (!predictionHeld && visibleReading)
+  const suppressComparison = feedbackHeld || (!!resultLocation && !locatedObservation)
   const readoutRequest = readingRecord?.requestId, readoutContent = readingRecord?.query.output?.contentId
   useEffect(() => {
     const element = readout.current
     if (!authorized || !element || !visibleReading || !readoutRequest || !readoutContent
       || displayed.current.has(readoutContent) || typeof IntersectionObserver === 'undefined') return
-    let active = true
-    let retry: ReturnType<typeof setTimeout> | undefined
-    const acknowledge = async (attempt: number) => {
-      try {
-        if (await execution.markDisplayed?.(readoutRequest, readoutContent)) displayed.current.add(readoutContent)
-      } catch (error) {
-        // Local execution can render before its independently synchronized record is readable.
-        const code = (error as { code?: string }).code
-        if (active && attempt < 3 && (code === 'missing' || code === 'unavailable'))
-          retry = setTimeout(() => { void acknowledge(attempt + 1) }, 500 * 2 ** attempt)
-      }
+    const observeVisible = () => {
+      if (document.visibilityState === 'visible') { observer.unobserve(element); observer.observe(element) }
     }
     const observer = new IntersectionObserver(entries => {
       if (document.visibilityState !== 'visible' || !entries.some(entry => entry.isIntersecting)) return
       observer.disconnect()
-      void acknowledge(0)
+      document.removeEventListener('visibilitychange', observeVisible)
+      void execution.markDisplayed?.(readoutRequest, readoutContent).then(receipt => {
+        if (receipt?.recorded) displayed.current.add(readoutContent)
+      }).catch(() => { /* A failed receipt cannot establish a prior display. */ })
     })
     observer.observe(element)
-    return () => { active = false; clearTimeout(retry); observer.disconnect() }
+    document.addEventListener('visibilitychange', observeVisible)
+    return () => { observer.disconnect(); document.removeEventListener('visibilitychange', observeVisible) }
   }, [authorized, visibleReading, readoutRequest, readoutContent, execution])
   const visibleTab = predictionHeld && activeTab === 'history' ? 'workbench' : activeTab
   const locatedCounterexampleToken = locatedCounterexample?.token
@@ -648,11 +697,10 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
   const checkTabBadge = useMemo<{ label: string; tone: 'done' | 'error' | 'pending' | 'neutral' } | null>(() => {
     if (predictionHeld && !locatedCheck) return null
     if (checkActive || pendingCheck) return { label: '检查中', tone: 'pending' }
-    if (displayCheckRecord && reportState.recordId === displayCheckRecord.requestId && reportState.report) {
-      const report = reportState.report
-      const passVerified = report.verdict === 'pass' && !reportState.error && settled(displayCheckRecord)
+    if (displayCheckRecord && currentReport?.report) {
+      const report = currentReport.report
+      const passVerified = report.verdict === 'pass' && !currentReport.error
         && displayCheckRecord.query.state === 'succeeded'
-        && !checkPassEvidence(report, reportState.observations, reportState.diagnostics, reportState.resources)
       if (passVerified) return { label: '通过', tone: 'done' }
       if (report.verdict === 'fail') {
         const failCount = report.counterexampleTotal || (report.behaviorErrorInputs + report.unknownInputs + report.inconsistentInputs + report.missingInputs)
@@ -660,21 +708,66 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
       }
       return { label: '不完整', tone: 'pending' }
     }
+    if (awaitingCheckVisibility) return { label: checkVisibility === undefined ? '同步中' : '待核对', tone: 'pending' }
     if (!displayCheckRecord) return { label: '未检查', tone: 'neutral' }
     return null
-  }, [predictionHeld, locatedCheck, checkActive, pendingCheck, displayCheckRecord, reportState])
+  }, [predictionHeld, locatedCheck, checkActive, pendingCheck, displayCheckRecord, currentReport, awaitingCheckVisibility, checkVisibility])
 
   const currentReadout = shownReading.state === 'binary' || shownReading.state === 'unknown'
     ? <p ref={readout} className="alu-readout-value"><b>F={shownReading.f}</b><span> </span><b>Cout={shownReading.cout}</b></p>
-    : <p className="alu-readout-value alu-muted">{shownReading.state === 'waiting' ? '等待观察' : shownReading.state === 'incomplete' ? '观察不完整' : '尚未取得观察'}</p>
+    : <p className="alu-readout-value alu-muted">{feedbackHeld ? '待比较' : shownReading.state === 'waiting' ? '等待观察' : shownReading.state === 'incomplete' ? '观察不完整' : '尚未取得观察'}</p>
 
-  const headUnavailable = !canWrite && (
-    <span className="alu-muted">{workspace.isReadOnly() ? '当前环境只读'
-      : workspace.accessDenied() ? '访问资格已失效'
-      : work.conflict ? '作品存在分歧，先处理作品'
-      : !work.ready ? '正在读取作品…'
-      : '还没有代码文件，先在「作品」中建立 alu.sv'}</span>
+  const observationNotice = observationLookup.problem && (
+    <p role="status" className="alu-hint">{observationLookup.retrying ? '正在核对所选观察记录…'
+      : observationLookup.problem === 'missing' ? '暂时找不到所选观察记录。' : '暂时无法核对所选观察记录。'}
+      <button type="button" className="ws-btn ghost" disabled={observationLookup.retrying} onClick={observationLookup.retry}>核对原观察</button>
+      <button type="button" className="ws-btn ghost" onClick={() => writeState(previous => ({ ...previous, selectedObservation: '', selectedObservationRevision: -1 }))}>返回当前输入</button>
+    </p>
   )
+  const noticeInWorkbench = !compact && visibleTab === 'workbench'
+  const workbenchReading = (
+    <section className="alu-readout" aria-label="当前读数" ref={observationTarget} data-readout-request-id={readingRecord?.requestId}>
+      <div>
+        <p className="alu-readout-inputs">{locatedObservation || observationHistory ? '原输入' : '输入'} <span className="alu-mono">A={shownInputs.A} B={shownInputs.B} M={shownInputs.M} S={shownInputs.S} Cin={shownInputs.Cin}</span></p>
+        <p className="alu-readout-operation">运算 <strong>{operationName(shownInputs as Pick<AluState, 'M' | 'S'>)}</strong></p>
+        {showRuleValues && shownInputs.M === 1 && shownInputs.S !== 0 && <p className="alu-hint">规则期望 F=0000，Cout=0</p>}
+        {currentReadout}
+        <p className="alu-hint">
+          {readingState === 'failed' ? `观察未完成：${readingRecord?.query.reason?.detail ?? '真实执行失败'}`
+            : readingState === 'cancelled' ? '观察已停止。'
+            : observationHistory ? (readingRecord?.action.execution.initiator.kind === 'agent' ? '正在查看 Agent 验证记录。' : '正在查看历史观察记录。')
+            : feedbackHeld || shownReading.state === 'binary' ? null
+            : shownReading.state === 'unknown' ? '输出含未知态 X 或高阻态 Z。'
+            : shownReading.state === 'incomplete' ? '本次观察不完整。'
+            : checkActive ? '正在执行全量检查，完成后自动更新观察。'
+            : null}
+        </p>
+      </div>
+      <div className="execution-actions">
+        {!predicting && !resultLocation && !observationHistory && (readingState === 'failed' || readingState === 'cancelled')
+          && <button type="button" className="ws-btn ghost" disabled={!canAct || waitingForObservation}
+            onClick={() => useInputs(controls)}>重试本次观察</button>}
+        {observationHistory && <button type="button" className="ws-btn ghost" onClick={() => {
+          selectState(previous => ({ ...previous, selectedObservation: '', selectedObservationRevision: -1 }))
+        }}>返回当前输入</button>}
+        {!observationHistory && shownObservation && <button type="button" className="ws-btn ghost" onClick={() => {
+          writeState(previous => ({ ...previous, selectedObservation: '', selectedObservationRevision: -1 }))
+        }}>取消固定选择</button>}
+        {shownObservation && !sameControls(shownObservation.action.execution.parameters, controls) && <button type="button" className="ws-btn ghost" disabled={!canWrite} onClick={() => useInputs(shownObservation.action.execution.parameters as {
+          A: number; B: number; M: number; S: number; Cin: number })}>将该输入用于实验</button>}
+        {!!enabledInputs && !sameControls(enabledInputs, controls) && <button type="button" className="ws-btn ghost" disabled={!canWrite} onClick={() => useInputs(enabledInputs as {
+          A: number; B: number; M: number; S: number; Cin: number })}>使用启用时的输入</button>}
+      </div>
+    </section>
+  )
+
+  const inputLockReason = canWrite ? undefined : workspace.isReadOnly() ? '当前环境只读'
+    : workspace.accessDenied() ? '访问资格已失效'
+    : !authorized ? '当前没有活动编辑权限'
+    : work.conflict ? '作品存在分歧，请到「作品」比较并选择要保留的版本。'
+    : !work.ready ? '正在读取作品…'
+    : '还没有代码文件，先在「作品」中建立 alu.sv'
+  const headUnavailable = inputLockReason && <span className="alu-muted">{inputLockReason}</span>
   const heldControls = feedbackHeld && (activeCheck || activeObservation || activeRun) ? (
     <div className="execution-actions alu-held-actions">
       {activeCheck && <button type="button" className="ws-btn ghost" onClick={() => void stopCheck(activeCheck)}>停止检查</button>}
@@ -685,56 +778,81 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
     </div>
   ) : null
 
+  const rulesPanel = <AluRulesPanel id={rulesId} open={rulesOpen} mapping={mapping} showRuleValues={showRuleValues} enabled={!!enabledRecord}
+    onClose={() => {
+      setRulesOpen(false)
+      rulesToggle.current?.focus({ preventScroll: true })
+    }} />
+  const revealComparison = () => { setRulesOpen(false); setActiveTab('workbench') }
+
   return <section ref={toolHost} className={`execution-panel runtime-tool alu-tool ${compact ? 'runtime-tool-compact' : 'runtime-tool-full'}`}
     aria-label="ALU 实验" data-component-key={binding.key} data-folded={folded || undefined} tabIndex={-1}>
     {compact ? <header className="alu-tool-head">
-      <div>
-        <h2><Button variant="outline" className="alu-panel-toggle"
-          aria-expanded={inputsOpen} aria-controls={inputsId} aria-label={folded ? '展开 ALU 实验面板' : '收起 ALU 实验面板'}
-          onClick={() => setInputsOpen(open => !open)}>
-          <Icon name={folded ? 'alt-arrow-right' : 'alt-arrow-down'} size={14} variant="linear" tone="neutral" />
-          ALU 实验
-        </Button></h2>
-        <p className="alu-hint" hidden={folded}>{enabledRecord
-          ? (showModified ? '实验使用上次运行的作品；当前代码有修改，检查也不会验证修改。' : '实验使用上次运行的作品；代码未改动。')
-          : '编辑 alu.sv，点「运行」启用当时作品，再用开关或全部输入检查验证。'}</p>
-      </div>
+      <h2><Button variant="outline" className="alu-panel-toggle"
+        aria-expanded={inputsOpen} aria-controls={inputsId} aria-label={folded ? '展开 ALU 实验面板' : '收起 ALU 实验面板'}
+        onClick={() => setInputsOpen(open => !open)}>
+        <Icon name={folded ? 'alt-arrow-right' : 'alt-arrow-down'} size={14} variant="linear" tone="neutral" />
+        ALU 实验
+      </Button></h2>
       <div className="execution-actions">
         {headUnavailable}
-        <button type="button" className="ws-btn solid" disabled={!canAct || busy}
-          onClick={() => void run()}>{busy ? '等待运行…' : '运行'}</button>
+        <button type="button" className="ws-btn solid" disabled={!canAct || busy || admitting}
+          onClick={() => void run()}>{busy ? '等待运行…' : '运行并启用作品'}</button>
         {!ready && canWrite && <button type="button" className="ws-btn ghost" onClick={() => setAttempt(value => value + 1)}>重试准备</button>}
       </div>
-    </header> : <header className="alu-header-card">
-      <div className="alu-tool-head">
-        <div className="alu-head-main">
-          <div className="alu-head-title">
-            <h2>ALU 实验</h2>
-            {enabledRecord && (
-              <span className="alu-head-badge" data-tone={showModified ? 'pending' : 'done'}>
-                <span className="alu-status-dot" aria-hidden="true" />
-                {showModified ? '代码有修改' : '已启用'}
-              </span>
+      <p className="alu-hint" hidden={folded}>{enabledRecord
+        ? (showModified ? '实验使用上次运行的作品；当前代码有修改，检查也不会验证修改。' : '实验使用上次运行的作品；代码未改动。')
+        : '编辑 alu.sv 后，运行并启用作品即可开始实验。'}</p>
+    </header> : <header className="alu-header">
+      <div className="alu-toolbar">
+        <div className="alu-head-title">
+          <h2>ALU 实验</h2>
+          {enabledRecord && (
+            <span className="alu-head-badge" data-tone={showModified ? 'pending' : 'done'}>
+              <span className="alu-status-dot" aria-hidden="true" />
+              {showModified ? '代码有修改' : '已启用'}
+            </span>
+          )}
+        </div>
+        <nav className="alu-tabs" aria-label="ALU 实验视图">
+          <div className="alu-tabs-list" role="tablist" aria-label="ALU 实验视图">
+            <button type="button" id={`${tabsId}-tab-workbench`} role="tab" className="alu-tab"
+              aria-selected={visibleTab === 'workbench'} aria-controls={`${tabsId}-panel-workbench`}
+              onClick={() => setActiveTab('workbench')}>
+              实验与观察
+            </button>
+            <button type="button" id={`${tabsId}-tab-check`} role="tab" className="alu-tab"
+              aria-selected={visibleTab === 'check'} aria-controls={`${tabsId}-panel-check`}
+              onClick={() => setActiveTab('check')}>
+              <span>全量检查（4096）</span>
+              {checkTabBadge && <span className="alu-tab-badge" data-tone={checkTabBadge.tone}>{checkTabBadge.label}</span>}
+            </button>
+            {!predictionHeld && (
+              <button type="button" id={`${tabsId}-tab-history`} role="tab" className="alu-tab"
+                aria-selected={visibleTab === 'history'} aria-controls={`${tabsId}-panel-history`}
+                onClick={() => setActiveTab('history')}>
+                <span>历史与记录</span>
+                <span className="alu-tab-badge" data-tone="neutral">{observations.length + checks.length}</span>
+              </button>
             )}
           </div>
-          <p className="alu-hint">{enabledRecord
-            ? '4 位组合逻辑 · 虚拟开关、预测用例与全量检查共享当前启用作品。'
-            : '编辑 alu.sv 后点「运行」启用作品，再通过虚拟开关、预测用例或全量检查验证。'}</p>
-        </div>
+        </nav>
         <div className="execution-actions">
-          {headUnavailable}
-          <button type="button" className="ws-btn ghost alu-rules-toggle"
-            aria-expanded={rulesOpen} aria-controls={rulesId} data-open={rulesOpen || undefined}
+          <button type="button" ref={rulesToggle} className="ws-btn ghost alu-rules-toggle"
+            aria-expanded={rulesOpen} aria-controls={rulesId}
             onClick={() => setRulesOpen(open => !open)}>
+            <Icon name="book-2" size={14} variant="linear" tone="neutral" />
             <span>规则与映射</span>
-            <Icon name="alt-arrow-down" size={12} variant="linear" tone="neutral" className="alu-disclosure-chevron" />
           </button>
-          <button type="button" className="ws-btn solid" disabled={!canAct || busy}
-            onClick={() => void run()}>{busy ? '等待运行…' : '运行'}</button>
+          <Button type="button" variant={enabledUsable && !showModified ? 'outline' : 'primary'} disabled={!canAct || busy || admitting}
+            onClick={() => void run()}>{busy ? '等待运行…' : '运行并启用作品'}</Button>
           {!ready && canWrite && <button type="button" className="ws-btn ghost" onClick={() => setAttempt(value => value + 1)}>重试准备</button>}
         </div>
       </div>
-      {showModified && <p role="status" className="alu-header-strip alu-header-strip--warn">当前代码有未启用修改，点击右上角「运行」即可启用最新代码。</p>}
+      {!enabledRecord && <p className="alu-hint alu-toolbar-note">编辑 alu.sv 后，运行并启用作品即可开始实验。</p>}
+      {inputLockReason && <p className="alu-hint alu-toolbar-note">{inputLockReason}</p>}
+      {showModified && <p role="status" className="alu-header-strip alu-header-strip--warn">当前代码有修改。运行并启用作品后，实验将使用最新代码。</p>}
+      {!hasPredictions && feedbackHeld && <p role="status" className="alu-header-strip">预测编辑中，调整开关暂不展示观察结果。</p>}
       {alu.pendingActivation && <p role="status" className="alu-header-strip">正在等待运行结果以启用当前代码。
         <button type="button" className="ws-btn ghost" onClick={() => {
           const requestId = alu.pendingActivation
@@ -744,25 +862,6 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
         <button type="button" className="ws-btn ghost" onClick={() => writeState(previous => previous.pendingActivation === alu.pendingActivation
           ? { ...previous, pendingActivation: '', pendingActivationRevision: 0, pendingActivationBase: 0 } : previous)}>清除待确认指针</button>
       </p>}
-      {feedbackHeld && <p role="status" className="alu-header-strip alu-header-strip--warn">预测编辑中，调整开关暂不展示观察结果。</p>}
-      <div id={rulesId} className="alu-rules-drawer" hidden={!rulesOpen}>
-        <div className="alu-rules-grid">
-          <div className="alu-rules-table">
-            <h3>公开功能真值表（M=0 逻辑 / M=1 算术）</h3>
-            <table><thead><tr><th>M</th><th>S</th><th>F</th><th>Cout</th></tr></thead><tbody>
-              {['NOT A', 'A AND B', 'A OR B', 'A XOR B'].map((operation, index) => <tr key={operation}>
-                <td>0</td><td className="alu-mono">{index.toString(2).padStart(2, '0')}</td><td>{operation}</td><td>0</td></tr>)}
-              <tr><td>1</td><td className="alu-mono">00</td><td>A + B + Cin 的低 4 位</td><td>完整和第 5 位</td></tr>
-              <tr><td>1</td><td className="alu-mono">01 / 10 / 11</td><td>0（保留组合）</td><td>0</td></tr>
-            </tbody></table>
-          </div>
-          <div className="alu-rules-mapping">
-            <h3>板卡引脚映射</h3>
-            <p className="alu-mono">{mapping ? <>{Object.entries(mapping.inputs).map(([signal, pins]) => `${signal}=${pins.map(pin => `SW${pin}`).join('/')}`).join('；')}<br />F={mapping.outputs.F.map(pin => `LED${pin}`).join('/')}，Cout=LED{mapping.outputs.Cout[0]}</> : '课程板卡映射不可用。'}</p>
-            <p className="alu-hint">逻辑模式忽略 Cin，NOT 忽略 B；保留组合输出 0；X 为未知态，Z 为高阻态。</p>
-          </div>
-        </div>
-      </div>
     </header>}
     {compact && showModified && <p role="status" className="alu-notice">代码已修改，重新运行即可启用。</p>}
     {compact && alu.pendingActivation && <p role="status" className="alu-notice">正在等待运行结果以启用当前代码。
@@ -793,19 +892,13 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
       : !authorized ? '当前身份没有这个活动的实验权限。'
       : preparationNote || '正在确认实验能力…'}</p>}
     {!ready && preparationDetails && <details><summary><span>准备详情</span><Icon name="alt-arrow-down" size={12} variant="linear" tone="neutral" className="alu-disclosure-chevron" /></summary><pre>{preparationDetails}</pre></details>}
-    {runs.ready && basis && !enabledRecord && <p role="status" className="alu-hint">正在读取启用记录。
-      <button type="button" className="ws-btn ghost" onClick={() => {
-        queried.current.delete(basis.requestId)
-        void execution.query(basis.requestId).catch(() => toast.error('启用记录暂时无法核实。'))
-      }}>核对启用依据</button>
+    {runs.ready && basis && !enabledRecord && <p role="status" className="alu-hint">
+      {enabledLookup.retrying || !enabledLookup.problem ? '正在读取启用记录。'
+        : enabledLookup.problem === 'missing' ? '未找到上次启用记录。运行并启用作品后可观察输出。' : '暂时无法核对上次启用记录。'}
+      <button type="button" className="ws-btn ghost" disabled={enabledLookup.retrying} onClick={enabledLookup.retry}>核对启用依据</button>
     </p>}
     {basis && enabledRecord && !enabledUsable && <p role="alert" className="alu-alert">原启用依据当前不可用（{enabledRecord.query.reason?.detail ?? '执行未成功或状态未核实'}）。请运行当前作品后再观察。</p>}
-    {observationLookup.problem &&
-      <p role="status" className="alu-hint">{observationLookup.retrying ? '正在核对所选观察记录…'
-        : observationLookup.problem === 'missing' ? '暂时找不到所选观察记录。' : '暂时无法核对所选观察记录。'}
-      <button type="button" className="ws-btn ghost" disabled={observationLookup.retrying} onClick={observationLookup.retry}>核对原观察</button>
-      <button className="ws-btn ghost" onClick={() => writeState(previous => ({ ...previous, selectedObservation: '', selectedObservationRevision: -1 }))}>返回当前输入</button>
-    </p>}
+    {!noticeInWorkbench && observationNotice}
 
     {compact ? <div className="alu-compact" hidden={folded} id={inputsId}>
       <NumericEditor values={controls} disabled={!canWrite} onChange={changeInput} />
@@ -813,104 +906,80 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
         {currentReadout}
         <p className="alu-hint">{operationName(alu)} · {alu.feedbackPolicy === 'hold' ? '预测编辑中' : '输入变化自动观察'}</p>
       </div>
-    </div> : <>
-      <nav className="alu-tabs" aria-label="ALU 实验视图">
-        <div className="alu-tabs-list" role="tablist" aria-label="ALU 实验视图">
-          <button type="button" id={`${tabsId}-tab-workbench`} role="tab" className="alu-tab"
-            aria-selected={visibleTab === 'workbench'} aria-controls={`${tabsId}-panel-workbench`}
-            onClick={() => setActiveTab('workbench')}>
-            实验与观察
-          </button>
-          <button type="button" id={`${tabsId}-tab-check`} role="tab" className="alu-tab"
-            aria-selected={visibleTab === 'check'} aria-controls={`${tabsId}-panel-check`}
-            onClick={() => setActiveTab('check')}>
-            <span>全量检查（4096）</span>
-            {checkTabBadge && <span className="alu-tab-badge" data-tone={checkTabBadge.tone}>{checkTabBadge.label}</span>}
-          </button>
-          {!predictionHeld && (
-            <button type="button" id={`${tabsId}-tab-history`} role="tab" className="alu-tab"
-              aria-selected={visibleTab === 'history'} aria-controls={`${tabsId}-panel-history`}
-              onClick={() => setActiveTab('history')}>
-              <span>历史与记录</span>
-              <span className="alu-tab-badge" data-tone="neutral">{observations.length + checks.length}</span>
-            </button>
-          )}
-        </div>
-      </nav>
-
+    </div> : <div className="alu-view-layout" data-reference-rail={rulesOpen && visibleTab !== 'workbench' || undefined}>
       <div id={`${tabsId}-panel-workbench`} role="tabpanel" aria-labelledby={`${tabsId}-tab-workbench`}
-        className="alu-tabpanel" hidden={visibleTab !== 'workbench'}>
-        <div className={manifest.stateVersion === 3 ? 'alu-workbench-grid alu-workbench-grid--split' : 'alu-workbench-grid'}>
+        className="alu-tabpanel alu-workbench" hidden={visibleTab !== 'workbench'}>
+        {hasPredictions && <div className="alu-mode-bar">
+          <div className="alu-mode-options" role="group" aria-label="实验方式">
+            <Button type="button" variant="outline" aria-pressed={predicting} disabled={!canWrite} onClick={() => chooseMode('hold')}>先做预测</Button>
+            <Button type="button" variant="outline" aria-pressed={!predicting} disabled={!canWrite} onClick={() => chooseMode('live')}>自由观察</Button>
+          </div>
+          <p className="alu-hint">{predicting ? '调节输入，填写预测后运行并比较。' : '拨动开关或输入数值，读数会自动更新。'}</p>
+        </div>}
+        <div className="alu-workbench-grid">
           <div className="alu-board-card">
             {mapping && <div className="alu-board-stage">
-              <AluBoard values={controls} reading={currentReading} mapping={mapping} disabled={!canWrite} waiting={waitingForObservation}
-                onChange={changeInput} />
+              <AluBoard key={instanceId} values={controls} reading={currentReading} mapping={mapping} disabledReason={inputLockReason}
+                canPractice={canPractice} waiting={waitingForObservation} predictionHeld={predictionHeld} onChange={changeInput} />
             </div>}
             <div className="alu-sync-deck">
-              <section className="alu-readout" aria-label="当前读数">
-                <div>
-                  <p className="alu-readout-inputs">{locatedObservation || observationHistory ? '原输入' : '输入'} A={shownInputs.A} B={shownInputs.B} M={shownInputs.M} S={shownInputs.S} Cin={shownInputs.Cin} · {operationName(shownInputs as Pick<AluState, 'M' | 'S'>)}</p>
-                  {currentReadout}
-                  <p className="alu-hint">
-                    {readingState === 'failed' ? `观察未完成：${readingRecord?.query.reason?.detail ?? '真实执行失败'}`
-                      : readingState === 'cancelled' ? '观察已停止。'
-                      : observationHistory ? (readingRecord?.action.execution.initiator.kind === 'agent' ? '正在查看 Agent 验证记录。' : '正在查看历史观察记录。')
-                      : shownReading.state === 'binary' ? null
-                      : shownReading.state === 'unknown' ? '输出含未知态 X 或高阻态 Z。'
-                      : shownReading.state === 'incomplete' ? '本次观察不完整。'
-                      : checkActive ? '正在执行全量检查，完成后自动更新观察。'
-                      : '等待观察结果…'}
-                  </p>
-                </div>
-                <div className="execution-actions">
-                  {observationHistory && <button type="button" className="ws-btn ghost" onClick={() => {
-                    selectState(previous => ({ ...previous, selectedObservation: '', selectedObservationRevision: -1 }))
-                  }}>返回当前输入</button>}
-                  {!observationHistory && shownObservation && <button type="button" className="ws-btn ghost" onClick={() => {
-                    writeState(previous => ({ ...previous, selectedObservation: '', selectedObservationRevision: -1 }))
-                  }}>取消固定选择</button>}
-                  {shownObservation && !sameControls(shownObservation.action.execution.parameters, controls) && <button type="button" className="ws-btn ghost" disabled={!canWrite} onClick={() => useInputs(shownObservation.action.execution.parameters as {
-                    A: number; B: number; M: number; S: number; Cin: number })}>将该输入用于实验</button>}
-                  {!!enabledInputs && !sameControls(enabledInputs, controls) && <button type="button" className="ws-btn ghost" disabled={!canWrite} onClick={() => useInputs(enabledInputs as {
-                    A: number; B: number; M: number; S: number; Cin: number })}>使用启用时的输入</button>}
-                </div>
-              </section>
               <div className="alu-sync-numeric">
                 <div className="alu-sync-head">
                   <span className="alu-sync-title">同步数值输入</span>
-                  <span className="alu-hint">与上方拨动开关共用同一状态</span>
+                  <span className="alu-hint">与板上开关同步</span>
                 </div>
                 <NumericEditor values={controls} disabled={!canWrite} onChange={changeInput} />
               </div>
+              {noticeInWorkbench && observationNotice}
             </div>
           </div>
 
-          {manifest.stateVersion === 3 && (
-            <aside className="alu-case-card">
-              <AluCaseEditor activity={activity} binding={binding} state={alu}
-                stateFile={current.file} records={records} enabled={enabledRecord} canWrite={canWrite}
-                canCompare={canAct && enabledUsable && !busy && !activeCheck && !activeObservation && !admission.busy}
-                writeState={writeState} onReveal={() => setActiveTab('workbench')}
-                onCompare={() => { if (resultLocation) setClosedLocationToken(resultLocation.token); void compare() }} />
-              {heldControls}
-            </aside>
-          )}
+          <aside className="alu-workbench-side">
+            <section className="alu-case-card">
+              <div className="alu-section-head">
+                <h2>{locatedObservation || observationHistory ? '原观察' : predicting ? (predictionHeld ? '本次预测' : '预测与实测') : '本次观察'}</h2>
+                {predicting && !predictionHeld && <div className="execution-actions">
+                  <Button type="button" variant="outline" disabled={!canWrite} onClick={() => { setRulesOpen(false); writeState(previous => editCase(previous)) }}>修改预测</Button>
+                  <Button type="button" variant="outline" disabled={!canWrite}
+                    onClick={() => {
+                      setRulesOpen(false)
+                      writeState(previous => editCase({ ...previous, caseDraft: '', selectedCase: '',
+                        selectedObservation: '', selectedObservationRevision: -1 }))
+                    }}>新用例</Button>
+                </div>}
+              </div>
+              {workbenchReading}
+            </section>
+            {visibleTab === 'workbench' && rulesPanel}
+            <div className="alu-side-detail" hidden={rulesOpen}>
+              <div className="alu-case-entry">
+                {!suppressComparison && comparisonRecord && isAluObservationAction(comparisonRecord.action)
+                  && comparisonRecord.action.protocolVersion === 3 && aluCaseFromAction(comparisonRecord.action)
+                  && <AluComparisonTable record={comparisonRecord} />}
+                {predicting && !basis && <p className="alu-hint">填写预测后，请先在页头运行并启用作品。</p>}
+                {predicting && predictionHeld && <AluCaseEditor activity={activity} binding={binding} state={alu} stateFile={current.file} canWrite={canWrite}
+                  canCompare={canAct && enabledUsable && !busy && !activeCheck && !activeObservation && !admitting}
+                  writeState={writeState} onReveal={revealComparison}
+                  onCompare={() => { if (resultLocation) setClosedLocationToken(resultLocation.token); void compare() }} />}
+                {heldControls}
+              </div>
+              {hasPredictions && <div className="alu-result-card" hidden={feedbackHeld && !locatedObservation}>
+                <AluCaseResults activity={activity} binding={binding} mapping={mapping} state={alu} records={records} observationTarget={observationTarget}
+                  record={comparisonRecord} locatedRange={resultLocation?.range}
+                  suppressed={suppressComparison}
+                  canWrite={canWrite} writeState={writeState} selectState={selectState}
+                  onReveal={revealComparison} />
+              </div>}
+            </div>
+          </aside>
         </div>
 
-        {manifest.stateVersion !== 3 && heldControls}
-        {manifest.stateVersion === 3 && (
-          <div className="alu-result-card">
-            <AluCaseResults activity={activity} binding={binding} state={alu} records={records}
-              record={comparisonRecord} locatedRange={resultLocation?.range}
-              suppressed={feedbackHeld || !!resultLocation && !locatedObservation}
-              canWrite={canWrite} writeState={writeState} selectState={selectState}
-              onReveal={() => setActiveTab('workbench')} />
-          </div>
-        )}
       </div>
 
       <div id={`${tabsId}-panel-check`} role="tabpanel" aria-labelledby={`${tabsId}-tab-check`}
         className="alu-tabpanel" hidden={visibleTab !== 'check'}>
+        {predictionHeld && !locatedCheck && <p className="alu-notice">完成本次预测并比较后可查看全量检查，也可以先切换到自由观察。
+          <Button type="button" variant="outline" onClick={() => setActiveTab('workbench')}>返回实验与观察</Button></p>}
         {activeCheck && (!displayCheckRecord || displayCheckRecord.requestId !== activeCheck.requestId) &&
           <p role="status" className="alu-notice">另有一次检查正在进行（不是你当前查看的报告）。
             <button type="button" className="ws-btn ghost" onClick={() => void stopCheck(activeCheck)}>停止该检查</button></p>}
@@ -924,14 +993,13 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
         {(!predictionHeld || locatedCheck) && displayCheckRecord?.query.statusKnowledge === 'unknown' && <p role="status" className="alu-notice">检查状态待核实。
           <button className="ws-btn ghost" onClick={() => void queryRecord(displayCheckRecord)}>核对状态</button>
           <button className="ws-btn ghost" onClick={() => void stopCheck(displayCheckRecord)}>停止检查</button></p>}
-        {(!predictionHeld || locatedCheck) && displayCheckRecord?.query.statusKnowledge !== 'unknown' && <CheckReportTool record={displayCheckRecord} active={checkActive}
-          canStart={canAct && !!basis && !!enabledRecord && enabledUsable && !activeCheck && !pendingCheck}
-          report={reportState.recordId === displayCheckRecord?.requestId ? reportState.report : null}
-          observations={reportState.recordId === displayCheckRecord?.requestId ? reportState.observations : null}
-          diagnostics={reportState.recordId === displayCheckRecord?.requestId ? reportState.diagnostics : null}
-          resources={reportState.recordId === displayCheckRecord?.requestId ? reportState.resources : []}
-          loading={reportState.recordId === displayCheckRecord?.requestId && reportState.loading}
-          error={reportState.recordId === displayCheckRecord?.requestId ? reportState.error : ''}
+        {awaitingCheckVisibility && <p role="status" className="alu-notice">{checkVisibility === undefined
+          ? '正在同步本次检查报告…' : '当前无法显示这份检查报告。'}</p>}
+        {!awaitingCheckVisibility && (!predictionHeld || locatedCheck) && displayCheckRecord?.query.statusKnowledge !== 'unknown' && <CheckReportTool record={displayCheckRecord} active={checkActive}
+          canStart={canAct && !!basis && !!enabledRecord && enabledUsable && !activeCheck && !pendingCheck && !admitting}
+          report={currentReport?.report ?? null} observations={currentReport?.observations ?? null}
+          diagnostics={currentReport?.diagnostics ?? null} resources={currentReport?.resources ?? []}
+          loading={!!checkReportRequestId && (!currentReport || currentReport.loading)} error={currentReport?.error ?? ''}
           onUseInput={useInputs} onRecheck={() => void check()}
           location={locatedCounterexample}
           onReference={canWrite && counterexampleSource ? (item, anchor) => {
@@ -968,7 +1036,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
                     : <ul>{observations.slice(0, observationLimit).map(record => <li key={record.requestId}>
                       <div className="alu-history-item-meta">
                         <span>{record.action.execution.initiator.kind === 'agent' ? 'Agent 验证'
-                          : record.action.execution.operation.operationId === 'run-single' ? '显式运行' : '自由观察'} · <span className="alu-mono">{Object.entries(record.action.execution.parameters as Record<string, number>).map(([key, value]) => `${key}=${value}`).join(' ')}</span></span>
+                          : record.action.execution.operation.operationId === 'run-single' ? '显式运行' : '自由观察'} · {Object.entries(record.action.execution.parameters as Record<string, number>).map(([key, value]) => `${key}=${value}`).join(' ')}</span>
                         <span className="alu-hint">{new Date(record.createdAt).toLocaleTimeString('zh-CN')} · {record.query.state}</span>
                       </div>
                       <button type="button" className="ws-btn ghost" onClick={() => {
@@ -1007,6 +1075,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
           </div>
         </div>
       )}
-    </>}
+      {visibleTab !== 'workbench' && rulesPanel}
+    </div>}
   </section>
 }
