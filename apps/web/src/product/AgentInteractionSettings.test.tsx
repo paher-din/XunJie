@@ -61,7 +61,8 @@ it('covers loading, read-only and unreadable interaction settings', async () => 
     await act(async () => root.render(<AgentInteractionSettings controller={{
       settings: { busyInputMode: 'queue' }, loading: true, writable: true, busy: false, error: '', save: vi.fn(), reload,
     } as unknown as AgentInteractionController} />))
-    expect(host.textContent).toContain('正在重新读取发送方式')
+    expect(host.textContent).not.toContain('正在重新读取发送方式')
+    expect(host.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe('正在重新读取发送方式')
     expect(host.querySelector('[aria-checked="true"]')?.textContent).toContain('排队处理')
 
     await act(async () => root.render(<AgentInteractionSettings controller={{

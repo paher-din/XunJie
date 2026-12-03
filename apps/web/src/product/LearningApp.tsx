@@ -1278,7 +1278,7 @@ function LearningView() {
       {pendingExpired
         ? <button type="button" className="primary" disabled={busy} aria-busy={busy || undefined}
           onClick={() => void action(() => retrySchoolAuthorization(pendingConnection))}>重新发起认证</button>
-        : <button type="button" className="primary" disabled={busy} aria-busy={busy || undefined} onClick={() => void action(async generation => {
+        : <Button type="button" busy={busy} disabled={busy} onClick={() => void action(async generation => {
           let connectionId = pendingConnection.connectionId
           if (!connectionId) {
             let connection: { connectionId: string }
@@ -1316,7 +1316,7 @@ function LearningView() {
   }) }}>
     <label>学校链接<TextInput type="url" autoComplete="url" required placeholder="https://school.example.edu" value={schoolEndpoint} onChange={event => setSchoolEndpoint(event.target.value)} /></label>
     <div className="product-school-actions">
-      <Button type="submit" disabled={busy} aria-busy={busy || undefined}>{busy ? '正在连接…' : '连接'}</Button>
+      <Button type="submit" busy={busy} disabled={busy}>连接</Button>
       <Button type="button" variant="outline" disabled={busy} onClick={event => {
         const section = event.currentTarget.closest<HTMLElement>('.product-school')
         setError(''); setSchoolFormOpen(false)

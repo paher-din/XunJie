@@ -54,6 +54,10 @@
   .product-school-connect-form, .product-school-pending, [role='alert']) {
   animation: settings-state-in 150ms var(--ease-s) both;
 }
+/* .st-reveal 自己负责高度入场，内部状态块不再重复淡入/位移。 */
+.product-settings .st-reveal > .st-status {
+  animation: none;
+}
 .product-settings :is(.st-skill-item, .st-provider, .st-provider-model-row) {
   animation: settings-item-in 150ms var(--ease-s) both;
 }

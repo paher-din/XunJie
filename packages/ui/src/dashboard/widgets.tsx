@@ -307,7 +307,7 @@ export type TaskProgressWidgetProps = WidgetProps
 
 export function TaskProgressWidget({ tasks, taskCount }: WidgetProps) {
   if (tasks === null) return <>
-    <div className="db-big">—<small> / {taskCount ?? '—'} 个任务</small></div>
+    <div className="db-big"><span className="db-num">—</span><small> / {taskCount ?? '—'} 个任务</small></div>
     <div className="db-goal-track" aria-label="任务完成进度暂无统计" />
     <div className="db-foot-note">完成进度暂无统计</div>
   </>
@@ -320,7 +320,7 @@ export function TaskProgressWidget({ tasks, taskCount }: WidgetProps) {
   return (
     <>
       <div className="db-big">
-        {done}
+        <span className="db-num">{done}</span>
         <small>
           {' '}
           / {tasks.length} 个任务 · {pct}%
@@ -651,7 +651,7 @@ export function StreakWidget({ data, now }: WidgetProps) {
       <div className="db-streak-row">
         <Icon className="db-flame" name="emoji-fire" size={48} />
         <div>
-          <span className="db-big">{streak}</span> <span className="db-side">天连续学习</span>
+          <span className="db-big"><span className="db-num">{streak}</span></span> <span className="db-side">天连续学习</span>
         </div>
       </div>
       <div className="db-week-circles">

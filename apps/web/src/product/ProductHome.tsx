@@ -3,7 +3,7 @@ import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import type { Course } from '@xunjie/contracts/courses'
 import { DASHBOARD_WIDGETS, DashboardSection, defaultDashboardLayout, type DashboardLayout } from '@xunjie/ui/dashboard'
 import { demoDashboard, demoTasks } from '../bridge/mockData'
-import { ContinueTaskCard, CourseBreadcrumb, CourseTiles, HomeCourseRegion, HomeIntro, HomeSectionHeading, HomeStatus } from '@xunjie/ui/home'
+import { ContinueTaskCard, CourseBreadcrumb, CourseTiles, CourseTilesSkeleton, HomeCourseRegion, HomeIntro, HomeSectionHeading } from '@xunjie/ui/home'
 import { EmptyState } from '@xunjie/ui/empty'
 import { Icon } from '@xunjie/ui/icons'
 import { useHomeCourseNavigation } from '../lib/homeCourseNavigation'
@@ -123,7 +123,7 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
           title={category === 'school' ? '学校课程没有加载出来' : '个人学习记录没有加载出来'}
           description={category === 'school' ? '读取课程目录时出错了；重试会再读一次。' : '读取个人学习记录时出错了；重试会再读一次。'}
           actions={<button type="button" className="outline" disabled={busy} onClick={onRefresh}>重试</button>} />
-        : category === 'school' ? courses === null ? <HomeStatus kind="loading" message="学校课程" />
+        : category === 'school' ? courses === null ? <CourseTilesSkeleton label="正在读取学校课程" />
           : selectedCourseId ? selectedCourse ? <SchoolCourseTasks key={selectedCourse.courseId} course={selectedCourse} activities={schoolActivities}
               busy={busy} onOpen={onOpenTask} notices={schoolNotices}
               onOpenActivity={id => onOpenActivity(id, sourceKey, selectedCourse.courseId)}
@@ -137,7 +137,7 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
               titleOf={id => coursesById.get(id)!.course.name}
               summaryOf={id => `${coursesById.get(id)!.course.tasks.length} 个任务`}
               onOpen={navigation.setCourse} />
-          : personalActivities === null ? <HomeStatus kind="loading" message="学习活动" />
+          : personalActivities === null ? <CourseTilesSkeleton label="正在读取个人学习" />
             : personalActivities.length === 0 ? <EmptyState headingLevel={3} icon={<Icon name="chat-round-dots" size={24} />}
               title="还没有个人学习活动" description="个人学习不依附课程；在对话里建好学习项目后会收在这里。"
               actions={<button type="button" className="outline" disabled={busy} onClick={onStartConversation}>开始对话</button>} />

@@ -24,6 +24,20 @@ export interface CourseTileProps {
   onOpen: (keyboard: boolean) => void
 }
 
+/** 课程卡的首帧骨架：复用正式卡片的网格、高度和底部操作位。 */
+export function CourseTilesSkeleton({ count = 3, label = '正在读取课程' }: { count?: number; label?: string }) {
+  return <div className="course-tiles course-tiles-skeleton" role="status" aria-label={label} aria-busy="true">
+    {Array.from({ length: count }, (_, index) => <div className="course-tile course-tile-skeleton" aria-hidden="true" key={index}>
+      <span className="course-cover-ph course-tile-skeleton-cover" />
+      <span className="course-tile-body">
+        <span className="course-tile-skeleton-line course-tile-skeleton-title" />
+        <span className="course-tile-skeleton-line course-tile-skeleton-copy" />
+        <span className="course-tile-foot"><span className="course-tile-skeleton-action" /></span>
+      </span>
+    </div>)}
+  </div>
+}
+
 export function CourseTile({ id, title, summary, tone, onOpen, action = '查看任务', idKind = 'course' }: CourseTileProps) {
   return <button className="course-tile" data-course-id={idKind === 'course' ? id : undefined}
     data-activity-id={idKind === 'activity' ? id : undefined} onClick={event => onOpen(event.detail === 0)}>

@@ -840,6 +840,7 @@ h3 {
   box-shadow: var(--panel-shadow);
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-gutter: stable;
   /* 主卡是应用级滚动容器：到顶/到底后不再把纵向滚动链交给视口，消除整页回弹 */
   overscroll-behavior-y: none;
   transition: margin 0.35s cubic-bezier(0.3, 1, 0.35, 1);
@@ -900,6 +901,34 @@ h3 {
   border: 1px solid var(--line-strong);
   background: var(--raised);
   color: var(--ink-soft);
+}
+.ui-button-busy {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+}
+.ui-button-busy > * {
+  grid-area: 1 / 1;
+}
+.ui-button-busy-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.ui-button-spinner {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid color-mix(in srgb, currentColor 32%, transparent);
+  border-block-start-color: currentColor;
+  border-radius: 50%;
+  animation: ui-button-spin 800ms linear infinite;
+}
+@keyframes ui-button-spin {
+  to { transform: rotate(360deg); }
 }
 
 /* 继续任务（内嵌在任务完成卡下半部分） */
@@ -1098,6 +1127,47 @@ h3 {
   overflow: hidden;
   text-align: left;
   box-shadow: var(--panel-shadow);
+}
+.course-tiles-skeleton {
+  pointer-events: none;
+}
+.course-tile-skeleton {
+  cursor: default;
+  box-shadow: none;
+}
+.course-tile-skeleton .course-cover-ph {
+  background: var(--sunken);
+}
+.course-tile-skeleton .course-cover-ph::before,
+.course-tile-skeleton .course-cover-ph::after {
+  display: none;
+}
+.course-tile-skeleton .course-tile-body {
+  min-height: 100px;
+}
+.course-tile-skeleton-line {
+  display: block;
+  border-radius: 4px;
+  background: var(--sunken);
+}
+.course-tile-skeleton-title {
+  width: 64%;
+  height: 10px;
+}
+.course-tile-skeleton-copy {
+  width: 42%;
+  height: 8px;
+  margin-top: 8px;
+}
+.course-tile-skeleton .course-tile-foot {
+  padding-top: 14px;
+}
+.course-tile-skeleton-action {
+  display: block;
+  width: 76px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--sunken);
 }
 .course-cover {
   display: block;
@@ -1449,6 +1519,14 @@ h3 {
   font-weight: 600;
   letter-spacing: -0.4px;
   color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.db-num {
+  display: inline-block;
+  /* 9→10、99→100 都保留三位数位置，后缀不会跟着进位移动。 */
+  min-inline-size: 3ch;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
 }
 .db-big small {
   font-size: 12px;
@@ -4345,7 +4423,7 @@ h3 {
      只转真正的 spinner 元素或 ::before 圆环，文字容器（如状态标题、下拉空态）
      由伪元素转，容器本身不能整体旋转。 */
   svg[data-motion='essential'],
-  [data-motion='essential']:is(.st-spinner, .pt-progress-svg, .t-library-row-spinner),
+  [data-motion='essential']:is(.st-spinner, .ui-button-spinner, .pt-progress-svg, .t-library-row-spinner),
   [data-motion='essential']::before,
   [data-motion='essential']::after {
     animation: xj-motion-essential 800ms linear infinite !important;
@@ -7452,7 +7530,18 @@ h3 {
   margin-bottom: 34px;
 }
 .st-section-head {
+  position: relative;
   margin-bottom: 12px;
+}
+.st-section-status {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
 }
 .st-section-title {
   font-size: 17px;
@@ -7829,8 +7918,14 @@ button.outline.danger {
 .st-secret-reveal[aria-pressed='true']:hover::before { background: var(--accent-soft-hover); }
 .st-secret-reveal:not(:disabled):active::before { background: var(--chip-active); opacity: 1; }
 .st-secret-input .st-secret-reveal:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.st-field-msg {
+  display: block;
+  min-height: 1.5em;
+}
 .st-field-error {
+  display: block;
   font-size: 12px;
+  line-height: 1.5;
   color: var(--danger-deep);
 }
 .st-field.invalid .st-input {
@@ -8464,6 +8559,7 @@ button.outline.danger {
   flex: 1 1 auto;
   padding: var(--st-dialog-fade) var(--st-dialog-inset);
   overflow-y: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   scroll-padding-block: var(--st-dialog-fade);
   scrollbar-width: thin;
@@ -10216,6 +10312,21 @@ button.st-check.checked:hover {
 }
 .cw-filetab.active .cw-filetab-main {
   color: var(--ink);
+  font-weight: 500;
+}
+.cw-filetab-name {
+  display: inline-grid;
+  white-space: nowrap;
+}
+.cw-filetab-name > span,
+.cw-filetab-name::after {
+  grid-area: 1 / 1;
+}
+.cw-filetab-name::after {
+  content: attr(data-label);
+  height: 0;
+  visibility: hidden;
+  overflow: hidden;
   font-weight: 500;
 }
 .cw-filetab-dir {
