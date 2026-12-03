@@ -116,6 +116,17 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci --include=dev --prefer-offline --no-audit --no-fund
+      # Reuse the prepare build cache; this job only reads it.
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            .cache/xunjie-build
+            packages/*/dist
+            apps/*/dist
+            apps/web/dist-runtime
+            packages/product-runtime/dist-home
+          key: build-v1-${{ runner.os }}-${{ runner.arch }}-node24.21.0-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: build-v1-${{ runner.os }}-${{ runner.arch }}-node24.21.0-${{ hashFiles('package-lock.json') }}-
       # Typecheck, documentation links and browser contracts are independent of
       # the build artifact, so they run beside prepare instead of extending it.
       # Browser contract resolution reads the package's built exports, so emit
