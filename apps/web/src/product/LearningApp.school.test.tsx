@@ -16,7 +16,8 @@ vi.mock('./school-authorization', async importOriginal => ({
 vi.mock('../lib/theme', () => ({ useTheme() {} }))
 vi.mock('../components/ProductShell', () => ({ ProductShell: ({ children, onSettings, onHome }: { children: ReactNode; onSettings(): void; onHome(): void }) =>
   <main><button onClick={onSettings}>打开设置</button><button onClick={onHome}>首页</button>{children}</main> }))
-vi.mock('./ProductHome', () => ({ ProductHome: ({ onConnectSchool }: { onConnectSchool(): void }) => <button onClick={onConnectSchool}>连接学校</button> }))
+vi.mock('./ProductHome', async importOriginal => ({ ...await importOriginal<typeof import('./ProductHome')>(),
+  ProductHome: ({ onConnectSchool }: { onConnectSchool(): void }) => <button onClick={onConnectSchool}>连接学校</button> }))
 vi.mock('./PersonalModelSettings', () => ({ PersonalModelSettings: () => null }))
 vi.mock('./ModelSelection', () => ({ useModelSelection: () => ({}) }))
 vi.mock('./ProductConversationHistory', () => ({
@@ -102,6 +103,7 @@ beforeEach(() => {
       return response({ state: authorizationStatus,
         ...(authorizationStatus === 'pending' ? { expiresAt: new Date(Date.now() + 900000).toISOString() } : {}) })
     }
+    if (route === 'activities?view=home') return response({ activities: [], projectTitles: {} })
     if (route === 'activities') return response(activityAvailable ? [activity] : [])
     if (route === 'activities/' + activity.activityId) return response(activity)
     if (route === 'courses') return response({ courses: [] })
@@ -443,6 +445,7 @@ it('keeps the personal activity mounted when disconnecting a school from persona
   connected = true; activityAvailable = true
   history.replaceState(null, '', '/?space=personal&activity=' + activity.activityId)
   await act(async () => { root.render(<LearningApp />); await settle(); await settle() })
+  await act(() => vi.dynamicImportSettled())
   const original = host.querySelector('#test-personal-activity')
   expect(original).not.toBeNull()
   await click('打开设置')

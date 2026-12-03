@@ -1420,6 +1420,30 @@ h3 {
   color: var(--muted);
   margin-top: 10px;
 }
+.db-empty-stat {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 4px;
+  color: var(--muted);
+}
+.db-empty-stat svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--ink-soft);
+}
+.db-empty-stat strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.db-empty-stat span {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.55;
+}
 .db-big {
   font-size: 28px;
   font-weight: 600;
@@ -3030,6 +3054,12 @@ h3 {
   justify-content: center;
   overflow: hidden;
 }
+.msg-rail-nav.overflowing {
+  justify-content: flex-start;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
 .msg-rail-tick {
   width: 20px;
   flex: none;
@@ -4300,12 +4330,26 @@ h3 {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  /* 减弱动效：去掉位移、缩放与循环装饰，但状态切换仍用 150ms 透明度交代。 */
   *,
   *::before,
   *::after {
     animation: none !important;
-    transition: none !important;
+    transition: opacity 150ms var(--ease-s) !important;
   }
+  /* 加载指示不能一起冻住：只有显式声明 essential 的旋转类指示放行。
+     只转真正的 spinner 元素或 ::before 圆环，文字容器（如状态标题、下拉空态）
+     由伪元素转，容器本身不能整体旋转。 */
+  svg[data-motion='essential'],
+  [data-motion='essential']:is(.st-spinner, .pt-progress-svg, .t-library-row-spinner),
+  [data-motion='essential']::before,
+  [data-motion='essential']::after {
+    animation: xj-motion-essential 800ms linear infinite !important;
+    transform-origin: center;
+  }
+}
+@keyframes xj-motion-essential {
+  to { transform: rotate(360deg); }
 }
 
 /* ---------- 任务工作区（方向 D：左侧竖向胶囊 + 中心工具区 + 浮动 IP 引导） ---------- */
@@ -9477,8 +9521,17 @@ button.st-check.checked:hover {
 .page-enter > .agent-layout > .agent-main > .chat-viewport {
   --enter-i: 0;
 }
+/* 切会话只换内容：输入框留在布局里，不跟着页面入场再上浮一次。
+   消息区淡入压到 150ms，先读到内容再看到容器。 */
 .page-enter > .agent-layout > .agent-main > .chat-composer {
-  --enter-i: 1;
+  animation: none;
+}
+.page-enter > .agent-layout > .agent-main > .chat-viewport {
+  animation: chat-view-fade 150ms var(--ease-s) backwards;
+}
+@keyframes chat-view-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 /* 历史消息整段到位：逐条重播会让回到旧会话读成「重新发出」；
    新消息的入场由 .chat-message 自己那条 enter 负责（流式新块不在此列） */
@@ -10838,6 +10891,14 @@ button.st-check.checked:hover {
 /* Astryx Markdown adapted to XunJie's type, surface and motion roles. */
 .turn-body.astryx-prose { line-height: 1.7; }
 .turn-body.astryx-prose .astryx-markdown { max-width: 100%; color: var(--ink); font-size: 15px; }
+.turn-body.astryx-prose .xj-plain-prose {
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: break-word;
+  font-family: var(--font-family-body, var(--font-sans));
+  line-height: var(--text-body-leading, 1.7);
+}
+.xj-plain-prose > [role='paragraph'] { max-width: 680px; }
 .turn-body.astryx-prose .md-pre-bar { background: transparent; padding: 8px 12px; }
 .turn-body.astryx-prose .md-pre-lang { color: var(--muted); font-size: 12px; letter-spacing: 0; }
 .turn-body.astryx-prose .md-pre pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 16px; }

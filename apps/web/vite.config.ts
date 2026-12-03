@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { searchForWorkspaceRoot } from 'vite'
 import react from '@vitejs/plugin-react'
 import { i0PrepFixture } from './prep/plugin'
+import { studentEntryPreload } from './student-entry-plugin'
 
 /**
  * `--mode prep` 且是开发进程时才挂 I0-A 准备 fixture；
@@ -13,13 +14,14 @@ export default defineConfig(({ command, mode }) => ({
   // Harness gives each prep/real/restart server its own worktree-local cache;
   // same-mode processes must not replace one another's optimized modules either.
   cacheDir: process.env.XUNJIE_VITE_CACHE_DIR ?? `node_modules/.vite-${mode}`,
-  plugins: [react(), ...(mode === 'prep' && command === 'serve' ? [i0PrepFixture()] : [])],
+  plugins: [react(), studentEntryPreload(), ...(mode === 'prep' && command === 'serve' ? [i0PrepFixture()] : [])],
   optimizeDeps: {
     // e2e 冷启动竞态（04A 首跑复现）：首轮优化完成后，懒加载路由再发现新依赖会触发整轮重优化，
     // 期间浏览器对旧优化产物拿到 504 Outdated Optimize Dep（trace: react-dom/@radix-ui）。
     // 把应用图里的裸依赖（含懒加载页面的 Dialog/marked/remend）全部预打进首轮，消除中途重优化。
     include: [
       'react',
+      'react-dom',
       'react-dom/client',
       'react-router-dom',
       '@tanstack/react-query',
@@ -29,6 +31,8 @@ export default defineConfig(({ command, mode }) => ({
       'remend',
       'pdfjs-dist',
       '@astryxdesign/core/Chat',
+      '@astryxdesign/core/CodeBlock',
+      '@astryxdesign/core/Markdown',
       'sonner',
     ],
   },

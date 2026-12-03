@@ -332,7 +332,13 @@ export async function bundleApplication(app, { sourceRoot = root, entryPoints = 
           ? { path: 'native-unavailable', namespace: 'product-node-only' } : undefined);
         plugin.onResolve({ filter: /^pg-native$/ }, () => ({ errors: [{ text: 'pg-native is forbidden in the product distribution.' }] }));
         plugin.onResolve({ filter: /^pg-cloudflare$/ }, () => ({ path: 'worker-unavailable', namespace: 'product-node-only' }));
-        plugin.onLoad({ filter: /.*/, namespace: 'product-node-only' }, () => ({
+        // debug falls back to its built-in palette when this optional peer is absent.
+        plugin.onResolve({ filter: /^supports-color$/ }, args => slash(args.importer).endsWith('/debug/src/node.js')
+          ? { path: 'debug-color-unavailable', namespace: 'product-node-only' } : undefined);
+        plugin.onLoad({ filter: /^debug-color-unavailable$/, namespace: 'product-node-only' }, () => ({
+          loader: 'js', contents: 'module.exports = false;',
+        }));
+        plugin.onLoad({ filter: /^(?:native|worker)-unavailable$/, namespace: 'product-node-only' }, () => ({
           loader: 'js', contents: 'throw Object.assign(new Error("This product uses the Node.js PostgreSQL driver only."), { code: "MODULE_NOT_FOUND" });',
         }));
       },
@@ -438,6 +444,7 @@ export async function packageProduct(options) {
         env: { ...process.env, XUNJIE_PRODUCT_WEB_OUT: web },
       });
     if (!await exists(join(web, 'index.html'))) throw new Error('Runtime web build did not produce index.html.');
+    await run(process.execPath, [join(root, 'scripts/build-personal-home.mjs'), join(staging, 'dist-home')]);
     await mkdir(join(staging, 'resources'), { recursive: true });
     const specifications = [['node', catalog.node], ...(profile === 'full' ? [['postgres', postgres]] : [])];
     const archives = await Promise.all(specifications.map(async ([id, spec]) => ({ id, spec, asset: spec.platforms[platform], archive: await cachedArchive(cache, spec.platforms[platform]) })));
@@ -499,7 +506,7 @@ export async function packageProduct(options) {
     const entryHashes = {};
     if (windowsPrerequisitePath) entryHashes[windowsPrerequisitePath] = { sha256: await sha256(join(staging, windowsPrerequisitePath)) };
     if (windowsSessionHelper) entryHashes[windowsSessionHelper] = { sha256: runtimeResources.windowsSessionHelperSha256 };
-    for (const directory of ['app', 'web']) {
+    for (const directory of ['app', 'web', 'dist-home']) {
       for (const file of await walk(join(staging, directory))) entryHashes[`${directory}/${file.name}`] = file.symlink
         ? { symlink: await readlink(file.path) } : { sha256: await sha256(file.path) };
     }

@@ -80,7 +80,7 @@ test.beforeAll(async () => {
       if (response.destroyed) return
       send({ content: '停止后不应出现。' })
       send({}, 'stop')
-    } else if (readingTools || turnText.includes('目标、要求和公开材料')) {
+    } else if (readingTools || turnText.includes('请用所选技能核对这项任务')) {
       readingTools = true
       const calls: [string, object, string][] = [
         ['skill_load', skill, 'teacher-load'], ['skill_read', { ...skill, path: 'references/lesson.md' }, 'teacher-skill-ref'],
@@ -280,6 +280,7 @@ test('教师工作台使用未登录时配置的本机模型和本机技能', as
   await page.getByRole('button', { name: '打开任务：ALU 设计', exact: true }).click()
   await page.getByRole('button', { name: '和 Agent 讨论', exact: true }).click()
   await expect(page.getByText(/本条消息参考发布任务/)).toBeVisible()
+  await expect(composer(page)).toHaveValue(/任务：ALU 设计/)
   await composer(page).fill('请用所选技能核对这项任务的目标、要求和公开材料。')
   await page.getByRole('button', { name: '添加', exact: true }).click()
   await page.getByRole('menuitemcheckbox', { name: /项目式备课/ }).click()

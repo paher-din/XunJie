@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { Icon } from '../icons'
+import { Icon } from '@xunjie/ui/icons'
 
 // Adapted from Kubai Icons' line motion runtime (MIT):
 // https://github.com/kubai087/kubai-icons/blob/main/packages/core/src/line-motion.js

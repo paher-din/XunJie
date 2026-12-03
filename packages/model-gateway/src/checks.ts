@@ -29,8 +29,14 @@ export type ModelCleanupStatus = Pick<ModelAttempt, 'attemptId' | 'state' | 'dis
 const cleanupScopeSchema = z.object({ environmentId: z.uuid(), spaceId: z.uuid(), principalId: z.uuid() }).strict();
 const scopeOf = (identity: ModelCleanupScope) => [identity.environmentId, identity.spaceId, identity.principalId].join('.');
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+/** Stable Phoenix session for one product Session, shared by every segment and Turn in it. */
+export function modelSessionIdentity(identity: ModelCleanupScope, sessionId: string): string {
+  return 'xunjie-' + digest({ scope: scopeOf(identity), sessionId });
+}
 const sessionOf = (identity: ModelCleanupScope, attemptId: string, segmentId?: string) =>
   'xunjie-' + digest({ scope: scopeOf(identity), ...(segmentId ? { segmentId } : { attemptId }) });
+const traceSessionOf = (identity: ModelCleanupScope, attemptId: string, segment?: ModelAttempt['segment']) =>
+  segment?.sessionId ? modelSessionIdentity(identity, segment.sessionId) : sessionOf(identity, attemptId, segment?.segmentId);
 export function createChecks(storage: OwnedStorage, owner: {
   dispatcher?: { id: string; hasEnded(id: string): Promise<boolean> } | undefined;
   authorize(identity: SpaceIdentity): Promise<void>;
@@ -568,11 +574,13 @@ export function createChecks(storage: OwnedStorage, owner: {
         watch = setInterval(() => { if (!checking) authorizationCheck = checkAuthorization(); }, authorizationPollMs);
         watch.unref();
       }
+      const sessionIdentity = sessionOf(identity, attempt.attemptId, attempt.segment?.segmentId);
+      const traceSessionIdentity = traceSessionOf(identity, attempt.attemptId, attempt.segment);
       const result = controller.signal.aborted
         ? { state: 'cancelled' as const, reason: 'cancelled-before-send', text: '', usage: { state: 'unknown' as const }, toolIntents: [], native: { chunks: [] } }
         : await runModel(attempt.connection, credential, payload, controller.signal, attempt.limits.timeoutMs ?? 2_147_483_647,
           !!attempt.segment, metadata?.applicationSchema, trackedFetch, onText, metadata?.tools, onTools,
-          sessionOf(identity, attempt.attemptId, attempt.segment?.segmentId), onThinking);
+          sessionIdentity, onThinking, traceSessionIdentity);
       // A local abort, EOF without a terminal, or dispatcher death proves no upstream end.
       // A validated terminal or final usage does. HTTP rejection proves the call was refused.
       upstreamEnded = !openedUpstream || result.state === 'completed' || result.usage.state === 'final'

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { StorageError } from '@xunjie/storage';
 import { actionInputSchema } from '@xunjie/contracts/action-intents';
 import { componentInstanceId, componentStateName, matchesComponentState } from '@xunjie/contracts/components';
+import { workspaceOperationsAllowed } from '@xunjie/contracts/course-help';
 import { canonicalValue, decideExecutionPlacement, defaultExecutionLimits, executionActionSchema, anyExecutionActionSchema, executionControlSchema, isTerminalExecutionState,
   type AnyExecutionAction, type ExecutionDevice, type ExecutionQuery } from '@xunjie/contracts/execution';
 import type { ModelToolIntent } from '@xunjie/contracts/model-connections';
@@ -21,7 +22,7 @@ import { pdfReadingOutcome, pdfSearchOutcome, pdfTextInputSchema, pdfTextOutcome
 import { pdfReadInputSchema, pdfFindInputSchema } from '@xunjie/contracts/pdf-materials';
 import { materialSearchInputSchema, personalMaterialReadSchema } from '@xunjie/contracts/personal-materials';
 import { artifactPublishInput } from './tools-artifacts.js';
-import { teachingPublicArguments } from '../help-policy.js';
+import { teachingPublicArguments, workspaceOperationToolNames } from '../help-policy.js';
 import { json } from '../../capabilities/tool-support.js';
 import { allowsExecutionResult, authorizedPredictionPhase, resultsHidden } from '../../teaching-stage.js';
 
@@ -106,7 +107,8 @@ export function createTeachingTools(options: {
     return learning().executions.agent.read(scope.identity, scope.activity.activityId, context(scope, command), requestId);
   }
   async function prepare(scope: TeachingToolScope, intent: ModelToolIntent, commandId: string, fixed?: AnyExecutionAction): Promise<TeachingPreparedTool> {
-    await authorize(scope); z.uuid().parse(commandId);
+    const current = await authorize(scope); z.uuid().parse(commandId);
+    if (!workspaceOperationsAllowed(current.course?.helpPolicy) && workspaceOperationToolNames.includes(intent.name)) fail('forbidden');
     const definition = teachingDefinitions(scope).find(item => item.name === intent.name);
     if (!definition || !compileOutputSchema(definition.inputSchema)(intent.arguments)) fail('invalid');
     for (const key of ['objectId', 'contentId', 'referenceId', 'materialId', 'requestId'])

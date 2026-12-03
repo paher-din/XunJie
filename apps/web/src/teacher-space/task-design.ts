@@ -1,11 +1,11 @@
 import type { TeacherDraftFields } from './task-design-types'
 import { teacherMaterialFileLimit, teacherMaterialChunkBytes } from '@xunjie/contracts/teacher-library'
-import { teacherDesignFieldsSignature } from '@xunjie/contracts/teacher-agent'
+import { teacherDesignEditorSignature, teacherDesignFieldsSignature } from '@xunjie/contracts/teacher-agent'
 import type { SessionSubject } from '../product/agent-sessions'
 import { learningSubjectRequest } from '../product/learningTransport'
 
 export type { TeacherDraftFields, PublicMaterial } from './task-design-types'
-export { teacherDesignFieldsSignature }
+export { teacherDesignEditorSignature, teacherDesignFieldsSignature }
 export interface TaskDraft {
   draftId: string; revision: number; courseId: string; updatedAt: string
   taskId?: string; baseReleaseId?: string; fields: TeacherDraftFields
@@ -32,7 +32,8 @@ export interface Publication { taskId: string; releaseId: string; publishedAt: s
 export interface DraftPublicationState { preview: ReleasePreview; result: Publication | null }
 export interface RosterStudent { principalId: string; name: string }
 export const emptyDraftFields = (): TeacherDraftFields => ({ title: '', summary: '', requirements: '', objectives: [],
-  checklist: [], publicMaterials: [], assessment: '', helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } })
+  checklist: [], publicMaterials: [], assessment: '',
+  helpPolicy: { version: 1, questions: 'allowed', scope: 'course', workspaceOps: 'allowed', answers: 'full' } })
 
 export function normalizeFields(fields: TeacherDraftFields): TeacherDraftFields {
   const checklist = fields.checklist ?? fields.objectives.filter(text => text.trim())
@@ -41,7 +42,10 @@ export function normalizeFields(fields: TeacherDraftFields): TeacherDraftFields 
 }
 export function normalizeDraft(draft: TaskDraft): TaskDraft {
   return { ...draft, requiresChecklistUpgrade: draft.fields.checklist === undefined,
-    fields: normalizeFields(draft.fields) }
+    fields: { ...normalizeFields(draft.fields), helpPolicy: { ...draft.fields.helpPolicy,
+      scope: 'course',
+      workspaceOps: draft.fields.helpPolicy.workspaceOps ?? 'allowed',
+      answers: draft.fields.helpPolicy.answers ?? 'full' } } }
 }
 export function designError(reason: unknown) {
   const code = (reason as { code?: string })?.code

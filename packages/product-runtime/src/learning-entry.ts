@@ -1,4 +1,5 @@
 import { courseReviewSummarySchema, teacherDesignCommandSchema, teacherDesignProposalSchema, type TeacherAttachment } from '@xunjie/contracts/teacher-agent';
+import { teacherReviewListSchema } from '@xunjie/contracts/school-deliveries';
 import { courseCatalogSchema } from '@xunjie/contracts/courses';
 import { createSkillDescriptionTranslator } from '@xunjie/model-gateway/skill-description';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -490,19 +491,21 @@ export async function createProductLearningApplication(context: {
           target: { ...descriptor, capabilities: [...new Set([...descriptor.capabilities, agentSessionsCapability])] } };
     }
     const isBoundTeacher = (identity: SpaceIdentity) => identity.kind === 'school' && identity.environmentId !== environment.environmentId;
+    /** 一个教师请求里只向学校读一次目录：鉴权与业务读取共用同一份在途结果。 */
+    async function readSchoolTeacherCatalog(identity: SpaceIdentity) {
+      const scope = teacherCatalogReads.getStore();
+      if (!scope?.open) return connectedSchool().teacherCatalog(identity);
+      const key = [identity.environmentId, identity.spaceId, identity.principalId].join('.');
+      let pending = scope.reads.get(key);
+      if (!pending) {
+        pending = connectedSchool().teacherCatalog(identity);
+        scope.reads.set(key, pending);
+      }
+      return pending;
+    }
     async function authorizeTeacher(identity: SpaceIdentity) {
       if (identity.kind !== 'school') throw new StorageError('forbidden');
-      if (isBoundTeacher(identity)) {
-        const scope = teacherCatalogReads.getStore();
-        if (!scope?.open) return connectedSchool().teacherCatalog(identity);
-        const key = [identity.environmentId, identity.spaceId, identity.principalId].join('.');
-        let pending = scope.reads.get(key);
-        if (!pending) {
-          pending = connectedSchool().teacherCatalog(identity);
-          scope.reads.set(key, pending);
-        }
-        return pending;
-      }
+      if (isBoundTeacher(identity)) return readSchoolTeacherCatalog(identity);
       if (!await spaces.hasMemberPermission(identity, 'course.manage')) throw new StorageError('forbidden');
       return undefined;
     }
@@ -679,13 +682,27 @@ export async function createProductLearningApplication(context: {
         await verifyTeacherAttachment(session, attachment);
       };
       if (!isBoundTeacher(identity)) {
-        if (command.action === 'courseReview') {
+        if (command.action === 'courseReview' || command.action === 'reviewSubmissions' || command.action === 'reviewAttachment') {
           if (!learning) throw new StorageError('unavailable');
-          const [catalog, students] = await Promise.all([courses.listTeacherCourses(identity), courses.teacherPublications.roster(identity, courseId)]);
+          const [catalog, publications, students] = await Promise.all([courses.listTeacherCourses(identity),
+            courses.teacherPublications.publishedReleaseIds(identity, courseId), courses.teacherPublications.roster(identity, courseId)]);
           const course = courseCatalogSchema.parse(catalog).courses.find(item => item.courseId === courseId);
-          const releaseIds = course?.tasks.flatMap(task => task.releases.map(release => release.releaseId)) ?? [];
-          const receipts = await learning.schoolDeliveries.courseReviewReceipts(identity, courseId, releaseIds, students.map(s => s.principalId));
-          return courseReviewSummarySchema.parse({ students, receipts });
+          const catalogReleases = course?.tasks.flatMap(task => task.releases.map(release => release.releaseId)) ?? [];
+          const releaseIds = [...new Set([...publications, ...catalogReleases])];
+          const studentIds = students.map(student => student.principalId);
+          if (command.action === 'courseReview') {
+            const receipts = await learning.schoolDeliveries.courseReviewReceipts(identity, courseId, releaseIds, studentIds);
+            return courseReviewSummarySchema.parse({ students, receipts });
+          }
+          if (command.action === 'reviewAttachment')
+            return learning.schoolDeliveries.reviewAttachment(identity, courseId, releaseIds, studentIds, command);
+          const rows = await learning.schoolDeliveries.reviewSubmissions(identity, courseId, releaseIds, studentIds);
+          const names = new Map(students.map(student => [student.principalId, student.name]));
+          return teacherReviewListSchema.parse({ submissions: rows.map(({ receipt, attachments }) => ({
+            submissionId: receipt.submissionId, taskId: receipt.course.taskId, studentId: receipt.scope.principalId,
+            studentName: names.get(receipt.scope.principalId) ?? '学生', submittedAt: receipt.receivedAt, attachments,
+            releaseId: receipt.course.releaseId, late: receipt.late === true,
+          })) });
         }
         if (command.action === 'submissionReceipts') {
           if (!learning) throw new StorageError('unavailable');
@@ -727,7 +744,7 @@ export async function createProductLearningApplication(context: {
     }
     async function teacherWorkspaceCatalog(identity: SpaceIdentity) {
       return courseCatalogSchema.parse(isBoundTeacher(identity)
-        ? await connectedSchool().teacherCatalog(identity)
+        ? await readSchoolTeacherCatalog(identity)
         : await courses.listTeacherCourses(identity));
     }
     async function teacherDesign(identity: SpaceIdentity, courseId: string, value: unknown) {
@@ -1407,7 +1424,22 @@ export async function createProductLearningApplication(context: {
           handlers: { [agentDependenciesCapability]: dependencyCapability } }),
         assertWritable: async () => { if (await readOnly()) throw new StorageError('maintenance'); },
       }) : undefined;
-    return { owners, isolatedReads: true as const, lifecycle: {
+    return { owners, isolatedReads: true as const,
+      ...(environment.profile === 'local' && data && schoolClient ? {
+        async hasLocalPersonalAccount() {
+          if ((await schoolClient!.list({ rememberCleanup: false })).length) return false;
+          return (await spaces.readPersonal()).kind === 'personal';
+        },
+        async readLocalPersonalHome() {
+          if (!learning || (await schoolClient!.list({ rememberCleanup: false })).length) return;
+          const identity = await spaces.readPersonal();
+          if (identity.kind !== 'personal') return;
+          const list = await learning.listForHome(identity);
+          if (list.activities.some(activity => !sameAgentSubject(activity.identity, identity))) return;
+          if ((await schoolClient!.list({ rememberCleanup: false })).length || !sameAgentSubject(await spaces.readPersonal(), identity)) return;
+          return { identity, ...list };
+        },
+      } : {}), lifecycle: {
       async pause() {
         if (standaloneAgent) await standaloneAgent.lifecycle.pause(); else sessionAgent?.closeDispatch();
         await lifecycle?.pause();

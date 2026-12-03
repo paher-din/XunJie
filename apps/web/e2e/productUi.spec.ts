@@ -11,6 +11,10 @@ import { controlledActionReceiver } from '../../server/tests/support/action-rece
 import { annotationPackage } from '../../../components/material-annotation/package.mjs'
 import { aluPackage, aluCoursePackage } from '../../../components/alu-experiment/package.mjs'
 import type { AgentConversation } from '@xunjie/contracts/agent-service'
+import { openStorage, createFileBackend } from '@xunjie/storage'
+import { canonicalDigest } from '@xunjie/storage/identity'
+import { agentServiceMigrations } from '@xunjie/agents/transport/session-storage'
+import { importLegacyAgentHistory } from '../../../packages/product-runtime/dist/legacy-agent-history.js'
 import { fixedPdf } from '../../server/tests/fixtures/pdf-material.mjs'
 import { courseTaskCard, createWorkFile, openCourseTasks, openWorkFileActions, openWorkspacePopover, renameWorkFile,
   selectProductSpace, useEmbeddedSchoolFixture } from './support/product-ui'
@@ -65,6 +69,138 @@ async function newFile(page: Page, name: string) {
 }
 const readWorks = async (page: Page, id: string) => (await page.request.get(endpoint + '/api/learning/workspaces/' + id,
   { headers: { 'x-xj-space': 'personal' } })).json()
+
+test('the personal desktop account is readable before JavaScript and retains live settings actions', async ({ page }) => {
+  expect((await page.request.get(endpoint + '/api/learning/context')).ok()).toBe(true)
+  let resume!: () => void
+  const scripts = new Promise<void>(done => { resume = done })
+  await page.addInitScript(() => localStorage.setItem('theme.v1', 'dark'))
+  await page.route(/\/assets\/[^/]+\.js$/, async route => {
+    if (!new URL(route.request().url()).pathname.includes('/initial-theme-')) await scripts
+    await route.continue()
+  })
+  try {
+    const response = await page.goto(endpoint + '/?settings=account', { waitUntil: 'commit' })
+    expect(response!.headers()['cache-control']).toBe('private, no-store')
+    await expect(page.locator('.product-settings-identity')).toContainText('个人学习空间')
+    await expect(page.locator('.product-settings-identity')).toBeInViewport()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await expect(page.getByRole('button', { name: '添加学校', exact: true })).toBeDisabled()
+  } finally { resume() }
+  await page.getByRole('button', { name: '添加学校', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: '学校链接' })).toBeVisible()
+  expect((await page.request.get(endpoint + '/index-local-account.html')).status()).toBe(404)
+  for (const path of ['/?settings=account&space=school', '/?settings=models', '/']) {
+    expect(await (await page.request.get(endpoint + path)).text()).not.toContain('data-local-account-preview')
+  }
+  const withSession = await page.request.get(endpoint + '/?settings=account', { headers: { cookie: 'session=fixture' } })
+  expect(await withSession.text()).not.toContain('data-local-account-preview')
+})
+
+test('personal home shows owner project titles before JavaScript and opens the same project after startup', async ({ page }) => {
+  expect((await page.request.get(endpoint + '/api/learning/context')).ok()).toBe(true)
+  const title = '学生项目 <图表> & 输入 ' + randomUUID()
+  const created = await page.request.post(endpoint + '/api/learning/activities', {
+    headers: { 'x-xj-space': 'personal' }, data: { requestId: randomUUID(), goal: title, question: '', references: [] },
+  })
+  expect(created.ok()).toBe(true)
+  const { activityId } = await created.json()
+  await page.goto(endpoint)
+  const dashboard = page.locator('#root .dash-section')
+  await dashboard.getByRole('button', { name: '编辑', exact: true }).click()
+  await dashboard.locator('.t-item').filter({ hasText: '学习投入构成' }).getByRole('button').click()
+  await dashboard.getByRole('button', { name: '完成', exact: true }).click()
+  const widgets = await dashboard.locator('.dash-grid > .db-card').allTextContents()
+  expect(widgets.length).toBe(3)
+  let resume!: () => void
+  const scripts = new Promise<void>(done => { resume = done })
+  await page.route(/\/assets\/[^/]+\.js$/, async route => {
+    if (!/\/(initial-theme|local-home-layout)-/.test(route.request().url())) await scripts
+    await route.continue()
+  })
+  try {
+    const response = await page.goto(endpoint + '/?space=personal', { waitUntil: 'commit' })
+    expect(response!.headers()['cache-control']).toBe('private, no-store')
+    const preview = page.locator('#local-home-preview')
+    await expect(preview.locator('.db-continue h3')).toHaveText(title)
+    await expect(preview.locator(`[data-activity-id="${activityId}"]`)).toBeDisabled()
+    await expect(preview.getByRole('heading', { name: title, exact: true }).first()).toBeInViewport()
+    await expect.poll(() => preview.locator('.dash-grid > .db-card').allTextContents()).toEqual(widgets)
+  } finally { resume() }
+  const card = page.locator(`#root [data-activity-id="${activityId}"]`)
+  await expect(card).toBeEnabled()
+  await expect(page.locator('#local-home-preview')).toHaveCount(0)
+  await card.click()
+  await expect(page.locator('#activity-title')).toHaveText(title)
+  const foreignRequests: Record<string, string>[] = [{ cookie: 'other-session=1' }, { 'sec-fetch-site': 'cross-site' }]
+  for (const headers of foreignRequests) {
+    const response = await page.request.get(endpoint + '/', { headers })
+    expect(await response.text()).not.toContain(activityId)
+  }
+  expect((await page.request.get(endpoint + '/index-local-home.html')).status()).toBe(404)
+})
+
+test('long student history keeps the reading position when prepending and the rail can reach every message', async ({ page }) => {
+  const sessionId = randomUUID(), turnId = randomUUID()
+  const created = await page.request.post(endpoint + '/api/learning/agent-sessions', {
+    headers: { 'x-xj-space': 'personal', 'x-xj-agent-contract': '3' },
+    data: { requestId: randomUUID(), sessionId, scenario: 'student-assistant', title: '历史阅读位置' },
+  })
+  expect(created.status()).toBe(200)
+  const messages: AgentConversation['messages'] = Array.from({ length: 500 }, (_, i) => ({
+    messageId: 'history-' + i, role: i % 2 ? 'assistant' : 'user', turnId, createdAt: new Date(Date.UTC(2026, 9, 1) + i * 1000).toISOString(),
+    state: 'settled', text: '第 ' + (i + 1) + ' 条课堂记录。',
+  }))
+  const session = await created.json()
+  const conversation = { sessionId, lastSeq: 0, reset: true, messages, inputs: [], turns: [], tools: [], questions: [], workspaces: [] }
+  const owner = session.owner.target.serviceId
+  const storage = await openStorage({ binding: JSON.parse(await resolveCredential(root, 'storage-' + owner)), migrations: agentServiceMigrations,
+    backend: createFileBackend({ id: 'teaching-agent', root: join(root, 'learning-resources/teaching-agent') }) })
+  try {
+    await importLegacyAgentHistory(storage, { session: { sessionId, identity: session.identity, scenario: session.scenario, createdAt: session.createdAt },
+      conversation, source: { activityId: randomUUID(), digest: canonicalDigest(conversation) } })
+  } finally { await storage.close() }
+  const responses: string[] = []
+  page.on('request', request => { if (request.url().includes(sessionId + '/conversation')) responses.push(request.url()) })
+  const head = page.waitForResponse(response => response.url().endsWith(sessionId + '/conversation?after=0&history=recent'))
+  await page.goto(endpoint + '/?space=personal&view=agent&session=' + sessionId)
+  const scroller = page.locator('.chat-wrap'), rows = scroller.locator('[data-message-id]')
+  const rail = page.getByRole('navigation', { name: '消息导航' })
+  await expect(rows).toHaveCount(40)
+  const initial = await (await head).json()
+  expect(initial.conversation.messages.map((m: { messageId: string }) => m.messageId)).toEqual(messages.slice(-40).map(m => m.messageId))
+  expect(responses.filter(url => !new URL(url).searchParams.has('known'))).toHaveLength(1)
+  const wrongSubject = await page.request.get(endpoint + '/api/learning/agent-sessions/' + sessionId
+    + '/conversation?after=0&history=page&page=0&tag=' + initial.tags[0], { headers: {
+    'x-xj-space': 'personal', 'x-xj-agent-contract': '3', 'x-xj-expected-subject': [randomUUID(), randomUUID(), randomUUID()].join('.'),
+  } })
+  expect(wrongSubject.status()).toBe(403)
+  await expect(rail.getByRole('button')).toHaveCount(500)
+  await page.evaluate(() => document.fonts.ready.then(() => undefined))
+  await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(4)
+  const anchor = await scroller.evaluate(el => {
+    el.scrollTop = 0
+    const first = el.querySelector<HTMLElement>('[data-message-id]')!
+    return { id: first.dataset.messageId!, top: first.getBoundingClientRect().top }
+  })
+  await expect.poll(() => rows.count()).toBeGreaterThan(40)
+  await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+  const actual = await scroller.locator('[data-message-id="' + anchor.id + '"]').evaluate(el => el.getBoundingClientRect().top)
+  expect(Math.abs(actual - anchor.top)).toBeLessThanOrEqual(2)
+  const failPages = '**/agent-sessions/' + sessionId + '/conversation?*history=page*'
+  await page.route(failPages, route => route.abort('internetdisconnected'))
+  await rail.getByRole('button', { name: '跳到第 1 条消息（我）', exact: true }).click()
+  await expect(page.getByRole('alert').filter({ hasText: '更早的消息暂时无法读取' })).toBeVisible()
+  await expect(rows.last()).toContainText(messages[499]!.text)
+  await page.unroute(failPages)
+  await page.getByRole('button', { name: '重试跳到第 1 条消息', exact: true }).click()
+  await expect(scroller.locator('[data-message-id="history-0"]')).toBeInViewport()
+  const last = rail.getByRole('button', { name: '跳到第 500 条消息（学习助手）', exact: true })
+  await last.focus(); await last.press('Enter')
+  await expect(last).toHaveAttribute('aria-current', 'true')
+  await expect(scroller.locator('[data-message-id="history-499"]')).toBeInViewport()
+  expect(responses.every(url => new URL(url).searchParams.has('history'))).toBe(true)
+})
 
 test('the home stays usable through browser idle and first requests model settings on navigation', async ({ page }) => {
   const modelRequests: string[] = []
@@ -140,6 +276,25 @@ test('default product entry uses shared UI and stable file identities through re
   await expect(page.getByRole('heading', { name: '我的课程' })).toBeVisible()
   await expect(page.getByRole('button', { name: /保存|冻结|确认作品/ })).toHaveCount(0)
   await expect(page.getByText(/演示统计|热力/)).toHaveCount(0)
+})
+
+test('workspace discussion starts reading events on first open and keeps the draft when collapsed', async ({ page }) => {
+  const eventReads: string[] = []
+  page.on('request', request => {
+    if (/\/agent-sessions\/[^/]+\/events$/.test(new URL(request.url()).pathname)) eventReads.push(request.url())
+  })
+  await openPersonalActivityFromHome(page)
+  expect(eventReads).toHaveLength(0)
+  const open = page.getByRole('button', { name: '打开对话', exact: true, expanded: false })
+  await open.click()
+  const panel = page.getByRole('complementary', { name: '问题与引用', exact: true })
+  const question = panel.getByRole('textbox', { name: '你的问题', exact: true })
+  await question.fill('保留这段工作区草稿')
+  await expect.poll(() => eventReads.length).toBeGreaterThan(0)
+  await panel.getByRole('button', { name: '收起对话' }).click()
+  await expect(open).toBeFocused()
+  await open.press('Enter')
+  await expect(question).toHaveValue('保留这段工作区草稿')
 })
 
 test('the workspace shows an error when an image attachment cannot be decoded', async ({ page }) => {
@@ -680,10 +835,12 @@ test('selection, fixed send and later input survive the integrated discussion pa
     await page.locator('.monaco-editor textarea').focus()
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End')
     await page.keyboard.insertText('\n// 作品乙')
+    // The protected send owns the first selection. Pin a distinct selection to the next draft
+    // so the delayed receipt must preserve a genuinely new reference as well as the new text.
     await page.keyboard.press('Home')
     await page.keyboard.press('Shift+End')
-    const nextReference = page.getByRole('region', { name: '上下文引用' }).locator('li pre')
-    await expect(nextReference).toHaveText('// 作品乙')
+    const laterReference = page.getByRole('region', { name: '上下文引用' }).locator('li')
+    await expect(laterReference).toHaveCount(1)
     releaseAccept()
     const response = await sent.response()
     expect(response?.status()).toBe(200)
@@ -698,14 +855,14 @@ test('selection, fixed send and later input survive the integrated discussion pa
     expect(accepted.works[0].value).toBe('// 固定选择甲')
     expect(accepted.draft.references[0].copy).toBe('// 固定选择甲')
     await expect(input).toHaveValue('发送后继续输入乙')
-    await expect(nextReference).toHaveText('// 作品乙')
+    await expect(laterReference.locator('pre')).toHaveText('// 作品乙')
     await expect.poll(async () => (await readWorks(page, id)).files[0]?.value).toContain('// 作品乙')
     await page.reload()
     const openConversation = page.getByRole('button', { name: '打开对话', exact: true })
     await expect(input.or(openConversation).first()).toBeVisible()
     if (await openConversation.isVisible()) await openConversation.click()
     await expect(input).toHaveValue('发送后继续输入乙')
-    await expect(nextReference).toHaveText('// 作品乙')
+    await expect(laterReference.locator('pre')).toHaveText('// 作品乙')
     await expect(page.locator('.monaco-editor .view-lines')).toContainText('// 作品乙')
   } finally { releaseAccept() }
 })
@@ -831,7 +988,8 @@ test('course content and shared navigation keep usable widths, theme and keyboar
   await collapseDetails.click()
   await expect(details).toHaveCount(0)
   await expect(restoreDetails).toBeFocused()
-  await expect.poll(async () => (await workArea.boundingBox())!.width).toBeGreaterThan(expandedWidth)
+  // The sliding details panel overlays the editor and keeps its layout width stable.
+  await expect.poll(async () => (await workArea.boundingBox())!.width).toBeCloseTo(expandedWidth, 0)
   await restoreDetails.press('Enter')
   await expect(collapseDetails).toBeFocused()
   await expect(firstObjective).toBeChecked()
@@ -881,6 +1039,7 @@ test('course content and shared navigation keep usable widths, theme and keyboar
   const pdfTools = pdfReader.getByRole('button', { name: 'PDF 工具侧栏', exact: true })
   await expect(pdfTools).toHaveAttribute('aria-expanded', 'true')
   await pdfReader.getByRole('button', { name: '引用此页', exact: true }).click()
+  await page.getByRole('button', { name: '收起对话', exact: true }).click()
   await pdfReader.getByRole('button', { name: '返回材料列表', exact: true }).click()
   await pdfTab.click()
   await expect(pdfList.getByRole('button', { name: '添加 PDF', exact: true })).toBeEnabled()
@@ -982,6 +1141,8 @@ test('course content and shared navigation keep usable widths, theme and keyboar
   await expect(pdfTools).toHaveAttribute('aria-expanded', 'false')
   await pdfReader.getByRole('button', { name: '返回 PDF 列表', exact: true }).click()
   await expect(pdfList.getByRole('button', { name: pdfName, exact: true })).toBeVisible()
+  const openWorkspaceDiscussion = page.getByRole('button', { name: '打开对话', exact: true, expanded: false })
+  await openWorkspaceDiscussion.click()
   const references = page.getByRole('region', { name: '上下文引用', exact: true })
   await references.getByRole('button', { name: /^定位引用 1：随堂讲义/ }).click()
   await expect(courseMaterialsTab).toHaveAttribute('aria-pressed', 'true')
@@ -1032,9 +1193,9 @@ test('course content and shared navigation keep usable widths, theme and keyboar
       releaseId: randomUUID(), objectives: ['显式选用新版'], requirements: '这是随后发布的要求。', materials: [], starterWorks: [], capabilities: [] }, resources: [] })
   await page.getByRole('button', { name: '返回活动列表', exact: true }).click()
   await expect(task).toContainText('继续任务')
-  await expect(task.getByText('已提交', { exact: true })).toBeVisible()
-  await expect(task.getByText('已逾期', { exact: true })).toHaveCount(0)
   await expect(task).toContainText('任务已更新')
+  await expect(task.getByText('已提交', { exact: true })).toHaveCount(0)
+  await expect(task.getByText('已逾期', { exact: true })).toHaveCount(0)
   await expect(task.locator('.progresslabel')).toHaveCount(0)
   await expect(task).toContainText('无截止时间')
   await task.click()
@@ -1070,9 +1231,9 @@ test('course content and shared navigation keep usable widths, theme and keyboar
     const items = await response.json() as { activityId: string; course?: { taskId: string } }[]
     return items.filter(item => item.course?.taskId === taskId).map(item => item.activityId)
   }).toEqual([courseActivity])
-  await page.getByRole('button', { name: '打开对话', exact: true }).click()
+  await openWorkspaceDiscussion.click()
   await page.getByRole('button', { name: '收起对话', exact: true }).click()
-  await expect(page.getByRole('button', { name: '打开对话', exact: true })).toBeFocused()
+  await expect(openWorkspaceDiscussion).toBeFocused()
   expect(await page.locator('.ws').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
   const cardTitle = '收纳回归学习卡'
   const published = await page.request.post(endpoint + '/api/learning/artifacts/' + courseActivity, {
@@ -1087,7 +1248,7 @@ test('course content and shared navigation keep usable widths, theme and keyboar
   })
   expect(published.status()).toBe(200)
   const { artifactId, revisionId } = await published.json()
-  await page.getByRole('button', { name: '打开对话', exact: true }).click()
+  await openWorkspaceDiscussion.click()
   const card = page.locator(`.teaching-artifact-card[data-artifact-id="${artifactId}"]`)
   await expect(card).toHaveAttribute('data-revision-id', revisionId)
   await card.getByRole('button', { name: '收纳', exact: true }).click()
@@ -1435,6 +1596,7 @@ test('a late browser-history activity read cannot reopen the activity after forw
   await expect(page.locator('.product-home')).toBeVisible()
   await selectProductSpace(page, '个人空间')
   await expect(page.locator(`[data-activity-id="${id}"]`)).toContainText(goal)
+  // A fresh document keeps the browser's back entry and clears its in-memory activity read.
   await page.reload()
   await expect(page.locator('.product-home')).toBeVisible()
   let releaseRead!: () => void, reading!: () => void, delivered!: () => void
@@ -1609,6 +1771,7 @@ test('cross-space browser history waits for the destination list before reopenin
   await expect(page.locator('#activity-title')).toHaveText(course.title)
   const schoolId = new URL(page.url()).searchParams.get('activity')!
   const schoolEntry = await page.evaluate(() => history.length)
+  await page.getByRole('button', { name: '收起目标与要求', exact: true }).click()
   await newFile(page, '学校历史.txt'); await page.keyboard.insertText('学校空间的原文')
   await page.getByRole('button', { name: '返回活动列表', exact: true }).click()
   await expect(page.locator(`[data-activity-id="${schoolId}"]`)).toContainText(course.title)

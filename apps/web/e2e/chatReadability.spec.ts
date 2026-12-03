@@ -22,6 +22,8 @@ test('工作区大幅阅读、多行与IME、问答顺序、收起保留草稿�
   expect(requests).toHaveLength(0)
   await input.press('Enter')
   await expect(page.getByTestId('tutor-message')).toHaveCount(1)
+  await page.getByTestId('tutor-message').locator('.turn-body').scrollIntoViewIfNeeded()
+  await expect(page.getByTestId('tutor-facts')).toContainText('展示：本机已发生')
   await expect(input).toHaveValue('')
   await input.fill('第二个问题')
   await input.press('Enter')

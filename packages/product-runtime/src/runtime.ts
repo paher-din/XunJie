@@ -9,6 +9,7 @@ import { runtimeConnectionSchema, runtimeEnvironmentSchema, fixedRuntimeConnecti
 import type { RuntimeConnection, RuntimeEnvironment, RuntimeStatus } from '@xunjie/contracts/product-runtime';
 import { createConnectionAuthority, createOutboundConnection } from './connections.js';
 import type { ConnectionAuthorization } from './connections.js';
+import { assertFrontendReusable, inspectProductFrontend } from './frontend.js';
 import { acquireLock, assertRoot, atomicJson, exists, initializeRoot, ownsProcess, processIdentity, readJson, removeOwned, withLock } from './io.js';
 import type { ProcessOwner } from './io.js';
 import { databaseBinding, freePort, inspectDatabase, prepareDatabase, resolveCredential, stopDatabase, storeCredential } from './postgres.js';
@@ -308,21 +309,28 @@ export function openProductRuntime(options: { root: string; resources?: RuntimeR
         return { applied: !settings.dryRun, deployment: after, changes, restartRequired: true };
       });
     },
-    async start(): Promise<RuntimeStatus> {
+    async start(input: { frontendRoot?: string } = {}): Promise<RuntimeStatus> {
       if (await exists(join(root, 'retired.json'))) throw new RecoveryError('source-retired');
       await requirePrepared();
+      // Resolve the selection before touching any running process: a missing
+      // frontend must not stop, restart or otherwise disturb what is serving.
+      const requested = input.frontendRoot === undefined ? undefined : await inspectProductFrontend(input.frontendRoot);
       return withLock(root, async () => {
         const config = await configuration();
         if (!config.installed) throw new Error('Install the product before starting it.');
         const current = await control('status');
-        if (current) return current;
+        if (current) {
+          if (requested) assertFrontendReusable(requested, current.frontend);
+          return current;
+        }
         const launchPath = join(root, 'launch.json');
         let launch = await exists(launchPath) ? await readJson<ProcessOwner>(launchPath) : undefined;
         if (!launch || !await ownsProcess(launch)) {
           await mkdir(join(root, 'logs'), { recursive: true, mode: 0o700 });
           const log = await open(join(root, 'logs', 'runtime.log'), 'a', 0o600);
           try {
-            const child = spawn(config.resources.nodePath, [fileURLToPath(new URL('./daemon.js', import.meta.url)), '--root', root], {
+            const child = spawn(config.resources.nodePath, [fileURLToPath(new URL('./daemon.js', import.meta.url)), '--root', root,
+              ...(requested ? ['--web-root', requested.root] : [])], {
               cwd: root, detached: true, windowsHide: true, stdio: ['ignore', log.fd, log.fd],
               // Parent development flags (NODE_OPTIONS/NODE_PATH) cannot inject
               // loaders into a packaged product process.
@@ -345,7 +353,10 @@ export function openProductRuntime(options: { root: string; resources?: RuntimeR
           // The daemon writes instance.json before its maintenance participants finish
           // opening; a refused connection here is a startup race, not a dead runtime.
           const running = await control('status').catch(() => null);
-          if (running && running.state !== 'starting') return running;
+          if (running && running.state !== 'starting') {
+            if (requested) assertFrontendReusable(requested, running.frontend);
+            return running;
+          }
           await delay(100);
         }
         throw new Error('Runtime startup timed out; data is preserved.');

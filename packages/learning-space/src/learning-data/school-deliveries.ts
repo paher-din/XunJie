@@ -7,8 +7,10 @@ import { spaceIdentitySchema, type SpaceIdentity } from '@xunjie/contracts/space
 import { canonicalValue } from '@xunjie/contracts/execution';
 import { schoolAcquisitionInputSchema, schoolAcquisitionReceiptSchema, schoolDeliveryCourseSchema,
   schoolSubmissionInputSchema, schoolSubmissionReceiptSchema, schoolSubmissionSchema, schoolSubmissionListSchema,
+  schoolSubmissionReviewSchema,
   type SchoolAcquisitionInput, type SchoolAcquisitionReceipt, type SchoolSubmissionInput,
-  type SchoolSubmissionReceipt, type SchoolSubmission, type SchoolSubmissionList } from '@xunjie/contracts/school-deliveries';
+  type SchoolSubmissionReceipt, type SchoolSubmission, type SchoolSubmissionList,
+  type SchoolSubmissionReview, type TeacherReviewSource } from '@xunjie/contracts/school-deliveries';
 
 /** These records and their resource pins belong to the learning-data owner's normal backup. */
 export const schoolDeliveryMigration: Migration = { version: 30, name: 'school-acquisitions-and-submissions', sql: `
@@ -205,6 +207,10 @@ export function createSchoolDeliveries(storage: OwnedStorage, options: {
     const { rows: [row] } = await storage.read('SELECT * FROM school_submissions WHERE activity_id=$1 AND submission_id=$2', [activityId, submissionId]);
     return row ? projectSubmission(storage, row, current) : fail('missing');
   }
+  /** The same authorization path returns fixed originals to the teacher's reviewer. */
+  async function review(identity: SpaceIdentity, activityId: string, submissionId: string): Promise<SchoolSubmissionReview> {
+    return schoolSubmissionReviewSchema.parse(await read(identity, activityId, submissionId));
+  }
   /** Caller authorizes the teacher against the publisher of the requested task. */
   async function teacherTaskReceipts(identity: SpaceIdentity, courseId: string, taskId: string) {
     const { rows } = await storage.read(`SELECT s.body - ARRAY['works','artifacts','evidence'] AS receipt
@@ -232,7 +238,77 @@ export function createSchoolDeliveries(storage: OwnedStorage, options: {
       ORDER BY s.body->>'receivedAt',s.submission_id`, [identity.environmentId, identity.spaceId, courseId, releaseIds, studentIds]);
     return rows;
   }
-  return { acquire, acquisitionReceipt, submit, receipt, list, read, teacherTaskReceipts, courseReviewReceipts };
+
+  /** The caller has already authorized course review for the teacher. */
+  async function reviewSubmissions(identity: SpaceIdentity, courseId: string, releaseIds: string[], studentIds: string[]) {
+    const { rows } = await storage.read(`SELECT s.body - ARRAY['works','artifacts','evidence'] AS receipt,
+      COALESCE((SELECT jsonb_agg(jsonb_build_object(
+        'objectId', work->'objectId', 'name', work->'name', 'mediaType', work->'mediaType',
+        'byteLength', CASE WHEN work->>'encoding'='base64'
+          THEN length(work->>'value') / 4 * 3 - (length(work->>'value') - length(rtrim(work->>'value', '=')))
+          ELSE octet_length(work->>'value') END) ORDER BY position)
+        FROM jsonb_array_elements(s.body->'works') WITH ORDINALITY AS files(work, position)), '[]')
+      || COALESCE((SELECT jsonb_agg(jsonb_build_object('source','artifact','objectId', artifact->'artifactId',
+        'name', (artifact->'payload'->>'title') || '.json', 'mediaType', 'application/json'))
+        FROM jsonb_array_elements(s.body->'artifacts') artifact), '[]')
+      || COALESCE((SELECT jsonb_agg(jsonb_build_object('source','evidence','objectId', evidence->'requestId',
+        'name', '执行记录', 'mediaType', evidence->'mediaType', 'byteLength', octet_length(evidence->>'text')))
+        FROM jsonb_array_elements(s.body->'evidence') evidence), '[]')
+      || COALESCE((SELECT jsonb_agg(jsonb_build_object('source','resource','evidenceId', evidence->'requestId',
+        'objectId', resource->'contentId', 'name', resource->'name', 'mediaType', resource->'mediaType',
+        'byteLength', resource->'byteLength'))
+        FROM jsonb_array_elements(s.body->'evidence') evidence
+        CROSS JOIN LATERAL jsonb_array_elements(evidence->'resources') resource), '[]') AS attachments
+      FROM school_submissions s JOIN activities a ON a.id=s.activity_id
+      WHERE a.space_environment_id=$1 AND a.space_id=$2 AND s.body->'course'->>'courseId'=$3
+        AND s.body->'course'->>'releaseId'=ANY($4::text[]) AND a.principal_id=ANY($5::uuid[])
+      ORDER BY s.body->>'receivedAt',s.submission_id`, [identity.environmentId, identity.spaceId, courseId, releaseIds, studentIds]);
+    return rows.map(row => ({ receipt: schoolSubmissionReceiptSchema.parse(row.receipt), attachments: row.attachments }));
+  }
+  async function reviewAttachment(identity: SpaceIdentity, courseId: string, releaseIds: string[], studentIds: string[], selection: {
+    submissionId: string; objectId: string; source?: TeacherReviewSource; evidenceId?: string;
+  }) {
+    const { submissionId, objectId, source = 'work', evidenceId } = selection;
+    const { rows: [row] } = await storage.read(`SELECT s.*, a.body AS activity
+      FROM school_submissions s JOIN activities a ON a.id=s.activity_id
+      WHERE s.submission_id=$1 AND a.space_environment_id=$2 AND a.space_id=$3 AND s.body->'course'->>'courseId'=$4
+        AND s.body->'course'->>'releaseId'=ANY($5::text[]) AND a.principal_id=ANY($6::uuid[])`,
+    [submissionId, identity.environmentId, identity.spaceId, courseId, releaseIds, studentIds]);
+    if (!row) fail('missing');
+    const submission = await projectSubmission(storage, row, activitySchema.parse(row.activity));
+    if (source === 'work') return submission.works.find(item => item.objectId === objectId) ?? fail('missing');
+    const textFile = (name: string, mediaType: string, value: string) => ({ objectId, name, mediaType, value, encoding: 'utf8' });
+    if (source === 'artifact') {
+      const item = submission.artifacts.find(artifact => artifact.artifactId === objectId);
+      return item ? textFile(item.payload.title + '.json', 'application/json', json(item.payload)) : fail('missing');
+    }
+    if (source === 'evidence') {
+      const item = submission.evidence.find(evidence => evidence.requestId === objectId);
+      return item ? textFile('执行记录', item.mediaType, item.text) : fail('missing');
+    }
+    const item = submission.evidence.find(evidence => evidence.requestId === evidenceId)?.resources
+      ?.find(resource => resource.contentId === objectId);
+    return item ? textFile(item.name, item.mediaType, item.text) : fail('missing');
+  }
+  async function submittedReleases(identity: SpaceIdentity) {
+    spaceIdentitySchema.parse(identity);
+    const { rows } = await storage.read(`SELECT DISTINCT
+      s.body->'course'->>'courseId' AS course_id,
+      s.body->'course'->>'taskId' AS task_id,
+      s.body->'course'->>'releaseId' AS release_id,
+      s.body->'course'->>'contentDigest' AS content_digest
+      FROM school_submissions s JOIN activities a ON a.id=s.activity_id
+      WHERE a.space_environment_id=$1 AND a.space_id=$2 AND a.principal_id=$3`,
+      [identity.environmentId, identity.spaceId, identity.principalId]);
+    return rows.map(row => schoolDeliveryCourseSchema.parse({
+      courseId: row.course_id,
+      taskId: row.task_id,
+      releaseId: row.release_id,
+      contentDigest: row.content_digest,
+    }));
+  }
+  return { acquire, acquisitionReceipt, submit, receipt, list, read, review, reviewSubmissions, reviewAttachment,
+    teacherTaskReceipts, courseReviewReceipts, submittedReleases };
 }
 
 /** Restore validation checks the same owner's original bytes, pins, immutable scope and request receipts. */

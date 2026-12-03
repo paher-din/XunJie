@@ -1,10 +1,14 @@
 import { modelImageInputSchema } from '@xunjie/contracts/model-connections';
 import { routeArtifacts } from './artifacts-http.js';
 import { artifactViewDocument } from './artifacts-view.js';
+import { courseCatalogTag } from './course-catalog.js';
 import { fetchGithubSkill, GithubSkillImportError } from './github-skill.js';
 export { routeArtifacts };
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
+import { acceptsGzip } from '../http-encoding.js';
 import { z } from 'zod';
 import { componentBundleSchema } from '@xunjie/contracts/components';
 import { teacherTaskPageFromRows, teacherTaskPageRequestSchema, type TeacherTaskSummary } from '@xunjie/contracts/teacher-agent';
@@ -16,6 +20,7 @@ import type { RuntimeEnvironment } from '@xunjie/contracts/product-runtime';
 import type { LearningTarget, SpaceIdentity } from '@xunjie/contracts/spaces';
 import { spaceIdentitySchema } from '@xunjie/contracts/spaces';
 import { modelSelectionSchema } from '@xunjie/contracts/model-connections';
+import { courseCatalogSchema } from '@xunjie/contracts/courses';
 import { schoolAcquisitionInputSchema, schoolSubmissionInputSchema } from '@xunjie/contracts/school-deliveries';
 import { teachingSkillImportSchema, teachingSkillSelectSchema, teachingSkillDisableSchema, teachingSkillTransportBytes,
   teachingSkillReferenceSchema, teachingSkillRemoveSchema, type SkillsLibraryPort } from '@xunjie/contracts/agent-skills';
@@ -28,6 +33,7 @@ import { routeModels } from '@xunjie/model-gateway/wire';
 import { ModelCapabilityError } from '@xunjie/model-gateway/capabilities';
 import { TeachingSkillImportError } from '@xunjie/learning-space/skill-packages';
 import { routeAgentInspection, routeAgentSessions, type SessionHttpPort, type SessionInspectionPort } from './sessions-http.js';
+import { createPersonalHistoryPages } from './personal-history.js';
 import type { PersonalProjectsPort } from '@xunjie/contracts/student-learning';
 import { agentSourceDescriptionSchema } from '@xunjie/contracts/agent-dependencies';
 import type { AgentInput } from '@xunjie/contracts/agent-runtime';
@@ -43,9 +49,18 @@ export async function readLearningBody(request: IncomingMessage, limit = 65536):
   try { return z.record(z.string(), z.unknown()).parse(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
   catch { throw new StorageError('invalid'); }
 }
+const jsonHeaders = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
+const gzipJson = promisify(gzip);
 export function sendLearning(response: ServerResponse, code: number, value: unknown) {
-  response.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  response.writeHead(code, jsonHeaders);
   response.end(JSON.stringify(value));
+}
+async function sendLearningList(request: IncomingMessage, response: ServerResponse, value: unknown) {
+  const json = JSON.stringify(value);
+  const compress = Buffer.byteLength(json) >= 4096 && acceptsGzip(request.headers['accept-encoding']);
+  const body = compress ? await gzipJson(json, { level: 4 }) : json;
+  response.writeHead(200, { ...jsonHeaders, vary: 'Accept-Encoding', ...(compress ? { 'content-encoding': 'gzip' } : {}) });
+  response.end(body);
 }
 export function learningFailure(response: ServerResponse, error: unknown) {
   if (error instanceof TeachingSkillImportError) {
@@ -121,6 +136,7 @@ export function createLearningEntry(options: {
   };
 }) {
   const { spaces, learning, environment } = options;
+  const personalHistory = createPersonalHistoryPages();
   const isReadOnly = options.readOnly ?? (async () => false);
   // Recovery credentials are process-local, short-lived read capabilities. They cannot become
   // normal sessions after takeover and never mutate the restored account/session tables.
@@ -228,7 +244,9 @@ export function createLearningEntry(options: {
         const sessionRoute = route === 'agent-sessions/start' || /^agent-sessions\/[0-9a-f-]{36}\/(?:materials|pdf)(?:\/|$)/.test(route) || /^agent-sessions(?:\/[0-9a-f-]{36}(?:\/(?:skills|conversation|inputs(?:\/[0-9a-f-]{36}\/control)?|requests\/[0-9a-f-]{36}|runs\/[0-9a-f-]{36}\/(?:stop|continue)))?)?$/.test(route);
         const modelRoute = /^models\/(?:teacher-selection|images|connections(?:\/[0-9a-f-]{36}\/credential)?|providers(?:\/(?:test-connection|[0-9a-f-]{36}\/delete))?|profiles|directory|checks(?:\/[0-9a-f-]{36}(?:\/(?:dispatch|cancel))?)?|results\/[0-9a-f-]{36})$/.test(route);
         const skillRoute = /^skills(?:\/(?:import|document|disable|remove|github-package))?$/.test(route);
-        if (!sessionRoute && !modelRoute && !skillRoute && !['teacher-task-design', 'teacher-library', 'teacher-course-query'].includes(route) || !['GET', 'POST'].includes(method ?? ''))
+        if (!sessionRoute && !modelRoute && !skillRoute
+          && !['teacher-task-design', 'teacher-library', 'teacher-course-query'].includes(route)
+          || !['GET', 'POST'].includes(method ?? ''))
           throw new StorageError('missing');
         if (typeof remote === 'string' && remote.startsWith('school:')) {
           const expected = request.headers['x-xj-expected-subject'];
@@ -329,9 +347,15 @@ export function createLearningEntry(options: {
           });
           if (school) await options.authorizeExperimentInput(identity, school.member, school.loginId, input);
         };
+        const url = new URL(request.url!, endpoint);
+        const pageHistory = method === 'GET' && route.endsWith('/conversation') && url.searchParams.has('history')
+          && environment.profile === 'local' && !readOnly && !teacher && remote === 'personal' && identity.kind === 'personal'
+          && !(await options.client?.list())?.length;
         result = await routeAgentSessions(host, identity, route, method ?? 'GET', body,
-          new URL(request.url!, endpoint).search, '3', teacher, authorizeInput);
-        sendLearning(response, 200, result);
+          url.search, '3', teacher, authorizeInput, pageHistory ? personalHistory : undefined);
+        if (method === 'GET' && (route === 'agent-sessions' || route.endsWith('/conversation')))
+          await sendLearningList(request, response, result);
+        else sendLearning(response, 200, result);
         return true;
       }
       if (environment.profile === 'school' && learning && (/^(?:drafts|intents|materials|pdf|artifacts|executions|agent|agent-settings|conversation-archives|conversation-history)(?:\/|$)/.test(route)
@@ -570,7 +594,23 @@ export function createLearningEntry(options: {
         await spaces.revokeConnection(await current(request), input.connectionId); result = { revoked: true };
       } else if (route === 'courses' && method === 'GET') {
         if (!options.courses) throw new StorageError('forbidden');
-        result = await options.courses.listCourses(await current(request));
+        const identity = await current(request);
+        const catalog = courseCatalogSchema.parse(await options.courses.listCourses(identity));
+        const submitted = learning ? await learning.schoolDeliveries.submittedReleases(identity) : [];
+        const received = new Set(submitted.map(item =>
+          [item.courseId, item.taskId, item.releaseId, item.contentDigest].join(':')));
+        result = {
+          courses: catalog.courses.map(course => ({
+            ...course,
+            tasks: course.tasks.map(task => ({
+              ...task,
+              releases: task.releases.map(release => ({
+                ...release,
+                submitted: received.has([course.courseId, task.taskId, release.releaseId, release.contentDigest].join(':')),
+              })),
+            })),
+          })),
+        };
       } else if (route === 'course-notifications' && (method === 'GET' || method === 'POST')) {
         if (!options.courses || environment.profile !== 'school') throw new StorageError('forbidden');
         const identity = await current(request);
@@ -830,8 +870,11 @@ export function createLearningEntry(options: {
         else if (parts.length === 4 && parts[2] === 'receipts' && method === 'GET') result = await learning.works.receipt(identity, parts[1]!, parts[3]!);
         else if (parts.length === 4 && parts[2] === 'contents' && method === 'GET') result = await learning.works.content(identity, parts[1]!, parts[3]!);
         else throw new StorageError('missing');
-      } else if (route === 'activities' && method === 'GET') result = await learning.list(await current(request));
-      else if (route === 'activities' && method === 'POST') {
+      } else if (route === 'activities' && method === 'GET') {
+        const identity = await current(request);
+        result = identity.kind === 'personal' && new URL(request.url!, endpoint).searchParams.get('view') === 'home'
+          ? await learning.listForHome(identity) : await learning.list(identity);
+      } else if (route === 'activities' && method === 'POST') {
         result = await learning.create(await current(request), await readLearningBody(request) as never);
       } else if (/^activities\/[0-9a-f-]{36}\/project$/.test(route) && method === 'GET') {
         if (!options.projects) throw new StorageError('unavailable');
@@ -844,7 +887,15 @@ export function createLearningEntry(options: {
       else throw new StorageError('missing');
       if (route === 'models/selection' && method === 'GET' && await options.restoredInstallation?.())
         result = { ...modelSelectionSchema.parse(result), restoredInstallation: true };
-      if (componentView || artifactView) {
+      if (route === 'courses' && method === 'GET') {
+        const catalog = courseCatalogSchema.parse(result);
+        const etag = courseCatalogTag(catalog.courses);
+        response.setHeader('ETag', etag);
+        if (!catalog.offline && request.headers['if-none-match'] === etag) {
+          response.writeHead(304, { 'cache-control': 'no-store' });
+          response.end();
+        } else sendLearning(response, 200, catalog);
+      } else if (componentView || artifactView) {
         const digest = new URL(request.url!, endpoint).searchParams.get('digest');
         const bundle = componentView ? componentBundleSchema.parse(result) : undefined;
         if (bundle && digest !== bundle.definition.digest) throw new StorageError('conflict');
@@ -854,6 +905,8 @@ export function createLearningEntry(options: {
           'permissions-policy': 'camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=()',
           'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; sandbox allow-scripts; frame-ancestors 'self'" });
         response.end(document);
+      } else if (method === 'GET' && (route === 'activities' || route === 'courses' || /^workspaces\/[\da-f-]{36}$/i.test(route))) {
+        await sendLearningList(request, response, result);
       } else sendLearning(response, 200, result);
     } catch (error) { learningFailure(response, error); }
     return true;

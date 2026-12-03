@@ -9,7 +9,7 @@ export * from './student-questions.js';
 export * from './teaching-inputs.js';
 export * from './teaching-input-control.js';
 
-export { teachingHelpPolicySchema } from './course-help.js';
+export { teachingHelpPolicySchema, teachingAnswerLevels, teachingAnswerPolicySchema, answerLevel, workspaceOperationsAllowed, fullAnswersAllowed } from './course-help.js';
 
 export const teachingToolRecordSchema = z.object({
   commandId: z.uuid(), runId: z.uuid(), stepId: z.uuid(), snapshotId: z.uuid(),

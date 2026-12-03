@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
@@ -22,6 +22,10 @@ for (const directory of ['dist', 'dist-runtime']) {
   const html = await readFile(join(base, 'index.html'), 'utf8');
   const entries = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+\.js)"/g)].map(match => match[1]);
   assert(entries.length > 0, `${directory}: missing built entry`);
+  for (const [tag] of html.matchAll(/<link\b[^>]+>/g)) {
+    const href = tag.match(/\bhref="([^"]+\.js)"/)?.[1];
+    if (href && /\brel="modulepreload"/.test(tag)) entries.push(href);
+  }
   const visited = new Set();
   let scriptBytes = 0;
   const visit = async path => {
@@ -30,7 +34,7 @@ for (const directory of ['dist', 'dist-runtime']) {
     visited.add(file);
     const source = await readFile(file, 'utf8');
     scriptBytes += gzipSync(source).length;
-    for (const item of parseAst(source).body) if (item.type === 'ImportDeclaration' && item.source.value.startsWith('.'))
+    for (const item of parseAst(source).body) if (['ImportDeclaration', 'ExportNamedDeclaration', 'ExportAllDeclaration'].includes(item.type) && item.source?.value.startsWith('.'))
       await visit(resolve(dirname(file), item.source.value).slice(base.length + 1));
   };
   for (const entry of entries) await visit(entry);
@@ -44,7 +48,7 @@ for (const directory of ['dist', 'dist-runtime']) {
   const scriptBudget = directory === 'dist-runtime' ? 350 : 400;
   assert(scriptBytes <= scriptBudget * 1024, `${directory}: initial JavaScript exceeds ${scriptBudget} KiB gzip (${scriptBytes})`);
   assert(styleBytes <= 82 * 1024, `${directory}: initial CSS including font declarations exceeds 82 KiB gzip (${styleBytes})`);
-  assert(![...visited].some(path => /\/(ActivityPage|PersonalModelSettings|ProductAgent|editor\.api)-/.test(path)),
+  assert(![...visited].some(path => /^(ActivityPage|ActivityRoute|PersonalModelSettings|ProductAgent|editor\.api)-/.test(basename(path))),
     `${directory}: a deferred surface or editor entered the initial module graph`);
   console.log(`${directory}: initial JS ${(scriptBytes / 1024).toFixed(1)} KiB gzip, CSS ${(styleBytes / 1024).toFixed(1)} KiB gzip`);
 }

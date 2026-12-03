@@ -10,6 +10,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./foundation": "./src/foundation/index.ts",
+    "./foundation/confirmation": "./src/foundation/ConfirmationDialog.tsx",
     "./foundation/select-field": "./src/foundation/SelectField.tsx",
     "./feedback": "./src/feedback/index.tsx",
     "./theme": "./src/foundation/theme.ts",
@@ -21,6 +22,7 @@
     "./brand/useSproutAnimation": "./src/brand/useSproutAnimation.ts",
     "./home": "./src/home/index.ts",
     "./chat": "./src/chat/index.ts",
+    "./chat/markdown": "./src/chat/Markdown.tsx",
     "./dashboard": "./src/dashboard/index.ts",
     "./settings": "./src/settings/index.ts",
     "./settings/model-presentation": "./src/settings/modelPresentation.ts",
@@ -36,7 +38,8 @@
     "./styles.css": "./src/styles/index.css",
     "./icons.css": "./src/icons/icons.css",
     "./styles/*": "./src/styles/*",
-    "./assets/*": "./src/assets/*"
+    "./assets/*": "./src/assets/*",
+    "./empty": "./src/empty/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",

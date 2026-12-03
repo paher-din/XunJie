@@ -56,6 +56,23 @@ const schoolEntry = z.object({ schoolEndpoint: z.url().refine(value => {
     && endpoint.origin !== window.location.origin
 }) })
 
+type DesktopSchoolAuthorization = {
+  xunjieDesktop?: {
+    openSchoolAuthorization?: (url: string) => Promise<void>
+    onSchoolAuthorized?: (listener: (requestId: string) => void) => () => void
+  }
+}
+
+export function desktopSchoolAuthorization() {
+  return (window as DesktopSchoolAuthorization).xunjieDesktop
+}
+
+export async function openSchoolAuthorization(url: string) {
+  const open = desktopSchoolAuthorization()?.openSchoolAuthorization
+  if (open) await open(url)
+  else window.open(url, '_blank', 'noopener,noreferrer')
+}
+
 /** Validate the entry and prepare the connection before opening authentication. */
 export async function startSchoolAuthorization(input: unknown, request: () => Promise<unknown>, namespace: string) {
   if (!schoolEntry.safeParse(input).success) throw Object.assign(new Error(
@@ -72,7 +89,7 @@ export async function startSchoolAuthorization(input: unknown, request: () => Pr
   pending.authorizationUrl = authorization.href
   rememberSchoolConnection(namespace, pending)
   try {
-    window.open(pending.authorizationUrl, '_blank', 'noopener,noreferrer')
+    await openSchoolAuthorization(pending.authorizationUrl)
   } catch {
     // The account page keeps an ordinary link when automatic navigation is unavailable.
   }

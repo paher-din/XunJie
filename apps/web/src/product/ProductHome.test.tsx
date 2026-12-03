@@ -29,7 +29,7 @@ it('filters independent school and personal lists without changing route or requ
   const props: ProductHomeProps = { accountName: '学生', personalKey: 'personal', schoolKey: 'school:one', dashboardKey: 'test-dashboard',
     personalActivities: [activity], schoolActivities: [legacy, courseEntry],
     courses: [{ courseId: 'course-1', name: '真实课程', tasks: [task] }], busy: false,
-    onOpenActivity, onOpenCourse, onOpenTask, readTaskSubmission: async () => false,
+    onOpenActivity, onOpenCourse, onOpenTask,
     onStartConversation: vi.fn(), onRefresh: vi.fn(), onConnectSchool }
   const click = async (label: string) => act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === label)!.click())
   const render = async (next: ProductHomeProps) => act(async () => root.render(<MemoryRouter><HomeNavigationProvider scope="test">
@@ -94,7 +94,7 @@ it('labels demo statistics and reports the real assignment count', async () => {
   const props: ProductHomeProps = { accountName: '学生', personalKey: 'personal', dashboardKey: 'test-dashboard-demo',
     personalActivities: [], schoolActivities: [], demoStatistics: true,
     courses: [{ courseId: 'course-1', name: '真实课程', tasks: [task] }], busy: false,
-    onOpenActivity: vi.fn(), onOpenCourse: vi.fn(), onOpenTask: vi.fn(), readTaskSubmission: async () => false,
+    onOpenActivity: vi.fn(), onOpenCourse: vi.fn(), onOpenTask: vi.fn(),
     onStartConversation: vi.fn(), onRefresh: vi.fn() }
   try {
     await act(async () => root.render(<MemoryRouter><HomeNavigationProvider scope="test">

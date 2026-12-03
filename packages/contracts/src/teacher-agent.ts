@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { teachingSkillReferenceSchema, teachingSkillReferencesSchema, type TeachingSkillReference } from './agent-skills.js';
 import { modelMessageImagesSchema } from './model-connections.js';
-import { teachingHelpPolicySchema } from './course-help.js';
+import { answerLevel, teachingHelpPolicySchema } from './course-help.js';
 import { courseChecklistSchema, courseRegistrationResultSchema } from './courses.js';
 import { sessionMessageAttachmentNamesSchema, sessionMessageMaterialSchema } from './session-materials.js';
 
@@ -93,6 +93,19 @@ export const teacherDraftSchema = teacherDraftReferenceSchema.extend({
 });
 export type TeacherDraftFields = z.infer<typeof teacherDraftFieldsSchema>;
 
+const materialSignatureShape = (item: TeacherDraftFields['publicMaterials'][number], text: (value: string) => string) => {
+  if ('text' in item) return { kind: 'text', title: text(item.title), text: item.text,
+    sourceLibraryItemId: item.sourceLibraryItemId ?? null, sourceLibraryVersion: item.sourceLibraryVersion ?? null };
+  if ('url' in item) return { kind: 'url', title: text(item.title), url: item.url,
+    sourceLibraryItemId: item.sourceLibraryItemId ?? null, sourceLibraryVersion: item.sourceLibraryVersion ?? null };
+  if ('releaseId' in item) return { kind: 'release', title: text(item.title),
+    releaseId: item.releaseId, materialId: item.materialId,
+    sourceLibraryItemId: item.sourceLibraryItemId ?? null, sourceLibraryVersion: item.sourceLibraryVersion ?? null };
+  return { kind: 'file', title: text(item.title), mediaType: item.mediaType,
+    byteLength: item.byteLength, sha256: item.sha256,
+    sourceLibraryItemId: item.sourceLibraryItemId ?? null, sourceLibraryVersion: item.sourceLibraryVersion ?? null };
+};
+
 /**
  * Compare authored task content independently of draft revisions and storage timestamps.
  * Checklist identity stays significant so reordered or replaced rows remain visible as an update.
@@ -102,18 +115,7 @@ export function teacherDesignFieldsSignature(fields: TeacherDraftFields): string
   const checklist = (fields.checklist ?? []).filter(item => item.text.trim()).map(item => ({
     itemId: item.itemId, text: trim(item.text),
   }));
-  const publicMaterials = fields.publicMaterials.map(item => {
-    if ('text' in item) return { kind: 'text', title: trim(item.title), text: item.text,
-      sourceLibraryItemId: item.sourceLibraryItemId ?? null, sourceLibraryVersion: item.sourceLibraryVersion ?? null };
-    if ('url' in item) return { kind: 'url', title: trim(item.title), url: item.url,
-      sourceLibraryItemId: item.sourceLibraryItemId ?? null, sourceLibraryVersion: item.sourceLibraryVersion ?? null };
-    if ('releaseId' in item) return { kind: 'release', title: trim(item.title),
-      releaseId: item.releaseId, materialId: item.materialId,
-      sourceLibraryItemId: item.sourceLibraryItemId ?? null, sourceLibraryVersion: item.sourceLibraryVersion ?? null };
-    return { kind: 'file', title: trim(item.title), mediaType: item.mediaType,
-      byteLength: item.byteLength, sha256: item.sha256,
-      sourceLibraryItemId: item.sourceLibraryItemId ?? null, sourceLibraryVersion: item.sourceLibraryVersion ?? null };
-  });
+  const publicMaterials = fields.publicMaterials.map(item => materialSignatureShape(item, trim));
   return JSON.stringify({
     title: trim(fields.title),
     summary: trim(fields.summary),
@@ -128,6 +130,36 @@ export function teacherDesignFieldsSignature(fields: TeacherDraftFields): string
       questions: fields.helpPolicy.questions,
       scope: fields.helpPolicy.scope,
       note: trim(fields.helpPolicy.note ?? ''),
+      workspaceOps: fields.helpPolicy.workspaceOps ?? 'allowed',
+      answers: answerLevel(fields.helpPolicy),
+    },
+  });
+}
+
+/**
+ * Editor-exact signature: every byte the teacher can see or change stays significant.
+ * Whitespace, blank checklist rows and legacy raw answer values all mark the draft dirty;
+ * the semantic signature above stays the source of truth for "same as published".
+ */
+export function teacherDesignEditorSignature(fields: TeacherDraftFields): string {
+  const raw = (value: string) => value;
+  return JSON.stringify({
+    title: raw(fields.title),
+    summary: raw(fields.summary),
+    requirements: raw(fields.requirements),
+    objectives: fields.objectives,
+    checklist: (fields.checklist ?? []).map(item => ({ itemId: item.itemId, text: raw(item.text) })),
+    publicMaterials: fields.publicMaterials.map(item => materialSignatureShape(item, raw)),
+    componentSource: fields.componentSource ?? null,
+    assessment: raw(fields.assessment),
+    helpPolicy: {
+      version: fields.helpPolicy.version,
+      questions: fields.helpPolicy.questions,
+      scope: fields.helpPolicy.scope,
+      note: raw(fields.helpPolicy.note ?? ''),
+      workspaceOps: fields.helpPolicy.workspaceOps ?? 'allowed',
+      answers: fields.helpPolicy.answers ?? 'full',
+      predictionGate: fields.helpPolicy.predictionGate ?? null,
     },
   });
 }
@@ -162,6 +194,9 @@ export const teacherDesignCommandSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('releaseDesign'), taskId: z.uuid(), releaseId: z.uuid().optional() }),
   z.strictObject({ action: z.literal('legacyDrafts') }),
   z.strictObject({ action: z.literal('submissionReceipts'), releaseId: z.uuid() }),
+  z.strictObject({ action: z.literal('reviewSubmissions') }),
+  z.strictObject({ action: z.literal('reviewAttachment'), submissionId: z.uuid(), objectId: z.uuid(),
+    source: z.enum(['work', 'artifact', 'evidence', 'resource']).optional(), evidenceId: z.uuid().optional() }),
   z.strictObject({ action: z.literal('revise'), ...request, releaseId: z.uuid() }),
   z.strictObject({ action: z.literal('discardDraft'), ...request, draftId: z.uuid() }),
   z.strictObject({ action: z.literal('uploadChunk'), ...request, draftId: z.uuid(), uploadId: z.uuid(),

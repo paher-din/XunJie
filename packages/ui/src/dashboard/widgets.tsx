@@ -74,7 +74,10 @@ export function HeatWidget({ data, now, bindTip, showTip, hideTip }: WidgetProps
         </div>
       </div>
       <div className="db-fill">
-        {sem.length === 0 ? <EmptyWidget>暂无学习时长统计</EmptyWidget> : <>
+        {sem.length === 0 ? <div className="db-empty-stat">
+          <Icon name="graph-up" size={18} tone="neutral" />
+          <div><strong>暂无学习时长</strong><span>当前版本还没有接入学习时长统计，这里暂时没有数据。</span></div>
+        </div> : <>
           {view === 'daily' && <HeatDaily weeks={weeks} todayKey={todayKey} bindTip={bindTip} />}
           {view === 'weekly' && <HeatWeekly weeks={weeks} showTip={showTip} hideTip={hideTip} />}
         </>}

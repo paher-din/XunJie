@@ -1,11 +1,10 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { FileTabs } from './FileTabs'
-import { Icon, type IconName } from '../icons'
+import { fileIconName, Icon, type IconName } from '../icons'
 import type { WorkspaceFile as ProjectFile } from './filePresentation'
 import {
   WORKSPACE_LIMITS,
   formatBytes,
-  languageOf,
   problemMessage,
   type CreateOutcome,
 } from './projectFiles'
@@ -24,8 +23,7 @@ import { lifecycleProblemMessage } from './filePresentation'
  */
 
 function fileIcon(path: string): IconName {
-  const language = languageOf(path)
-  return language === 'plaintext' || language === 'markdown' ? 'file-text' : 'file-code'
+  return fileIconName(path)
 }
 
 export interface FileStripHandle {

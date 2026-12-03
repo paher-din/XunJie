@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Button } from '../foundation/Button'
-import { Icon } from '../icons'
+import { fileIconName, Icon } from '../icons'
 import './workspace-resource-library.css'
 
 export function WorkspaceResourceLibrary({ title, description, actions, busy, children }: {
@@ -28,7 +28,7 @@ export function WorkspaceResourceRow({ name, detail, actions, current, disabled,
   name: string; detail?: string; actions?: ReactNode; current?: boolean; disabled?: boolean; onOpen?: () => void
 }) {
   const file = <>
-    <Icon name="file-text" size={16} />
+    <Icon name={fileIconName(name) === 'file-unknown' ? 'file-text' : fileIconName(name)} size={16} />
     <span className="workspace-resource-row-name">{name}</span>
     {detail && <span className="workspace-resource-row-detail">{detail}</span>}
   </>

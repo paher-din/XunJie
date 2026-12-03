@@ -1,8 +1,8 @@
-import { lazy, Suspense, type ReactNode, type RefObject, type UIEventHandler } from 'react'
+import { lazy, Suspense, useState, type ReactNode, type RefObject, type UIEventHandler } from 'react'
 import { Icon } from '../icons'
 import { SuggestionStack } from '../foundation'
 import { useToastFeedback } from '../feedback'
-import { MessageRail, type MessageRailProps } from './MessageRail'
+import { MessageRail, MessageRailHistoryContext, type MessageRailHistory, type MessageRailProps } from './MessageRail'
 import { TurnAriaStatus } from './TurnAriaStatus'
 import type { TurnPhase } from './types'
 
@@ -25,15 +25,19 @@ export interface ChatViewportProps {
   scrollerRef: RefObject<HTMLDivElement | null>
   onJump: MessageRailProps['onJump']; onScroll: UIEventHandler<HTMLDivElement>
   phase?: TurnPhase; padSuggestions: boolean; queued: boolean; busy: boolean; children: ReactNode
+  readingHistory?: boolean
 }
 /** 消息视口及 ARIA；消息事实、跳转和吸附策略由调用方控制。 */
-export function ChatViewport({ scrollerRef, onJump, onScroll, phase, padSuggestions, queued, busy, children }: ChatViewportProps) {
+export function ChatViewport({ scrollerRef, onJump, onScroll, phase, padSuggestions, queued, busy, children, readingHistory }: ChatViewportProps) {
+  const [history, setHistory] = useState<MessageRailHistory | null>(null)
   return <div className="chat-viewport">
-    <MessageRail scrollerRef={scrollerRef} onJump={onJump} />
+    <MessageRail scrollerRef={scrollerRef} onJump={onJump} history={history} />
     <TurnAriaStatus phase={phase} />
-    <div className="chat-wrap" ref={scrollerRef} onScroll={onScroll}>
+    <div className="chat-wrap" ref={scrollerRef} onScroll={onScroll} data-reading-history={readingHistory || undefined}>
       <div className={'chat-inner' + (padSuggestions ? ' pad-suggest' : '') + (queued ? ' pad-queue' : '')}
-        role="log" aria-live="off" aria-busy={busy} aria-label="对话记录">{children}</div>
+        role="log" aria-live="off" aria-busy={busy} aria-label="对话记录">
+        <MessageRailHistoryContext.Provider value={setHistory}>{children}</MessageRailHistoryContext.Provider>
+      </div>
     </div>
   </div>
 }

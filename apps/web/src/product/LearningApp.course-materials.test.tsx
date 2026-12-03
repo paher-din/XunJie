@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { transferableAbortController } from 'node:util'
+import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, createElement, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -15,12 +16,19 @@ vi.mock('./ActivityReferences', () => ({ ActivityReferences: () => null,
 vi.mock('./ProductConversation', () => ({ ProductConversation: () => null }))
 
 let root: Root, host: HTMLDivElement, release: CourseRelease
-let reads: { material: CourseMaterial; resolve(response: Response): void }[]
+let reads: { material: CourseMaterial; resolve(response: Response): void; settled: boolean }[]
 let downloads: { name: string; url: string }[]
+let materialContents: Map<string, string>
 const visibleErrorToast = '[data-sonner-toast][data-type="error"][data-removed="false"]'
-const settle = async () => { await new Promise(resolve => setTimeout(resolve, 0)); await new Promise(resolve => setTimeout(resolve, 0)) }
+const settle = async () => {
+  for (let turn = 0; turn < 2; turn++) {
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(1)
+    await delay(0)
+  }
+}
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } })
-const materialResponse = (material: CourseMaterial) => response({ ...material, contentBase64: btoa('test') })
+const materialText = (material: CourseMaterial) => materialContents.get(material.materialId) ?? ''
+const materialResponse = (material: CourseMaterial) => response({ ...material, contentBase64: btoa(materialText(material)) })
 function button(text: string) {
   const found = [...document.querySelectorAll('button')].find(item => item.textContent?.trim() === text)
   expect(found, text).toBeDefined()
@@ -34,7 +42,13 @@ async function download(name: string) {
   await act(async () => { downloadButton(name).click(); await settle() })
 }
 async function finish(index: number, failure = false) {
-  await act(async () => { reads[index].resolve(failure ? response({ error: 'forbidden' }, 403) : materialResponse(reads[index].material)); await settle() })
+  await act(async () => {
+    if (!reads[index].settled) {
+      reads[index].settled = true
+      reads[index].resolve(failure ? response({ error: 'forbidden' }, 403) : materialResponse(reads[index].material))
+    }
+    await settle()
+  })
 }
 
 beforeEach(async () => {
@@ -52,15 +66,21 @@ beforeEach(async () => {
     static revokeObjectURL = vi.fn()
   })
   localStorage.clear(); sessionStorage.clear()
+  const firstText = `first-${crypto.randomUUID()}`, secondText = `second-${crypto.randomUUID()}`
   const identity = { environmentId: crypto.randomUUID(), spaceId: crypto.randomUUID(), principalId: crypto.randomUUID(),
     kind: 'school', name: '材料验收学校' }
   const namespace = crypto.randomUUID()
+  const materialDigest = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
+    new TextEncoder().encode(text))), byte => byte.toString(16).padStart(2, '0')).join('')
+  const firstDigest = await materialDigest(firstText), secondDigest = await materialDigest(secondText)
   release = { formatVersion: 1, courseId: crypto.randomUUID(), taskId: crypto.randomUUID(), releaseId: crypto.randomUUID(),
     contentDigest: 'a'.repeat(64), courseName: '测试课程', taskTitle: '测试任务', publishedAt: '2026-11-10T00:00:00Z',
     objectives: ['阅读材料'], requirements: '核对两份材料', starterWorks: [], capabilities: [],
     helpPolicy: { version: 1, questions: 'allowed', scope: 'course' },
-    materials: ['first.md', 'second.md'].map(title => ({ materialId: crypto.randomUUID(), title,
-      mediaType: 'text/plain', byteLength: 4, sha256: 'b'.repeat(64) })) }
+    materials: ['first.md', 'second.md'].map((title, index) => ({ materialId: crypto.randomUUID(), title,
+      mediaType: 'text/plain', byteLength: new TextEncoder().encode(index === 0 ? firstText : secondText).length,
+      sha256: index === 0 ? firstDigest : secondDigest })) }
+  materialContents = new Map(release.materials.map((material, index) => [material.materialId, index === 0 ? firstText : secondText]))
   reads = []
   downloads = []
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
@@ -79,32 +99,42 @@ beforeEach(async () => {
         contentDigest: release.contentDigest, publishedAt: release.publishedAt, objectives: release.objectives }] }] }] })
     if (route === `releases/${release.releaseId}`) return response(release)
     const material = release.materials.find(item => route === `releases/${release.releaseId}/materials/${item.materialId}`)
-    if (material) return new Promise<Response>(resolve => reads.push({ material, resolve }))
+    if (material) return new Promise<Response>(resolve => reads.push({ material, resolve, settled: false }))
     throw new Error('Unexpected route ' + route)
   }))
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   await act(async () => { root.render(createElement(LearningApp)); await settle() })
   await act(() => vi.dynamicImportSettled())
+  // The user opens the preview and selects a file before the background prefetch timer expires.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   await act(async () => { host.querySelector<HTMLButtonElement>('.course-region .task-card')!.click(); await settle() })
+  await act(() => vi.dynamicImportSettled())
 })
 
 afterEach(async () => {
   await act(async () => {
     toast.dismiss()
-    reads.forEach(read => read.resolve(materialResponse(read.material)))
+    for (let pass = 0; pass < 3; pass++) {
+      reads.filter(read => !read.settled).forEach(read => {
+        read.settled = true
+        read.resolve(materialResponse(read.material))
+      })
+      await settle()
+    }
     await settle()
     root.unmount()
     await settle()
   })
-  host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals()
+  host.remove(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 
-it('does not read or download when a file row is clicked', async () => {
-  await act(async () => { document.querySelector<HTMLElement>('[role="dialog"] [title="first.md"]')!.click(); await settle() })
+it('gives the selected original priority over the background prefetch', async () => {
   expect(reads).toHaveLength(0)
+  await act(async () => { document.querySelector<HTMLElement>('[role="dialog"] [title="first.md"]')!.click(); await settle() })
+  expect(reads.map(item => item.material.title)).toEqual(['first.md'])
   expect(downloads).toHaveLength(0)
-  expect(document.querySelector('[role="dialog"] .material-action[data-reading="true"]')).toBeNull()
-  expect(downloadButton('first.md').disabled).toBe(false)
+  expect(document.querySelector('[role="dialog"] .material-action[data-reading="true"]')).not.toBeNull()
+  await finish(0)
 })
 
 it('keeps unrelated actions available while a material request is pending', async () => {

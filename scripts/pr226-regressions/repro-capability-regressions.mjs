@@ -53,7 +53,8 @@ try {
   const assembledSkills = createSkillTools({ owner: f.target, skills: f.skills, toolNames: async () => actualSceneTools });
   const studentScene = createStudentAssistant({ tools: async () => [], skills: assembledSkills, compaction: false });
   const studentAssembly = [...await studentScene.tools({} )];
-  const workspaceScene = createWorkspaceAssistant({ tools: async () => [], skills: assembledSkills, compaction: false });
+  const workspaceScene = createWorkspaceAssistant({ workspace: async () => ({ course: null }), tools: async () => [],
+    skills: assembledSkills, compaction: false });
   const workspaceAssembly = [...await workspaceScene.tools({} )];
   for (const [scene, assembly] of [['student', studentAssembly], ['workspace', workspaceAssembly]]) {
     const found = await runTool(assembly, 'discover_skills', {});

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { open, readFile, realpath, unlink } from 'node:fs/promises';
+import { open, readFile, realpath, stat, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +20,7 @@ type Connection = Parameters<Runtime['connect']>[0];
 const commands: Record<string, readonly string[]> = {
   prepare: ['config', 'profile', 'resources'],
   install: ['config', 'profile', 'resources'],
-  launch: ['config', 'profile', 'resources'],
+  launch: ['config', 'profile', 'resources', 'no-open'],
   start: ['resources'],
   status: ['resources'],
   stop: ['resources'],
@@ -129,6 +129,14 @@ async function resourcesFile(path: string): Promise<RuntimeResources> {
   return value as unknown as RuntimeResources;
 }
 
+async function fileExists(path: string): Promise<boolean> {
+  try { await stat(path); return true; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
 function output(value: unknown): void {
   process.stdout.write(`${JSON.stringify(value ?? null)}\n`);
   if (value && typeof value === 'object' && 'state' in value && value.state === 'failed') process.exitCode = 1;
@@ -166,6 +174,7 @@ async function main(): Promise<void> {
         'grant-id': { type: 'string' }, 'service-id': { type: 'string' }, json: { type: 'boolean' },
         help: { type: 'boolean' },
         'dry-run': { type: 'boolean' },
+        'no-open': { type: 'boolean' },
       },
     });
   } catch {
@@ -198,10 +207,14 @@ async function main(): Promise<void> {
   if (values.root !== undefined) required('root');
   if (values.resources !== undefined) required('resources');
 
-  // Only install defaults to the bundled manifest. Other actions reuse saved resources.
-  const resourcePath = typeof values.resources === 'string' ? values.resources
-    : ['install', 'prepare', 'restore', 'upgrade'].includes(command) ? fileURLToPath(new URL('../resources.json', import.meta.url)) : undefined;
-  const resources = resourcePath ? await resourcesFile(resourcePath) : undefined;
+  // The manifest shipped next to this CLI identifies this distribution's
+  // frontend. A source checkout has none, so launch/start never inherit the
+  // frontend saved by whichever package installed the environment.
+  const bundledManifest = fileURLToPath(new URL('../resources.json', import.meta.url));
+  const bundled = await fileExists(bundledManifest) ? await resourcesFile(bundledManifest) : undefined;
+  const resources = typeof values.resources === 'string' ? await resourcesFile(values.resources)
+    : ['install', 'prepare', 'restore', 'upgrade'].includes(command) ? bundled : undefined;
+  const launchResources = ['launch', 'start'].includes(command) ? resources ?? bundled : undefined;
   const root = resolve(typeof values.root === 'string' ? values.root : defaultRoot());
   const openRuntime = (selected = resources): Runtime => openProductRuntime({
     root,
@@ -395,6 +408,7 @@ async function main(): Promise<void> {
       break;
     }
     case 'launch': {
+      if (!launchResources) throw new Error('从源码直接启动不会复用安装记录里的旧前端。开发正式界面请运行 npm run dev:product；从产品包启动请使用包内启动器，或用 --resources 指定包内 resources.json。');
       const options = await installOptions();
       let current: Awaited<ReturnType<Runtime['status']>> | undefined;
       // Only missing installation metadata means first launch. Never treat a
@@ -406,22 +420,23 @@ async function main(): Promise<void> {
             || ![join(root, '.xunjie-root'), join(root, 'installation.json')].includes(failure.path ?? '')) throw error;
         }
       });
-      if (!current) {
-        const bundled = resources ?? await resourcesFile(fileURLToPath(new URL('../resources.json', import.meta.url)));
-        runtime = openRuntime(bundled);
-        await run(() => runtime.install(options));
-      } else if (current.state === 'uninstalled') {
+      if (!current || current.state === 'uninstalled') {
+        runtime = openRuntime(launchResources);
         await run(() => runtime.install(options));
       }
-      const status = await run(() => runtime.start());
+      const status = await run(() => runtime.start({ frontendRoot: launchResources.webRoot }));
       output(status);
       if (!['ready', 'degraded'].includes(status.state) || !status.endpoint) {
         throw new Error('运行环境尚无可打开的就绪 endpoint；运行状态已输出');
       }
-      await openBrowser(status.endpoint);
+      if (!values['no-open']) await openBrowser(status.endpoint);
       break;
     }
-    case 'start': output(await run(() => runtime.start())); break;
+    case 'start': {
+      if (!launchResources) throw new Error('从源码直接启动不会复用安装记录里的旧前端。开发正式界面请运行 npm run dev:product；从产品包启动请使用包内启动器，或用 --resources 指定包内 resources.json。');
+      output(await run(() => runtime.start({ frontendRoot: launchResources.webRoot })));
+      break;
+    }
     case 'school-member':
     case 'school-membership':
     case 'school-permissions':

@@ -120,6 +120,7 @@ beforeEach(() => {
     if (route === 'activities' && options.method === 'POST') {
       creates.push(space!); return response({ ...personalActivity, question: JSON.parse(options.body as string).question })
     }
+    if (route === 'activities?view=home') return response({ activities: [personalActivity], projectTitles: { [personalActivity.activityId]: '自主学习项目标题' } })
     if (route === 'activities') return response(space === currentSchoolKey ? [schoolActivity] : [personalActivity])
     if (route === 'activities/' + schoolActivity.activityId) return response(schoolActivity)
     if (route === 'activities/' + personalActivity.activityId) return response(personalActivity)
@@ -174,6 +175,7 @@ it('updates the school workspace when the reopen receipt arrives after entering 
   try {
     history.replaceState(null, '', '/?space=' + schoolKey + '&course=' + courseId)
     await mount()
+    await act(() => vi.dynamicImportSettled())
     await clickSelector('[aria-label="管理活动：学校任务"]')
     await choose('重新开始活动')
     expect(new URLSearchParams(location.search).get('course')).toBe(courseId)
@@ -233,13 +235,16 @@ it('reserves the workspace layout while a deep-linked activity is still loading'
 
 it('shares initial list reads and shows loaded content immediately across home and Agent navigation', async () => {
   await mount()
-  const listReads = () => reads.filter(item => item.route === 'activities' || item.route === 'courses')
-  expect(listReads().filter(item => item.route === 'activities' && item.space === 'personal')).toHaveLength(1)
+  const listReads = () => reads.filter(item => ['activities', 'activities?view=home', 'courses'].includes(item.route))
+  expect(listReads().filter(item => item.route === 'activities?view=home' && item.space === 'personal')).toHaveLength(1)
   expect(listReads().filter(item => item.route === 'activities' && item.space === schoolKey)).toHaveLength(1)
   expect(listReads().filter(item => item.route === 'courses')).toHaveLength(1)
   const count = listReads().length
   expect(reads.filter(item => item.route === 'member-permissions')).toHaveLength(1)
   expect(reads.filter(item => item.route === 'manage/course-catalog')).toHaveLength(0)
+  expect(reads.some(item => item.route === 'agent-sessions' || item.route.endsWith('/project'))).toBe(false)
+  await click('个人')
+  expect(host.textContent).toContain('自主学习项目标题')
   await click('Agent 对话')
   expect(host.querySelector('[data-conversation-id]')?.textContent).toContain('个人普通对话')
   await click('首页')
@@ -254,7 +259,7 @@ it('opens an activity without waiting for its slower activity list', async () =>
   let finish!: () => void
   const held = new Promise<void>(resolve => { finish = resolve })
   vi.mocked(fetch).mockImplementation(async (...args) => {
-    if (String(args[0]) === '/api/learning/activities') await held
+    if (String(args[0]).startsWith('/api/learning/activities?')) await held
     return original(...args)
   })
   try {

@@ -59,7 +59,10 @@ async function fixture() {
       <ActivityConversation activity={activity} artifacts={artifacts} onOpenArtifact={open} onLocateTool={locate} />
     </ActivitySessionContext.Provider>
   }
-  const render = async () => act(async () => { root.render(<View />); await settle() })
+  const render = async () => {
+    await act(async () => { root.render(<View />); await settle() })
+    await act(() => vi.dynamicImportSettled())
+  }
   return { render, activity, artifacts, entry, shelf, retry, open, locate, conversation, events, sessionId, turnId, refresh: async () => act(async () => { await latestAgent.refresh(); await settle() }) }
 }
 const click = async (label: string) => act(async () => {

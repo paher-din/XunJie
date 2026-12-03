@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AccountAvatar, AccountMenu, RailHistoryPanel, ShellFrame, SidebarNavigation, SidebarRailNavigation, SidebarToggle, useShellNavigation } from '@xunjie/ui/foundation'
-import { Icon, type IconName } from '../icons'
+import { Icon, type IconName } from '@xunjie/ui/icons'
 import { THEME_OPTIONS, useTheme } from '../lib/theme'
 import { ThemeMenu } from './ThemeMenu'
 import './product-shell.css'

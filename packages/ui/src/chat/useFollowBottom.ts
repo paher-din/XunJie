@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from 'react'
+import { useEffect, useRef, type RefObject } from 'react'
 
 /**
  * 贴底跟随：内容长高时逐帧朝底部滑行，而不是每长一点就把视口搬一次。
@@ -25,6 +25,10 @@ import { useEffect, type RefObject } from 'react'
  *
  * 空转不读布局：DOM 或尺寸没变的那一帧直接跳过（读 scrollHeight / rect 是强制布局，
  * 且随历史长度增长），脏了才干活。减少动效时直接落位（⑦ 全局规则的 JS 侧对应）。
+ *
+ * 首次落位不是跟读：刷新 / 进入会话 / 骨架交班时，内容从空到有，此时要的是「这一帧就摆在底部」。
+ * 若也走滑行，读到的就是整页从顶部一路滑到底（实测 740px、约 0.5s）。所以只有已经贴过一次底
+ * （landed）之后的长高才交给缓动；首次有内容的贴底直接写到位。
  */
 const TAU_MS = 90
 /** 锚点被顶下这么多才算「上方插了一整块」。
@@ -45,53 +49,66 @@ export function useFollowBottom({
   scroller,
   stick = STUCK,
   ours,
+  enabled = true,
 }: {
   scroller: RefObject<HTMLElement | null>
+  enabled?: boolean
   /** 是否继续跟：贴底为真，学生上滑接手后为假。 */
   stick?: RefObject<boolean>
   /** 最近一次由本钩子写入的 scrollTop；-1 表示还没写过。 */
   ours?: RefObject<number>
 }) {
+  const syncScroller = useRef<(() => void) | undefined>(undefined)
   useEffect(() => {
+    if (!enabled) return
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    /** 有没有活要干：DOM 变了（含逐字上屏）或尺寸变了（CSS 展开动画撑高不碰 DOM，只有量尺寸看得见）。
-     *  没活就不读布局——这一钩子每帧都要摸 scrollHeight 与锚点 rect，历史越长摸得越贵
-     *  （DeepTutor 把同样的账写在注释里，并换成了 MutationObserver 驱动）。 */
-    let dirty = true
-    const mark = () => {
-      dirty = true
+    // Observers wake the animation after text, cards or the viewport change. A settled chat has no frame loop.
+    let raf: number | null = null
+    let last = 0
+    const schedule = () => {
+      if (raf !== null) return
+      last = performance.now()
+      raf = requestAnimationFrame(tick)
     }
-    const ro = new ResizeObserver(mark)
-    const mo = new MutationObserver(mark)
-    let raf = 0
-    let last = performance.now()
+    const ro = new ResizeObserver(schedule)
+    const mo = new MutationObserver(schedule)
     /** 上一次量到的内容高度。只跟它变长，不跟 clientHeight 变矮：后者是输入区在长高，不是新内容。 */
     let contentHeight = -1
     let anchor: Element | null = null
     let anchorTop = 0
     /** 欠一段跟随：内容长高时挂上，滑到底才摘。只在长高的那一帧动一下会滑不完（实测落定停在半路）。 */
     let pending = false
-    /** 滚动容器可以是空 ref 起步、也可以在会话切换间重挂，所以按帧核对身份而不是只绑一次。 */
+    /** 这个容器是否已经真正贴过一次底（有内容、且位置在底）。首次贴底是摆位，不走缓动。 */
+    let landed = false
     let bound: HTMLElement | null = null
-    const rebind = (el: HTMLElement) => {
+    let content: Element | null = null
+    const bind = () => {
+      const el = scroller.current
+      if (el === bound) return
       ro.disconnect()
       mo.disconnect()
-      ro.observe(el)
-      if (el.firstElementChild) ro.observe(el.firstElementChild)
-      mo.observe(el, { childList: true, subtree: true, characterData: true })
       bound = el
+      content = null
       contentHeight = -1
       anchor = null
       pending = true
-      dirty = true
+      landed = false
+      if (!el) return
+      ro.observe(el)
+      mo.observe(el, { childList: true, subtree: true, characterData: true })
+      schedule()
     }
     const tick = (now: number) => {
+      raf = null
       const dt = now - last
       last = now
       const el = scroller.current
-      if (el && el !== bound) rebind(el)
-      if (el && (dirty || pending)) {
-        dirty = false
+      if (el && el === bound) {
+        if (content !== el.firstElementChild) {
+          if (content) ro.unobserve(content)
+          content = el.firstElementChild
+          if (content) ro.observe(content)
+        }
         const height = el.scrollHeight
         const bottom = height - el.clientHeight
         // 视线锚点：最末一个元素所在的块（末字 span 会被重挂载换掉，块不会）。
@@ -112,23 +129,31 @@ export function useFollowBottom({
           const gap = bottom - el.scrollTop
           if (gap > 0.5) {
             const before = el.scrollTop
+            // 首次贴底直接摆到位：这一段不是「跟读」，而是内容第一次上屏。走缓动就是整页下滑。
             // Chrome rounds scroll positions. Keep the final steps moving even when a fast
             // frame gives the easing curve a subpixel delta.
-            el.scrollTop += reduce ? gap : Math.min(gap, Math.max(1, gap * (1 - Math.exp(-dt / TAU_MS))))
+            el.scrollTop = reduce || !landed ? bottom
+              : el.scrollTop + Math.min(gap, Math.max(1, gap * (1 - Math.exp(-dt / TAU_MS))))
             if (ours) ours.current = el.scrollTop
             // 写不动了就是到底：剩下的那点余距是 clientHeight 取整的零头，
             // 把它一直当欠账，这一钩子会在落定之后每帧白读一次布局（实测 240 次 / 4 秒）
             if (el.scrollTop === before) pending = false
           } else pending = false
         }
+        // 有内容且确实停在底部，才算完成首次摆位；空的骨架 / 空态不算，交班时仍要一次落位。
+        if (stick.current && bottom > 0.5 && bottom - el.scrollTop <= 0.5) landed = true
       }
-      raf = requestAnimationFrame(tick)
+      if (el && pending && stick.current && raf === null) raf = requestAnimationFrame(tick)
     }
-    raf = requestAnimationFrame(tick)
+    syncScroller.current = bind
+    bind()
     return () => {
-      cancelAnimationFrame(raf)
+      syncScroller.current = undefined
+      if (raf !== null) cancelAnimationFrame(raf)
       ro.disconnect()
       mo.disconnect()
     }
-  }, [scroller, stick, ours])
+  }, [scroller, stick, ours, enabled])
+  // Empty chats acquire a viewport when the first message arrives. Rebind after that React commit.
+  useEffect(() => { syncScroller.current?.() })
 }

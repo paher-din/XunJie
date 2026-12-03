@@ -64,12 +64,24 @@ export interface RuntimeDependencyStatus {
   detail?: string;
 }
 
+/**
+ * The frontend a running host actually serves. `development` means the current
+ * checkout's source preview; `package` means a built product web root. Identity
+ * names the exact build, so a caller can prove reuse serves the selected frontend.
+ */
+export interface RuntimeFrontend {
+  source: 'development' | 'package';
+  root: string;
+  identity: string;
+}
+
 export interface RuntimeStatus {
   state: 'installed' | 'starting' | 'ready' | 'degraded' | 'maintenance' | 'stopped' | 'failed' | 'uninstalled';
   environment: RuntimeEnvironment;
   dependencies: RuntimeDependencyStatus[];
   endpoint?: string;
   reason?: string;
+  frontend?: RuntimeFrontend;
   deployment?: {
     configuration: DeploymentConfiguration;
     modules: { unit: RuntimeModule; enabled: boolean; serviceId?: string; retained: boolean }[];

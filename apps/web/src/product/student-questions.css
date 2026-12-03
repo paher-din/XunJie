@@ -100,3 +100,49 @@
   color: var(--ink);
   white-space: pre-wrap;
 }
+
+/* 输入条 → 问答卡：从底边 54px 的位置长开，选项在卡片展开大半后错峰进入。
+   尺寸由布局一次给出，视觉上用 clip-path 遮住尚未展开的部分。
+   展开结束即撤掉 clip-path（不用 both），否则会把卡片阴影一起裁掉。 */
+.session-question-box {
+  animation: session-question-grow 350ms var(--ease-s);
+}
+
+.session-question-box .session-question-heading {
+  animation: session-question-part 150ms var(--ease-s) 110ms both;
+}
+
+.session-question-box .agent-question-content {
+  animation: session-question-part 150ms var(--ease-s) 160ms both;
+}
+
+.session-question-box .agent-question-option { animation: session-question-part 120ms var(--ease-s) 180ms both; }
+.session-question-box .agent-question-option:nth-child(1) { animation-delay: 180ms; }
+.session-question-box .agent-question-option:nth-child(2) { animation-delay: 205ms; }
+.session-question-box .agent-question-option:nth-child(3) { animation-delay: 230ms; }
+.session-question-box .agent-question-option:nth-child(4) { animation-delay: 255ms; }
+
+@keyframes session-question-grow {
+  from { clip-path: inset(calc(100% - 54px) 0 0 0 round 12px); }
+  to { clip-path: inset(0 0 0 0 round 18px); }
+}
+
+/* 作答后 240ms 收回：内容先退，卡片沿底边收成输入条高度。 */
+.session-question-box.is-closing {
+  pointer-events: none;
+  animation: session-question-shrink 240ms var(--ease-s) both;
+}
+.session-question-box.is-closing > * {
+  animation: none;
+  opacity: 0;
+  transition: opacity 90ms linear;
+}
+@keyframes session-question-shrink {
+  from { clip-path: inset(0 0 0 0 round 18px); }
+  to { clip-path: inset(calc(100% - 54px) 0 0 0 round 12px); }
+}
+
+@keyframes session-question-part {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}

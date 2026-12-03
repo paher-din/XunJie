@@ -1,49 +1,224 @@
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import type { AgentConversation } from '@xunjie/contracts/agent-service'
-import type { ModelMessageImage } from '@xunjie/contracts/model-connections'
-import { AgentMessage, UserMessage, MessageTaskCard, AgentTrace, AgentThinking, AgentSkillRead, WaitTail } from '@xunjie/ui/chat'
+import { AgentMessage, UserMessage, MessageRailHistoryContext, MessageTaskCard, WaitTail } from '@xunjie/ui/chat'
 import { Button } from '@xunjie/ui/foundation'
 import { workspaceCard } from './agent-sessions'
 import type { AgentSessionController } from './useAgentSession'
-import { toolDetail, toolResultData, toolFailed } from './workspace-conversation'
-import { TeachingToolRecords } from './TeachingToolRecords'
+import type { SessionProjection } from './personal-history'
+import { toolResultData } from './workspace-conversation'
 import { useSessionDraft } from './session-drafts'
-import { useAgentImagePreviews } from '../reliable-workspace/agent-images'
-import { orderedAgentTrace } from './trace-order'
-import { AgentQuestionRecord } from './SessionQuestion'
+import { ConversationUserMessage } from './ConversationUserMessage'
+export { ConversationUserMessage } from './ConversationUserMessage'
 import { MessageCitations, type CitationRecord } from '@xunjie/ui/chat'
 
-export function SessionConversation({ controller, readOnly = false, onOpenWorkspace, onWorkspaceCreated, renderTool, renderReplyTools, onOpenCitation, pendingMessages }: {
+const SessionTraceDetails = lazy(() => import('./SessionTraceDetails'))
+
+type SessionProps = {
   renderTool?: (tool: AgentConversation['tools'][number]) => ReactNode
   renderReplyTools?: (tools: AgentConversation['tools']) => ReactNode
   controller: AgentSessionController; readOnly?: boolean; onOpenWorkspace?: (activityId: string) => void; onWorkspaceCreated?: () => void
   onOpenCitation?: (citation: CitationRecord) => void | Promise<void>
+  onHistoryReady?: (sessionId: string) => void
+  progressiveHistory?: boolean
   pendingMessages?: ReactNode
-}) {
+}
+
+export function SessionConversation({ controller, readOnly = false, onOpenWorkspace, onWorkspaceCreated, renderTool, renderReplyTools, onOpenCitation, onHistoryReady, pendingMessages, progressiveHistory = true }: SessionProps) {
   const { conversation, busy, error } = controller
   const cardsSeen = useRef(new Set<string>())
-  const initial = useRef<{ sessionId: string; messages: Set<string> } | null>(null)
-  if (conversation && initial.current?.sessionId !== conversation.sessionId) initial.current = { sessionId: conversation.sessionId, messages: new Set(conversation.messages.map(message => message.messageId)) }
+  const actions = useRef({ controller, onOpenCitation, onOpenWorkspace })
+  useLayoutEffect(() => { actions.current = { controller, onOpenCitation, onOpenWorkspace } })
+  const currentController = useCallback(() => actions.current.controller, [])
+  useLayoutEffect(() => {
+    if (conversation) onHistoryReady?.(conversation.sessionId)
+  }, [conversation?.sessionId, onHistoryReady])
+  const openCitation = useCallback((citation: CitationRecord) => actions.current.onOpenCitation?.(citation), [])
+  const openWorkspace = useCallback((id: string) => actions.current.onOpenWorkspace?.(id), [])
   useEffect(() => {
-    const created = conversation?.workspaces.filter(item => workspaceCard(item.workspace) && !cardsSeen.current.has(item.toolCallId)) ?? []
+    const created = conversation?.workspaces.filter(item => !cardsSeen.current.has(item.toolCallId) && workspaceCard(item.workspace)) ?? []
     if (created.length) { for (const item of created) cardsSeen.current.add(item.toolCallId); onWorkspaceCreated?.() }
   }, [conversation?.workspaces, onWorkspaceCreated])
   if (!conversation) return <section aria-label="与 Agent 的对话" className="session-conversation">{pendingMessages}
     {error ? <p role="alert">{error}<Button variant="outline" onClick={() => void controller.refresh()}>重新读取</Button></p>
       : !pendingMessages && <p role="status" aria-label="正在读取对话" />}</section>
+  return <section aria-label="与 Agent 的对话" className={'session-conversation' + (progressiveHistory && (conversation.earlierRoles !== undefined || conversation.messages.length > RECENT_MESSAGES) ? ' progressive-history' : '')}>
+    <SessionMessages key={conversation.sessionId} conversation={conversation} client={controller.client} sessionId={controller.sessionId}
+      currentController={currentController} busy={busy} readOnly={readOnly} onOpenWorkspace={openWorkspace} progressiveHistory={progressiveHistory}
+      renderTool={renderTool} renderReplyTools={renderReplyTools} onOpenCitation={onOpenCitation ? openCitation : undefined} />
+    {pendingMessages}
+    {error && <p role="alert" className="learning-error">{error} <button type="button" onClick={() => void (readOnly ? controller.refresh() : controller.replay())}>{readOnly ? '重新读取' : '核对并重试'}</button></p>}
+  </section>
+}
+
+function byTurn<T extends { turnId: string }>(items: readonly T[]) {
+  const groups = new Map<string, T[]>()
+  for (const item of items) {
+    const group = groups.get(item.turnId)
+    if (group) group.push(item)
+    else groups.set(item.turnId, [item])
+  }
+  return groups
+}
+
+function indexConversation(conversation: AgentConversation) {
   const inputs = new Map(conversation.inputs.map(input => [input.inputId, input]))
   const latestInputs = new Map<string, string>()
-  for (const input of conversation.inputs) if (input.state !== 'removed') latestInputs.set(input.turnId, input.inputId)
-  const messages = conversation.messages.filter(message => message.role === 'assistant' ||
-    !message.inputId || inputs.get(message.inputId)?.state !== 'removed')
-  const lastAssistants = new Map<string, string>()
-  for (const message of messages) if (message.role === 'assistant') lastAssistants.set(message.turnId, message.messageId)
+  let lastInput: AgentConversation['inputs'][number] | undefined
+  for (const input of conversation.inputs) if (input.state !== 'removed') {
+    latestInputs.set(input.turnId, input.inputId)
+    lastInput = input
+  }
+  const messages = conversation.messages.filter(message => message.role === 'assistant' || !message.inputId || inputs.get(message.inputId)?.state !== 'removed')
+  const firstAssistants = new Map<string, string>(), lastAssistants = new Map<string, string>()
+  const userTurns = new Set<string>()
+  for (const message of messages) {
+    if (message.role === 'user') userTurns.add(message.turnId)
+    else {
+      if (!firstAssistants.has(message.turnId)) firstAssistants.set(message.turnId, message.messageId)
+      lastAssistants.set(message.turnId, message.messageId)
+    }
+  }
+  const workspaces = new Map<string, AgentConversation['workspaces'][number]>()
+  for (const item of conversation.workspaces) {
+    if (!workspaces.has(item.toolCallId) && workspaceCard(item.workspace)) workspaces.set(item.toolCallId, item)
+  }
+  return { inputs, latestInputs, lastInput, messages, userTurns, firstAssistants, lastAssistants,
+    turns: new Map(conversation.turns.map(run => [run.turnId, run])),
+    toolsById: new Map(conversation.tools.map(tool => [tool.toolCallId, tool])),
+    questionsByTool: new Map(conversation.questions.map(question => [question.toolCallId, question])),
+    pendingQuestionTurns: new Set(conversation.questions.filter(q => q.state === 'pending').map(q => q.turnId)),
+    assistants: byTurn(conversation.messages.filter(item => item.role === 'assistant')),
+    thinking: byTurn(conversation.thinking ?? []), tools: byTurn(conversation.tools),
+    workspaces: byTurn([...workspaces.values()]), citations: byTurn(conversation.citations ?? []) }
+}
+
+type SessionMessage = AgentConversation['messages'][number]
+const RECENT_MESSAGES = 40
+const HISTORY_BATCH = 8
+
+const HistoryRow = memo(function HistoryRow({ message, render }: { message: SessionMessage; render: (message: SessionMessage) => ReactNode }) {
+  return render(message)
+})
+
+function ProgressiveHistory({ messages, initial, render, earlierRoles = '', currentController }: {
+  messages: SessionMessage[]; initial: ReadonlyMap<string, number>; render: (message: SessionMessage) => ReactNode
+  earlierRoles?: string; currentController(): AgentSessionController
+}) {
+  const [boundary, setBoundary] = useState(() => Math.max(0, earlierRoles.length + initial.size - RECENT_MESSAGES))
+  const [failedPage, setFailedPage] = useState<number | 'earlier' | null>(null)
+  const fetching = useRef(false)
+  const marker = useRef<HTMLSpanElement>(null)
+  const anchor = useRef<{ row: Element; top: number; scroller: HTMLElement } | null>(null)
+  const register = useContext(MessageRailHistoryContext)
+  // Use the original message positions so streamed appends and removed inputs never hide an already mounted row.
+  const first = useMemo(() => {
+    if (!boundary) return 0
+    const at = messages.findIndex(message => (initial.get(message.messageId) ?? Infinity) >= boundary)
+    return at < 0 ? Math.max(0, messages.length - RECENT_MESSAGES) : at
+  }, [messages, initial, boundary])
+  const rememberPosition = useCallback(() => {
+    const row = marker.current?.nextElementSibling
+    const scroller = row?.closest<HTMLElement>('.chat-wrap')
+    if (row && scroller) anchor.current = { row, top: row.getBoundingClientRect().top, scroller }
+  }, [])
+  const showEarlier = useCallback((next: number) => {
+    rememberPosition()
+    setFailedPage(null)
+    setBoundary(next)
+  }, [rememberPosition])
+  const recordFailure = useCallback((page: number | 'earlier') => {
+    if (!marker.current || page === failedPage) return
+    rememberPosition()
+    setFailedPage(page)
+  }, [failedPage, rememberPosition])
+  const loadEarlier = useCallback(async () => {
+    if ((!first && !earlierRoles.length) || fetching.current || anchor.current) return
+    if (first) {
+      showEarlier(initial.get(messages[Math.max(0, first - HISTORY_BATCH)]!.messageId) ?? earlierRoles.length)
+      return
+    }
+    const target = Math.max(0, earlierRoles.length - HISTORY_BATCH)
+    fetching.current = true
+    try {
+      const value = await currentController().loadEarlier(target)
+      if (value && marker.current) showEarlier(target)
+    } catch { recordFailure('earlier') }
+    finally { fetching.current = false }
+  }, [messages, initial, earlierRoles, currentController, first, showEarlier, recordFailure])
+  useLayoutEffect(() => {
+    const before = anchor.current
+    if (before?.row.isConnected) before.scroller.scrollTop += before.row.getBoundingClientRect().top - before.top
+    anchor.current = null
+    const row = marker.current?.nextElementSibling
+    const scroller = row?.closest<HTMLElement>('.chat-wrap')
+    if (failedPage !== null || (!first && !earlierRoles.length) || !row || !scroller || typeof IntersectionObserver === 'undefined') return
+    let near = false
+    const check = () => {
+      if (near && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 64) void loadEarlier()
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      near = entry?.isIntersecting === true
+      check()
+    }, { root: scroller, rootMargin: '180% 0px 0px' })
+    observer.observe(row)
+    scroller.addEventListener('scroll', check, { passive: true })
+    return () => { observer.disconnect(); scroller.removeEventListener('scroll', check) }
+  }, [earlierRoles, first, loadEarlier, failedPage])
+  const reveal = useCallback((id: string) => {
+    const root = marker.current?.parentElement
+    if (!root) return null
+    const selector = '[data-message-id="' + CSS.escape(id) + '"]'
+    if (!root.querySelector(selector)) {
+      anchor.current = null
+      flushSync(() => setBoundary(current => Math.min(current, initial.get(id) ?? 0)))
+    }
+    return root.querySelector<HTMLElement>(selector + ' .chat-message')
+  }, [initial])
+  const revealUnloaded = useCallback(async (position: number) => {
+    try {
+      const value = await currentController().loadEarlier(position)
+      const root = marker.current?.parentElement
+      if (!value || !root) return null
+      const id = value.messages[position - (value.earlierRoles?.length ?? 0)]?.messageId
+      if (!id) return null
+      anchor.current = null
+      flushSync(() => { setFailedPage(null); setBoundary(current => Math.min(current, position)) })
+      return root.querySelector<HTMLElement>('[data-message-id="' + CSS.escape(id) + '"] .chat-message')
+    } catch { recordFailure(position); return null }
+  }, [currentController, recordFailure])
+  const preview = useCallback(async (position: number) => currentController().historyReader?.preview(position), [currentController])
+  useLayoutEffect(() => {
+    register?.({ messages, reveal, unloaded: earlierRoles ? { roles: earlierRoles, reveal: revealUnloaded, preview } : undefined })
+    return () => register?.(null)
+  }, [register, messages, reveal, earlierRoles, revealUnloaded, preview])
+  return <>
+    {failedPage !== null && <p role="alert" className="learning-error">更早的消息暂时无法读取。</p>}
+    {(first > 0 || earlierRoles.length > 0) && <Button type="button" variant="outline" onClick={() => {
+      if (typeof failedPage === 'number') void revealUnloaded(failedPage).then(row => row?.scrollIntoView({ block: 'center' }))
+      else void loadEarlier()
+    }}>{typeof failedPage === 'number' ? '重试跳到第 ' + (failedPage + 1) + ' 条消息' : failedPage ? '重新载入更早的消息' : '载入更早的消息'}</Button>}
+    <span hidden ref={marker} />
+    {messages.slice(first).map(message => <HistoryRow key={message.messageId} message={message} render={render} />)}
+  </>
+}
+
+type MessageActions = Pick<AgentSessionController, 'client' | 'sessionId' | 'busy'> & { currentController(): AgentSessionController }
+const SessionMessages = memo(function SessionMessages({ conversation, client, sessionId, currentController, busy, readOnly, onOpenWorkspace,
+  onOpenCitation, renderTool, renderReplyTools, progressiveHistory }: MessageActions & Pick<SessionProps, 'renderTool' | 'renderReplyTools' | 'onOpenCitation' | 'progressiveHistory'> & {
+    conversation: SessionProjection; readOnly: boolean; onOpenWorkspace(id: string): void
+  }) {
+  const index = useMemo(() => indexConversation(conversation), [conversation])
+  const [original] = useState(() => new Map(index.messages.map((message, i) => [message.messageId, i])))
+  const [originalLength] = useState(() => (conversation.earlierRoles?.length ?? 0) + index.messages.length)
+  const offset = conversation.earlierRoles?.length
+  const initial = useMemo(() => offset === undefined ? original : new Map(index.messages.slice(0, Math.max(0, originalLength - offset))
+    .map((message, i) => [message.messageId, offset + i])), [original, originalLength, offset, index.messages])
   const replyTools = new Map<string, AgentConversation['tools']>()
   if (renderReplyTools) {
-    const assistants = messages.filter(message => message.role === 'assistant')
     for (const tool of conversation.tools) {
-      const replies = assistants.filter(message => message.turnId === tool.turnId &&
-        (!tool.inputId || !message.inputId || tool.inputId === message.inputId))
+      const replies = (index.assistants.get(tool.turnId) ?? []).filter(message =>
+        !tool.inputId || !message.inputId || tool.inputId === message.inputId)
       const match = replies.filter(message => message.stepId === tool.stepId).at(-1) ??
         (tool.createdAt ? replies.find(message => tool.createdAt && message.createdAt >= tool.createdAt) : replies.at(-1))
       if (match) {
@@ -53,72 +228,67 @@ export function SessionConversation({ controller, readOnly = false, onOpenWorksp
       }
     }
   }
-  const renderedCards = new Set<string>()
   // Citations belong to the exact assistant response that produced them. Fall back to the
   // message's Step only for older projections that predate attempt identity.
   const citationsFor = (message: AgentConversation['messages'][number]) => {
     if (message.role !== 'assistant') return []
     const attemptId = message.attemptId
       ?? (message.messageId.startsWith('assistant:') ? message.messageId.slice('assistant:'.length) : undefined)
-    return (conversation.citations ?? []).filter(item => item.turnId === message.turnId
-      && (item.attemptId ? item.attemptId === attemptId : item.stepId === message.stepId)
+    return (index.citations.get(message.turnId) ?? []).filter(item => (item.attemptId ? item.attemptId === attemptId : item.stepId === message.stepId)
       && (!item.inputId || !message.inputId || item.inputId === message.inputId)).map(item => {
       const source = item.citation.source
       if (source.kind !== 'tool-call' || !['read_course_task', 'list_design_materials', 'read_design_material'].includes(String(source.toolName))) return item
-      const tool = conversation.tools.find(entry => entry.toolCallId === source.toolCallId)
+      const tool = typeof source.toolCallId === 'string' ? index.toolsById.get(source.toolCallId) : undefined
       const result = tool && toolResultData(tool)
       const title = result?.title ?? result?.taskTitle
       return { ...item, citation: { ...item.citation, label: typeof title === 'string' ? title : '公开材料列表' } }
     })
   }
-  const cards = (runId: string) => conversation.workspaces.filter(item => item.turnId === runId && !renderedCards.has(item.toolCallId)).map(item => {
-    const card = workspaceCard(item.workspace); if (!card || renderedCards.has(item.toolCallId)) return null
-    renderedCards.add(item.toolCallId)
+  const cards = (runId: string) => index.workspaces.get(runId)?.map(item => {
+    const card = workspaceCard(item.workspace); if (!card) return null
     return <MessageTaskCard key={item.toolCallId} status="进行中" title={card.title} metadata={card.goal ? [card.goal] : []} onOpen={() => onOpenWorkspace?.(card.activityId)} />
   })
-  return <section aria-label="与 Agent 的对话" className="session-conversation">
-    {messages.map(message => {
-      const input = message.inputId ? inputs.get(message.inputId) : undefined
-      if (input?.state === 'removed') return null
-      const lastAssistant = lastAssistants.get(message.turnId) === message.messageId
+  const renderMessage = (message: SessionMessage) => {
+      const input = message.inputId ? index.inputs.get(message.inputId) : undefined
+      const lastAssistant = index.lastAssistants.get(message.turnId) === message.messageId
       const messageCitations = citationsFor(message)
-      return <div key={message.messageId} className={initial.current?.messages.has(message.messageId) ? 'message-history' : undefined} data-message-id={message.messageId} data-turn-id={message.turnId} data-state={message.state}>
+      return <div key={message.messageId} className={initial.has(message.messageId) ? 'message-history' : undefined} data-message-id={message.messageId} data-turn-id={message.turnId} data-state={message.state}>
         {message.role === 'user' ? <>
-          {input ? <SessionUserMessage input={input} at={message.editedAt ?? message.createdAt} controller={controller} readOnly={readOnly} />
+          {input ? <SessionUserMessage input={input} at={message.editedAt ?? message.createdAt} currentController={currentController}
+              client={client} sessionId={sessionId} busy={busy} editable={!readOnly && (input.canEdit ?? input === index.lastInput)} />
             : <UserMessage text={message.text} at={message.editedAt ?? message.createdAt} busy={busy || readOnly} />}
-          {(!input || latestInputs.get(message.turnId) === input.inputId)
-            && <SessionTrace controller={controller} runId={message.turnId} inputId={input?.inputId} renderTool={renderTool} />}
-        </> : <>{!messages.some(item => item.turnId === message.turnId && item.role === 'user') && messages.find(item => item.turnId === message.turnId && item.role === 'assistant')?.messageId === message.messageId && <SessionTrace controller={controller} runId={message.turnId} renderTool={renderTool} />}<AgentMessage reveal={!initial.current?.messages.has(message.messageId)} message={{ role: 'agent', text: message.text, at: message.createdAt, phase: message.state }} markdownVariant="astryx" showStopActions={false}>{lastAssistant ? cards(message.turnId) : null}{renderReplyTools?.(replyTools.get(message.messageId) ?? [])}{messageCitations.length ? <MessageCitations citations={messageCitations} onOpen={onOpenCitation} /> : null}</AgentMessage></>}
+          {(!input || index.latestInputs.get(message.turnId) === input.inputId)
+            && <SessionTrace index={index} runId={message.turnId} inputId={input?.inputId} renderTool={renderTool} />}
+        </> : <>
+          {!index.userTurns.has(message.turnId) && index.firstAssistants.get(message.turnId) === message.messageId
+            && <SessionTrace index={index} runId={message.turnId} renderTool={renderTool} />}
+          <AgentMessage reveal={!initial.has(message.messageId)} message={{ role: 'agent', text: message.text, at: message.createdAt, phase: message.state }} markdownVariant="astryx" showStopActions={false}>
+            {lastAssistant ? cards(message.turnId) : null}
+            {renderReplyTools?.(replyTools.get(message.messageId) ?? [])}
+            {messageCitations.length ? <MessageCitations citations={messageCitations} onOpen={onOpenCitation} /> : null}
+          </AgentMessage>
+        </>}
       </div>
-    })}
-    {conversation.turns.filter(run => !messages.some(message => message.turnId === run.turnId))
-      .map(run => <SessionTrace key={run.turnId} controller={controller} runId={run.turnId} renderTool={renderTool} />)}
-    {conversation.workspaces.filter(item => !renderedCards.has(item.toolCallId)).map(item => <div key={item.toolCallId}>{cards(item.turnId)}</div>)}
-    {pendingMessages}
-    {error && <p role="alert" className="learning-error">{error} <button type="button" onClick={() => void (readOnly ? controller.refresh() : controller.replay())}>{readOnly ? '重新读取' : '核对并重试'}</button></p>}
-  </section>
-}
+  }
+  return <>
+    {progressiveHistory && (offset !== undefined || initial.size > RECENT_MESSAGES)
+      ? <ProgressiveHistory messages={index.messages} initial={initial} render={renderMessage} earlierRoles={conversation.earlierRoles} currentController={currentController} />
+      : index.messages.map(renderMessage)}
+    {conversation.turns.filter(run => !index.userTurns.has(run.turnId) && !index.firstAssistants.has(run.turnId))
+      .map(run => <SessionTrace key={run.turnId} index={index} runId={run.turnId} renderTool={renderTool} />)}
+    {[...index.workspaces.keys()].filter(turnId => !index.lastAssistants.has(turnId)).map(turnId => <div key={turnId}>{cards(turnId)}</div>)}
+  </>
+})
 function DraftProtectionFeedback({ error, retry }: { error: string; retry: () => Promise<void> }) {
   return error ? <p role="alert" className="learning-error">{error} <button type="button" onClick={() => void retry().catch(() => {})}>重试保留输入</button></p> : null
 }
-export function ConversationUserMessage({ scope, imageReferences = [], ...message }: Omit<ComponentProps<typeof UserMessage>, 'images' | 'unavailableImages'> & {
-  scope: string; imageReferences?: readonly ModelMessageImage[]
-}) {
-  const previews = useAgentImagePreviews(scope, imageReferences)
-  const images = imageReferences.flatMap(image => {
-    const dataUrl = previews[image.imageId]
-    return dataUrl ? [{ name: image.name, dataUrl }] : []
-  })
-  const unavailableImages = imageReferences.filter(image => !previews[image.imageId]).map(image => image.name)
-  return <UserMessage {...message} images={images} unavailableImages={unavailableImages} />
-}
-function SessionUserMessage({ input, at, controller, readOnly }: { input: AgentConversation['inputs'][number]; at: string; controller: AgentSessionController; readOnly: boolean }) {
-  const draft = useSessionDraft(controller.client.scope, controller.sessionId, 'input:' + input.inputId,
+const SessionUserMessage = memo(function SessionUserMessage({ input, at, client, sessionId, currentController, busy, editable }:
+  MessageActions & { input: AgentConversation['inputs'][number]; at: string; editable: boolean }) {
+  const draft = useSessionDraft(client.scope, sessionId, 'input:' + input.inputId,
     { text: input.text, editing: false, expectedVersion: input.version })
   const [stopping, setStopping] = useState(false), [error, setError] = useState('')
-  const lastInput = controller.conversation?.inputs.filter(item => item.state !== 'removed').at(-1)
-  const editable = !readOnly && (input.canEdit ?? input.inputId === lastInput?.inputId)
   const stopForEdit = async () => {
+    const controller = currentController()
     const activeRuns = controller.conversation?.turns.filter(run => run.state === 'active') ?? []
     if (!activeRuns.length) return
     setStopping(true); setError('')
@@ -133,62 +303,33 @@ function SessionUserMessage({ input, at, controller, readOnly }: { input: AgentC
     } catch (cause) { setError(cause instanceof Error ? cause.message : '停止尚未确认。'); throw cause }
     finally { setStopping(false) }
   }
-  return <><ConversationUserMessage scope={controller.client.scope} text={input.text} at={at}
-    imageReferences={input.images} attachmentNames={input.attachmentNames} busy={controller.busy || stopping || !draft.ready}
+  return <><ConversationUserMessage scope={client.scope} text={input.text} at={at}
+    imageReferences={input.images} attachmentNames={input.attachmentNames} busy={busy || stopping || !draft.ready}
     editDraft={draft.value} onRequestEdit={stopForEdit} onEditDraftChange={value => {
       void draft.change({ ...value, expectedVersion: value.editing && !draft.value.editing ? input.version : draft.value.expectedVersion }).catch(() => {})
     }} onEdit={editable ? async text => {
+      const controller = currentController()
       await draft.protect()
       await controller.inputControl(input.inputId, draft.value.expectedVersion, 'edit', { text })
     } : undefined} />
     {error && <p role="alert" className="learning-error">{error}</p>}
     <DraftProtectionFeedback error={draft.error} retry={draft.protect} /></>
-}
-function SessionTrace({ controller, runId, inputId, renderTool }: { controller: AgentSessionController; runId: string; inputId?: string; renderTool?: (tool: AgentConversation['tools'][number]) => ReactNode }) {
-  const conversation = controller.conversation!
-  const run = conversation.turns.find(run => run.turnId === runId)
-  const lastInput = conversation.inputs.filter(input => input.turnId === runId && input.state !== 'removed').at(-1)
-  const shared = !inputId || lastInput?.inputId === inputId
-  const thinking = (conversation.thinking ?? []).filter(item => item.turnId === runId && (shared || !item.inputId || item.inputId === inputId))
-    .map(item => ({ ...item, active: item.active && !conversation.messages.some(message =>
-      message.turnId === runId && message.role === 'assistant' && message.createdAt >= item.createdAt) }))
-  const questionsByTool = new Map(conversation.questions.map(question => [question.toolCallId, question]))
-  const tools = conversation.tools.filter(item => item.turnId === runId && (shared || !item.inputId || item.inputId === inputId)
+})
+function SessionTrace({ index, runId, inputId, renderTool }: Pick<SessionProps, 'renderTool'> & {
+  index: ReturnType<typeof indexConversation>; runId: string; inputId?: string
+}) {
+  const run = index.turns.get(runId)
+  const shared = !inputId || index.latestInputs.get(runId) === inputId
+  const assistants = index.assistants.get(runId) ?? []
+  const thinking = (index.thinking.get(runId) ?? []).filter(item => shared || !item.inputId || item.inputId === inputId)
+    .map(item => ({ ...item, active: item.active && !assistants.some(message => message.createdAt >= item.createdAt) }))
+  const { questionsByTool } = index
+  const tools = (index.tools.get(runId) ?? []).filter(item => (shared || !item.inputId || item.inputId === inputId)
     && questionsByTool.get(item.toolCallId)?.state !== 'pending')
-  const ordered = orderedAgentTrace(thinking, tools)
-  const active = (!inputId || lastInput?.inputId === inputId) && !!run && run.state === 'active'
-  /* 「已执行」口径：本轮开始 → 结束；还没结束时每秒走一格，行宽按秒位补零不跳 */
-  const [tick, setTick] = useState(() => Date.now())
-  useEffect(() => {
-    if (!active) return
-    const timer = setInterval(() => setTick(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [active])
-  const startedAt = run ? Date.parse(run.createdAt) : NaN
-  const endedAt = run?.completedAt ? Date.parse(run.completedAt) : null
-  const durationMs = Number.isFinite(startedAt) ? Math.max(0, (endedAt ?? tick) - startedAt) : undefined
-  /* 「思考」口径：数据层的 completedAt（同一 Step 的工具派发 / 回答落地 / 回合结束）优先；
-     旧会话没有这个字段时退回下一条记录出现的时间；仍在思考时每秒走一格 */
-  const answeredAt = conversation.messages
-    .filter(message => message.turnId === runId && message.role === 'assistant' && (!inputId || !message.inputId || message.inputId === inputId))
-    .map(message => Date.parse(message.createdAt)).filter(Number.isFinite).sort((left, right) => left - right)
-  const thinkingDuration = (index: number) => {
-    const entry = ordered[index]
-    if (entry.kind !== 'thinking') return undefined
-    const start = Date.parse(entry.item.createdAt)
-    if (!Number.isFinite(start)) return undefined
-    const settled = entry.item.completedAt ? Date.parse(entry.item.completedAt) : NaN
-    if (Number.isFinite(settled)) return Math.max(0, settled - start)
-    const next = ordered[index + 1] ? Date.parse(ordered[index + 1].item.createdAt ?? '') : NaN
-    const end = entry.item.active && !endedAt ? tick
-      : Number.isFinite(next) ? next
-        : answeredAt.find(at => at >= start) ?? endedAt ?? tick
-    return Math.max(0, end - start)
-  }
+  const active = shared && run?.state === 'active'
   const waitingForReply = active && !thinking.length && !tools.length
-    && !conversation.questions.some(question => question.turnId === runId && question.state === 'pending')
-    && !conversation.messages.some(message => message.turnId === runId && message.role === 'assistant'
-      && (!inputId || !message.inputId || message.inputId === inputId))
+    && !index.pendingQuestionTurns.has(runId)
+    && !assistants.some(message => !inputId || !message.inputId || message.inputId === inputId)
   const failure = run?.state === 'failed' ? run.reason === 'teacher-model-unavailable'
     ? '当前教师模型不可用，请切换或重新配置模型。原问题仍保留。'
     : run.reason === 'model-unavailable' ? '所选模型当前不可用。请在设置中确认连接已启用且凭据有效，或切换模型后重试。'
@@ -199,18 +340,8 @@ function SessionTrace({ controller, runId, inputId, renderTool }: { controller: 
       : '这次回答未能完成，原问题和内容已保留，可以稍后继续。' : ''
   if (waitingForReply) return <div className="turn-status workspace-waiting"><WaitTail /></div>
   if (!thinking.length && !tools.length) return failure ? <p role="status" className="learning-error">{failure}</p> : null
-  return <><AgentTrace grouped active={active} label="思考与执行" durationMs={durationMs} aria-label="思考与执行记录" data-turn-id={runId}>
-    {ordered.map((entry, index) => {
-      if (entry.kind === 'thinking') return <AgentThinking key={entry.item.messageId} text={entry.item.text} active={entry.item.active} durationMs={thinkingDuration(index)} />
-      const question = questionsByTool.get(entry.item.toolCallId)
-      return <div key={entry.item.toolCallId}>{question ? <AgentQuestionRecord question={question} />
-        : entry.item.skill && entry.item.skill.path === 'SKILL.md' ? <AgentSkillRead document={entry.item.skill} />
-          : (renderTool?.(entry.item) ?? <TeachingToolRecords embedded records={[{
-            commandId: entry.item.toolCallId, runId: entry.item.turnId, name: entry.item.name,
-            state: entry.item.state === 'closed' ? 'settled' : entry.item.state === 'pending' ? 'prepared' : 'dispatching',
-            outcome: entry.item.state === 'closed' ? toolFailed(entry.item) ? 'failed' : 'completed' : null,
-            feedback: toolDetail(entry.item), result: toolResultData(entry.item), arguments: {}, basis: {}, source: null,
-          }]} />)}</div>
-    })}
-  </AgentTrace>{failure && <p role="status" className="learning-error">{failure}</p>}</>
+  return <><Suspense fallback={<div role="status">正在读取执行记录…</div>}>
+    <SessionTraceDetails active={active} runId={runId} run={run} inputId={inputId} assistants={assistants}
+      thinking={thinking} tools={tools} questionsByTool={questionsByTool} renderTool={renderTool} />
+  </Suspense>{failure && <p role="status" className="learning-error">{failure}</p>}</>
 }

@@ -82,14 +82,14 @@ function scenario(tools) {
     async context() { return { system: '测试助手', facts: {}, sources: [] }; },
     async tools() { return tools; } };
 }
-async function harness(responses, tools = [echoTool()], faults = {}, budget = undefined, scenarioOverride = undefined) {
+async function harness(responses, tools = [echoTool()], faults = {}, budget = undefined, scenarioOverride = undefined, runtimeOptions = {}) {
   const postgres = await nativeFixture();
   const owner = { environmentId: randomUUID(), serviceId: randomUUID() };
   const binding = await provisionStorage({ admin: postgres.admin, owner, password: randomUUID(), migrations: agentRuntimeMigrations });
   const backend = createFileBackend({ id: 'agent', root: join(postgres.root, 'res') });
   const storage = await openStorage({ binding, migrations: agentRuntimeMigrations, backend });
   const gateway = mockGateway(responses, faults);
-  const runtime = createAgentRuntime(storage, { authorize: async () => {}, scenario: scenarioOverride ?? scenario(tools), gateway, ...(budget ? { budget } : {}) });
+  const runtime = createAgentRuntime(storage, { authorize: async () => {}, scenario: scenarioOverride ?? scenario(tools), gateway, ...(budget ? { budget } : {}), ...runtimeOptions });
   const identity = { kind: 'personal', name: '学生', environmentId: owner.environmentId, spaceId: randomUUID(), principalId: randomUUID() };
   const session = { sessionId: randomUUID(), identity, scenario: 'test', createdAt: new Date().toISOString() };
   await runtime.initialize(session);
@@ -1235,6 +1235,24 @@ test('K06：来源已正常完成的通知在 Stop 当前 Turn 后自动开启�
     assert.equal(snap.notifications[0].consumedByStepId !== null, true);
     await validateAgentRuntime(h.storage);
   } finally { b.release(); await h.close(); }
+});
+
+test('Turn 追踪钩子包住整轮：开始早于模型派发，结束晚于模型完成', async () => {
+  const events = [];
+  let traced;
+  const h = await harness([{ text: '完成', toolIntents: [] }], [], {}, undefined, undefined, {
+    traceTurn: async (input, run) => { traced = input; events.push('turn:start'); await run(); events.push('turn:end'); },
+  });
+  const dispatch = h.gateway.checks.dispatch;
+  h.gateway.checks.dispatch = async (...args) => { events.push('model:dispatch'); return dispatch(...args); };
+  try {
+    await h.runtime.submit(h.identity, input(h.session.sessionId, '观测这一轮'));
+    await h.settle();
+    assert.deepEqual(events, ['turn:start', 'model:dispatch', 'turn:end']);
+    assert.equal(traced.sessionId, h.session.sessionId);
+    assert.equal(traced.trigger, 'user');
+    assert.deepEqual(traced.scenario, { id: 'test', version: 1 });
+  } finally { await h.close(); }
 });
 
 test('K01：第二个宿主无法在同一 service 上取得锁，也不会开始 repair 或接纳', async () => {

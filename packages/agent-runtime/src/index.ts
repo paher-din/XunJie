@@ -2,7 +2,7 @@ export { createAgentRuntime, type AgentRuntime, type AgentRuntimeOptions } from 
 export { AgentError, agentErrorCode } from './errors.js';
 export { agentRuntimeMigrations, createAgentStore, type AgentStore, type AgentSessionSnapshot, type AgentSessionInput } from './store.js';
 export { createModelAdapter, resolveGateway, type ModelAdapterOptions, type ModelGatewaySource } from './model.js';
-export { runTurn, type LoopDependencies } from './loop.js';
+export { runTurn, type LoopDependencies, type TraceTurn, type TraceTurnInput } from './loop.js';
 export { createToolRegistry, executeTools, toToolCall, type ExecuteToolsOptions } from './tools.js';
 export { buildContext, TASK_FACT_LIMITS, MATERIAL_INLINE_MAX_CHARS, MATERIAL_PRESSURE_MAX_CHARS,
   type TaskFactsPort, type TaskFact, type ContextPlan } from './context.js';

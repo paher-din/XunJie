@@ -19,6 +19,7 @@ Thumbs.db
 node_modules/
 dist/
 dist-runtime/
+/packages/product-runtime/dist-home/
 .env
 /.verification/
 

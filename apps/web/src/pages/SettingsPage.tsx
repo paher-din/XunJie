@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
-import type { IconName } from '../icons'
+import type { IconName } from '@xunjie/ui/icons'
 import { SettingsLayout } from '../components/settings/SettingsLayout'
 import { AccountTab } from '../components/settings/AccountTab'
 import { PortraitTab } from '../components/settings/PortraitTab'

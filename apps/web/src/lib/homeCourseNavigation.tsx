@@ -68,9 +68,10 @@ export function useHomeCourseNavigation(courseId: string | null, ready: boolean,
       main.scrollTop = followLayout ? headingTop() : top
       target?.focus({ preventScroll: true })
     }
-    restore()
-    // Query data may have arrived in this commit; reapply after its layout has settled.
-    const frame = requestAnimationFrame(restore)
+    // A newly mounted home already starts at the top. Restore saved navigation entries and deep links.
+    const initialHome = isNewEntry && !courseId && !pending && location.key === 'default'
+    const frame = initialHome ? undefined : requestAnimationFrame(restore)
+    if (!initialHome) restore()
     const observer = followLayout && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
       if (followLayout) main.scrollTop = headingTop()
     }) : undefined
@@ -80,7 +81,7 @@ export function useHomeCourseNavigation(courseId: string | null, ready: boolean,
     const onScroll = () => { entry.top = main.scrollTop }
     main.addEventListener('scroll', onScroll, { passive: true })
     return () => {
-      cancelAnimationFrame(frame)
+      if (frame !== undefined) cancelAnimationFrame(frame)
       observer?.disconnect()
       for (const type of interactionEvents) main.removeEventListener(type, stopFollowing, true)
       main.removeEventListener('scroll', onScroll)

@@ -25,7 +25,7 @@ export function AboutSettingsView({ version, credits, checking, checkUpdate }: A
           <Row label="检查更新">
             <span className="st-bound">
               <button className="outline st-xs" disabled={checking === 'busy'} onClick={checkUpdate}>
-                {checking === 'busy' ? <span className="st-spinner" aria-hidden="true" /> : <Icon name="refresh" size={13} />}
+                {checking === 'busy' ? <span className="st-spinner" data-motion="essential" aria-hidden="true" /> : <Icon name="refresh" size={13} />}
                 {checking === 'busy' ? '正在检查…' : '检查更新'}
               </button>
               {checking === 'done' && (

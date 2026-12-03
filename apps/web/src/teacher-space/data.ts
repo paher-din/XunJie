@@ -1,3 +1,6 @@
+/** Teacher-space data: real school course catalog plus review attachments. */
+import type { TeacherReviewList, TeacherReviewSource } from '@xunjie/contracts/school-deliveries'
+import { fileSizeLabel, previewKind } from '../product/file-preview/file-kind'
 import { courseReviewSummarySchema, type CourseReviewSummary } from '@xunjie/contracts/teacher-agent'
 import type { SessionSubject } from '../product/agent-sessions'
 import { formatBytes } from '../lib/projectFiles'
@@ -26,10 +29,12 @@ export interface TeacherCourse {
 export type SubmissionState = 'pending' | 'feedback' | 'revised' | 'done'
 
 export interface SubmissionVersion {
-  artifacts?: TeacherSubmission['artifacts']
   version: number
   submittedAt: string
   note: string
+  artifacts?: TeacherSubmission['artifacts']
+  releaseId?: string
+  late?: boolean
 }
 
 export interface TeacherSubmission {
@@ -44,7 +49,8 @@ export interface TeacherSubmission {
   history: SubmissionVersion[]
   progress: { done: number; total: number } | null
   note: string
-  artifacts: { name: string; kind: string; size: string }[]
+  artifacts: { name: string; kind: string; size: string; objectId?: string; submissionId?: string
+    mediaType?: string; source?: TeacherReviewSource; evidenceId?: string }[]
   feedback: string
 }
 
@@ -204,4 +210,31 @@ export async function loadTeacherCohort(subject: SessionSubject, courses: Teache
 
 export const submissionLabel: Record<SubmissionState, string> = {
   pending: '待审阅', feedback: '已反馈', revised: '待复核', done: '已完成',
+}
+
+const attachmentKinds = {
+  image: '图片', pdf: 'PDF', docx: 'Word', 'legacy-word': 'Word', presentation: 'PPT', spreadsheet: 'Excel',
+  markdown: 'Markdown', html: 'HTML', text: '文本', unsupported: '文件',
+}
+
+export function teacherReviewQueue(courseId: string, { submissions }: TeacherReviewList): TeacherSubmission[] {
+  const groups = new Map<string, TeacherSubmission>()
+  for (const row of submissions) {
+    const key = row.taskId + ':' + row.studentId
+    const previous = groups.get(key)
+    const version = (previous?.version ?? 0) + 1
+    const artifacts = row.attachments.map(attachment => ({
+      ...attachment, submissionId: row.submissionId,
+      kind: attachmentKinds[previewKind(attachment.name, attachment.mediaType)],
+      size: attachment.byteLength === undefined ? '' : fileSizeLabel(attachment.byteLength),
+    }))
+    groups.set(key, {
+      courseId, taskId: row.taskId, studentId: row.studentId, studentName: row.studentName,
+      submittedAt: row.submittedAt, submissionId: row.submissionId, state: 'pending', version,
+      history: [...(previous?.history ?? []), { version, submittedAt: row.submittedAt, note: '', artifacts,
+        releaseId: row.releaseId, late: row.late }],
+      progress: { done: 0, total: 0 }, note: '', artifacts, feedback: '',
+    })
+  }
+  return Array.from(groups.values())
 }

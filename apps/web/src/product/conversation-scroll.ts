@@ -5,10 +5,10 @@ import { useFollowBottom } from '@xunjie/ui/chat'
 export interface ConversationScrollPosition { sessionId: string; top: number; atBottom: boolean }
 
 /** Both conversation surfaces follow new output until the reader scrolls into history. */
-export function useConversationScroll() {
+export function useConversationScroll(visible = true) {
   const scroller = useRef<HTMLDivElement>(null), stick = useRef(true), ours = useRef(-1)
   const [atBottom, setAtBottom] = useState(true)
-  useFollowBottom({ scroller, stick, ours })
+  useFollowBottom({ scroller, stick, ours, enabled: visible })
   const pauseFollowing = useCallback(() => {
     stick.current = false
     setAtBottom(false)

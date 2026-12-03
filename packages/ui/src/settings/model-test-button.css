@@ -30,6 +30,5 @@
 .st-model-test-tooltip { max-width: min(320px, calc(100vw - 24px)); padding: 8px 12px; border-radius: 8px; background: var(--inverse); color: var(--on-inverse); box-shadow: var(--shadow-tip); font: 500 12px/1.5 var(--font-sans); text-wrap: pretty; }
 @keyframes st-model-test-button-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
-  .st-model-test-button { transition: none; }
-  .st-model-test-button-spinner { animation: none; }
+  .st-model-test-button { transition: opacity 150ms var(--ease-s); }
 }
