@@ -1849,7 +1849,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
         : call(connection, `intents/${legacyQuestion[1]}/${legacyQuestion[2]}`, undefined, true)));
       if (original?.input.receiver.kind === 'question') throw new StorageError('incompatible');
     }
-    if (route === 'course-inbox' || route === 'course-inbox/contacts') return call(connection, route, body, true);
+    if (route === 'course-inbox' || route === 'course-inbox/contacts') return call(connection, route + search, body, true);
     if (localStudyMode(connection) && route !== 'connections/revoke' && !route.startsWith('manage/')) return studyForward(connection, route, body, search);
     if (route.startsWith('models/')) return modelForward(connection, route, body);
     if (connection.agentBinding || connection.localBinding) {

@@ -143,6 +143,38 @@ test('course inbox carries publication notices and two-way course messages acros
     assert.equal((await schoolApi('course-inbox', undefined, teacherHeaders)).body.notices[0].read, true);
   });
 
+  await t.test('a school teacher reaches the same inbox from their own local runtime', async () => {
+    const teacherHostRoot = await mkdtemp(join(tmpdir(), 'xunjie-inbox-teacher-host-'));
+    const teacherHost = openProductRuntime({ root: teacherHostRoot, resources: resources() });
+    try {
+      await teacherHost.install({ profile: 'local' });
+      const endpoint = (await teacherHost.start()).endpoint;
+      const api = async (path, body, headers = {}) => {
+        const response = await fetch(new URL('/api/learning/' + path, endpoint), {
+          method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json', ...headers },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+        const payload = await response.json();
+        assert.equal(response.status, 200, `${path}: ${JSON.stringify(payload).slice(0, 300)}`);
+        return payload;
+      };
+      const pending = await api('client/start', { requestId: randomUUID(), schoolEndpoint });
+      assert.ok(pending.requestId);
+      await schoolApi('connections/approve', { requestId: pending.requestId }, { cookie: teacher.headers.cookie });
+      const bound = await api('client/complete', { requestId: pending.requestId });
+      const { clientNamespace: namespace } = await api('context');
+      const relayHeaders = { 'x-xj-space': 'school:' + bound.connectionId, 'x-xj-namespace': namespace,
+        'x-xj-teacher-agent': '1',
+        'x-xj-expected-subject': [teacher.identity.environmentId, teacher.identity.spaceId, teacher.principalId].join('.') };
+      const inbox = await api('course-inbox', undefined, relayHeaders);
+      assert.equal(inbox.role, 'teacher');
+      assert.deepEqual(inbox.notices.map(notice => notice.studentName), ['inbox-student']);
+      const contacts = (await api('course-inbox/contacts', undefined, relayHeaders)).contacts;
+      assert.deepEqual(contacts.map(item => [item.courseId, item.personId, item.personName]),
+        [[courseId, student.principalId, 'inbox-student']]);
+    } finally { await teacherHost.stop().catch(() => {}); }
+  });
+
   await t.test('the student writes to the teacher and the teacher sees one unread conversation', async () => {
     const contacts = (await hostApi('course-inbox/contacts', undefined, studentHeaders)).body.contacts;
     assert.deepEqual(contacts.map(item => [item.courseId, item.personId, item.personName]),
