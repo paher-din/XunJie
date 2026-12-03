@@ -51,6 +51,8 @@ import { previewable, previewKind, type PreviewFile, type RelativePreviewAsset }
 import { readCoursePreviewAssets } from './file-preview/course-preview-assets'
 import { desktopSchoolAuthorization, openSchoolAuthorization, startSchoolAuthorization, rememberSchoolConnection, restoreSchoolConnection, schoolAuthorizationReturnUrl, returnToSchoolClient,
   type PendingSchoolConnection } from './school-authorization'
+import { FirstRunBoot, FirstRunFlow } from '../first-run/FirstRunFlow'
+import { beginFirstRun, finishFirstRun, readFirstRun, type FirstRunRecord } from '../first-run/first-run'
 
 const loadActivityPage = () => import('./ActivityPage')
 const loadReferences = () => import('./ActivityReferences')
@@ -301,6 +303,12 @@ function LearningView() {
   const requestedExperimentId = new URLSearchParams(route.search).get('experiment')
   const requestedExperimentKey = new URLSearchParams(route.search).get('component')
   const [context, setContext] = useState<Context | null>(null)
+  const [firstRun, setFirstRun] = useState<FirstRunRecord | null>(() => readFirstRun())
+  const [welcome, setWelcome] = useState<'unknown' | 'connect' | 'onboarding' | 'done'>(() => {
+    const record = readFirstRun()
+    if (!record) return 'unknown'
+    return record.status === 'pending' && record.role === 'student' ? 'onboarding' : 'done'
+  })
   const api = (path: string, body?: unknown, space?: string, signal?: AbortSignal, networkProbe = false) =>
     networkProbe
       ? sendLearningNetworkRequest(path, body, space, signal, context?.clientNamespace)
@@ -444,6 +452,30 @@ function LearningView() {
   }
   const materialUrl = useRef('')
   const authorize = new URLSearchParams(location.search).get('authorize')
+  // 只在开发预览生效：教师账号需要可进入个人 Agent 亲手验收发送动效，正式构建不暴露这个入口。
+  const studentPreview = import.meta.env.DEV && new URLSearchParams(location.search).get('student-preview') === '1'
+  useEffect(() => {
+    if (welcome !== 'unknown' || authorize) return
+    if (!context) {
+      // A failed context read belongs to the product's own recovery surface.
+      if (error) setWelcome('done')
+      return
+    }
+    const record = readFirstRun()
+    if (record) {
+      setFirstRun(record)
+      setWelcome(record.status === 'pending' && record.role === 'student' ? 'onboarding' : 'done')
+      return
+    }
+    // A visitor who already has a school session is not a first launch; do not interrupt.
+    if (context.account?.key) {
+      finishFirstRun('student', 'school', context.account.schoolName)
+      setFirstRun(readFirstRun())
+      setWelcome('done')
+      return
+    }
+    setWelcome('connect')
+  }, [welcome, context, error, authorize])
   const [authorizationState, setAuthorizationState] = useState<'checking' | 'pending' | 'expired' | 'missing' | 'approved' | 'error'>(authorize ? 'checking' : 'pending')
   const [authorizationAttempt, setAuthorizationAttempt] = useState(0)
   let authorizationReturnUrl: string | null = null
@@ -459,14 +491,14 @@ function LearningView() {
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [pendingNotice, setPendingNotice] = useState<{ scope: string; notice: SchoolNotice } | null>(null)
   useEffect(() => {
-    if (!context?.account?.key || authorize || context.profile === 'school') return
+    if (welcome !== 'done' || !context?.account?.key || authorize || context.profile === 'school' || studentPreview) return
     let alive = true
     // Teacher accounts own the teacher workspace; this also covers a completed login/binding.
     loadTeacherCatalog(context.clientNamespace, context.account.key)
       .then(value => { if (alive && value.available) location.replace('/?teacher=overview') })
       .catch(() => {})
     return () => { alive = false }
-  }, [context?.account?.key, context?.clientNamespace, context?.profile, authorize])
+  }, [welcome, context?.account?.key, context?.clientNamespace, context?.profile, authorize, studentPreview])
   useEffect(() => {
     if (!authorize) return
     let alive = true
@@ -562,7 +594,7 @@ function LearningView() {
     setContext(next)
     setReload(value => value + 1)
     setKey(nextKey)
-    return true
+    return next
   }
   useEffect(() => {
     let disposed = false
@@ -573,7 +605,7 @@ function LearningView() {
       // A school authorization request must stay on this page so the approval
       // action is reachable even when the account is already signed in.
       // The direct school entry keeps its default student landing.
-      if (next.account?.key && !authorize && next.profile !== 'school') {
+      if (next.account?.key && !authorize && next.profile !== 'school' && !studentPreview) {
         try {
           const catalog = await loadTeacherCatalog(next.clientNamespace, next.account.key)
           if (disposed) return
@@ -1264,6 +1296,67 @@ function LearningView() {
     setNotice('学校认证已完成，请返回原客户端完成连接。')
     return false
   }
+  function startFirstRunSchool(endpoint: string) {
+    return action(async () => {
+      const request = { requestId: crypto.randomUUID(), schoolEndpoint: endpoint.trim() }
+      schoolStartRequest.current = request
+      const pending = await api('client/start', request) as PendingConnection
+      schoolStartRequest.current = null
+      rememberPendingConnection(pending)
+      if (desktopSchoolAuthorization()?.openSchoolAuthorization) {
+        void openSchoolAuthorization(pending.authorizationUrl).catch(cause => toast.error(errorText(schoolAuthorizationError(cause))))
+      }
+    })
+  }
+  function completeFirstRunSchool() {
+    return action(async generation => {
+      if (!pendingConnection) return
+      let connectionId = pendingConnection.connectionId
+      if (!connectionId) {
+        let connection: { connectionId: string }
+        try { sessionStorage.removeItem('xj.works-context.v1') } catch { /* Optional hint. */ }
+        if (context) clearOfflineLearning(context.clientNamespace)
+        try { connection = await api('client/complete', { requestId: pendingConnection.requestId }) as { connectionId: string } }
+        catch (cause) { throw schoolAuthorizationError(cause) }
+        if (generation !== epoch.current) return
+        connectionId = connection.connectionId
+        rememberPendingConnection({ ...pendingConnection, connectionId })
+      }
+      const next = await refreshContext('school:' + connectionId, generation)
+      if (!next) return
+      rememberPendingConnection(null); setSchoolFormOpen(false); setSchoolEndpoint('')
+      const schoolName = next.account?.schoolName
+      let teacher = false
+      if (next.account?.key) {
+        try { teacher = (await loadTeacherCatalog(next.clientNamespace, next.account.key)).available } catch { /* A failed probe keeps the student guide. */ }
+      }
+      if (teacher) {
+        beginFirstRun('teacher', 'school', schoolName)
+        location.replace('/?teacher=overview')
+        return
+      }
+      beginFirstRun('student', 'school', schoolName)
+      setFirstRun(readFirstRun())
+      setWelcome('onboarding')
+    })
+  }
+  function skipFirstRunSchool() {
+    beginFirstRun('student', 'local')
+    setFirstRun(readFirstRun())
+    setWelcome('onboarding')
+  }
+  function completeFirstRunGuide() {
+    const record = readFirstRun() ?? firstRun
+    if (record) finishFirstRun(record.role, record.mode, record.schoolName)
+    setFirstRun(readFirstRun())
+    setWelcome('done')
+  }
+  function replayFirstRunGuide() {
+    const record = readFirstRun()
+    beginFirstRun('student', record?.mode ?? (context?.account ? 'school' : 'local'), record?.schoolName ?? context?.account?.schoolName)
+    setFirstRun(readFirstRun())
+    setWelcome('onboarding')
+  }
   async function retrySchoolAuthorization(pending: PendingSchoolConnection) {
     const schoolEndpoint = new URL(pending.authorizationUrl).origin
     const request = schoolStartRequest.current?.schoolEndpoint === schoolEndpoint
@@ -1522,6 +1615,19 @@ function LearningView() {
               <p>{authorizationExpiredHelp}</p>
               {authorizationReturnUrl && <a className="outline product-school-auth-link" href={authorizationReturnUrl}>返回客户端</a>}</>}
     </section></div> : null
+  if (!authorize && welcome !== 'done') {
+    if (welcome === 'unknown') return <FirstRunBoot />
+    if (welcome === 'connect') return <FirstRunFlow stage="connect" role="student" mode="school" busy={busy} error={error}
+      pending={pendingConnection ? { authorizationUrl: pendingConnection.authorizationUrl, connectionId: pendingConnection.connectionId,
+        authenticated: pendingConnection.authenticated, expired: pendingConnection.expired } : null}
+      onStartSchool={startFirstRunSchool} onCompleteSchool={completeFirstRunSchool}
+      onReopenSchool={() => { if (pendingConnection) void openSchoolAuthorization(pendingConnection.authorizationUrl).catch(cause => toast.error(errorText(schoolAuthorizationError(cause)))) }}
+      onRetrySchool={() => { if (pendingConnection) void action(() => retrySchoolAuthorization(pendingConnection)) }}
+      onCancelPending={() => rememberPendingConnection(null)} onSkipSchool={skipFirstRunSchool} />
+    return <FirstRunFlow stage="onboarding" role={firstRun?.role ?? 'student'} mode={firstRun?.mode ?? 'local'} schoolName={firstRun?.schoolName}
+      onDone={completeFirstRunGuide} onSkip={completeFirstRunGuide} />
+  }
+
   if (schoolLoginRequired) return authorizationGate ?? <SessionLogin entryRole="student" loginName={loginName} password={password}
     busy={busy} logoutFailed={false} accountRef={schoolAccount}
     description={authorize ? '使用学校账号登录并认证，完成后将返回客户端。' : '使用学校账号登录，继续你的学习。'}
@@ -1587,6 +1693,7 @@ function LearningView() {
         title="学校连接未完成" description={error} /> : undefined}
       initialTab={settingsTab} focusSchool={settingsPage === 'school'} onTabChange={selectSettingsTab}
       schoolName={context?.account?.schoolName} isLocal={!!context && !context.account}
+      onReplayGuide={() => { closeModels(); replayFirstRunGuide() }}
       schoolControls={schoolControls ?? (error ? <button type="button" className="outline" onClick={() => void action(async generation => { await refreshContext(undefined, generation) })}>重新连接</button> : null)}
       modelSettings={context && identity ? <SettingsFailureBoundary key={context.clientNamespace + key + identity.principalId} onBack={closeModels}>
         <Suspense fallback={<DelayedSkeleton label="正在读取个人设置"><SettingsSkeleton variant={settingsTab === 'models' ? 'models' : 'agent'} /></DelayedSkeleton>}><PersonalModelSettings

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import type { Course } from '@xunjie/contracts/courses'
-import { DASHBOARD_WIDGETS, DashboardSection, defaultDashboardLayout, type DashboardLayout } from '@xunjie/ui/dashboard'
+import { DASHBOARD_WIDGETS, DashboardSection, defaultDashboardLayout, type DashboardData, type DashboardLayout, type DashboardTask } from '@xunjie/ui/dashboard'
 import { demoDashboard, demoTasks } from '../bridge/mockData'
 import { ContinueTaskCard, CourseBreadcrumb, CourseTiles, CourseTilesSkeleton, HomeCourseRegion, HomeIntro, HomeSectionHeading } from '@xunjie/ui/home'
 import { EmptyState } from '@xunjie/ui/empty'
@@ -38,6 +38,12 @@ export interface ProductHomeProps {
   onConnectSchool?: () => void
   /** 开发与演示环境使用演示统计；正式构建保持空态，避免展示虚构学习事实。 */
   demoStatistics?: boolean
+  /** A host-provided snapshot for previews and onboarding. It carries no demo badge. */
+  dashboardData?: Partial<DashboardData>
+  dashboardTasks?: DashboardTask[] | null
+  dashboardLayout?: DashboardLayout
+  dashboardPeriodLabel?: string
+  dashboardPeriodTitle?: string
 }
 
 function activityTitle(activity: LearningActivity) {
@@ -57,11 +63,12 @@ function readLayout(key: string): DashboardLayout {
 export function ProductHome({ projectTitles = {}, accountName, personalActivities: personalData, schoolActivities: schoolData, courses, selectedCourseId = null,
   personalKey, schoolKey, initialCategory = schoolKey ? 'school' : 'personal', dashboardKey,
   busy, onOpenActivity, onActivityStatus, onOpenCourse, onOpenTask, onStartConversation, onRefresh,
-  personalError, courseError, courseSnapshotAt, onConnectSchool, notifications, schoolNotices, demoStatistics = false }: ProductHomeProps) {
+  personalError, courseError, courseSnapshotAt, onConnectSchool, notifications, schoolNotices, demoStatistics = false,
+  dashboardData, dashboardTasks, dashboardLayout, dashboardPeriodLabel, dashboardPeriodTitle }: ProductHomeProps) {
   const [categoryFilter, setCategory] = useState(initialCategory)
   const category = selectedCourseId ? 'school' : categoryFilter
-  const [layout, setLayout] = useState(() => readLayout(dashboardKey))
-  useEffect(() => setLayout(readLayout(dashboardKey)), [dashboardKey])
+  const [layout, setLayout] = useState(() => dashboardLayout ?? readLayout(dashboardKey))
+  useEffect(() => setLayout(dashboardLayout ?? readLayout(dashboardKey)), [dashboardKey, dashboardLayout])
   const changeLayout = (next: DashboardLayout) => {
     setLayout(next)
     try { localStorage.setItem(dashboardKey, JSON.stringify(next)) } catch { /* Keep this view usable when storage is unavailable. */ }
@@ -91,10 +98,11 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
 
   return <div className="content home-page product-home">
     <HomeIntro title={<>{greeting}，{accountName}</>} date={<span className="product-home-date">{notifications}<span>{now.getMonth() + 1} 月 {now.getDate()} 日</span></span>} />
-    <DashboardSection data={demoStatistics ? demoDashboard : {}} tasks={demoStatistics ? demoTasks : null}
+    <DashboardSection data={dashboardData ?? (demoStatistics ? demoDashboard : {})}
+      tasks={dashboardTasks !== undefined ? dashboardTasks : demoStatistics ? demoTasks : null}
       taskCount={demoStatistics ? assignedTaskCount : undefined} now={now} layout={layout} onLayoutChange={changeLayout}
-      periodLabel={demoStatistics ? '演示统计' : '学习概览'}
-      periodTitle={demoStatistics ? '完成率、学习时长等为演示数据，课程和任务入口来自真实服务' : undefined}
+      periodLabel={dashboardPeriodLabel ?? (demoStatistics ? '演示统计' : '学习概览')}
+      periodTitle={dashboardPeriodTitle ?? (demoStatistics ? '完成率、学习时长等为演示数据，课程和任务入口来自真实服务' : undefined)}
       taskCountLabel={demoStatistics && assignedTaskCount !== undefined ? `真实分配 ${assignedTaskCount} 个任务` : undefined}
       editHint={demoStatistics ? '编辑模式：点卡片右上角 ✕ 移出看板；下方托盘可添加其他组件。排布会自动记住。' : '添加或移出看板组件；暂无统计的数据会显示空态。'}
       continueSlot={recent ? <ContinueTaskCard tag="继续学习" title={(projectTitles[recent.activityId] || activityTitle(recent))}

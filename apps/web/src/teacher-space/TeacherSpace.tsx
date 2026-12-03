@@ -11,6 +11,8 @@ import { DelayedSkeleton } from '../components/SkeletonGate'
 import { fileIconName, Icon } from '@xunjie/ui/icons'
 import { SettingsSkeleton } from '../components/settings/SettingsSkeleton'
 import { AnimatedSendIcon, SEND_MOTION_DURATION } from './AnimatedSendIcon'
+import { FirstRunFlow } from '../first-run/FirstRunFlow'
+import { beginFirstRun, finishFirstRun, readFirstRun, type FirstRunRecord } from '../first-run/first-run'
 import { ProductSettings, type ProductSettingsTab } from '../product/ProductSettings'
 import { SchoolConnectionRow } from '../product/SchoolConnectionRows'
 import { SettingsFailureBoundary } from '../product/SettingsFailureBoundary'
@@ -233,6 +235,8 @@ export function TeacherSpace() {
   const [unbindOpen, setUnbindOpen] = useState(false)
   const [unbindBusy, setUnbindBusy] = useState(false)
   const [unbindError, setUnbindError] = useState('')
+  const [firstRun, setFirstRun] = useState<FirstRunRecord | null>(() => readFirstRun())
+  const [firstRunDone, setFirstRunDone] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const authGeneration = useRef(0)
 
@@ -278,9 +282,13 @@ export function TeacherSpace() {
   useEffect(() => {
     if (context && !context.account) location.replace('/')
   }, [context])
+  const teacherGuidePending = !firstRunDone && firstRun?.status === 'pending' && firstRun.role === 'teacher'
   useEffect(() => {
+    // A pending teacher guide is evidence of a successful teacher probe; finish it
+    // before the catalog's stale or partial answer bounces the account to the student surface.
+    if (teacherGuidePending) return
     if (catalog && !catalog.available) location.replace('/')
-  }, [catalog])
+  }, [catalog, teacherGuidePending])
 
   const cohort = useMemo(() => teacherCohort(catalog?.courses ?? []), [catalog])
   const schoolIdentity = context?.identities?.find(item => item.key === context.account?.key && item.identity.kind === 'school')
@@ -358,6 +366,22 @@ export function TeacherSpace() {
     return () => window.clearTimeout(timer)
   }, [showShell])
 
+  function finishTeacherGuide() {
+    if (firstRun) finishFirstRun('teacher', firstRun.mode, firstRun.schoolName)
+    setFirstRun(readFirstRun())
+    setFirstRunDone(true)
+  }
+  function replayTeacherGuide() {
+    beginFirstRun('teacher', firstRun?.mode ?? 'school', firstRun?.schoolName ?? context?.account?.schoolName)
+    setFirstRun(readFirstRun())
+    setFirstRunDone(false)
+  }
+
+  if (!firstRunDone && firstRun?.status === 'pending' && firstRun.role === 'teacher' && context?.account) {
+    return <FirstRunFlow stage="onboarding" role="teacher" mode={firstRun.mode} schoolName={firstRun.schoolName}
+      onDone={finishTeacherGuide} onSkip={finishTeacherGuide} />
+  }
+
   return <>
     {showShell ? <ProductShell immersive={false} brandRole="教师" accountName={context!.account!.accountName}
       accountSubtitle="教师 · 教学空间"
@@ -379,7 +403,7 @@ export function TeacherSpace() {
       activeNavItem={settingsOpen ? undefined : view}>
       {settingsOpen ? <TeacherSettingsPage context={context!} account={context!.account!} tab={settingsTab}
         onTab={setSettingsTab} onClose={() => setSettingsOpen(false)} identity={agentSubject?.identity} spaceKey={agentSubject?.spaceKey ?? ''}
-        selection={selection} cache={settingsCache} /> : content}
+        selection={selection} cache={settingsCache} onReplayGuide={() => { setSettingsOpen(false); replayTeacherGuide() }} /> : content}
     </ProductShell> : content}
     {showShell && <ConfirmationDialog open={unbindOpen} title="断开学校连接？"
       description={<>断开后，将无法在此访问<strong>「{shellSchool}」</strong>的教学内容。本机数据会保留，重新绑定原账号后可继续教学。</>}
@@ -405,7 +429,7 @@ function TeacherWorkspace({ catalog, cohort, view, courseId, courseTab, courseTa
     : <Workbench courses={catalog.courses} cohort={cohort} onCourse={onCourse} />
 }
 
-function Overview({ courses, cohort, onCourse, onWorkbench }: {
+export function Overview({ courses, cohort, onCourse, onWorkbench }: {
   courses: TeacherCourse[]; cohort: ReturnType<typeof teacherCohort>
   onCourse: (id: string, tab?: 'review' | 'design', taskId?: string | null) => void; onWorkbench: () => void
 }) {
@@ -911,8 +935,9 @@ const SEND_LEAVE_DURATION = 240
 const SEND_ENTER_DURATION = 350
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent)
 
-function ReviewPane({ course, submissions, client, taskId, onChange, onOpenDesign, onClearScope }: {
+export function ReviewPane({ course, submissions, client, taskId, initialView, onChange, onOpenDesign, onClearScope }: {
   course: TeacherCourse; submissions: TeacherSubmission[]; client: TaskDesignClient; taskId?: string | null
+  initialView?: ReviewView
   onChange?: (submission: TeacherSubmission) => void
   onOpenDesign?: () => void
   onClearScope?: () => void
@@ -949,7 +974,7 @@ function ReviewPane({ course, submissions, client, taskId, onChange, onOpenDesig
   const hasPending = scoped.some(item => item.state === 'pending')
   const hasRevised = scoped.some(item => item.state === 'revised')
   // 默认进处理队列；待审阅与待复核都属待处理，不能被漏在默认视图外。
-  const initialFilter: ReviewView = hasPending || hasRevised ? 'inbox' : 'all'
+  const startingView: ReviewView = initialView ?? (hasPending || hasRevised ? 'inbox' : 'all')
   const matchesFilter = (item: TeacherSubmission, value: ReviewView) => value === 'all' || (value === 'inbox'
     ? item.state === 'pending' || item.state === 'revised'
     : item.state === value)
@@ -958,8 +983,8 @@ function ReviewPane({ course, submissions, client, taskId, onChange, onOpenDesig
     return orderSubmissions(items.filter(item => matchesFilter(item, status)
       && (!normalizedQuery || `${item.studentName} ${taskTitles.get(item.taskId) ?? ''}`.toLocaleLowerCase().includes(normalizedQuery))), status)
   }
-  const initialVisible = visibleFor(scoped, initialFilter, '')
-  const [filter, setFilter] = useState<ReviewView>(initialFilter)
+  const initialVisible = visibleFor(scoped, startingView, '')
+  const [filter, setFilter] = useState<ReviewView>(startingView)
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string | undefined>(() => initialVisible[0]?.submissionId)
   const [drafts, setDrafts] = useState<Record<string, string>>(() => Object.fromEntries(scoped.map(item => [item.submissionId, item.feedback])))
@@ -1680,10 +1705,11 @@ async function revokeSchoolConnection(key: string, namespace: string) {
   }
 }
 
-function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, spaceKey, selection, cache }: {
+function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, spaceKey, selection, cache, onReplayGuide }: {
   context: TeacherContext; account: { key: string; accountName: string; schoolName?: string }
   tab: ProductSettingsTab; onTab: (tab: ProductSettingsTab) => void; onClose: () => void
   identity?: SpaceIdentity; spaceKey: string; selection: ReturnType<typeof useModelSelection>; cache: LearningReadCache
+  onReplayGuide: () => void
 }) {
   const settingsIdentity = identity
   const settingsKey = spaceKey
@@ -1719,7 +1745,7 @@ function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, 
 
   return <>
     <ProductSettings accountName={account.accountName} schoolName={school} readOnly={context.readOnly}
-      spaceLabel="教学空间" accountState={{ status: 'ready' }} hiddenTabs={['portrait']} initialTab={tab} onTabChange={onTab}
+      spaceLabel="教学空间" accountState={{ status: 'ready' }} hiddenTabs={['portrait']} initialTab={tab} onTabChange={onTab} onReplayGuide={onReplayGuide}
       schoolControls={<TeacherSchoolConnection school={school} busy={busy}
         onRebind={() => { setError(''); setMode('replace') }}
         onDisconnect={() => { setError(''); setMode('disconnect') }} />}

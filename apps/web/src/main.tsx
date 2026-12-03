@@ -10,12 +10,16 @@ const TeacherSpace = lazy(() => import('./teacher-space/TeacherSpace').then(({ T
 // Keep the teacher entry from downloading the student surface; both branches paint a shaped shell first.
 const LearningApp = lazy(() => import('./product/LearningApp').then(({ LearningApp }) => ({ default: LearningApp })))
 const LegacyApp = lazy(() => import('./LegacyApp'))
+const FirstRunPreview = lazy(() => import('./first-run/FirstRunPreview').then(({ FirstRunPreview }) => ({ default: FirstRunPreview })))
 // Legacy execution and teacher consumers retain their own business entry until their WP replaces it.
 // Preparation is an explicit UI reference; it is never the production fallback.
 const legacy = PREP_BUILD || /^#\/(teacher|task|settings|icons|brand|dev)(?:\/|$)/.test(location.hash)
 const teacher = new URLSearchParams(location.search).get('teacher') !== null
+const previewFirstRun = import.meta.env.DEV && new URLSearchParams(location.search).get('welcome') === 'preview'
 if (teacher) void startTeacherContext()
-createRoot(document.getElementById('root')!).render(legacy
-  ? <Suspense fallback={<p>正在打开…</p>}><LegacyApp /></Suspense>
-  : teacher ? <><Suspense fallback={<TeacherEntrySkeleton route={readTeacherEntryRoute()} content={null} />}><TeacherSpace /></Suspense><Toaster /></>
-    : <Suspense fallback={<LearningEntrySkeleton content={null} />}><LearningApp /></Suspense>)
+createRoot(document.getElementById('root')!).render(previewFirstRun
+  ? <Suspense fallback={null}><FirstRunPreview /></Suspense>
+  : legacy
+    ? <Suspense fallback={<p>正在打开…</p>}><LegacyApp /></Suspense>
+    : teacher ? <><Suspense fallback={<TeacherEntrySkeleton route={readTeacherEntryRoute()} content={null} />}><TeacherSpace /></Suspense><Toaster /></>
+      : <Suspense fallback={<LearningEntrySkeleton content={null} />}><LearningApp /></Suspense>)
