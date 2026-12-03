@@ -10,7 +10,8 @@ import { requestDesignExit } from './design-exit'
 import { DelayedSkeleton } from '../components/SkeletonGate'
 import { fileIconName, Icon } from '@xunjie/ui/icons'
 import { SettingsSkeleton } from '../components/settings/SettingsSkeleton'
-import { AnimatedSendIcon, SEND_MOTION_DURATION } from './AnimatedSendIcon'
+import { AnimatedSendIcon } from './AnimatedSendIcon'
+import { useViewPolling } from '../product/useViewPolling'
 import { ProductSettings, type ProductSettingsTab } from '../product/ProductSettings'
 import { SchoolConnectionRow } from '../product/SchoolConnectionRows'
 import { SettingsFailureBoundary } from '../product/SettingsFailureBoundary'
@@ -26,7 +27,7 @@ import { readTeacherEntryRoute, TeacherContentSkeleton, TeacherEntrySkeleton } f
 import { resetTeacherContext, startTeacherContext } from './teacher-startup'
 import { useModelSelection, type ModelSelectionController } from '../product/ModelSelection'
 import { LearningReadCache } from '../product/learning-read-cache'
-import { teacherReviewFileSchema, teacherReviewListSchema } from '@xunjie/contracts/school-deliveries'
+import { submissionFeedbackSchema, teacherReviewFileSchema, teacherReviewListSchema } from '@xunjie/contracts/school-deliveries'
 import { FilePreviewDialog } from '../product/file-preview/FilePreviewDialog'
 import { previewKind, type PreviewFile, type RelativePreviewAsset } from '../product/file-preview/file-kind'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
@@ -287,16 +288,18 @@ export function TeacherSpace() {
     : undefined, [schoolIdentity, context?.clientNamespace])
   const [cohortState, setCohortState] = useState<{ subject: SessionSubject; catalog: TeacherCatalog; data?: typeof emptyCohort; error?: string }>()
   const [reviewRefresh, setReviewRefresh] = useState(0)
-  useEffect(() => {
-    if (!agentSubject || !catalog?.available || context === initialCache?.context) return
-    let active = true
-    loadTeacherCohort(agentSubject, catalog.courses).then(data => {
-      if (active) setCohortState({ subject: agentSubject, catalog, data })
-    }).catch(() => {
-      if (active) setCohortState({ subject: agentSubject, catalog, error: '课程名册与提交记录暂时无法读取。' })
-    })
-    return () => { active = false }
-  }, [agentSubject, catalog, context, initialCache, reviewRefresh, view, courseId])
+  const cohortScope = JSON.stringify([agentSubject, catalog?.courses.map(course => course.courseId)])
+  const currentCohort = useRef({ agentSubject, catalog }); currentCohort.current = { agentSubject, catalog }
+  useViewPolling(async () => {
+    if (!agentSubject || !catalog) return
+    const current = () => currentCohort.current.agentSubject === agentSubject && currentCohort.current.catalog === catalog
+    try {
+      const data = await loadTeacherCohort(agentSubject, catalog.courses)
+      if (current()) setCohortState({ subject: agentSubject, catalog, data })
+    } catch {
+      if (current()) setCohortState({ subject: agentSubject, catalog, error: '课程名册与提交记录暂时无法读取。' })
+    }
+  }, cohortScope, 5000, !!agentSubject && !!catalog?.available && context !== initialCache?.context && !courseId, String(reviewRefresh))
   const review = agentSubject && cohortState?.subject === agentSubject && cohortState.catalog === catalog ? cohortState : undefined
   const cohort = review?.data ?? emptyCohort
   const cohortReady = !!review?.data || !agentSubject || catalog?.courses.length === 0
@@ -748,21 +751,24 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
   const [submissions, setSubmissions] = useState<TeacherSubmission[]>([])
   const [reviewState, setReviewState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [reviewAttempt, setReviewAttempt] = useState(0)
-  const [reviewVisited, setReviewVisited] = useState(initialTab === 'review')
+  const reviewGeneration = useRef(0)
   const reviewClient = useMemo(() => agentSubject ? new TaskDesignClient(agentSubject, course.courseId) : undefined,
     [agentSubject, course.courseId])
   const showReviewLoading = useDelayedFlag(tab === 'review' && reviewState === 'loading')
-  useEffect(() => { if (tab === 'review') setReviewVisited(true) }, [tab])
-  useEffect(() => {
-    if (!reviewVisited || !reviewClient) return
-    let cancelled = false
-    void reviewClient.request({ action: 'reviewSubmissions' }).then(raw => {
-      if (cancelled) return
+  useEffect(() => () => { reviewGeneration.current++ }, [reviewClient])
+  useViewPolling(async () => {
+    if (!reviewClient) return
+    const generation = reviewGeneration.current
+    try {
+      const raw = await reviewClient.request({ action: 'reviewSubmissions' })
+      if (generation !== reviewGeneration.current) return
       setSubmissions(teacherReviewQueue(course.courseId, teacherReviewListSchema.parse(raw)))
       setReviewState('ready')
-    }).catch(() => { if (!cancelled) setReviewState('error') })
-    return () => { cancelled = true }
-  }, [reviewVisited, reviewClient, reviewAttempt, course.courseId])
+    } catch (cause) {
+      if (generation === reviewGeneration.current) setReviewState(previous =>
+        previous === 'ready' && (cause as { code?: string }).code !== 'forbidden' ? previous : 'error')
+    }
+  }, JSON.stringify([agentSubject, course.courseId]), 3000, tab === 'review' && !!reviewClient, String(reviewAttempt))
   const [libraryRevision, setLibraryRevision] = useState(0)
   const [designVisited, setDesignVisited] = useState(initialTab === 'design')
   useEffect(() => { if (tab === 'design') setDesignVisited(true) }, [tab])
@@ -892,6 +898,10 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
         actions={reviewClient ? <Button type="button" onClick={() => { setReviewState('loading'); setReviewAttempt(value => value + 1) }}>重试</Button> : undefined} />
         : reviewState === 'ready' ? <ReviewPane key={scopedTask?.taskId ?? 'all'} course={course}
         submissions={submissions} client={reviewClient} taskId={scopedTask?.taskId ?? null}
+        onChange={readOnly ? undefined : updated => {
+          reviewGeneration.current++
+          setSubmissions(current => current.map(item => item.submissionId === updated.submissionId ? updated : item))
+        }}
         onOpenDesign={() => setTab('design')} onClearScope={() => setTaskScope(null)} />
         : showReviewLoading ? <div className="t-loading" role="status">正在读取课程提交</div> : null}
     </div>}
@@ -913,25 +923,7 @@ const filters: { id: ReviewView; label: string }[] = [
   { id: 'inbox', label: '待处理' }, { id: 'all', label: '全部' }, { id: 'pending', label: '待审阅' }, { id: 'revised', label: '待复核' },
   { id: 'feedback', label: '已反馈' }, { id: 'done', label: '已完成' },
 ]
-const revisionHelp = '打开后，发送反馈会允许学生修订任务提交。'
-
-type ReviewSendPhase = 'idle' | 'leaving' | 'entering'
-type ReviewSendRecord = {
-  original: TeacherSubmission
-  updated: TeacherSubmission
-  nextId?: string
-  message: string
-  feedback: string
-  revisionChecked: boolean
-  scrollTop: number
-  filter: ReviewView
-  query: string
-  toastId: string
-  committed: boolean
-}
-const SEND_SWITCH_DELAY = SEND_MOTION_DURATION + 120
-const SEND_LEAVE_DURATION = 240
-const SEND_ENTER_DURATION = 350
+const revisionHelp = '学生会在这次提交的反馈中看到修订要求。'
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent)
 
 function ReviewPane({ course, submissions, client, taskId, onChange, onOpenDesign, onClearScope }: {
@@ -985,26 +977,24 @@ function ReviewPane({ course, submissions, client, taskId, onChange, onOpenDesig
   const [filter, setFilter] = useState<ReviewView>(initialFilter)
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string | undefined>(() => initialVisible[0]?.submissionId)
-  const [drafts, setDrafts] = useState<Record<string, string>>(() => Object.fromEntries(scoped.map(item => [item.submissionId, item.feedback])))
+  const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [revisionChecks, setRevisionChecks] = useState<Record<string, boolean>>({})
   /** 审阅对象默认是学生最新一份；从这里可以回到同一位学生更早的提交。 */
   const [versionPicks, setVersionPicks] = useState<Record<string, number>>({})
   const [saved, setSaved] = useState<{ id: string; message: string } | null>(null)
   const [sendMotion, setSendMotion] = useState(0)
   const [sendLocked, setSendLocked] = useState(false)
-  const [sendFlash, setSendFlash] = useState(false)
-  const [sendPhase, setSendPhase] = useState<ReviewSendPhase>('idle')
-  const [sendReset, setSendReset] = useState(0)
+  const writing = useRef(false)
+  const mounted = useRef(true)
+  const draftBases = useRef(new Map<string, number>())
+  const selectionEpoch = useRef(0)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const detailRef = useRef<HTMLElement>(null)
   const rowHandoff = useRef<{ id: string; avatar: DOMRect } | null>(null)
   const navStep = useRef(0)
   const flipRows = useRef<Map<string, DOMRect> | null>(null)
   const [flipTick, setFlipTick] = useState(0)
   const feedbackRef = useRef<HTMLTextAreaElement>(null)
-  const pendingSend = useRef<ReviewSendRecord | null>(null)
-  const sendTimer = useRef<number | null>(null)
-  const enterTimer = useRef<number | null>(null)
-  const activeToast = useRef<string | null>(null)
   const [listCollapsed, setListCollapsed] = useState(() => {
     try { return window.localStorage.getItem(REVIEW_LIST_COLLAPSED) === '1' } catch { return false }
   })
@@ -1039,20 +1029,23 @@ function ReviewPane({ course, submissions, client, taskId, onChange, onOpenDesig
   const selectedClock = clockHands(reviewAt)
   const progress = selected?.progress
   const segmentedProgress = !!progress && progress.total > 0 && progress.total <= 8
-  const feedback = selected ? drafts[selected.submissionId] ?? selected.feedback : ''
-  const draftChanged = !!selected && !!feedback.trim() && feedback !== selected.feedback
+  const historical = !!selected && reviewVersion !== selected.version
+  const feedback = historical ? reviewEntry?.review?.text ?? '' : selected ? drafts[selected.submissionId] ?? selected.feedback : ''
+  const draftChanged = !!selected && !historical && !!feedback.trim() && feedback !== selected.feedback
   const noteQuoted = !!reviewNote.trim() && feedback.includes(studentNoteQuote(reviewNote))
-  const revisionChecked = selected ? !!revisionChecks[selected.submissionId] : false
-  const primaryState: SubmissionState | null = selected
-    ? revisionChecked ? 'feedback' : selected.state === 'revised' ? 'done' : selected.state === 'done' ? 'done' : 'feedback'
-    : null
-  const primaryLabel = selected?.state === 'revised' ? (revisionChecked ? '发送反馈' : '完成复核') : selected?.state === 'pending' ? '发送反馈' : selected ? '更新反馈' : ''
-  const primaryDisabled = !selected || !feedback.trim()
-    || (!revisionChecked && (selected.state === 'feedback' || selected.state === 'done') && feedback === selected.feedback)
-  const detailMotionClass = sendPhase === 'idle' ? '' : sendPhase === 'leaving' ? ' is-send-leaving' : ' is-send-entering'
+  const revisionChecked = historical ? !!reviewEntry?.review?.revisionRequested
+    : selected ? revisionChecks[selected.submissionId] ?? !!selected.review?.revisionRequested : false
+  const finishReview = selected?.state === 'feedback' && !revisionChecked && feedback.trim() === selected.feedback
+  const primaryLabel = finishReview ? '完成审阅' : selected?.state === 'revised' && !revisionChecked ? '完成复核' : selected?.review ? '更新反馈' : '发送反馈'
+  const primaryDisabled = historical || !onChange || !selected || !feedback.trim()
+    || (!finishReview && !!selected.review && feedback.trim() === selected.feedback && revisionChecked === selected.review.revisionRequested)
+  const rememberRevision = () => {
+    if (selected && !draftBases.current.has(selected.submissionId)) draftBases.current.set(selected.submissionId, selected.review?.revision ?? 0)
+  }
   // 把学生说明带回反馈框：老师说“关于你写的……”，比另起一段更自然。
   const pickVersion = (version: number) => {
     if (!selected || version < 1 || version > versionTotal) return
+    selectionEpoch.current++
     setVersionPicks(current => ({ ...current, [selected.submissionId]: version }))
   }
   const quoteNoteIntoFeedback = (note: string) => {
@@ -1065,6 +1058,7 @@ function ReviewPane({ course, submissions, client, taskId, onChange, onOpenDesig
       return
     }
     const next = feedback.trimEnd() ? `${feedback.trimEnd()}\n\n${quoted}\n\n` : `${quoted}\n\n`
+    rememberRevision()
     setDrafts(current => ({ ...current, [selected.submissionId]: next }))
     setSaved(null)
     toast.success('已引用到教师反馈')
@@ -1216,111 +1210,17 @@ function ReviewPane({ course, submissions, client, taskId, onChange, onOpenDesig
     field.style.overflowY = field.scrollHeight > limit ? 'auto' : 'hidden'
   }, [feedback, selected?.submissionId])
 
-  const cancelSendTimers = () => {
-    if (sendTimer.current !== null) { window.clearTimeout(sendTimer.current); sendTimer.current = null }
-    if (enterTimer.current !== null) { window.clearTimeout(enterTimer.current); enterTimer.current = null }
-  }
-
-  const applySendRecord = (record: ReviewSendRecord, selectId: string | undefined, animate: boolean) => {
-    pendingSend.current = null
-    record.committed = true
-    if (animate) snapshotRows()
-    if (detailRef.current) detailRef.current.scrollTop = 0
-    onChange?.(record.updated)
-    setSelectedId(selectId)
-    setSaved({ id: record.updated.submissionId, message: record.message })
-    setRevisionChecks(current => ({ ...current, [record.updated.submissionId]: false }))
-    setSendFlash(false)
-    if (!animate) {
-      setSendPhase('idle')
-      setSendLocked(false)
-      return
-    }
-    setSendPhase('entering')
-    enterTimer.current = window.setTimeout(() => {
-      enterTimer.current = null
-      setSendPhase('idle')
-      setSendLocked(false)
-    }, SEND_ENTER_DURATION)
-  }
-
-  const finishSend = (record: ReviewSendRecord, animate = true) => {
-    if (pendingSend.current !== record || record.committed) return
-    cancelSendTimers()
-    applySendRecord(record, record.nextId, animate)
-  }
-
-  const undoSend = (record: ReviewSendRecord) => {
-    cancelSendTimers()
-    pendingSend.current = null
-    activeToast.current = null
-    if (record.committed) onChange?.(record.original)
-    setFilter(record.filter)
-    setQuery(record.query)
-    setSelectedId(record.original.submissionId)
-    setDrafts(current => ({ ...current, [record.original.submissionId]: record.feedback }))
-    setRevisionChecks(current => ({ ...current, [record.original.submissionId]: record.revisionChecked }))
-    setSaved(null)
-    setSendPhase('idle')
-    setSendLocked(false)
-    setSendFlash(false)
-    setSendReset(value => value + 1)
-    const restoreScroll = () => {
-      if (detailRef.current) detailRef.current.scrollTop = record.scrollTop
-    }
-    window.requestAnimationFrame(() => window.requestAnimationFrame(restoreScroll))
-  }
-
-  const settleMotion = () => {
-    if (enterTimer.current !== null) {
-      window.clearTimeout(enterTimer.current)
-      enterTimer.current = null
-    }
-    setSendPhase(current => current === 'idle' ? current : 'idle')
-    setSendLocked(false)
-  }
-
-  /** Commit an in-flight send immediately when the teacher navigates away from the queue item. */
-  const flushPendingSend = (selectId?: string) => {
-    const record = pendingSend.current
-    if (!record) return false
-    cancelSendTimers()
-    snapshotRows()
-    pendingSend.current = null
-    record.committed = true
-    if (detailRef.current) detailRef.current.scrollTop = 0
-    onChange?.(record.updated)
-    setSelectedId(selectId ?? record.nextId)
-    setSaved(null)
-    setRevisionChecks(current => ({ ...current, [record.updated.submissionId]: false }))
-    setSendPhase('idle')
-    setSendFlash(false)
-    setSendLocked(false)
-    setSendReset(value => value + 1)
-    return true
-  }
-
   const selectSubmission = (id: string) => {
-    if (pendingSend.current) flushPendingSend(id)
-    else {
-      settleMotion()
-      setSelectedId(id)
-    }
+    selectionEpoch.current++
+    setSelectedId(id)
     setSaved(null)
   }
   const changeView = (nextFilter: ReviewView, nextQuery: string) => {
-    let nextScoped = scoped
-    if (pendingSend.current) {
-      nextScoped = scoped.map(item => item.submissionId === pendingSend.current!.updated.submissionId ? pendingSend.current!.updated : item)
-      flushPendingSend()
-    } else {
-      settleMotion()
-    }
-    const nextVisible = visibleFor(nextScoped, nextFilter, nextQuery)
+    selectionEpoch.current++
+    const nextVisible = visibleFor(scoped, nextFilter, nextQuery)
     setFilter(nextFilter)
     setQuery(nextQuery)
     setSaved(null)
-    // 搜索或切换筛选时，原选中仍在结果里就保持；否则落到队列第一条。
     setSelectedId(current => nextVisible.some(item => item.submissionId === current) ? current : nextVisible[0]?.submissionId)
   }
   const selectRelative = (step: number) => {
@@ -1329,80 +1229,44 @@ function ReviewPane({ course, submissions, client, taskId, onChange, onOpenDesig
     navStep.current = step
     selectSubmission(next.submissionId)
   }
-  const save = (state: SubmissionState, intent: 'review' | 'revise' = 'review') => {
-    if (!selected || !feedback.trim() || sendLocked) return
-    const next = { ...selected, feedback, state }
-    const nextScoped = scoped.map(item => item.submissionId === next.submissionId ? next : item)
-    const nextVisible = visibleFor(nextScoped, filter, query)
-    const message = intent === 'revise' ? '已退回修改，等待学生重新提交'
-      : state === 'done' ? '复核已完成'
-        : selected.state === 'feedback' || selected.state === 'done' ? '反馈已更新' : '反馈已记录在此预览'
-    // 仍留在当前视图就保持选中；移出视图后接原位置的下一条，避免跳回队首。
-    const kept = nextVisible.find(item => item.submissionId === next.submissionId)
-    const nextId = kept?.submissionId ?? nextVisible[Math.min(selectedIndex, nextVisible.length - 1)]?.submissionId
-    const isSend = primaryLabel !== '完成复核'
-
-    if (!isSend) {
-      snapshotRows()
-      if (detailRef.current) detailRef.current.scrollTop = 0
-      onChange?.(next)
-      setSelectedId(nextId)
-      setSaved({ id: next.submissionId, message })
-      setRevisionChecks(current => ({ ...current, [next.submissionId]: false }))
-      toast.success(message)
-      return
-    }
-
-    const toastId = `review-send-${next.submissionId}-${Date.now()}`
-    const record: ReviewSendRecord = {
-      original: selected,
-      updated: next,
-      nextId,
-      message,
-      feedback,
-      revisionChecked,
-      scrollTop: detailRef.current?.scrollTop ?? 0,
-      filter,
-      query,
-      toastId,
-      committed: false,
-    }
-    pendingSend.current = record
-    if (activeToast.current) toast.dismiss(activeToast.current)
-    activeToast.current = toastId
+  const save = async () => {
+    if (!selected || !onChange || primaryDisabled || writing.current) return
+    writing.current = true
     setSendLocked(true)
-    setSendFlash(true)
     setSaved(null)
-    setRevisionChecks(current => ({ ...current, [next.submissionId]: false }))
-    setSendMotion(value => value + 1)
-    toast.success('已发送', {
-      id: toastId,
-      duration: 8000,
-      closeButton: false,
-      action: { label: '撤回', onClick: () => undoSend(record) },
-    })
-
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
-      finishSend(record, false)
-      return
+    const epoch = selectionEpoch.current
+    const id = selected.submissionId
+    try {
+      const review = submissionFeedbackSchema.parse(await client.mutate({ action: 'sendFeedback', submissionId: id,
+        expectedRevision: draftBases.current.get(id) ?? selected.review?.revision ?? 0,
+        text: feedback.trim(), revisionRequested: revisionChecked,
+        state: finishReview || (!revisionChecked && (selected.state === 'revised' || selected.state === 'done')) ? 'done' : 'feedback' }))
+      if (!mounted.current) return
+      const updated = { ...selected, feedback: review.text, state: review.state, review,
+        history: selected.history.map(entry => entry.version === selected.version ? { ...entry, review } : entry) }
+      snapshotRows()
+      onChange(updated)
+      draftBases.current.delete(id)
+      setDrafts(current => { const next = { ...current }; delete next[id]; return next })
+      setRevisionChecks(current => { const next = { ...current }; delete next[id]; return next })
+      setSendMotion(value => value + 1)
+      if (epoch === selectionEpoch.current) {
+        const rows = visibleFor(scoped.map(item => item.submissionId === id ? updated : item), filter, query)
+        setSelectedId(rows.some(item => item.submissionId === id) ? id : rows[Math.min(selectedIndex, rows.length - 1)]?.submissionId)
+        setSaved({ id, message: '已发送' })
+      }
+      toast.success(review.state === 'done' ? '审阅已完成' : '反馈已发送给学生')
+    } catch (cause) {
+      if (!mounted.current) return
+      if ((cause as { code?: string }).code === 'conflict') {
+        draftBases.current.delete(id)
+        toast.error('这份反馈已更新。请核对最新反馈后再发送。')
+      } else toast.error('学校暂时未确认反馈。草稿已保留，可以重试。')
+    } finally {
+      writing.current = false
+      if (mounted.current) setSendLocked(false)
     }
-    sendTimer.current = window.setTimeout(() => {
-      if (pendingSend.current !== record) return
-      setSendPhase('leaving')
-      setSendFlash(false)
-      sendTimer.current = window.setTimeout(() => finishSend(record), SEND_LEAVE_DURATION)
-    }, SEND_SWITCH_DELAY)
   }
-
-  useEffect(() => () => {
-    cancelSendTimers()
-    const record = pendingSend.current
-    if (record && !record.committed) {
-      record.committed = true
-      onChange?.(record.updated)
-    }
-    pendingSend.current = null
-  }, [])
 
   if (scoped.length === 0) return <div className="t-review-empty">
     <EmptyState art="review" artWidth={190}
@@ -1489,7 +1353,7 @@ function ReviewPane({ course, submissions, client, taskId, onChange, onOpenDesig
         </div>
       </div>
     </aside>
-    {selected ? <section ref={detailRef} className={'t-review-detail' + detailMotionClass} aria-label="提交详情" aria-busy={sendPhase !== 'idle' || undefined}>
+    {selected ? <section ref={detailRef} className="t-review-detail" aria-label="提交详情" aria-busy={sendLocked || undefined}>
       <p className="t-sr-only" role="status">{selected.studentName}的提交，{taskTitleOf([course], selected.taskId)}，{submissionLabel[selected.state]}，第 {selectedIndex + 1} 份，共 {visible.length} 份</p>
       <div className="t-review-cover">
         <header className="t-detail-head">
@@ -1587,7 +1451,7 @@ function ReviewPane({ course, submissions, client, taskId, onChange, onOpenDesig
       </div>
       <div className="t-submission-content">
         {noteTimeline.some(item => item.note.trim()) && <StudentNote key={selected.submissionId} studentName={selected.studentName} note={reviewNote}
-          timeline={noteTimeline} currentVersion={reviewVersion} quoted={noteQuoted} feedbackLocked={sendLocked}
+          timeline={noteTimeline} currentVersion={reviewVersion} quoted={noteQuoted} feedbackLocked={sendLocked || historical || !onChange}
           onQuote={quoteNoteIntoFeedback} />}
         <section className="t-detail-section" id="t-submission-files-section" aria-labelledby="t-submission-files" tabIndex={-1}>
           <h3 id="t-submission-files"><Icon name="submission-paperclip" size={16} />提交附件<span>{reviewAttachments.length}</span></h3>
@@ -1608,7 +1472,7 @@ function ReviewPane({ course, submissions, client, taskId, onChange, onOpenDesig
           </ul> : <p className="t-detail-empty-copy">本次提交没有附件。</p>}
         </section>
       </div>
-      {onChange && <section className={'t-feedback' + (sendLocked ? ' is-locked' : '')} aria-labelledby="t-feedback-title">
+      {(onChange || reviewEntry?.review) && <section className={'t-feedback' + (sendLocked ? ' is-locked' : '')} aria-labelledby="t-feedback-title">
         <div className="t-feedback-head">
           <div className="t-feedback-title">
             <Icon name="feedback-message" size={16} />
@@ -1620,29 +1484,31 @@ function ReviewPane({ course, submissions, client, taskId, onChange, onOpenDesig
           </span>}
         </div>
         <div className={'t-feedback-sheet' + (sendLocked ? ' is-locked' : '')}>
-          <textarea ref={feedbackRef} aria-label="教师反馈" value={feedback} rows={2} readOnly={sendLocked}
-            placeholder="写清做得好的地方，以及下一步怎么改。"
+          <textarea ref={feedbackRef} aria-label="教师反馈" value={feedback} rows={2} maxLength={8000} readOnly={sendLocked || historical || !onChange}
+            placeholder={historical ? '这次提交没有教师反馈。' : '写清做得好的地方，以及下一步怎么改。'}
             aria-keyshortcuts="Meta+Enter Control+Enter"
             onChange={event => {
               const value = event.target.value
+              rememberRevision()
               setDrafts(current => ({ ...current, [selected.submissionId]: value }))
               setSaved(null)
             }}
             onKeyDown={event => {
               if (event.nativeEvent.isComposing || !(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return
               event.preventDefault()
-              if (!primaryDisabled && primaryState) save(primaryState, revisionChecked ? 'revise' : 'review')
+              void save()
             }} />
-          <div className="t-feedback-footer">
+          {!historical && onChange && <div className="t-feedback-footer">
             <div className="t-feedback-actions">
               <div className={'t-revision-control' + (revisionChecked ? ' is-checked' : '')}>
                 <label className="t-revision-check">
                   <input type="checkbox" checked={revisionChecked} disabled={sendLocked} onChange={event => {
+                    rememberRevision()
                     setRevisionChecks(current => ({ ...current, [selected.submissionId]: event.target.checked }))
                     setSaved(null)
                   }} />
                   <span className="t-revision-check-box" aria-hidden="true">{revisionChecked && <Icon name="check" size={12} />}</span>
-                  <span>允许修订</span>
+                  <span>请学生修订</span>
                 </label>
                 <span className="t-tip" tabIndex={0} aria-label={revisionHelp} data-tip={revisionHelp}>
                   <Icon name="info-circle" size={16} />
@@ -1651,28 +1517,25 @@ function ReviewPane({ course, submissions, client, taskId, onChange, onOpenDesig
               {!primaryDisabled && !sendLocked && <span className="t-send-keys" aria-hidden="true">
                 <kbd>{IS_MAC ? '⌘' : 'Ctrl'}</kbd><kbd>↵</kbd>
               </span>}
-              <Button type="button" variant="primary" className={'t-send-btn' + (sendFlash ? ' is-sending' : '')}
-                disabled={primaryDisabled || sendLocked} aria-busy={sendFlash || undefined}
+              <Button type="button" variant="primary" className="t-send-btn"
+                disabled={primaryDisabled || sendLocked} aria-busy={sendLocked || undefined}
                 aria-keyshortcuts="Meta+Enter Control+Enter"
-                onClick={() => primaryState && save(primaryState, revisionChecked ? 'revise' : 'review')}>
-                {primaryLabel === '完成复核'
+                onClick={() => void save()}>
+                {finishReview || primaryLabel === '完成复核'
                   ? <Icon name="check" size={14} />
-                  : <AnimatedSendIcon playKey={sendMotion} resetKey={sendReset} />}
-                <span className="t-send-label">
-                  <span className="t-send-label-idle" aria-hidden={sendFlash ? 'true' : undefined}>{primaryLabel}</span>
-                  <span className="t-send-label-done" aria-hidden={sendFlash ? undefined : 'true'}>已发送</span>
-                </span>
+                  : <AnimatedSendIcon key={selected.submissionId} playKey={sendMotion} />}
+                <span>{sendLocked ? '正在发送…' : primaryLabel}</span>
               </Button>
             </div>
-          </div>
+          </div>}
         </div>
       </section>}
       <FilePreviewDialog file={filePreview} relativeAssets={filePreviewAssets} returnFocus={attachmentTrigger.current} open={!!filePreview}
         onOpenChange={next => { if (!next) { setFilePreview(null); setFilePreviewAssets([]) } }} />
-    </section> : <section ref={detailRef} className={'t-review-detail t-review-detail--empty' + detailMotionClass} aria-label="提交详情" aria-busy={sendPhase !== 'idle' || undefined}>
+    </section> : <section ref={detailRef} className="t-review-detail t-review-detail--empty" aria-label="提交详情">
       {inboxCleared
         ? <EmptyState art="review" artWidth={140} title="这一轮批完了"
-          description="这一轮已经批完；学生的新提交刷新页面后才会进来。"
+          description="学生有新提交时会自动出现在这里。"
           actions={<Button type="button" variant="outline" onClick={() => changeView('all', '')}>查看全部提交</Button>} />
         : <EmptyState icon={<Icon name="folder-search" size={24} />} title="没有符合条件的提交"
           description="当前筛选下没有提交；清除筛选可以看这轮的全部提交。"

@@ -1,5 +1,5 @@
 import { historicalCourse } from './course-upgrades.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { StorageError, type Migration, type OwnedStorage, type OwnedTransaction } from '@xunjie/storage';
 import { activitySchema, type LearningActivity, type WorkFile } from '@xunjie/contracts/learning-data';
@@ -7,7 +7,7 @@ import { spaceIdentitySchema, type SpaceIdentity } from '@xunjie/contracts/space
 import { canonicalValue } from '@xunjie/contracts/execution';
 import { schoolAcquisitionInputSchema, schoolAcquisitionReceiptSchema, schoolDeliveryCourseSchema,
   schoolSubmissionInputSchema, schoolSubmissionReceiptSchema, schoolSubmissionSchema, schoolSubmissionListSchema,
-  schoolSubmissionReviewSchema,
+  schoolSubmissionReviewSchema, submissionFeedbackSchema, type SubmissionFeedback,
   type SchoolAcquisitionInput, type SchoolAcquisitionReceipt, type SchoolSubmissionInput,
   type SchoolSubmissionReceipt, type SchoolSubmission, type SchoolSubmissionList,
   type SchoolSubmissionReview, type TeacherReviewSource } from '@xunjie/contracts/school-deliveries';
@@ -21,10 +21,24 @@ CREATE TABLE school_submissions(submission_id uuid PRIMARY KEY,request_id uuid N
 CREATE INDEX school_submissions_activity ON school_submissions(activity_id);
 ` };
 
+export const submissionFeedbackMigration: Migration = { version: 41, name: 'school-submission-feedback', sql: `
+CREATE TABLE school_submission_feedback(
+  submission_id uuid PRIMARY KEY REFERENCES school_submissions(submission_id),
+  teacher_id uuid NOT NULL, request_id uuid NOT NULL UNIQUE, feedback jsonb NOT NULL, is_read boolean NOT NULL DEFAULT false
+);
+` };
+
 const sha = (value: Uint8Array | string) => createHash('sha256').update(value).digest('hex');
 const json = (value: unknown) => JSON.stringify(canonicalValue(value));
 const hash = (value: unknown) => sha(json(value));
 const same = (a: unknown, b: unknown) => hash(a) === hash(b);
+type FeedbackCommand = Pick<SubmissionFeedback, 'text' | 'state' | 'revisionRequested'> & {
+  submissionId: string; expectedRevision: number; requestId: string;
+};
+function feedbackFingerprint(teacher: Pick<SpaceIdentity, 'environmentId' | 'spaceId' | 'principalId'>, courseId: string, command: FeedbackCommand) {
+  return hash(['sendFeedback', teacher.environmentId, teacher.spaceId, teacher.principalId, courseId, command.submissionId,
+    command.expectedRevision, command.text, command.state, command.revisionRequested]);
+}
 function fail(code: 'invalid' | 'forbidden' | 'missing' | 'identity-conflict' | 'corrupt'): never { throw new StorageError(code); }
 const scopeOf = (activity: LearningActivity) => ({ environmentId: activity.identity.environmentId,
   spaceId: activity.identity.spaceId, principalId: activity.identity.principalId, activityId: activity.activityId });
@@ -197,9 +211,12 @@ export function createSchoolDeliveries(storage: OwnedStorage, options: {
   }
   async function list(identity: SpaceIdentity, activityId: string): Promise<SchoolSubmissionList> {
     const current = await activity(identity, activityId);
-    const { rows } = await storage.read("SELECT * FROM school_submissions WHERE activity_id=$1 ORDER BY body->>'receivedAt',submission_id", [activityId]);
+    const { rows } = await storage.read(`SELECT s.*, f.feedback FROM school_submissions s
+      LEFT JOIN school_submission_feedback f USING(submission_id)
+      WHERE s.activity_id=$1 ORDER BY s.body->>'receivedAt',s.submission_id`, [activityId]);
     const submissions = [];
-    for (const row of rows) submissions.push(submissionReceipt(await projectSubmission(storage, row, current)));
+    for (const row of rows) submissions.push({ ...submissionReceipt(await projectSubmission(storage, row, current)),
+      ...(row.feedback ? { feedback: row.feedback } : {}) });
     return schoolSubmissionListSchema.parse({ submissions });
   }
   async function read(identity: SpaceIdentity, activityId: string, submissionId: string): Promise<SchoolSubmission> {
@@ -224,7 +241,7 @@ export function createSchoolDeliveries(storage: OwnedStorage, options: {
   async function courseReviewReceipts(identity: SpaceIdentity, courseId: string, releaseIds: string[], studentIds: string[]) {
     if (!releaseIds.length || !studentIds.length) return [];
     const { rows } = await storage.read(`SELECT s.submission_id AS "submissionId", a.principal_id AS "studentId",
-      s.body->'course'->>'taskId' AS "taskId", s.body->'course'->>'releaseId' AS "releaseId", s.body->>'receivedAt' AS "receivedAt",
+      s.body->'course'->>'taskId' AS "taskId", s.body->'course'->>'releaseId' AS "releaseId", s.body->>'receivedAt' AS "receivedAt", f.feedback,
       (SELECT COALESCE(jsonb_agg(jsonb_build_object('name', w->>'name', 'kind', w->>'mediaType', 'bytes',
         CASE WHEN w->>'encoding'='base64' THEN (length(w->>'value') * 3 / 4) - (length(w->>'value') - length(rtrim(w->>'value','=')))
         ELSE octet_length(w->>'value') END)), '[]') FROM jsonb_array_elements(s.body->'works') w)
@@ -232,16 +249,16 @@ export function createSchoolDeliveries(storage: OwnedStorage, options: {
           FROM jsonb_array_elements(s.body->'artifacts') f)
       || (SELECT COALESCE(jsonb_agg(jsonb_build_object('name', e->>'executionRef', 'kind', e->>'mediaType', 'bytes', octet_length(e->>'text'))), '[]')
           FROM jsonb_array_elements(s.body->'evidence') e) AS files
-      FROM school_submissions s JOIN activities a ON a.id=s.activity_id
+      FROM school_submissions s JOIN activities a ON a.id=s.activity_id LEFT JOIN school_submission_feedback f USING(submission_id)
       WHERE a.space_environment_id=$1 AND a.space_id=$2 AND s.body->'course'->>'courseId'=$3
         AND s.body->'course'->>'releaseId'=ANY($4::text[]) AND a.principal_id=ANY($5::uuid[])
       ORDER BY s.body->>'receivedAt',s.submission_id`, [identity.environmentId, identity.spaceId, courseId, releaseIds, studentIds]);
-    return rows;
+    return rows.map(row => ({ ...row, feedback: row.feedback ?? undefined }));
   }
 
   /** The caller has already authorized course review for the teacher. */
   async function reviewSubmissions(identity: SpaceIdentity, courseId: string, releaseIds: string[], studentIds: string[]) {
-    const { rows } = await storage.read(`SELECT s.body - ARRAY['works','artifacts','evidence'] AS receipt,
+    const { rows } = await storage.read(`SELECT s.body - ARRAY['works','artifacts','evidence'] AS receipt, f.feedback,
       COALESCE((SELECT jsonb_agg(jsonb_build_object(
         'objectId', work->'objectId', 'name', work->'name', 'mediaType', work->'mediaType',
         'byteLength', CASE WHEN work->>'encoding'='base64'
@@ -259,21 +276,58 @@ export function createSchoolDeliveries(storage: OwnedStorage, options: {
         'byteLength', resource->'byteLength'))
         FROM jsonb_array_elements(s.body->'evidence') evidence
         CROSS JOIN LATERAL jsonb_array_elements(evidence->'resources') resource), '[]') AS attachments
-      FROM school_submissions s JOIN activities a ON a.id=s.activity_id
+      FROM school_submissions s JOIN activities a ON a.id=s.activity_id LEFT JOIN school_submission_feedback f USING(submission_id)
       WHERE a.space_environment_id=$1 AND a.space_id=$2 AND s.body->'course'->>'courseId'=$3
         AND s.body->'course'->>'releaseId'=ANY($4::text[]) AND a.principal_id=ANY($5::uuid[])
       ORDER BY s.body->>'receivedAt',s.submission_id`, [identity.environmentId, identity.spaceId, courseId, releaseIds, studentIds]);
-    return rows.map(row => ({ receipt: schoolSubmissionReceiptSchema.parse(row.receipt), attachments: row.attachments }));
+    return rows.map(row => ({ receipt: schoolSubmissionReceiptSchema.parse(row.receipt), attachments: row.attachments,
+      feedback: row.feedback ?? undefined }));
+  }
+  const reviewScope = `FROM school_submissions s JOIN activities a ON a.id=s.activity_id
+      WHERE s.submission_id=$1 AND a.space_environment_id=$2 AND a.space_id=$3 AND s.body->'course'->>'courseId'=$4
+        AND s.body->'course'->>'releaseId'=ANY($5::text[]) AND a.principal_id=ANY($6::uuid[])`;
+  async function sendFeedback(identity: SpaceIdentity, courseId: string, releaseIds: string[], studentIds: string[], command: FeedbackCommand) {
+    const params = [command.submissionId, identity.environmentId, identity.spaceId, courseId, releaseIds, studentIds];
+    // Recheck the current roster even on replay of a previously accepted request.
+    if (!(await storage.read('SELECT 1 ' + reviewScope, params)).rows.length) fail('missing');
+    const fingerprint = feedbackFingerprint(identity, courseId, command);
+    const saved = await storage.request({ requestId: command.requestId, fingerprint }, async tx => {
+      if (!(await tx.query('SELECT 1 ' + reviewScope + ' FOR UPDATE OF s', params)).rows.length) fail('missing');
+      const { rows: [previous] } = await tx.query('SELECT feedback FROM school_submission_feedback WHERE submission_id=$1', [command.submissionId]);
+      const revision = previous ? submissionFeedbackSchema.parse(previous.feedback).revision : 0;
+      if (revision !== command.expectedRevision) throw new StorageError('conflict');
+      const feedback = submissionFeedbackSchema.parse({ text: command.text, state: command.state, revisionRequested: command.revisionRequested,
+        revision: revision + 1, reviewedAt: new Date().toISOString() });
+      await tx.query(`INSERT INTO school_submission_feedback(submission_id,teacher_id,request_id,feedback) VALUES($1,$2,$3,$4)
+        ON CONFLICT(submission_id) DO UPDATE SET teacher_id=excluded.teacher_id, request_id=excluded.request_id,
+        feedback=excluded.feedback, is_read=false`, [command.submissionId, identity.principalId, command.requestId, JSON.stringify(feedback)]);
+      return feedback;
+    });
+    return submissionFeedbackSchema.parse(saved.result);
+  }
+  async function feedbackNotices(identity: SpaceIdentity, readIds?: string[]) {
+    const scope = `a.id=s.activity_id AND a.space_environment_id=$1 AND a.space_id=$2 AND a.principal_id=$3`;
+    const params = [identity.environmentId, identity.spaceId, identity.principalId];
+    if (readIds?.length) {
+      await storage.request({ requestId: randomUUID(), fingerprint: hash({ identity, readIds }) }, async tx => {
+        await tx.query(`UPDATE school_submission_feedback f SET is_read=true FROM school_submissions s, activities a
+          WHERE f.submission_id=s.submission_id AND ${scope} AND f.request_id=ANY($4::uuid[]) AND NOT f.is_read`, [...params, readIds]);
+        return true;
+      });
+    }
+    const { rows } = await storage.read(`SELECT f.request_id AS "noticeId", s.body->'course'->>'courseId' AS "courseId",
+      s.body->'course'->>'taskId' AS "taskId", s.body->'course'->>'releaseId' AS "releaseId", a.body->'course'->>'taskTitle' AS title,
+      'feedback' AS kind, f.feedback->>'reviewedAt' AS "updatedAt", f.is_read AS read, f.feedback
+      FROM school_submission_feedback f JOIN school_submissions s USING(submission_id) JOIN activities a ON ${scope}
+      ORDER BY f.feedback->>'reviewedAt' DESC, f.request_id`, params);
+    return rows;
   }
   async function reviewAttachment(identity: SpaceIdentity, courseId: string, releaseIds: string[], studentIds: string[], selection: {
     submissionId: string; objectId: string; source?: TeacherReviewSource; evidenceId?: string;
   }) {
     const { submissionId, objectId, source = 'work', evidenceId } = selection;
-    const { rows: [row] } = await storage.read(`SELECT s.*, a.body AS activity
-      FROM school_submissions s JOIN activities a ON a.id=s.activity_id
-      WHERE s.submission_id=$1 AND a.space_environment_id=$2 AND a.space_id=$3 AND s.body->'course'->>'courseId'=$4
-        AND s.body->'course'->>'releaseId'=ANY($5::text[]) AND a.principal_id=ANY($6::uuid[])`,
-    [submissionId, identity.environmentId, identity.spaceId, courseId, releaseIds, studentIds]);
+    const { rows: [row] } = await storage.read('SELECT s.*, a.body AS activity ' + reviewScope,
+      [submissionId, identity.environmentId, identity.spaceId, courseId, releaseIds, studentIds]);
     if (!row) fail('missing');
     const submission = await projectSubmission(storage, row, activitySchema.parse(row.activity));
     if (source === 'work') return submission.works.find(item => item.objectId === objectId) ?? fail('missing');
@@ -308,7 +362,7 @@ export function createSchoolDeliveries(storage: OwnedStorage, options: {
     }));
   }
   return { acquire, acquisitionReceipt, submit, receipt, list, read, review, reviewSubmissions, reviewAttachment,
-    teacherTaskReceipts, courseReviewReceipts, submittedReleases };
+    teacherTaskReceipts, courseReviewReceipts, submittedReleases, sendFeedback, feedbackNotices };
 }
 
 /** Restore validation checks the same owner's original bytes, pins, immutable scope and request receipts. */
@@ -325,5 +379,18 @@ export async function validateSchoolDeliveries(storage: OwnedStorage) {
         else await projectSubmission(storage, row, activity);
       } catch { fail('corrupt'); }
     }
+  }
+  const { rows } = await storage.read(`SELECT f.*, a.space_environment_id, a.space_id, s.body->'course'->>'courseId' AS course_id
+    FROM school_submission_feedback f JOIN school_submissions s USING(submission_id) JOIN activities a ON a.id=s.activity_id`);
+  for (const row of rows) {
+    try {
+      const feedback = submissionFeedbackSchema.parse(row.feedback);
+      const requestId = String(row.request_id);
+      const fingerprint = feedbackFingerprint({ environmentId: String(row.space_environment_id), spaceId: String(row.space_id),
+        principalId: String(row.teacher_id) }, String(row.course_id), { ...feedback, requestId, submissionId: String(row.submission_id),
+        expectedRevision: feedback.revision - 1 });
+      const receipt = await storage.receipt(requestId, fingerprint);
+      if (!receipt || !same(receipt.result, feedback)) fail('corrupt');
+    } catch { fail('corrupt'); }
   }
 }

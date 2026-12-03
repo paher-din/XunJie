@@ -1,5 +1,5 @@
 /** Teacher-space data: real school course catalog plus review attachments. */
-import type { TeacherReviewList, TeacherReviewSource } from '@xunjie/contracts/school-deliveries'
+import type { SubmissionFeedback, TeacherReviewList, TeacherReviewSource } from '@xunjie/contracts/school-deliveries'
 import { fileSizeLabel, previewKind } from '../product/file-preview/file-kind'
 import { courseReviewSummarySchema, type CourseReviewSummary } from '@xunjie/contracts/teacher-agent'
 import type { SessionSubject } from '../product/agent-sessions'
@@ -35,6 +35,7 @@ export interface SubmissionVersion {
   artifacts?: TeacherSubmission['artifacts']
   releaseId?: string
   late?: boolean
+  review?: SubmissionFeedback
 }
 
 export interface TeacherSubmission {
@@ -52,6 +53,7 @@ export interface TeacherSubmission {
   artifacts: { name: string; kind: string; size: string; objectId?: string; submissionId?: string
     mediaType?: string; source?: TeacherReviewSource; evidenceId?: string }[]
   feedback: string
+  review?: SubmissionFeedback
 }
 
 export interface TeacherDraft {
@@ -185,10 +187,11 @@ export function teacherCohort(courses: { courseId: string; summary: CourseReview
       const history = latest.get(key)?.history ?? []
       const artifacts = receipt.files.map(file => ({ name: file.name, kind: file.kind, size: file.bytes === null ? '' : formatBytes(file.bytes) }))
       const version = history.length + 1
-      history.push({ version, submittedAt: receipt.receivedAt, note: '', artifacts })
+      const previous = history.at(-1)?.review
+      history.push({ version, submittedAt: receipt.receivedAt, note: '', artifacts, review: receipt.feedback })
       latest.set(key, { submissionId: receipt.submissionId, taskId: receipt.taskId, courseId, studentId: receipt.studentId,
-        studentName: name, submittedAt: receipt.receivedAt, state: 'pending', version, history,
-        progress: null, note: '', artifacts, feedback: '' })
+        studentName: name, submittedAt: receipt.receivedAt, state: receipt.feedback?.state ?? (previous?.revisionRequested ? 'revised' : 'pending'), version, history,
+        progress: null, note: '', artifacts, feedback: receipt.feedback?.text ?? '', review: receipt.feedback })
     }
     submissions.push(...latest.values())
     for (const draft of courseDrafts) drafts.push({ draftId: draft.draftId, courseId, updatedAt: draft.updatedAt,
@@ -230,10 +233,10 @@ export function teacherReviewQueue(courseId: string, { submissions }: TeacherRev
     }))
     groups.set(key, {
       courseId, taskId: row.taskId, studentId: row.studentId, studentName: row.studentName,
-      submittedAt: row.submittedAt, submissionId: row.submissionId, state: 'pending', version,
+      submittedAt: row.submittedAt, submissionId: row.submissionId, state: row.feedback?.state ?? (previous?.review?.revisionRequested ? 'revised' : 'pending'), version,
       history: [...(previous?.history ?? []), { version, submittedAt: row.submittedAt, note: '', artifacts,
-        releaseId: row.releaseId, late: row.late }],
-      progress: { done: 0, total: 0 }, note: '', artifacts, feedback: '',
+        releaseId: row.releaseId, late: row.late, review: row.feedback }],
+      progress: { done: 0, total: 0 }, note: '', artifacts, feedback: row.feedback?.text ?? '', review: row.feedback,
     })
   }
   return Array.from(groups.values())

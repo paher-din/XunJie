@@ -4,6 +4,7 @@ import { modelMessageImagesSchema } from './model-connections.js';
 import { answerLevel, teachingHelpPolicySchema } from './course-help.js';
 import { courseChecklistSchema, courseRegistrationResultSchema } from './courses.js';
 import { sessionMessageAttachmentNamesSchema, sessionMessageMaterialSchema } from './session-materials.js';
+import { submissionFeedbackFields, submissionFeedbackSchema } from './school-deliveries.js';
 
 export const teacherReleaseReferenceSchema = z.object({
   taskId: z.uuid(), releaseId: z.uuid(),
@@ -183,7 +184,8 @@ const request = { requestId: z.uuid() };
 export const courseReviewSummarySchema = z.object({
   students: z.array(z.object({ principalId: z.uuid(), name: z.string() })),
   receipts: z.array(z.object({ submissionId: z.uuid(), studentId: z.uuid(), taskId: z.uuid(), releaseId: z.uuid(),
-    receivedAt: z.iso.datetime(), files: z.array(z.object({ name: z.string(), kind: z.string(), bytes: z.number().int().nonnegative().nullable() })) })),
+    receivedAt: z.iso.datetime(), feedback: submissionFeedbackSchema.optional(),
+    files: z.array(z.object({ name: z.string(), kind: z.string(), bytes: z.number().int().nonnegative().nullable() })) })),
 });
 export type CourseReviewSummary = z.infer<typeof courseReviewSummarySchema>;
 export const teacherDesignCommandSchema = z.discriminatedUnion('action', [
@@ -195,6 +197,8 @@ export const teacherDesignCommandSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('legacyDrafts') }),
   z.strictObject({ action: z.literal('submissionReceipts'), releaseId: z.uuid() }),
   z.strictObject({ action: z.literal('reviewSubmissions') }),
+  z.strictObject({ action: z.literal('sendFeedback'), ...request, submissionId: z.uuid(),
+    expectedRevision: z.number().int().nonnegative(), ...submissionFeedbackFields }),
   z.strictObject({ action: z.literal('reviewAttachment'), submissionId: z.uuid(), objectId: z.uuid(),
     source: z.enum(['work', 'artifact', 'evidence', 'resource']).optional(), evidenceId: z.uuid().optional() }),
   z.strictObject({ action: z.literal('revise'), ...request, releaseId: z.uuid() }),

@@ -67,6 +67,14 @@
 }
 /* 任务栏停靠时给左侧 64px 工具轨让位，面板与正文左缘贴住，不盖住轨道按钮。 */
 .product-workspace .ws-body[data-task-dock] .product-task-details-shell { left: 64px; }
+@media (min-width: 761px) {
+  .product-workspace .ws-body[data-course-details] .product-task-details-shell[data-open='true'] {
+    position: relative;
+    left: auto;
+    flex: 0 0 var(--details-w);
+    box-shadow: none;
+  }
+}
 .product-task-details {
   box-sizing: border-box;
   width: var(--details-w);

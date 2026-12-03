@@ -988,8 +988,8 @@ test('course content and shared navigation keep usable widths, theme and keyboar
   await collapseDetails.click()
   await expect(details).toHaveCount(0)
   await expect(restoreDetails).toBeFocused()
-  // The sliding details panel overlays the editor and keeps its layout width stable.
-  await expect.poll(async () => (await workArea.boundingBox())!.width).toBeCloseTo(expandedWidth, 0)
+  // The open panel leaves the editor controls accessible; collapsing it returns that space to the editor.
+  await expect.poll(async () => (await workArea.boundingBox())!.width).toBeGreaterThan(expandedWidth)
   await restoreDetails.press('Enter')
   await expect(collapseDetails).toBeFocused()
   await expect(firstObjective).toBeChecked()

@@ -7,7 +7,7 @@ import { provisionStorage, openStorage, createFileBackend, StorageError } from '
 import { nativeFixture } from '../../../packages/storage/test/native-fixture.mjs';
 import { activitySchema } from '@xunjie/contracts/learning-data';
 import { schoolAcquisitionInputSchema, schoolSubmissionInputSchema } from '@xunjie/contracts/school-deliveries';
-import { createSchoolDeliveries, schoolDeliveryMigration, validateSchoolDeliveries } from '../../../packages/learning-space/dist/learning-data/school-deliveries.js';
+import { createSchoolDeliveries, schoolDeliveryMigration, submissionFeedbackMigration, validateSchoolDeliveries } from '../../../packages/learning-space/dist/learning-data/school-deliveries.js';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const textWork = (value = 'original\r\n中文\n') => ({ objectId: randomUUID(), contentId: randomUUID(), name: 'answer.txt',
@@ -38,7 +38,7 @@ test('school deliveries retain only acquired versions and explicit immutable sub
     const activity = makeActivity(), other = makeActivity(), foreign = makeActivity({ ...identity, principalId: randomUUID() });
     const migrations = [{ version: 1, name: 'test-activities', sql: `CREATE TABLE activities(id uuid PRIMARY KEY,
       space_environment_id uuid NOT NULL,space_id uuid NOT NULL,principal_id uuid NOT NULL,body jsonb NOT NULL);` },
-      { ...schoolDeliveryMigration, version: 2 }];
+      { ...schoolDeliveryMigration, version: 2 }, { ...submissionFeedbackMigration, version: 3 }];
     const binding = await provisionStorage({ admin: pg.admin, owner, password: randomUUID(), migrations });
     const root = join(pg.root, owner.serviceId), backend = createFileBackend({ id: 'originals', root });
     const options = { binding, migrations, backend };
@@ -113,13 +113,38 @@ test('school deliveries retain only acquired versions and explicit immutable sub
     const participant = f.storage().participant();
     await participant.closeWrites(); await participant.closeDispatch(); await participant.drain();
     await f.storage().snapshot(backupId, async ({ manifest }) => {
-      assert.deepEqual(manifest.owner, f.storage().owner); assert.equal(manifest.schemaVersion, 2);
+      assert.deepEqual(manifest.owner, f.storage().owner); assert.equal(manifest.schemaVersion, 3);
       assert.equal(manifest.resources.length, 5);
       const contents = await Promise.all(manifest.resources.map(resource => f.storage().readResource(resource.resourceId)));
       assert.ok(contents.some(value => Buffer.from(value).equals(Buffer.from([0, 255, 1, 128]))));
     });
     await f.storage().releaseBackup(backupId);
     await participant.resume();
+  });
+
+  await t.test('feedback survives restart, is scoped to one submission and student, and concurrent edits cannot replace each other', async t => {
+    const f = await fixture(t), student = f.identity, teacher = { ...student, principalId: randomUUID(), name: 'Teacher' };
+    const course = f.activity.course, service = () => f.service();
+    const saved = await service().submit(student, f.activity.activityId, { requestId: randomUUID(), works: [textWork()] });
+    const command = { submissionId: saved.submissionId, expectedRevision: 0, requestId: randomUUID(), text: 'Review one',
+      state: 'feedback', revisionRequested: true };
+    const write = (input, roster = [student.principalId]) =>
+      service().sendFeedback(teacher, course.courseId, [course.releaseId], roster, input);
+    await assert.rejects(write(command, []), { code: 'missing' });
+    const review = await write(command);
+    await f.reopen();
+    assert.deepEqual(await write(command), review);
+    await assert.rejects(write(command, []), { code: 'missing' });
+    assert.deepEqual((await service().list(student, f.activity.activityId)).submissions[0].feedback, review);
+    assert.deepEqual(await service().receipt(student, f.activity.activityId, saved.requestId), saved);
+    assert.deepEqual(await service().feedbackNotices(f.foreign.identity, [command.requestId]), []);
+    assert.equal((await service().feedbackNotices(student))[0].read, false);
+    assert.equal((await service().feedbackNotices(student, [command.requestId]))[0].read, true);
+    const edits = await Promise.allSettled(['A', 'B'].map(text => write({ ...command, text, expectedRevision: 1, requestId: randomUUID() })));
+    assert.equal(edits.filter(result => result.status === 'fulfilled').length, 1);
+    assert.equal(edits.find(result => result.status === 'rejected').reason.code, 'conflict');
+    assert.equal((await service().feedbackNotices(student))[0].read, false);
+    await validateSchoolDeliveries(f.storage());
   });
 
   await t.test('all reads are scoped; repeats reauthorize and personal or preview activities cannot submit', async t => {

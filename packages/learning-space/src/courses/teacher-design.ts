@@ -117,7 +117,8 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
       return draft;
     }
     if (input.action === 'roster') return deps.publications.roster(identity, courseId);
-    if (input.action === 'submissionReceipts' || input.action === 'courseReview' || input.action === 'reviewSubmissions' || input.action === 'reviewAttachment')
+    if (input.action === 'submissionReceipts' || input.action === 'courseReview' || input.action === 'reviewSubmissions'
+      || input.action === 'reviewAttachment' || input.action === 'sendFeedback')
       throw new StorageError('unavailable');
     if (input.action === 'releaseSettings') {
       const release = await deps.readRelease(identity, courseId, input.releaseId);

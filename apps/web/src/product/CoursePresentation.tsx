@@ -39,19 +39,21 @@ export function CourseTools({ capabilities, components }: Pick<CourseRelease, 'c
   </details>
 }
 
-export function CourseInstructions({ content, busy, requirementsContent, objectiveProgress }: {
-  content: CourseInstructionsContent; busy: boolean
+export function CourseInstructions({ content, taskSummary, busy, requirementsContent, objectiveProgress }: {
+  content: CourseInstructionsContent; taskSummary?: string; busy: boolean
   requirementsContent?: ReactNode
   objectiveProgress?: { completed: readonly number[]; onChange?: (index: number, completed: boolean) => void }
 }) {
   const checklist = courseChecklist(content)
-  const modern = content.taskContent !== undefined || content.checklist !== undefined
   return <div className="course-content-main">
-    {content.taskContent !== undefined && <section className="course-content-section"><h3>学习内容</h3>
-      <p className="preserve-lines">{content.taskContent}</p>
-    </section>}
-    {checklist.length > 0 && <section className="course-content-section"><h3>{modern ? '学习清单' : '学习目标'}</h3>
-      <ul className={objectiveProgress ? 'course-points course-objectives' : 'course-points'}>
+    <section className="course-content-section"><h3>任务内容</h3>
+      <p className="preserve-lines">{content.taskContent ?? taskSummary}</p>
+    </section>
+    <section className="course-content-section"><h3>任务要求</h3>
+      {requirementsContent ?? <p className="preserve-lines">{content.requirements}</p>}
+    </section>
+    <section className="course-content-section"><h3>学习清单</h3>
+      {checklist.length ? <ul className={objectiveProgress ? 'course-points course-objectives' : 'course-points'}>
         {checklist.map((item, index) => <li key={item.itemId}>{objectiveProgress ? <label>
           <input type="checkbox" checked={objectiveProgress.completed.includes(index)} disabled={!objectiveProgress.onChange}
             aria-disabled={busy || undefined} onChange={event => {
@@ -59,10 +61,7 @@ export function CourseInstructions({ content, busy, requirementsContent, objecti
             }} />
           <span>{item.text}</span>
         </label> : item.text}</li>)}
-      </ul>
-    </section>}
-    <section className="course-content-section"><h3>任务要求</h3>
-      {requirementsContent ?? <p className="preserve-lines">{content.requirements}</p>}
+      </ul> : <p className="detail">这个任务没有清单项。</p>}
     </section>
   </div>
 }

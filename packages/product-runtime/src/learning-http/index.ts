@@ -642,7 +642,9 @@ export function createLearningEntry(options: {
           throw new StorageError('forbidden');
         const readIds = method === 'POST' ? z.strictObject({ noticeIds: z.array(z.uuid()).max(200) })
           .parse(await readLearningBody(request)).noticeIds : undefined;
-        result = await options.courses.teacherPublications.notices(identity, readIds);
+        const [publications, feedback] = await Promise.all([options.courses.teacherPublications.notices(identity, readIds),
+          learning?.schoolDeliveries.feedbackNotices(identity, readIds) ?? []]);
+        result = { notices: [...publications.notices, ...feedback] };
       } else if (route.startsWith('releases/') && (method === 'GET' || componentReport)) {
         if (!options.courses) throw new StorageError('forbidden');
         const identity = await current(request);

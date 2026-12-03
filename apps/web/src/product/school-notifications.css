@@ -10,6 +10,8 @@
 .school-notification-open:disabled { cursor: wait; opacity: .6; }
 .school-notification-meta { color: var(--muted); font-size: 12px; line-height: 1.5; }
 .school-notification-meta time { display: block; margin-top: 4px; }
+.school-notification-feedback { margin: 4px 8px; overflow-wrap: anywhere; }
+.school-notification-feedback p { margin: 0; }
 .school-notification-panel li > button + button { margin: 6px 8px 0; }
 .product-home-date { display: inline-flex; align-items: center; gap: 12px; }
 .course-update-label { color: var(--accent-deep); font-size: 12px; font-weight: 500; }

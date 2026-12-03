@@ -6,7 +6,7 @@ import { acceptsState, componentInstanceId, componentStateSchema, componentState
 import { canonicalValue, executionQuerySchema, isTerminalExecutionState, type ExecutionHistoryEntry, type ExecutionQuery } from '@xunjie/contracts/execution'
 import { aluCaseFromAction, aluInputsSchema } from '@xunjie/contracts/alu-learning'
 import { schoolSubmissionInputSchema, schoolSubmissionListSchema, schoolSubmissionReceiptSchema, schoolSubmissionSchema,
-  type SchoolSubmissionInput, type SchoolSubmissionReceipt, type SchoolSubmission } from '@xunjie/contracts/school-deliveries'
+  type SchoolSubmissionInput, type SchoolSubmissionReceipt, type SchoolSubmission, type SubmissionRecord } from '@xunjie/contracts/school-deliveries'
 import type { ReliableWorkspace } from '../reliable-workspace'
 import { ReliableRecordStore } from '../reliable-workspace/record-store'
 import { openWorkspaceDatabase } from '../reliable-workspace/draft-store'
@@ -16,6 +16,8 @@ import { frameTheme } from '../teaching-artifacts/frame'
 import type { ExecutionController } from '../tool-execution/controller'
 import { createExecutionTransport, createSessionTransport } from './executionTransport'
 import { learningRequest, workspaceScope } from './learningTransport'
+import { useViewPolling } from './useViewPolling'
+import '@xunjie/ui/foundation/confirmation.css'
 import './activity-submission.css'
 import { EmptyState } from '@xunjie/ui/empty'
 
@@ -100,8 +102,9 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
   }, [provided, activity, spaceKey, namespace])
   const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [ready, setReady] = useState(false)
   const [message, setMessage] = useState(''), [error, setError] = useState(''), [historyError, setHistoryError] = useState('')
+  const [listError, setListError] = useState('')
   const [journal, setJournal] = useState<Journal>({ key: journalKey, entries: [] })
-  const [receipts, setReceipts] = useState<SchoolSubmissionReceipt[]>([]), [reading, setReading] = useState<SchoolSubmission | null>(null)
+  const [receipts, setReceipts] = useState<SubmissionRecord[]>([]), [reading, setReading] = useState<SchoolSubmission | null>(null)
   const [draft, setDraft] = useState<{ works: WorkFile[]; artifacts: SchoolSubmissionInput['artifacts']; requiredArtifacts: string[] } | null>(null)
   const [selectedArtifacts, setSelectedArtifacts] = useState<string[]>([]), [selectedEvidence, setSelectedEvidence] = useState<string[]>([])
   const [history, setHistory] = useState<ExecutionHistoryEntry[]>([]), [historyLoading, setHistoryLoading] = useState(false)
@@ -179,14 +182,20 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
       : '提交结果尚未确认。固定内容已留在本机，请恢复连接后核对原提交。') }
     finally { running.current = false; if (alive.current) setBusy(false) }
   }
+  const listRequest = useRef(0)
   async function loadList() {
+    const request = ++listRequest.current
     try {
       const list = schoolSubmissionListSchema.parse(await transport.list())
       list.submissions.forEach(assertScope)
-      if (current()) setReceipts(previous => [...new Map([...previous, ...list.submissions].map(item => [item.submissionId, item])).values()]
-        .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt)))
-    } catch { if (current()) setError('暂时无法读取学校提交记录，本机的原提交仍保留。') }
+      if (current() && request === listRequest.current) {
+        setListError('')
+        setReceipts(previous => [...new Map([...previous, ...list.submissions].map(item => [item.submissionId, item])).values()]
+          .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt)))
+      }
+    } catch { if (current() && request === listRequest.current) setListError('暂时无法读取学校提交记录，本机的原提交仍保留。') }
   }
+  useViewPolling(loadList, journalKey, 5000, open && authorized)
   async function loadHistory() {
     setHistoryLoading(true); setHistoryError('')
     try {
@@ -242,7 +251,7 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
     try {
       // An existing immutable request must remain reviewable while today's workspace or page templates are loading.
       if (pending || !latest.current.writable) {
-        setOpen(true); void loadList(); return
+        setOpen(true); return
       }
       const state = workspace.snapshot()
       if (!state.ready || state.conflict || state.error) throw new Error('请先处理作品的保存问题或版本分歧，再提交。')
@@ -267,7 +276,7 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
         setDraft(fixed)
         prepared.current = null; setSelectedArtifacts(requiredArtifacts); setSelectedEvidence([])
       }
-      setOpen(true); void loadList(); void loadHistory()
+      setOpen(true); void loadHistory()
     } catch (cause) { if (current()) setError(cause instanceof Error ? cause.message : '当前输入尚未保护，请保留页面后重试。') }
     finally { running.current = false; if (alive.current) setBusy(false) }
   }
@@ -371,10 +380,15 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
           </section>}
           <section className="activity-submission-section" aria-label="我的提交记录"><header><h3>提交记录</h3>
             <button type="button" className="ws-btn ghost" disabled={busy} onClick={() => void loadList()}>刷新记录</button></header>
+            {listError && <p role="status" className="activity-submission-error">{listError}</p>}
             {receipts.length ? <ol className="activity-submission-records">{receipts.map(receipt => <li key={receipt.submissionId}>
               <span>学校已接收 <time dateTime={receipt.receivedAt}>{date(receipt.receivedAt)}</time>
                 {receipt.late ? ' · 迟交' : ''}{receipt.course.releaseId !== activity.course!.releaseId ? ' · 更新前版本' : ''}</span>
               <button type="button" className="ws-btn ghost" disabled={busy} onClick={() => void read(receipt)}>查看提交内容</button>
+              {receipt.feedback && <section className="activity-submission-feedback" aria-label="教师反馈">
+                <h4>教师反馈{receipt.feedback.revisionRequested ? ' · 请修订后再提交' : receipt.feedback.state === 'done' ? ' · 已完成审阅' : ''}</h4>
+                <p className="preserve-lines">{receipt.feedback.text}</p>
+              </section>}
             </li>)}</ol> : <EmptyState scale="row" title="还没有提交记录"
               description="学校确认接收后才会记在这里，按时间从新到旧排。" />}
           </section>

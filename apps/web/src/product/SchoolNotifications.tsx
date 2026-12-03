@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { z } from 'zod'
+import { submissionFeedbackSchema } from '@xunjie/contracts/school-deliveries'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { Button } from '@xunjie/ui/foundation'
 import { Icon } from '@xunjie/ui/icons'
@@ -11,7 +12,8 @@ import './school-notifications.css'
 
 const noticesSchema = z.object({ notices: z.array(z.object({
   noticeId: z.string(), courseId: z.string(), taskId: z.string(), releaseId: z.string(),
-  kind: z.enum(['new', 'updated']), title: z.string(), updatedAt: z.string(), read: z.boolean(),
+  kind: z.enum(['new', 'updated', 'feedback']), title: z.string(), updatedAt: z.string(), read: z.boolean(),
+  feedback: submissionFeedbackSchema.optional(),
 })) })
 export type SchoolNotice = z.infer<typeof noticesSchema>['notices'][number]
 
@@ -68,7 +70,7 @@ export function useSchoolNotifications({ identity, spaceKey, namespace, enabled,
         try { localStorage.setItem(storageKey + '.seen', JSON.stringify([...seenIds].slice(-2000))) } catch { /* Optional. */ }
         if (incoming.length) {
           const title = incoming.length === 1
-            ? `「${incoming[0].title}」${incoming[0].kind === 'new' ? '已发布' : '已更新'}`
+            ? `「${incoming[0].title}」${incoming[0].kind === 'feedback' ? '收到教师反馈' : incoming[0].kind === 'new' ? '已发布' : '已更新'}`
             : `收到 ${incoming.length} 条课程通知`
           toastIds.current.add(toast.info(title, { action: { label: '查看通知', onClick: onShow } }))
         }
@@ -99,6 +101,7 @@ export function SchoolNotifications({ notices, ready, error, open, onOpenChange,
   const trigger = useRef<HTMLButtonElement>(null)
   const [pending, setPending] = useState(false)
   const pendingRef = useRef(false)
+  const [openedFeedback, setOpenedFeedback] = useState<string | null>(null)
   const unread = notices.filter(notice => !notice.read)
   useEffect(() => {
     if (!open) return
@@ -125,13 +128,23 @@ export function SchoolNotifications({ notices, ready, error, open, onOpenChange,
         title="通知没有读出来" description="连接还在就可以重试；学校连接已断开时，先去设置重连。"
         actions={<Button variant="outline" disabled={pending} onClick={onRefresh}>重试</Button>} />}
       {!ready && !error && !notices.length && <p role="status">正在读取通知…</p>}
-      {ready && !notices.length && <EmptyState scale="menu" title="没有新通知" description="有新任务发布或任务更新时，会在这里提醒。" />}
+      {ready && !notices.length && <EmptyState scale="menu" title="没有新通知" description="任务发布、更新和教师反馈会在这里提醒。" />}
       <ul>{[...notices].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(notice => <li key={notice.noticeId}>
-        <button type="button" className="school-notification-open" disabled={pending} onClick={() => void perform(() => onOpen(notice))}>
-          <span>{notice.title}</span><span className="school-notification-meta">{notice.kind === 'new' ? '新任务' : '任务已更新'} · {notice.read ? '已读' : '未读'}
+        <button type="button" className="school-notification-open" disabled={pending}
+          aria-expanded={notice.kind === 'feedback' ? openedFeedback === notice.noticeId : undefined}
+          onClick={() => void perform(async () => {
+            if (notice.kind !== 'feedback') return onOpen(notice)
+            setOpenedFeedback(current => current === notice.noticeId ? null : notice.noticeId)
+            if (!notice.read) await onRead([notice.noticeId])
+          })}>
+          <span>{notice.title}</span><span className="school-notification-meta">{notice.kind === 'feedback' ? '教师反馈' : notice.kind === 'new' ? '新任务' : '任务已更新'} · {notice.read ? '已读' : '未读'}
             <time dateTime={notice.updatedAt}>{new Date(notice.updatedAt).toLocaleString('zh-CN')}</time></span>
         </button>
         {!notice.read && <Button variant="outline" disabled={pending} onClick={() => void perform(() => onRead([notice.noticeId]))}>标为已读</Button>}
+        {notice.feedback && openedFeedback === notice.noticeId && <div className="school-notification-feedback" role="region" aria-label="教师反馈">
+          {notice.feedback.revisionRequested ? <strong>请修订后再提交</strong> : notice.feedback.state === 'done' && <strong>已完成审阅</strong>}
+          <p className="preserve-lines">{notice.feedback.text}</p>
+        </div>}
       </li>)}</ul>
     </section>}
   </div>
