@@ -127,6 +127,8 @@ export const agentRuntimeMigrations: readonly Migration[] = [{ version: 1, name:
 ` }, { version: 10, name: 'attempt-owned-tool-calls', sql: `
   ALTER TABLE agent_tool_calls ADD COLUMN attempt_id uuid REFERENCES agent_attempts(attempt_id);
   CREATE INDEX agent_tool_calls_attempt ON agent_tool_calls(attempt_id);
+` }, { version: 11, name: 'accepted-agent-input-host-context', sql: `
+  ALTER TABLE agent_inputs ADD COLUMN host_context jsonb;
 ` }];
 
 type Row = Record<string, unknown>;
@@ -176,6 +178,7 @@ function inputFromRow(row: Row): AgentSessionInput {
   return { inputId: String(row.input_id), turnId: String(row.turn_id), version: Number(row.version),
     state: row.state as AgentSessionInput['state'], input: agentInputSchema.parse(row.body), createdAt: iso(row.created_at) };
 }
+export type PrepareInputContext = (context: Facts, previous?: { context: Facts; hostContext?: Facts }) => Promise<Facts | undefined>;
 export interface AgentSessionSnapshot {
   session: AgentRuntimeSession; automaticWakeBlocked: string | null; turns: AgentTurn[]; inputs: AgentSessionInput[];
   steps: AgentStep[]; attempts: AgentAttempt[]; toolCalls: AgentToolCall[]; questions: AgentQuestion[]; notifications: AgentNotification[];
@@ -291,11 +294,12 @@ export function createAgentStore(storage: OwnedStorage, options: StoreOptions) {
     for (const row of rows) await appendEvent(tx, sessionId, 'input-adopted', {
       turnId, previousTurnId: row.turn_id, inputId: row.input_id, version: Number(row.version) });
   }
-  async function submitInput(value: AgentInput): Promise<AgentInputReceipt> {
+  async function submitInput(value: AgentInput, prepare?: PrepareInputContext): Promise<AgentInputReceipt> {
     const input = agentInputSchema.parse(value), inputDigest = canonicalDigest(input);
     const accepted = await storage.request({ requestId: 'agent-input:' + input.requestId, fingerprint: inputDigest }, async tx => {
       const { rows: [locked] } = await tx.query('SELECT body FROM agent_runtime_sessions WHERE session_id=$1 FOR UPDATE', [input.sessionId]);
       if (!locked) throw new StorageError('missing');
+      const hostContext = await prepare?.(input.context);
       const active = await activeTurn(tx, input.sessionId);
       let turnId: string;
       if (active) turnId = active.turnId;
@@ -307,8 +311,8 @@ export function createAgentStore(storage: OwnedStorage, options: StoreOptions) {
       }
       const inputId = operationId('agent-input:' + input.requestId);
       const received = await appendEvent(tx, input.sessionId, 'input-received', { turnId, inputId, input });
-      await tx.query(`INSERT INTO agent_inputs(input_id,request_id,session_id,turn_id,seq,body,input_digest,original_body)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$6)`, [inputId, input.requestId, input.sessionId, turnId, received.seq, input, inputDigest]);
+      await tx.query(`INSERT INTO agent_inputs(input_id,request_id,session_id,turn_id,seq,body,input_digest,original_body,host_context)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$6,$8)`, [inputId, input.requestId, input.sessionId, turnId, received.seq, input, inputDigest, hostContext ?? null]);
       return { requestId: input.requestId, sessionId: input.sessionId, inputId, turnId, inputDigest };
     });
     const receipt = agentInputReceiptSchema.parse(accepted.result);
@@ -345,7 +349,7 @@ export function createAgentStore(storage: OwnedStorage, options: StoreOptions) {
     });
     return turn(sessionId, result.result as string);
   }
-  async function inputControl(sessionId: string, inputId: string, control: { requestId: string; expectedVersion: number; operation: 'edit' | 'remove'; text?: string; context?: Facts }) {
+  async function inputControl(sessionId: string, inputId: string, control: { requestId: string; expectedVersion: number; operation: 'edit' | 'remove'; text?: string; context?: Facts }, prepare?: PrepareInputContext) {
     const body = { sessionId, inputId, control }, fingerprint = canonicalDigest(body);
     const receipt = await storage.request({ requestId: 'agent-control:' + control.requestId, fingerprint }, async tx => {
       await tx.query('SELECT session_id FROM agent_runtime_sessions WHERE session_id=$1 FOR UPDATE', [sessionId]);
@@ -383,9 +387,12 @@ export function createAgentStore(storage: OwnedStorage, options: StoreOptions) {
       const original = agentInputSchema.parse(row.body);
       const input = control.operation === 'remove' ? original : agentInputSchema.parse({ ...original,
         ...(control.text !== undefined ? { text: control.text } : {}), ...(control.context !== undefined ? { context: control.context } : {}) });
-      const { rows: [updated] } = await tx.query(`UPDATE agent_inputs SET body=$2, version=version+1,turn_id=$4,
+      const previous = row.host_context ? facts(row.host_context) : undefined;
+      const hostContext = prepare && control.operation === 'edit' && control.context !== undefined
+        ? await prepare(input.context, { context: original.context, ...(previous ? { hostContext: previous } : {}) }) : previous;
+      const { rows: [updated] } = await tx.query(`UPDATE agent_inputs SET body=$2, version=version+1,turn_id=$4,host_context=$6,
         state=CASE WHEN $3 THEN 'removed' WHEN $5 THEN 'pending' ELSE state END,
-        adopted_step_id=CASE WHEN $5 THEN NULL ELSE adopted_step_id END WHERE input_id=$1 RETURNING *`, [inputId, input, control.operation === 'remove', turnId, replacing]);
+        adopted_step_id=CASE WHEN $5 THEN NULL ELSE adopted_step_id END WHERE input_id=$1 RETURNING *`, [inputId, input, control.operation === 'remove', turnId, replacing, hostContext ?? null]);
       await appendEvent(tx, sessionId, 'input-' + (control.operation === 'remove' ? 'removed' : 'edited'), {
         turnId, inputId, version: Number(updated!.version), requestId: control.requestId,
         ...(replacing ? { retiredTurnIds } : {}) });
@@ -856,11 +863,11 @@ export function createAgentStore(storage: OwnedStorage, options: StoreOptions) {
     return rows.map(inputFromRow);
   }
   /** The stable real user request of this Turn: the latest non-answer input, never a system answer. */
-  async function turnOriginInput(turnId: string): Promise<AgentSessionInput | null> {
+  async function turnOriginInput(turnId: string): Promise<(AgentSessionInput & { hostContext?: Facts }) | null> {
     const { rows: [row] } = await storage.read(`SELECT * FROM agent_inputs
       WHERE turn_id=$1 AND state='adopted' AND NOT COALESCE(body->'context' ? 'questionId', false)
       ORDER BY seq DESC LIMIT 1`, [turnId]);
-    return row ? inputFromRow(row) : null;
+    return row ? { ...inputFromRow(row), ...(row.host_context ? { hostContext: facts(row.host_context) } : {}) } : null;
   }
   /** Every adopted input of this Session that carries a trusted workspace action, in original order. */
   async function workspaceInputs(sessionId: string): Promise<{ inputId: string; action: Facts }[]> {

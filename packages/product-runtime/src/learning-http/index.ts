@@ -3,6 +3,8 @@ import { routeArtifacts } from './artifacts-http.js';
 import { artifactViewDocument } from './artifacts-view.js';
 import { courseCatalogTag } from './course-catalog.js';
 import { fetchGithubSkill, GithubSkillImportError } from './github-skill.js';
+import { pluginPackageSchema, pluginReferenceSchema } from '@xunjie/contracts/agent-plugins';
+import type { AgentPluginStore } from '../agent-plugins.js';
 export { routeArtifacts };
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
@@ -101,6 +103,7 @@ export function createLearningEntry(options: {
   teacherCatalog?(identity: SpaceIdentity): Promise<unknown>;
   teacherModelSelection?(identity: SpaceIdentity, input?: unknown): Promise<unknown>;
   skills?(identity: SpaceIdentity): Promise<SkillsLibraryPort>;
+  plugins?: AgentPluginStore;
   assertAgentCommand?(identity: SpaceIdentity, activityId: string, association: AgentExecutionAssociation): Promise<void>;
   projects?: Pick<PersonalProjectsPort, 'readForActivity'>;
   agentSources?(identity: SpaceIdentity): Promise<z.infer<typeof agentSourceDescriptionSchema>>;
@@ -226,7 +229,7 @@ export function createLearningEntry(options: {
         || route.startsWith('executions/') || route.startsWith('models/') || route.startsWith('agent/') || route.startsWith('agent-settings')
         || route === 'conversation-archives' || route.startsWith('conversation-archives/')
         || route === 'conversation-history' || route.startsWith('conversation-history/')
-        || route === 'skills' || route.startsWith('skills/') || route.startsWith('submissions/') || route === 'course-progress'
+        || route === 'skills' || route.startsWith('skills/') || route === 'plugins' || route.startsWith('plugins/') || route.startsWith('submissions/') || route === 'course-progress'
         || route.startsWith('activity-receipts/')) && request.headers['x-xj-namespace']
         && request.headers['x-xj-namespace'] !== environment.clientNamespace) throw new StorageError('forbidden');
       const method = request.method;
@@ -244,7 +247,7 @@ export function createLearningEntry(options: {
         const sessionRoute = route === 'agent-sessions/start' || /^agent-sessions\/[0-9a-f-]{36}\/(?:materials|pdf)(?:\/|$)/.test(route) || /^agent-sessions(?:\/[0-9a-f-]{36}(?:\/(?:skills|conversation|inputs(?:\/[0-9a-f-]{36}\/control)?|requests\/[0-9a-f-]{36}|runs\/[0-9a-f-]{36}\/(?:stop|continue)))?)?$/.test(route);
         const modelRoute = /^models\/(?:teacher-selection|images|connections(?:\/[0-9a-f-]{36}\/credential)?|providers(?:\/(?:test-connection|[0-9a-f-]{36}\/delete))?|profiles|directory|checks(?:\/[0-9a-f-]{36}(?:\/(?:dispatch|cancel))?)?|results\/[0-9a-f-]{36})$/.test(route);
         const skillRoute = /^skills(?:\/(?:import|document|disable|remove|github-package))?$/.test(route);
-        if (!sessionRoute && !modelRoute && !skillRoute
+        if (!sessionRoute && !modelRoute && !skillRoute && !/^plugins(?:\/(?:preview|install|enable))?$/.test(route)
           && !['teacher-task-design', 'teacher-library', 'teacher-course-query'].includes(route)
           || !['GET', 'POST'].includes(method ?? ''))
           throw new StorageError('missing');
@@ -264,6 +267,27 @@ export function createLearningEntry(options: {
           if (teacherIdentity.kind !== 'school' || !spaces || !await spaces.hasMemberPermission(teacherIdentity, 'course.manage'))
             throw new StorageError('forbidden');
         }
+      }
+      if (/^plugins(?:\/(?:preview|install|enable))?$/.test(route)) {
+        const plugins = options.plugins;
+        if (!plugins) throw new StorageError('unavailable');
+        const identity = boundTeacher ?? (typeof remote === 'string' && remote.startsWith('school:')
+          ? (await options.client?.list())?.find(item => item.key === remote)?.identity : await current(request));
+        if (!identity || request.headers['x-xj-expected-subject'] !==
+          [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
+        if (route === 'plugins' && method === 'GET') result = await plugins.list(identity);
+        else if (method === 'POST' && !readOnly && route === 'plugins/preview')
+          result = plugins.preview(pluginPackageSchema.parse(await readLearningBody(request, 3 * 1024 * 1024)));
+        else if (method === 'POST' && !readOnly && route === 'plugins/install') {
+          const body = pluginPackageSchema.extend({ digest: z.string().regex(/^[0-9a-f]{64}$/) })
+            .parse(await readLearningBody(request, 3 * 1024 * 1024));
+          result = await plugins.install(identity, { files: body.files }, body.digest);
+        } else if (method === 'POST' && !readOnly && route === 'plugins/enable') {
+          const { enabled, ...ref } = pluginReferenceSchema.extend({ enabled: z.boolean() }).parse(await readLearningBody(request));
+          result = await plugins.enable(identity, ref, enabled);
+        } else throw new StorageError('forbidden');
+        sendLearning(response, 200, result);
+        return true;
       }
       if (route === 'teacher-task-design' && method === 'POST' && teacher) {
         if (!options.teacherDesign || readOnly) throw new StorageError('unavailable');

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pluginReferencesSchema } from './agent-plugins.js';
 import { teachingSkillLoadedSchema } from './agent-skills.js';
 import { agentCitationSchema } from './agent-citations.js';
 import { modelMessageImagesSchema } from './model-connections.js';
@@ -94,6 +95,7 @@ export const agentConversationInputSchema = z.object({
   state: z.enum(['pending', 'adopted', 'removed', 'deferred']), text: z.string(), createdAt: z.iso.datetime(),
   images: modelMessageImagesSchema.optional(),
   attachmentNames: conversationAttachmentNamesSchema.optional(),
+  pluginRefs: pluginReferencesSchema.optional(),
 }).strict();
 export const agentConversationToolSchema = z.object({
   toolCallId: z.uuid(), turnId: z.uuid(), stepId: z.uuid(), name: z.string().min(1).max(200),

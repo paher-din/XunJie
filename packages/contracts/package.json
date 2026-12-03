@@ -29,6 +29,10 @@
       "types": "./dist/teaching-artifacts.d.ts",
       "import": "./dist/teaching-artifacts.js"
     },
+    "./agent-plugins": {
+      "types": "./dist/agent-plugins.d.ts",
+      "import": "./dist/agent-plugins.js"
+    },
     "./agent-skills": {
       "types": "./dist/agent-skills.d.ts",
       "import": "./dist/agent-skills.js"

@@ -616,7 +616,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
       {panelView && additions && (
         <div ref={slotRef} className="prompt-panel-slot" data-open={panelExpanded}>
           <PromptAddPanel rootRef={panelRef} view={panelView} open={panelExpanded}
-            skills={additions.skills} skillStatus={additions.skillStatus} focusSkills={additions.focusSkills}
+            skills={additions.skills} plugins={additions.plugins} skillStatus={additions.skillStatus} focusSkills={additions.focusSkills}
             listId={additions.listId} activeSkillId={additions.activeSkillId} onActiveSkill={additions.onActiveSkill}
             isSlash={additions.isSlash} onSkill={additions.onSkill}
             onFiles={() => {

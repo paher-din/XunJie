@@ -24,6 +24,7 @@ import { useSessionAttachments } from './useSessionAttachments'
 import { clearStoredComposerDraft, migrateComposerDraft, useSessionDraft, type TeacherDraftTarget } from './session-drafts'
 import { IMAGE_MODEL_HINT } from '../reliable-workspace/agent-images'
 import { ProductPromptInput, ProductComposerDock } from './ProductPromptInput'
+import { useDraftPlugins } from './plugins'
 import { sessionComposerActions } from './session-composer'
 import { useSessionDraftSkills, sessionSkillResetKey, consumeSessionSkillSelection } from './session-draft-skills'
 import { sessionSkillStateSchema } from '@xunjie/contracts/agent-skills'
@@ -145,6 +146,8 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   useEffect(() => () => rememberScroll(), [rememberScroll])
   const picker = useAgentModelPicker(selection)
   const skills = useSessionDraftSkills(identity, spaceKey, namespace, sessionId, teacher?.courseId)
+  const plugins = useDraftPlugins({ identity, spaceKey, namespace, teacher: !!teacher },
+    teacher ? 'teacher-assistant' : 'student-assistant', scope + ':' + sessionId)
   const selectSkills = useCallback(async (id: string, input: { requestId: string; context: Record<string, unknown> }) => {
     if (!Array.isArray(input.context.skills) || input.context.skills.length === 0) return
     sessionSkillStateSchema.parse(await client.request(id + '/skills/select', { requestId: input.requestId, skills: input.context.skills }))
@@ -348,6 +351,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     submission.current = viewKey
     setError(''); setSending(true)
     const selectedSkills = [...skills.selected]
+    const pluginRefs = [...plugins.selected]
     let requestId: string | undefined
     if (selectedSkills.length) skills.consumeVisible?.()
     try {
@@ -358,15 +362,19 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       const context = teacher ? teacherCourseChatInputContextSchema.parse({
         ...(target ? { teacherTarget: { kind: target.kind, taskId: target.taskId, releaseId: target.releaseId } } : {}),
         ...(selectedSkills.length ? { teacherSkills: selectedSkills } : {}),
+        ...(pluginRefs.length ? { pluginRefs } : {}),
         ...(materials.length ? { materials: materials.map(item => teacherAttachmentSchema.parse(item)) } : {}),
         ...(images.length ? { messageImages: images } : {}),
         ...display,
-      }) : { skills: selectedSkills, ...(images.length ? { messageImages: images } : {}), materials, ...display,
+      }) : { skills: selectedSkills, ...(pluginRefs.length ? { pluginRefs } : {}), ...(images.length ? { messageImages: images } : {}), materials, ...display,
         ...(experiment ? { experimentReferences: [{ activityId: experiment.activityId, requestId: experiment.requestId,
           executionRef: experiment.executionRef, inputDigest: experiment.inputDigest, label: experiment.label,
           source: experiment.source }] } : {}) }
       const inputContext = JSON.parse(JSON.stringify(context)) as AgentInput['context']
-      if (!sessionId) { const value = outbox.begin(text, inputContext); setPending(value); await completeStart() }
+      if (!sessionId) {
+        const value = outbox.begin(text, inputContext)
+        setPending(value); plugins.choose([]); await completeStart()
+      }
       else {
         requestId = crypto.randomUUID()
         showPosted({ requestId, sessionId, text, context: inputContext })
@@ -383,6 +391,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
           }
         }
         const receipt = agentInputReceiptSchema.parse(await controller.send(text, inputContext, requestId))
+        if (alive.current && route.current === viewKey) plugins.choose([])
         if (receipt.requestId !== requestId) settlePosted(requestId)
         if (alive.current && route.current === viewKey && experiment) { sessionStorage.removeItem(experimentKey); setExperiment(null) }
         if (selectedSkills.length) {
@@ -637,7 +646,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         onSend={send} canSend={canSend}
         submitting={busy || waitingForReceipt || !writable || !composer.ready} busy={controls.active && (!!teacher || !hasDraft)} onStop={controls.stop}
         onResume={controls.canResume && !hasDraft && canUseModel ? controls.resume : undefined} actionDisabled={controls.disabled} resumeLabel="继续生成"
-        files={files} pasteImages skills={skills} allowFiles
+        files={files} pasteImages skills={skills} plugins={plugins} allowFiles
         textareaProps={teacher ? { 'aria-label': '向教师 Agent 提问' } : undefined} selection={selection} modelLocked={controller.active} readOnly={!writable}
         onModelSettings={onSettings} contextUsage={controller.conversation?.contextUsage} />}
     </ProductComposerDock>

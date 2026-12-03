@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { teachingSkillLoadedSchema } from '@xunjie/contracts/agent-skills';
+import { pluginReferencesSchema } from '@xunjie/contracts/agent-plugins';
 import { agentConversationSchema, type AgentConversation, type AgentSessionPort } from '@xunjie/contracts/agent-service';
 import { agentCitationSchema } from '@xunjie/contracts/agent-citations';
 import { operationId } from '@xunjie/storage/identity';
@@ -236,9 +237,11 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         inputs: [...archive?.inputs ?? [], ...snapshot.inputs.map(input => {
           const images = input.state === 'removed' ? [] : inputImages(input.input.context);
           const attachmentNames = input.state === 'removed' ? [] : sessionMessageAttachmentNames(input.input.context, sessionId);
+          const pluginRefs = input.state === 'removed' ? [] : pluginReferencesSchema.safeParse(input.input.context.pluginRefs).data ?? [];
           return { inputId: input.inputId, turnId: input.turnId, version: input.version, state: input.state,
             text: input.input.text, createdAt: input.createdAt, canEdit: input.inputId === editableInput,
-            ...(images.length ? { images } : {}), ...(attachmentNames.length ? { attachmentNames } : {}) };
+            ...(images.length ? { images } : {}), ...(attachmentNames.length ? { attachmentNames } : {}),
+            ...(pluginRefs.length ? { pluginRefs } : {}) };
         })],
         questions: snapshot.questions.filter(question => !retired.has(question.turnId)), tools, workspaces,
         thinking: [...thinking.values()], ...(projectedCitations.length ? { citations: projectedCitations } : {}),

@@ -6,6 +6,7 @@ import type { AgentSession } from '@xunjie/contracts/agent-sessions';
 import type { AgentSessionPort } from '@xunjie/contracts/agent-service';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { teacherCourseChatInputContextSchema } from '@xunjie/contracts/teacher-agent';
+import { pluginReferencesSchema } from '@xunjie/contracts/agent-plugins';
 import { createAgentSessionApplication, type AgentSessionApplicationHost, type AgentSessionDirectory } from './agent-sessions.js';
 import { createAgentConversationProjection } from './agent-conversation.js';
 
@@ -19,6 +20,7 @@ export interface SessionRuntimeHostOptions {
   budgetForSession?: AgentRuntimeOptions['budgetForSession'];
   taskFacts?: TaskFactsPort;
   taskCancellation?: TaskCancellationPort;
+  prepareInputContext?: AgentRuntimeOptions['prepareInputContext'];
   remote?(session: AgentSession): Promise<AgentSessionPort>;
   deleted?(session: AgentSession): Promise<void>;
   validateTeacherMaterials?(session: AgentSession, materials: NonNullable<ReturnType<typeof teacherCourseChatInputContextSchema.parse>['materials']>): Promise<void>;
@@ -53,12 +55,15 @@ export function createSessionRuntimeHost(options: SessionRuntimeHostOptions) {
     : undefined;
   const runtime = createAgentRuntime(options.storage, { authorize: options.authorize, scenario: options.scenario,
     gateway: options.gateway, budgetForSession: options.budgetForSession,
+    ...(options.prepareInputContext ? { prepareInputContext: options.prepareInputContext } : {}),
     ...(traceTurn ? { traceTurn } : {}),
     ...(options.taskFacts ? { taskFacts: options.taskFacts } : {}),
     ...(options.taskCancellation ? { taskCancellation: options.taskCancellation } : {}),
     ...(options.readOnly ? { readOnly: options.readOnly } : {}) });
   const projection = createAgentConversationProjection(runtime);
   async function validateInputContext(session: AgentSession, context: unknown) {
+    const plugins = (context as { pluginRefs?: unknown } | undefined)?.pluginRefs;
+    if (plugins !== undefined && !pluginReferencesSchema.safeParse(plugins).success) throw new StorageError('invalid');
     if (session.scenario !== 'teacher-assistant') return;
     const parsed = teacherCourseChatInputContextSchema.safeParse(context);
     if (!parsed.success || parsed.data.materials?.some(item => item.scope.sessionId !== session.sessionId))

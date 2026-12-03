@@ -57,6 +57,7 @@ import { createProjectMaterials } from '@xunjie/learning-space/learning-data/pro
 import { createLearningQuery, learningObjectVersion, type LearningQuerySource, type LearningQuerySourceResult, type OwnerConversationRead, type OwnerConversation } from '@xunjie/learning-space/learning-data/learning-query';
 import { readFixedExperiment } from '@xunjie/learning-space/learning-data/execution-visibility';
 import { createProductAgent } from './product-agent.js';
+import { createAgentPluginStore } from './agent-plugins.js';
 import { createLearningSpaceTaskOwner } from './workspace-agent-tasks.js';
 import { createAgentSessionClient, createAgentSessionService } from '@xunjie/agents/transport/session-service';
 import { agentSessionsCapability } from '@xunjie/contracts/agent-service';
@@ -132,6 +133,7 @@ export async function createProductLearningApplication(context: {
   const isolatedAtStartup = await readOnly();
   const requiresNamespace = await exists(join(root, 'recovery-state.json'));
   const modelOnly = environment.profile === 'model';
+  const plugins = createAgentPluginStore(join(root, 'agent-plugins'));
   const client = environment.profile === 'school' || environment.profile === 'agent' ? undefined : createSchoolClient(root, environment);
   let schoolClient: ReturnType<typeof createSchoolClient> | undefined;
   const lifecycle = client && enabled.has('tool-execution') ? await createNativeChannelClients({ root, environment, resources: configuration.resources,
@@ -1034,7 +1036,7 @@ export async function createProductLearningApplication(context: {
           pin: (who, pinId, version) => models.selection.pinTeacher(who, pinId, version, configured, localOnly),
         });
       };
-      sessionAgent = createProductAgent({ storage: agent.storage, directory,
+      sessionAgent = createProductAgent({ storage: agent.storage, directory, plugins,
         models: gatewayForSession,
         async validateTeacherMaterials(session, references) {
           for (const item of references) await verifyTeacherAttachment(session, item);
@@ -1519,7 +1521,7 @@ export async function createProductLearningApplication(context: {
           await spaces.authorize(identity);
           return { identity, learningTarget: await spaces.resolveBinding(identity), courseTarget: { ...space!.storage.owner, version: 1 } };
         },
-        ...(sessionSkills ? { skills: async () => sessionSkills } : {}),
+        ...(sessionSkills ? { skills: async () => sessionSkills } : {}), plugins,
         ...(personalProjects ? { projects: personalProjects } : {}),
         // Browser claim/accept use the durable accepted-task fence, not the original generating Step.
         assertAgentCommand: workspaceAuthority.assertTaskDispatch,

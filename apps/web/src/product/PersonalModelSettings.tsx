@@ -11,6 +11,7 @@ import { z } from 'zod'
 import { type ModelSelectionController } from './ModelSelection'
 import { AgentInteractionSettings, useAgentInteraction } from './AgentInteraction'
 import { PersonalSkillsSettings } from './PersonalSkillsSettings'
+import { PersonalPluginSettings } from './PersonalPluginSettings'
 import type { ReadModelDirectory } from '../components/settings/useModelDirectory'
 import { useModelConfigurationTests, type ModelCheckOptions } from '../components/settings/useModelConfigurationTests'
 import type { LearningReadCache } from './learning-read-cache'
@@ -305,7 +306,8 @@ function PersonalModelSettingsBody({ identity, spaceKey, namespace, selection, a
   }, [request])
   return <div ref={rootElement} className="content product-model-settings">
     <div className="st-body-in"><div className="product-personal-agent">{!teacher && <AgentInteractionSettings controller={interaction} />}
-      <PersonalSkillsSettings identity={identity} spaceKey={spaceKey} namespace={namespace} activityId={activityId} courseId={courseId} readOnly={readOnly} active={agentVisible} cache={cache} teacher={teacher} /></div>
+      <PersonalSkillsSettings identity={identity} spaceKey={spaceKey} namespace={namespace} activityId={activityId} courseId={courseId} readOnly={readOnly} active={agentVisible} cache={cache} teacher={teacher} />
+      <PersonalPluginSettings identity={identity} spaceKey={spaceKey} namespace={namespace} readOnly={readOnly} active={agentVisible} teacher={teacher} /></div>
       <div className="product-personal-model">
       <div role="region" aria-label="个人连接配置"><ModelTab providers={providers} order={view.order} attempts={attempts} loading={loading} error={modelsVisible ? actionError?.message ?? '' : ''}
       readOnly={readOnly} tests={savedTests.runs} onStopTest={savedTests.stop}

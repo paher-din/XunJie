@@ -99,6 +99,42 @@ async function harness(responses, tools = [echoTool()], faults = {}, budget = un
 }
 const input = (sessionId, text) => ({ requestId: randomUUID(), sessionId, text, context: {} });
 
+test('trusted input context is committed once and only exposed to the consuming scenario', async () => {
+  const seen = [];
+  let liveVersion = 1;
+  let preparations = 0;
+  const assistant = { ...scenario([]), async context(step) {
+    seen.push(step.originInput?.hostContext);
+    return { system: '测试助手', facts: {}, sources: [] };
+  } };
+  const handle = await harness([], [], {}, undefined, assistant, {
+    prepareInputContext: () => async context => {
+      preparations++;
+      return { acceptedVersion: liveVersion, selected: context.selected };
+    },
+  });
+  try {
+    const { runtime, identity, session } = handle;
+    const message = { ...input(session.sessionId, '固定版本'), context: { selected: 'lesson' } };
+    const first = await runtime.submit(identity, message);
+    liveVersion++;
+    const retry = await runtime.submit(identity, message);
+    assert.equal(retry.inputId, first.inputId);
+    assert.equal(retry.inputDigest, first.inputDigest);
+    await handle.settle();
+    assert.equal(preparations, 1);
+    assert.deepEqual(seen, [{ acceptedVersion: 1, selected: 'lesson' }]);
+    const snapshot = await runtime.sessionSnapshot(identity, session.sessionId);
+    assert.deepEqual(snapshot.inputs[0].input, message);
+    assert.equal(snapshot.inputs[0].hostContext, undefined);
+    const edit = { requestId: randomUUID(), expectedVersion: 1, operation: 'edit', text: '仍使用接受时的版本' };
+    await runtime.inputControl(identity, session.sessionId, first.inputId, edit);
+    await handle.settle();
+    assert.equal(preparations, 1);
+    assert.deepEqual(seen.at(-1), { acceptedVersion: 1, selected: 'lesson' });
+  } finally { await handle.close(); }
+});
+
 test('撤权切断旧原生段，移除旧工具正文并拒绝原调用 ID 的出处', async () => {
   let revoked = false;
   const source = { kind: 'work', objectId: randomUUID(), contentId: randomUUID() };

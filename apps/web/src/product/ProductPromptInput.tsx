@@ -75,14 +75,16 @@ export function ProductComposerDock({ children, atBottom = true, onBackToBottom 
 
 const effortLabels = { auto: '默认', none: '关闭', enabled: '开启', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '更高', max: '最高' } as const satisfies Record<ModelReasoningEffort, string>
 
-export function ProductPromptInput({ selection, readOnly, onModelSettings, onModelSelected, applyingModel, modelLocked = false, contextUsage, files, skills, allowFiles = true, ...input }:
+import type { DraftPlugins } from './plugins'
+
+export function ProductPromptInput({ selection, readOnly, onModelSettings, onModelSelected, applyingModel, modelLocked = false, contextUsage, files, skills, plugins, allowFiles = true, ...input }:
   Pick<PromptInputProps, 'value' | 'onChange' | 'onSend' | 'canSend' | 'autoFocus' | 'submitting' | 'inputRef' | 'textareaProps' | 'sendLabel'
     | 'busy' | 'onStop' | 'onResume' | 'resumeLabel' | 'actionDisabled' | 'pasteImages'> & {
   selection: ModelSelectionController; readOnly: boolean; onModelSettings?: () => void
   onModelSelected?: Parameters<ModelSelectionController['choose']>[1]; applyingModel?: boolean; contextUsage?: { model: { connectionId: string; version: number }; tokens: number; lowerBound: boolean }
   /** A Turn fixes its model; the next Turn adopts any later picker change. */
   modelLocked?: boolean
-  files: PromptFiles; skills?: DraftSkillsController; allowFiles?: boolean
+  files: PromptFiles; skills?: DraftSkillsController; plugins?: DraftPlugins; allowFiles?: boolean
 }) {
   const picker = useAgentModelPicker(selection)
   const [menu, setMenu] = useState<'add' | 'skills' | 'slash' | null>(null)
@@ -110,7 +112,9 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
   const query = menu === 'slash' ? (command.current?.query ?? '').toLocaleLowerCase() : ''
   const visibleSkills = (skills?.options ?? []).filter(option => !option.disabled && `${option.name} ${option.description}`.toLocaleLowerCase().includes(query))
   const enabledSkills = visibleSkills.filter(option => !option.fixed && !option.unavailable && !disabled && !skills?.loading && !skills?.error)
-  const active = enabledSkills.find(option => option.skillId === activeSkill)?.skillId ?? enabledSkills[0]?.skillId
+  const visiblePlugins = (plugins?.options ?? []).filter(({ manifest }) => `${manifest.name} ${manifest.description}`.toLocaleLowerCase().includes(query))
+  const activeIds = [...enabledSkills.map(option => option.skillId), ...(!disabled && menu === 'slash' ? visiblePlugins.map(({ manifest }) => 'plugin-' + manifest.id) : [])]
+  const active = activeIds.includes(activeSkill) ? activeSkill : activeIds[0]
   const updateCommand = (value: string, caret: number) => {
     const next = !disabled && !composing.current ? skillCommandAt(value, caret) : null
     command.current = next; setActiveSkill('')
@@ -119,6 +123,26 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
   }
   const selectedSkills = skills?.selected ?? []
   const pickSkill = (id: string) => {
+    if (id.startsWith('plugin-')) {
+      const plugin = visiblePlugins.find(({ manifest }) => id === 'plugin-' + manifest.id)?.manifest
+      const slash = command.current
+      if (!plugin || !plugins || disabled || (!slash && menu !== 'add')) return
+      const selected = plugins.selected.filter(item => item.pluginId !== plugin.id)
+      const alreadySelected = selected.length !== plugins.selected.length
+      if (menu === 'add' && alreadySelected) plugins.choose(selected)
+      else if (selected.length < 8) plugins.choose([...selected, { pluginId: plugin.id, version: plugin.version }])
+      if (slash) input.onChange(input.value.slice(0, slash.start) + input.value.slice(slash.end))
+      else if (atAnchor.current?.state === 'active' && atAnchor.current.char) {
+        const at = atAnchor.current
+        const start = at.offset > 0 && /[ \t]/u.test(input.value[at.offset - 1]!) ? at.offset - 1 : at.offset
+        input.onChange(input.value.slice(0, start) + input.value.slice(at.offset + 1))
+        at.state = 'canceled'
+        atAnchor.current = null
+      }
+      command.current = null
+      setMenu(null)
+      return
+    }
     const option = visibleSkills.find(item => item.skillId === id)
     if (!option || option.fixed || option.unavailable || disabled || skills?.loading || skills?.error || !skills) return
     const existing = selectedSkills.find(item => item.skillId === id)
@@ -327,6 +351,11 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
   const skillStatus = skills?.loading ? '正在读取技能…' : skills?.error || (!visibleSkills.length
     ? query ? '没有匹配的技能' : '还没有可用技能，可在设置中导入。' : undefined)
   const contextItems: NonNullable<PromptInputProps['contextItems']> = [
+    ...plugins?.selected.map(ref => ({
+      id: 'plugin-' + ref.pluginId, label: plugins.options.find(({ manifest }) => manifest.id === ref.pluginId)?.manifest.name ?? ref.pluginId,
+      kind: 'plugin' as const, icon: 'emoji-puzzle-piece' as const,
+      remove: disabled ? undefined : () => plugins.choose(plugins.selected.filter(item => item.pluginId !== ref.pluginId)),
+    })) ?? [],
     ...(skills?.explicit ? selectedSkills.map(skill => {
       const key = `${skill.skillId}:${skill.version}`
       const option = skills.options.find(item => item.skillId === skill.skillId && item.version === skill.version)
@@ -414,9 +443,9 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
         if (event.key === 'Escape') { event.preventDefault(); command.current = null; setMenu(null) }
         if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
           event.preventDefault()
-          if (enabledSkills.length) {
-            const index = enabledSkills.findIndex(option => option.skillId === active)
-            setActiveSkill(enabledSkills[(index + (event.key === 'ArrowDown' ? 1 : -1) + enabledSkills.length) % enabledSkills.length].skillId)
+          if (activeIds.length) {
+            const index = activeIds.indexOf(active ?? '')
+            setActiveSkill(activeIds[(index + (event.key === 'ArrowDown' ? 1 : -1) + activeIds.length) % activeIds.length]!)
           }
         }
         if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); if (active) pickSkill(active) }
@@ -424,6 +453,10 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
     additions={{ allowFiles, view: disabled ? null : menu === 'slash' ? 'skills' : menu, disabled, skills: visibleSkills.map(option => ({ id: option.skillId,
       label: option.name, description: option.unavailable || option.description, selected: option.fixed || selectedSkills.some(item => item.skillId === option.skillId && item.version === option.version),
       disabled: !!(option.fixed || option.unavailable || disabled || skills?.loading || skills?.error) })),
+      plugins: (menu === 'slash' || menu === 'add') && plugins ? visiblePlugins.map(({ manifest }) => ({
+        id: 'plugin-' + manifest.id, label: manifest.name, description: manifest.description,
+        selected: plugins.selected.some(item => item.pluginId === manifest.id), disabled,
+      })) : undefined,
       skillStatus, listId: skillListId, activeSkillId: active, onActiveSkill: setActiveSkill, isSlash: menu === 'slash',
       onView: view => {
         command.current = null

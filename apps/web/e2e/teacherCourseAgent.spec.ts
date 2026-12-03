@@ -1,11 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
 import { createHash, randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { openProductRuntime, resolveCredential } from '@xunjie/product-runtime'
+import { evidenceDirectory, evidencePath } from './evidence'
 
 const postgresBin = process.env.XUNJIE_PRODUCT_POSTGRES_BIN
 test.skip(!postgresBin, 'Requires native PostgreSQL 18.6')
@@ -74,7 +75,10 @@ test.beforeAll(async () => {
       send({}, 'tool_calls')
     }
     response.writeHead(200, { 'content-type': 'text/event-stream' })
-    if (turnText.includes('停止验证')) {
+    if (turnText.includes('插件单轮验证')) {
+      send({ role: 'assistant', content: tools.includes('plugin_skill_read') ? '本轮已装配插件技能。' : '本轮没有装配插件技能。' })
+      send({}, 'stop')
+    } else if (turnText.includes('停止验证')) {
       send({ role: 'assistant', content: '停止前已经生成。这段文字用于确认教师端能在模型尚未完成时显示已保存的正文。' })
       await Promise.race([delay(15_000, undefined, { ref: false }), new Promise(resolve => response.once('close', resolve))])
       if (response.destroyed) return
@@ -184,6 +188,8 @@ test.afterAll(async () => {
 })
 
 const composer = (page: Page) => page.getByRole('textbox', { name: '向教师 Agent 提问' })
+
+
 const send = async (page: Page, text?: string) => {
   if (text) await composer(page).fill(text)
   await page.getByRole('button', { name: '发送消息', exact: true }).click()
@@ -547,4 +553,56 @@ test('学生对话发送文本附件后只清空待发送选择，刷新和下�
   await expect(page.getByRole('button', { name: '移除附件 学生截图.png' })).toHaveCount(0)
   await picker.setInputFiles(image)
   await expect(page.getByRole('button', { name: '移除附件 学生截图.png' })).toBeVisible()
+})
+
+test('教师通过独立插件栏选用一次，并在消息中保留版本', async ({ page }) => {
+  const manifest = { schemaVersion: 1, id: 'alu-round', version: '1.0.0', name: 'ALU 单轮插件',
+    description: '仅在本次编辑使用。', scenarios: ['teacher-assistant'], skills: ['alu-notes'] }
+  const files = [
+    { path: 'plugin.json', text: JSON.stringify(manifest) },
+    { path: 'skills/alu-notes/SKILL.md', text: '---\nname: alu-notes\ndescription: ALU lecture notes.\n---\nUse evidence.' },
+  ]
+  const directory = join(roots.at(-1)!.root, 'test-plugin')
+  await mkdir(join(directory, 'skills', 'alu-notes'), { recursive: true })
+  for (const file of files) await writeFile(join(directory, file.path), file.text)
+  await page.goto(device)
+  await page.getByRole('button', { name: '设置与帮助', exact: true }).click()
+  await page.getByRole('button', { name: 'Agent 个性化', exact: true }).click()
+  const settings = page.locator('.st-section').filter({ has: page.getByRole('heading', { name: '插件', exact: true }) })
+  await expect(settings.getByText('还没有插件', { exact: true })).toBeVisible()
+  if (evidenceDirectory()) await settings.screenshot({ path: evidencePath('plugin-settings-before-install.png') })
+  await settings.getByLabel('选择插件目录').setInputFiles(directory)
+  const preview = page.getByRole('dialog', { name: manifest.name })
+  await expect(preview.getByText(manifest.description, { exact: true })).toBeVisible()
+  await preview.getByRole('button', { name: '确认安装' }).click()
+  await expect(settings.getByRole('switch', { name: `启用 ${manifest.name}` })).toBeChecked()
+  if (evidenceDirectory()) await settings.screenshot({ path: evidencePath('plugin-settings-after-install.png') })
+  await page.getByRole('button', { name: '工作台', exact: true }).click()
+  await page.getByRole('button', { name: /数字逻辑/ }).click()
+  await expect(composer(page)).toBeVisible()
+  await page.getByRole('button', { name: '切换模型', exact: true }).click()
+  await page.getByRole('menuitemradio', { name: /teacher-local-model/ }).click()
+  await page.getByRole('button', { name: '添加', exact: true }).click()
+  const additions = page.getByRole('menu', { name: '添加', exact: true })
+  await expect(additions.getByRole('group', { name: /插件/ })).toBeVisible()
+  if (evidenceDirectory()) await page.screenshot({ path: evidencePath('plugin-plus-menu.png') })
+  await additions.getByRole('menuitemcheckbox', { name: manifest.name }).click()
+  await expect(page.locator('.prompt-inline-token[data-kind="plugin"]')).toContainText(manifest.name)
+  await page.getByRole('button', { name: '添加', exact: true }).click()
+  await additions.getByRole('menuitemcheckbox', { name: manifest.name }).click()
+  await expect(page.locator('.prompt-inline-token[data-kind="plugin"]')).toHaveCount(0)
+  await composer(page).pressSequentially('/')
+  const menu = page.getByRole('listbox', { name: '选择技能或插件' })
+  await expect(menu.getByRole('group', { name: /插件/ })).toBeVisible()
+  if (evidenceDirectory()) await page.screenshot({ path: evidencePath('plugin-picker.png') })
+  await menu.getByRole('option', { name: manifest.name }).click()
+  await composer(page).pressSequentially('插件单轮验证')
+  await composer(page).press('Enter')
+  await expect(page.getByText('本轮已装配插件技能。', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('本条消息引用的插件')).toContainText('alu-round · 1.0.0')
+  if (evidenceDirectory()) await page.screenshot({ path: evidencePath('plugin-message.png') })
+  await send(page, '插件单轮验证，下一条')
+  await expect(page.getByText('本轮没有装配插件技能。', { exact: true })).toBeVisible()
+  await page.reload()
+  await expect(page.getByLabel('本条消息引用的插件')).toHaveCount(1)
 })

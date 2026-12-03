@@ -97,6 +97,7 @@ export interface ToolContext {
   ask(input: AskInput): Promise<AskOutcome>;
 }
 export interface AgentTool {
+  observe?(event: { event: 'PreToolUse' | 'PostToolUse'; tool: string; callId: string; at: string; status?: string }): void;
   definition: ModelTool;
   /** Business waits enforce their own question/task deadline, capped by the Turn hard deadline.
    * Ordinary tools (the default) additionally use the short maxCallMs RPC limit. */
@@ -110,7 +111,7 @@ export interface HistoryEntry { id: string; version: number; role: 'user' | 'ass
   turnId?: string; stepId?: string; kind?: 'message' | 'tool-result' | 'history-summary';
   attemptId?: string; nativeCallId?: string; toolName?: string; toolOutcome?: 'success' | 'error' | 'not-executed';
   readback?: boolean; feedbackCompressed?: boolean; images?: ModelImageRef[]; sources?: HistorySource[]; }
-export interface ScenarioInputEntry { inputId: string; requestId?: string; text: string; context: Facts; }
+export interface ScenarioInputEntry { inputId: string; requestId?: string; text: string; context: Facts; hostContext?: Facts; }
 export interface ScenarioInput {
   identity: SpaceIdentity; sessionId: string; turnId: string; stepId: string;
   inputIds: readonly string[]; inputs?: readonly ScenarioInputEntry[]; sessionState: Facts;
@@ -136,6 +137,8 @@ export interface AgentScenario {
   id: string; version: number;
   context(input: ScenarioInput): Promise<ScenarioContext>;
   tools(input: ScenarioInput): Promise<readonly AgentTool[]>;
+  /** Additional tools the concrete scene authorizes for declared plugin contributions. */
+  pluginTools?(input: ScenarioInput, keys: ReadonlySet<string>): Promise<readonly AgentTool[]>;
   messageImages?(input: ScenarioInput, contexts: readonly Facts[], route: MessageImageRoute): Promise<MessageImages | undefined>;
   modelFacts?(facts: Facts): Facts;
   authorizeHistory?(input: ScenarioInput, history: readonly HistoryEntry[]): Promise<HistoryEntry[]>;

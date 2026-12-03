@@ -3,7 +3,7 @@ import { StorageError, type OwnedStorage, type HostLock } from '@xunjie/storage'
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import { agentInputSchema, agentQuestionResponseSchema, agentDispatchPermitSchema, type AgentInput, type AgentInputReceipt, type AgentRuntimeSession,
   type AgentTurn, type AgentQuestionResponse, type AgentQuestionReceipt, type AgentEvent, type AgentDispatchPermit } from '@xunjie/contracts/agent-runtime';
-import { createAgentStore, type AgentStore, type AgentSessionSnapshot, type AgentSessionInput, type StoreOptions } from './store.js';
+import { createAgentStore, type AgentStore, type AgentSessionSnapshot, type AgentSessionInput, type PrepareInputContext, type StoreOptions } from './store.js';
 import { createModelAdapter, type ModelGatewaySource } from './model.js';
 import { runTurn, type LoopDependencies, type TraceTurn } from './loop.js';
 import { AgentError } from './errors.js';
@@ -24,6 +24,8 @@ export interface AgentRuntimeOptions {
   cancellationTimers?: AgentCancellationTimers;
   readOnly?: boolean;
   traceTurn?: TraceTurn;
+  /** Trusted host metadata is durable and excluded from the caller's request fingerprint. */
+  prepareInputContext?(session: AgentRuntimeSession): PrepareInputContext;
 }
 const subject = ({ environmentId, spaceId, principalId, kind }: AgentRuntimeSession['identity']) => canonicalDigest({ environmentId, spaceId, principalId, kind });
 
@@ -192,8 +194,8 @@ export function createAgentRuntime(storage: OwnedStorage, options: AgentRuntimeO
     },
     async submit(identity: AgentRuntimeSession['identity'], value: AgentInput): Promise<AgentInputReceipt> {
       const input = agentInputSchema.parse(value);
-      await authorized(identity, input.sessionId); writable();
-      const receipt = await store.submitInput(input);
+      const session = await authorized(identity, input.sessionId); writable();
+      const receipt = await store.submitInput(input, options.prepareInputContext?.(session));
       wake(receipt.sessionId);
       return receipt;
     },
@@ -239,8 +241,8 @@ export function createAgentRuntime(storage: OwnedStorage, options: AgentRuntimeO
       return store.request(sessionId, requestId);
     },
     async inputControl(identity: AgentRuntimeSession['identity'], sessionId: string, inputId: string, control: { requestId: string; expectedVersion: number; operation: 'edit' | 'remove'; text?: string; context?: Facts }) {
-      await authorized(identity, sessionId); writable();
-      const result = await store.inputControl(sessionId, inputId, control);
+      const session = await authorized(identity, sessionId); writable();
+      const result = await store.inputControl(sessionId, inputId, control, options.prepareInputContext?.(session));
       wake(sessionId);
       return result;
     },

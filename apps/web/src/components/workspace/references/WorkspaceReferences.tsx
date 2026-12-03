@@ -29,7 +29,7 @@ export interface ReferencesController {
   remove(id: string): void
   locate(reference: WorkspaceReference): void
   register(source: ReferenceSource): () => void
-  submit(): Promise<void>
+  submit(pluginRefs?: import('@xunjie/contracts/agent-plugins').PluginReference[]): Promise<boolean | void>
   busy: boolean
   notice: string
   /** False when the real business receiver is not connected yet; drafts still persist. */
@@ -256,7 +256,9 @@ function WorkspaceDraftSkills({ inputRef }: { inputRef: RefObject<HTMLTextAreaEl
     {skills.explicit && <button type="button" disabled={readOnly || !draftReady || skills.loading || !!skills.error} onClick={() => skills.choose()}>取消版本固定</button>}
   </details>
 }
-type ComposerInputProps = Pick<PromptInputProps, 'value' | 'onChange' | 'onSend' | 'canSend' | 'inputRef' | 'textareaProps' | 'sendLabel'>
+type ComposerInputProps = Pick<PromptInputProps, 'value' | 'onChange' | 'canSend' | 'inputRef' | 'textareaProps' | 'sendLabel'> & {
+  onSend: ReferencesController['submit']
+}
 
 /** The standalone conversation supplies its own input; both views use the same draft and caret. */
 export function WorkspaceReferenceComposer({ closeFocusRef, sendBlocked = false, blockedHint, blockedLabel, submitLabel, renderInput, modelPicker, supportsImages = true }: {
