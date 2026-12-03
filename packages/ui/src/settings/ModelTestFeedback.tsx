@@ -37,6 +37,7 @@ export function ModelTestFeedback({ status, title, message, suggestion, onRetry,
     <div className="st-model-test-line">
       <div className="st-model-test-result" role="status" aria-atomic="true">
         <Icon name={status === 'passed' ? 'check-circle' : status === 'running' ? 'refresh' : 'minus-circle'} tone="neutral"
+          data-motion={status === 'running' ? 'essential' : undefined}
           className={status === 'running' ? 'st-model-test-spinning' : undefined} />
         <span className="st-model-test-title">{title}</span>
         {message?.trim() && <span className="st-model-test-message">{message}</span>}

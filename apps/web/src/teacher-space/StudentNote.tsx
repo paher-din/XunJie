@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from '@xunjie/ui/feedback'
-import { Icon } from '../icons'
+import { Icon } from '@xunjie/ui/icons'
 
 export interface StudentNoteEntry {
   version: number

@@ -14,7 +14,7 @@ export function SettingsStatus({ tone = 'neutral', title, description, action, c
   return <div className={'st-status' + (className ? ' ' + className : '')} data-tone={tone}>
     <div className="st-status-copy" role={tone === 'error' ? 'alert' : 'status'}
       aria-live={tone === 'error' ? 'assertive' : 'polite'} aria-atomic="true" aria-busy={tone === 'loading' || undefined}>
-      <div className="st-status-title">{title}</div>
+      <div className="st-status-title" data-motion={tone === 'loading' ? 'essential' : undefined}>{title}</div>
       {description && <p className="st-status-description">{description}</p>}
     </div>
     {action && <div className="st-status-action">{action}</div>}

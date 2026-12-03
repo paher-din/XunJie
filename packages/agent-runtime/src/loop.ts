@@ -1,6 +1,6 @@
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import { modelContextPressurePolicy } from '@xunjie/contracts/model-connections';
-import type { AgentTurn, AgentStep, AgentToolCall, AgentNotification } from '@xunjie/contracts/agent-runtime';
+import type { AgentTurn, AgentStep, AgentToolCall, AgentNotification, AgentRuntimeSession } from '@xunjie/contracts/agent-runtime';
 import type { ModelToolResult } from '@xunjie/contracts/model-connections';
 import type { AgentStore, AgentSessionInput } from './store.js';
 import type { ModelGatewaySource } from './model.js';
@@ -16,8 +16,19 @@ import { createCitationTool } from './citations.js';
 import { ensureTurnRuntime } from './runtime-config.js';
 import { z } from 'zod';
 
+/** Identity and metadata for one Agent Turn boundary, independent of any tracing backend. */
+export interface TraceTurnInput {
+  turnId: string;
+  sessionId: string;
+  identity: AgentRuntimeSession['identity'];
+  trigger: AgentTurn['trigger'];
+  scenario: { id: string; version: number };
+}
+/** Optional host hook: wrap the whole Turn so every model call and tool step stays inside it. */
+export type TraceTurn = (input: TraceTurnInput, run: () => Promise<void>) => Promise<void>;
 export interface LoopDependencies {
   store: AgentStore; model: ModelPort; gateway: ModelGatewaySource; scenario: AgentScenario;
+  traceTurn?: TraceTurn;
   taskFacts?: TaskFactsPort | undefined;
   isActive(turnId: string): Promise<boolean>;
   signalFor(turnId: string): AbortSignal;
@@ -40,15 +51,24 @@ export async function runTurn(deps: LoopDependencies, turnId: string): Promise<v
   try {
     const sessionId = await turnSession(store, turnId);
     const session = await store.session(sessionId);
-    try {
-      await ensureTurnRuntime(store, { scenario: { id: deps.scenario.id, version: deps.scenario.version },
-        gateway: deps.gateway }, session.identity, sessionId, turnId);
-    } catch (error) {
-      // A legacy/import-only Turn may legitimately have nothing to generate. Context history
-      // still needs to be assembled; the actual model call fails explicitly with no selection.
-      if (!(error instanceof AgentError) || error.code !== 'model-not-selected') throw error;
+    const execute = async () => {
+      try {
+        await ensureTurnRuntime(store, { scenario: { id: deps.scenario.id, version: deps.scenario.version },
+          gateway: deps.gateway }, session.identity, sessionId, turnId);
+      } catch (error) {
+        // A legacy/import-only Turn may legitimately have nothing to generate. Context history
+        // still needs to be assembled; the actual model call fails explicitly with no selection.
+        if (!(error instanceof AgentError) || error.code !== 'model-not-selected') throw error;
+      }
+      await runTurnLoop(deps, turnId);
+    };
+    if (deps.traceTurn) {
+      const turn = await store.turn(sessionId, turnId);
+      await deps.traceTurn({ turnId, sessionId, identity: session.identity, trigger: turn.trigger,
+        scenario: { id: deps.scenario.id, version: deps.scenario.version } }, execute);
+    } else {
+      await execute();
     }
-    await runTurnLoop(deps, turnId);
   } catch (error) {
     if (error instanceof AgentError && error.code === 'cancelled') return;
     const sessionId = await turnSession(store, turnId).catch(() => null);

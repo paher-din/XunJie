@@ -20,7 +20,7 @@
 
 [#159](https://github.com/paher-din/XunJie/issues/159) 将默认 Web 和独立产品包接到同一个 [LearningApp](../../apps/web/src/product/LearningApp.tsx)。外壳、首页课程与任务卡、中心工具区、Monaco、文件标签和选区组件复用既有产品实现；业务状态只从新公开契约与[可靠工作区](../../apps/web/src/reliable-workspace/README.md)消费。
 
-后续 WP 的接入位置、临时旧消费方及移除责任统一见 [Web 入口表](../../apps/web/README.md#正式产品入口与后续-wp)。WP03 扩展当前中心工具与结果，Agent 会话在当前问题／引用面板通过 v2 原 owner 接收固定输入，WP12 扩展当前活动交付；均随能力完成真实接线与旧路径清理。`runtime/` 是装配与辅助诊断，`dev:prep` 是隔离 UI 参考，二者都不是另建正式学习页的入口。基线、映射和真实截图见 UI 整合交付。
+后续 WP 的接入位置、临时旧消费方及移除责任统一见 [Web 入口表](../../apps/web/README.md#正式产品入口与后续-wp)。WP03 扩展当前中心工具与结果，Agent 会话在当前问题／引用面板通过 v2 原 owner 接收固定输入，WP12 扩展当前活动交付；均随能力完成真实接线与旧路径清理。`runtime/` 是装配与辅助诊断，`dev:prep` 是浏览器回归测试夹具，二者都不是另建正式学习页的入口。基线、映射和真实截图见 UI 整合交付。
 
 ## 安装、构建与测试
 
@@ -59,7 +59,7 @@ npm run verify -- --group tests --jobs 4
 
 不传分组仍运行完整门禁，`tests` 包含全部本地测试；构建准备完成后，unit/server/tools 测试交错排队，共用 1–4 个 worker，各组先启动耗时较长的文件。server 使用上述权重，其他任务使用[本地实测权重](../../scripts/test-task-weights.json)，未知文件仍自动发现并执行。未显式指定分片时，Vitest 按 worker 数拆成独立分片，每片只占一个 worker。权重只影响启动顺序，不缓存或筛掉测试。恢复工作树使用独立输出，contracts 在 staging 中实际编译，字节一致时保留现有 dist，因此六个生命周期文件可与其他独立测试并行。有界协议时序测试 `packages/product-runtime/test/connections.test.ts` 及未知 workspace 的 npm 测试回退仍在最后阶段逐个独占执行；协议时序断言和期限保持不变。单文件内部仍串行；分片不改变 local/external 分类。`cloud-release` 的手动入口同样先运行完整验证；`publish=false` 只装配并上传产物证据，不创建 Release 或清理旧发布。
 
-根类型检查、构建和测试按 workspace 依赖准备公共包与产物，同一输入复用已核对的构建；产品运行和存储测试仍从公开 package 消费。保留 Web 的 TypeScript 5.9 与 server 的 TypeScript 7，各 workspace 使用自己的编译器和配置。页面开发使用 `npm run dev:prep -w @xunjie/web`（合成数据）或 `npm run dev -w @xunjie/web`；构建后 `npm start -w @xunjie/server` 启动后端，真实课程仍需相应宿主配置。
+根类型检查、构建和测试按 workspace 依赖准备公共包与产物，同一输入复用已核对的构建；产品运行和存储测试仍从公开 package 消费。保留 Web 的 TypeScript 5.9 与 server 的 TypeScript 7，各 workspace 使用自己的编译器和配置。页面开发使用 `npm run dev:prep -w @xunjie/web`（合成数据）或 `npm run dev -w @xunjie/web`；正式产品界面改 `npm run dev:product`（当前 checkout 前端 + 同源真实 API），`dev:prep` 仅作浏览器回归夹具；构建后 `npm start -w @xunjie/server` 启动后端，真实课程仍需相应宿主配置。
 
 [scripts/build-server.mjs](../../scripts/build-server.mjs)先清空 `apps/server/dist`，再按[生产配置](../../apps/server/tsconfig.build.json)编译，并检查实际输出；发现测试、fixtures、support 或验收宿主等测试专用文件即失败。仅在 tsconfig 中排除文件不足以阻止 import 把它们带回产物。发布清单与依赖仍须核对，现行云端打包入口是 [build-runtime-artifact.mjs](../../tools/i0-cloud/build-runtime-artifact.mjs)。
 

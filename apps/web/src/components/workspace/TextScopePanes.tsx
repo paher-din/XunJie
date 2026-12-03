@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { IconText } from '../../icons'
+import { IconText } from '@xunjie/ui/icons'
 import { TextScopeBodyPane as Body, TextScopeRunCluster as Run, PrepTaskInfo as Info, ReadyTaskInfo as Ready,
   InitUnavailable as Unavailable, type WorkspaceInitDisplay, type TextScopeModeDisplay } from '@xunjie/ui/workspace'
 import type { WorkspaceInit } from '../../workspace/init'

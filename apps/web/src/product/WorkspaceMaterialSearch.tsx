@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button } from '@xunjie/ui/foundation'
 import { materialSearchResultSchema, type MaterialSearchMatch, type MaterialSearchResult } from '@xunjie/contracts/personal-materials'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
-import { Icon } from '../icons'
+import { Icon } from '@xunjie/ui/icons'
 import { learningRequest } from './learningTransport'
 
 type LocationResult = { ok: true } | { ok: false; reason: string }

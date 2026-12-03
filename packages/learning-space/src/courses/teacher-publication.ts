@@ -65,6 +65,10 @@ const latestPublication = `SELECT p.* FROM teacher_course_publications p
 export const publicationVisibilityJoin = `LEFT JOIN LATERAL (${latestPublication}) current_publication ON true`;
 export const publicationCatalogVisibility =
   `(current_publication.release_id IS NULL OR (r.release_id=current_publication.release_id AND ${eligible('current_publication', '$2')}))`;
+export const publicationReadability = `(
+  (current_publication.release_id IS NULL OR ${eligible('current_publication', '$2')})
+  AND (original.release_id IS NULL OR ${eligible('original', '$2')})
+)`;
 
 export function createTeacherPublications(storage: OwnedStorage) {
   async function setRoster(value: unknown) {
@@ -135,12 +139,15 @@ export function createTeacherPublications(storage: OwnedStorage) {
     return new Map(rows.map(row => [String(row.id), String(row.name)]));
   }
 
+  async function publishedReleaseIds(identity: SpaceIdentity, courseId: string) {
+    const { rows } = await storage.read('SELECT release_id FROM teacher_course_publications WHERE course_id=$1 AND teacher_id=$2',
+      [courseId, identity.principalId]);
+    return rows.map(row => String(row.release_id));
+  }
+
   async function allows(principalId: string, releaseId: string, tx?: OwnedTransaction) {
     const query = tx ? tx.query.bind(tx) : storage.read.bind(storage);
-    const { rows: [row] } = await query(`SELECT (
-      (current_publication.release_id IS NULL OR ${eligible('current_publication', '$2')})
-      AND (original.release_id IS NULL OR ${eligible('original', '$2')})
-    ) AS allowed FROM course_releases r JOIN course_tasks t USING(task_id)
+    const { rows: [row] } = await query(`SELECT ${publicationReadability} AS allowed FROM course_releases r JOIN course_tasks t USING(task_id)
       ${publicationVisibilityJoin}
       LEFT JOIN teacher_course_publications original ON original.release_id=r.release_id
       WHERE r.release_id=$1`, [releaseId, principalId]);
@@ -189,5 +196,5 @@ export function createTeacherPublications(storage: OwnedStorage) {
     return { notices: rows };
   }
 
-  return { teaches, roster, settings, names, assertAudience, allows, latestEligibleRelease, notices, setRoster };
+  return { teaches, roster, settings, names, publishedReleaseIds, assertAudience, allows, latestEligibleRelease, notices, setRoster };
 }

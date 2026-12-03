@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type InputHTMLAttributes } from 'react'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { teachingSkillDisableSchema, teachingSkillCatalogEntrySchema, teachingSkillDocumentSchema, teachingSkillRemoveSchema, teachingSkillImportSchema, teachingSkillLimits } from '@xunjie/contracts/agent-skills'
-import { Section, SettingsActionMenu, SettingsEmptyState, SettingsStatus, SkillListItem, SkillDocumentDialog, SkillImportFeedback } from '@xunjie/ui/settings'
+import { Section, SettingsActionMenu, SettingsStatus, SkillListItem, SkillDocumentDialog, SkillImportFeedback } from '@xunjie/ui/settings'
+import { EmptyState } from '@xunjie/ui/empty'
 import { ConfirmationDialog } from '@xunjie/ui/foundation'
 import { Icon } from '@xunjie/ui/icons'
 import { toast, useToastFeedback } from '@xunjie/ui/feedback'
@@ -65,7 +66,7 @@ function SkillsSettingsBody({ identity, spaceKey, namespace, readOnly = false, a
   useEffect(() => {
     const count = catalog.data?.skills.length
     if (active && count === 0 && previousSkillCount.current > 0 && document.activeElement === document.body)
-      rootElement.current?.querySelector<HTMLButtonElement>('.st-empty .st-action-menu-trigger')?.focus()
+      rootElement.current?.querySelector<HTMLButtonElement>('.xj-empty .st-action-menu-trigger')?.focus()
     if (count !== undefined) previousSkillCount.current = count
   }, [active, catalog.data?.skills.length])
   useEffect(() => {
@@ -347,13 +348,15 @@ function SkillsSettingsBody({ identity, spaceKey, namespace, readOnly = false, a
         {...(!localImportProgress.uncertain ? { onChooseFolder: chooseLocalFolder, onDismiss: () => {
           localImportBatch.current = null; setLocalImportProgress(null); toast.dismiss(feedbackId)
         } } : {})} />}
-      {catalog.data?.skills.length === 0 && <SettingsEmptyState icon={<Icon name="skill" size={24} />} title="还没有技能">
-        {!readOnly && importMenu(true)}
-      </SettingsEmptyState>}
-      {catalog.data && catalog.data.skills.length > 0 && !visibleSkills.length && <SettingsEmptyState
-        icon={<Icon name="minimalistic-magnifier" size={24} />} title="没有找到匹配的技能">
-        <button type="button" className="outline" onClick={() => { setSearch(''); searchInput.current?.focus() }}>清除搜索</button>
-      </SettingsEmptyState>}
+      {catalog.data?.skills.length === 0 && <EmptyState icon={<Icon name="skill" size={24} />}
+        title="还没有技能"
+        description="导入的技能会进你的个人库，对话输入框里可以选用。"
+        actions={!readOnly ? importMenu(true) : undefined} />}
+      {catalog.data && catalog.data.skills.length > 0 && !visibleSkills.length && <EmptyState
+        icon={<Icon name="minimalistic-magnifier" size={24} />}
+        title={search.trim() ? `没有匹配「${search.trim()}」的技能` : '没有匹配的技能'}
+        description="搜索匹配名称、简介和来源；清空搜索能看到全部技能。"
+        actions={<button type="button" className="outline" onClick={() => { setSearch(''); searchInput.current?.focus() }}>清除搜索</button>} />}
       {visibleSkills.length > 0 && <div className="skill-list">{visibleSkills.map(skill => <SkillListItem key={`${skill.origin}:${skill.skillId}`}
         name={skill.name} description={skill.description} source={skillSourceLabel(skill)} sourceIcon={skillSourceIcon(skill)} checked={skill.origin === 'course' ? skill.selected : choices[skill.skillId] ?? !skill.disabled}
         disabled={disabled} readOnly={readOnly || skill.origin === 'course'}
@@ -369,7 +372,7 @@ function SkillsSettingsBody({ identity, spaceKey, namespace, readOnly = false, a
           <button type="button" className="outline skill-update-button" aria-busy={updateBusy || undefined}
             disabled={readOnly || busy || documentRead.loading || !!localImportProgress?.uncertain || !!pending && !pendingUpdate}
             onClick={() => pendingUpdate ? retry(pendingUpdate) : updateSkill(opened)}>
-            <Icon name="restart" variant="linear" tone="neutral" size={16} className={updateBusy ? 'skill-update-spinning' : undefined} />
+            <Icon name="restart" variant="linear" tone="neutral" size={16} data-motion={updateBusy ? 'essential' : undefined} className={updateBusy ? 'skill-update-spinning' : undefined} />
             {updateBusy ? '正在更新…' : pendingUpdate || updateMessage && fromGithub(opened.source) ? '重试更新'
               : updateMessage ? '重新选择文件夹' : '更新技能'}
           </button>

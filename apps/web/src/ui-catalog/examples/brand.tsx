@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CompanionButton, MascotSvg, SproutMascot, XunjieLogo, type SproutMotion, type SproutTool } from '@xunjie/ui/brand'
+import { CompanionButton, MascotSvg, SproutMascot, XunjieLogo, XunjieWordmark, type SproutMotion, type SproutTool } from '@xunjie/ui/brand'
 import { Button } from '@xunjie/ui/foundation'
 import type { CatalogEntry } from '../types'
 
@@ -7,6 +7,10 @@ function LogoFormats() {
   return <div className="demo-logo-grid"><div><XunjieLogo format="mark" label="循阶标记" /><span>mark</span></div>
     <div><XunjieLogo format="horizontal" label="循阶横排标志" /><span>horizontal</span></div>
     <div><XunjieLogo format="stacked" label="循阶竖排标志" /><span>stacked</span></div></div>
+}
+function WordmarkSamples() {
+  return <div className="demo-logo-grid"><div><XunjieWordmark label="循阶字标" /><span>wordmark</span></div>
+    <div className="demo-inverse"><XunjieWordmark label="反白循阶字标" style={{ color: 'var(--on-primary)' }} /><span>reverse</span></div></div>
 }
 function LogoTones() {
   return <div className="demo-logo-grid"><div><XunjieLogo format="horizontal" tone="color" label="彩色循阶标志" /><span>color</span></div>
@@ -39,6 +43,9 @@ const source = 'apps/web/src/ui-catalog/examples/brand.tsx'
 export const brandEntries: CatalogEntry[] = [
   { id: 'xunjie-logo', name: 'XunjieLogo', description: '正式循阶标志及排版形式。', importPath: '@xunjie/ui/brand', source: 'packages/ui/src/brand/XunjieLogo.tsx', exampleSource: source, props: ['format?: mark | horizontal | stacked', 'tone?: color | mono | reverse', 'label? 与原生 SVG 属性'], dependencies: ['包内正式标志主文件'], states: [
     { id: 'formats', name: '标记 / 横排 / 竖排', component: LogoFormats }, { id: 'tones', name: '彩色 / 单色 / 反白', component: LogoTones },
+  ] },
+  { id: 'xunjie-wordmark', name: 'XunjieWordmark', description: '独立「循阶」字标，用于需要在字标下加副标题的组合。', importPath: '@xunjie/ui/brand', source: 'packages/ui/src/brand/XunjieLogo.tsx', exampleSource: source, props: ['label? 与原生 SVG 属性'], dependencies: ['品牌母版字形路径'], states: [
+    { id: 'formats', name: '常规 / 反白', component: WordmarkSamples },
   ] },
   { id: 'sprout-mascot', name: 'SproutMascot', description: '角色形象、道具与动作。', importPath: '@xunjie/ui/brand', source: 'packages/ui/src/brand/SproutMascot.tsx', exampleSource: source, props: ['expression?, tool?, motion?', 'label?, className?, replay?', 'previewTime?, speed?, paused?'], dependencies: ['包内角色素材和动画；资源由打包器解析'], states: [
     { id: 'tools', name: '全部道具', component: SproutTools }, { id: 'motions', name: '动作', component: SproutMotions },

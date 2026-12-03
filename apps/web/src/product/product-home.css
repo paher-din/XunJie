@@ -78,3 +78,9 @@
   color: var(--ink);
   font: inherit;
 }
+.product-home-course-snapshot {
+  margin: -4px 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}

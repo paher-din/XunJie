@@ -1,7 +1,8 @@
-import { useRef, type ReactNode } from 'react'
+import { useCallback, useRef, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Button } from './Button'
 import { DestructiveButton } from './DestructiveButton'
+import { anchorDialogToTrigger } from './dialogOrigin'
 import './confirmation-dialog.css'
 
 export interface ConfirmationDialogProps {
@@ -23,10 +24,14 @@ export function ConfirmationDialog({ open, title, description, confirmLabel, bus
   onClose, onConfirm, onReturnFocus }: ConfirmationDialogProps) {
   const cancel = useRef<HTMLButtonElement>(null)
   const previousFocus = useRef<HTMLElement | null>(null)
+  // Radix 在弹窗挂载的下一拍才交出节点；回调 ref 在节点插入时、首帧之前量触发控件。
+  const attachDialog = useCallback((node: HTMLDivElement | null) => {
+    if (node && open) anchorDialogToTrigger(node)
+  }, [open])
   return <Dialog.Root open={open} onOpenChange={next => { if (!next && !busy) onClose() }}>
     <Dialog.Portal>
       <Dialog.Overlay className="xj-confirm-overlay" />
-      <Dialog.Content className="xj-confirm-dialog" aria-busy={busy || undefined}
+      <Dialog.Content ref={attachDialog} className="xj-confirm-dialog" aria-busy={busy || undefined}
         onOpenAutoFocus={event => {
           previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
           event.preventDefault(); cancel.current?.focus()

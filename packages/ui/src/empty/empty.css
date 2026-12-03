@@ -1,0 +1,55 @@
+/* 空态：线稿 + 标题 + 一句说明 + 至多两个出口。四档尺寸共用一套排版。 */
+.xj-art { display: block; margin: 0 auto; max-width: 100%; }
+.xj-art svg { display: block; width: 100%; height: auto; }
+
+.xj-art-frame,
+.xj-art-ln,
+.xj-art-detail,
+.xj-art-ink,
+.xj-art-tube-out,
+.xj-art-tube-in { fill: none; stroke: var(--art-line); stroke-width: 1.2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.xj-art-detail { stroke-width: .9; }
+.xj-art-ink { stroke: var(--art-ink); stroke-width: 1.45; }
+.xj-art-face { fill: var(--art-face); stroke: var(--art-line); stroke-width: 1.2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.xj-art-side { fill: var(--art-side); stroke: var(--art-line); stroke-width: 1.2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.xj-art-sunk { fill: var(--art-sunk); stroke: var(--art-line); stroke-width: 1.2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.xj-art-detail-face { fill: var(--art-side); stroke: var(--art-line); stroke-width: 1; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.xj-art-side-fill { fill: var(--art-side); stroke: none; }
+.xj-art-tube-out { stroke-width: 4.6; }
+.xj-art-tube-in { stroke: var(--art-face); stroke-width: 2.6; }
+
+.xj-empty { display: flex; min-width: 0; flex-direction: column; align-items: center; color: var(--muted); text-align: center; }
+.xj-empty--page { width: 100%; padding: 4px 0; }
+.xj-empty--page .xj-art { margin-bottom: 2px; }
+.xj-empty-copy { display: flex; max-width: 34em; flex-direction: column; gap: 8px; }
+.xj-empty--page h2, .xj-empty--page h3, .xj-empty--page h4 { margin: 6px 0 0; color: var(--ink); font-size: 20px; font-weight: 600; letter-spacing: -.01em; line-height: 1.35; text-wrap: balance; }
+.xj-empty p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.7; text-wrap: pretty; }
+
+.xj-empty-tile { display: grid; width: 48px; height: 48px; margin-bottom: 8px; place-items: center; border-radius: 12px; background: var(--chip-bg); color: var(--muted); }
+.xj-empty.is-danger .xj-empty-tile { color: var(--danger); }
+
+.xj-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 17px; }
+
+.xj-empty--card { gap: 0; }
+.xj-empty--card .xj-empty-tile { width: 48px; height: 48px; }
+.xj-empty--card .xj-empty-copy { gap: 4px; }
+.xj-empty--card h3, .xj-empty--card h4 { margin: 6px 0 0; color: var(--ink); font-size: 15px; font-weight: 600; letter-spacing: -.005em; text-wrap: balance; }
+.xj-empty--card p { font-size: 12px; line-height: 1.6; text-wrap: balance; }
+.xj-empty--card .xj-empty-actions { margin-top: 12px; }
+
+.xj-empty--row { flex-direction: row; align-items: center; gap: 8px; min-height: 40px; width: 100%; font-size: 13px; line-height: 1.6; text-align: left; }
+.xj-empty--row .xj-empty-icon { display: inline-flex; flex: none; color: var(--faint); }
+.xj-empty--row.is-danger .xj-empty-icon { color: var(--danger); }
+.xj-empty--row .xj-empty-text { display: flex; min-width: 0; flex: 1; flex-direction: column; }
+.xj-empty--row .xj-empty-text small { color: var(--faint); font-size: 12px; }
+.xj-empty--row .xj-empty-row-actions { display: inline-flex; flex: none; align-items: center; gap: 8px; margin-left: auto; }
+
+.xj-empty--menu { padding: 16px 12px; }
+.xj-empty--menu b { display: block; font-size: 13px; font-weight: 500; color: var(--ink-soft); }
+.xj-empty--menu span { display: block; margin-top: 4px; font-size: 11.5px; line-height: 1.6; color: var(--muted); }
+.xj-empty--menu .xj-empty-actions { margin-top: 10px; }
+
+@media (max-width: 640px) {
+  .xj-empty--page h2, .xj-empty--page h3 { font-size: 18px; }
+  .xj-empty--page .xj-art { width: 150px !important; }
+}

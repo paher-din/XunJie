@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Icon, type IconName } from '../icons'
+import { fileIconName, Icon, type IconName } from '../icons'
 
 export type PromptAttachmentKind =
   | 'image'
@@ -31,8 +31,8 @@ export interface PromptAttachment {
 export type TileRect = { left: number; top: number; width: number; height: number }
 
 const KIND_ICONS: Record<PromptAttachmentKind, IconName> = {
-  document: 'file-text', spreadsheet: 'file-spreadsheet', presentation: 'file-presentation',
-  code: 'file-code', video: 'file-video-camera', image: 'file-image',
+  document: 'file-text', spreadsheet: 'file-sheet', presentation: 'file-slides',
+  code: 'file-code', video: 'file-video', image: 'file-image',
 }
 
 /** 文件引用标签与附件瓦片共用同一套类型图标。 */
@@ -58,7 +58,8 @@ export function AttachmentTile({
   const pending = !!attachment.pending && !failed && progress === undefined
   const uploading = !failed && (progress !== undefined || pending)
   const src = attachment.kind === 'image' && !imageFailed ? attachment.src : undefined
-  const icon = KIND_ICONS[attachment.kind]
+  const namedIcon = fileIconName(attachment.name)
+  const icon = namedIcon === 'file-unknown' ? KIND_ICONS[attachment.kind] : namedIcon
   // pathLength=100：dash 数值即百分比。未知进度用短弧旋转；失败时整圈转为危险色。
   const dash = failed ? 100 : pending ? 24 : progress ?? 0
   const label = failed ? '!' : uploading && progress !== undefined ? `${Math.round(progress)}%` : ''
@@ -100,7 +101,7 @@ export function AttachmentTile({
       {(uploading || failed) && (
         <span className="pt-progress" role="progressbar" aria-label={failed ? `${attachment.name} 上传失败` : `${attachment.name} 上传进度`}
           aria-valuemin={0} aria-valuemax={100} {...(uploading && progress !== undefined ? { 'aria-valuenow': Math.round(progress) } : {})}>
-          <svg className="pt-progress-svg" viewBox="0 0 32 32" aria-hidden="true">
+          <svg className="pt-progress-svg" data-motion="essential" viewBox="0 0 32 32" aria-hidden="true">
             <circle className="pt-progress-track" cx="16" cy="16" r="13" />
             <circle className="pt-progress-arc" cx="16" cy="16" r="13" transform="rotate(-90 16 16)"
               pathLength={100} strokeDasharray={`${dash} 100`} />

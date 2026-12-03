@@ -295,7 +295,7 @@ const ToolRecord = memo(function ToolRecord({ record, onLocate }: { record: Teac
     if (!onLocate) return
     setLocating(true)
     try {
-      const result = await onLocate(record, matchIndex)
+      const result = await (matchIndex === undefined ? onLocate(record) : onLocate(record, matchIndex))
       if (!result.ok) toast.error(result.reason)
     } catch { toast.error('暂时找不到原始内容，已有答复仍会保留。') }
     finally { setLocating(false) }

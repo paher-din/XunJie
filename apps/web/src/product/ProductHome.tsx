@@ -4,6 +4,8 @@ import type { Course } from '@xunjie/contracts/courses'
 import { DASHBOARD_WIDGETS, DashboardSection, defaultDashboardLayout, type DashboardLayout } from '@xunjie/ui/dashboard'
 import { demoDashboard, demoTasks } from '../bridge/mockData'
 import { ContinueTaskCard, CourseBreadcrumb, CourseTiles, HomeCourseRegion, HomeIntro, HomeSectionHeading, HomeStatus } from '@xunjie/ui/home'
+import { EmptyState } from '@xunjie/ui/empty'
+import { Icon } from '@xunjie/ui/icons'
 import { useHomeCourseNavigation } from '../lib/homeCourseNavigation'
 import { SchoolCourseTasks, schoolActivityEntries, type CourseTaskSelection } from './SchoolCourseTasks'
 import type { SchoolNotice } from './SchoolNotifications'
@@ -27,12 +29,12 @@ export interface ProductHomeProps {
   onActivityStatus?: (activity: LearningActivity, sourceKey: string) => Promise<void>
   onOpenCourse: (id: string | null) => void
   onOpenTask: (selection: CourseTaskSelection) => void
-  readTaskSubmission: (activity: LearningActivity, signal: AbortSignal) => Promise<boolean>
   onStartConversation: () => void
   onRefresh: () => void
   /** A failed read; null data without an error is still loading. */
   personalError?: string | null
   courseError?: string | null
+  courseSnapshotAt?: string
   onConnectSchool?: () => void
   /** 开发与演示环境使用演示统计；正式构建保持空态，避免展示虚构学习事实。 */
   demoStatistics?: boolean
@@ -54,8 +56,8 @@ function readLayout(key: string): DashboardLayout {
 
 export function ProductHome({ projectTitles = {}, accountName, personalActivities: personalData, schoolActivities: schoolData, courses, selectedCourseId = null,
   personalKey, schoolKey, initialCategory = schoolKey ? 'school' : 'personal', dashboardKey,
-  busy, onOpenActivity, onActivityStatus, onOpenCourse, onOpenTask, readTaskSubmission, onStartConversation, onRefresh,
-  personalError, courseError, onConnectSchool, notifications, schoolNotices, demoStatistics = false }: ProductHomeProps) {
+  busy, onOpenActivity, onActivityStatus, onOpenCourse, onOpenTask, onStartConversation, onRefresh,
+  personalError, courseError, courseSnapshotAt, onConnectSchool, notifications, schoolNotices, demoStatistics = false }: ProductHomeProps) {
   const [categoryFilter, setCategory] = useState(initialCategory)
   const category = selectedCourseId ? 'school' : categoryFilter
   const [layout, setLayout] = useState(() => readLayout(dashboardKey))
@@ -99,12 +101,17 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
         description={recent.goal && recent.goal !== (projectTitles[recent.activityId] || activityTitle(recent)) ? recent.goal : undefined}
         meta="最近创建的进行中活动" metaClassName="db-side" action="继续学习"
         onOpen={() => onOpenActivity(recent.activityId, sourceKey!)} /> : <div className="product-home-continue-empty">
-          <p>{currentActivities === null ? '学习活动尚未加载' : '从一个问题开始学习'}</p>
-          <button type="button" className="outline" disabled={busy} onClick={onStartConversation}>开始对话</button>
+          {currentActivities === null
+            ? <EmptyState scale="card" headingLevel={3} title="学习活动尚未加载" description="连上学校或打开本机空间后，这里会显示最近一次学习。" />
+            : <EmptyState scale="card" headingLevel={3} title="没有进行中的学习" description="打开任务或学习项目后，最近一次进行中的学习会显示在这里。"
+              actions={<button type="button" className="outline" disabled={busy} onClick={onStartConversation}>开始对话</button>} />}
         </div>} />
     <HomeCourseRegion selected={!!selectedCourseId} regionRef={navigation.regionRef}>
       <HomeSectionHeading title={selectedCourseId ? '课程与任务' : '我的课程'} count={error ? '' : count} headingRef={navigation.headingRef}
         refresh={selectedCourseId ? undefined : { disabled: busy, onRefresh }} />
+      {courseSnapshotAt && <p className="product-home-course-snapshot">
+        本机资料 · 上次同步 {new Date(courseSnapshotAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+      </p>}
       {selectedCourseId ? <CourseBreadcrumb title={selectedCourse?.name ?? '课程'} onBack={keyboard => navigation.setCourse(null, keyboard)} />
         : <div className="product-home-categories" role="group" aria-label="课程分类">
         <button type="button" className={category === 'school' ? 'active' : ''} aria-pressed={category === 'school'} onClick={() => setCategory('school')}>学校</button>
@@ -112,19 +119,28 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
       </div>}
       {!sourceKey ? <div className="empty product-home-empty">{category === 'school' ? '尚未绑定学校，绑定后可在这里查看课程。' : '请在本机客户端开始个人学习。'}
         {category === 'school' && onConnectSchool && <button type="button" className="outline" disabled={busy} onClick={onConnectSchool}>连接学校</button>}</div>
-        : error ? <HomeStatus kind="error" message={error} retry={{ disabled: busy, onRetry: onRefresh }} />
+        : error ? <EmptyState tone="danger" role="alert" headingLevel={3} icon={<Icon name="danger-triangle" size={24} />}
+          title={category === 'school' ? '学校课程没有加载出来' : '个人学习记录没有加载出来'}
+          description={category === 'school' ? '读取课程目录时出错了；重试会再读一次。' : '读取个人学习记录时出错了；重试会再读一次。'}
+          actions={<button type="button" className="outline" disabled={busy} onClick={onRefresh}>重试</button>} />
         : category === 'school' ? courses === null ? <HomeStatus kind="loading" message="学校课程" />
           : selectedCourseId ? selectedCourse ? <SchoolCourseTasks key={selectedCourse.courseId} course={selectedCourse} activities={schoolActivities}
-              busy={busy} readSubmission={readTaskSubmission} onOpen={onOpenTask} notices={schoolNotices}
+              busy={busy} onOpen={onOpenTask} notices={schoolNotices}
               onOpenActivity={id => onOpenActivity(id, sourceKey, selectedCourse.courseId)}
-              onStatus={onActivityStatus && (activity => onActivityStatus(activity, sourceKey))} /> : <HomeStatus kind="empty" message="无法找到这门课程。" />
-          : courses.length === 0 ? <HomeStatus kind="empty" message="暂无学校课程。" />
+              onStatus={onActivityStatus && (activity => onActivityStatus(activity, sourceKey))} /> : <EmptyState art="locked" headingLevel={3}
+              title="这门课程打不开" description="这门课不在你的课程列表里，可能已被撤下或收回资格。"
+              actions={<button type="button" className="outline" onClick={() => onOpenCourse(null)}>返回课程列表</button>} />
+          : courses.length === 0 ? <EmptyState art="courses" headingLevel={3}
+            title="还没有课程" description="学校还没有给你开通课程。开通后会出现在这里。"
+            actions={<button type="button" className="outline" onClick={() => setCategory('personal')}>去看个人学习</button>} />
             : <CourseTiles courses={courses.map(course => course.courseId)} toneOf={id => coursesById.get(id)!.index}
               titleOf={id => coursesById.get(id)!.course.name}
               summaryOf={id => `${coursesById.get(id)!.course.tasks.length} 个任务`}
               onOpen={navigation.setCourse} />
           : personalActivities === null ? <HomeStatus kind="loading" message="学习活动" />
-            : personalActivities.length === 0 ? <div className="empty product-home-empty">暂无自主学习活动。<button type="button" className="outline" disabled={busy} onClick={onStartConversation}>开始对话</button></div>
+            : personalActivities.length === 0 ? <EmptyState headingLevel={3} icon={<Icon name="chat-round-dots" size={24} />}
+              title="还没有个人学习活动" description="个人学习不依附课程；在对话里建好学习项目后会收在这里。"
+              actions={<button type="button" className="outline" disabled={busy} onClick={onStartConversation}>开始对话</button>} />
               : <CourseTiles courses={personalActivities.map(activity => activity.activityId)} idKind="activity"
                 toneOf={id => activitiesById.get(id)!.index}
                 titleOf={id => projectTitles[id] || activityTitle(activitiesById.get(id)!.activity)}

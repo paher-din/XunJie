@@ -40,11 +40,12 @@ try {
   const { createProductRuntimeHost } = await import(pathToFileURL(join(runtimeOutput, 'host.js')).href);
   const { createProductLearningApplication } = await import(pathToFileURL(join(runtimeOutput, 'learning-entry.js')).href);
   frontend = await createProductDevFrontend({ webRoot: join(repository, 'apps/web'),
-    cacheDir: join(cache, 'vite-product-dev') });
+    checkoutRoot: repository, cacheDir: join(cache, 'vite-product-dev') });
   host = await createProductRuntimeHost({ root, createApplication: createProductLearningApplication, frontend });
   const status = await host.status();
   assertProductDevelopmentServices(status);
   console.log(`Product development: ${status.endpoint} (${status.state})`);
+  console.log(`Product development frontend: ${frontend.root} (${join(repository, 'apps/web')})`);
 } catch (error) {
   await host?.stop().catch(() => {});
   await frontend?.close().catch(() => {});

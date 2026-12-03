@@ -1,6 +1,7 @@
 import { StorageError, type OwnedStorage } from '@xunjie/storage';
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import { createAgentRuntime, type AgentRuntimeOptions, type AgentScenario, type ModelGatewaySource, type TaskFactsPort, type TaskCancellationPort } from '@xunjie/agent-runtime';
+import { modelSessionIdentity, readModelTracingSettings, traceChainRun } from '@xunjie/model-gateway';
 import type { AgentSession } from '@xunjie/contracts/agent-sessions';
 import type { AgentSessionPort } from '@xunjie/contracts/agent-service';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
@@ -38,8 +39,22 @@ export function createSessionRuntimeHost(options: SessionRuntimeHostOptions) {
     if (dispatch && session.archived) throw new StorageError('conflict');
     return session;
   }
+  const traceTurn: NonNullable<AgentRuntimeOptions['traceTurn']> | undefined = readModelTracingSettings().enabled
+    ? async (input, run) => {
+        await traceChainRun('xunjie.turn', {
+          'turn.id': input.turnId,
+          'session.id': modelSessionIdentity(input.identity, input.sessionId),
+          'xunjie.session.id': input.sessionId,
+          'xunjie.scenario': input.scenario.id,
+          'xunjie.scenario.version': input.scenario.version,
+          'turn.trigger': input.trigger,
+        }, run);
+      }
+    : undefined;
   const runtime = createAgentRuntime(options.storage, { authorize: options.authorize, scenario: options.scenario,
-    gateway: options.gateway, budgetForSession: options.budgetForSession, ...(options.taskFacts ? { taskFacts: options.taskFacts } : {}),
+    gateway: options.gateway, budgetForSession: options.budgetForSession,
+    ...(traceTurn ? { traceTurn } : {}),
+    ...(options.taskFacts ? { taskFacts: options.taskFacts } : {}),
     ...(options.taskCancellation ? { taskCancellation: options.taskCancellation } : {}),
     ...(options.readOnly ? { readOnly: options.readOnly } : {}) });
   const projection = createAgentConversationProjection(runtime);

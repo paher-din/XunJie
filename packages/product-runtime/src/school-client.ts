@@ -10,6 +10,7 @@ import { spaceIdentitySchema, learningTargetSchema, schoolAccountSchema } from '
 import { activitySchema, courseActivityResultSchema, conversationArchiveStateSchema, conversationHistoryStateSchema, conversationHistoryUpdateSchema,
   conversationArchiveSetSchema, conversationArchiveImportSchema } from '@xunjie/contracts/learning-data';
 import { courseCatalogSchema, courseMaterialContentSchema, courseMaterialPartSchema, courseReleaseSchema } from '@xunjie/contracts/courses';
+import { courseCatalogTag } from './learning-http/course-catalog.js';
 import { manifestResources, componentAlgorithmBundleSchema, componentBundleSchema, componentDependencyContentSchema,
   componentRuntimeResourceContentSchema, componentPreparationReportsSchema,
   componentPreparationReportReceiptSchema, componentPreparationReportSubmissionSchema } from '@xunjie/contracts/components';
@@ -184,11 +185,33 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     if (!await local!.studyCopies!.hasIdentity(connection.grant.identity) && !await hasSchoolRegistrations(connection))
       throw new StorageError('unavailable');
   }
-  function studyCourses(connection: Connection) {
+  function studyCourses(connection: Connection, verifyCatalog = true) {
     return createDownloadedCourses(local!.studyCopies!, async identity => {
       if (!connection.grant || subject(identity) !== subject(connection.grant.identity)) throw new StorageError('forbidden');
       await assertStudyIdentity(connection);
-    }, (_identity, route) => call(connection, route, undefined, true));
+    }, (_identity, route) => call(connection, route, undefined, true),
+    verifyCatalog ? local!.studyCopies!.assertCachedReleaseAccess : undefined);
+  }
+  const courseOriginalRoute = /^releases\/([0-9a-f-]{36})(?:\/materials\/([0-9a-f-]{36})(?:\/parts\/(\d+))?)?$/;
+  async function readCourseForConnection(connection: Connection, route: string): Promise<unknown> {
+    if (route === 'courses') return cacheSchoolRead(connection, route, true);
+    const fixed = courseOriginalRoute.exec(route);
+    if (!fixed) throw new StorageError('missing');
+    const [, releaseId, materialId, part] = fixed;
+    const identity = connection.grant!.identity, copies = local!.studyCopies!;
+    await copies.assertCachedReleaseAccess(identity, releaseId!);
+    const release = courseReleaseSchema.parse(await cacheSchoolRead(connection, 'releases/' + releaseId));
+    if (!materialId) return release;
+    if (!release.materials.some(material => material.materialId === materialId)) throw new StorageError('missing');
+    const courses = createDownloadedCourses(copies, async requested => {
+      if (subject(requested) !== subject(identity)) throw new StorageError('forbidden');
+    }, (_requested, path) => call(connection, path, undefined, true));
+    const content = await courses.readMaterial(identity, release.releaseId, materialId);
+    if (part === undefined) return content;
+    const offset = Number(part);
+    if (!Number.isSafeInteger(offset) || offset >= content.byteLength) throw new StorageError('invalid');
+    return { offset, contentBase64: Buffer.from(content.contentBase64, 'base64')
+      .subarray(offset, offset + 1024 * 1024).toString('base64') };
   }
   function studyLearning(connection: Connection) {
     if (!local?.create || !connection.grant) throw new StorageError('unavailable');
@@ -202,12 +225,18 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     const retained = await copies.cached(identity, route);
     if (retained !== null && !refresh) return retained;
     try {
-      const value = await call(connection, route, undefined, true);
+      const previous = route === 'courses' && retained !== null ? courseCatalogSchema.parse(retained) : null;
+      const received = await call(connection, route, undefined, true, previous ? courseCatalogTag(previous.courses) : undefined);
+      const value = route === 'courses' ? {
+        ...courseCatalogSchema.parse(received ?? previous), checkedAt: new Date().toISOString(),
+      } : received;
       await copies.cache(identity, route, value);
       return value;
     } catch (error) {
       // A downloaded copy is usable independently of a temporary school outage.
-      if (retained !== null && error instanceof StorageError && error.code === 'unavailable') return retained;
+      if (retained !== null && error instanceof StorageError && error.code === 'unavailable') {
+        return route === 'courses' ? { ...courseCatalogSchema.parse(retained), offline: true } : retained;
+      }
       throw error;
     }
   }
@@ -217,7 +246,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     const release = courseReleaseSchema.parse(await cacheSchoolRead(connection, `releases/${fixed.releaseId}`));
     if (release.contentDigest !== fixed.contentDigest || release.courseId !== fixed.courseId || release.taskId !== fixed.taskId)
       throw new StorageError('corrupt');
-    const courses = studyCourses(connection);
+    const courses = studyCourses(connection, false);
     for (const material of fixed.materials) {
       const downloaded = await courses.readMaterial(activity.identity, fixed.releaseId, material.materialId);
       if (downloaded.sha256 !== material.sha256 || downloaded.byteLength !== material.byteLength
@@ -379,17 +408,21 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     if (connection.clientNamespace !== environment.clientNamespace) throw new StorageError('forbidden');
     return connection;
   }
-  async function call(connection: Pick<Connection, 'schoolEndpoint' | 'grant'>, route: string, body?: unknown, authorized = false) {
+  async function call(connection: Pick<Connection, 'schoolEndpoint' | 'grant'>, route: string, body?: unknown, authorized = false,
+    ifNoneMatch?: string) {
     let response: Response;
     try {
       response = await fetch(new URL('/api/learning/' + route, connection.schoolEndpoint), {
         method: body === undefined ? 'GET' : 'POST', redirect: 'error', signal: AbortSignal.timeout(
           /^study-transfer(?:\/ack)?$/.test(route) ? 120000
             : route.startsWith('pdf/') ? 45000 : 10000),
-        headers: { 'content-type': 'application/json', ...(/^(?:agent-sessions(?:[/?]|$)|agent-sources$)/.test(route) ? { 'x-xj-agent-contract': '3' } : {}), ...(authorized ? { authorization: `Bearer ${connection.grant!.token}` } : {}) },
+        headers: { 'content-type': 'application/json', ...(/^(?:agent-sessions(?:[/?]|$)|agent-sources$)/.test(route) ? { 'x-xj-agent-contract': '3' } : {}),
+          ...(authorized ? { authorization: `Bearer ${connection.grant!.token}` } : {}),
+          ...(ifNoneMatch ? { 'if-none-match': ifNoneMatch } : {}) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
     } catch { throw new StorageError('unavailable'); }
+    if (ifNoneMatch && response.status === 304) return null;
     if (!response.ok) {
       const value = await response.json().catch(() => null);
       const capability = modelCapabilityFailureSchema.safeParse(value);
@@ -1617,20 +1650,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
         const reports = await copies.cached<{ reportId: string; report: unknown }[]>(identity, route) ?? [];
         return componentPreparationReportsSchema.parse(reports.map(item => item.report));
       }
-      if (route === 'courses' && connection.localStudy?.cleanupPending) {
-        try { await finishStudyCleanup(connection); }
-        catch (error) { if (!(error instanceof StorageError) || error.code !== 'unavailable') throw error; }
-      }
-      const material = /^releases\/([^/]+)\/materials\/([^/]+)(?:\/parts\/(\d+))?$/.exec(route);
-      if (material) {
-        await cacheSchoolRead(connection, 'releases/' + material[1]);
-        const content = await studyCourses(connection).readMaterial(identity, material[1]!, material[2]!);
-        if (material[3] === undefined) return content;
-        const offset = Number(material[3]);
-        if (!Number.isSafeInteger(offset) || offset >= content.byteLength) throw new StorageError('invalid');
-        return { offset, contentBase64: Buffer.from(content.contentBase64, 'base64').subarray(offset, offset + 1024 * 1024).toString('base64') };
-      }
-      return cacheSchoolRead(connection, route, route === 'courses');
+      return cacheSchoolRead(connection, route);
     }
     if (route === 'activities') {
       if (body !== undefined) throw new StorageError('forbidden');
@@ -1816,12 +1836,14 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     const savedConnection = await read(connectionId);
     if (expectedSubject !== undefined && (!savedConnection.grant || expectedSubject !== [savedConnection.grant.identity.environmentId,
       savedConnection.grant.identity.spaceId, savedConnection.grant.identity.principalId].join('.'))) throw new StorageError('forbidden');
-    const connection = route === 'connections/revoke' ? savedConnection : await refreshProfile(savedConnection);
+    const courseRead = body === undefined && !!local?.studyCopies && (route === 'courses' || courseOriginalRoute.test(route));
+    const connection = route === 'connections/revoke' || courseRead ? savedConnection : await refreshProfile(savedConnection);
     if (!connection.grant) throw new StorageError('forbidden');
     if (expectedSubject !== undefined && expectedSubject !== [connection.grant.identity.environmentId, connection.grant.identity.spaceId,
       connection.grant.identity.principalId].join('.')) throw new StorageError('forbidden');
     if (/^materials\/[0-9a-f-]{36}\/search$/.test(route) && !localStudyMode(connection) && !connection.localBinding)
       throw new StorageError('forbidden');
+    if (courseRead) return readCourseForConnection(connection, route);
     if (route === 'agent-sources') return sourceDescription(connection);
     if (route === 'conversation-archives' && body !== undefined
       || (route === 'conversation-archives/set' || route === 'conversation-archives/import') && body === undefined) throw new StorageError('invalid');

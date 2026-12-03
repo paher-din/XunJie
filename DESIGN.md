@@ -605,9 +605,9 @@ Agent 输入框中的个人 Skill 按会话和单次消息显式选择，不作�
 ## Usage Rights
 
 - **霞鹜文楷（LXGW WenKai）**：SIL Open Font License 1.1（Copyright 2021-2023 LXGW，含 The Klee Project Authors 部分）；完整条款见 [OFL.txt](packages/ui/src/assets/fonts/OFL.txt)。自托管分发，正文层不使用。
-- **Solar 图标**：作者 480 Design（`https://github.com/480-Design/Solar-Icon-Set`），SVG 取自已确认评审稿的 Iconify Solar 集合本地快照；许可 **CC BY 4.0**。`file-presentation-linear.svg` 是衍生图形（保留 Solar 文件轮廓 + 自绘演示框），继续按 CC BY 4.0 标注；其余图形路径未修改。
+- **Solar 图标**：作者 480 Design（`https://github.com/480-Design/Solar-Icon-Set`），SVG 取自已确认评审稿的 Iconify Solar 集合本地快照；许可 **CC BY 4.0**。文件类型图标（`file-pdf`、`file-word`、`file-slides`、`file-sheet`、`file-image`、`file-video`、`file-audio`、`file-archive`、`file-markdown`、`file-text`、`file-code`、`file-html`、`file-unknown`、`file-multi`）沿用 Solar `file-text-bold-duotone` 的 24px 页壳轮廓（圆角 7.0、折角 6.5），内部类型标志与无折角变体为学习空间项目自绘；作者记为 480 Design / 学习空间项目，继续按 CC BY 4.0 标注。旧的 `file-presentation` / `file-spreadsheet` / `file-video-camera` 已移除。
 - **OpenMoji**（成就徽章、火焰资产）：作者 HfG Schwäbisch Gmünd 与 OpenMoji contributors，来源 Iconify OpenMoji 集合本地快照；许可 **CC BY-SA 4.0**。原 SVG 路径保留；修改图形时记录改动并沿用 CC BY-SA 4.0。未解锁态由 CSS 降饱和显示，徽章外框、等级数字与文字是独立界面元素。
-- **项目专属图形**：`learning-space` / `assistant-mark` / `virtual-board` / `digital-waveform` / `load-board` / `insert-prompt` / `unpin` / `analogy` 为本项目自绘，归属学习空间项目，未另行指定公共开源许可。
+- **项目专属图形**：`learning-space` / `assistant-mark` / `virtual-board` / `digital-waveform` / `load-board` / `insert-prompt` / `unpin` / `analogy` / `link` 为本项目自绘，归属学习空间项目，未另行指定公共开源许可。
 - **既有品牌资源**：`brand-deepseek-native.svg` / `brand-mimo-native.svg` 沿用仓库原有资产记录，本轮未重新核验；不以通用图标库许可覆盖品牌图形或商标。
 - 所有资产随应用本地分发、不在运行时访问外部 CDN；逐项来源与许可见 [ATTRIBUTION.md](packages/ui/src/icons/ATTRIBUTION.md)，摘要见 [provenance.json](packages/ui/src/icons/provenance.json)，正式分发时随第三方资源说明保留。
 

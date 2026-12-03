@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Button } from '@xunjie/ui/foundation'
+import { Button, anchorDialogToTrigger } from '@xunjie/ui/foundation'
 import type { LearningActivity, WorkFile } from '@xunjie/contracts/learning-data'
 import { acceptsState, componentInstanceId, componentStateSchema, componentStateMediaType, componentStateName, matchesComponentState } from '@xunjie/contracts/components'
 import { canonicalValue, executionQuerySchema, isTerminalExecutionState, type ExecutionHistoryEntry, type ExecutionQuery } from '@xunjie/contracts/execution'
@@ -17,6 +17,7 @@ import type { ExecutionController } from '../tool-execution/controller'
 import { createExecutionTransport, createSessionTransport } from './executionTransport'
 import { learningRequest, workspaceScope } from './learningTransport'
 import './activity-submission.css'
+import { EmptyState } from '@xunjie/ui/empty'
 
 export interface ActivitySubmissionTransport {
   list(): Promise<unknown>
@@ -118,6 +119,9 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
       title: '本机会话观察', detail: `${query.session!.observations.length} 条观察` })),
   ].sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
   const trigger = useRef<HTMLButtonElement>(null), alive = useRef(true), composing = useRef(false), running = useRef(false)
+  const attachDialog = useCallback((node: HTMLDivElement | null) => {
+    if (node && open) anchorDialogToTrigger(node, trigger.current)
+  }, [open])
   const artifactSource = useRef(artifacts); artifactSource.current = artifacts
   const prepared = useRef<SchoolSubmissionInput | null>(null), latest = useRef({ authorized, writable: activity.status === 'open' })
   latest.current = { authorized, writable: activity.status === 'open' && !workspace.isReadOnly() }
@@ -144,6 +148,9 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
     if (!current()) return
     setJournal(saved); setReceipts(previous => [receipt, ...previous.filter(item => item.submissionId !== receipt.submissionId)])
     setDraft(null); prepared.current = null; setMessage('学校已接收。你可以继续修改作品，再提交新版本。'); setError('')
+    window.dispatchEvent(new CustomEvent('xj:submission-accepted', {
+      detail: { activityId: activity.activityId, releaseId: receipt.course.releaseId },
+    }))
   }
   async function deliver(input: SchoolSubmissionInput) {
     if (!current()) return
@@ -333,7 +340,7 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
     {!open && error && <span className="activity-submission-trigger-error" role="status">{error}</span>}
     <Dialog.Root open={open} onOpenChange={next => { if (!busy) setOpen(next) }}>
       <Dialog.Portal><Dialog.Overlay className="xj-confirm-overlay" />
-        <Dialog.Content className="xj-confirm-dialog activity-submission-dialog" aria-busy={busy || undefined}
+        <Dialog.Content ref={attachDialog} className="xj-confirm-dialog activity-submission-dialog" aria-busy={busy || undefined}
           onCloseAutoFocus={event => { event.preventDefault(); if (trigger.current?.isConnected) trigger.current.focus() }}>
           <Dialog.Title className="xj-confirm-title">提交作品</Dialog.Title>
           <Dialog.Description className="xj-confirm-description">将本次选定的作品版本交给学校。之后的修改不会改变这次提交。</Dialog.Description>
@@ -368,7 +375,8 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
               <span>学校已接收 <time dateTime={receipt.receivedAt}>{date(receipt.receivedAt)}</time>
                 {receipt.late ? ' · 迟交' : ''}{receipt.course.releaseId !== activity.course!.releaseId ? ' · 更新前版本' : ''}</span>
               <button type="button" className="ws-btn ghost" disabled={busy} onClick={() => void read(receipt)}>查看提交内容</button>
-            </li>)}</ol> : <p>还没有学校已确认的提交。</p>}
+            </li>)}</ol> : <EmptyState scale="row" title="还没有提交记录"
+              description="学校确认接收后才会记在这里，按时间从新到旧排。" />}
           </section>
           {reading && <section className="activity-submission-section" aria-label="已提交作品（只读）"><h3>已提交作品 · 只读</h3><SubmissionContents input={reading} activityId={activity.activityId} /></section>}
           <div className="xj-confirm-actions"><Dialog.Close asChild><Button type="button" variant="outline" disabled={busy}>返回作品</Button></Dialog.Close></div>

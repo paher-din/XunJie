@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { workFilesSchema } from './learning-data.js';
+import { workFileSchema, workFilesSchema } from './learning-data.js';
 import { teachingArtifactPayloadSchema } from './teaching-artifacts.js';
 import { executionRetainedResourceSchema } from './execution.js';
 
@@ -52,3 +52,27 @@ export const schoolSubmissionSchema = schoolSubmissionReceiptSchema.extend(submi
 export type SchoolSubmission = z.infer<typeof schoolSubmissionSchema>;
 export const schoolSubmissionListSchema = z.object({ submissions: z.array(schoolSubmissionReceiptSchema) }).strict();
 export type SchoolSubmissionList = z.infer<typeof schoolSubmissionListSchema>;
+/** Teacher review needs the fixed originals; this read-only shape is never accepted as a submission. */
+export const schoolSubmissionReviewSchema = schoolSubmissionReceiptSchema.extend({
+  works: z.array(workFileSchema).max(32),
+  artifacts: z.array(schoolSubmissionArtifactSchema).max(16),
+  evidence: z.array(schoolSubmissionEvidenceSchema).max(8),
+}).strict();
+export type SchoolSubmissionReview = z.infer<typeof schoolSubmissionReviewSchema>;
+
+export const teacherReviewSourceSchema = z.enum(['work', 'artifact', 'evidence', 'resource']);
+export type TeacherReviewSource = z.infer<typeof teacherReviewSourceSchema>;
+const teacherReviewAttachmentSchema = z.object({
+  objectId: z.uuid(), name: z.string().min(1), mediaType: z.string().min(1),
+  byteLength: z.number().int().nonnegative().optional(),
+  source: teacherReviewSourceSchema.optional(), evidenceId: z.uuid().optional(),
+}).strict();
+export const teacherReviewFileSchema = z.object({
+  objectId: z.uuid(), name: z.string().min(1), mediaType: z.string().min(1),
+  encoding: workFileSchema.shape.encoding, value: z.string().max(8388608),
+});
+export const teacherReviewListSchema = z.object({ submissions: z.array(z.object({
+  submissionId: z.uuid(), taskId: z.uuid(), studentId: z.uuid(), studentName: z.string(),
+  releaseId: z.uuid(), late: z.boolean(), submittedAt: z.iso.datetime(), attachments: z.array(teacherReviewAttachmentSchema),
+}).strict()) }).strict();
+export type TeacherReviewList = z.infer<typeof teacherReviewListSchema>;

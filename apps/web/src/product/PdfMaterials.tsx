@@ -1014,7 +1014,7 @@ export function PdfMaterials({ pdf, active, onBackToList }: {
           <div role="group" aria-label="阅读方式" className="pdf-reader-modes">
             <Button type="button" variant="outline" aria-pressed={!selecting && !twoPages && !reading?.region}
               disabled={!canNavigate} onClick={() => { cancelRegion(); if (reading?.region || twoPages || isFixedReference) navigate(page) }}>
-              <Icon name="file-text" variant="linear" tone="neutral" />完整页
+              <Icon name="file-pdf" variant="linear" tone="neutral" />完整页
             </Button>
             <Button type="button" variant="outline" aria-pressed={twoPages}
               disabled={!canNavigate || (!twoPages && page >= doc.pageCount)} onClick={() => navigate(page, true)}>

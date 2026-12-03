@@ -250,7 +250,7 @@ it('filters the list without changing selections and keeps import available', as
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, '不存在')
     search.dispatchEvent(new Event('input', { bubbles: true })); await settle()
   })
-  expect(host.textContent).toContain('没有找到匹配的技能')
+  expect(host.textContent).toContain('没有匹配「不存在」的技能')
   expect(host.querySelector('.st-skill-item')).toBeNull()
   await click('导入技能')
   expect(host.querySelector('[role="menu"]')?.textContent).toContain('本地导入')

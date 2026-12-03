@@ -354,7 +354,7 @@ const ThumbnailPreview = memo(function ThumbnailPreview({ page, open, cache, sub
 
   const drawn = state !== 'loading'
   return <span className="pdf-thumbnail-image" data-loading={!drawn || undefined} aria-hidden="true">
-    {!drawn && <Icon name="file-text" size={16} />}
+    {!drawn && <Icon name="file-pdf" size={16} />}
     <canvas ref={targetRef} hidden={!drawn} data-fade={state === 'drawn' || undefined} />
   </span>
 })

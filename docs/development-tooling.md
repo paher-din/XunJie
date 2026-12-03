@@ -8,7 +8,8 @@
 
 | 当前工具 | 如何找到用法与前置条件 | 能做什么、不能据此声称什么 |
 | --- | --- | --- |
-| 前端准备预览：`npm run dev:prep -w @xunjie/web` | 在仓库根执行 `npm ci`，统一使用根锁文件；使用项目要求的 Node 24。见 [根 package.json](../package.json)、[Web package.json](../apps/web/package.json)、[运行说明](../apps/web/README.md) | 师生共用 Web 应用；此模式使用合成数据预览页面，不连接真实执行节点或模型 |
+| 旧版 UI 测试夹具：`npm run dev:prep -w @xunjie/web` | 在仓库根执行 `npm ci`，统一使用根锁文件；使用项目要求的 Node 24。见 [根 package.json](../package.json)、[Web package.json](../apps/web/package.json)、[运行说明](../apps/web/README.md) | 仅用于浏览器回归与组件实屏的隔离合成数据，不是正式产品入口 |
+| 正式产品开发预览：`npm run dev:product` | 仓库根执行；沿用已有本机环境的地址和数据，同源提供当前 checkout 的正式前端与真实 API | 正式产品界面开发入口；不读取安装记录里的旧前端产物 |
 | 真实前端开发：`npm run dev -w @xunjie/web` | 在仓库根运行；核对 [Vite 配置](../apps/web/vite.config.ts) 的来源与 API 接线 | 当前只启动前端，源码尚无 API 代理；单独启动此命令不能宣称已经连上本地或云端后端 |
 | 后端构建/启动：`npm run build`、`npm start -w @xunjie/server` | 在仓库根安装和构建，构建包含公共契约；使用 [后端 package.json](../apps/server/package.json) 声明的精确 Node 版本，核对[启动入口](../apps/server/server/main.ts)的业务配置条件 | 普通无业务配置启动仅提供基础健康服务；完整课程服务需要明确的配置与初始化数据，不能把进程启动或健康响应当作本地课程环境已准备好 |
 | 云端页面与 API：`xj-dev use cloud/cloud-api` | [模式与连接](../tools/xj-dev/README.md#模式与受管连接)；需要获准的配置、SSH 私钥、主机 pin 与 HTTPS CA | 受管连接恢复、固定入口与 Cookie 隔离；不上传代码、创建成员或部署 |

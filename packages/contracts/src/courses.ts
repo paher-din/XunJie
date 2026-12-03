@@ -7,10 +7,15 @@ import { courseSkillPackagesSchema } from './agent-skills.js';
 
 /** Course owner wire. Student projections never contain teacher-private material or storage locators. */
 export const courseDigestSchema = z.string().regex(/^[a-f0-9]{64}$/);
+const safeResourcePath = z.string().min(1).max(300).refine(value =>
+  !value.startsWith('/') && !value.includes('\\') && !value.split('/').some(part => part === '' || part === '.' || part === '..'),
+{ message: 'resource paths are relative, normalized and confined to the import root' });
+
 export const courseMaterialSchema = z.object({
   materialId: z.uuid(), title: z.string().min(1).max(300), mediaType: z.string().min(1).max(200),
   byteLength: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), sha256: courseDigestSchema,
   chunked: z.literal(true).optional(),
+  previewPath: safeResourcePath.optional(),
 }).strict();
 export type CourseMaterial = z.infer<typeof courseMaterialSchema>;
 
@@ -56,12 +61,15 @@ export type CourseRelease = z.infer<typeof courseReleaseSchema>;
 export const courseReleaseSummarySchema = z.object({
   releaseId: z.uuid(), contentDigest: courseDigestSchema, objectives: z.array(z.string().min(1).max(500)),
   publishedAt: z.string(), deadlineAt: deadlineAtSchema,
+  /** Present on the authenticated member catalog so the card status shares its one request. */
+  submitted: z.boolean().optional(),
 }).strict();
 export type CourseReleaseSummary = z.infer<typeof courseReleaseSummarySchema>;
 
 export const courseTaskSchema = z.object({
   taskId: z.uuid(), title: z.string().min(1).max(300), summary: z.string().max(4000),
   releases: z.array(courseReleaseSummarySchema),
+  readableHistory: z.array(z.uuid()).optional(),
 }).strict();
 export type CourseTask = z.infer<typeof courseTaskSchema>;
 
@@ -70,7 +78,11 @@ export const courseSchema = z.object({
 }).strict();
 export type Course = z.infer<typeof courseSchema>;
 
-export const courseCatalogSchema = z.object({ courses: z.array(courseSchema) }).strict();
+export const courseCatalogSchema = z.object({
+  courses: z.array(courseSchema),
+  checkedAt: z.iso.datetime().optional(),
+  offline: z.literal(true).optional(),
+}).strict();
 export type CourseCatalog = z.infer<typeof courseCatalogSchema>;
 
 export const courseMaterialContentSchema = z.object({
@@ -83,10 +95,6 @@ export const courseMaterialPartSchema = z.strictObject({
   offset: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   contentBase64: z.string().min(1).max(Math.ceil(1024 * 1024 / 3) * 4),
 });
-
-const safeResourcePath = z.string().min(1).max(300).refine(value =>
-  !value.startsWith('/') && !value.includes('\\') && !value.split('/').some(part => part === '' || part === '.' || part === '..'),
-{ message: 'resource paths are relative, normalized and confined to the import root' });
 
 /** Supported import format. Resource bytes travel separately and are verified before publication. */
 export const courseImportMaterialSchema = z.object({

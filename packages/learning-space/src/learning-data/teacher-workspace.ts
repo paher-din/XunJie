@@ -1883,7 +1883,9 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
   async function execute(identity: SpaceIdentity, courseId: string, value: unknown) {
     await authorizeCourse(identity, courseId);
     const input: TeacherDesignCommand = teacherDesignCommandSchema.parse(value);
-    if (input.action === 'roster' || input.action === 'submissionReceipts') return deps.delegate(identity, courseId, input);
+    if (input.action === 'roster' || input.action === 'submissionReceipts'
+      || input.action === 'reviewSubmissions' || input.action === 'reviewAttachment')
+      return deps.delegate(identity, courseId, input);
     if (input.action === 'release') {
       const release = await readCachedRelease(identity, courseId, input.releaseId);
       if (release.taskId !== input.taskId) fail('invalid');

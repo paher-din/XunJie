@@ -1,5 +1,5 @@
 import type { MouseEvent } from 'react'
-import { Icon } from '../icons'
+import { Icon } from '@xunjie/ui/icons'
 
 export function SchoolConnectionRow({ name, busy, onRebind, onDisconnect }: {
   name: string; busy: boolean

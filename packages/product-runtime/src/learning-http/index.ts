@@ -2,6 +2,7 @@ import { modelImageInputSchema } from '@xunjie/contracts/model-connections';
 import { routeArtifacts } from './artifacts-http.js';
 import { routeOcr, type DeviceOcr } from './ocr-http.js';
 import { artifactViewDocument } from './artifacts-view.js';
+import { courseCatalogTag } from './course-catalog.js';
 import { fetchGithubSkill, GithubSkillImportError } from './github-skill.js';
 export { routeArtifacts };
 import { materialSearchInputSchema } from '@xunjie/contracts/personal-materials';
@@ -18,6 +19,7 @@ import type { RuntimeEnvironment } from '@xunjie/contracts/product-runtime';
 import type { LearningTarget, SpaceIdentity } from '@xunjie/contracts/spaces';
 import { spaceIdentitySchema } from '@xunjie/contracts/spaces';
 import { modelSelectionSchema } from '@xunjie/contracts/model-connections';
+import { courseCatalogSchema } from '@xunjie/contracts/courses';
 import { schoolAcquisitionInputSchema, schoolSubmissionInputSchema } from '@xunjie/contracts/school-deliveries';
 import { teachingSkillImportSchema, teachingSkillSelectSchema, teachingSkillDisableSchema, teachingSkillTransportBytes,
   teachingSkillReferenceSchema, teachingSkillRemoveSchema, type SkillsLibraryPort } from '@xunjie/contracts/agent-skills';
@@ -245,7 +247,9 @@ export function createLearningEntry(options: {
         const sessionRoute = route === 'agent-sessions/start' || /^agent-sessions\/[0-9a-f-]{36}\/(?:materials|pdf)(?:\/|$)/.test(route) || /^agent-sessions(?:\/[0-9a-f-]{36}(?:\/(?:skills|conversation|inputs(?:\/[0-9a-f-]{36}\/control)?|requests\/[0-9a-f-]{36}|runs\/[0-9a-f-]{36}\/(?:stop|continue)))?)?$/.test(route);
         const modelRoute = /^models\/(?:teacher-selection|images|connections(?:\/[0-9a-f-]{36}\/credential)?|providers(?:\/(?:test-connection|[0-9a-f-]{36}\/delete))?|profiles|directory|checks(?:\/[0-9a-f-]{36}(?:\/(?:dispatch|cancel))?)?|results\/[0-9a-f-]{36})$/.test(route);
         const skillRoute = /^skills(?:\/(?:import|document|disable|remove|github-package))?$/.test(route);
-        if (!sessionRoute && !modelRoute && !skillRoute && !['teacher-task-design', 'teacher-library', 'teacher-course-query'].includes(route) || !['GET', 'POST'].includes(method ?? ''))
+        if (!sessionRoute && !modelRoute && !skillRoute
+          && !['teacher-task-design', 'teacher-library', 'teacher-course-query'].includes(route)
+          || !['GET', 'POST'].includes(method ?? ''))
           throw new StorageError('missing');
         if (typeof remote === 'string' && remote.startsWith('school:')) {
           const expected = request.headers['x-xj-expected-subject'];
@@ -587,7 +591,23 @@ export function createLearningEntry(options: {
         await spaces.revokeConnection(await current(request), input.connectionId); result = { revoked: true };
       } else if (route === 'courses' && method === 'GET') {
         if (!options.courses) throw new StorageError('forbidden');
-        result = await options.courses.listCourses(await current(request));
+        const identity = await current(request);
+        const catalog = courseCatalogSchema.parse(await options.courses.listCourses(identity));
+        const submitted = learning ? await learning.schoolDeliveries.submittedReleases(identity) : [];
+        const received = new Set(submitted.map(item =>
+          [item.courseId, item.taskId, item.releaseId, item.contentDigest].join(':')));
+        result = {
+          courses: catalog.courses.map(course => ({
+            ...course,
+            tasks: course.tasks.map(task => ({
+              ...task,
+              releases: task.releases.map(release => ({
+                ...release,
+                submitted: received.has([course.courseId, task.taskId, release.releaseId, release.contentDigest].join(':')),
+              })),
+            })),
+          })),
+        };
       } else if (route === 'course-notifications' && (method === 'GET' || method === 'POST')) {
         if (!options.courses || environment.profile !== 'school') throw new StorageError('forbidden');
         const identity = await current(request);
@@ -863,7 +883,15 @@ export function createLearningEntry(options: {
       else throw new StorageError('missing');
       if (route === 'models/selection' && method === 'GET' && await options.restoredInstallation?.())
         result = { ...modelSelectionSchema.parse(result), restoredInstallation: true };
-      if (componentView || artifactView) {
+      if (route === 'courses' && method === 'GET') {
+        const catalog = courseCatalogSchema.parse(result);
+        const etag = courseCatalogTag(catalog.courses);
+        response.setHeader('ETag', etag);
+        if (!catalog.offline && request.headers['if-none-match'] === etag) {
+          response.writeHead(304, { 'cache-control': 'no-store' });
+          response.end();
+        } else sendLearning(response, 200, catalog);
+      } else if (componentView || artifactView) {
         const digest = new URL(request.url!, endpoint).searchParams.get('digest');
         const bundle = componentView ? componentBundleSchema.parse(result) : undefined;
         if (bundle && digest !== bundle.definition.digest) throw new StorageError('conflict');

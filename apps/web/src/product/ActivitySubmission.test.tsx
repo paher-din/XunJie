@@ -453,7 +453,7 @@ it('ignores a late accepted reply after switching activities and does not expose
   await act(async () => { resolve(await f.receiptFor(f.posts[0])); await settle() })
   expect(document.body.textContent).not.toContain('学校已接收。')
   expect(await next.readJournal()).toBeUndefined()
-  await click('提交作品'); expect(document.body.textContent).toContain('还没有学校已确认的提交。')
+  await click('提交作品'); expect(document.body.textContent).toContain('还没有提交记录')
 })
 
 it('offers stopped native observations only by explicit selection and retains their original reference', async () => {

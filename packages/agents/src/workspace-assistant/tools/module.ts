@@ -8,7 +8,8 @@ import type { TeachingToolScope } from '../../capabilities/tool-discovery/tool-t
 import { errored } from '../../capabilities/tool-support.js';
 import { createTeachingTools } from './tools.js';
 import type { TeachingToolData } from './tool-data.js';
-import { teachingPublicArguments } from '../help-policy.js';
+import { workspaceOperationsAllowed } from '@xunjie/contracts/course-help';
+import { teachingPublicArguments, workspaceOperationToolNames } from '../help-policy.js';
 
 type ToolHostOptions = Parameters<typeof createTeachingTools>[0];
 export interface WorkspaceToolOptions {
@@ -113,7 +114,9 @@ export async function createWorkspaceTools(options: WorkspaceToolOptions, input:
   const scope = toolScope({ identity: input.identity, sessionId: input.sessionId, turnId: input.turnId, stepId: input.stepId,
     toolCallId: input.stepId, signal: new AbortController().signal, inputIds: input.inputIds, originInputId: null, visibleAnswerInputIds: [], assertActive: async () => {}, ask: async () => { throw new StorageError('forbidden'); } }, workspace);
   const definitions = host.definitions(scope).filter(definition => workspaceTools.has(definition.name)
-    && (definition.name !== 'read_student_facts' || options.studentFacts));
+    && (definition.name !== 'read_student_facts' || options.studentFacts)
+    && (workspaceOperationsAllowed(workspace.activity.course?.helpPolicy)
+      || !workspaceOperationToolNames.includes(definition.name)));
   return definitions.map(definition => ({
     definition: definition.name !== 'read_student_facts' ? definition : { ...definition,
       inputSchema: { ...definition.inputSchema, required: ['scope'], properties: {

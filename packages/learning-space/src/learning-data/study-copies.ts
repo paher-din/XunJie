@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { StorageError, type Migration, type OwnedStorage, type OwnedTransaction } from '@xunjie/storage';
 import { activitySchema, type LearningActivity } from '@xunjie/contracts/learning-data';
 import { spaceIdentitySchema, type SpaceIdentity } from '@xunjie/contracts/spaces';
-import type { CourseBindingPointer } from '@xunjie/contracts/courses';
+import { courseCatalogSchema, type CourseBindingPointer } from '@xunjie/contracts/courses';
 import { studyTransferSchema, type StudyTransfer, type StudyImportReceipt, type StudyExportReceipt } from '@xunjie/contracts/study-copies';
 import { resourceReferenceSchema, type ResourceReference } from '@xunjie/contracts/storage';
 import { teachingDependencyCallSchema } from '@xunjie/contracts/teaching-agent';
@@ -784,6 +784,25 @@ export function createStudyCopies(storage: OwnedStorage, pdfIndex?: { notice: Pd
       throw error;
     }
   }
+  async function assertCachedReleaseAccess(value: SpaceIdentity, releaseId: string) {
+    const catalog = await cached(value, 'courses');
+    if (catalog && !courseCatalogSchema.parse(catalog).courses.some(course =>
+      course.tasks.some(task => task.readableHistory?.includes(releaseId) || task.releases.some(release => release.releaseId === releaseId))))
+      throw new StorageError('forbidden');
+  }
+  async function cachedOriginal(value: SpaceIdentity, digest: string, byteLength: number): Promise<string | null> {
+    const i = identity(value), resourceId = contentResourceId(digest, byteLength);
+    const row = (await db.query(`SELECT cache_key,value,resource_id FROM study_copy_cache
+      WHERE scope_key=$1 AND resource_id=$2 LIMIT 1`, [key(i), resourceId])).rows[0];
+    if (!row) return null;
+    try {
+      const prepared = await readDownload(storage, row) as { contentBase64: string };
+      return prepared.contentBase64;
+    } catch (error) {
+      if (error instanceof StorageError && ['missing', 'corrupt', 'resource-gone'].includes(error.code)) return null;
+      throw error;
+    }
+  }
   async function uncache(value: SpaceIdentity, cacheKey: string) {
     const i = identity(value), name = z.string().min(1).max(1000).parse(cacheKey);
     await storage.request({ requestId: `study-copy:uncache:${randomUUID()}`, fingerprint: hash([key(i), name]) }, async tx => {
@@ -850,7 +869,8 @@ export function createStudyCopies(storage: OwnedStorage, pdfIndex?: { notice: Pd
     return true;
   }
   return {
-    exportScope, importScope, acknowledgeExport, assertWritable, cache, cached, uncache, hasIdentity, assertCourse, importActivities, legacyPdfMaterials, observePdfAccess,
+    exportScope, importScope, acknowledgeExport, assertWritable, cache, cached, cachedOriginal, uncache, hasIdentity, assertCourse, importActivities,
+    assertCachedReleaseAccess, legacyPdfMaterials, observePdfAccess,
     hasExecutionRequest, sourceActivity: (value: SpaceIdentity, activityId: string) => readSourceActivity(storage, value, activityId) };
 }
 
