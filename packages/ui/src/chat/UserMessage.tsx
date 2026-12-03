@@ -79,7 +79,8 @@ export function UserMessage({
   }, [editing, draft])
 
   return (
-    <div className={'chat-message user' + (editing ? ' editing' : '')}>
+    <div className={'chat-message user' + (editing ? ' editing' : '')}
+      {...(at ? { 'data-at': at } : {})}>
       <MessageAttachments images={images} attachmentNames={attachmentNames} unavailableImages={unavailableImages} />
       {text&&<div className="bubble">{text}</div>}
       {editing ? (

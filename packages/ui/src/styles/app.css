@@ -3173,27 +3173,45 @@ h3 {
 .msg-rail-tick.lit {
   color: var(--ink);
 }
-/* 预览卡：浮在刻度右侧（导轨在左，卡片朝正文），只随刻度行距纵向滑移，不抢指针事件 */
+/* 预览卡：浮在刻度右侧（导轨在左，卡片朝正文）。
+   外层只管纵向跟随（--card-y 由 JS 写；未展开时不带 transform 过渡，首次出现前先把落点写好）；
+   内层负责卡片外观与出入场：从导轨一侧（左）向右滑出并淡入，收起时沿原路收回。不抢指针事件。 */
 .msg-rail-card {
   position: absolute;
   left: 44px;
   top: 0;
+  /* 高度与 MessageRail.tsx 的 CARD_H 对齐：标题 1 行 + 摘要 2 行 + 时间 1 行 */
   width: 256px;
-  height: 80px;
+  height: 104px;
+  pointer-events: none;
+  transform: translateY(var(--card-y, 0px));
+}
+/* 已经展开后换刻度，才让纵向位置跟着指针滑动；首帧落位不走过渡，避免卡片从上往下滑 */
+.msg-rail-card.show {
+  transition: transform 0.15s var(--ease-s);
+}
+.msg-rail-card-body {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
   padding: 12px;
   border: 1px solid var(--panel-border);
   border-radius: 12px;
   background: var(--raised);
   box-shadow: var(--shadow-menu);
-  pointer-events: none;
   opacity: 0;
-  transform: translateY(var(--card-y, 0px));
+  transform: translateX(-16px);
   transition:
-    opacity 0.15s cubic-bezier(0.3, 1, 0.35, 1),
-    transform 0.15s cubic-bezier(0.3, 1, 0.35, 1);
+    opacity 0.15s var(--ease-s),
+    transform 0.15s var(--ease-s);
 }
-.msg-rail-card.show {
+.msg-rail-card.show .msg-rail-card-body {
   opacity: 1;
+  transform: translateX(0);
+  transition:
+    opacity 0.24s var(--ease-s),
+    transform 0.24s var(--ease-s);
 }
 .msg-rail-card b {
   display: -webkit-box;
@@ -3214,6 +3232,16 @@ h3 {
   font-size: 12px;
   line-height: 1.4;
   color: var(--muted);
+}
+/* 最后一行时间：与消息底部同一套 formatMessageTime 口径，等宽数字，贴卡底 */
+.msg-rail-time {
+  margin-top: auto;
+  padding-top: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .chat-composer {
   position: relative;

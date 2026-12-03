@@ -132,14 +132,15 @@ function ErrorDemo({ empty = false }: { empty?: boolean }) {
 }
 function RailDemo({ short = false, viewport = false }: { short?: boolean; viewport?: boolean }) {
   const scrollerRef = useRef<HTMLDivElement>(null), [jumped, setJumped] = useState('')
+  const base = useRef(Date.now()).current
   const onJump = (target: HTMLElement, last: boolean) => {
     const scroller = scrollerRef.current
     if (scroller) scroller.scrollTo({ top: scroller.scrollTop + target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 70, behavior: 'smooth' })
     setJumped(last ? '已跳到最后一条' : '已跳到所选消息')
   }
   const messages = Array.from({ length: short ? 1 : 16 }, (_, index) => index % 2 === 0
-    ? <UserMessage key={index} text={`示例问题 ${index / 2 + 1}：怎样检查输入边界？`} />
-    : <AgentMessage key={index} message={{ role: 'agent', text: `示例回答 ${Math.ceil(index / 2)}：先写出预期，再观察实际输出。\n\n检查空文本、重复词和末尾换行，分别说明结果。`, phase: 'settled' }} />)
+    ? <UserMessage key={index} text={`示例问题 ${index / 2 + 1}：怎样检查输入边界？`} at={new Date(base - (16 - index) * 60_000).toISOString()} />
+    : <AgentMessage key={index} message={{ role: 'agent', text: `示例回答 ${Math.ceil(index / 2)}：先写出预期，再观察实际输出。\n\n检查空文本、重复词和末尾换行，分别说明结果。`, phase: 'settled', at: new Date(base - (16 - index) * 60_000).toISOString() }} />)
   return <Frame><div style={{ height: 430, display: 'flex', flexDirection: 'column', position: 'relative' }}>
     {viewport ? <ChatViewport scrollerRef={scrollerRef} onJump={onJump} onScroll={() => {}} phase="settled" padSuggestions={false} queued={false} busy={false}>{messages}</ChatViewport>
       : <div className="chat-viewport"><MessageRail scrollerRef={scrollerRef} onJump={onJump} /><div className="chat-wrap" ref={scrollerRef}><div className="chat-inner">{messages}</div></div></div>}

@@ -94,7 +94,7 @@ export function AgentMessage({
   const shown = useSmoothStreamText(message.text, streaming, { drainOnComplete: phase === 'settled', animateOnMount: reveal ?? streaming })
   const revealing = streaming || shown !== message.text
   return (
-    <div className="chat-message agent">
+    <div className="chat-message agent" data-at={message.at}>
       {sourceLabel && <div className="agentmark"><IconText name="assistant-mark">{sourceLabel}</IconText></div>}
       {phase === 'waiting' || phase === 'thinking' ? (
         /* 回合头：等待与正在思考共用同一行、同一只 IP 小图。

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { formatMessageTime } from './chatTime'
 
 /** 刻度行距上限（px）：与 app.css `.msg-rail-tick` 的内联 height 一致。 */
 const ITEM_H_MAX = 14
@@ -12,8 +13,8 @@ const RAIL_INSET = 12
 const IDLE_SCALE = 0.4
 /** 放大镜阶梯：指针下那条满长，两侧逐级收短（对照 beUI Message Scroller）。 */
 const SCALES = [1, 0.68, 0.44, 0.25]
-/** 预览卡高度与上下安全边（px）：与 app.css `.msg-rail-card` 一致，用于纵向夹取。 */
-const CARD_H = 80
+/** 预览卡高度与上下安全边（px）：与 app.css `.msg-rail-card` 一致（标题 1 行 + 摘要 2 行 + 时间 1 行），用于纵向夹取。 */
+const CARD_H = 104
 const CARD_SAFE = 8
 /** 预览文案截断（字符）：标题一行、回复两行。 */
 const TITLE_LEN = 24
@@ -26,11 +27,18 @@ interface RailState {
   visible: boolean
 }
 
+interface Preview {
+  label: string
+  desc: string
+  /** 与消息底部时间戳同源：`data-at` 原值，交给 formatMessageTime 统一表述。 */
+  at: string
+}
+
 /**
  * 消息导航导轨（2026-10-11 用户指定，对照 beUI Message Scroller，落在对话流左侧）：
  * 一条消息一枚刻度；无指针时全部短齐平，只有当前条以深色标出读到哪；
  * 指针悬停才展开放大镜：指针下满长，邻条按 0.68 / 0.44 / 0.25 逐级收短。
- * 悬停 / 聚焦出预览卡（本条摘要 + 对侧回复摘要），点击跳到该条；会话没超出一屏整条收隐身。
+ * 悬停 / 聚焦出预览卡（本条摘要 + 对侧回复摘要 + 时间），点击跳到该条；会话没超出一屏整条收隐身。
  * 滚动位置所在条随滚动更新（贴顶 / 贴底吸首末条，中间取视口中心最近）。
  * 刻度取自渲染结果（.chat-message 与 .turn-body / .bubble），流式追加、卡片挂载都自动跟上，
  * 不另立消息快照。跳转的滚动与吸附归 AgentPage（stickRef 那一套），本组件只报「跳哪条」。
@@ -50,6 +58,12 @@ export function MessageRail({
   const [hover, setHover] = useState<number | null>(null)
   const [focus, setFocus] = useState<number | null>(null)
   const [active, setActive] = useState(-1)
+  /** 预览卡是否已经落位并开始播放入场；首帧先只写纵向位置，下一帧再展卡。 */
+  const [cardShown, setCardShown] = useState(false)
+  /** 卡片收起时停留在最后一次出现的位置，避免淡出途中纵向跳回顶部。 */
+  const lastCardY = useRef(CARD_H / 2 + CARD_SAFE)
+  /** 淡出期间沿用上一张卡的内容，文字不先于卡片消失。 */
+  const lastPreview = useRef<Preview | null>(null)
 
   /**
    * 整列导轨的中轴压在侧栏拖动柄的轴心上（拖动柄整列居中于窗口，所以就是窗口中轴）。
@@ -173,7 +187,24 @@ export function MessageRail({
     Math.max(center, CARD_H / 2 + CARD_SAFE),
     Math.max(CARD_H / 2 + CARD_SAFE, state.railH - CARD_H / 2 - CARD_SAFE),
   )
+  if (displayed !== null) lastCardY.current = cardY
+  const restingY = displayed !== null ? cardY : lastCardY.current
   const preview = shown ? excerpt(shown, displayed === null ? undefined : state.els[displayed + 1]) : null
+  // 收起动画还在走时保留上一张卡的内容与时间，文字不先于卡片消失
+  if (preview) lastPreview.current = preview
+  const card = preview ?? lastPreview.current
+
+  // 先在导轨上写好纵向落点（此时卡还不可见、也不带 transform 过渡），下一帧再展卡：
+  // 入场只从导轨向右滑出，不再从上往下滑；之后换刻度才做纵向跟随。
+  useLayoutEffect(() => {
+    if (!shown) {
+      setCardShown(false)
+      return
+    }
+    if (cardShown) return
+    const frame = requestAnimationFrame(() => setCardShown(true))
+    return () => cancelAnimationFrame(frame)
+  }, [shown, cardShown])
 
   return (
     <div className={'msg-rail' + (state.visible ? '' : ' off')} ref={railRef}>
@@ -209,12 +240,15 @@ export function MessageRail({
         })}
       </nav>
       <div
-        className={'msg-rail-card' + (preview ? ' show' : '')}
-        style={{ '--card-y': cardY - CARD_H / 2 + 'px' } as CSSProperties}
+        className={'msg-rail-card' + (cardShown ? ' show' : '')}
+        style={{ '--card-y': restingY - CARD_H / 2 + 'px' } as CSSProperties}
         aria-hidden="true"
       >
-        <b>{preview?.label}</b>
-        {preview?.desc && <span>{preview.desc}</span>}
+        <div className="msg-rail-card-body">
+          <b>{card?.label}</b>
+          {card?.desc && <span>{card.desc}</span>}
+          {card?.at && <time className="msg-rail-time" dateTime={card.at}>{formatMessageTime(card.at)}</time>}
+        </div>
       </div>
     </div>
   )
@@ -236,16 +270,18 @@ function messageText(el: HTMLElement) {
   return (surface?.textContent ?? '').replace(/\s+/g, ' ').trim()
 }
 
-/** 预览卡文案：标题 = 本条开头；描述 = 学生消息给下一条回复的摘要，agent 消息给自身余文。 */
-function excerpt(el: HTMLElement, next?: HTMLElement) {
+/** 预览卡文案：标题 = 本条开头；描述 = 学生消息给下一条回复的摘要，agent 消息给自身余文；时间与消息底部同源。 */
+function excerpt(el: HTMLElement, next?: HTMLElement): Preview {
+  const at = el.dataset.at ?? ''
   const reply = next && next.classList.contains('agent') ? next : undefined
   const text = messageText(el)
-  if (!text) return { label: '等待回复', desc: '' }
+  if (!text) return { label: '等待回复', desc: '', at }
   if (text.length <= TITLE_LEN) {
-    return { label: text, desc: reply ? clip(messageText(reply), DESC_LEN) : '' }
+    return { label: text, desc: reply ? clip(messageText(reply), DESC_LEN) : '', at }
   }
   return {
     label: clip(text, TITLE_LEN),
     desc: reply ? clip(messageText(reply), DESC_LEN) : clip(text.slice(TITLE_LEN).trim(), DESC_LEN),
+    at,
   }
 }
