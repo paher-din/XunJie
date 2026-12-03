@@ -22,7 +22,7 @@ export async function validateArchive(path: string, expectedBytes: number, expec
   if (hash.digest('hex') !== expectedHash) throw new InstallFailure('invalid-package');
 }
 
-export async function writeArchive(source: AsyncIterable<Uint8Array>, path: string, offset: number, total: number,
+export async function writeArchive(source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>, path: string, offset: number, total: number,
   progress: (size: number) => Promise<void>, signal: AbortSignal) {
   const handle = await open(path, offset ? 'a' : 'w', 0o600);
   let size = offset;
@@ -52,21 +52,66 @@ function trustedTransport(value: string) {
   return url;
 }
 
-export async function downloadArchive(source: string, path: string, total: number, offset: number,
-  progress: (size: number) => Promise<void>, signal: AbortSignal) {
+async function requestAsset(source: string, range: string | undefined, signal: AbortSignal) {
   let url = trustedTransport(source);
-  const timeout = AbortSignal.any([signal, AbortSignal.timeout(10 * 60_000)]);
-  // No student identity, material or host credentials are sent to the distribution server.
   for (let hop = 0; hop <= 5; hop++) {
     let response: Response;
-    try { response = await fetch(url, { redirect: 'manual', signal: timeout,
-      headers: { 'accept-encoding': 'identity', ...(offset ? { Range: 'bytes=' + offset + '-' } : {}) } }); }
-    catch { throw new InstallFailure('network'); }
     try {
-      if ([301, 302, 303, 307, 308].includes(response.status) && response.headers.has('location')) {
-        url = trustedTransport(new URL(response.headers.get('location')!, url).href);
-        continue;
-      }
+      response = await fetch(url, { redirect: 'manual', signal,
+        headers: { 'accept-encoding': 'identity', ...(range ? { Range: range } : {}) } });
+    } catch { throw new InstallFailure('network'); }
+    if (![301, 302, 303, 307, 308].includes(response.status) || !response.headers.has('location')) return response;
+    await response.body?.cancel().catch(() => {});
+    url = trustedTransport(new URL(response.headers.get('location')!, url).href);
+  }
+  throw new InstallFailure('source');
+}
+
+/** Fetch exactly one release-pinned byte range and bound allocations even on malformed responses. */
+export async function downloadRange(source: string, sourceSize: number, start: number, bytes: number,
+  sha256: string, signal: AbortSignal) {
+  const end = start + bytes - 1;
+  const timer = new AbortController();
+  const timeout = setTimeout(() => timer.abort(), 30_000);
+  const requestSignal = AbortSignal.any([signal, timer.signal]);
+  try {
+    const response = await requestAsset(source, 'bytes=' + start + '-' + end, requestSignal);
+    try {
+      if (response.status >= 500 || response.status === 408 || response.status === 429) throw new InstallFailure('network');
+      if (!response.body || response.status !== 206 && !(response.status === 200 && !start && bytes === sourceSize))
+        throw new InstallFailure('source');
+      if (response.status === 206 && response.headers.get('content-range') !== 'bytes ' + start + '-' + end + '/' + sourceSize)
+        throw new InstallFailure('invalid-package');
+      const length = response.headers.get('content-length');
+      if (length !== null && Number(length) !== bytes) throw new InstallFailure('invalid-package');
+      const buffer = Buffer.allocUnsafe(bytes);
+      const reader = response.body.getReader();
+      let offset = 0;
+      try {
+        for (;;) {
+          timeout.refresh(); // A slow connection may continue as long as bytes arrive.
+          let part: ReadableStreamReadResult<Uint8Array>;
+          try { part = await reader.read(); } catch { throw new InstallFailure('network'); }
+          if (part.done) break;
+          if (offset + part.value.length > bytes) throw new InstallFailure('invalid-package');
+          buffer.set(part.value, offset);
+          offset += part.value.length;
+        }
+      } finally { reader.releaseLock(); }
+      if (offset !== bytes) throw new InstallFailure('network');
+      if (createHash('sha256').update(buffer).digest('hex') !== sha256) throw new InstallFailure('invalid-package');
+      return buffer;
+    } finally { await response.body?.cancel().catch(() => {}); }
+  } finally { clearTimeout(timeout); }
+}
+
+export async function downloadArchive(source: string, path: string, total: number, offset: number,
+  progress: (size: number) => Promise<void>, signal: AbortSignal) {
+  const timeout = AbortSignal.any([signal, AbortSignal.timeout(10 * 60_000)]);
+  // No student identity, material or host credentials are sent to the distribution server.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await requestAsset(source, offset ? 'bytes=' + offset + '-' : undefined, timeout);
+    try {
       if (response.status === 416 && offset) { offset = 0; continue; }
       if (response.status >= 500 || response.status === 408 || response.status === 429) throw new InstallFailure('network');
       if (response.status !== 200 && response.status !== 206 || !response.body) throw new InstallFailure('source');

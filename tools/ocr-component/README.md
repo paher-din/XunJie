@@ -4,19 +4,18 @@ Windows x64 组件随包携带 CPython、RapidOCR、ONNX Runtime CPU、检测和
 
 ## 构建与验收
 
-在 Windows x64 构建机上使用 64 位 CPython 3.13 和 pip。将 `$crt` 指向与输入清单匹配的 Visual Studio 2022 x64 `Microsoft.VC143.CRT` 可分发目录。构建器逐项验证摘要，并将两个可分发库放在组件自己的解释器旁边。打包输入只从固定地址获取。许可正文和模型归属随包保留，入口为 `THIRD-PARTY-NOTICES.txt`。
+使用 Windows x64 和 Python 3.11 或以上构建。构建器从固定发行文件读取所需条目，核对输入和模型的 SHA-256。组件启动和识别使用随包的 Python 3.13。PNG 页图处理所需的依赖均包含在内，构建时会剔除 FFmpeg 视频读写库、Pillow 的 AVIF 解码扩展和 NumPy 的测试目录。许可和来源随包保留。
 
 ```powershell
 Set-Location tools/ocr-component
 $cache = Join-Path $env:TEMP 'xunjie-ocr-inputs'
-$out = Join-Path (Get-Location) '../../.verification/ocr-release-0.1.0'
-$crt = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\VC\Redist\MSVC\14.44.35112\x64\Microsoft.VC143.CRT"
+$out = Join-Path (Get-Location) '../../.verification/ocr-0.1.1-win32-x64'
 py -3.13 build.py --cache $cache --fetch-only
-py -3.13 build.py --cache $cache --offline --vc-redist $crt --out $out
-py -3.13 verify.py "$out/xunjie-ocr-win32-x64-0.1.0.json"
+py -3.13 build.py --cache $cache --offline --out $out
+py -3.13 verify.py "$out/xunjie-ocr-win32-x64-0.1.1.json"
 ```
 
-输出目录须为新路径。构建器先运行固定样图自检，再一起交付 ZIP 和对应清单。清单记录压缩包长度、解压文件总字节数、SHA-256 和安装所需空间估算。正式分发时由宿主的可信版本清单绑定下载地址与摘要。
+输出目录须为新路径。构建器在临时目录运行离线自检，生成可导入的 ZIP 和包含其 SHA-256、长度、解压大小及所需空间的清单。维护者更新版本时，在第二条构建命令加 `--write-recipe ../../packages/product-runtime/src/ocr-component/win-x64-recipe.json` 同步生成学生端使用的组装清单。
 
 验收脚本重新解压 ZIP，使用空用户目录和仅含系统目录的 PATH，从包内启动子进程。它核对样图、空白页、坏请求、缺失与超限页，以及出错后继续处理和再次识别的结果。输出包含一次新进程从启动到首个页结果的耗时、同进程重复识别耗时和峰值工作集。实际 CPU 型号、系统文件缓存和机器负载会影响测量。
 
@@ -24,7 +23,9 @@ py -3.13 verify.py "$out/xunjie-ocr-win32-x64-0.1.0.json"
 
 Windows x64 本机宿主在确认学生与活动后后台准备组件。设置 → 模型 → 扫描资料文字识别可查看进度、重试，或导入与本版摘要一致的 ZIP。安装目录为当前 Windows 用户的 `%LOCALAPPDATA%\XunJie\components\ocr`，同一用户的不同窗口和项目共享安装。安装成功后断网重开可以继续使用。
 
-Windows x64 客户端默认从项目的 GitHub Releases 下载匹配版本的组件。学校镜像可通过 `XUNJIE_OCR_RELEASE_URL` 指定提供相同 ZIP 的固定 HTTPS 地址。打包器用学生端下载器校验文件长度和 SHA-256，并把交付地址与摘要写入 `distribution.json`。构建纯离线包时可将该变量显式设为空字符串，此时清单记录 `offline-import`。开发时可用回环地址验证下载和断点续传。[下载 Windows x64 OCR 组件 0.1.0](https://github.com/paher-din/XunJie/releases/download/ocr-v0.1.0-win32-x64/xunjie-ocr-win32-x64-0.1.0.zip)
+Windows x64 客户端默认按内置清单从上游发行文件获取需要的字节段，在本机拼成与离线 ZIP 完全相同的文件。Python 和 PyPI 发行文件优先走华为云开源镜像，Python 备用源为 npmmirror，PyPI 备用源为阿里云。Visual C++ 库来自微软的固定版本 VSIX。三个 ONNX 模型直接取自固定的 RapidOCR wheel。主程序只携带组装清单，其中包含 ZIP 头、循阶脚本和自检样图。每一段与最终 ZIP 都校验 SHA-256，失败时尝试备用源，中断后从最近一个完整段继续。组件通过本机识别自检后才激活。
+
+学校可用 `XUNJIE_OCR_RELEASE_URL` 指向字节相同的精简 ZIP，也可设为空字符串以仅导入离线包。打包器会按选定的联网方式实际生成或下载 ZIP 并核对摘要，在 `distribution.json` 中记录 `verified-assembly`、`verified-download` 或 `offline-import`。
 
 ### 组件回退
 

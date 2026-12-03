@@ -3,6 +3,7 @@ import argparse
 from contextlib import redirect_stdout
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -23,7 +24,16 @@ class PageError(Exception):
     """A bad request or a single unreadable page; subsequent pages may still run."""
 
 
+def native_path(value):
+    path = Path(value)
+    if sys.platform == "win32" and path.is_absolute() and len(path.drive) == 2:
+        return "\\\\?\\" + os.path.normpath(path)
+    return str(value)
+
+
 def load_engine():
+    # Windows' native extension loader also needs extended paths under long user profiles.
+    sys.path[:] = [native_path(entry) for entry in sys.path]
     from rapidocr import RapidOCR
 
     lock = json.loads((ROOT / "sources.json").read_text(encoding="utf-8"))
@@ -34,7 +44,7 @@ def load_engine():
         "EngineConfig.onnxruntime.inter_op_num_threads": 1,
     }
     for role, key in (("Det", "det"), ("Cls", "cls"), ("Rec", "rec")):
-        path = model_dir / lock["models"][key]["filename"]
+        path = Path(native_path(model_dir / lock["models"][key]["filename"]))
         if not path.is_file():
             raise FileNotFoundError(f"Missing packaged {key} model")
         params[role + ".model_path"] = str(path)
@@ -48,6 +58,7 @@ def local_image(value):
     # The host passes temporary local raster pages. Do not open URLs, network shares or device paths.
     if not path.is_absolute() or not path.drive.endswith(":") or len(path.drive) != 2:
         raise PageError("invalid-image")
+    path = Path(native_path(path))
     from PIL import Image
 
     try:

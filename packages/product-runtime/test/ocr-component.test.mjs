@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { access, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -104,6 +105,43 @@ test('competing installers share one download and activation, a broken upgrade k
   await assert.rejects(next.importArchive(Readable.from([bytes])), /self-test/);
   assert.equal((await next.status()).activeVersion, '0.1.0');
   assert.equal(JSON.parse(await readFile(join(opts.root, 'active.json'), 'utf8')).version, '0.1.0');
+});
+
+test('default upstream assembly resumes at the last complete block, verifies mirror bytes and shares the offline pin', async t => {
+  const options = await setup(t);
+  const body = Buffer.from('abcdefgh');
+  const digest = data => createHash('sha256').update(data).digest('hex');
+  const requests = [];
+  let corrupt = false;
+  const mirror = await serve(t, (req, res) => {
+    requests.push([req.url, req.headers.range]);
+    const first = req.headers.range === 'bytes=0-3';
+    const start = first ? 0 : 4;
+    const data = !first && (req.url === '/bad' || corrupt) ? Buffer.from('xxxx') : body.subarray(start, start + 4);
+    res.writeHead(206, { 'content-range': 'bytes ' + start + '-' + (start + 3) + '/8' });
+    res.end(data);
+  });
+  const urls = ['/bad', '/good'].map(path => new URL(path, mirror).href);
+  const layout = { literals: Buffer.from('[|]').toString('base64'), chunks: [0, 4].map(start => ({
+    source: 0, start, bytes: 4, sha256: digest(body.subarray(start, start + 4)), copies: [[1, 0, 4]],
+  })) };
+  const full = Buffer.from('[abcd|efgh]');
+  const release = { ...options.release, archiveBytes: full.length, sha256: digest(full),
+    assembly: { sources: [{ urls, size: 8 }], layout: gzipSync(JSON.stringify(layout)).toString('base64') } };
+  const partial = join(options.root, release.sha256 + '.part');
+  await writeFile(partial, '[abcd|e'); // A previous process stopped mid-block.
+  const device = installer(t, { ...options, release });
+  device.prepare();
+  await waitFor(device, state => state.phase === 'ready');
+  assert.deepEqual(requests, [['/bad', 'bytes=4-7'], ['/good', 'bytes=4-7']]);
+  assert.equal((await device.importArchive(Readable.from([full]))).phase, 'ready');
+  // An upgrade with no valid mirror must not activate.
+  corrupt = true;
+  const nextRelease = { ...release, version: '0.2.0', sha256: digest(Buffer.from('new')) };
+  const next = installer(t, { ...options, release: nextRelease });
+  next.prepare();
+  const failed = await waitFor(next, state => state.reason === 'invalid-package');
+  assert.equal(failed.activeVersion, options.release.version);
 });
 
 test('retry clears an interrupted extraction before measuring available space', async t => {

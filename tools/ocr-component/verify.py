@@ -142,6 +142,9 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="xj ocr verify ") as tmp:
         root = Path(tmp) / "component"
+        # Exercise native DLL imports beyond MAX_PATH even on machines with a short TEMP.
+        while len(str(root)) < 180:
+            root = root / "long student profile directory"
         private = Path(tmp) / "empty profile"
         private.mkdir()
         manifest = unpack(args.manifest.resolve(), root)

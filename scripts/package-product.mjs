@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { downloadArchive, validateArchive } from '../packages/product-runtime/src/ocr-component/transfer.ts';
+import { assembleArchive } from '../packages/product-runtime/src/ocr-component/assembly.ts';
 import { winX64OcrRelease, windowsOcrDownloadUrl } from '../packages/product-runtime/src/ocr-component/windows.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -347,15 +348,19 @@ function packagedOcrUrl(value) {
 
 /** Verify the configured origin with the student's download and integrity checks before embedding it. */
 export async function verifyPublishedOcr(value, release = winX64OcrRelease) {
-  const url = packagedOcrUrl(value ?? windowsOcrDownloadUrl(release));
+  const configured = value ?? windowsOcrDownloadUrl(release);
+  const url = packagedOcrUrl(configured);
+  const assembly = configured === undefined ? release.assembly : undefined;
   const pin = { version: release.version, protocolVersion: release.protocolVersion, archiveBytes: release.archiveBytes, sha256: release.sha256 };
-  if (!url) return { ...pin, delivery: 'offline-import' };
+  if (!url && !assembly) return { ...pin, delivery: 'offline-import' };
   const directory = await mkdtemp(join(tmpdir(), 'xunjie-ocr-release-'));
   try {
     const archive = join(directory, 'component.zip');
-    await downloadArchive(url, archive, pin.archiveBytes, 0, async () => {}, AbortSignal.timeout(10 * 60_000));
+    const args = [archive, pin.archiveBytes, 0, async () => {}, AbortSignal.timeout(20 * 60_000)];
+    if (assembly) await assembleArchive(assembly, ...args);
+    else await downloadArchive(url, ...args);
     await validateArchive(archive, pin.archiveBytes, pin.sha256);
-    return { ...pin, delivery: 'verified-download', url };
+    return assembly ? { ...pin, delivery: 'verified-assembly' } : { ...pin, delivery: 'verified-download', url };
   } finally {
     await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
@@ -368,7 +373,8 @@ export async function bundleApplication(app, { sourceRoot = root, entryPoints = 
   'pdf-engine-worker': 'packages/learning-space/src/pdf-engine/pdf-engine-worker.ts',
 } } = {}) {
   sourceRoot = await realpath(sourceRoot);
-  const sourceUrl = packagedOcrUrl(windowsOcrDownloadUrl());
+  const configuredOcr = windowsOcrDownloadUrl();
+  const sourceUrl = configuredOcr === undefined ? undefined : packagedOcrUrl(configuredOcr) ?? '';
   const { build } = await import('esbuild');
   const result = await build({
     absWorkingDir: sourceRoot, entryPoints,
@@ -377,7 +383,7 @@ export async function bundleApplication(app, { sourceRoot = root, entryPoints = 
     legalComments: 'eof', logLevel: 'warning',
     banner: { js: "import { createRequire as __productCreateRequire } from 'node:module'; const require = __productCreateRequire(import.meta.url);" },
     define: { 'process.env.NODE_PG_FORCE_NATIVE': 'undefined',
-      'process.env.XUNJIE_OCR_RELEASE_URL': JSON.stringify(sourceUrl ?? '') },
+      'process.env.XUNJIE_OCR_RELEASE_URL': sourceUrl === undefined ? 'undefined' : JSON.stringify(sourceUrl) },
     plugins: [{
       name: 'product-production-only',
       setup(plugin) {

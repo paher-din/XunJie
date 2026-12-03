@@ -5,6 +5,7 @@ import { ocrInstallStatusSchema, type OcrInstallStatus } from '@xunjie/contracts
 import { acquireLock, atomicJson, exists, ownsProcess, processIdentity, readJson } from '../io.js';
 import { downloadArchive, fileSize, InstallFailure, validateArchive, writeArchive } from './transfer.js';
 import { startOcrBatch } from './reader.js';
+import { assembleArchive } from './assembly.js';
 import { winX64OcrRelease, windowsOcrDownloadUrl, windowsOcrRoot, unpackOcr, testOcr } from './windows.js';
 
 const pinSchema = z.object({ version: z.string().regex(/^\d+\.\d+\.\d+$/), sha256: z.string().regex(/^[a-f0-9]{64}$/), protocolVersion: z.literal(1) });
@@ -18,6 +19,7 @@ export function createOcrInstaller({
   freeBytes = async (dir: string) => { const fs = await statfs(dir); return fs.bavail * fs.bsize; },
 } = {}) {
   const pin = pinSchema.parse(release);
+  const assembly = url === undefined ? release.assembly : undefined;
   const versionDir = (p: Pin) => join(root, p.version + '-' + p.sha256.slice(0, 24));
   const partial = join(root, pin.sha256 + '.part');
   const pointer = join(root, 'active.json'), progressFile = join(root, 'install-state.json');
@@ -105,7 +107,7 @@ export function createOcrInstaller({
           return empty('ready', pin.version, release.archiveBytes);
         }
         if (received > release.archiveBytes) { await rm(partial); received = 0; }
-        if (!input && !url && received !== release.archiveBytes) return await publish('awaiting-release');
+        if (!input && !url && !assembly && received !== release.archiveBytes) return await publish('awaiting-release');
         if (input) {
           // An invalid offline import must not replace the resumable download or the active version.
           await requireSpace(release.requiredFreeBytes);
@@ -125,7 +127,11 @@ export function createOcrInstaller({
         } else if (received < release.archiveBytes) {
           await publish('downloading');
           download = new AbortController();
-          try { await downloadArchive(url!, archive, release.archiveBytes, received, progress, AbortSignal.any([download.signal, halt.signal])); }
+          try {
+            const signal = AbortSignal.any([download.signal, halt.signal]);
+            if (assembly) await assembleArchive(assembly, archive, release.archiveBytes, received, progress, signal);
+            else await downloadArchive(url!, archive, release.archiveBytes, received, progress, signal);
+          }
           finally { download = undefined; }
         }
         await publish('verifying');

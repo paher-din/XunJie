@@ -2,6 +2,8 @@ import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import recipe from './win-x64-recipe.json' with { type: 'json' };
+import type { OcrAssembly } from './assembly.js';
 
 const run = promisify(execFile);
 
@@ -14,14 +16,10 @@ type WindowsOcrRelease = {
   installedBytes: number;
   requiredFreeBytes: number;
   downloadUrl?: string;
+  assembly?: OcrAssembly;
 };
 
-export const winX64OcrRelease: WindowsOcrRelease = {
-  platform: 'win32-x64', version: '0.1.0', protocolVersion: 1,
-  sha256: '611909cbbd2bcab265a17a157baa9e4a820e56d076e51ad7d969a2246fb3a5d5',
-  archiveBytes: 126920527, installedBytes: 306718467, requiredFreeBytes: 455702351,
-  downloadUrl: 'https://github.com/paher-din/XunJie/releases/download/ocr-v0.1.0-win32-x64/xunjie-ocr-win32-x64-0.1.0.zip',
-};
+export const winX64OcrRelease: WindowsOcrRelease = recipe;
 
 export function windowsOcrDownloadUrl(release = winX64OcrRelease) {
   return process.env.XUNJIE_OCR_RELEASE_URL ?? release.downloadUrl;
