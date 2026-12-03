@@ -21,6 +21,7 @@ const markdownSource = 'packages/ui/src/chat/Markdown.tsx'
 const genSource = 'packages/ui/src/chat/GenCard.tsx'
 const citationsSource = 'packages/ui/src/chat/MessageCitations.tsx'
 const image = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><rect width="160" height="100" fill="#e6f0ff"/><text x="20" y="57" font-size="20" fill="#155e75">EXAMPLE</text></svg>')
+const squareImage = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240"><rect width="240" height="240" fill="#e7eef8"/><circle cx="174" cy="66" r="28" fill="#f2c85b"/><path d="M0 198 70 120 122 180 168 130 240 198V240H0Z" fill="#b7d1c4"/><path d="M0 218 86 158 144 208 192 168 240 206V240H0Z" fill="#7fa99a"/></svg>')
 const wave = { rows: [{ name: 'CLK', clk: true }, { name: 'reset', segs: [[140, 0], [260, 1]] as [number, number][] }], highlight: [120, 200] as [number, number], markers: [140], labels: [{ x: 140, text: '示例复位' }] }
 const concept: ConceptCardData = { title: '示例：同步复位', points: ['先确认采样边沿。', '比较边沿前后的复位信号。'], note: '示例图中的高亮表示观察区间。', wave }
 const quiz = { title: '示例单选', topic: '采样边沿', stem: '同步复位在什么时候被采样？', options: [{ key: 'A', text: '有效时钟边沿' }, { key: 'B', text: '任意时刻' }], answer: 'A', explain: '本示例约定同步复位只在有效边沿被采样。' }
@@ -48,9 +49,11 @@ function ActionsDemo() {
   const [count, setCount] = useState(0)
   return <Frame><Markdown text="示例：复制这条回复，或触发本地重新生成回调。" /><ActionBar text="示例回复" at="2026-11-08T10:30:00+08:00" onRetry={() => setCount(value => value + 1)} /><output>重新生成回调 {count} 次</output></Frame>
 }
-function UserDemo({ images = false }: { images?: boolean }) {
+function UserDemo({ images = false, files = false }: { images?: boolean; files?: boolean }) {
   const [text, setText] = useState('示例：如何检查文本分析的边界输入？'), [busy, setBusy] = useState(false)
-  return <Frame><UserMessage text={text} at="2026-11-08T10:30:00+08:00" onEdit={setText} busy={busy} images={images ? [{ name: '示例图片.svg', dataUrl: image }] : undefined} />
+  return <Frame><UserMessage text={text} at="2026-11-08T10:30:00+08:00" onEdit={setText} busy={busy}
+    images={images ? [{ name: '示例图片.svg', dataUrl: squareImage }] : undefined}
+    attachmentNames={files ? ['11 寄存器、计数器-作业.pdf', '设计说明.docx', '波形数据.xlsx'] : undefined} />
     <Button type="button" variant="outline" onClick={() => setBusy(!busy)}>{busy ? '允许编辑' : '示例：生成中，禁用编辑'}</Button><output>编辑仅更新本页内存。</output></Frame>
 }
 function AgentDemo({ phase }: { phase: TurnPhase }) {
@@ -401,8 +404,8 @@ export const chatEntries: CatalogEntry[] = [
     { id: 'timer', name: '本地计时', component: () => <ThinkDemo /> }, { id: 'known', name: '提供的秒数', component: () => <ThinkDemo known /> },
   ] },
   { id: 'turn-aria-status', name: 'TurnAriaStatus', description: '通过相位按钮体验真实 polite 状态播报。', importPath, source: 'packages/ui/src/chat/TurnAriaStatus.tsx', exampleSource, props: ['phase'], dependencies: ['屏幕阅读器可读取 status 区'], states: [{ id: 'phases', name: '相位切换与读屏', component: AriaDemo }] },
-  { id: 'user-message', name: 'UserMessage', description: '消息复制、原位编辑、取消与忙碌禁用。', importPath, source: 'packages/ui/src/chat/UserMessage.tsx', exampleSource, props: ['text/at/onEdit/busy/images'], dependencies: ['浏览器剪贴板'], states: [
-    { id: 'text', name: '编辑／复制／禁用', component: () => <UserDemo /> }, { id: 'images', name: '内联示例图片', component: () => <UserDemo images /> },
+  { id: 'user-message', name: 'UserMessage', description: '消息复制、原位编辑、取消与忙碌禁用。', importPath, source: 'packages/ui/src/chat/UserMessage.tsx', exampleSource, props: ['text/at/onEdit/busy/images/attachmentNames'], dependencies: ['浏览器剪贴板'], states: [
+    { id: 'text', name: '编辑／复制／禁用', component: () => <UserDemo /> }, { id: 'images', name: '图片附件卡片', component: () => <UserDemo images /> }, { id: 'attachments', name: '消息附件卡片', component: () => <UserDemo images files />, height: 860 },
   ] },
   { id: 'wait-tail', name: 'WaitTail', description: '等待首个模型输出时显示三点动效。', importPath, source: agentSource, exampleSource, props: ['无 props'], dependencies: [], states: [{ id: 'timer', name: '等待中', component: WaitDemo }] },
   { id: 'waveform', name: 'Waveform', description: '带信号、区间、标记与文字的真实 SVG 波形。', importPath, source: 'packages/ui/src/chat/ConceptCard.tsx', exampleSource, props: ['spec.rows/highlight/markers/labels'], dependencies: ['WaveSpec 示例'], states: [

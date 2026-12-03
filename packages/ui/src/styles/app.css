@@ -2983,12 +2983,22 @@ h3 {
    落点跟着不变。 */
 .session-conversation > .message-history:last-child > .chat-message:last-child,
 .session-conversation > .chat-message:last-child { margin-bottom: 6px; }
-.chat-user-images { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; max-width:85%; margin:0 0 8px auto; }
-.chat-user-images a { min-width:0; max-width:100%; }
-.chat-user-images img { display:block; max-width:min(320px,60vw,100%); max-height:240px; object-fit:contain; border-radius:12px; border:1px solid var(--line); }
-.chat-user-file { display:inline-flex; min-width:0; max-width:100%; align-items:center; gap:8px; padding:6px 10px; border:1px solid var(--line); border-radius:6px; background:var(--chip-bg); color:var(--ink); font-size:13px; }
-.chat-user-file svg { flex-shrink:0; }
-.chat-user-file span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+/* 发送后的附件：图片是固定 120px 的方形预览，文件是 72px 的类型卡；两种都在字节到达前
+   占好位置。图片不显示文件名和类型，发送后不再把气泡或下一条消息推走。 */
+.chat-user-attachments { display:flex; flex-direction:column; align-items:flex-end; gap:8px; max-width:100%; margin:0 0 8px auto; text-align:left; }
+.chat-user-image-grid { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; width:min(520px,100%); }
+.chat-user-file-list { display:flex; flex-direction:column; align-items:stretch; gap:8px; width:fit-content; max-width:min(520px,100%); }
+.chat-image-card { display:grid; box-sizing:border-box; flex:none; width:120px; height:120px; place-items:center; overflow:hidden; border:1px solid var(--line); border-radius:12px; background:var(--raised); color:var(--faint); box-shadow:var(--panel-shadow); text-decoration:none; }
+.chat-image-card img { display:block; width:100%; height:100%; object-fit:cover; }
+.chat-image-card.failed, .chat-image-card.unavailable { background:var(--sunken); }
+.chat-image-card.failed { color:var(--muted); }
+.chat-image-card:not(.unavailable):hover { border-color:var(--line-strong); }
+.chat-image-card:not(.unavailable):focus-visible { outline:2px solid var(--focus-ring); outline-offset:2px; }
+.chat-attachment-card { display:flex; box-sizing:border-box; align-items:center; width:auto; max-width:100%; min-height:72px; gap:14px; padding:14px 18px 14px 14px; border:1px solid var(--line); border-radius:12px; background:var(--raised); color:var(--ink); box-shadow:var(--panel-shadow); }
+.chat-attachment-media { display:grid; flex:none; width:40px; height:40px; place-items:center; }
+.chat-attachment-copy { display:flex; flex-direction:column; min-width:0; gap:1px; }
+.chat-attachment-name { display:block; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:15px; font-weight:500; line-height:1.35; }
+.chat-attachment-type { flex:none; overflow:hidden; color:var(--muted); font-size:12px; line-height:1.4; white-space:nowrap; letter-spacing:.02em; }
 .chat-message.user {
   text-align: right;
 }

@@ -1,4 +1,5 @@
-import { fileIconName, Icon } from '../icons'
+import { Icon } from '../icons'
+import { MessageAttachments } from './MessageAttachments'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { formatMessageTime } from './chatTime'
 import type {ChatImage} from './types'
@@ -79,18 +80,7 @@ export function UserMessage({
 
   return (
     <div className={'chat-message user' + (editing ? ' editing' : '')}>
-      {!!(images?.length || attachmentNames?.length || unavailableImages?.length) &&
-        <div className="chat-user-images" role="group" aria-label="本条消息的附件">
-          {images?.map((image, index) => <a key={index} href={image.dataUrl} download={image.name} title={`下载图片：${image.name}`}>
-            <img src={image.dataUrl} alt={image.name} />
-          </a>)}
-          {attachmentNames?.map((name, index) => <span className="chat-user-file" key={index} title={name}>
-            <Icon name={fileIconName(name)} size={16} /><span>{name}</span>
-          </span>)}
-          {unavailableImages?.map((name, index) => <span className="chat-user-file" key={index} title={name}>
-            <Icon name={fileIconName(name) === 'file-unknown' ? 'file-image' : fileIconName(name)} size={16} /><span>{name}</span>
-          </span>)}
-        </div>}
+      <MessageAttachments images={images} attachmentNames={attachmentNames} unavailableImages={unavailableImages} />
       {text&&<div className="bubble">{text}</div>}
       {editing ? (
         <div className="user-edit">

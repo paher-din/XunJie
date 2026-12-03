@@ -336,7 +336,7 @@ test('教师工作台使用未登录时配置的本机模型和本机技能', as
   const outgoingAttachmentMessage = page.locator('.chat-message.user .bubble').getByText('请读取这两个附件', { exact: true })
   const sentFiles = page.locator('.chat-message.user').filter({ hasText: '请读取这两个附件' }).getByRole('group', { name: '本条消息的附件' })
   const expectSentFiles = async () => {
-    await expect(sentFiles.locator('.chat-user-file')).toHaveCount(2)
+    await expect(sentFiles.locator('.chat-attachment-card')).toHaveCount(2)
     await expect(sentFiles.getByText('讲义甲.txt', { exact: true })).toBeVisible()
     await expect(sentFiles.getByText('讲义乙.txt', { exact: true })).toBeVisible()
   }
