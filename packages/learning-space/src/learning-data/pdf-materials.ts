@@ -10,6 +10,7 @@ import { scopedPdfDocumentSchema, scopedPdfReadingSchema, scopedPdfSearchResultS
   type ScopedPdfDocument, type ScopedPdfReading, type ScopedPdfSearchResult } from '@xunjie/contracts/pdf-materials';
 import type { MaterialScopeInput } from '@xunjie/contracts/session-materials';
 import type { QuestionReferenceInput } from '@xunjie/contracts/question-drafts';
+import type { PdfIndexNotice } from './pdf-index.js';
 import { inspectPdf, renderPdf } from '../pdf-engine/index.js';
 import { createMaterialScopeAccess, materialHasScope, materialPlacement, materialResourceScope, materialScopeColumn,
   materialScopeId, materialScopeKey, inspectMaterialScope, type MaterialScopeOptions, type WorkspaceMaterialOpen } from './session-materials.js';
@@ -46,10 +47,10 @@ export interface PdfMaterials<S extends MaterialScopeInput = MaterialScopeInput>
   read(identity: SpaceIdentity, scope: S, value: unknown): Promise<ReadingFor<S>>;
   find(identity: SpaceIdentity, scope: S, value: unknown): Promise<S extends string ? z.infer<typeof pdfSearchResultSchema> : ScopedPdfSearchResult>;
 }
-export function createPdfMaterials(storage: OwnedStorage, open: WorkspaceMaterialOpen, courses?: CourseBindingAuthority): PdfMaterials<string>;
-export function createPdfMaterials(storage: OwnedStorage, options: MaterialScopeOptions, courses?: CourseBindingAuthority): PdfMaterials;
+export function createPdfMaterials(storage: OwnedStorage, open: WorkspaceMaterialOpen, courses?: CourseBindingAuthority, notice?: PdfIndexNotice): PdfMaterials<string>;
+export function createPdfMaterials(storage: OwnedStorage, options: MaterialScopeOptions, courses?: CourseBindingAuthority, notice?: PdfIndexNotice): PdfMaterials;
 export function createPdfMaterials(storage: OwnedStorage, host: WorkspaceMaterialOpen | MaterialScopeOptions,
-  courses?: CourseBindingAuthority): PdfMaterials | PdfMaterials<string> {
+  courses?: CourseBindingAuthority, notice?: PdfIndexNotice): PdfMaterials | PdfMaterials<string> {
   const access = createMaterialScopeAccess(storage, host);
   const pageCache = new Map<string, ReturnType<typeof renderPdf>>();
   function renderPages(source: { document: ScopedPdfDocument; bytes: Uint8Array }, pages: number[], region: z.infer<typeof pdfReadInputSchema>['region']) {
@@ -88,7 +89,9 @@ export function createPdfMaterials(storage: OwnedStorage, host: WorkspaceMateria
     const { scope } = await access.open(identity, value);
     const { rows } = await storage.read(`SELECT document_id FROM pdf_documents WHERE ${materialScopeColumn(scope)}=$1
       AND body->>'removedAt' IS NULL ORDER BY created_at,document_id`, [materialScopeId(scope)]);
-    return Promise.all(rows.map(row => document(identity, scope, String(row.document_id))));
+    const documents = await Promise.all(rows.map(row => document(identity, scope, String(row.document_id))));
+    if (documents.length) notice?.(identity, scope);
+    return documents;
   }
   async function remove(identity: SpaceIdentity, value: MaterialScopeInput, documentId: string, input: unknown) {
     const { requestId } = pdfRemoveInputSchema.parse(input);
@@ -127,6 +130,7 @@ export function createPdfMaterials(storage: OwnedStorage, host: WorkspaceMateria
       });
     }
     const current = await document(identity, scope, input.documentId);
+    if (!current.removedAt) notice?.(identity, scope, current.documentId);
     if (current.state !== 'received' || current.removedAt) return current;
     // The original is already durable. Interrupted inspection can be resumed under the same identity.
     const metadata = await inspectPdf(bytes);
@@ -168,6 +172,7 @@ export function createPdfMaterials(storage: OwnedStorage, host: WorkspaceMateria
   async function read(identity: SpaceIdentity, scopeInput: MaterialScopeInput, value: unknown): Promise<ScopedPdfReading> {
     const { scope } = await access.open(identity, scopeInput);
     const { preview, ...input } = readInput.parse(value);
+    notice?.(identity, scope, input.documentId);
     const makeReading = async (source: Awaited<ReturnType<typeof original>>) => scopedPdfReadingSchema.parse({
       readingId: input.requestId, ...materialPlacement(scope), documentId: input.documentId,
       documentSha256: source.document.sha256, documentName: source.document.name,

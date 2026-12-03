@@ -10,7 +10,9 @@ import { canonicalValue, decideExecutionPlacement, defaultExecutionLimits, execu
 import type { ModelToolIntent } from '@xunjie/contracts/model-connections';
 import type { AgentToolResult } from '@xunjie/contracts/agent-runtime';
 import type { ToolCall, ToolContext } from '@xunjie/agent-runtime';
-import type { TeachingToolData } from './tool-data.js';
+import { canonicalDigest } from '@xunjie/storage/identity';
+import { searchReceipt } from '../../capabilities/documents/index.js';
+import { draftMaterialSelection, type TeachingToolData } from './tool-data.js';
 import type { createCourses } from '@xunjie/learning-space/courses';
 import type { AgentExecutionContext, AgentExecutionOrigin } from '@xunjie/learning-space/learning-data/agent-executions';
 import { verifyPlannedExecution } from '@xunjie/learning-space/learning-data/plan';
@@ -20,7 +22,7 @@ import { aluVerificationAction } from './alu-tools.js';
 import { imageRoute, retainWorkImage, type TeachingImageModels } from '../../capabilities/documents/tools-images.js';
 import { pdfReadingOutcome, pdfSearchOutcome, pdfTextInputSchema, pdfTextOutcome } from '../../capabilities/documents/tools-pdf.js';
 import { pdfReadInputSchema, pdfFindInputSchema } from '@xunjie/contracts/pdf-materials';
-import { materialSearchInputSchema, personalMaterialReadSchema } from '@xunjie/contracts/personal-materials';
+import { materialSearchInputSchema, materialSearchResultSchema, personalMaterialReadSchema } from '@xunjie/contracts/personal-materials';
 import { artifactPublishInput } from './tools-artifacts.js';
 import { teachingPublicArguments, workspaceOperationToolNames } from '../help-policy.js';
 import { json } from '../../capabilities/tool-support.js';
@@ -453,23 +455,23 @@ export function createTeachingTools(options: {
     }
     if (command.name === 'search_materials') {
       const input = materialSearchInputSchema.parse(command.basis.input);
-      const references = scope.input.draft.references;
-      const result = await learning().search.search(scope.identity, id, input, {
-        pdfReferences: references.filter(reference => reference.source.kind === 'pdf'),
-        personalReferences: references.filter(reference => reference.source.kind === 'personal-material'),
-        ...(scope.input.draft.skills ? { skillReferences: scope.input.draft.skills } : {}),
+      const result = await learning().search.search(scope.identity, id, input, { ...draftMaterialSelection(scope.input.draft),
         ...(scope.skillState ? { skillState: scope.skillState } : {}),
         ...(options.skillRead ? { skillRead: (skillId: string, version: number, path: string) =>
           options.skillRead!(scope, skillId, version, path).then(item => ({ content: item.content, digest: item.digest })) } : {}) });
-      return outcome(command, 'completed', { search: result }, '材料检索');
+      const delivered = outcome(command, 'completed', { search: result }, '材料检索');
+      delivered.result.source = searchReceipt(scope.runId, { kind: 'workspace', activityId: id }, input, result);
+      return delivered;
     }
     if (command.name === 'read_student_facts') {
       if (!options.studentFacts) fail('unavailable');
       const stored = command.basis.input as { query?: string | null; scope?: string } | undefined;
-      const result = await options.studentFacts.read(scope.identity, id,
-        { ...(stored?.query == null ? {} : { query: stored.query }), ...(stored?.scope ? { scope: stored.scope } : {}) });
-      return outcome(command, 'completed', { facts: result.facts, activity: result.activity, continuation: result.continuation,
+      const input = { ...(stored?.query == null ? {} : { query: stored.query }), ...(stored?.scope ? { scope: stored.scope } : {}) };
+      const result = await options.studentFacts.read(scope.identity, id, input);
+      const delivered = outcome(command, 'completed', { facts: result.facts, activity: result.activity, continuation: result.continuation,
         unknown: result.unknown }, '学生事实与偏好');
+      delivered.result.source = { kind: 'student-facts', turnId: scope.runId, activityId: id, input, digest: canonicalDigest(result) };
+      return delivered;
     }
     if (command.name === 'read_material') {
       const source = command.basis.source;
@@ -555,7 +557,20 @@ export function createTeachingTools(options: {
     // only shorten the embedded document body; the complete result remains in `data`.
     const clipped = '…（反馈已截断，完整结果保存在本次工具结果中）';
     let summary = rawSummary;
-    if (rawSummary.length > 8192) {
+    if (outcome.result.search && Buffer.byteLength(summary, 'utf8') > 8192) {
+      const original = materialSearchResultSchema.parse(outcome.result.search);
+      const matches = [...original.matches], sources = [...original.sources];
+      do {
+        if (sources.length > 1) sources.length = Math.ceil(sources.length / 2);
+        else if (matches.length > 1) matches.pop();
+        else if (sources.length) sources.pop();
+        else if (matches.length) matches.pop();
+        else break;
+        summary = JSON.stringify({ state: outcome.state, search: { ...original, matches, sources,
+          truncated: original.truncated || matches.length < original.matches.length,
+          sourcesTruncated: original.sourcesTruncated || sources.length < original.sources.length } });
+      } while (Buffer.byteLength(summary, 'utf8') > 8192);
+    } else if (rawSummary.length > 8192) {
       const modelData = JSON.parse(JSON.stringify(data)) as Record<string, unknown>;
       const file = modelData.file && typeof modelData.file === 'object' ? modelData.file as Record<string, unknown> : null;
       if (file && typeof file.value === 'string' && file.value.length > 2000) file.value = file.value.slice(0, 2000) + clipped;

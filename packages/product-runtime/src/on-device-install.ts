@@ -38,7 +38,7 @@ async function availablePort(previous: number) {
   }
 }
 
-export async function openOnDeviceInstall(root: string, catalogFile: string | undefined, models: Gateway, onReady?: () => void) {
+export async function openOnDeviceInstall(root: string, catalogFile: string | undefined, models: Gateway) {
   const directory = join(root, 'on-device-model'), file = join(directory, 'install.json');
   const preference = join(directory, 'location.json');
   let preferred = await exists(preference) ? z.string().min(1).parse(await readJson(preference)) : directory;
@@ -160,7 +160,6 @@ export async function openOnDeviceInstall(root: string, catalogFile: string | un
       live.throwIfAborted();
       service = connection;
       await phase('ready');
-      onReady?.();
     } catch (error) {
       if (signal.aborted) throw error;
       throw Error(failure);

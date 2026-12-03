@@ -6,10 +6,11 @@ import { learningTargetSchema, spaceIdentitySchema, type LearningTarget, type Sp
 import { activitySchema, type LearningActivity } from '@xunjie/contracts/learning-data';
 import { agentSessionSchema } from '@xunjie/contracts/agent-sessions';
 import { createPersonalMaterials, validatePersonalMaterials } from './personal-materials.js';
+import type { PdfIndexNotice } from './pdf-index.js';
 import { createPdfMaterials, validatePdfMaterials } from './pdf-materials.js';
 import { scopedPersonalMaterialVersionContentSchema, type ScopedPersonalMaterialVersionContent } from '@xunjie/contracts/personal-materials';
 import { scopedPdfDocumentSchema, type ScopedPdfDocument } from '@xunjie/contracts/pdf-materials';
-import { createMaterialSearch } from './material-search.js';
+import { createIndexedMaterialReader, createMaterialSearch, type PdfPageLookup } from './material-search.js';
 import type { CourseBindingAuthority } from '@xunjie/contracts/courses';
 
 export const sessionMaterialMigration: Migration = { version: 32, name: 'session-and-workspace-material-scopes', sql: `
@@ -36,6 +37,8 @@ export interface MaterialScopeOptions {
   openScope(identity: SpaceIdentity, scope: MaterialScope): Promise<unknown>;
 }
 export interface SessionMaterialOptions extends MaterialScopeOptions {
+  pdfIndexNotice?: PdfIndexNotice;
+  pdfIndexLookup?: PdfPageLookup;
   courses?: CourseBindingAuthority;
   /** Trusted host routing. Browser/model input never supplies bytes or an owner descriptor. */
   sources?: {
@@ -119,7 +122,7 @@ export async function inspectMaterialScope(storage: OwnedStorage, row: Record<st
 
 export function createSessionMaterials(storage: OwnedStorage, options: SessionMaterialOptions): SessionMaterialPort {
   const access = createMaterialScopeAccess(storage, options);
-  const personal = createPersonalMaterials(storage, options), pdf = createPdfMaterials(storage, options, options.courses);
+  const personal = createPersonalMaterials(storage, options), pdf = createPdfMaterials(storage, options, options.courses, options.pdfIndexNotice);
   const hash = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
   const localTarget = () => ({ ...storage.owner, version: 1 as const });
   async function adopt(identity: SpaceIdentity, destination: MaterialScopeInput, value: unknown) {
@@ -211,6 +214,7 @@ export function createSessionMaterials(storage: OwnedStorage, options: SessionMa
     });
   }
   const { search } = createMaterialSearch({ storage, openScope: options.openScope, personal, pdf,
+    ...(options.pdfIndexLookup ? { indexedPages: createIndexedMaterialReader(options.pdfIndexLookup, pdf.reading) } : {}),
     ...(options.courses ? { courses: options.courses } : {}) });
   return { personal, pdf, search, adopt, releaseDeleted, validate: async () => {
     await validatePersonalMaterials(storage); await validatePdfMaterials(storage); await validateSessionMaterials(storage);

@@ -62,6 +62,7 @@ const SelectField = lazy(() => loadReleaseSelector().then(module => ({ default: 
 const loadActivityRoute = () => import('./ActivityRoute')
 const prepareActivity = () => { void loadActivityRoute().catch(() => {}) }
 const loadModelSettings = () => import('./PersonalModelSettings')
+const OcrSettings = import.meta.env.XUNJIE_BUNDLED_OCR === false ? null : lazy(() => import('./OcrSettings'))
 const prepareAgent = (history = false) => {
   void studentAgentEntry.preload().catch(() => {})
   if (history) void sessionConversationEntry.preload().catch(() => {})
@@ -461,6 +462,18 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
   const coursePendingKey = context && identity?.kind === 'school'
     ? `xj.course-activity-request.${context.clientNamespace}.${identity.environmentId}.${identity.spaceId}.${identity.principalId}` : ''
   const activityAuthorized = !!opened && !!identity && contextVerified && activityBelongsTo(opened, identity)
+
+  const ocrNamespace = OcrSettings && contextVerified && context?.profile === 'local' && context.deviceOcr && !context.readOnly
+    ? context.clientNamespace : undefined
+  const ocrActivityId = activityAuthorized && !modelsOpen && !authorize ? opened?.activityId : undefined
+  useEffect(() => {
+    if (!OcrSettings || !ocrNamespace || !ocrActivityId || !identity || !key) return
+    const prepare = () => { void learningSubjectRequest(identity, key, ocrNamespace, 'ocr/prepare',
+      { activityId: ocrActivityId }).catch(() => {}) }
+    prepare()
+    window.addEventListener('online', prepare)
+    return () => window.removeEventListener('online', prepare)
+  }, [ocrActivityId, identity, key, ocrNamespace])
 
   function scheduleCoursePrefetch(owner: SpaceIdentity, course: Pick<CourseRelease, 'releaseId' | 'contentDigest' | 'materials'>, spaceKey: string) {
     if (!context || !course.materials.length) return
@@ -1615,6 +1628,9 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
         <Suspense fallback={<DelayedSkeleton label="正在读取个人设置"><SettingsSkeleton variant={settingsTab === 'models' ? 'models' : 'agent'} /></DelayedSkeleton>}><PersonalModelSettings
         identity={identity} spaceKey={key} namespace={context.clientNamespace} selection={modelSelection}
         readOnly={context.readOnly} activityId={opened?.activityId} courseId={opened?.course?.courseId} cache={readCache} /></Suspense>
+        {OcrSettings && settingsTab === 'models' && ocrNamespace && <Suspense fallback={null}>
+          <OcrSettings identity={identity} spaceKey={key} namespace={ocrNamespace} />
+        </Suspense>}
       </SettingsFailureBoundary> : null} />}
     {context && identity && opened && ActivityRoute ? <div style={{ display: modelsOpen ? 'none' : 'contents' }} inert={modelsOpen} aria-hidden={modelsOpen || undefined}>
       <Suspense fallback={<div className="content" role="status" aria-label="正在打开学习活动" />}>
@@ -1622,6 +1638,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
         activity={opened} spaceKey={key} namespace={context.clientNamespace} authorized={activityAuthorized} readOnly={context.readOnly}
         viewActive={!modelsOpen} readCache={readCache} takeFirstWorks={takeFirstWorks} selection={modelSelection}
         courseMaterialsAvailable={!opened.course || !visibleHome?.courses || catalogAllowsRelease(visibleHome.courses, opened.course.releaseId)}
+        materialSearchAvailable={!!ocrNamespace}
         requestedArtifactId={requestedArtifactId}
         nativeAvailable={context.profile === 'local'}
         workspaceRef={workspace} busy={busy} onBack={returnFromWorkspace} onStatus={() => void action(() => changeStatus(opened))}

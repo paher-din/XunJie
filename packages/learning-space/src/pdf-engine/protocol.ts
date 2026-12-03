@@ -3,6 +3,8 @@ export type Inspection = {
   state: 'ready' | 'damaged' | 'encrypted' | 'limit' | 'timeout' | 'failed';
   pageCount: number; pageLabels: string[]; detail?: string;
 };
+export type IndexPage = { state: 'ready'; page: number; nativeText: string; needsOcr: boolean }
+  | { state: 'busy' | Exclude<Inspection['state'], 'ready'>; detail?: string };
 export type PdfPage = {
   page: number; label: string;
   state: 'ready' | 'out-of-range' | 'failed' | 'limit' | 'timeout';

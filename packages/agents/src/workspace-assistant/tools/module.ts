@@ -96,7 +96,7 @@ function toolScope(ctx: ToolContext, workspace: { activity: LearningActivity; ac
     ...(ctx.segmentId ? { segmentId: ctx.segmentId } : {}),
     assertDispatch: async () => { await ctx.assertActive(); } };
 }
-const workspaceTools = new Set(['read_work', 'read_reference', 'read_material',
+const workspaceTools = new Set(['read_work', 'read_reference', 'read_material', 'search_materials',
   'read_student_facts', 'read_result', 'execution_query', 'execution_stop', 'course_operation',
   'read_teaching_artifact', 'generate_teaching_artifact']);
 /** Stable names of the fixed workspace tool family; hosts use it for Skill allowed-tools consistency. */

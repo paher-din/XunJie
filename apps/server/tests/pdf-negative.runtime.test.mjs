@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PDF_LIMITS, pdfReferenceCopy } from '@xunjie/contracts/pdf-materials';
-import { pdfRuntime } from './fixtures/pdf-runtime.mjs';
+import { pdfReadingRuntime } from './fixtures/pdf-runtime.mjs';
 import { fixedPdf } from './fixtures/pdf-material.mjs';
 import { damagedPdf, encryptedPdf, fixturePassword, replacementPdf, rotatedCropPdf, rotatedRegion, scannedPdf } from './fixtures/pdf-edge-cases.mjs';
 
@@ -42,7 +42,7 @@ async function saveReference(f, activityId, reference) {
 }
 
 test('formal HTTP PDF edge cases preserve originals, fixed evidence and activity isolation', { timeout: 240000 }, async t => {
-  const f = await pdfRuntime(() => { throw new Error('PDF HTTP tests must not call a model'); });
+  const f = await pdfReadingRuntime();
   const route = `pdf/${f.activity.activityId}`;
   try {
     await t.test('damaged PDF retains its original but cannot create a reading', async () => {

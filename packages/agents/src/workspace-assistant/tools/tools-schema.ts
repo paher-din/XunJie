@@ -46,7 +46,7 @@ export function teachingDefinitions(scope: TeachingToolScope): ModelTool[] {
     tool('read_result', 'Read the real result of an approved or original Agent execution. Read-only; never re-dispatches.', objectSchema({ requestId: uuid })),
     tool('execution_query', 'Query the original execution identity without replaying it. Read-only across Turns by ownership, not origin Turn.', objectSchema({ requestId: uuid })),
     tool('execution_stop', 'Stop an execution this Agent may access by identity, ownership and teaching permission.', objectSchema({ requestId: uuid })),
-    tool('search_materials', 'Search permitted course text materials, fixed personal notes, native PDF text already read from a selected reference, and explicitly selected Skill text attachments. Returns only authorized snippets with fixed version, source position, read method and actual coverage: no-hit, not-indexed, no-text, partial-failure and no-access are different. Never claims unsearched sources.',
+    tool('search_materials', 'Search permitted course materials including indexed PDF pages, fixed personal notes, the exact pages of selected PDF readings, and selected Skill text attachments. Each PDF hit gives its original page and native or OCR snippet. Region-only references exclude whole-page text. Report a miss only within searched coverage and disclose pending or failed pages.',
       { type: 'object', properties: {
         query: { type: 'string', minLength: 1, maxLength: 200 },
         scope: { anyOf: [{ type: 'null' }, { type: 'object', properties: {

@@ -12,13 +12,15 @@ export async function learningRequest(activity: LearningActivity, spaceKey: stri
   route: string, body?: unknown, signal?: AbortSignal): Promise<unknown> {
   return learningSubjectRequest(activity.identity, spaceKey, namespace, route, body, 30000, signal)
 }
+export function learningSubjectHeaders(identity: SpaceIdentity, spaceKey: string, namespace: string, teacher = false) {
+  return { 'x-xj-space': spaceKey, 'x-xj-namespace': namespace, ...(teacher ? { 'x-xj-teacher-agent': '1' } : {}),
+    'x-xj-expected-subject': [identity.environmentId, identity.spaceId, identity.principalId].join('.') }
+}
 export async function learningSubjectRequest(identity: SpaceIdentity, spaceKey: string, namespace: string,
   route: string, body?: unknown, timeoutMs = 30000, signal?: AbortSignal, teacher = false): Promise<unknown> {
   const response = await fetch('/api/learning/' + route, { method: body === undefined ? 'GET' : 'POST',
     credentials: 'same-origin', redirect: 'error', cache: 'no-store',
-    headers: { 'content-type': 'application/json', 'x-xj-space': spaceKey, 'x-xj-namespace': namespace,
-      ...(teacher ? { 'x-xj-teacher-agent': '1' } : {}),
-      'x-xj-expected-subject': [identity.environmentId, identity.spaceId, identity.principalId].join('.') },
+    headers: { 'content-type': 'application/json', ...learningSubjectHeaders(identity, spaceKey, namespace, teacher) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) })
   let value: unknown
   try { value = await response.json() }

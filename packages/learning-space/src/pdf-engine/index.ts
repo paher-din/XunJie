@@ -3,14 +3,14 @@ import { tmpdir } from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 import { emptyPage, LIMITS } from './protocol.js';
-import type { Inspection, PdfPage, Region } from './protocol.js';
+import type { IndexPage, Inspection, PdfPage, Region } from './protocol.js';
 export type { Inspection, PdfPage, Region } from './protocol.js';
 
 // One active child and at most two queued requests, including their input copies.
 let pending = 0;
 let tail: Promise<void> = Promise.resolve();
 type Failure = { state: 'limit' | 'timeout' | 'failed'; detail: string };
-async function execute(bytes: Uint8Array, request: { mode: string; pages?: number[]; region?: Region | null }): Promise<unknown | Failure> {
+async function execute(bytes: Uint8Array, request: { mode: string; pages?: number[]; region?: Region | null; page?: number; imagePath?: string }, signal?: AbortSignal): Promise<unknown | Failure> {
   if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) return { state: 'failed', detail: 'PDF input is empty.' };
   if (bytes.byteLength > LIMITS.bytes) return { state: 'limit', detail: 'PDF exceeds 20 MiB.' };
   if (pending >= 3) return { state: 'limit', detail: 'PDF queue is full (one active, two waiting).' };
@@ -22,6 +22,7 @@ async function execute(bytes: Uint8Array, request: { mode: string; pages?: numbe
   tail = new Promise<void>(resolve => { release = resolve; });
   try {
     await previous;
+    signal?.throwIfAborted();
     const remaining = deadline - Date.now();
     if (remaining <= 0) return { state: 'timeout', detail: 'PDF deadline expired in queue.' };
     return await new Promise<unknown | Failure>(resolve => {
@@ -42,6 +43,9 @@ async function execute(bytes: Uint8Array, request: { mode: string; pages?: numbe
         failure = { state: 'timeout', detail: 'PDF exceeded 30 second deadline.' };
         child.kill('SIGKILL');
       }, remaining);
+      const abort = () => { child.kill('SIGKILL'); };
+      signal?.addEventListener('abort', abort, { once: true });
+      if (signal?.aborted) abort();
       child.stdout.on('data', (chunk: Buffer) => {
         size += chunk.byteLength;
         if (size > LIMITS.response) {
@@ -66,6 +70,7 @@ async function execute(bytes: Uint8Array, request: { mode: string; pages?: numbe
       child.once('error', () => { failure = { state: 'failed', detail: 'PDF child could not start.' }; });
       child.once('close', code => {
         clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
         if (code !== 0 && !failure) failure = { state: 'failed', detail: 'PDF child exited before completing.' };
         if (failure) return resolve(request.mode === 'render' ? request.pages!.map((page, index) => completed[index]
           ?? emptyPage(page, request.region ?? null, failure!.state, failure!.detail)) : failure);
@@ -85,6 +90,17 @@ async function execute(bytes: Uint8Array, request: { mode: string; pages?: numbe
       child.stdin.end(input);
     });
   } finally { pending--; release(); }
+}
+
+/** A background page never queues ahead of interactive inspection or reading. Only the host supplies imagePath. */
+export async function inspectIndexPdf(bytes: Uint8Array, signal: AbortSignal): Promise<Inspection | { state: 'busy' }> {
+  if (pending) return { state: 'busy' };
+  return await execute(bytes, { mode: 'inspect' }, signal) as Inspection;
+}
+export async function extractIndexPage(bytes: Uint8Array, page: number, signal: AbortSignal, imagePath?: string): Promise<IndexPage> {
+  if (!Number.isSafeInteger(page) || page < 1 || page > LIMITS.pages) throw new RangeError('Invalid PDF index page.');
+  if (pending) return { state: 'busy' };
+  return await execute(bytes, { mode: 'index', page, ...(imagePath ? { imagePath } : {}) }, signal) as IndexPage;
 }
 
 export async function inspectPdf(bytes: Uint8Array): Promise<Inspection> {
