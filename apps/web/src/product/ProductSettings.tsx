@@ -8,6 +8,7 @@ import { SkeletonSwap } from '../components/SkeletonGate'
 import './product-settings.css'
 
 export type ProductSettingsTab = 'account' | 'portrait' | 'agent' | 'models' | 'about'
+type ProductModelSubTab = 'cloud' | 'local'
 export type ProductSettingsAccountState = {
   status: 'loading' | 'ready' | 'error'
   message?: string
@@ -26,6 +27,7 @@ export interface ProductSettingsProps {
   schoolControls: ReactNode
   accountFeedback?: ReactNode
   modelSettings: ReactNode
+  localModelSettings?: ReactNode
   /** Initial selection only; use "models" when opening from a learning activity. */
   initialTab?: ProductSettingsTab
   /** Tabs that do not apply to this surface, e.g. the student portrait in the teacher space. */
@@ -41,23 +43,33 @@ const tabs: ReadonlyArray<{ id: ProductSettingsTab; label: string; icon: IconNam
   { id: 'models', label: '模型', icon: 'model' },
   { id: 'about', label: '关于', icon: 'info-circle' },
 ]
+const modelSubTabs: ReadonlyArray<{ id: ProductModelSubTab; label: string }> = [
+  { id: 'cloud', label: '云端模型' },
+  { id: 'local', label: '本机模型' },
+]
 /** Business operations and identity changes remain owned by the caller. */
 export function ProductSettings({ accountName, schoolName, isLocal = false, readOnly = false, spaceLabel = '学习空间', accountState = { status: 'ready' },
-  schoolControls, accountFeedback, modelSettings, initialTab = 'account', focusSchool = false, hiddenTabs, onTabChange }: ProductSettingsProps) {
+  schoolControls, accountFeedback, modelSettings, localModelSettings, initialTab = 'account', focusSchool = false, hiddenTabs, onTabChange }: ProductSettingsProps) {
   const visibleTabs = tabs.filter(tab => !hiddenTabs?.includes(tab.id))
   const visibleKey = hiddenTabs?.join('|') ?? ''
   const initialVisible = visibleTabs.some(tab => tab.id === initialTab) ? initialTab : 'account'
   const [active, setActive] = useState<ProductSettingsTab>(initialVisible)
   const [personalVisited, setPersonalVisited] = useState(initialVisible === 'agent' || initialVisible === 'models')
+  const [modelTab, setModelTab] = useState<ProductModelSubTab>('cloud')
+  const [localVisited, setLocalVisited] = useState(false)
+  const hasLocalModels = Boolean(localModelSettings)
+  const activeModelTab: ProductModelSubTab = hasLocalModels ? modelTab : 'cloud'
+  const showModelSubTabs = active === 'models' && hasLocalModels
   const activeTabIndex = Math.max(0, visibleTabs.findIndex(tab => tab.id === active))
   const id = useId()
   const body = useRef<HTMLDivElement>(null)
   const school = useRef<HTMLDivElement>(null)
   useEffect(() => { setActive(initialVisible) }, [initialTab, visibleKey])
   useEffect(() => { if (active === 'agent' || active === 'models') setPersonalVisited(true) }, [active])
+  useEffect(() => { if (active === 'models' && activeModelTab === 'local') setLocalVisited(true) }, [active, activeModelTab])
   useEffect(() => {
     if (body.current) body.current.scrollTop = 0
-  }, [active])
+  }, [active, activeModelTab])
   const select = (tab: ProductSettingsTab) => { setActive(tab); onTabChange?.(tab) }
   const revealSchool = () => {
     school.current?.focus({ preventScroll: true })
@@ -84,9 +96,40 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
     </aside>
     <div className="st-body" ref={body}>
       <div className="st-body-in">
-        <header className="product-settings-heading" key={active}>
+        <header className={showModelSubTabs ? 'product-settings-heading has-subtabs' : 'product-settings-heading'} key={active}>
           <h1>{visibleTabs.find(tab => tab.id === active)?.label ?? visibleTabs[0]?.label}</h1>
         </header>
+        {showModelSubTabs && (
+          <div className="product-settings-subtabs" role="tablist" aria-label="模型分类">
+            {modelSubTabs.map((tab, index) => {
+              const selected = activeModelTab === tab.id
+              return <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                id={`${id}-model-${tab.id}-tab`}
+                aria-selected={selected}
+                aria-controls={`${id}-model-${tab.id}-panel`}
+                tabIndex={selected ? 0 : -1}
+                className={selected ? 'product-settings-subtab active' : 'product-settings-subtab'}
+                onClick={() => setModelTab(tab.id)}
+                onKeyDown={event => {
+                  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+                  event.preventDefault()
+                  const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? modelSubTabs.length - 1
+                    : (index + (event.key === 'ArrowLeft' ? -1 : 1) + modelSubTabs.length) % modelSubTabs.length
+                  const nextTab = modelSubTabs[nextIndex]
+                  if (!nextTab) return
+                  setModelTab(nextTab.id)
+                  const buttons = [...event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+                  buttons[nextIndex]?.focus()
+                }}
+              >
+                {tab.label}
+              </button>
+            })}
+          </div>
+        )}
         <section id={`${id}-account`} aria-labelledby={`${id}-account-nav`}
           hidden={active !== 'account'} inert={active !== 'account'} className="product-settings-pane">
           {accountState.status === 'loading' ? <SettingsStatus tone="loading" title={`正在读取当前${spaceLabel}`} />
@@ -121,18 +164,40 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
         </section>
         <section id={`${id}-personal`} aria-labelledby={`${id}-${active === 'agent' ? 'agent' : 'models'}-nav`}
           hidden={active !== 'agent' && active !== 'models'} inert={active !== 'agent' && active !== 'models'}
-          data-settings-section={active} className="product-settings-pane product-settings-model">
-          {(personalVisited || active === 'agent' || active === 'models') && (
-            <SkeletonSwap loading={accountState.status === 'loading'} label="正在读取个人设置"
-              skeleton={<SettingsSkeleton variant={active === 'models' ? 'models' : 'agent'} />}>
-              {accountState.status === 'error'
-                ? <SettingsStatus tone="error" title="个人设置暂时无法读取" description={accountState.message}
-                  action={accountState.onRetry && <button type="button" className="outline" disabled={accountState.busy}
-                    aria-busy={accountState.busy || undefined} onClick={accountState.onRetry}>
-                    {accountState.busy ? '正在重新读取…' : '重新读取账号'}
-                  </button>} />
-                : modelSettings ?? <SettingsStatus tone="neutral" title="个人设置暂不可用" />}
-            </SkeletonSwap>
+          data-settings-section={active === 'models' && activeModelTab === 'local' ? 'models-local' : active}
+          className="product-settings-pane product-settings-model">
+          <div
+            id={hasLocalModels ? `${id}-model-cloud-panel` : undefined}
+            role={showModelSubTabs ? 'tabpanel' : undefined}
+            aria-labelledby={showModelSubTabs ? `${id}-model-cloud-tab` : undefined}
+            hidden={active === 'models' && activeModelTab !== 'cloud'}
+            inert={active === 'models' && activeModelTab !== 'cloud'}
+            className="product-settings-subpanel product-settings-cloud-panel"
+          >
+            {(personalVisited || active === 'agent' || active === 'models') && (
+              <SkeletonSwap loading={accountState.status === 'loading'} label="正在读取个人设置"
+                skeleton={<SettingsSkeleton variant={active === 'models' ? 'models' : 'agent'} />}>
+                {accountState.status === 'error'
+                  ? <SettingsStatus tone="error" title="个人设置暂时无法读取" description={accountState.message}
+                    action={accountState.onRetry && <button type="button" className="outline" disabled={accountState.busy}
+                      aria-busy={accountState.busy || undefined} onClick={accountState.onRetry}>
+                      {accountState.busy ? '正在重新读取…' : '重新读取账号'}
+                    </button>} />
+                  : modelSettings ?? <SettingsStatus tone="neutral" title="个人设置暂不可用" />}
+              </SkeletonSwap>
+            )}
+          </div>
+          {hasLocalModels && (
+            <div
+              id={`${id}-model-local-panel`}
+              role="tabpanel"
+              aria-labelledby={`${id}-model-local-tab`}
+              hidden={active !== 'models' || activeModelTab !== 'local'}
+              inert={active !== 'models' || activeModelTab !== 'local'}
+              className="product-settings-subpanel product-settings-local-panel"
+            >
+              {(localVisited || active === 'models' && activeModelTab === 'local') && localModelSettings}
+            </div>
           )}
         </section>
         <section id={`${id}-about`} aria-labelledby={`${id}-about-nav`} hidden={active !== 'about'} inert={active !== 'about'} className="product-settings-pane">

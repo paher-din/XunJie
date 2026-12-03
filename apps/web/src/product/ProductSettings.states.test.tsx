@@ -2,7 +2,9 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { toast } from '@xunjie/ui/feedback'
 import { ProductSettings, type ProductSettingsProps } from './ProductSettings'
+import { LocalModelSettings } from './LocalModelSettings'
 
 let root: Root, host: HTMLDivElement
 beforeEach(() => {
@@ -14,6 +16,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount())
   host.remove()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -25,6 +28,178 @@ const click = async (label: string) => act(async () => {
   const button = [...host.querySelectorAll('button')].find(item => item.textContent === label)
   expect(button).toBeDefined()
   button!.click()
+})
+
+it('keeps local models behind the top model switcher and refreshes the install deficit after a new disk reading', async () => {
+  const minimum = 6_900_000_000
+  const probe = (freeDiskBytes: number) => Response.json({
+    status: 'detected', cpu: 'Sample CPU', graphics: [], memoryBytes: 16_000_000_000, freeMemoryBytes: 5_000_000_000, freeDiskBytes,
+    recommendation: { model: 'Sample', backend: 'CPU', reason: '隐藏的推荐说明', downloadBytes: 5_700_000_000, requiredDiskBytes: minimum },
+  })
+  const fetchProbe = vi.fn().mockResolvedValueOnce(probe(minimum - 1)).mockResolvedValueOnce(probe(minimum))
+  let phase = 'idle'
+  const commands: string[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url.endsWith('/status')) return new Response(null, { status: 404 })
+    if (!url.endsWith('/install')) return fetchProbe()
+    if (init.method === 'POST') {
+      const action = JSON.parse(String(init.body)).action
+      commands.push(action)
+      phase = action === 'cancel' ? 'idle' : action === 'pause' ? 'paused' : 'downloading'
+    }
+    return Response.json({ phase, downloadedBytes: 2_000_000_000, totalBytes: 5_700_000_000 })
+  })
+  await render({ initialTab: 'models', modelSettings: <div className="product-personal-model">云端供应商列表</div>,
+    localModelSettings: <LocalModelSettings namespace="sample"
+      identity={{ kind: 'personal', name: '示例', environmentId: crypto.randomUUID(), spaceId: crypto.randomUUID(), principalId: crypto.randomUUID() }} /> })
+
+  const cloudTab = host.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')!
+  expect(cloudTab.textContent).toBe('云端模型')
+  const cloudPanel = host.querySelector<HTMLElement>('.product-settings-cloud-panel')!
+  const localPanel = host.querySelector<HTMLElement>('.product-settings-local-panel')!
+  expect(cloudPanel.hidden).toBe(false)
+  expect(localPanel.hidden).toBe(true)
+  expect(localPanel.hasAttribute('inert')).toBe(true)
+
+  // Keyboard ArrowRight switches to local tab, ArrowLeft switches back
+  await act(async () => {
+    cloudTab.focus()
+    cloudTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+  })
+  expect(document.activeElement?.textContent).toBe('本机模型')
+  expect(cloudPanel.hidden).toBe(true)
+  expect(cloudPanel.hasAttribute('inert')).toBe(true)
+  expect(localPanel.hidden).toBe(false)
+  expect(localPanel.hasAttribute('inert')).toBe(false)
+  expect(localPanel.querySelector('.st-section-title')).toBeNull()
+
+  await click('配置本机模型')
+  expect(host.textContent).not.toContain('隐藏的推荐说明')
+  expect([...host.querySelectorAll('button')].some(item => item.textContent === '收起')).toBe(false)
+  const details = host.querySelector<HTMLDetailsElement>('details.st-on-device-details')!
+  expect(details.open).toBe(false)
+  await act(async () => details.querySelector('summary')!.click())
+  expect(details.open).toBe(true)
+  expect(host.textContent).toContain('安装盘还差 0.01 GB')
+  expect(host.textContent).toContain('默认安装盘可用 6.89 GB')
+  const shortInstallBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === '还差 0.01 GB')!
+  expect(shortInstallBtn.disabled).toBe(true)
+
+  await click('重新检测')
+  expect(host.textContent).toContain('充足')
+  expect(host.textContent).not.toContain('还差')
+  expect(document.activeElement?.textContent).toBe('重新检测')
+  expect(fetchProbe).toHaveBeenCalledTimes(2)
+
+  await click('下载并配置')
+  expect(fetchProbe).toHaveBeenCalledTimes(2)
+  expect(host.textContent).toContain('2.00 GB / 5.70 GB')
+  expect(host.querySelector('[role="progressbar"]')).not.toBeNull()
+  await click('暂停')
+  expect(host.textContent).toContain('已暂停下载')
+  await click('继续下载')
+  expect(host.textContent).toContain('2.00 GB / 5.70 GB')
+  await click('取消')
+  expect(commands).toEqual(['start', 'pause', 'resume', 'cancel'])
+  expect(host.querySelector('[role="progressbar"]')).toBeNull()
+  expect([...host.querySelectorAll('button')].some(item => item.textContent === '下载并配置')).toBe(true)
+
+  // Switching back to cloud models keeps local detection state mounted
+  await click('云端模型')
+  expect(cloudPanel.hidden).toBe(false)
+  expect(localPanel.hidden).toBe(true)
+  await click('本机模型')
+  expect(localPanel.hidden).toBe(false)
+  expect(host.textContent).toContain('充足')
+})
+
+it('omits the model switcher bar when local model settings are unavailable', async () => {
+  await render({ initialTab: 'models', modelSettings: <div className="product-personal-model">云端供应商列表</div> })
+  expect(host.querySelector('[role="tablist"]')).toBeNull()
+  expect(host.querySelector<HTMLElement>('.product-settings-cloud-panel')?.hidden).toBe(false)
+})
+
+it('uses the selected disk capacity and starts only after confirming the folder and clicking download', async () => {
+  const initial = 'C:\\循阶', destination = 'D:\\课程模型'
+  let path = initial, phase = 'idle'
+  const commands: { action: string; path: string }[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const input = JSON.parse(String(init.body ?? '{}'))
+    if (url.endsWith('/status')) return new Response(null, { status: 404 })
+    if (url.endsWith('/probe')) return Response.json({ status: 'detected', cpu: '测试', graphics: [],
+      memoryBytes: 16e9, freeMemoryBytes: 8e9, freeDiskBytes: 2e9,
+      recommendation: { model: '示例', backend: 'CPU', reason: '测试', downloadBytes: 4e9, requiredDiskBytes: 8e9 } })
+    if (url.endsWith('/folders')) {
+      const current = input.path ?? path
+      return Response.json({ path: current, parent: current.slice(0, 3), drives: ['C:\\', 'D:\\'],
+        folders: current === initial ? ['课件'] : [], more: false, exists: true, freeBytes: current.startsWith('C:') ? 2e9 : 20e9 })
+    }
+    if (init.method === 'POST') {
+      commands.push(input)
+      if (input.action === 'location') path = input.path
+      if (input.action === 'start') phase = 'downloading'
+    }
+    return Response.json({ phase, downloadedBytes: 0, totalBytes: 4e9, location: { path, freeBytes: path === initial ? 2e9 : 20e9 } })
+  })
+  await render({ initialTab: 'models', localModelSettings: <LocalModelSettings namespace="sample"
+    identity={{ kind: 'personal', name: '测试', environmentId: crypto.randomUUID(), spaceId: crypto.randomUUID(), principalId: crypto.randomUUID() }} /> })
+  await click('本机模型')
+  await click('配置本机模型')
+  expect(host.textContent).toContain('还差 6.00 GB')
+  await click('更改位置')
+  await click('课件')
+  await click('取消选择')
+  expect(commands).toEqual([])
+  await click('更改位置')
+  await act(async () => {
+    const field = host.querySelector<HTMLLabelElement>('[aria-label="选择下载位置"] label')!.control!
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, destination)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await click('打开')
+  await click('使用此位置')
+  expect(commands).toEqual([{ action: 'location', path: destination }])
+  expect(host.querySelector('[aria-label="选择下载位置"]')).toBeNull()
+  expect(host.textContent).toContain(destination)
+  expect(host.textContent).toContain('可用 20.00 GB')
+  await click('下载并配置')
+  expect(commands.at(-1)).toEqual({ action: 'start', path: destination })
+  expect(host.textContent).not.toContain('更改位置')
+})
+
+it('shows the connected local runtime and its actual limits when a hardware recommendation differs', async () => {
+  vi.stubGlobal('fetch', async (url: string) => url.endsWith('/install') ? new Response(null, { status: 404 }) : Response.json(url.endsWith('/status')
+    ? { modelId: 'wepocketmodel-4b', ready: true, backend: 'cuda', contextWindow: 4096, maxInputTokens: 3072, maxOutputTokens: 384, loadMs: 1080 }
+    : { status: 'detected', cpu: 'Sample CPU', graphics: [], memoryBytes: 16000000000, freeMemoryBytes: 4000000000, freeDiskBytes: 10000000000,
+      recommendation: { model: 'Other candidate', backend: 'CPU', reason: '样机', downloadBytes: 3000000000, requiredDiskBytes: 4000000000 } }))
+  await render({ initialTab: 'models', localModelSettings: <LocalModelSettings namespace="sample"
+    identity={{ kind: 'personal', name: '示例', environmentId: crypto.randomUUID(), spaceId: crypto.randomUUID(), principalId: crypto.randomUUID() }} /> })
+  await click('本机模型')
+  await click('配置本机模型')
+  expect(host.textContent).toContain('WePocketModel 1.0 4B')
+  expect(host.textContent).toContain('正在运行')
+  expect(host.textContent).toContain('4,096 token')
+  expect(host.textContent).not.toContain('Other candidate')
+  expect(host.textContent).not.toContain('下载并配置')
+})
+
+it('shows an explicit unsupported notice when clicking configure on macOS without requesting install or status', async () => {
+  const requestedUrls: string[] = []
+  vi.stubGlobal('fetch', async (url: string) => {
+    requestedUrls.push(url)
+    return Response.json({ status: 'unsupported', platform: 'darwin' })
+  })
+  const infoSpy = vi.spyOn(toast, 'info')
+  await render({ initialTab: 'models', localModelSettings: <LocalModelSettings namespace="sample"
+    identity={{ kind: 'personal', name: '示例', environmentId: crypto.randomUUID(), spaceId: crypto.randomUUID(), principalId: crypto.randomUUID() }} /> })
+  await click('本机模型')
+  await click('配置本机模型')
+  expect(requestedUrls).toEqual(['/api/learning/models/on-device/probe'])
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('暂不支持本机模型')
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('Mac 端暂不支持配置本机模型')
+  expect(infoSpy).toHaveBeenCalledTimes(1)
+  expect(infoSpy).toHaveBeenCalledWith('Mac 端暂不支持配置本机模型', { id: 'on-device-model-unsupported' })
+  expect([...host.querySelectorAll('button')].some(item => item.textContent === '下载并配置' || item.textContent === '配置本机模型')).toBe(false)
 })
 
 it('distinguishes account loading, failure and ready states', async () => {

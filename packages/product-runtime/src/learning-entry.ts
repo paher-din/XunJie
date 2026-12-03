@@ -11,6 +11,10 @@ import { z } from 'zod';
 import type { OwnedStorage, StorageBinding, DatabaseConnection } from '@xunjie/storage';
 import { createSpaces, spaceMigrations, createLearningData, learningMigrations, validateLearningData, createCourses, spaceCourseMigrations, linuxSessionEntry, productNativeAdapters, createNativeChannel, collectExecutionBoundary, validateExecutionBoundary, collectLearningSources, validateLearningSources, createTeacherWorkspace } from '@xunjie/learning-space';
 import { createLearningEntry } from './learning-http/index.js';
+import { probeOnDeviceModel } from './on-device-model.js';
+import { openOnDeviceInstall } from './on-device-install.js';
+import { createOnDeviceInference } from './on-device-inference.js';
+import { createWorkspaceMaterialIndex } from '@xunjie/learning-space/learning-data/workspace-material-index';
 import { createLearningAuthority } from './learning-http/authority.js';
 import type { RuntimeEnvironment } from '@xunjie/contracts/product-runtime';
 import type { ExecutionDevice } from '@xunjie/contracts/execution';
@@ -98,6 +102,7 @@ const modelTaskRequest = z.discriminatedUnion('operation', [
 export async function createProductLearningApplication(context: {
   root: string; environment: RuntimeEnvironment; configuration: InstalledConfiguration;
   readOnly?: () => Promise<boolean>;
+  ocr?: { root: string; url?: string };
 }, actions: ActionIntentOptions = {}) {
   const { root, environment, configuration } = context;
   const deployment = validateDeployment(environment, configuration);
@@ -1424,6 +1429,39 @@ export async function createProductLearningApplication(context: {
           handlers: { [agentDependenciesCapability]: dependencyCapability } }),
         assertWritable: async () => { if (await readOnly()) throw new StorageError('maintenance'); },
       }) : undefined;
+    const externalInference = environment.profile === 'local' && models ? createOnDeviceInference() : undefined;
+    let materialIndex: ReturnType<typeof createWorkspaceMaterialIndex> | undefined;
+    const localInstall = environment.profile === 'local' && models && !externalInference && process.platform === 'win32' && process.arch === 'x64'
+      ? await openOnDeviceInstall(root, configuration.resources.localModelCatalog ?? process.env.XJ_ON_DEVICE_MODEL_CATALOG, models, () => materialIndex?.wake()) : undefined;
+    const deviceOcr = data && (externalInference || localInstall) && process.platform === 'win32' && process.arch === 'x64'
+      ? (await import('./ocr-component/installer.js')).createOcrInstaller(context.ocr) : undefined;
+    if (learning && data && (externalInference || localInstall)) {
+      materialIndex = createWorkspaceMaterialIndex(data.storage, {
+        writable: async () => !await readOnly(), temporaryDirectory: join(root, 'temporary', 'material-index'),
+        owner: async who => who.environmentId !== environment.environmentId ? connectedSchool().workspaceIndexOwner(who)
+          : { open: learning!.open, materials: learning!.materials, pdf: learning!.pdf, readMaterial: courses.readMaterial },
+        async model(who) {
+          const personal = await spaces.readPersonal();
+          if (who.kind === 'personal' && !sameAgentSubject(who, personal)) throw new StorageError('forbidden');
+          let inference;
+          try { inference = externalInference ?? localInstall!.inference(personal); }
+          catch (error) { if (error instanceof StorageError && error.code === 'unavailable') return; throw error; }
+          const status = await inference.status();
+          if (!status.ready) return;
+          return { key: ['v1', status.modelId, status.backend].join('/'), async embed(text, signal) {
+            const answer = await inference.embed({ text }, signal);
+            if (answer.modelId !== status.modelId) throw new StorageError('identity-conflict');
+            return answer.vector;
+          } };
+        },
+        ...(deviceOcr ? { async ocr(signal: AbortSignal) {
+          const engine = await deviceOcr.runtime();
+          if (!engine) { deviceOcr.prepare(); return null; }
+          return engine.start(signal);
+        } } : {}),
+      });
+      deviceOcr?.onReady(materialIndex.wake);
+    }
     return { owners, isolatedReads: true as const,
       ...(environment.profile === 'local' && data && schoolClient ? {
         async hasLocalPersonalAccount() {
@@ -1441,14 +1479,19 @@ export async function createProductLearningApplication(context: {
         },
       } : {}), lifecycle: {
       async pause() {
+        await materialIndex?.pause();
         if (standaloneAgent) await standaloneAgent.lifecycle.pause(); else sessionAgent?.closeDispatch();
         await lifecycle?.pause();
       },
       async resume() {
+        materialIndex?.resume();
         await lifecycle?.resume();
         if (standaloneAgent) await standaloneAgent.lifecycle.resume(); else await sessionAgent?.resume();
       },
       async close() {
+        await materialIndex?.close();
+        await deviceOcr?.close();
+        await localInstall?.close();
         if (standaloneAgent) await standaloneAgent.lifecycle.close(); else await sessionAgent?.close();
         await lifecycle?.close();
       },
@@ -1495,6 +1538,14 @@ export async function createProductLearningApplication(context: {
         if (schoolClient && models && isOpen()) await schoolClient.pollModelTasks(isOpen);
       },
       handle: withLearningRequestScope(createLearningEntry({ environment, spaces, ...(learning ? { learning, readCoursePdfCitation } : {}), courses,
+        ...(materialIndex ? { async prepareWorkspaceIndex(who: SpaceIdentity, activityId: string) {
+          const owner = who.environmentId === environment.environmentId ? learning! : await connectedSchool().workspaceIndexOwner(who);
+          const activity = await owner.open(who, activityId);
+          if (!sameAgentSubject(who, activity.identity) || activity.status !== 'open') throw new StorageError('forbidden');
+          materialIndex!.focus(who, activityId);
+        } } : {}),
+        ...(environment.profile === 'local' ? { probeOnDeviceModel: localInstall?.probe ?? (() => probeOnDeviceModel(root)),
+          ...(externalInference ? { onDeviceInference: externalInference } : {}), ...(localInstall ? { onDeviceInstall: localInstall } : {}) } : {}),
         ...(sessionHttp ? { async agentSessions(_identity: SpaceIdentity, teacher?: boolean) {
           if (!teacher) return sessionHttp;
           if (!localDirectory || !sessionAgent) throw new StorageError('unavailable');

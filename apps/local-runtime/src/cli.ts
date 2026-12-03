@@ -113,7 +113,7 @@ async function resourcesFile(path: string): Promise<RuntimeResources> {
   // Platform-specific resources are absent from candidates for other platforms: a
   // darwin/linux candidate ships neither the Windows prerequisite nor the Windows
   // session helper, so an absent value is valid while an empty one is not.
-  for (const key of ['nodePath', 'webRoot', 'postgresBin', 'windowsPrerequisitePath', 'windowsSessionHelper'] as const) {
+  for (const key of ['nodePath', 'webRoot', 'postgresBin', 'windowsPrerequisitePath', 'windowsSessionHelper', 'localModelCatalog'] as const) {
     if (key !== 'nodePath' && key !== 'webRoot' && value[key] === undefined) continue;
     if (typeof value[key] !== 'string' || !value[key].trim()) {
       throw new Error(`resources 缺少有效的 ${key}`);

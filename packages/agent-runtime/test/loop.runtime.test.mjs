@@ -122,6 +122,51 @@ test('已选模型停用或缺少凭据时保留问题并返回模型不可用�
   } finally { await h.close(); }
 });
 
+test('同一学生等待模型名额时沿用原 Attempt 和许可，只发送一次正文', async () => {
+  const h = await harness([{ text: '等待后得到的回答' }], []);
+  try {
+    const admitted = h.gateway.checks.dispatch;
+    const tickets = [];
+    h.gateway.checks.dispatch = async (identity, id, authority) => {
+      tickets.push({ id, authority });
+      if (tickets.length === 1) return { ...await h.gateway.checks.read(identity, id),
+        state: 'accepted', dispatched: false, physicalRequestEnded: true, reason: 'learning-principal-concurrency' };
+      return admitted(identity, id, authority);
+    };
+    const receipt = await h.runtime.submit(h.identity, input(h.session.sessionId, '前台提问'));
+    await h.settle();
+    const snapshot = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
+    assert.equal(snapshot.turns.find(turn => turn.turnId === receipt.turnId)?.state, 'completed');
+    assert.equal(tickets.length, 2);
+    assert.deepEqual(tickets[0], tickets[1]);
+    assert.equal(h.gateway.receives.length, 1);
+    assert.equal(h.gateway.calls.dispatched.length, 1);
+  } finally { await h.close(); }
+});
+
+test('学生在等待名额时停止，撤销原请求且不进入供应商', async () => {
+  const h = await harness([], []);
+  try {
+    const firstWait = Promise.withResolvers();
+    const cancelled = new Set();
+    const cancel = h.gateway.checks.cancel;
+    h.gateway.checks.cancel = async (identity, id) => { cancelled.add(id); return cancel(identity, id); };
+    h.gateway.checks.dispatch = async (identity, id) => {
+      firstWait.resolve(id);
+      return { ...await h.gateway.checks.read(identity, id), state: 'accepted',
+        dispatched: false, physicalRequestEnded: true, reason: 'learning-fair-queue' };
+    };
+    const receipt = await h.runtime.submit(h.identity, input(h.session.sessionId, '停止排队'));
+    const id = await firstWait.promise;
+    await h.runtime.stop(h.identity, h.session.sessionId, receipt.turnId, randomUUID());
+    await h.settle();
+    const snapshot = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
+    assert.equal(snapshot.turns.find(turn => turn.turnId === receipt.turnId)?.state, 'stopped');
+    assert.deepEqual([...cancelled], [id]);
+    assert.equal(h.gateway.calls.dispatched.length, 0);
+  } finally { await h.close(); }
+});
+
 test('撤权切断旧原生段，移除旧工具正文并拒绝原调用 ID 的出处', async () => {
   let revoked = false;
   const source = { kind: 'work', objectId: randomUUID(), contentId: randomUUID() };

@@ -64,6 +64,14 @@ export function measuredCapabilities(configuration: ModelConfiguration) {
   const capabilities = { text: 'unknown', images: 'unknown', tools: 'unknown', strictSchema: 'unknown',
     nativeReplay: 'unknown', jsonMode: 'unknown', applicationSchema: 'verified' } as const;
   const endpoint = configuration.baseUrl.replace(/\/$/, '') + configuration.path;
+  // The bundled development bridge uses a reserved loopback base path and two fixed model IDs.
+  if (configuration.protocol === 'chat-completions' && configuration.dialect === 'standard'
+    && configuration.parameterMode === 'plain' && configuration.reasoningEffort === undefined
+    && /^http:\/\/127\.0\.0\.1:\d+\/v1\/xunjie\/chat\/completions$/.test(endpoint)
+    && /^wepocketmodel-[24]b$/.test(configuration.modelId)) return {
+    capabilities: { ...capabilities, text: 'declared' as const, images: 'unsupported' as const, tools: 'unsupported' as const,
+      strictTools: 'unsupported' as const, strictSchema: 'unsupported' as const, jsonMode: 'unsupported' as const },
+  };
   if (unsupportedMessagesRoute(configuration)) return {
     capabilities: { ...capabilities, text: 'unsupported' as const, images: 'unsupported' as const, tools: 'unsupported' as const,
       nativeReplay: 'unsupported' as const, strictSchema: 'unsupported' as const, strictTools: 'unsupported' as const, jsonMode: 'unsupported' as const },

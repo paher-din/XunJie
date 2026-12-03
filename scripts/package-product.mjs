@@ -496,14 +496,33 @@ export async function packageProduct(options) {
       if (/\.map$/i.test(file.name)) throw new Error(`Source map in product web: ${file.name}`);
       if (/\.(?:js|json|html|css)$/i.test(file.name)) await assertNoWorkspacePath(file.path);
     }
-    const runtimeResources = { nodePath: `resources/node/${catalog.node.platforms[platform].executable}`, nodeVersion: catalog.node.version,
+    const entryHashes = {};
+    let localModelCatalog;
+    const media = resolve(options['local-models'] ?? join(root, '.local-models/distribution'));
+    if (platform === 'win32-x64' && profile === 'full' && (options['local-models'] || await exists(join(media, 'catalog.json')))) {
+      const { onDeviceModelCatalogSchema } = await import('@xunjie/contracts/model-connections');
+      const manifest = onDeviceModelCatalogSchema.parse(JSON.parse(await readFile(join(media, 'catalog.json'), 'utf8')));
+      localModelCatalog = 'resources/local-models/catalog.json';
+      await mkdir(dirname(join(staging, localModelCatalog)), { recursive: true });
+      await json(join(staging, localModelCatalog), manifest);
+      entryHashes[localModelCatalog] = { sha256: await sha256(join(staging, localModelCatalog)) };
+      for (const pack of manifest.profiles) {
+        const source = join(media, pack.sha256 + '.zip');
+        if (pack.url && !await exists(source)) continue;
+        const name = 'resources/local-models/' + pack.sha256 + '.zip';
+        await cp(source, join(staging, name));
+        if ((await stat(join(staging, name))).size !== pack.bytes || await sha256(join(staging, name)) !== pack.sha256)
+          throw new Error('Invalid local model package: ' + pack.backend);
+        entryHashes[name] = { sha256: pack.sha256 };
+      }
+    }
+    const runtimeResources = { ...(localModelCatalog ? { localModelCatalog } : {}), nodePath: `resources/node/${catalog.node.platforms[platform].executable}`, nodeVersion: catalog.node.version,
       ...(profile === 'full' ? { postgresBin: 'resources/postgres/bin', postgresVersion: postgres.version } : {}),
       ...(windowsPrerequisitePath ? { windowsPrerequisitePath } : {}),
       ...(windowsSessionHelper ? { windowsSessionHelper, windowsSessionHelperSha256: await sha256(join(staging, windowsSessionHelper)) } : {}), webRoot: 'web' };
     await json(join(staging, 'resources.json'), runtimeResources);
     await json(join(staging, 'package.json'), { name: '@xunjie/product-distribution', private: true, type: 'module' });
     const launchers = await writeLaunchers(staging, platform);
-    const entryHashes = {};
     if (windowsPrerequisitePath) entryHashes[windowsPrerequisitePath] = { sha256: await sha256(join(staging, windowsPrerequisitePath)) };
     if (windowsSessionHelper) entryHashes[windowsSessionHelper] = { sha256: runtimeResources.windowsSessionHelperSha256 };
     for (const directory of ['app', 'web', 'dist-home']) {
@@ -535,10 +554,10 @@ export async function packageProduct(options) {
 async function main() {
   const { values } = parseArgs({ strict: true, allowPositionals: false, options: {
     platform: { type: 'string' }, cache: { type: 'string' }, out: { type: 'string' },
-    profile: { type: 'string' }, 'postgres-version': { type: 'string' }, help: { type: 'boolean', short: 'h' },
+    profile: { type: 'string' }, 'postgres-version': { type: 'string' }, 'local-models': { type: 'string' }, help: { type: 'boolean', short: 'h' },
   } });
   if (values.help) {
-    console.log('Usage: node scripts/package-product.mjs [--platform darwin-arm64|win32-x64|linux-x64] [--cache DIR] [--out DIR] [--profile full|remote] [--postgres-version 18.6|17.10|17.11]\nDefault: current platform, ~/.cache/xunjie-product-runtime, <repo>/dist/product-<platform>, full, PostgreSQL 18.6. Non-default PG versions append -pg<version> to the default output. Archives are cached by versioned upstream filename.\nOutput must not already exist. --help never downloads or builds. System tar (and unzip for ZIP on macOS/Linux) are build dependencies only. All outputs are unsigned candidates.');
+    console.log('Usage: node scripts/package-product.mjs [--platform darwin-arm64|win32-x64|linux-x64] [--cache DIR] [--out DIR] [--profile full|remote] [--postgres-version 18.6|17.10|17.11] [--local-models DIR]\nDefault: current platform, ~/.cache/xunjie-product-runtime, <repo>/dist/product-<platform>, full, PostgreSQL 18.6. Non-default PG versions append -pg<version> to the default output. Archives are cached by versioned upstream filename.\nWindows full builds include .local-models/distribution when present. --local-models selects a directory containing catalog.json and offline model archives, or a catalog with pinned HTTPS downloads.\nOutput must not already exist. --help never downloads or builds. System tar (and unzip for ZIP on macOS/Linux) are build dependencies only. All outputs are unsigned candidates.');
     return;
   }
   await packageProduct(values);

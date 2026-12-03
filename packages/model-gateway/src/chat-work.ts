@@ -369,6 +369,8 @@ export function createChatWork(storage: OwnedStorage, images: ReturnType<typeof 
     }
     const base = checkPayload(segment.snapshot.connection, input.limits.maxOutputTokens);
     const options = segment.prefix.options;
+    const tools = !anthropic && !responses && segment.snapshot.connection.capabilities.tools === 'unsupported'
+      && !options?.capabilityProbe ? [] : segment.prefix.tools;
     const payload: NativePayload = anthropic ? {
       ...messagesCheckPayload(segment.snapshot.connection, input.limits.maxOutputTokens), system: segment.prefix.system, messages: messageItems,
       ...(segment.prefix.tools.length ? { tools: segment.prefix.tools.map(tool => ({ name: tool.name, description: tool.description,
@@ -385,7 +387,7 @@ export function createChatWork(storage: OwnedStorage, images: ReturnType<typeof 
       ...(options?.toolChoice ? { tool_choice: typeof options.toolChoice === 'string' ? options.toolChoice : { type: 'function' as const, name: options.toolChoice.name } } : {}),
       ...(options?.responseFormat ? { text: { format: options.responseFormat.kind === 'json-object' ? { type: 'json_object' as const }
         : { type: 'json_schema' as const, name: options.responseFormat.name, schema: options.responseFormat.schema, strict: options.responseFormat.strict } } } : {}),
-    } satisfies ResponsesPayload : { ...base, messages, ...(segment.prefix.tools.length ? { tools: segment.prefix.tools.map(tool => ({
+    } satisfies ResponsesPayload : { ...base, messages, ...(tools.length ? { tools: tools.map(tool => ({
       type: 'function' as const, function: { name: tool.name, description: tool.description, parameters: tool.inputSchema,
         ...(tool.strict === undefined ? {} : { strict: tool.strict }) },
     })), tool_choice: 'auto' as const } : {}), ...(options?.toolChoice ? { tool_choice: typeof options.toolChoice === 'string'
@@ -413,7 +415,7 @@ export function createChatWork(storage: OwnedStorage, images: ReturnType<typeof 
     const portableSnapshot = projectedPortable?.map(item => ({ text: item.text,
       ...(item.role ? { role: item.role } : {}), ...(item.entryId ? { entryId: item.entryId } : {}),
       ...(item.resultRef ? { resultRef: item.resultRef } : {}) }));
-    return { ...segment.snapshot, payload, tools: segment.prefix.tools, ...(options?.applicationSchema ? { applicationSchema: options.applicationSchema } : {}),
+    return { ...segment.snapshot, payload, tools, ...(options?.applicationSchema ? { applicationSchema: options.applicationSchema } : {}),
       ...(portableSnapshot ? { projectedPortable: portableSnapshot } : {}), segment: { segmentId: input.segmentId, sequence: input.expectedSequence,
         ...(segment.sessionId ? { sessionId: segment.sessionId } : {}) },
       async retain(tx) {

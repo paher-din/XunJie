@@ -1,8 +1,9 @@
 import { test, expect, type Page } from '@playwright/test'
 import { createServer } from 'node:http'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { tmpdir, homedir } from 'node:os'
+import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import { openProductRuntime } from '@xunjie/product-runtime'
 
 const postgresBin = process.env.XUNJIE_PRODUCT_POSTGRES_BIN
@@ -41,12 +42,12 @@ const supplier = createServer(async (request, response) => {
     delta: { role: 'assistant', content: image ? '图中是红色的正方形。' : '你好，模型连接正常。' }, finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n')
 })
 test.beforeAll(async () => {
-  const installation = JSON.parse(await readFile(join(homedir(), 'Library/Application Support/XunJie/environments/default/installation.json'), 'utf8'))
   await new Promise<void>(resolve => supplier.listen(0, '127.0.0.1', resolve))
   baseUrl = `http://127.0.0.1:${(supplier.address() as { port: number }).port}/v1`
   root = await mkdtemp(join(tmpdir(), 'xj-configuration-ui-'))
-  runtime = openProductRuntime({ root, resources: { ...installation.resources, nodePath: process.execPath, nodeVersion: '24.21.0',
-    postgresBin, postgresVersion: '18.6', webRoot: resolve('dist-runtime') } })
+  runtime = openProductRuntime({ root, resources: { nodePath: process.execPath, nodeVersion: '24.21.0',
+    postgresBin, postgresVersion: '18.6', webRoot: resolve('dist-runtime'),
+    windowsPrerequisitePath: fileURLToPath(new URL('../../../scripts/windows-prereq-prepare.ps1', import.meta.url)) } })
   await runtime.install({ profile: 'local' }); endpoint = (await runtime.start()).endpoint!
 })
 test.afterAll(async () => {
