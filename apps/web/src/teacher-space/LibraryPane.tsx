@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Button, SelectField } from '@xunjie/ui/foundation'
+import { Button, FilterRail, SearchField, SelectField } from '@xunjie/ui/foundation'
 import { fileIconName, Icon } from '@xunjie/ui/icons'
 import { EmptyState } from '@xunjie/ui/empty'
 import { toast } from '@xunjie/ui/feedback'
@@ -8,10 +8,10 @@ import type { SessionSubject } from '../product/agent-sessions'
 import type { TeacherCourse, TeacherTask } from './data'
 import { MaterialAddPanel } from './MaterialAddPanel'
 import { LibraryItemEditor } from './LibraryItemEditor'
-import { forgetLibraryList, peekLibraryList, readLibraryList, storeLibraryList } from './library-cache'
+import { forgetLibraryFiles, forgetLibraryList, peekLibraryFile, peekLibraryList, readLibraryList, storeLibraryFile, storeLibraryList } from './library-cache'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
 import { libraryError, TeacherLibraryClient, type TeacherLibraryItem, type TeacherLibraryList } from './teacher-library'
-import { FilePreviewDialog } from '../product/file-preview/FilePreviewDialog'
+import { LibraryPreviewDialog, type LibraryPreviewView } from './LibraryPreviewDialog'
 import { previewKind, type PreviewFile, type RelativePreviewAsset } from '../product/file-preview/file-kind'
 
 /* 归属色签：同一任务恒定同色——用 taskId 的稳定散列取色，与列表顺序、任务改名都无关。
@@ -64,6 +64,8 @@ function materialIcon(title: string, mediaType: string) {
 const TASK_RECENTS_KEY = 'xj.teacher-task-recents.v1'
 /* 筛选里的「课程通用」是一个伪任务号：它和新增面板的目标取值一致，真任务号都是 UUID，不会撞。 */
 const GENERAL_SCOPE = 'general'
+/* 轨道上的「全部」用伪任务号承载 null，避免把空值塞进按钮。 */
+const ALL_SCOPE = 'all'
 const recentTasksKey = (courseId: string) => `${TASK_RECENTS_KEY}:${courseId}`
 function readRecentTasks(course: TeacherCourse) {
   let stored: unknown = []
@@ -79,25 +81,6 @@ function readRecentTasks(course: TeacherCourse) {
 }
 function rememberTask(courseId: string, ids: string[]) {
   try { window.localStorage.setItem(recentTasksKey(courseId), JSON.stringify(ids)) } catch { /* private mode can reject writes */ }
-}
-
-function TaskFilterTab({ task, active, onSelect }: { task: Pick<TeacherTask, 'taskId' | 'title'>; active: boolean; onSelect(): void }) {
-  const label = useRef<HTMLSpanElement>(null)
-  const [truncated, setTruncated] = useState(false)
-  useLayoutEffect(() => {
-    const node = label.current
-    if (!node) return
-    const measure = () => setTruncated(node.scrollWidth > node.clientWidth + 1)
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [task.title])
-  return <button type="button" className={'t-task-filter-tab' + (active ? ' on' : '')} aria-pressed={active}
-    data-task-title={truncated ? task.title : undefined} onClick={onSelect}>
-    <span ref={label} className="t-task-filter-label">{task.title}</span>
-  </button>
 }
 
 /** Three recent task shortcuts plus a menu that can reach every task. */
@@ -134,15 +117,15 @@ function TaskScopeBar({ tasks, recents, value, onSelect }: {
     trigger.current?.focus({ preventScroll: true })
   }
   const showMore = tasks.length > 3
+  const items = [
+    { id: ALL_SCOPE, label: '全部' },
+    ...(tasks.length > 0 ? [{ id: GENERAL_SCOPE, label: '课程通用' }] : []),
+    ...quick.map(task => ({ id: task.taskId, label: task.title, tooltip: task.title, className: 't-task-filter-tab' })),
+  ]
   return <div className="t-task-scope">
-    <div className="t-task-scope-pills" role="group" aria-label="按归属筛选资料">
-      <button type="button" className={'t-task-filter-all' + (value === null ? ' on' : '')} aria-pressed={value === null}
-        onClick={() => onSelect(null)}>全部</button>
-      {tasks.length > 0 && <button type="button" className={'t-task-filter-general' + (value === GENERAL_SCOPE ? ' on' : '')}
-        aria-pressed={value === GENERAL_SCOPE} onClick={() => onSelect(GENERAL_SCOPE)}>课程通用</button>}
-      {quick.map(task => <TaskFilterTab key={task.taskId} task={task} active={value === task.taskId}
-        onSelect={() => onSelect(task.taskId)} />)}
-      {showMore && <div className="t-task-more" ref={more}>
+    <FilterRail ariaLabel="按归属筛选资料" items={items} value={value ?? ALL_SCOPE}
+      onChange={id => onSelect(id === ALL_SCOPE ? null : id)}
+      trailing={showMore ? <div className="t-task-more" ref={more}>
         <button ref={trigger} type="button" className={'t-task-more-trigger' + (open ? ' open' : '')}
           disabled={!tasks.length} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? 't-task-scope-more' : undefined}
           onClick={() => setOpen(current => !current)}>
@@ -153,12 +136,12 @@ function TaskScopeBar({ tasks, recents, value, onSelect }: {
             if (event.key === 'Tab') { setOpen(false); return }
             if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return
             event.preventDefault()
-            const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
-            const index = items.indexOf(document.activeElement as HTMLButtonElement)
-            const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
-              : index < 0 ? (event.key === 'ArrowDown' ? 0 : items.length - 1)
-                : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
-            items[next]?.focus()
+            const options = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
+            const index = options.indexOf(document.activeElement as HTMLButtonElement)
+            const next = event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1
+              : index < 0 ? (event.key === 'ArrowDown' ? 0 : options.length - 1)
+                : (index + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length
+            options[next]?.focus()
           }}>
           {remaining.length ? remaining.map(task => <button key={task.taskId} type="button" role="menuitemradio" aria-checked={false}
             className="t-task-more-item" onClick={() => choose(task.taskId)}>
@@ -167,8 +150,7 @@ function TaskScopeBar({ tasks, recents, value, onSelect }: {
             <span className="t-task-more-label">没有更多任务</span>
           </button>}
         </div>
-      </div>}
-    </div>
+      </div> : undefined} />
   </div>
 }
 
@@ -186,17 +168,27 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
   const [adding, setAdding] = useState(false)
   const [target, setTarget] = useState<string | null>(null)
   const [editing, setEditing] = useState<TeacherLibraryItem | null>(null)
-  const [preview, setPreview] = useState<{ title: string; body: string; link: boolean } | null>(null)
-  const [filePreview, setFilePreview] = useState<PreviewFile | null>(null)
-  const [filePreviewAssets, setFilePreviewAssets] = useState<RelativePreviewAsset[]>([])
-  const previewTrigger = useRef<HTMLButtonElement>(null)
+  const [peek, setPeek] = useState<LibraryPreviewView | null>(null)
+  const [peekClosing, setPeekClosing] = useState(false)
   const [reading, setReading] = useState('')
-  const readController = useRef<AbortController | null>(null)
+  const peekRequest = useRef<{ id: number; controller: AbortController; itemId: string } | null>(null)
+  const peekSequence = useRef(0)
+  const peekReturnFocus = useRef<HTMLElement | null>(null)
+  const closeTimer = useRef(0)
+  const rowRefs = useRef(new Map<string, HTMLButtonElement>())
+  const libraryRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   const working = useRef(false)
-  const searchInput = useRef<HTMLInputElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
-  const refresh = () => { forgetLibraryList(subject, course.courseId); setAttempt(n => n + 1) }
-  useEffect(() => () => { readController.current?.abort() }, [])
+  const refresh = () => {
+    forgetLibraryList(subject, course.courseId)
+    forgetLibraryFiles(subject, course.courseId)
+    setAttempt(n => n + 1)
+  }
+  useEffect(() => () => {
+    peekRequest.current?.controller.abort()
+    window.clearTimeout(closeTimer.current)
+  }, [])
   useEffect(() => {
     const controller = new AbortController()
     let live = true
@@ -216,7 +208,10 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
         if (!live || controller.signal.aborted) return
         if ((reason as { code?: string })?.code === 'forbidden') {
           forgetLibraryList(subject, course.courseId)
-          setCatalog(null); setAdding(false); setEditing(null); setPreview(null); readController.current?.abort()
+          setCatalog(null); setAdding(false); setEditing(null)
+          peekRequest.current?.controller.abort()
+          window.clearTimeout(closeTimer.current)
+          setPeek(null); setPeekClosing(false); setReading('')
           setError(libraryError(reason))
           return
         }
@@ -264,56 +259,150 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
   }
   const failed = catalog?.tasks.filter(task => task.error
     && (!taskFilter || (taskFilter !== GENERAL_SCOPE && task.taskId === taskFilter)))
-  const openItem = async (item: TeacherLibraryItem) => {
-    if (readController.current) return
+  const visibleItems = [...byGroup.values()]
+  const peekItems = visibleItems
+  const belongOf = (item: TeacherLibraryItem) => {
+    const taskIds = item.taskIds ?? (item.taskId ? [item.taskId] : [])
+    const titles = item.taskTitles?.length ? item.taskTitles : item.taskTitle ? [item.taskTitle] : []
+    const onlyTaskId = taskIds.length === 1 ? taskIds[0] : null
+    return taskIds.length > 1 ? `${taskIds.length} 个任务`
+      : onlyTaskId ? titles[0] ?? taskTitleById.get(onlyTaskId) ?? '原任务' : '课程通用材料'
+  }
+  const peekMetaOf = (item: TeacherLibraryItem) => {
+    if (item.kind === 'link') return `链接 · ${belongOf(item)}`
+    return `${materialTypeText(item.mediaType)} · ${materialSizeText(item.byteLength)} · ${belongOf(item)}`
+  }
+
+  const abortPeek = () => {
+    peekRequest.current?.controller.abort()
+    peekRequest.current = null
+    setReading(current => current && current === peek?.item.itemId ? '' : current)
+  }
+  const finishClose = (itemId: string, focus: boolean) => {
+    window.clearTimeout(closeTimer.current)
+    setPeek(null)
+    setPeekClosing(false)
+    setReading(current => current === itemId ? '' : current)
+    if (!focus) return
+    if (listRef.current) listRef.current.inert = false
+    const row = rowRefs.current.get(itemId)
+    if (!row?.isConnected) return
+    // 等 Radix 真正卸载它的焦点陷阱后再落焦点，否则会被 Dialog 的卸载抢回 body。
+    window.setTimeout(() => {
+      if (!row.isConnected) return
+      row.focus({ preventScroll: true })
+    }, 50)
+  }
+  const closePeek = (focus = true) => {
+    if (!peek || peekClosing) return
+    abortPeek()
+    const itemId = peek.item.itemId
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
+      finishClose(itemId, focus)
+      return
+    }
+    setPeekClosing(true)
+    // 240ms 是运动时长；与末帧同一拍卸载，避免白纸在目标行上多停一帧。
+    closeTimer.current = window.setTimeout(() => finishClose(itemId, focus), 240)
+  }
+  const openPeek = (item: TeacherLibraryItem, trigger?: HTMLElement | null) => {
+    window.clearTimeout(closeTimer.current)
+    setPeekClosing(false)
+    if (trigger) peekReturnFocus.current = trigger
+    else if (!peekReturnFocus.current?.isConnected) peekReturnFocus.current = rowRefs.current.get(item.itemId) ?? null
+    const sameKey = peek?.key === `${item.itemId}:${item.version}`
+    // 已读完的同版本直接复用；同版本正在读则沿用原请求。关闭时 abort 过、但旧 view 还留在
+    // 退场帧上的情况不能早退，否则会卡在 loading 且再也没有请求。
+    if (sameKey && (peek.status === 'ready' || (peek.status === 'loading' && peekRequest.current?.itemId === item.itemId))) return
+    abortPeek()
+    setReading('')
+    const base: Omit<LibraryPreviewView, 'file' | 'assets' | 'status' | 'error' | 'progress'> = {
+      key: `${item.itemId}:${item.version}`,
+      item,
+      kind: item.kind,
+      title: item.title,
+      meta: peekMetaOf(item),
+      fileName: item.kind === 'link' ? item.title : materialFileName(item.title, item.mediaType),
+      text: item.kind === 'text' ? item.text ?? '' : '',
+      url: item.kind === 'link' ? item.url ?? '' : '',
+      stage: 'reading',
+    }
+    // 文本和链接的正文已经在列表行里，直接换态；不读 blob、不锁列表、不出骨架。
+    if (item.kind !== 'file') {
+      setPeek({ ...base, file: null, assets: [], status: 'ready', error: '', progress: null })
+      return
+    }
+    const cached = peekLibraryFile(subject, course.courseId, item)
+    if (cached) {
+      setPeek({ ...base, file: cached.file, assets: cached.assets, status: 'ready', error: '', progress: null })
+      return
+    }
+    setPeek({ ...base, file: null, assets: [], status: 'loading', error: '', progress: { loaded: 0, total: item.byteLength } })
+    const id = ++peekSequence.current
     const controller = new AbortController()
-    readController.current = controller; setReading(item.itemId)
-    try {
-      const blob = await client.read(item, controller.signal)
-      if (controller.signal.aborted) return
-      if (item.kind === 'file') {
-        const file = { blob, name: materialFileName(item.title, item.mediaType), mediaType: item.mediaType }
+    peekRequest.current = { id, controller, itemId: item.itemId }
+    setReading(item.itemId)
+    void (async () => {
+      try {
+        const blob = await client.read(item, controller.signal, loaded => {
+          if (peekRequest.current?.id !== id) return
+          setPeek(current => current?.key === base.key ? { ...current, progress: { loaded, total: item.byteLength } } : current)
+        })
+        if (controller.signal.aborted || peekRequest.current?.id !== id) return
+        const file: PreviewFile = { blob, name: base.fileName, mediaType: item.mediaType }
         let assets: RelativePreviewAsset[] = []
         if (previewKind(file.name, file.mediaType) === 'html') {
           const siblings = all.filter(candidate => candidate.itemId !== item.itemId && candidate.kind === 'file'
             && candidate.groupKey === item.groupKey && previewKind(candidate.title, candidate.mediaType) !== 'unsupported'
             && /^(?:text\/|image\/|audio\/|video\/|application\/(?:json|javascript|xml|octet-stream))/.test(candidate.mediaType))
             .slice(0, 48)
+          setPeek(current => current?.key === base.key ? { ...current, stage: 'preparing' } : current)
           const loaded = await Promise.allSettled(siblings.map(async sibling => ({
             name: sibling.title,
             mediaType: sibling.mediaType,
             blob: await client.read(sibling, controller.signal),
           })))
+          if (controller.signal.aborted || peekRequest.current?.id !== id) return
           assets = loaded.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
         }
-        if (controller.signal.aborted) return
-        setFilePreviewAssets(assets)
-        setFilePreview(file)
-      } else {
-        const body = await blob.text()
-        if (controller.signal.aborted) return
-        if (/^https?:\/\//i.test(body)) setPreview({ title: item.title, body, link: true })
-        else {
-          setFilePreviewAssets([])
-          setFilePreview({ blob, name: materialFileName(item.title, item.mediaType), mediaType: item.mediaType || 'text/plain' })
+        storeLibraryFile(subject, course.courseId, item, { file, assets })
+        if (peekRequest.current?.id !== id) return
+        setPeek(current => current?.key === base.key
+          ? { ...current, file, assets, status: 'ready', error: '', progress: null, stage: 'reading' } : current)
+      } catch (reason) {
+        if (controller.signal.aborted || peekRequest.current?.id !== id) return
+        setPeek(current => current?.key === base.key
+          ? { ...current, status: 'error', error: libraryError(reason), progress: null, stage: 'reading' } : current)
+      } finally {
+        if (peekRequest.current?.id === id) {
+          peekRequest.current = null
+          setReading('')
         }
       }
-    } catch (reason) { if (!controller.signal.aborted) toast.error(libraryError(reason)) }
-    finally { readController.current = null; setReading('') }
+    })()
+  }
+  const openItem = (item: TeacherLibraryItem, trigger: HTMLButtonElement) => {
+    openPeek(item, trigger)
+  }
+  const peekIndex = peek ? peekItems.findIndex(item => item.itemId === peek.item.itemId) : -1
+  const stepPeek = (delta: number) => {
+    if (peekIndex < 0) return
+    const next = peekItems[peekIndex + delta]
+    if (!next) return
+    const row = rowRefs.current.get(next.itemId) ?? null
+    openPeek(next, row)
+    window.requestAnimationFrame(() => row?.scrollIntoView({ block: 'nearest', inline: 'nearest' }))
   }
   const openAdd = () => { setTarget(taskFilter); setAdding(true) }
   const mayAdd = !readOnly && !!catalog
   const loading = !catalog && !error
   const showSkeleton = useDelayedFlag(loading)
   const showReading = useDelayedFlag(!!reading)
-  return <div className="t-library" aria-busy={loading || undefined}>
+  return <div className="t-library" ref={libraryRef} aria-busy={loading || undefined}>
     <div className="t-library-toolbar">
       <div className="t-library-scope"><TaskScopeBar tasks={tasks} recents={shortcuts} value={taskFilter} onSelect={chooseTask} /></div>
       <div className="t-library-tools">
-        <div className="t-list-search"><Icon name="minimalistic-magnifier" size={15} />
-          <input ref={searchInput} aria-label="搜索资料" placeholder="搜索资料" value={query} onChange={e => setQuery(e.target.value)} />
-          {query && <button type="button" aria-label="清空资料搜索" onClick={() => { setQuery(''); searchInput.current?.focus() }}><Icon name="close" size={13} /></button>}
-        </div>
+        <SearchField ariaLabel="搜索资料" placeholder="搜索资料" value={query} onChange={setQuery} />
         <Dialog.Root open={adding} onOpenChange={next => { if (!working.current) { if (next) openAdd(); else setAdding(false) } }}>
           <Dialog.Trigger asChild><Button ref={trigger} variant="primary" className="t-library-upload-button" disabled={!mayAdd}>
             <Icon name="upload-minimalistic" size={15} />上传资料
@@ -363,22 +452,25 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
             : taskFilter ? '补一份和这个任务相关的材料；在任务里引用并发布后，学生才能读到。' : '上传的资料先留在资料库；在任务设计里引用并发布后，学生才能看到。'}
           actions={<Button disabled={!mayAdd} onClick={openAdd}>上传资料</Button>} />}
     </div>}
-    {!!byGroup.size && <div className="t-library-list">{[...byGroup.values()].map(item => {
+    {!!byGroup.size && <div className="t-library-list" ref={listRef}>{visibleItems.map(item => {
       const editable = item.editable && !readOnly
       // 归属与筛选同源：都以 taskIds 为基准。任务名优先取条目自带的，缺失时用目录里的任务名补；
       // 只有任务号、名字已经查不到（任务被删）才落「原任务」，一个任务号都没有才是课程通用材料。
       const taskIds = item.taskIds ?? (item.taskId ? [item.taskId] : [])
-      const titles = item.taskTitles?.length ? item.taskTitles : item.taskTitle ? [item.taskTitle] : []
       const onlyTaskId = taskIds.length === 1 ? taskIds[0] : null
-      const belong = taskIds.length > 1
-        ? `${taskIds.length} 个任务`
-        : onlyTaskId ? titles[0] ?? taskTitleById.get(onlyTaskId) ?? '原任务' : '课程通用材料'
+      const belong = belongOf(item)
       const tone = onlyTaskId ? toneOfTask(onlyTaskId) : null
+      const selected = peek?.item.itemId === item.itemId
+      const rowReading = reading === item.itemId
       return <div className="t-library-line" key={item.itemId}>
-        <button type="button" className={`t-library-row${taskFilter ? ' t-library-row--flat' : ''}`}
-          disabled={!!reading} onClick={event => { previewTrigger.current = event.currentTarget; void openItem(item) }}
-          aria-busy={reading === item.itemId || undefined}
-          aria-label={`${reading === item.itemId ? '正在读取资料' : item.kind === 'file' ? '查看资料' : '查看链接'}：${item.title}`}>
+        <button type="button" ref={node => {
+          if (node) rowRefs.current.set(item.itemId, node)
+          else rowRefs.current.delete(item.itemId)
+        }} className={`t-library-row${taskFilter ? ' t-library-row--flat' : ''}${selected ? ' is-selected' : ''}`}
+          onClick={event => openItem(item, event.currentTarget)}
+          aria-busy={rowReading || undefined}
+          aria-current={selected ? 'true' : undefined}
+          aria-label={`${selected ? '已打开资料' : rowReading ? '正在读取资料' : '查看资料'}：${item.title}`}>
           <span className="t-library-row-icon"><Icon name={item.kind === 'link' ? 'link' : materialIcon(item.title, item.mediaType)} size={24} /></span>
           <span className="t-library-row-main"><strong>{item.title}</strong>
             <small>{item.kind === 'link' ? '链接' : materialTypeText(item.mediaType)} · {materialSizeText(item.byteLength)}</small>
@@ -386,9 +478,9 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
           {!taskFilter && <span className="t-library-row-belong">
             <span className="t-library-row-tag" data-tone={tone ?? undefined} title={belong}>{belong}</span>
           </span>}
-          <span className="t-library-row-action">{reading === item.itemId && showReading
+          <span className="t-library-row-action">{rowReading && showReading
             ? <span className="t-library-row-spinner" data-motion="essential" aria-hidden="true" />
-            : <Icon name={item.kind === 'file' ? 'eye' : 'alt-arrow-right'} size={16} />}</span>
+            : <Icon name="eye" size={16} />}</span>
         </button>
         {editable && <button type="button" className="t-icon-btn t-library-line-edit"
           aria-label={`编辑资料：${item.title}`} onClick={() => setEditing(item)}>
@@ -397,17 +489,11 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
     })}</div>}
     {editing && <LibraryItemEditor item={editing} client={client} destinations={destinations}
       onClose={() => { setEditing(null); trigger.current?.focus() }} onChanged={refresh} />}
-    {preview && <Dialog.Root open onOpenChange={next => { if (!next) setPreview(null) }}>
-      <Dialog.Portal><Dialog.Overlay className="overlay pc-overlay" />
-        <Dialog.Content className="st-dialog t-upload-dialog" aria-describedby={undefined}>
-          <div className="st-dialog-head"><Dialog.Title className="st-dialog-title">{preview.title}</Dialog.Title>
-            <Dialog.Close asChild><button className="pc-x" aria-label="关闭预览"><Icon name="close" size={18} /></button></Dialog.Close></div>
-          <div className="st-dialog-body t-library-preview">{preview.link ?
-            <a href={preview.body} target="_blank" rel="noopener noreferrer">{preview.body}</a> : preview.body}</div>
-        </Dialog.Content></Dialog.Portal>
-    </Dialog.Root>}
-    <FilePreviewDialog file={filePreview} relativeAssets={filePreviewAssets} returnFocus={previewTrigger.current} open={!!filePreview}
-      onOpenChange={next => { if (!next) { setFilePreview(null); setFilePreviewAssets([]) } }} />
+    {peek && <LibraryPreviewDialog view={peek} origin={peekReturnFocus.current} closing={peekClosing}
+      index={peekIndex} count={peekItems.length}
+      onPrev={() => stepPeek(-1)} onNext={() => stepPeek(1)}
+      onRetry={() => openPeek(peek.item, peekReturnFocus.current)}
+      onClose={() => closePeek(true)} />}
   </div>
 }
 

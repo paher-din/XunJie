@@ -35,9 +35,10 @@ export class TeacherLibraryClient {
   async list(signal?: AbortSignal) {
     return teacherLibraryListSchema.parse(await this.send({ action: 'list' }, signal))
   }
-  async read(item: TeacherLibraryItem, signal?: AbortSignal) {
+  async read(item: TeacherLibraryItem, signal?: AbortSignal, onProgress?: (loaded: number) => void) {
     const parts: Uint8Array<ArrayBuffer>[] = []
     let offset = 0
+    onProgress?.(0)
     do {
       const part = teacherLibraryContentSchema.parse(await this.send({ action: 'read', ...itemVersion(item), offset }, signal))
       const bytes = Uint8Array.from(atob(part.contentBase64), ch => ch.charCodeAt(0))
@@ -46,6 +47,7 @@ export class TeacherLibraryClient {
         part.byteLength !== item.byteLength || end > item.byteLength ||
         (part.nextOffset === null ? end !== item.byteLength : !bytes.length || end >= item.byteLength || part.nextOffset !== end)) throw corrupt()
       parts.push(bytes)
+      onProgress?.(end)
       if (part.nextOffset === null) break
       offset = part.nextOffset
     } while (true)

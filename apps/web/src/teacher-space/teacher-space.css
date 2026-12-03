@@ -2017,6 +2017,334 @@ small.t-pulse-counts {
   gap: 8px;
   margin-left: auto;
 }
+
+/* ---------- 资料库阅读内容（A 复用的正文与骨架） ---------- */
+.t-peek-content {
+  width: 100%;
+  height: 100%;
+  animation: t-peek-content-in 240ms var(--ease-s) both;
+}
+
+/* 文本资料的行内正文：不另起页框，不经过 FilePreview 的二次加载。 */
+.t-peek-readable {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  background: var(--paper);
+}
+.t-peek-text {
+  box-sizing: border-box;
+  max-width: 72ch;
+  min-height: 100%;
+  margin: 0 auto;
+  padding: 34px 32px 64px;
+  color: var(--ink-soft);
+  font-size: 14px;
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.t-peek-text:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.t-peek-text-empty {
+  margin: 0;
+  padding: 48px 32px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* 链接资料只在栏内呈现地址和出口，不 iframe 加载第三方页面。 */
+.t-peek-link {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  padding: 32px 24px;
+  box-sizing: border-box;
+  place-items: center;
+  overflow: auto;
+  background: var(--paper);
+}
+.t-peek-link-card {
+  width: min(100%, 420px);
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgb(20 24 31 / 8%);
+}
+.t-peek-link-icon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+.t-peek-link-kicker {
+  margin: 16px 0 4px;
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.t-peek-link-host {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.t-peek-link-url {
+  margin: 6px 0 18px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.t-peek-link-open {
+  display: inline-flex;
+  height: 32px;
+  padding: 0 14px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 8px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.t-peek-link-open:hover {
+  opacity: 0.88;
+}
+.t-peek-link-open:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.t-peek-link-note {
+  margin: 12px 0 0;
+  color: var(--faint);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.t-peek-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  padding: 24px;
+  place-items: center;
+  background: var(--sunken);
+}
+.t-peek-frame {
+  position: relative;
+  box-sizing: border-box;
+  width: min(76%, 620px);
+  height: min(100%, 760px);
+  max-height: 100%;
+  padding: 34px 30px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: 0 10px 30px rgb(20 24 31 / 10%);
+}
+.t-peek-frame--slide {
+  width: min(86%, 720px);
+  height: auto;
+  padding: 24px;
+  aspect-ratio: 16 / 9;
+}
+.t-peek-frame--sheet {
+  width: min(88%, 760px);
+  padding: 0;
+}
+.t-peek-frame--web {
+  width: min(86%, 720px);
+  height: min(100%, 600px);
+  padding: 0;
+}
+.t-peek-frame--text { width: min(78%, 640px); }
+.t-peek-frame--image,
+.t-peek-frame--unknown {
+  display: grid;
+  width: min(70%, 520px);
+  height: auto;
+  padding: 0;
+  aspect-ratio: 4 / 3;
+  place-items: center;
+  color: var(--faint);
+}
+.t-peek-frame--unknown { aspect-ratio: 4 / 3; }
+.t-peek-skeleton-lines {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  margin-top: 26px;
+}
+.t-peek-skeleton-lines span {
+  display: block;
+  width: 86%;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--line);
+}
+.t-peek-skeleton-lines span:nth-child(3n + 2) { width: 70%; }
+.t-peek-skeleton-lines span.short { width: 42%; }
+
+.t-peek-sheet {
+  display: grid;
+  height: 100%;
+  grid-template-rows: repeat(7, 1fr);
+}
+.t-peek-sheet-row {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+}
+.t-peek-sheet-row span {
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+.t-peek-sheet-row:first-child span { background: var(--sunken); }
+.t-peek-sheet[data-detailed] .t-peek-sheet-row:nth-child(2) span:nth-child(3),
+.t-peek-sheet[data-detailed] .t-peek-sheet-row:nth-child(4) span:nth-child(2),
+.t-peek-sheet[data-detailed] .t-peek-sheet-row:nth-child(5) span:nth-child(5) {
+  background: var(--line);
+}
+
+.t-peek-web {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+}
+.t-peek-web-nav {
+  height: 28px;
+  flex: none;
+  border-radius: 6px;
+  background: var(--sunken);
+}
+.t-peek-web-hero {
+  height: 120px;
+  flex: none;
+  border-radius: 8px;
+  background: var(--sunken);
+}
+.t-peek-web-cards {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+.t-peek-web-cards span {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--sunken);
+}
+
+.t-peek-slide {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px;
+  border-radius: 8px;
+  background: var(--sunken);
+}
+.t-peek-slide-title,
+.t-peek-slide-body,
+.t-peek-slide-foot {
+  display: block;
+  border-radius: 4px;
+  background: var(--line);
+}
+.t-peek-slide-title { width: 42%; height: 22px; }
+.t-peek-slide-body { height: 54%; }
+.t-peek-slide-foot { width: 28%; height: 10px; margin-top: auto; }
+
+.t-peek-progress {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px 18px 14px;
+  background: linear-gradient(to top, var(--sunken) 60%, transparent);
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.t-peek-progress-track {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 2px;
+  background: var(--line);
+}
+.t-peek-progress-track > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+  transition: transform 150ms var(--ease-s);
+}
+.t-peek-cancel {
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  color: var(--accent-deep);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.t-peek-error {
+  display: flex;
+  height: 100%;
+  padding: 32px 24px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--danger-deep);
+  text-align: center;
+}
+.t-peek-error p {
+  max-width: 44ch;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+@keyframes t-peek-content-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .t-library-row::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
 .t-library-row-local {
   display: inline-flex;
   height: 16px;
@@ -6999,7 +7327,6 @@ small.t-pulse-counts {
 @media (max-width: 700px) {
   .t-library-line-edit { right: 38px; }
 }
-.t-library-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ── 审阅连续性：行 → 详情 ─────────────────────────────────────────────
    头像用 FLIP 从行里飞到详情头（组件内测量），正文等 140ms 再淡入，
@@ -7076,4 +7403,200 @@ small.t-pulse-counts {
 @keyframes t-designer-field-in {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: none; }
+}
+
+/* ---------- 资料库 A · 就地长大 ---------- */
+/* 弹窗沿用 file-preview-dialog 的尺寸和阴影；这里只负责资料库的头、换页和标题幽灵。 */
+.t-library-preview {
+  z-index: 1200;
+}
+.t-library-preview.is-arming { opacity: 0; }
+.t-library-preview-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 9px 12px 9px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.t-library-preview-icon {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--sunken);
+  color: var(--ink-soft);
+}
+.t-library-preview-heading {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.t-library-preview-heading-inner {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+.t-library-preview-heading h2 {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.t-library-preview-heading p {
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.t-library-preview-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+.t-library-preview-step,
+.t-library-preview-iconbtn {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-s), color 150ms var(--ease-s);
+}
+.t-library-preview-step:hover:not(:disabled),
+.t-library-preview-iconbtn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.t-library-preview-step:disabled,
+.t-library-preview-iconbtn:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+.t-library-preview-step:focus-visible,
+.t-library-preview-iconbtn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.t-library-preview-body {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--sunken);
+}
+.t-library-preview-body-inner {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.t-library-preview-body .t-peek-loading {
+  position: absolute;
+  inset: 0;
+}
+.t-library-preview-body .t-peek-error {
+  height: 100%;
+}
+.t-library-preview-overlay.is-closing {
+  opacity: 0;
+  animation: none;
+  transition: opacity 240ms var(--ease-s);
+}
+.t-library-preview.is-closing {
+  pointer-events: none;
+  /* 纸面保持实底缩回原行；去掉外框和阴影，末帧白纸与行底融在一起。 */
+  border-color: transparent;
+  box-shadow: none;
+  will-change: transform;
+}
+.t-library-preview.is-closing .t-library-preview-head,
+.t-library-preview.is-closing .t-library-preview-body {
+  /* 旧内容在 240ms 的前 30% 内退完；白纸随后才开始缩回原行。 */
+  animation: t-library-preview-close-content 240ms var(--ease-s) both;
+}
+.t-library-preview.is-closing .t-library-preview-heading {
+  opacity: 0;
+}
+.t-library-preview.is-paper-closing {
+  transform-origin: 0 0;
+  animation: t-library-preview-close-paper 240ms var(--ease-s) both;
+}
+@keyframes t-library-preview-close-content {
+  from { opacity: 1; }
+  30%, to { opacity: 0; }
+}
+@keyframes t-library-preview-close-paper {
+  0%, 30% { transform: none; }
+  100% {
+    transform: translate(var(--xj-close-dx), var(--xj-close-dy))
+      scale(var(--xj-close-sx), var(--xj-close-sy));
+  }
+}
+.t-library-preview.is-switching .t-library-preview-heading-inner {
+  animation: t-library-preview-title-in 150ms var(--ease-s) both;
+}
+.t-library-preview.is-switching .t-library-preview-body-inner {
+  animation: t-library-preview-body-in 240ms var(--ease-s) both;
+}
+.t-library-preview-ghost-title {
+  position: fixed;
+  z-index: 1300;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  color: var(--ink);
+  font-weight: 600;
+  line-height: 1.4;
+  pointer-events: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform-origin: top left;
+}
+@keyframes t-library-preview-title-in {
+  from { opacity: 0; transform: translateY(2px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes t-library-preview-body-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (max-width: 760px) {
+  .t-library-preview { inset: 2vh 2vw; }
+  .t-library-preview-head { padding-inline: 12px 8px; }
+  .t-library-preview-actions .t-library-preview-step { display: none !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-library-preview.is-switching .t-library-preview-heading-inner,
+  .t-library-preview.is-switching .t-library-preview-body-inner,
+  .t-library-preview .t-peek-content {
+    animation: none;
+  }
+  .t-library-preview.is-closing,
+  .t-library-preview.is-closing .t-library-preview-head,
+  .t-library-preview.is-closing .t-library-preview-body {
+    animation: none;
+    transition: none;
+  }
+  .t-library-preview.is-closing { opacity: 0; }
+  .t-library-preview-overlay.is-closing { transition: none; }
 }
