@@ -11,6 +11,7 @@ export interface HistoryWorkspace {
 }
 export interface HistorySnapshot {
   conversation: AgentConversation; reference: LearningReference; activityId: string; title: string;
+  helpPolicy?: WorkspaceHistoryMatches['items'][number]['helpPolicy'];
 }
 interface HistoryHost {
   model(): Promise<WorkspaceHistoryModel | null>;
@@ -20,7 +21,8 @@ interface HistoryHost {
 
 /** Split only visible chat bubbles. Record UTF-16 offsets so an excerpt can be located in the original. */
 function passages(conversation: AgentConversation) {
-  const chunks = new Map<string, { message: AgentConversation['messages'][number]; offset: number; text: string }>();
+  type Occurrence = { message: AgentConversation['messages'][number]; offset: number };
+  const chunks = new Map<string, { text: string; occurrences: Occurrence[] }>();
   for (const message of conversation.messages) {
     if (message.state === 'streaming') continue;
     for (let offset = 0; offset < message.text.length;) {
@@ -31,7 +33,11 @@ function passages(conversation: AgentConversation) {
         if (/[\uD800-\uDBFF]/.test(message.text[end - 1]!)) end--;
       }
       const text = message.text.slice(offset, end);
-      if (text.trim()) chunks.set(canonicalDigest(text), { message, offset, text });
+      if (text.trim()) {
+        const digest = canonicalDigest(text), group = chunks.get(digest);
+        if (group) group.occurrences.push({ message, offset });
+        else chunks.set(digest, { text, occurrences: [{ message, offset }] });
+      }
       offset = end;
     }
   }
@@ -43,7 +49,7 @@ export function createWorkspaceHistory(index: ReturnType<typeof createWorkspaceH
   let nextPoll = 0, retrying = false;
   async function build(workspace: HistoryWorkspace, model: WorkspaceHistoryModel, head: number | undefined, signal: AbortSignal) {
     const snapshot = await host.read(workspace);
-    if (!snapshot) return true;
+    if (!snapshot) return 'gone';
     const { conversation } = snapshot;
     const settled = !conversation.turns.some(turn => turn.state === 'active');
     if (conversation.lastSeq === head) return settled;
@@ -56,7 +62,7 @@ export function createWorkspaceHistory(index: ReturnType<typeof createWorkspaceH
     signal.throwIfAborted();
     if (added.size) {
       const current = await host.read(workspace);
-      if (!current) return true;
+      if (!current) return 'gone';
       if (current.conversation.lastSeq !== conversation.lastSeq) return false;
     }
     await index.replace(workspace.scope, model.key, conversation.lastSeq, [...chunks.keys()], added);
@@ -64,26 +70,33 @@ export function createWorkspaceHistory(index: ReturnType<typeof createWorkspaceH
   }
   async function sweep() {
     const signal = controller.signal;
-    const exits = await index.pending();
-    if (!exits.size) return;
     const model = await host.model();
+    const exits = await index.pending(model?.key);
+    if (!exits.size) return;
     if (!model) { nextPoll = Math.min(nextPoll, Date.now() + 5000); return; }
     const { sessions, partial } = await host.catalog();
     const heads = await index.heads(sessions.map(session => session.scope), model.key);
     sessions.sort((a, b) => Number(exits.has(b.scope)) - Number(exits.has(a.scope)));
-    const pending = new Set<string>();
+    const pending = new Set<string>(), available = new Set<string>();
+    // Keep one durable reason to rediscover older sessions after a disconnected school returns.
+    const retryCatalog = partial ? exits.keys().next().value : undefined;
     for (const workspace of sessions) {
       signal.throwIfAborted();
       if (!exits.has(workspace.scope) && heads.has(workspace.scope)) continue;
       try {
-        if (await build(workspace, model, heads.get(workspace.scope), signal)) continue;
+        const built = await build(workspace, model, heads.get(workspace.scope), signal);
+        if (built === 'gone') continue;
+        available.add(workspace.scope);
+        if (built) continue;
       } catch { retrying = true; }
       pending.add(workspace.scope);
       if (!exits.has(workspace.scope)) await index.leave(workspace.scope);
     }
     // Compare the ticket so another tab's later exit survives this sweep.
     for (const [scope, ticket] of exits) {
-      if (!pending.has(scope) && (!partial || sessions.some(item => item.scope === scope))) await index.finish(scope, ticket);
+      if (scope !== retryCatalog && !pending.has(scope) && (available.has(scope) || !partial)) {
+        await index.finish(scope, ticket, available.has(scope) ? model.key : null);
+      }
     }
     if (pending.size || partial) nextPoll = Math.min(nextPoll, Date.now() + (retrying || partial ? 15000 : 1500));
   }
@@ -109,12 +122,14 @@ export function createWorkspaceHistory(index: ReturnType<typeof createWorkspaceH
     const heads = await index.heads([...allowed.keys()], model.key);
     const items: WorkspaceHistoryMatches['items'] = [];
     let incomplete = partial || heads.size < sessions.length;
+    if (heads.size < sessions.length) {
+      const pending = await index.pending(model.key);
+      const due = [...allowed.keys()].some(scope => pending.has(scope));
+      if (due && !worker && !retrying) { nextPoll = 0; poll(); }
+      if (!due && !worker && heads.size) await leave(heads.keys().next().value!);
+      if (!heads.size && due) return { status: retrying ? 'model-unavailable' : 'indexing', items };
+    }
     if (!heads.size) {
-      const pending = await index.pending();
-      if ([...allowed.keys()].some(scope => pending.has(scope))) {
-        if (!worker) { nextPoll = 0; poll(); }
-        return { status: retrying ? 'model-unavailable' : 'indexing', items };
-      }
       return { status: partial ? 'partial' : 'not-indexed', items };
     }
     let vector: number[];
@@ -142,9 +157,12 @@ export function createWorkspaceHistory(index: ReturnType<typeof createWorkspaceH
         }
         const current = loaded.get(row.scope), hit = current?.chunks.get(row.digest);
         if (!current || !hit) continue;
-        const { reference, title, activityId } = current.snapshot;
-        items.push({ reference, title, activityId, messageId: hit.message.messageId, role: hit.message.role,
-          createdAt: hit.message.createdAt, offset: hit.offset, excerpt: hit.text, score: row.score });
+        const { reference, title, activityId, helpPolicy } = current.snapshot;
+        for (const { message, offset } of hit.occurrences) {
+          items.push({ reference, title, activityId, ...(helpPolicy ? { helpPolicy } : {}), messageId: message.messageId, role: message.role,
+            createdAt: message.createdAt, offset, excerpt: hit.text, score: row.score });
+          if (items.length === input.limit) break;
+        }
         if (items.length === input.limit) break;
       }
       if (rows.length < batch || rows.at(-1)!.score <= 0) break;

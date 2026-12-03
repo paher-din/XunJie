@@ -8,7 +8,7 @@ import { learningPageSchema, learningReadSchema, learningSearchSchema, personalP
   type PersonalProjectCreate, type PersonalProjectMaterialReference, type LearningPage, type LearningDetail } from '@xunjie/contracts/student-learning';
 import type { AgentToolResult } from '@xunjie/contracts/agent-runtime';
 import type { AgentTool, Facts, ToolCall, ToolContext } from '@xunjie/agent-runtime';
-import { completed, errored, json, projectResult, toolFeedbackBytes } from '../../capabilities/tool-support.js';
+import { completed, errored, fits, json, projectResult, toolFeedbackBytes } from '../../capabilities/tool-support.js';
 import { verifyProjectCreation, type CreationQuestionsPort } from '../creation-policy.js';
 
 export interface WorkspaceSessionReceipt { sessionId: string; activityId: string; target: LearningTarget; ready: boolean; }
@@ -275,8 +275,15 @@ export function createLearningTools(host: LearningToolsHost): AgentTool[] {
       if (name === 'search_workspace_history') {
         if (!host.searchWorkspaceHistory) return errored('此环境未提供本机工作区对话检索。');
         const result = await host.searchWorkspaceHistory(ctx.identity, workspaceHistorySearchSchema.parse(call.input), ctx.signal);
-        const visible = { ...result, role: 'source-data', items: [...result.items] };
-        while (visible.items.length > 1 && Buffer.byteLength(JSON.stringify(visible)) > toolFeedbackBytes) visible.items.pop();
+        const visible = { ...result, role: 'source-data', items: [...result.items], truncated: false };
+        while (visible.items.length > 1 && !fits(visible)) { visible.items.pop(); visible.truncated = true; }
+        const first = visible.items[0];
+        if (first && !fits(visible)) {
+          const summary = { status: 'partial', role: 'source-data', items: [{ reference: first.reference }],
+            readMore: { tool: 'read_learning', reference: first.reference, range: { offset: 0, length: 400 } },
+            reason: '片段和课程帮助规则超过反馈上限。请读取原对话及其规则后回答。' };
+          return completed(JSON.stringify(summary), json(summary));
+        }
         return completed(JSON.stringify(visible), json(visible));
       }
       return name === 'create_personal_project' ? createTool(call, ctx) : readTool(name, call);

@@ -23,7 +23,8 @@ export type WorkspaceHistorySearch = z.infer<typeof workspaceHistorySearchSchema
 export interface WorkspaceHistoryMatches {
   status: 'ready' | 'indexing' | 'partial' | 'not-indexed' | 'model-not-configured' | 'model-unavailable';
   items: { reference: LearningReference; activityId: string; title: string; messageId: string;
-    role: 'assistant' | 'user'; createdAt: string; offset: number; excerpt: string; score: number }[];
+    role: 'assistant' | 'user'; createdAt: string; offset: number; excerpt: string; score: number;
+    helpPolicy?: NonNullable<LearningProvenance['course']>['helpPolicy'] }[];
 }
 const learningReadRangeSchema = z.object({ offset: z.number().int().min(0).max(2000000).default(0),
   length: z.number().int().min(1).max(16000).default(4000) }).strict();
