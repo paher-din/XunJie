@@ -21,7 +21,7 @@ function fixture(t) {
   git(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture']);
   for (const path of ['packages/contracts/dist', 'packages/storage/dist', 'packages/learning-space/dist',
     'packages/agent-runtime/dist', 'packages/model-gateway/dist', 'packages/agents/dist',
-    'packages/product-runtime/dist', 'apps/server/dist', 'apps/web/dist', 'apps/web/dist-runtime', 'apps/local-runtime/dist', '.cache/xunjie-build']) {
+    'packages/product-runtime/dist', 'packages/product-runtime/dist-home', 'apps/server/dist', 'apps/web/dist', 'apps/web/dist-runtime', 'apps/local-runtime/dist', '.cache/xunjie-build']) {
     mkdirSync(join(root, path), { recursive: true });
     writeFileSync(join(root, path, 'result.json'), '{"built":true}\n');
   }

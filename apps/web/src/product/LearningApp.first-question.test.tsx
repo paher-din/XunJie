@@ -65,7 +65,7 @@ beforeEach(() => {
     if (body) writes.push({ path, body })
     if (path === 'context') return response({ clientNamespace: 'session-ui', profile: 'local', identities: [{ key: 'personal', identity: actor }] })
     if (path === 'models/selection') return response({ version: 0, selected: null, options: [] })
-    if (path === 'activities') { activityReads++; return response(workspaces) }
+    if (path === 'activities?view=home') { activityReads++; return response({ activities: workspaces, projectTitles: {} }) }
     if (path.startsWith('activities/')) return response(workspaces.find(item => item.activityId === path.split('/')[1]))
     if (path.startsWith('skills')) return response({ skills: [] })
     if (!path.startsWith('agent-sessions')) throw new Error('Unexpected endpoint ' + path)
@@ -109,6 +109,27 @@ beforeEach(() => {
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
 })
 afterEach(async () => { await act(async () => { root.unmount(); toast.dismiss() }); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+it('a slow sidebar directory leaves the selected student conversation writable after its own metadata arrives', async () => {
+  await mount(); await sendWhenReady('继续学习递归')
+  const sessionId = [...sessions.keys()][0]!
+  const fetchLive = globalThis.fetch
+  let release!: () => void
+  const directory = new Promise<void>(resolve => { release = resolve })
+  const reads: string[] = []
+  vi.stubGlobal('fetch', async (input: string, options?: RequestInit) => {
+    if (!options?.body && input.endsWith('/agent-sessions')) await directory
+    reads.push(input)
+    return fetchLive(input, options)
+  })
+  try {
+    await reload()
+    await waitFor(() => {
+      expect(reads).toContain('/api/learning/agent-sessions/' + sessionId)
+      expect(host.querySelector<HTMLTextAreaElement>('[aria-label="向 Agent 提问"]')?.disabled).toBe(false)
+    })
+  } finally { release(); await act(settle) }
+})
+
 it('the formal Agent first question creates a persisted session and never creates an activity', async () => {
   await mount(); await sendWhenReady('什么是递归？')
   await waitFor(() => expect(host.textContent).toContain('递归通过更小的同类问题求解。'))

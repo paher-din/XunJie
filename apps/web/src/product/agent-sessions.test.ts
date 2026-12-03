@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import { AgentSessionsClient, SessionOutbox, mergeAgentConversation, workspaceCard, createSessionActionReceiver } from './agent-sessions'
+import { AgentSessionsClient, SessionOutbox, createInitialSessionRead, mergeAgentConversation, workspaceCard, createSessionActionReceiver } from './agent-sessions'
 import type { AgentSession } from '@xunjie/contracts/agent-sessions'
 import type { AgentConversation } from '@xunjie/contracts/agent-service'
 
@@ -43,6 +43,88 @@ beforeEach(() => {
     throw new Error('Unexpected endpoint ' + path)
   }))
 })
+it('shares the first route read with the mounted conversation, then refreshes from the live cursor', async () => {
+  const client = new AgentSessionsClient({ identity: actor, spaceKey: 'personal', namespace: 'browser' })
+  const sessionId = id()
+  const snapshot: AgentConversation = { sessionId, lastSeq: 7, turns: [], questions: [], inputs: [], tools: [], workspaces: [], messages: [] }
+  const fetchConversation = vi.spyOn(client, 'conversation').mockResolvedValue(snapshot)
+  const visit = createInitialSessionRead(client, sessionId)
+  visit.preload()
+  visit.preload()
+  await expect(visit.read(0)).resolves.toBe(snapshot)
+  visit.preload()
+  await visit.read(7)
+  expect(fetchConversation.mock.calls).toEqual([[sessionId], [sessionId, 7]])
+})
+
+it('recovers a failed initial read and discards an old response when reopening a session', async () => {
+  const client = new AgentSessionsClient({ identity: actor, spaceKey: 'personal', namespace: 'browser' })
+  const sessionId = id()
+  const snapshot: AgentConversation = { sessionId, lastSeq: 1, turns: [], questions: [], inputs: [], tools: [], workspaces: [], messages: [] }
+  const fetchConversation = vi.spyOn(client, 'conversation').mockRejectedValueOnce(new Error('offline')).mockResolvedValue(snapshot)
+  const first = createInitialSessionRead(client, sessionId)
+  first.preload()
+  await Promise.resolve()
+  await expect(first.read(0)).resolves.toBe(snapshot)
+  vi.useFakeTimers()
+  try {
+    const second = createInitialSessionRead(client, sessionId)
+    second.preload()
+    await Promise.resolve()
+    vi.advanceTimersByTime(2000)
+    const updated = { ...snapshot, lastSeq: 9 }
+    fetchConversation.mockResolvedValueOnce(updated)
+    await expect(second.read(0)).resolves.toBe(updated)
+  } finally { vi.useRealTimers() }
+})
+
+it('keeps fetched pages through disconnect, appends and edits, and validates every returned session', async () => {
+  const client = new AgentSessionsClient({ identity: actor, spaceKey: 'personal', namespace: 'browser' })
+  const sessionId = id(), turnId = id(), at = new Date().toISOString()
+  let revision = 1, offline = false, wrongSession = false
+  const messages: AgentConversation['messages'] = Array.from({ length: 100 }, (_, i) => ({
+    messageId: 'msg-' + i, role: 'assistant', turnId, state: 'settled', createdAt: at, text: '内容' + i }))
+  const tags = ['a'.repeat(22), 'b'.repeat(22), 'c'.repeat(22)]
+  const value = (rows: typeof messages) => ({ reset: true, sessionId: wrongSession ? id() : sessionId, lastSeq: revision,
+    messages: rows, inputs: [], turns: [], tools: [], questions: [], workspaces: [] })
+  const pageReads: number[] = []
+  const request = vi.spyOn(client, 'request').mockImplementation(async route => {
+    const query = new URLSearchParams(route!.split('?')[1])
+    if (query.get('history') === 'recent') return query.get('known') === String(revision)
+      ? { unchanged: true, sessionId, lastSeq: revision }
+      : { roles: 'a'.repeat(messages.length), tags: [...tags], conversation: value(messages.slice(-40)) }
+    const page = Number(query.get('page'))
+    pageReads.push(page)
+    if (offline) throw new Error('offline')
+    return { page, tag: tags[page], conversation: value(messages.slice(page * 40, page * 40 + 40)) }
+  })
+  const visit = createInitialSessionRead(client, sessionId, true)
+  visit.preload()
+  const tail = await visit.read(0)
+  expect(tail.messages).toHaveLength(40)
+  expect(pageReads).toEqual([])
+  expect(request).toHaveBeenCalledTimes(1)
+  offline = true
+  await expect(visit.history!.earlier(0)).rejects.toThrow('offline')
+  expect(await visit.read(1)).toBe(tail)
+  offline = false
+  wrongSession = true
+  await expect(visit.history!.preview(0)).rejects.toThrow()
+  wrongSession = false
+  expect((await visit.history!.earlier(0))?.messages).toEqual(messages)
+  messages.push({ ...messages[0]!, messageId: 'appended', text: '新答案' })
+  tags[2] = 'd'.repeat(22)
+  revision++
+  pageReads.length = 0
+  expect((await visit.read(1)).messages).toEqual(messages)
+  expect(pageReads).toEqual([])
+  messages[0] = { ...messages[0]!, text: '修订' }
+  tags[0] = 'e'.repeat(22)
+  revision++
+  expect((await visit.read(2)).messages).toEqual(messages)
+  expect(pageReads).toEqual([0])
+})
+
 it('requests teacher sessions only for the selected course and rejects a mismatched result', async () => {
   const identity = { ...actor, kind: 'school' as const }, courseId = id(), now = new Date().toISOString()
   const saved: AgentSession = { identity, courseId, sessionId: id(), requestId: id(), owner, scenario: 'teacher-assistant',

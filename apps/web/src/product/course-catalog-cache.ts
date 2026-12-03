@@ -1,4 +1,4 @@
-import { courseCatalogSchema, type Course } from '@xunjie/contracts/courses'
+import { courseCatalogSchema, type Course } from '@xunjie/contracts/course-catalog'
 
 type Snapshot = { savedAt: string; courses: Course[] }
 

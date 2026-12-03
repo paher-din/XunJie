@@ -8,13 +8,13 @@ const icons: IconName[] = ['virtual-board', 'code-square', 'structure']
 export interface CourseTilesProps {
   courses: string[]; toneOf: (id: string) => number; onOpen: (id: string, keyboard: boolean) => void
   titleOf?: (id: string) => string; summaryOf: (id: string) => string
-  actionOf?: (id: string) => string; idKind?: 'course' | 'activity'
+  actionOf?: (id: string) => string; idKind?: 'course' | 'activity'; onOpenIntent?: () => void
 }
 
-export function CourseTiles({ courses, toneOf, onOpen, titleOf = id => id, summaryOf, actionOf, idKind = 'course' }: CourseTilesProps) {
+export function CourseTiles({ courses, toneOf, onOpen, onOpenIntent, titleOf = id => id, summaryOf, actionOf, idKind = 'course' }: CourseTilesProps) {
   return <div className="course-tiles">
     {courses.map(id => <CourseTile key={id} id={id} title={titleOf(id)} summary={summaryOf(id)}
-      tone={toneOf(id)} onOpen={keyboard => onOpen(id, keyboard)}
+      tone={toneOf(id)} onOpen={keyboard => onOpen(id, keyboard)} onOpenIntent={onOpenIntent}
       action={actionOf?.(id)} idKind={idKind} />)}
   </div>
 }
@@ -22,11 +22,13 @@ export interface CourseTileProps {
   id: string; title: string; summary: string; tone: number
   action?: string; idKind?: 'course' | 'activity'
   onOpen: (keyboard: boolean) => void
+  onOpenIntent?: () => void
 }
 
-export function CourseTile({ id, title, summary, tone, onOpen, action = '查看任务', idKind = 'course' }: CourseTileProps) {
+export function CourseTile({ id, title, summary, tone, onOpen, onOpenIntent, action = '查看任务', idKind = 'course' }: CourseTileProps) {
   return <button className="course-tile" data-course-id={idKind === 'course' ? id : undefined}
-    data-activity-id={idKind === 'activity' ? id : undefined} onClick={event => onOpen(event.detail === 0)}>
+    data-activity-id={idKind === 'activity' ? id : undefined} onFocus={onOpenIntent} onPointerEnter={onOpenIntent}
+    onClick={event => onOpen(event.detail === 0)}>
     {/* DESIGN.md C1–C4: the geometric fallback is the confirmed cover. No illustration has been
         produced yet, so never request a non-existent /courses/*.png (which only caused a 404). */}
     <span className={`course-cover-ph course-${tone % 3}`} aria-hidden><Icon name={icons[tone % 3]} size={48} /></span>

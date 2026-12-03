@@ -85,10 +85,14 @@ test('workspace consumers read the real initial project by activity and maintena
   const f = await fixture(t), owner = f.projects(), project = await owner.create(f.identity, request());
   assert.deepEqual(await owner.readForActivity(f.identity, project.activityId), project);
   const ordinary = await f.learning.create(f.identity, { requestId: randomUUID(), goal: '独立问答', question: '', references: [] });
+  const home = await f.learning.listForHome(f.identity);
+  assert.deepEqual(home.projectTitles, { [project.activityId]: project.content.title });
+  assert.deepEqual(home.activities, await f.learning.list(f.identity));
   assert.equal(await owner.readForActivity(f.identity, ordinary.activityId), null);
   const school = { ...f.identity, kind: 'school', principalId: randomUUID() };
   const schoolActivity = await f.learning.create(school, { requestId: randomUUID(), goal: '学校活动', question: '', references: [] });
   assert.equal(await owner.readForActivity(school, schoolActivity.activityId), null);
+  assert.deepEqual((await f.learning.listForHome(school)).projectTitles, {});
   await assert.rejects(owner.readForActivity(school, project.activityId), error => ['missing', 'forbidden'].includes(error.code));
   const closure = await collectPersonalProjectSources(f.storage);
   assert.equal(closure.entries.length, 1);

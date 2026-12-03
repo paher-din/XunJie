@@ -5,7 +5,7 @@ import { collectSources, validateSources, type SourceSpec, type OwnerSourceClosu
 import { canonicalDigest } from '@xunjie/storage/identity';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { personalProjectCreateSchema, personalProjectSchema, type PersonalProject, type PersonalProjectCreate, type PersonalProjectsPort } from '@xunjie/contracts/student-learning';
-import { activitySchema } from '@xunjie/contracts/learning-data';
+import { activitySchema, type LearningActivity } from '@xunjie/contracts/learning-data';
 import type { createLearningData } from './index.js';
 
 export const personalProjectMigration: Migration = { version: 33, name: 'personal-learning-projects', sql: `
@@ -19,6 +19,29 @@ export interface PersonalProjectHost { authorize(identity: SpaceIdentity): Promi
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const subject = (identity: SpaceIdentity) => [identity.environmentId, identity.spaceId, identity.principalId, identity.kind];
 const sameSubject = (a: SpaceIdentity, b: SpaceIdentity) => JSON.stringify(subject(a)) === JSON.stringify(subject(b));
+
+/** The home list has already authorized these activities. Read just the matching titles in one owner query. */
+export async function readPersonalProjectTitles(storage: OwnedStorage, identity: SpaceIdentity, activities: LearningActivity[]) {
+  const titles: Record<string, string> = {};
+  if (identity.kind !== 'personal' || activities.length === 0) return titles;
+  const visible = new Set(activities.filter(activity => !activity.course && sameSubject(activity.identity, identity)
+    && activity.target.environmentId === storage.owner.environmentId && activity.target.serviceId === storage.owner.serviceId)
+    .map(activity => activity.activityId));
+  if (!visible.size) return titles;
+  const { rows } = await storage.read(`SELECT activity_id, body #>> '{content,title}' AS title FROM personal_learning_projects
+    WHERE space_environment_id=$1 AND space_id=$2 AND principal_id=$3
+      AND body->>'activityId'=activity_id::text AND body #>> '{identity,kind}'='personal'
+      AND body #>> '{identity,environmentId}'=space_environment_id::text AND body #>> '{identity,spaceId}'=space_id::text
+      AND body #>> '{identity,principalId}'=principal_id::text AND body #>> '{target,environmentId}'=$4
+      AND body #>> '{target,serviceId}'=$5 AND activity_id = ANY($6::uuid[])`,
+    [identity.environmentId, identity.spaceId, identity.principalId, storage.owner.environmentId, storage.owner.serviceId, [...visible]]);
+  for (const row of rows) {
+    if (typeof row.activity_id === 'string' && visible.has(row.activity_id) && typeof row.title === 'string' && row.title.length > 0 && row.title.length <= 300)
+      titles[row.activity_id] = row.title;
+  }
+  return titles;
+}
+
 /** Stable child identities survive process death and a lost upstream response. */
 export function personalProjectOperationId(operationId: string, step: string) {
   const bytes = createHash('sha256').update(`personal-project:${operationId}:${step}`).digest().subarray(0, 16);

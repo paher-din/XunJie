@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +8,37 @@ import { openProductRuntime, createProductRuntimeHost } from '@xunjie/product-ru
 
 const resources = { nodePath: process.execPath, nodeVersion: '24.21.0',
   webRoot: fileURLToPath(new URL('../../../apps/web/dist-runtime', import.meta.url)) };
+
+test('the product host negotiates compressed assets and revalidates its entry HTML', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'xj-host-assets-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const runtime = openProductRuntime({ root, resources });
+  await runtime.install({ profile: 'remote' });
+  const host = await createProductRuntimeHost({ root });
+  try {
+    const entry = await fetch(host.endpoint);
+    assert.equal(entry.headers.get('cache-control'), 'no-cache');
+    const script = (await entry.text()).match(/<script\b[^>]*\bsrc="([^"]*\/runtime-[\w-]+\.js)"/)?.[1];
+    assert.ok(script);
+    const url = new URL(script, host.endpoint);
+    const compressed = await fetch(url, { headers: { 'accept-encoding': 'gzip' } });
+    assert.equal(compressed.status, 200);
+    assert.equal(compressed.headers.get('content-encoding'), 'gzip');
+    assert.equal(compressed.headers.get('vary'), 'Accept-Encoding');
+    assert.match(compressed.headers.get('cache-control'), /immutable/);
+    const plain = await fetch(url, { headers: { 'accept-encoding': '*;q=1, gzip;q=0' } });
+    assert.equal(plain.headers.get('content-encoding'), null);
+    assert.equal(await compressed.text(), await plain.text());
+    const head = await fetch(url, { method: 'HEAD', headers: { 'accept-encoding': 'gzip' } });
+    assert.equal(head.headers.get('content-encoding'), 'gzip');
+    assert.equal(await head.text(), '');
+    const agent = await fetch(new URL('/?view=agent', host.endpoint));
+    assert.equal(agent.headers.get('cache-control'), 'no-cache');
+    assert.match(await agent.text(), /rel="modulepreload"[^>]*ProductAgent-/);
+    const home = await (await fetch(host.endpoint)).text();
+    assert.doesNotMatch(home, /rel="modulepreload"[^>]*ProductAgent-/);
+  } finally { await host.stop(); }
+});
 
 test('a host reports the facts the application measured next to every other dependency', async () => {
   const root = await mkdtemp(join(tmpdir(), 'xj-host-facts-'));

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import type { AgentSession, UpdateAgentSession } from '@xunjie/contracts/agent-sessions'
-import type { AgentConversation } from '@xunjie/contracts/agent-service'
+import type { SessionProjection } from './personal-history'
 import { agentInputControlReceiptSchema } from '@xunjie/contracts/agent-service'
 import type { AgentInput } from '@xunjie/contracts/agent-runtime'
-import { AgentSessionsClient, AgentSessionRequestError, SessionOutbox, mergeAgentConversation, type SessionSubject } from './agent-sessions'
+import { AgentSessionsClient, AgentSessionRequestError, SessionOutbox, mergeAgentConversation, type InitialSessionRead, type SessionSubject } from './agent-sessions'
 import type { AgentConversationCache } from './agent-conversation-cache'
 import { useViewPolling } from './useViewPolling'
 
@@ -51,10 +52,11 @@ export function useAgentSessionHistory(subject?: SessionSubject, enabled = true)
 }
 
 export function useAgentSession(client: AgentSessionsClient, sessionId: string | undefined, writable: boolean, viewActive = true,
-  recovery?: { ready: boolean; delivered(input: AgentInput, inputId: string): Promise<void> | void }, conversationCache?: AgentConversationCache) {
+  recovery?: { ready: boolean; delivered(input: AgentInput, inputId: string): Promise<void> | void }, conversationCache?: AgentConversationCache,
+  initialRead?: InitialSessionRead) {
   const outbox = useMemo(() => new SessionOutbox(client), [client])
   const scope = client.scope + ':' + sessionId
-  const [projection, setProjection] = useState<{ scope: string; value: AgentConversation } | null>(() => {
+  const [projection, setProjection] = useState<{ scope: string; value: SessionProjection } | null>(() => {
     const value = conversationCache?.read(client.scope, sessionId)
     return value ? { scope, value } : null
   }), [error, setError] = useState(''), [busy, setBusy] = useState(false)
@@ -71,12 +73,26 @@ export function useAgentSession(client: AgentSessionsClient, sessionId: string |
     const pending = (async () => {
       try {
         const previous = latest.current?.sessionId === sessionId ? latest.current : conversationCache?.read(client.scope, sessionId) ?? null
-        const value = await client.conversation(sessionId, previous?.lastSeq ?? 0)
-        if (alive.current && current.current === scope) { setProjection(old => ({ scope, value: mergeAgentConversation(old?.scope === scope ? old.value : null, value) })); if (!localStorage.getItem('xj.agent-operation.' + scope) && !outbox.pending(sessionId).length) setError('') }
+        const after = previous?.lastSeq ?? 0
+        const value = await (initialRead ? initialRead.read(after) : client.conversation(sessionId, after))
+        if (alive.current && current.current === scope) {
+          setProjection(old => {
+            const merged = mergeAgentConversation(old?.scope === scope ? old.value : previous, value)
+            return old?.scope === scope && old.value === merged ? old : { scope, value: merged }
+          })
+          if (!localStorage.getItem('xj.agent-operation.' + scope) && !outbox.pending(sessionId).length) setError('')
+        }
       } catch (cause) { if (alive.current && current.current === scope) setError(sessionError(cause)) }
     })().finally(() => { if (reading.current?.promise === pending) reading.current = null })
     reading.current = { scope, promise: pending }; return pending
-  }, [client, sessionId, conversationCache])
+  }, [client, sessionId, conversationCache, initialRead])
+  const loadEarlier = useCallback(async (index: number) => {
+    const value = await initialRead?.history?.earlier(index)
+    if (!value || !alive.current || current.current !== scope) return
+    // The rail can now address the actual committed row before it moves focus or scroll.
+    flushSync(() => setProjection(old => ({ scope, value: mergeAgentConversation(old?.scope === scope ? old.value : null, value) })))
+    return value
+  }, [scope, initialRead])
   const active = !!conversation?.turns.some(turn => turn.state === 'active')
   useViewPolling(refresh, scope, active ? 200 : 5000, !!sessionId && viewActive)
   // 换到另一段会话时，先铺上它的历史缓存；页面首次挂载则由 useState 直接读入。
@@ -87,7 +103,7 @@ export function useAgentSession(client: AgentSessionsClient, sessionId: string |
   }, [conversationCache, client.scope, sessionId, scope, projection?.scope])
   // 流式期间不反复序列化；每次刷新落定后把最新投影写回缓存。
   useEffect(() => {
-    if (!conversationCache || !conversation || active || conversation.sessionId !== sessionId) return
+    if (!conversationCache || !conversation || conversation.earlierRoles !== undefined || active || conversation.sessionId !== sessionId) return
     conversationCache.write(client.scope, conversation.sessionId, conversation)
   }, [conversationCache, client.scope, sessionId, conversation, active])
   const perform = useCallback(async (operation: () => Promise<unknown>, backgroundRefresh = false) => {
@@ -136,12 +152,14 @@ export function useAgentSession(client: AgentSessionsClient, sessionId: string |
       throw cause
     }
   }
-  const replay = useCallback(async () => {
+  const recover = useCallback(async (onlyPending: boolean) => {
     if (!sessionId || !writable || !recoveryReady || operation.current === scope) return
     operation.current = scope
     const delivered = recovered.current?.delivered
     try {
-      for (const input of outbox.pending(sessionId)) {
+      const inputs = outbox.pending(sessionId)
+      if (onlyPending && !inputs.length && !localStorage.getItem(mutationKey)) return
+      for (const input of inputs) {
         await outbox.send(input, delivered)
       }
       await retryMutation()
@@ -149,8 +167,9 @@ export function useAgentSession(client: AgentSessionsClient, sessionId: string |
     }
     catch (cause) { if (alive.current && current.current === scope) setError(sessionError(cause)) }
     finally { if (operation.current === scope) operation.current = null }
-  }, [outbox, sessionId, writable, refresh, recoveryReady])
-  useEffect(() => { void replay() }, [replay])
+  }, [outbox, sessionId, writable, refresh, recoveryReady, mutationKey])
+  const replay = useCallback(() => recover(false), [recover])
+  useEffect(() => { void recover(true) }, [recover])
   const durable = async (name: string, body: Record<string, unknown>) => {
     const raw = localStorage.getItem(mutationKey)
     if (raw) {
@@ -163,7 +182,7 @@ export function useAgentSession(client: AgentSessionsClient, sessionId: string |
     localStorage.setItem(mutationKey, JSON.stringify(saved))
     return retryMutation()
   }
-  return { client, sessionId, conversation, busy, error, active, refresh, replay, outbox,
+  return { client, sessionId, conversation, busy, error, active, refresh, replay, outbox, loadEarlier, historyReader: initialRead?.history,
     send: (text: string, context: AgentInput['context'] = {}, requestId: string = crypto.randomUUID()) => perform(async () => {
       if (!sessionId) throw new Error('会话尚未准备。')
       const delivered = recovered.current?.delivered

@@ -1,0 +1,58 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import type { AgentConversation } from '@xunjie/contracts/agent-service'
+import { AgentSkillRead, AgentThinking, AgentTrace } from '@xunjie/ui/chat'
+import { AgentQuestionRecord } from './SessionQuestion'
+import { TeachingToolRecords } from './TeachingToolRecords'
+import { orderedAgentTrace } from './trace-order'
+import { toolDetail, toolFailed, toolResultData } from './workspace-conversation'
+
+export default function SessionTraceDetails({ active, runId, run, inputId, assistants, thinking, tools, questionsByTool, renderTool }: {
+  active: boolean; runId: string; thinking: NonNullable<AgentConversation['thinking']>; tools: AgentConversation['tools']
+  run?: AgentConversation['turns'][number]; inputId?: string; assistants: AgentConversation['messages']
+  questionsByTool: ReadonlyMap<string, AgentConversation['questions'][number]>
+  renderTool?: (tool: AgentConversation['tools'][number]) => ReactNode
+}) {
+  const ordered = orderedAgentTrace(thinking, tools)
+  /* 「已执行」口径：本轮开始 → 结束；还没结束时每秒走一格，行宽按秒位补零不跳 */
+  const [tick, setTick] = useState(() => Date.now())
+  useEffect(() => {
+    if (!active) return
+    const timer = setInterval(() => setTick(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [active])
+  const startedAt = run ? Date.parse(run.createdAt) : NaN
+  const endedAt = run?.completedAt ? Date.parse(run.completedAt) : null
+  const durationMs = Number.isFinite(startedAt) ? Math.max(0, (endedAt ?? tick) - startedAt) : undefined
+  /* 「思考」口径：数据层的 completedAt（同一 Step 的工具派发 / 回答落地 / 回合结束）优先；
+     旧会话没有这个字段时退回下一条记录出现的时间；仍在思考时每秒走一格 */
+  const answeredAt = assistants
+    .filter(message => !inputId || !message.inputId || message.inputId === inputId)
+    .map(message => Date.parse(message.createdAt)).filter(Number.isFinite).sort((left, right) => left - right)
+  const thinkingDuration = (index: number) => {
+    const entry = ordered[index]
+    if (entry.kind !== 'thinking') return undefined
+    const start = Date.parse(entry.item.createdAt)
+    if (!Number.isFinite(start)) return undefined
+    const settled = entry.item.completedAt ? Date.parse(entry.item.completedAt) : NaN
+    if (Number.isFinite(settled)) return Math.max(0, settled - start)
+    const next = ordered[index + 1] ? Date.parse(ordered[index + 1].item.createdAt ?? '') : NaN
+    const end = entry.item.active && !endedAt ? tick
+      : Number.isFinite(next) ? next
+        : answeredAt.find(at => at >= start) ?? endedAt ?? tick
+    return Math.max(0, end - start)
+  }
+  return <AgentTrace grouped active={active} durationMs={durationMs} label="思考与执行" aria-label="思考与执行记录" data-turn-id={runId}>
+    {ordered.map((entry, index) => {
+      if (entry.kind === 'thinking') return <AgentThinking key={entry.item.messageId} text={entry.item.text} active={entry.item.active} durationMs={thinkingDuration(index)} />
+      const tool = entry.item, question = questionsByTool.get(tool.toolCallId)
+      return <div key={tool.toolCallId}>{question ? <AgentQuestionRecord question={question} />
+        : tool.skill?.path === 'SKILL.md' ? <AgentSkillRead document={tool.skill} />
+          : (renderTool?.(tool) ?? <TeachingToolRecords embedded records={[{
+            commandId: tool.toolCallId, runId: tool.turnId, name: tool.name,
+            state: tool.state === 'closed' ? 'settled' : tool.state === 'pending' ? 'prepared' : 'dispatching',
+            outcome: tool.state === 'closed' ? toolFailed(tool) ? 'failed' : 'completed' : null,
+            feedback: toolDetail(tool), result: toolResultData(tool), arguments: {}, basis: {}, source: null,
+          }]} />)}</div>
+    })}
+  </AgentTrace>
+}

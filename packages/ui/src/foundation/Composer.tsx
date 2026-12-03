@@ -33,10 +33,10 @@ export function Composer({ open, value, onChange, onSend, onOpen, onClose }: Com
   useLayoutEffect(() => {
     const el = ctaRef.current
     if (!el) return
-    const sync = () => setCtaWidth(el.offsetWidth)
-    sync()
-    const observer = new ResizeObserver(sync)
-    observer.observe(el)
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setCtaWidth(Math.round(entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width))
+    })
+    observer.observe(el, { box: 'border-box' })
     return () => observer.disconnect()
   }, [])
 

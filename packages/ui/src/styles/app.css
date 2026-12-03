@@ -3054,6 +3054,12 @@ h3 {
   justify-content: center;
   overflow: hidden;
 }
+.msg-rail-nav.overflowing {
+  justify-content: flex-start;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
 .msg-rail-tick {
   width: 20px;
   flex: none;
@@ -10885,6 +10891,14 @@ button.st-check.checked:hover {
 /* Astryx Markdown adapted to XunJie's type, surface and motion roles. */
 .turn-body.astryx-prose { line-height: 1.7; }
 .turn-body.astryx-prose .astryx-markdown { max-width: 100%; color: var(--ink); font-size: 15px; }
+.turn-body.astryx-prose .xj-plain-prose {
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: break-word;
+  font-family: var(--font-family-body, var(--font-sans));
+  line-height: var(--text-body-leading, 1.7);
+}
+.xj-plain-prose > [role='paragraph'] { max-width: 680px; }
 .turn-body.astryx-prose .md-pre-bar { background: transparent; padding: 8px 12px; }
 .turn-body.astryx-prose .md-pre-lang { color: var(--muted); font-size: 12px; letter-spacing: 0; }
 .turn-body.astryx-prose .md-pre pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 16px; }

@@ -10,7 +10,7 @@ const errors: Record<string, string> = { forbidden: '当前空间或模型连接
 const failure = (error: unknown) => error instanceof Error ? error.message : '选用结果尚未确认，请重新读取。'
 const choiceKey = (choice: Choice) => choice.kind + ':' + choice.connection.connectionId
 
-export function useModelSelection(identity: SpaceIdentity | undefined, spaceKey: string, namespace: string, teacher = false) {
+export function useModelSelection(identity: SpaceIdentity | undefined, spaceKey: string, namespace: string, teacher = false, enabled = true) {
   const route = teacher ? 'teacher-selection' : 'selection'
   const scope = identity ? [namespace, spaceKey, route, identity.environmentId, identity.spaceId, identity.principalId].join('.') : ''
   const [state, setState] = useState<{ scope: string; selection: Selection | null; error: string; busy: boolean; stale: boolean }>({ scope: '', selection: null, error: '', busy: false, stale: false })
@@ -39,9 +39,10 @@ export function useModelSelection(identity: SpaceIdentity | undefined, spaceKey:
     }
   }, [scope, request])
   useEffect(() => {
+    if (!enabled) return
     void reload(); const focus = () => void reload(); window.addEventListener('focus', focus)
     return () => { ++epoch.current; window.removeEventListener('focus', focus) }
-  }, [reload])
+  }, [reload, enabled])
   async function act<T>(operation: () => Promise<T>): Promise<T | undefined> {
     if (!scope || current.current !== scope || state.scope !== scope || state.busy || state.stale || !state.selection) return
     ++epoch.current

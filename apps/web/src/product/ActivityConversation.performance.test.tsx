@@ -21,12 +21,23 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals() })
 it('unchanged long session projections keep Markdown parsed once and preserve message DOM during incremental updates', async () => {
   await render(); const count = state.lex.mock.calls.length, first = host.querySelector('[data-message-id]')
+  expect(host.querySelectorAll('[data-message-id]')).toHaveLength(40)
+  expect(first?.getAttribute('data-message-id')).toBe(conversation.messages[460]?.messageId)
   conversation = mergeAgentConversation(conversation, structuredClone(conversation)); await render()
   expect(state.lex).toHaveBeenCalledTimes(count)
   expect(host.querySelector('[data-message-id]')).toBe(first)
   conversation = mergeAgentConversation(conversation, { ...conversation, lastSeq: 501, messages: [{ ...conversation.messages[0]!, messageId: crypto.randomUUID(), text: '新增的回答' }] })
-  await render(); expect(host.textContent).toContain('新增的回答'); expect(host.querySelectorAll('[data-message-id]')).toHaveLength(501)
+  await render(); expect(host.textContent).toContain('新增的回答'); expect(host.querySelectorAll('[data-message-id]')).toHaveLength(41)
   expect(state.lex).toHaveBeenCalledTimes(count + 1)
+  const earlier = [...host.querySelectorAll('button')].find(button => button.textContent === '载入更早的消息')!
+  await act(async () => earlier.click())
+  expect(host.querySelectorAll('[data-message-id]')).toHaveLength(49)
+  expect(host.querySelector('[data-message-id]')?.getAttribute('data-message-id')).toBe(conversation.messages[452]?.messageId)
+  expect(first?.isConnected).toBe(true)
+  conversation = { ...conversation, messages: conversation.messages.filter((_, i) => i !== 0 && i !== 452) }
+  await render()
+  expect(host.querySelectorAll('[data-message-id]')).toHaveLength(48)
+  expect(host.textContent).toContain('新增的回答')
 })
 it('only real workspace result data produces one reusable task card and notifies course lists once', async () => {
   const created = vi.fn(), toolCallId = crypto.randomUUID(), activityId = crypto.randomUUID()
