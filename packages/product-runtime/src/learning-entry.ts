@@ -12,7 +12,6 @@ import type { OwnedStorage, StorageBinding, DatabaseConnection } from '@xunjie/s
 import { createSpaces, spaceMigrations, createLearningData, learningMigrations, validateLearningData, createCourses, spaceCourseMigrations, linuxSessionEntry, productNativeAdapters, createNativeChannel, collectExecutionBoundary, validateExecutionBoundary, collectLearningSources, validateLearningSources, createTeacherWorkspace } from '@xunjie/learning-space';
 import { createLearningEntry } from './learning-http/index.js';
 import { createDevicePdfIndex, pdfIndexCacheTables, type PdfIndexNotice } from '@xunjie/learning-space/learning-data/pdf-index';
-import { createOcrInstaller } from './ocr-component/installer.js';
 import { createLearningAuthority } from './learning-http/authority.js';
 import type { RuntimeEnvironment } from '@xunjie/contracts/product-runtime';
 import type { ExecutionDevice } from '@xunjie/contracts/execution';
@@ -487,8 +486,9 @@ export async function createProductLearningApplication(context: {
         await (schoolClient ?? client).authorizeModel(identity);
       }
     }
-    const deviceOcr = environment.profile === 'local' && learning && process.platform === 'win32' && process.arch === 'x64'
-      ? createOcrInstaller(context.ocr) : undefined;
+    const deviceOcr = process.env.XUNJIE_BUNDLED_OCR !== '0' && environment.profile === 'local' && learning
+      && process.platform === 'win32' && process.arch === 'x64'
+      ? (await import('./ocr-component/installer.js')).createOcrInstaller(context.ocr) : undefined;
     const workspaceOpen = (identity: SpaceIdentity, activityId: string) => identity.environmentId === environment.environmentId
       ? learning!.open(identity, activityId) : connectedSchool().openActivity(identity, activityId);
     async function resolveSessionOwner(identity: SpaceIdentity, scenario?: AgentSession['scenario']): Promise<AgentSession['owner']> {

@@ -21,6 +21,8 @@ py -3.13 verify.py "$out/xunjie-ocr-win32-x64-0.1.1.json"
 
 ## 首次进入学生项目
 
+产品按目标平台打包。只有 Windows x64 学生端包含下载器、组装清单和 OCR 设置入口。macOS 学生端可以照常读取 PDF 自带的文字层。
+
 Windows x64 本机宿主在确认学生与活动后后台准备组件。设置 → 模型 → 扫描资料文字识别可查看进度、重试，或导入与本版摘要一致的 ZIP。安装目录为当前 Windows 用户的 `%LOCALAPPDATA%\XunJie\components\ocr`，同一用户的不同窗口和项目共享安装。安装成功后断网重开可以继续使用。
 
 Windows x64 客户端默认按内置清单从上游发行文件获取需要的字节段，在本机拼成与离线 ZIP 完全相同的文件。Python 和 PyPI 发行文件优先走华为云开源镜像，Python 备用源为 npmmirror，PyPI 备用源为阿里云。Visual C++ 库来自微软的固定版本 VSIX。三个 ONNX 模型直接取自固定的 RapidOCR wheel。主程序只携带组装清单，其中包含 ZIP 头、循阶脚本和自检样图。每一段与最终 ZIP 都校验 SHA-256，失败时尝试备用源，中断后从最近一个完整段继续。组件通过本机识别自检后才激活。

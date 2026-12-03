@@ -138,10 +138,12 @@ export function assertOcrFreeFiles(names, verifiedPostgresPython = new Set()) {
   }
 }
 
-export function assertProductionGraph(metafile, sourceRoot = root) {
+export function assertProductionGraph(metafile, sourceRoot = root, platform = `${process.platform}-${process.arch}`) {
   for (const input of Object.keys(metafile.inputs)) {
     const path = slash(isAbsolute(input) ? relative(sourceRoot, input) : input);
     if (path.startsWith('product-node-only:')) continue;
+    if (platform !== 'win32-x64' && /^packages\/product-runtime\/src\/(?:ocr-component\/|learning-http\/ocr-http\.)/.test(path))
+      throw new Error(`Windows OCR code in ${platform} product bundle: ${path}`);
     if (ocrPayload.test(path) || pythonRuntime.test(path) || /(?:^|\/)(?:tools\/ocr-component|node_modules\/(?:tesseract\.js(?:-core)?|onnxruntime-(?:node|web)|rapidocr))(?:\/|$)/i.test(path))
       throw new Error('Offline OCR payload in product graph: ' + path);
     if (/^packages\/agents\/src\/(?:runtime\/|transport\/service\.[cm]?ts$)/.test(path)) {
@@ -367,13 +369,14 @@ export async function verifyPublishedOcr(value, release = winX64OcrRelease) {
 }
 
 /** Bundle the production source graph without downloading platform resources. */
-export async function bundleApplication(app, { sourceRoot = root, entryPoints = {
+export async function bundleApplication(app, { sourceRoot = root, platform = `${process.platform}-${process.arch}`, entryPoints = {
   cli: 'apps/local-runtime/src/cli.ts', daemon: 'packages/product-runtime/src/daemon.ts',
   'product-runtime': 'packages/product-runtime/src/index.ts',
   'pdf-engine-worker': 'packages/learning-space/src/pdf-engine/pdf-engine-worker.ts',
 } } = {}) {
   sourceRoot = await realpath(sourceRoot);
-  const configuredOcr = windowsOcrDownloadUrl();
+  const includeOcr = platform === 'win32-x64';
+  const configuredOcr = includeOcr ? windowsOcrDownloadUrl() : undefined;
   const sourceUrl = configuredOcr === undefined ? undefined : packagedOcrUrl(configuredOcr) ?? '';
   const { build } = await import('esbuild');
   const result = await build({
@@ -383,6 +386,7 @@ export async function bundleApplication(app, { sourceRoot = root, entryPoints = 
     legalComments: 'eof', logLevel: 'warning',
     banner: { js: "import { createRequire as __productCreateRequire } from 'node:module'; const require = __productCreateRequire(import.meta.url);" },
     define: { 'process.env.NODE_PG_FORCE_NATIVE': 'undefined',
+      'process.env.XUNJIE_BUNDLED_OCR': JSON.stringify(includeOcr ? '1' : '0'),
       'process.env.XUNJIE_OCR_RELEASE_URL': sourceUrl === undefined ? 'undefined' : JSON.stringify(sourceUrl) },
     plugins: [{
       name: 'product-production-only',
@@ -409,7 +413,7 @@ export async function bundleApplication(app, { sourceRoot = root, entryPoints = 
       },
     }],
   });
-  assertProductionGraph(result.metafile, sourceRoot);
+  assertProductionGraph(result.metafile, sourceRoot, platform);
   return result;
 }
 
@@ -417,7 +421,7 @@ export async function buildApplication(app, platform = `${process.platform}-${pr
   const require = createRequire(join(root, 'packages/product-runtime/package.json'));
   const driver = JSON.parse(await readFile(require.resolve('pg/package.json'), 'utf8'));
   if (driver.version !== '8.16.3') throw new Error(`Expected pg 8.16.3; found ${driver.version}. Run npm ci first.`);
-  const result = await bundleApplication(app);
+  const result = await bundleApplication(app, { platform });
   for (const name of ['cli.js', 'daemon.js', 'product-runtime.js', 'pdf-engine-worker.js']) await assertNoWorkspacePath(join(app, name));
   const recordedMetafile = { ...result.metafile, outputs: Object.fromEntries(
     Object.entries(result.metafile.outputs).map(([path, details]) => [`app/${slash(relative(app, resolve(root, path)))}`, details]),
@@ -502,12 +506,13 @@ export async function packageProduct(options) {
   try {
     // Each package owns its web output; never reuse or empty the shared Vite directory.
     const web = join(staging, 'web');
+    const webEnv = { ...process.env, XUNJIE_PRODUCT_PLATFORM: platform };
     const webArgs = ['run', 'build:runtime', '--workspace', '@xunjie/web', '--', '--outDir', web];
     const command = await npmCommand(webArgs);
-    if (command) await run(...command);
+    if (command) await run(...command, { env: webEnv });
     else // Keep command text fixed and pass the absolute output path through a quoted env reference.
       await run(process.env.ComSpec || 'cmd.exe', ['/d', '/v:off', '/s', '/c', 'npm.cmd run build:runtime --workspace @xunjie/web -- --outDir "%XUNJIE_PRODUCT_WEB_OUT%"'], {
-        env: { ...process.env, XUNJIE_PRODUCT_WEB_OUT: web },
+        env: { ...webEnv, XUNJIE_PRODUCT_WEB_OUT: web },
       });
     if (!await exists(join(web, 'index.html'))) throw new Error('Runtime web build did not produce index.html.');
     await run(process.execPath, [join(root, 'scripts/build-personal-home.mjs'), join(staging, 'dist-home')]);

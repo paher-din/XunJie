@@ -21,6 +21,20 @@ test('main product excludes OCR payloads from bundles and copied resources', () 
   assert.throws(() => packaging.assertProductionGraph({ inputs: { 'node_modules/onnxruntime-web/index.js': {} }, outputs: {} }), /OCR payload/);
 });
 
+test('cross-built products only include the OCR installer and recipe for Windows x64', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'xunjie-product-ocr-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const platform of ['darwin-arm64', 'win32-x64']) {
+    const { metafile } = await packaging.bundleApplication(join(directory, platform), {
+      platform, entryPoints: { runtime: 'packages/product-runtime/src/index.ts' },
+    });
+    for (const file of ['ocr-component/installer.ts', 'ocr-component/transfer.ts', 'ocr-component/assembly.ts',
+      'ocr-component/win-x64-recipe.json', 'learning-http/ocr-http.ts']) {
+      assert.equal(Object.hasOwn(metafile.inputs, 'packages/product-runtime/src/' + file), platform === 'win32-x64', platform + ': ' + file);
+    }
+  }
+});
+
 test('Windows packaging verifies the bytes students download before recording the OCR release', async t => {
   const body = Buffer.from('candidate from the release origin');
   const pin = { version: '0.1.0', protocolVersion: 1, archiveBytes: body.length, sha256: createHash('sha256').update(body).digest('hex') };

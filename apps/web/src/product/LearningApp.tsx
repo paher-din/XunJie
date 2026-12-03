@@ -62,7 +62,7 @@ const SelectField = lazy(() => loadCoursePresentation().then(module => ({ defaul
 const loadActivityRoute = () => import('./ActivityRoute')
 const prepareActivity = () => { void loadActivityRoute().catch(() => {}) }
 const loadModelSettings = () => import('./PersonalModelSettings')
-const OcrSettings = lazy(() => import('./OcrSettings'))
+const OcrSettings = import.meta.env.XUNJIE_BUNDLED_OCR === false ? null : lazy(() => import('./OcrSettings'))
 const prepareAgent = (history = false) => {
   void studentAgentEntry.preload().catch(() => {})
   if (history) void sessionConversationEntry.preload().catch(() => {})
@@ -462,11 +462,11 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     ? `xj.course-activity-request.${context.clientNamespace}.${identity.environmentId}.${identity.spaceId}.${identity.principalId}` : ''
   const activityAuthorized = !!opened && !!identity && contextVerified && activityBelongsTo(opened, identity)
 
-  const ocrNamespace = contextVerified && context?.profile === 'local' && context.deviceOcr && !context.readOnly
+  const ocrNamespace = OcrSettings && contextVerified && context?.profile === 'local' && context.deviceOcr && !context.readOnly
     ? context.clientNamespace : undefined
   const ocrActivityId = activityAuthorized && !modelsOpen && !authorize ? opened?.activityId : undefined
   useEffect(() => {
-    if (!ocrNamespace || !ocrActivityId || !identity || !key) return
+    if (!OcrSettings || !ocrNamespace || !ocrActivityId || !identity || !key) return
     const prepare = () => { void learningSubjectRequest(identity, key, ocrNamespace, 'ocr/prepare',
       { activityId: ocrActivityId }).catch(() => {}) }
     prepare()
@@ -1621,7 +1621,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
         <Suspense fallback={<DelayedSkeleton label="正在读取个人设置"><SettingsSkeleton variant={settingsTab === 'models' ? 'models' : 'agent'} /></DelayedSkeleton>}><PersonalModelSettings
         identity={identity} spaceKey={key} namespace={context.clientNamespace} selection={modelSelection}
         readOnly={context.readOnly} activityId={opened?.activityId} courseId={opened?.course?.courseId} cache={readCache} /></Suspense>
-        {settingsTab === 'models' && ocrNamespace && <Suspense fallback={null}>
+        {OcrSettings && settingsTab === 'models' && ocrNamespace && <Suspense fallback={null}>
           <OcrSettings identity={identity} spaceKey={key} namespace={ocrNamespace} />
         </Suspense>}
       </SettingsFailureBoundary> : null} />}

@@ -1,6 +1,6 @@
 import { modelImageInputSchema } from '@xunjie/contracts/model-connections';
 import { routeArtifacts } from './artifacts-http.js';
-import { routeOcr, type DeviceOcr } from './ocr-http.js';
+import type { DeviceOcr } from './ocr-http.js';
 import { artifactViewDocument } from './artifacts-view.js';
 import { courseCatalogTag } from './course-catalog.js';
 import { fetchGithubSkill, GithubSkillImportError } from './github-skill.js';
@@ -39,6 +39,8 @@ import { createPersonalHistoryPages } from './personal-history.js';
 import type { PersonalProjectsPort } from '@xunjie/contracts/student-learning';
 import { agentSourceDescriptionSchema } from '@xunjie/contracts/agent-dependencies';
 import type { AgentInput } from '@xunjie/contracts/agent-runtime';
+
+const loadOcrRoute = process.env.XUNJIE_BUNDLED_OCR === '0' ? undefined : () => import('./ocr-http.js');
 
 export async function readLearningBody(request: IncomingMessage, limit = 65536): Promise<Record<string, unknown>> {
   if (!request.headers['content-type']?.startsWith('application/json')) throw new StorageError('invalid');
@@ -247,12 +249,13 @@ export function createLearningEntry(options: {
         || request.headers['x-xj-namespace'] !== environment.clientNamespace)) throw new StorageError('forbidden');
       if (route.startsWith('ocr/')) {
         // The install owner is the user's desktop, including when the open workspace is a school course.
-        if (environment.profile !== 'local' || !options.deviceOcr || readOnly || teacher || request.headers.authorization
+        if (!loadOcrRoute || environment.profile !== 'local' || !options.deviceOcr || readOnly || teacher || request.headers.authorization
           || request.headers['x-xj-namespace'] !== environment.clientNamespace) throw new StorageError('forbidden');
         const identity = remote === 'personal' || remote === 'school' ? await current(request)
           : typeof remote === 'string' && /^school:[0-9a-f-]{36}$/.test(remote)
             ? (await options.client?.list())?.find(item => item.key === remote)?.identity : undefined;
         if (!identity) throw new StorageError('forbidden');
+        const { routeOcr } = await loadOcrRoute();
         await routeOcr(options.deviceOcr, identity, route, request, response, readLearningBody, sendLearning);
         return true;
       }
