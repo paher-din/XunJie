@@ -12,7 +12,7 @@ import { ArtifactCard, ArtifactPreview } from '../teaching-artifacts/ArtifactCar
 import type { TeachingToolLocator } from './TeachingToolRecords'
 import type { TeachingArtifactsController } from '../teaching-artifacts/useTeachingArtifacts'
 import type { CitationRecord } from '@xunjie/ui/chat'
-export function ActivityConversation(props: { activity: LearningActivity; visible?: boolean; onLocateTool?: TeachingToolLocator; onOpenCitation?: (citation: CitationRecord) => void | Promise<void>; artifacts?: TeachingArtifactsController; onOpenArtifact?: (id: string) => Promise<void> }) {
+export function ActivityConversation(props: { activity: LearningActivity; visible?: boolean; revealMessageId?: string; onLocateTool?: TeachingToolLocator; onOpenCitation?: (citation: CitationRecord) => void | Promise<void>; artifacts?: TeachingArtifactsController; onOpenArtifact?: (id: string) => Promise<void> }) {
   const { agent, agentSession, actions, workspace, viewActive = true } = useActivitySession()
   const { items } = useSyncExternalStore(actions.subscribe, actions.snapshot)
   const scope = agent ? agent.client.scope + ':' + agent.sessionId : ''
@@ -75,7 +75,7 @@ export function ActivityConversation(props: { activity: LearningActivity; visibl
     && !workspace.isReadOnly() && props.activity.status === 'open'
   return <div>
     {empty && <AgentEmptyState title="围绕当前作业提问" description="可以问课程要求、学习资料或你的作品。" />}
-    {agent ? <SessionConversation controller={agent} readOnly={workspace.isReadOnly() || props.activity.status !== 'open'} renderTool={tool => {
+    {agent ? <SessionConversation controller={agent} revealMessageId={props.revealMessageId} readOnly={workspace.isReadOnly() || props.activity.status !== 'open'} renderTool={tool => {
       if (presentation.generatingPage(tool.name)) return toolFailed(tool)
         ? <p role="alert" className="learning-error">这次页面未能完成，原内容和输入仍保留。{toolDetail(tool)}</p> : null
       const record = presentation.records.get(tool.toolCallId)

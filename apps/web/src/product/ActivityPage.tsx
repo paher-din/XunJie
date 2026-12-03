@@ -4,6 +4,7 @@ import { toast } from '@xunjie/ui/feedback'
 import { Button, StatusChip } from '@xunjie/ui/foundation'
 import { GuidancePresentation, SideDock, TaskInfo } from '@xunjie/ui/workspace'
 import { courseReleaseSchema } from '@xunjie/contracts/courses'
+import type { WorkspaceMessageLocation } from '@xunjie/contracts/student-learning'
 import { workFileSchema, type LearningActivity } from '@xunjie/contracts/learning-data'
 import { Icon, IconText } from '@xunjie/ui/icons'
 import { CenterToolArea, type ToolKey, type ToolSpec, type CenterToolAreaHandle } from '../components/workspace/CenterToolArea'
@@ -78,7 +79,7 @@ const CourseComponentTool = lazy(() => import('./CourseComponentTool'))
 
 /** The existing workspace container consumes the reliable session; it owns only layout and focus. */
 export function ActivityPage({ activity, spaceKey, namespace, authorized, courseMaterialsAvailable = true, nativeAvailable, materialSearchAvailable, workspaceRef, busy, onBack, onStatus, onRefresh,
-  onModels, onAskHome, details, courseResources, account, requestedArtifactId, requestedExperiment, selection, taskInfoEntryRef, taskProgress }: {
+  onModels, onAskHome, details, courseResources, account, requestedArtifactId, requestedExperiment, requestedMessage, selection, taskInfoEntryRef, taskProgress }: {
   activity: LearningActivity; spaceKey: string; namespace: string; authorized: boolean; nativeAvailable: boolean
   courseMaterialsAvailable?: boolean; materialSearchAvailable?: boolean
   workspaceRef: RefObject<ActivityWorkspaceHandle | null>; busy: boolean
@@ -87,6 +88,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   onAskHome?: (reference: ExperimentReference) => void | Promise<void>
   requestedArtifactId?: string | null
   requestedExperiment?: { requestId: string; bindingKey: string } | undefined
+  requestedMessage?: WorkspaceMessageLocation | undefined
   taskInfoEntryRef?: Ref<HTMLButtonElement>
   taskProgress?: { percent: number; done: boolean }
   details: ReactNode; account: ReactNode
@@ -147,6 +149,11 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   }, [dockPanel, authorized, activity, course, deadline, spaceKey, namespace])
   const [tabsSlot, setTabsSlot] = useState<HTMLDivElement | null>(null)
   const references = useWorkspaceReferences()
+  const openedMessage = useRef<WorkspaceMessageLocation | undefined>(undefined)
+  useEffect(() => {
+    if (requestedMessage && openedMessage.current !== requestedMessage) references.setOpen(true)
+    openedMessage.current = requestedMessage
+  }, [requestedMessage, references.setOpen])
   const [discussionVisited, setDiscussionVisited] = useState(false)
   useEffect(() => { if (references.open) setDiscussionVisited(true) }, [references.open])
   const ask = useRef<HTMLButtonElement>(null)
@@ -587,7 +594,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
         </header>
         {(references.open || discussionVisited) && <Suspense fallback={<p role="status">正在打开对话…</p>}>
           <ActivityDiscussion activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized} readOnly={readOnly}
-            open={references.open} ask={ask} selection={selection} onModels={onModels} focusQuestionId={focusQuestionId} onFocusHandled={setFocusQuestionId}
+            open={references.open} ask={ask} selection={selection} onModels={onModels} requestedMessage={requestedMessage} focusQuestionId={focusQuestionId} onFocusHandled={setFocusQuestionId}
             artifacts={artifacts} locateTool={locateTool} openCitation={openCitation} openArtifact={openArtifact} />
         </Suspense>}
       </aside>

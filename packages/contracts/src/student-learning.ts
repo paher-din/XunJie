@@ -20,6 +20,15 @@ export const learningSearchSchema = learningPageSchema.extend({ query: z.string(
 export const workspaceHistorySearchSchema = z.object({ query: z.string().trim().min(1).max(500),
   limit: z.number().int().min(1).max(6).default(3) }).strict();
 export type WorkspaceHistorySearch = z.infer<typeof workspaceHistorySearchSchema>;
+export const workspaceMessageSourceSchema = z.object({ kind: z.literal('workspace-message'),
+  reference: learningReferenceSchema.extend({ kind: z.literal('conversation'), objectId: z.uuid() }),
+  activityId: z.uuid(), messageId: z.string().min(1).max(300), role: z.enum(['user', 'assistant']),
+  offset: z.number().int().nonnegative(), quote: z.string().min(1).max(400),
+}).strict();
+export type WorkspaceMessageSource = z.infer<typeof workspaceMessageSourceSchema>;
+export const workspaceMessageLocationSchema = z.object({ source: workspaceMessageSourceSchema,
+  position: z.number().int().nonnegative() }).strict();
+export type WorkspaceMessageLocation = z.infer<typeof workspaceMessageLocationSchema>;
 export interface WorkspaceHistoryMatches {
   status: 'ready' | 'indexing' | 'partial' | 'not-indexed' | 'model-not-configured' | 'model-unavailable';
   items: { reference: LearningReference; activityId: string; title: string; messageId: string;

@@ -54,3 +54,8 @@
 .message-citation:disabled { cursor: default; }
 .message-citation-claim { font-size: 13px; line-height: 1.5; }
 .message-citation-source { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.message-inline-citation { display: inline; padding: 0; border: 0; background: transparent; color: inherit; font: inherit;
+  text-align: inherit; overflow-wrap: anywhere; text-decoration: underline dotted; text-underline-offset: .2em; cursor: pointer; }
+.message-inline-citation:hover { text-decoration-style: solid; }
+.message-inline-citation:focus-visible, .session-conversation [data-cited-message]:focus {
+  outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 4px; }

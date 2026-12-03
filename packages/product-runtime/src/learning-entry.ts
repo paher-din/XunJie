@@ -89,7 +89,7 @@ import { createStudentFacts } from '@xunjie/agents/capabilities/student-facts/in
 import type { ChunkConnectionSource } from '@xunjie/storage/chunk-channel';
 import { sameAgentSubject } from '@xunjie/contracts/agent-service';
 import { experimentReferenceSchema } from '@xunjie/contracts/experiment-references';
-import { coursePdfCitationSourceSchema, learningReferenceSchema } from '@xunjie/contracts/student-learning';
+import { coursePdfCitationSourceSchema, learningReferenceSchema, workspaceMessageSourceSchema } from '@xunjie/contracts/student-learning';
 
 const modelTaskContext = { identity: spaceIdentitySchema,
   binding: z.object({ grantId: z.uuid(), installationId: z.uuid() }).strict() };
@@ -743,6 +743,24 @@ export async function createProductLearningApplication(context: {
               objectId: sessionId, version, provenanceDigest: learningObjectVersion(provenance) } };
         },
       }) : undefined;
+    async function locateWorkspaceMessage(identity: SpaceIdentity, sourceId: string, input: unknown) {
+      const fixed = workspaceMessageSourceSchema.parse(input), ref = fixed.reference;
+      if (!directory || ref.sourceId !== sourceId || !sameAgentSubject(identity, { ...ref.identity, name: identity.name }))
+        throw new StorageError('forbidden');
+      const source = sourceId === 'local-personal' ? await localQuerySource(identity, sourceId) : await connectedSchool().querySource(identity);
+      const session = await directory.read(identity, ref.objectId);
+      if (source.sourceId !== sourceId || session.scenario !== 'workspace-assistant' || session.workspace?.activityId !== fixed.activityId
+        || canonicalDigest(source.target) !== canonicalDigest(session.workspace.target)) throw new StorageError('forbidden');
+      const { activity, owner, provenance, conversation } = await conversationSnapshot(identity, session);
+      if (!activity || !provenance || activity.course?.helpPolicy.questions === 'disabled'
+        || canonicalDigest(owner) !== canonicalDigest(ref.owner) || ref.provenanceDigest !== learningObjectVersion(provenance))
+        throw new StorageError('forbidden');
+      // Appending turns may change the conversation version. Only the original message and passage must still match.
+      const position = conversation.messages.findIndex(message => message.messageId === fixed.messageId && message.role === fixed.role
+        && message.text.slice(fixed.offset, fixed.offset + fixed.quote.length) === fixed.quote);
+      if (position < 0) throw new StorageError('missing');
+      return { position };
+    }
     async function readCoursePdfCitation(identity: SpaceIdentity, input: unknown) {
       const fixed = coursePdfCitationSourceSchema.parse(input);
       const source = identity.environmentId === environment.environmentId
@@ -1604,6 +1622,7 @@ export async function createProductLearningApplication(context: {
         if (schoolClient && models && isOpen()) await schoolClient.pollModelTasks(isOpen);
       },
       handle: withLearningRequestScope(createLearningEntry({ environment, spaces, ...(learning ? { learning, readCoursePdfCitation } : {}), courses,
+        ...(environment.profile === 'local' && directory ? { locateWorkspaceMessage } : {}),
         ...(deviceOcr ? { deviceOcr: { installer: deviceOcr, openActivity: workspaceOpen, index: deviceIndex! } } : {}),
         ...(sessionHttp ? { async agentSessions(_identity: SpaceIdentity, teacher?: boolean) {
           if (!teacher) return sessionHttp;

@@ -1,13 +1,14 @@
 import { z } from 'zod';
 import { teachingSkillLoadedSchema } from '@xunjie/contracts/agent-skills';
 import { agentConversationSchema, type AgentConversation, type AgentSessionPort } from '@xunjie/contracts/agent-service';
-import { agentCitationSchema } from '@xunjie/contracts/agent-citations';
+import { agentCitationSchema, parseCitationText } from '@xunjie/contracts/agent-citations';
 import { operationId } from '@xunjie/storage/identity';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { modelMessageImagesSchema, type ModelMessageImage } from '@xunjie/contracts/model-connections';
 import { questionReferenceSourceSchema } from '@xunjie/contracts/question-drafts';
 import { sessionMessageAttachmentNames } from '@xunjie/contracts/session-materials';
 import { importedAgentConversation } from './legacy-agent-history.js';
+import { workspaceMessageCitations } from './workspace-message-citations.js';
 
 type Message = AgentConversation['messages'][number];
 const record = (value: unknown): Record<string, unknown> =>
@@ -47,11 +48,13 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
       for (const attempt of snapshot.attempts)
         if (attempt.state === 'completed' && attempt.responseRef) finalAttempts.set(attempt.stepId, attempt.attemptId);
       const messages = new Map<string, Message>();
+      const rawAnswers = new Map<string, string>();
       const thinking = new Map<string, NonNullable<AgentConversation['thinking']>[number]>();
       const archiveEvent = events.find(event => event.kind === 'history-imported');
       const archive = archiveEvent ? importedAgentConversation(sessionId, archiveEvent.body) : undefined;
-      for (const message of archive?.messages ?? []) messages.set(message.messageId, message);
-      for (const item of archive?.thinking ?? []) thinking.set(item.messageId, item);
+      for (const message of archive?.messages ?? []) messages.set(message.messageId, message.role === 'assistant'
+        ? { ...message, text: parseCitationText(message.text).text } : message);
+      for (const item of archive?.thinking ?? []) thinking.set(item.messageId, { ...item, text: parseCitationText(item.text).text });
       const received = new Map(events.filter(event => event.kind === 'input-received').map(event => [String(event.body.inputId), event.seq]));
       const retired = new Map(events.filter(event => event.kind === 'input-edited' && Array.isArray(event.body.retiredTurnIds))
         .flatMap(event => (event.body.retiredTurnIds as string[]).map(turnId => [turnId, received.get(String(event.body.inputId)) ?? 0] as const)));
@@ -114,7 +117,7 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         if (typeof body.thinking === 'string' && body.thinking || priorThinking) thinking.set(operation, {
           messageId: 'thinking:' + operation, turnId: eventTurnId, ...(inputId ? { inputId } : {}),
           ...(thinkingStepId ? { stepId: thinkingStepId } : {}), ...(thinkingStepNo ? { stepNo: thinkingStepNo } : {}),
-          text: typeof body.thinking === 'string' ? body.thinking : priorThinking!.text,
+          text: typeof body.thinking === 'string' ? parseCitationText(body.thinking, event.kind === 'model-progress').text : priorThinking!.text,
           createdAt: priorThinking?.createdAt ?? event.createdAt,
           active: event.kind === 'model-progress' && !body.text && turns.get(eventTurnId)?.state === 'active',
         });
@@ -129,8 +132,9 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         const prior = messages.get(messageId);
         const state = turn?.state === 'stopped' ? 'stopped' : turn?.state === 'failed' ? 'failed'
           : event.kind === 'model-progress' && turn?.state === 'active' ? 'streaming' : 'settled';
+        if (event.kind === 'assistant') rawAnswers.set(attemptId, body.text);
         messages.set(messageId, { messageId, turnId, ...(step ? { stepId: step.stepId } : {}), ...(inputId ? { inputId } : {}), attemptId,
-          role: 'assistant', text: body.text, createdAt: prior?.createdAt ?? event.createdAt, state });
+          role: 'assistant', text: parseCitationText(body.text, event.kind === 'model-progress').text, createdAt: prior?.createdAt ?? event.createdAt, state });
       }
       // 思考的落定时刻：同一 Step 在思考之后派发的工具调用、本 Step 回答落地、回合结束，取最早的一个。
       // 三者都还没有，说明这一轮仍在思考，completedAt 留空，界面按逐秒推进。
@@ -150,6 +154,7 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
       const tools: AgentConversation['tools'] = [...archive?.tools ?? []];
       const workspaces: AgentConversation['workspaces'] = [...archive?.workspaces ?? []];
       const citations: NonNullable<AgentConversation['citations']> = [];
+      const historySearches = new Map<string, unknown>();
       for (const call of snapshot.toolCalls) {
         const step = steps.get(call.stepId);
         if (!step) continue;
@@ -159,6 +164,7 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         const cited = agentCitationSchema.safeParse(record(record(call.result).data).citation);
         if (call.name === 'cite_source') {
           if (!cited.success) continue;
+          if (cited.data.source.toolName === 'search_workspace_history') continue; // A result list has no single message to open.
           // An incremental read may start after the citation Step or its answer. Refresh the
           // projection when either changes so both the saved text and its attachment are visible.
           if (after && (answersByTurn.has(step.turnId) || changedTools.has(call.toolCallId)))
@@ -173,6 +179,9 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
             ...(attemptId ? { attemptId } : {}), ...(inputId ? { inputId } : {}) });
           continue;
         }
+        if (call.name === 'search_workspace_history' && call.state === 'closed'
+          && call.result?.kind === 'completed' && call.result.outcome === 'success')
+          historySearches.set(call.toolCallId, record(call.result.data).items);
         tools.push({ toolCallId: call.toolCallId, turnId: step.turnId, stepId: call.stepId,
           name: call.name, state: call.state, result: call.result, stepNo: step.stepNo, createdAt: call.createdAt,
           ...(inputId ? { inputId } : {}), ...(loaded.success ? { skill: loaded.data } : {}) });
@@ -198,6 +207,7 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
             claim, label: material.label, materialId, source: material.source, range: material.range,
             version: material.version, digest: material.digest });
           if (!citation.success) continue;
+          if (citation.data.source.toolName === 'search_workspace_history') continue;
           const inputId = inputAt(step.turnId, step.createdAt);
           citations.push({ citation: citation.data, turnId: step.turnId, stepId: step.stepId,
             ...(attemptId ? { attemptId } : {}), ...(inputId ? { inputId } : {}) });
@@ -209,11 +219,17 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         const cited = new Set(citations.map(item => experimentKey(item.turnId, item.citation.source)));
         for (const attempt of snapshot.attempts) {
           const step = steps.get(attempt.stepId);
-          if (!step || attempt.state !== 'completed' || !attempt.responseRef || step.state !== 'completed'
-            || turns.get(step.turnId)?.state !== 'completed') continue;
+          if (!step || attempt.state !== 'completed' || !attempt.responseRef) continue;
           if (retiredAfter.has(step.turnId) && step.createdAt >= retiredAfter.get(step.turnId)!) continue;
           const assembly = record(record(step.snapshot.attemptContexts)[attempt.attemptId]);
           if (!Array.isArray(assembly.materials)) continue;
+          const answer = messages.get('assistant:' + attempt.attemptId), raw = rawAnswers.get(attempt.attemptId);
+          if (answer && raw && historySearches.size && finalAttempts.get(step.stepId) === attempt.attemptId) {
+            const cited = workspaceMessageCitations(answer, raw, assembly.materials, historySearches);
+            messages.set(answer.messageId, { ...answer, text: cited.text });
+            citations.push(...cited.citations);
+          }
+          if (step.state !== 'completed' || turns.get(step.turnId)?.state !== 'completed') continue;
           for (const material of assembly.materials.map(record)) {
             const source = record(material.source), key = experimentKey(step.turnId, source);
             if (!key || cited.has(key) || material.readState !== 'included' || material.citationAllowed !== true

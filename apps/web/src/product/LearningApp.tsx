@@ -43,6 +43,7 @@ import { clearOfflineContext, clearOfflineLearning, listStoredActivities, offlin
 import { useAgentSessionHistory } from './useAgentSession'
 import { AgentSessionsClient, SessionOutbox, createInitialSessionRead } from './agent-sessions'
 import type { AgentSession } from '@xunjie/contracts/agent-sessions'
+import { workspaceMessageLocationSchema, type WorkspaceMessageSource, type WorkspaceMessageLocation } from '@xunjie/contracts/student-learning'
 import type { ExperimentReference } from './experiment-reference'
 import type { AcceptedFirstMessage, CourseCitationDocument, CourseCitationLocation } from './ProductAgent'
 import { studentAgentEntry, sessionConversationEntry } from './conversation-entry'
@@ -252,6 +253,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
   const requestedArtifactId = new URLSearchParams(route.search).get('artifact')
   const requestedExperimentId = new URLSearchParams(route.search).get('experiment')
   const requestedExperimentKey = new URLSearchParams(route.search).get('component')
+  const citedMessage = useMemo(() => workspaceMessageLocationSchema.safeParse(route.state?.citedMessage).data, [route.state])
   const [context, setContext] = useState<Context | null>(initialContext ?? null)
   const api = (path: string, body?: unknown, space?: string, signal?: AbortSignal, networkProbe = false) =>
     networkProbe
@@ -995,7 +997,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     setCoursePending(null); setError(''); setNotice('')
   }
   async function openActivity(activityId: string, _asConversation = false, sourceKey = key, courseId?: string,
-    experiment?: { requestId: string; bindingKey: string }) {
+    target?: { experiment?: { requestId: string; bindingKey: string }; message?: WorkspaceMessageLocation }) {
     const owner = context?.identities.find(item => item.key === sourceKey)
     if (!context || !owner) return
     if (contextVerified) {
@@ -1021,8 +1023,19 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     else params.delete('course')
     params.delete('view'); params.delete('session')
     params.delete('experiment'); params.delete('component')
-    if (experiment) { params.set('experiment', experiment.requestId); params.set('component', experiment.bindingKey) }
-    navigate({ pathname: route.pathname, search: params.toString() })
+    if (target?.experiment) { params.set('experiment', target.experiment.requestId); params.set('component', target.experiment.bindingKey) }
+    navigate({ pathname: route.pathname, search: params.toString() }, { state: target?.message ? { citedMessage: target.message } : null })
+  }
+  async function openWorkspaceMessage(source: WorkspaceMessageSource) {
+    if (!context || !contextVerified) throw new Error()
+    const key = source.reference.sourceId === 'local-personal' ? personalKey : source.reference.sourceId
+    const original = context.identities.find(item => item.key === key)
+    if (!original) throw new Error()
+    const search = currentSearch.current, authentication = authEpoch.current
+    const result = await learningSubjectRequest(original.identity, original.key, context.clientNamespace, 'workspace-message-location', source)
+    const message = workspaceMessageLocationSchema.parse({ source, position: (result as { position?: unknown })?.position })
+    if (currentSearch.current === search && authEpoch.current === authentication)
+      await openActivity(source.activityId, false, original.key, undefined, { message })
   }
   async function changeStatus(activity: LearningActivity, source = key) {
     const owner = context?.identities.find(item => item.key === source)?.identity
@@ -1634,6 +1647,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
         courseMaterialsAvailable={!opened.course || !visibleHome?.courses || catalogAllowsRelease(visibleHome.courses, opened.course.releaseId)}
         materialSearchAvailable={!!ocrNamespace}
         requestedArtifactId={requestedArtifactId}
+        requestedMessage={activityAuthorized && citedMessage?.source.activityId === opened.activityId ? citedMessage : undefined}
         nativeAvailable={context.profile === 'local'}
         workspaceRef={workspace} busy={busy} onBack={returnFromWorkspace} onStatus={() => void action(() => changeStatus(opened))}
         taskInfoEntryRef={setTaskInfoEntry}
@@ -1693,8 +1707,8 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
           && item.identity.spaceId === source.spaceId && item.identity.principalId === source.principalId)
         if (!original) { toast.error('原实验所属学习空间当前不可访问。'); return }
         return openActivity(id, false, original.key, undefined, typeof source.requestId === 'string' && typeof source.bindingKey === 'string'
-          ? { requestId: source.requestId, bindingKey: source.bindingKey } : undefined)
-      })} onOpenCourseMaterial={openCourseMaterialSource}
+          ? { experiment: { requestId: source.requestId, bindingKey: source.bindingKey } } : undefined)
+      })} onOpenCourseMaterial={openCourseMaterialSource} onWorkspaceMessage={openWorkspaceMessage}
       onWorkspaceCreated={refreshCreatedWorkspaces} onSettings={openModels} selection={modelSelection} readOnly={!!context.readOnly || !contextVerified} /></Suspense>
     : <>
       {(context.readOnly || authorize || courseRecovery && !preview) && <div className="content product-home-alerts">

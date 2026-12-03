@@ -71,7 +71,7 @@ for (const placement of ['device', 'school'] as const) test('home Agent retrieve
         const matches: WorkspaceHistoryMatches = JSON.parse(result.content)
         searches.push(matches)
         const item = matches.items[0]
-        answer(response, item ? item.title + '里记录了「' + item.excerpt + '」' : '没有取得历史片段。')
+        answer(response, item ? item.title + '里记录了「' + item.excerpt + '」[citation:' + item.messageId + ']' : '没有取得历史片段。')
       }
     } catch (error) { failure = error; response.writeHead(500).end() }
   })
@@ -168,8 +168,34 @@ for (const placement of ['device', 'school'] as const) test('home Agent retrieve
     expect(hit.helpPolicy).toMatchObject(helpPolicy)
     expect(embedded.filter(text => text === query)).toHaveLength(1)
     await expect(page.locator('.chat-message.agent').last()).toContainText(hit.title + '里记录了「' + hit.excerpt + '」')
+    const homeUrl = page.url()
+    // A later turn changes the conversation version, but the same unchanged original should still open.
+    workspaceReply = '已经记下新的进度。'
+    const later = await post('agent-sessions/' + hit.reference.objectId + '/inputs',
+      { requestId: randomUUID(), sessionId: hit.reference.objectId, text: '我做完了下一步练习。', context: {} }, schoolHeaders)
+    await expect.poll(async () => (await (await fetch(endpoint + '/api/learning/agent-sessions/' + hit.reference.objectId
+      + '/runs/' + later.turnId, { headers: schoolHeaders })).json()).state, { timeout: 30_000 }).toBe('completed')
+    workspaceReply = ''
+    const changed = await fetch(endpoint + '/api/learning/workspace-message-location', { method: 'POST',
+      headers: { ...schoolHeaders, 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'workspace-message',
+        reference: hit.reference, activityId: hit.activityId, messageId: hit.messageId, role: hit.role, offset: hit.offset, quote: '原消息里没有的文字。' }) })
+    expect(changed.status).toBe(404)
+    const inline = page.locator('.turn-body button').filter({ hasText: hit.excerpt })
+    await inline.click()
+    await expect(page.locator('#activity-title')).toHaveText(topics[0]!.title)
+    expect(new URL(page.url()).searchParams.get('space')).toBe(space)
+    const original = page.locator('.product-discussion [data-message-id="' + hit.messageId + '"] .chat-message')
+    await expect(original).toBeFocused()
+    await expect(original).toBeInViewport()
+    await expect(original).toContainText(hit.excerpt)
+    await page.goto(homeUrl)
+    await expect(inline).toBeVisible()
+    await expect(page.locator('.chat-message.agent').last()).not.toContainText('[citation:')
 
     await post('connections/revoke', { connectionId: connection }, schoolHeaders)
+    await inline.click()
+    await expect(page.getByText('暂时无法打开这条原消息。', { exact: false })).toBeVisible()
+    expect(new URL(page.url()).searchParams.has('activity')).toBe(false)
     const sessionId = randomUUID()
     await post('agent-sessions', { requestId: randomUUID(), sessionId, scenario: 'student-assistant' })
     await post('agent-sessions/' + sessionId + '/inputs', { requestId: randomUUID(), sessionId, text: query, context: {} })

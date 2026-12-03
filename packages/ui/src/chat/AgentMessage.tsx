@@ -42,6 +42,7 @@ export interface GenCardSlots {
  * children 用于消息内卡片槽（如任务卡），由父级按数据渲染。
  */
 export interface AgentMessageProps {
+  inlineCitations?: import('./Markdown').InlineCitation[]
   markdownVariant?: 'legacy' | 'astryx'
   /** The host marks answers arriving in this viewing session; restored history never replays. */
   reveal?: boolean
@@ -70,6 +71,7 @@ export interface AgentMessageProps {
 }
 
 export function AgentMessage({
+  inlineCitations,
   markdownVariant,
   reveal,
   showStopActions = true,
@@ -111,6 +113,7 @@ export function AgentMessage({
           正文留着半截，卡片没理由不见，只是动作还不给 */}
       {message.text && (
         <Markdown
+          citations={inlineCitations}
           variant={markdownVariant}
           text={shown}
           live={revealing}

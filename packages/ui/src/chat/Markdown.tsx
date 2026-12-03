@@ -1,7 +1,7 @@
-import { Fragment, lazy, memo, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createContext, Fragment, lazy, memo, Suspense, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { tokenize } from '@astryxdesign/core/CodeBlock'
 import '@astryxdesign/core/astryx.css'
-import { lexer, type Token, type Tokens } from 'marked'
+import { lexer, Lexer, type Token, type Tokens } from 'marked'
 import remend, { isWithinCodeBlock } from 'remend'
 import { insertIndex } from './messageBlocks'
 import { Icon } from '../icons'
@@ -29,6 +29,7 @@ const RichProse = lazy(() => import('@astryxdesign/core/Markdown').then(module =
  * 引用 / 标题（消息内 h3–h4）；无公式、无 mermaid、不渲染原始 HTML 与图片。
  */
 export interface MarkdownProps {
+  citations?: readonly InlineCitation[]
   variant?: 'legacy' | 'astryx'
   text: string
   /** 流式中：自愈未闭合语法，尾块逐字淡入，并在最后一个块的内容末尾跟闪烁光标。 */
@@ -44,24 +45,74 @@ export interface MarkdownProps {
 export function Markdown({
   variant = 'legacy',
   text,
+  citations,
   live,
   truncated,
   insert,
   insertAfterPara,
 }: MarkdownProps) {
   const blocks = useMemo(() => blocksOf(text, live, truncated), [text, live, truncated])
+  const cited = useMemo(() => !live && citations?.length ? citeTokens(text, blocks, citations) : null, [text, blocks, live, citations])
   const caret = live ? <span className="turn-caret" /> : undefined
   const at = insert ? anchorIndex(blocks, insertAfterPara, live) : -1
   return (
-    <div className={variant === 'astryx' ? 'turn-body astryx-prose' : 'turn-body'}>
+    <CitedTokens.Provider value={cited}><div className={variant === 'astryx' ? 'turn-body astryx-prose' : 'turn-body'}>
       {blocks.map((token, i) => (
         <Fragment key={i}>
-          <Block variant={variant} token={token} caret={i === blocks.length - 1 ? caret : undefined} tail={live && i === blocks.length - 1} />
+          <Block variant={variant} token={token} cited={cited?.has(token) ? cited : undefined} caret={i === blocks.length - 1 ? caret : undefined} tail={live && i === blocks.length - 1} />
           {i === at && insert}
         </Fragment>
       ))}
-    </div>
+    </div></CitedTokens.Provider>
   )
+}
+
+export interface InlineCitation { offset: number; text: string; label: string; open(): void }
+const CitedTokens = createContext<Map<Token, ReactNode> | null>(null)
+
+/** Decorate literal text at verified answer offsets. Never interpret model-supplied URLs as navigation. */
+function citeTokens(text: string, blocks: Token[], citations: readonly InlineCitation[]) {
+  const marked = new Map<Token, ReactNode>()
+  const button = (c: InlineCitation, content: ReactNode) => <button type="button" key={c.offset} className="message-inline-citation"
+    title={'查看原消息 · ' + c.label} onClick={c.open}>{content}</button>
+  function visit(tokens: Token[], start: number, limit: number, candidates: readonly InlineCitation[]) {
+    let cursor = start
+    for (const token of tokens) {
+      const at = text.indexOf(token.raw, cursor), end = at + token.raw.length
+      if (at < 0 || end > limit) continue
+      cursor = end
+      const inside = candidates.filter(c => c.offset >= at && c.offset + c.text.length <= end
+        && text.startsWith(c.text, c.offset))
+      if (!inside.length) continue
+      const before = marked.size
+      if (token.type === 'list') visit((token as Tokens.List).items, at, end, inside)
+      else if (token.type !== 'link' && 'tokens' in token && token.tokens?.length) visit(token.tokens, at, end, inside)
+      else if (token.type === 'text' && token.text === token.raw) {
+        const parts: ReactNode[] = []
+        let from = at
+        for (const c of inside) {
+          parts.push(text.slice(from, c.offset), button(c, c.text))
+          from = c.offset + c.text.length
+        }
+        marked.set(token, <>{parts}{text.slice(from, end)}</>)
+      }
+      // A quoted assistant message may itself contain emphasis or inline code spanning several tokens.
+      if (token.type === 'paragraph' && inside.some(c => !(token.tokens as Token[]).some(child =>
+        marked.has(child) && child.raw.includes(c.text)))) {
+        const inline = (part: string, key: number) => <Inline key={'text-' + key} tokens={Lexer.lexInline(part)} />
+        const parts: ReactNode[] = []
+        let from = at
+        for (const c of inside) {
+          parts.push(inline(text.slice(from, c.offset), from), button(c, <Inline tokens={Lexer.lexInline(c.text)} insideCitation />))
+          from = c.offset + c.text.length
+        }
+        marked.set(token, <>{parts}{inline(text.slice(from, end), end)}</>)
+      }
+      if (marked.size > before && !marked.has(token)) marked.set(token, null)
+    }
+  }
+  visit(blocks, 0, text.length, [...citations].sort((a, b) => a.offset - b.offset))
+  return marked
 }
 
 /**
@@ -127,7 +178,7 @@ function isMarkerOnly(token: Token): boolean {
 }
 
 /** 块级渲染；caret 与逐字淡入只给能内联收住它们的块（段落 / 标题 / 列表末项 / 引用末块）。 */
-export interface BlockProps { token: Token; caret?: ReactNode; tail?: boolean; variant?: MarkdownProps['variant'] }
+export interface BlockProps { token: Token; caret?: ReactNode; tail?: boolean; variant?: MarkdownProps['variant']; cited?: Map<Token, ReactNode> }
 
 const astryxComponents = {
   link: ({ href, children }: { href: string; children: ReactNode }) => /^https?:\/\//i.test(href) || href.startsWith('mailto:')
@@ -138,8 +189,8 @@ const astryxComponents = {
 }
 
 export const Block = memo(
-  function Block({ token, caret, tail, variant }: BlockProps) {
-    if (variant === 'astryx' && (token.type === 'paragraph' || token.type === 'heading')) {
+  function Block({ token, caret, tail, variant, cited }: BlockProps) {
+    if (variant === 'astryx' && !cited?.has(token) && (token.type === 'paragraph' || token.type === 'heading')) {
       // One literal paragraph is already tokenized. A second Markdown parser adds no formatting here.
       const plain = token.type === 'paragraph' && token.tokens?.length === 1 && token.tokens[0].type === 'text'
         && token.tokens[0].raw === token.text && /^[\p{L}\p{M}\p{N} ,.!?，。！？、；：…—]+$/u.test(token.text)
@@ -155,7 +206,7 @@ export const Block = memo(
         const t = token as Tokens.Paragraph
         return (
           <p>
-            <Inline tokens={t.tokens} tail={tail} />
+            {cited?.get(token) ?? <Inline tokens={t.tokens} tail={tail} />}
             {caret}
           </p>
         )
@@ -185,6 +236,7 @@ export const Block = memo(
               <Block
                 variant={variant}
                 key={i}
+                cited={cited?.has(sub) ? cited : undefined}
                 token={sub}
                 caret={i === t.tokens.length - 1 ? caret : undefined}
                 tail={tail && i === t.tokens.length - 1}
@@ -203,7 +255,7 @@ export const Block = memo(
     }
   },
   // 内容等价即不重渲染：每帧只有尾块的 raw 在长，前面的块一律跳过
-  (a, b) => a.token.raw === b.token.raw && a.tail === b.tail && !!a.caret === !!b.caret && a.variant === b.variant,
+  (a, b) => a.cited === b.cited && a.token.raw === b.token.raw && a.tail === b.tail && !!a.caret === !!b.caret && a.variant === b.variant,
 )
 
 /** 代码块：一条顶栏放语言与复制键；正文按语言走迷你高亮，无语言时按纯文本。 */
@@ -398,9 +450,10 @@ export function TableBlock({ token, caret }: TableBlockProps) {
 }
 
 /** 行内渲染：只认受控子集；text / escape / 行内 html 一律按纯文本输出（React 天然转义）。 */
-export interface InlineProps { tokens: Token[]; tail?: boolean }
+export interface InlineProps { tokens: Token[]; tail?: boolean; insideCitation?: boolean }
 
-export function Inline({ tokens, tail }: InlineProps) {
+export function Inline({ tokens, tail, insideCitation }: InlineProps) {
+  const cited = useContext(CitedTokens)
   return (
     <>
       {tokens.map((token, i) => {
@@ -409,13 +462,13 @@ export function Inline({ tokens, tail }: InlineProps) {
           case 'strong':
             return (
               <strong key={i}>
-                <Inline tokens={(token as Tokens.Strong).tokens} tail={tail} />
+                <Inline tokens={(token as Tokens.Strong).tokens} tail={tail} insideCitation={insideCitation} />
               </strong>
             )
           case 'em':
             return (
               <em key={i}>
-                <Inline tokens={(token as Tokens.Em).tokens} tail={tail} />
+                <Inline tokens={(token as Tokens.Em).tokens} tail={tail} insideCitation={insideCitation} />
               </em>
             )
           case 'codespan':
@@ -427,7 +480,7 @@ export function Inline({ tokens, tail }: InlineProps) {
           case 'link': {
             const t = token as Tokens.Link
             const safe = /^https?:\/\//i.test(t.href) || t.href.startsWith('mailto:')
-            return safe ? (
+            return safe && !insideCitation ? (
               <a
                 key={i}
                 className="md-link"
@@ -438,13 +491,13 @@ export function Inline({ tokens, tail }: InlineProps) {
                 <Inline tokens={t.tokens} tail={tail} />
               </a>
             ) : (
-              <Inline key={i} tokens={t.tokens} tail={tail} />
+              <Inline key={i} tokens={t.tokens} tail={tail} insideCitation={insideCitation} />
             )
           }
           case 'del':
             return (
               <del key={i}>
-                <Inline tokens={(token as Tokens.Del).tokens} tail={tail} />
+                <Inline tokens={(token as Tokens.Del).tokens} tail={tail} insideCitation={insideCitation} />
               </del>
             )
           case 'br':
@@ -455,7 +508,8 @@ export function Inline({ tokens, tail }: InlineProps) {
           default: {
             // text / escape / 行内 html：纯文本输出
             const t = token as Tokens.Text
-            if (t.tokens?.length) return <Inline key={i} tokens={t.tokens} tail={tail} />
+            if (cited?.get(token)) return <Fragment key={i}>{cited.get(token)}</Fragment>
+            if (t.tokens?.length) return <Inline key={i} tokens={t.tokens} tail={tail} insideCitation={insideCitation} />
             return atTail ? (
               <Chars key={i} text={t.text} />
             ) : (

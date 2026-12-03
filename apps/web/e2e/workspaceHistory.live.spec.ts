@@ -9,7 +9,7 @@ import { createFileBackend, openStorage, type OwnedStorage } from '@xunjie/stora
 import { learningMigrations } from '@xunjie/learning-space/learning-data'
 import { modelMigrations } from '@xunjie/model-gateway'
 import type { AgentConversation, AgentSessionSnapshot } from '@xunjie/contracts/agent-service'
-import type { WorkspaceHistoryMatches } from '@xunjie/contracts/student-learning'
+import { workspaceMessageSourceSchema, type WorkspaceHistoryMatches } from '@xunjie/contracts/student-learning'
 
 const quote = '蓝夹子先到，黄夹子后到，我就先拿蓝夹子。'
 const question = '上次那个先来先处理的例子，我们最后说用什么结构来着？我好像拿了两件小东西打比方，是在哪个工作区说的？我想把自己那句原话抄回笔记。'
@@ -104,6 +104,14 @@ test('a real home Agent chooses its own tool and quotes the original student mes
     }
 
     await page.goto(endpoint)
+    await page.evaluate(() => {
+      const body = document.body
+      const observer = new MutationObserver(() => {
+        if ([...body.querySelectorAll('.chat-message.agent .turn-body')].some(node => /\[citation\s*[:：]/iu.test(node.textContent ?? '')))
+          body.dataset.exposedCitation = 'true'
+      })
+      observer.observe(body, { childList: true, subtree: true, characterData: true })
+    })
     await page.getByRole('button', { name: '唤起 Agent 输入框' }).click()
     const composer = page.getByRole('textbox', { name: '向 Agent 提问' })
     await composer.fill(question)
@@ -119,6 +127,13 @@ test('a real home Agent chooses its own tool and quotes the original student mes
     expect(answer).toContain(workspaces[0]!.title)
     expect(answer).toContain('队列')
     expect(answer).toContain(quote)
+    expect(answer).not.toMatch(/\[citation\s*[:：]/iu)
+    const citation = home.citations?.find(item => item.turnId === receipt.turnId && item.citation.source.messageId === sourceMessage
+      && item.citation.claim.includes(quote))
+    expect(citation, 'the quoted student passage has an opening source').toBeDefined()
+    const source = workspaceMessageSourceSchema.parse(citation!.citation.source)
+    expect(source).toMatchObject({ activityId: sourceActivity, messageId: sourceMessage, role: 'user', reference: { objectId: sourceSession } })
+    expect(citation!.citation.claim).toBe(workspaces[0]!.message.slice(source.offset, source.offset + source.quote.length))
 
     // Reconstruct the requests the product already dispatched. The test never supplies a tool or a model reply.
     const snapshot: AgentSessionSnapshot = await api('agent-sessions/' + receipt.sessionId + '/snapshots/' + receipt.turnId)
@@ -150,6 +165,18 @@ test('a real home Agent chooses its own tool and quotes the original student mes
       }
     }
     expect(found, 'tool result fed back to the model includes the original student message').toBe(true)
+    const inline = page.getByTitle('查看原消息 · ' + citation!.citation.label, { exact: true }).filter({ hasText: quote })
+    await expect(page.getByRole('region', { name: '回答依据' })).toBeVisible()
+    await expect(inline).toHaveCount(1)
+    await expect(page.locator('body')).not.toHaveAttribute('data-exposed-citation', 'true')
+    await inline.click()
+    await expect(page.locator('#activity-title')).toHaveText(workspaces[0]!.title)
+    await expect(page).toHaveURL(new RegExp('activity=' + sourceActivity))
+    const original = page.locator('.product-discussion [data-message-id="' + sourceMessage + '"] .chat-message')
+    await expect(original).toBeFocused()
+    await expect(original).toBeInViewport()
+    await expect(original).toContainText(workspaces[0]!.message)
+    console.info(JSON.stringify({ clicked: citation!.citation.claim, workspace: workspaces[0]!.title, originalMessageFocused: true }))
   } finally {
     await Promise.all(stores.map(store => store.close()))
     await host?.stop()

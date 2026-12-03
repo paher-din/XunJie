@@ -2,6 +2,41 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { createAgentConversationProjection } from '../dist/agent-conversation.js';
+import { workspaceMessageCitations } from '../dist/workspace-message-citations.js';
+import { parseCitationText } from '@xunjie/contracts/agent-citations';
+
+test('workspace quotes only open the exact message seen by the answer, including when another workspace repeats it', () => {
+  const subject = { kind: 'personal', environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID() };
+  const reference = { sourceId: 'local-personal', identity: subject, kind: 'conversation', objectId: randomUUID(), version: 'v1',
+    owner: { environmentId: subject.environmentId, serviceId: randomUUID(), version: 1 } };
+  const quote = '蓝夹子先到，黄夹子后到。', excerpt = '我的例子：“' + quote + '”';
+  const first = { role: 'user', excerpt, title: '算法', messageId: 'input:' + randomUUID(), activityId: randomUUID(), reference, offset: 400 };
+  const other = { ...first, title: '其他', messageId: 'assistant:' + randomUUID(), role: 'assistant', activityId: randomUUID(),
+    reference: { ...reference, objectId: randomUUID() } };
+  const toolCallId = randomUUID(), answer = { messageId: randomUUID(), turnId: randomUUID(), stepId: randomUUID(), attemptId: randomUUID() };
+  const material = { readState: 'reference-only', visibleInHistory: true, citationAllowed: true,
+    source: { kind: 'tool-call', toolName: 'search_workspace_history', toolCallId } };
+  const project = (raw, hits = [other, first], sources = [material]) => workspaceMessageCitations({ ...answer, text: parseCitationText(raw).text },
+    raw, sources, new Map([[toolCallId, hits]]));
+  const run = (...args) => project(...args).citations;
+  const prose = '你说过：“' + quote + '”', raw = prose + '[citation:' + first.messageId + ']';
+  const [record] = run(raw);
+  assert.equal(record.citation.claim, quote);
+  assert.deepEqual(record.citation.source, { kind: 'workspace-message', activityId: first.activityId, messageId: first.messageId, role: 'user',
+    reference, offset: 400 + excerpt.indexOf(quote), quote });
+  assert.equal(record.citation.range.answerOffset, prose.indexOf(quote));
+  assert.equal(run('他说过：' + quote + '[citation:' + first.messageId + ']')[0].citation.source.quote, quote);
+  assert.deepEqual(run(prose), [], 'ambiguous unmarked passages have no clickable target');
+  assert.deepEqual(run(prose + '[citation:input:' + randomUUID() + ']'), []);
+  assert.deepEqual(run(raw, [first], [{ ...material, visibleInHistory: false }]), []);
+  assert.deepEqual(run('你说过：“这不是你的原话。”[citation:' + first.messageId + ']'), []);
+  assert.equal(run('> 「' + excerpt.replaceAll('“', '"').replaceAll('”', '"') + '」[citation:旧模型的说明]', [first])[0].citation.source.quote, excerpt);
+  const nested = project('> “' + excerpt.replace('“', '‘').replace('”', '’') + '” [citation:' + first.messageId + ']', [first]);
+  assert.equal(nested.text, '> “' + excerpt + '” ');
+  assert.equal(nested.citations[0].citation.claim, excerpt);
+  for (let i = prose.length + 1; i <= raw.length; i++) assert.equal(parseCitationText(raw.slice(0, i), true).text, prose);
+  assert.equal(parseCitationText('见[课程主页](https://example.test)和 A[3]。').text, '见[课程主页](https://example.test)和 A[3]。');
+});
 
 test('conversation projects cite_source results as opening citations without duplicating the tool row', async () => {
   const sessionId = randomUUID(), turnId = randomUUID(), stepId = randomUUID(), inputId = randomUUID();
