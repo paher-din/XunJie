@@ -11,6 +11,7 @@ import { runtimeAction } from '../../tool-execution/runtime-action'
 import { readComponentState, componentStateMediaType } from '../../tool-execution/action'
 import { ExecutionPanel } from '../../product/ExecutionPanel'
 import { preparationMessage } from './preparation-message'
+import './alu.css'
 
 /** Registered runtime controls reuse the activity workspace and executor, including from the editor. */
 export function LegacyAluExperimentTool({activity,binding,spaceKey,namespace,authorized,compact=false}:{
@@ -66,8 +67,8 @@ export function LegacyAluExperimentTool({activity,binding,spaceKey,namespace,aut
   const changed=last && (last.action.execution.basis.works.filter(f=>f.kind==='code').some(f=>!work.files.some(now=>now.objectId===f.objectId&&now.value===f.value&&now.name===f.name))
     ||work.files.filter(f=>f.kind==='code').some(f=>!last.action.execution.basis.works.some(previous=>previous.objectId===f.objectId)))
   const inputChanged=last && Object.keys(values).some(key=>(last.action.execution.parameters as Record<string,number>)[key]!==values[key])
-  return <section className={`execution-panel runtime-tool ${compact?'runtime-tool-compact':'runtime-tool-full'}`} aria-label="ALU 单次实验">
-    <div className="execution-actions">{Object.entries({A:4,B:4,M:1,S:2,Cin:1}).map(([key,width])=><label key={key}>{key}（{width} 位） <SelectField label={`${key}（${width} 位）`} disabled={!canWrite} value={String(values[key]??0)} onChange={value=>change(key,Number(value))}
+  return <section className={`execution-panel runtime-tool alu-legacy-tool ${compact?'runtime-tool-compact':'runtime-tool-full'}`} aria-label="ALU 单次实验">
+    <div className="execution-actions">{Object.entries({A:4,B:4,M:1,S:2,Cin:1}).map(([key,width])=><label key={key}>{key}（{width} 位） <SelectField label={`${key}（${width} 位）`} popupClassName="alu-select-popup" disabled={!canWrite} value={String(values[key]??0)} onChange={value=>change(key,Number(value))}
       options={Array.from({length:2**width},(_,value)=>({value:String(value),label:value.toString(2).padStart(width,'0')}))} /></label>)}
     <button className="ws-btn solid" type="button" disabled={!canWrite||!ready||running} onClick={()=>void run()}>{running?'运行中…':'运行'}</button>
     {!ready && canWrite && <button className="ws-btn ghost" onClick={()=>setAttempt(a=>a+1)}>重试准备</button>}</div>

@@ -115,13 +115,16 @@ export function Seg7({ n, tone = 'board' }: { n: number; tone?: 'board' | 'card'
   const on = SEGMAP[n] ?? ''
   // tone=board 是虚拟开发板（仪器材质，颜色两套主题一致）；tone=card 压在教学卡上，跟随主题
   const [lit, unlit] =
-    tone === 'board' ? ['#dfe9fb', '#55637a'] : ['var(--seg-lit)', 'var(--line-strong)']
+    tone === 'board'
+      ? ['var(--seg-board-lit, #dfe9fb)', 'var(--seg-board-unlit, #55637a)']
+      : ['var(--seg-lit)', 'var(--line-strong)']
   return (
     <svg width="60" height="100" viewBox="0 0 60 100">
       {Object.entries(SEGPATHS).map(([k, d]) => (
         <path
           key={k}
           d={d}
+          data-lit={on.includes(k)}
           // 描边用内联 style：presentation attribute 不解析 var()
           style={{ stroke: on.includes(k) ? lit : unlit }}
           strokeWidth="7"
