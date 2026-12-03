@@ -33,6 +33,8 @@ import { FilePreviewDialog } from '../product/file-preview/FilePreviewDialog'
 import { previewKind, type PreviewFile, type RelativePreviewAsset } from '../product/file-preview/file-kind'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
 import { TaskDesignClient } from './task-design'
+import { useCourseInbox } from '../product/inbox'
+import { InboxWorkspace } from '../product/ProductInbox'
 import './teacher-space.css'
 import {
   latestTaskOf, loadTeacherCatalog, submissionLabel, teacherCohort, teacherReviewQueue,
@@ -45,7 +47,7 @@ const loadPersonalModelSettings = () => import('../product/PersonalModelSettings
 const preloadPersonalModelSettings = () => { void loadPersonalModelSettings().catch(() => {}) }
 const PersonalModelSettings = lazy(() => loadPersonalModelSettings().then(module => ({ default: module.PersonalModelSettings })))
 
-type TeacherView = 'overview' | 'workbench'
+type TeacherView = 'overview' | 'inbox' | 'workbench'
 type TeacherTab = 'agent' | 'review' | 'design' | 'library'
 type InboxKind = 'pending' | 'revised' | 'draft' | 'stalled'
 type InboxAction = 'review' | 'design' | 'workbench'
@@ -295,6 +297,12 @@ export function TeacherSpace() {
   const agentSubject = useMemo<SessionSubject | undefined>(() => schoolIdentity && context
     ? { identity: schoolIdentity.identity, spaceKey: schoolIdentity.key, namespace: context.clientNamespace }
     : undefined, [schoolIdentity, context?.clientNamespace])
+  // 收件箱的轮询同时喂侧栏徽标和页面，两者不会对不上。
+  const courseInbox = useCourseInbox({
+    identity: agentSubject?.identity, spaceKey: agentSubject?.spaceKey, namespace: context?.clientNamespace ?? '',
+    enabled: Boolean(agentSubject), teacher: true,
+    onShow: () => requestDesignExit(() => { setSettingsOpen(false); setView('inbox'); setCourseId(null); setCourseTaskId(null) }),
+  })
   // Settings drafts and read caches should survive closing the page within this account.
   const settingsCache = useMemo(() => new LearningReadCache(), [context?.clientNamespace, agentSubject?.spaceKey])
   const selection = useModelSelection(agentSubject?.identity, agentSubject?.spaceKey ?? '', agentSubject?.namespace ?? '', true)
@@ -333,11 +341,19 @@ export function TeacherSpace() {
   const entrySkeleton = <TeacherEntrySkeleton route={entryRoute}
     label={!context || (context.account && catalog?.available !== false) ? '正在打开教学空间' : '正在返回学生端'}
     content={showEntrySkeleton ? <TeacherContentSkeleton route={entryRoute} /> : null} />
+  const inboxContent = <div className="content content--inbox-workspace">
+    <InboxWorkspace role="teacher" inbox={courseInbox.inbox} ready={courseInbox.ready} error={courseInbox.error}
+      onRefresh={courseInbox.refresh} contacts={courseInbox.contacts} onReadNotices={courseInbox.markNoticesRead}
+      onOpenThread={courseInbox.openThread} onSend={courseInbox.send}
+      onOpenNotice={notice => { if (notice.courseId) requestDesignExit(() => {
+        setCourseId(notice.courseId); setCourseTab('review'); setCourseTaskId(notice.taskId ?? null); setView('workbench')
+      }) }} />
+  </div>
   const content = entryLoading
     ? entrySkeleton
     : error ? errorContent
       : context && context.account && catalog && catalog.available
-        ? <TeacherWorkspace catalog={catalog} cohort={cohort} view={view} courseId={courseId} courseTab={courseTab} courseTaskId={courseTaskId}
+        ? view === 'inbox' ? inboxContent : <TeacherWorkspace catalog={catalog} cohort={cohort} view={view} courseId={courseId} courseTab={courseTab} courseTaskId={courseTaskId}
               agentSubject={agentSubject} readOnly={context.readOnly} onPublished={(courseId, task) => setCatalog(current => {
                 if (!current) return current
                 const next = { ...current, courses: current.courses.map(course => course.courseId !== courseId ? course : { ...course,
@@ -396,6 +412,7 @@ export function TeacherSpace() {
       })}
       onUnbindSchool={() => requestDesignExit(() => { setUnbindError(''); setUnbindOpen(true) })}
       navItems={[{ id: 'overview', label: '教学概览', icon: 'home-2', activeIcon: 'home-2' },
+        { id: 'inbox', label: '收件箱', icon: 'inbox', activeIcon: 'inbox', badge: courseInbox.unread },
         { id: 'workbench', label: '工作台', icon: 'workbench', activeIcon: 'workbench' }]}
       onNavItem={id => requestDesignExit(() => {
         setSettingsOpen(false); setView(id as TeacherView); setCourseId(null); setCourseTaskId(null)

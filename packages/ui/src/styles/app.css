@@ -227,6 +227,10 @@ h3 {
   top: 62px;
   --d: 0.1s;
 }
+.railbtn.r-inbox {
+  top: 102px;
+  --d: 0.12s;
+}
 .railbtn.r-agent {
   top: 102px;
   --d: 0.14s;
@@ -245,6 +249,35 @@ h3 {
 }
 /* 没有归档入口时，搜索行与展开态一样上移。 */
 .railbtn.r-archive.off + .railbtn.r-search { top: 174.5px; }
+/* 有收件箱入口时，它后面的每一行顺延 40px；旧版 AppShell 没有收件箱页，保持原坐标。 */
+.rail:has(.r-inbox) .railbtn.r-agent { top: 142px; }
+.rail:has(.r-inbox) .railbtn.r-new { top: 179.75px; }
+.rail:has(.r-inbox) .railbtn.r-archive { top: 214.5px; }
+.rail:has(.r-inbox) .railbtn.r-search { top: 248.5px; }
+.rail:has(.r-inbox) .railbtn.r-archive.off + .railbtn.r-search { top: 214.5px; }
+/* 收件箱未读：轨道态只留一枚 6px 点，不塞数字。 */
+.railbtn .rail-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.sidebtn .nav-badge {
+  min-width: 20px;
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1.5;
+  text-align: center;
+}
 /* 轨道底部的账户头像：头像圆心落在 31px 的图标列上（30px 头像在 38px 悬停圆底里居中 →
    圆心 = left 12 + 19），与展开态账号胶囊头像逐像素同坐标（圆圈 16–46 / 距底 19–49）。
    padding 必须清零：button 的 UA padding（1px 6px）把内容盒压得比 30px 头像还窄，

@@ -2,7 +2,7 @@ import { allowRegistrationUpdate, courseHistoryMigration, replaceCourse, sameTas
 import { createTeachingArtifacts, teachingArtifactMigration, validateTeachingArtifacts, type ArtifactAdoptionGuard } from './teaching-artifacts.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { studyCopyMigration, createStudyCopies, validateStudyCopies } from './study-copies.js';
-import { schoolDeliveryMigration, createSchoolDeliveries, validateSchoolDeliveries } from './school-deliveries.js';
+import { schoolDeliveryMigration, submissionNoticeMigration, createSchoolDeliveries, validateSchoolDeliveries } from './school-deliveries.js';
 import { agentSessionMigration, validateAgentSessions } from './agent-sessions.js';
 import { sessionMaterialMigration, validateSessionMaterials } from './session-materials.js';
 import { personalProjectMigration, validatePersonalProjects } from './personal-projects.js';
@@ -27,8 +27,7 @@ import { createWorks, workMigration, validateWorks } from './works.js';
 import { createPdfMaterials, pdfMaterialMigration, validatePdfMaterials } from './pdf-materials.js';
 import { createPersonalMaterials, personalMaterialMigration, validatePersonalMaterials } from './personal-materials.js';
 import { createMaterialSearch } from './material-search.js';
-import { createQuestionDrafts, questionDraftMigration, validateQuestionDrafts } from './drafts.js';
-import { createActionIntents, actionIntentMigration, validateActionIntents } from './intents.js';
+import { createQuestionDrafts, questionDraftMigration, validateQuestionDrafts } from './drafts.js';import { createActionIntents, actionIntentMigration, validateActionIntents } from './intents.js';
 import type { ActionIntentOptions } from './intents.js';
 import { createExecutions, executionActionTextMigration, executionMigration, agentExecutionMigration, validateExecutions } from './executions.js';
 import { createExecutionRecords, executionRecordMigration, validateExecutionRecords } from './execution-records.js';
@@ -71,7 +70,7 @@ teacherWorkspaceMigration, { version: 37, name: 'shared-material-originals', sql
   -- NULL preserves the document-id locator and frozen wire representation of historical PDFs.
   ALTER TABLE pdf_documents ADD COLUMN resource_id uuid;
   ALTER TABLE study_copy_cache ADD COLUMN resource_id uuid;
-` }, teacherWorkspaceSettingsMigration, teacherWorkspaceRecoveryMigration];
+` }, teacherWorkspaceSettingsMigration, teacherWorkspaceRecoveryMigration, submissionNoticeMigration];
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const scope = (identity: SpaceIdentity) => [identity.environmentId, identity.spaceId, identity.principalId];
 const fail = (code: 'missing' | 'forbidden' | 'identity-conflict' | 'invalid'): never => { throw new StorageError(code); };

@@ -88,6 +88,10 @@
       "types": "./dist/school-deliveries.d.ts",
       "import": "./dist/school-deliveries.js"
     },
+    "./course-inbox": {
+      "types": "./dist/course-inbox.d.ts",
+      "import": "./dist/course-inbox.js"
+    },
     "./question-drafts": {
       "types": "./dist/question-drafts.d.ts",
       "import": "./dist/question-drafts.js"

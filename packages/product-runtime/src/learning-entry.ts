@@ -10,6 +10,7 @@ import pg from 'pg';
 import { z } from 'zod';
 import type { OwnedStorage, StorageBinding, DatabaseConnection } from '@xunjie/storage';
 import { createSpaces, spaceMigrations, createLearningData, learningMigrations, validateLearningData, createCourses, spaceCourseMigrations, linuxSessionEntry, productNativeAdapters, createNativeChannel, collectExecutionBoundary, validateExecutionBoundary, collectLearningSources, validateLearningSources, createTeacherWorkspace } from '@xunjie/learning-space';
+import { createCourseInbox } from './course-inbox.js';
 import { createLearningEntry } from './learning-http/index.js';
 import { createLearningAuthority } from './learning-http/authority.js';
 import type { RuntimeEnvironment } from '@xunjie/contracts/product-runtime';
@@ -1419,6 +1420,16 @@ export async function createProductLearningApplication(context: {
           handlers: { [agentDependenciesCapability]: dependencyCapability } }),
         assertWritable: async () => { if (await readOnly()) throw new StorageError('maintenance'); },
       }) : undefined;
+    /** A bound school teacher reads its catalog from the school; the local catalog only knows local spaces. */
+    const teacherCatalog = async (identity: SpaceIdentity) => {
+      if (isBoundTeacher(identity)) return readSchoolTeacherCatalog(identity);
+      const catalog = await courses.listTeacherCourses(identity);
+      const granted = await teacherCourseGrants(root, identity);
+      const allowed = await Promise.all(catalog.courses.map(async course =>
+        granted.has(course.courseId) || await courses.teacherPublications.teaches(identity, course.courseId)));
+      return { courses: catalog.courses.filter((_, index) => allowed[index]) };
+    };
+    const courseInbox = createCourseInbox({ courses, ...(learning ? { learning } : {}), teacherCatalog });
     return { owners, isolatedReads: true as const,
       async activeWork() {
         if (lifecycle?.activeWork()) return true;
@@ -1486,6 +1497,7 @@ export async function createProductLearningApplication(context: {
         }, isOpen);
         if (schoolClient && models && isOpen()) await schoolClient.pollModelTasks(isOpen);
       },
+      courseInbox,
       handle: withLearningRequestScope(createLearningEntry({ environment, spaces, ...(learning ? { learning, readCoursePdfCitation } : {}), courses,
         ...(sessionHttp ? { async agentSessions(_identity: SpaceIdentity, teacher?: boolean) {
           if (!teacher) return sessionHttp;
@@ -1496,13 +1508,8 @@ export async function createProductLearningApplication(context: {
         teacherDesign,
         teacherLibrary,
         authorizeTeacherCourse: authorizeTeacherCourseAuthority,
-        async teacherCatalog(identity) {
-          const catalog = await courses.listTeacherCourses(identity);
-          const granted = await teacherCourseGrants(root, identity);
-          const allowed = await Promise.all(catalog.courses.map(async course =>
-            granted.has(course.courseId) || await courses.teacherPublications.teaches(identity, course.courseId)));
-          return { courses: catalog.courses.filter((_, index) => allowed[index]) };
-        },
+        courseInbox,
+        teacherCatalog,
         async teacherCourseQuery(identity, courseId, query, offset, limit) {
           await authorizeTeacherCourseAuthority(identity, courseId);
           const source = isBoundTeacher(identity) ? connectedSchool().teacherPublished(identity, courseId)

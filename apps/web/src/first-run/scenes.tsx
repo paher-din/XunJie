@@ -326,6 +326,7 @@ function TeacherShell({ active, children }: { active: 'overview' | 'workbench'; 
   return <ProductShell immersive={false} brandRole="教师" accountName={demoTeacherName} accountSubtitle="教师 · 教学空间"
     onHome={() => {}} onAgent={() => {}} onSettings={() => {}} onProfile={() => {}}
     navItems={[{ id: 'overview', label: '教学概览', icon: 'home-2', activeIcon: 'home-2' },
+      { id: 'inbox', label: '收件箱', icon: 'inbox', activeIcon: 'inbox' },
       { id: 'workbench', label: '工作台', icon: 'workbench', activeIcon: 'workbench' }]}
     onNavItem={() => {}} activeNavItem={active}>
     {children}

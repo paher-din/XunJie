@@ -177,7 +177,8 @@ export function createTeacherPublications(storage: OwnedStorage) {
           ON CONFLICT DO NOTHING`, [identity.spaceId, identity.principalId, readIds]).then(() => ({ read: true })));
     }
     const { rows } = await storage.read(`SELECT p.release_id AS "noticeId",p.release_id AS "releaseId",
-      p.course_id AS "courseId",p.task_id AS "taskId",COALESCE(r.content->>'taskTitle',t.title) AS title,
+      p.course_id AS "courseId",c.name AS "courseName",p.task_id AS "taskId",
+      COALESCE(r.content->>'taskTitle',t.title) AS title,
       CASE WHEN p.previous_release_id IS NOT NULL AND (
         (roster.joined_at<=old_release.published_at AND ${eligible('previous', '$2')})
         OR EXISTS (SELECT 1 FROM course_activity_associations a WHERE a.task_id=p.task_id AND a.principal_id=$2
@@ -186,7 +187,7 @@ export function createTeacherPublications(storage: OwnedStorage) {
           AND a.principal_id=$2 AND a.active AND a.updated_at<=r.published_at)
           AND roster.joined_at<=r.published_at)
       ) THEN 'updated' ELSE 'new' END AS kind,
-      greatest(r.published_at,roster.joined_at) AS "updatedAt",
+      greatest(r.published_at,roster.joined_at) AS "at",
       seen.release_id IS NOT NULL AS read
       ${from}
       LEFT JOIN course_release_notice_reads seen ON seen.release_id=p.release_id AND seen.student_id=$2

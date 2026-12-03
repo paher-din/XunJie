@@ -1,5 +1,5 @@
 import { historicalCourse } from './course-upgrades.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { StorageError, type Migration, type OwnedStorage, type OwnedTransaction } from '@xunjie/storage';
 import { activitySchema, type LearningActivity, type WorkFile } from '@xunjie/contracts/learning-data';
@@ -19,6 +19,14 @@ CREATE INDEX school_acquisitions_activity ON school_acquisitions(activity_id);
 CREATE TABLE school_submissions(submission_id uuid PRIMARY KEY,request_id uuid NOT NULL UNIQUE,
   activity_id uuid NOT NULL REFERENCES activities(id),body jsonb NOT NULL);
 CREATE INDEX school_submissions_activity ON school_submissions(activity_id);
+` };
+
+/** A teacher's read mark for one received submission; the submission itself stays immutable.
+ *  `teacher_id` carries no foreign key: principals belong to the space owner, not this one. */
+export const submissionNoticeMigration: Migration = { version: 40, name: 'school-submission-inbox-reads', sql: `
+CREATE TABLE course_submission_notice_reads(teacher_id uuid NOT NULL,
+  submission_id uuid NOT NULL,read_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY(teacher_id,submission_id));
 ` };
 
 const sha = (value: Uint8Array | string) => createHash('sha256').update(value).digest('hex');
@@ -288,8 +296,49 @@ export function createSchoolDeliveries(storage: OwnedStorage, options: {
       contentDigest: row.content_digest,
     }));
   }
+  /**
+   * The teacher's inbox feed: submissions received for the courses the caller already authorized.
+   * `attempt` counts across all time for the same student and release so a revision stays a revision.
+   */
+  async function teacherSubmissionFeed(identity: SpaceIdentity, input: {
+    courseIds: string[]; sinceDays: number; limit: number;
+  }) {
+    spaceIdentitySchema.parse(identity);
+    if (!input.courseIds.length) return [];
+    const { rows } = await storage.read(`WITH ranked AS (
+      SELECT s.submission_id AS "submissionId", s.body->'course'->>'courseId' AS "courseId",
+        s.body->'course'->>'taskId' AS "taskId", s.body->'course'->>'releaseId' AS "releaseId",
+        s.body->'scope'->>'principalId' AS "studentId",
+        (s.body->>'receivedAt')::timestamptz AS "receivedAt", COALESCE((s.body->>'late')::boolean,false) AS late,
+        seen.submission_id IS NOT NULL AS read,
+        row_number() OVER (PARTITION BY s.body->'scope'->>'principalId', s.body->'course'->>'releaseId'
+          ORDER BY (s.body->>'receivedAt')::timestamptz, s.submission_id) AS attempt
+      FROM school_submissions s JOIN activities a ON a.id=s.activity_id
+      LEFT JOIN course_submission_notice_reads seen ON seen.teacher_id=$6 AND seen.submission_id=s.submission_id
+      WHERE a.space_environment_id=$1 AND a.space_id=$2
+        AND s.body->'course'->>'courseId'=ANY($3::text[]))
+      SELECT * FROM ranked WHERE "receivedAt" >= now() - make_interval(days => $4::int)
+      ORDER BY "receivedAt" DESC, "submissionId" DESC LIMIT $5`,
+    [identity.environmentId, identity.spaceId, input.courseIds, input.sinceDays, input.limit, identity.principalId]);
+    return rows.map(row => ({ submissionId: String(row.submissionId), courseId: String(row.courseId),
+      taskId: String(row.taskId), releaseId: String(row.releaseId), studentId: String(row.studentId),
+      receivedAt: new Date(row.receivedAt as string).toISOString(), late: row.late === true,
+      read: row.read === true, attempt: Number(row.attempt) }));
+  }
+  /** Existence in this space is the only guard; a read mark can only ever hide the caller's own notice. */
+  async function markSubmissionNoticesRead(identity: SpaceIdentity, submissionIds: string[]) {
+    spaceIdentitySchema.parse(identity);
+    if (!submissionIds.length) return;
+    await storage.request({ requestId: randomUUID(), fingerprint: `submission-notices-read:${identity.principalId}:${hash(submissionIds)}` },
+      tx => tx.query(`INSERT INTO course_submission_notice_reads(teacher_id,submission_id)
+        SELECT $1,x FROM unnest($2::uuid[]) x WHERE EXISTS (
+          SELECT 1 FROM school_submissions s JOIN activities a ON a.id=s.activity_id
+          WHERE s.submission_id=x AND a.space_environment_id=$3 AND a.space_id=$4)
+        ON CONFLICT DO NOTHING`, [identity.principalId, submissionIds, identity.environmentId, identity.spaceId])
+        .then(() => ({ read: true })));
+  }
   return { acquire, acquisitionReceipt, submit, receipt, list, read, review, reviewSubmissions, reviewAttachment,
-    teacherTaskReceipts, submittedReleases };
+    teacherTaskReceipts, submittedReleases, teacherSubmissionFeed, markSubmissionNoticesRead };
 }
 
 /** Restore validation checks the same owner's original bytes, pins, immutable scope and request receipts. */

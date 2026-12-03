@@ -1785,7 +1785,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     if (route === 'agent-sources' && body !== undefined) throw new StorageError('missing');
     const id = '[0-9a-f-]{36}';
     const key = '[a-z][a-z0-9-]{0,47}';
-    if (!new RegExp(`^(?:agent-sources|execution-environment|activities(?:/${id})?|activity-status|course-progress|receipts/${id}|courses|course-notifications|releases/${id}` +
+    if (!new RegExp(`^(?:agent-sources|execution-environment|activities(?:/${id})?|activity-status|course-progress|receipts/${id}|courses|course-inbox(?:/contacts)?|releases/${id}` +
       `|artifacts/${id}(?:/(?:check|adopt|shelf|checks/${id}|candidates/${id}|receipts/${id}|${id}(?:/revisions/${id}(?:/resource)?)?))?` +
       `|agent-settings(?:/receipts/${id})?` +
       `|conversation-archives(?:/(?:set|import))?` +
@@ -1849,7 +1849,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
         : call(connection, `intents/${legacyQuestion[1]}/${legacyQuestion[2]}`, undefined, true)));
       if (original?.input.receiver.kind === 'question') throw new StorageError('incompatible');
     }
-    if (route === 'course-notifications') return call(connection, route, body, true);
+    if (route === 'course-inbox' || route === 'course-inbox/contacts') return call(connection, route, body, true);
     if (localStudyMode(connection) && route !== 'connections/revoke' && !route.startsWith('manage/')) return studyForward(connection, route, body, search);
     if (route.startsWith('models/')) return modelForward(connection, route, body);
     if (connection.agentBinding || connection.localBinding) {

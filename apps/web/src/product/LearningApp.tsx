@@ -35,7 +35,9 @@ import { createBrowserRouter, RouterProvider, useBlocker, useLocation, useNaviga
 import { LearningReadCache } from './learning-read-cache'
 import { learningSubjectRequest } from './learningTransport'
 import { courseChecklist, type CourseInstructionsContent } from './course-content'
-import { SchoolNotifications, useSchoolNotifications, type SchoolNotice } from './SchoolNotifications'
+import { SchoolNotifications, type SchoolNotice } from './SchoolNotifications'
+import { useCourseInbox } from './inbox'
+import { InboxWorkspace } from './ProductInbox'
 import { readCourseCatalogCache, writeCourseCatalogCache } from './course-catalog-cache'
 import { EmptyState } from '@xunjie/ui/empty'
 import { clearOfflineContext, clearOfflineLearning, listOfflineActivities, offlineReleaseSynced, readOfflineActivity, readOfflineContext,
@@ -296,6 +298,7 @@ function LearningView() {
   const settingsPage = new URLSearchParams(route.search).get('settings')
   const modelsOpen = settingsPage !== null
   const agentOpen = new URLSearchParams(route.search).get('view') === 'agent'
+  const inboxOpen = new URLSearchParams(route.search).get('view') === 'inbox'
   const routeSessionId = new URLSearchParams(route.search).get('session') ?? undefined
   const [acceptedFirstMessage, setAcceptedFirstMessage] = useState<AcceptedFirstMessage>()
   const routeActivityId = new URLSearchParams(route.search).get('activity')
@@ -771,9 +774,9 @@ function LearningView() {
     return () => window.removeEventListener('xj:submission-accepted', accepted)
   }, [context?.clientNamespace, contextVerified, homeScope, readCache, schoolKey])
   const visibleHome = homeData?.scope === homeScope ? homeData : null
-  const schoolNotifications = useSchoolNotifications({ identity: schoolIdentity, spaceKey: schoolKey,
+  const schoolNotifications = useCourseInbox({ identity: schoolIdentity, spaceKey: schoolKey,
     namespace: context?.clientNamespace ?? '', enabled: !!contextVerified && !context?.readOnly && !authorize,
-    onShow: () => { setNotificationsOpen(true); goHome() },
+    onShow: () => { changePage('inbox') },
     refreshCatalog: async () => {
       if (!schoolKey || !schoolIdentity || !context) return
       const scope = homeScope
@@ -1124,7 +1127,7 @@ function LearningView() {
     setPendingNotice(null)
     if (!course || !task || !release) { toast.error('这项任务当前不可访问，请刷新学校课程后重试。'); return }
     void viewRelease({ courseId: course.courseId, courseName: course.name, task, releaseId: release.releaseId })
-    if (!pendingNotice.notice.read) void schoolNotifications.markRead([pendingNotice.notice.noticeId]).catch(() => {})
+    if (!pendingNotice.notice.read) void schoolNotifications.markNoticesRead([pendingNotice.notice.noticeId]).catch(() => {})
   }, [pendingNotice, homeScope, key, schoolKey, selectedCourseId, visibleHome?.courses])
   function closeTaskPreview() {
     ++contentReadEpoch.current
@@ -1486,7 +1489,7 @@ function LearningView() {
   const previewProgress = previewRelease && previewEntry?.status
     ? courseTaskProgress(courseChecklist(preview?.detail ?? previewRelease).length, previewEntry.activity?.completedObjectives) : undefined
   const openedObjectives = opened && (recordedProgress?.activity === opened ? recordedProgress.completed : opened.completedObjectives)
-  const changePage = (page: 'home' | 'agent', options?: { experiment?: ExperimentReference; question?: string }) => void action(async generation => {
+  const changePage = (page: 'home' | 'inbox' | 'agent', options?: { experiment?: ExperimentReference; question?: string }) => void action(async generation => {
     const startedSearch = currentSearch.current
     await protectActivity()
     if (generation !== epoch.current || startedSearch !== currentSearch.current) return
@@ -1504,6 +1507,7 @@ function LearningView() {
     params.delete('activity'); params.delete('course'); params.delete('settings'); params.delete('artifact'); params.delete('session')
     params.delete('experiment'); params.delete('component')
     if (page === 'agent') params.set('view', 'agent')
+    else if (page === 'inbox') params.set('view', 'inbox')
     else params.delete('view')
     const nextKey = page === 'agent' ? personalKey ?? key : key
     if (nextKey) params.set('space', nextKey)
@@ -1660,8 +1664,9 @@ function LearningView() {
       setDisconnectError('')
       setDisconnectTarget({ key: menuSchool.key, name: context?.account?.schoolName ?? menuSchool.identity.name })
     } : undefined}
-    active={modelsOpen ? 'settings' : agentOpen ? 'agent' : 'home'}
-    onHome={goHome} onAgent={openAgent} onSettings={() => openSettings()} onProfile={() => setProfileOpen(true)}
+    active={modelsOpen ? 'settings' : agentOpen ? 'agent' : inboxOpen ? 'inbox' : 'home'}
+    onHome={goHome} onAgent={openAgent} onInbox={() => changePage('inbox')} inboxUnread={schoolNotifications.unread}
+    onSettings={() => openSettings()} onProfile={() => setProfileOpen(true)}
     onAgentIntent={prepareAgent}
     archivedCount={archivedCount} archiveOpen={archiveOpen} onArchiveOpenChange={setArchiveOpen}
     agentHistory={(close, visible) => <ProductConversationHistory sessions={conversationHistory.items.filter(item => item.scenario === 'student-assistant')}
@@ -1725,7 +1730,7 @@ function LearningView() {
               <h2>{opened.course.taskTitle}</h2>
               <p className="detail">{opened.course.courseName}</p>
               {opened.course.deadlineAt && <p className="detail">截止 {formatDeadline(opened.course.deadlineAt)}</p>}
-              {schoolNotifications.notices.some(notice => notice.courseId === opened.course!.courseId && notice.taskId === opened.course!.taskId
+              {schoolNotifications.inbox.notices.some(notice => notice.courseId === opened.course!.courseId && notice.taskId === opened.course!.taskId
                 && notice.kind === 'updated') && <p className="course-update-label">任务已更新</p>}
             </header>
             <CourseInstructions content={opened.course} busy={busy}
@@ -1768,6 +1773,16 @@ function LearningView() {
           ? { requestId: source.requestId, bindingKey: source.bindingKey } : undefined)
       })} onOpenCourseMaterial={openCourseMaterialSource}
       onWorkspaceCreated={refreshCreatedWorkspaces} onSettings={openModels} selection={modelSelection} readOnly={!!context.readOnly || !contextVerified} /></Suspense>
+    : inboxOpen ? schoolKey ? <div className="content content--inbox-workspace">
+      <InboxWorkspace role="student" inbox={schoolNotifications.inbox} ready={schoolNotifications.ready}
+        error={schoolNotifications.error} onRefresh={() => void schoolNotifications.refresh()}
+        contacts={schoolNotifications.contacts} onReadNotices={schoolNotifications.markNoticesRead}
+        onOpenThread={schoolNotifications.openThread} onSend={schoolNotifications.send}
+        onOpenNotice={notice => void openSchoolNotice(notice)} />
+    </div> : <div className="content home-page">
+      <p>收件箱需要学校连接。绑定学校后，课程通知和师生消息会出现在这里。</p>
+      <Button onClick={goHome}>返回首页</Button>
+    </div>
     : <>
       {(context.readOnly || authorize || courseRecovery && !preview) && <div className="content product-home-alerts">
         {context.readOnly && <p role="status" className="product-workspace-notice">这是还原校验副本，作品与学习对话只读，不会启动 Agent 或实验；请由维护者完成接管后继续。</p>}
@@ -1796,10 +1811,10 @@ function LearningView() {
           <button type="button" className="outline" disabled={busy} onClick={discardCoursePending}>放弃这次请求</button></div>}
       </div>}
       <ProductHome projectTitles={projectTitles} accountName={accountName} personalActivities={visibleHome?.personal ?? null} schoolActivities={visibleHome?.school ?? null}
-        schoolNotices={schoolNotifications.notices}
-        notifications={schoolKey && <SchoolNotifications notices={schoolNotifications.notices} ready={schoolNotifications.ready}
+        schoolNotices={schoolNotifications.inbox.notices}
+        notifications={schoolKey && <SchoolNotifications notices={schoolNotifications.inbox.notices} ready={schoolNotifications.ready}
           error={schoolNotifications.error} open={notificationsOpen} onOpenChange={setNotificationsOpen}
-          onRefresh={() => void schoolNotifications.refresh()} onRead={schoolNotifications.markRead} onOpen={openSchoolNotice} />}
+          onRefresh={() => void schoolNotifications.refresh()} onRead={schoolNotifications.markNoticesRead} onOpen={openSchoolNotice} />}
         courses={visibleHome?.courses ?? null} selectedCourseId={selectedCourseId} personalKey={personalKey} schoolKey={schoolKey}
         courseSnapshotAt={visibleHome?.courseSnapshot ? visibleHome.courseSyncedAt : undefined}
         initialCategory={schoolKey ? 'school' : 'personal'} dashboardKey={(context.clientNamespace + ':home-dashboard')}
@@ -1838,7 +1853,7 @@ function LearningView() {
       </div>}
       {preview.detail ? <>
         {(taskActivity && taskActivity.course?.releaseId !== preview.releaseId
-          || schoolNotifications.notices.some(notice => notice.releaseId === preview.releaseId && notice.kind === 'updated'))
+          || schoolNotifications.inbox.notices.some(notice => notice.releaseId === preview.releaseId && notice.kind === 'updated'))
           && <p className="course-update-label">任务已更新</p>}
         {preview.synced && <p className="detail">材料可离线阅读</p>}
         <div className="product-course-sections">

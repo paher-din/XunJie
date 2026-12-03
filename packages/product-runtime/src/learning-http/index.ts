@@ -33,6 +33,8 @@ import { routeAgentInspection, routeAgentSessions, type SessionHttpPort, type Se
 import type { PersonalProjectsPort } from '@xunjie/contracts/student-learning';
 import { agentSourceDescriptionSchema } from '@xunjie/contracts/agent-dependencies';
 import type { AgentInput } from '@xunjie/contracts/agent-runtime';
+import { inboxCommandSchema } from '@xunjie/contracts/course-inbox';
+import type { createCourseInbox } from '../course-inbox.js';
 
 export async function readLearningBody(request: IncomingMessage, limit = 65536): Promise<Record<string, unknown>> {
   if (!request.headers['content-type']?.startsWith('application/json')) throw new StorageError('invalid');
@@ -84,6 +86,7 @@ export function createLearningEntry(options: {
   teacherCourseQuery?(identity: SpaceIdentity, courseId: string, query: string | undefined, offset: number, limit: number): Promise<readonly TeacherTaskSummary[]>;
   teacherDesign?(identity: SpaceIdentity, courseId: string, command: unknown): Promise<unknown>;
   teacherLibrary?(identity: SpaceIdentity, courseId: string, command: unknown): Promise<unknown>;
+  courseInbox?: ReturnType<typeof createCourseInbox>;
   authorizeTeacherCourse?(identity: SpaceIdentity, courseId: string): Promise<void>;
   teacherCatalog?(identity: SpaceIdentity): Promise<unknown>;
   teacherModelSelection?(identity: SpaceIdentity, input?: unknown): Promise<unknown>;
@@ -231,7 +234,7 @@ export function createLearningEntry(options: {
         const modelRoute = /^models\/(?:teacher-selection|images|connections(?:\/[0-9a-f-]{36}\/credential)?|providers(?:\/(?:test-connection|[0-9a-f-]{36}\/delete))?|profiles|directory|checks(?:\/[0-9a-f-]{36}(?:\/(?:dispatch|cancel))?)?|results\/[0-9a-f-]{36})$/.test(route);
         const skillRoute = /^skills(?:\/(?:import|document|disable|remove|github-package))?$/.test(route);
         if (!sessionRoute && !modelRoute && !skillRoute
-          && !['teacher-task-design', 'teacher-library', 'teacher-course-query'].includes(route)
+          && !['teacher-task-design', 'teacher-library', 'teacher-course-query', 'course-inbox', 'course-inbox/contacts'].includes(route)
           || !['GET', 'POST'].includes(method ?? ''))
           throw new StorageError('missing');
         if (typeof remote === 'string' && remote.startsWith('school:')) {
@@ -269,6 +272,29 @@ export function createLearningEntry(options: {
           [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
         await options.authorizeTeacherCourse?.(identity, input.courseId);
         sendLearning(response, 200, await options.teacherLibrary(identity, input.courseId, input.command));
+        return true;
+      }
+      if ((route === 'course-inbox' || route === 'course-inbox/contacts') && teacher) {
+        if (!options.courseInbox) throw new StorageError('unavailable');
+        if (readOnly) throw new StorageError('unavailable');
+        const identity = boundTeacher ?? await current(request);
+        const expected = request.headers['x-xj-expected-subject'];
+        if (expected !== undefined && expected !== [identity.environmentId, identity.spaceId, identity.principalId].join('.'))
+          throw new StorageError('forbidden');
+        if (route === 'course-inbox/contacts') {
+          if (method !== 'GET') throw new StorageError('missing');
+          sendLearning(response, 200, { contacts: await options.courseInbox.contacts(identity, 'teacher') });
+          return true;
+        }
+        if (method === 'GET') sendLearning(response, 200, await options.courseInbox.read(identity, 'teacher'));
+        else {
+          const command = inboxCommandSchema.parse(await readLearningBody(request));
+          sendLearning(response, 200, command.action === 'readNotices'
+            ? await options.courseInbox.markNoticesRead(identity, 'teacher', command.noticeIds)
+            : command.action === 'openThread'
+              ? await options.courseInbox.openThread(identity, 'teacher', command.threadId)
+              : await options.courseInbox.send(identity, 'teacher', command));
+        }
         return true;
       }
       if (route === 'teacher-course-query' && method === 'POST' && teacher) {
@@ -588,15 +614,24 @@ export function createLearningEntry(options: {
             })),
           })),
         };
-      } else if (route === 'course-notifications' && (method === 'GET' || method === 'POST')) {
-        if (!options.courses || environment.profile !== 'school') throw new StorageError('forbidden');
+      } else if ((route === 'course-inbox' || route === 'course-inbox/contacts') && (method === 'GET' || method === 'POST')) {
+        if (!options.courseInbox || !options.courses || environment.profile !== 'school') throw new StorageError('forbidden');
         const identity = await current(request);
         const expected = request.headers['x-xj-expected-subject'];
         if (expected !== undefined && expected !== [identity.environmentId, identity.spaceId, identity.principalId].join('.'))
           throw new StorageError('forbidden');
-        const readIds = method === 'POST' ? z.strictObject({ noticeIds: z.array(z.uuid()).max(200) })
-          .parse(await readLearningBody(request)).noticeIds : undefined;
-        result = await options.courses.teacherPublications.notices(identity, readIds);
+        if (route === 'course-inbox/contacts') {
+          if (method !== 'GET') throw new StorageError('missing');
+          result = { contacts: await options.courseInbox.contacts(identity, 'student') };
+        } else if (method === 'GET') result = await options.courseInbox.read(identity, 'student');
+        else {
+          const command = inboxCommandSchema.parse(await readLearningBody(request));
+          result = command.action === 'readNotices'
+            ? await options.courseInbox.markNoticesRead(identity, 'student', command.noticeIds)
+            : command.action === 'openThread'
+              ? await options.courseInbox.openThread(identity, 'student', command.threadId)
+              : await options.courseInbox.send(identity, 'student', command);
+        }
       } else if (route.startsWith('releases/') && (method === 'GET' || componentReport)) {
         if (!options.courses) throw new StorageError('forbidden');
         const identity = await current(request);

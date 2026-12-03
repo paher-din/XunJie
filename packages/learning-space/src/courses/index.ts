@@ -2,6 +2,7 @@ import { createTeacherDesign, teacherDesignMigration } from './teacher-design.js
 import { createTeacherUploads } from './teacher-upload.js';
 import { createTeacherPublications, publicationCatalogVisibility, publicationReadability, publicationVisibilityJoin,
   teacherPublicationMigration, courseMaterialDedupMigration, type TeacherPublication } from './teacher-publication.js';
+import { courseInboxMigration, createCourseInbox } from './inbox.js';
 import { contentResourceId, contentSha256 } from '../content-address.js';
 import { courseComponentReferenceVerificationSchema } from '@xunjie/contracts/courses';
 import { createHash } from 'node:crypto';
@@ -60,7 +61,7 @@ export const courseMigrations: readonly Migration[] = [{ version: 5, name: 'cour
 ` }];
 
 /** The school/course owner migration set: existing space versions plus the course domain. */
-export const spaceCourseMigrations: readonly Migration[] = [...spaceMigrations, ...courseMigrations, componentMigration, componentStatusMigration, componentReportMigration, memberAgentBindingMigration, courseDeploymentMigration, memberPermissionMigration, teacherDesignMigration, teacherPublicationMigration, courseMaterialDedupMigration];
+export const spaceCourseMigrations: readonly Migration[] = [...spaceMigrations, ...courseMigrations, componentMigration, componentStatusMigration, componentReportMigration, memberAgentBindingMigration, courseDeploymentMigration, memberPermissionMigration, teacherDesignMigration, teacherPublicationMigration, courseMaterialDedupMigration, courseInboxMigration];
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const uuid = z.uuid();
@@ -274,6 +275,7 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
   schoolSpace(): Promise<string> }, publication: CoursePublicationOptions = {}) {
   const components = createComponents(storage);
   const teacherPublications = createTeacherPublications(storage);
+  const inbox = createCourseInbox(storage);
   const teacherUploads = createTeacherUploads(storage);
   async function accessActive(identity: SpaceIdentity, courseId: string): Promise<boolean> {
     const { rows } = await storage.read('SELECT 1 FROM course_access WHERE course_id=$1 AND space_id=$2 AND principal_id=$3 AND active',
@@ -906,7 +908,7 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
   }
   return { verifyComponentReference, components, readComponent, readComponentAlgorithm, readComponentDependency,
     readComponentRuntimeResource, submitComponentReport, readComponentReports,
-    registerRelease, registrationResult, listCourses, listTeacherCourses, teacherPublications,
+    registerRelease, registrationResult, listCourses, listTeacherCourses, teacherPublications, inbox,
     readMaterialPart, readTeacherMaterialPart,
     async latestEligibleRelease(identity: SpaceIdentity, binding: { taskId: string }) {
       await spaces.authorize(identity);
