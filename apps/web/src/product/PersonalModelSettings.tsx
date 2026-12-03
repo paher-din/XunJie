@@ -79,7 +79,7 @@ function PersonalModelSettingsBody({ identity, spaceKey, namespace, selection, a
     observer.observe(pane, { attributes: true, attributeFilter: ['hidden', 'data-settings-section'] })
     return () => observer.disconnect()
   }, [])
-  const interaction = useAgentInteraction(identity, spaceKey, namespace, !readOnly, agentVisible && !teacher)
+  const interaction = useAgentInteraction(identity, spaceKey, namespace, !readOnly, agentVisible)
   useEffect(() => { live.current = true; return () => { live.current = false } }, [])
   const request = useCallback(async (route: string, body?: unknown, signal?: AbortSignal) => {
     const path = route.startsWith('../') ? '/api/learning/' + route.slice(3) : '/api/learning/models/' + route
@@ -304,7 +304,7 @@ function PersonalModelSettingsBody({ identity, spaceKey, namespace, selection, a
     return saved.value
   }, [request])
   return <div ref={rootElement} className="content product-model-settings">
-    <div className="st-body-in"><div className="product-personal-agent">{!teacher && <AgentInteractionSettings controller={interaction} />}
+    <div className="st-body-in"><div className="product-personal-agent"><AgentInteractionSettings controller={interaction} />
       <PersonalSkillsSettings identity={identity} spaceKey={spaceKey} namespace={namespace} activityId={activityId} courseId={courseId} readOnly={readOnly} active={agentVisible} cache={cache} teacher={teacher} /></div>
       <div className="product-personal-model">
       <div role="region" aria-label="个人连接配置"><ModelTab providers={providers} order={view.order} attempts={attempts} loading={loading} error={modelsVisible ? actionError?.message ?? '' : ''}

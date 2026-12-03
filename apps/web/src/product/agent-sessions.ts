@@ -288,6 +288,7 @@ export function createSessionActionReceiver(client: AgentSessionsClient, session
     await protect(action)
     const outbox = new SessionOutbox(client)
     const result = await outbox.send({ requestId: action.requestId, sessionId: session.sessionId, text: action.draft.question || '请结合所选内容帮助我。',
+      delivery: action.delivery?.mode ?? 'steering',
       context: { action: JSON.parse(JSON.stringify(action)) } })
     return receipt(action.requestId, inputDigest, result.inputId)
   } }

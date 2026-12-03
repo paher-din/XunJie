@@ -14,6 +14,13 @@ import type { Facts, HistoryEntry, TaskTerminalFact, ToolEffectReference, Genera
   RequestCapacity, TurnRuntime } from './ports.js';
 import { AgentError } from './errors.js';
 
+/** Delivery is execution metadata, not message content: it must not change the immutable input digest. */
+export function agentInputDigest(input: AgentInput): string {
+  const content = { ...input };
+  delete (content as Partial<AgentInput>).delivery;
+  return canonicalDigest(content);
+}
+
 export const agentRuntimeMigrations: readonly Migration[] = [{ version: 1, name: 'independent-agent-sessions', sql: `
   CREATE TABLE agent_runtime_sessions(session_id uuid PRIMARY KEY,body jsonb NOT NULL,next_seq bigint NOT NULL DEFAULT 1);
   CREATE TABLE agent_runs(run_id uuid PRIMARY KEY,session_id uuid NOT NULL REFERENCES agent_runtime_sessions(session_id),
@@ -127,6 +134,11 @@ export const agentRuntimeMigrations: readonly Migration[] = [{ version: 1, name:
 ` }, { version: 10, name: 'attempt-owned-tool-calls', sql: `
   ALTER TABLE agent_tool_calls ADD COLUMN attempt_id uuid REFERENCES agent_attempts(attempt_id);
   CREATE INDEX agent_tool_calls_attempt ON agent_tool_calls(attempt_id);
+` }, { version: 11, name: 'input-delivery-modes', sql: `
+  ALTER TABLE agent_inputs ADD COLUMN delivery text NOT NULL DEFAULT 'steering'
+    CHECK(delivery IN ('steering','queue'));
+  UPDATE agent_inputs SET body = body || '{"delivery":"steering"}'::jsonb,
+    original_body = original_body || '{"delivery":"steering"}'::jsonb;
 ` }];
 
 type Row = Record<string, unknown>;
@@ -264,19 +276,34 @@ export function createAgentStore(storage: OwnedStorage, options: StoreOptions) {
     return row ? turnFromRow(row) : null;
   }
   /**
-   * The one idle rule: a pending notification whose origin completed normally may open a task notification
-   * Turn when the Session is idle. Called by registration and by every explicit idle boundary (Stop etc.).
+   * The one idle rule: an idle Session opens exactly one Turn for work already accepted — a pending
+   * completed-origin notification first, otherwise the oldest user message queued for after the Turn.
+   * Called by registration and by every explicit idle boundary (Stop etc.).
    */
   async function maybeOpenPendingTurn(tx: OwnedTransaction, sessionId: string): Promise<string | null> {
     const { rows: [sessionRow] } = await tx.query('SELECT automatic_wake_blocked FROM agent_runtime_sessions WHERE session_id=$1', [sessionId]);
-    if (!sessionRow || sessionRow.automatic_wake_blocked) return null;
+    if (!sessionRow) return null;
     if (await activeTurn(tx, sessionId)) return null;
-    const { rows: [n] } = await tx.query("SELECT notification_id, origin_turn_id FROM agent_notifications WHERE session_id=$1 AND state='pending' ORDER BY created_at,notification_id LIMIT 1", [sessionId]);
-    if (!n) return null;
-    const { rows: [origin] } = await tx.query('SELECT state FROM agent_turns WHERE turn_id=$1', [n.origin_turn_id]);
-    if (String(origin?.state) !== 'completed') return null;
-    const turnId = await insertTurn(tx, sessionId, String(n.notification_id), 'task-notification', String(n.notification_id));
-    await appendEvent(tx, sessionId, 'turn-started', { turnId, trigger: 'task-notification', notificationId: n.notification_id });
+    if (!sessionRow.automatic_wake_blocked) {
+      const { rows: [n] } = await tx.query("SELECT notification_id, origin_turn_id FROM agent_notifications WHERE session_id=$1 AND state='pending' ORDER BY created_at,notification_id LIMIT 1", [sessionId]);
+      if (n) {
+        const { rows: [origin] } = await tx.query('SELECT state FROM agent_turns WHERE turn_id=$1', [n.origin_turn_id]);
+        if (String(origin?.state) === 'completed') {
+          const turnId = await insertTurn(tx, sessionId, String(n.notification_id), 'task-notification', String(n.notification_id));
+          await appendEvent(tx, sessionId, 'turn-started', { turnId, trigger: 'task-notification', notificationId: n.notification_id });
+          return turnId;
+        }
+      }
+    }
+    // A queued user message is explicit user intent: it opens its own Turn even while automatic
+    // notification wakes are blocked, and it never waits behind an unrelated pending notification.
+    const { rows: [queuedInput] } = await tx.query(
+      "SELECT request_id FROM agent_inputs WHERE session_id=$1 AND state='deferred' AND delivery='queue' ORDER BY seq LIMIT 1", [sessionId]);
+    if (!queuedInput) return null;
+    const turnId = await insertTurn(tx, sessionId, String(queuedInput.request_id), 'user', null);
+    await adoptDeferred(tx, sessionId, turnId);
+    await tx.query('UPDATE agent_runtime_sessions SET automatic_wake_blocked=NULL WHERE session_id=$1', [sessionId]);
+    await appendEvent(tx, sessionId, 'turn-started', { turnId, trigger: 'user' });
     return turnId;
   }
   async function openPendingTurn(sessionId: string): Promise<string | null> {
@@ -292,7 +319,7 @@ export function createAgentStore(storage: OwnedStorage, options: StoreOptions) {
       turnId, previousTurnId: row.turn_id, inputId: row.input_id, version: Number(row.version) });
   }
   async function submitInput(value: AgentInput): Promise<AgentInputReceipt> {
-    const input = agentInputSchema.parse(value), inputDigest = canonicalDigest(input);
+    const input = agentInputSchema.parse(value), inputDigest = agentInputDigest(input);
     const accepted = await storage.request({ requestId: 'agent-input:' + input.requestId, fingerprint: inputDigest }, async tx => {
       const { rows: [locked] } = await tx.query('SELECT body FROM agent_runtime_sessions WHERE session_id=$1 FOR UPDATE', [input.sessionId]);
       if (!locked) throw new StorageError('missing');
@@ -305,10 +332,14 @@ export function createAgentStore(storage: OwnedStorage, options: StoreOptions) {
         await tx.query('UPDATE agent_runtime_sessions SET automatic_wake_blocked=NULL WHERE session_id=$1', [input.sessionId]);
         await appendEvent(tx, input.sessionId, 'turn-started', { turnId, trigger: 'user' });
       }
+      // Queued input never joins the running Turn: it is deferred on arrival, so no Step of this Turn
+      // can adopt it and the natural-end check is not held open by it.
+      const state = active && input.delivery === 'queue' ? 'deferred' : 'pending';
       const inputId = operationId('agent-input:' + input.requestId);
       const received = await appendEvent(tx, input.sessionId, 'input-received', { turnId, inputId, input });
-      await tx.query(`INSERT INTO agent_inputs(input_id,request_id,session_id,turn_id,seq,body,input_digest,original_body)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$6)`, [inputId, input.requestId, input.sessionId, turnId, received.seq, input, inputDigest]);
+      await tx.query(`INSERT INTO agent_inputs(input_id,request_id,session_id,turn_id,seq,state,delivery,body,input_digest,original_body)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$8)`, [inputId, input.requestId, input.sessionId, turnId, received.seq,
+        state, input.delivery, input, inputDigest]);
       return { requestId: input.requestId, sessionId: input.sessionId, inputId, turnId, inputDigest };
     });
     const receipt = agentInputReceiptSchema.parse(accepted.result);
@@ -982,7 +1013,7 @@ function answerText(presentation: Facts, answer: Facts): string {
       const received = await appendEvent(tx, sessionId, 'input-received', { turnId: q.turnId, inputId, input });
       await tx.query(`INSERT INTO agent_inputs(input_id,request_id,session_id,turn_id,seq,body,input_digest,original_body)
         VALUES($1,$2,$3,$4,$5,$6,$7,$6) ON CONFLICT(request_id) DO NOTHING`,
-      [inputId, value.requestId, sessionId, q.turnId, received.seq, input, canonicalDigest(input)]);
+      [inputId, value.requestId, sessionId, q.turnId, received.seq, input, agentInputDigest(input)]);
       return { requestId: value.requestId, questionId: value.questionId, questionVersion: version, turnId: q.turnId, status: 'accepted' as const, reason: '' };
     }).catch(error => { throw validationFailure ? validationFailure.error : error; });
     return receipt.result as { requestId: string; questionId: string; questionVersion: number; turnId: string; status: 'accepted'; reason: string };
@@ -1149,7 +1180,17 @@ function answerText(presentation: Facts, answer: Facts): string {
     });
     return result.result as string[];
   }
+  /** Sessions that still hold user messages queued for after their last Turn. */
+  async function queuedInputSessions(): Promise<string[]> {
+    const { rows } = await storage.read("SELECT DISTINCT session_id FROM agent_inputs WHERE state='deferred' AND delivery='queue'");
+    return rows.map(row => String(row.session_id));
+  }
+  async function hasQueuedInputs(sessionId: string): Promise<boolean> {
+    const { rows } = await storage.read("SELECT 1 FROM agent_inputs WHERE session_id=$1 AND state='deferred' AND delivery='queue' LIMIT 1", [sessionId]);
+    return rows.length > 0;
+  }
   return { storage, session, initialize, submitInput, request, continueSession, inputControl, turn, activeTurnOf, openPendingTurn, events, sessionSnapshot,
+    queuedInputSessions, hasQueuedInputs,
     appendEvent: appendEventPublic, turnRuntime, saveTurnRuntime, saveTurnRules, recordStepContext, recordRequestCapacity,
     openStep, saveAttempt, finishAttempt, saveResponse, startToolCall, saveToolResult,
     completeStep, finishTurn, budgetOf, stepsOf, recentCompletedSteps, compactionCount, workspaceInputs, visibleInputs, adoptedInputs, turnOriginInput, toolCallsOf, toolCallsForTurn, toolCallByNative, toolResultsByNative, attemptsOf, sessionState, setSessionState, recordProgress,

@@ -27,6 +27,7 @@ import { sessionComposerActions } from './session-composer'
 import { useSessionDraftSkills, sessionSkillResetKey, consumeSessionSkillSelection } from './session-draft-skills'
 import { sessionSkillStateSchema } from '@xunjie/contracts/agent-skills'
 import { useConversationScroll, type ConversationScrollPosition } from './conversation-scroll'
+import { useAgentInteraction } from './AgentInteraction'
 import { SessionQuestionBox, useClosingQuestion } from './SessionQuestion'
 import './product-agent.css'
 import './conversation-empty-state.css'
@@ -138,6 +139,8 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const handleScroll = (event: UIEvent<HTMLDivElement>) => { onScroll(event); rememberScroll() }
   useEffect(() => () => rememberScroll(), [rememberScroll])
   const picker = useAgentModelPicker(selection)
+  /** 运行中发送方式与设置页同一个偏好：引导进当前轮，排队等本轮结束后再进下一轮。 */
+  const interaction = useAgentInteraction(identity, spaceKey, namespace, writable, viewActive)
   const skills = useSessionDraftSkills(identity, spaceKey, namespace, sessionId, teacher?.courseId)
   const selectSkills = useCallback(async (id: string, input: { requestId: string; context: Record<string, unknown> }) => {
     if (!Array.isArray(input.context.skills) || input.context.skills.length === 0) return
@@ -200,7 +203,12 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     inputRef.current?.focus({ preventScroll: true })
   }, [composer.ready, teacher, directoryPending, onNewConversation])
   const [posted, setPosted] = useState<PostedMessage[]>([])
-  const alreadyPresented = useMemo(() => new Set(controller.conversation?.messages.map(message => message.inputId)), [controller.conversation?.messages])
+  // Queued (deferred) inputs have no bubble of their own: they are shown by the composer queue notice,
+  // so the optimistic bubble must step aside as soon as the receipt names them.
+  const alreadyPresented = useMemo(() => new Set([
+    ...controller.conversation?.messages.map(message => message.inputId) ?? [],
+    ...controller.conversation?.inputs.filter(input => input.state === 'deferred').map(input => input.inputId) ?? [],
+  ]), [controller.conversation?.messages, controller.conversation?.inputs])
   const showPosted = ({ sessionId, requestId, text, context }: Pick<AgentInput, 'sessionId' | 'requestId' | 'text' | 'context'>, first = false) =>
     setPosted(items => [...items, { sessionId, requestId, text, context, at: new Date().toISOString(), first }])
   const settlePosted = (requestId: string, inputId?: string) => setPosted(items => inputId
@@ -367,7 +375,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
             localStorage.removeItem(selectionKey)
           }
         }
-        const receipt = agentInputReceiptSchema.parse(await controller.send(text, inputContext, requestId))
+        const receipt = agentInputReceiptSchema.parse(await controller.send(text, inputContext, requestId, interaction.mode))
         if (receipt.requestId !== requestId) settlePosted(requestId)
         if (alive.current && route.current === viewKey && experiment) { sessionStorage.removeItem(experimentKey); setExperiment(null) }
         if (selectedSkills.length) {
@@ -519,6 +527,12 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       && (!item.inputId || !alreadyPresented.has(item.inputId))).map(item =>
       <ConversationUserMessage key={item.requestId} scope={client.scope} text={item.text} at={item.at} {...messageAttachments(item)} busy />),
   ]
+  // 排队消息只占输入框上方一条提示：正文首行给出是哪条，条数说明还有多少在等。
+  const queuedInputs = controller.conversation?.inputs.filter(input => input.state === 'deferred') ?? []
+  const queuedPreview = queuedInputs[0]?.text.replace(/\s+/g, ' ').trim() ?? ''
+  const queueNotice = queuedInputs.length ? { message: `已加入队列 ${queuedInputs.length} 条${queuedPreview
+    ? `：${queuedPreview.slice(0, 24)}${queuedPreview.length > 24 ? '…' : ''}` : ''}${
+    controls.active ? '，本轮结束后按顺序发送' : '，下次发送时按顺序处理'}` } : undefined
   const conversationPending = !!teacher && !!sessionId && !controller.conversation && !controller.error
   const directoryLoading = !!directoryPending && !sessionId && pendingMessages.length === 0
   const showSkeleton = !pendingMessages.length && (directoryLoading || conversationPending)
@@ -607,7 +621,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       {!teacher && !picker.models.length && !readOnly && !selection.stale && <p>尚未配置模型。<button type="button" className="product-agent-settings-link" onClick={onSettings}>打开设置</button></p>}
       {!writable && <p role="status">{ownMetadata?.archived ? '这段对话已归档，恢复后可以继续。' : '当前会话只读。'}</p>}
     </div>
-    <ProductComposerDock atBottom={atBottom} onBackToBottom={backToBottom}>
+    <ProductComposerDock atBottom={atBottom} onBackToBottom={backToBottom} queue={queueNotice}>
       {closingQuestion ? <SessionQuestionBox key={closingQuestion.value.questionId + ':' + closingQuestion.value.version}
         closing={closingQuestion.closing}
         question={closingQuestion.value} controller={controller} readOnly={!writable} />
@@ -616,7 +630,8 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
           void composer.change({ ...composer.value, text: value }).catch(() => {})
         }} autoFocus
         onSend={send} canSend={canSend}
-        submitting={busy || waitingForReceipt || !writable || !composer.ready} busy={controls.active && (!!teacher || !hasDraft)} onStop={controls.stop}
+        submitting={busy || waitingForReceipt || !writable || !composer.ready} busy={controls.active && !hasDraft} onStop={controls.stop}
+        sendLabel={!controls.active ? undefined : interaction.mode === 'queue' ? '排队发送' : '补充当前任务'}
         onResume={controls.canResume && !hasDraft && canUseModel ? controls.resume : undefined} actionDisabled={controls.disabled} resumeLabel="继续生成"
         files={files} pasteImages skills={skills} allowFiles
         textareaProps={teacher ? { 'aria-label': '向教师 Agent 提问' } : undefined} selection={selection} modelLocked={controller.active} readOnly={!writable}

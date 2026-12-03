@@ -128,6 +128,20 @@ it('shows deferred input state and a failed Turn reason from persisted conversat
   expect(controller.conversation!.inputs[0]!.state).toBe('deferred')
 })
 
+it('keeps the running Turn trace and its failure reason while another message waits in the queue', async () => {
+  const sessionId = id(), projection = empty(sessionId, '暂时没有回答') as AgentConversation, turn = projection.turns[0]!, now = new Date().toISOString()
+  const answered = id(), queued = id()
+  projection.inputs = [{ inputId: answered, turnId: turn.turnId, version: 1, state: 'adopted' as any, text: '原问题', createdAt: now },
+    { inputId: queued, turnId: turn.turnId, version: 1, state: 'deferred' as any, text: '排队消息', createdAt: now }]
+  projection.messages = [{ messageId: 'input:' + answered, inputId: answered, turnId: turn.turnId, role: 'user', text: '原问题', state: 'settled', createdAt: now }]
+  Object.assign(turn, { state: 'failed', reason: 'budget_exhausted', completedAt: now })
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(projection))))
+  function View() { const current = useAgentSession(client, sessionId, true); controller = current; return <SessionConversation controller={current} /> }
+  await act(async () => { root.render(<View />); await settle() })
+  expect(host.textContent).toContain('本次回答已达到预算上限')
+  expect(host.textContent).not.toContain('排队消息')
+})
+
 it('retrying an unconfirmed follow-up queries the original request instead of creating a second question', async () => {
   const sessionId = id(), original = new Map<string, any>(), writes: any[] = []
   let receiptAvailable = false

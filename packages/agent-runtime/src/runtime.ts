@@ -71,6 +71,8 @@ export function createAgentRuntime(storage: OwnedStorage, options: AgentRuntimeO
     await cancellations.resumePending();
   })();
   void ready.catch(error => { failures.push(error); });
+  // A host that starts with queued-but-idle Sessions must finish them without waiting for a new submit.
+  void ready.then(() => wakeQueuedSessions()).catch(error => { failures.push(error); });
 
   function signalFor(turnId: string): AbortSignal {
     let controller = turnControllers.get(turnId);
@@ -134,16 +136,30 @@ export function createAgentRuntime(storage: OwnedStorage, options: AgentRuntimeO
         queued.delete(sessionId);
         if (!dispatchOpen()) return;
         let active = await store.activeTurnOf(sessionId);
-        // An idle Session may still have a legitimately pending completed-origin notification.
+        // An idle Session may still have legitimately pending work: a completed-origin notification
+        // or user messages queued for after the previous Turn.
         if (!active) {
           await store.openPendingTurn(sessionId).catch(error => { failures.push(error); });
           active = await store.activeTurnOf(sessionId);
         }
-        if (active) await runTurn(deps, active.turnId).catch(error => { failures.push(error); });
-        turnControllers.delete(active?.turnId ?? '');
+        if (active) {
+          await runTurn(deps, active.turnId).catch(error => { failures.push(error); });
+          turnControllers.delete(active.turnId);
+          // Work already accepted may have opened the next Turn while this one was running — a queued
+          // user message, or a Stop whose idle rule admitted a pending notification/Turn. A wake sent
+          // during that window was absorbed by this pump, so hand it back explicitly before exiting.
+          // Never re-enter the Turn that just returned: that would only retry a Turn that failed to close.
+          const open = await store.activeTurnOf(sessionId).catch(() => null);
+          if (open ? open.turnId !== active.turnId : await store.hasQueuedInputs(sessionId).catch(() => false))
+            queued.add(sessionId);
+        }
       } while (queued.has(sessionId) && dispatchOpen());
     })().finally(() => { pumps.delete(sessionId); });
     pumps.set(sessionId, pump);
+  }
+  /** Restart recovery: queued user messages in idle Sessions still open their Turn. */
+  async function wakeQueuedSessions() {
+    for (const sessionId of await store.queuedInputSessions()) wake(sessionId);
   }
   /** Save a real question and await its answer in memory; the answer is persisted before waking. */
   async function ask(turnId: string, stepId: string, toolCallId: string, input: AskInput): Promise<AskOutcome> {
@@ -279,6 +295,7 @@ export function createAgentRuntime(storage: OwnedStorage, options: AgentRuntimeO
       if (!lock && !await acquireLock()) return;
       if (!lockLost) { await store.recoverInterrupted(); await cancellations.resumePending(); }
       writesClosed = false; dispatchClosed = false;
+      void wakeQueuedSessions().catch(error => { failures.push(error); });
     },
     close(): Promise<void> {
       this.closeWrites();

@@ -906,6 +906,65 @@ test('steering：批次中途的新消息在整个 Step 完成后才被下一 St
   } finally { await h.close(); }
 });
 
+test('queue：排队消息对当前 Turn 不可见、不拦收尾，Turn 结束后按序自动开新 Turn 采纳', async () => {
+  const b = blockingTool();
+  const h = await harness([
+    { text: '调用阻塞工具', toolIntents: [{ callId: 'c1', name: 'block', arguments: {} }] },
+    { text: '本轮结束', toolIntents: [] },
+    { text: '下一轮看到排队', toolIntents: [] },
+  ], [b.tool]);
+  try {
+    const r1 = await h.runtime.submit(h.identity, input(h.session.sessionId, '第一条'));
+    await waitFor(() => b.started.length === 1);
+    const r2 = await h.runtime.submit(h.identity, input(h.session.sessionId, '补充甲'));
+    const queued = { ...input(h.session.sessionId, '排队乙'), delivery: 'queue' };
+    const r3 = await h.runtime.submit(h.identity, queued);
+    assert.equal(r3.turnId, r1.turnId, '排队消息挂在当前 Turn 上记账，但不新建 Turn');
+    assert.equal(r3.state, 'deferred', '受理回执直接说明它要等本轮结束');
+    assert.deepEqual(await h.runtime.submit(h.identity, queued), r3, '同 requestId 重发回执一致');
+    let snap = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
+    assert.equal(snap.inputs.find(i => i.inputId === r2.inputId).state, 'pending');
+    assert.equal(snap.inputs.find(i => i.inputId === r3.inputId).state, 'deferred');
+    b.release();
+    await h.settle();
+    snap = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
+    assert.equal(snap.turns.length, 2, '排队消息在轮末自动开下一 Turn');
+    assert.equal(snap.turns[0].state, 'completed', '存在排队消息不阻止本轮正常收尾');
+    assert.equal(snap.turns[1].trigger, 'user');
+    const first = snap.steps.filter(step => step.turnId === r1.turnId);
+    assert.deepEqual(first[1].snapshot.inputIds, [r2.inputId], '引导进下一步，排队消息始终不进本轮');
+    assert.ok(!first.some(step => step.snapshot.inputIds.includes(r3.inputId)));
+    const second = snap.steps.filter(step => step.turnId === snap.turns[1].turnId);
+    assert.deepEqual(second[0].snapshot.inputIds, [r3.inputId], '下一 Turn 第一个 Step 采纳排队消息');
+    assert.equal(snap.inputs.find(i => i.inputId === r3.inputId).turnId, snap.turns[1].turnId);
+    assert.equal(snap.inputs.find(i => i.inputId === r3.inputId).state, 'adopted');
+    assert.match(h.gateway.receives.at(-1).input.text, /排队乙/);
+  } finally { await h.close(); }
+});
+
+test('queue：停止后排队消息仍在，并由空闲规则接上下一 Turn', async () => {
+  const b = blockingTool();
+  const h = await harness([
+    { text: '阻塞', toolIntents: [{ callId: 'c1', name: 'block', arguments: {} }] },
+    { text: '排队后的一轮', toolIntents: [] },
+  ], [b.tool]);
+  try {
+    const r1 = await h.runtime.submit(h.identity, input(h.session.sessionId, '第一条'));
+    await waitFor(() => b.started.length === 1);
+    const r2 = await h.runtime.submit(h.identity, { ...input(h.session.sessionId, '停止后的排队'), delivery: 'queue' });
+    await h.runtime.stop(h.identity, h.session.sessionId, r1.turnId, randomUUID());
+    b.release();
+    await h.settle();
+    const snap = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
+    assert.equal(snap.turns[0].state, 'stopped');
+    const next = snap.turns.find(turn => turn.turnId !== r1.turnId);
+    assert.ok(next, '停止后排队消息自动开下一 Turn');
+    assert.equal(next.state, 'completed');
+    assert.equal(snap.inputs.find(i => i.inputId === r2.inputId).state, 'adopted', '停止不清空队列');
+    assert.equal(snap.inputs.find(i => i.inputId === r2.inputId).turnId, next.turnId);
+  } finally { await h.close(); }
+});
+
 test('Stop：停止当前 Turn，未启动工具 not_started，持久取消意图', async () => {
   const b = blockingTool();
   const h = await harness([

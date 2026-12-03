@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { ATTACHMENT_KIND_ICONS, ChatComposerDock, PromptInput, type PromptAttachment, type PromptAttachmentKind, type PromptInputProps, type PromptModelOption } from '@xunjie/ui/chat'
+import { ATTACHMENT_KIND_ICONS, ChatComposerDock, PromptInput, type PromptAttachment, type PromptAttachmentKind, type PromptInputProps, type PromptModelOption, type QueueNoticeProps } from '@xunjie/ui/chat'
 import { fileIconName, type IconName } from '@xunjie/ui/icons'
 import { ContextRing } from '@xunjie/ui/foundation'
 import { resolveModelProfile, type ModelReasoningEffort } from '@xunjie/contracts/model-connections'
@@ -62,13 +62,14 @@ function textChange(previous: string, next: string) {
   }
 }
 
-export function ProductComposerDock({ children, atBottom = true, onBackToBottom = () => {} }: {
-  children: ReactNode; atBottom?: boolean; onBackToBottom?: () => void
+export function ProductComposerDock({ children, atBottom = true, onBackToBottom = () => {}, queue }: {
+  children: ReactNode; atBottom?: boolean; onBackToBottom?: () => void; queue?: QueueNoticeProps
 }) {
   const anchor = useRef<HTMLDivElement>(null)
   return <ChatComposerDock anchorRef={anchor} atBottom={atBottom}
     suggestions={{ items: [], show: false, onPick: () => {} }}
     followUps={{ items: [], show: false, onPick: () => {}, label: '' }}
+    queue={queue}
     onBackToBottom={onBackToBottom} input={children}
     disclaimer="" />
 }

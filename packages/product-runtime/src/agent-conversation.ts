@@ -63,6 +63,9 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
       const editableInput = snapshot.inputs.filter(input => input.state !== 'removed' && !('questionId' in input.input.context)).at(-1)?.inputId;
       for (const input of snapshot.inputs) {
         if (input.state === 'removed') continue;
+        // A deferred input belongs to the Turn that will open next, not to the Turn it was attached to
+        // while running. It surfaces as the queued notice until that Turn adopts it.
+        if (input.state === 'deferred') continue;
         // Answers are already represented by their bound Question record. Showing the synthetic
         // answer input as a chat bubble duplicates the question interaction and cannot be edited.
         if (typeof input.input.context.questionId === 'string') continue;

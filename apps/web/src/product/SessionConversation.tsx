@@ -33,7 +33,9 @@ export function SessionConversation({ controller, readOnly = false, onOpenWorksp
       : !pendingMessages && <p role="status" aria-label="正在读取对话" />}</section>
   const inputs = new Map(conversation.inputs.map(input => [input.inputId, input]))
   const latestInputs = new Map<string, string>()
-  for (const input of conversation.inputs) if (input.state !== 'removed') latestInputs.set(input.turnId, input.inputId)
+  // A deferred input belongs to the Turn that will open next, so it must not become the Turn's
+  // "latest input": that would hide the current Turn's trace while the message waits in the queue.
+  for (const input of conversation.inputs) if (input.state !== 'removed' && input.state !== 'deferred') latestInputs.set(input.turnId, input.inputId)
   const messages = conversation.messages.filter(message => message.role === 'assistant' ||
     !message.inputId || inputs.get(message.inputId)?.state !== 'removed')
   const lastAssistants = new Map<string, string>()
@@ -86,7 +88,7 @@ export function SessionConversation({ controller, readOnly = false, onOpenWorksp
         {message.role === 'user' ? <>
           {input ? <SessionUserMessage input={input} at={message.editedAt ?? message.createdAt} controller={controller} readOnly={readOnly} />
             : <UserMessage text={message.text} at={message.editedAt ?? message.createdAt} busy={busy || readOnly} />}
-          {(!input || latestInputs.get(message.turnId) === input.inputId)
+          {(!input || latestInputs.get(message.turnId) === input.inputId || !latestInputs.has(message.turnId))
             && <SessionTrace controller={controller} runId={message.turnId} inputId={input?.inputId} renderTool={renderTool} />}
         </> : <>{!messages.some(item => item.turnId === message.turnId && item.role === 'user') && messages.find(item => item.turnId === message.turnId && item.role === 'assistant')?.messageId === message.messageId && <SessionTrace controller={controller} runId={message.turnId} renderTool={renderTool} />}<AgentMessage reveal={!initial.current?.messages.has(message.messageId)} message={{ role: 'agent', text: message.text, at: message.createdAt, phase: message.state }} markdownVariant="astryx" showStopActions={false}>{lastAssistant ? cards(message.turnId) : null}{renderReplyTools?.(replyTools.get(message.messageId) ?? [])}{messageCitations.length ? <MessageCitations citations={messageCitations} onOpen={onOpenCitation} /> : null}</AgentMessage></>}
       </div>
@@ -147,7 +149,7 @@ function SessionUserMessage({ input, at, controller, readOnly }: { input: AgentC
 function SessionTrace({ controller, runId, inputId, renderTool }: { controller: AgentSessionController; runId: string; inputId?: string; renderTool?: (tool: AgentConversation['tools'][number]) => ReactNode }) {
   const conversation = controller.conversation!
   const run = conversation.turns.find(run => run.turnId === runId)
-  const lastInput = conversation.inputs.filter(input => input.turnId === runId && input.state !== 'removed').at(-1)
+  const lastInput = conversation.inputs.filter(input => input.turnId === runId && input.state !== 'removed' && input.state !== 'deferred').at(-1)
   const shared = !inputId || lastInput?.inputId === inputId
   const thinking = (conversation.thinking ?? []).filter(item => item.turnId === runId && (shared || !item.inputId || item.inputId === inputId))
     .map(item => ({ ...item, active: item.active && !conversation.messages.some(message =>
