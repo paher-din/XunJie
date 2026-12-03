@@ -95,10 +95,20 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   const project = usePersonalProject(activity, spaceKey, namespace, authorized)
   const course = activity.course
   const courseWorkspace = !!course
-  const [detailsOpen, setDetailsOpen] = useState(courseWorkspace)
-  const [detailsMounted, setDetailsMounted] = useState(courseWorkspace)
+  const requestedRun = requestedExperiment?.requestId, requestedBinding = requestedExperiment?.bindingKey
+  const experimentTool = requestedBinding && requestedRun && /^[0-9a-f-]{36}$/i.test(requestedRun)
+    && course?.components?.some(item => item.key === requestedBinding)
+    ? `component:${requestedBinding}` as const : undefined
+  const [tool, setTool] = useState<ToolKey>(experimentTool ?? 'design')
+  const showsAluPanel = course?.components?.some(({ key, definition: { manifest } }) =>
+    manifest.formatVersion === 3 && manifest.runtime.adapterId === 'icarus-alu' && (tool === 'design' || tool === `component:${key}`))
+  const [courseDetailsOpen, setCourseDetailsOpen] = useState(courseWorkspace)
+  const [boardDetailsOpen, setBoardDetailsOpen] = useState(false)
+  const detailsOpen = showsAluPanel ? boardDetailsOpen : courseDetailsOpen
+  const setDetailsOpen = showsAluPanel ? setBoardDetailsOpen : setCourseDetailsOpen
+  const [detailsMounted, setDetailsMounted] = useState(detailsOpen)
   const hasToggledDetails = useRef(false)
-  useEffect(() => { if (project.project) setDetailsOpen(true) }, [project.project])
+  useEffect(() => { if (project.project) setCourseDetailsOpen(true) }, [project.project])
   useEffect(() => {
     if (detailsOpen) {
       setDetailsMounted(true)
@@ -146,11 +156,6 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     && record.query.statusKnowledge === 'confirmed' && record.query.state === 'succeeded' && !!record.query.output)
   const latestExperimentReference = latestExperiment ? experimentReference(activity, latestExperiment) : null
   const root = useRef<HTMLDivElement>(null)
-  const requestedRun = requestedExperiment?.requestId, requestedBinding = requestedExperiment?.bindingKey
-  const experimentTool = requestedBinding && requestedRun && /^[0-9a-f-]{36}$/i.test(requestedRun)
-    && activity.course?.components?.some(item => item.key === requestedBinding)
-    ? `component:${requestedBinding}` as const : undefined
-  const [tool, setTool] = useState<ToolKey>(experimentTool ?? 'design')
   const resourceTitle = course ? '课程材料' : activity.references.length ? '学习链接' : null
   const [coursePdfOpen, setCoursePdfOpen] = useState(false)
   const [selectedResource, setResourceSection] = useState<'course' | 'pdf' | 'notes'>(resourceTitle ? 'course' : 'pdf')
@@ -180,7 +185,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     setLayoutReady(true)
   }, [namespace, activity.activityId, resourceTitle])
   const showResource = useCallback(() => {
-    if (window.matchMedia('(width < 1024px)').matches) setDetailsOpen(false)
+    if (window.matchMedia('(width < 1024px)').matches) setCourseDetailsOpen(false)
     if (window.matchMedia('(width <= 760px)').matches) references.setOpen(false)
     setTool(PDF_TOOL)
   }, [references.setOpen])

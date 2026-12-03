@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { SelectField } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
 import type { ComponentBinding } from '@xunjie/contracts/components'
-import { ALU_REFLECTION_MEDIA_TYPE, aluCaseFromAction, aluReflectionName, isAluObservationAction, newAluCaseDraft, parseAluReflectionFile,
+import { ALU_REFLECTION_MEDIA_TYPE, aluCaseFromAction, aluReflectionName, isAluObservationAction, parseAluReflectionFile,
   type AluCaseDraft, type AluReflection } from '@xunjie/contracts/alu-learning'
 import { normalizeAluWaveRange, describeAluVcdRange, type AluWaveRange } from '@xunjie/contracts/alu-waveform'
 import type { LearningActivity, WorkFile } from '@xunjie/contracts/learning-data'
@@ -14,8 +14,9 @@ import { useActivitySession } from '../../product/ActivitySession'
 import { stateLabel, type ExecutionRecord } from '../../tool-execution/ledger'
 import type { ResultRecord } from '../../tool-execution/store'
 import { AluWaveform } from './AluWaveform'
-import { comparisonText, editCase, priorCaseSources, readCaseDraft } from './cases'
-import { controlsOf, type AluState } from './state'
+import { comparisonText, editCase, readCaseDraft } from './cases'
+import type { AluBoardMapping } from './mapping'
+import { type AluState } from './state'
 
 type WriteState = (change: (state: AluState) => AluState, quiet?: boolean, additions?: WorkFile[]) => boolean
 type CaseProps = { activity: LearningActivity; binding: ComponentBinding; state: AluState; records: ExecutionRecord[];
@@ -24,58 +25,64 @@ const rangeOf = (typeId: string, target: Record<string, unknown> = {}): Extract<
   ({ kind: 'semantic', formatVersion: 1, typeId, version: 1, target, start: 0, end: 1 })
 const describeInputs = (inputs: unknown) => Object.entries(inputs as Record<string, number>).map(([key, value]) => `${key}=${value}`).join(' ')
 
-export function AluCaseEditor({ activity, binding, state, stateFile, records, enabled, canWrite, canCompare,
-  writeState, onCompare }: CaseProps & { stateFile?: WorkFile; enabled?: ExecutionRecord; canCompare: boolean; onCompare(): void }) {
+export function AluCaseEditor({ activity, binding, state, stateFile, canWrite, canCompare,
+  writeState, onCompare, onReveal }: Omit<CaseProps, 'records'> & { stateFile?: WorkFile; canCompare: boolean; onCompare(): void; onReveal?: () => void }) {
   const references = useWorkspaceReferences()
   const host = useRef<HTMLElement>(null)
   const draft = readCaseDraft(state.caseDraft)
   const select = useSemanticSource({ source: stateFile ? componentSource(activity, binding, stateFile.objectId, stateFile.contentId) : null,
     title: 'ALU 预测用例', content: state, basis: stateFile && questionWorkBasisSchema.parse(stateFile),
-    locate: reference => reference.range.typeId === 'alu-case' && host.current
-      ? focusSource(host.current) : { ok: false, reason: '原用例暂不可定位；引用副本仍保留。' } })
+    locate: reference => {
+      if (reference.range.typeId !== 'alu-case' || !host.current) return { ok: false, reason: '原用例暂不可定位；引用副本仍保留。' }
+      onReveal?.()
+      return focusSource(host.current)
+    } })
   const change = (patch: Partial<AluCaseDraft>) => writeState(previous => editCase(previous, patch))
-  const prior = enabled ? priorCaseSources(records, enabled, controlsOf(state)) : []
   return <section ref={host} tabIndex={-1} className="alu-cases" aria-label="预测用例">
-    <header className="alu-section-head"><h2>预测用例</h2><div className="execution-actions">
-      <button type="button" className="ws-btn ghost" disabled={!canWrite} onClick={() => writeState(previous => ({ ...previous,
-        feedbackPolicy: 'hold', caseRequestId: '', caseDraft: JSON.stringify(newAluCaseDraft(crypto.randomUUID(), crypto.randomUUID())) }))}>新用例</button>
-      {draft && state.feedbackPolicy === 'live' && <button type="button" className="ws-btn ghost" disabled={!canWrite}
-        onClick={() => change({})}>编辑预测</button>}
-      {state.feedbackPolicy === 'hold' && <button type="button" className="ws-btn ghost" disabled={!canWrite}
-        onClick={() => writeState(previous => ({ ...previous, feedbackPolicy: 'live', caseRequestId: '', selectedCase: '',
-          selectedObservation: '', selectedObservationRevision: -1 }))}>恢复自由观察</button>}
-    </div></header>
-    {!draft ? <p className="alu-hint">可先记录一条进位或边界用例，再选一条能区分操作的用例；预测也可留空。</p> : <>
-      <div className="alu-case-fields">
-        <label>用例目的<SelectField label="用例目的" value={draft.purpose} disabled={!canWrite}
-          onChange={purpose => change({ purpose: purpose as AluCaseDraft['purpose'] })}
-          options={[{ value: 'unspecified', label: '自由选择' }, { value: 'boundary', label: '进位 / 边界' },
-            { value: 'operation', label: '操作区别' }, { value: 'custom', label: '其他' }]} /></label>
-        <label>预测 F<input aria-label="预测 F" placeholder="4 位二进制，可留空" value={draft.predictedF} maxLength={32}
-          disabled={!canWrite} onChange={event => change({ predictedF: event.target.value })} /></label>
-        <label>预测 Cout<input aria-label="预测 Cout" placeholder="0 或 1，可留空" value={draft.predictedCout} maxLength={32}
-          disabled={!canWrite} onChange={event => change({ predictedCout: event.target.value })} /></label>
-      </div>
-      <label className="alu-case-reason">选择这组输入的理由<textarea aria-label="选择这组输入的理由" rows={2} value={draft.reason} maxLength={4000}
-        disabled={!canWrite} onChange={event => change({ reason: event.target.value })} /></label>
-      <label className="alu-case-help"><input type="checkbox" checked={draft.helpReported} disabled={!canWrite}
-        onChange={event => change({ helpReported: event.target.checked })} />我已获得帮助或在其他地方看过相关答案</label>
-      {prior.length > 0 && <p className="alu-hint">应用内已有同一作品的{prior.some(source => source.kind === 'work-check') ? '检查或观察' : '相同输入观察'}来源，本次会保留来源，不作为独立预测；无法判断应用外见过的答案。</p>}
-      <div className="execution-actions">
-        <button type="button" className="ws-btn solid" disabled={!canCompare} onClick={onCompare}>运行并比较</button>
-        <button type="button" className="ws-btn ghost" disabled={!canWrite || !stateFile} onClick={event => {
-          const anchor = event.currentTarget
-          select(rangeOf('alu-case'), () => anchor.getBoundingClientRect()); references.ask()
-        }}>用例加入问题</button>
-        <span className="alu-hint">输入使用下方开关；可留空直接观察，草稿随输入保护。</span>
-      </div>
-    </>}
+    <div className="alu-case-fields">
+      <label>预测 F<input aria-label="预测 F" placeholder="4 位二进制，可留空" value={draft?.predictedF ?? ''} maxLength={32}
+        disabled={!canWrite} onChange={event => change({ predictedF: event.target.value })} /></label>
+      <label>预测 Cout<input aria-label="预测 Cout" placeholder="0 或 1，可留空" value={draft?.predictedCout ?? ''} maxLength={32}
+        disabled={!canWrite} onChange={event => change({ predictedCout: event.target.value })} /></label>
+      <label>用例目的<SelectField label="用例目的" popupClassName="alu-select-popup" value={draft?.purpose ?? 'unspecified'} disabled={!canWrite}
+        onChange={purpose => change({ purpose: purpose as AluCaseDraft['purpose'] })}
+        options={[{ value: 'unspecified', label: '自由选择' }, { value: 'boundary', label: '进位 / 边界' },
+          { value: 'operation', label: '操作区别' }, { value: 'custom', label: '其他' }]} /></label>
+    </div>
+    <label className="alu-case-reason">选择这组输入的理由<textarea aria-label="选择这组输入的理由" rows={2} value={draft?.reason ?? ''} maxLength={4000}
+      disabled={!canWrite} onChange={event => change({ reason: event.target.value })} /></label>
+    <label className="alu-case-help"><input type="checkbox" checked={draft?.helpReported ?? false} disabled={!canWrite}
+      onChange={event => change({ helpReported: event.target.checked })} />我已获得帮助或在其他地方看过相关答案</label>
+    <div className="execution-actions">
+      <button type="button" className="ws-btn solid" disabled={!canCompare} onClick={onCompare}>运行并比较</button>
+      <button type="button" className="ws-btn ghost" disabled={!canWrite || !stateFile} onClick={event => {
+        const anchor = event.currentTarget
+        select(rangeOf('alu-case'), () => anchor.getBoundingClientRect()); references.ask()
+      }}>用例加入问题</button>
+    </div>
   </section>
 }
 
-export function AluCaseResults({ activity, binding, state, records, record, locatedRange, suppressed,
-  canWrite, writeState, selectState }: CaseProps & {
-  record?: ExecutionRecord; locatedRange?: ReferenceSnapshot['range']; suppressed: boolean; selectState: WriteState
+export function AluComparisonTable({ record }: { record: ExecutionRecord }) {
+  const capture = record.action.protocolVersion === 3 ? aluCaseFromAction(record.action) : null
+  const output = record.query.statusKnowledge === 'confirmed' && record.query.state === 'succeeded'
+    ? record.query.output?.output as { f?: string; cout?: string } | undefined : undefined
+  return <div className="alu-table-wrap"><table aria-label="预测与实际比较">
+    <thead><tr><th>信号</th><th>预测</th><th>实测</th><th>对照</th></tr></thead>
+    <tbody>{(['F', 'Cout'] as const).map(signal => {
+      const predicted = signal === 'F' ? capture?.draft.predictedF : capture?.draft.predictedCout
+      const actual = signal === 'F' ? output?.f : output?.cout
+      return <tr key={signal}><th scope="row">{signal}</th><td className="alu-comparison-value">{predicted || '未填写'}</td>
+        <td className="alu-comparison-value">{actual || '未取得'}</td>
+        <td>{comparisonText(predicted ?? '', actual, signal === 'F' ? 4 : 1)}</td></tr>
+    })}</tbody>
+  </table></div>
+}
+
+export function AluCaseResults({ activity, binding, mapping, state, records, record, locatedRange, suppressed, observationTarget,
+  canWrite, writeState, selectState, onReveal }: CaseProps & {
+  mapping: AluBoardMapping | null; record?: ExecutionRecord; locatedRange?: ReferenceSnapshot['range']; suppressed: boolean; observationTarget: RefObject<HTMLElement | null>;
+  selectState: WriteState; onReveal?: () => void
 }) {
   const { execution, workspace } = useActivitySession(), references = useWorkspaceReferences()
   const works = useSyncExternalStore(workspace.subscribe, workspace.snapshot)
@@ -132,6 +139,7 @@ export function AluCaseResults({ activity, binding, state, records, record, loca
       return await new Promise<LocateResult>(resolve => {
         pending.current = { requestId: target.requestId, contentId: fresh.query.output!.contentId,
           typeId: normalized.typeId, noteFile, wave, resolve }
+        onReveal?.()
         if (!selectState(previous => ({ ...previous,
           selectedCase: target.action.protocolVersion === 3 && aluCaseFromAction(target.action) ? target.requestId : '',
           selectedObservation: target.requestId, selectedObservationRevision: -1,
@@ -155,7 +163,7 @@ export function AluCaseResults({ activity, binding, state, records, record, loca
     if (loaded.requestId !== request.requestId || loaded.loading) return
     const target = request.typeId === 'alu-waveform' ? host.current?.querySelector<HTMLElement>('.alu-waveform')
       : request.typeId === 'alu-reflection' ? Array.from(host.current?.querySelectorAll<HTMLElement>('[data-note-id]') ?? []).find(item => item.dataset.noteId === request.noteFile?.objectId)
-      : host.current?.querySelector<HTMLElement>('table[aria-label="预测与实际比较"]')
+      : observationTarget.current?.dataset.readoutRequestId === request.requestId ? observationTarget.current : null
     let waveVisible = true
     if (request.wave) {
       try {
@@ -202,6 +210,7 @@ export function AluCaseResults({ activity, binding, state, records, record, loca
   const ownedNotes = notes.filter(item => item.note.activityId === activity.activityId && item.note.bindingKey === binding.key
     && item.note.instanceId === `${activity.activityId}:${binding.key}` && item.note.definitionDigest === binding.definition.digest)
   const selectedNotes = ownedNotes.filter(item => item.note.requestId === record?.requestId)
+  const showReflectionEditor = observation || Boolean(record && state.reflectionDraft)
   const reflectionTarget = records.find(item => item.requestId === state.reflectionFor) ?? (state.reflectionDraft ? undefined : record)
   const reflectionAllowed = !!reflectionTarget && isAluObservationAction(reflectionTarget.action)
   const saveReflection = async () => {
@@ -223,6 +232,9 @@ export function AluCaseResults({ activity, binding, state, records, record, loca
     } catch { toast.error('解释修订仍待本机保护或同步确认，请保留页面核对原记录。') }
     finally { saving.current = false }
   }
+  const initiatorLabel = record?.action.protocolVersion === 3
+    ? { student: '学生发起', agent: 'Agent 验证', 'self-check': '独立自检', 'teacher-preview': '教师预览' }[record.action.execution.initiator.kind]
+    : undefined
   return <section ref={host} className="alu-case-results" aria-label="比较与解释" data-execution-request-id={record?.requestId} tabIndex={-1}>
     {records.filter(item => isAluObservationAction(item.action) && item.query.statusKnowledge === 'confirmed' && item.query.output
       && (!source || item.requestId !== record?.requestId)).map(item => <RetainedSource key={item.requestId}
@@ -233,45 +245,39 @@ export function AluCaseResults({ activity, binding, state, records, record, loca
       return original && <RetainedSource key={item.file.objectId} source={componentSource(activity, binding, item.file.objectId, item.file.contentId)}
         locate={reference => locate(reference, original, item.file)} />
     })}
-    <header className="alu-section-head"><h2>比较与解释</h2>
-      {cases.length > 0 && <label>用例记录<SelectField label="用例记录" value={suppressed ? '' : state.selectedCase}
-        onChange={value => selectState(previous => ({ ...previous, selectedCase: value,
-          selectedObservation: value, selectedObservationRevision: -1 }))}
-        options={[{ value: '', label: '当前观察' }, ...cases.map((item, index) => ({ value: item.requestId,
-          label: `${cases.length - index} · ${new Date(item.createdAt).toLocaleTimeString('zh-CN')} · ${stateLabel(item.query)}` }))]} /></label>}
-    </header>
-    {suppressed ? <p className="alu-hint">候选编辑中，实际值、旧比较和波形暂不展示。</p> : <>
-      {record && <p className="alu-hint">{recordLabel} · {describeInputs(record.action.execution.parameters)}
-        {record.action.protocolVersion === 3 && ` · ${{ student: '学生发起', agent: 'Agent 验证', 'self-check': '独立自检', 'teacher-preview': '教师预览' }[record.action.execution.initiator.kind]}`}</p>}
-      {observation ? <>
-        {(record?.query.statusKnowledge !== 'confirmed' || record.query.state !== 'succeeded') && <p role="status" className="alu-hint">
-          {record?.query.statusKnowledge !== 'confirmed' ? '原执行状态待核实，实际值保持缺项。'
-            : record.query.state === 'failed' || record.query.state === 'cancelled' ? '本次执行未完成，未填造实际值。' : '正在等待原执行结果。'}
-        </p>}
-        <table aria-label="预测与实际比较"><thead><tr><th>信号</th><th>固定预测</th><th>实际观察</th><th>比较依据</th></tr></thead><tbody>
-          <tr><th>F</th><td>{capture?.draft.predictedF || '未填写'}</td><td>{output?.f || '未取得'}</td><td>{comparisonText(capture?.draft.predictedF ?? '', output?.f, 4)}</td></tr>
-          <tr><th>Cout</th><td>{capture?.draft.predictedCout || '未填写'}</td><td>{output?.cout || '未取得'}</td><td>{comparisonText(capture?.draft.predictedCout ?? '', output?.cout, 1)}</td></tr>
-        </tbody></table>
-        <p className="alu-case-original">选择理由：{capture?.draft.reason || '未填写'}</p>
-        {capture ? <p className="alu-hint">{capture.draft.priorSources.length ? `保留 ${capture.draft.priorSources.length} 个已有观察 / 检查来源；不作为独立预测。` : '应用内未保留同一作品 / 输入的已知观察来源。'}
-          {capture.draft.helpReported && ' 学生已报告获得帮助。'} 环境自检用于确认工具链，不证明学生掌握。</p>
-          : <p className="alu-hint">{record?.action.execution.initiator.kind === 'agent'
-            ? '这是 Agent 发起的验证，没有学生预测，也不作为学生独立理解的证据。'
-            : '本次直接观察没有固定预测，缺项保留。'}</p>}
-        {capture && <button type="button" className="ws-btn ghost" disabled={!canWrite} onClick={() => writeState(previous => editCase({ ...previous,
-          ...capture.inputs, inputRevision: previous.inputRevision + 1, selectedObservation: '', selectedObservationRevision: -1,
-          caseDraft: JSON.stringify(capture.draft) }))}>以该用例继续编辑</button>}
-      </> : <p className="alu-hint">运行或比较后，在这里查看实际值与解释。</p>}
-      {record && <>
-        <div className="execution-actions">
+    <header className="alu-result-head">
+      <div className="alu-result-title-row">
+        <h2>比较与解释</h2>
+        {record && !suppressed && <span className="alu-meta-pill">
+          {recordLabel} · {describeInputs(record.action.execution.parameters)}{initiatorLabel ? ` · ${initiatorLabel}` : ''}
+        </span>}
+      </div>
+      <div className="alu-result-tools">
+        {cases.length > 0 && <label className="alu-result-select"><span>用例记录</span><SelectField label="用例记录" popupClassName="alu-select-popup" value={suppressed ? '' : state.selectedCase}
+          onChange={value => selectState(previous => ({ ...previous, selectedCase: value,
+            selectedObservation: value, selectedObservationRevision: -1 }))}
+          options={[{ value: '', label: '当前观察' }, ...cases.map((item, index) => ({ value: item.requestId,
+            label: `${cases.length - index} · ${new Date(item.createdAt).toLocaleTimeString('zh-CN')} · ${stateLabel(item.query)}` }))]} /></label>}
+        {record && !suppressed && <>
           <button type="button" className="ws-btn ghost" disabled={!canWrite || !source} onClick={event => add('alu-observation', event.currentTarget)}>结果加入问题</button>
           <button type="button" className="ws-btn ghost" onClick={() => void execution.query(record.requestId)}>核对原结果</button>
+        </>}
+      </div>
+    </header>
+    {suppressed ? <div className="alu-held-box">预测编辑中，暂不展示实际结果与波形。完成预测后点击「运行并比较」查看真实结果。</div> : <>
+      {observation ? <>
+        {(record?.query.statusKnowledge !== 'confirmed' || record.query.state !== 'succeeded') && <p role="status" className="alu-hint">
+          {record?.query.statusKnowledge !== 'confirmed' ? '结果待核实。'
+            : record.query.state === 'failed' || record.query.state === 'cancelled' ? '本次执行未完成。' : '正在等待执行结果…'}
+        </p>}
+        <div className="alu-case-reason-row">
+          <p className="alu-case-original">选择理由：{capture?.draft.reason || '未填写'}</p>
+          {capture && <button type="button" className="ws-btn ghost" disabled={!canWrite} onClick={() => writeState(previous => editCase({ ...previous,
+            ...capture.inputs, inputRevision: previous.inputRevision + 1, selectedObservation: '', selectedObservationRevision: -1,
+            caseDraft: JSON.stringify(capture.draft) }))}>以该用例继续编辑</button>}
         </div>
-        <details><summary>本次作品与输入</summary><p className="alu-hint">执行标识：{record.requestId}</p>
-          {record.action.execution.basis.works.filter(file => file.kind === 'code').map(file =>
-          <details key={file.contentId}><summary>{file.name} · {file.contentId.slice(0, 8)}</summary><pre>{file.value}</pre></details>)}</details>
-      </>}
-      <AluWaveform vcdText={artifact?.resources?.find(resource => resource.name === 'trace.vcd')?.text ?? null}
+      </> : <p className="alu-hint">运行或比较后，在这里查看实际值与解释。</p>}
+      <AluWaveform key={record?.requestId} mapping={mapping} vcdText={artifact?.resources?.find(resource => resource.name === 'trace.vcd')?.text ?? null}
         selection={selection} onChange={range => selectState(previous => ({ ...previous,
           waveSelection: range && record ? JSON.stringify({ requestId: record.requestId, range }) : '' }), true)}
         onReference={canWrite && source ? (range, anchor) => add('alu-waveform', anchor, range) : undefined}
@@ -279,20 +285,26 @@ export function AluCaseResults({ activity, binding, state, records, record, loca
         loading={loaded.requestId === record?.requestId && loaded.loading} error={loaded.requestId === record?.requestId ? loaded.error : ''}
         incomplete={!!record && (record.query.statusKnowledge !== 'confirmed' || record.query.state !== 'succeeded'
           || output?.observationState !== 'complete' && output?.observationState !== 'complete-with-unknown')} />
-      {selectedNotes.map((item, index) => <Reflection key={item.note.noteId} {...{ activity, binding }} {...item}
-        action={record!.action} onLocate={reference => locate(reference, record!, item.file)} index={index} canWrite={canWrite} onRevise={() => writeState(previous => ({ ...previous,
-          reflectionFor: item.note.requestId, reflectionParent: item.note.noteId, reflectionDraft: item.note.text }))} />)}
+      {(selectedNotes.length > 0 || showReflectionEditor) && <div className={selectedNotes.length > 0 && observation ? 'alu-reflection-grid alu-reflection-grid--split' : 'alu-reflection-grid'}>
+        {selectedNotes.length > 0 && <div className="alu-reflection-list">
+          {selectedNotes.map((item, index) => <Reflection key={item.note.noteId} {...{ activity, binding }} {...item}
+            action={record!.action} onLocate={reference => locate(reference, record!, item.file)} index={index} canWrite={canWrite} onRevise={() => writeState(previous => ({ ...previous,
+              reflectionFor: item.note.requestId, reflectionParent: item.note.noteId, reflectionDraft: item.note.text }))} />)}
+        </div>}
+        {showReflectionEditor && <div className="alu-reflection-editor">
+          {observation && <label className="alu-case-reason">解释、仍未解决的问题或用例能发现的错误
+            <textarea aria-label="实验解释" rows={3} value={state.reflectionDraft} maxLength={8000} disabled={!canWrite}
+              onChange={event => writeState(previous => ({ ...previous, reflectionDraft: event.target.value,
+                reflectionFor: previous.reflectionFor || record!.requestId,
+                reflectionParent: previous.reflectionFor ? previous.reflectionParent : selectedNotes.at(-1)?.note.noteId ?? '' }), true)} />
+          </label>}
+          {state.reflectionDraft && state.reflectionFor && state.reflectionFor !== record?.requestId
+            && <p className="alu-hint">解释草稿仍对应另一条原观察，切换用例不会改挂到新结果。</p>}
+          {state.reflectionDraft && <button type="button" className="ws-btn ghost alu-reflection-save" disabled={!canWrite || !reflectionAllowed}
+            onClick={() => void saveReflection()}>保存解释修订</button>}
+        </div>}
+      </div>}
     </>}
-    {observation && !suppressed && <label className="alu-case-reason">解释、仍未解决的问题或用例能发现的错误
-      <textarea aria-label="实验解释" rows={3} value={state.reflectionDraft} maxLength={8000} disabled={!canWrite}
-        onChange={event => writeState(previous => ({ ...previous, reflectionDraft: event.target.value,
-          reflectionFor: previous.reflectionFor || record!.requestId,
-          reflectionParent: previous.reflectionFor ? previous.reflectionParent : selectedNotes.at(-1)?.note.noteId ?? '' }), true)} />
-    </label>}
-    {state.reflectionDraft && state.reflectionFor && state.reflectionFor !== record?.requestId
-      && <p className="alu-hint">解释草稿仍对应另一条原观察，切换用例不会改挂到新结果。</p>}
-    {state.reflectionDraft && <button type="button" className="ws-btn ghost" disabled={!canWrite || !reflectionAllowed}
-      onClick={() => void saveReflection()}>保存解释修订</button>}
   </section>
 }
 
@@ -319,8 +331,10 @@ function RetainedSource({ source, locate }: Pick<Parameters<typeof useSemanticSo
 }
 
 function focusSource(target: HTMLElement): LocateResult {
-  for (let parent = target.parentElement; parent; parent = parent.parentElement)
+  for (let parent = target.parentElement; parent; parent = parent.parentElement) {
     if (parent instanceof HTMLDetailsElement) parent.open = true
+    if (parent.hidden) parent.hidden = false
+  }
   target.tabIndex = -1
   target.scrollIntoView?.({ block: 'center' })
   target.focus({ preventScroll: true })

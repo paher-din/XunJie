@@ -9,6 +9,8 @@ import type { LearningActivity, WorkFile } from '@xunjie/contracts/learning-data
 import type { ReliableWorkspace } from '../../reliable-workspace'
 import type { LocalAction } from '../../reliable-workspace/action-store'
 import type { ExecutionRecord } from '../../tool-execution/ledger'
+import type { ExecutionVisibility } from '../../tool-execution/retention'
+import type { ResultRecord } from '../../tool-execution/store'
 import { runtimeAction } from '../../tool-execution/runtime-action'
 import type { ComponentResultLocation } from '../../product/RuntimeTool'
 import { useActivitySession } from '../../product/ActivitySession'
@@ -16,6 +18,7 @@ import { AluExperimentTool } from './AluExperimentTool'
 import { defaultAluState, encodeEnabledBasis, type AluState } from './state'
 import { WorkspaceReferencesProvider } from '../../components/workspace/references'
 import { ALU_REFLECTION_MEDIA_TYPE, aluReflectionName, aluCaseFromAction } from '@xunjie/contracts/alu-learning'
+import { artifact as passingCheckArtifact } from './check-report-test-fixture'
 
 vi.mock('../../product/ActivitySession', () => ({ useActivitySession: vi.fn() }))
 vi.mock('../../product/ExecutionPanel', () => ({ ExecutionPanel: () => <p>原执行历史结果</p> }))
@@ -105,15 +108,16 @@ async function experiment(patch: Partial<AluState> = {}, split = false, version 
   checkAction.execution.parameters = {}
   const checkRecord: ExecutionRecord = { ...enabled, requestId: checkRequestId, action: checkAction,
     executionRef: crypto.randomUUID(), query: { state: 'succeeded', statusKnowledge: 'confirmed',
-      output: { output: { f: '1000', cout: '0' } } } } as unknown as ExecutionRecord
+      output: { contentId: crypto.randomUUID(), output: {} } } } as unknown as ExecutionRecord
   let runs = { ready: true, records: checkLocation ? [checkRecord, enabled] : [enabled], error: '' }
   const submitted: AnyExecutionAction[] = []
   let releaseSubmit: (() => void) | undefined
   const submitBarrier = new Promise<void>(resolve => { releaseSubmit = resolve })
   const execution = { snapshot: () => runs, subscribe: (listener: () => void) => { runListeners.add(listener); return () => runListeners.delete(listener) },
     receiver: { identity: { receiverId: 'browser-execution' } }, submit: async (action: AnyExecutionAction) => { submitted.push(action); await submitBarrier },
-    artifact: async () => null, query: vi.fn<(_requestId: string) => Promise<null>>(async () => null),
-    visibility: async (requestId: string) => runs.records.some(record => record.requestId === requestId
+    artifact: vi.fn<(_requestId: string) => Promise<ResultRecord | null>>(async () => null),
+    query: vi.fn<(_requestId: string) => Promise<null>>(async () => null),
+    visibility: vi.fn<(requestId: string) => Promise<ExecutionVisibility | null>>(async requestId => runs.records.some(record => record.requestId === requestId
       && record.action.execution.operation.operationId === 'check-all')
       ? { reveal: true, phase: 'submitted', state: 'succeeded', statusKnowledge: 'confirmed',
         workIds: snapshot.files.map(file => file.contentId).sort() }
@@ -121,7 +125,7 @@ async function experiment(patch: Partial<AluState> = {}, split = false, version 
         record => record.requestId === state.caseRequestId) || state.A !== enabledA
         || snapshot.files[0]?.contentId !== code.contentId,
         phase: state.feedbackPolicy === 'live' ? 'free-observation' : 'pending', state: 'succeeded', statusKnowledge: 'confirmed',
-        workIds: snapshot.files.map(file => file.contentId).sort() }) }
+        workIds: snapshot.files.map(file => file.contentId).sort() })) }
   let actionsState = { ready: true, items: [] as LocalAction[] }
   const actionListeners = new Set<() => void>()
   const actions = { subscribe: (listener: () => void) => { actionListeners.add(listener); return () => actionListeners.delete(listener) }, snapshot: () => actionsState }
@@ -134,7 +138,20 @@ async function experiment(patch: Partial<AluState> = {}, split = false, version 
   await act(async () => { root!.render(<WorkspaceReferencesProvider workspaceKey={key} onSubmit={() => {}}>
     {split && <AluExperimentTool {...props} compact />}<AluExperimentTool {...props} {...(location ? { location } : {})} /></WorkspaceReferencesProvider>) })
   return { submitted, enabled, checkRequestId, writes: () => writes, release: () => releaseSubmit!(), read: () => state,
-    query: execution.query,
+    query: execution.query, readArtifact: execution.artifact, visibility: execution.visibility,
+    seedPassingCheck: () => {
+      const artifact = passingCheckArtifact()
+      execution.artifact.mockImplementation(async requestId => requestId === checkRequestId
+        ? { ...artifact, scope: key, executionRef: checkRecord.executionRef, requestId, mediaType: 'application/json',
+          sha256: 'f'.repeat(64), byteLength: Buffer.byteLength(artifact.text), output: {}, at: Date.now() }
+        : null)
+      runs = { ...runs, records: [checkRecord, ...runs.records] }
+      runListeners.forEach(listener => listener())
+    },
+    refreshRecords: () => {
+      runs = { ...runs, records: structuredClone(runs.records) }
+      runListeners.forEach(listener => listener())
+    },
     setActionPhase: (requestId: string, phase: LocalAction['phase']) => {
       actionsState = { ready: true, items: [{ key: `${key}:${requestId}`, scope: key,
         input: { ...enabled.action, requestId }, phase, cancelRequested: false, error: '' }] }
@@ -205,7 +222,7 @@ describe('ALU view coordination and result ownership', () => {
     const env = await experiment({}, false, 3, true, true)
     const button = (label: string) => [...container.querySelectorAll('button')].find(node => node.textContent === label)!
     expect(container.querySelector('.alu-readout-value')?.textContent).toContain('F=1000')
-    await act(async () => button('新用例').click())
+    await act(async () => button('先做预测').click())
     expect(container.querySelector('.alu-readout-value')?.textContent ?? '').not.toContain('F=1000')
     expect(container.textContent).toContain('原实验状态：已完成')
     expect(container.textContent).toContain('结果当前已隐藏')
@@ -231,11 +248,74 @@ describe('ALU view coordination and result ownership', () => {
     expect(container.querySelector(`[data-check-request-id="${env.checkRequestId}"]`)).not.toBeNull()
     expect(container.textContent).not.toContain('结果当前已隐藏')
   })
+  it('applies successive switch gestures to the latest word even before the board repaints', async () => {
+    const env = await experiment({ A: 0, feedbackPolicy: 'hold' }, false, 3)
+    const rocker = (pin: number) => container.querySelector<HTMLButtonElement>('[data-pin="' + pin + '"] .alu-pin-switch')!
+    const revision = env.read().inputRevision
+    await act(() => { rocker(0).click(); rocker(1).click(); rocker(0).click() })
+    expect(env.read().A).toBe(2)
+    expect(env.read().inputRevision).toBe(revision + 3)
+  })
+
+  it('keeps the switches editable and explains how to observe when the enabled run cannot be found', async () => {
+    const env = await experiment({ feedbackPolicy: 'live' })
+    const basis = { ...JSON.parse(env.read().enabledBasis), requestId: crypto.randomUUID() }
+    env.query.mockResolvedValue(null)
+    await act(async () => env.patch({ enabledBasis: JSON.stringify(basis) }))
+    expect(env.query).toHaveBeenCalledWith(basis.requestId)
+    expect(container.textContent).toContain('未找到上次启用记录。运行并启用作品后可观察输出。')
+    expect(container.querySelector('.alu-board-status')?.textContent).toBe('尚未取得当前输入的观察。')
+    expect(container.querySelector<HTMLButtonElement>('.alu-pin-switch')?.disabled).toBe(false)
+  })
+
+  it('recovers a completed check after its owner receives the result late', async () => {
+    const env = await experiment({ feedbackPolicy: 'live' }, false, 3, false, true)
+    let published = false
+    vi.useFakeTimers()
+    try {
+      env.visibility.mockImplementation(async requestId => published && requestId === env.checkRequestId
+        ? { reveal: true, phase: 'free-observation', state: 'succeeded', statusKnowledge: 'confirmed',
+          workIds: env.files().map(file => file.contentId).sort() } : null)
+      await act(async () => env.seedPassingCheck())
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+      expect(container.textContent).toContain('正在同步本次检查报告')
+      expect(container.textContent).not.toContain('尚未运行全量检查')
+      published = true
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+      expect(container.querySelector('[id$="-tab-check"] .alu-tab-badge')?.textContent).toBe('通过')
+    } finally { vi.useRealTimers() }
+  })
+
+  it('keeps a verified whole-check badge stable across switch changes and a refresh of the same report', async () => {
+    const env = await experiment({}, false, 3, false, true)
+    const visibility = (reveal: boolean): ExecutionVisibility => ({ reveal, phase: 'free-observation', state: 'succeeded',
+      statusKnowledge: 'confirmed', workIds: env.files().map(file => file.contentId).sort() })
+    env.visibility.mockImplementation(async requestId => requestId === env.checkRequestId ? visibility(true) : null)
+    await act(async () => env.seedPassingCheck())
+    const badge = () => container.querySelector('[id$="-tab-check"] .alu-tab-badge')
+    expect(badge()?.textContent).toBe('通过')
+    const originalBadge = badge()
+    let finishVisibility!: () => void
+    const recheck = new Promise<void>(resolve => { finishVisibility = resolve })
+    env.visibility.mockImplementation(async requestId => {
+      await recheck
+      return requestId === env.checkRequestId ? visibility(false) : null
+    })
+    const switchA = container.querySelector<HTMLButtonElement>('button[aria-label*="，SW0，"]')!
+    await act(async () => switchA.click())
+    expect(env.read().A).toBe(1)
+    await act(async () => env.refreshRecords())
+    expect(badge()).toBe(originalBadge)
+    expect(badge()?.textContent).toBe('通过')
+    expect(env.readArtifact.mock.calls.filter(([requestId]) => requestId === env.checkRequestId)).toHaveLength(1)
+    await act(async () => finishVisibility())
+    expect(badge()?.textContent).not.toBe('通过')
+  })
   it('browses an earlier restored case without changing the read-only workspace or executing again', async () => {
     const env = await experiment({}, false, 3)
     const button = (label: string) => [...container.querySelectorAll('button')].find(node => node.textContent === label)!
     for (let index = 0; index < 2; index++) {
-      await act(async () => button('新用例').click())
+      await act(async () => button(index === 0 ? '先做预测' : '新用例').click())
       await compare(button('运行并比较'), env.submitted)
       await act(async () => env.release())
       await act(async () => env.complete())
@@ -254,18 +334,39 @@ describe('ALU view coordination and result ownership', () => {
     expect(JSON.stringify(env.files())).toBe(saved)
     expect(env.read()).toEqual(state)
     expect(env.submitted).toHaveLength(2)
-    expect(button('运行').disabled).toBe(true)
+    expect(button('运行并启用作品').disabled).toBe(true)
   })
   it('keeps resumed free observation when an older compare submission finishes', async () => {
     const env = await experiment({}, false, 3)
     const button = (label: string) => [...container.querySelectorAll('button')].find(node => node.textContent === label)!
-    await act(async () => button('新用例').click())
+    await act(async () => button('先做预测').click())
     await compare(button('运行并比较'), env.submitted)
-    await act(async () => button('恢复自由观察').click())
+    await act(async () => button('自由观察').click())
     expect(env.read().feedbackPolicy).toBe('live')
     await act(async () => env.release())
     expect(env.read().feedbackPolicy).toBe('live')
     expect(env.read().selectedCase).toBe('')
+  })
+
+  it('withholds the reserved-operation answer on the board, compact reader and rules until comparison', async () => {
+    const env = await experiment({ M: 1, S: 1, selectedObservation: 'enabled', selectedObservationRevision: 0 }, true, 3)
+    const button = (label: string) => [...container.querySelectorAll('button')].find(node => node.textContent === label)!
+    await act(async () => button('先做预测').click())
+    await act(async () => button('规则与映射').click())
+    expect(container.querySelector('.alu-board-status')?.textContent).toBe('待比较')
+    expect(container.querySelector('.alu-readout-operation')?.textContent).toContain('保留组合')
+    expect(container.textContent).not.toContain('规则期望 F=0000')
+    expect(container.textContent).not.toContain('0（保留组合）')
+    expect(container.textContent).not.toContain('F=1000')
+    await act(async () => button('规则与映射').click())
+    await compare(button('运行并比较'), env.submitted)
+    await act(async () => env.release())
+    await act(async () => env.complete())
+    expect(container.querySelector('.alu-case-card')?.textContent).toContain('规则期望 F=0000')
+    expect(container.querySelector('table[aria-label="预测与实际比较"]')?.textContent).toContain('1000')
+    await act(async () => button('修改预测').click())
+    expect(container.querySelector('table[aria-label="预测与实际比较"]')).toBeNull()
+    expect(container.textContent).not.toContain('规则期望 F=0000')
   })
 
   it('saves an explanation of a direct observation without asking for another run or inventing a prediction', async () => {
@@ -287,7 +388,7 @@ describe('ALU view coordination and result ownership', () => {
   it('keeps the chosen earlier explanation as the parent after clearing and rewriting its text', async () => {
     const env = await experiment({}, false, 3)
     const button = (label: string) => [...container.querySelectorAll('button')].find(node => node.textContent === label)!
-    await act(async () => button('新用例').click())
+    await act(async () => button('先做预测').click())
     await compare(button('运行并比较'), env.submitted)
     await act(async () => env.release())
     await act(async () => env.complete())
@@ -314,7 +415,7 @@ describe('ALU view coordination and result ownership', () => {
   it('reveals the fixed comparison in hold after its original accepted record arrives', async () => {
     const env = await experiment({}, false, 3)
     const button = (label: string) => [...container.querySelectorAll('button')].find(node => node.textContent === label)!
-    await act(async () => button('新用例').click())
+    await act(async () => button('先做预测').click())
     await compare(button('运行并比较'), env.submitted)
     await act(async () => env.release())
     await act(async () => env.complete())
@@ -327,7 +428,7 @@ describe('ALU view coordination and result ownership', () => {
     const env = await experiment({ selectedObservation: 'enabled', selectedObservationRevision: 0 }, true, 3)
     expect(container.textContent).toContain('F=1000')
     const button = (label: string) => [...container.querySelectorAll('button')].find(node => node.textContent === label)!
-    await act(async () => button('新用例').click())
+    await act(async () => button('先做预测').click())
     expect(container.textContent).not.toContain('F=1000')
     expect(container.textContent).not.toContain('原执行历史结果')
     const reason = container.querySelector<HTMLTextAreaElement>('[aria-label="选择这组输入的理由"]')!
@@ -375,6 +476,9 @@ describe('ALU view coordination and result ownership', () => {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 250)) })
     expect(env.submitted).toHaveLength(1)
     expect(env.submitted[0]!.execution.operation.operationId).toBe('observe-enabled')
+    const runButtons = [...container.querySelectorAll('button')].filter(button => button.textContent === '运行并启用作品')
+    expect(runButtons).toHaveLength(2)
+    expect(runButtons.every(button => button.disabled)).toBe(true)
     expect(env.submitted[0]!.execution.basis).toMatchObject({ enabledBy: { requestId: env.enabled.requestId,
       inputDigest: env.enabled.inputDigest, executionRef: env.enabled.executionRef } })
     await act(async () => env.release())

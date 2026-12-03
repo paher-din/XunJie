@@ -2,8 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { ALU_CONTROL_LIMITS, ALU_CONTROLS, type AluControl } from './state'
 
 const widths: Record<AluControl, number> = { A: 4, B: 4, M: 1, S: 2, Cin: 1 }
-const labels: Record<AluControl, string> = { A: 'A（无符号 4 位）', B: 'B（无符号 4 位）',
-  M: 'M（模式，0/1）', S: 'S（操作选择，0–3）', Cin: 'Cin（进位输入，0/1）' }
+const labels: Record<AluControl, string> = { A: 'A（0–15）', B: 'B（0–15）',
+  M: 'M（0/1）', S: 'S（0–3）', Cin: 'Cin（0/1）' }
 
 /** Numeric editing is a second view of the same input state as the switches, not another draft. */
 export function NumericEditor({ values, disabled, onChange }: {
@@ -38,8 +38,6 @@ export function NumericEditor({ values, disabled, onChange }: {
     onChange(control, value)
   }
   return <section className="alu-numeric" aria-label="ALU 数值输入">
-    <h3>数值编辑</h3>
-    <p className="alu-hint">与开关是同一份输入；非法或未完成的文本留在编辑框，不改变端口值，也不触发仿真。</p>
     <div className="alu-numeric-grid">
       {ALU_CONTROLS.map(control => {
         const error = errors[control]
@@ -53,7 +51,7 @@ export function NumericEditor({ values, disabled, onChange }: {
             onBlur={() => { focused.current = null; if (!error) setDrafts(previous => ({ ...previous, [control]: String(values[control]) })) }}
             onChange={event => edit(control, event.target.value)} />
           <span id={`${id}-${control}-hint`} className="alu-numeric-hint">
-            0–{ALU_CONTROL_LIMITS[control]} · 二进制 {binary}
+            二进制 {binary}
           </span>
           {error && <span id={`${id}-${control}-error`} className="alu-field-error" role="alert">{error}</span>}
         </label>
