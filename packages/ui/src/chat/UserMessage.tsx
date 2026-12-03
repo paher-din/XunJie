@@ -160,8 +160,13 @@ export function UserMessage({
               aria-label="编辑这条消息"
               title={busy ? '正在核对操作' : '编辑'}
               disabled={busy}
-              onClick={async () => {
-                try { await onRequestEdit?.(); changeEdit(text, true) } catch {}
+              onClick={() => {
+                // 没有宿主确认步骤时直接进入编辑：少一次无意义的 microtask，
+                // 编辑框和焦点在同一帧出现，不会出现“点开了但焦点还在按钮上”的空档。
+                if (!onRequestEdit) { changeEdit(text, true); return }
+                void (async () => {
+                  try { await onRequestEdit(); changeEdit(text, true) } catch {}
+                })()
               }}
             >
               <Icon name="pen" size={16} />

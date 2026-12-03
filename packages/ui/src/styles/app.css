@@ -3033,6 +3033,8 @@ h3 {
 .chat-wrap {
   flex: 1;
   overflow-y: auto;
+  /* 消息数量跨过滚动阈值时保留固定滚动条槽，避免滚动条出现的一瞬把整列内容横向挤 10px。 */
+  scrollbar-gutter: stable;
   /* 滚动位置归贴底跟随自己管（useFollowBottom）：默认的 scroll anchoring 会在上方内容
      增减时自作主张补一段 scrollTop，那一下在页面上读不出是浏览器搬的，会被「离底 80px 即
      释放」判成学生上滑——改写消息后重新生成实测就是这样把跟随掐断、正文停在半路（离底 592）。 */
@@ -3097,7 +3099,7 @@ h3 {
    占好位置。图片不显示文件名和类型，发送后不再把气泡或下一条消息推走。 */
 .chat-user-attachments { display:flex; flex-direction:column; align-items:flex-end; gap:8px; max-width:100%; margin:0 0 8px auto; text-align:left; }
 .chat-user-image-grid { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; width:min(520px,100%); }
-.chat-user-file-list { display:flex; flex-direction:column; align-items:stretch; gap:8px; width:fit-content; max-width:min(520px,100%); }
+.chat-user-file-list { display:grid; gap:8px; width:max-content; max-width:min(520px,100%); }
 .chat-image-card { display:grid; box-sizing:border-box; flex:none; width:120px; height:120px; place-items:center; overflow:hidden; border:1px solid var(--line); border-radius:12px; background:var(--raised); color:var(--faint); box-shadow:var(--panel-shadow); text-decoration:none; }
 .chat-image-card img { display:block; width:100%; height:100%; object-fit:cover; }
 .chat-image-card.failed, .chat-image-card.unavailable { background:var(--sunken); }
@@ -3105,15 +3107,24 @@ h3 {
 
 /* 发送接力层：固定副本从输入框连续接到消息里的同一块内容；目标消息在落位前不可见。
    只动 transform / opacity / clip-path，副本脱离消息流，不触发页面重排。 */
-.send-flight-layer { position:fixed; inset:0; z-index:70; overflow:hidden; pointer-events:none; }
+.send-flight-layer { position:fixed; inset:0; z-index:70; overflow:hidden; pointer-events:none; contain:layout paint style; isolation:isolate; }
 .send-flight-item { position:fixed; left:0; top:0; transform-origin:top left; pointer-events:none; }
+.send-flight-preview { position:fixed; left:0; top:0; pointer-events:none; }
+.send-flight-preview > .prompt-tile { width:100%; height:100%; }
+.send-flight-source-text { overflow:hidden; white-space:pre-wrap; overflow-wrap:break-word; }
 .send-flight-text { position:fixed; left:0; top:0; margin:0; padding:0; pointer-events:none; text-align:left; text-rendering:optimizeLegibility; will-change:transform, opacity; }
 .send-flight-item > .bubble { display:block; width:100%; height:100%; max-width:none; margin:0; }
 .send-flight-item .chat-image-card { width:100%; height:100%; }
 .send-flight-item .chat-attachment-card { width:100%; height:100%; min-height:0; }
 .send-flight-item .prompt-tile { animation:none !important; }
 .send-flight-item .pt-dismiss { display:none; }
+/* 文件先以输入瓦片的真实尺寸和外观飞到目标位置，落位后由消息里的文件卡接住。 */
+.send-flight-file-tile { pointer-events:none; }
+.send-flight-file-card { pointer-events:none; }
+.send-flight-file-tile .pt-dismiss { display:none; }
 .chat-message.is-send-flight { visibility:hidden; animation:none; }
+/* 目标消息在接力期间隐藏时，操作行不需要先跑一遍入场；否则落位那一拍只剩它还在渐显。 */
+.chat-message.is-send-flight .turn-actions { animation:none; }
 .chat-image-card:not(.unavailable):hover { border-color:var(--line-strong); }
 .chat-image-card:not(.unavailable):focus-visible { outline:2px solid var(--focus-ring); outline-offset:2px; }
 .chat-attachment-card { display:flex; box-sizing:border-box; align-items:center; width:auto; max-width:100%; min-height:72px; gap:14px; padding:14px 18px 14px 14px; border:1px solid var(--line); border-radius:12px; background:var(--raised); color:var(--ink); box-shadow:var(--panel-shadow); }
@@ -3126,6 +3137,7 @@ h3 {
   animation: none;
   text-align: right;
 }
+.chat-message.user > .bubble { display: inline-block; width: fit-content; }
 .bubble {
   display: inline-block;
   max-width: 85%;
@@ -3430,19 +3442,23 @@ h3 {
 .prompt-input textarea::placeholder {
   color: var(--faint);
 }
-/* 发送接力期间保留输入区高度，只隐掉会被接力层接管的正文和附件，避免输入框收起推动消息落点。 */
-.prompt-input[data-sending] .prompt-editor > textarea,
-.prompt-input[data-sending] .prompt-attachments {
+/* 发送接力期间输入卡本身不消失：外壳、边框和工具栏留在原位，让用户始终看得见输入区。
+   正文和附件在点击发送的同一帧清空，接力层随即接住；输入卡先落成空态，
+   目标消息就不会在飞行途中再被收起的高度推走。 */
+.prompt-input[data-flight] .prompt-editor > textarea,
+.prompt-input[data-flight] .prompt-attachments {
   opacity: 0;
   caret-color: transparent;
 }
 .prompt-input[data-flight] {
-  border-color: transparent;
-  background: transparent;
-  box-shadow: none;
+  /* 只限制交互，不改边框、底色和阴影；输入卡不能在起跳时“闪没”。 */
+  pointer-events: none;
 }
-.prompt-input[data-flight] > * {
-  visibility: hidden;
+/* 发送后附件区随正文一起退场时立即归零：目标消息要按空态输入卡的位置测量，
+   输入区不能拖一段高度过渡，让飞行目标在途中继续上移。 */
+.prompt-input[data-flight] .prompt-attachments,
+.prompt-input[data-flight] .prompt-editor > textarea {
+  transition-duration: 0s;
 }
 .prompt-toolbar {
   display: flex;

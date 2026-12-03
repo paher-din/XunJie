@@ -17,9 +17,17 @@ const legacy = PREP_BUILD || /^#\/(teacher|task|settings|icons|brand|dev)(?:\/|$
 const teacher = new URLSearchParams(location.search).get('teacher') !== null
 const previewFirstRun = import.meta.env.DEV && new URLSearchParams(location.search).get('welcome') === 'preview'
 if (teacher) void startTeacherContext()
-createRoot(document.getElementById('root')!).render(previewFirstRun
-  ? <Suspense fallback={null}><FirstRunPreview /></Suspense>
-  : legacy
-    ? <Suspense fallback={<p>正在打开…</p>}><LegacyApp /></Suspense>
-    : teacher ? <><Suspense fallback={<TeacherEntrySkeleton route={readTeacherEntryRoute()} content={null} />}><TeacherSpace /></Suspense><Toaster /></>
-      : <Suspense fallback={<LearningEntrySkeleton content={null} />}><LearningApp /></Suspense>)
+const acceptance = import.meta.env.DEV && new URLSearchParams(location.search).get('acceptance') === '1'
+async function mount() {
+  if (acceptance) {
+    const { installAcceptanceMode } = await import('./product/acceptance-mode')
+    installAcceptanceMode()
+  }
+  createRoot(document.getElementById('root')!).render(previewFirstRun
+    ? <Suspense fallback={null}><FirstRunPreview /></Suspense>
+    : legacy
+      ? <Suspense fallback={<p>正在打开…</p>}><LegacyApp /></Suspense>
+      : teacher ? <><Suspense fallback={<TeacherEntrySkeleton route={readTeacherEntryRoute()} content={null} />}><TeacherSpace /></Suspense><Toaster /></>
+        : <Suspense fallback={<LearningEntrySkeleton content={null} />}><LearningApp /></Suspense>)
+}
+void mount()

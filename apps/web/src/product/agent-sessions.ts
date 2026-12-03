@@ -52,6 +52,12 @@ export class AgentSessionsClient {
   }
   /** 上传类请求走 XHR，只为了拿到真实的上行字节进度；响应校验与 request 保持一致。 */
   async upload(route: string, body: unknown, onProgress: (percent: number) => void): Promise<unknown> {
+    // 开发验收入口可在页面内接管上传，避免本地模拟附件穿透到真实资料服务。
+    const acceptance = import.meta.env.DEV
+      ? (window as unknown as { __xjAcceptanceUpload?: (route: string, body: unknown,
+        onProgress: (percent: number) => void) => Promise<unknown> }).__xjAcceptanceUpload
+      : undefined
+    if (acceptance) return acceptance(route, body, onProgress)
     return await new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest()
       xhr.open('POST', this.endpoint(route))

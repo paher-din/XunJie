@@ -22,7 +22,7 @@ import { readSessionMaterial, type SessionMaterialUpload } from './session-mater
 import { useSessionAttachments } from './useSessionAttachments'
 import { clearStoredComposerDraft, migrateComposerDraft, useSessionDraft, type TeacherDraftTarget } from './session-drafts'
 import { IMAGE_MODEL_HINT } from '../reliable-workspace/agent-images'
-import { ProductPromptInput, ProductComposerDock, type PromptFiles } from './ProductPromptInput'
+import { ProductPromptInput, ProductComposerDock } from './ProductPromptInput'
 import { sessionComposerActions } from './session-composer'
 import { useSessionDraftSkills, sessionSkillResetKey, consumeSessionSkillSelection } from './session-draft-skills'
 import { sessionSkillStateSchema } from '@xunjie/contracts/agent-skills'
@@ -80,7 +80,6 @@ export interface TeacherAgentSeed {
 
 type PostedMessage = Pick<AgentInput, 'sessionId' | 'requestId' | 'text' | 'context'> & { at: string; first: boolean; inputId?: string; state?: UserMessageSendState }
 type SendFlightState = { requestId: string; source: SendFlightSource }
-type SendFlightDraft = { text: string; files: PromptFiles }
 
 export function ProductAgent({ identity, spaceKey, namespace, sessionId, session: directorySession, acceptedFirstMessage, onSession, onWorkspace, onWorkspaceCreated,
   onSettings, selection, readOnly, viewActive = true, onOpenCourseMaterial, teacher, directoryPending, directoryError, onRetryDirectory, onNewConversation, scrollMemory }: {
@@ -218,7 +217,6 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   ]), [controller.conversation?.messages, controller.conversation?.inputs])
   const [sendFlight, setSendFlight] = useState<SendFlightState | null>(null)
   const [sendFlightInputId, setSendFlightInputId] = useState<string>()
-  const [sendFlightDraft, setSendFlightDraft] = useState<SendFlightDraft>()
   const sendFlightRef = useRef<SendFlightState | null>(null)
   const deferredSettles = useRef(new Map<string, string>())
   const holdSentState = (requestId: string) => {
@@ -246,8 +244,11 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     holdSentState(requestId)
   }
   const settlePosted = (requestId: string, inputId?: string) => {
+    // 回执可能在飞行途中到达。这时只把 inputId 记下来并隐藏真实消息，
+    // 不结算乐观气泡；交接等接力层自己落位后再做。
     if (inputId && sendFlightRef.current?.requestId === requestId) {
       deferredSettles.current.set(requestId, inputId)
+      // 真实消息一旦挂进会话树就先藏起来，不能让乐观气泡和它同时出现。
       setSendFlightInputId(inputId)
       return
     }
@@ -256,7 +257,6 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const startSendFlight = (flight: SendFlightState) => {
     sendFlightRef.current = flight
     setSendFlight(flight)
-    setSendFlightInputId(undefined)
   }
   const clearSendFlight = (requestId: string) => {
     if (sendFlightRef.current?.requestId !== requestId) return
@@ -264,23 +264,22 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     deferredSettles.current.delete(requestId)
     setSendFlight(null)
     setSendFlightInputId(undefined)
-    setSendFlightDraft(undefined)
   }
   const resetSendFlight = () => {
     sendFlightRef.current = null
     deferredSettles.current.clear()
     setSendFlight(null)
     setSendFlightInputId(undefined)
-    setSendFlightDraft(undefined)
   }
   const finishSendFlight = (requestId: string) => {
     if (sendFlightRef.current?.requestId !== requestId) return
     const inputId = deferredSettles.current.get(requestId)
     deferredSettles.current.delete(requestId)
     sendFlightRef.current = null
+    // SendFlight 已经在同一帧把目标节点的 is-send-flight 摘掉并清空副本，
+    // 这里只需撤掉浮层状态。不再改 <html> 的全局 class，也不再多等两帧。
     setSendFlight(null)
     setSendFlightInputId(undefined)
-    setSendFlightDraft(undefined)
     if (inputId) settlePostedNow(requestId, inputId)
   }
   const unconfirmPosted = (requestId: string) => {
@@ -447,11 +446,15 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         const value = outbox.begin(text, inputContext)
         requestId = value.input.requestId
         setPending(value)
-        if (flightSource) { setSendFlightDraft({ text, files: attachments.files }); startSendFlight({ requestId, source: flightSource }) } else resetSendFlight()
+        if (flightSource) { startSendFlight({ requestId, source: flightSource }) } else resetSendFlight()
+        // 首条消息要同时做三件重事：落预览、建会话、切会话树。
+        // 先让预览单独提交并画出一帧，再去建会话；否则三件事挤在点击的同一个任务里，
+        // 用户会看到“点下去先停一下，文字才出现”。预览已经在源位置，这一帧不是空白等待。
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
         await completeStart()
       } else {
         requestId = crypto.randomUUID()
-        if (flightSource) { setSendFlightDraft({ text, files: attachments.files }); startSendFlight({ requestId, source: flightSource }) } else resetSendFlight()
+        if (flightSource) { startSendFlight({ requestId, source: flightSource }) } else resetSendFlight()
         showPosted({ requestId, sessionId, text, context: inputContext })
         if (!teacher) {
           // Student skill selection has a separate receipt. Keep that selection and the draft recoverable until submission.
@@ -602,10 +605,10 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const hideComposerDraft = sending || sendInFlight || waitingForReceipt
   const canSend = composer.ready && !!text.trim() && !busy && !sendInFlight && !waitingForReceipt && writable && canUseModel
     && !picker.blocked && !needsImageModel && !uploadsPending
-  // 接力期间保留输入区的完整占位，只把内容视觉隐藏；否则输入框收起会把目标消息在飞行途中整体推走。
-  const holdFlightDraft = sendInFlight && !!sendFlightDraft
-  const files = holdFlightDraft ? { ...sendFlightDraft.files, busy: false } : hideComposerDraft ? { ...attachments.files, items: [] } : attachments.files
-  const visibleText = holdFlightDraft ? sendFlightDraft.text : hideComposerDraft ? '' : text
+  // 点击发送的同一帧清空草稿，让输入区先落成空态；目标消息随后按最终位置出现，
+  // 不会在飞行途中再被输入卡收起推走。
+  const files = hideComposerDraft ? { ...attachments.files, items: [] } : attachments.files
+  const visibleText = hideComposerDraft ? '' : text
   const hasDraft = !!visibleText.trim() || files.items.length > 0
   const starting = sessionId ? null : pending
   const accepted = sessionId
@@ -625,6 +628,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     ...[...pendingSends.filter(input => !posted.some(item => item.requestId === input.requestId))
       .map(input => ({ ...input, at: undefined, first: false, inputId: undefined, state: undefined })), ...posted]
       .filter(item => item.sessionId === sessionId && !item.first
+      // 真实消息已经被会话投影接住时，乐观气泡才撤；否则继续留着，不能出现空白帧。
       && (sendFlight?.requestId === item.requestId || !item.inputId || !alreadyPresented.has(item.inputId))).map(item =>
       <ConversationUserMessage key={item.requestId} scope={client.scope} text={item.text} at={item.at} {...messageAttachments(item)}
         sendId={item.requestId} sendFlight={sendFlight?.requestId === item.requestId} sendState={item.state} busy />),

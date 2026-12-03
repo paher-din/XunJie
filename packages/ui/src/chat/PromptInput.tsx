@@ -133,6 +133,9 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   const dragDepth = useRef(0)
   const effortCloseTimer = useRef<number | null>(null)
   const removeTimers = useRef<number[]>([])
+  /** 提交期间可能因为按钮 disabled 或读屏/键盘操作把焦点丢给 body；提交结束后接回正文。 */
+  const restoreFocus = useRef(false)
+  const wasSubmitting = useRef(false)
 
   // 收起：标记 closing 并挂 140ms 定时器，播完退场动画再卸载
   const closeEffort = () => {
@@ -337,11 +340,27 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   }
 
   const readyToSend = canSend && !Object.keys(leaving).length
-  const submit = () => { if (readyToSend && !composing.current) void onSend() }
+  const submit = () => {
+    if (!readyToSend || composing.current) return
+    restoreFocus.current = true
+    void onSend()
+  }
   const activeId = attachments.find(a => a.progress !== undefined)?.id ?? null
   const visible = attachments.filter(a => a.progress === undefined || a.id === activeId || leaving[a.id] !== undefined)
   const inFlowCount = visible.filter(a => leaving[a.id] === undefined).length
   useEffect(() => { if (autoFocus) textareaRef.current?.focus({ preventScroll: true }) }, [autoFocus, textareaRef])
+  useEffect(() => {
+    if (submitting) { wasSubmitting.current = true; return }
+    if (!wasSubmitting.current || !restoreFocus.current) return
+    wasSubmitting.current = false
+    restoreFocus.current = false
+    // 只有在焦点仍停在页面空白处时才接回；用户已经主动点了别的控件就不抢。
+    if (document.activeElement && document.activeElement !== document.body) return
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === document.body) textareaRef.current?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [submitting, textareaRef])
   // 发送或宿主移除后丢弃对应退场标记；不持有附件资源或上传状态。
   useEffect(() => {
     setLeaving(previous => {
@@ -653,6 +672,9 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
         </div>
       </div>
       <div className="prompt-editor" ref={editorRef}>
+      {/* 发送/等待回执期间用 readOnly 而不是 disabled：disabled 会让浏览器立刻把焦点
+          丢到 body，发送结束后用户还得重新点一次输入框。readOnly 仍可聚焦、可保留选区，
+          只是暂时不接受输入；提交一结束，焦点已经在正文里，可以直接继续打字。 */}
       <textarea
         ref={textareaRef}
         rows={1}
@@ -664,7 +686,8 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
           // 焦点回到正文（Tab 或点击）时收起加号面板；斜杠面板由正文自己的候选状态控制
           if (additionsView === 'add') additions?.onView(null)
         }}
-        disabled={submitting || textareaProps?.disabled}
+        readOnly={submitting || textareaProps?.readOnly}
+        disabled={textareaProps?.disabled}
         value={text}
         onChange={handleInput}
         onSelect={handleSelect}
@@ -800,6 +823,8 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
               </div>
             )}
           </div>}
+          {/* 鼠标按下发送不抢走正文焦点：否则点击瞬间焦点落到按钮，按钮随后 disabled，
+              浏览器再把焦点丢给 body。键盘回车发送本来就在正文里，readOnly 会保住焦点。 */}
           {busy ? (
             <button
               type="button"
@@ -817,6 +842,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
           ) : (
             <button type="submit" className="prompt-send" data-sending={sending || undefined}
               aria-label={sending ? '正在发送' : sendLabel} title={sending ? '正在发送' : sendLabel}
+              onPointerDown={event => { if (event.pointerType === 'mouse') event.preventDefault() }}
               disabled={!readyToSend}>
               <Icon name="arrow-up" size={20} className="prompt-send-arrow" />
             </button>
