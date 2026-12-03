@@ -460,17 +460,3 @@ export function ProductScene({ id }: { id: SceneId }) {
     <SceneCanvas><SceneBody id={id} /></SceneCanvas>
   </div>
 }
-
-/** The connection page uses the same real page as its first product sheet. */
-export function ProductStack({ role = 'student' }: { role?: 'student' | 'teacher' }) {
-  const id: SceneId = role === 'teacher' ? 'teacher-overview' : 'student-home'
-  return <div className="fr-stack">
-    <span className="fr-sheet fr-sheet--back" aria-hidden="true" />
-    <span className="fr-sheet fr-sheet--mid" aria-hidden="true" />
-    <div className="fr-stack-front">
-      <div className="fr-window fr-scene-window" role="img" aria-label={sceneAlt[id]}>
-        <SceneCanvas><SceneBody id={id} /></SceneCanvas>
-      </div>
-    </div>
-  </div>
-}

@@ -5,7 +5,8 @@ import { Icon } from '@xunjie/ui/icons'
 import { TextInput } from '@xunjie/ui/settings'
 import { setThemePreference, useTheme } from '../lib/theme'
 import type { FirstRunMode, FirstRunRole } from './first-run'
-import { ProductScene, ProductStack, type SceneId } from './scenes'
+import { ProductScene, type SceneId } from './scenes'
+import { BrandField } from './BrandField'
 import './first-run.css'
 
 export interface PendingSchoolView {
@@ -168,16 +169,13 @@ function ConnectView({ role, pending, busy, error, onStartSchool, onCompleteScho
           : <>连接学校后，课程、任务、作品都在这里继续。<br />也可以先不连接，在本机开始学习。</>}</p>
       </div>
       <div className="fr-plate-visual">
-        <ProductStack role={role} />
-        <p className="fr-plate-caption"><span className="fr-caption-dot" />你的学习空间，从第一门课开始。</p>
+        <BrandField role={role} />
       </div>
     </section>
+    <div className="fr-form-brand"><XunjieLogo format="horizontal" label="循阶" /></div>
     <section className="fr-form" aria-labelledby="fr-form-title">
       <div className="fr-form-head">
         <h2 id="fr-form-title">{teacher ? '连接学校，进入教学空间' : '连接你的学校'}</h2>
-        <p>{pending ? '学校登录在浏览器中完成；回到这里后继续。' : teacher
-          ? '用学校入口登录。教师账号进入教学空间，学生课程仍留在本机。'
-          : '用学校入口登录。课程与提交跟随账号，其余留在本机。'}</p>
       </div>
       {pending ? <div className="fr-pending">
         <div className={`fr-status fr-status--${status}`} role="status" aria-live="polite">
@@ -203,11 +201,9 @@ function ConnectView({ role, pending, busy, error, onStartSchool, onCompleteScho
           <label htmlFor="fr-school-endpoint">学校入口</label>
           <TextInput id="fr-school-endpoint" className="fr-input" type="url" inputMode="url" autoComplete="url"
             placeholder="https://school.example.edu" value={endpoint} disabled={busy}
-            aria-invalid={!!message || undefined} aria-describedby={describedBy}
+            aria-invalid={!!message || undefined} aria-describedby={message ? describedBy : undefined}
             onChange={event => { setEndpoint(event.target.value); if (formError) setFormError(null) }} />
-          <span id={describedBy} className={message ? 'fr-error' : 'fr-hint'} role={message ? 'alert' : undefined}>
-            {message ?? '学校提供的登录地址，例如教务或课程平台首页。'}
-          </span>
+          {message && <span id={describedBy} className="fr-error" role="alert">{message}</span>}
           <Button className="fr-action fr-action--primary" type="submit" busy={busy} disabled={busy}>
             连接学校<Icon name="arrow-right" size={15} />
           </Button>
@@ -219,10 +215,10 @@ function ConnectView({ role, pending, busy, error, onStartSchool, onCompleteScho
             先在本机学习<Icon name="arrow-right" size={15} />
           </Button>
         </>}
-        <p className="fr-footnote">{teacher
-          ? '教师账号连接后自动进入教学空间。'
-          : '之后可在设置中连接学校。教师账号连接后自动进入教学空间。'}</p>
       </>}
+      <p className="fr-footnote">{teacher
+        ? '教师账号连接后自动进入教学空间。'
+        : '之后可在设置中连接学校。'}</p>
     </section>
   </div>
 }
@@ -320,13 +316,13 @@ export function FirstRunFlow({ stage, role, mode, busy, error, pending, onStartS
   const onboarding = stage === 'onboarding'
   useEffect(() => { setStep(initialStep) }, [role, initialStep])
   return <main className="first-run" data-stage={stage} data-role={role} data-mode={mode}>
-    <header className="fr-top">
+    {onboarding && <header className="fr-top">
       <XunjieLogo format="horizontal" className="fr-brand" label="循阶" />
       <div className="fr-top-actions">
-        {onboarding && <button type="button" className="fr-skip" onClick={() => onSkip?.()}>跳过引导</button>}
+        <button type="button" className="fr-skip" onClick={() => onSkip?.()}>跳过引导</button>
         <ThemeButton />
       </div>
-    </header>
+    </header>}
     <div className="fr-body" key={stage + role}>
       {onboarding
         ? <TourView role={role} mode={mode} step={step} setStep={setStep} onDone={onDone} onStepChange={onStepChange} />
@@ -334,9 +330,9 @@ export function FirstRunFlow({ stage, role, mode, busy, error, pending, onStartS
           onStartSchool={onStartSchool} onCompleteSchool={onCompleteSchool} onReopenSchool={onReopenSchool}
           onRetrySchool={onRetrySchool} onCancelPending={onCancelPending} onSkipSchool={onSkipSchool} />}
     </div>
-    <footer className="fr-foot">
-      <span>{onboarding ? '跳过引导后，可在设置中重新打开。' : '本机优先 · 数据保存在这台设备'}</span>
-      <span>{onboarding ? '← → 切换步骤' : role === 'teacher' ? '教师入口' : '高校课程项目学习空间'}</span>
-    </footer>
+    {onboarding && <footer className="fr-foot">
+      <span>跳过引导后，可在设置中重新打开。</span>
+      <span>← → 切换步骤</span>
+    </footer>}
   </main>
 }
