@@ -15,7 +15,7 @@ test('learning billing requires final complete counters and preserves real zero 
 test('learning reservations include Unicode request bytes and finite versioned production policy', () => {
   assert.ok(learningReservationUnits({ input: '学习' }, 100) > 4106);
   assert.ok(learningReservationUnits({ input: '学习' }, 100) > learningReservationUnits({ input: 'ab' }, 100));
-  assert.equal(learningAdmissionPolicySchema.parse(defaultLearningAdmissionPolicy).maxPrincipalPhysical, 1);
+  assert.equal(learningAdmissionPolicySchema.parse(defaultLearningAdmissionPolicy).maxPrincipalPhysical, 4);
   assert.equal(learningAdmissionPolicySchema.safeParse({ ...defaultLearningAdmissionPolicy, feeBudgetTokens: Infinity }).success, false);
   assert.equal(learningAdmissionPolicySchema.safeParse({ ...defaultLearningAdmissionPolicy, version: '' }).success, false);
 });

@@ -142,3 +142,46 @@ it('splits course-general material from task material and tints only the task on
   await click('全部')
   expect(host.querySelectorAll('.t-library-row').length).toBe(2)
 })
+
+it('opens text and link rows in the A dialog without reading a blob', async () => {
+  const courseId = '00000000-0000-4000-8000-000000000044'
+  const taskId = '00000000-0000-4000-8000-000000000144'
+  const stamp = '2026-11-20T00:00:00.000Z'
+  const items = [
+    {
+      itemId: '00000000-0000-4000-8000-000000000304', courseId, taskId: null, taskIds: [], taskTitles: [],
+      title: '课堂记录', version: 1, kind: 'text', mediaType: 'text/plain', byteLength: 12,
+      text: '第一行\n第二行', source: 'manual', editable: true, groupKey: 'manual-304', createdAt: stamp, updatedAt: stamp,
+    },
+    {
+      itemId: '00000000-0000-4000-8000-000000000305', courseId, taskId: null, taskIds: [], taskTitles: [],
+      title: '参考链接', version: 1, kind: 'link', mediaType: 'text/uri-list', byteLength: 31,
+      url: 'https://example.org/xunjie', source: 'manual', editable: true, groupKey: 'manual-305', createdAt: stamp, updatedAt: stamp,
+    },
+  ]
+  const fetchMock = vi.fn(async () => reply({ items, tasks: [] }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  await act(async () => {
+    root.render(<LibraryPane course={courseOf(courseId, taskId)} subject={subject} revision={0} readOnly={false} />)
+    await settle(); await settle()
+  })
+  const click = async (label: string) => {
+    const button = host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
+    await act(async () => { button.click(); await settle() })
+  }
+
+  await click('查看资料：课堂记录')
+  expect(document.querySelector('.t-peek-text')?.textContent).toBe('第一行\n第二行')
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+
+  await click('查看资料：参考链接')
+  const open = document.querySelector<HTMLAnchorElement>('.t-peek-link-open')
+  expect(open?.getAttribute('href')).toBe('https://example.org/xunjie')
+  expect(open?.getAttribute('target')).toBe('_blank')
+  expect(document.querySelector('.t-library-preview iframe')).toBeNull()
+  expect(document.querySelector('.t-peek-link-host')?.textContent).toBe('example.org')
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})

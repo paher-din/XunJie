@@ -100,7 +100,7 @@ class EntryParser(HTMLParser):
     def handle_starttag(self, tag, attributes):
         values = dict(attributes)
         if tag == 'script' and values.get('type') == 'module' and values.get('src'):
-            self.entries.append(values['src'])
+            self.entries.append({'src': values['src'], 'async': 'async' in values})
 
 
 class ArtifactDeployment:
@@ -503,8 +503,16 @@ class ArtifactDeployment:
         parser = EntryParser()
         content = index.read_bytes()
         parser.feed(content.decode('utf-8'))
-        require(len(parser.entries) == 1, 'SINGLE_BUILT_ENTRY_REQUIRED')
-        entry = urlsplit(parser.entries[0])
+        entries = [item for item in parser.entries if not item['async']]
+        require(len(entries) == 1, 'SINGLE_BUILT_ENTRY_REQUIRED')
+        for item in parser.entries:
+            path = urlsplit(item['src'])
+            require(not path.scheme and not path.netloc and not path.query and not path.fragment
+                    and path.path.startswith('/assets/') and path.path.endswith('.js')
+                    and '..' not in PurePosixPath(path.path).parts, 'LOCAL_BUILT_ENTRY_REQUIRED')
+            javascript = dist / path.path.lstrip('/')
+            require(javascript.is_file() and not javascript.is_symlink(), 'BUILT_JAVASCRIPT_REQUIRED')
+        entry = urlsplit(entries[0]['src'])
         require(not entry.scheme and not entry.netloc and not entry.query and not entry.fragment
                 and entry.path.startswith('/assets/') and entry.path.endswith('.js')
                 and '..' not in PurePosixPath(entry.path).parts, 'LOCAL_BUILT_ENTRY_REQUIRED')

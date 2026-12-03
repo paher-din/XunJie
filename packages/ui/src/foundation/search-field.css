@@ -1,0 +1,63 @@
+/* 列表工具栏搜索框：教师资料库、任务设计与学生课程任务共用。 */
+.ui-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 224px;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--muted);
+  cursor: text;
+  transition:
+    border-color 150ms var(--ease-s),
+    box-shadow 150ms var(--ease-s),
+    color 150ms var(--ease-s);
+}
+.ui-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--focus-glow);
+  color: var(--accent-deep);
+}
+.ui-search > svg {
+  flex: none;
+}
+.ui-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  caret-color: var(--accent);
+}
+/* 焦点反馈落在整张搜索框（:focus-within 的描边与柔光）；内部输入框不再叠一圈全局焦点环。 */
+.ui-search input:focus,
+.ui-search input:focus-visible {
+  outline: none;
+}
+.ui-search input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+.ui-search button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.ui-search button:hover {
+  background: var(--hover-bg);
+  color: var(--ink);
+}
+.ui-search button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}

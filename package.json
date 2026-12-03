@@ -17,6 +17,7 @@
     "test:external:tools": "node scripts/test.mjs tools --external",
     "test:product-runtime:native": "node scripts/build.mjs product-runtime:test && node scripts/test.mjs product-runtime --external",
     "package:product": "node scripts/package-product.mjs",
+    "package:desktop": "node scripts/package-desktop.mjs",
     "test:tools": "node scripts/test.mjs tools",
     "test:e2e": "npm run test:e2e -w @xunjie/web",
     "verify": "node apps/server/tools/check-runtime.mjs && node scripts/verify.mjs",
@@ -31,6 +32,7 @@
     "probe:native-product": "node scripts/probe-native-macos-product.mjs"
   },
   "devDependencies": {
+    "electron-builder": "26.18.0",
     "entities": "9.0.0",
     "esbuild": "0.28.2",
     "marked": "18.1.0",

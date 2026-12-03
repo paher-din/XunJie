@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { teachingSkillLoadedSchema } from '@xunjie/contracts/agent-skills';
+import { pluginReferencesSchema } from '@xunjie/contracts/agent-plugins';
 import { agentConversationSchema, type AgentConversation, type AgentSessionPort } from '@xunjie/contracts/agent-service';
 import { agentCitationSchema, parseCitationText } from '@xunjie/contracts/agent-citations';
 import { operationId } from '@xunjie/storage/identity';
@@ -82,6 +83,9 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
       let contextUsage: AgentConversation['contextUsage'] = archive?.contextUsage;
       for (const input of snapshot.inputs) {
         if (input.state === 'removed') continue;
+        // A deferred input belongs to the Turn that will open next, not to the Turn it was attached to
+        // while running. It surfaces as the queued notice until that Turn adopts it.
+        if (input.state === 'deferred') continue;
         // Answers are already represented by their bound Question record. Showing the synthetic
         // answer input as a chat bubble duplicates the question interaction and cannot be edited.
         if (typeof input.input.context.questionId === 'string') continue;
@@ -252,9 +256,11 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         inputs: [...archive?.inputs ?? [], ...snapshot.inputs.map(input => {
           const images = input.state === 'removed' ? [] : inputImages(input.input.context);
           const attachmentNames = input.state === 'removed' ? [] : sessionMessageAttachmentNames(input.input.context, sessionId);
+          const pluginRefs = input.state === 'removed' ? [] : pluginReferencesSchema.safeParse(input.input.context.pluginRefs).data ?? [];
           return { inputId: input.inputId, turnId: input.turnId, version: input.version, state: input.state,
             text: input.input.text, createdAt: input.createdAt, canEdit: input.inputId === editableInput,
-            ...(images.length ? { images } : {}), ...(attachmentNames.length ? { attachmentNames } : {}) };
+            ...(images.length ? { images } : {}), ...(attachmentNames.length ? { attachmentNames } : {}),
+            ...(pluginRefs.length ? { pluginRefs } : {}) };
         })],
         questions: snapshot.questions.filter(question => !retired.has(question.turnId)), tools, workspaces,
         thinking: [...thinking.values()], ...(projectedCitations.length ? { citations: projectedCitations } : {}),

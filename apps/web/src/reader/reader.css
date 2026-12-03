@@ -1,0 +1,4 @@
+html, body, #root { margin: 0; background: transparent; }
+body { font: 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif; }
+.reader-toolbar { height: 51px; display: flex; align-items: center; justify-content: flex-end; padding: 0 16px; background: var(--paper); border-bottom: 1px solid var(--line); }
+.reader-error { margin-right: 12px; color: var(--danger-deep); }

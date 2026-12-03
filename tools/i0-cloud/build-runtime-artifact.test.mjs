@@ -16,9 +16,11 @@ function sourceFixture(root) {
   const dist = join(root, 'apps/web/dist');
   mkdirSync(join(dist, 'assets'), { recursive: true });
   writeFileSync(join(dist, 'index.html'),
-    '<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>循阶</title></head>'
+    '<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>循阶</title>'
+    + '<script type="module" async src="/assets/preload-test.js"></script></head>'
     + '<body><div id="root"></div><script type="module" crossorigin src="/assets/index-test.js"></script></body></html>');
   writeFileSync(join(dist, 'assets', 'index-test.js'), 'export const value = ' + 'y'.repeat(512) + ';');
+  writeFileSync(join(dist, 'assets', 'preload-test.js'), 'export const preload = true;');
   writeFileSync(join(dist, 'assets', 'site.css'), '.rule { color: black; }\n'.repeat(16));
   writeFileSync(join(dist, 'assets', 'board.png'), Buffer.alloc(2048, 3));
   const teaching = join(root, 'apps/server');
@@ -167,6 +169,9 @@ test('runtime artifact rejects unsupported symlinks, wrong inputs and platform m
     const entry = readFileSync(join(dist, 'index.html'), 'utf8');
     writeFileSync(join(dist, 'index.html'), entry.replace('/assets/index-test.js', 'https://cdn.example/app.js'));
     assert.throws(() => buildRuntimeArtifact({ source: root, output, commit: COMMIT, gitTree: TREE }), /SINGLE_BUILT_ENTRY_REQUIRED|LOCAL_BUILT_ENTRY_REQUIRED/);
+    writeFileSync(join(dist, 'index.html'), entry.replace('</head>',
+      '<script type="module" async src="https://cdn.example/preload.js"></script></head>'));
+    assert.throws(() => buildRuntimeArtifact({ source: root, output, commit: COMMIT, gitTree: TREE }), /LOCAL_BUILT_ENTRY_REQUIRED/);
     writeFileSync(join(dist, 'index.html'), entry);
 
     rmSync(join(root, 'apps/server/dist'), { recursive: true });

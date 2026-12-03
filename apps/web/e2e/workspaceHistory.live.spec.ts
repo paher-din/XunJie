@@ -64,6 +64,9 @@ test('a real home Agent chooses its own tool and quotes the original student mes
       path: '/chat/completions', dialect: 'standard', parameterMode: 'plain', enabled: true, contextWindow: 4096,
       maxOutputTokens: 384, credential: { action: 'replace', value: token } })
     await api('models/selection', { requestId: randomUUID(), expectedVersion: 0, source: { kind: 'personal', connectionId: chatId, owner: 'self' } })
+    await page.goto(endpoint)
+    await page.getByRole('button', { name: '先在本机学习' }).click()
+    await page.getByRole('button', { name: '跳过引导' }).click()
 
     async function completed(sessionId: string, turnId: string): Promise<AgentConversation> {
       let state: string

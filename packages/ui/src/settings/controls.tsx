@@ -2,13 +2,14 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from '../icons'
 
-/** 设置区块：标题 + 可选说明 + 内容。 */
-export function Section({ title, desc, children }: { title: string; desc?: string; children: ReactNode }) {
+/** 设置区块：标题 + 可选说明 + 内容；status 固定在标题行右侧，不占用内容高度。 */
+export function Section({ title, desc, status, children }: { title: string; desc?: string; status?: ReactNode; children: ReactNode }) {
   return (
     <section className="st-section">
       <header className="st-section-head">
         <h2 className="st-section-title">{title}</h2>
         {desc && <p className="st-section-desc">{desc}</p>}
+        {status && <div className="st-section-status">{status}</div>}
       </header>
       {children}
     </section>
@@ -181,7 +182,9 @@ export function Field({
     <div className={'st-field' + (error ? ' invalid' : '')}>
       <span className="st-field-label">{label}{tip && <HelpTip tip={tip} />}</span>
       {children}
-      {error && <span id={errorId} className="st-field-error" role="alert">{error}</span>}
+      <span className="st-field-msg">
+        {error && <span id={errorId} className="st-field-error" role="alert">{error}</span>}
+      </span>
     </div>
   )
 }

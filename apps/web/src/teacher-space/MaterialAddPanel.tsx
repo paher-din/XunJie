@@ -11,14 +11,18 @@ import { peekLibraryList, readLibraryList } from './library-cache'
 type MaterialKind = 'text' | 'link' | 'reference'
 type FieldKey = 'title' | 'text' | 'url' | 'material'
 type FieldErrors = Partial<Record<FieldKey, string>>
-type Progress = { name: string; mediaType: string; offset: number; size: number }
+/** 一行文件自己的上传状态：进度条跟着行走，不跟提交走。 */
+type Transfer = { state: 'uploading' | 'ready' | 'failed'; offset: number; size: number; error?: string }
 export type StagedMaterial = {
   key: string
   input: { upload: DraftUpload } | { material: PublicMaterial }
   source?: TeacherLibraryItem
   confirmDuplicate?: boolean
+  transfer?: Transfer
 }
 const fieldOrder: FieldKey[] = ['title', 'text', 'url', 'material']
+const uploadFailure = (reason: unknown) => (reason as { code?: string })?.code
+  ? libraryError(reason) : '上传没有完成，请检查连接后重试。'
 const allKinds: { value: MaterialKind; label: string; icon: IconName }[] = [
   { value: 'text', label: '文本', icon: 'material-text' },
   { value: 'link', label: '链接', icon: 'link' },
@@ -66,12 +70,14 @@ type Props = {
   library: TeacherLibraryClient; targetTaskId?: string; existing?: PublicMaterial[]
   destination?: (locked: boolean) => ReactNode
   onBusy?: (value: boolean) => void
+  /** 文件一进待添加就调用；返回这行之后提交时要用的输入（草稿给已传完的材料，资料库给已传完分片的会话）。 */
+  onUpload: (input: { upload: DraftUpload }, report: (offset: number) => void) => Promise<StagedMaterial['input']>
   onCommit: (item: StagedMaterial, progress: (offset: number) => void) => Promise<TeacherLibraryItem | null>
   onClose: () => void
 }
 
 export function MaterialAddPanel({ id: draftId, title: heading, disabled, initialFiles, library, targetTaskId,
-  existing = [], destination, onBusy, onCommit, onClose }: Props) {
+  existing = [], destination, onBusy, onUpload, onCommit, onClose }: Props) {
   const kinds = targetTaskId ? allKinds : allKinds.slice(0, 2)
   const [kind, setKind] = useState<MaterialKind>('text')
   const [title, setTitle] = useState('')
@@ -86,7 +92,6 @@ export function MaterialAddPanel({ id: draftId, title: heading, disabled, initia
   const [errors, setErrors] = useState<FieldErrors>({})
   const [working, setWorking] = useState(false)
   const lock = useRef(false)
-  const [progress, setProgress] = useState<Progress | null>(null)
   const [uploadError, setUploadError] = useState('')
   const [uploadNotice, setUploadNotice] = useState('')
   const [staged, setStaged] = useState<StagedMaterial[]>([])
@@ -101,7 +106,9 @@ export function MaterialAddPanel({ id: draftId, title: heading, disabled, initia
   const kindButtons = useRef<(HTMLButtonElement | null)[]>([])
   const [panelHeight, setPanelHeight] = useState<number>()
   const busy = disabled || working
-  const percent = progress?.size ? Math.min(100, Math.round(progress.offset / progress.size * 100)) : 0
+  const transferring = staged.some(entry => entry.transfer?.state === 'uploading')
+  const transferFailed = staged.some(entry => entry.transfer?.state === 'failed')
+  const destinationLocked = busy || started || staged.some(entry => !!entry.transfer)
   const kindIndex = kinds.findIndex(entry => entry.value === kind)
   const trayOpen = staged.length > 0 || !!uploadError
   useEffect(() => {
@@ -128,12 +135,36 @@ export function MaterialAddPanel({ id: draftId, title: heading, disabled, initia
   })
   const uniqueItems = [...new Map(available.map(item => [item.groupKey, item])).values()]
   const setBusy = (value: boolean) => { lock.current = value; setWorking(value); onBusy?.(value) }
+  const patchTransfer = (key: string, patch: Partial<Transfer>) => setStaged(current => current.map(entry =>
+    entry.key === key && entry.transfer ? { ...entry, transfer: { ...entry.transfer, ...patch } } : entry))
+  /** 一行文件从加入待添加起就自己开始传；传完后这行的第二行从进度条换成大小。 */
+  const uploadRow = async (key: string, upload: DraftUpload) => {
+    try {
+      const input = await onUpload({ upload }, offset => patchTransfer(key, { offset }))
+      setStaged(current => current.map(entry => entry.key === key
+        ? { ...entry, input, transfer: { state: 'ready', offset: upload.file.size, size: upload.file.size } }
+        : entry))
+    } catch (reason) {
+      patchTransfer(key, { state: 'failed', offset: upload.offset, error: uploadFailure(reason) })
+    }
+  }
+  const retryUpload = (key: string) => {
+    const entry = staged.find(row => row.key === key)
+    if (!entry?.transfer || lock.current || !('upload' in entry.input)) return
+    setStaged(current => current.map(row => row.key === key && row.transfer
+      ? { ...row, transfer: { state: 'uploading', offset: row.transfer.offset, size: row.transfer.size } }
+      : row))
+    void uploadRow(key, entry.input.upload)
+  }
   const addFiles = (files: File[]) => {
     if (lock.current || disabled) return
     const accepted = files.filter(file => file.size > 0 && file.size <= teacherMaterialFileLimit)
     setUploadNotice(files.filter(file => !accepted.includes(file)).map(file =>
       file.name + (file.size ? ' 超过 50 MB' : ' 是空文件')).join('，'))
-    setStaged(current => [...current, ...accepted.map(file => ({ key: crypto.randomUUID(), input: { upload: draftUpload(file) } }))])
+    const rows = accepted.map(file => ({ key: crypto.randomUUID(), input: { upload: draftUpload(file) },
+      transfer: { state: 'uploading' as const, offset: 0, size: file.size } }))
+    setStaged(current => [...current, ...rows])
+    for (const row of rows) void uploadRow(row.key, row.input.upload)
   }
   const firstFiles = useRef(initialFiles)
   useEffect(() => {
@@ -192,33 +223,33 @@ export function MaterialAddPanel({ id: draftId, title: heading, disabled, initia
 
   const commitAll = async (queue = staged) => {
     if (!queue.length || busy || lock.current) return
+    // 还没传完的行不能被当成可提交项；传失败的行先重试或移除。
+    if (queue.some(entry => entry.transfer && entry.transfer.state !== 'ready')) return
     setBusy(true); setStarted(true); setUploadError('')
     try {
       for (const entry of queue) {
-        if ('upload' in entry.input) {
-          const { file, offset } = entry.input.upload
-          setProgress({ name: file.name, mediaType: file.type, offset, size: file.size })
-        }
-        const repeated = await onCommit(entry, offset => setProgress(current => current && { ...current, offset }))
+        const repeated = await onCommit(entry, offset => patchTransfer(entry.key, { offset, state: 'uploading' }))
         if (repeated) {
-          // A duplicate response ends this upload at the final byte. If the teacher
-          // cancels the confirmation, the staged entry must be able to start again.
+          // 重复响应会结束这次分片会话。这一行回到未上传，确认后从头再传。
           setStaged(current => current.map(row => row.key === entry.key && 'upload' in row.input
-            ? { ...row, input: { upload: draftUpload(row.input.upload.file) } }
+            ? { ...row, input: { upload: draftUpload(row.input.upload.file) },
+                transfer: { state: 'ready', offset: 0, size: row.input.upload.file.size } }
             : row))
           setDuplicate({ key: entry.key, title: repeated.title })
           return
         }
-        setStaged(current => current.filter(row => row.key !== entry.key)); setProgress(null)
+        setStaged(current => current.filter(row => row.key !== entry.key))
       }
       onClose()
     } catch (reason) { setUploadError(libraryError(reason)) }
-    finally { setBusy(false); setProgress(null) }
+    finally { setBusy(false) }
   }
   const confirmDuplicate = () => {
     const queue = staged.map(entry => entry.key === duplicate?.key
       ? { ...entry, confirmDuplicate: true, key: crypto.randomUUID(),
-        input: 'upload' in entry.input ? { upload: draftUpload(entry.input.upload.file) } : entry.input } : entry)
+        input: 'upload' in entry.input ? { upload: draftUpload(entry.input.upload.file) } : entry.input,
+        transfer: 'upload' in entry.input
+          ? { state: 'ready' as const, offset: 0, size: entry.input.upload.file.size } : entry.transfer } : entry)
     setDuplicate(null); setStaged(queue); void commitAll(queue)
   }
   const removeStaged = (key: string) => setStaged(current => current.filter(entry => entry.key !== key))
@@ -233,20 +264,6 @@ export function MaterialAddPanel({ id: draftId, title: heading, disabled, initia
     setKind(kinds[next]!.value); setErrors({})
     kindButtons.current[next]?.focus()
   }
-
-  const progressRow = (rowClass: string, glyphSize: number) => progress && <li className={`${rowClass} t-material-uploading`}>
-    <span className="t-material-tile" data-kind="file" aria-hidden="true">
-      <Icon name={fileGlyph(progress.name, progress.mediaType)} size={glyphSize} />
-    </span>
-    <span className="t-material-copy">
-      <span className="t-material-name" title={progress.name}>{progress.name}</span>
-      <span className="t-material-progress-line">
-        <span className="t-material-progress" role="progressbar" aria-label={`正在上传 ${progress.name}`}
-          aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${percent}%` }} /></span>
-        <span className="t-material-upload-value">{percent}%</span>
-      </span>
-    </span>
-  </li>
 
   return <>
       <Dialog.Portal>
@@ -283,7 +300,7 @@ export function MaterialAddPanel({ id: draftId, title: heading, disabled, initia
                 }} />
               {uploadNotice && <p className="t-material-upload-notice" role="status">
                 <Icon name="danger-triangle" size={13} /><span>{uploadNotice}</span></p>}
-              {destination?.(busy || started)}
+              {destination?.(destinationLocked)}
               <p className="t-material-or"><span>或按类型添加</span></p>
               <div className="t-material-kinds" data-kinds={kinds.length} role="tablist" aria-label="材料类型">
                 <span className="t-material-kinds-thumb" aria-hidden="true" style={{ transform: `translateX(${kindIndex * 100}%)` }} />
@@ -370,13 +387,28 @@ export function MaterialAddPanel({ id: draftId, title: heading, disabled, initia
                     const material = 'material' in input ? input.material : null
                     const name = file?.name ?? material!.title
                     const meta = file ? sizeText(file.size) : metaOf(material!, new Map())
-                    return <li className="t-material-tray-row" key={item.key}>
+                    const transfer = item.transfer
+                    const percent = transfer?.size ? Math.min(100, Math.round(transfer.offset / transfer.size * 100)) : 0
+                    return <li className={'t-material-tray-row' + (transfer?.state === 'uploading' ? ' t-material-uploading' : '')}
+                      key={item.key}>
                       <span className="t-material-tile" data-kind={material ? kindOf(material) : 'file'} aria-hidden="true">
                         <Icon name={file ? fileGlyph(name, file.type) : glyphOf(material!)} size={15} />
                       </span>
                       <span className="t-material-copy">
                         <span className="t-material-name" title={name}>{name}</span>
-                        <span className="t-material-meta" title={meta}>{meta}</span>
+                        {transfer?.state === 'uploading'
+                          ? <span className="t-material-progress-line">
+                            <span className="t-material-progress" role="progressbar" aria-label={`正在上传 ${name}`}
+                              aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${percent}%` }} /></span>
+                            <span className="t-material-upload-value">{percent}%</span>
+                          </span>
+                          : transfer?.state === 'failed'
+                            ? <span className="t-material-meta t-material-upload-failed" role="alert">
+                              <span className="t-material-failed-text">{transfer.error}</span>
+                              <button type="button" className="t-material-retry" disabled={busy}
+                                onClick={() => retryUpload(item.key)}>重试</button>
+                            </span>
+                            : <span className="t-material-meta" title={meta}>{meta}</span>}
                       </span>
                       <button type="button" className="t-material-stage-remove" data-stage-remove={item.key}
                         aria-label={`从待添加中移除：${name}`} disabled={busy}
@@ -385,7 +417,6 @@ export function MaterialAddPanel({ id: draftId, title: heading, disabled, initia
                       </button>
                     </li>
                   })}
-                  {progress && progressRow('t-material-tray-row', 15)}
                   {uploadError && <li className="t-material-tray-card">
                     <p className="t-material-upload-error" role="alert">
                       <span>{uploadError}</span>
@@ -395,7 +426,8 @@ export function MaterialAddPanel({ id: draftId, title: heading, disabled, initia
                 </ul>
               </div>
               <div className="t-material-tray-foot">
-                <Button variant="primary" disabled={!staged.length || busy} onClick={() => void commitAll()}>全部添加</Button>
+                <Button variant="primary" disabled={!staged.length || busy || transferring || transferFailed}
+                  onClick={() => void commitAll()}>全部添加</Button>
               </div>
             </aside>
           </div>

@@ -38,7 +38,15 @@ AI 功能由所选 Agent 与模型部署提供；可在本机设置个人模型�
 
 教师项目设计页提供“AI 协助设计”：可请求项目候选、局部建议或量规试评，教师显式采纳后才写入草稿。它需要宿主配置真实 provider 和独立教师预算；个人模型设置不自动开启该预算。
 
-### 在本机运行应用
+### 安装循阶桌面版
+
+在 macOS 15+ Apple Silicon 上打开 DMG，将「循阶」拖进「应用程序」。在 Windows 11 x64 上运行安装 EXE，从开始菜单打开「循阶」。首次进入本机学习空间；课程和 Agent 分别通过设置连接学校和模型服务。Windows 首次启动可能提示安装微软运行库，按提示完成后重试。
+
+装过浏览器版的同机用户，先在原入口保存和同步当前工作并正常停止服务，再打开桌面版接续原项目。手动更新前先从桌面应用菜单退出「循阶」，再安装新版本。卸载应用后，重新安装可继续使用原学习空间。
+
+开发者可在目标系统上使用 Node.js 24.21.0 和仓库依赖运行 `npm run package:desktop`。内测产物位于 `dist/desktop-darwin-arm64` 或 `dist/desktop-win32-x64`。
+
+### 在浏览器中运行应用
 
 准备 Git、Node.js 24.21.0（含 npm）和桌面 Chrome。首次构建需要联网下载依赖和产品运行资源。Windows 11 x64 从源码打包还需要 MinGW-w64 GCC；可安装 [MSYS2](https://www.msys2.org/) 的 `mingw-w64-ucrt-x86_64-gcc`，并将其 `ucrt64/bin` 加入 `PATH`。macOS 支持 Apple Silicon，macOS 和 Linux 打包需要 `tar`、`unzip`。
 

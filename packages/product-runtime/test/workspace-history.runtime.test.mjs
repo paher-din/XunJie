@@ -18,6 +18,33 @@ async function until(check) {
 const signal = new AbortController().signal;
 const query = { query: 'query', limit: 3 };
 
+test('an existing workspace index and its pending exit survive the school inbox migration', async t => {
+  const pg = await nativeFixture();
+  t.after(() => pg.close());
+  const owner = { environmentId: randomUUID(), serviceId: randomUUID() };
+  const options = { admin: pg.admin, owner, password: randomUUID() };
+  const backend = createFileBackend({ id: 'history', root: join(pg.root, 'objects') });
+  const history = learningMigrations.find(migration => migration.name === 'workspace-conversation-embeddings');
+  const previous = [...learningMigrations.slice(0, 40), { version: 41, name: history.name, sql: history.sql }];
+  const binding = await provisionStorage({ ...options, migrations: previous });
+  const old = await openStorage({ binding, migrations: previous, backend });
+  const scope = randomUUID(), model = 'local-4b';
+  try {
+    const index = createWorkspaceHistoryIndex(old);
+    await index.replace(scope, model, 12, [], new Map());
+    await index.leave(scope);
+    await old.participant().closeWrites();
+    await old.participant().closeDispatch();
+  } finally { await old.close(); }
+  const upgraded = await provisionStorage({ ...options, migrations: learningMigrations });
+  const current = await openStorage({ binding: upgraded, migrations: learningMigrations, backend });
+  try {
+    const index = createWorkspaceHistoryIndex(current);
+    assert.equal((await index.heads([scope], model)).get(scope), 12);
+    assert.ok((await index.pending(model)).has(scope));
+  } finally { await current.close(); }
+});
+
 test('workspace exits are durable, incremental and isolated across edits, retries and access changes', async t => {
   const pg = await nativeFixture();
   t.after(() => pg.close());

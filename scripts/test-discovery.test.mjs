@@ -3,7 +3,7 @@ import { globSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { discoverTests, discoverTestWorkspaces, parseOptions, scheduleTestPhases, sensitiveTools, serverTestWeight, shardTests, targetDirectories, targetTasks, verificationPlan } from './test-discovery.mjs';
+import { defaultJobs, discoverTests, discoverTestWorkspaces, parseOptions, scheduleTestPhases, sensitiveTools, serverTestWeight, shardTests, targetDirectories, targetTasks, verificationPlan } from './test-discovery.mjs';
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'xunjie-discovery-'));
@@ -93,7 +93,8 @@ test('test task commands use exact cwd, a single worker, and Python for external
 });
 
 test('CLI defaults and compatibility include external, list, jobs and shards without a skip-build option', () => {
-  assert.equal(parseOptions([]).jobs, 4);
+  assert.equal(parseOptions([]).jobs, defaultJobs());
+  assert.equal(parseOptions(['--jobs', '8']).jobs, 8);
   assert.equal(parseOptions(['--group', 'tests']).group, 'tests');
   assert.deepEqual(parseOptions(['server', '--external', '--list', '--shard', '2/4', '--jobs', '3'], 'test').shard, { index: 2, count: 4 });
   assert.throws(() => parseOptions(['server', '--skip-build'], 'test'), /Usage/);
@@ -113,6 +114,11 @@ test('unit/server/tools interleave; only connections and unknown npm runners run
   mkdirSync(join(root, 'packages/contracts'), { recursive: true });
   const prepare = verificationPlan(root, parseOptions(['--group', 'prepare']));
   assert.deepEqual(prepare.flat().map(task => task.name), ['typecheck', 'build', 'check:contracts:browser', 'check:docs']);
+  const build = verificationPlan(root, parseOptions(['--group', 'build']));
+  assert.deepEqual(build.flat().map(task => [task.group, task.name]), [['build', 'build']]);
+  const staticChecks = verificationPlan(root, parseOptions(['--group', 'static']));
+  assert.deepEqual(staticChecks.flat().map(task => task.name), ['typecheck', 'check:contracts:browser', 'check:docs']);
+  assert(staticChecks.flat().every(task => task.group === 'static' && task.exclusive === false));
   const plan = verificationPlan(root, parseOptions(['--group', 'tests']));
   assert.deepEqual(plan[0].map(task => task.args), [['scripts/build.mjs', 'test']]);
   assert.equal(plan.length, 3);

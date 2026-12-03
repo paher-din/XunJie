@@ -5,6 +5,7 @@ import { Icon } from '../icons'
 import './skill-document-dialog.css'
 
 export interface SkillDocumentDialogProps {
+  itemLabel?: '技能' | '插件'
   open: boolean
   name: string
   content: string | null
@@ -31,7 +32,7 @@ function documentMarkdown(content: string): string {
 }
 
 /** Read imported Markdown through the shared controlled renderer without executing HTML. */
-export function SkillDocumentDialog({ open, name, content, loading, error, footer, onClose, onRetry, onReturnFocus }: SkillDocumentDialogProps) {
+export function SkillDocumentDialog({ open, name, content, loading, error, footer, onClose, onRetry, onReturnFocus, itemLabel = '技能' }: SkillDocumentDialogProps) {
   const previousFocus = useRef<HTMLElement | null>(null)
   return <Dialog.Root open={open} onOpenChange={next => { if (!next) onClose() }}>
     <Dialog.Portal>
@@ -43,7 +44,7 @@ export function SkillDocumentDialog({ open, name, content, loading, error, foote
           <div className="st-skill-document-heading">
             <Dialog.Title className="st-dialog-title">{name}</Dialog.Title>
           </div>
-          <Dialog.Close asChild><button type="button" className="pc-x" aria-label="关闭技能"><Icon name="close" size={18} /></button></Dialog.Close>
+          <Dialog.Close asChild><button type="button" className="pc-x" aria-label={`关闭${itemLabel}`}><Icon name="close" size={18} /></button></Dialog.Close>
         </div>
         <div className="st-dialog-body st-skill-document-body" aria-busy={loading || undefined}>
           {loading && content === null && <p className="st-skill-document-status" data-motion="essential" role="status" aria-label="正在打开技能">正在打开技能…</p>}

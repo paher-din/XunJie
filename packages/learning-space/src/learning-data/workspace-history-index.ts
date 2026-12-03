@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Migration, OwnedStorage } from '@xunjie/storage';
 
 /** Derived device data. The chat owner retains all message text and authorizes every hit. */
-export const workspaceHistoryIndexMigration: Migration = { version: 41, name: 'workspace-conversation-embeddings', sql: `
+export const workspaceHistoryIndexMigration: Migration = { version: 42, formerVersion: 41, name: 'workspace-conversation-embeddings', sql: `
   CREATE TABLE workspace_history_heads (
     scope text PRIMARY KEY, model text NOT NULL, cursor bigint NOT NULL, indexed_ticket uuid
   );

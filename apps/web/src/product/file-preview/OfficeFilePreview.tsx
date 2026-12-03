@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type ComponentType, type RefObject } from 'react'
-import { Menu } from '@base-ui/react/menu'
-import { Icon } from '@xunjie/ui/icons'
+import { OpenSplitButton } from '@xunjie/ui/foundation'
 import { useDelayedFlag } from '../../lib/useDelayedFlag'
 import { queryExternalApplications, openPreviewExternally, supportsExternalOpen, type ExternalApplication } from './native-open-client'
 import type { PreviewFile } from './file-kind'
@@ -64,30 +63,10 @@ export function OfficeFilePreview({ file, kind, onDownload, menuContainer }: {
   return <div className="file-office-preview">
     <div className="file-office-toolbar">
       <span>轻量预览</span>
-      <Menu.Root modal={false} onOpenChange={open => { if (open) setRequestedMenu(true) }}>
-        <div className="file-open-split">
-          <button type="button" className="file-open-main" disabled={busy}
-            aria-busy={busy || undefined} onClick={() => void useExternal()}
-            title={desktop ? '用系统默认应用打开' : undefined}>
-            {desktop ? '打开' : '下载原件'}
-          </button>
-          {desktop && <Menu.Trigger className="file-open-more" disabled={busy} aria-label="更多打开方式">
-            <Icon name="alt-arrow-down" size={12} variant="linear" />
-          </Menu.Trigger>}
-        </div>
-        <Menu.Portal container={menuContainer}><Menu.Positioner className="file-open-menu-positioner" align="end" sideOffset={6}>
-          <Menu.Popup className="file-open-menu" aria-label="电脑上的打开方式">
-            {(applications ?? []).map(application => <Menu.Item key={application.id}
-              className="file-open-menu-item" onClick={() => void useExternal(application)}>
-              <span className="file-open-menu-name">{application.name}</span>
-              {application.default && <span className="file-open-default">默认</span>}
-            </Menu.Item>)}
-            {!applications?.length && <Menu.Item className="file-open-menu-item" disabled>
-              {listFailed ? '无法读取电脑应用' : applications ? '没有可用的打开方式' : '正在读取打开方式…'}
-            </Menu.Item>}
-          </Menu.Popup>
-        </Menu.Positioner></Menu.Portal>
-      </Menu.Root>
+      <OpenSplitButton label={desktop ? '打开' : '下载原件'} busy={busy}
+        title={desktop ? '用系统默认应用打开' : undefined} onOpen={() => void useExternal()}
+        choices={desktop ? applications : undefined} listFailed={listFailed} container={menuContainer}
+        onChoicesRequested={() => setRequestedMenu(true)} onChoose={application => void useExternal(application)} />
     </div>
     {error && <p className="file-preview-note file-office-error" role="alert">{error}</p>}
     <div className="file-office-body">

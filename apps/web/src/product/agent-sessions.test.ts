@@ -161,7 +161,7 @@ it('workspace inputs retain the actual ActionInput in context and never reuse th
   const activityId = id(), workspace = await client.workspace(activityId, target)
   expect(workspace.sessionId).not.toBe(home.session.sessionId)
   const action = { requestId: id(), scope: { ...actor, activityId }, draft: { question: '分析当前作品' } }
-  const input = { requestId: action.requestId, sessionId: workspace.sessionId, text: '分析当前作品', context: { action } }
+  const input = { requestId: action.requestId, sessionId: workspace.sessionId, text: '分析当前作品', delivery: 'steering' as const, context: { action } }
   await outbox.send(input)
   expect(inputs.get(action.requestId).input.context.action).toEqual(action)
   expect(calls.find(call => call.path === 'agent-sessions/workspace')!.body).toEqual({ activityId, target })

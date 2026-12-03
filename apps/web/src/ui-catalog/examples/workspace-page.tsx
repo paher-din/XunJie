@@ -50,10 +50,28 @@ function IntroCourseDialog() {
     <button ref={setTarget} type="button" className="outline" aria-expanded={info} onClick={() => setInfo(value => !value)}>任务信息</button>
     <button type="button" className="outline" onClick={() => setOpen(true)}>预览示例任务</button>
     {info && <p>比较两种文本统计方法，解释结果不同的原因。</p>}
-    {open && <WorkspaceTaskIntro name="文本统计" course="程序设计基础" status="未开始" actionLabel="开始任务"
+    {open && <WorkspaceTaskIntro name="文本统计" course="程序设计基础" deadline="无截止时间" status="未开始" actionLabel="开始任务"
+      percent={0} progressDetail="0 / 3 项" progressSegments={3}
       dialog={{ onClose: close, startDisabled: docking, dock: docking && target ? { target, onComplete: close } : undefined }}
-      onStart={() => setDocking(true)}>
-      <h3>任务要求</h3><p>比较两种文本统计方法，解释结果不同的原因。</p>
+      onStart={() => setDocking(true)}
+      sidebar={<>
+        <section className="ws-task-side-section"><h3>学习材料</h3>
+          <WorkspaceResourceList>
+            <WorkspaceResourceRow name="reading.md" detail="4.2 KB" />
+            <WorkspaceResourceRow name="wordcount.py" detail="1.1 KB" />
+          </WorkspaceResourceList>
+        </section>
+        <section className="ws-task-side-section"><h3>起始作品</h3>
+          <p>wordcount.py · 仅含函数签名与 TODO。</p>
+        </section>
+      </>}>
+      <section><h3>学习内容</h3><p>比较两种文本统计方法，解释结果不同的原因；先在纸上写出两种口径，再用代码核对。</p></section>
+      <section><h3>学习清单</h3><ul>
+        <li>读取样例文本，列出两种统计口径。</li>
+        <li>实现两种统计并对比结果。</li>
+        <li>记录一条边界输入和你的预测。</li>
+      </ul></section>
+      <section><h3>任务要求</h3><p>保留原始输入，不修改样例文件。运行结果与解释都要留下，不能只交一份输出。</p></section>
     </WorkspaceTaskIntro>}
   </div></Surface>
 }

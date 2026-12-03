@@ -8,5 +8,7 @@
   },
   "devDependencies": {
     "electron": "45.5.0"
-  }
+  },
+  "description": "循阶 AI 项目学习空间",
+  "author": "XunJie"
 }

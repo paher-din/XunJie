@@ -162,11 +162,12 @@
   --code-bg: #f7f8fa;
   --code-border: #e6e8ee;
   --code-inline-bg: #eef0f4;
-  --tok-k: #587cb8;
-  --tok-c: #9aa3b2;
-  --tok-s: #6f8565;
-  --tok-n: #a06a4a;
-  --tok-f: #8a6d9b;
+  --tok-k: #2f5fa8;
+  --tok-c: #57606a;
+  --tok-s: #2f6b3f;
+  --tok-n: #9a4b16;
+  --tok-f: #6f4a86;
+  --tok-t: #0f766e;
 
   /* ── 图标语义色（内容类型，⑧） ──────────── */
   --icon-blue: #3268ca;
@@ -347,10 +348,11 @@
   --code-border: #3a3a3a;
   --code-inline-bg: #303030;
   --tok-k: #8ab4f8;
-  --tok-c: #8b93a1;
+  --tok-c: #9aa6b5;
   --tok-s: #a5c98f;
   --tok-n: #e0a37a;
   --tok-f: #c9a8dd;
+  --tok-t: #7dd3c7;
 
   --icon-blue: #8aaff5;
   --icon-green: #71c6a1;

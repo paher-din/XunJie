@@ -4,6 +4,8 @@ import type { DeviceOcr } from './ocr-http.js';
 import { artifactViewDocument } from './artifacts-view.js';
 import { courseCatalogTag } from './course-catalog.js';
 import { fetchGithubSkill, GithubSkillImportError } from './github-skill.js';
+import { pluginPackageSchema, pluginReferenceSchema } from '@xunjie/contracts/agent-plugins';
+import type { AgentPluginStore } from '../agent-plugins.js';
 export { routeArtifacts };
 import { materialSearchInputSchema } from '@xunjie/contracts/personal-materials';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -39,6 +41,8 @@ import { createPersonalHistoryPages } from './personal-history.js';
 import type { PersonalProjectsPort } from '@xunjie/contracts/student-learning';
 import { agentSourceDescriptionSchema } from '@xunjie/contracts/agent-dependencies';
 import type { AgentInput } from '@xunjie/contracts/agent-runtime';
+import { inboxCommandSchema } from '@xunjie/contracts/course-inbox';
+import type { createCourseInbox } from '../course-inbox.js';
 
 const loadOcrRoute = process.env.XUNJIE_BUNDLED_OCR === '0' ? undefined : () => import('./ocr-http.js');
 
@@ -101,10 +105,12 @@ export function createLearningEntry(options: {
   teacherCourseQuery?(identity: SpaceIdentity, courseId: string, query: string | undefined, offset: number, limit: number): Promise<readonly TeacherTaskSummary[]>;
   teacherDesign?(identity: SpaceIdentity, courseId: string, command: unknown): Promise<unknown>;
   teacherLibrary?(identity: SpaceIdentity, courseId: string, command: unknown): Promise<unknown>;
+  courseInbox?: ReturnType<typeof createCourseInbox>;
   authorizeTeacherCourse?(identity: SpaceIdentity, courseId: string): Promise<void>;
   teacherCatalog?(identity: SpaceIdentity): Promise<unknown>;
   teacherModelSelection?(identity: SpaceIdentity, input?: unknown): Promise<unknown>;
   skills?(identity: SpaceIdentity): Promise<SkillsLibraryPort>;
+  plugins?: AgentPluginStore;
   assertAgentCommand?(identity: SpaceIdentity, activityId: string, association: AgentExecutionAssociation): Promise<void>;
   projects?: Pick<PersonalProjectsPort, 'readForActivity'>;
   agentSources?(identity: SpaceIdentity): Promise<z.infer<typeof agentSourceDescriptionSchema>>;
@@ -232,7 +238,7 @@ export function createLearningEntry(options: {
         || route.startsWith('executions/') || route.startsWith('models/') || route.startsWith('agent/') || route.startsWith('agent-settings')
         || route === 'conversation-archives' || route.startsWith('conversation-archives/')
         || route === 'conversation-history' || route.startsWith('conversation-history/')
-        || route === 'skills' || route.startsWith('skills/') || route.startsWith('submissions/') || route === 'course-progress'
+        || route === 'skills' || route.startsWith('skills/') || route === 'plugins' || route.startsWith('plugins/') || route.startsWith('submissions/') || route === 'course-progress'
         || route.startsWith('activity-receipts/')) && request.headers['x-xj-namespace']
         && request.headers['x-xj-namespace'] !== environment.clientNamespace) throw new StorageError('forbidden');
       const method = request.method;
@@ -265,8 +271,8 @@ export function createLearningEntry(options: {
         const sessionRoute = route === 'agent-sessions/start' || /^agent-sessions\/[0-9a-f-]{36}\/(?:materials|pdf)(?:\/|$)/.test(route) || /^agent-sessions(?:\/[0-9a-f-]{36}(?:\/(?:skills|conversation|inputs(?:\/[0-9a-f-]{36}\/control)?|requests\/[0-9a-f-]{36}|runs\/[0-9a-f-]{36}\/(?:stop|continue)))?)?$/.test(route);
         const modelRoute = /^models\/(?:teacher-selection|images|connections(?:\/[0-9a-f-]{36}\/credential)?|providers(?:\/(?:test-connection|[0-9a-f-]{36}\/delete))?|profiles|directory|checks(?:\/[0-9a-f-]{36}(?:\/(?:dispatch|cancel))?)?|results\/[0-9a-f-]{36})$/.test(route);
         const skillRoute = /^skills(?:\/(?:import|document|disable|remove|github-package))?$/.test(route);
-        if (!sessionRoute && !modelRoute && !skillRoute
-          && !['teacher-task-design', 'teacher-library', 'teacher-course-query'].includes(route)
+        if (!sessionRoute && !modelRoute && !skillRoute && !/^plugins(?:\/(?:preview|install|enable))?$/.test(route)
+          && !['teacher-task-design', 'teacher-library', 'teacher-course-query', 'course-inbox', 'course-inbox/contacts'].includes(route)
           || !['GET', 'POST'].includes(method ?? ''))
           throw new StorageError('missing');
         if (typeof remote === 'string' && remote.startsWith('school:')) {
@@ -286,6 +292,27 @@ export function createLearningEntry(options: {
             throw new StorageError('forbidden');
         }
       }
+      if (/^plugins(?:\/(?:preview|install|enable))?$/.test(route)) {
+        const plugins = options.plugins;
+        if (!plugins) throw new StorageError('unavailable');
+        const identity = boundTeacher ?? (typeof remote === 'string' && remote.startsWith('school:')
+          ? (await options.client?.list())?.find(item => item.key === remote)?.identity : await current(request));
+        if (!identity || request.headers['x-xj-expected-subject'] !==
+          [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
+        if (route === 'plugins' && method === 'GET') result = await plugins.list(identity);
+        else if (method === 'POST' && !readOnly && route === 'plugins/preview')
+          result = plugins.preview(pluginPackageSchema.parse(await readLearningBody(request, 3 * 1024 * 1024)));
+        else if (method === 'POST' && !readOnly && route === 'plugins/install') {
+          const body = pluginPackageSchema.extend({ digest: z.string().regex(/^[0-9a-f]{64}$/) })
+            .parse(await readLearningBody(request, 3 * 1024 * 1024));
+          result = await plugins.install(identity, { files: body.files }, body.digest);
+        } else if (method === 'POST' && !readOnly && route === 'plugins/enable') {
+          const { enabled, ...ref } = pluginReferenceSchema.extend({ enabled: z.boolean() }).parse(await readLearningBody(request));
+          result = await plugins.enable(identity, ref, enabled);
+        } else throw new StorageError('forbidden');
+        sendLearning(response, 200, result);
+        return true;
+      }
       if (route === 'teacher-task-design' && method === 'POST' && teacher) {
         if (!options.teacherDesign || readOnly) throw new StorageError('unavailable');
         const input = z.object({ courseId: z.uuid(), command: z.unknown() }).strict().parse(await readLearningBody(request, 12 * 1024 * 1024));
@@ -304,6 +331,34 @@ export function createLearningEntry(options: {
           [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
         await options.authorizeTeacherCourse?.(identity, input.courseId);
         sendLearning(response, 200, await options.teacherLibrary(identity, input.courseId, input.command));
+        return true;
+      }
+      if ((route === 'course-inbox' || route === 'course-inbox/contacts') && teacher) {
+        if (!options.courseInbox) throw new StorageError('unavailable');
+        if (readOnly) throw new StorageError('unavailable');
+        const identity = boundTeacher ?? await current(request);
+        const expected = request.headers['x-xj-expected-subject'];
+        if (expected !== undefined && expected !== [identity.environmentId, identity.spaceId, identity.principalId].join('.'))
+          throw new StorageError('forbidden');
+        if (boundTeacher && typeof remote === 'string' && remote.startsWith('school:') && options.client) {
+          const payload = method === 'POST' ? await readLearningBody(request) : undefined;
+          sendLearning(response, 200, await options.client.forward(remote.slice(7), route, payload, expected, '?role=teacher'));
+          return true;
+        }
+        if (route === 'course-inbox/contacts') {
+          if (method !== 'GET') throw new StorageError('missing');
+          sendLearning(response, 200, { contacts: await options.courseInbox.contacts(identity, 'teacher') });
+          return true;
+        }
+        if (method === 'GET') sendLearning(response, 200, await options.courseInbox.read(identity, 'teacher'));
+        else {
+          const command = inboxCommandSchema.parse(await readLearningBody(request));
+          sendLearning(response, 200, command.action === 'readNotices'
+            ? await options.courseInbox.markNoticesRead(identity, 'teacher', command.noticeIds)
+            : command.action === 'openThread'
+              ? await options.courseInbox.openThread(identity, 'teacher', command.threadId)
+              : await options.courseInbox.send(identity, 'teacher', command));
+        }
         return true;
       }
       if (route === 'teacher-course-query' && method === 'POST' && teacher) {
@@ -642,15 +697,28 @@ export function createLearningEntry(options: {
             })),
           })),
         };
-      } else if (route === 'course-notifications' && (method === 'GET' || method === 'POST')) {
-        if (!options.courses || environment.profile !== 'school') throw new StorageError('forbidden');
+      } else if ((route === 'course-inbox' || route === 'course-inbox/contacts') && (method === 'GET' || method === 'POST')) {
+        if (!options.courseInbox || !options.courses || environment.profile !== 'school') throw new StorageError('forbidden');
         const identity = await current(request);
         const expected = request.headers['x-xj-expected-subject'];
         if (expected !== undefined && expected !== [identity.environmentId, identity.spaceId, identity.principalId].join('.'))
           throw new StorageError('forbidden');
-        const readIds = method === 'POST' ? z.strictObject({ noticeIds: z.array(z.uuid()).max(200) })
-          .parse(await readLearningBody(request)).noticeIds : undefined;
-        result = await options.courses.teacherPublications.notices(identity, readIds);
+        // A school teacher relays to the school: roster, publications and submissions live in the school space.
+        const role = new URL(request.url!, endpoint).searchParams.get('role') === 'teacher' ? 'teacher' : 'student';
+        if (role === 'teacher' && (!spaces || !await spaces.hasMemberPermission(identity, 'course.manage')))
+          throw new StorageError('forbidden');
+        if (route === 'course-inbox/contacts') {
+          if (method !== 'GET') throw new StorageError('missing');
+          result = { contacts: await options.courseInbox.contacts(identity, role) };
+        } else if (method === 'GET') result = await options.courseInbox.read(identity, role);
+        else {
+          const command = inboxCommandSchema.parse(await readLearningBody(request));
+          result = command.action === 'readNotices'
+            ? await options.courseInbox.markNoticesRead(identity, role, command.noticeIds)
+            : command.action === 'openThread'
+              ? await options.courseInbox.openThread(identity, role, command.threadId)
+              : await options.courseInbox.send(identity, role, command);
+        }
       } else if (route.startsWith('releases/') && (method === 'GET' || componentReport)) {
         if (!options.courses) throw new StorageError('forbidden');
         const identity = await current(request);
