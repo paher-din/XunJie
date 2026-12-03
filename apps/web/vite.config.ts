@@ -40,6 +40,7 @@ export default defineConfig(({ command, mode }) => ({
     fs: { allow: [searchForWorkspaceRoot(fileURLToPath(new URL('.', import.meta.url))),
       realpathSync(new URL('../../node_modules', import.meta.url))] },
   },
+  build: { rollupOptions: { input: { main: fileURLToPath(new URL('./index.html', import.meta.url)), reader: fileURLToPath(new URL('./reader.html', import.meta.url)) } } },
   test: {
     environment: 'node',
     include: ['**/*.test.{ts,tsx,js}'],

@@ -22,6 +22,6 @@ export default defineConfig({
   build: {
     outDir: 'dist-runtime',
     emptyOutDir: true,
-    rollupOptions: { input: fileURLToPath(new URL('./runtime.html', import.meta.url)) },
+    rollupOptions: { input: { runtime: fileURLToPath(new URL('./runtime.html', import.meta.url)), reader: fileURLToPath(new URL('./reader.html', import.meta.url)) } },
   },
 })

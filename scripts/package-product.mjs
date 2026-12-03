@@ -420,6 +420,8 @@ export async function packageProduct(options) {
   const catalog = JSON.parse(await readFile(catalogPath, 'utf8'));
   const platform = options.platform ?? `${process.platform}-${process.arch}`;
   const profile = options.profile ?? 'full';
+  const entry = options.entry ?? 'browser';
+  if (!['browser', 'desktop'].includes(entry)) throw new Error('Entry must be browser or desktop.');
   const postgresVersion = options['postgres-version'] ?? catalog.postgres.version;
   const postgres = postgresVersion === catalog.postgres.version ? catalog.postgres
     : Object.hasOwn(catalog.postgresVersions ?? {}, postgresVersion) ? catalog.postgresVersions[postgresVersion] : undefined;
@@ -501,7 +503,7 @@ export async function packageProduct(options) {
       ...(windowsSessionHelper ? { windowsSessionHelper, windowsSessionHelperSha256: await sha256(join(staging, windowsSessionHelper)) } : {}), webRoot: 'web' };
     await json(join(staging, 'resources.json'), runtimeResources);
     await json(join(staging, 'package.json'), { name: '@xunjie/product-distribution', private: true, type: 'module' });
-    const launchers = await writeLaunchers(staging, platform);
+    const launchers = entry === 'desktop' ? [] : await writeLaunchers(staging, platform);
     const entryHashes = {};
     if (windowsPrerequisitePath) entryHashes[windowsPrerequisitePath] = { sha256: await sha256(join(staging, windowsPrerequisitePath)) };
     if (windowsSessionHelper) entryHashes[windowsSessionHelper] = { sha256: runtimeResources.windowsSessionHelperSha256 };
@@ -511,7 +513,7 @@ export async function packageProduct(options) {
     }
     for (const name of ['resources.json', 'package.json', ...launchers]) entryHashes[name] = { sha256: await sha256(join(staging, name)) };
     await json(join(staging, 'distribution.json'), {
-      formatVersion: 1, status: 'unsigned-candidate', platform, profile, createdAt: new Date().toISOString(),
+      formatVersion: 1, status: 'unsigned-candidate', platform, profile, entry, createdAt: new Date().toISOString(),
       os: catalog.platforms[platform].os, architecture: catalog.platforms[platform].architecture,
       signing: catalog.signing,
       prerequisites: catalog.platforms[platform].prerequisites,

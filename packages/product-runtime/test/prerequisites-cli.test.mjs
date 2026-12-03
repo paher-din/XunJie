@@ -196,6 +196,13 @@ await buildApplication(${JSON.stringify(app)},'darwin-arm64',${JSON.stringify(ca
     const log = join(directory, 'calls.jsonl');
     await writeFile(executable, `#!/usr/bin/env node
 const fs = require('node:fs');
+const command = process.argv.indexOf('-Command');
+if (command !== -1) {
+  const pid = Number(process.argv[command + 1].match(/Get-Process -Id (\\d+) /)[1]);
+  process.kill(pid, 0);
+  console.log(pid);
+  process.exit(0);
+}
 const code = Buffer.from(process.argv[process.argv.indexOf('-EncodedCommand') + 1], 'base64').toString('utf16le');
 const mode = code.match(/} -Mode (Check|Prepare)/)[1];
 fs.appendFileSync(process.env.PREREQ_TEST_LOG, JSON.stringify(mode)+'\\n');
@@ -205,6 +212,7 @@ console.log(JSON.stringify({status:'downloaded-and-verified-not-installed',insta
 `);
     await chmod(executable, 0o700);
     const helper = join(directory, 'helper.ps1'); await writeFile(helper, '# product fixture');
+    await writeFile(join(directory, 'index.html'), '<!doctype html><title>Product fixture</title>');
     const resources = join(directory, 'resources.json');
     await writeFile(resources, JSON.stringify({ nodePath: process.execPath, nodeVersion: '24.21.0', webRoot: directory,
       postgresBin: directory, postgresVersion: '18.6', windowsPrerequisitePath: helper }));
@@ -250,7 +258,7 @@ console.log(JSON.stringify({status:'downloaded-and-verified-not-installed',insta
     await assert.rejects(readFile(join(root, '.xunjie-root')), { code: 'ENOENT' });
     await writeFile(join(savedRoot, 'installation.json'), JSON.stringify({ installed: true, resources: savedResources, database: { mode: 'managed' } }));
     const savedStart = await invoke(['start', '--root', savedRoot, '--json']);
-    assert.equal(savedStart.code, 3);
+    assert.equal(savedStart.code, 3, savedStart.stderr);
     assert.equal(JSON.parse(savedStart.stdout).status, 'installation-required');
     const failed = await invoke(['install', '--root', root, '--resources', resources, '--json'], { PREREQ_TEST_BAD: 'yes' });
     assert.equal(failed.code, 1);

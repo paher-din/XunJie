@@ -316,6 +316,7 @@ function LearningView() {
   const [taskPreviewFile, setTaskPreviewFile] = useState<TaskPreviewFile | null>(null)
   const taskFileRequest = useRef<object>(null)
   const [taskInfoEntry, setTaskInfoEntry] = useState<HTMLButtonElement | null>(null)
+  const [taskEntryFocus, setTaskEntryFocus] = useState<string | null>(null)
   const finishTaskDocking = useCallback(() => setTaskPreview(null), [])
   const [material, setMaterial] = useState<MaterialDownload | null>(null)
   const [readingMaterial, setReadingMaterial] = useState<MaterialLocation | null>(null)
@@ -915,7 +916,10 @@ function LearningView() {
     const applies = () => generation === epoch.current && startedSearch === currentSearch.current && startedAction === actionEpoch.current
     const enter = (activity: LearningActivity) => {
       if (!applies()) return
-      if (previewAtStart) setTaskPreview(current => current === previewAtStart ? { ...current, activityId: activity.activityId } : current)
+      if (previewAtStart) {
+        setTaskPreview(current => current === previewAtStart ? { ...current, activityId: activity.activityId } : current)
+        setTaskEntryFocus(activity.activityId)
+      }
       rememberActivity(activity)
       publishActivity(activity, selected)
     }
@@ -1295,8 +1299,7 @@ function LearningView() {
             rememberPendingConnection(null); setSchoolFormOpen(false); setSchoolEndpoint('')
             toast.success('学校已连接。')
           }
-        })}>{busy ? pendingConnection.connectionId ? '正在读取连接…' : '正在完成连接…'
-          : pendingConnection.connectionId ? '重新读取连接' : '已完成认证，连接学校'}</button>}
+        })}>{pendingConnection.connectionId ? '重新读取连接' : '已完成认证，连接学校'}</Button>}
       {!pendingConnection.connectionId && !pendingExpired && <a className="outline product-school-auth-link" href={pendingConnection.authorizationUrl} target="_blank" rel="noreferrer" onClick={event => {
         if (!desktopSchoolAuthorization()?.openSchoolAuthorization) return
         event.preventDefault()
@@ -1367,15 +1370,27 @@ function LearningView() {
     </section>
   const preview = !modelsOpen && taskPreview && (taskPreview.activityId
     ? taskPreview.activityId === opened?.activityId : taskPreview.search === route.search) ? taskPreview : null
+  useEffect(() => {
+    if (!taskEntryFocus || preview || modelsOpen || !taskInfoEntry
+      || opened?.activityId !== taskEntryFocus || routeActivityId !== taskEntryFocus) return
+    // Route changes can retire the preview before the docking animation finishes.
+    const frame = requestAnimationFrame(() => {
+      if (!taskInfoEntry.isConnected) return
+      taskInfoEntry.focus({ preventScroll: true })
+      if (document.activeElement === taskInfoEntry) setTaskEntryFocus(null)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [taskEntryFocus, preview, modelsOpen, taskInfoEntry, opened?.activityId, routeActivityId])
   // Persist a new request immediately, but only show recovery once it needs attention.
   const enteringCourse = busy && !!preview && courseStart?.releaseId === preview.releaseId
   const courseRecovery = enteringCourse && coursePending?.releaseId === preview.releaseId ? null : coursePending
   const visibleActivities = activitiesFor === pendingKey ? activities : null
-  const previewEntry = preview && courseTaskEntry(visibleHome?.school ?? visibleActivities, preview.courseId, preview.task.taskId,
-    preview.task.releases.map(release => release.releaseId))
+  const previewActivities = visibleHome?.school ?? visibleActivities
+  const previewEntry = preview && courseTaskEntry(previewActivities, preview.courseId, preview.task.taskId, [preview.releaseId])
+  const taskActivity = preview && courseTaskEntry(previewActivities, preview.courseId, preview.task.taskId,
+    preview.task.releases.map(release => release.releaseId)).activity
   const previewRelease = preview?.task.releases.find(release => release.releaseId === preview.releaseId)
   const previewProgress = previewRelease && previewEntry?.status
-    && (!previewEntry.activity || previewEntry.activity.course?.releaseId === previewRelease.releaseId)
     ? courseTaskProgress(courseChecklist(preview?.detail ?? previewRelease).length, previewEntry.activity?.completedObjectives) : undefined
   const openedObjectives = opened && (recordedProgress?.activity === opened ? recordedProgress.completed : opened.completedObjectives)
   const changePage = (page: 'home' | 'agent', options?: { experiment?: ExperimentReference; question?: string }) => void action(async generation => {
@@ -1715,7 +1730,7 @@ function LearningView() {
         {courseRecovery.releaseId === preview.releaseId && <Button variant="outline" disabled={busy} onClick={discardCoursePending}>放弃这次请求</Button>}
       </div>}
       {preview.detail ? <>
-        {(previewEntry.activity?.course?.releaseId !== preview.releaseId && previewEntry.activity
+        {(taskActivity && taskActivity.course?.releaseId !== preview.releaseId
           || schoolNotifications.notices.some(notice => notice.releaseId === preview.releaseId && notice.kind === 'updated'))
           && <p className="course-update-label">任务已更新</p>}
         {preview.synced && <p className="detail">材料可离线阅读</p>}

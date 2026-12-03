@@ -139,7 +139,7 @@ export async function createProductLearningApplication(context: {
       nativeChannelCall: (id, operation, input) => (schoolClient ?? client).nativeChannelCall(id, operation, input) } }) : undefined;
   const database = await databaseBinding(root, configuration.database);
   if (!database && (environment.profile === 'school' || environment.profile === 'agent' || modelOnly)) throw new Error('This product profile requires PostgreSQL.');
-  if (!database) return { owners: [], isolatedReads: true as const, ...(lifecycle ? { lifecycle } : {}), handle: createLearningEntry({ environment,
+  if (!database) return { activeWork: async () => lifecycle?.activeWork() ?? false, owners: [], isolatedReads: true as const, ...(lifecycle ? { lifecycle } : {}), handle: createLearningEntry({ environment,
     administratorToken: await resolveCredential(root, 'control'), client, readOnly, requiresNamespace }) };
   const { credentialRef, ...connection } = database;
   const admin = { ...connection, password: await resolveCredential(root, credentialRef) };
@@ -160,7 +160,10 @@ export async function createProductLearningApplication(context: {
       }
       if (!configuration.requiredServiceIds.includes(descriptor.serviceId)) {
         configuration.requiredServiceIds.push(descriptor.serviceId);
-        await atomicJson(join(root, 'installation.json'), configuration);
+        // A desktop start may be testing a replacement resource directory.
+        // Only the supervising CLI commits that binding after a healthy launch.
+        const path = join(root, 'installation.json');
+        await atomicJson(path, { ...await readJson<InstalledConfiguration>(path), requiredServiceIds: configuration.requiredServiceIds });
       }
       if (descriptor.endpoint !== environment.services[0]!.endpoint || (unit === 'model-connection' && descriptor.capabilities.length)) {
         descriptor.endpoint = environment.services[0]!.endpoint;
@@ -1416,7 +1419,19 @@ export async function createProductLearningApplication(context: {
           handlers: { [agentDependenciesCapability]: dependencyCapability } }),
         assertWritable: async () => { if (await readOnly()) throw new StorageError('maintenance'); },
       }) : undefined;
-    return { owners, isolatedReads: true as const, lifecycle: {
+    return { owners, isolatedReads: true as const,
+      async activeWork() {
+        if (lifecycle?.activeWork()) return true;
+        const checks = [
+          agent?.storage.read("SELECT 1 FROM agent_turns WHERE state='active' LIMIT 1"),
+          model?.storage.read('SELECT 1 FROM model_attempts WHERE NOT physical_ended LIMIT 1'),
+          ...[data, executionModule].map(module => module?.storage.read(`SELECT 1 WHERE
+            EXISTS (SELECT 1 FROM execution_commands WHERE state IN ('queued','running','paused'))
+            OR EXISTS (SELECT 1 FROM native_sessions WHERE state IN ('queued','running','paused'))`)),
+        ];
+        return (await Promise.all(checks)).some(result => !!result?.rows.length);
+      },
+      lifecycle: {
       async pause() {
         if (standaloneAgent) await standaloneAgent.lifecycle.pause(); else sessionAgent?.closeDispatch();
         await lifecycle?.pause();

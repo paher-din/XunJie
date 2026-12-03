@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AccountAvatar, AccountMenu, ArchivedConversationRow, Button, ConfirmationDialog, DestructiveButton, Composer, ContextRing,
   ConversationGroup, ConversationPane, ConversationPaneSwap, ConversationRow, ConversationSentinel,
-  FluidHighlight, HomeAssistant, ProfileCard, ProgressBar, RailHistoryPanel, SessionLogin, ShellFrame,
+  FluidHighlight, HomeAssistant, OpenSplitButton, ProfileCard, ProgressBar, RailHistoryPanel, SessionLogin, ShellFrame,
   SidebarBottom, SidebarNavigation, SidebarRail, SidebarToggle, StatusChip, SuggestionStack, ThemeMenu, Toast, SelectField,
   type ConversationItem, type EntryRole, type ThemePreference,
 } from '@xunjie/ui/foundation'
@@ -413,9 +413,22 @@ function Suggestions({ count }: { count: number }) {
 function SuggestionsThree() { return <Suggestions count={3} /> }
 function SuggestionsFour() { return <Suggestions count={4} /> }
 
+function OpenSplitButtonDemo() {
+  const [result, setResult] = useState('')
+  return <div className="demo-stack"><OpenSplitButton label="打开" onOpen={() => setResult('默认应用')}
+    choices={[{ id: 'default', name: '浏览器', default: true }, { id: 'other', name: '其他应用', default: false }]}
+    onChoose={application => setResult(application.name)} /><output>{result && `已选择：${result}`}</output></div>
+}
+
 const source = 'apps/web/src/ui-catalog/examples/foundation.tsx'
 const foundation = '@xunjie/ui/foundation'
 export const foundationEntries: CatalogEntry[] = [
+  { id: 'open-split-button', name: 'OpenSplitButton', description: '默认打开操作与应用选择菜单。', importPath: foundation,
+    source: 'packages/ui/src/foundation/OpenSplitButton.tsx', exampleSource: source,
+    props: ['label, onOpen, choices?, onChoose?', 'busy?, listFailed?, onChoicesRequested?, onMenuOpenChange?'],
+    dependencies: ['Base UI Menu；应用列表和打开操作由调用方提供'], states: [
+      { id: 'default', name: '默认打开与选择应用', component: OpenSplitButtonDemo },
+    ] },
   { id: 'select-field', name: 'SelectField', description: '通用选择菜单，统一学生端的选项、焦点、禁用与空状态。', importPath: foundation,
     source: 'packages/ui/src/foundation/SelectField.tsx', exampleSource: source, props: ['label, value, options, onChange', 'disabled?, placeholder?, onOpen?, className?, id?, name?', 'options: value, label, description?, icon?, disabled?, dividerBefore?'],
     dependencies: ['Base UI Select；循阶 token；状态与业务回调由使用方提供'], states: [
