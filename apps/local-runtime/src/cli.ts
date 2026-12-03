@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { openProductRuntime, resolveCredential, restoreProductRecovery, upgradeProductRecovery,
   sealRecoverySet, verifyRecoverySet, recoverySetMemberDirectory,
-  ProductInstallationRequiredError, ProductPrerequisitePreparationError } from '@xunjie/product-runtime';
+  DesktopOwnerConflict, validateDesktopOwner, ProductInstallationRequiredError, ProductPrerequisitePreparationError } from '@xunjie/product-runtime';
 import type { BackupPolicy } from '@xunjie/product-runtime';
 
 type Runtime = ReturnType<typeof openProductRuntime>;
@@ -20,10 +20,11 @@ type Connection = Parameters<Runtime['connect']>[0];
 const commands: Record<string, readonly string[]> = {
   prepare: ['config', 'profile', 'resources'],
   install: ['config', 'profile', 'resources'],
-  launch: ['config', 'profile', 'resources', 'no-open'],
+  launch: ['config', 'profile', 'resources', 'no-open', 'desktop-owner'],
   start: ['resources'],
   status: ['resources'],
-  stop: ['resources'],
+  stop: ['resources', 'desktop-owner'],
+  'active-work': ['desktop-owner'],
   'configure-deployment': ['file', 'resources', 'dry-run'],
   uninstall: ['resources'],
   delete: ['environment-id', 'resources'],
@@ -174,7 +175,7 @@ async function main(): Promise<void> {
         'grant-id': { type: 'string' }, 'service-id': { type: 'string' }, json: { type: 'boolean' },
         help: { type: 'boolean' },
         'dry-run': { type: 'boolean' },
-        'no-open': { type: 'boolean' },
+        'no-open': { type: 'boolean' }, 'desktop-owner': { type: 'string' },
       },
     });
   } catch {
@@ -204,6 +205,7 @@ async function main(): Promise<void> {
     if (typeof value !== 'string' || !value.trim()) throw new Error(`需要 --${key}`);
     return value;
   };
+  const desktopOwner = values['desktop-owner'] === undefined ? undefined : validateDesktopOwner(required('desktop-owner'));
   if (values.root !== undefined) required('root');
   if (values.resources !== undefined) required('resources');
 
@@ -226,7 +228,7 @@ async function main(): Promise<void> {
     try {
       return await operation();
     } catch (error) {
-      if (error instanceof ProductInstallationRequiredError || error instanceof ProductPrerequisitePreparationError) throw error;
+      if (error instanceof DesktopOwnerConflict || error instanceof ProductInstallationRequiredError || error instanceof ProductPrerequisitePreparationError) throw error;
       const detail = error instanceof Error ? error.message : 'Unknown runtime failure';
       // Preserve the actionable diagnostic; the final boundary below redacts
       // credentials read by this invocation and never prints a stack/configuration.
@@ -409,6 +411,17 @@ async function main(): Promise<void> {
     }
     case 'launch': {
       if (!launchResources) throw new Error('从源码直接启动不会复用安装记录里的旧前端。开发正式界面请运行 npm run dev:product；从产品包启动请使用包内启动器，或用 --resources 指定包内 resources.json。');
+      if (desktopOwner) {
+        runtime = openRuntime(launchResources);
+        const installed = await fileExists(join(root, 'installation.json'))
+          && (await jsonFile(join(root, 'installation.json'), '安装记录')).installed !== false;
+        if (!installed) await runtime.install(await installOptions());
+        const status = await runtime.start({ frontendRoot: launchResources.webRoot, desktopOwner,
+          resourceManifest: typeof values.resources === 'string' ? resolve(values.resources) : bundledManifest });
+        output(status);
+        if (!values['no-open'] && status.endpoint) await openBrowser(status.endpoint);
+        break;
+      }
       const options = await installOptions();
       let current: Awaited<ReturnType<Runtime['status']>> | undefined;
       // Only missing installation metadata means first launch. Never treat a
@@ -571,7 +584,8 @@ async function main(): Promise<void> {
       output(await manageCourse('course-result', { requestId: input.requestId })); break;
     }
     case 'status': output(await run(() => runtime.status())); break;
-    case 'stop': output(await run(() => runtime.stop())); break;
+    case 'active-work': output(await runtime.activeWork(required('desktop-owner'))); break;
+    case 'stop': output(desktopOwner ? await runtime.stopDesktop(desktopOwner) : await run(() => runtime.stop())); break;
     case 'uninstall': output(await run(() => runtime.uninstall())); break;
     case 'delete':
       {
@@ -671,7 +685,7 @@ main().catch((error: unknown) => {
   for (const secret of [...secrets].sort((a, b) => b.length - a.length)) {
     message = message.split(secret).join('[redacted]');
   }
-  const detail = error instanceof ProductPrerequisitePreparationError ? { code: error.code, cachePath: error.cachePath, recovery: error.recovery } : {};
+  const detail = error instanceof DesktopOwnerConflict ? { code: error.code } : error instanceof ProductPrerequisitePreparationError ? { code: error.code, cachePath: error.cachePath, recovery: error.recovery } : {};
   process.stderr.write(`${JSON.stringify({ message, ...detail })}\n`);
   process.exitCode = 1;
 });

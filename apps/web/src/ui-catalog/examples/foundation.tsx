@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AccountAvatar, AccountMenu, ArchivedConversationRow, Button, ConfirmationDialog, DeferredConfirmationDialog, DestructiveButton, Composer, ContextRing,
-  ConversationGroup, ConversationPane, ConversationPaneSwap, ConversationRow, ConversationSentinel,
-  FluidHighlight, HomeAssistant, ProfileCard, ProgressBar, RailHistoryPanel, SessionLogin, ShellFrame,
+  ConversationGroup, ConversationPane, ConversationPaneSwap, ConversationRow, ConversationSentinel, FilterRail, SearchField,
+  FluidHighlight, HomeAssistant, OpenSplitButton, ProfileCard, ProgressBar, RailHistoryPanel, SessionLogin, ShellFrame,
   SidebarBottom, SidebarNavigation, SidebarRail, SidebarToggle, StatusChip, SuggestionStack, ThemeMenu, Toast, SelectField,
-  type ConversationItem, type EntryRole, type ThemePreference,
+  SectionTabs, type ConversationItem, type EntryRole, type SectionTabItem, type ThemePreference,
 } from '@xunjie/ui/foundation'
 import { Icon, IconText } from '@xunjie/ui/icons'
 import avatarImage from '@xunjie/ui/assets/brand/xunjie-logo/favicon-32.png'
@@ -415,9 +415,79 @@ function Suggestions({ count }: { count: number }) {
 function SuggestionsThree() { return <Suggestions count={3} /> }
 function SuggestionsFour() { return <Suggestions count={4} /> }
 
+function OpenSplitButtonDemo() {
+  const [result, setResult] = useState('')
+  return <div className="demo-stack"><OpenSplitButton label="打开" onOpen={() => setResult('默认应用')}
+    choices={[{ id: 'default', name: '浏览器', default: true }, { id: 'other', name: '其他应用', default: false }]}
+    onChoose={application => setResult(application.name)} /><output>{result && `已选择：${result}`}</output></div>
+}
+
+function sectionTabItems(closeable: boolean, onClose: () => void): SectionTabItem[] {
+  return [
+    { id: 'work', label: '作品', tone: 'blue', icon: <Icon name="code-square" size={16} tone="neutral" variant="linear" /> },
+    { id: 'materials', label: '学习资料', tone: 'teal', icon: <Icon name="file-text" size={16} tone="neutral" variant="linear" /> },
+    { id: 'alu', label: 'ALU 实验', tone: 'amber', icon: <Icon name="clipboard-text" size={16} tone="neutral" variant="linear" /> },
+    ...(closeable ? [{
+      id: 'gen-wave', label: '波形分析 · 真值表与延迟对比', title: '波形分析 · 真值表与延迟对比', tone: 'green' as const,
+      icon: <Icon name="play-circle" size={16} tone="neutral" variant="linear" />,
+      accessory: <button type="button" className="ui-tab-close" aria-label="关闭波形分析标签" title="关闭标签（卡还在会话与收纳里）" onClick={onClose}>×</button>,
+    }] : []),
+  ]
+}
+function SectionTabsDemo({ closeable = false }: { closeable?: boolean }) {
+  const [active, setActive] = useState('work')
+  const [open, setOpen] = useState(closeable)
+  const items = sectionTabItems(open, () => setOpen(false))
+  return <div className="demo-section-tabs">
+    <SectionTabs ariaLabel="示例工作区" activeId={active} onActivate={setActive} items={items} />
+    <div className="demo-section-body"><strong>{items.find(item => item.id === active)?.label}</strong>
+      <p>{open ? '生成卡页签的关闭按钮只关视图，不触发切页。' : '选中白面与下方内容同纸，标签条底线在选中块下断开。'}</p></div>
+  </div>
+}
+function SectionTabsCloseable() { return <SectionTabsDemo closeable /> }
+
+const filterRailItems = [
+  { id: 'all', label: '全部' }, { id: 'active', label: '进行中' }, { id: 'submitted', label: '已提交' },
+] as const
+function FilterRailDemo() {
+  const [value, setValue] = useState<'all' | 'active' | 'submitted'>('all')
+  return <div className="demo-stack">
+    <FilterRail ariaLabel="示例任务筛选" items={filterRailItems} value={value} onChange={setValue} />
+    <output>当前：{filterRailItems.find(item => item.id === value)?.label}</output>
+  </div>
+}
+function FilterRailCounted() {
+  const [value, setValue] = useState<'all' | 'published' | 'draft'>('all')
+  return <div className="demo-stack">
+    <FilterRail ariaLabel="示例任务状态" value={value} onChange={setValue}
+      items={[{ id: 'all', label: '全部', count: 12 }, { id: 'published', label: '已发布', count: 9 }, { id: 'draft', label: '草稿', count: 3 }]} />
+    <output>带计数的状态筛选</output>
+  </div>
+}
+function SearchFieldDemo() {
+  const [value, setValue] = useState('')
+  return <div className="demo-stack">
+    <SearchField ariaLabel="搜索资料" placeholder="搜索资料" value={value} onChange={setValue} />
+    <output>{value ? `搜索：${value}` : '输入后出现清除键'}</output>
+  </div>
+}
+function SearchFieldFilled() {
+  const [value, setValue] = useState('状态机')
+  return <div className="demo-stack">
+    <SearchField ariaLabel="搜索资料" placeholder="搜索资料" value={value} onChange={setValue} />
+    <output>有内容时的清除键</output>
+  </div>
+}
+
 const source = 'apps/web/src/ui-catalog/examples/foundation.tsx'
 const foundation = '@xunjie/ui/foundation'
 export const foundationEntries: CatalogEntry[] = [
+  { id: 'open-split-button', name: 'OpenSplitButton', description: '默认打开操作与应用选择菜单。', importPath: foundation,
+    source: 'packages/ui/src/foundation/OpenSplitButton.tsx', exampleSource: source,
+    props: ['label, onOpen, choices?, onChoose?', 'busy?, listFailed?, onChoicesRequested?, onMenuOpenChange?'],
+    dependencies: ['Base UI Menu；应用列表和打开操作由调用方提供'], states: [
+      { id: 'default', name: '默认打开与选择应用', component: OpenSplitButtonDemo },
+    ] },
   { id: 'select-field', name: 'SelectField', description: '通用选择菜单，统一学生端的选项、焦点、禁用与空状态。', importPath: foundation,
     source: 'packages/ui/src/foundation/SelectField.tsx', exampleSource: source, props: ['label, value, options, onChange', 'disabled?, placeholder?, onOpen?, className?, id?, name?', 'options: value, label, description?, icon?, disabled?, dividerBefore?'],
     dependencies: ['Base UI Select；循阶 token；状态与业务回调由使用方提供'], states: [
@@ -427,6 +497,25 @@ export const foundationEntries: CatalogEntry[] = [
   { id: 'button', name: 'Button', description: '主操作与次操作按钮。', importPath: foundation, source: 'packages/ui/src/foundation/Button.tsx', exampleSource: source, props: ['variant: primary | outline', '原生 button 属性与 ref'], dependencies: [], states: [
     { id: 'variants', name: '主 / 次操作', component: ButtonVariants }, { id: 'disabled', name: '禁用', component: DisabledButtons },
   ] },
+  { id: 'section-tabs', name: 'SectionTabs', description: '教师课程工作台与学生工作区共用的顶栏标签条：选中白面落到底线，切页与附属动作分离。', importPath: foundation,
+    source: 'packages/ui/src/foundation/SectionTabs.tsx', exampleSource: source,
+    props: ['items, activeId, onActivate, ariaLabel', 'leading?, actions?, className?, as?', 'items: id, label, icon?, tone?, accessory?, tabId?, panelId?, buttonProps?'],
+    dependencies: ['ResizeObserver 负责选中块测量；页签图标、附属动作与内容由调用方提供'], states: [
+      { id: 'workspace', name: '工作区页签', component: SectionTabsDemo },
+      { id: 'closeable', name: '生成卡页签与关闭', component: SectionTabsCloseable },
+    ] },
+  { id: 'filter-rail', name: 'FilterRail', description: '教师任务范围、任务状态与学生课程任务共用的分段滑轨：浅灰轨道，当前项落在白色亮面上。', importPath: foundation,
+    source: 'packages/ui/src/foundation/FilterRail.tsx', exampleSource: source,
+    props: ['items, value, onChange, ariaLabel', 'items: id, label, count?, tooltip?, className?', 'trailing?, className?'],
+    dependencies: ['视觉 token；计数、截断全名与页面专属槽宽由调用方提供'], states: [
+      { id: 'default', name: '全部 / 进行中 / 已提交', component: FilterRailDemo },
+      { id: 'counted', name: '带计数', component: FilterRailCounted },
+    ] },
+  { id: 'search-field', name: 'SearchField', description: '列表工具栏搜索框：放大镜、单行输入与有内容时的清除键。', importPath: foundation,
+    source: 'packages/ui/src/foundation/SearchField.tsx', exampleSource: source,
+    props: ['value, onChange, ariaLabel, placeholder', 'className?'], dependencies: ['清空后焦点回到输入框'], states: [
+      { id: 'empty', name: '空', component: SearchFieldDemo }, { id: 'filled', name: '有内容', component: SearchFieldFilled },
+    ] },
   { id: 'confirmation-dialog', name: 'ConfirmationDialog', description: '危险操作前的受控确认弹窗。', importPath: foundation, source: 'packages/ui/src/foundation/ConfirmationDialog.tsx', exampleSource: source, props: ['open, title, description', 'confirmLabel, busy, error', 'onClose, onConfirm, onReturnFocus?'], dependencies: ['Radix Dialog；操作及结果由调用方提供'], states: [
     { id: 'default', name: '确认', component: ConfirmationDialogDemo },
   ] },

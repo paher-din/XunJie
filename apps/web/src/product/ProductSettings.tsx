@@ -34,6 +34,8 @@ export interface ProductSettingsProps {
   hiddenTabs?: ProductSettingsTab[]
   focusSchool?: boolean
   onTabChange?: (tab: ProductSettingsTab) => void
+  /** Reopens the role's first-run guide from 关于. */
+  onReplayGuide?: () => void
 }
 
 const tabs: ReadonlyArray<{ id: ProductSettingsTab; label: string; icon: IconName }> = [
@@ -49,7 +51,7 @@ const modelSubTabs: ReadonlyArray<{ id: ProductModelSubTab; label: string }> = [
 ]
 /** Business operations and identity changes remain owned by the caller. */
 export function ProductSettings({ accountName, schoolName, isLocal = false, readOnly = false, spaceLabel = '学习空间', accountState = { status: 'ready' },
-  schoolControls, accountFeedback, modelSettings, localModelSettings, initialTab = 'account', focusSchool = false, hiddenTabs, onTabChange }: ProductSettingsProps) {
+  schoolControls, accountFeedback, modelSettings, localModelSettings, initialTab = 'account', focusSchool = false, hiddenTabs, onTabChange, onReplayGuide }: ProductSettingsProps) {
   const visibleTabs = tabs.filter(tab => !hiddenTabs?.includes(tab.id))
   const visibleKey = hiddenTabs?.join('|') ?? ''
   const initialVisible = visibleTabs.some(tab => tab.id === initialTab) ? initialTab : 'account'
@@ -209,6 +211,12 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
               <div><dt>删除对话入口</dt><dd>移除侧栏中的对话入口，学习活动和作品仍保留。</dd></div>
             </dl>
           </Section>
+          {onReplayGuide && <Section title="使用引导">
+            <div className="product-settings-guide">
+              <p>重新查看这个空间的主要操作。</p>
+              <button type="button" className="outline" onClick={onReplayGuide}>重新查看引导</button>
+            </div>
+          </Section>}
           <Section title="项目仓库">
             <a className="product-settings-repository" href="https://github.com/paher-din/XunJie" target="_blank" rel="noreferrer">
               <IconText name="brand-github" size={16}>https://github.com/paher-din/XunJie</IconText>

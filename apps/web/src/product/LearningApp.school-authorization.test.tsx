@@ -38,6 +38,7 @@ beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
   vi.spyOn(window, 'open').mockReturnValue(null)
   localStorage.clear(); sessionStorage.clear()
+  localStorage.setItem('xj.first-run.v1', JSON.stringify({ version: 1, status: 'complete', role: 'student', mode: 'local', updatedAt: Date.now() }))
   history.replaceState(null, '', '/?space=personal&settings=account')
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   start = new Promise(resolve => { finishStart = resolve })

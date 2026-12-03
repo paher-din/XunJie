@@ -46,16 +46,19 @@
   outline-offset: 2px;
 }
 
+/* 继续学习卡片没有进行中的活动时，放的是纵向空态（标题 + 说明 + 出口），
+   不能再按旧的「一句话 + 右侧按钮」横排，否则空态会缩成一行并贴在卡片左缘。 */
 .product-home-continue-empty {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
   margin-top: 20px;
   padding-top: 16px;
   border-top: 1px solid var(--line);
   color: var(--muted);
   font-size: 13px;
+  text-align: center;
 }
 
 .product-home-empty button { margin-left: 12px; }

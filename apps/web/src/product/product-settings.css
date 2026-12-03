@@ -91,6 +91,10 @@
   .product-school-connect-form, .product-school-pending, [role='alert']) {
   animation: settings-state-in 150ms var(--ease-s) both;
 }
+/* .st-reveal 自己负责高度入场，内部状态块不再重复淡入/位移。 */
+.product-settings .st-reveal > .st-status {
+  animation: none;
+}
 .product-settings :is(.st-skill-item, .st-provider, .st-provider-model-row) {
   animation: settings-item-in 150ms var(--ease-s) both;
 }
@@ -244,3 +248,6 @@
 .product-connection-dialog .st-dialog-foot { justify-content: flex-end; }
 
 .product-school-list + .product-school-connect-form, .product-school-list + .product-school-pending { margin-top: 16px; }
+
+.product-settings-guide { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+.product-settings-guide p { margin: 0; font-size: 13px; color: var(--muted); }

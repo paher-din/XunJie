@@ -10,7 +10,8 @@ import { renderedMarkdownRange, selectedMarkdownOffsets } from '@xunjie/ui/works
 import { workspaceScope } from './learningTransport'
 import { materialLinks } from './material-links'
 import { FilePreview } from './file-preview/FilePreview'
-import { codeLanguage, previewable, previewKind, type RelativePreviewAsset } from './file-preview/file-kind'
+import { highlightCode, type CodeLine } from './file-preview/code-highlight'
+import { previewable, previewKind, type RelativePreviewAsset } from './file-preview/file-kind'
 import { readCoursePreviewAssets } from './file-preview/course-preview-assets'
 import { downloadPreviewFile } from './file-preview/native-open-client'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
@@ -225,20 +226,11 @@ function CourseMaterialText({ reading, markdown, uriList }: {
   </>
 }
 
-type CodeLine = { line: string; parts: { start: number; end: number; type: string }[] }
-
 function HighlightedCourseText({ text, name, mediaType }: { text: string; name: string; mediaType: string }) {
   const [lines, setLines] = useState<CodeLine[] | null>(null)
   useEffect(() => {
     let live = true
-    const source = text.split('\n')
-    void import('@astryxdesign/core/CodeBlock').then(({ tokenize }) => {
-      if (!live) return
-      const highlighted = tokenize(text, codeLanguage(name, mediaType))
-      setLines(source.map((line, index) => ({ line, parts: highlighted[index] ?? [] })))
-    }).catch(() => {
-      if (live) setLines(source.map(line => ({ line, parts: [] })))
-    })
+    void highlightCode(text, name, mediaType).then(next => { if (live) setLines(next) })
     return () => { live = false }
   }, [mediaType, name, text])
 

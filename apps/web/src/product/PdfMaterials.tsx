@@ -532,10 +532,12 @@ export function PendingCoursePdfs({ pdf, materials }: { pdf: PdfMaterialsControl
   })
 }
 
-export function PersonalPdfLibrary({ pdf }: { pdf: PdfMaterialsController }) {
+export function PersonalPdfLibrary({ pdf, query = '' }: { pdf: PdfMaterialsController; query?: string }) {
   const input = useRef<HTMLInputElement>(null)
+  const term = query.trim().toLocaleLowerCase()
   const pending = pdf.requests.filter(item => item.kind === 'upload').filter(item => !item.document)
-  const personalDocuments = pdf.documents.filter(doc => !doc.courseSource && !doc.removedAt)
+  const personalDocuments = pdf.documents.filter(doc => !doc.courseSource && !doc.removedAt
+    && (!term || doc.name.toLocaleLowerCase().includes(term)))
   return <WorkspaceResourceLibrary title="个人 PDF" description="随当前活动保存，单份最多 20 MiB。" busy={pdf.busy} actions={<>
     <Button type="button" variant="outline" className="workspace-resource-icon-action" aria-label="刷新 PDF 列表" title="刷新 PDF 列表"
       disabled={pdf.busy || pdf.loading} onClick={() => void pdf.refresh()}><Icon name="refresh" /></Button>
@@ -552,7 +554,7 @@ export function PersonalPdfLibrary({ pdf }: { pdf: PdfMaterialsController }) {
         actions={pdf.writable && <WorkspaceResourceMenu name={doc.name} disabled={pdf.busy}
           items={[{ label: '移除', onSelect: () => void pdf.remove(doc) }]} />} />
     )}</WorkspaceResourceList> : !pdf.loading && !pdf.busy && !pdf.loadError && !pending.length
-      && <p className="detail">还没有添加 PDF。添加后可在这里翻页、框选和引用。</p>}
+      && <p className="detail">{term ? `没有匹配「${query.trim()}」的 PDF。` : '还没有添加 PDF。添加后可在这里翻页、框选和引用。'}</p>}
     {pending.map(item => <PendingPdf key={item.key} pdf={pdf} request={item} title={item.input.name} />)}
     {pdf.loading && <p className="detail" role="status">正在读取 PDF 列表…</p>}
     {pdf.busy && <p className="detail" role="status">正在保存或读取 PDF…</p>}

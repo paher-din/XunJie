@@ -38,5 +38,9 @@ export function comparisonText(prediction: string, actual: string | undefined, w
   if (/[xz]/i.test(actual)) return '实际值含 X/Z，不能作二值比较'
   if (!prediction.trim()) return '未填写预测'
   if (!new RegExp(`^[01]{${width}}$`).test(prediction.trim())) return '预测未按二进制填写，原文保留'
-  return prediction.trim() === actual ? '相同' : '不同'
+  if (prediction.trim() === actual) return '相同'
+  if (width === 1) return '不同'
+  const differentBits = Array.from(actual).flatMap((bit, index) =>
+    bit === prediction.trim()[index] ? [] : [`F[${width - 1 - index}]`])
+  return `${differentBits.join('、')} 不同`
 }

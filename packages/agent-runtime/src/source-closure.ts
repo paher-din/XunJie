@@ -1,10 +1,10 @@
 import { StorageError, type OwnedStorage } from '@xunjie/storage';
 import { collectSources, validateSources, type OwnerSourceClosure, type SourceSpec } from '@xunjie/storage/source-closure';
-import { canonicalDigest, operationId } from '@xunjie/storage/identity';
+import { operationId } from '@xunjie/storage/identity';
 import { agentEventSchema, agentInputReceiptSchema, agentInputSchema, agentRuntimeSessionSchema, agentTurnSchema,
   agentToolResultSchema } from '@xunjie/contracts/agent-runtime';
 import { z } from 'zod';
-import { turnFromRow } from './store.js';
+import { agentInputDigest, resumedInputEventSchema, turnFromRow } from './store.js';
 
 type Row = Record<string, unknown>;
 function valid(condition: unknown): asserts condition { if (!condition) throw new StorageError('corrupt'); }
@@ -71,7 +71,7 @@ async function inspect(storage: OwnedStorage): Promise<OwnerSourceClosure> {
     if (questionId === null) {
       valid(input.input_id === operationId('agent-input:' + original.requestId) && input.request_id === original.requestId);
       valid(current.requestId === original.requestId && current.sessionId === input.session_id && original.sessionId === input.session_id);
-      valid(canonicalDigest(original) === input.input_digest);
+      valid(agentInputDigest(original) === input.input_digest);
       valid(integer(input.version, 1) && integer(input.seq, 1));
       valid(['pending', 'adopted', 'removed', 'deferred'].includes(String(input.state)));
       if (input.state === 'adopted') valid(steps.get(String(input.adopted_step_id))?.turn_id === input.turn_id);
@@ -92,7 +92,7 @@ async function inspect(storage: OwnedStorage): Promise<OwnerSourceClosure> {
       valid(question.answer_request_id === original.requestId);
       valid(input.input_id === operationId('agent-answer-input:' + questionId + ':' + version) && input.request_id === original.requestId);
       valid(current.requestId === original.requestId && current.sessionId === input.session_id && original.sessionId === input.session_id);
-      valid(canonicalDigest(original) === input.input_digest);
+      valid(agentInputDigest(original) === input.input_digest);
       valid(integer(input.version, 1) && integer(input.seq, 1));
       valid(['pending', 'adopted', 'removed', 'deferred'].includes(String(input.state)));
       if (input.state === 'adopted') valid(steps.get(String(input.adopted_step_id))?.turn_id === input.turn_id);
@@ -129,6 +129,7 @@ async function inspect(storage: OwnedStorage): Promise<OwnerSourceClosure> {
     valid(['pending', 'adopted', 'suppressed'].includes(String(notification.state)));
     valid(notification.notification_id === operationId('agent-notification:' + notification.task_id + ':' + notification.task_version));
   }
+  const resumedTurns = new Set<string>();
   for (const event of events.values()) {
     try { parsed(agentEventSchema, { sessionId: event.session_id, seq: Number(event.seq), eventId: event.event_id,
       kind: event.kind, version: 1, body: event.body, createdAt: iso(event.created_at) }); }
@@ -136,6 +137,14 @@ async function inspect(storage: OwnedStorage): Promise<OwnerSourceClosure> {
     valid(sessions.has(String(event.session_id)));
     const body = record(event.body);
     if (body.turnId !== undefined) valid(turns.get(String(body.turnId))?.session_id === event.session_id);
+    if (event.kind === 'turn-started' && body.resumed !== undefined) {
+      const turnId = String(body.turnId);
+      const resumed = parsed(resumedInputEventSchema, body.resumed);
+      const input = inputs.get(resumed.inputId);
+      valid(turns.get(turnId)?.trigger === 'continue' && body.trigger === 'continue'
+        && input && input.session_id === event.session_id && input.turn_id !== turnId && !resumedTurns.has(turnId));
+      resumedTurns.add(turnId);
+    }
   }
   for (const progress of tables.get('agent_progress')!) {
     const event = events.get(String(progress.event_id));

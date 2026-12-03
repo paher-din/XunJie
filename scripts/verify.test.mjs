@@ -126,7 +126,7 @@ test('default verification reports outcomes without creating files, including on
 });
 
 test('raw stdout/stderr reach logs before exit; no arguments prepare and run every local group', { timeout: process.platform === 'win32' ? 60_000 : 10_000 }, async t => {
-  const f = fixture(t, { HOLD_STAGE: '1' });
+  const f = fixture(t, { HOLD_STAGE: '1' }, ['--jobs', '4']);
   await until(() => {
     if (!existsSync(join(f.root, '.verification/latest.json'))) return false;
     return readFileSync(f.summary().stages[0].logFile, 'utf8').includes('raw stderr: typecheck');
@@ -206,7 +206,7 @@ for (const query of ['--help', '-h', '--list']) {
   });
 }
 
-for (const args of [ ['--unknown'], ['--group', 'unknown'], ['--jobs', '5'], ['--jobs', '0'],
+for (const args of [ ['--unknown'], ['--group', 'unknown'], ['--jobs', '9'], ['--jobs', '0'],
   ['--jobs', '1.5'], ['--jobs'], ['--group', 'tools', '--shard', '1/3'], ['--group', 'server', '--shard', '0/4'],
   ['--group', 'server', '--shard', '5/4'], ['--group', 'tests', '--shard', '1/4'], ['--group', 'unit', '--group', 'unit'],
   ['--help', '--unknown'], ['--external'], ['--report-dir'], ['--report-dir', '--list'],

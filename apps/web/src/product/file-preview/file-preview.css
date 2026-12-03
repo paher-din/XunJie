@@ -153,11 +153,12 @@
   user-select: none;
 }
 .file-code-source { min-width: 0; white-space: pre; }
-:is(.file-code-preview, .course-reader-code) :is(.ast-token-keyword, .ast-token-boolean) { color: var(--tok-k); }
+:is(.file-code-preview, .course-reader-code) :is(.ast-token-keyword, .ast-token-boolean) { color: var(--tok-k); font-weight: 500; }
 :is(.file-code-preview, .course-reader-code) .ast-token-string { color: var(--tok-s); }
-:is(.file-code-preview, .course-reader-code) .ast-token-comment { color: var(--muted); }
+:is(.file-code-preview, .course-reader-code) .ast-token-comment { color: var(--tok-c); }
 :is(.file-code-preview, .course-reader-code) .ast-token-number { color: var(--tok-n); }
 :is(.file-code-preview, .course-reader-code) .ast-token-function { color: var(--tok-f); }
+:is(.file-code-preview, .course-reader-code) .ast-token-type { color: var(--tok-t); }
 .file-markdown-preview {
   overflow: auto;
   overscroll-behavior: contain;
@@ -194,70 +195,6 @@
   width: 100%;
   height: 100%;
 }
-
-.file-open-split {
-  display: inline-flex;
-  align-items: stretch;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--paper);
-}
-.file-open-main {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 220px;
-  padding: 6px 10px;
-  border: 0;
-  color: var(--ink);
-  background: transparent;
-  font-size: 12px;
-  line-height: 16px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.file-open-more {
-  display: inline-flex;
-  align-items: center;
-  padding: 6px 8px;
-  border: 0;
-  border-left: 1px solid var(--line);
-  color: var(--muted);
-  background: transparent;
-  cursor: pointer;
-}
-.file-open-main:hover:not(:disabled), .file-open-more:hover { background: var(--hover-bg); color: var(--ink); }
-.file-open-main:focus-visible, .file-open-more:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-.file-open-main:disabled { cursor: default; opacity: .6; }
-.file-open-menu-positioner { z-index: 1210; }
-.file-open-menu {
-  min-width: 200px;
-  max-height: min(52vh, 420px);
-  overflow: auto;
-  padding: 6px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  color: var(--ink);
-  background: var(--raised);
-  box-shadow: var(--shadow-menu);
-}
-.file-open-menu-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  color: inherit;
-  font-size: 13px;
-  cursor: pointer;
-}
-.file-open-menu-item[data-highlighted] { background: var(--hover-bg); }
-.file-open-menu-item[data-disabled] { cursor: default; opacity: .6; }
-.file-open-menu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-open-default { flex: none; padding: 1px 6px; border-radius: 6px; color: var(--accent-deep); background: var(--chip-bg); font-size: 11px; }
 
 .file-office-error {
   flex: none;

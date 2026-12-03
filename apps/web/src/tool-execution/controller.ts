@@ -6,6 +6,7 @@ import { retainResult, mergeServiceFact, reconcileOnOpen, type ExecutionTranspor
 import type { BrowserExecutionReceiver } from './receiver'
 import type { ResultRecord } from './store'
 import { acquireSlot } from './runner'
+import { trackDesktopWork } from './desktop-work'
 
 export interface ExecutionControllerState { ready: boolean; records: ExecutionRecord[]; error: string }
 
@@ -240,6 +241,7 @@ export class ExecutionController {
     let claimedNow = false
     const abort = new AbortController()
     this.runs.set(requestId, abort)
+    const releaseDesktopWork = trackDesktopWork(abort)
     this.watchStops()
     try {
       const slot = await acquireSlot(limits.concurrentJobs, 15000)
@@ -307,6 +309,7 @@ export class ExecutionController {
       if (claimedNow) this.started--
       await this.refresh().catch(() => {})
       void this.syncPending(requestId)
+      releaseDesktopWork()
     }
   }
   /** Service delivery of the same facts; a failure keeps the local truth and retries later. */

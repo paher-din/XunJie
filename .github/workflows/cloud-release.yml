@@ -107,7 +107,7 @@ jobs:
           '
           decision=$(cat "$RUNNER_TEMP/release-decision.txt")
           if test "$decision" = reuse; then exit 0; fi
-          manifest_sha=$(sha256sum "$RUNNER_TEMP/artifact/manifest.json" | cut -d ' ' -f 1)
+          manifest_sha=$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$RUNNER_TEMP/artifact/manifest.json")
           artifact_tag="cloud-artifact-$manifest_sha"
           git config user.name "cloud-release-bot"
           git config user.email "actions@github.com"

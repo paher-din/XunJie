@@ -5,6 +5,8 @@ import { lexer, type Token, type Tokens } from 'marked'
 import remend, { isWithinCodeBlock } from 'remend'
 import { insertIndex } from './messageBlocks'
 import { Icon } from '../icons'
+import { scanVerilog, VERILOG_LANGS } from './verilog'
+import { sourceLanguage } from './code-language'
 
 const RichProse = lazy(() => import('@astryxdesign/core/Markdown').then(module => ({ default: module.Markdown })))
 
@@ -225,7 +227,7 @@ export function CodeBlock({ token, caret, variant }: CodeBlockProps) {
     if (open) return code
     if (VERILOG_LANGS.has(lang)) return highlightVerilog(code)
     if (variant !== 'astryx') return code
-    const highlighted = tokenize(code, lang || 'plaintext')
+    const highlighted = tokenize(code, sourceLanguage(lang || 'plaintext', ''))
     return code.split('\n').map((line, index) => {
       let offset = 0
       const pieces: ReactNode[] = []
@@ -506,27 +508,23 @@ export function Chars({ text }: CharsProps) {
 }
 
 /**
- * Verilog/SystemVerilog 迷你高亮：单趟词法扫描，直接输出 React span，不引高亮库。
- * 课程代码几乎只有这一种语言；流式中途也安全——未闭合注释 / 字符串按到文末处理。
+ * Verilog/SystemVerilog 迷你高亮：词法交给共享的 scanVerilog，这里只把 token 画成 span。
+ * 流式中途也安全——未闭合注释 / 字符串按到文末处理。
  */
-const VERILOG_LANGS = new Set(['verilog', 'systemverilog', 'sv', 'v'])
-
-const SV_TOKEN =
-  /(\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|("(?:[^"\\\n]|\\.)*"?)|(\d*'[bdhBDH][0-9a-fA-F_xXzZ?]+|'[01xXzZ?]\b|\b\d+(?:\.\d+)?\b)|(\$[a-zA-Z_]\w*)|\b(module|endmodule|always|always_ff|always_comb|always_latch|if|else|begin|end|case|casez|casex|endcase|default|for|while|repeat|forever|assign|input|output|inout|wire|reg|logic|bit|parameter|localparam|typedef|enum|struct|packed|interface|endinterface|package|endpackage|import|function|endfunction|task|endtask|return|initial|posedge|negedge|genvar|generate|endgenerate|unique|priority)\b/g
+const VERILOG_CLASS = { comment: 'tok-c', string: 'tok-s', number: 'tok-n', function: 'tok-f', keyword: 'tok-k' } as const
 
 function highlightVerilog(code: string): ReactNode[] {
   const out: ReactNode[] = []
   let last = 0
   let key = 0
-  for (const m of code.matchAll(SV_TOKEN)) {
-    if (m.index > last) out.push(code.slice(last, m.index))
-    const cls = m[1] ? 'tok-c' : m[2] ? 'tok-s' : m[3] ? 'tok-n' : m[4] ? 'tok-f' : 'tok-k'
+  for (const token of scanVerilog(code)) {
+    if (token.start > last) out.push(code.slice(last, token.start))
     out.push(
-      <span key={key++} className={cls}>
-        {m[0]}
+      <span key={key++} className={VERILOG_CLASS[token.type]}>
+        {code.slice(token.start, token.end)}
       </span>,
     )
-    last = m.index + m[0].length
+    last = token.end
   }
   if (last < code.length) out.push(code.slice(last))
   return out

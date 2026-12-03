@@ -17,11 +17,20 @@ export const learningAdmissionPolicySchema = z.object({
   maxPrincipalPhysical: z.number().int().min(1).max(1024),
 }).strict();
 export type LearningAdmissionPolicy = z.infer<typeof learningAdmissionPolicySchema>;
-/** Explicit finite baseline for production learning, independent of probe and Run limits. */
-export const defaultLearningAdmissionPolicy: Readonly<LearningAdmissionPolicy> = Object.freeze({
+/** Historical v1 policy. Kept byte-for-byte identical because migration 19's checksum
+ * pins its JSON text; changing the live default must never rewrite migration history. */
+const legacyLearningAdmissionPolicy: Readonly<LearningAdmissionPolicy> = Object.freeze({
   version: 'learning-token-budget-v1', feeBudgetTokens: 10_000_000, feeWindowMs: 86400000,
   maxPhysical: 8, maxFeeSourcePhysical: 4, maxPrincipalPhysical: 1,
 });
+/** Explicit finite baseline for production learning, independent of probe and Run limits.
+ * Queues are per Session; this only bounds how many Sessions of one principal may hold
+ * a physical model call at the same time. */
+const sessionQueueLearningAdmissionPolicy: Readonly<LearningAdmissionPolicy> = Object.freeze({
+  version: 'learning-session-queues-v2', feeBudgetTokens: 10_000_000, feeWindowMs: 86400000,
+  maxPhysical: 8, maxFeeSourcePhysical: 4, maxPrincipalPhysical: 4,
+});
+export const defaultLearningAdmissionPolicy = sessionQueueLearningAdmissionPolicy;
 export const learningAdmissionMigration: Migration = { version: 19, name: 'learning-shared-admission', sql: `
   CREATE TABLE model_learning_policies(version text PRIMARY KEY,body jsonb NOT NULL);
   CREATE TABLE model_learning_admissions(
@@ -35,13 +44,13 @@ export const learningAdmissionMigration: Migration = { version: 19, name: 'learn
     CHECK((settlement='final')=(settled_units IS NOT NULL)));
   CREATE INDEX model_learning_fee_charges ON model_learning_admissions(fee_source,charged_at);
   CREATE INDEX model_learning_held ON model_learning_admissions(principal,fee_source) WHERE physical_held;
-  INSERT INTO model_learning_policies VALUES('learning-token-budget-v1','${JSON.stringify(defaultLearningAdmissionPolicy)}'::jsonb);
+  INSERT INTO model_learning_policies VALUES('learning-token-budget-v1','${JSON.stringify(legacyLearningAdmissionPolicy)}'::jsonb);
   -- Existing attempts retain original identity and conservative reservations. A legacy
   -- local-ended flag alone cannot establish upstream end after abort/crash.
   INSERT INTO model_learning_admissions(attempt_id,fee_source,principal,policy,reserved_units,ready,
     charged_at,settled_units,physical_held,upstream_ended,settlement,settled_at)
   SELECT id,COALESCE(body->'source'->>'feeSource',scope),split_part(scope,'.',1)||'.'||split_part(scope,'.',3),
-    '${JSON.stringify(defaultLearningAdmissionPolicy)}'::jsonb,
+    '${JSON.stringify(legacyLearningAdmissionPolicy)}'::jsonb,
     GREATEST(COALESCE((body->'connection'->>'contextWindow')::bigint,1048576),1048576)
       +COALESCE((body->'limits'->>'maxOutputTokens')::bigint,1048576)+4096,
     false,CASE WHEN (body->>'dispatched')::boolean THEN created_at END,
@@ -62,6 +71,21 @@ export const learningTransportMigration: Migration = { version: 25, name: 'learn
   UPDATE model_learning_admissions a SET local_transport_ended=true,physical_held=false
     FROM model_attempts m WHERE m.id=a.attempt_id AND a.charged_at IS NOT NULL
       AND m.physical_ended AND m.state<>'accepted';
+` };
+export const learningSessionQueueMigration: Migration = { version: 27, name: 'learning-session-queue', sql: `
+  ALTER TABLE model_learning_admissions ADD COLUMN session_id text;
+  UPDATE model_learning_admissions a SET session_id=m.body->'segment'->>'sessionId'
+    FROM model_attempts m WHERE m.id=a.attempt_id;
+  CREATE INDEX model_learning_session_queue ON model_learning_admissions(session_id,queue_sequence)
+    WHERE charged_at IS NULL AND ready;
+  INSERT INTO model_learning_policies(version,body)
+    VALUES('learning-session-queues-v2','${JSON.stringify(sessionQueueLearningAdmissionPolicy)}'::jsonb)
+    ON CONFLICT DO NOTHING;
+  -- Waiting work belongs to a Session queue now. Migrate its policy so one principal's
+  -- existing tickets are allowed the new per-session concurrency instead of v1's one lane.
+  UPDATE model_learning_admissions
+    SET policy='${JSON.stringify(sessionQueueLearningAdmissionPolicy)}'::jsonb
+    WHERE charged_at IS NULL;
 ` };
 const principalOf = (identity: SpaceIdentity) => identity.environmentId + '.' + identity.principalId;
 export const lockLearningAdmission = (tx: OwnedTransaction) =>
@@ -89,7 +113,7 @@ function connectionNeverOpened(body: ModelAttempt) {
 }
 
 type AdmissionRow = Record<string, unknown> & {
-  attempt_id: string; fee_source: string; principal: string; policy: LearningAdmissionPolicy;
+  attempt_id: string; session_id: string | null; fee_source: string; principal: string; policy: LearningAdmissionPolicy;
   reserved_units: string; charged_at: Date | null; settled_units: string | null;
   physical_held: boolean; local_transport_ended: boolean; upstream_ended: boolean; settlement: string; ready: boolean; ticket_id: string | null;
 };
@@ -101,9 +125,9 @@ export function createLearningAdmission(storage: OwnedStorage, configured?: Lear
     await tx.query('INSERT INTO model_learning_policies(version,body) VALUES($1,$2) ON CONFLICT DO NOTHING', [policy.version, policy]);
     const { rows: [saved] } = await tx.query('SELECT body FROM model_learning_policies WHERE version=$1', [policy.version]);
     if (JSON.stringify(learningAdmissionPolicySchema.parse(saved!.body)) !== JSON.stringify(policy)) throw new StorageError('conflict');
-    await tx.query(`INSERT INTO model_learning_admissions(attempt_id,fee_source,principal,policy,reserved_units)
-      VALUES($1,$2,$3,$4,$5)`, [body.attemptId, body.source.feeSource, principalOf(identity), policy,
-      learningReservationUnits(payload, body.limits.maxOutputTokens)]);
+    await tx.query(`INSERT INTO model_learning_admissions(attempt_id,session_id,fee_source,principal,policy,reserved_units)
+      VALUES($1,$2,$3,$4,$5,$6)`, [body.attemptId, body.segment?.sessionId ?? null, body.source.feeSource,
+      principalOf(identity), policy, learningReservationUnits(payload, body.limits.maxOutputTokens)]);
   }
   const scopeOf = (identity: SpaceIdentity) => [identity.environmentId, identity.spaceId, identity.principalId].join('.');
   /** Metadata-only lookup before authorization: a failed retry must be able to
@@ -151,12 +175,19 @@ export function createLearningAdmission(storage: OwnedStorage, configured?: Lear
       await settle(tx, previous);
     }
     const { rows: charges } = await tx.query<AdmissionRow>('SELECT * FROM model_learning_admissions WHERE charged_at IS NOT NULL');
+    // A Session owns one ordered queue. Different Sessions share capacity limits,
+    // but never share a queue head, so one stalled Session cannot block another.
     const { rows: waiting } = await tx.query<AdmissionRow>(`SELECT a.* FROM model_learning_admissions a
       JOIN model_attempts m ON m.id=a.attempt_id WHERE a.ready AND a.charged_at IS NULL AND m.state='accepted'
-      ORDER BY a.queue_sequence`);
+        AND a.session_id IS NOT DISTINCT FROM $1
+      ORDER BY a.queue_sequence`, [own.session_id]);
     function eligibility(item: AdmissionRow) {
       const rules = learningAdmissionPolicySchema.parse(item.policy);
       const physical = charges.filter(row => row.physical_held);
+      // A Session's own Turns stay ordered even though its queue is independent of
+      // other Sessions. The principal/fee limits can be higher, but one Session
+      // never gets two simultaneous model calls.
+      if (physical.filter(row => row.session_id === item.session_id).length >= 1) return 'learning-session-concurrency';
       if (physical.filter(row => row.principal === item.principal).length >= rules.maxPrincipalPhysical) return 'learning-principal-concurrency';
       if (physical.filter(row => row.fee_source === item.fee_source).length >= rules.maxFeeSourcePhysical) return 'learning-fee-source-concurrency';
       if (physical.length >= rules.maxPhysical) return 'learning-physical-capacity';
@@ -209,6 +240,7 @@ export function createLearningAdmission(storage: OwnedStorage, configured?: Lear
     for (const row of rows) {
       learningAdmissionPolicySchema.parse(row.policy);
       const body = row.body as ModelAttempt;
+      if ((body.segment?.sessionId ?? null) !== row.session_id) throw new StorageError('corrupt');
       if (body.purpose !== 'learning' || body.source?.feeSource !== row.fee_source
         || (row.settlement === 'final' && learningFinalUnits(body.usage) !== Number(row.settled_units))
         || (row.physical_held && row.local_transport_ended)

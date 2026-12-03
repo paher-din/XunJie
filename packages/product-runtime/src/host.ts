@@ -45,6 +45,7 @@ export interface ProductHostOptions {
   };
   /** Built web root selected for this launch; overrides the installation record. */
   frontendRoot?: string;
+  desktop?: { owner: string; resources: InstalledConfiguration['resources'] };
   participants?: MaintenanceParticipant[];
   recoveryOwners?: readonly RecoveryOwner[];
   /** Compose real owner modules after native PostgreSQL is available. */
@@ -65,6 +66,7 @@ export interface ProductHostOptions {
     facts?: () => Promise<readonly RuntimeDependencyStatus[]>;
     lifecycle?: { pause(): Promise<void>; resume(): Promise<void>; close(): Promise<void> };
     poll?(isOpen: () => boolean): Promise<void>;
+    activeWork?(): Promise<boolean>;
     modelTask?(input: unknown): Promise<unknown>;
     authorizedSource?(targetServiceId: string, source: Omit<import('./connections.js').ConnectionGrant, 'token'>): Promise<void>;
     handle(request: IncomingMessage, response: ServerResponse): Promise<boolean>;
@@ -101,7 +103,17 @@ export async function createProductRuntimeHost(options: ProductHostOptions) {
   if (await exists(join(root, 'retired.json'))) throw new RecoveryError('source-retired');
   const release = await acquireLock(root, 'daemon', 0);
   try { return await createHost({ ...options, root }, release); }
-  catch (error) { await release(); throw error; }
+  catch (error) {
+    try {
+      // The daemon lock still excludes another host. Reap a database started
+      // before an application or listener failed to initialize.
+      if (options.desktop) {
+        const config = await readJson<InstalledConfiguration>(join(root, 'installation.json'));
+        await stopDatabase(root, options.desktop.resources, config.database);
+      }
+    } finally { await release(); }
+    throw error;
+  }
 }
 
 async function createHost(options: ProductHostOptions, release: () => Promise<void>) {
@@ -109,6 +121,7 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
   let released = false;
   const releaseOnce = async () => { if (!released) { released = true; await release(); } };
   const config = await readJson<InstalledConfiguration>(join(root, 'installation.json'));
+  if (options.desktop) config.resources = options.desktop.resources;
   const environment = await readJson<RuntimeEnvironment>(join(root, 'environment.json'));
   validateDeployment(environment, config);
   const isolatedMode = async () => await exists(join(root, 'recovery-state.json'))
@@ -118,7 +131,7 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
   if (!['127.0.0.1', '::1'].includes(config.host)
     && (!config.tls || new URL(environment.services[0]!.endpoint).protocol !== 'https:')) throw new Error('A shared listener requires HTTPS.');
   if (environment.profile === 'agent' && config.database.mode === 'none') throw new Error('The agent profile requires PostgreSQL.');
-  if (!config.installed) { await releaseOnce(); throw new Error('Product is uninstalled.'); }
+  if (!config.installed) throw new Error('Product is uninstalled.');
   // Resolve the frontend once, before any service starts. A missing selected
   // web root fails the launch instead of falling back to an older installation.
   const frontend: RuntimeFrontend = options.frontend
@@ -131,6 +144,7 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
   let gatesClosed = false;
   let stopping = false;
   let activeApplicationRequests = 0;
+  let activeWrites = 0;
   try { await startDatabase(root, config.resources, config.database); }
   catch (error) { startupFailure = (error as Error).message; }
   const application = !startupFailure && options.createApplication
@@ -330,13 +344,15 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
       if ((gatesClosed || stopping) && !terminalAcknowledgement() && !browserSettlement
         && !(application?.isolatedReads && !stopping && await isolatedMode())) { send(response, 503, { error: 'maintenance' }); return; }
       activeApplicationRequests++;
+      const write = !['GET', 'HEAD'].includes(request.method ?? '');
+      if (write) activeWrites++;
       try {
         // Isolated recovery serves the same application through its read-only HTTP boundary.
         // Ordinary maintenance remains unavailable; no runtime capability is enabled here.
         if ((await authorityClosed() || gatesClosed || stopping) && !terminalAcknowledgement() && !browserSettlement
           && !(application?.isolatedReads && !stopping && await isolatedMode())) { send(response, 503, { error: 'maintenance' }); return; }
         if (application && await application.handle(request, response)) return;
-      } finally { activeApplicationRequests--; }
+      } finally { activeApplicationRequests--; if (write) activeWrites--; }
     }
     if ((pathname === '/runtime/connect' || pathname.startsWith('/runtime/capabilities/')) && await authorityClosed()) {
       send(response, 503, { error: 'maintenance' }); return;
@@ -412,6 +428,8 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
   const controlToken = await resolveCredential(root, 'control');
   const controlServer = httpServer(handle(async (request, response) => {
     if (request.headers.authorization !== `Bearer ${controlToken}`) { send(response, 401, { error: 'unauthorized' }); return; }
+    const owner = request.headers['x-xunjie-desktop-owner'];
+    if (owner !== undefined && owner !== options.desktop?.owner) { send(response, 409, { error: 'desktop-owner-conflict' }); return; }
     if (request.url === '/runtime/control/status' && request.method === 'GET') { send(response, 200, await status()); return; }
     if (request.url === '/runtime/control/recovery' && request.method === 'POST') {
       try {
@@ -424,7 +442,11 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
         const { action, input } = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { action: string; input: any };
         const policy = async () => readJson<BackupPolicy>(join(root, 'backup-policy.json'));
         let result: unknown;
-        if (action === 'authorize-capability') {
+        if (action === 'active-work') {
+          if (!owner || !initialized || stopping || !application?.activeWork) throw new RecoveryError('work-status-unavailable');
+          result = { active: await application.activeWork() || activeWrites > 0 };
+        }
+        else if (action === 'authorize-capability') {
           if (await authorityClosed()) throw new RecoveryError('maintenance');
           const target = authorities.get(input.targetServiceId);
           if (!target) throw new RecoveryError('target-identity-mismatch');
@@ -436,9 +458,9 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
         }
         else if (action === 'model-task') {
           if (await authorityClosed() || !application?.modelTask) throw new RecoveryError('maintenance');
-          activeApplicationRequests++;
+          activeApplicationRequests++; activeWrites++;
           try { result = await application.modelTask(input); }
-          finally { activeApplicationRequests--; }
+          finally { activeApplicationRequests--; activeWrites--; }
         }
         else if (action === 'configure') { await recovery.configure(input); result = { configured: true }; }
         else if (action === 'catalog') {
@@ -587,7 +609,7 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
   try {
     await listen(publicServer, config.port, config.host);
     await listen(controlServer, 0, '127.0.0.1');
-    await atomicJson(join(root, 'instance.json'), { pid: process.pid, processIdentity: await processIdentity(process.pid),
+    await atomicJson(join(root, 'instance.json'), { desktopOwner: options.desktop?.owner, resources: options.desktop?.resources, pid: process.pid, processIdentity: await processIdentity(process.pid),
       endpoint: `http://127.0.0.1:${(controlServer.address() as { port: number }).port}` });
     process.on('SIGTERM', onSignal);
     process.on('SIGINT', onSignal);
@@ -604,7 +626,9 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
     if (maintenance.status().phase === 'open') await application?.lifecycle?.resume();
     // start() must not observe readiness before a previous stop/restart gate reopens.
     initialized = true;
-    await atomicJson(join(root, 'status.json'), await status());
+    const initial = await status();
+    if (options.desktop && !['ready', 'degraded'].includes(initial.state)) throw new Error(initial.reason ?? '桌面运行时未就绪。');
+    await atomicJson(join(root, 'status.json'), initial);
     completeStartup();
     scheduler = setInterval(() => {
       if (scheduled || gatesClosed || stopping) return;
@@ -636,8 +660,9 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
     return { status, stop, maintenance, recovery, environment, endpoint };
   } catch (error) {
     completeStartup();
-    await Promise.allSettled([application?.lifecycle?.close(), close(publicServer, publicSockets), close(controlServer), options.frontend?.close()]);
-    await releaseOnce();
+    await application?.lifecycle?.close().catch(() => {});
+    await Promise.allSettled([...suppliedOwners.map(owner => owner.close?.()), close(publicServer, publicSockets), close(controlServer), options.frontend?.close()]);
+    await rm(join(root, 'instance.json'), { force: true });
     await atomicJson(join(root, 'status.json'), { state: 'failed', environment, dependencies: [], reason: (error as Error).message });
     throw error;
   }

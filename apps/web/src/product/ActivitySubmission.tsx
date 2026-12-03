@@ -232,7 +232,6 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
     return () => { alive.current = false; document.removeEventListener('compositionstart', start, true)
       document.removeEventListener('compositionend', end, true); window.removeEventListener('online', online) }
     // The keyed control owns one immutable subject/target lifetime. Transport refreshes do not replay effects.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [journalKey, authorized])
 
   async function begin() {

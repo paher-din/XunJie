@@ -593,7 +593,8 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
         case 'sessionSnapshot': return call(connection, prefix + '/snapshots/' + sessionId, undefined, true);
         case 'request': return call(connection, prefix + '/requests/' + request.args.requestId, undefined, true);
         case 'stop': return call(connection, prefix + '/runs/' + request.args.turnId + '/stop', { requestId: request.args.requestId }, true);
-        case 'continueSession': return call(connection, prefix + '/runs/' + sessionId + '/continue', { requestId: request.args.requestId }, true);
+        case 'continueSession': return call(connection, prefix + '/runs/' + (request.args.expectedTurnId ?? sessionId) + '/continue',
+          { requestId: request.args.requestId }, true);
         case 'answerQuestion': return call(connection, prefix + '/waits/' + request.args.response.questionId + '/responses', request.args.response, true);
         case 'inputControl': return call(connection, prefix + '/inputs/' + request.args.inputId + '/control', request.args.control, true);
         default: throw new StorageError('forbidden');
@@ -1812,7 +1813,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     if (route === 'agent-sources' && body !== undefined) throw new StorageError('missing');
     const id = '[0-9a-f-]{36}';
     const key = '[a-z][a-z0-9-]{0,47}';
-    if (!new RegExp(`^(?:agent-sources|execution-environment|activities(?:/${id})?|activity-status|course-progress|receipts/${id}|courses|course-notifications|releases/${id}` +
+    if (!new RegExp(`^(?:agent-sources|execution-environment|activities(?:/${id})?|activity-status|course-progress|receipts/${id}|courses|course-inbox(?:/contacts)?|releases/${id}` +
       `|artifacts/${id}(?:/(?:check|adopt|shelf|checks/${id}|candidates/${id}|receipts/${id}|${id}(?:/revisions/${id}(?:/resource)?)?))?` +
       `|agent-settings(?:/receipts/${id})?` +
       `|conversation-archives(?:/(?:set|import))?` +
@@ -1894,6 +1895,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       }
     }
     if (route === 'course-notifications') return call(connection, route, body, true);
+    if (route === 'course-inbox' || route === 'course-inbox/contacts') return call(connection, route + search, body, true);
     if (localStudyMode(connection) && route !== 'connections/revoke' && !route.startsWith('manage/')) return studyForward(connection, route, body, search);
     // The learning-data owner evaluates the prediction against the student's saved work,
     // including when the executor is on a different device.

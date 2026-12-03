@@ -1,24 +1,28 @@
 import { existsSync, globSync, readFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';
 import serverTimings from './server-test-weights.json' with { type: 'json' };
 import taskTimings from './test-task-weights.json' with { type: 'json' };
+
+/** Local runs use idle cores, while CI's 4-core runners keep the historical 4 workers. */
+export const defaultJobs = () => Math.max(1, Math.min(8, availableParallelism()));
 
 export const targetDirectories = {
   server: 'apps/server', contracts: 'packages/contracts', storage: 'packages/storage',
   'agent-runtime': 'packages/agent-runtime', agents: 'packages/agents', 'learning-space': 'packages/learning-space',
   'product-runtime': 'packages/product-runtime', tools: 'tools', checks: 'scripts',
 };
-export const groups = ['prepare', 'unit', 'server', 'tools', 'tests'];
-export const verifyUsage = 'Usage: npm run verify [-- --group prepare|unit|server|tools|tests] [--shard i/n] [--jobs N] [--report-dir DIR] [--list | --help]\n'
-  + 'No arguments: prepare, then all local tests. tests: unit + server + tools. Tests always run; only builds are cached.\n'
-  + 'Jobs: 1..4 (default 4). Unit shards partition Node tests and Vitest files; server shards use measured-weight LPT; tools has four fixed shards.\n'
+export const groups = ['prepare', 'build', 'static', 'unit', 'server', 'tools', 'tests'];
+export const verifyUsage = 'Usage: npm run verify [-- --group prepare|build|static|unit|server|tools|tests] [--shard i/n] [--jobs N] [--report-dir DIR] [--list | --help]\n'
+  + 'No arguments: prepare, then all local tests. build: outputs only. static: typecheck + docs + browser contracts in parallel.\n'
+  + 'Jobs: 1..8 (default: up to 8, bounded by available CPUs). Unit shards partition Node tests and Vitest files; server shards use measured-weight LPT; tools has four fixed shards.\n'
   + 'Results go to the console. --report-dir explicitly saves raw logs and a latest.json summary for diagnosis.';
 export const testUsage = `Usage: node scripts/test.mjs <${Object.keys(targetDirectories).join('|')}> [--external] [--shard i/n] [--jobs N] [--report-dir DIR] [--list | --help]`;
 
 export function parseOptions(args, mode = 'verify') {
   const usage = mode === 'verify' ? verifyUsage : testUsage;
   const fail = () => { throw new Error(usage); };
-  const options = { jobs: 4, group: undefined, target: undefined, external: false, list: false, help: false };
+  const options = { jobs: defaultJobs(), group: undefined, target: undefined, external: false, list: false, help: false };
   const seen = new Set();
   for (let i = 0; i < args.length; i++) {
     let arg = args[i];
@@ -38,7 +42,7 @@ export function parseOptions(args, mode = 'verify') {
         if (mode !== 'verify' || !groups.includes(value)) fail();
         options.group = value;
       } else if (arg === '--jobs') {
-        if (!/^[1-4]$/.test(value)) fail();
+        if (!/^[1-8]$/.test(value)) fail();
         options.jobs = Number(value);
       } else {
         const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(value);
@@ -198,15 +202,24 @@ export function scheduleTestPhases(tasks) {
 export function verificationPlan(root, options) {
   const selected = options.group ?? 'full';
   const phases = [];
+  const prepareTasks = [
+    { name: 'typecheck', args: ['scripts/build.mjs', 'typecheck'] },
+    { name: 'build', args: ['scripts/build.mjs', 'all'] },
+    { name: 'check:contracts:browser', args: ['scripts/check-contracts-browser.mjs'] },
+    { name: 'check:docs', args: ['scripts/check-doc-links.mjs'] },
+  ].map(task => ({ ...task, command: process.execPath, cwd: root, group: 'prepare', exclusive: true }));
   if (selected === 'full' || selected === 'prepare') {
-    phases.push([
-      { name: 'typecheck', args: ['scripts/build.mjs', 'typecheck'] },
-      { name: 'build', args: ['scripts/build.mjs', 'all'] },
-      { name: 'check:contracts:browser', args: ['scripts/check-contracts-browser.mjs'] },
-      { name: 'check:docs', args: ['scripts/check-doc-links.mjs'] },
-    ].map(task => ({ ...task, command: process.execPath, cwd: root, group: 'prepare', exclusive: true })));
+    phases.push(prepareTasks);
+  } else if (selected === 'build') {
+    phases.push([{ ...prepareTasks[1], group: 'build' }]);
+  } else if (selected === 'static') {
+    // These checks read the tree independently; run them side by side instead of
+    // serializing behind the build lock. Only local verification uses this split;
+    // the full prepare group remains the ordered local entry point.
+    phases.push(prepareTasks.filter(task => task.name !== 'build')
+      .map(task => ({ ...task, group: 'static', exclusive: false })));
   }
-  if (selected === 'prepare') return phases;
+  if (['prepare', 'build', 'static'].includes(selected)) return phases;
   phases.push([{ name: 'build:test', command: process.execPath, args: ['scripts/build.mjs', 'test'], group: 'build:test', cwd: root }]);
   const tasks = [];
   if (['full', 'tests', 'unit'].includes(selected)) {

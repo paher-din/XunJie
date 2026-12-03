@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Button } from '@xunjie/ui/foundation'
 import { Icon } from '@xunjie/ui/icons'
 import { useDelayedFlag } from '../../lib/useDelayedFlag'
-import { codeLanguage, fileSizeLabel, type PreviewFile } from './file-kind'
+import { highlightCode, type CodeLine } from './code-highlight'
+import { fileSizeLabel, type PreviewFile } from './file-kind'
 
 const MAX_TEXT_BYTES = 8 * 1024 * 1024
 const MAX_LINES = 100_000
@@ -11,12 +12,10 @@ function decodeText(bytes: Uint8Array) {
   return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
 }
 
-type HighlightedLine = { line: string; parts: { start: number; end: number; type: string }[] }
-
 export function TextFilePreview({ file, markdown = false }: { file: PreviewFile; markdown?: boolean }) {
   const [state, setState] = useState<
     | { status: 'loading' }
-    | { status: 'ready'; text: string; lines: HighlightedLine[]; truncated: boolean }
+    | { status: 'ready'; text: string; lines: CodeLine[]; truncated: boolean }
     | { status: 'error'; message: string }
   >({ status: 'loading' })
   const [copied, setCopied] = useState(false)
@@ -44,22 +43,9 @@ export function TextFilePreview({ file, markdown = false }: { file: PreviewFile;
         setState({ status: 'ready', text, lines: visibleLines.map(line => ({ line, parts: [] })), truncated })
         return
       }
-      try {
-        const { tokenize } = await import('@astryxdesign/core/CodeBlock')
-        if (!live) return
-        const highlighted = tokenize(visibleLines.join('\n'), codeLanguage(file.name, file.mediaType))
-        setState({
-          status: 'ready',
-          text,
-          truncated,
-          lines: visibleLines.map((line, index) => ({
-            line,
-            parts: highlighted[index] ?? [],
-          })),
-        })
-      } catch {
-        setState({ status: 'ready', text, truncated, lines: visibleLines.map(line => ({ line, parts: [] })) })
-      }
+      const lines = await highlightCode(visibleLines.join('\n'), file.name, file.mediaType)
+      if (!live) return
+      setState({ status: 'ready', text, lines, truncated })
     }).catch(() => {
       if (live) setState({ status: 'error', message: '文件正文暂时无法读取。' })
     })

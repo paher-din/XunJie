@@ -39,7 +39,7 @@ describe('原首页看板的真实数据空态', () => {
     }))
     expect(html).toContain('学习看板')
     expect(html).toContain('全部任务')
-    expect(html).toContain('—<small> / 3 个任务')
+    expect(html).toContain('<span class="db-num">—</span><small> / 3 个任务')
     expect(html).toContain('完成进度暂无统计')
     expect(html).toContain('真实任务入口')
     expect(html).toContain('每日')
@@ -51,12 +51,12 @@ describe('原首页看板的真实数据空态', () => {
 
   it('保留已提供的真实零及完成率，不把它们改成未知', () => {
     const zero = renderToStaticMarkup(createElement(TaskProgressWidget, { ...props, tasks: [] }))
-    expect(zero).toContain('0<small> / 0 个任务 · 0%')
+    expect(zero).toContain('<span class="db-num">0</span><small> / 0 个任务 · 0%')
     expect(zero).not.toContain('暂无统计')
     const completed = renderToStaticMarkup(createElement(TaskProgressWidget, {
       ...props, tasks: [task('one', '已完成'), task('two', '进行中')],
     }))
-    expect(completed).toContain('1<small> / 2 个任务 · 50%')
+    expect(completed).toContain('<span class="db-num">1</span><small> / 2 个任务 · 50%')
     expect(completed).toContain('width:50%')
   })
 

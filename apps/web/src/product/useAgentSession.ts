@@ -183,7 +183,8 @@ export function useAgentSession(client: AgentSessionsClient, sessionId: string |
     return retryMutation()
   }
   return { client, sessionId, conversation, busy, error, active, refresh, replay, outbox, loadEarlier, historyReader: initialRead?.history,
-    send: (text: string, context: AgentInput['context'] = {}, requestId: string = crypto.randomUUID()) => perform(async () => {
+    send: (text: string, context: AgentInput['context'] = {}, requestId: string = crypto.randomUUID(),
+      delivery: AgentInput['delivery'] = 'steering') => perform(async () => {
       if (!sessionId) throw new Error('会话尚未准备。')
       const delivered = recovered.current?.delivered
       const pending = outbox.pending(sessionId)
@@ -196,7 +197,7 @@ export function useAgentSession(client: AgentSessionsClient, sessionId: string |
         if (pending.length === 1 && original.text === text && JSON.stringify(original.context) === JSON.stringify(context)) return receipt
         throw new Error('原问题已核对并保留，请再次确认发送当前内容。')
       }
-      return outbox.send({ sessionId, requestId, text, context }, delivered)
+      return outbox.send({ sessionId, requestId, text, context, delivery }, delivered)
     }, true),
     control: (turnId: string, operation: 'stop' | 'continue') => perform(() => durable(operation + ':' + turnId, {})),
     respond: (questionId: string, expectedVersion: number, answer: Record<string, any>) => perform(() => durable('response:' + questionId,

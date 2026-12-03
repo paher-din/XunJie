@@ -41,6 +41,7 @@ export function createNativeChannelWorker(options: {
   const execute = options.execute ?? executor.execute;
   const cleanup = options.cleanup ?? executor.cleanup;
   const directory = join(options.root, 'native-channel', node.connectionId);
+  let claimed = false;
   let closed = false, deadline = 0, cleanupNeeded = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let watchdog: ReturnType<typeof setInterval> | undefined;
@@ -171,6 +172,7 @@ export function createNativeChannelWorker(options: {
         .parse(await options.call('claim', node));
       deadline = Date.now() + reply.leaseMs;
       if (!reply.command) return;
+      claimed = true;
       const command = reply.command;
       if (digest(command.node) !== digest(node) || digest(command.owner) !== digest(current.owner)
         || command.generation !== current.generation) throw new StorageError('forbidden');
@@ -216,7 +218,7 @@ export function createNativeChannelWorker(options: {
       if (error instanceof StorageError && error.code === 'forbidden') { deadline = 0; await clean(); }
       else await checkLease();
       throw error;
-    } finally { await release(); }
+    } finally { claimed = false; await release(); }
   }
   function cycle() {
     if (closed || inflight) return;
@@ -226,6 +228,7 @@ export function createNativeChannelWorker(options: {
     });
   }
   return {
+    activeWork: () => claimed || executor.snapshots().some(query => !isTerminalExecutionState(query.state) || query.statusKnowledge === 'unknown'),
     tick,
     retryCleanup: acknowledgeCleanup,
     start() {

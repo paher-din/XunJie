@@ -29,6 +29,10 @@
       "types": "./dist/teaching-artifacts.d.ts",
       "import": "./dist/teaching-artifacts.js"
     },
+    "./agent-plugins": {
+      "types": "./dist/agent-plugins.d.ts",
+      "import": "./dist/agent-plugins.js"
+    },
     "./agent-skills": {
       "types": "./dist/agent-skills.d.ts",
       "import": "./dist/agent-skills.js"
@@ -100,6 +104,10 @@
     "./school-deliveries": {
       "types": "./dist/school-deliveries.d.ts",
       "import": "./dist/school-deliveries.js"
+    },
+    "./course-inbox": {
+      "types": "./dist/course-inbox.d.ts",
+      "import": "./dist/course-inbox.js"
     },
     "./question-drafts": {
       "types": "./dist/question-drafts.d.ts",

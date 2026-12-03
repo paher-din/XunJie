@@ -3,7 +3,7 @@ import { StorageError, type OwnedStorage, type HostLock } from '@xunjie/storage'
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import { agentInputSchema, agentQuestionResponseSchema, agentDispatchPermitSchema, type AgentInput, type AgentInputReceipt, type AgentRuntimeSession,
   type AgentTurn, type AgentQuestionResponse, type AgentQuestionReceipt, type AgentEvent, type AgentDispatchPermit } from '@xunjie/contracts/agent-runtime';
-import { createAgentStore, type AgentStore, type AgentSessionSnapshot, type AgentSessionInput, type StoreOptions } from './store.js';
+import { createAgentStore, type AgentStore, type AgentSessionSnapshot, type AgentSessionInput, type PrepareInputContext, type StoreOptions } from './store.js';
 import { createModelAdapter, type ModelGatewaySource } from './model.js';
 import { runTurn, type LoopDependencies, type TraceTurn } from './loop.js';
 import { AgentError } from './errors.js';
@@ -24,6 +24,8 @@ export interface AgentRuntimeOptions {
   cancellationTimers?: AgentCancellationTimers;
   readOnly?: boolean;
   traceTurn?: TraceTurn;
+  /** Trusted host metadata is durable and excluded from the caller's request fingerprint. */
+  prepareInputContext?(session: AgentRuntimeSession): PrepareInputContext;
 }
 const subject = ({ environmentId, spaceId, principalId, kind }: AgentRuntimeSession['identity']) => canonicalDigest({ environmentId, spaceId, principalId, kind });
 
@@ -71,6 +73,8 @@ export function createAgentRuntime(storage: OwnedStorage, options: AgentRuntimeO
     await cancellations.resumePending();
   })();
   void ready.catch(error => { failures.push(error); });
+  // A host that starts with queued-but-idle Sessions must finish them without waiting for a new submit.
+  void ready.then(() => wakeQueuedSessions()).catch(error => { failures.push(error); });
 
   function signalFor(turnId: string): AbortSignal {
     let controller = turnControllers.get(turnId);
@@ -134,16 +138,30 @@ export function createAgentRuntime(storage: OwnedStorage, options: AgentRuntimeO
         queued.delete(sessionId);
         if (!dispatchOpen()) return;
         let active = await store.activeTurnOf(sessionId);
-        // An idle Session may still have a legitimately pending completed-origin notification.
+        // An idle Session may still have legitimately pending work: a completed-origin notification
+        // or user messages queued for after the previous Turn.
         if (!active) {
           await store.openPendingTurn(sessionId).catch(error => { failures.push(error); });
           active = await store.activeTurnOf(sessionId);
         }
-        if (active) await runTurn(deps, active.turnId).catch(error => { failures.push(error); });
-        turnControllers.delete(active?.turnId ?? '');
+        if (active) {
+          await runTurn(deps, active.turnId).catch(error => { failures.push(error); });
+          turnControllers.delete(active.turnId);
+          // Work already accepted may have opened the next Turn while this one was running — a queued
+          // user message, or a Stop whose idle rule admitted a pending notification/Turn. A wake sent
+          // during that window was absorbed by this pump, so hand it back explicitly before exiting.
+          // Never re-enter the Turn that just returned: that would only retry a Turn that failed to close.
+          const open = await store.activeTurnOf(sessionId).catch(() => null);
+          if (open ? open.turnId !== active.turnId : await store.hasQueuedInputs(sessionId).catch(() => false))
+            queued.add(sessionId);
+        }
       } while (queued.has(sessionId) && dispatchOpen());
     })().finally(() => { pumps.delete(sessionId); });
     pumps.set(sessionId, pump);
+  }
+  /** Restart recovery: queued user messages in idle Sessions still open their Turn. */
+  async function wakeQueuedSessions() {
+    for (const sessionId of await store.queuedInputSessions()) wake(sessionId);
   }
   /** Save a real question and await its answer in memory; the answer is persisted before waking. */
   async function ask(turnId: string, stepId: string, toolCallId: string, input: AskInput): Promise<AskOutcome> {
@@ -192,8 +210,8 @@ export function createAgentRuntime(storage: OwnedStorage, options: AgentRuntimeO
     },
     async submit(identity: AgentRuntimeSession['identity'], value: AgentInput): Promise<AgentInputReceipt> {
       const input = agentInputSchema.parse(value);
-      await authorized(identity, input.sessionId); writable();
-      const receipt = await store.submitInput(input);
+      const session = await authorized(identity, input.sessionId); writable();
+      const receipt = await store.submitInput(input, options.prepareInputContext?.(session));
       wake(receipt.sessionId);
       return receipt;
     },
@@ -216,9 +234,9 @@ export function createAgentRuntime(storage: OwnedStorage, options: AgentRuntimeO
       if (stopped.stopped) wake(sessionId);
       return stopped.turn;
     },
-    async continueSession(identity: AgentRuntimeSession['identity'], sessionId: string, requestId: string): Promise<AgentTurn> {
-      await authorized(identity, sessionId); writable();
-      const turn = await store.continueSession(sessionId, requestId);
+    async continueSession(identity: AgentRuntimeSession['identity'], sessionId: string, requestId: string, expectedTurnId?: string): Promise<AgentTurn> {
+      const session = await authorized(identity, sessionId); writable();
+      const turn = await store.continueSession(sessionId, requestId, expectedTurnId, options.prepareInputContext?.(session));
       wake(sessionId);
       return turn;
     },
@@ -228,7 +246,11 @@ export function createAgentRuntime(storage: OwnedStorage, options: AgentRuntimeO
     },
     async events(identity: AgentRuntimeSession['identity'], sessionId: string, after = 0): Promise<AgentEvent[]> {
       await authorized(identity, sessionId);
-      return store.events(sessionId, after);
+      return (await store.events(sessionId, after)).map(event => {
+        if (event.kind !== 'turn-started' || !Object.hasOwn(event.body, 'resumed')) return event;
+        const { resumed: _private, ...body } = event.body;
+        return { ...event, body };
+      });
     },
     async sessionSnapshot(identity: AgentRuntimeSession['identity'], sessionId: string): Promise<AgentSessionSnapshot> {
       await authorized(identity, sessionId);
@@ -239,8 +261,8 @@ export function createAgentRuntime(storage: OwnedStorage, options: AgentRuntimeO
       return store.request(sessionId, requestId);
     },
     async inputControl(identity: AgentRuntimeSession['identity'], sessionId: string, inputId: string, control: { requestId: string; expectedVersion: number; operation: 'edit' | 'remove'; text?: string; context?: Facts }) {
-      await authorized(identity, sessionId); writable();
-      const result = await store.inputControl(sessionId, inputId, control);
+      const session = await authorized(identity, sessionId); writable();
+      const result = await store.inputControl(sessionId, inputId, control, options.prepareInputContext?.(session));
       wake(sessionId);
       return result;
     },
@@ -279,6 +301,7 @@ export function createAgentRuntime(storage: OwnedStorage, options: AgentRuntimeO
       if (!lock && !await acquireLock()) return;
       if (!lockLost) { await store.recoverInterrupted(); await cancellations.resumePending(); }
       writesClosed = false; dispatchClosed = false;
+      void wakeQueuedSessions().catch(error => { failures.push(error); });
     },
     close(): Promise<void> {
       this.closeWrites();

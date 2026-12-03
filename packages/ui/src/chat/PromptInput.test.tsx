@@ -38,6 +38,18 @@ it('shares the primary action position for stop, resume and sending while preser
   expect(node.querySelectorAll('.prompt-send')).toHaveLength(1)
 })
 
+it('提交期间保持正文焦点，提交结束后可以直接继续输入', () => {
+  props.autoFocus = true; render()
+  const field = node.querySelector('textarea')!
+  expect(document.activeElement).toBe(field)
+  props.submitting = true; render()
+  expect(field.readOnly).toBe(true)
+  expect(document.activeElement).toBe(field)
+  props.submitting = false; render()
+  expect(field.readOnly).toBe(false)
+  expect(document.activeElement).toBe(field)
+})
+
 it('Enter 提交，Shift+Enter 和组合输入不提交；回调不自行清空受控草稿', () => {
   props.autoFocus = true; render()
   const field = node.querySelector('textarea')!
@@ -136,7 +148,8 @@ it('输入框按镜像测量高度增减、封顶与内部滚动条切换，保�
   expect(field.style.overflowY).toBe('clip')
   props.submitting = true; props.modelDisabled = true; props.effortDisabled = true
   props.status = { role: 'alert', text: '宿主未确认模型' }; props.busy = true; props.onStop = vi.fn(); render()
-  expect(field.disabled).toBe(true)
+  expect(field.disabled).toBe(false)
+  expect(field.readOnly).toBe(true)
   expect(button('添加附件').disabled).toBe(true)
   expect(button('切换模型').disabled).toBe(true)
   expect(button('切换思考强度').disabled).toBe(true)

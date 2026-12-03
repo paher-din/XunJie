@@ -35,8 +35,8 @@ const EXTENSIONS: Record<string, FilePreviewKind> = {
 
 const CODE_EXTENSIONS = new Set([
   'c', 'cc', 'cpp', 'css', 'go', 'h', 'hpp', 'ini', 'java', 'js', 'json', 'jsonl',
-  'jsx', 'kt', 'log', 'lua', 'php', 'py', 'rb', 'rs', 'scss', 'sh', 'sql', 'svelte',
-  'toml', 'ts', 'tsx', 'txt', 'vue', 'xml', 'yaml', 'yml', 'zsh',
+  'jsx', 'kt', 'log', 'lua', 'php', 'py', 'rb', 'rs', 'scss', 'sh', 'sql', 'sv', 'svh',
+  'svelte', 'toml', 'ts', 'tsx', 'txt', 'v', 'vh', 'vue', 'xml', 'yaml', 'yml', 'zsh',
 ])
 
 const OFFICE_TYPES: Record<string, string> = {
@@ -81,20 +81,6 @@ export function previewKind(name: string, mediaType: string): FilePreviewKind {
 
 export function previewable(file: Pick<CourseMaterial, 'title' | 'mediaType'>) {
   return previewKind(file.title, file.mediaType) !== 'unsupported'
-}
-
-export function codeLanguage(name: string, mediaType: string) {
-  const extension = extensionOf(name)
-  const normalized = normalizedMediaType(mediaType)
-  if (extension === 'yml') return 'yaml'
-  if (extension === 'jsx') return 'jsx'
-  if (extension === 'tsx') return 'tsx'
-  if (extension === 'htm') return 'html'
-  if (extension) return extension
-  if (normalized === 'application/json') return 'json'
-  if (normalized === 'application/xml' || normalized.endsWith('+xml')) return 'xml'
-  if (normalized === 'application/javascript') return 'javascript'
-  return 'plaintext'
 }
 
 export function officeMediaType(name: string, mediaType: string) {

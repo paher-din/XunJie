@@ -126,3 +126,11 @@
   from { opacity: 0; }
   to { opacity: 1; }
 }
+/* 发送接力期间输入区只留占位，不把整块白卡和底部白幕留在飞行下方。 */
+.product-agent:has(.prompt-input[data-flight]) > .chat-composer .chat-composer-inner::before,
+.product-agent:has(.prompt-input[data-flight]) > .chat-composer::after {
+  opacity: 0;
+}
+.product-agent .prompt-input[data-flight] {
+  box-shadow: none;
+}

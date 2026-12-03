@@ -176,6 +176,14 @@ it('shows supplier configuration without waiting for slower test history', async
   }
 })
 
+it('gives the teacher the same busy-input mode section as a student', async () => {
+  await act(async () => { root.render(null); await settle() })
+  await act(async () => { root.render(createElement(PersonalModelSettings, { identity, spaceKey: 'personal', namespace: 'test', selection, teacher: true })); await settle() })
+  await act(async () => { await settle() })
+  expect(document.body.textContent).toContain('运行中发送方式')
+  expect([...document.querySelectorAll('[role="radio"]')].length).toBeGreaterThanOrEqual(2)
+})
+
 beforeAll(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })

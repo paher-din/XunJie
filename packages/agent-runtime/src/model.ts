@@ -24,7 +24,7 @@ export function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<
   return Promise.race([promise, aborted]).finally(() => signal.removeEventListener('abort', onAbort));
 }
 export interface ModelAdapterOptions { maxAttempts?: number | undefined; retryBackoffMs?: readonly number[] | undefined; pollMs?: number | undefined; }
-const capacityWaits = new Set(['learning-principal-concurrency', 'learning-fee-source-concurrency',
+const capacityWaits = new Set(['learning-session-concurrency', 'learning-principal-concurrency', 'learning-fee-source-concurrency',
   'learning-physical-capacity', 'learning-fair-queue']);
 
 /** The same queued attempt owns its place and permit until dispatch or cancellation. */
@@ -32,13 +32,13 @@ export async function dispatchWhenAvailable(gateway: LearningModelPort, identity
   authority: ModelSessionAuthority, signal: AbortSignal, deadline: number, verify: () => Promise<void> | void) {
   let waitMs = 250;
   for (;;) {
+    if (signal.aborted) throw new AgentError('cancelled');
     try {
-      if (signal.aborted) throw new AgentError('cancelled');
       await verify();
       if (signal.aborted) throw new AgentError('cancelled');
       if (Date.now() >= deadline) throw new ModelAdmissionError('learning-admission-timeout');
     } catch (error) {
-      await gateway.checks.cancel(identity, attemptId);
+      if (!(error instanceof AgentError && error.code === 'cancelled')) await gateway.checks.cancel(identity, attemptId);
       throw error;
     }
     const fact = await raceAbort(gateway.checks.dispatch(identity, attemptId, authority), signal);
@@ -243,7 +243,8 @@ export function createModelAdapter(source: ModelGatewaySource, store: AgentStore
         const deadline = Math.min(Date.parse(input.budget.deadline), Date.now() + timeoutMs);
         let progressRevision = 0;
         while (!fact.physicalRequestEnded && fact.state !== 'accepted' && fact.state !== 'unknown' && Date.now() < deadline) {
-          if (input.signal.aborted) { await gateway.checks.cancel(input.identity, attemptId).catch(() => {}); throw new AgentError('cancelled'); }
+          // 取消统一由下方 catch 处理，避免轮询起点观察到 abort 后又重复取消上游。
+          if (input.signal.aborted) throw new AgentError('cancelled');
           if (input.onProgress) {
             const progress = await raceAbort(gateway.checks.progress(input.identity, attemptId), input.signal);
             if (progress && progress.revision > progressRevision) {

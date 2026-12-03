@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 
-export function useViewPolling(read: () => Promise<unknown>, scope: string, interval: number, enabled = true, wake?: string) {
+export function useViewPolling(read: () => Promise<unknown>, scope: string, interval: number, enabled = true, wake?: string, immediate = true) {
   const current = useRef({ read, interval })
   current.current = { read, interval }
   const running = useRef<{ scope: string; promise: Promise<unknown> } | null>(null)
@@ -21,7 +21,8 @@ export function useViewPolling(read: () => Promise<unknown>, scope: string, inte
       finally { if (live && !document.hidden) timer = setTimeout(() => { void poll() }, current.current.interval) }
     }
     const resume = () => { if (!document.hidden && running.current?.scope !== scope) void poll() }
-    void poll()
+    if (immediate) void poll()
+    else timer = setTimeout(() => { void poll() }, current.current.interval)
     window.addEventListener('focus', resume)
     window.addEventListener('online', resume)
     document.addEventListener('visibilitychange', resume)

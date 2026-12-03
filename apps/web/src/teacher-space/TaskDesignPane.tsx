@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Button, DestructiveButton, SelectField, anchorDialogToTrigger } from '@xunjie/ui/foundation'
+import { Button, DestructiveButton, FilterRail, SearchField, SelectField, anchorDialogToTrigger } from '@xunjie/ui/foundation'
 import { Toggle } from '@xunjie/ui/settings'
 import { answerLevel } from '@xunjie/contracts/course-help'
 import { answerLevelChoices, answerLevelText, isAnswerLevel } from '../lib/answer-levels'
@@ -279,17 +279,13 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
     && (!term || `${entry.title} ${entry.summary}`.toLocaleLowerCase().includes(term)))
   return <div className="t-projects" aria-busy={busy}>
     <div className="t-project-toolbar">
-      <div className="t-project-filters" role="group" aria-label="按状态筛选任务">
-        {([['all', '全部'], ['published', '已发布'], ['draft', '草稿']] as const).map(([id, label]) => <button key={id} type="button"
-          className={filter === id ? 'on' : ''} aria-pressed={filter === id} onClick={() => setFilter(id)}>
-          {label}{drafts !== null && <small>{id === 'all' ? entries.length : entries.filter(entry => entry.kind === id).length}</small>}
-        </button>)}
-      </div>
+      <FilterRail ariaLabel="按状态筛选任务" value={filter} onChange={setFilter}
+        items={([['all', '全部'], ['published', '已发布'], ['draft', '草稿']] as const).map(([id, label]) => ({
+          id, label,
+          count: drafts !== null ? (id === 'all' ? entries.length : entries.filter(entry => entry.kind === id).length) : undefined,
+        }))} />
       <div className="t-project-tools">
-        <div className="t-list-search"><Icon name="minimalistic-magnifier" size={15} />
-          <input aria-label="搜索任务" placeholder="搜索任务" value={query} onChange={event => setQuery(event.target.value)} />
-          {query && <button type="button" aria-label="清空任务搜索" onClick={() => setQuery('')}><Icon name="close" size={13} /></button>}
-        </div>
+        <SearchField ariaLabel="搜索任务" placeholder="搜索任务" value={query} onChange={setQuery} />
         <Button type="button" variant="primary" disabled={busy || !!readOnly || drafts === null} onClick={event => void start(event.currentTarget.getBoundingClientRect())}><Icon name="add" size={15} />新建任务</Button>
       </div>
     </div>
