@@ -5189,14 +5189,6 @@ small.t-pulse-counts {
 .t-material-tray-row:hover {
   background: var(--hover-bg);
 }
-/* 刚传完的那一行接在进度行原来的位置上，不再补一次入场；只让换进来的那截信息淡入。 */
-.t-material-tray-row.is-quiet {
-  animation: none;
-}
-.t-material-tray-row.is-quiet .t-material-meta,
-.t-material-tray-row.is-quiet .t-material-stage-remove {
-  animation: t-material-row-settle 160ms var(--ease-s) both;
-}
 @keyframes t-material-row-settle {
   from {
     opacity: 0;
@@ -5278,6 +5270,28 @@ small.t-pulse-counts {
   flex: 1 1 auto;
   width: auto;
   min-width: 0;
+}
+/* 行本身不换，只让第二行在“进度条 / 大小 / 失败原因”之间淡换。 */
+.t-material-tray-row .t-material-progress-line,
+.t-material-tray-row .t-material-meta {
+  animation: t-material-row-settle 160ms var(--ease-s) both;
+}
+/* 上传失败只换第二行：原因占满宽度，重试跟在后头。 */
+.t-material-tray-row .t-material-upload-failed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--danger-deep);
+}
+.t-material-failed-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.t-material-upload-failed .t-material-retry {
+  flex: none;
+  margin-left: 0;
 }
 .t-material-upload-error {
   display: flex;

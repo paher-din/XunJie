@@ -320,6 +320,9 @@ it('filters library materials and adds a local upload to the chosen task', async
   Object.defineProperty(input, 'files', { value: [file], configurable: true })
   await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); await settle() })
   expect(panel.textContent).toContain('现场材料.md')
+  // 文件落下就开始分片上传；等这一行传完再点提交。
+  for (let turn = 0; turn < 20 && panel.querySelector('[role="progressbar"]'); turn++) await wait(10)
+  expect(panel.querySelector('[role="progressbar"]')).toBeNull()
   const commit = [...panel.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '全部添加')!
   await act(async () => {
     commit.click()

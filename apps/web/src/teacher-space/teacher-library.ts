@@ -62,6 +62,23 @@ export class TeacherLibraryClient {
     return teacherLibraryMutationSchema.parse(await this.send('text' in material
       ? { action: 'addText', ...material, ...options } : { action: 'addLink', ...material, ...options }))
   }
+  /** 只把分片传上去，最后一片也不收尾；提交时由 upload() 补一个空分片落成资料。 */
+  async stage(upload: DraftUpload, targetTaskId: string | null, onProgress: (offset: number) => void) {
+    const { file } = upload
+    if (!file.size || file.size > teacherMaterialFileLimit) throw Object.assign(new Error('File size'), { code: 'invalid' })
+    while (upload.offset < file.size) {
+      const end = Math.min(upload.offset + teacherMaterialChunkBytes, file.size)
+      const result = teacherLibraryUploadReplySchema.parse(await this.send({
+        action: 'uploadChunk', requestId: upload.requestId, uploadId: upload.uploadId, offset: upload.offset,
+        targetTaskId, title: file.name, mediaType: file.type || 'application/octet-stream',
+        contentBase64: await encodeUploadPart(file, upload.offset, end), complete: false, confirmDuplicate: false,
+      }))
+      if (result.offset !== end || result.item || result.duplicate) throw corrupt()
+      upload.offset = end
+      upload.requestId = crypto.randomUUID()
+      onProgress(end)
+    }
+  }
   async upload(upload: DraftUpload, targetTaskId: string | null, onProgress: (offset: number) => void,
     confirmDuplicate = false, replace?: Version & { title: string }) {
     const { file } = upload
@@ -82,7 +99,15 @@ export class TeacherLibraryClient {
       if (complete) return result
       upload.requestId = crypto.randomUUID()
     }
-    throw corrupt()
+    // 分片已经在暂存阶段传完：补一个空分片收尾，服务端拼装并落成资料。
+    const result = teacherLibraryUploadReplySchema.parse(await this.send({
+      action: 'uploadChunk', requestId: upload.requestId, uploadId: upload.uploadId, offset: file.size,
+      targetTaskId, title: replace?.title ?? file.name, mediaType: file.type || 'application/octet-stream',
+      contentBase64: '', complete: true, confirmDuplicate,
+      ...(replace ? itemVersion(replace) : {}),
+    }))
+    if (result.offset !== file.size || !(result.item || result.duplicate)) throw corrupt()
+    return result
   }
   async update(item: Version, changes: Update, requestId: string) {
     return teacherLibraryMutationSchema.parse(await this.send({ action: 'update', ...itemVersion(item), ...changes, requestId }))

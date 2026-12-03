@@ -16,6 +16,9 @@ export function DraftMaterials({ course, client, targetTaskId, ensureDraft, mate
   const [open, setOpen] = useState(false)
   const [files, setFiles] = useState<File[]>([])
   const working = useRef(false)
+  // 同时落进来的几份文件共用一次草稿创建，别为了同一份草稿 revise 出好几个。
+  const pendingDraft = useRef<Promise<string> | null>(null)
+  const draftId = () => (pendingDraft.current ??= ensureDraft().finally(() => { pendingDraft.current = null }))
   const changeOpen = (next: boolean) => {
     if (working.current) return
     setOpen(next); setFiles([])
@@ -63,9 +66,9 @@ export function DraftMaterials({ course, client, targetTaskId, ensureDraft, mate
       {open && <MaterialAddPanel id="t-draft-add-material" title="添加学习材料" disabled={disabled} initialFiles={files}
         library={library} targetTaskId={targetTaskId} existing={materials} onClose={() => setOpen(false)}
         onBusy={value => { working.current = value; onBusy(value) }}
-        onCommit={async ({ input }, progress) => {
-          const material = 'upload' in input ? await uploadDraftFile(client, await ensureDraft(), input.upload, progress) : input.material
-          onAppend(material)
+        onUpload={async ({ upload }, report) => ({ material: await uploadDraftFile(client, await draftId(), upload, report) })}
+        onCommit={async ({ input }) => {
+          if ('material' in input) onAppend(input.material)
           return null
         }} />}
     </Dialog.Root>

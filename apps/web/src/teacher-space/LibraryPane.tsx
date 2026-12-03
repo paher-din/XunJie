@@ -324,6 +324,7 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
                 onChange={value => setTarget(value === 'general' ? null : value)} /></div>}
             onBusy={value => { working.current = value }}
             onClose={() => setAdding(false)}
+            onUpload={async ({ upload }, report) => { await client.stage(upload, target, report); return { upload } }}
             onCommit={async ({ input, key, confirmDuplicate }, progress) => {
               let result
               if ('upload' in input) result = await client.upload(input.upload, target, progress, confirmDuplicate)
