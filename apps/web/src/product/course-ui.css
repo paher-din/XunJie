@@ -241,45 +241,44 @@
 
 .product-task-details-shell {
   --details-w: 360px;
-  position: absolute;
-  inset-block: 0;
-  left: 0;
-  z-index: 4;
+  --details-gutter: 12px;
+  box-sizing: border-box;
+  position: relative;
+  flex: 0 0 auto;
   display: flex;
-  width: var(--details-w);
+  width: calc(var(--details-w) + var(--details-gutter) * 2);
   min-height: 0;
   overflow: hidden;
-  background: var(--paper);
-  border-right: 1px solid var(--line);
-  box-shadow: 12px 0 32px rgb(0 0 0 / 6%);
-  transform: translateX(-100%);
-  visibility: hidden;
-  transition: transform 240ms cubic-bezier(0.3, 1, 0.35, 1), visibility 0s linear 240ms;
-  will-change: transform;
-}
-.product-task-details-shell[data-open='true'] {
-  transform: none;
-  visibility: visible;
-  transition: transform 240ms cubic-bezier(0.3, 1, 0.35, 1);
+  background: transparent;
+  transition: width 260ms cubic-bezier(0.3, 1, 0.35, 1);
+  will-change: width;
 }
 .product-task-details-shell[data-open='false'] {
+  width: 0;
   pointer-events: none;
 }
 .product-task-details {
   box-sizing: border-box;
+  flex: none;
   width: var(--details-w);
   min-width: var(--details-w);
-  height: 100%;
+  height: calc(100% - var(--details-gutter) * 2);
+  margin: var(--details-gutter) 0 var(--details-gutter) var(--details-gutter);
   display: flex;
   flex-direction: column;
   overflow: hidden;
   padding: 0;
-  border-right: 1px solid var(--line);
+  border: 1px solid var(--line);
+  border-radius: 16px;
   background: var(--paper);
-  transition: transform 240ms cubic-bezier(0.3, 1, 0.35, 1);
+  box-shadow: var(--shadow-tip);
+  opacity: 1;
+  transform: none;
+  transition: transform 260ms cubic-bezier(0.3, 1, 0.35, 1), opacity 180ms ease-out;
 }
 .product-task-details-shell[data-open='false'] .product-task-details {
-  transform: translateX(-12px);
+  opacity: 0;
+  transform: translateX(-20px);
 }
 .product-task-details-bar {
   position: relative;
@@ -371,15 +370,6 @@
   scrollbar-width: thin;
   scrollbar-color: var(--scroll-thumb) transparent;
 }
-.product-workspace .product-task-details-toggle[aria-expanded='true'] {
-  background: var(--chip-bg);
-  border-color: var(--line-strong);
-  color: var(--ink);
-}
-.product-workspace .product-task-details-toggle[aria-expanded='true']:hover {
-  background: var(--chip-active);
-  color: var(--ink);
-}
 .product-task-details-heading { margin-bottom: 20px; overflow-wrap: anywhere; }
 .product-task-details-heading h2 { font-size: 17px; margin: 0 0 6px; }
 .product-task-details-heading p { margin: 0; }
@@ -402,4 +392,35 @@
     animation: none;
     transition: none;
   }
+}
+
+/* T5: the preview skeleton mirrors the real three sections plus the material rail. */
+.course-preview-skeleton { display: grid; gap: 28px; padding-top: 2px; }
+.course-skeleton-section { display: grid; gap: 10px; }
+.course-skeleton-line {
+  display: block;
+  width: 94%;
+  height: 12px;
+  border-radius: 6px;
+  background: var(--line-strong);
+  opacity: .55;
+  animation: course-skeleton-pulse 1.2s cubic-bezier(0.4, 0, 0.6, 1) infinite alternate;
+}
+.course-skeleton-line.course-skeleton-heading { width: 34%; height: 16px; opacity: .72; }
+.course-skeleton-line.course-skeleton-short { width: 62%; }
+.course-skeleton-line.course-skeleton-body { width: 78%; height: 68px; border-radius: 10px; opacity: .4; }
+.course-sidebar-skeleton { display: grid; gap: 14px; }
+.course-skeleton-card {
+  display: block;
+  height: 92px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised);
+  opacity: .6;
+  animation: course-skeleton-pulse 1.2s cubic-bezier(0.4, 0, 0.6, 1) infinite alternate;
+}
+.course-skeleton-card-tall { height: 150px; }
+@keyframes course-skeleton-pulse { from { opacity: .42; } to { opacity: .72; } }
+@media (prefers-reduced-motion: reduce) {
+  .course-skeleton-line, .course-skeleton-card { animation: none; }
 }

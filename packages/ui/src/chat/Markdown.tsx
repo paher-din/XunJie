@@ -1,5 +1,4 @@
-import { Fragment, memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { Markdown as AstryxMarkdown } from '@astryxdesign/core/Markdown'
+import { Fragment, lazy, memo, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { tokenize } from '@astryxdesign/core/CodeBlock'
 import '@astryxdesign/core/astryx.css'
 import { lexer, type Token, type Tokens } from 'marked'
@@ -8,6 +7,8 @@ import { insertIndex } from './messageBlocks'
 import { Icon } from '../icons'
 import { scanVerilog, VERILOG_LANGS } from './verilog'
 import { sourceLanguage } from './code-language'
+
+const RichProse = lazy(() => import('@astryxdesign/core/Markdown').then(module => ({ default: module.Markdown })))
 
 /**
  * 正文 markdown 渲染：marked 词法切块 + 自写 React 渲染（不走 HTML 注入，未知结构按纯文本兜底）。
@@ -140,9 +141,15 @@ const astryxComponents = {
 
 export const Block = memo(
   function Block({ token, caret, tail, variant }: BlockProps) {
-    if (variant === 'astryx' && (token.type === 'paragraph' || token.type === 'heading'))
-      // AgentMessage already paces the visible prefix; a second reveal loop would resegment the same prose every frame.
-      return <><AstryxMarkdown headingLevelStart={3} isStreaming={false} components={astryxComponents}>{token.raw}</AstryxMarkdown>{caret}</>
+    if (variant === 'astryx' && (token.type === 'paragraph' || token.type === 'heading')) {
+      // One literal paragraph is already tokenized. A second Markdown parser adds no formatting here.
+      const plain = token.type === 'paragraph' && token.tokens?.length === 1 && token.tokens[0].type === 'text'
+        && token.tokens[0].raw === token.text && /^[\p{L}\p{M}\p{N} ,.!?，。！？、；：…—]+$/u.test(token.text)
+      if (plain) return <><div className="astryx-markdown xj-plain-prose"><div role="paragraph" dir="auto">{token.text}</div></div>{caret}</>
+      return <><Suspense fallback={<Block token={token} />}>
+        <RichProse headingLevelStart={3} isStreaming={false} components={astryxComponents}>{token.raw}</RichProse>
+      </Suspense>{caret}</>
+    }
     switch (token.type) {
       case 'space':
         return null

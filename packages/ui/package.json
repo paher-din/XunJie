@@ -10,6 +10,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./foundation": "./src/foundation/index.ts",
+    "./foundation/confirmation": "./src/foundation/ConfirmationDialog.tsx",
+    "./foundation/select-field": "./src/foundation/SelectField.tsx",
     "./feedback": "./src/feedback/index.tsx",
     "./theme": "./src/foundation/theme.ts",
     "./icons": "./src/icons/index.ts",
@@ -22,6 +24,7 @@
     "./chat": "./src/chat/index.ts",
     "./chat/code-language": "./src/chat/code-language.ts",
     "./chat/verilog": "./src/chat/verilog.ts",
+    "./chat/markdown": "./src/chat/Markdown.tsx",
     "./dashboard": "./src/dashboard/index.ts",
     "./settings": "./src/settings/index.ts",
     "./settings/model-presentation": "./src/settings/modelPresentation.ts",

@@ -1,80 +1,23 @@
 import { useMemo, useRef, useState } from 'react'
-import type { Course, CourseTask } from '@xunjie/contracts/courses'
+import type { Course } from '@xunjie/contracts/courses'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { toast } from '@xunjie/ui/feedback'
-import { ConfirmationDialog } from '@xunjie/ui/foundation'
-import { ActivityCardMenu, HomeTaskCard, LearningCardGrid, TaskToolbar } from '@xunjie/ui/home'
+import { DeferredConfirmationDialog } from '@xunjie/ui/foundation'
+import { ActivityCardMenu, HomeTaskCard, LearningCardGrid, TaskToolbar, type TaskCardOrigin } from '@xunjie/ui/home'
 import { EmptyState } from '@xunjie/ui/empty'
 import { Icon } from '@xunjie/ui/icons'
-import { formatDeadline, progressPercent } from '../lib/tasks'
+import { formatDeadline } from '../lib/tasks'
+import { courseTaskEntry, courseTaskProgress, taskFilters, type CourseTaskSelection } from './course-tasks'
 import { courseChecklist } from './course-content'
 import type { SchoolNotice } from './SchoolNotifications'
 
-const taskFilters = ['全部', '进行中', '未开始', '已提交', '已关闭'] as const
-type TaskStatus = Exclude<(typeof taskFilters)[number], '全部'>
-
-export interface CourseTaskSelection {
-  courseId: string
-  courseName: string
-  task: CourseTask
-  releaseId: string
-}
-
-function preferActivity(candidate: LearningActivity, current?: LearningActivity) {
-  if (!current) return true
-  if (candidate.status !== current.status) return candidate.status === 'open'
-  return candidate.createdAt > current.createdAt
-}
-
-/** Repeated starts of a fixed release share a home entry. Distinct releases and personal activities keep their identities. */
-export function schoolActivityEntries(activities: LearningActivity[]) {
-  const entries = new Map<string, LearningActivity>()
-  for (const activity of activities) {
-    if (activity.purpose === 'preview' || activity.identity.kind !== 'school') continue
-    const { course, identity } = activity
-    const key = course
-      ? JSON.stringify([identity.environmentId, identity.spaceId, identity.principalId, course.courseId, course.taskId, course.releaseId])
-      : activity.activityId
-    if (preferActivity(activity, entries.get(key))) entries.set(key, activity)
-  }
-  return [...entries.values()]
-}
-
-export function courseTaskEntry(activities: LearningActivity[] | null, courseId: string, taskId: string, releaseIds: string[]): {
-  activity?: LearningActivity; status?: TaskStatus; action: string
-} {
-  let match: LearningActivity | undefined
-  for (const activity of activities ?? []) {
-    const binding = activity.course
-    if (activity.purpose === 'preview' || binding?.courseId !== courseId || binding.taskId !== taskId
-      || !releaseIds.includes(binding.releaseId)) continue
-    if (preferActivity(activity, match)) match = activity
-  }
-  if (!match) return { status: activities ? '未开始' : undefined, action: '开始任务' }
-  return match.status === 'open' ? { activity: match, status: '进行中', action: '继续任务' }
-    : { activity: match, status: '已关闭', action: '查看活动' }
-}
-
-export function courseReleaseDate(value: string) {
-  return new Date(value).toLocaleDateString('zh-CN')
-}
-
-export function courseTaskProgress(total: number, completedObjectives?: readonly number[]) {
-  if (!total) return
-  const completed = [...new Set(completedObjectives)].filter(index => Number.isInteger(index) && index >= 0 && index < total).length
-  return {
-    label: `任务进度 · 已勾选 ${completed}/${total} 项`,
-    percent: progressPercent({ stepsDone: completed, stepsTotal: total }),
-    done: completed === total,
-  }
-}
-
-export function SchoolCourseTasks({ course, activities, busy, onOpen, onOpenActivity, onStatus, notices = [] }: {
+export function SchoolCourseTasks({ course, activities, busy, onOpen, onOpenActivity, onOpenTaskIntent, onStatus, notices = [] }: {
   notices?: SchoolNotice[]
   course: Course
   activities: LearningActivity[] | null
   busy: boolean
-  onOpen: (selection: CourseTaskSelection) => void
+  onOpen: (selection: CourseTaskSelection, origin?: TaskCardOrigin) => void
+  onOpenTaskIntent?: (selection: CourseTaskSelection) => void
   onOpenActivity: (id: string) => void
   onStatus?: (activity: LearningActivity) => Promise<void>
 }) {
@@ -87,11 +30,21 @@ export function SchoolCourseTasks({ course, activities, busy, onOpen, onOpenActi
   const [filter, setFilter] = useState<(typeof taskFilters)[number]>('全部')
   const [query, setQuery] = useState('')
   const term = query.trim().toLocaleLowerCase()
-  const rows = useMemo(() => course.tasks.map(task => {
-    const entry = courseTaskEntry(activities, course.courseId, task.taskId, task.releases.map(release => release.releaseId))
-    const release = task.releases[0]
-    return { task, entry, release }
-  }), [activities, course])
+  const rows = useMemo(() => {
+    const byTask = new Map<string, LearningActivity[]>()
+    for (const activity of activities ?? []) {
+      if (activity.course?.courseId !== course.courseId) continue
+      const group = byTask.get(activity.course.taskId)
+      if (group) group.push(activity)
+      else byTask.set(activity.course.taskId, [activity])
+    }
+    return course.tasks.map(task => {
+      const candidates = activities ? byTask.get(task.taskId) ?? [] : null
+      const entry = courseTaskEntry(candidates, course.courseId, task.taskId, task.releases.map(release => release.releaseId))
+      const release = task.releases[0]
+      return { task, entry, release }
+    })
+  }, [activities, course])
   async function updateStatus(activity: LearningActivity) {
     if (!onStatus || statusPending.current || busy) return
     statusPending.current = true
@@ -137,8 +90,10 @@ export function SchoolCourseTasks({ course, activities, busy, onOpen, onOpenActi
         const updated = previousRelease || notices.some(notice => notice.courseId === course.courseId && notice.taskId === task.taskId
           && notice.releaseId === release?.releaseId && notice.kind === 'updated')
         const progressContent = activity?.course?.releaseId === release?.releaseId ? activity.course : release
+        const selection = release ? { courseId: course.courseId, courseName: course.name, task, releaseId: release.releaseId } : null
         return <HomeTaskCard key={task.taskId} title={task.title} goal={task.summary || release?.objectives[0]} status={release ? status : undefined}
           activityId={activity?.activityId}
+          onPrefetch={selection ? () => onOpenTaskIntent?.(selection) : undefined}
           opensDialog={!!release} disabled={!release || busy}
           menu={activity && onStatus && <ActivityCardMenu title={task.title} closed={activity.status === 'closed'} disabled={busy} statusPending={updatingStatus}
             onOpen={() => onOpenActivity(activity.activityId)} onChangeStatus={trigger => {
@@ -149,11 +104,11 @@ export function SchoolCourseTasks({ course, activities, busy, onOpen, onOpenActi
           progress={progressContent && entry.status && !previousRelease ? courseTaskProgress(courseChecklist(progressContent).length, entry.activity?.completedObjectives) : undefined}
           footer={<>{updated && <span className="course-update-label">任务已更新 · </span>}{release?.deadlineAt ? <time dateTime={release.deadlineAt}>截止 {formatDeadline(release.deadlineAt)}</time>
             : release ? '无截止时间' : undefined}</>}
-          action={release ? entry.action : '尚未发布'} onOpen={() => {
-            if (release) onOpen({ courseId: course.courseId, courseName: course.name, task, releaseId: release.releaseId })
+          action={release ? entry.action : '尚未发布'} onOpen={origin => {
+            if (selection) onOpen(selection, origin)
           }} />
       })}</LearningCardGrid>}
-    <ConfirmationDialog open={!!closing} title="关闭活动" confirmLabel="关闭活动" busy={updatingStatus} error={statusError}
+    <DeferredConfirmationDialog open={!!closing} title="关闭活动" confirmLabel="关闭活动" busy={updatingStatus} error={statusError}
       description={<>关闭「{closing?.course?.taskTitle}」后会停止活动的运行。已有作品和学习记录会保留，你可以重新开始。</>}
       onClose={() => { setClosing(null); setStatusError('') }} onConfirm={() => { if (closing) void updateStatus(closing) }}
       onReturnFocus={() => {

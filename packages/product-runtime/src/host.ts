@@ -1,10 +1,18 @@
+import { createReadStream } from 'node:fs';
 import { readFile, realpath, rm, stat } from 'node:fs/promises';
 import { createServer as httpServer } from 'node:http';
 import type { IncomingMessage, ServerResponse, Server } from 'node:http';
 import { createServer as httpsServer } from 'node:https';
 import type { Socket } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
+import { createRequire } from 'node:module';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { createGzip } from 'node:zlib';
+import { acceptsGzip } from './http-encoding.js';
 import type { RuntimeDependencyStatus, RuntimeEnvironment, RuntimeFrontend, RuntimeStatus } from '@xunjie/contracts/product-runtime';
+import type { SpaceIdentity } from '@xunjie/contracts/spaces';
+import type { LearningActivity } from '@xunjie/contracts/learning-data';
 import { createConnectionAuthority, createOutboundConnection } from './connections.js';
 import type { CapabilityHandler, SourceFenceProof } from './connections.js';
 import { developmentFrontend, inspectProductFrontend } from './frontend.js';
@@ -22,6 +30,9 @@ import { describeDeployment, validateDeployment } from './deployment.js';
 import { createSshRecoveryReceiver } from './ssh-recovery.js';
 import type { SshRecoveryReceiver } from './ssh-recovery.js';
 import type { BackupPolicy, ReceiverExecutionBoundary, RecoveryOwner } from './recovery-types.js';
+
+type PersonalHome = { identity: SpaceIdentity; activities: LearningActivity[]; projectTitles: Record<string, string> };
+const requireHostModule = createRequire(import.meta.url);
 
 export interface ProductHostOptions {
   root: string;
@@ -44,6 +55,9 @@ export interface ProductHostOptions {
     owners: readonly RecoveryOwner[];
     /** Explicit opt-in: the application enforces isolated reads at its own domain boundary. */
     isolatedReads?: true;
+    /** Confirms that the desktop has an existing personal member and no connected school account. */
+    hasLocalPersonalAccount?(): Promise<boolean>;
+    readLocalPersonalHome?(): Promise<PersonalHome | undefined>;
     /** The owning application identifies received browser commands without exposing its tables. */
     hasReceivedBrowserExecution?(activityId: string, requestId: string): Promise<boolean>;
     capabilities?: Readonly<Record<string, CapabilityHandler>>;
@@ -63,6 +77,14 @@ const send = (response: ServerResponse, code: number, value: unknown) => {
   response.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
   response.end(JSON.stringify(value));
 };
+function studentRoutePage(params: URLSearchParams) {
+  const settings = params.get('settings');
+  if (settings !== null) return settings === 'agent' || settings === 'models' ? 'models' : undefined;
+  if (params.has('activity')) return 'activity';
+  if (params.get('view') === 'agent') return params.has('session') ? 'session' : 'agent';
+  if (params.has('course')) return 'course';
+}
+
 const listen = (server: Server, port: number, host: string) => new Promise<void>((done, reject) => {
   server.once('error', reject);
   server.listen(port, host, () => { server.removeListener('error', reject); done(); });
@@ -258,8 +280,45 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
       handlers: { ...applicationHandlers, 'runtime.status': () => status() } }));
   }
   await atomicJson(join(root, 'environment.json'), environment);
+  async function localStudentPage(request: IncomingMessage, params: URLSearchParams, webRoot: string) {
+    const settings = params.get('settings');
+    if (environment.profile !== 'local' || !application || request.method !== 'GET'
+      || settings !== null && (settings !== 'account' || params.getAll('settings').length !== 1)
+      || [...params.keys()].some(key => key !== 'settings' && key !== 'space')
+      || params.has('space') && (params.get('space') !== 'personal' || params.getAll('space').length !== 1)
+      || request.headers.authorization || request.headers.cookie || stopping) return;
+    const destination = new URL(environment.services[0]!.endpoint);
+    const port = destination.port ? ':' + destination.port : '';
+    const host = request.headers.host?.toLowerCase();
+    const site = request.headers['sec-fetch-site'];
+    if (!host || !['localhost', '127.0.0.1', '[::1]'].some(name => name + port === host)
+      || site && site !== 'none' && site !== 'same-origin'
+      || request.headers.origin && request.headers.origin !== destination.protocol + '//' + host) return;
+    activeApplicationRequests++;
+    try {
+      if (await authorityClosed()) return;
+      if (settings === 'account') {
+        if (await application.hasLocalPersonalAccount?.() && !stopping && !await authorityClosed()) return { page: 'local-account' };
+        return;
+      }
+      if (!application.readLocalPersonalHome) return;
+      const framePath = await realpath(join(webRoot, 'index-local-home.html'));
+      if (!framePath.startsWith(webRoot + sep)) return;
+      const frame = await readFile(framePath, 'utf8');
+      const slot = '<template id="personal-home-body"></template>';
+      if (!frame.includes(slot) || !frame.includes('__XJ_HOME_SUBJECT__')) return;
+      const data = await application.readLocalPersonalHome();
+      if (!data || stopping || await authorityClosed()) return;
+      const { environmentId, spaceId, principalId } = data.identity;
+      const subject = encodeURIComponent(JSON.stringify([environment.clientNamespace, environmentId, spaceId, principalId]));
+      const renderer = requireHostModule('../dist-home/personal-home.cjs') as { renderPersonalHome(data: PersonalHome): string };
+      const body = renderer.renderPersonalHome(data);
+      return { page: 'local-home', document: Buffer.from(frame.replace('__XJ_HOME_SUBJECT__', subject).replace(slot, () => body)) };
+    } catch { return; }
+    finally { activeApplicationRequests--; }
+  }
   async function publicRequest(request: IncomingMessage, response: ServerResponse) {
-    const pathname = new URL(request.url ?? '/', 'http://runtime.invalid').pathname;
+    const { pathname, searchParams } = new URL(request.url ?? '/', 'http://runtime.invalid');
     if (request.method === 'GET' && pathname === '/runtime/environment') { send(response, 200, environment); return; }
     if (request.method === 'GET' && pathname === '/runtime/status') {
       const current = await status();
@@ -295,7 +354,7 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
         if (application && await application.handle(request, response)) return;
       } finally { activeApplicationRequests--; if (write) activeWrites--; }
     }
-    if (await authorityClosed() && (pathname === '/runtime/connect' || pathname.startsWith('/runtime/capabilities/'))) {
+    if ((pathname === '/runtime/connect' || pathname.startsWith('/runtime/capabilities/')) && await authorityClosed()) {
       send(response, 503, { error: 'maintenance' }); return;
     }
     if (pathname === '/runtime/connect' || pathname.startsWith('/runtime/capabilities/')) {
@@ -312,23 +371,46 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
       send(response, 404, { error: 'not_found' });
       return;
     }
+    const studentEntry = pathname === '/' && !['diagnostics', 'teacher', 'authorize'].some(key => searchParams.has(key));
+    const webRoot = frontend.root;
+    const localPage = studentEntry ? await localStudentPage(request, searchParams, webRoot) : undefined;
+    const page = localPage?.page ?? (studentEntry ? studentRoutePage(searchParams) : undefined);
     const relative = pathname === '/' ? 'index.html' : decodeURIComponent(pathname).slice(1);
+    // Custom web roots and earlier product builds have a single entry with the same router.
     let file: string;
-    try { file = await realpath(resolve(frontend.root, relative)); }
-    catch { send(response, 404, { error: 'not_found' }); return; }
-    if (!file.startsWith(frontend.root + sep) || !(await stat(file)).isFile()) { send(response, 404, { error: 'not_found' }); return; }
+    try {
+      file = page ? await realpath(join(webRoot, 'index-' + page + '.html')).catch(error => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return realpath(join(webRoot, 'index.html'));
+        throw error;
+      }) : await realpath(resolve(webRoot, relative));
+    } catch { send(response, 404, { error: 'not_found' }); return; }
+    if (!file.startsWith(webRoot + sep) || !localPage && ['index-local-account.html', 'index-local-home.html']
+      .some(name => file.toLowerCase() === join(webRoot, name).toLowerCase())) {
+      send(response, 404, { error: 'not_found' }); return;
+    }
+    const info = await stat(file);
+    if (!info.isFile()) { send(response, 404, { error: 'not_found' }); return; }
     const contentType = ({ '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
       '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
       '.svg': 'image/svg+xml', '.woff2': 'font/woff2' } as Record<string, string>)[extname(file)] ?? 'application/octet-stream';
+    const compressible = info.size >= 1024 && (contentType.startsWith('text/') || contentType === 'image/svg+xml');
+    const gzip = compressible && acceptsGzip(request.headers['accept-encoding']);
+    const immutable = /^\/assets\/[^/]+-[\w-]{8}\.[\w]+$/.test(pathname);
     const previewFrame = relative === 'file-preview-frame.html';
     response.writeHead(200, { 'content-type': contentType, 'x-content-type-options': 'nosniff',
+      ...(studentEntry && application ? { link: '</api/learning/context>; rel=preload; as=fetch; crossorigin' } : {}),
+      ...(compressible ? { vary: 'Accept-Encoding' } : {}),
+      ...(gzip ? { 'content-encoding': 'gzip' } : { 'content-length': localPage?.document?.byteLength ?? info.size }),
       // The execution path compiles a pinned, digest-checked WebAssembly algorithm in a dedicated
       // worker; `wasm-unsafe-eval` permits exactly that compilation. `unsafe-eval` stays forbidden.
       'content-security-policy': previewFrame
         ? "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' data:; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'; sandbox allow-scripts; frame-ancestors 'self'"
         : "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' blob: 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; frame-ancestors 'none'",
-      'cache-control': 'no-cache' });
-    response.end(request.method === 'HEAD' ? undefined : await readFile(file));
+      'cache-control': localPage ? 'private, no-store' : immutable ? 'public, max-age=31536000, immutable' : 'no-cache' });
+    if (request.method === 'HEAD') { response.end(); return; }
+    const content = localPage?.document ? Readable.from([localPage.document]) : createReadStream(file);
+    if (gzip) await pipeline(content, createGzip({ level: 4 }), response);
+    else await pipeline(content, response);
   }
   const handle = (action: (req: IncomingMessage, res: ServerResponse) => Promise<void>) => (req: IncomingMessage, res: ServerResponse) => {
     void action(req, res).catch(error => {

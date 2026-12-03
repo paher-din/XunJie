@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const outputs = ['packages/contracts/dist', 'packages/storage/dist', 'packages/learning-space/dist',
   'packages/agent-runtime/dist', 'packages/model-gateway/dist', 'packages/agents/dist',
-  'packages/product-runtime/dist', 'apps/server/dist', 'apps/web/dist', 'apps/web/dist-runtime', 'apps/local-runtime/dist'];
+  'packages/product-runtime/dist', 'packages/product-runtime/dist-home', 'apps/server/dist', 'apps/web/dist', 'apps/web/dist-runtime', 'apps/local-runtime/dist'];
 const cache = '.cache/xunjie-build';
 const allowed = path => [...outputs, cache].some(root => path === root || path.startsWith(root + '/'));
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pluginReferencesSchema } from './agent-plugins.js';
 import { teachingSkillLoadedSchema } from './agent-skills.js';
 import { agentCitationSchema } from './agent-citations.js';
 import { modelMessageImagesSchema } from './model-connections.js';
@@ -56,7 +57,7 @@ export const agentSessionCallSchema = z.discriminatedUnion('operation', [
   envelope.extend({ operation: z.literal('submit'), args: z.object({ input: agentInputSchema }).strict() }),
   envelope.extend({ operation: z.literal('answerQuestion'), args: z.object({ response: agentQuestionResponseSchema }).strict() }),
   envelope.extend({ operation: z.literal('stop'), args: controlArgs }),
-  envelope.extend({ operation: z.literal('continueSession'), args: z.object({ requestId: z.uuid() }).strict() }),
+  envelope.extend({ operation: z.literal('continueSession'), args: z.object({ requestId: z.uuid(), expectedTurnId: z.uuid().optional() }).strict() }),
   envelope.extend({ operation: z.literal('turn'), args: turnArgs }),
   envelope.extend({ operation: z.literal('conversation'), args: z.object({ after: z.number().int().nonnegative().default(0) }).strict() }),
   envelope.extend({ operation: z.literal('events'), args: z.object({ after: z.number().int().nonnegative().default(0) }).strict() }),
@@ -94,6 +95,7 @@ export const agentConversationInputSchema = z.object({
   state: z.enum(['pending', 'adopted', 'removed', 'deferred']), text: z.string(), createdAt: z.iso.datetime(),
   images: modelMessageImagesSchema.optional(),
   attachmentNames: conversationAttachmentNamesSchema.optional(),
+  pluginRefs: pluginReferencesSchema.optional(),
 }).strict();
 export const agentConversationToolSchema = z.object({
   toolCallId: z.uuid(), turnId: z.uuid(), stepId: z.uuid(), name: z.string().min(1).max(200),
@@ -117,13 +119,66 @@ export const agentConversationSchema = z.object({
 }).strict();
 export type AgentConversation = z.infer<typeof agentConversationSchema>;
 
+/** Reconstruct the owner's projection from a live cursor, including settled streams and edited inputs. */
+export function applyAgentConversationDelta(previous: AgentConversation | null, next: AgentConversation): AgentConversation {
+  if (!previous || previous.sessionId !== next.sessionId) return next
+  if (next.reset) return next
+  if (previous.lastSeq > next.lastSeq) return previous
+  const mergeMessages = () => {
+    if (!next.messages.length && !next.turns.some(turn => turn.state !== 'active')) return previous.messages
+    const messages = new Map(previous.messages.map(message => [message.messageId, message]))
+    for (const message of next.messages) {
+      const before = messages.get(message.messageId)
+      messages.set(message.messageId, before ? { ...message, createdAt: before.createdAt,
+        ...(message.editedAt ?? before.editedAt ? { editedAt: message.editedAt ?? before.editedAt } : {}) } : message)
+    }
+    const turns = new Map(next.turns.map(turn => [turn.turnId, turn]))
+    for (const [id, message] of messages) {
+      if (message.state !== 'streaming') continue
+      const turn = turns.get(message.turnId)
+      if (!turn || !['completed', 'stopped', 'interrupted', 'failed'].includes(turn.state)) continue
+      messages.set(id, { ...message, state: turn.state === 'stopped' ? 'stopped' : turn.state === 'failed' ? 'failed' : 'settled' })
+    }
+    return [...messages.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+  }
+  const merged = <T,>(before: T[], incoming: T[], key: (item: T) => string) => {
+    if (!incoming.length) return before
+    const values = new Map(before.map(item => [key(item), item]))
+    for (const item of incoming) values.set(key(item), item)
+    return [...values.values()]
+  }
+  return { ...next, messages: mergeMessages(),
+    thinking: merged(previous.thinking ?? [], next.thinking ?? [], item => item.messageId), contextUsage: next.contextUsage ?? previous.contextUsage,
+    turns: merged(previous.turns, next.turns, item => item.turnId), inputs: merged(previous.inputs, next.inputs, item => item.inputId),
+    questions: merged(previous.questions, next.questions, item => item.questionId), tools: merged(previous.tools, next.tools, item => item.toolCallId),
+    workspaces: merged(previous.workspaces, next.workspaces, item => item.toolCallId),
+    citations: merged(previous.citations ?? [], next.citations ?? [], item => item.citation.citationId) }
+}
+
+/** Browser reads over an authorized personal session. The service-to-service projection stays complete. */
+export const conversationPageSize = 40;
+const pageTag = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
+export const conversationHistoryHeadSchema = z.object({
+  conversation: agentConversationSchema, roles: z.string().regex(/^[ua]+$/), tags: z.array(pageTag),
+}).strict().refine(head => head.roles.length > conversationPageSize
+  && head.conversation.messages.length === conversationPageSize
+  && head.tags.length === Math.ceil(head.roles.length / conversationPageSize)
+  && head.roles.endsWith(head.conversation.messages.map(m => m.role === 'user' ? 'u' : 'a').join('')));
+export const conversationHistoryPageSchema = z.object({
+  conversation: agentConversationSchema, page: z.number().int().nonnegative(), tag: pageTag,
+}).strict();
+export const conversationHistoryUnchangedSchema = z.object({
+  unchanged: z.literal(true), sessionId: z.uuid(), lastSeq: z.number().int().nonnegative(),
+}).strict();
+export type ConversationHistoryHead = z.infer<typeof conversationHistoryHeadSchema>;
+
 /** Public wire port, independent of the core implementation and Node host types. */
 export interface AgentSessionPort {
   initialize(session: AgentRuntimeSession): Promise<AgentRuntimeSession>;
   submit(identity: SpaceIdentity, input: AgentInput): Promise<AgentInputReceipt>;
   answerQuestion(identity: SpaceIdentity, sessionId: string, response: AgentQuestionResponse): Promise<AgentQuestionReceipt>;
   stop(identity: SpaceIdentity, sessionId: string, turnId: string, requestId: string): Promise<AgentTurn>;
-  continueSession(identity: SpaceIdentity, sessionId: string, requestId: string): Promise<AgentTurn>;
+  continueSession(identity: SpaceIdentity, sessionId: string, requestId: string, expectedTurnId?: string): Promise<AgentTurn>;
   turn(identity: SpaceIdentity, sessionId: string, turnId: string): Promise<AgentTurn>;
   conversation(identity: SpaceIdentity, sessionId: string, after?: number): Promise<AgentConversation>;
   events(identity: SpaceIdentity, sessionId: string, after?: number): Promise<AgentEvent[]>;

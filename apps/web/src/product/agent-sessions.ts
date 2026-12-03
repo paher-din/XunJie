@@ -1,11 +1,42 @@
 import { replaceEqualDeep } from '@tanstack/react-query'
 import { z } from 'zod'
+import { studentEntryReads } from './student-entry-reads'
+import { PersonalHistoryReader, type SessionProjection } from './personal-history'
 import { agentSessionSchema, createAgentSessionSchema, startAgentSessionSchema, updateAgentSessionSchema, type AgentSession, type CreateAgentSession, type UpdateAgentSession } from '@xunjie/contracts/agent-sessions'
 import { agentInputSchema, agentInputReceiptSchema, agentEventSchema, agentTurnSchema, agentQuestionReceiptSchema, type AgentInput } from '@xunjie/contracts/agent-runtime'
-import { agentAcceptedRequestSchema, agentConversationSchema, type AgentConversation } from '@xunjie/contracts/agent-service'
+import { agentAcceptedRequestSchema, agentConversationSchema, applyAgentConversationDelta, type AgentConversation } from '@xunjie/contracts/agent-service'
 import { learningTargetSchema, type LearningTarget, type SpaceIdentity } from '@xunjie/contracts/spaces'
 
 export interface SessionSubject { identity: SpaceIdentity; spaceKey: string; namespace: string; teacherCourseId?: string }
+
+/** One verified route visit can fetch its first projection while the reader module loads. */
+export interface InitialSessionRead {
+  preload(): void
+  read(after: number): Promise<SessionProjection>
+  history?: PersonalHistoryReader
+}
+
+/** One verified visit can start its first snapshot before the conversation UI mounts. */
+export function createInitialSessionRead(client: AgentSessionsClient, sessionId: string, paged = false): InitialSessionRead {
+  const history = paged ? new PersonalHistoryReader(client, sessionId) : undefined
+  const load = (after: number) => history ? history.read(after) : client.conversation(sessionId, after)
+  let pending: Promise<SessionProjection> | undefined
+  let settledAt: number | undefined
+  let consumed = false
+  function preload() {
+    if (pending || consumed) return
+    pending = history ? history.read(0) : client.conversation(sessionId)
+    void pending.then(() => { settledAt = Date.now() }, () => { pending = undefined })
+  }
+  function read(after: number) {
+    consumed = true
+    const first = pending
+    pending = undefined
+    if (after === 0 && first && (settledAt === undefined || Date.now() - settledAt < 1000)) return first
+    return load(after)
+  }
+  return { preload, read, history }
+}
 const fail = (code: string, text: string) => Object.assign(new Error(text), { code })
 const subject = (value: SpaceIdentity) => [value.kind, value.environmentId, value.spaceId, value.principalId].join('.')
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
@@ -42,10 +73,13 @@ export class AgentSessionsClient {
       unavailable: this.subject.teacherCourseId ? '教师 Agent 暂时不可用，请检查本机服务或学校连接。' : '对话服务暂时不可用，请稍后重试。' } as Record<string, string>)[code] ?? '操作结果尚未确认，原请求已保留，请重试。')
   }
   async request(route = '', body?: unknown): Promise<unknown> {
-    const response = await fetch(this.endpoint(route), {
+    const url = this.endpoint(route)
+    const load = () => fetch(url, {
       method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
       headers: this.headers(), ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(60000),
     })
+    const response = await (body === undefined && !this.subject.teacherCourseId
+      ? studentEntryReads.fetch(url.slice('/api/learning/'.length), this.subject, load) : load())
     const value = await response.json()
     if (!response.ok) throw this.failure(value, response.status)
     return value
@@ -243,33 +277,13 @@ export class SessionOutbox {
   }
 }
 export function mergeAgentConversation(previous: AgentConversation | null, next: AgentConversation): AgentConversation {
-  if (!previous || previous.sessionId !== next.sessionId || next.reset) return next
-  if (previous.lastSeq > next.lastSeq) return previous
-  const messages = new Map(previous.messages.map(message => [message.messageId, message]))
-  for (const message of next.messages) {
-    const before = messages.get(message.messageId)
-    messages.set(message.messageId, before ? { ...message, createdAt: before.createdAt,
-      ...(message.editedAt ?? before.editedAt ? { editedAt: message.editedAt ?? before.editedAt } : {}) } : message)
-  }
-  const turns = new Map(next.turns.map(turn => [turn.turnId, turn]))
-  for (const [id, message] of messages) {
-    if (message.state !== 'streaming') continue
-    const turn = turns.get(message.turnId)
-    if (!turn || !['completed', 'stopped', 'interrupted', 'failed'].includes(turn.state)) continue
-    messages.set(id, { ...message, state: turn.state === 'stopped' ? 'stopped' : turn.state === 'failed' ? 'failed' : 'settled' })
-  }
-  const merged = <T,>(before: T[], incoming: T[], key: (item: T) => string) => { const values = new Map(before.map(item => [key(item), item])); for (const item of incoming) values.set(key(item), item); return [...values.values()] }
-  return replaceEqualDeep(previous, { ...next, messages: [...messages.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)),
-    thinking: merged(previous.thinking ?? [], next.thinking ?? [], item => item.messageId), contextUsage: next.contextUsage ?? previous.contextUsage,
-    turns: merged(previous.turns, next.turns, item => item.turnId), inputs: merged(previous.inputs, next.inputs, item => item.inputId),
-    questions: merged(previous.questions, next.questions, item => item.questionId), tools: merged(previous.tools, next.tools, item => item.toolCallId),
-    workspaces: merged(previous.workspaces, next.workspaces, item => item.toolCallId),
-    citations: merged(previous.citations ?? [], next.citations ?? [], item => item.citation.citationId) })
+  if (!previous || previous.sessionId !== next.sessionId) return next
+  return replaceEqualDeep(previous, applyAgentConversationDelta(previous, next))
 }
+const workspaceCardSchema = z.object({ activityId: z.uuid(), title: z.string().min(1).optional(), goal: z.string().optional(),
+  content: z.object({ title: z.string(), goal: z.string() }).passthrough().optional(), target: learningTargetSchema }).passthrough()
 export function workspaceCard(value: unknown): { activityId: string; title: string; goal?: string; target: LearningTarget } | null {
-  const schema = z.object({ activityId: z.uuid(), title: z.string().min(1).optional(), goal: z.string().optional(),
-    content: z.object({ title: z.string(), goal: z.string() }).passthrough().optional(), target: learningTargetSchema }).passthrough()
-  const result = schema.safeParse(value)
+  const result = workspaceCardSchema.safeParse(value)
   if (!result.success) return null
   const title = result.data.title ?? result.data.content?.title
   return title ? { activityId: result.data.activityId, target: result.data.target, title, ...(result.data.goal || result.data.content?.goal ? { goal: result.data.goal ?? result.data.content?.goal } : {}) } : null
@@ -295,7 +309,8 @@ export function createSessionActionReceiver(client: AgentSessionsClient, session
     const outbox = new SessionOutbox(client)
     const result = await outbox.send({ requestId: action.requestId, sessionId: session.sessionId, text: action.draft.question || '请结合所选内容帮助我。',
       delivery: action.delivery?.mode ?? 'steering',
-      context: { action: JSON.parse(JSON.stringify(action)) } })
+      context: { action: JSON.parse(JSON.stringify(action)),
+        ...(action.pluginRefs?.length ? { pluginRefs: action.pluginRefs } : {}) } })
     return receipt(action.requestId, inputDigest, result.inputId)
   } }
 }

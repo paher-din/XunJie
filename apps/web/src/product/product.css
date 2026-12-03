@@ -35,16 +35,28 @@
   z-index: 2;
 }
 .product-workspace .ws-topbar > * { position: relative; z-index: 1; }
-/* 任务名只是显示块：保留页签的 36 / 12 / 6 几何、悬停灰面与分隔线，但不承载点击和下拉。 */
+/* 首标签是任务名本身：承担侧栏开关，选中态用持续灰面，不参与页签白面和弧脚。 */
 .product-workspace .ws-topbar-task {
   flex: 0 1 auto;
   min-width: 164px;
   max-width: 320px;
   padding: 0 10px;
   gap: 8px;
+  border: 0;
+  background: none;
   color: var(--ink);
-  cursor: default;
+  font-family: inherit;
+  line-height: inherit;
+  text-align: left;
+  cursor: pointer;
   user-select: none;
+}
+.product-workspace .ws-topbar-task[data-open]::before {
+  background: var(--chip-bg);
+}
+.product-workspace .ws-topbar-task:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 .product-workspace .ws-topbar-task-name {
   flex: 1 1 auto;
@@ -71,7 +83,7 @@
 .product-workspace .ws-topbar:has(.ws-head-tabs .ui-tabs-list > .ui-tab:first-of-type[data-active]) .ws-topbar-task::after {
   opacity: 0;
 }
-.product-workspace .ws-topbar .ws-head-tabs { display: flex; flex: 1 1 auto; min-width: 0; height: 36px; overflow: hidden; }
+.product-workspace .ws-topbar .ws-head-tabs { display: flex; flex: 1 1 auto; min-width: 0; height: 36px; }
 /* 页签条寄居在顶栏里：外层顶栏负责 51px 纸面与底线，这里只保留 36px 页签行。 */
 .product-workspace .ws-topbar .ws-head-tabs .ui-tabs {
   --ui-tabs-inset-start: 0;
@@ -103,8 +115,6 @@
 @media (max-width: 900px) {
   .product-workspace .ws-topbar .ws-topbar-ask .icon-text-label { display: none; }
   .product-workspace .ws-topbar .ws-head-utilities .ws-topbar-ask { padding-inline: 8px; }
-  .product-workspace .ws-topbar .ws-head-utilities .product-task-details-toggle .icon-text-label { display: none; }
-  .product-workspace .ws-topbar .ws-head-utilities .product-task-details-toggle { padding-inline: 8px; }
 }
 @media (max-width: 820px) {
   .product-workspace .ws-topbar .ws-head-tabs .ui-tabs { --ui-tab-width: 92px; }
@@ -118,7 +128,14 @@
 }
 @media (max-width: 700px) {
   .product-workspace .ws-topbar-task { max-width: 100px; }
-  .product-workspace .ws-topbar .ws-head-tabs { overflow-x: auto; scrollbar-width: none; }
+  .product-workspace .ws-topbar .ws-head-tabs {
+    height: 43px;
+    margin-bottom: -7px;
+    align-items: flex-start;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
   .product-workspace .ws-topbar .ws-head-tabs::-webkit-scrollbar { display: none; }
   .product-workspace .ws-topbar .ws-head-tabs .ui-tabs { --ui-tab-width: 88px; }
 }
@@ -290,8 +307,14 @@
 .product-discussion-header h2 .ui-icon { color: var(--muted); }
 .product-discussion-header .outline { padding-inline: 10px; }
 .session-conversation > [data-message-id] { margin: 20px 0; }
+.session-conversation > .message-history .chat-message { animation: none; }
 .session-conversation .chat-message { content-visibility: auto; contain-intrinsic-size: auto 120px; }
+/* The first scroll to the newest messages must use their measured heights. */
+.session-conversation > [data-message-id]:nth-last-child(-n+32) .chat-message,
 .session-conversation [data-state='streaming'] .chat-message { content-visibility: visible; }
+/* Prepend compensation needs the actual height of each mounted batch before the next paint. */
+.session-conversation.progressive-history .chat-message { content-visibility: visible; }
+.chat-wrap[data-reading-history]:has(.session-conversation.progressive-history) { overflow-anchor: auto; }
 .product-discussion .chat-wrap { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px 42px 32px; overscroll-behavior: contain; scrollbar-color: var(--scroll-thumb) transparent; }
 .product-discussion .chat-empty { margin: clamp(24px, 8dvh, 72px) 0 24px; }
 .product-discussion .chat-empty h1 { margin: 10px 0 4px; font: 600 17px/1.5 var(--font-sans); }
@@ -338,4 +361,18 @@
   transform-box: fill-box;
   transform-origin: center;
   transform: scaleX(-1);
+}
+.conversation-plugin-references {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.conversation-plugin-references span {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--chip-bg);
+  color: var(--muted);
+  font-size: 12px;
 }

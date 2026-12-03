@@ -167,7 +167,7 @@ export interface AgentRuntimePort {
   submit(identity: AgentRuntimeSession['identity'], input: AgentInput): Promise<AgentInputReceipt>;
   answerQuestion(identity: AgentRuntimeSession['identity'], sessionId: string, response: AgentQuestionResponse): Promise<AgentQuestionReceipt>;
   stop(identity: AgentRuntimeSession['identity'], sessionId: string, turnId: string, requestId: string): Promise<AgentTurn>;
-  continueSession(identity: AgentRuntimeSession['identity'], sessionId: string, requestId: string): Promise<AgentTurn>;
+  continueSession(identity: AgentRuntimeSession['identity'], sessionId: string, requestId: string, expectedTurnId?: string): Promise<AgentTurn>;
   turn(identity: AgentRuntimeSession['identity'], sessionId: string, turnId: string): Promise<AgentTurn>;
   events(identity: AgentRuntimeSession['identity'], sessionId: string, after?: number): Promise<AgentEvent[]>;
 }

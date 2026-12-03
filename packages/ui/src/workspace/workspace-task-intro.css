@@ -20,8 +20,8 @@
   flex-direction: column;
   width: min(1000px, calc(100vw - 64px));
   max-width: none;
-  height: fit-content;
-  max-height: calc(100dvh - 80px);
+  height: min(900px, calc(100dvh - 80px));
+  max-height: none;
   padding: 0;
   overflow: hidden;
   background: var(--raised);
@@ -34,6 +34,45 @@
 
 @keyframes ws-task-dialog-in {
   from { opacity: 0; transform: translateY(10px) scale(0.985); }
+}
+
+@keyframes ws-task-dialog-content-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* The card-to-dialog flight is drawn by the host; the real panel fades in underneath it. */
+.ws-task-dialog[data-origin] { animation: none; }
+.ws-task-dialog[data-origin] .ws-task-dialog-heading,
+.ws-task-dialog[data-origin] .ws-task-dialog-bodypane {
+  animation: ws-task-dialog-content-in 150ms cubic-bezier(0.3, 1, 0.35, 1) 160ms both;
+}
+
+.ws-task-dialog-ghost {
+  position: fixed;
+  z-index: 95;
+  overflow: hidden;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow-tray);
+  pointer-events: none;
+  transform-origin: top left;
+}
+
+.ws-task-dialog-ghost-title {
+  position: fixed;
+  z-index: 96;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-family: var(--font-serif);
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.3px;
+  white-space: nowrap;
+  pointer-events: none;
+  transform-origin: top left;
 }
 
 @keyframes ws-task-dialog-veil-in {
@@ -388,12 +427,57 @@
   line-height: 1.65;
 }
 
+/* ---------- 进入动作：固定槽位，反馈只在内部换字 ---------- */
+
+.ws-task-dialog-heading .ws-intro-actions { align-items: flex-end; }
+.ws-intro-start {
+  width: 156px;
+  min-width: 156px;
+  height: 32px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.ws-intro-start-busy { display: inline-flex; align-items: center; gap: 8px; }
+.ws-intro-spinner {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 2px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: ws-intro-spin 700ms linear infinite;
+}
+@keyframes ws-intro-spin { to { transform: rotate(360deg); } }
+.ws-intro-start-error {
+  max-width: 280px;
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 8px;
+  color: var(--danger-deep);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: right;
+}
+.ws-intro-start-retry {
+  flex: none;
+  color: var(--danger-deep);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.ws-intro-start-retry:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
 /* ---------- 窄窗口 ---------- */
 
 @media (max-width: 920px) {
   .ws-intro-card.ws-task-dialog {
     width: calc(100vw - 40px);
-    max-height: calc(100dvh - 48px);
+    height: calc(100dvh - 48px);
   }
   .ws-task-dialog-heading { padding: 16px 24px 18px; }
   .ws-task-dialog-body.has-aside { grid-template-columns: minmax(0, 1fr) 300px; }
@@ -416,7 +500,7 @@
 @media (max-width: 760px) {
   .ws-intro-card.ws-task-dialog {
     width: calc(100vw - 24px);
-    max-height: calc(100dvh - 24px);
+    height: calc(100dvh - 24px);
     border-radius: 16px;
   }
   .ws-task-dialog-body.has-aside { grid-template-columns: minmax(0, 1fr); }
@@ -447,12 +531,17 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ws-task-dialog-ghost,
+  .ws-task-dialog-ghost-title { display: none !important; }
+  .ws-task-dialog[data-origin] .ws-task-dialog-heading,
+  .ws-task-dialog[data-origin] .ws-task-dialog-bodypane { animation: none; }
   .ws-intro-card.ws-task-dialog,
   .ws-intro-veil.ws-task-dialog-veil {
     animation: none;
   }
   .ws-task-dialog-main { scroll-behavior: auto; }
   .ws-task-dialog-exit { transition: none; }
+  .ws-intro-spinner { animation: none; }
   .ws-scroll-thumb { transition: none; }
   .ws-task-progress-seg,
   .ws-task-progress-bar span,

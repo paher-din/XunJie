@@ -25,7 +25,7 @@ test('重启恢复先 settlement 已持久化工具结果，并保留 accepted �
   const identity = { kind: 'personal', name: 'test', environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID() };
   const segmentId = randomUUID(), turnId = randomUUID(), stepId = randomUUID();
   const connection = { connectionId: randomUUID(), version: 1, routeId: randomUUID(), protocol: 'chat-completions', modelId: 'test',
-    contextWindow: 100_000, maxOutputTokens: 100, capabilities: {} };
+    contextWindow: 100_000, maxOutputTokens: 100, enabled: true, hasCredential: true, adapterState: 'ready', capabilities: {} };
   let state = { segment: { segmentId, sequence: 0, closed: false } };
   let recoveredSettlement;
   const oldSegment = { segmentId, sequence: 0, closed: false, pendingTools: [{ callId: 'accepted-call' }, { callId: 'unknown-call' }] };

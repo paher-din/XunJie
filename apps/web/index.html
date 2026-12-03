@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>循阶</title>
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="../../packages/ui/src/assets/fonts/wenkai/core.woff2?no-inline" />
     <style>
       /* 主题脚本执行前也先铺应用底色，避免深色模式首次进入闪白。 */
       html, body { background: #f9f9f8; }
@@ -11,7 +12,7 @@
     </style>
     <link rel="icon" type="image/png" sizes="32x32" href="%BASE_URL%brand/xunjie-logo/favicon-32.png" />
     <link rel="icon" type="image/svg+xml" sizes="any" href="%BASE_URL%brand/xunjie-logo/mark-color.svg" />
-    <script>
+    <script id="initial-theme">
       // 深色模式：在首屏绘制前写入实际主题，避免刷新时闪白。
       // 判定逻辑与 src/lib/theme.ts 的 parseThemePreference / resolveTheme 一致（键 theme.v1）。
       ;(function () {

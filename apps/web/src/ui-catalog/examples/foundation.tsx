@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  AccountAvatar, AccountMenu, ArchivedConversationRow, Button, ConfirmationDialog, DestructiveButton, Composer, ContextRing,
+  AccountAvatar, AccountMenu, ArchivedConversationRow, Button, ConfirmationDialog, DeferredConfirmationDialog, DestructiveButton, Composer, ContextRing,
   ConversationGroup, ConversationPane, ConversationPaneSwap, ConversationRow, ConversationSentinel, FilterRail, SearchField,
   FluidHighlight, HomeAssistant, OpenSplitButton, ProfileCard, ProgressBar, RailHistoryPanel, SessionLogin, ShellFrame,
   SidebarBottom, SidebarNavigation, SidebarRail, SidebarToggle, StatusChip, SuggestionStack, ThemeMenu, Toast, SelectField,
@@ -35,12 +35,14 @@ function InvalidSelectField() { return <SelectFieldDemo invalid /> }
 function DestructiveButtons() {
   return <div className="demo-row"><DestructiveButton label="断开连接" /><DestructiveButton label="断开连接" disabled /></div>
 }
-function ConfirmationDialogDemo() {
-  const [open, setOpen] = useState(true)
+function ConfirmationDialogDemo({ deferred = false }: { deferred?: boolean } = {}) {
+  const [open, setOpen] = useState(!deferred)
+  const Dialog = deferred ? DeferredConfirmationDialog : ConfirmationDialog
   return <><Button type="button" variant="outline" onClick={() => setOpen(true)}>打开确认</Button>
-    <ConfirmationDialog open={open} title="断开学校连接？" description="断开后，将无法在此访问学校学习空间。需要时可重新连接。"
+    <Dialog open={open} title="断开学校连接？" description="断开后，将无法在此访问学校学习空间。需要时可重新连接。"
       confirmLabel="确认断开" onClose={() => setOpen(false)} onConfirm={() => setOpen(false)} /></>
 }
+function DeferredConfirmationDialogDemo() { return <ConfirmationDialogDemo deferred /> }
 function Avatars() {
   return <div className="demo-row demo-avatar-row">{['林同学', '陈同学', '李同学', '王同学'].map(name => <div key={name}><AccountAvatar name={name} /><span>{name}</span></div>)}</div>
 }
@@ -516,6 +518,9 @@ export const foundationEntries: CatalogEntry[] = [
     ] },
   { id: 'confirmation-dialog', name: 'ConfirmationDialog', description: '危险操作前的受控确认弹窗。', importPath: foundation, source: 'packages/ui/src/foundation/ConfirmationDialog.tsx', exampleSource: source, props: ['open, title, description', 'confirmLabel, busy, error', 'onClose, onConfirm, onReturnFocus?'], dependencies: ['Radix Dialog；操作及结果由调用方提供'], states: [
     { id: 'default', name: '确认', component: ConfirmationDialogDemo },
+  ] },
+  { id: 'deferred-confirmation-dialog', name: 'DeferredConfirmationDialog', description: '首次打开时加载确认弹窗，关闭后焦点返回入口。', importPath: foundation, source: 'packages/ui/src/foundation/DeferredConfirmationDialog.tsx', exampleSource: source, props: ['与 ConfirmationDialog 相同'], dependencies: ['ConfirmationDialog'], states: [
+    { id: 'first-open', name: '首次打开', component: DeferredConfirmationDialogDemo },
   ] },
   { id: 'destructive-button', name: 'DestructiveButton', description: '危险操作按钮，适配 Astryx 与循阶主题。', importPath: foundation, source: 'packages/ui/src/foundation/DestructiveButton.tsx', exampleSource: source, props: ['label: string', 'disabled?: boolean', '按钮事件与 ref'], dependencies: ['Astryx Button；主题取循阶 token'], states: [
     { id: 'default', name: '默认 / 禁用', component: DestructiveButtons },

@@ -228,8 +228,27 @@ export function createSchoolDeliveries(storage: OwnedStorage, options: {
       ORDER BY s.body->>'receivedAt' DESC,s.submission_id`, [identity.environmentId, identity.spaceId, courseId, taskId]);
     return rows.map(row => schoolSubmissionReceiptSchema.parse(row.receipt));
   }
+  /** The course authority supplies this teacher's current roster and visible release IDs. */
+  async function courseReviewReceipts(identity: SpaceIdentity, courseId: string, releaseIds: string[], studentIds: string[]) {
+    if (!releaseIds.length || !studentIds.length) return [];
+    const { rows } = await storage.read(`SELECT s.submission_id AS "submissionId", a.principal_id AS "studentId",
+      s.body->'course'->>'taskId' AS "taskId", s.body->'course'->>'releaseId' AS "releaseId", s.body->>'receivedAt' AS "receivedAt",
+      (SELECT COALESCE(jsonb_agg(jsonb_build_object('name', w->>'name', 'kind', w->>'mediaType', 'bytes',
+        CASE WHEN w->>'encoding'='base64' THEN (length(w->>'value') * 3 / 4) - (length(w->>'value') - length(rtrim(w->>'value','=')))
+        ELSE octet_length(w->>'value') END)), '[]') FROM jsonb_array_elements(s.body->'works') w)
+      || (SELECT COALESCE(jsonb_agg(jsonb_build_object('name', f->'payload'->>'title', 'kind', '学习作品', 'bytes', NULL)), '[]')
+          FROM jsonb_array_elements(s.body->'artifacts') f)
+      || (SELECT COALESCE(jsonb_agg(jsonb_build_object('name', e->>'executionRef', 'kind', e->>'mediaType', 'bytes', octet_length(e->>'text'))), '[]')
+          FROM jsonb_array_elements(s.body->'evidence') e) AS files
+      FROM school_submissions s JOIN activities a ON a.id=s.activity_id
+      WHERE a.space_environment_id=$1 AND a.space_id=$2 AND s.body->'course'->>'courseId'=$3
+        AND s.body->'course'->>'releaseId'=ANY($4::text[]) AND a.principal_id=ANY($5::uuid[])
+      ORDER BY s.body->>'receivedAt',s.submission_id`, [identity.environmentId, identity.spaceId, courseId, releaseIds, studentIds]);
+    return rows;
+  }
+
   /** The caller has already authorized course review for the teacher. */
-  async function reviewSubmissions(identity: SpaceIdentity, courseId: string, releaseIds: string[]) {
+  async function reviewSubmissions(identity: SpaceIdentity, courseId: string, releaseIds: string[], studentIds: string[]) {
     const { rows } = await storage.read(`SELECT s.body - ARRAY['works','artifacts','evidence'] AS receipt,
       COALESCE((SELECT jsonb_agg(jsonb_build_object(
         'objectId', work->'objectId', 'name', work->'name', 'mediaType', work->'mediaType',
@@ -250,19 +269,19 @@ export function createSchoolDeliveries(storage: OwnedStorage, options: {
         CROSS JOIN LATERAL jsonb_array_elements(evidence->'resources') resource), '[]') AS attachments
       FROM school_submissions s JOIN activities a ON a.id=s.activity_id
       WHERE a.space_environment_id=$1 AND a.space_id=$2 AND s.body->'course'->>'courseId'=$3
-        AND s.body->'course'->>'releaseId'=ANY($4::text[])
-      ORDER BY s.body->>'receivedAt',s.submission_id`, [identity.environmentId, identity.spaceId, courseId, releaseIds]);
+        AND s.body->'course'->>'releaseId'=ANY($4::text[]) AND a.principal_id=ANY($5::uuid[])
+      ORDER BY s.body->>'receivedAt',s.submission_id`, [identity.environmentId, identity.spaceId, courseId, releaseIds, studentIds]);
     return rows.map(row => ({ receipt: schoolSubmissionReceiptSchema.parse(row.receipt), attachments: row.attachments }));
   }
-  async function reviewAttachment(identity: SpaceIdentity, courseId: string, releaseIds: string[], selection: {
+  async function reviewAttachment(identity: SpaceIdentity, courseId: string, releaseIds: string[], studentIds: string[], selection: {
     submissionId: string; objectId: string; source?: TeacherReviewSource; evidenceId?: string;
   }) {
     const { submissionId, objectId, source = 'work', evidenceId } = selection;
     const { rows: [row] } = await storage.read(`SELECT s.*, a.body AS activity
       FROM school_submissions s JOIN activities a ON a.id=s.activity_id
       WHERE s.submission_id=$1 AND a.space_environment_id=$2 AND a.space_id=$3 AND s.body->'course'->>'courseId'=$4
-        AND s.body->'course'->>'releaseId'=ANY($5::text[])`,
-    [submissionId, identity.environmentId, identity.spaceId, courseId, releaseIds]);
+        AND s.body->'course'->>'releaseId'=ANY($5::text[]) AND a.principal_id=ANY($6::uuid[])`,
+    [submissionId, identity.environmentId, identity.spaceId, courseId, releaseIds, studentIds]);
     if (!row) fail('missing');
     const submission = await projectSubmission(storage, row, activitySchema.parse(row.activity));
     if (source === 'work') return submission.works.find(item => item.objectId === objectId) ?? fail('missing');
@@ -338,7 +357,7 @@ export function createSchoolDeliveries(storage: OwnedStorage, options: {
         .then(() => ({ read: true })));
   }
   return { acquire, acquisitionReceipt, submit, receipt, list, read, review, reviewSubmissions, reviewAttachment,
-    teacherTaskReceipts, submittedReleases, teacherSubmissionFeed, markSubmissionNoticesRead };
+    teacherTaskReceipts, courseReviewReceipts, submittedReleases, teacherSubmissionFeed, markSubmissionNoticesRead };
 }
 
 /** Restore validation checks the same owner's original bytes, pins, immutable scope and request receipts. */

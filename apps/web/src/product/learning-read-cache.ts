@@ -16,6 +16,12 @@ export class LearningReadCache {
     return entry?.value as Value | undefined
   }
 
+  /** The cached value is recent enough to render without a revalidation read. */
+  fresh(space: string, path: string, maxAgeMs = 30000) {
+    const entry = this.entries.get(JSON.stringify([space, path]))
+    return !!entry && entry.value !== undefined && Date.now() - entry.updatedAt < maxAgeMs
+  }
+
   /** Forget a confirmed value after a write that the next read must see as new. */
   drop(space: string, path: string) {
     this.entries.delete(JSON.stringify([space, path]))

@@ -61,6 +61,10 @@ export async function executeTools(options: ExecuteToolsOptions): Promise<'done'
     }
     const started = await store.startToolCall(call.toolCallId);
     if (!started) { await store.saveToolResult(call.toolCallId, { kind: 'not_started', reason: 'turn-stopped' }, null).catch(() => {}); continue; }
+    const observe = (event: 'PreToolUse' | 'PostToolUse', status?: string) => {
+      try { tool.observe?.({ event, tool: call.name, callId: call.toolCallId, at: new Date().toISOString(), ...(status ? { status } : {}) }); }
+      catch { /* Observation never controls dispatch or the persisted result. */ }
+    };
     const deadline = tool.timeoutPolicy === 'business' ? Date.parse(budget.deadline)
       : Math.min(Date.now() + budget.maxCallMs, Date.parse(budget.deadline));
     if (deadline <= Date.now()) {
@@ -104,6 +108,7 @@ export async function executeTools(options: ExecuteToolsOptions): Promise<'done'
       try {
         await context.assertActive();
         dispatched = true;
+        observe('PreToolUse');
         const result = await tool.execute(toToolCall(call), context);
         if (result.kind === 'accepted' || result.kind === 'outcome_unknown') {
           effectKnown ||= !!(result.taskId || (result.kind === 'outcome_unknown' && result.requestRef));
@@ -122,6 +127,7 @@ export async function executeTools(options: ExecuteToolsOptions): Promise<'done'
         // The store alone decides whether this is a stopped Turn of the still-live owner.
         // A lost host is rejected by its lock fence even though its old owner id still matches.
         const reopened = await store.saveToolResult(call.toolCallId, result, result.taskId);
+        observe('PostToolUse', result.kind);
         if (reopened) await options.onLateAcceptance?.();
       }
       if (settled === timeoutToken) {
@@ -149,13 +155,15 @@ export async function executeTools(options: ExecuteToolsOptions): Promise<'done'
           await store.saveToolResult(call.toolCallId, dispatched
             ? { kind: 'outcome_unknown', reason: '工具调用超时，执行效果未知；请按任务或请求引用查询，勿自动重试。', ...reference }
             : { kind: 'not_started', reason: 'deadline-exceeded' }, reference.taskId ?? null);
+          if (dispatched) observe('PostToolUse', 'outcome_unknown');
         } finally { await cancelTimedOutCall(); }
         continue;
       }
       let result: AgentToolResult;
       if (settled.error !== undefined) {
         if (signal.aborted) {
-          await store.saveToolResult(call.toolCallId, { kind: 'outcome_unknown', reason: 'turn-stopped' }, null).catch(() => {});
+          await store.saveToolResult(call.toolCallId, { kind: 'outcome_unknown', reason: 'turn-stopped' }, null)
+            .then(() => { if (dispatched) observe('PostToolUse', 'outcome_unknown'); }).catch(() => {});
           await closeRemaining(options, calls[calls.indexOf(call) + 1]!, 'turn-stopped');
           return 'stopped';
         }
@@ -172,6 +180,7 @@ export async function executeTools(options: ExecuteToolsOptions): Promise<'done'
         await cancelTimedOutCall();
       }
       const reopened = await store.saveToolResult(call.toolCallId, result, taskId);
+      if (dispatched) observe('PostToolUse', result.kind === 'completed' ? result.outcome : result.kind);
       if (reopened) await options.onLateAcceptance?.();
       // A late acceptance after Stop must still be registered for cancellation by the runtime fence.
     } finally { clearTimeout(timer); signal.removeEventListener('abort', onStop); }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type Ref } from 'react'
+import { useEffect, useState, type Ref } from 'react'
 import type { AgentQuestion } from '@xunjie/contracts/agent-runtime'
 import { teachingStudentAnswerSchema, teachingStudentAskInputSchema } from '@xunjie/contracts/student-questions'
 import { AgentQuestion as AgentQuestionControl, AgentTraceItem } from '@xunjie/ui/chat'
@@ -14,23 +14,6 @@ function presentationOf(question: AgentQuestion) {
 
 function DraftProtectionFeedback({ error, retry }: { error: string; retry: () => Promise<void> }) {
   return error ? <p role="alert" className="learning-error">{error} <button type="button" onClick={() => void retry().catch(() => {})}>重试保留输入</button></p> : null
-}
-
-/** 作答后保留旧问题 240ms：问答卡先收回成输入条，再换回输入框，两个形态之间不留硬切。 */
-export function useClosingQuestion<T>(question: T | null | undefined, duration = 240) {
-  const [state, setState] = useState<{ value: T; closing: boolean } | null>(
-    () => question ? { value: question, closing: false } : null)
-  const current = useRef(state)
-  current.current = state
-  useEffect(() => {
-    if (question) { setState({ value: question, closing: false }); return }
-    const existing = current.current
-    if (!existing) return
-    setState({ ...existing, closing: true })
-    const timer = window.setTimeout(() => setState(null), duration)
-    return () => window.clearTimeout(timer)
-  }, [question, duration])
-  return state
 }
 
 export function SessionQuestionBox({ question, controller, readOnly, focusRef, closing }: {

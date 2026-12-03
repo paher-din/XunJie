@@ -62,9 +62,9 @@ export function useSidebarResize(containerRef: RefObject<HTMLDivElement | null>,
     const container = containerRef.current
     if (!container || !enabled) return
     // Keep navigation below 40% of its shell, with enough room for its controls.
-    const measure = () => setMaxWidth(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.floor(container.clientWidth * 0.4))))
-    measure()
-    const observer = new ResizeObserver(measure)
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setMaxWidth(clamp(Math.floor(entry.contentRect.width * 0.4), MAX_WIDTH))
+    })
     observer.observe(container)
     return () => observer.disconnect()
   }, [containerRef, enabled])

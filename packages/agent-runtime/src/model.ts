@@ -116,6 +116,8 @@ export function createModelAdapter(source: ModelGatewaySource, store: AgentStore
     const runtime = await store.turnRuntime(input.turnId);
     if (!runtime) throw new AgentError('turn-runtime-missing');
     const connection = runtime.model.connection;
+    if (!connection.enabled || !connection.hasCredential || connection.adapterState !== 'ready')
+      throw new AgentError('model-unavailable');
     if (!connection.maxOutputTokens) throw new AgentError('max-output-missing');
     const prefixDigest = canonicalDigest({ system: input.system, tools: input.tools,
       route: connection.routeId, version: connection.version, segmentEpoch: input.segmentEpoch });

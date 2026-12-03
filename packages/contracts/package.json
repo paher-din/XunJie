@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "description": "Browser-safe shared XunJie wire contracts and codecs",
   "files": [
     "dist"
@@ -27,6 +28,10 @@
     "./teaching-artifacts": {
       "types": "./dist/teaching-artifacts.d.ts",
       "import": "./dist/teaching-artifacts.js"
+    },
+    "./agent-plugins": {
+      "types": "./dist/agent-plugins.d.ts",
+      "import": "./dist/agent-plugins.js"
     },
     "./agent-skills": {
       "types": "./dist/agent-skills.d.ts",
@@ -80,9 +85,17 @@
       "types": "./dist/courses.d.ts",
       "import": "./dist/courses.js"
     },
+    "./course-catalog": {
+      "types": "./dist/course-catalog.d.ts",
+      "import": "./dist/course-catalog.js"
+    },
     "./learning-data": {
       "types": "./dist/learning-data.d.ts",
       "import": "./dist/learning-data.js"
+    },
+    "./activity-list": {
+      "types": "./dist/activity-list.d.ts",
+      "import": "./dist/activity-list.js"
     },
     "./school-deliveries": {
       "types": "./dist/school-deliveries.d.ts",

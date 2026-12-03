@@ -1,6 +1,6 @@
 import { Popover } from '@base-ui/react/popover'
 import { useEffect, useId, useRef, useState } from 'react'
-import { ConfirmationDialog } from '../foundation/ConfirmationDialog'
+import { DeferredConfirmationDialog, prepareConfirmationDialog } from '../foundation/DeferredConfirmationDialog'
 import { fileIconName, Icon } from '../icons'
 import { FileTabs, type FileTabDisplay } from './FileTabs'
 import './file-strip-view.css'
@@ -212,7 +212,12 @@ export function FileStripView({
                                   className="cw-managed-more"
                                   aria-label={`管理 ${file.name}`}
                                   aria-expanded={isActionsOpen}
-                                  onClick={() => setActions(isActionsOpen ? null : file.id)}
+                                  onFocus={prepareConfirmationDialog}
+                                  onPointerEnter={prepareConfirmationDialog}
+                                  onClick={() => {
+                                    if (!isActionsOpen) prepareConfirmationDialog()
+                                    setActions(isActionsOpen ? null : file.id)
+                                  }}
                                 >
                                   <Icon name="menu-dots" size={15} variant="linear" tone="neutral" />
                                 </button>
@@ -284,7 +289,7 @@ export function FileStripView({
         <span className="cw-managed-strip-sep" aria-hidden="true" />
         <FileTabs files={openFiles} activeId={activeId} onOpen={onOpen} onClose={onClose} />
       </nav>
-      <ConfirmationDialog
+      <DeferredConfirmationDialog
         open={!!deleting}
         title="删除文件"
         description={`将从当前作品删除「${deleting?.name ?? ''}」。删除后无法从回收站恢复。`}

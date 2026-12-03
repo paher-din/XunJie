@@ -10,7 +10,7 @@ import type { ReliableQuestionDraft } from './draft'
 import { componentStateMediaType, componentStateName, matchesComponentState, type ComponentBinding } from '@xunjie/contracts/components'
 
 export { LOCAL_MAX_WAIT_MS, NETWORK_MAX_WAIT_MS } from './coordinator'
-export interface WorkTransport { read(): Promise<WorkView>; receipt(requestId: string): Promise<WorkView | null>; sync(input: WorkSync): Promise<WorkView> }
+export interface WorkTransport { read(): Promise<WorkView>; readInitial?(): Promise<unknown>; receipt(requestId: string): Promise<WorkView | null>; sync(input: WorkSync): Promise<WorkView> }
 export interface WorkspaceState { files: WorkFile[]; ready: boolean; error: string; conflict?: WorkConflict; conflictReady: boolean; editorEpoch: number
   protection?: { unprotected: boolean; pendingConfirmation: boolean; revision: number } }
 
@@ -217,7 +217,7 @@ export class ReliableWorkspace extends ReliableStateCoordinator {
       if (local) this.record = local
       else {
         if (this.stopped) throw new Error('原作品内容未缓存在本机。')
-        const remote = workViewSchema.parse(await this.transport.read())
+        const remote = workViewSchema.parse(await (this.transport.readInitial?.() ?? this.transport.read()))
         this.record = initialRecord(this.key, remote)
         this.record = await this.store.change(this.key, existing => existing ?? this.record)
       }

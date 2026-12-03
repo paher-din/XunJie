@@ -887,6 +887,38 @@ h3 {
   margin: 0;
   border-radius: 0;
 }
+
+/* T4: the new shell is already laid out; this paper carries the old main card into it. */
+.shell[data-shell-morph] { transition: none; }
+.shell[data-shell-morph] .main { transition: none; }
+.shell[data-shell-morph] .sidebar { transition-duration: 240ms; }
+.shell[data-shell-morph] .main > * {
+  animation: shell-content-in 150ms var(--ease-s) 160ms both;
+}
+
+.shell-paper {
+  position: fixed;
+  z-index: 70;
+  display: none;
+  pointer-events: none;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  box-shadow: var(--panel-shadow);
+  transform-origin: top left;
+  will-change: transform, opacity;
+}
+
+@keyframes shell-content-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell-paper { display: none !important; }
+  .shell[data-shell-morph] .main > * { animation: none; }
+  .shell[data-shell-morph] .sidebar { transition-duration: 0s; }
+}
 .content {
   max-width: 1420px;
   margin: auto;
@@ -3115,6 +3147,12 @@ h3 {
   flex-direction: column;
   justify-content: center;
   overflow: hidden;
+}
+.msg-rail-nav.overflowing {
+  justify-content: flex-start;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
 }
 .msg-rail-tick {
   width: 20px;
@@ -11062,6 +11100,14 @@ button.st-check.checked:hover {
 /* Astryx Markdown adapted to XunJie's type, surface and motion roles. */
 .turn-body.astryx-prose { line-height: 1.7; }
 .turn-body.astryx-prose .astryx-markdown { max-width: 100%; color: var(--ink); font-size: 15px; }
+.turn-body.astryx-prose .xj-plain-prose {
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: break-word;
+  font-family: var(--font-family-body, var(--font-sans));
+  line-height: var(--text-body-leading, 1.7);
+}
+.xj-plain-prose > [role='paragraph'] { max-width: 680px; }
 .turn-body.astryx-prose .md-pre-bar { background: transparent; padding: 8px 12px; }
 .turn-body.astryx-prose .md-pre-lang { color: var(--muted); font-size: 12px; letter-spacing: 0; }
 .turn-body.astryx-prose .md-pre pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 16px; }

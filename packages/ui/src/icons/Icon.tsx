@@ -18,6 +18,21 @@ export function getIconSvg(name: IconName, variant?: IconVariant): string {
   return svg
 }
 
+interface IconTemplate { viewBox: string; body: string; ids: string[] }
+const templates = new Map<string, IconTemplate>()
+
+function iconTemplate(svg: string): IconTemplate {
+  const known = templates.get(svg)
+  if (known) return known
+  const root = svg.match(/<svg\b([^>]*)>([\s\S]*)<\/svg>/)!
+  const viewBox = root[1].match(/viewBox="([^"]+)"/)?.[1] ?? '0 0 24 24'
+  const attrs = root[1].replace(/\s*(?:xmlns|viewBox|width|height|aria-hidden)="[^"]*"/g, '')
+  const body = `<g${attrs}>${root[2]}</g>`
+  const template = { viewBox, body, ids: Array.from(body.matchAll(/\bid="([^"]+)"/g), match => match[1]) }
+  templates.set(svg, template)
+  return template
+}
+
 export interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'name' | 'children' | 'dangerouslySetInnerHTML'> {
   name: IconName
   size?: number
@@ -29,14 +44,10 @@ export interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'name' | 'child
 
 export function Icon({ name, size = 16, tone, variant, label, className = '', ...props }: IconProps) {
   const instance = useId().replace(/[^a-zA-Z0-9_-]/g, '')
-  const svg = getIconSvg(name, variant)
-  const root = svg.match(/<svg\b([^>]*)>([\s\S]*)<\/svg>/)!
-  const viewBox = root[1].match(/viewBox="([^"]+)"/)?.[1] ?? '0 0 24 24'
-  const attrs = root[1].replace(/\s*(?:xmlns|viewBox|width|height|aria-hidden)="[^"]*"/g, '')
+  const template = iconTemplate(getIconSvg(name, variant))
   // 保留自绘 SVG 根节点的笔触；每次实例化重写 defs 引用，避免重复实例互相串色。
-  let body = `<g${attrs}>${root[2]}</g>`
-  const ids = Array.from(body.matchAll(/\bid="([^"]+)"/g), (m) => m[1])
-  for (const id of ids) {
+  let body = template.body
+  for (const id of template.ids) {
     body = body.replaceAll(`id="${id}"`, `id="${instance}-${id}"`)
       .replaceAll(`url(#${id})`, `url(#${instance}-${id})`)
       .replaceAll(`href="#${id}"`, `href="#${instance}-${id}"`)
@@ -45,7 +56,7 @@ export function Icon({ name, size = 16, tone, variant, label, className = '', ..
     <svg
       {...props}
       xmlns="http://www.w3.org/2000/svg"
-      viewBox={viewBox}
+      viewBox={template.viewBox}
       width={size}
       height={size}
       className={`ui-icon icon-tone-${tone ?? iconCatalog[name].tone} ${className}`.trim()}

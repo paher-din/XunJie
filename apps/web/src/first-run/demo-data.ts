@@ -186,7 +186,11 @@ export const teacherCourses: TeacherCourse[] = [
   },
 ]
 
-export const teacherCohortData = teacherCohort(teacherCourses)
+export const teacherCohortData = teacherCohort(teacherCourses.map(course => ({
+  courseId: course.courseId,
+  summary: { students: [{ principalId: 'demo-student-1', name: '林知远' }, { principalId: 'demo-student-2', name: '周予安' }], receipts: [] },
+  drafts: [],
+})))
 
 /** A draft that is ready to publish, used by the design scene. */
 const designFields: TeacherDraftFields = {

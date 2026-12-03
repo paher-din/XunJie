@@ -28,9 +28,10 @@ import { useSkillCatalog, draftSkillOption } from './skills'
 import type { LearningReadCache } from './learning-read-cache'
 import { uploadAgentImage } from '../reliable-workspace/agent-images'
 
-export function ActivityReferences({ activity, spaceKey, namespace, authorized, readOnly = false, children, viewActive = true, readCache }: {
+export function ActivityReferences({ activity, spaceKey, namespace, authorized, readOnly = false, children, viewActive = true, readCache, takeFirstWorks }: {
   activity: LearningActivity; spaceKey: string; namespace: string; authorized: boolean; readOnly?: boolean; children: ReactNode; viewActive?: boolean
   readCache?: LearningReadCache
+  takeFirstWorks?: (scope: string) => Promise<unknown> | undefined
 }) {
   const scope = workspaceScope(namespace, activity)
   const agentClient = useMemo(() => new AgentSessionsClient({ identity: activity.identity, spaceKey, namespace }), [scope, spaceKey])
@@ -66,8 +67,9 @@ export function ActivityReferences({ activity, spaceKey, namespace, authorized, 
   const workspace = useMemo(() => {
     const path = 'workspaces/' + activity.activityId
     const request = (suffix: string, body?: unknown) => learningRequest(activity, spaceKey, namespace, path + suffix, body)
+    const read = async () => workViewSchema.parse(await request(''))
     return new ReliableWorkspace(scope, {
-      read: async () => workViewSchema.parse(await request('')),
+      read, readInitial: () => takeFirstWorks?.(scope) ?? read(),
       receipt: async id => { const value = await request('/receipts/' + id); return value === null ? null : workViewSchema.parse(value) },
       sync: async body => workViewSchema.parse(await request('', body)),
     }, { activityId: activity.activityId, bindings: activity.course?.components ?? [] }, readOnly)

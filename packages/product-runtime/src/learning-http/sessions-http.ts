@@ -6,7 +6,8 @@ import { modelToolProgressSchema } from '@xunjie/contracts/model-connections';
 import { agentSessionSchema, createAgentSessionSchema, startAgentSessionSchema, updateAgentSessionSchema,
   type AgentSession, type CreateAgentSession, type UpdateAgentSession } from '@xunjie/contracts/agent-sessions';
 import { agentInputControlSchema, agentSessionSnapshotSchema, type AgentSessionPort,
-  type AgentSessionSnapshot, type BrowserAgentSessionCall } from '@xunjie/contracts/agent-service';
+  type AgentConversation, type AgentSessionSnapshot, type BrowserAgentSessionCall } from '@xunjie/contracts/agent-service';
+import type { createPersonalHistoryPages } from './personal-history.js';
 import { createAgentSessionService, createBrowserAgentSessionCall } from '@xunjie/agents/transport/session-service';
 import { learningTargetSchema, type LearningTarget, type SpaceIdentity } from '@xunjie/contracts/spaces';
 import type { SessionMaterials } from '@xunjie/agents/capabilities/documents/index';
@@ -64,7 +65,7 @@ function browserTurn(turn: AgentTurn): AgentTurn {
 function browserTurnReason(reason: string) {
   return ['budget-exhausted', 'budget_exhausted', 'input-budget-exhausted', 'output-budget-exhausted',
     'context-capacity-exceeded', 'context-capacity-preflight', 'deadline-exceeded', 'cancelled',
-    'teacher-model-unavailable'].includes(reason)
+    'model-unavailable', 'teacher-model-unavailable'].includes(reason)
     ? reason : '';
 }
 
@@ -91,7 +92,7 @@ function browserEvents(value: unknown): AgentEvent[] {
 /** Authentication and deployment routing remain with the HTTP host. */
 export async function routeAgentSessions(host: SessionHttpPort, identity: SpaceIdentity, route: string,
   method: string, body?: unknown, search = '', contractVersion: unknown = undefined, teacher = false,
-  authorizeInput?: (input: AgentInput) => Promise<void>): Promise<unknown> {
+  authorizeInput?: (input: AgentInput) => Promise<void>, personalHistory?: ReturnType<typeof createPersonalHistoryPages>): Promise<unknown> {
   if (contractVersion !== '3') throw new StorageError('incompatible');
   const parts = route.split('/');
   if (parts[0] !== 'agent-sessions') throw new StorageError('missing');
@@ -178,7 +179,9 @@ export async function routeAgentSessions(host: SessionHttpPort, identity: SpaceI
     if (parts[2] === 'runs' && ['stop', 'continue'].includes(parts[4]!)) {
       const input = control.parse(body);
       call = parts[4] === 'stop' ? make(identity, sessionId, 'stop', { turnId: id, requestId: input.requestId })
-        : make(identity, sessionId, 'continueSession', { requestId: input.requestId });
+        : make(identity, sessionId, 'continueSession', {
+          requestId: input.requestId, ...(id !== sessionId ? { expectedTurnId: id } : {}),
+        });
     } else if (parts[2] === 'waits' && parts[4] === 'responses') {
       const input = record.parse(body);
       const questionId = z.uuid().parse(input.questionId ?? input.waitId ?? id);
@@ -188,6 +191,12 @@ export async function routeAgentSessions(host: SessionHttpPort, identity: SpaceI
     }
   }
   if (!call) throw new StorageError('missing');
+  if (call.operation === 'conversation' && personalHistory && (await host.sessions.read(identity, sessionId)).scenario === 'student-assistant') {
+    const read = (operation: BrowserAgentSessionCall) => callBrowserAgentSession(host, identity, sessionId, operation);
+    return personalHistory(identity, sessionId, new URLSearchParams(search),
+      async after => await read(make(identity, sessionId, 'conversation', { after })) as AgentConversation,
+      async after => (await read(make(identity, sessionId, 'events', { after })) as AgentEvent[]).length > 0);
+  }
   const result = await callBrowserAgentSession(host, identity, sessionId, call);
   if (parts[2] === 'snapshots') return browserSessionSnapshot(result);
   if (parts[2] === 'events') return browserEvents(result);

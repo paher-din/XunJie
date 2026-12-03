@@ -28,6 +28,21 @@ function ConversationWithQuestion({ sessionId }: { sessionId: string }) {
 }
 beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); localStorage.clear(); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); host = document.createElement('div'); document.body.append(host); root = createRoot(host) })
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals() })
+it('enabling edits after session metadata arrives replays pending changes only, while an explicit retry refreshes', async () => {
+  const sessionId = id()
+  const fetchConversation = vi.fn(async () => new Response(JSON.stringify(empty(sessionId, '已有的回答'))))
+  vi.stubGlobal('fetch', fetchConversation)
+  function Session({ writable }: { writable: boolean }) {
+    controller = useAgentSession(client, sessionId, writable)
+    return null
+  }
+  await act(async () => { root.render(<Session writable={false} />); await settle() })
+  await act(async () => { root.render(<Session writable />); await settle() })
+  expect(fetchConversation).toHaveBeenCalledTimes(1)
+  await act(async () => { await controller.replay() })
+  expect(fetchConversation).toHaveBeenCalledTimes(2)
+})
+
 it('opens the next session while the previous read is in flight and ignores its late answer', async () => {
   const first = id(), second = id(); let finish!: (value: Response) => void
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes(first) ? new Promise<Response>(resolve => { finish = resolve }) : new Response(JSON.stringify(empty(second, '第二段对话')))))

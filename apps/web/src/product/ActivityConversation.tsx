@@ -12,7 +12,7 @@ import { ArtifactCard, ArtifactPreview } from '../teaching-artifacts/ArtifactCar
 import type { TeachingToolLocator } from './TeachingToolRecords'
 import type { TeachingArtifactsController } from '../teaching-artifacts/useTeachingArtifacts'
 import type { CitationRecord } from '@xunjie/ui/chat'
-export function ActivityConversation(props: { activity: LearningActivity; onLocateTool?: TeachingToolLocator; onOpenCitation?: (citation: CitationRecord) => void | Promise<void>; artifacts?: TeachingArtifactsController; onOpenArtifact?: (id: string) => Promise<void> }) {
+export function ActivityConversation(props: { activity: LearningActivity; visible?: boolean; onLocateTool?: TeachingToolLocator; onOpenCitation?: (citation: CitationRecord) => void | Promise<void>; artifacts?: TeachingArtifactsController; onOpenArtifact?: (id: string) => Promise<void> }) {
   const { agent, agentSession, actions, workspace, viewActive = true } = useActivitySession()
   const { items } = useSyncExternalStore(actions.subscribe, actions.snapshot)
   const scope = agent ? agent.client.scope + ':' + agent.sessionId : ''
@@ -36,7 +36,7 @@ export function ActivityConversation(props: { activity: LearningActivity; onLoca
   const conversation = agent?.conversation
   // Artifact previews still read event deltas at their own cadence. Text uses the lighter
   // conversation projection, so each streaming batch need not trigger a second event read.
-  useViewPolling(readEvents, scope, agent?.active ? 1000 : 5000, !!agent?.sessionId && viewActive,
+  useViewPolling(readEvents, scope, agent?.active ? 1000 : 5000, !!agent?.sessionId && viewActive && props.visible !== false,
     agent?.active ? undefined : String(conversation?.lastSeq ?? 0))
   const events = details?.scope === scope ? details.events : undefined
   const sessionId = conversation?.sessionId, turns = conversation?.turns, tools = conversation?.tools, inputs = conversation?.inputs

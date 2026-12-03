@@ -42,9 +42,10 @@ export function importedAgentConversation(sessionId: string, body: Record<string
   if (conversation.sessionId !== sessionId || conversation.lastSeq !== 0) throw new StorageError('corrupt');
   // A legacy continuation could adopt an input in a later Run than its original user bubble.
   // Those Runs use the normal standalone trace anchor rather than a nonexistent input bubble.
+  const userInputs = new Set(conversation.messages.filter(message => message.role === 'user' && message.inputId)
+    .map(message => message.turnId + ':' + message.inputId));
   const anchored = <T extends { turnId: string; inputId?: string }>(item: T): T => {
-    if (!item.inputId || conversation.messages.some(message => message.role === 'user'
-      && message.turnId === item.turnId && message.inputId === item.inputId)) return item;
+    if (!item.inputId || userInputs.has(item.turnId + ':' + item.inputId)) return item;
     const { inputId: _inputId, ...standalone } = item;
     return standalone as T;
   };

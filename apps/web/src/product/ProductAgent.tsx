@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type UIEvent } from 'react'
-import { AgentEmptyState, ChatViewport, Markdown, SendFlight, captureSendFlightSource, type SendFlightSource, type UserMessageSendState } from '@xunjie/ui/chat'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type UIEvent } from 'react'
+import { sessionConversationEntry } from './conversation-entry'
+import { AgentEmptyState, ChatViewport, SendFlight, captureSendFlightSource, type SendFlightSource, type UserMessageSendState } from '@xunjie/ui/chat'
 import { Button } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
 import { teacherCourseChatInputContextSchema, teacherAttachmentSchema, teacherSkillSelections } from '@xunjie/contracts/teacher-agent'
@@ -10,10 +11,10 @@ import { modelMessageImagesSchema, type ModelMessageImage } from '@xunjie/contra
 import { sessionMessageAttachmentNames } from '@xunjie/contracts/session-materials'
 import type { ModelSelectionController } from './ModelSelection'
 import { useAgentModelPicker } from './AgentModelPicker'
-import { AgentSessionRequestError, AgentSessionsClient, SessionOutbox } from './agent-sessions'
+import { AgentSessionRequestError, AgentSessionsClient, SessionOutbox, type InitialSessionRead } from './agent-sessions'
 import { teacherConversationCache } from './agent-conversation-cache'
 import { useAgentSession, sessionError } from './useAgentSession'
-import { ConversationUserMessage, SessionConversation } from './SessionConversation'
+import { ConversationUserMessage } from './ConversationUserMessage'
 import { readTeacherTask, readTeacherTaskPage, TeacherTaskResults } from './TeacherTaskResults'
 import { CONVERSATION_SKELETON_CLASS, ConversationSkeleton } from './ConversationSkeleton'
 import { SkeletonSwap } from '../components/SkeletonGate'
@@ -23,12 +24,13 @@ import { useSessionAttachments } from './useSessionAttachments'
 import { clearStoredComposerDraft, migrateComposerDraft, useSessionDraft, type TeacherDraftTarget } from './session-drafts'
 import { IMAGE_MODEL_HINT } from '../reliable-workspace/agent-images'
 import { ProductPromptInput, ProductComposerDock } from './ProductPromptInput'
+import { useDraftPlugins } from './plugins'
 import { sessionComposerActions } from './session-composer'
 import { useSessionDraftSkills, sessionSkillResetKey, consumeSessionSkillSelection } from './session-draft-skills'
 import { sessionSkillStateSchema } from '@xunjie/contracts/agent-skills'
 import { useConversationScroll, type ConversationScrollPosition } from './conversation-scroll'
 import { useAgentInteraction } from './AgentInteraction'
-import { SessionQuestionBox, useClosingQuestion } from './SessionQuestion'
+import { useClosingQuestion } from './useClosingQuestion'
 import './product-agent.css'
 import './conversation-empty-state.css'
 import type { CitationRecord } from '@xunjie/ui/chat'
@@ -53,6 +55,10 @@ function messageAttachments({ context, sessionId }: Pick<AgentInput, 'context' |
     imageReferences: modelMessageImagesSchema.safeParse(context.messageImages).data ?? [],
   }
 }
+
+const SessionConversation = sessionConversationEntry.Page
+const SessionQuestionBox = lazy(() => import('./SessionQuestion').then(module => ({ default: module.SessionQuestionBox })))
+const Markdown = lazy(() => import('@xunjie/ui/chat/markdown').then(module => ({ default: module.Markdown })))
 
 function CoursePdfOriginal({ pdf, page }: { pdf: Blob; page: number }) {
   const [url, setUrl] = useState('')
@@ -81,9 +87,10 @@ export interface TeacherAgentSeed {
 type PostedMessage = Pick<AgentInput, 'sessionId' | 'requestId' | 'text' | 'context'> & { at: string; first: boolean; inputId?: string; state?: UserMessageSendState }
 type SendFlightState = { requestId: string; source: SendFlightSource }
 
-export function ProductAgent({ identity, spaceKey, namespace, sessionId, session: directorySession, acceptedFirstMessage, onSession, onWorkspace, onWorkspaceCreated,
+export function ProductAgent({ identity, spaceKey, namespace, sessionId, session: directorySession, initialRead, studentDirectoryLoading, acceptedFirstMessage, onSession, onWorkspace, onWorkspaceCreated,
   onSettings, selection, readOnly, viewActive = true, onOpenCourseMaterial, teacher, directoryPending, directoryError, onRetryDirectory, onNewConversation, scrollMemory }: {
   identity: SpaceIdentity; spaceKey: string; namespace: string; sessionId?: string; session?: AgentSession
+  initialRead?: InitialSessionRead; studentDirectoryLoading?: boolean
   acceptedFirstMessage?: AcceptedFirstMessage
   onSession(session: AgentSession, firstMessage?: AcceptedFirstMessage): void
   onWorkspace?(activityId: string, source?: Record<string, unknown>): void; onWorkspaceCreated?(): void
@@ -128,7 +135,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     observer?.observe(composer)
     return () => { observer?.disconnect(); cancelAnimationFrame(frame) }
   }, [])
-  const { scroller: scroll, atBottom, onScroll, onJump, backToBottom, pauseFollowing, restore } = useConversationScroll()
+  const { scroller: scroll, atBottom, onScroll, onJump, backToBottom, pauseFollowing, restore } = useConversationScroll(viewActive)
   atBottomRef.current = atBottom
   const sessionRef = useRef(sessionId); sessionRef.current = sessionId
   const rememberScroll = useCallback(() => {
@@ -143,6 +150,8 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   /** 运行中发送方式与设置页同一个偏好：引导进当前轮，排队等本轮结束后再进下一轮。 */
   const interaction = useAgentInteraction(identity, spaceKey, namespace, writable, viewActive)
   const skills = useSessionDraftSkills(identity, spaceKey, namespace, sessionId, teacher?.courseId)
+  const plugins = useDraftPlugins({ identity, spaceKey, namespace, teacher: !!teacher },
+    teacher ? 'teacher-assistant' : 'student-assistant', scope + ':' + sessionId)
   const selectSkills = useCallback(async (id: string, input: { requestId: string; context: Record<string, unknown> }) => {
     if (!Array.isArray(input.context.skills) || input.context.skills.length === 0) return
     sessionSkillStateSchema.parse(await client.request(id + '/skills/select', { requestId: input.requestId, skills: input.context.skills }))
@@ -183,7 +192,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   }
   const controller = useAgentSession(client, sessionId, writable, viewActive,
     { ready: composer.ready, delivered: clearDeliveredDraft },
-    teacher ? teacherConversationCache : undefined)
+    teacher ? teacherConversationCache : undefined, initialRead)
   // 教师课程页签回来时恢复上次阅读位置；换课程没有记忆，落到底部。只在这段会话第一次真正上屏时做一次。
   const presentedSession = useRef<string | null>(null)
   const settleTimers = useRef<number[]>([])
@@ -193,6 +202,11 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     for (const timer of sendStateTimers.current.values()) window.clearTimeout(timer)
     sendStateTimers.current.clear()
   }, [])
+  const [renderedSession, setRenderedSession] = useState<string>()
+  useEffect(() => {
+    if (sessionId) void sessionConversationEntry.preload().catch(() => {})
+    else { presentedSession.current = null; setRenderedSession(undefined) }
+  }, [sessionId])
   const controls = sessionComposerActions(controller, !writable)
   const pendingQuestion = controller.conversation?.questions.find(question => question.state === 'pending')
   const closingQuestion = useClosingQuestion(pendingQuestion)
@@ -305,7 +319,6 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const submission = useRef<string | null>(null)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   useEffect(() => {
-    let live = true
     courseRead.current++
     setReading(null); setCourseReading(null)
     setMetadata(null); setBusy(false); setSending(false); setError('')
@@ -313,12 +326,17 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     // 首条消息被接受时 sessionId 会在接力途中从 undefined 变成真实会话；
     // 这里不能顺手清空接力，否则目标消息刚落位就被旧 effect 抹掉。接力有自己的完成/失败清理。
     setPosted(items => items.filter(item => item.sessionId === sessionId))
-    if (!teacher) backToBottom()
-    if (sessionId && directorySession?.sessionId !== sessionId) {
-      void client.read(sessionId).then(value => { if (live) setMetadata(value) }).catch(cause => { if (live) setError(sessionError(cause)) })
-    }
-    return () => { live = false }
-  }, [draftKey, client, sessionId, directorySession?.sessionId])
+    if (!teacher && !sessionId) backToBottom()
+  }, [draftKey, client, sessionId])
+  useEffect(() => {
+    if (!sessionId || directorySession?.sessionId === sessionId) return
+    let live = true
+    const read = () => { void client.read(sessionId).then(value => { if (live) setMetadata(value) }).catch(cause => { if (live) setError(sessionError(cause)) }) }
+    // A fast directory supplies the same metadata. A slow sidebar must not hold the input disabled.
+    const timer = studentDirectoryLoading ? window.setTimeout(read, 200) : undefined
+    if (timer === undefined) read()
+    return () => { live = false; window.clearTimeout(timer) }
+  }, [client, sessionId, directorySession?.sessionId, studentDirectoryLoading])
   useEffect(() => {
     const flight = sendFlightRef.current?.requestId
     if (posted.some(item => item.inputId && alreadyPresented.has(item.inputId) && item.requestId !== flight))
@@ -424,6 +442,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     const flightSource = captureSendFlightSource(layoutRef.current, new Map(attachments.files.items.map(item =>
       [item.id, item.attachmentKind === 'image' || item.src ? 'image' as const : 'file' as const])))
     const selectedSkills = [...skills.selected]
+    const pluginRefs = [...plugins.selected]
     let requestId: string | undefined
     if (selectedSkills.length) skills.consumeVisible?.()
     try {
@@ -434,10 +453,11 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       const context = teacher ? teacherCourseChatInputContextSchema.parse({
         ...(target ? { teacherTarget: { kind: target.kind, taskId: target.taskId, releaseId: target.releaseId } } : {}),
         ...(selectedSkills.length ? { teacherSkills: selectedSkills } : {}),
+        ...(pluginRefs.length ? { pluginRefs } : {}),
         ...(materials.length ? { materials: materials.map(item => teacherAttachmentSchema.parse(item)) } : {}),
         ...(images.length ? { messageImages: images } : {}),
         ...display,
-      }) : { skills: selectedSkills, ...(images.length ? { messageImages: images } : {}), materials, ...display,
+      }) : { skills: selectedSkills, ...(pluginRefs.length ? { pluginRefs } : {}), ...(images.length ? { messageImages: images } : {}), materials, ...display,
         ...(experiment ? { experimentReferences: [{ activityId: experiment.activityId, requestId: experiment.requestId,
           executionRef: experiment.executionRef, inputDigest: experiment.inputDigest, label: experiment.label,
           source: experiment.source }] } : {}) }
@@ -446,6 +466,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         const value = outbox.begin(text, inputContext)
         requestId = value.input.requestId
         setPending(value)
+        plugins.choose([])
         if (flightSource) { startSendFlight({ requestId, source: flightSource }) } else resetSendFlight()
         // 首条消息要同时做三件重事：落预览、建会话、切会话树。
         // 先让预览单独提交并画出一帧，再去建会话；否则三件事挤在点击的同一个任务里，
@@ -469,6 +490,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
           }
         }
         const receipt = agentInputReceiptSchema.parse(await controller.send(text, inputContext, requestId, interaction.mode))
+        if (alive.current && route.current === viewKey) plugins.choose([])
         if (receipt.requestId !== requestId) settlePosted(requestId)
         if (receipt.state === 'deferred') clearSendFlight(requestId)
         if (alive.current && route.current === viewKey && experiment) { sessionStorage.removeItem(experimentKey); setExperiment(null) }
@@ -647,7 +669,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   // 必须等 SkeletonSwap 交班（onReveal）后再来一次。只在这段会话第一次上屏落位。
   const hasConversation = !!controller.conversation
   const landConversation = useCallback(() => {
-    if (!teacher || !sessionId || !hasConversation || !scroll.current) return
+    if (!sessionId || renderedSession !== sessionId || !hasConversation || !scroll.current) return
     if (layoutRef.current?.querySelector('.' + CONVERSATION_SKELETON_CLASS)) return
     if (presentedSession.current === sessionId) return
     presentedSession.current = sessionId
@@ -657,7 +679,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     else backToBottom()
     rememberScroll()
     // 消息落版会让高度在提交后再补足；开场直接补到底，别先露出半截再滑。只补底部，不碰用户选中的历史位置。
-    if (!position || position.atBottom) {
+    if (teacher && (!position || position.atBottom)) {
       const settle = (delay: number) => {
         const timer = window.setTimeout(() => {
           if (presentedSession.current !== sessionId || scrollMemory?.current?.atBottom === false) return
@@ -667,19 +689,23 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       }
       settle(0); settle(120)
     }
-  }, [teacher, sessionId, hasConversation, scrollMemory, restore, backToBottom, rememberScroll, scroll])
+  }, [teacher, sessionId, renderedSession, hasConversation, scrollMemory, restore, backToBottom, rememberScroll, scroll])
   useLayoutEffect(() => {
     if (showSkeleton) return
     landConversation()
   }, [showSkeleton, landConversation])
   return <div className="agent-layout product-conversation product-agent" ref={layoutRef}>
-    {!teacher && (ownMetadata || firstMessage) && <header className="product-conversation-head"><h1>{ownMetadata?.title ?? firstMessage?.title ?? '新对话'}</h1>{ownMetadata?.archived && <span>已归档</span>}</header>}
+    {!teacher && (sessionId || ownMetadata || firstMessage) && <header className="product-conversation-head" aria-busy={!ownMetadata && !firstMessage || undefined}>
+      <h1>{ownMetadata || firstMessage ? ownMetadata?.title ?? firstMessage?.title ?? '新对话' : ''}</h1>
+      {ownMetadata?.archived && <span>已归档</span>}
+    </header>}
     {pendingMessages.length > 0 || directoryLoading
       || sessionId && (!teacher || !controller.conversation || controller.conversation.messages.length > 0 || controller.conversation.turns.length > 0)
-      ? <ChatViewport scrollerRef={scroll} onScroll={handleScroll} onJump={onJump} phase={controller.active ? 'streaming' : undefined}
+      ? <ChatViewport scrollerRef={scroll} onScroll={handleScroll} onJump={onJump} readingHistory={!atBottom} phase={controller.active ? 'streaming' : undefined}
       busy={controller.active || conversationPending || directoryLoading} padSuggestions={false} queued={false}>
+      <Suspense fallback={pendingMessages.length ? <section className="session-conversation">{pendingMessages}</section> : <ConversationSkeleton />}>
       <SkeletonSwap loading={showSkeleton} label="正在读取对话" delay={150} minVisible={300} skeleton={<ConversationSkeleton />} onReveal={landConversation}>
-        <SessionConversation controller={controller} readOnly={!writable} onOpenWorkspace={onWorkspace}
+        <SessionConversation controller={controller} readOnly={!writable} onOpenWorkspace={onWorkspace} onHistoryReady={setRenderedSession} progressiveHistory={!teacher}
           onWorkspaceCreated={onWorkspaceCreated} onOpenCitation={openCitation}
           renderReplyTools={teacher ? tools => tools
             .filter(tool => tool.name === 'read_course_task')
@@ -700,7 +726,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
           name: `${reading.name.slice(0, 200)} · 第 ${reading.page + index} 页`, dataBase64: src.slice('data:image/png;base64,'.length),
         })))}>将此页添加为图片</Button>}
         {reading.pageCount > 1 && reading.record && <nav aria-label="PDF 翻页"><Button variant="outline" disabled={busy || reading.page === 1} onClick={() => void openMaterial(reading.record!, reading.page - 1)}>上一页</Button><span>{reading.page} / {reading.pageCount}</span><Button variant="outline" disabled={busy || reading.page === reading.pageCount} onClick={() => void openMaterial(reading.record!, reading.page + 1)}>下一页</Button></nav>}
-        {reading.images.map((src, index) => <img key={index} src={src} alt={`${reading.name} 第 ${reading.page + index} 页`} />)}</section>}
+        {reading.images.map((src, index) => <img key={index} src={src} alt={`${reading.name} 第 ${reading.page + index} 页`} />)}</section>}</Suspense>
     </ChatViewport> : <div className="product-agent-body"><AgentEmptyState title="今天想探讨什么？"
       description="直接提问就行，也可以附上文本或 PDF 一起发。" /></div>}
     <div className="product-agent-notices">
@@ -724,13 +750,13 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         <button type="button" className="product-agent-settings-link" disabled={busy || !!pending} onClick={() => void composer.change({ ...composer.value, teacherTarget: undefined }).catch(() => {})}>移除任务引用</button></p>}
       {teacher && selection.selection && !selection.selection.selected && <p role="status">当前教师模型不可用。
         <button type="button" className="product-agent-settings-link" onClick={onSettings}>管理模型</button></p>}
-      {!teacher && !picker.models.length && !readOnly && !selection.stale && <p>尚未配置模型。<button type="button" className="product-agent-settings-link" onClick={onSettings}>打开设置</button></p>}
+      {!teacher && selection.selection?.options.length === 0 && !selection.selection.selected && !readOnly && !selection.stale && <p>尚未配置模型。<button type="button" className="product-agent-settings-link" onClick={onSettings}>打开设置</button></p>}
       {!writable && <p role="status">{ownMetadata?.archived ? '这段对话已归档，恢复后可以继续。' : '当前会话只读。'}</p>}
     </div>
     <ProductComposerDock atBottom={atBottom} onBackToBottom={backToBottom} queue={queueNotice}>
-      {closingQuestion ? <SessionQuestionBox key={closingQuestion.value.questionId + ':' + closingQuestion.value.version}
+      {closingQuestion ? <Suspense fallback={<p role="status">正在读取问题…</p>}><SessionQuestionBox key={closingQuestion.value.questionId + ':' + closingQuestion.value.version}
         closing={closingQuestion.closing}
-        question={closingQuestion.value} controller={controller} readOnly={!writable} />
+        question={closingQuestion.value} controller={controller} readOnly={!writable} /></Suspense>
         : <ProductPromptInput flight={sendInFlight} value={visibleText} inputRef={inputRef} onChange={value => {
           if (directoryPending && value.trim()) onNewConversation?.()
           void composer.change({ ...composer.value, text: value }).catch(() => {})
@@ -740,7 +766,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         busy={controls.active && !hasDraft && !sendInFlight} onStop={controls.stop}
         sendLabel={!controls.active ? undefined : interaction.mode === 'queue' ? '排队发送' : '补充当前任务'}
         onResume={controls.canResume && !hasDraft && canUseModel ? controls.resume : undefined} actionDisabled={controls.disabled} resumeLabel="继续生成"
-        files={files} pasteImages skills={skills} allowFiles
+        files={files} pasteImages skills={skills} plugins={plugins} allowFiles
         textareaProps={teacher ? { 'aria-label': '向教师 Agent 提问' } : undefined} selection={selection} modelLocked={controller.active} readOnly={!writable}
         onModelSettings={onSettings} contextUsage={controller.conversation?.contextUsage} />}
     </ProductComposerDock>

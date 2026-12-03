@@ -142,6 +142,7 @@ async function runStep(deps: LoopDependencies, turn: AgentTurn, step: AgentStep,
   // reuse the last validated action while new action-bearing inputs update it.
   const workspaceInputs = await store.workspaceInputs(sessionId);
   const origin = await store.turnOriginInput(turn.turnId);
+  const resumed = !origin && turn.trigger === 'continue' ? await store.turnResumedInput(sessionId, turn.turnId) : null;
   const originInputId = origin?.inputId ?? null;
   const visibleAnswerInputIds = (Array.isArray(persisted.answerInbox) ? persisted.answerInbox as Facts[] : [])
     .map(item => item.inputId).filter((id): id is string => typeof id === 'string');
@@ -150,7 +151,9 @@ async function runStep(deps: LoopDependencies, turn: AgentTurn, step: AgentStep,
     inputs: inputs.map(input => ({ inputId: input.inputId, requestId: input.input.requestId,
       text: input.input.text, context: input.input.context as Facts })),
     ...(origin ? { originInput: { inputId: origin.inputId, requestId: origin.input.requestId,
-      text: origin.input.text, context: origin.input.context as Facts } } : {}),
+      text: origin.input.text, context: origin.input.context as Facts,
+      ...(origin.hostContext ? { hostContext: origin.hostContext } : {}) } } : {}),
+    ...(resumed ? { resumedInput: { inputId: resumed.inputId, context: resumed.input.context, hostContext: resumed.hostContext } } : {}),
     sessionState: { ...persisted, workspaceInputs: asJson(workspaceInputs) } };
   const { budget, usage, counts } = await store.budgetOf(turn.turnId);
   let plan = await buildContext({ store, gateway: deps.gateway, scenario, taskFacts: deps.taskFacts, budget, spent: usage, signal }, scenarioInput, { inputs, notifications });

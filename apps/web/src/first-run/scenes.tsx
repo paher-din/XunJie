@@ -1,7 +1,7 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { MemoryRouter, useInRouterContext } from 'react-router-dom'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
-import { Button } from '@xunjie/ui/foundation'
+import { Button, SectionTabs } from '@xunjie/ui/foundation'
 import { defaultDashboardLayout } from '@xunjie/ui/dashboard'
 import { EmptyState } from '@xunjie/ui/empty'
 import { Icon, IconText } from '@xunjie/ui/icons'
@@ -11,7 +11,9 @@ import { ProductHome } from '../product/ProductHome'
 import { ProductShell } from '../components/ProductShell'
 import { HomeNavigationProvider } from '../lib/homeCourseNavigation'
 import { courseChecklist, type CourseInstructionsContent } from '../product/course-content'
-import { Overview, ReviewPane } from '../teacher-space/TeacherSpace'
+// 演示场景按需加载教师空间：它的课程 Agent 会带进整条对话栈，不能落在主入口包里。
+const Overview = lazy(() => import('../teacher-space/TeacherSpace').then(module => ({ default: module.Overview })))
+const ReviewPane = lazy(() => import('../teacher-space/TeacherSpace').then(module => ({ default: module.ReviewPane })))
 import { storeDesign, storeTaskList } from '../teacher-space/task-design-cache'
 import type { TaskDesignClient } from '../teacher-space/task-design'
 import type { TeacherSubmission } from '../teacher-space/data'
@@ -170,13 +172,14 @@ function CodeEditor() {
 
 const model: PromptModelOption = { id: 'deepseek-flash', name: 'DeepSeek Flash', note: '日常问答', icon: 'chat-round-dots' }
 
-function WorkspaceDetails() {
-  return <aside id="activity-details" className="product-task-details" aria-label="目标与要求">
+function WorkspaceDetails({ open, onClose }: { open: boolean; onClose: () => void }) {
+  return <aside id="activity-details" className="product-task-details" aria-label="目标与要求"
+    aria-hidden={open ? undefined : true} inert={open ? undefined : true}>
     <div className="product-task-details-bar">
       <span className="product-task-details-label">目标与要求</span>
-      <button type="button" className="product-task-details-collapse" aria-label="收起目标与要求">
+      {open && <button type="button" className="product-task-details-collapse" aria-label="收起目标与要求" onClick={onClose}>
         <Icon name="panel-left-close" size={16} variant="linear" tone="neutral" />
-      </button>
+      </button>}
     </div>
     <div className="product-task-details-body">
       <header className="product-task-details-heading">
@@ -245,31 +248,39 @@ function WorkspaceDiscussion() {
 }
 
 function StudentWorkspace({ modal = false }: { modal?: boolean }) {
+  const [tool, setTool] = useState<'work' | 'materials'>('work')
+  const [detailsOpen, setDetailsOpen] = useState(true)
   return <div className="ws ws-organized product-workspace" data-scene-workspace>
-    <header className="ws-head">
-      <button type="button" className="ws-navbtn" aria-label="返回活动列表"><Icon name="arrow-left" size={18} /></button>
-      <div className="product-activity-title">
-        <span>数字逻辑与部件设计</span>
-        <h1 id="activity-title">设计并验证 4 位 ALU</h1>
+    <header className="ws-topbar ui-tabs">
+      <div className="ui-tabs-leading">
+        <button type="button" className="ui-tabs-back" aria-label="返回活动列表"><Icon name="alt-arrow-left" size={16} /></button>
       </div>
-      <div className="ws-head-utilities">
-        <button type="button" className="ws-btn solid">提交作品</button>
-        <button type="button" className="ws-btn ghost"><IconText name="clipboard-text">目标与要求</IconText></button>
-        <button type="button" className="ws-btn ghost"><IconText name="chat-round-dots">询问 Agent</IconText></button>
-        <button type="button" className="ws-btn ghost" aria-label="活动"><Icon name="menu-dots" size={18} /></button>
+      <button type="button" className="ws-topbar-task ui-tab" data-open={detailsOpen ? 'true' : undefined}
+        title="设计并验证 4 位 ALU" aria-labelledby="activity-title" aria-expanded={detailsOpen} aria-controls="activity-details"
+        onClick={() => setDetailsOpen(value => !value)}>
+        <span className="ui-tab-icon" aria-hidden="true"><Icon name="clipboard-check" size={16} tone="neutral" variant="linear" /></span>
+        <span id="activity-title" role="heading" aria-level={1} className="ws-topbar-task-name">设计并验证 4 位 ALU</span>
+      </button>
+      <div className="ws-head-tabs">
+        <SectionTabs ariaLabel="工作区工具" activeId={tool} onActivate={id => setTool(id as 'work' | 'materials')} items={[
+          { id: 'work', label: '作品', tone: 'blue', icon: <Icon name="code-square" size={16} tone="neutral" variant="linear" /> },
+          { id: 'materials', label: '学习资料', tone: 'teal', icon: <Icon name="file-text" size={16} tone="neutral" variant="linear" /> },
+        ]} />
+      </div>
+      <div className="ws-topbar-right">
+        <div className="ws-topbar-status">
+          <WorkspaceStatusBar closed={false} workLabel="已保存" workDescription="作品已保存到本机（v12）" attention={false} />
+        </div>
+        <div className="ws-head-utilities">
+          <button type="button" className="ws-btn solid">提交作品</button>
+          <button type="button" className="ws-btn ghost ws-topbar-ask" title="询问 Agent"><IconText name="chat-round-dots">询问 Agent</IconText></button>
+          <button type="button" className="ws-btn ghost" aria-label="活动"><Icon name="menu-dots" size={18} /></button>
+        </div>
       </div>
     </header>
-    <div className="ws-commandbar">
-      <div className="ws-tooltabs" aria-label="工作区工具">
-        <span className="ws-tabglider" aria-hidden="true" style={{ width: 72, transform: 'translateX(0)' }} />
-        <button type="button" className="ws-tooltab active">作品</button>
-        <button type="button" className="ws-tooltab">学习资料</button>
-      </div>
-      <WorkspaceStatusBar closed={false} workLabel="已保存" workDescription="作品已保存到本机（v12）" attention={false} />
-    </div>
     <div className="ws-body">
-      <div className="product-task-details-shell" data-open="true">
-        <WorkspaceDetails />
+      <div className="product-task-details-shell" data-open={detailsOpen ? 'true' : 'false'}>
+        <WorkspaceDetails open={detailsOpen} onClose={() => setDetailsOpen(false)} />
       </div>
       <WorkspaceCodePane />
       <WorkspaceDiscussion />
@@ -395,7 +406,7 @@ function TeacherTabs({ active, courseName }: { active: 'review' | 'design'; cour
 
 function TeacherOverview() {
   return <TeacherShell active="overview">
-    <Overview courses={teacherCourses} cohort={teacherCohortData} onCourse={() => {}} onWorkbench={() => {}} />
+    <Suspense fallback={null}><Overview courses={teacherCourses} cohort={teacherCohortData} onCourse={() => {}} onWorkbench={() => {}} /></Suspense>
   </TeacherShell>
 }
 
@@ -434,8 +445,8 @@ function TeacherReview() {
   return <TeacherShell active="workbench">
     <div className="content teacher-page content--review-workspace">
       <TeacherTabs active="review" courseName={course.name} />
-      <ReviewPane course={course} submissions={submissions} client={null as unknown as TaskDesignClient}
-        initialView="all" onChange={() => {}} onOpenDesign={() => {}} onClearScope={() => {}} />
+      <Suspense fallback={null}><ReviewPane course={course} submissions={submissions} client={null as unknown as TaskDesignClient}
+        initialView="all" onChange={() => {}} onOpenDesign={() => {}} onClearScope={() => {}} /></Suspense>
     </div>
   </TeacherShell>
 }

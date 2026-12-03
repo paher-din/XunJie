@@ -1,4 +1,4 @@
-import { teacherDesignCommandSchema, teacherDesignProposalSchema, type TeacherAttachment } from '@xunjie/contracts/teacher-agent';
+import { courseReviewSummarySchema, teacherDesignCommandSchema, teacherDesignProposalSchema, type TeacherAttachment } from '@xunjie/contracts/teacher-agent';
 import { teacherReviewListSchema } from '@xunjie/contracts/school-deliveries';
 import { courseCatalogSchema } from '@xunjie/contracts/courses';
 import { createSkillDescriptionTranslator } from '@xunjie/model-gateway/skill-description';
@@ -58,6 +58,7 @@ import { createProjectMaterials } from '@xunjie/learning-space/learning-data/pro
 import { createLearningQuery, learningObjectVersion, type LearningQuerySource, type LearningQuerySourceResult, type OwnerConversationRead, type OwnerConversation } from '@xunjie/learning-space/learning-data/learning-query';
 import { readFixedExperiment } from '@xunjie/learning-space/learning-data/execution-visibility';
 import { createProductAgent } from './product-agent.js';
+import { createAgentPluginStore } from './agent-plugins.js';
 import { createLearningSpaceTaskOwner } from './workspace-agent-tasks.js';
 import { createAgentSessionClient, createAgentSessionService } from '@xunjie/agents/transport/session-service';
 import { agentSessionsCapability } from '@xunjie/contracts/agent-service';
@@ -133,6 +134,7 @@ export async function createProductLearningApplication(context: {
   const isolatedAtStartup = await readOnly();
   const requiresNamespace = await exists(join(root, 'recovery-state.json'));
   const modelOnly = environment.profile === 'model';
+  const plugins = createAgentPluginStore(join(root, 'agent-plugins'));
   const client = environment.profile === 'school' || environment.profile === 'agent' ? undefined : createSchoolClient(root, environment);
   let schoolClient: ReturnType<typeof createSchoolClient> | undefined;
   const lifecycle = client && enabled.has('tool-execution') ? await createNativeChannelClients({ root, environment, resources: configuration.resources,
@@ -686,14 +688,22 @@ export async function createProductLearningApplication(context: {
         await verifyTeacherAttachment(session, attachment);
       };
       if (!isBoundTeacher(identity)) {
-        if (command.action === 'reviewSubmissions' || command.action === 'reviewAttachment') {
+        if (command.action === 'courseReview' || command.action === 'reviewSubmissions' || command.action === 'reviewAttachment') {
           if (!learning) throw new StorageError('unavailable');
-          const releaseIds = await courses.teacherPublications.publishedReleaseIds(identity, courseId);
+          const [catalog, publications, students] = await Promise.all([courses.listTeacherCourses(identity),
+            courses.teacherPublications.publishedReleaseIds(identity, courseId), courses.teacherPublications.roster(identity, courseId)]);
+          const course = courseCatalogSchema.parse(catalog).courses.find(item => item.courseId === courseId);
+          const catalogReleases = course?.tasks.flatMap(task => task.releases.map(release => release.releaseId)) ?? [];
+          const releaseIds = [...new Set([...publications, ...catalogReleases])];
+          const studentIds = students.map(student => student.principalId);
+          if (command.action === 'courseReview') {
+            const receipts = await learning.schoolDeliveries.courseReviewReceipts(identity, courseId, releaseIds, studentIds);
+            return courseReviewSummarySchema.parse({ students, receipts });
+          }
           if (command.action === 'reviewAttachment')
-            return learning.schoolDeliveries.reviewAttachment(identity, courseId, releaseIds, command);
-          const rows = await learning.schoolDeliveries.reviewSubmissions(identity, courseId, releaseIds);
-          const names = await courses.teacherPublications.names(identity,
-            [...new Set(rows.map(row => row.receipt.scope.principalId))]);
+            return learning.schoolDeliveries.reviewAttachment(identity, courseId, releaseIds, studentIds, command);
+          const rows = await learning.schoolDeliveries.reviewSubmissions(identity, courseId, releaseIds, studentIds);
+          const names = new Map(students.map(student => [student.principalId, student.name]));
           return teacherReviewListSchema.parse({ submissions: rows.map(({ receipt, attachments }) => ({
             submissionId: receipt.submissionId, taskId: receipt.course.taskId, studentId: receipt.scope.principalId,
             studentName: names.get(receipt.scope.principalId) ?? '学生', submittedAt: receipt.receivedAt, attachments,
@@ -1038,7 +1048,7 @@ export async function createProductLearningApplication(context: {
           pin: (who, pinId, version) => models.selection.pinTeacher(who, pinId, version, configured, localOnly),
         });
       };
-      sessionAgent = createProductAgent({ storage: agent.storage, directory,
+      sessionAgent = createProductAgent({ storage: agent.storage, directory, plugins,
         models: gatewayForSession,
         async validateTeacherMaterials(session, references) {
           for (const item of references) await verifyTeacherAttachment(session, item);
@@ -1431,6 +1441,21 @@ export async function createProductLearningApplication(context: {
     };
     const courseInbox = createCourseInbox({ courses, ...(learning ? { learning } : {}), teacherCatalog });
     return { owners, isolatedReads: true as const,
+      ...(environment.profile === 'local' && data && schoolClient ? {
+        async hasLocalPersonalAccount() {
+          if ((await schoolClient!.list({ rememberCleanup: false })).length) return false;
+          return (await spaces.readPersonal()).kind === 'personal';
+        },
+        async readLocalPersonalHome() {
+          if (!learning || (await schoolClient!.list({ rememberCleanup: false })).length) return;
+          const identity = await spaces.readPersonal();
+          if (identity.kind !== 'personal') return;
+          const list = await learning.listForHome(identity);
+          if (list.activities.some(activity => !sameAgentSubject(activity.identity, identity))) return;
+          if ((await schoolClient!.list({ rememberCleanup: false })).length || !sameAgentSubject(await spaces.readPersonal(), identity)) return;
+          return { identity, ...list };
+        },
+      } : {}),
       async activeWork() {
         if (lifecycle?.activeWork()) return true;
         const checks = [
@@ -1526,7 +1551,7 @@ export async function createProductLearningApplication(context: {
           await spaces.authorize(identity);
           return { identity, learningTarget: await spaces.resolveBinding(identity), courseTarget: { ...space!.storage.owner, version: 1 } };
         },
-        ...(sessionSkills ? { skills: async () => sessionSkills } : {}),
+        ...(sessionSkills ? { skills: async () => sessionSkills } : {}), plugins,
         ...(personalProjects ? { projects: personalProjects } : {}),
         // Browser claim/accept use the durable accepted-task fence, not the original generating Step.
         assertAgentCommand: workspaceAuthority.assertTaskDispatch,

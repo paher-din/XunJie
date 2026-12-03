@@ -95,6 +95,7 @@ jobs:
             packages/*/dist
             apps/*/dist
             apps/web/dist-runtime
+            packages/product-runtime/dist-home
           key: build-v1-${{ runner.os }}-${{ runner.arch }}-node24.21.0-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
           restore-keys: build-v1-${{ runner.os }}-${{ runner.arch }}-node24.21.0-${{ hashFiles('package-lock.json') }}-
       - run: npm run verify -- --group prepare

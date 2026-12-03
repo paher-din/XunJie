@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { ZodError } from 'zod';
 import type { Migration, OwnedStorage } from '@xunjie/storage';
 import { StorageError } from '@xunjie/storage';
 import { activitySchema } from '@xunjie/contracts/learning-data';
@@ -42,6 +43,7 @@ export function createExecutionRecordExport(storage: OwnedStorage, options: {
     });
   }
   async function poll(isOpen: () => boolean) {
+    let invalidRecord: StorageError | undefined;
     const { rows } = await storage.read(`SELECT request_id,activity_id,created_at,'browser' AS kind FROM execution_commands
       UNION ALL SELECT request_id,activity_id,created_at,'native' AS kind FROM native_sessions ORDER BY created_at,request_id`);
     for (const row of rows) {
@@ -100,9 +102,12 @@ export function createExecutionRecordExport(storage: OwnedStorage, options: {
       } catch (error) {
         // Retain the original command and unsent facts while its data owner is unavailable or revoked.
         // Invalid source facts remain visible through validation instead of being silently replaced.
-        if (!(error instanceof StorageError) || error.code === 'corrupt' || error.code === 'invalid') throw error;
+        if (error instanceof ZodError || error instanceof SyntaxError) invalidRecord ??= new StorageError('corrupt');
+        else if (!(error instanceof StorageError)) throw error;
+        else if (error.code === 'corrupt' || error.code === 'invalid') invalidRecord ??= error;
       }
     }
+    if (invalidRecord) throw invalidRecord;
   }
   return { poll };
 }

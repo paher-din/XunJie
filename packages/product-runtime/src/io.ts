@@ -33,7 +33,9 @@ async function readProcessIdentity(pid: number): Promise<string | null> {
     } else if (process.platform === 'win32') {
       const powershell = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
       const { stdout } = await promisify(execFile)(powershell, ['-NoProfile', '-NonInteractive', '-Command',
-        `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks`], { timeout: 5000, windowsHide: true });
+        `try { $started = (Get-Process -Id ${pid} -ErrorAction Stop).StartTime } ` +
+        `catch { if ($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId,*') { exit 0 }; throw }; ` +
+        `if ($null -ne $started) { $started.ToUniversalTime().Ticks }`], { timeout: 5000, windowsHide: true });
       identity = stdout.trim();
     } else {
       const { stdout } = await promisify(execFile)('/bin/ps', ['-p', String(pid), '-o', 'lstart='],

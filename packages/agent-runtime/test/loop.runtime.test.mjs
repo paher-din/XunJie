@@ -99,6 +99,115 @@ async function harness(responses, tools = [echoTool()], faults = {}, budget = un
 }
 const input = (sessionId, text) => ({ requestId: randomUUID(), sessionId, text, context: {} });
 
+test('trusted input context is committed once and only exposed to the consuming scenario', async () => {
+  const seen = [];
+  let liveVersion = 1;
+  let preparations = 0;
+  const assistant = { ...scenario([]), async context(step) {
+    seen.push(step.originInput?.hostContext);
+    return { system: '测试助手', facts: {}, sources: [] };
+  } };
+  const handle = await harness([], [], {}, undefined, assistant, {
+    prepareInputContext: () => async context => {
+      preparations++;
+      return { hostContext: { acceptedVersion: liveVersion, selected: context.selected },
+        overrides: { appliedVersion: liveVersion } };
+    },
+  });
+  try {
+    const { runtime, identity, session } = handle;
+    const message = { ...input(session.sessionId, '固定版本'), context: { selected: 'lesson' } };
+    const first = await runtime.submit(identity, message);
+    liveVersion++;
+    const retry = await runtime.submit(identity, message);
+    assert.equal(retry.inputId, first.inputId);
+    assert.equal(retry.inputDigest, first.inputDigest);
+    await handle.settle();
+    assert.equal(preparations, 1);
+    assert.deepEqual(seen, [{ acceptedVersion: 1, selected: 'lesson' }]);
+    const snapshot = await runtime.sessionSnapshot(identity, session.sessionId);
+    assert.deepEqual(snapshot.inputs[0].input, { ...message, context: { ...message.context, appliedVersion: 1 } });
+    assert.deepEqual((await runtime.request(identity, session.sessionId, message.requestId)).input, message);
+    assert.equal(snapshot.inputs[0].hostContext, undefined);
+    const edit = { requestId: randomUUID(), expectedVersion: 1, operation: 'edit', text: '用当前版本重新执行' };
+    await runtime.inputControl(identity, session.sessionId, first.inputId, edit);
+    await handle.settle();
+    assert.equal(preparations, 2);
+    assert.deepEqual(seen.at(-1), { acceptedVersion: 2, selected: 'lesson' });
+  } finally { await handle.close(); }
+});
+
+test('继续已停止的消息时重新准备版本，原消息与原回执保持原样', async () => {
+  const b = blockingTool();
+  const seen = [];
+  let version = 1;
+  const assistant = { ...scenario([b.tool]), async context(step) {
+    seen.push({ turnId: step.turnId, origin: step.originInput, resumed: step.resumedInput });
+    return { system: '测试助手', facts: {}, sources: [] };
+  } };
+  const h = await harness([
+    { text: '', toolIntents: [{ callId: 'stop', name: 'block', arguments: {} }] },
+    { text: '已继续', toolIntents: [] },
+  ], [b.tool], {}, undefined, assistant, {
+    prepareInputContext: () => async context => context.selected
+      ? { hostContext: { acceptedVersion: version }, overrides: { appliedVersion: version } } : undefined,
+  });
+  try {
+    const { runtime, identity, session } = h;
+    const message = { ...input(session.sessionId, '准备继续的消息'), context: { selected: 'lesson' } };
+    const sent = await runtime.submit(identity, message);
+    await waitFor(() => b.started.length === 1);
+    await runtime.stop(identity, session.sessionId, sent.turnId, randomUUID());
+    b.release();
+    await h.settle();
+    version = 2;
+    const requestId = randomUUID();
+    await assert.rejects(runtime.continueSession(identity, session.sessionId, randomUUID(), randomUUID()), { code: 'conflict' });
+    const continued = await runtime.continueSession(identity, session.sessionId, requestId, sent.turnId);
+    await h.settle();
+    version = 3;
+    const replay = await runtime.continueSession(identity, session.sessionId, requestId, sent.turnId);
+    assert.equal(replay.turnId, continued.turnId);
+    await assert.rejects(runtime.continueSession(identity, session.sessionId, requestId, randomUUID()), { code: 'identity-conflict' });
+    const event = (await runtime.events(identity, session.sessionId)).find(item => item.kind === 'turn-started' && item.body.turnId === continued.turnId);
+    assert.equal(event.body.resumed, undefined);
+    const resumed = seen.filter(step => step.turnId === continued.turnId);
+    assert.equal(resumed.length, 1);
+    assert.equal(resumed[0].origin, undefined);
+    assert.equal(resumed[0].resumed.inputId, sent.inputId);
+    assert.equal(resumed[0].resumed.context.appliedVersion, 2);
+    assert.deepEqual(resumed[0].resumed.hostContext, { acceptedVersion: 2 });
+    const { inputs } = await runtime.sessionSnapshot(identity, session.sessionId);
+    assert.equal(inputs.length, 1);
+    assert.equal(inputs[0].turnId, sent.turnId);
+    assert.equal(inputs[0].input.context.appliedVersion, 1);
+    await validateAgentRuntime(h.storage);
+  } finally { await h.close(); }
+});
+
+test('已选模型停用或缺少凭据时保留问题并返回模型不可用，恢复配置后可继续对话', async () => {
+  const h = await harness([{ text: '连接已恢复' }], []);
+  try {
+    for (const settings of [{ enabled: false, hasCredential: false }, { enabled: true, hasCredential: false }]) {
+      h.gateway.setConnection({ ...connection, ...settings });
+      const question = input(h.session.sessionId, '核对连接');
+      const receipt = await h.runtime.submit(h.identity, question);
+      await h.settle();
+      const snapshot = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
+      assert.equal(snapshot.turns.find(turn => turn.turnId === receipt.turnId)?.reason, 'model-unavailable');
+      assert.ok(snapshot.inputs.some(item => item.inputId === receipt.inputId));
+      assert.equal(h.gateway.segmentInputs.length, 0);
+      assert.equal(h.gateway.calls.dispatched.length, 0);
+    }
+    h.gateway.setConnection(connection);
+    const retry = await h.runtime.submit(h.identity, input(h.session.sessionId, '再次提问'));
+    await h.settle();
+    const snapshot = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
+    assert.equal(snapshot.turns.find(turn => turn.turnId === retry.turnId)?.state, 'completed');
+    assert.equal(h.gateway.calls.dispatched.length, 1);
+  } finally { await h.close(); }
+});
+
 test('撤权切断旧原生段，移除旧工具正文并拒绝原调用 ID 的出处', async () => {
   let revoked = false;
   const source = { kind: 'work', objectId: randomUUID(), contentId: randomUUID() };
@@ -1105,25 +1214,34 @@ test('通知：空闲时来源正常完成的通知自动开启新 Turn', async 
 
 test('deferred：停止后未接纳消息保留，手动继续按序带入新 Turn', async () => {
   const b = blockingTool();
+  let version = 1;
   const h = await harness([
     { text: '阻塞', toolIntents: [{ callId: 'c1', name: 'block', arguments: {} }] },
     { text: '继续处理', toolIntents: [] },
-  ], [b.tool]);
+  ], [b.tool], {}, undefined, undefined, {
+    prepareInputContext: () => async context => context.selected
+      ? { hostContext: { version }, overrides: { appliedVersion: version } } : undefined,
+  });
   try {
     const r = await h.runtime.submit(h.identity, input(h.session.sessionId, '第一条'));
     await waitFor(() => b.started.length === 1);
-    const r2 = await h.runtime.submit(h.identity, input(h.session.sessionId, '待处理消息'));
+    const r2 = await h.runtime.submit(h.identity, { ...input(h.session.sessionId, '待处理消息'), context: { selected: 'lesson' } });
     await h.runtime.stop(h.identity, h.session.sessionId, r.turnId, randomUUID());
     b.release();
     await h.settle();
     let snap = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
     assert.equal(snap.inputs.find(i => i.inputId === r2.inputId).state, 'deferred');
-    const continued = await h.runtime.continueSession(h.identity, h.session.sessionId, randomUUID());
+    assert.equal(snap.inputs.find(i => i.inputId === r2.inputId).input.context.appliedVersion, 1);
+    version = 2;
+    const requestId = randomUUID();
+    const continued = await h.runtime.continueSession(h.identity, h.session.sessionId, requestId);
     await h.settle();
+    assert.equal((await h.runtime.continueSession(h.identity, h.session.sessionId, requestId, r.turnId)).turnId, continued.turnId);
     snap = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
     assert.equal(continued.trigger, 'continue');
     assert.equal(snap.inputs.find(i => i.inputId === r2.inputId).state, 'adopted', '继续时带入 deferred');
     assert.equal(snap.inputs.find(i => i.inputId === r2.inputId).turnId, continued.turnId);
+    assert.equal(snap.inputs.find(i => i.inputId === r2.inputId).input.context.appliedVersion, 2);
     // The move is recorded so content origin (input-received) and consumption Turn stay distinguishable.
     const adopted = (await h.storage.read("SELECT body FROM agent_events WHERE kind='input-adopted'")).rows.map(row => row.body);
     assert.equal(adopted.length, 1);

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pluginReferencesSchema } from './agent-plugins.js';
 import { teachingSkillReferenceSchema, teachingSkillReferencesSchema, type TeachingSkillReference } from './agent-skills.js';
 import { modelMessageImagesSchema } from './model-connections.js';
 import { answerLevel, teachingHelpPolicySchema } from './course-help.js';
@@ -34,6 +35,7 @@ export function teacherSkillSelections(context: Pick<TeacherChatInputContext, 't
 }
 
 export const teacherCourseChatInputContextSchema = teacherChatInputContextSchema.extend({
+  pluginRefs: pluginReferencesSchema.optional(),
   teacherTarget: teacherTargetSchema.optional(),
   materials: z.array(teacherAttachmentSchema).max(64).optional(),
   attachmentNames: sessionMessageAttachmentNamesSchema.optional(),
@@ -180,9 +182,16 @@ export const teacherDesignProposalSchema = teacherDraftReferenceSchema.extend({
   proposalId: z.uuid(), before: teacherDraftFieldsSchema, proposal: teacherProposalInputSchema,
 });
 const request = { requestId: z.uuid() };
+export const courseReviewSummarySchema = z.object({
+  students: z.array(z.object({ principalId: z.uuid(), name: z.string() })),
+  receipts: z.array(z.object({ submissionId: z.uuid(), studentId: z.uuid(), taskId: z.uuid(), releaseId: z.uuid(),
+    receivedAt: z.iso.datetime(), files: z.array(z.object({ name: z.string(), kind: z.string(), bytes: z.number().int().nonnegative().nullable() })) })),
+});
+export type CourseReviewSummary = z.infer<typeof courseReviewSummarySchema>;
 export const teacherDesignCommandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('list') }).strict(),
   z.strictObject({ action: z.literal('roster') }),
+  z.strictObject({ action: z.literal('courseReview') }),
   z.strictObject({ action: z.literal('releaseSettings'), releaseId: z.uuid() }),
   z.strictObject({ action: z.literal('releaseDesign'), taskId: z.uuid(), releaseId: z.uuid().optional() }),
   z.strictObject({ action: z.literal('legacyDrafts') }),

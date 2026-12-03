@@ -7,7 +7,7 @@ import { nativeFixture } from '../../packages/storage/test/native-fixture.mjs';
 import { createAgentRuntime, agentRuntimeMigrations } from '../../packages/agent-runtime/dist/index.js';
 
 const connection = { routeId: randomUUID(), version: 1, maxOutputTokens: 4096, contextWindow: 1_000_000,
-  protocol: 'openai-chat', parameterMode: 'plain', capabilities: {}, hasCredential: true, adapterState: 'ready' };
+  protocol: 'openai-chat', parameterMode: 'plain', capabilities: {}, enabled: true, hasCredential: true, adapterState: 'ready' };
 /** A scripted Gateway: each dispatch returns the next queued response. */
 function mockGateway(responses, faults = {}) {
   const queue = [...responses];

@@ -7,8 +7,7 @@ import { LearningApp } from './LearningApp'
 import { toast } from '@xunjie/ui/feedback'
 import { returnToSchoolClient } from './school-authorization'
 
-const loadTeacherCatalog = vi.hoisted(() => vi.fn())
-vi.mock('../teacher-space/data', () => ({ loadTeacherCatalog }))
+const memberPermissions = vi.fn(() => ({ canManageCourses: false }))
 
 vi.mock('./school-authorization', async importOriginal => ({
   ...await importOriginal<typeof import('./school-authorization')>(), returnToSchoolClient: vi.fn(() => false),
@@ -17,7 +16,8 @@ vi.mock('./school-authorization', async importOriginal => ({
 vi.mock('../lib/theme', () => ({ useTheme() {} }))
 vi.mock('../components/ProductShell', () => ({ ProductShell: ({ children, onSettings, onHome }: { children: ReactNode; onSettings(): void; onHome(): void }) =>
   <main><button onClick={onSettings}>打开设置</button><button onClick={onHome}>首页</button>{children}</main> }))
-vi.mock('./ProductHome', () => ({ ProductHome: ({ onConnectSchool }: { onConnectSchool(): void }) => <button onClick={onConnectSchool}>连接学校</button> }))
+vi.mock('./ProductHome', async importOriginal => ({ ...await importOriginal<typeof import('./ProductHome')>(),
+  ProductHome: ({ onConnectSchool }: { onConnectSchool(): void }) => <button onClick={onConnectSchool}>连接学校</button> }))
 vi.mock('./PersonalModelSettings', () => ({ PersonalModelSettings: () => null }))
 vi.mock('./ModelSelection', () => ({ useModelSelection: () => ({}) }))
 vi.mock('./ProductConversationHistory', () => ({
@@ -84,7 +84,7 @@ beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
   vi.spyOn(window, 'open').mockReturnValue(null)
   vi.mocked(returnToSchoolClient).mockReset().mockReturnValue(false)
-  loadTeacherCatalog.mockReset().mockResolvedValue({ available: false, courses: [] })
+  memberPermissions.mockReset().mockReturnValue({ canManageCourses: false })
   profile = 'local'; connected = false; failStart = false; failRefresh = false; failRevoke = false; connectionRequest = ''; completeCalls = 0; starts = []; revoked = []; waitForRevoke = null; activityAvailable = false
   failLogin = false; failApproval = false; failApprovalForbidden = false; failApprovalExpired = false; authorizationStatus = 'pending'; failAuthorizationStatus = false; approvals = []
   localStorage.clear(); sessionStorage.clear()
@@ -97,11 +97,13 @@ beforeEach(() => {
         ? connected ? [{ key: 'school', identity: school }] : []
         : [{ key: 'personal', identity: personal }, ...(connected ? [{ key: 'school:connection', identity: school }] : [])] })
     }
+    if (route === 'member-permissions') return response(memberPermissions())
     if (route.startsWith('connections/status')) {
       if (failAuthorizationStatus) return response({ error: 'unavailable' }, 503)
       return response({ state: authorizationStatus,
         ...(authorizationStatus === 'pending' ? { expiresAt: new Date(Date.now() + 900000).toISOString() } : {}) })
     }
+    if (route === 'activities?view=home') return response({ activities: [], projectTitles: {} })
     if (route === 'activities') return response(activityAvailable ? [activity] : [])
     if (route === 'activities/' + activity.activityId) return response(activity)
     if (route === 'courses') return response({ courses: [] })
@@ -159,7 +161,7 @@ it('keeps the old school link on the account page and makes connection errors an
   await click('添加学校')
   await fill('input[type="url"]', 'https://school.example.edu')
   await click('连接')
-  expect(host.querySelector('[data-sonner-toast][data-type="error"]')?.textContent).toContain('暂时无法连接原服务')
+  await vi.waitFor(() => expect(host.querySelector('[data-sonner-toast][data-type="error"]')?.textContent).toContain('暂时无法连接原服务'))
   await click('连接')
   expect(toast.getToasts().some(item => 'type' in item && item.type === 'error')).toBe(false)
   expect(starts).toHaveLength(2)
@@ -171,7 +173,7 @@ it('keeps the old school link on the account page and makes connection errors an
   expect(returned.searchParams.get('schoolAuthorization')).toBe(connectionRequest)
   failRefresh = true
   await click('已完成认证，连接学校')
-  expect(host.querySelector('[data-sonner-toast][data-type="error"]')?.textContent).toContain('暂时无法连接原服务')
+  await vi.waitFor(() => expect(host.querySelector('[data-sonner-toast][data-type="error"]')?.textContent).toContain('暂时无法连接原服务'))
   expect(host.textContent).toContain('学校认证已完成')
   await click('重新读取连接')
   expect(completeCalls).toBe(1)
@@ -243,20 +245,20 @@ it('tells an already signed-in school user that re-authorization needs no passwo
 
 it('keeps an authenticated teacher on the approval page for a school request', async () => {
   profile = 'school'; connected = true; authorizationStatus = 'expired'
-  loadTeacherCatalog.mockResolvedValue({ available: true, courses: [] })
+  memberPermissions.mockReturnValue({ canManageCourses: true })
   const requestId = '00000000-0000-4000-8000-000000000027'
   history.replaceState(null, '', '/?authorize=' + requestId)
   await act(async () => { root.render(<LearningApp />); await settle() })
   expect(host.textContent).toContain('学校认证请求已过期')
   expect(host.textContent).toContain('当前学校登录仍然有效')
-  expect(loadTeacherCatalog).not.toHaveBeenCalled()
+  expect(memberPermissions).not.toHaveBeenCalled()
 })
 
 it('keeps a school runtime on the student surface instead of loading the local teacher page', async () => {
   profile = 'school'; connected = true
-  loadTeacherCatalog.mockResolvedValue({ available: true, courses: [] })
+  memberPermissions.mockReturnValue({ canManageCourses: true })
   await act(async () => { root.render(<LearningApp />); await settle() })
-  expect(loadTeacherCatalog).not.toHaveBeenCalled()
+  expect(memberPermissions).not.toHaveBeenCalled()
   expect(host.textContent).toContain('连接学校')
 })
 
@@ -443,6 +445,7 @@ it('keeps the personal activity mounted when disconnecting a school from persona
   connected = true; activityAvailable = true
   history.replaceState(null, '', '/?space=personal&activity=' + activity.activityId)
   await act(async () => { root.render(<LearningApp />); await settle(); await settle() })
+  await act(() => vi.dynamicImportSettled())
   const original = host.querySelector('#test-personal-activity')
   expect(original).not.toBeNull()
   await click('打开设置')
