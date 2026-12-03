@@ -3,7 +3,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { useConversationScroll } from './conversation-scroll'
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from 'react'
 import { toast } from '@xunjie/ui/feedback'
-import { Button, StatusChip } from '@xunjie/ui/foundation'
+import { Button, FilterRail, SearchField, StatusChip } from '@xunjie/ui/foundation'
 import { GuidancePresentation, SideDock, TaskInfo } from '@xunjie/ui/workspace'
 import { courseReleaseSchema } from '@xunjie/contracts/courses'
 import { workFileSchema, type LearningActivity } from '@xunjie/contracts/learning-data'
@@ -95,7 +95,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   taskInfoEntryRef?: Ref<HTMLButtonElement>
   taskProgress?: { percent: number; done: boolean }
   details: ReactNode; account: ReactNode
-  courseResources?: (openCourseMaterial: (materialId: string) => void) => ReactNode
+  courseResources?: (openCourseMaterial: (materialId: string) => void, query: string) => ReactNode
 }) {
   const project = usePersonalProject(activity, spaceKey, namespace, authorized)
   const course = activity.course
@@ -159,6 +159,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   const resourceTitle = course ? '课程材料' : activity.references.length ? '学习链接' : null
   const [coursePdfOpen, setCoursePdfOpen] = useState(false)
   const [selectedResource, setResourceSection] = useState<'course' | 'pdf' | 'notes'>(resourceTitle ? 'course' : 'pdf')
+  const [resourceQuery, setResourceQuery] = useState('')
   const resourceSection = !resourceTitle && selectedResource === 'course' ? 'pdf' : selectedResource
   const center = useRef<CenterToolAreaHandle>(null)
   const artifactTabs = useRef<string[]>([])
@@ -426,7 +427,14 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
           <ComponentView activity={activity} binding={binding} spaceKey={spaceKey} namespace={namespace} authorized={authorized} /></div>)]))
   const pdfContent = pdf.document && !pdf.document.courseSource
     ? <PdfMaterials pdf={pdf} active={tool === PDF_TOOL && resourceSection === 'pdf'} onBackToList={pdf.closeDocument} />
-    : <PersonalPdfLibrary pdf={pdf} />
+    : <PersonalPdfLibrary pdf={pdf} query={resourceQuery} />
+  const resourceTerm = resourceQuery.trim().toLocaleLowerCase()
+  const studyLinks = activity.references.filter(item => !resourceTerm
+    || `${item.label} ${item.url}`.toLocaleLowerCase().includes(resourceTerm))
+  const resourceReading = resourceSection === 'course'
+    ? !!courseMaterials.reading || !!(coursePdfOpen && pdf.document?.courseSource)
+    : resourceSection === 'pdf' ? !!pdf.document && !pdf.document.courseSource
+      : !!personal.reading || personal.editing
   let courseContent: ReactNode = null
   if (resourceTitle) {
     courseContent = !courseMaterialsAvailable
@@ -440,22 +448,33 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
       : <CourseMaterialReader reader={courseMaterials} title={resourceTitle}
         description={course ? `${course.materials.length} 份随课程发布的材料` : `${activity.references.length} 条学习链接`}
         library={course ? <>
-          {courseResources?.(openCourseMaterial)}
+          {courseResources?.(openCourseMaterial, resourceQuery)}
           <PendingCoursePdfs pdf={pdf} materials={course.materials} />
-        </> : <ul className="workspace-study-links">
-          {activity.references.map((item, index) => <li key={index}><a href={item.url} target="_blank" rel="noreferrer">{item.label}</a></li>)}
-        </ul>} />
+        </> : studyLinks.length > 0 ? <ul className="workspace-study-links">
+          {studyLinks.map((item, index) => <li key={index}><a href={item.url} target="_blank" rel="noreferrer">{item.label}</a></li>)}
+        </ul> : <p className="detail">没有匹配的学习链接。</p>} />
   }
   toolBodies[PDF_TOOL] = <section className="workspace-resources" aria-label="学习资料">
-    <div className="workspace-resource-nav" role="group" aria-label="资料分类">
-      {resourceTitle && <button type="button" aria-pressed={resourceSection === 'course'} onClick={() => setResourceSection('course')}>{resourceTitle}</button>}
-      <button type="button" aria-pressed={resourceSection === 'pdf'} onClick={() => setResourceSection('pdf')}>个人 PDF</button>
-      <button type="button" aria-pressed={resourceSection === 'notes'} onClick={() => setResourceSection('notes')}>个人笔记</button>
+    <div className="workspace-resource-toolbar">
+      <FilterRail ariaLabel="资料分类"
+        items={[
+          ...(resourceTitle ? [{ id: 'course' as const, label: resourceTitle }] : []),
+          { id: 'pdf' as const, label: '个人 PDF' },
+          { id: 'notes' as const, label: '个人笔记' },
+        ]}
+        value={resourceSection}
+        onChange={next => {
+          if (next === resourceSection) return
+          setResourceSection(next)
+          setResourceQuery('')
+        }} />
+      {!resourceReading && <SearchField value={resourceQuery} onChange={setResourceQuery}
+        ariaLabel="搜索学习资料" placeholder="搜索学习资料…" />}
     </div>
     {courseContent && <div className="workspace-resource-content" hidden={resourceSection !== 'course'}>{courseContent}</div>}
     <div className="workspace-resource-content" hidden={resourceSection !== 'pdf'}>{pdfContent}</div>
     <div className="workspace-resource-content" hidden={resourceSection !== 'notes'}>
-      <PersonalMaterials personal={personal} />
+      <PersonalMaterials personal={personal} query={resourceQuery} />
     </div>
   </section>
   for (const entry of artifacts.entries.filter(item => item.revision)) toolBodies[`gen:${entry.artifact.artifactId}`] =

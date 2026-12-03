@@ -243,16 +243,21 @@ function CourseInstructions({ content, busy, requirementsContent, objectiveProgr
   </div>
 }
 
-function CourseResources({ content, busy, onOpenMaterial, onDownload, readingMaterial, showMaterialsHeading = true }: {
+function CourseResources({ content, busy, onOpenMaterial, onDownload, readingMaterial, showMaterialsHeading = true, query = '' }: {
   content: Pick<CourseRelease, 'releaseId' | 'materials' | 'starterWorks'>
   busy: boolean; onOpenMaterial?: (materialId: string) => void; onDownload: (item: CourseMaterial) => void
-  readingMaterial: MaterialLocation | null; showMaterialsHeading?: boolean
+  readingMaterial: MaterialLocation | null; showMaterialsHeading?: boolean; query?: string
 }) {
+  const term = query.trim().toLocaleLowerCase()
+  const materials = term
+    ? content.materials.filter(item => item.title.toLocaleLowerCase().includes(term))
+    : content.materials
   return <div className="course-content-resources">
     <section className="course-content-section" aria-label={showMaterialsHeading ? undefined : '学习材料'}>
       {showMaterialsHeading && <h3>学习材料</h3>}
       {content.materials.length === 0 ? <p className="detail">这个版本没有开放材料。</p>
-        : <WorkspaceResourceList>{content.materials.map(item => {
+        : materials.length === 0 ? <p className="detail">没有匹配的材料。</p>
+        : <WorkspaceResourceList>{materials.map(item => {
           const reading = readingMaterial?.releaseId === content.releaseId && readingMaterial.materialId === item.materialId
           const canRead = onOpenMaterial && previewable(item)
           return <WorkspaceResourceRow key={item.materialId} name={item.title} disabled={busy}
@@ -1741,8 +1746,8 @@ function LearningView() {
         onRefresh={() => void action(async generation => { await refreshContext(undefined, generation) })} onModels={openModels}
         onAskHome={askHomeFromExperiment} account={schoolControls}
         requestedExperiment={requestedExperimentId && requestedExperimentKey ? { requestId: requestedExperimentId, bindingKey: requestedExperimentKey } : undefined}
-        courseResources={opened.course ? openCourseMaterial => <>
-          <CourseResources content={opened.course!} busy={busy} readingMaterial={readingMaterial} showMaterialsHeading={false}
+        courseResources={opened.course ? (openCourseMaterial, query) => <>
+          <CourseResources content={opened.course!} busy={busy} readingMaterial={readingMaterial} showMaterialsHeading={false} query={query}
             onDownload={item => void downloadMaterial(opened.course!, item)} onOpenMaterial={openCourseMaterial} />
           <CourseTools capabilities={opened.course!.capabilities} components={opened.course!.components} />
         </> : undefined}
