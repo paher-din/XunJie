@@ -1,4 +1,6 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -7,6 +9,81 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import * as packaging from './package-product.mjs';
 const { npmCommand } = packaging;
+
+test('main product excludes OCR payloads from bundles and copied resources', () => {
+  for (const file of ['resources/components/ocr/worker.py', 'web/assets/PP-OCRv6_rec_small.onnx',
+    'app/onnxruntime.dll', 'resources/python313.zip', 'app/xunjie-ocr-win32-x64-0.1.0.zip'])
+    assert.throws(() => packaging.assertOcrFreeFiles([file]), /OCR payload/);
+  assert.doesNotThrow(() => packaging.assertOcrFreeFiles(['app/product-runtime.js', 'app/pdf-engine-worker.js']));
+  const vendor = 'resources/postgres/bin/python.exe';
+  assert.throws(() => packaging.assertOcrFreeFiles([vendor]), /OCR payload/);
+  assert.doesNotThrow(() => packaging.assertOcrFreeFiles([vendor], new Set([vendor])));
+  assert.throws(() => packaging.assertProductionGraph({ inputs: { 'node_modules/onnxruntime-web/index.js': {} }, outputs: {} }), /OCR payload/);
+});
+
+test('cross-built products only include the OCR installer and recipe for Windows x64', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'xunjie-product-ocr-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const platform of ['darwin-arm64', 'win32-x64']) {
+    const { metafile } = await packaging.bundleApplication(join(directory, platform), {
+      platform, entryPoints: { runtime: 'packages/product-runtime/src/index.ts' },
+    });
+    for (const file of ['ocr-component/installer.ts', 'ocr-component/transfer.ts', 'ocr-component/assembly.ts',
+      'ocr-component/win-x64-recipe.json', 'learning-http/ocr-http.ts']) {
+      assert.equal(Object.hasOwn(metafile.inputs, 'packages/product-runtime/src/' + file), platform === 'win32-x64', platform + ': ' + file);
+    }
+  }
+});
+
+test('Windows packaging verifies the bytes students download before recording the OCR release', async t => {
+  const body = Buffer.from('candidate from the release origin');
+  const pin = { version: '0.1.0', protocolVersion: 1, archiveBytes: body.length, sha256: createHash('sha256').update(body).digest('hex') };
+  let served = body;
+  const get = t.mock.method(globalThis, 'fetch', async url => {
+    if (url.pathname === '/component.zip') return new Response(null, { status: 302, headers: { location: '/asset' } });
+    return new Response(served, { headers: { 'content-length': String(served.length) } });
+  });
+  assert.deepEqual(await packaging.verifyPublishedOcr('', pin), { ...pin, delivery: 'offline-import' });
+  await assert.rejects(packaging.verifyPublishedOcr('http://cdn.example.test/component.zip', pin), /stable HTTPS/);
+  assert.equal(get.mock.callCount(), 0);
+  const url = 'https://cdn.example.test/component.zip';
+  const download = { ...pin, delivery: 'verified-download', url };
+  assert.deepEqual(await packaging.verifyPublishedOcr(url, pin), download);
+  const override = process.env.XUNJIE_OCR_RELEASE_URL;
+  delete process.env.XUNJIE_OCR_RELEASE_URL;
+  try {
+    assert.deepEqual(await packaging.verifyPublishedOcr(undefined, { ...pin, downloadUrl: url }), download);
+  } finally {
+    if (override !== undefined) process.env.XUNJIE_OCR_RELEASE_URL = override;
+  }
+  served = Buffer.alloc(body.length);
+  await assert.rejects(packaging.verifyPublishedOcr(url, pin), /invalid-package/);
+  served = body.subarray(1);
+  await assert.rejects(packaging.verifyPublishedOcr(url, pin), /invalid-package/);
+});
+
+test('Windows packaging verifies the default assembled bytes and keeps an explicit offline-only build', async t => {
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    assert.equal(init.headers.Range, 'bytes=2-4');
+    return new Response(Buffer.from('OCR'), { status: 206, headers: { 'content-range': 'bytes 2-4/8' } });
+  });
+  const sha = data => createHash('sha256').update(data).digest('hex');
+  const pin = { version: '0.1.1', protocolVersion: 1, archiveBytes: 5, sha256: sha('[OCR]') };
+  const layout = { literals: Buffer.from('[]').toString('base64'), chunks: [
+    { source: 0, start: 2, bytes: 3, sha256: sha('OCR'), copies: [[1, 0, 3]] },
+  ] };
+  const assembly = { sources: [{ size: 8, urls: ['https://vendor.example.test/archive.whl'] }],
+    layout: gzipSync(JSON.stringify(layout)).toString('base64') };
+  const previous = process.env.XUNJIE_OCR_RELEASE_URL;
+  delete process.env.XUNJIE_OCR_RELEASE_URL;
+  try {
+    assert.deepEqual(await packaging.verifyPublishedOcr(undefined, { ...pin, assembly }), { ...pin, delivery: 'verified-assembly' });
+    assert.deepEqual(await packaging.verifyPublishedOcr('', { ...pin, assembly }), { ...pin, delivery: 'offline-import' });
+    await assert.rejects(packaging.verifyPublishedOcr(undefined, { ...pin, assembly, sha256: sha('wrong') }), /invalid-package/);
+  } finally {
+    if (previous !== undefined) process.env.XUNJIE_OCR_RELEASE_URL = previous;
+  }
+});
 
 test('product packaging invokes npm so passthrough arguments survive shell layers', async t => {
   const root = await mkdtemp(join(tmpdir(), 'xunjie-package-'));

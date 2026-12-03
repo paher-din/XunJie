@@ -1,9 +1,11 @@
 import { modelImageInputSchema } from '@xunjie/contracts/model-connections';
 import { routeArtifacts } from './artifacts-http.js';
+import type { DeviceOcr } from './ocr-http.js';
 import { artifactViewDocument } from './artifacts-view.js';
 import { courseCatalogTag } from './course-catalog.js';
 import { fetchGithubSkill, GithubSkillImportError } from './github-skill.js';
 export { routeArtifacts };
+import { materialSearchInputSchema } from '@xunjie/contracts/personal-materials';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -37,6 +39,8 @@ import { createPersonalHistoryPages } from './personal-history.js';
 import type { PersonalProjectsPort } from '@xunjie/contracts/student-learning';
 import { agentSourceDescriptionSchema } from '@xunjie/contracts/agent-dependencies';
 import type { AgentInput } from '@xunjie/contracts/agent-runtime';
+
+const loadOcrRoute = process.env.XUNJIE_BUNDLED_OCR === '0' ? undefined : () => import('./ocr-http.js');
 
 export async function readLearningBody(request: IncomingMessage, limit = 65536): Promise<Record<string, unknown>> {
   if (!request.headers['content-type']?.startsWith('application/json')) throw new StorageError('invalid');
@@ -116,6 +120,7 @@ export function createLearningEntry(options: {
   deviceSetup?(identity: SpaceIdentity, input: unknown): Promise<unknown>;
   /** The trusted host checks enabled modules and explicit member/activity owners; absence never authorizes a move. */
   localStudyAllowed?(identity: SpaceIdentity): Promise<boolean>;
+  deviceOcr?: DeviceOcr;
   restoredInstallation?(): Promise<boolean>;
   administratorToken: string;
   readOnly?: () => Promise<boolean>;
@@ -239,6 +244,21 @@ export function createLearningEntry(options: {
       if (readOnly && typeof remote === 'string' && remote.startsWith('school:')) throw new StorageError('forbidden');
       if (environment.profile === 'school' && (route.startsWith('client/') || typeof remote === 'string' && remote.startsWith('school:'))) throw new StorageError('forbidden');
       const teacher = request.headers['x-xj-teacher-agent'] === '1';
+      if (/^materials\/[0-9a-f-]{36}\/search$/.test(route) && (method !== 'POST' || environment.profile !== 'local'
+        || !options.deviceOcr || readOnly || teacher || request.headers.authorization || !request.headers['x-xj-expected-subject']
+        || request.headers['x-xj-namespace'] !== environment.clientNamespace)) throw new StorageError('forbidden');
+      if (route.startsWith('ocr/')) {
+        // The install owner is the user's desktop, including when the open workspace is a school course.
+        if (!loadOcrRoute || environment.profile !== 'local' || !options.deviceOcr || readOnly || teacher || request.headers.authorization
+          || request.headers['x-xj-namespace'] !== environment.clientNamespace) throw new StorageError('forbidden');
+        const identity = remote === 'personal' || remote === 'school' ? await current(request)
+          : typeof remote === 'string' && /^school:[0-9a-f-]{36}$/.test(remote)
+            ? (await options.client?.list())?.find(item => item.key === remote)?.identity : undefined;
+        if (!identity) throw new StorageError('forbidden');
+        const { routeOcr } = await loadOcrRoute();
+        await routeOcr(options.deviceOcr, identity, route, request, response, readLearningBody, sendLearning);
+        return true;
+      }
       let boundTeacher: SpaceIdentity | undefined;
       if (teacher) {
         const sessionRoute = route === 'agent-sessions/start' || /^agent-sessions\/[0-9a-f-]{36}\/(?:materials|pdf)(?:\/|$)/.test(route) || /^agent-sessions(?:\/[0-9a-f-]{36}(?:\/(?:skills|conversation|inputs(?:\/[0-9a-f-]{36}\/control)?|requests\/[0-9a-f-]{36}|runs\/[0-9a-f-]{36}\/(?:stop|continue)))?)?$/.test(route);
@@ -423,6 +443,7 @@ export function createLearningEntry(options: {
         const account = !readOnly && options.client?.account ? await options.client.account()
           : schoolSession && spaces ? { key: 'school', ...await spaces.account(schoolSession.identity) } : null;
         result = { profile: environment.profile, clientNamespace: environment.clientNamespace, readOnly, account,
+          ...(environment.profile === 'local' && options.deviceOcr && !readOnly ? { deviceOcr: true } : {}),
           identities: [...identities, ...(!readOnly ? await options.client?.list() ?? [] : [])] };
       } else if (!spaces || !options.target) throw new StorageError('forbidden');
       else if (route === 'access' && method === 'GET') {
@@ -449,12 +470,14 @@ export function createLearningEntry(options: {
           recoverySessions.set(login.token, { identity, expiresAt: Date.now() + 8 * 3600000 });
         } else login = await spaces.login(input.loginName, input.password);
         response.setHeader('set-cookie', `${cookieName}=${login.token}${cookieFlags}; Max-Age=28800`);
+        options.deviceOcr?.index?.reset();
         result = { identity: login.identity };
       } else if (route === 'logout' && method === 'POST') {
         await readLearningBody(request);
         if (readOnly) recoverySessions.delete(session(request));
         else await spaces.logout(session(request), personalProfile ? 'local-school-account' : 'browser');
         response.setHeader('set-cookie', `${cookieName}=${cookieFlags}; Max-Age=0`);
+        options.deviceOcr?.index?.reset();
         result = { loggedOut: true };
       } else if (route.startsWith('manage/') && method === 'POST') {
         const admin = request.headers.authorization === `Bearer ${options.administratorToken}`;
@@ -841,6 +864,8 @@ export function createLearningEntry(options: {
           [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
         if (parts.length === 2 && method === 'GET') result = await learning.materials.list(identity, parts[1]!);
         else if (parts.length === 2 && method === 'POST') result = await learning.materials.receive(identity, parts[1]!, await readLearningBody(request, 3*1024*1024));
+        else if (parts.length === 3 && parts[2] === 'search' && method === 'POST')
+          result = await learning.search.library(identity, parts[1]!, materialSearchInputSchema.pick({ query: true }).parse(await readLearningBody(request)).query);
         else if (parts.length === 3 && method === 'POST') result = await learning.materials.update(identity, parts[1]!, parts[2]!, await readLearningBody(request, 3*1024*1024));
         else if (parts.length === 4 && parts[2] === 'requests' && method === 'GET') result = await learning.materials.receipt(identity, parts[1]!, parts[3]!);
         else if (parts.length === 4 && parts[3] === 'remove' && method === 'POST') result = await learning.materials.remove(identity, parts[1]!, parts[2]!, await readLearningBody(request));

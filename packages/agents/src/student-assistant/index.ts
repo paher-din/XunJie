@@ -1,3 +1,4 @@
+import { verifySessionSearch, type DocumentMaterialsPort } from '../capabilities/documents/index.js';
 import { inputMaterials } from '../capabilities/documents/input-materials.js';
 import type { AgentScenario, AgentTool, Facts, HistoryEntry, ScenarioInput } from '@xunjie/agent-runtime';
 import { modelMessageImagesSchema } from '@xunjie/contracts/model-connections';
@@ -14,6 +15,8 @@ export interface StudentAssistantOptions {
   tools?(input: ScenarioInput): Promise<readonly AgentTool[]>;
   /** Optional injected capabilities, already assembled as kernel tools. */
   documents?: readonly AgentTool[];
+  documentsForInput?(input: ScenarioInput): readonly AgentTool[];
+  materialSearchOwner?: Pick<DocumentMaterialsPort, 'search'>;
   skills?: readonly AgentTool[];
   /** Host-owned authorized context for this Step, such as explicit session Skill instructions. */
   contextExtension?(input: ScenarioInput): Promise<string | undefined>;
@@ -58,24 +61,31 @@ export function createStudentAssistant(options: StudentAssistantOptions): AgentS
         ruleVersions: ruleVersions(undefined, 'student-assistant') };
     },
     async tools(input) {
+      const documents = options.documentsForInput?.(input) ?? options.documents ?? [];
       if (options.tools) {
         // Remote owner tools never include the kernel-local question: merge by unique name, local first-class capability.
         const remote = await options.tools(input);
-        const owned = [questions, ...(options.documents ?? []), ...(options.skills ?? [])];
+        const owned = [questions, ...documents, ...(options.skills ?? [])];
         return [...remote, ...owned.filter(tool => !remote.some(item => item.definition.name === tool.definition.name))];
       }
       if (!learning) throw new Error('missing-student-scene');
-      return [...learning, questions, ...(options.documents ?? []), ...(options.skills ?? [])];
+      return [...learning, questions, ...documents, ...(options.skills ?? [])];
     },
     async authorizeHistory(input, history) {
       const host = options.learning;
-      if (!host?.historySource || !learning) return [...history];
+      if (!host?.historySource && !options.materialSearchOwner) return [...history];
+      async function verify(source: Facts): Promise<boolean> {
+        const nested = source.kind === 'tool-call' ? source.source : source;
+        if (nested && typeof nested === 'object' && !Array.isArray(nested) && nested.kind === 'material-search')
+          return !!options.materialSearchOwner && verifySessionSearch(options.materialSearchOwner, input, nested);
+        return host?.historySource ? host.historySource(input.identity, input.sessionId, source) : true;
+      }
       const checked = new Map<string, Promise<boolean>>();
       const allowed = (source: Facts) => {
         const key = canonicalDigest(source);
         let pending = checked.get(key);
         if (!pending) {
-          pending = host.historySource!(input.identity, input.sessionId, source).catch(() => false);
+          pending = verify(source).catch(() => false);
           checked.set(key, pending);
         }
         return pending;

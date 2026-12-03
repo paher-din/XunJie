@@ -1,6 +1,7 @@
+import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
-import { createCanvas } from '@napi-rs/canvas';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
 
 /** Small binary-safe PDFs with independent object/xref construction, not PDF engine output. */
 function pdf(objects, trailer = '') {
@@ -19,6 +20,26 @@ function pdf(objects, trailer = '') {
 function stream(bytes, fields = '') {
   const body = Buffer.from(bytes);
   return Buffer.concat([Buffer.from(`<< /Length ${body.length} ${fields} >>\nstream\n`), body, Buffer.from('\nendstream')]);
+}
+/** Native first page, mixed native/raster pages, then a scan-only tail with the real component's bilingual sample. */
+export async function indexedStudyPdf(count = 9) {
+  const image = await loadImage(await readFile(new URL('../../../../tools/ocr-component/self-test.png', import.meta.url)));
+  const canvas = createCanvas(image.width, image.height), context = canvas.getContext('2d');
+  context.drawImage(image, 0, 0);
+  const rgba = context.getImageData(0, 0, image.width, image.height).data, rgb = Buffer.alloc(image.width * image.height * 3);
+  for (let i = 0; i < image.width * image.height; i++) rgb.set(rgba.subarray(i * 4, i * 4 + 3), i * 3);
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Kids [${Array.from({ length: count }, (_, i) => 5 + i * 2 + ' 0 R').join(' ')}] /Count ${count} >>`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    stream(deflateSync(rgb), `/Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode`)];
+  canvas.width = 1; canvas.height = 1;
+  for (let i = 0; i < count; i++) {
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 700 300] /Resources << /Font << /F1 3 0 R >> /XObject << /Scan 4 0 R >> >> /Contents ${6 + i * 2} 0 R >>`);
+    const native = i === 0 ? 'BT /F1 15 Tf 30 150 Td (Native course evidence) Tj ET'
+      : i === 1 ? 'BT /F1 11 Tf 10 288 Td (Fixed lab header) Tj ET' : i === 2 ? 'BT /F1 12 Tf 40 60 Td (Native caption) Tj ET' : '';
+    objects.push(stream((i ? 'q 660 0 0 200 20 80 cm /Scan Do Q\n' : '') + native));
+  }
+  return pdf(objects);
 }
 export const damagedPdf = () => Buffer.from('%PDF-1.7\nDeliberately missing catalog, pages, xref and trailer.\n%%EOF\n');
 export function replacementPdf() {

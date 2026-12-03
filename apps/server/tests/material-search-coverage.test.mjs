@@ -58,6 +58,34 @@ test('PDF search reports partial read failure and locates the native-text page',
   assert.equal(empty.sources.at(-1).state, 'no-hit');
 });
 
+test('PDF hits merge repetitions on a page and rank the complete authorized set before the response limit', async () => {
+  const a = activity(), sha256 = digest('pages');
+  const first = { documentId: randomUUID(), sha256 }, titled = { documentId: randomUUID(), sha256 };
+  const search = createMaterialSearch({ open: async () => a,
+    pdf: { document: async (_, __, id) => ({ documentId: id, sha256, activityId: a.activityId, name: id === titled.documentId ? 'ALU.pdf' : 'lab.pdf' }) },
+    indexedPages: async (_, __, grant) => {
+      const count = grant.documentId === titled.documentId ? 2 : 40;
+      return { hits: Array.from({ length: count }, (_, i) => ({ page: i + 1, origin: 'native', excerpt: 'ALU',
+        start: 0, end: 3, occurrences: i === 35 ? 5 : 1 })), searchedChars: 120,
+        coverage: { totalPages: count, searchedPages: count, completedPages: count, pendingPages: 0, failedPages: 0 } };
+    } });
+  const run = pdfDocumentIds => search.search(identity, a.activityId, { query: 'ALU', scope: { courseMaterials: false,
+    ...(pdfDocumentIds ? { pdfDocumentIds } : {}) } }, { pdfDocuments: [first, titled] });
+  const result = await run();
+  assert.equal(result.matches.length, 24);
+  assert.equal(result.truncated, true);
+  assert.deepEqual(result.matches.slice(0, 4).map(m => [m.source.id, m.locator.page]), [
+    [titled.documentId, 1], [titled.documentId, 2], [first.documentId, 36], [first.documentId, 1]]);
+  assert.equal((await run([])).matches.length, 0);
+  const fixture = pdfFixture();
+  fixture.reading.pages[0].text = 'ALU ALU';
+  const native = createMaterialSearch({ open: async () => fixture.activityValue, pdf: { reading: async () => fixture.reading } });
+  const selected = { pdfReferences: [fixture.reference] };
+  const find = query => native.search(identity, fixture.activityValue.activityId, { query, scope: { courseMaterials: false } }, selected);
+  const hits = (await find('alu')).matches;
+  assert.deepEqual(hits.map(m => [m.locator.page, m.occurrences, m.locator.start]), [[1, 2, 0]]);
+});
+
 test('course search distinguishes not-indexed, no-text and no-access without naming denied sources', async () => {
   const activityValue = activity();
   const courseId = randomUUID(), releaseId = randomUUID();

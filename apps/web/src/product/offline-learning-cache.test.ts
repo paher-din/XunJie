@@ -15,6 +15,7 @@ const identity = {
 const context = {
   clientNamespace: `xunjie.v1.${crypto.randomUUID()}`,
   profile: 'local',
+  deviceOcr: true,
   identities: [{ key: 'school', identity }],
   account: { key: 'school', accountName: '离线学校', schoolName: '离线学校' },
 }

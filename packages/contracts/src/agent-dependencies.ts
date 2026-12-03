@@ -5,7 +5,7 @@ import { activitySchema, workFileSchema } from './learning-data.js';
 import { agentDispatchPermitSchema, agentToolResultSchema, agentExecutionModeSchema } from './agent-runtime.js';
 import { modelToolSchema, modelToolIntentSchema, modelToolResultSchema } from './model-connections.js';
 import { pdfReadingSchema, pdfSearchResultSchema } from './pdf-materials.js';
-import { personalMaterialReadResultSchema, personalMaterialVersionContentSchema, materialSearchResultSchema,
+import { personalMaterialReadResultSchema, personalMaterialVersionContentSchema, materialSearchResultSchema, fixedPdfDocumentSchema, indexedPdfResultSchema,
   scopedPersonalMaterialReferenceSourceSchema } from './personal-materials.js';
 import { scopedPersonalMaterialSchema, scopedPersonalMaterialVersionContentSchema } from './personal-materials.js';
 import { scopedPdfDocumentSchema, scopedPdfReadingSchema, scopedPdfSearchResultSchema, scopedPdfReferenceSourceSchema, PDF_LIMITS } from './pdf-materials.js';
@@ -61,6 +61,7 @@ export const agentDependencyMaterialResultSchemas = {
 };
 /** Fixed source lists only. Runtime callbacks, skill libraries and selection expansion are not wire inputs. */
 export const agentDependencyMaterialSelectionSchema = z.object({
+  pdfDocuments: z.array(fixedPdfDocumentSchema).max(64).optional(),
   personalReferences: z.array(z.object({ source: scopedPersonalMaterialReferenceSourceSchema }).strict()).max(64).default([]),
   pdfReferences: z.array(z.object({ source: scopedPdfReferenceSourceSchema }).strict()).max(16).default([]),
 }).strict();
@@ -97,7 +98,7 @@ const moduleDescriptor = z.object({ id: z.string().min(1).max(200), version: z.n
 const moduleArgs = z.object({ module: moduleDescriptor, context: agentDependencyToolContextSchema }).strict();
 const callArgs = moduleArgs.extend({ call: agentDependencyToolCallSchema });
 export const agentWorkspaceDataMethodSchema = z.enum(['open', 'works.content', 'works.inspectVersion', 'drafts.verifyReferences',
-  'pdf.read', 'pdf.reading', 'pdf.find', 'materials.original', 'materials.readRange',
+  'pdf.read', 'pdf.reading', 'pdf.find', 'pdf.indexedPages', 'materials.original', 'materials.readRange',
   'artifacts.list', 'artifacts.read', 'artifacts.revision', 'artifacts.receipt', 'artifacts.publish',
   'records.read', 'executions.read', 'executions.artifact', 'executions.controlReceipt', 'executions.agent.dispatch', 'executions.agent.control',
   'executions.agent.original', 'executions.agent.read', 'executions.agent.status', 'executions.agent.cleanupStatus', 'executions.agent.cleanup']);
@@ -106,7 +107,7 @@ export const agentDependencyDataResultSchemas = {
   open: activitySchema, 'works.content': workFileSchema.omit({ name: true }),
   'works.inspectVersion': z.object({ retained: z.boolean(), currentRevision: z.number().int().nonnegative(), isCurrent: z.boolean(), everPublished: z.boolean() }).strict(),
   'drafts.verifyReferences': z.null(), 'pdf.read': pdfReadingSchema, 'pdf.reading': pdfReadingSchema.nullable(), 'pdf.find': pdfSearchResultSchema,
-  'materials.original': personalMaterialVersionContentSchema, 'materials.readRange': personalMaterialReadResultSchema,
+  'pdf.indexedPages': indexedPdfResultSchema.nullable(), 'materials.original': personalMaterialVersionContentSchema, 'materials.readRange': personalMaterialReadResultSchema,
   'artifacts.list': z.array(teachingArtifactSchema), 'artifacts.read': teachingArtifactSchema,
   'artifacts.revision': teachingArtifactRevisionSchema, 'artifacts.receipt': teachingArtifactReceiptSchema.nullable(), 'artifacts.publish': teachingArtifactReceiptSchema,
   'records.read': executionRecordSchema.nullable(),

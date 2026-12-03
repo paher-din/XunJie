@@ -2,6 +2,10 @@ import { createHash } from 'node:crypto';
 import { StorageError } from '@xunjie/storage';
 import type { OwnedStorage } from '@xunjie/storage';
 import type { MaterialScopeInput, MaterialSearchSelection } from '@xunjie/contracts/session-materials';
+import { pdfPageHit } from './pdf-search-text.js';
+import type { createPdfIndexStore } from './pdf-index-store.js';
+import type { MaterialScope } from '@xunjie/contracts/session-materials';
+import type { IndexedPdfResult, PdfSearchGrant } from '@xunjie/contracts/personal-materials';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import type { LearningActivity } from '@xunjie/contracts/learning-data';
 import type { CourseBindingAuthority } from '@xunjie/contracts/courses';
@@ -29,29 +33,53 @@ const excerpt = (text: string, index: number, length: number) => text.slice(Math
 
 /**
  * The unified search owner. It authorizes every source before naming it, and returns only
- * fixed-version snippets with their actual read method and coverage. It never writes an index
- * that could outlive its original: sources are read at query time.
+ * fixed-version snippets with their actual read method and coverage.
  */
 export type { MaterialSearchSelection } from '@xunjie/contracts/session-materials';
 export interface SearchOwner<S extends MaterialScopeInput> {
   search(identity: SpaceIdentity, scope: S, value: unknown, selection?: MaterialSearchSelection): Promise<MaterialSearchResult>;
 }
+export type PdfPageLookup = ReturnType<typeof createPdfIndexStore>['lookup'];
+export type IndexedMaterialReader = (identity: SpaceIdentity, scope: MaterialScope, grant: PdfSearchGrant, query: string) => Promise<IndexedPdfResult | null>;
+
+/** Transport sends a fixed reading identity. Only its owner derives the actual permitted pages. */
+export function createIndexedMaterialReader(lookup: PdfPageLookup, reading: PdfMaterials['reading']): IndexedMaterialReader {
+  return async (identity, scope, grant, query) => {
+    let pages: number[] | undefined;
+    if (grant.kind === 'reading') {
+      const fixed = await reading(identity, scope, grant.readingId);
+      if (!fixed || !materialHasScope(fixed, scope) || fixed.readingId !== grant.readingId
+        || fixed.documentId !== grant.documentId || fixed.documentSha256 !== grant.sha256) throw new StorageError('forbidden');
+      if (fixed.region) return null;
+      pages = fixed.pages.filter(p => p.state === 'ready' && fixed.requestedPages.includes(p.page)
+        && (!grant.pages || grant.pages.includes(p.page))).map(p => p.page);
+    }
+    const source = grant.kind === 'course' ? 'course/' + grant.releaseId + '/' + grant.materialId : 'document/' + grant.documentId;
+    try { return await lookup({ identity, scope }, source, grant.sha256, query, pages); }
+    catch (error) { if ((error as { code?: string }).code === 'missing') return null; throw error; }
+  };
+}
 interface WorkspaceSearchOptions {
+  library?(identity: SpaceIdentity, activityId: string): Promise<MaterialSearchSelection>;
+  indexedPages?: IndexedMaterialReader;
   open(identity: SpaceIdentity, activityId: string): Promise<LearningActivity>;
   courses?: Pick<CourseBindingAuthority, 'readMaterial'>;
-  pdf?: Pick<PdfMaterials<string>, 'reading'>;
+  pdf?: Pick<PdfMaterials<string>, 'reading'> & Partial<Pick<PdfMaterials<string>, 'document'>>;
   personal?: Pick<PersonalMaterials<string>, 'original'>;
 }
 interface ScopedSearchOptions extends MaterialScopeOptions {
+  indexedPages?: IndexedMaterialReader;
   storage: OwnedStorage;
   courses?: Pick<CourseBindingAuthority, 'readMaterial'>;
-  pdf?: Pick<PdfMaterials, 'reading'>;
+  pdf?: Pick<PdfMaterials, 'reading'> & Partial<Pick<PdfMaterials, 'document'>>;
   personal?: Pick<PersonalMaterials, 'original'>;
 }
-export function createMaterialSearch(options: WorkspaceSearchOptions): SearchOwner<string>;
+export function createMaterialSearch(options: WorkspaceSearchOptions): SearchOwner<string> & {
+  library(identity: SpaceIdentity, activityId: string, query: string): Promise<MaterialSearchResult>;
+};
 export function createMaterialSearch(options: ScopedSearchOptions): SearchOwner<MaterialScopeInput>;
-export function createMaterialSearch(options: WorkspaceSearchOptions | ScopedSearchOptions): SearchOwner<MaterialScopeInput> | SearchOwner<string> {
-  async function search(identity: SpaceIdentity, scopeInput: MaterialScopeInput, value: unknown, selection: MaterialSearchSelection = {}): Promise<MaterialSearchResult> {
+export function createMaterialSearch(options: WorkspaceSearchOptions | ScopedSearchOptions) {
+  async function search(identity: SpaceIdentity, scopeInput: MaterialScopeInput, value: unknown, selection: MaterialSearchSelection = {}, catalogue = false): Promise<MaterialSearchResult> {
     const input = materialSearchInputSchema.parse(value);
     const scope = normalizeMaterialScope(scopeInput);
     let activity: LearningActivity | undefined;
@@ -69,14 +97,17 @@ export function createMaterialSearch(options: WorkspaceSearchOptions | ScopedSea
       .flatMap(reference => reference.source.kind === 'personal-material' ? [reference.source.materialId] : []);
     const pdfIds = input.scope.pdfReferenceIds ?? (selection.pdfReferences ?? [])
       .flatMap(reference => reference.source.kind === 'pdf' ? [reference.source.readingId] : []);
-    const effectiveScope = materialSearchScopeSchema.parse({ ...input.scope,
+    const grantedDocuments = selection.pdfDocuments ?? [];
+    const documentIds = input.scope.pdfDocumentIds ?? grantedDocuments.map(doc => doc.documentId);
+    const effectiveScope = catalogue ? input.scope : materialSearchScopeSchema.parse({ ...input.scope,
       ...(personalIds === undefined ? {} : { personalMaterialIds: [...new Set(personalIds)] }),
+      ...(input.scope.pdfDocumentIds !== undefined || grantedDocuments.length ? { pdfDocumentIds: [...new Set(documentIds)] } : {}),
       ...(pdfIds === undefined ? {} : { pdfReferenceIds: [...new Set(pdfIds)] }) });
     const matches: MaterialSearchMatch[] = [], sources: MaterialSearchSourceState[] = [];
     let truncated = false, searchedChars = 0, searched = 0, excluded = 0, total = 0;
     const kinds = new Set<MaterialSearchResult['coverage']['kinds'][number]>();
     const add = (source: MaterialSourceRef | undefined, state: MaterialSearchSourceState['state'], text: string | undefined,
-      detail?: string, readMethod: MaterialSearchMatch['readMethod'] = 'stored-text', locator?: (index: number, length: number, text: string) => MaterialSearchMatch['locator']) => {
+      detail?: string, readMethod: MaterialSearchMatch['readMethod'] = 'stored-text') => {
       total += 1;
       const hasText = text !== undefined && text.trim().length > 0;
       const effectiveState = text !== undefined && !hasText ? 'no-text' : state;
@@ -85,26 +116,47 @@ export function createMaterialSearch(options: WorkspaceSearchOptions | ScopedSea
         ...(detail ? { detail } : {}), ...(text !== undefined ? { searchedChars: text.length } : {}) });
       if (!hasText) return;
       const haystack = normalize(text), needle = normalize(input.query);
-      let from = 0;
-      while (matches.length < PERSONAL_MATERIAL_LIMITS.searchMatches) {
+      let from = 0, retained = 0;
+      while (retained < PERSONAL_MATERIAL_LIMITS.searchMatches) {
         const index = haystack.indexOf(needle, from);
         if (index < 0) break;
-        matches.push({ source: source!, locator: locator ? locator(index, input.query.length, text) : { line: lineAt(text, index), start: index, end: index + input.query.length }, excerpt: excerpt(text, index, input.query.length), readMethod });
+        matches.push({ source: source!, locator: { line: lineAt(text, index), start: index, end: index + input.query.length }, excerpt: excerpt(text, index, input.query.length), readMethod });
+        retained++;
         from = index + Math.max(1, needle.length);
       }
-      if (matches.length >= PERSONAL_MATERIAL_LIMITS.searchMatches && haystack.indexOf(needle, from) >= 0) truncated = true;
+      if (retained === PERSONAL_MATERIAL_LIMITS.searchMatches && haystack.indexOf(needle, from) >= 0) truncated = true;
     };
+    const pdfMatches: MaterialSearchMatch[] = [];
+    function addPdf(source: MaterialSourceRef, result: IndexedPdfResult) {
+      const pages = result.coverage;
+      total++;
+      if (pages.searchedPages) { searched++; searchedChars += result.searchedChars; kinds.add(source.kind); }
+      const partial = pages.failedPages > 0 || pages.pendingPages !== 0;
+      const incomplete = pages.failedPages ? 'partial-failure' : pages.searchedPages ? 'partial' : 'not-indexed';
+      sources.push({ source, pages, searchedChars: result.searchedChars,
+        state: partial ? incomplete : result.searchedChars ? 'searched' : 'no-text',
+        ...(partial ? { detail: '搜索仅覆盖已可读取的页面' } : {}) });
+      for (const hit of result.hits) pdfMatches.push({ source, locator: { page: hit.page, start: hit.start, end: hit.end },
+        excerpt: hit.excerpt, occurrences: hit.occurrences, readMethod: hit.origin === 'ocr' ? 'ocr-pdf-text' : 'native-pdf-text' });
+    }
+    const indexed = (grant: PdfSearchGrant) => options.indexedPages?.(identity, scope, grant, input.query);
     // Course materials: the course release is the authority; a failed read is reported without a title.
     if (input.scope.courseMaterials && !activity?.course) {
-      sources.push({ state: 'no-access', detail: '当前活动不属于课程，未搜索课程材料' });
-    } else if (input.scope.courseMaterials && activity?.course && options.courses?.readMaterial) {
+      if (!catalogue) sources.push({ state: 'no-access', detail: '当前活动不属于课程，未搜索课程材料' });
+    } else if (input.scope.courseMaterials && activity?.course) {
       for (const material of activity.course.materials) {
         if (material.mediaType.toLowerCase().split(';')[0]!.trim() === 'application/pdf') {
-          add(undefined, 'not-indexed', undefined, 'PDF 课程材料请在其引用范围内检索原生文字层');
+          try {
+            const result = await indexed({ kind: 'course', materialId: material.materialId, releaseId: activity.course.releaseId, sha256: material.sha256 });
+            if (result) addPdf({ kind: 'course-material', id: material.materialId, version: material.sha256, sha256: material.sha256,
+              label: material.title, releaseId: activity.course.releaseId, materialId: material.materialId }, result);
+            else add(undefined, 'not-indexed', undefined, '课程 PDF 暂无可用的本机页索引');
+          } catch (error) { const [state, detail] = sourceFailure(error, '课程 PDF 不可读取'); add(undefined, state, undefined, detail); }
           continue;
         }
         if (!textMedia(material.mediaType)) { add(undefined, 'no-text', undefined, '材料不是可检索文本'); continue; }
         try {
+          if (!options.courses?.readMaterial) throw new StorageError('unavailable');
           const fixed = await options.courses.readMaterial(identity, activity.course.releaseId, material.materialId);
           if (fixed.materialId !== material.materialId || fixed.sha256 !== material.sha256
             || fixed.byteLength !== material.byteLength) throw new StorageError('identity-conflict');
@@ -130,7 +182,7 @@ export function createMaterialSearch(options: WorkspaceSearchOptions | ScopedSea
             || fixed.version.version !== reference.source.version || fixed.version.materialId !== reference.source.materialId
             || fixed.version.sha256 !== reference.source.sha256) throw new StorageError('identity-conflict');
           if (fixed.material.removedAt) throw new StorageError('forbidden');
-          add({ kind: 'personal-material', id: reference.source.materialId, version: String(fixed.version.version),
+          add({ kind: 'personal-material', id: reference.source.materialId, materialId: reference.source.materialId, version: String(fixed.version.version),
             sha256: fixed.version.sha256, label: fixed.version.name, ...(scope.kind === 'session' ? { scope } : {}) }, 'searched', fixed.text);
         } catch (error) { const [state, detail] = sourceFailure(error, '个人材料版本不可读取'); add(undefined, state, undefined, detail); }
       }
@@ -139,7 +191,22 @@ export function createMaterialSearch(options: WorkspaceSearchOptions | ScopedSea
         excluded += 1; add(undefined, 'missing', undefined, '所选个人材料不在本次草稿的固定引用中');
       }
     }
-    // PDF readings: only the fixed reading in the draft reference; native text layer only.
+    // A document filter cannot turn a reading-only grant into a whole-document grant.
+    for (const id of new Set(documentIds)) {
+      const grant = grantedDocuments.find(doc => doc.documentId === id);
+      if (!grant || !options.pdf?.document) { excluded++; add(undefined, 'no-access', undefined, '当前范围未授权整份 PDF'); continue; }
+      try {
+        const doc = await (options.pdf as Pick<PdfMaterials, 'document'>).document(identity, scopeInput, id);
+        if (!materialHasScope(doc, scope) || doc.removedAt || doc.courseSource || doc.documentId !== id || doc.sha256 !== grant.sha256)
+          throw new StorageError('forbidden');
+        const source: MaterialSourceRef = { kind: 'pdf', id, documentId: id, sha256: doc.sha256, version: doc.sha256,
+          label: doc.name, ...(scope.kind === 'session' ? { scope } : {}) };
+        const result = await indexed({ kind: 'document', ...grant });
+        if (result) addPdf(source, result);
+        else add(source, 'not-indexed', undefined, '个人 PDF 暂无可用的本机页索引');
+      } catch (error) { const [state, detail] = sourceFailure(error, '个人 PDF 不可读取'); add(undefined, state, undefined, detail); }
+    }
+    // Old readings retain their immutable native text and can also use indexed text on exactly the same pages.
     if (pdfIds?.length && options.pdf) {
       const seen = new Set<string>();
       for (const reference of selection.pdfReferences ?? []) {
@@ -149,23 +216,34 @@ export function createMaterialSearch(options: WorkspaceSearchOptions | ScopedSea
         try {
           if (!materialHasScope(reference.source, scope)) throw new StorageError('identity-conflict');
           const reading = await (options.pdf as Pick<PdfMaterials, 'reading'>).reading(identity, scopeInput, readingId);
-          if (!reading || !materialHasScope(reading, scope) || reading.documentId !== reference.source.documentId
+          if (!reading || !materialHasScope(reading, scope) || reading.readingId !== readingId || reading.documentId !== reference.source.documentId
             || reading.documentSha256 !== reference.source.documentSha256) throw new StorageError('identity-conflict');
-          const pages = reading.pages.filter(page => page.state === 'ready');
-          const text = pages.map(page => page.text).join('\n');
           const source: MaterialSourceRef = { kind: 'pdf', id: readingId, version: reading.documentSha256,
             sha256: reading.documentSha256, label: reading.documentName, documentId: reading.documentId, readingId,
             ...(scope.kind === 'session' ? { scope } : {}) };
-          add(source, pages.length < reading.pages.length ? 'partial-failure' : pages.some(page => page.text) ? 'searched' : 'no-text',
-            text || undefined, pages.length < reading.pages.length ? '部分页不可读取' : undefined, 'native-pdf-text', (index, length) => {
-              let offset = 0;
-              for (const page of pages) {
-                const end = offset + page.text.length;
-                if (index >= offset && index <= end) return { page: page.page, start: index - offset, end: index - offset + length };
-                offset = end + 1;
-              }
-              return { page: pages[0]?.page ?? 1, start: 0, end: length };
-            });
+          if ('range' in reference && (reference.range.kind !== 'semantic' || reference.range.typeId !== 'pdf-pages')) {
+            add(source, 'not-indexed', undefined, '当前引用未授权整页检索'); continue;
+          }
+          const target = 'range' in reference && reference.range.kind === 'semantic'
+            ? reference.range.target as { pages?: unknown; region?: unknown } : undefined;
+          if (reading.region || target?.region) { add(source, 'not-indexed', undefined, '该引用仅授权选区，暂无选区文字索引'); continue; }
+          const allowed = reading.requestedPages.filter(n => !target || Array.isArray(target.pages) && target.pages.includes(n));
+          const ready = reading.pages.filter(p => p.state === 'ready' && allowed.includes(p.page));
+          const result = await indexed({ kind: 'reading', documentId: reading.documentId, sha256: reading.documentSha256,
+            readingId, pages: ready.map(p => p.page) });
+          const hits = new Map((result?.hits ?? []).map(hit => [hit.page, hit]));
+          let chars = result?.searchedChars ?? 0;
+          const searchedPages = new Set(result?.searchablePageNumbers ?? []);
+          for (const page of ready) {
+            if (!searchedPages.has(page.page) && page.text) { chars += page.text.length; searchedPages.add(page.page); }
+            if (hits.has(page.page)) continue;
+            const hit = pdfPageHit(page.page, input.query, page.text);
+            if (hit) hits.set(page.page, hit);
+          }
+          const failedPages = allowed.length - ready.length + (result?.coverage.failedPages ?? 0);
+          const completedPages = result?.coverage.completedPages ?? ready.filter(p => p.text).length;
+          addPdf(source, { hits: [...hits.values()], searchedChars: chars, coverage: { totalPages: allowed.length,
+            searchedPages: searchedPages.size, completedPages, failedPages, pendingPages: Math.max(0, allowed.length - completedPages - failedPages) } });
         } catch (error) { const [state, detail] = sourceFailure(error, 'PDF 引用不可读取'); add(undefined, state, undefined, detail); }
       }
       for (const id of pdfIds) if (!seen.has(id)) {
@@ -194,13 +272,39 @@ export function createMaterialSearch(options: WorkspaceSearchOptions | ScopedSea
         }
       }
     }
+    const titleHit = (m: MaterialSearchMatch) => Number(normalize(m.source.label ?? '').includes(normalize(input.query)));
+    const order = new Map(sources.map((s, i) => [s.source, i]));
+    const rank = (a: MaterialSearchMatch, b: MaterialSearchMatch) => titleHit(b) - titleHit(a) || (b.occurrences ?? 1) - (a.occurrences ?? 1)
+      || order.get(a.source)! - order.get(b.source)! || (a.locator.page ?? 0) - (b.locator.page ?? 0);
+    pdfMatches.sort(rank);
+    const pageKeys = new Set<string>();
+    const uniquePages = pdfMatches.filter(m => {
+      const key = [m.source.kind, m.source.documentId ?? m.source.materialId, m.source.version, m.locator.page].join('/');
+      if (pageKeys.has(key)) return false;
+      pageKeys.add(key); return true;
+    });
+    for (const match of uniquePages) matches.push(match);
+    matches.sort(rank);
+    if (matches.length > PERSONAL_MATERIAL_LIMITS.searchMatches) { matches.length = PERSONAL_MATERIAL_LIMITS.searchMatches; truncated = true; }
     if (searched > 0 && matches.length === 0)
-      sources.push({ state: 'no-hit', detail: `已实际搜索 ${searched} 个来源，未找到匹配` });
+      sources.push({ state: 'no-hit', detail: `已查范围内未找到匹配（${searched} 个来源）` });
     else if (searched === 0 && total === 0)
       sources.push({ state: 'no-access', detail: '本次范围没有可检索的来源' });
-    return materialSearchResultSchema.parse({ query: input.query, scope: effectiveScope, matches, sources,
-      coverage: { sourceCount: total, searchedSourceCount: searched, excludedSourceCount: excluded, searchedChars,
+    const pageCounts = sources.flatMap(s => s.pages ?? []);
+    const sum = (key: 'totalPages' | 'pendingPages') => pageCounts.some(p => p[key] === null)
+      ? null : pageCounts.reduce((n, p) => n + p[key]!, 0);
+    const pdfPages = { totalPages: sum('totalPages'), pendingPages: sum('pendingPages'),
+      searchedPages: pageCounts.reduce((n, p) => n + p.searchedPages, 0),
+      completedPages: pageCounts.reduce((n, p) => n + p.completedPages, 0),
+      failedPages: pageCounts.reduce((n, p) => n + p.failedPages, 0) };
+    return materialSearchResultSchema.parse({ query: input.query, scope: effectiveScope, matches, sources: sources.slice(0, 200), ...(sources.length > 200 ? { sourcesTruncated: true } : {}),
+      coverage: { ...(pageCounts.length ? { pdfPages } : {}), sourceCount: total, searchedSourceCount: searched, excludedSourceCount: excluded, searchedChars,
         kinds: [...kinds] }, truncated });
   }
-  return { search };
+  async function library(identity: SpaceIdentity, activityId: string, query: string) {
+    if (!('library' in options) || !options.library) throw new StorageError('unavailable');
+    const selection = await options.library(identity, activityId);
+    return search(identity, activityId, { query, scope: { courseMaterials: true, skillAttachments: false } }, selection, true);
+  }
+  return { search, library };
 }

@@ -12,6 +12,8 @@ import { executionQuerySchema } from '@xunjie/contracts/execution'
 import { componentStateName, type ComponentBinding } from '@xunjie/contracts/components'
 import type { TeachingToolLocator, TeachingToolRecordView } from './TeachingToolRecords'
 import type { CitationRecord } from '@xunjie/ui/chat'
+import { WorkspaceMaterialSearch } from './WorkspaceMaterialSearch'
+import { materialSearchMatchSchema, type MaterialSearchMatch } from '@xunjie/contracts/personal-materials'
 import { useActivitySession } from './ActivitySession'
 import { WorkspacePopover } from '../components/workspace/WorkspacePopover'
 import { SelectionToolbar, useWorkspaceReferences } from '../components/workspace/references'
@@ -75,10 +77,10 @@ const ActivityDiscussion = lazy(loadDiscussion)
 const CourseComponentTool = lazy(() => import('./CourseComponentTool'))
 
 /** The existing workspace container consumes the reliable session; it owns only layout and focus. */
-export function ActivityPage({ activity, spaceKey, namespace, authorized, courseMaterialsAvailable = true, nativeAvailable, workspaceRef, busy, onBack, onStatus, onRefresh,
+export function ActivityPage({ activity, spaceKey, namespace, authorized, courseMaterialsAvailable = true, nativeAvailable, materialSearchAvailable, workspaceRef, busy, onBack, onStatus, onRefresh,
   onModels, onAskHome, details, courseResources, account, requestedArtifactId, requestedExperiment, selection, taskInfoEntryRef, taskProgress }: {
   activity: LearningActivity; spaceKey: string; namespace: string; authorized: boolean; nativeAvailable: boolean
-  courseMaterialsAvailable?: boolean
+  courseMaterialsAvailable?: boolean; materialSearchAvailable?: boolean
   workspaceRef: RefObject<ActivityWorkspaceHandle | null>; busy: boolean
   onBack: () => void; onStatus: () => void; onRefresh: () => void
   onModels?: () => void; selection: ModelSelectionController
@@ -239,29 +241,26 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     }).catch(() => { if (current) toast.error('当前输入尚未保护，请保留页面后继续。') })
     return () => { current = false }
   }, [layoutReady, requestedArtifactId, requestedArtifactReady, workspace, artifacts.setOpened])
-  const locateTool: TeachingToolLocator = async record => {
+  const openMaterialMatch = async ({ source, locator }: MaterialSearchMatch) => {
+    if (source.kind === 'course-material' && !courseMaterialsAvailable)
+      return { ok: false as const, reason: '原发布版本已不对当前账号开放。' }
+    const range = locator.start !== undefined && locator.end !== undefined ? { start: locator.start, end: locator.end } : undefined
+    if (source.kind === 'pdf' && source.readingId && source.documentId)
+      return pdf.locate({ kind: 'pdf', activityId: activity.activityId, documentId: source.documentId,
+        documentSha256: source.sha256 ?? source.version, readingId: source.readingId }, locator.page)
+    if (locator.page && (source.kind === 'pdf' || source.kind === 'course-material')) return pdf.openSearchPage(source, locator.page)
+    if (source.kind === 'course-material' && source.materialId && source.releaseId === activity.course?.releaseId
+      && activity.course?.materials.some(item => item.materialId === source.materialId && item.sha256 === source.sha256))
+      return courseMaterials.locateResult(source.materialId, range)
+    if (source.kind === 'personal-material') return personal.locate({ kind: 'personal-material', activityId: activity.activityId,
+      materialId: source.materialId ?? source.id, version: Number(source.version), sha256: source.sha256 }, range)
+    return { ok: false as const, reason: '该来源目前无法在资料面板中打开。' }
+  }
+  const locateTool: TeachingToolLocator = async (record, matchIndex = 0) => {
     if (record.name === 'search_materials') {
-      const search = record.result?.search as { matches?: { source?: Record<string, unknown>;
-        locator?: { line?: number; page?: number; start?: number; end?: number } }[] } | undefined
-      const match = search?.matches?.[0], source = match?.source
-      if (source?.kind === 'pdf' && typeof source.readingId === 'string' && typeof source.documentId === 'string')
-        return pdf.locate({ kind: 'pdf', activityId: activity.activityId, documentId: source.documentId,
-          documentSha256: String(source.sha256 ?? source.version), readingId: source.readingId },
-          typeof match?.locator?.page === 'number' ? match.locator.page : undefined)
-      if (source?.kind === 'course-material' && typeof source.materialId === 'string') {
-        if (source.releaseId !== activity.course?.releaseId)
-          return { ok: false, reason: '课程材料版本已变化，固定片段仍保留。' }
-        return courseMaterials.locateResult(source.materialId,
-          typeof match?.locator?.start === 'number' && typeof match.locator.end === 'number'
-            ? { start: match.locator.start, end: match.locator.end } : undefined)
-      }
-      if (source?.kind === 'skill-attachment')
-        return { ok: false, reason: 'Skill 附件没有独立文件面板；命中位置和固定片段保留在本条检索记录中。' }
-      if (source?.kind === 'personal-material' && typeof source.materialId === 'string')
-        return personal.locate({ kind: 'personal-material', activityId: activity.activityId, materialId: source.materialId,
-          version: Number(source.version), sha256: String(source.sha256) },
-        match?.locator?.start !== undefined && match.locator.end !== undefined
-          ? { start: match.locator.start, end: match.locator.end } : undefined)
+      const search = record.result?.search as { matches?: unknown[] } | undefined
+      const match = materialSearchMatchSchema.safeParse(search?.matches?.[matchIndex])
+      if (match.success) return openMaterialMatch(match.data)
     }
     const resultReference = toolReference(record.result?.reference)
     const resultSource = questionReferenceSourceSchema.safeParse(record.result?.source)
@@ -426,6 +425,10 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
       <button type="button" aria-pressed={resourceSection === 'pdf'} onClick={() => setResourceSection('pdf')}>个人 PDF</button>
       <button type="button" aria-pressed={resourceSection === 'notes'} onClick={() => setResourceSection('notes')}>个人笔记</button>
     </div>
+    {authorized && materialSearchAvailable && activity.purpose !== 'preview' && <WorkspaceMaterialSearch
+      key={workspaceScope(namespace, activity) + JSON.stringify([courseMaterialsAvailable, pdf.documents.filter(d => !d.courseSource && !d.removedAt).map(d => d.documentId),
+        personal.materials.filter(m => !m.removedAt).map(m => [m.materialId, m.currentVersion])])}
+      activity={activity} spaceKey={spaceKey} namespace={namespace} onOpen={openMaterialMatch} />}
     {courseContent && <div className="workspace-resource-content" hidden={resourceSection !== 'course'}>{courseContent}</div>}
     <div className="workspace-resource-content" hidden={resourceSection !== 'pdf'}>{pdfContent}</div>
     <div className="workspace-resource-content" hidden={resourceSection !== 'notes'}>

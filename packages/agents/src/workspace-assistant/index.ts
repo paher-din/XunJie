@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import { searchReceiptSchema } from '../capabilities/documents/index.js';
+import { studentFactsReadInputSchema } from '@xunjie/contracts/student-facts';
+import { draftMaterialSelection } from './tools/tool-data.js';
 import { StorageError } from '@xunjie/storage';
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import type { AgentScenario, AgentTool, Facts, MessageImages, ScenarioInput } from '@xunjie/agent-runtime';
@@ -169,7 +172,9 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
         const owned = [questions, ...(options.documents ?? []), ...(options.skills ?? [])];
         return [...permitted, ...owned.filter(tool => !permitted.some(item => item.definition.name === tool.definition.name))];
       }
-      return [...await createWorkspaceTools(options, input), questions, ...(options.documents ?? []), ...(options.skills ?? [])];
+      const workspaceTools = await createWorkspaceTools(options, input);
+      const names = new Set(workspaceTools.map(tool => tool.definition.name));
+      return [...workspaceTools, questions, ...(options.documents ?? []).filter(tool => !names.has(tool.definition.name)), ...(options.skills ?? [])];
     },
     async authorizeHistory(input, history) {
       return authorizeWorkspaceHistory(options, input, history);
@@ -279,7 +284,7 @@ async function authorizeWorkspaceHistory(options: WorkspaceToolOptions, input: S
     const key = canonicalDigest(source);
     let pending = checked.get(key);
     if (!pending) {
-      pending = reauthorizeHistorySource(options, input, activity, source, phase).catch(() => false);
+      pending = reauthorizeHistorySource(options, input, activity, source, phase, current).catch(() => false);
       checked.set(key, pending);
     }
     return pending;
@@ -302,10 +307,22 @@ async function authorizeWorkspaceHistory(options: WorkspaceToolOptions, input: S
 
 async function reauthorizeHistorySource(options: WorkspaceToolOptions, input: ScenarioInput,
   activity: Awaited<ReturnType<typeof authorizedWorkspace>>, source: Facts,
-  phase: ReturnType<typeof predictionPhase>): Promise<boolean> {
+  phase: ReturnType<typeof predictionPhase>, current: Awaited<ReturnType<typeof resolveWorkspace>> | null): Promise<boolean> {
   const activityId = activity.activityId;
   const string = (key: string) => typeof source[key] === 'string' ? source[key] as string : null;
   const kind = string('kind');
+  if (kind === 'material-search') {
+    const receipt = searchReceiptSchema.safeParse(source).data;
+    if (!current || !receipt || receipt.turnId !== input.turnId || receipt.scope.kind !== 'workspace'
+      || receipt.scope.activityId !== activityId || receipt.selection) return false;
+    const result = await options.learning.search.search(input.identity, activityId, receipt.input, draftMaterialSelection(current.action.draft));
+    return canonicalDigest(result) === receipt.digest;
+  }
+  if (kind === 'student-facts') {
+    if (!current || !options.studentFacts || source.turnId !== input.turnId || source.activityId !== activityId) return false;
+    const args = studentFactsReadInputSchema.parse(source.input);
+    return canonicalDigest(await options.studentFacts.read(input.identity, activityId, args)) === source.digest;
+  }
   if (kind === 'student-answer') return true;
   if (kind === 'image') {
     const reference = questionReferenceSourceSchema.parse(source);
@@ -381,7 +398,7 @@ async function reauthorizeHistorySource(options: WorkspaceToolOptions, input: Sc
   if (kind === 'tool-call') {
     const nested = source.source;
     if (nested && typeof nested === 'object' && !Array.isArray(nested))
-      return reauthorizeHistorySource(options, input, activity, nested as Facts, phase);
+      return reauthorizeHistorySource(options, input, activity, nested as Facts, phase, current);
     return false;
   }
   return false;
