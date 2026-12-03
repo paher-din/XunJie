@@ -130,16 +130,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { group: unit, shard: '1/5' }
-          - { group: unit, shard: '2/5' }
-          - { group: unit, shard: '3/5' }
-          - { group: unit, shard: '4/5' }
-          - { group: unit, shard: '5/5' }
-          - { group: server, shard: '1/5' }
-          - { group: server, shard: '2/5' }
-          - { group: server, shard: '3/5' }
-          - { group: server, shard: '4/5' }
-          - { group: server, shard: '5/5' }
+          - { group: unit, shard: '1/4' }
+          - { group: unit, shard: '2/4' }
+          - { group: unit, shard: '3/4' }
+          - { group: unit, shard: '4/4' }
+          - { group: server, shard: '1/4' }
+          - { group: server, shard: '2/4' }
+          - { group: server, shard: '3/4' }
+          - { group: server, shard: '4/4' }
           - { group: tools, shard: '1/4' }
           - { group: tools, shard: '2/4' }
           - { group: tools, shard: '3/4' }
@@ -164,7 +162,7 @@ jobs:
         run: |
           npm run verify -- --group "$TEST_GROUP" --shard "$TEST_SHARD"
       - name: Check legacy HDL node ledger
-        if: matrix.group == 'unit' && matrix.shard == '1/5'
+        if: matrix.group == 'unit' && matrix.shard == '1/4'
         run: |
           sudo install -d -m 0700 -o "$(id -un)" -g "$(id -gn)" /run/xunjie-dlc
           node --test apps/server/runner/alu-node.runtime.test.ts
