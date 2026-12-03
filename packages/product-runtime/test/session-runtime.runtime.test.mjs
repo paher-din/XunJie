@@ -12,7 +12,7 @@ import { createProductAgent } from '../dist/product-agent.js';
 import { routeAgentSessions } from '../dist/learning-http/sessions-http.js';
 
 const connection = { routeId: randomUUID(), version: 1, maxOutputTokens: 4096, contextWindow: 1_000_000,
-  protocol: 'openai-chat', parameterMode: 'plain', capabilities: {}, hasCredential: true, adapterState: 'ready' };
+  protocol: 'openai-chat', parameterMode: 'plain', capabilities: {}, enabled: true, hasCredential: true, adapterState: 'ready' };
 
 test('course-bound teacher text chat uses v3, a separate budget and current grants', { timeout: 60000 }, async t => {
   const pg = await nativeFixture(), storages = [];

@@ -623,7 +623,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         <button type="button" className="product-agent-settings-link" disabled={busy || !!pending} onClick={() => void composer.change({ ...composer.value, teacherTarget: undefined }).catch(() => {})}>移除任务引用</button></p>}
       {teacher && selection.selection && !selection.selection.selected && <p role="status">当前教师模型不可用。
         <button type="button" className="product-agent-settings-link" onClick={onSettings}>管理模型</button></p>}
-      {!teacher && !picker.models.length && !readOnly && !selection.stale && <p>尚未配置模型。<button type="button" className="product-agent-settings-link" onClick={onSettings}>打开设置</button></p>}
+      {!teacher && selection.selection?.options.length === 0 && !selection.selection.selected && !readOnly && !selection.stale && <p>尚未配置模型。<button type="button" className="product-agent-settings-link" onClick={onSettings}>打开设置</button></p>}
       {!writable && <p role="status">{ownMetadata?.archived ? '这段对话已归档，恢复后可以继续。' : '当前会话只读。'}</p>}
     </div>
     <ProductComposerDock atBottom={atBottom} onBackToBottom={backToBottom}>

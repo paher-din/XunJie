@@ -449,6 +449,9 @@ export function createLearningEntry(options: {
       else if (route === 'access' && method === 'GET') {
         const identity = await current(request);
         result = { identity, target: await spaces.resolveBinding(identity) };
+      } else if (route === 'member-permissions' && method === 'GET') {
+        const identity = await current(request);
+        result = { canManageCourses: identity.kind === 'school' && await spaces.hasMemberPermission(identity, 'course.manage') };
       } else if (route === 'account' && method === 'GET') {
         result = await spaces.account(await current(request));
       } else if (route === 'connections/profile' && method === 'GET' && environment.profile === 'school' && !readOnly) {

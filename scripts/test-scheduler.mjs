@@ -142,6 +142,9 @@ export async function runVerification({ root, options, phases }) {
     capture(Buffer.from(`\n[task] START ${task.name}\n`));
     let spawnError;
     const env = { ...process.env };
+    // The tools suite starts development instances from this already-built checkout.
+    // Their bootstrap must not replace dependencies underneath the other test workers.
+    if (task.group === 'tools') env.XJ_DEV_PREPARED_WORKTREE = resolve(root);
     // A verification regression can invoke this scheduler from node:test.
     // Its private marker would make a nested `node --test` silently skip files.
     delete env.NODE_TEST_CONTEXT;

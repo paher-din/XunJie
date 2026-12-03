@@ -63,7 +63,7 @@ export function AluBoard({ values, reading, mapping, disabled, waiting, onChange
           <p><b>F</b> <span className="alu-mono">{show ? (f || '未取得') : '—'}</span>{hex !== null ? <span className="alu-muted">（0x{hex.toString(16).toUpperCase()} · {Number.parseInt(f, 2)}）</span> : null}</p>
           <p><b>Cout</b> <span className="alu-mono">{show ? (cout || '未取得') : '—'}</span></p>
           <p className="alu-board-status" role="status">
-            {waiting ? '等待观察；旧读数不冒充新输入。'
+            {waiting || reading.state === 'waiting' ? '等待观察；旧读数不冒充新输入。'
               : reading.state === 'unknown' ? '输出含 X/Z，不能当作零。'
               : reading.state === 'incomplete' ? '观察不完整，未显示为成功。'
               : reading.state === 'none' ? '尚未取得当前输入的观察。'

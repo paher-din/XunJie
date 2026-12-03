@@ -4,7 +4,7 @@ import { lazy, Suspense, use, useCallback, useEffect, useLayoutEffect, useMemo, 
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { courseCatalogSchema, createCourseActivitySchema } from '@xunjie/contracts/course-catalog'
 import type { Course, CourseCatalog, CourseRelease, CourseMaterial } from '@xunjie/contracts/courses'
-import { spaceIdentitySchema, type SpaceIdentity } from '@xunjie/contracts/spaces'
+import { memberPermissionsSchema, spaceIdentitySchema, type SpaceIdentity } from '@xunjie/contracts/spaces'
 import { Button, DeferredConfirmationDialog, SessionLogin } from '@xunjie/ui/foundation'
 import type { MaterialLocation } from './CoursePresentation'
 import { Icon } from '@xunjie/ui/icons'
@@ -24,7 +24,6 @@ import { ProductSettings, type ProductSettingsTab } from './ProductSettings'
 import { SettingsFailureBoundary } from './SettingsFailureBoundary'
 import { ProductProfile } from './ProductProfile'
 import { SchoolConnectionRow, SchoolSessionRow } from './SchoolConnectionRows'
-import { loadTeacherCatalog } from '../teacher-space/data'
 import { clearTeacherCache } from '../teacher-space/teacher-cache'
 import { Toaster, toast, useToastFeedback } from '@xunjie/ui/feedback'
 import { SettingsStatus, TextInput } from '@xunjie/ui/settings'
@@ -58,7 +57,8 @@ const CourseTools = lazy(() => loadCoursePresentation().then(module => ({ defaul
 const CourseResources = lazy(() => loadCoursePresentation().then(module => ({ default: module.CourseResources })))
 const CourseInstructions = lazy(() => loadCoursePresentation().then(module => ({ default: module.CourseInstructions })))
 const WorkspaceTaskIntro = lazy(() => loadCoursePresentation().then(module => ({ default: module.WorkspaceTaskIntro })))
-const SelectField = lazy(() => loadCoursePresentation().then(module => ({ default: module.SelectField })))
+const loadReleaseSelector = () => import('@xunjie/ui/foundation/select-field')
+const SelectField = lazy(() => loadReleaseSelector().then(module => ({ default: module.SelectField })))
 const loadActivityRoute = () => import('./ActivityRoute')
 const prepareActivity = () => { void loadActivityRoute().catch(() => {}) }
 const loadModelSettings = () => import('./PersonalModelSettings')
@@ -407,16 +407,16 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
   const accountName = context?.account?.accountName ?? localLearningAccountName
   const personalKey = context?.identities.find(item => item.identity.kind === 'personal')?.key
   const schoolKey = context?.account?.key
-  const roleCheckedContext = useRef<Context | null>(null)
   const schoolIdentity = context?.identities.find(item => item.key === schoolKey)?.identity
+  const roleCheckedContext = useRef<Context | null>(null)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [pendingNotice, setPendingNotice] = useState<{ scope: string; notice: SchoolNotice } | null>(null)
   useEffect(() => {
     if (!context?.account?.key || authorize || context.profile === 'school' || context === roleCheckedContext.current) return
     let alive = true
     // Teacher accounts own the teacher workspace; this also covers a completed login/binding.
-    loadTeacherCatalog(context.clientNamespace, context.account.key)
-      .then(value => { if (alive && value.available) location.replace('/?teacher=overview') })
+    api('member-permissions', undefined, context.account.key)
+      .then(value => { if (alive && memberPermissionsSchema.parse(value).canManageCourses) location.replace('/?teacher=overview') })
       .catch(() => {})
     return () => { alive = false }
   }, [context?.account?.key, context?.clientNamespace, context?.profile, authorize])
@@ -547,9 +547,9 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       // The direct school entry keeps its default student landing.
       if (next.account?.key && !authorize && next.profile !== 'school') {
         try {
-          const catalog = await loadTeacherCatalog(next.clientNamespace, next.account.key)
+          const permissions = await api('member-permissions', undefined, next.account.key)
           if (disposed) return
-          if (catalog.available) { location.replace('/?teacher=overview'); return }
+          if (memberPermissionsSchema.parse(permissions).canManageCourses) { location.replace('/?teacher=overview'); return }
           roleCheckedContext.current = next
         } catch { /* A failed probe keeps the student surface available. */ }
       }
@@ -739,8 +739,8 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       const submitted = (courses: Course[]) => courses.map(course => ({ ...course, tasks: course.tasks.map(task => ({
         ...task, releases: task.releases.map(release => release.releaseId === releaseId ? { ...release, submitted: true } : release),
       })) }))
-      const catalog = readCache.peek<CourseCatalog>(schoolKey, 'courses')
-      if (catalog) readCache.set(schoolKey, 'courses', { ...catalog, courses: submitted(catalog.courses) })
+      // The receipt confirms one release. Recheck the school's catalog on the next visit.
+      readCache.drop(schoolKey, 'courses')
       const snapshot = readCourseCatalogCache(homeScope)
       if (snapshot) writeCourseCatalogCache(homeScope, submitted(snapshot.courses), snapshot.savedAt)
       setHomeData(previous => previous?.scope === homeScope && previous.courses
@@ -1080,6 +1080,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
   async function viewRelease(selection: CourseTaskSelection, releaseId = selection.releaseId) {
     if (!context || !releaseId || identity?.kind !== 'school' || key !== schoolKey || selectedCourseId !== selection.courseId) return
     void loadCoursePresentation().catch(() => {})
+    if (selection.task.releases.length > 1) void loadReleaseSelector().catch(() => {})
     const generation = epoch.current
     const contentGeneration = ++contentReadEpoch.current
     const preview: CourseTaskPreview = { courseId: selection.courseId, courseName: selection.courseName, task: selection.task,
@@ -1416,7 +1417,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
   const courseRecovery = enteringCourse && coursePending?.releaseId === preview.releaseId ? null : coursePending
   const schoolActivities = visibleHome?.school ?? (schoolKey ? readCache.peek<ActivityList>(schoolKey, 'activities')?.activities : null)
   const previewEntry = preview && courseTaskEntry(schoolActivities ?? null, preview.courseId, preview.task.taskId,
-    preview.task.releases.map(release => release.releaseId))
+    [preview.releaseId])
   const previewRelease = preview?.task.releases.find(release => release.releaseId === preview.releaseId)
   const previewProgress = previewRelease && previewEntry?.status
     && (!previewEntry.activity || previewEntry.activity.course?.releaseId === previewRelease.releaseId)
@@ -1743,7 +1744,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
         changePage('agent', { question })
       }} />}
     </>}
-    {preview && previewEntry && <Suspense fallback={<p role="status">正在读取任务要求…</p>}><WorkspaceTaskIntro status={previewEntry.status} name={preview.detail?.taskTitle ?? preview.task.title} course={preview.courseName}
+    {preview && previewEntry && <Suspense fallback={<span role="status" aria-label="正在读取任务要求" />}><WorkspaceTaskIntro status={previewEntry.status} name={preview.detail?.taskTitle ?? preview.task.title} course={preview.courseName}
       deadline={previewRelease?.deadlineAt ? `截止 ${formatDeadline(previewRelease.deadlineAt)}` : '无截止时间'}
       percent={previewProgress?.percent} done={previewProgress?.done}
       actionLabel={enteringCourse || preview.activityId ? '正在进入学习工作区…'
@@ -1764,7 +1765,8 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
         {courseRecovery.releaseId === preview.releaseId && <Button variant="outline" disabled={busy} onClick={discardCoursePending}>放弃这次请求</Button>}
       </div>}
       {preview.detail ? <>
-        {(previewEntry.activity?.course?.releaseId !== preview.releaseId && previewEntry.activity
+        {(schoolActivities?.some(activity => activity.course?.courseId === preview.courseId && activity.course.taskId === preview.task.taskId
+            && activity.course.releaseId !== preview.releaseId) && preview.releaseId === preview.task.releases[0]?.releaseId
           || schoolNotifications.notices.some(notice => notice.releaseId === preview.releaseId && notice.kind === 'updated'))
           && <p className="course-update-label">任务已更新</p>}
         {preview.synced && <p className="detail">材料可离线阅读</p>}
@@ -1778,7 +1780,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       </>
         : preview.error ? <div className="course-preview-status" role="alert"><p>{preview.error}</p>
           <Button variant="outline" onClick={() => void viewRelease(preview, preview.releaseId)}>重新读取任务</Button></div>
-          : <p className="course-preview-status" role="status">正在读取任务要求…</p>}
+          : <span role="status" aria-label="正在读取任务要求" />}
     </WorkspaceTaskIntro></Suspense>}
     {taskPreviewFile && preview?.releaseId === taskPreviewFile.releaseId && <Suspense>
       <FilePreviewDialog file={taskPreviewFile.file} relativeAssets={taskPreviewFile.assets} returnFocus={taskPreviewFile.opener} open

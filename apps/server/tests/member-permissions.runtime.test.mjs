@@ -3,7 +3,9 @@ import test from 'node:test';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createFileBackend, openStorage, provisionStorage } from '@xunjie/storage';
-import { createSpaces, createCourses, spaceCourseMigrations } from '@xunjie/learning-space';
+import { createSpaces, createCourses, createLearningData, spaceCourseMigrations } from '@xunjie/learning-space';
+import { agentSessionsCapability } from '@xunjie/contracts/agent-service';
+import { runtimeModules, runtimeProtocolVersion } from '@xunjie/contracts/product-runtime';
 import { createLearningEntry } from '@xunjie/product-runtime/learning-http';
 import { nativeFixture } from '../../../packages/storage/test/native-fixture.mjs';
 
@@ -48,6 +50,7 @@ test('member permissions persist, constrain HTTP authority and revoke existing c
     let designInput, setupIdentity;
     const environment = { environmentId: owner.environmentId, profile: 'school', services: [{ endpoint: 'http://127.0.0.1' }] };
     const entry = createLearningEntry({ environment, target, spaces, courses: createCourses(storage, spaces), administratorToken: 'admin',
+      learning: createLearningData(storage, spaces), localStudyAllowed: async identity => identity.principalId === actor.principalId,
       courseExecutionDesign: async (_operation, body) => { designInput = body; return { ok: true }; },
       deviceSetup: async (identity, body) => { setupIdentity = identity; return { connectionId: body.connectionId }; } });
     server = createServer((req, res) => { void entry(req, res); });
@@ -70,10 +73,13 @@ test('member permissions persist, constrain HTTP authority and revoke existing c
     const adminDesign = { identity: other, input: {} };
     assert.equal((await post('manage/course-execution-compile', adminDesign, bearer('admin'))).status, 200);
     assert.deepEqual(designInput, adminDesign);
-    assert.equal((await post('connections/device-setup', { connectionId }, bearer(connection.token))).status, 200);
+    const setup = { version: 2, connectionId, installationId: randomUUID(),
+      deviceModules: runtimeModules.map(unit => ({ ...owner, serviceId: randomUUID(), unit, endpoint: 'http://127.0.0.1',
+        protocolVersion: runtimeProtocolVersion, capabilities: unit === 'teaching-agent' ? [agentSessionsCapability] : [] })) };
+    assert.equal((await post('connections/device-setup', setup, bearer(connection.token))).status, 200);
     assert.deepEqual(setupIdentity, actor);
-    assert.equal((await post('connections/device-setup', { connectionId: randomUUID() }, bearer(connection.token))).status, 403);
-    assert.equal((await post('connections/device-setup', { connectionId }, cookie(session.token))).status, 403);
+    assert.equal((await post('connections/device-setup', { ...setup, connectionId: randomUUID() }, bearer(connection.token))).status, 403);
+    assert.equal((await post('connections/device-setup', setup, cookie(session.token))).status, 403);
     async function exchange(memberSession) {
       const requestId = randomUUID(), proof = randomUUID() + randomUUID();
       await spaces.beginConnection({ requestId, clientId: randomUUID(), challenge: createHash('sha256').update(proof).digest('base64url') });
@@ -82,7 +88,7 @@ test('member permissions persist, constrain HTTP authority and revoke existing c
       assert.equal(response.status, 200);
       return response.json();
     }
-    assert.deepEqual((await exchange(session)).deviceSetup, { version: 1 });
+    assert.deepEqual((await exchange(session)).deviceSetup, { version: 2 });
     await spaces.bindMember(other, { environmentId: randomUUID(), serviceId: randomUUID(), version: 1 });
     assert.equal((await exchange(studentSession)).deviceSetup, undefined);
     assert.equal((await post('manage/member-permissions', permission(false), bearer('admin'))).status, 200);

@@ -65,7 +65,7 @@ function browserTurn(turn: AgentTurn): AgentTurn {
 function browserTurnReason(reason: string) {
   return ['budget-exhausted', 'budget_exhausted', 'input-budget-exhausted', 'output-budget-exhausted',
     'context-capacity-exceeded', 'context-capacity-preflight', 'deadline-exceeded', 'cancelled',
-    'teacher-model-unavailable'].includes(reason)
+    'model-unavailable', 'teacher-model-unavailable'].includes(reason)
     ? reason : '';
 }
 

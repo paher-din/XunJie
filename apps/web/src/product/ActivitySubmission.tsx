@@ -363,7 +363,7 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
                 <span className="activity-submission-result-copy"><strong>{choice.title}</strong><span>{choice.detail}</span></span>
                 <time dateTime={choice.time}>{date(choice.time)}</time>
               </label>)}
-              {historyLoading ? <p role="status" className="detail">正在读取实验历史…</p>
+              {historyLoading ? <span role="status" aria-label="正在读取实验历史" />
                 : !choices.length && !historyError && <p>没有可附上的实验结果。</p>}
               {historyError && <p>{historyError}<Button type="button" variant="outline" onClick={() => void loadHistory()}>重新读取</Button></p>}
             </fieldset>

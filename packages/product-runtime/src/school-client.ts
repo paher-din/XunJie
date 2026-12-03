@@ -6,7 +6,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { StorageError } from '@xunjie/storage';
-import { spaceIdentitySchema, learningTargetSchema, schoolAccountSchema } from '@xunjie/contracts/spaces';
+import { spaceIdentitySchema, learningTargetSchema, schoolAccountSchema, memberPermissionsSchema } from '@xunjie/contracts/spaces';
 import { activitySchema, courseActivityResultSchema, conversationArchiveStateSchema, conversationHistoryStateSchema, conversationHistoryUpdateSchema,
   conversationArchiveSetSchema, conversationArchiveImportSchema } from '@xunjie/contracts/learning-data';
 import { courseCatalogSchema, courseMaterialContentSchema, courseMaterialPartSchema, courseReleaseSchema } from '@xunjie/contracts/courses';
@@ -1585,13 +1585,9 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     if (route.startsWith('models/')) return modelForward(connection, route, body);
     if (route === 'execution-environment') return executionEnvironmentFor(identity);
     if (route.startsWith('executions/')) {
-      if (!local?.executions) throw new StorageError('unavailable');
       const parts = route.split('/'), activityId = z.uuid().parse(parts[1]);
-      if (parts.length === 4 && parts[3] === 'visibility' && body === undefined)
-        return learning.executionRecords.visibility(identity, activityId, z.uuid().parse(parts[2]));
-      if (parts.length === 4 && parts[3] === 'displayed' && body !== undefined)
-        return learning.executionRecords.markDisplayed(identity, activityId, z.uuid().parse(parts[2]),
-          z.object({ contentId: z.uuid() }).strict().parse(body).contentId);
+      if (parts[3] === 'visibility' || parts[3] === 'displayed') return localForward(connection, route, body, learning);
+      if (!local?.executions) throw new StorageError('unavailable');
       if (body === undefined && parts[2] === 'history') {
         const [current, retained] = await Promise.all([local.executions.history(identity, activityId, parts[3]),
           learning.executions.history(identity, activityId, parts[3])]);
@@ -1828,9 +1824,9 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       `|releases/${id}/materials/${id}(?:/parts/(?:0|[1-9][0-9]*))?|releases/${id}/components/${key}(?:/algorithm|/dependencies/${key}|/preparation-reports?` +
       `|/resources/${runtimeResourcePathPattern})?` +
       `|course-activities|course-activity-results/${id}|workspaces/${id}(?:/(?:receipts|contents)/${id})?` +
-      `|drafts/${id}(?:/(?:receipts|revisions)/${id})?|intents/${id}(?:/capabilities|/${id}(?:/(?:dispatch|cancel))?)?|executions/${id}(?:/(?:agent-pending|agent-stops/${id}|agent/${id}/(?:claim|accept)|sessions|history(?:/${id})?|checkpoints(?:/${id})?|${id}(?:/(?:report|stop|result|control|artifact)|/controls/${id})?))?` +
+      `|drafts/${id}(?:/(?:receipts|revisions)/${id})?|intents/${id}(?:/capabilities|/${id}(?:/(?:dispatch|cancel))?)?|executions/${id}(?:/(?:agent-pending|agent-stops/${id}|agent/${id}/(?:claim|accept)|sessions|history(?:/${id})?|checkpoints(?:/${id})?|${id}(?:/(?:report|stop|result|control|artifact|visibility|displayed)|/controls/${id})?))?` +
       `|models/(?:selection|connections(?:/${id}/credential)?|providers|profiles|directory|capabilities|images|results/${id}|grants(?:/${id}/revoke)?|segments(?:/${id}(?:/(?:tool-results|close))?)?|checks(?:/${id}(?:/(?:dispatch|cancel))?)?|calls(?:/${id}(?:/(?:dispatch|cancel))?)?)` +
-      `|manage/course-catalog|connections/revoke)$`).test(route)) {
+      `|member-permissions|manage/course-catalog|connections/revoke)$`).test(route)) {
       throw new StorageError('forbidden');
     }
     const savedConnection = await read(connectionId);
@@ -1882,8 +1878,37 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
         : call(connection, `intents/${legacyQuestion[1]}/${legacyQuestion[2]}`, undefined, true)));
       if (original?.input.receiver.kind === 'question') throw new StorageError('incompatible');
     }
+    if (route === 'member-permissions') {
+      if (body !== undefined) throw new StorageError('invalid');
+      try { return memberPermissionsSchema.parse(await call(connection, route, undefined, true)); }
+      catch (error) {
+        if (!(error instanceof StorageError) || error.code !== 'missing') throw error;
+        // Older schools expose the teaching permission only through their scoped catalog.
+        try {
+          await call(connection, 'manage/course-catalog', { scope: 'teacher-agent' }, true);
+          return { canManageCourses: true };
+        } catch (legacy) {
+          if (legacy instanceof StorageError && legacy.code === 'forbidden') return { canManageCourses: false };
+          throw legacy;
+        }
+      }
+    }
     if (route === 'course-notifications') return call(connection, route, body, true);
     if (localStudyMode(connection) && route !== 'connections/revoke' && !route.startsWith('manage/')) return studyForward(connection, route, body, search);
+    // The learning-data owner evaluates the prediction against the student's saved work,
+    // including when the executor is on a different device.
+    if (route.startsWith('executions/') && (route.endsWith('/visibility') || route.endsWith('/displayed'))) {
+      if (connection.localBinding) return localForward(connection, route, body);
+      if (route.endsWith('/displayed')) {
+        const input = z.object({ contentId: z.uuid() }).strict().parse(body);
+        return z.object({ recorded: z.literal(true) }).parse(await call(connection, route, input, true));
+      }
+      if (body !== undefined) throw new StorageError('invalid');
+      return z.object({ reveal: z.boolean(), phase: z.enum(['not-required', 'free-observation', 'pending', 'submitted']),
+        reason: z.enum(['prediction-required', 'course-policy']).optional(), previouslyShown: z.literal(true).optional(),
+        state: executionQuerySchema.shape.state, statusKnowledge: executionQuerySchema.shape.statusKnowledge,
+        workIds: z.array(z.uuid()) }).nullable().parse(await call(connection, route, undefined, true));
+    }
     if (route.startsWith('models/')) return modelForward(connection, route, body);
     if (connection.agentBinding || connection.localBinding) {
       const identity = await modelAccess(connection);
