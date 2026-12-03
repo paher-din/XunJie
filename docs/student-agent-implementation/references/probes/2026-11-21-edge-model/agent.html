@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WePM · Local Personal Agent</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #f5f6f3;
+    --paper: #ffffff;
+    --line: #e3e6df;
+    --line-strong: #d3d8ce;
+    --ink: #1d241f;
+    --muted: #6f7a71;
+    --accent: #2f6b46;
+    --accent-soft: #e2efe5;
+    --bubble: #dcecdd;
+    --warn: #9a6b1f;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.6 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    display: flex; flex-direction: column;
+    -webkit-font-smoothing: antialiased;
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 14px 22px; background: rgba(255,255,255,.86);
+    border-bottom: 1px solid var(--line); backdrop-filter: blur(10px);
+    position: sticky; top: 0; z-index: 10;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .brand b { font-size: 17px; letter-spacing: .2px; color: var(--accent); font-weight: 700; }
+  .brand .sep { width: 1px; height: 16px; background: var(--line-strong); }
+  .brand span { color: #404a42; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .status { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #c3c9c0; }
+  .dot.ok { background: #3f8f5c; }
+  .dot.loading { background: var(--warn); animation: pulse 1.2s infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  button {
+    font: inherit; font-size: 12px; color: #3c453d; background: #fff;
+    border: 1px solid var(--line-strong); border-radius: 8px; padding: 6px 11px; cursor: pointer;
+  }
+  button:hover { border-color: #b9c1b5; background: #fbfcfa; }
+  button:disabled { opacity: .45; cursor: default; }
+  main { flex: 1; overflow-y: auto; padding: 26px 20px 8px; }
+  .wrap { max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+  .empty { color: var(--muted); font-size: 13px; text-align: center; padding: 40px 10px; }
+  .empty h1 { font-size: 20px; color: #2a332c; font-weight: 600; margin: 0 0 6px; }
+  .empty p { margin: 0 0 22px; }
+  .empty .samples { display: grid; gap: 8px; max-width: 460px; margin: 0 auto; }
+  .empty .samples button { text-align: left; padding: 10px 12px; font-size: 13px; }
+  .row { display: flex; }
+  .row.user { justify-content: flex-end; }
+  .bubble {
+    max-width: 78%; background: var(--bubble); border-radius: 14px 14px 2px 14px;
+    padding: 11px 15px; font-size: 14px; white-space: pre-wrap;
+  }
+  .card {
+    width: 100%; background: var(--paper); border: 1px solid var(--line);
+    border-radius: 14px; padding: 18px 20px 14px; box-shadow: 0 1px 2px rgba(24,32,25,.04);
+  }
+  .think {
+    display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted);
+    background: #f7f8f5; border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px;
+    cursor: pointer; margin-bottom: 12px;
+  }
+  .think .chev { transition: transform .18s; font-size: 10px; }
+  .think.open .chev { transform: rotate(180deg); }
+  .steps { display: none; margin: 0 0 14px; border-left: 2px solid var(--accent-soft); padding-left: 12px; }
+  .steps.open { display: block; }
+  .step { display: grid; grid-template-columns: 92px 1fr auto; gap: 8px; font-size: 12px; color: var(--muted); padding: 3px 0; }
+  .step .name { color: #3b453d; font-weight: 600; }
+  .step .num { font-variant-numeric: tabular-nums; }
+  .answer { font-size: 14.5px; line-height: 1.78; white-space: pre-wrap; word-break: break-word; }
+  .evidence { margin-top: 16px; border-top: 1px dashed var(--line); padding-top: 12px; }
+  .ev-head { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+  .ev { display: grid; grid-template-columns: 26px 1fr auto; gap: 10px; padding: 7px 0; border-bottom: 1px solid #f1f3ee; align-items: start; }
+  .ev:last-child { border-bottom: 0; }
+  .ev .idx { width: 22px; height: 22px; border-radius: 6px; background: #f0f3ee; color: #4d5a50; font-size: 11px; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
+  .ev .body { min-width: 0; }
+  .ev .title { font-size: 13px; color: #26302a; display: flex; gap: 7px; align-items: center; flex-wrap: wrap; }
+  .tag { font-size: 10px; letter-spacing: .3px; padding: 1px 6px; border-radius: 4px; background: #eef1ec; color: #5b675e; }
+  .tag.photo { background: #e8eef4; color: #46617c; }
+  .tag.note { background: #f4efe4; color: #7a6132; }
+  .ev .sub { font-size: 12px; color: var(--muted); margin-top: 2px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .ev .score { font-size: 11px; color: #7d887f; font-variant-numeric: tabular-nums; }
+  .thumb { width: 40px; height: 40px; border-radius: 6px; object-fit: cover; border: 1px solid var(--line); }
+  .checkline { margin-top: 14px; padding: 8px 11px; border-radius: 8px; font-size: 12.5px;
+    background: #f2f6f0; color: #38573f; border: 1px solid #dee8da; }
+  .checkline.warn { background: #fbf4e6; color: #7a5a1d; border-color: #eee0c2; }
+  .foot { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 14px; padding-top: 10px; border-top: 1px solid #f1f3ee; font-size: 12px; color: var(--muted); }
+  .foot .pick { color: var(--accent); }
+  .pending .answer { color: var(--muted); }
+  .pending .dots { display: inline-flex; gap: 4px; }
+  .pending .dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); display: inline-block; animation: blink 1.1s infinite; }
+  .pending .dots i:nth-child(2) { animation-delay: .18s; }
+  .pending .dots i:nth-child(3) { animation-delay: .36s; }
+  @keyframes blink { 0%,100% { opacity: .25 } 50% { opacity: 1 } }
+  footer {
+    position: sticky; bottom: 0; background: linear-gradient(to top, var(--bg) 72%, rgba(245,246,243,0));
+    padding: 10px 20px 16px; z-index: 9;
+  }
+  .dock { max-width: 880px; margin: 0 auto; }
+  .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
+  .metric { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 8px 11px; min-width: 0; }
+  .metric label { display: block; font-size: 10px; letter-spacing: .6px; color: #8a948c; }
+  .metric b { display: block; font-size: 16px; font-weight: 600; color: #24302a; font-variant-numeric: tabular-nums; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .metric small { display: block; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .composer { display: flex; gap: 8px; }
+  .composer input {
+    flex: 1; min-width: 0; font: inherit; font-size: 14px; padding: 12px 15px;
+    border: 1px solid var(--line-strong); border-radius: 11px; background: #fff; outline: none;
+  }
+  .composer input:focus { border-color: #a9b8a9; box-shadow: 0 0 0 3px rgba(47,107,70,.07); }
+  .composer button.primary {
+    background: var(--accent); color: #fff; border-color: var(--accent); padding: 0 20px; border-radius: 11px; font-size: 14px;
+  }
+  .composer button.primary:hover { background: #285c3b; }
+  .chips { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 8px; }
+  .chips button { border-radius: 999px; font-size: 12px; padding: 5px 11px; color: #54605a; }
+  #profile { margin-top: 6px; }
+  #profile summary { cursor: pointer; }
+  #profile textarea { display:block; width:100%; font:inherit; margin:6px 0; }
+  #profileResult { white-space:pre-wrap; overflow:auto; max-height:9em; }
+  @media (max-width: 640px) {
+    header { padding: 12px 14px; }
+    .brand span { display: none; }
+    .metrics { grid-template-columns: repeat(2, 1fr); }
+    main { padding: 18px 12px 6px; }
+    footer { padding: 8px 12px 12px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><b>WePM</b><span class="sep"></span><span>Local Personal Agent</span></div>
+  <div class="actions">
+    <span class="status"><i class="dot" id="dot"></i><span id="statusText">连接中</span></span>
+    <button id="reindex" title="重建本地记忆索引">重建索引</button>
+    <button id="clear">清空</button>
+  </div>
+</header>
+
+<main id="main"><div class="wrap" id="wrap">
+  <div class="empty" id="empty">
+    <h1>个人记忆助理</h1>
+    <p>检索本机课程资料、实验文字回执和回执图，用一条 4B 模型给出带依据的回答。</p>
+    <div class="samples">
+      <button data-q="使用 Python 列表实现后进先出，压入使用 append，弹出栈顶时调用哪个列表方法？">Python 列表怎么弹出栈顶？</button>
+      <button data-q="回执编号 R-K43-B02，练习组 · 四位 ALU 进位 · 作业批次 B02 V2。只报告这个回执里的 F 和 Cout 实测值。">四位 ALU B02 练习组 V2 的 F 和 Cout 实测值是什么？</button>
+      <button data-q="「同分记录排序」作业批次 B05 的练习组 V2。实测排序第一位的记录号是什么？">同分记录排序 B05 练习组 V2，排在第一位的是哪条记录？</button>
+      <button data-q="请查四位 ALU 进位主练习的练习组 V3 回执 R-K61。它实际运行了吗？有实测值吗？">ALU 练习组 V3 有实际运行结果吗？</button>
+    </div>
+  </div>
+</div></main>
+
+<footer><div class="dock">
+  <div class="metrics">
+    <div class="metric"><label>GENERATION</label><b id="mGen">—</b><small id="mGenSub">WePM-Gen · 待命</small></div>
+    <div class="metric"><label>DECISION</label><b id="mDec">—</b><small id="mDecSub">WePM-Dec · 待命</small></div>
+    <div class="metric"><label>EMBEDDING</label><b id="mEmb">—</b><small id="mEmbSub">WePM-Emb · 待命</small></div>
+    <div class="metric"><label>MEMORY</label><b id="mMem">—</b><small id="mMemSub">4B / Q4 · 常驻</small></div>
+  </div>
+  <form class="composer" id="composer">
+    <input id="q" autocomplete="off" placeholder="例如：Python 列表怎么弹出栈顶？">
+    <button class="primary" id="send" type="submit">发送</button>
+  </form>
+  <div class="chips" id="chips">
+    <button data-q="查 Python 标准库 bisect_left 的行为。目标值已经出现时，插入点在相等值的哪侧？">查重复值插入点</button>
+    <button data-q="查找四位 ALU 进位作业批次 B02 的练习组 V2 回执图。请写出图片证据编号和实测输出。">找 B02 回执图</button>
+    <button data-q="四位 ALU 进位作业批次 B07 的练习组 V2 有实际运行记录吗？只查 B07。">查 B07 实测</button>
+  </div>
+  <details id="profile"><summary>后台画像草稿</summary>
+    <label for="profileRecords">填写同一学生、本次活动的全部有效记录。每行一条，格式为「来源编号 | 记录」。有版本号时请写入来源编号。</label>
+    <textarea id="profileRecords" rows="3"></textarea>
+    <label>学生编号（选填）<input id="profileStudent"></label>
+    <label>活动编号（选填）<input id="profileActivity"></label>
+    <label><input type="checkbox" id="profileReview" disabled>已复核上次草稿，复用未变的证据批次</label>
+    <button type="button" id="profileStart">生成草稿</button>
+    <button type="button" id="profileCancel" disabled>取消画像</button>
+    <output id="profileResult" aria-live="polite"></output>
+  </details>
+</div></footer>
+
+<script>
+const wrap = document.getElementById('wrap');
+const empty = document.getElementById('empty');
+const input = document.getElementById('q');
+const send = document.getElementById('send');
+const dot = document.getElementById('dot');
+const statusText = document.getElementById('statusText');
+let busy = false;
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function fmtSeconds(value) {
+  if (value === null || value === undefined) return '—';
+  return value >= 10 ? value.toFixed(1) + 's' : value.toFixed(2) + 's';
+}
+
+function kindLabel(kind) {
+  return kind === 'ledger' ? '流水' : kind === 'photo' ? '照片' : '笔记';
+}
+
+function renderSteps(card, steps, totalSeconds) {
+  const think = el('div', 'think');
+  think.innerHTML = '<span class="chev">▾</span><span>思考过程 · ' + steps.length + ' 步 · ' + fmtSeconds(totalSeconds) + '</span>';
+  const list = el('div', 'steps');
+  steps.forEach((step) => {
+    const row = el('div', 'step');
+    row.appendChild(el('span', 'name', step.label));
+    row.appendChild(el('span', 'detail', step.detail || ''));
+    const num = el('span', 'num', (step.seconds || 0).toFixed(2) + 's' + (step.tokens ? ' · ' + step.tokens + 'tok' : ''));
+    row.appendChild(num);
+    list.appendChild(row);
+  });
+  think.addEventListener('click', () => {
+    think.classList.toggle('open');
+    list.classList.toggle('open');
+  });
+  card.appendChild(think);
+  card.appendChild(list);
+}
+
+function renderEvidence(card, evidence) {
+  const box = el('div', 'evidence');
+  box.appendChild(el('div', 'ev-head', '证据 · 来自本地记录 Top ' + evidence.length));
+  evidence.forEach((item, index) => {
+    const row = el('div', 'ev');
+    row.appendChild(el('div', 'idx', String(index + 1)));
+    const body = el('div', 'body');
+    const title = el('div', 'title');
+    title.appendChild(document.createElement('span')).textContent = item.title;
+    const tag = el('span', 'tag ' + item.kind, kindLabel(item.kind));
+    title.appendChild(tag);
+    body.appendChild(title);
+    body.appendChild(el('div', 'sub', item.text));
+    row.appendChild(body);
+    const right = el('div');
+    if (item.image) {
+      const img = el('img', 'thumb');
+      img.src = '/api/agent/asset?path=' + encodeURIComponent(item.image.replace('D:\\localmodel\\agent\\', ''));
+      img.alt = item.title;
+      right.appendChild(img);
+    } else {
+      right.appendChild(el('span', 'score', Number.isFinite(item.score) ? item.score.toFixed(3) : '按来源匹配'));
+    }
+    row.appendChild(right);
+    box.appendChild(row);
+  });
+  card.appendChild(box);
+}
+
+function renderAnswer(payload) {
+  if (empty && empty.parentNode) empty.remove();
+  const card = el('div', 'card');
+  renderSteps(card, payload.steps, payload.total_seconds);
+  card.appendChild(el('div', 'answer', payload.answer || '（模型没有返回内容）'));
+  renderEvidence(card, payload.evidence);
+  if (payload.check) {
+    const line = el('div', 'checkline ' + (payload.check.consistent ? '' : 'warn'));
+    line.textContent = '本地核对：' + payload.check.count + ' 笔合计 ¥'
+      + payload.check.amount.toLocaleString('zh-CN')
+      + (payload.check.consistent ? ' · 与模型结论一致' : ' · 与模型结论不一致，以本地核对为准');
+    card.appendChild(line);
+  }
+  const foot = el('div', 'foot');
+  foot.appendChild(el('span', '', '耗时 ' + fmtSeconds(payload.total_seconds)));
+  if (payload.visibleSeconds !== undefined) foot.appendChild(el('span', '', '首段正文 ' + fmtSeconds(payload.visibleSeconds)));
+  if (payload.finish_reason === 'length') foot.appendChild(el('span', '', '已达本次输出上限'));
+  foot.appendChild(el('span', '', '证据 ' + payload.evidence.length + ' 条'));
+  const label = payload.decision && payload.decision.label;
+  const prob = label && payload.decision.probabilities ? (payload.decision.probabilities[label] * 100).toFixed(1) + '%' : '';
+  foot.appendChild(el('span', 'pick', payload.route === 'lookup' ? '本地查证' : '决策 ' + (label || '—') + (prob ? ' · ' + prob : '')));
+  card.appendChild(foot);
+  const row = el('div', 'row');
+  row.appendChild(card);
+  wrap.appendChild(row);
+  scrollDown();
+}
+
+function renderPending() {
+  if (empty && empty.parentNode) empty.remove();
+  const row = el('div', 'row');
+  const card = el('div', 'card pending');
+  const line = el('div', 'answer');
+  line.innerHTML = '正在检索本地记录并生成回答 <span class="dots"><i></i><i></i><i></i></span>';
+  card.appendChild(line);
+  const foot = el('div', 'foot');
+  const timer = el('span', '', '0.0s');
+  foot.appendChild(timer);
+  card.appendChild(foot);
+  row.appendChild(card);
+  wrap.appendChild(row);
+  scrollDown();
+  const started = performance.now();
+  const tick = setInterval(() => {
+    timer.textContent = ((performance.now() - started) / 1000).toFixed(1) + 's';
+  }, 120);
+  let first;
+  return { row, stop: () => clearInterval(tick), append(text) {
+    if (first === undefined) {
+      line.textContent = '';
+      first = (performance.now() - started) / 1000;
+      card.classList.remove('pending');
+    }
+    line.append(document.createTextNode(text));
+    scrollDown();
+  }, first: () => first };
+}
+
+function scrollDown() {
+  const main = document.getElementById('main');
+  main.scrollTop = main.scrollHeight;
+}
+
+function updateMetrics(payload) {
+  if (!payload) return;
+  document.getElementById('mGen').textContent = payload.gen_tok_per_s ? payload.gen_tok_per_s + ' tok/s' : '—';
+  document.getElementById('mGenSub').textContent = 'WePM-Gen · ' + (payload.gen_tokens || 0) + ' tok';
+  const label = payload.decision && payload.decision.label;
+  const seconds = payload.steps.find((step) => step.name === 'decision');
+  document.getElementById('mDec').textContent = label || '—';
+  document.getElementById('mDecSub').textContent = 'WePM-Dec · ' + fmtSeconds(seconds ? seconds.seconds : null);
+  const embedStep = payload.steps.find((step) => step.name === 'embed');
+  document.getElementById('mEmb').textContent = fmtSeconds(embedStep ? embedStep.seconds : null);
+  document.getElementById('mEmbSub').textContent = 'WePM-Emb · 1024d';
+  const rss = payload.resident && payload.resident.rss_mb ? (payload.resident.rss_mb / 1024).toFixed(1) + ' GB' : '—';
+  document.getElementById('mMem').textContent = rss;
+  document.getElementById('mMemSub').textContent = '4B / Q4 · ' + (payload.resident && payload.resident.threads ? payload.resident.threads + ' 线程' : '常驻');
+}
+
+async function ask(question) {
+  if (busy) return;
+  const text = (question || input.value || '').trim();
+  if (!text) return;
+  busy = true;
+  send.disabled = true;
+  input.value = '';
+  const me = el('div', 'row user');
+  me.appendChild(el('div', 'bubble', text));
+  wrap.appendChild(me);
+  scrollDown();
+  const pending = renderPending();
+  try {
+    const response = await fetch('/api/agent/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/x-ndjson' },
+      body: JSON.stringify({ question: text }),
+    });
+    if (!response.ok) throw new Error((await response.json()).error || ('HTTP ' + response.status));
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = '', payload;
+    for (;;) {
+      const {value, done} = await reader.read();
+      buffer += value || '';
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        const event = JSON.parse(line);
+        if (event.type === 'delta') pending.append(event.text);
+        if (event.type === 'error') throw new Error(event.error);
+        if (event.type === 'done') payload = event.result;
+      }
+      if (done) break;
+    }
+    if (!payload) throw new Error('连接已中断，未收到完整答复');
+    payload.visibleSeconds = pending.first();
+    pending.stop();
+    pending.row.remove();
+    renderAnswer(payload);
+    updateMetrics(payload);
+  } catch (error) {
+    pending.stop();
+    pending.row.remove();
+    const card = el('div', 'card');
+    card.appendChild(el('div', 'answer', '请求失败：' + error.message));
+    const row = el('div', 'row');
+    row.appendChild(card);
+    wrap.appendChild(row);
+    scrollDown();
+  } finally {
+    busy = false;
+    send.disabled = false;
+    input.focus();
+  }
+}
+
+const profileStart = document.getElementById('profileStart');
+const profileCancel = document.getElementById('profileCancel');
+const profileResult = document.getElementById('profileResult');
+let profileId;
+const studentField = document.getElementById('profileStudent');
+const activityField = document.getElementById('profileActivity');
+const review = document.getElementById('profileReview');
+let lastScopedJob;
+function scopeEdited() {
+  review.checked = false;
+  review.disabled = !lastScopedJob || lastScopedJob.student_id !== studentField.value.trim()
+    || lastScopedJob.activity_id !== activityField.value.trim();
+}
+studentField.addEventListener('input', scopeEdited);
+activityField.addEventListener('input', scopeEdited);
+async function profileRequest(path, body) {
+  const response = await fetch(path, body ? {method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(body)} : {cache:'no-store'});
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || '画像请求失败');
+  return result;
+}
+profileStart.addEventListener('click', async () => {
+  profileStart.disabled = true;
+  try {
+    const records = document.getElementById('profileRecords').value.trim().split(/\r?\n/).filter(Boolean).map(line => {
+      const split = line.search(/[|｜]/);
+      if (split <= 0) throw new Error('每行需要填写来源编号和记录，用 | 分隔');
+      return {id:line.slice(0,split).trim(), text:line.slice(split+1).trim()};
+    });
+    const scope = {student_id:studentField.value.trim(), activity_id:activityField.value.trim()};
+    const scoped = Boolean(scope.student_id || scope.activity_id);
+    const body = {records};
+    if (scoped) body.scope = scope;
+    if (review.checked && !review.disabled) body.reviewed_job_id = lastScopedJob.id;
+    let job = await profileRequest('/api/agent/profile', body);
+    profileId = job.id;
+    profileCancel.disabled = false;
+    while (['queued','running'].includes(job.status)) {
+      profileResult.textContent = '已完成 ' + job.batches_completed + ' / ' + job.batches_total + ' 批';
+      await new Promise(resolve => setTimeout(resolve, 400));
+      job = await profileRequest('/api/agent/profile?id=' + encodeURIComponent(profileId));
+    }
+    if (job.status === 'completed') {
+      lastScopedJob = scoped ? {...scope, id:job.id} : null;
+      scopeEdited();
+      profileResult.textContent = [job.batches_total ? '待复核' : '当前已无有效记录', ...job.observations.map(item => '[' + item.source + '] ' + item.text),
+        ...job.uncertainties.map(text => '待核实 · ' + text),
+        ...(job.reused_batches ? ['复用已复核批次 ' + job.reused_batches + ' 批'] : [])].join('\n');
+    } else profileResult.textContent = job.error || '画像任务已取消';
+  } catch (error) { profileResult.textContent = error.message; }
+  finally { profileStart.disabled = false; profileCancel.disabled = true; profileId = null; }
+});
+profileCancel.addEventListener('click', async () => {
+  if (!profileId) return;
+  try { await profileRequest('/api/agent/profile/cancel', {id:profileId}); }
+  catch (error) { profileResult.textContent = error.message; }
+});
+
+document.getElementById('composer').addEventListener('submit', (event) => {
+  event.preventDefault();
+  ask();
+});
+document.getElementById('clear').addEventListener('click', () => {
+  if (busy) return;
+  wrap.innerHTML = '';
+  wrap.appendChild(empty);
+  ['mGen', 'mDec', 'mEmb', 'mMem'].forEach((id) => { document.getElementById(id).textContent = '—'; });
+});
+document.getElementById('reindex').addEventListener('click', async () => {
+  if (busy) return;
+  const response = await fetch('/api/agent/reindex', { method: 'POST' });
+  const payload = await response.json();
+  if (!response.ok) alert(payload.error || '重建失败');
+  pollState();
+});
+document.querySelectorAll('[data-q]').forEach((button) => {
+  button.addEventListener('click', () => ask(button.dataset.q));
+});
+
+async function pollState() {
+  try {
+    const response = await fetch('/api/state');
+    const state = await response.json();
+    const resident = state.resident || {};
+    const index = state.agent || {};
+    if (resident.status === 'ready') {
+      dot.className = 'dot ok';
+      statusText.textContent = '本地运行 · ' + (resident.load_seconds ? resident.load_seconds + 's 载入' : '就绪');
+    } else if (resident.status === 'loading') {
+      dot.className = 'dot loading';
+      statusText.textContent = '模型加载中';
+    } else {
+      dot.className = 'dot';
+      statusText.textContent = '模型未运行';
+    }
+    if (index.building) statusText.textContent = '索引构建中';
+    if (resident.rss_mb) {
+      document.getElementById('mMem').textContent = (resident.rss_mb / 1024).toFixed(1) + ' GB';
+      document.getElementById('mMemSub').textContent = '4B / Q4 · ' + (resident.threads || '—') + ' 线程';
+    }
+    if (state.last && !busy) {
+      document.getElementById('mGen').textContent = state.last.tok_per_s ? state.last.tok_per_s + ' tok/s' : '—';
+      document.getElementById('mGenSub').textContent = 'WePM-Gen · ' + (state.last.tokens || 0) + ' tok';
+    }
+  } catch (error) {
+    dot.className = 'dot';
+    statusText.textContent = '服务未连接';
+  }
+}
+
+pollState();
+setInterval(pollState, 2500);
+input.focus();
+</script>
+</body>
+</html>

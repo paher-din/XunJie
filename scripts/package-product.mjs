@@ -3,12 +3,17 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { builtinModules, createRequire } from 'node:module';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+
+import { downloadArchive, validateArchive } from '../packages/product-runtime/src/ocr-component/transfer.ts';
+import { assembleArchive } from '../packages/product-runtime/src/ocr-component/assembly.ts';
+import { winX64OcrRelease, windowsOcrDownloadUrl } from '../packages/product-runtime/src/ocr-component/windows.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const catalogPath = join(root, 'scripts/product-resources.json');
@@ -61,6 +66,23 @@ export async function cachedArchive(cache, resource) {
   } finally { await rm(temporary, { force: true }); }
 }
 
+async function moveStagedDirectory(from, to, privateDestination = false) {
+  const deadline = Date.now() + 4000;
+  for (;;) {
+    try { await rename(from, to); return; }
+    catch (error) {
+      if (process.platform !== 'win32' || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code) || await exists(to)) throw error;
+      if (Date.now() >= deadline) {
+        // A scanner can retain unpacked executables. Only private staging paths can be copied incrementally.
+        if (!privateDestination) throw error;
+        await cp(from, to, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true });
+        return;
+      }
+      await delay(200);
+    }
+  }
+}
+
 // Only authenticated-by-pinned-digest archives reach the system extractor.
 // tar and unzip preserve package symlinks; no dereferencing copy is involved.
 export async function unpackArchive(archive, resource, destination) {
@@ -73,7 +95,7 @@ export async function unpackArchive(archive, resource, destination) {
     }
     const entries = await readdir(scratch);
     if (entries.length !== 1 || entries[0] !== resource.archiveRoot) throw new Error(`Unexpected archive root in ${basename(archive)}.`);
-    await rename(join(scratch, resource.archiveRoot), destination);
+    await moveStagedDirectory(join(scratch, resource.archiveRoot), destination, true);
   } finally { await rm(scratch, { recursive: true, force: true }); }
 }
 
@@ -89,7 +111,7 @@ export async function selectNodeRuntime(destination, executable) {
     // Linux's systemd session runs under a dynamic UID and must traverse the shipped runtime.
     await chmod(selected, 0o755);
     await rm(destination, { recursive: true, force: true });
-    await rename(selected, destination);
+    await moveStagedDirectory(selected, destination, true);
   } finally { await rm(selected, { recursive: true, force: true }); }
 }
 
@@ -106,10 +128,24 @@ export async function writeLaunchers(directory, platform) {
   return names;
 }
 
-export function assertProductionGraph(metafile, sourceRoot = root) {
+// The OCR worker is independently distributed. This also checks files copied after JS bundling.
+const ocrPayload = /(?:^|\/)(?:xunjie-ocr-[^/]+\.zip|PP[-_]OCR[^/]*\.onnx|(?:onnxruntime|opencv|cv2)[^/]*\.(?:dll|pyd|so|dylib))$/i;
+const pythonRuntime = /(?:^|\/)python(?:w?\.exe|\d+t?\.dll|\d+\.zip)$/i;
+export function assertOcrFreeFiles(names, verifiedPostgresPython = new Set()) {
+  for (const name of names) {
+    if (ocrPayload.test(slash(name)) || pythonRuntime.test(slash(name)) && !verifiedPostgresPython.has(slash(name)) || /(?:^|\/)(?:components\/ocr|site-packages\/(?:rapidocr|onnxruntime|cv2))(?:\/|$)/i.test(slash(name)))
+      throw new Error('Offline OCR payload in main product: ' + name);
+  }
+}
+
+export function assertProductionGraph(metafile, sourceRoot = root, platform = `${process.platform}-${process.arch}`) {
   for (const input of Object.keys(metafile.inputs)) {
     const path = slash(isAbsolute(input) ? relative(sourceRoot, input) : input);
     if (path.startsWith('product-node-only:')) continue;
+    if (platform !== 'win32-x64' && /^packages\/product-runtime\/src\/(?:ocr-component\/|learning-http\/ocr-http\.)/.test(path))
+      throw new Error(`Windows OCR code in ${platform} product bundle: ${path}`);
+    if (ocrPayload.test(path) || pythonRuntime.test(path) || /(?:^|\/)(?:tools\/ocr-component|node_modules\/(?:tesseract\.js(?:-core)?|onnxruntime-(?:node|web)|rapidocr))(?:\/|$)/i.test(path))
+      throw new Error('Offline OCR payload in product graph: ' + path);
     if (/^packages\/agents\/src\/(?:runtime\/|transport\/service\.[cm]?ts$)/.test(path)) {
       throw new Error(`Retired Agent dependency in product bundle: ${path}`);
     }
@@ -304,13 +340,44 @@ async function workspaceSource(sourceRoot, specifier) {
   return join(directory, target.replace(/^\.\/dist\//, 'src/').replace(/\.js$/, '.ts').replace(/\.mjs$/, '.mts').replace(/\.cjs$/, '.cts'));
 }
 
+function packagedOcrUrl(value) {
+  if (!value) return undefined;
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
+    throw new Error('A packaged OCR release requires a stable HTTPS URL without credentials, query or fragment.');
+  return url.href;
+}
+
+/** Verify the configured origin with the student's download and integrity checks before embedding it. */
+export async function verifyPublishedOcr(value, release = winX64OcrRelease) {
+  const configured = value ?? windowsOcrDownloadUrl(release);
+  const url = packagedOcrUrl(configured);
+  const assembly = configured === undefined ? release.assembly : undefined;
+  const pin = { version: release.version, protocolVersion: release.protocolVersion, archiveBytes: release.archiveBytes, sha256: release.sha256 };
+  if (!url && !assembly) return { ...pin, delivery: 'offline-import' };
+  const directory = await mkdtemp(join(tmpdir(), 'xunjie-ocr-release-'));
+  try {
+    const archive = join(directory, 'component.zip');
+    const args = [archive, pin.archiveBytes, 0, async () => {}, AbortSignal.timeout(20 * 60_000)];
+    if (assembly) await assembleArchive(assembly, ...args);
+    else await downloadArchive(url, ...args);
+    await validateArchive(archive, pin.archiveBytes, pin.sha256);
+    return assembly ? { ...pin, delivery: 'verified-assembly' } : { ...pin, delivery: 'verified-download', url };
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+}
+
 /** Bundle the production source graph without downloading platform resources. */
-export async function bundleApplication(app, { sourceRoot = root, entryPoints = {
+export async function bundleApplication(app, { sourceRoot = root, platform = `${process.platform}-${process.arch}`, entryPoints = {
   cli: 'apps/local-runtime/src/cli.ts', daemon: 'packages/product-runtime/src/daemon.ts',
   'product-runtime': 'packages/product-runtime/src/index.ts',
   'pdf-engine-worker': 'packages/learning-space/src/pdf-engine/pdf-engine-worker.ts',
 } } = {}) {
   sourceRoot = await realpath(sourceRoot);
+  const includeOcr = platform === 'win32-x64';
+  const configuredOcr = includeOcr ? windowsOcrDownloadUrl() : undefined;
+  const sourceUrl = configuredOcr === undefined ? undefined : packagedOcrUrl(configuredOcr) ?? '';
   const { build } = await import('esbuild');
   const result = await build({
     absWorkingDir: sourceRoot, entryPoints,
@@ -318,7 +385,9 @@ export async function bundleApplication(app, { sourceRoot = root, entryPoints = 
     packages: 'bundle', external: [...builtin, ...pdfExternals], sourcemap: false, metafile: true, write: true,
     legalComments: 'eof', logLevel: 'warning',
     banner: { js: "import { createRequire as __productCreateRequire } from 'node:module'; const require = __productCreateRequire(import.meta.url);" },
-    define: { 'process.env.NODE_PG_FORCE_NATIVE': 'undefined' },
+    define: { 'process.env.NODE_PG_FORCE_NATIVE': 'undefined',
+      'process.env.XUNJIE_BUNDLED_OCR': JSON.stringify(includeOcr ? '1' : '0'),
+      'process.env.XUNJIE_OCR_RELEASE_URL': sourceUrl === undefined ? 'undefined' : JSON.stringify(sourceUrl) },
     plugins: [{
       name: 'product-production-only',
       setup(plugin) {
@@ -344,7 +413,7 @@ export async function bundleApplication(app, { sourceRoot = root, entryPoints = 
       },
     }],
   });
-  assertProductionGraph(result.metafile, sourceRoot);
+  assertProductionGraph(result.metafile, sourceRoot, platform);
   return result;
 }
 
@@ -352,7 +421,7 @@ export async function buildApplication(app, platform = `${process.platform}-${pr
   const require = createRequire(join(root, 'packages/product-runtime/package.json'));
   const driver = JSON.parse(await readFile(require.resolve('pg/package.json'), 'utf8'));
   if (driver.version !== '8.16.3') throw new Error(`Expected pg 8.16.3; found ${driver.version}. Run npm ci first.`);
-  const result = await bundleApplication(app);
+  const result = await bundleApplication(app, { platform });
   for (const name of ['cli.js', 'daemon.js', 'product-runtime.js', 'pdf-engine-worker.js']) await assertNoWorkspacePath(join(app, name));
   const recordedMetafile = { ...result.metafile, outputs: Object.fromEntries(
     Object.entries(result.metafile.outputs).map(([path, details]) => [`app/${slash(relative(app, resolve(root, path)))}`, details]),
@@ -431,17 +500,19 @@ export async function packageProduct(options) {
   const out = resolve(options.out ?? join(root, `dist/product-${platform}${postgresVersion === catalog.postgres.version ? '' : `-pg${postgresVersion}`}`));
   // Never delete arbitrary output paths, another agent's package, or a previous candidate.
   if (await exists(out)) throw new Error(`Output already exists; choose a new --out: ${out}`);
+  const ocrComponent = platform === 'win32-x64' ? await verifyPublishedOcr() : undefined;
   await mkdir(dirname(out), { recursive: true });
   const staging = await mkdtemp(join(dirname(out), '.product-'));
   try {
     // Each package owns its web output; never reuse or empty the shared Vite directory.
     const web = join(staging, 'web');
+    const webEnv = { ...process.env, XUNJIE_PRODUCT_PLATFORM: platform };
     const webArgs = ['run', 'build:runtime', '--workspace', '@xunjie/web', '--', '--outDir', web];
     const command = await npmCommand(webArgs);
-    if (command) await run(...command);
+    if (command) await run(...command, { env: webEnv });
     else // Keep command text fixed and pass the absolute output path through a quoted env reference.
       await run(process.env.ComSpec || 'cmd.exe', ['/d', '/v:off', '/s', '/c', 'npm.cmd run build:runtime --workspace @xunjie/web -- --outDir "%XUNJIE_PRODUCT_WEB_OUT%"'], {
-        env: { ...process.env, XUNJIE_PRODUCT_WEB_OUT: web },
+        env: { ...webEnv, XUNJIE_PRODUCT_WEB_OUT: web },
       });
     if (!await exists(join(web, 'index.html'))) throw new Error('Runtime web build did not produce index.html.');
     await run(process.execPath, [join(root, 'scripts/build-personal-home.mjs'), join(staging, 'dist-home')]);
@@ -449,9 +520,16 @@ export async function packageProduct(options) {
     const specifications = [['node', catalog.node], ...(profile === 'full' ? [['postgres', postgres]] : [])];
     const archives = await Promise.all(specifications.map(async ([id, spec]) => ({ id, spec, asset: spec.platforms[platform], archive: await cachedArchive(cache, spec.platforms[platform]) })));
     const resources = [];
+    const postgresPython = new Map();
     for (const { id, spec, asset, archive } of archives) {
       const destination = join(staging, 'resources', id);
       await unpackArchive(archive, asset, destination);
+      // Some pinned PostgreSQL distributions already ship PL/Python. Match those exact vendor bytes at the final gate.
+      if (id === 'postgres') {
+        for (const file of await walk(destination)) {
+          if (pythonRuntime.test(file.name)) postgresPython.set('resources/postgres/' + file.name, await sha256(file.path));
+        }
+      }
       if (id === 'node') await selectNodeRuntime(destination, asset.executable);
       const tools = id === 'node' ? [asset.executable] : spec.requiredTools.map(name => `bin/${name}${platform === 'win32-x64' ? '.exe' : ''}`);
       const additions = [];
@@ -515,6 +593,7 @@ export async function packageProduct(options) {
       formatVersion: 1, status: 'unsigned-candidate', platform, profile, createdAt: new Date().toISOString(),
       os: catalog.platforms[platform].os, architecture: catalog.platforms[platform].architecture,
       signing: catalog.signing,
+      ...(ocrComponent ? { ocrComponent } : {}),
       prerequisites: catalog.platforms[platform].prerequisites,
       upstreamSignature: catalog.platforms[platform].upstreamSignature.replace(`PostgreSQL ${catalog.postgres.distributionVersion}`, `PostgreSQL ${postgres.distributionVersion}`),
       resources, application, entryHashes, resourceCatalogSha256: await sha256(catalogPath),
@@ -525,8 +604,12 @@ export async function packageProduct(options) {
         nativeProcessProbes: 'not-run', backupUpgradeProbes: 'not-run', cleanMachineAcceptance: 'cancelled-by-owner',
         productSigning: 'deferred-by-user', notarization: 'deferred-by-user', gatekeeper: 'not-run' },
     });
+    for (const [name, digest] of postgresPython) {
+      if (await sha256(join(staging, name)) !== digest) throw new Error('Bundled PostgreSQL interpreter changed: ' + name);
+    }
+    assertOcrFreeFiles((await walk(staging)).map(file => file.name), new Set(postgresPython.keys()));
     await chmod(staging, 0o755);
-    await rename(staging, out);
+    await moveStagedDirectory(staging, out);
     console.log(`Unsigned product candidate: ${out}`);
     return out;
   } finally { await rm(staging, { recursive: true, force: true }); }

@@ -67,6 +67,7 @@ export type ScopedPersonalMaterialReferenceSource = z.infer<typeof scopedPersona
 export const materialSearchScopeSchema = z.object({ courseMaterials: z.boolean().default(true),
   personalMaterialIds: z.array(z.uuid()).max(64).optional(),
   pdfReferenceIds: z.array(z.uuid()).max(16).optional(),
+  pdfDocumentIds: z.array(z.uuid()).max(64).optional(),
   skillAttachments: z.boolean().default(true) }).strict();
 export type MaterialSearchScope = z.infer<typeof materialSearchScopeSchema>;
 export const materialSearchInputSchema = z.object({ query: z.string().trim().min(1).max(200),
@@ -80,19 +81,37 @@ export const materialSourceRefSchema = z.object({ kind: z.enum(['course-material
   scope: materialScopeSchema.optional(),
   path: z.string().min(1).max(240).optional() }).strict();
 export type MaterialSourceRef = z.infer<typeof materialSourceRefSchema>;
+export const fixedPdfDocumentSchema = z.strictObject({ documentId: z.uuid(), sha256: digest });
+export type FixedPdfDocument = z.infer<typeof fixedPdfDocumentSchema>;
+export const pdfSearchGrantSchema = z.discriminatedUnion('kind', [
+  fixedPdfDocumentSchema.extend({ kind: z.literal('document') }),
+  fixedPdfDocumentSchema.extend({ kind: z.literal('reading'), readingId: z.uuid(),
+    pages: z.array(z.number().int().positive()).max(2).optional() }),
+  z.strictObject({ kind: z.literal('course'), releaseId: z.uuid(), materialId: z.uuid(), sha256: digest }),
+]);
+export type PdfSearchGrant = z.infer<typeof pdfSearchGrantSchema>;
+const count = z.number().int().nonnegative();
+export const pdfSearchCoverageSchema = z.strictObject({ totalPages: count.nullable(), searchedPages: count,
+  completedPages: count, pendingPages: count.nullable(), failedPages: count });
+export type PdfSearchCoverage = z.infer<typeof pdfSearchCoverageSchema>;
+export const indexedPdfResultSchema = z.strictObject({ searchablePageNumbers: z.array(z.number().int().positive()).max(2).optional(), coverage: pdfSearchCoverageSchema, searchedChars: count,
+  hits: z.array(z.strictObject({ page: z.number().int().positive(), origin: z.enum(['native', 'ocr']),
+    start: count, end: count, occurrences: z.number().int().positive(), excerpt: z.string().max(500) })).max(200) });
+export type IndexedPdfResult = z.infer<typeof indexedPdfResultSchema>;
+
 export const materialSearchMatchSchema = z.object({ source: materialSourceRefSchema,
   locator: z.object({ line: z.number().int().positive().optional(), page: z.number().int().positive().optional(),
     start: z.number().int().nonnegative().optional(), end: z.number().int().nonnegative().optional() }).strict(),
-  excerpt: z.string().max(2000), readMethod: z.enum(['stored-text', 'native-pdf-text', 'skill-text-attachment']) }).strict();
+  occurrences: z.number().int().positive().optional(), excerpt: z.string().max(2000), readMethod: z.enum(['stored-text', 'native-pdf-text', 'ocr-pdf-text', 'skill-text-attachment']) }).strict();
 export type MaterialSearchMatch = z.infer<typeof materialSearchMatchSchema>;
 export const materialSearchSourceStateSchema = z.object({ source: materialSourceRefSchema.optional(),
-  state: z.enum(['searched', 'no-hit', 'not-indexed', 'no-text', 'partial-failure', 'no-access', 'missing']),
-  detail: z.string().max(500).optional(), searchedChars: z.number().int().nonnegative().optional() }).strict();
+  state: z.enum(['searched', 'no-hit', 'not-indexed', 'no-text', 'partial', 'partial-failure', 'no-access', 'missing']),
+  pages: pdfSearchCoverageSchema.optional(), detail: z.string().max(500).optional(), searchedChars: z.number().int().nonnegative().optional() }).strict();
 export type MaterialSearchSourceState = z.infer<typeof materialSearchSourceStateSchema>;
 export const materialSearchResultSchema = z.object({ query: z.string(), scope: materialSearchScopeSchema,
   matches: z.array(materialSearchMatchSchema).max(PERSONAL_MATERIAL_LIMITS.searchMatches),
-  sources: z.array(materialSearchSourceStateSchema).max(200),
-  coverage: z.object({ sourceCount: z.number().int().nonnegative(), searchedSourceCount: z.number().int().nonnegative(),
+  sources: z.array(materialSearchSourceStateSchema).max(200), sourcesTruncated: z.boolean().optional(),
+  coverage: z.object({ pdfPages: pdfSearchCoverageSchema.optional(), sourceCount: z.number().int().nonnegative(), searchedSourceCount: z.number().int().nonnegative(),
     excludedSourceCount: z.number().int().nonnegative(), searchedChars: z.number().int().nonnegative(),
     kinds: z.array(z.enum(['course-material', 'personal-material', 'pdf', 'skill-attachment'])) }).strict(),
   truncated: z.boolean() }).strict();

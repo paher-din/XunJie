@@ -1,3 +1,4 @@
+import type { PdfIndexNotice } from './pdf-index.js';
 import { contentResourceId } from '../content-address.js';
 import { historicalCourse, replaceCourse, sameTask } from './course-upgrades.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -5,7 +6,7 @@ import { z } from 'zod';
 import { StorageError, type Migration, type OwnedStorage, type OwnedTransaction } from '@xunjie/storage';
 import { activitySchema, type LearningActivity } from '@xunjie/contracts/learning-data';
 import { spaceIdentitySchema, type SpaceIdentity } from '@xunjie/contracts/spaces';
-import type { CourseBindingPointer } from '@xunjie/contracts/courses';
+import { courseCatalogSchema, type CourseBindingPointer } from '@xunjie/contracts/courses';
 import { studyTransferSchema, type StudyTransfer, type StudyImportReceipt, type StudyExportReceipt } from '@xunjie/contracts/study-copies';
 import { resourceReferenceSchema, type ResourceReference } from '@xunjie/contracts/storage';
 import { teachingDependencyCallSchema } from '@xunjie/contracts/teaching-agent';
@@ -489,7 +490,7 @@ async function readDownload(storage: OwnedStorage, row: Row) {
   return { ...metadata, contentBase64: bytes.toString('base64') };
 }
 
-export function createStudyCopies(storage: OwnedStorage) {
+export function createStudyCopies(storage: OwnedStorage, pdfIndex?: { notice: PdfIndexNotice; wake(identity: SpaceIdentity): void }) {
   const db: Reader = { query: storage.read.bind(storage) };
   const localTarget = { ...storage.owner, version: 1 as const };
   async function assertWritable(value: SpaceIdentity) {
@@ -633,7 +634,9 @@ export function createStudyCopies(storage: OwnedStorage) {
         [key(i), t.digest, JSON.stringify(i), JSON.stringify(t.sourceOwner), JSON.stringify(storage.owner), JSON.stringify(manifest)]);
       return { digest: t.digest, activityIds: t.tables.activities!.map(a => String(a.id)) };
     });
-    return result.result as StudyImportReceipt;
+    const imported = result.result as StudyImportReceipt;
+    for (const activityId of imported.activityIds) pdfIndex?.notice(i, { kind: 'workspace', activityId });
+    return imported;
   }
   async function collectReleased(resourceIds: string[]) {
     // Never widen to an owner-wide sweep. A formal submission or backup pin can still retain a resource.
@@ -727,7 +730,9 @@ export function createStudyCopies(storage: OwnedStorage) {
       }
       return { digest, activityIds: activities.map(a => a.activityId) };
     });
-    return receipt.result as StudyImportReceipt;
+    const imported = receipt.result as StudyImportReceipt;
+    for (const activityId of imported.activityIds) pdfIndex?.notice(i, { kind: 'workspace', activityId });
+    return imported;
   }
   async function writeCache(i: SpaceIdentity, name: string, input: unknown, migrateInline = false) {
     const scopeKey = key(i), payload = downloadPayload(name, input);
@@ -762,6 +767,7 @@ export function createStudyCopies(storage: OwnedStorage) {
   async function cache(value: SpaceIdentity, cacheKey: string, input: unknown) {
     const i = identity(value), name = z.string().min(1).max(1000).parse(cacheKey);
     await writeCache(i, name, z.json().parse(input));
+    if (name.startsWith('releases/') && (!name.slice(9).includes('/') || name.includes('/materials/'))) pdfIndex?.wake(i);
   }
   async function cached<T = unknown>(value: SpaceIdentity, cacheKey: string): Promise<T | null> {
     const i = identity(value);
@@ -777,6 +783,12 @@ export function createStudyCopies(storage: OwnedStorage) {
       if (error instanceof StorageError && ['missing', 'corrupt', 'resource-gone'].includes(error.code)) return null;
       throw error;
     }
+  }
+  async function assertCachedReleaseAccess(value: SpaceIdentity, releaseId: string) {
+    const catalog = await cached(value, 'courses');
+    if (catalog && !courseCatalogSchema.parse(catalog).courses.some(course =>
+      course.tasks.some(task => task.readableHistory?.includes(releaseId) || task.releases.some(release => release.releaseId === releaseId))))
+      throw new StorageError('forbidden');
   }
   async function cachedOriginal(value: SpaceIdentity, digest: string, byteLength: number): Promise<string | null> {
     const i = identity(value), resourceId = contentResourceId(digest, byteLength);
@@ -803,6 +815,28 @@ export function createStudyCopies(storage: OwnedStorage) {
     const i = identity(value);
     return !!(await db.query(`SELECT 1 FROM study_copy_sources WHERE scope_key=$1 UNION ALL
       SELECT 1 FROM study_copy_imports WHERE scope_key=$1 LIMIT 1`, [key(i)])).rows.length;
+  }
+  /** Keep explicit online permission changes distinct from an offline school. Originals and fixed readings keep their existing lifecycle. */
+  async function observePdfAccess(value: SpaceIdentity, checked: string[], allowed: string[]) {
+    if (!pdfIndex || !checked.length) return;
+    const i = identity(value), visible = new Set(allowed);
+    const { rows } = await storage.read(`SELECT h.activity_id,d.cache_key FROM study_copy_sources h LEFT JOIN study_copy_cache d
+      ON d.scope_key=h.scope_key AND d.cache_key='pdf-index-denied/' || h.activity_id
+      WHERE h.scope_key=$1 AND h.activity_id=ANY($2::uuid[])`, [key(i), checked]);
+    for (const row of rows) {
+      const id = String(row.activity_id), route = 'pdf-index-denied/' + id;
+      if (visible.has(id) && row.cache_key) {
+        await uncache(i, route);
+        pdfIndex.notice(i, { kind: 'workspace', activityId: id });
+      } else if (!visible.has(id) && !row.cache_key) await cache(i, route, true);
+    }
+  }
+  async function legacyPdfMaterials(i: SpaceIdentity, releaseId: string) {
+    const prefix = 'releases/' + z.uuid().parse(releaseId) + '/materials/';
+    const { rows } = await storage.read(`SELECT DISTINCT split_part(cache_key,'/',4) AS material FROM study_copy_cache
+      WHERE scope_key=$1 AND starts_with(cache_key,$2)
+      AND ((resource_id IS NULL AND value ? 'contentBase64') OR cache_key LIKE '%/parts/%')`, [key(identity(i)), prefix]);
+    return new Set(rows.map(row => String(row.material)));
   }
   async function assertCourse(value: SpaceIdentity, pointer: CourseBindingPointer) {
     const i = identity(value);
@@ -834,7 +868,9 @@ export function createStudyCopies(storage: OwnedStorage) {
     }
     return true;
   }
-  return { exportScope, importScope, acknowledgeExport, assertWritable, cache, cached, cachedOriginal, uncache, hasIdentity, assertCourse, importActivities,
+  return {
+    exportScope, importScope, acknowledgeExport, assertWritable, cache, cached, cachedOriginal, uncache, hasIdentity, assertCourse, importActivities,
+    assertCachedReleaseAccess, legacyPdfMaterials, observePdfAccess,
     hasExecutionRequest, sourceActivity: (value: SpaceIdentity, activityId: string) => readSourceActivity(storage, value, activityId) };
 }
 

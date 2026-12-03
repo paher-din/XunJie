@@ -80,6 +80,10 @@
       "types": "./dist/learning-data/agent-sessions.d.ts",
       "import": "./dist/learning-data/agent-sessions.js"
     },
+    "./learning-data/pdf-index": {
+      "types": "./dist/learning-data/pdf-index.d.ts",
+      "import": "./dist/learning-data/pdf-index.js"
+    },
     "./learning-data/session-materials": {
       "types": "./dist/learning-data/session-materials.d.ts",
       "import": "./dist/learning-data/session-materials.js"

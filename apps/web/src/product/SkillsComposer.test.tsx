@@ -240,7 +240,7 @@ it('summarizes material search in student language and hides source internals', 
   await act(async () => { host.querySelector<HTMLButtonElement>('.teaching-tool-record > .agent-trace-trigger')!.click(); await settle() })
   expect(host.querySelector('.agent-trace-description')).toBeNull()
   expect(host.textContent).toContain('查找学习材料 · Python')
-  expect(host.textContent).toContain('检查了 1 份可用资料')
+  expect(host.textContent).toContain('在 1 份资料的已查范围内未找到「Python」。')
   expect(host.textContent).not.toContain('private-source-id')
   expect(host.textContent).not.toContain('searchedChars')
 })

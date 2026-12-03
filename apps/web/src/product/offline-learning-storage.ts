@@ -7,6 +7,7 @@ const contextSchema = z.object({
   clientNamespace: z.string().regex(/^[a-z0-9._-]+$/i),
   profile: z.string().min(1),
   readOnly: z.boolean().optional(),
+  deviceOcr: z.boolean().optional(),
   identities: z.array(z.object({ key: z.string().min(1), identity: spaceIdentitySchema }).strict()),
   account: z.object({
     key: z.string().min(1),

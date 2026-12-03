@@ -2,14 +2,15 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { dirname, join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { indexPage, readNativeLayer } from './index-page.js';
 import { emptyPage, LIMITS } from './protocol.js';
-import type { Inspection, PdfPage, Region } from './protocol.js';
+import type { IndexPage, Inspection, PdfPage, Region } from './protocol.js';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/types/src/display/api.js';
 
 // Only fixed stdin bytes and shipped resource paths enter PDF.js. No PDF URLs,
 // link traversal, document scripting, XFA, OCR, or network resource fetches.
 globalThis.fetch = async () => { throw new Error('PDF network access disabled.'); };
-const request = JSON.parse(process.argv[2] ?? '{}') as { mode: string; pages?: number[]; region?: Region | null };
+const request = JSON.parse(process.argv[2] ?? '{}') as { mode: string; pages?: number[]; region?: Region | null; page?: number; imagePath?: string };
 const require = createRequire(import.meta.url);
 const assets = dirname(require.resolve('pdfjs-dist/package.json'));
 // PDF.js requires directory URLs ending in '/', including on Windows.
@@ -49,26 +50,11 @@ async function render(document: PDFDocumentProxy, pageNumber: number, labels: st
     const area = region ?? { x: 0, y: 0, width: 1, height: 1 };
     const width = viewport.width * area.width, height = viewport.height * area.height;
     if (![width, height].every(value => Number.isFinite(value) && value > 0)) throw new Error('Invalid page dimensions.');
-    const content = await page.streamTextContent();
-    const reader = content.getReader();
-    let textBytes = 0;
-    const text: string[] = [];
-    try {
-      for (;;) {
-        const next = await reader.read();
-        if (next.done) break;
-        for (const item of next.value.items) {
-          if (!('str' in item)) continue;
-          const part = item.str + (item.hasEOL ? '\n' : ' ');
-          textBytes += Buffer.byteLength(part);
-          if (textBytes > LIMITS.text) {
-            await reader.cancel(); result.state = 'limit'; result.detail = 'Native page text exceeds 128 KiB; no complete text returned.'; return result;
-          }
-          text.push(part);
-        }
-      }
-    } finally { reader.releaseLock(); }
-    result.text = text.join('').trim();
+    const native = await readNativeLayer(page);
+    if (!native) {
+      result.state = 'limit'; result.detail = 'Native page text exceeds 128 KiB; no complete text returned.'; return result;
+    }
+    result.text = native.text;
     const { createCanvas } = await import('@napi-rs/canvas');
     for (const edge of [2048, 1536, 1024, 768, 512]) {
       const scale = edge / Math.max(width, height);
@@ -103,7 +89,7 @@ async function render(document: PDFDocumentProxy, pageNumber: number, labels: st
   return result;
 }
 
-async function main(): Promise<Inspection | PdfPage[]> {
+async function main(): Promise<Inspection | IndexPage | PdfPage[]> {
   const bytes = await readInput();
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const task = getDocument({ data: bytes, cMapUrl: assetUrl('cmaps'), cMapPacked: true,
@@ -118,6 +104,7 @@ async function main(): Promise<Inspection | PdfPage[]> {
       return { state: 'limit', pageCount: document.numPages, pageLabels: [], detail: 'PDF page labels exceed supported bounds.' };
     }
     if (request.mode === 'inspect') return { state: 'ready', pageCount: document.numPages, pageLabels: labels };
+    if (request.mode === 'index') return await indexPage(document, request.page!, request.imagePath);
     const results: PdfPage[] = [];
     for (const number of request.pages ?? []) {
       const pageResult = await render(document, number, labels, request.region ?? null);
