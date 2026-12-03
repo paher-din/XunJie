@@ -22,7 +22,8 @@ const budget = { maxSteps: 16, maxToolCalls: 64, maxInputTokens: 1_048_576, maxO
 const zeroUsage = { inputTokens: 0, outputTokens: 0, inputReserved: 0, outputReserved: 0 };
 const rules = { formatVersion: 1, system: 'audit', digest: 'a'.repeat(64), versions: [] };
 const runtimeFixture = connection => ({ formatVersion: 1, scenario: { id: 'audit', version: 1 },
-  model: { selectionVersion: 1, pinId: randomUUID(), connection, source: {} }, rules, createdAt: new Date().toISOString() });
+  model: { selectionVersion: 1, pinId: randomUUID(), connection: { enabled: true, hasCredential: true, adapterState: 'ready', ...connection }, source: {} },
+  rules, createdAt: new Date().toISOString() });
 const contextStore = (state = {}) => ({ sessionState: async () => state, setSessionState: async (_id, next) => { state = next },
   visibleInputs: async () => [], recentCompletedSteps: async () => [], toolCallsForTurn: async () => [],
   turnRuntime: async () => null });
