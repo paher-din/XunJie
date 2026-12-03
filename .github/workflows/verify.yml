@@ -98,13 +98,27 @@ jobs:
             packages/product-runtime/dist-home
           key: build-v1-${{ runner.os }}-${{ runner.arch }}-node24.21.0-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
           restore-keys: build-v1-${{ runner.os }}-${{ runner.arch }}-node24.21.0-${{ hashFiles('package-lock.json') }}-
-      - run: npm run verify -- --group prepare
+      - run: npm run verify -- --group build
       - run: node scripts/ci-build-artifact.mjs pack "$RUNNER_TEMP/build"
       - uses: actions/upload-artifact@v4
         with:
           name: build-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/build/
           retention-days: 7
+  static-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --include=dev --prefer-offline --no-audit --no-fund
+      # Typecheck, documentation links and browser contracts are independent of
+      # the build artifact, so they run beside prepare instead of extending it.
+      - run: npm run verify -- --group static
   tests:
     needs: prepare
     runs-on: ubuntu-24.04
@@ -113,14 +127,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { group: unit, shard: '1/4' }
-          - { group: unit, shard: '2/4' }
-          - { group: unit, shard: '3/4' }
-          - { group: unit, shard: '4/4' }
-          - { group: server, shard: '1/4' }
-          - { group: server, shard: '2/4' }
-          - { group: server, shard: '3/4' }
-          - { group: server, shard: '4/4' }
+          - { group: unit, shard: '1/5' }
+          - { group: unit, shard: '2/5' }
+          - { group: unit, shard: '3/5' }
+          - { group: unit, shard: '4/5' }
+          - { group: unit, shard: '5/5' }
+          - { group: server, shard: '1/5' }
+          - { group: server, shard: '2/5' }
+          - { group: server, shard: '3/5' }
+          - { group: server, shard: '4/5' }
+          - { group: server, shard: '5/5' }
           - { group: tools, shard: '1/4' }
           - { group: tools, shard: '2/4' }
           - { group: tools, shard: '3/4' }
@@ -145,7 +161,7 @@ jobs:
         run: |
           npm run verify -- --group "$TEST_GROUP" --shard "$TEST_SHARD"
       - name: Check legacy HDL node ledger
-        if: matrix.group == 'unit' && matrix.shard == '1/4'
+        if: matrix.group == 'unit' && matrix.shard == '1/5'
         run: |
           sudo install -d -m 0700 -o "$(id -un)" -g "$(id -gn)" /run/xunjie-dlc
           node --test apps/server/runner/alu-node.runtime.test.ts
