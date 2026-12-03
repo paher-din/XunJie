@@ -1522,10 +1522,9 @@ h3 {
   font-variant-numeric: tabular-nums;
 }
 .db-num {
-  display: inline-block;
-  /* 9→10、99→100 都保留三位数位置，后缀不会跟着进位移动。 */
-  min-inline-size: 3ch;
-  text-align: end;
+  /* 数字贴卡片内容左缘，与下方的进度条、脚注共用同一条左轴线；
+     不按三位数预留空位——个位数时会空出两格死区，把整行推得和别的元素错位。
+     9→10、99→100 时后缀右移一格，随位数变化，属于正常的数字更新。 */
   font-variant-numeric: tabular-nums;
 }
 .db-big small {
