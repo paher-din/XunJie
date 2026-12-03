@@ -17,6 +17,14 @@ export const learningPageSchema = z.object({ offset: z.number().int().min(0).max
   limit: z.number().int().min(1).max(50).default(20) }).strict();
 export const learningSearchSchema = learningPageSchema.extend({ query: z.string().trim().min(1).max(500),
   kinds: z.array(learningReferenceSchema.shape.kind).min(1).max(7).optional() }).strict();
+export const workspaceHistorySearchSchema = z.object({ query: z.string().trim().min(1).max(500),
+  limit: z.number().int().min(1).max(6).default(3) }).strict();
+export type WorkspaceHistorySearch = z.infer<typeof workspaceHistorySearchSchema>;
+export interface WorkspaceHistoryMatches {
+  status: 'ready' | 'indexing' | 'partial' | 'not-indexed' | 'model-not-configured' | 'model-unavailable';
+  items: { reference: LearningReference; activityId: string; title: string; messageId: string;
+    role: 'assistant' | 'user'; createdAt: string; offset: number; excerpt: string; score: number }[];
+}
 const learningReadRangeSchema = z.object({ offset: z.number().int().min(0).max(2000000).default(0),
   length: z.number().int().min(1).max(16000).default(4000) }).strict();
 export const learningReadSchema = z.object({ reference: learningReferenceSchema,

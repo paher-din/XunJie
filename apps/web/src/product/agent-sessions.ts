@@ -149,6 +149,10 @@ export class AgentSessionsClient {
     if (result.scenario !== 'workspace-assistant' || result.workspace?.activityId !== activityId || canonical(result.workspace.target) !== canonical(target)) throw fail('corrupt', '工作区会话不属于原活动。')
     return result
   }
+  async leaveWorkspace(sessionId: string) {
+    await fetch(this.endpoint(z.uuid().parse(sessionId) + '/leave'), { method: 'POST', credentials: 'same-origin',
+      redirect: 'error', keepalive: true, headers: this.headers(), body: '{}' })
+  }
   async update(value: UpdateAgentSession) { const input = updateAgentSessionSchema.parse(value), result = this.session(await this.request('update', input));
     if (result.sessionId !== input.sessionId) throw fail('corrupt', '会话更新回执不匹配。'); return result }
   async conversation(sessionId: string, after = 0) { const result = agentConversationSchema.parse(await this.request(`${sessionId}/conversation?after=${after}`));

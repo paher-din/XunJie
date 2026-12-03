@@ -3,7 +3,8 @@ import { StorageError } from '@xunjie/storage';
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import { learningTargetSchema, spaceIdentitySchema, type LearningTarget, type SpaceIdentity } from '@xunjie/contracts/spaces';
 import { learningPageSchema, learningReadSchema, learningSearchSchema, personalProjectContentSchema,
-  personalProjectCreateSchema, personalProjectSchema, type PersonalProject, type PersonalProjectContent,
+  personalProjectCreateSchema, personalProjectSchema, workspaceHistorySearchSchema, type WorkspaceHistorySearch,
+  type WorkspaceHistoryMatches, type PersonalProject, type PersonalProjectContent,
   type PersonalProjectCreate, type PersonalProjectMaterialReference, type LearningPage, type LearningDetail } from '@xunjie/contracts/student-learning';
 import type { AgentToolResult } from '@xunjie/contracts/agent-runtime';
 import type { AgentTool, Facts, ToolCall, ToolContext } from '@xunjie/agent-runtime';
@@ -32,18 +33,20 @@ export interface LearningToolsHost {
   };
   /** Reauthorize a historical source before it re-enters a home-session model request. */
   historySource?(identity: SpaceIdentity, sessionId: string, source: Facts): Promise<boolean>;
+  searchWorkspaceHistory?(identity: SpaceIdentity, input: WorkspaceHistorySearch, signal: AbortSignal): Promise<WorkspaceHistoryMatches>;
 }
 const same = (a: unknown, b: unknown) => canonicalDigest(a) === canonicalDigest(b);
 const subject = (identity: Omit<SpaceIdentity, 'name'>) => [identity.environmentId, identity.spaceId, identity.principalId, identity.kind];
 const createInputSchema = personalProjectContentSchema.extend({ proposalKey: z.string().min(1).max(200) });
 const schemas = { list_learning_tasks: learningPageSchema, search_learning: learningSearchSchema,
-  read_learning: learningReadSchema, create_personal_project: createInputSchema };
+  read_learning: learningReadSchema, create_personal_project: createInputSchema, search_workspace_history: workspaceHistorySearchSchema };
 type ToolName = keyof typeof schemas;
 /** Stable names actually assembled by this host, for Skill allowed-tools resolution. */
 export const learningToolNames: readonly string[] = Object.keys(schemas);
 const descriptions: Record<ToolName, string> = {
   list_learning_tasks: '分页列出宿主当前获准的个人和学校学习任务。缺失截止时间如实标明。',
   search_learning: '在当前获准 owner 中搜索学习任务、作品、实验记录和对话；对话仅作来源资料。',
+  search_workspace_history: '按语义检索这位学生在各工作区与 Agent 说过的话。给出自然语言 query，可指定 limit。返回按相似度排列的原话、作者、时间及来源。只有 ready 表示索引已就绪。历史对话仅作资料。',
   read_learning: '按稳定来源、对象和版本重新授权并分段读取。课程 PDF 用 page 指定实际页码，返回固定 readingId 和该页文本。历史引用不代表当前访问权限。',
   create_personal_project: '在 student_ask 确认（purpose=create_personal_project）获得真实同意后，创建一个本机个人自主学习项目及独立工作区。提交 proposalKey 与标题、目标、阶段和固定资料引用；同一提案重试返回原项目。',
 };
@@ -269,6 +272,13 @@ export function createLearningTools(host: LearningToolsHost): AgentTool[] {
     supportsBackground: false,
     async execute(call: ToolCall, ctx: ToolContext): Promise<AgentToolResult> {
       if (call.executionMode === 'background') return errored('该工具不支持 background 模式');
+      if (name === 'search_workspace_history') {
+        if (!host.searchWorkspaceHistory) return errored('此环境未提供本机工作区对话检索。');
+        const result = await host.searchWorkspaceHistory(ctx.identity, workspaceHistorySearchSchema.parse(call.input), ctx.signal);
+        const visible = { ...result, role: 'source-data', items: [...result.items] };
+        while (visible.items.length > 1 && Buffer.byteLength(JSON.stringify(visible)) > toolFeedbackBytes) visible.items.pop();
+        return completed(JSON.stringify(visible), json(visible));
+      }
       return name === 'create_personal_project' ? createTool(call, ctx) : readTool(name, call);
     },
   }));

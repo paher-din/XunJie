@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { ChatViewport, type CitationRecord } from '@xunjie/ui/chat'
 import { Button } from '@xunjie/ui/foundation'
@@ -23,6 +23,28 @@ export default function ActivityDiscussion({ activity, spaceKey, namespace, auth
   openArtifact: (id: string) => Promise<void>
 }) {
   const { agent, agentSessionError, retryAgentSession, viewActive = true } = useActivitySession()
+  const client = agent?.client, sessionId = agent?.sessionId
+  const visit = useRef<{ client: typeof client; sessionId: string } | null>(null)
+  useEffect(() => {
+    if (!open || !viewActive || !authorized || readOnly || !client || !sessionId) return
+    visit.current = { client, sessionId }
+    let left = false
+    const leave = () => {
+      if (!left) void client.leaveWorkspace(sessionId).catch(() => {})
+      left = true
+    }
+    const restore = () => { left = false }
+    window.addEventListener('pagehide', leave)
+    window.addEventListener('pageshow', restore)
+    return () => {
+      visit.current = null
+      window.removeEventListener('pagehide', leave)
+      window.removeEventListener('pageshow', restore)
+      queueMicrotask(() => {
+        if (visit.current?.client !== client || visit.current.sessionId !== sessionId) leave()
+      })
+    }
+  }, [open, viewActive, authorized, readOnly, client, sessionId])
   const pendingQuestion = agent?.conversation?.questions.find(question => question.state === 'pending')
   const closingQuestion = useClosingQuestion(pendingQuestion)
   const conversationActive = !!agent?.active

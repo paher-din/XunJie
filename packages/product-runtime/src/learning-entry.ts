@@ -55,6 +55,9 @@ import { createSessionMaterials } from '@xunjie/learning-space/learning-data/ses
 import { createPersonalProjects } from '@xunjie/learning-space/learning-data/personal-projects';
 import { createProjectMaterials } from '@xunjie/learning-space/learning-data/project-materials';
 import { createLearningQuery, learningObjectVersion, type LearningQuerySource, type LearningQuerySourceResult, type OwnerConversationRead, type OwnerConversation } from '@xunjie/learning-space/learning-data/learning-query';
+import { createWorkspaceHistoryIndex } from '@xunjie/learning-space/learning-data';
+import { createWorkspaceHistory, type HistoryWorkspace } from './workspace-history.js';
+import { workspaceHistoryModel } from './workspace-history-model.js';
 import { readFixedExperiment } from '@xunjie/learning-space/learning-data/execution-visibility';
 import { createProductAgent } from './product-agent.js';
 import { createLearningSpaceTaskOwner } from './workspace-agent-tasks.js';
@@ -579,16 +582,22 @@ export async function createProductLearningApplication(context: {
       return { requestId: operationId('personal-project-session:' + project.operationId), sessionId: project.workspaceSessionId,
         scenario: 'workspace-assistant' as const, workspace: { activityId, target }, title: project.content.title };
     }
-    async function conversationEntry(identity: SpaceIdentity, session: AgentSession): Promise<OwnerConversation> {
-      const port = await sessionRuntimeFor(session), conversation = await port.conversation(identity, session.sessionId);
+    async function conversationSnapshot(identity: SpaceIdentity, session: AgentSession) {
+      if (session.deleted || session.state !== 'ready') throw new StorageError('missing');
       const activity = session.workspace ? await workspaceOpen(identity, session.workspace.activityId) : undefined;
       const provenance = activity ? { activity: { activityId: activity.activityId, target: activity.target }, ...(activity.course ? { course: {
         courseId: activity.course.courseId, courseName: activity.course.courseName, taskId: activity.course.taskId, taskTitle: activity.course.taskTitle,
         releaseId: activity.course.releaseId, contentDigest: activity.course.contentDigest, helpPolicy: activity.course.helpPolicy,
       } } : {}) } : undefined;
+      const port = await sessionRuntimeFor(session), conversation = await port.conversation(identity, session.sessionId);
+      if (conversation.sessionId !== session.sessionId) throw new StorageError('identity-conflict');
+      const owner = { environmentId: session.owner.target.environmentId, serviceId: session.owner.target.serviceId, version: 1 as const };
+      return { conversation, activity, provenance, owner, version: learningObjectVersion({ conversation, provenance }) };
+    }
+    async function conversationEntry(identity: SpaceIdentity, session: AgentSession): Promise<OwnerConversation> {
+      const { conversation, provenance, owner, version } = await conversationSnapshot(identity, session);
       const text = conversation.messages.map(message => `${message.role}: ${message.text}`).join('\n');
-      return { objectId: session.sessionId, owner: { environmentId: session.owner.target.environmentId, serviceId: session.owner.target.serviceId, version: 1 },
-        version: learningObjectVersion({ conversation, provenance }), title: session.title ?? text.slice(0, 80), text,
+      return { objectId: session.sessionId, owner, version, title: session.title ?? text.slice(0, 80), text,
         ...(provenance ? { provenance } : {}) };
     }
     function conversationProvider(): OwnerConversationRead {
@@ -649,6 +658,44 @@ export async function createProductLearningApplication(context: {
       return (await data.storage.receipt(requestId, fingerprint))?.result === true;
     }
     const learningQuery = createLearningQuery({ sources: querySources, pdfReadingReceipt });
+    const historyScope = (session: AgentSession) => canonicalDigest([session.identity.environmentId,
+      session.identity.spaceId, session.identity.principalId, session.identity.kind, session.sessionId, session.workspace, session.owner]);
+    const workspaceHistory = environment.profile === 'local' && enabled.has('learning-data') && enabled.has('model-connection')
+      && data && directory && models ? createWorkspaceHistory(createWorkspaceHistoryIndex(data.storage), {
+        async model() {
+          const personal = await spaces.readPersonal();
+          return personal && workspaceHistoryModel(models, personal);
+        },
+        async catalog() {
+          const sources = await querySources();
+          let partial = sources.unavailable.some(item => item.kind === 'conversation');
+          const sessions: HistoryWorkspace[] = [];
+          for (const source of sources.sources) {
+            if (!source.ownerConversationRead) { partial = true; continue; }
+            try {
+              for (const session of await directory.list(source.identity)) {
+                if (session.scenario !== 'workspace-assistant' || !session.workspace || session.deleted || session.state !== 'ready'
+                  || !sameAgentSubject(session.identity, source.identity) || canonicalDigest(session.workspace.target) !== canonicalDigest(source.target)) continue;
+                const activity = await source.learning.open(source.identity, session.workspace.activityId);
+                if (activity.course?.helpPolicy.questions === 'disabled') continue;
+                sessions.push({ scope: historyScope(session), sourceId: source.sourceId, identity: source.identity, sessionId: session.sessionId });
+              }
+            } catch { partial = true; }
+          }
+          return { sessions, partial };
+        },
+        async read(workspace) {
+          const { identity, sessionId, sourceId } = workspace;
+          const session = await directory.read(identity, sessionId);
+          if (session.scenario !== 'workspace-assistant' || !session.workspace || historyScope(session) !== workspace.scope) return null;
+          const { conversation, activity, provenance, owner, version } = await conversationSnapshot(identity, session);
+          if (!activity || !provenance || activity.course?.helpPolicy.questions === 'disabled') return null;
+          const { name: _name, ...subject } = identity;
+          return { conversation, title: (session.title ?? activity.course?.taskTitle ?? activity.goal).slice(0, 200),
+            activityId: activity.activityId, reference: { sourceId, identity: subject, owner, kind: 'conversation',
+              objectId: sessionId, version, provenanceDigest: learningObjectVersion(provenance) } };
+        },
+      }) : undefined;
     async function readCoursePdfCitation(identity: SpaceIdentity, input: unknown) {
       const fixed = coursePdfCitationSourceSchema.parse(input);
       const source = identity.environmentId === environment.environmentId
@@ -980,6 +1027,10 @@ export async function createProductLearningApplication(context: {
             return false;
           };
           return { localPersonalIdentity: personal, localLearningTarget: { ...data.storage.owner, version: 1 }, query: learningQuery,
+            ...(workspaceHistory ? { async searchWorkspaceHistory(identity, input, signal) {
+              if (!sameAgentSubject(identity, personal)) throw new StorageError('forbidden');
+              return workspaceHistory.search(input, signal);
+            } } : {}),
             projects: personalProjects, questions: creationQuestions,
             workspaceSessions: {
               async ensure(identity, input) {
@@ -1165,6 +1216,7 @@ export async function createProductLearningApplication(context: {
     const translateSkillDescription = model && models ? createSkillDescriptionTranslator(model.storage, models) : undefined;
     const sessionHttp = directory && directoryApplication ? {
       authorizeTeacherCourse,
+      ...(workspaceHistory ? { workspaceHistoryExit: (session: AgentSession) => workspaceHistory.leave(historyScope(session)) } : {}),
       sessions: sessionAgent?.sessions ?? directoryApplication,
       async agent(identity: SpaceIdentity, id: string) {
         const session = await directory.read(identity, id);
@@ -1441,14 +1493,17 @@ export async function createProductLearningApplication(context: {
         },
       } : {}), lifecycle: {
       async pause() {
+        await workspaceHistory?.pause();
         if (standaloneAgent) await standaloneAgent.lifecycle.pause(); else sessionAgent?.closeDispatch();
         await lifecycle?.pause();
       },
       async resume() {
         await lifecycle?.resume();
+        workspaceHistory?.resume();
         if (standaloneAgent) await standaloneAgent.lifecycle.resume(); else await sessionAgent?.resume();
       },
       async close() {
+        await workspaceHistory?.pause();
         if (standaloneAgent) await standaloneAgent.lifecycle.close(); else await sessionAgent?.close();
         await lifecycle?.close();
       },
@@ -1470,6 +1525,7 @@ export async function createProductLearningApplication(context: {
           : models.deviceTasks.read(input.identity, input.binding, input.taskId);
       } } : {}),
       async poll(isOpen: () => boolean) {
+        if (isOpen()) workspaceHistory?.poll();
         if (independentExecution && isOpen()) await independentExecution.poll(isOpen);
         // The host poll drives the only task observer; there is no unattended bridge timer.
         if (sessionAgent && isOpen()) await sessionAgent.observe();
