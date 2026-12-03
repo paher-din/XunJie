@@ -5,10 +5,10 @@ import {
   ActionBar, AgentEmptyState, AgentMessage, AttachmentTile, BackToBottom, Block, Chars,
   ChatComposerDock, ChatError, ChatViewport, CodeBlock, ConceptBlock, ConceptCard, FailureCard,
   GenCard, GenFailCard, GenLiveCard, Inline, ListBlock, Markdown, MessageCitations, MessageRail, MessageTaskCard,
-  PromptInput, PromptModelPicker, QueueNotice, QuizCard, StepsBlock, StopLine, TableBlock, TaskPicker,
+  PromptInput, PromptModelPicker, QueueNotice, QuizCard, SendFlight, captureSendFlightSource, StepsBlock, StopLine, TableBlock, TaskPicker,
   ThinkingSettled, ThinkTail, TurnAriaStatus, UserMessage, WaitTail, Waveform,
   type ChatMessageData, type ConceptCardData, type GenCardData, type GenHostFactory,
-  type PromptAttachment, type TileRect, type TurnPhase,
+  type PromptAttachment, type SendFlightSource, type TileRect, type TurnPhase,
 } from '@xunjie/ui/chat'
 import { Button, ContextRing } from '@xunjie/ui/foundation'
 import type { CatalogEntry } from '../types'
@@ -116,6 +116,54 @@ function InputDemo({ mode = 'ready', embedded = false, value: controlled, onValu
     <output aria-live="polite">{notice || '全部数据仅保存在本页内存中。'}</output>
     {(blocked || error) && <Button type="button" variant="outline" onClick={() => { setBlocked(false); setError(false) }}>恢复示例输入</Button>}</>
   return embedded ? <div>{content}</div> : <Frame><div style={{ paddingTop: 180 }}>{content}</div></Frame>
+}
+function SendFlightDemo({ attachments: withAttachments = false }: { attachments?: boolean }) {
+  const root = useRef<HTMLDivElement>(null)
+  const initialText = withAttachments ? '请把这两份作业和示意图一起收进这一条消息。' : '这条消息会从输入框连续接到消息面板里。'
+  const initialAttachments: PromptAttachment[] = withAttachments ? [
+    { id: 'send-image', name: '示意图.svg', kind: 'image', src: squareImage, size: 512 },
+    { id: 'send-pdf', name: '11 寄存器、计数器-作业.pdf', kind: 'document', size: 1024 },
+    { id: 'send-doc', name: '设计说明.docx', kind: 'document', size: 1024 },
+  ] : []
+  const [text, setText] = useState(initialText)
+  const [attachments, setAttachments] = useState<PromptAttachment[]>(initialAttachments)
+  const [sent, setSent] = useState<{ id: string; text: string; images: { name: string; dataUrl: string }[]; files: string[] } | null>(null)
+  const [sending, setSending] = useState(false)
+  const [flight, setFlight] = useState<{ id: string; source: SendFlightSource } | null>(null)
+  const nextId = useRef(0)
+  const models = [{ id: 'sample-one', name: '示例模型一', note: '纯内存选项', icon: 'model' as const }]
+  const reset = () => {
+    setText(initialText); setAttachments(initialAttachments); setSent(null); setSending(false); setFlight(null)
+  }
+  const send = () => {
+    const source = captureSendFlightSource(root.current, new Map(attachments.map(item =>
+      [item.id, item.kind === 'image' ? 'image' as const : 'file' as const])))
+    if (!source) return
+    const id = 'send-flight-' + (++nextId.current)
+    setSent({ id, text, images: attachments.filter(item => item.kind === 'image').map(item =>
+      ({ name: item.name, dataUrl: item.src ?? squareImage })), files: attachments.filter(item => item.kind !== 'image').map(item => item.name) })
+    setText(''); setAttachments([]); setSending(true); setFlight({ id, source })
+  }
+  return <Frame><div ref={root} className="send-flight-demo" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div className="chat-wrap" style={{ height: 300, overflowY: 'auto', border: '1px solid var(--line)', borderRadius: 12, background: 'var(--paper)' }}>
+      <div className="chat-inner" style={{ padding: '10px 24px' }}>
+        {sent ? <UserMessage text={sent.text} at="2026-12-03T10:30:00+08:00" sendId={flight?.id ?? sent.id}
+          sendFlight={!!flight} sendState={sending ? 'sending' : 'sent'} images={sent.images} attachmentNames={sent.files} /> : null}
+      </div>
+    </div>
+    <PromptInput value={text} onChange={setText} onSend={send} canSend={!sending && (!!text.trim() || attachments.length > 0)}
+      submitting={sending} sending={sending} attachments={attachments}
+      onAddFiles={files => setAttachments(previous => [...previous, ...files.map(file => ({ id: `selected-${++nextId.current}`,
+        name: file.name, size: file.size, kind: file.type.startsWith('image/') ? 'image' as const : 'document' as const,
+        ...(file.type.startsWith('image/') ? { src: squareImage } : {}) }))])}
+      onRemoveAttachment={id => setAttachments(previous => previous.filter(item => item.id !== id))}
+      attachmentTitle="添加本地示例附件（不会上传）"
+      model={models[0]} models={models} onModelChange={() => {}} effort="高" efforts={['低', '高']} onEffortChange={() => {}} />
+    <div className="demo-row"><Button type="button" variant="outline" onClick={send} disabled={sending || (!text.trim() && !attachments.length)}>播放发送</Button>
+      <Button type="button" variant="outline" onClick={reset}>重置示例</Button></div>
+    <output aria-live="polite">{sending ? '示例：发送接力进行中' : sent ? '示例：消息已落位' : '示例：点击发送，观察输入内容如何接到消息面板。'}</output>
+    {flight && <SendFlight source={flight.source} targetId={flight.id} onDone={() => { setFlight(null); setSending(false) }} />}
+  </div></Frame>
 }
 function DockDemo({ away = false, queued = false }: { away?: boolean; queued?: boolean }) {
   const anchorRef = useRef<HTMLDivElement>(null), [atBottom, setAtBottom] = useState(!away), [draft, setDraft] = useState(''), [pending, setPending] = useState(queued)
@@ -374,6 +422,10 @@ export const chatEntries: CatalogEntry[] = [
   { id: 'message-task-card', name: 'MessageTaskCard', description: '对话中的任务事实与打开回调。', importPath, source: 'packages/ui/src/chat/MessageTaskCard.tsx', exampleSource, props: ['status/course/title/metadata/progress/onOpen/actionLabel'], dependencies: ['StatusChip', 'ProgressBar', 'Button'], states: [
     { id: 'progress', name: '明确示例进度', component: () => <TaskDemo /> }, { id: 'unknown', name: '完成状态未知', component: () => <TaskDemo unknown /> },
     { id: 'published', name: '教师查询的发布任务', component: () => <TaskDemo published /> },
+  ] },
+  { id: 'send-flight', name: 'SendFlight', description: '发送时把正文、图片与文件从输入框连续接到消息面板；覆盖无附件和多附件。', importPath, source: 'packages/ui/src/chat/SendFlight.tsx', exampleSource, props: ['source/targetId/onDone/duration'], dependencies: ['PromptInput', 'UserMessage', 'createPortal'], states: [
+    { id: 'text', name: '无附件发送', component: () => <SendFlightDemo />, height: 640 },
+    { id: 'attachments', name: '图片与多文件', component: () => <SendFlightDemo attachments />, height: 720 },
   ] },
   { id: 'prompt-input', name: 'PromptInput', description: '真实受控输入、附件与模型／强度菜单，选择文件也不会上传。', importPath, source: 'packages/ui/src/chat/PromptInput.tsx', exampleSource, props: ['value/onChange/onSend/canSend/submitting/busy', 'attachments/onAddFiles/onRemoveAttachment', 'model/models/effort/efforts/选择回调/status'], dependencies: ['AttachmentTile', 'ContextRing', 'ResizeObserver'], states: [
     { id: 'ready', name: '输入／菜单／发送', component: () => <InputDemo />, height: 680 }, { id: 'attachments', name: '附件／移除／文件选择', component: () => <InputDemo mode="attachments" />, height: 700 },

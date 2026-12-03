@@ -17,6 +17,10 @@ export interface PromptInputProps<Effort extends string = string> {
   canSend: boolean
   pasteImages?: boolean
   submitting?: boolean
+  /** 请求已提交、正在等待服务器确认；与 busy（已有生成可停止）不同。 */
+  sending?: boolean
+  /** 发送接力期间只保留输入区占位，避免空输入框的大底板在飞行下方抢视线。 */
+  flight?: boolean
   busy?: boolean
   onStop?: () => void
   onResume?: () => void
@@ -58,7 +62,7 @@ export interface PromptInputProps<Effort extends string = string> {
 
 /** 完整受控输入 UI；不读取模型 store，不上传、读取文件或写入持久状态。 */
 export function PromptInput<Effort extends string = string>({ value, onChange, onSend, canSend, pasteImages = false,
-  submitting = false, busy = false, onStop, onResume, resumeLabel = '继续生成', actionDisabled = false,
+  submitting = false, sending = false, flight = false, busy = false, onStop, onResume, resumeLabel = '继续生成', actionDisabled = false,
   autoFocus, inputRef, textareaProps, sendLabel = '发送消息', additions, contextItems, onSelectionChange,
   attachments, showAttachments = true, onAddFiles, onRemoveAttachment,
   accept, attachmentTitle, model, models, onModelChange, onModelSettings, modelDisabled, effort, efforts,
@@ -582,6 +586,9 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   return (
     <form
       className={dragging ? 'prompt-input dragging' : 'prompt-input'}
+      data-sending={sending || undefined}
+      data-flight={flight || undefined}
+      aria-busy={sending || undefined}
       onKeyDown={handleFormKeyDown}
       onBlur={event => {
         // 键盘反向 Tab 离开面板时也收起；指针点在面板空白处（relatedTarget 为空）不算离开。
@@ -808,8 +815,10 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
             <button type="button" className="prompt-send" aria-label={resumeLabel} title={resumeLabel}
               disabled={actionDisabled} onClick={onResume}><Icon name="play" size={18} /></button>
           ) : (
-            <button type="submit" className="prompt-send" aria-label={sendLabel} title={sendLabel} disabled={!readyToSend}>
-              <Icon name="arrow-up" size={20} />
+            <button type="submit" className="prompt-send" data-sending={sending || undefined}
+              aria-label={sending ? '正在发送' : sendLabel} title={sending ? '正在发送' : sendLabel}
+              disabled={!readyToSend}>
+              <Icon name="arrow-up" size={20} className="prompt-send-arrow" />
             </button>
           )}
         </div>

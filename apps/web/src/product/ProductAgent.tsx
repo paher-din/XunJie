@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type UIEvent } from 'react'
-import { AgentEmptyState, ChatViewport, Markdown } from '@xunjie/ui/chat'
+import { AgentEmptyState, ChatViewport, Markdown, SendFlight, captureSendFlightSource, type SendFlightSource, type UserMessageSendState } from '@xunjie/ui/chat'
 import { Button } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
 import { teacherCourseChatInputContextSchema, teacherAttachmentSchema, teacherSkillSelections } from '@xunjie/contracts/teacher-agent'
@@ -22,7 +22,7 @@ import { readSessionMaterial, type SessionMaterialUpload } from './session-mater
 import { useSessionAttachments } from './useSessionAttachments'
 import { clearStoredComposerDraft, migrateComposerDraft, useSessionDraft, type TeacherDraftTarget } from './session-drafts'
 import { IMAGE_MODEL_HINT } from '../reliable-workspace/agent-images'
-import { ProductPromptInput, ProductComposerDock } from './ProductPromptInput'
+import { ProductPromptInput, ProductComposerDock, type PromptFiles } from './ProductPromptInput'
 import { sessionComposerActions } from './session-composer'
 import { useSessionDraftSkills, sessionSkillResetKey, consumeSessionSkillSelection } from './session-draft-skills'
 import { sessionSkillStateSchema } from '@xunjie/contracts/agent-skills'
@@ -45,7 +45,7 @@ export interface CourseCitationLocation {
 
 export type CourseCitationDocument = { name: string; text: string } | { name: string; pdf: Blob; page: number }
 type MessageAttachments = { attachmentNames: string[]; imageReferences: ModelMessageImage[] }
-export type AcceptedFirstMessage = { scope: string; sessionId: string; inputId: string; text: string; title: string | null } & MessageAttachments
+export type AcceptedFirstMessage = { scope: string; sessionId: string; inputId: string; requestId: string; text: string; title: string | null } & MessageAttachments
 
 function messageAttachments({ context, sessionId }: Pick<AgentInput, 'context' | 'sessionId'>): MessageAttachments {
   return {
@@ -78,7 +78,9 @@ export interface TeacherAgentSeed {
   target?: TeacherDraftTarget
 }
 
-type PostedMessage = Pick<AgentInput, 'sessionId' | 'requestId' | 'text' | 'context'> & { at: string; first: boolean; inputId?: string }
+type PostedMessage = Pick<AgentInput, 'sessionId' | 'requestId' | 'text' | 'context'> & { at: string; first: boolean; inputId?: string; state?: UserMessageSendState }
+type SendFlightState = { requestId: string; source: SendFlightSource }
+type SendFlightDraft = { text: string; files: PromptFiles }
 
 export function ProductAgent({ identity, spaceKey, namespace, sessionId, session: directorySession, acceptedFirstMessage, onSession, onWorkspace, onWorkspaceCreated,
   onSettings, selection, readOnly, viewActive = true, onOpenCourseMaterial, teacher, directoryPending, directoryError, onRetryDirectory, onNewConversation, scrollMemory }: {
@@ -186,7 +188,12 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   // 教师课程页签回来时恢复上次阅读位置；换课程没有记忆，落到底部。只在这段会话第一次真正上屏时做一次。
   const presentedSession = useRef<string | null>(null)
   const settleTimers = useRef<number[]>([])
-  useEffect(() => () => { for (const timer of settleTimers.current) window.clearTimeout(timer) }, [])
+  const sendStateTimers = useRef(new Map<string, number>())
+  useEffect(() => () => {
+    for (const timer of settleTimers.current) window.clearTimeout(timer)
+    for (const timer of sendStateTimers.current.values()) window.clearTimeout(timer)
+    sendStateTimers.current.clear()
+  }, [])
   const controls = sessionComposerActions(controller, !writable)
   const pendingQuestion = controller.conversation?.questions.find(question => question.state === 'pending')
   const closingQuestion = useClosingQuestion(pendingQuestion)
@@ -209,11 +216,80 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     ...controller.conversation?.messages.map(message => message.inputId) ?? [],
     ...controller.conversation?.inputs.filter(input => input.state === 'deferred').map(input => input.inputId) ?? [],
   ]), [controller.conversation?.messages, controller.conversation?.inputs])
+  const [sendFlight, setSendFlight] = useState<SendFlightState | null>(null)
+  const [sendFlightInputId, setSendFlightInputId] = useState<string>()
+  const [sendFlightDraft, setSendFlightDraft] = useState<SendFlightDraft>()
+  const sendFlightRef = useRef<SendFlightState | null>(null)
+  const deferredSettles = useRef(new Map<string, string>())
+  const holdSentState = (requestId: string) => {
+    const previous = sendStateTimers.current.get(requestId)
+    if (previous !== undefined) window.clearTimeout(previous)
+    const timer = window.setTimeout(() => {
+      setPosted(items => items.map(item => item.requestId === requestId && item.state === 'sent'
+        ? { ...item, state: undefined } : item))
+      sendStateTimers.current.delete(requestId)
+    }, 1200)
+    sendStateTimers.current.set(requestId, timer)
+  }
   const showPosted = ({ sessionId, requestId, text, context }: Pick<AgentInput, 'sessionId' | 'requestId' | 'text' | 'context'>, first = false) =>
-    setPosted(items => [...items, { sessionId, requestId, text, context, at: new Date().toISOString(), first }])
-  const settlePosted = (requestId: string, inputId?: string) => setPosted(items => inputId
-    ? items.map(item => item.requestId === requestId ? { ...item, inputId } : item)
-    : items.filter(item => item.requestId !== requestId))
+    setPosted(items => [...items, { sessionId, requestId, text, context, at: new Date().toISOString(), first, state: 'sending' }])
+  const settlePostedNow = (requestId: string, inputId?: string) => {
+    if (!inputId) {
+      const timer = sendStateTimers.current.get(requestId)
+      if (timer !== undefined) window.clearTimeout(timer)
+      sendStateTimers.current.delete(requestId)
+      setPosted(items => items.filter(item => item.requestId !== requestId))
+      return
+    }
+    setPosted(items => items.map(item => item.requestId === requestId
+      ? { ...item, inputId, state: 'sent' } : item))
+    holdSentState(requestId)
+  }
+  const settlePosted = (requestId: string, inputId?: string) => {
+    if (inputId && sendFlightRef.current?.requestId === requestId) {
+      deferredSettles.current.set(requestId, inputId)
+      setSendFlightInputId(inputId)
+      return
+    }
+    settlePostedNow(requestId, inputId)
+  }
+  const startSendFlight = (flight: SendFlightState) => {
+    sendFlightRef.current = flight
+    setSendFlight(flight)
+    setSendFlightInputId(undefined)
+  }
+  const clearSendFlight = (requestId: string) => {
+    if (sendFlightRef.current?.requestId !== requestId) return
+    sendFlightRef.current = null
+    deferredSettles.current.delete(requestId)
+    setSendFlight(null)
+    setSendFlightInputId(undefined)
+    setSendFlightDraft(undefined)
+  }
+  const resetSendFlight = () => {
+    sendFlightRef.current = null
+    deferredSettles.current.clear()
+    setSendFlight(null)
+    setSendFlightInputId(undefined)
+    setSendFlightDraft(undefined)
+  }
+  const finishSendFlight = (requestId: string) => {
+    if (sendFlightRef.current?.requestId !== requestId) return
+    const inputId = deferredSettles.current.get(requestId)
+    deferredSettles.current.delete(requestId)
+    sendFlightRef.current = null
+    setSendFlight(null)
+    setSendFlightInputId(undefined)
+    setSendFlightDraft(undefined)
+    if (inputId) settlePostedNow(requestId, inputId)
+  }
+  const unconfirmPosted = (requestId: string) => {
+    const timer = sendStateTimers.current.get(requestId)
+    if (timer !== undefined) window.clearTimeout(timer)
+    sendStateTimers.current.delete(requestId)
+    setPosted(items => items.map(item => item.requestId === requestId
+      ? { ...item, state: 'unconfirmed' } : item))
+  }
   const [experiment, setExperiment] = useState<ExperimentReference | null>(null)
   const experimentKey = 'xj.agent-experiment.' + namespace
   const loadedExperiment = useRef('')
@@ -235,6 +311,8 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     setReading(null); setCourseReading(null)
     setMetadata(null); setBusy(false); setSending(false); setError('')
     setPending(sessionId ? null : outbox.start()); setCompletedFirstMessage(undefined)
+    // 首条消息被接受时 sessionId 会在接力途中从 undefined 变成真实会话；
+    // 这里不能顺手清空接力，否则目标消息刚落位就被旧 effect 抹掉。接力有自己的完成/失败清理。
     setPosted(items => items.filter(item => item.sessionId === sessionId))
     if (!teacher) backToBottom()
     if (sessionId && directorySession?.sessionId !== sessionId) {
@@ -243,8 +321,9 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     return () => { live = false }
   }, [draftKey, client, sessionId, directorySession?.sessionId])
   useEffect(() => {
-    if (posted.some(item => item.inputId && alreadyPresented.has(item.inputId)))
-      setPosted(items => items.filter(item => !item.inputId || !alreadyPresented.has(item.inputId)))
+    const flight = sendFlightRef.current?.requestId
+    if (posted.some(item => item.inputId && alreadyPresented.has(item.inputId) && item.requestId !== flight))
+      setPosted(items => items.filter(item => !item.inputId || !alreadyPresented.has(item.inputId) || item.requestId === flight))
   }, [alreadyPresented, posted])
   useEffect(() => {
     if (teacher || !composer.ready || loadedExperiment.current === viewKey) return
@@ -296,11 +375,13 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
           await composer.clearIfMatches(original.input.text)
       })
       settlePosted(original.input.requestId, value.receipt.inputId)
+      // 排队输入不会在消息面板生成气泡，飞行层不能停在没有落点的位置。
+      if (value.receipt.state === 'deferred') clearSendFlight(original.input.requestId)
       if (alive.current && route.current === viewKey) setPending(null)
       if (experiment) { sessionStorage.removeItem(experimentKey); setExperiment(null) }
       if (alive.current && route.current === viewKey && !sessionId) {
         const message = { scope: client.scope, sessionId: value.session.sessionId, inputId: value.receipt.inputId,
-          text: original.input.text, title: value.session.title, ...messageAttachments(original.input) }
+          requestId: original.input.requestId, text: original.input.text, title: value.session.title, ...messageAttachments(original.input) }
         setCompletedFirstMessage(message)
         setPending(null)
         if (Array.isArray(original.input.context.skills) && original.input.context.skills.length) {
@@ -322,6 +403,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         await retained
       }
     } catch (cause) {
+      clearSendFlight(original.input.requestId)
       settlePosted(original.input.requestId)
       if (cause instanceof AgentSessionRequestError && cause.rejected) {
         outbox.discardStart(original.input.requestId)
@@ -340,6 +422,8 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     if (!canSend || attaching.current || submission.current === viewKey) return
     submission.current = viewKey
     setError(''); setSending(true)
+    const flightSource = captureSendFlightSource(layoutRef.current, new Map(attachments.files.items.map(item =>
+      [item.id, item.attachmentKind === 'image' || item.src ? 'image' as const : 'file' as const])))
     const selectedSkills = [...skills.selected]
     let requestId: string | undefined
     if (selectedSkills.length) skills.consumeVisible?.()
@@ -359,9 +443,15 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
           executionRef: experiment.executionRef, inputDigest: experiment.inputDigest, label: experiment.label,
           source: experiment.source }] } : {}) }
       const inputContext = JSON.parse(JSON.stringify(context)) as AgentInput['context']
-      if (!sessionId) { const value = outbox.begin(text, inputContext); setPending(value); await completeStart() }
-      else {
+      if (!sessionId) {
+        const value = outbox.begin(text, inputContext)
+        requestId = value.input.requestId
+        setPending(value)
+        if (flightSource) { setSendFlightDraft({ text, files: attachments.files }); startSendFlight({ requestId, source: flightSource }) } else resetSendFlight()
+        await completeStart()
+      } else {
         requestId = crypto.randomUUID()
+        if (flightSource) { setSendFlightDraft({ text, files: attachments.files }); startSendFlight({ requestId, source: flightSource }) } else resetSendFlight()
         showPosted({ requestId, sessionId, text, context: inputContext })
         if (!teacher) {
           // Student skill selection has a separate receipt. Keep that selection and the draft recoverable until submission.
@@ -377,6 +467,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         }
         const receipt = agentInputReceiptSchema.parse(await controller.send(text, inputContext, requestId, interaction.mode))
         if (receipt.requestId !== requestId) settlePosted(requestId)
+        if (receipt.state === 'deferred') clearSendFlight(requestId)
         if (alive.current && route.current === viewKey && experiment) { sessionStorage.removeItem(experimentKey); setExperiment(null) }
         if (selectedSkills.length) {
           if (!teacher) consumeSessionSkillSelection({ identity, spaceKey, namespace, currentSessionId: sessionId, nextSessionId: sessionId,
@@ -386,7 +477,10 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       }
     } catch (cause) {
       const retrying = sessionId ? outbox.pending(sessionId) : []
-      if (requestId && !retrying.some(input => input.requestId === requestId)) settlePosted(requestId)
+      if (requestId && !retrying.some(input => input.requestId === requestId)) {
+        clearSendFlight(requestId)
+        settlePosted(requestId)
+      } else if (requestId) unconfirmPosted(requestId)
       if (alive.current && route.current === viewKey) {
         skills.restoreVisible?.()
         setError(retrying.length ? '发送结果尚未确认，已保留正文、附件和原请求。' : sessionError(cause))
@@ -503,11 +597,15 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   }
   const pendingSends = sessionId ? outbox.pending(sessionId) : []
   const waitingForReceipt = !!pending || pendingSends.length > 0
-  const hideComposerDraft = sending || waitingForReceipt
-  const canSend = composer.ready && !!text.trim() && !busy && !waitingForReceipt && writable && canUseModel
+  // 发送接力期间按钮和草稿仍属于同一次提交：网络回执可能先到，视觉上不能提前解锁。
+  const sendInFlight = !!sendFlight
+  const hideComposerDraft = sending || sendInFlight || waitingForReceipt
+  const canSend = composer.ready && !!text.trim() && !busy && !sendInFlight && !waitingForReceipt && writable && canUseModel
     && !picker.blocked && !needsImageModel && !uploadsPending
-  const files = hideComposerDraft ? { ...attachments.files, items: [] } : attachments.files
-  const visibleText = hideComposerDraft ? '' : text
+  // 接力期间保留输入区的完整占位，只把内容视觉隐藏；否则输入框收起会把目标消息在飞行途中整体推走。
+  const holdFlightDraft = sendInFlight && !!sendFlightDraft
+  const files = holdFlightDraft ? { ...sendFlightDraft.files, busy: false } : hideComposerDraft ? { ...attachments.files, items: [] } : attachments.files
+  const visibleText = holdFlightDraft ? sendFlightDraft.text : hideComposerDraft ? '' : text
   const hasDraft = !!visibleText.trim() || files.items.length > 0
   const starting = sessionId ? null : pending
   const accepted = sessionId
@@ -515,17 +613,21 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     : completedFirstMessage
   const projected = accepted && (controller.conversation?.messages.some(message => message.inputId === accepted.inputId && message.role === 'user')
     || controller.conversation?.inputs.some(input => input.inputId === accepted.inputId && input.state === 'removed'))
-  const firstMessage = starting ? { id: starting.input.requestId, text: starting.input.text, title: starting.create.title,
-    ...messageAttachments(starting.input) }
-    : accepted && !projected ? { ...accepted, id: accepted.inputId } : null
+  const firstMessage = starting ? { id: starting.input.requestId, requestId: starting.input.requestId, text: starting.input.text,
+    title: starting.create.title, ...messageAttachments(starting.input) }
+    // 首条消息落到会话投影后，真实消息会暂时隐藏；接力结束前保留同一个首条气泡作为落点。
+    : accepted && (!projected || sendFlight?.requestId === accepted.requestId) ? { ...accepted, id: accepted.requestId } : null
   const pendingMessages = [
     ...(firstMessage ? [<ConversationUserMessage key={firstMessage.id} scope={client.scope} text={firstMessage.text}
+      sendId={firstMessage.requestId} sendFlight={sendFlight?.requestId === firstMessage.requestId}
+      sendState={sendFlight?.requestId === firstMessage.requestId ? 'sending' : undefined}
       attachmentNames={firstMessage.attachmentNames} imageReferences={firstMessage.imageReferences} busy />] : []),
     ...[...pendingSends.filter(input => !posted.some(item => item.requestId === input.requestId))
-      .map(input => ({ ...input, at: undefined, first: false, inputId: undefined })), ...posted]
+      .map(input => ({ ...input, at: undefined, first: false, inputId: undefined, state: undefined })), ...posted]
       .filter(item => item.sessionId === sessionId && !item.first
-      && (!item.inputId || !alreadyPresented.has(item.inputId))).map(item =>
-      <ConversationUserMessage key={item.requestId} scope={client.scope} text={item.text} at={item.at} {...messageAttachments(item)} busy />),
+      && (sendFlight?.requestId === item.requestId || !item.inputId || !alreadyPresented.has(item.inputId))).map(item =>
+      <ConversationUserMessage key={item.requestId} scope={client.scope} text={item.text} at={item.at} {...messageAttachments(item)}
+        sendId={item.requestId} sendFlight={sendFlight?.requestId === item.requestId} sendState={item.state} busy />),
   ]
   // 排队消息只占输入框上方一条提示：正文首行给出是哪条，条数说明还有多少在等。
   const queuedInputs = controller.conversation?.inputs.filter(input => input.state === 'deferred') ?? []
@@ -581,7 +683,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
               readPage={(input, signal) => readTeacherTaskPage(client.subject, teacher.courseId, input, signal)}
               readTask={(task, signal) => readTeacherTask(client.subject, teacher.courseId, task, signal)}
               onExpand={pauseFollowing} />) : undefined}
-          pendingMessages={pendingMessages.length ? pendingMessages : undefined} />
+          pendingMessages={pendingMessages.length ? pendingMessages : undefined} sendFlightInputId={sendFlightInputId} />
       </SkeletonSwap>
       {courseReading && <section className="product-conversation-inner session-material-reading" aria-label={courseReading.name}>
         <h2>{courseReading.name}</h2>
@@ -625,17 +727,20 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       {closingQuestion ? <SessionQuestionBox key={closingQuestion.value.questionId + ':' + closingQuestion.value.version}
         closing={closingQuestion.closing}
         question={closingQuestion.value} controller={controller} readOnly={!writable} />
-        : <ProductPromptInput value={visibleText} inputRef={inputRef} onChange={value => {
+        : <ProductPromptInput flight={sendInFlight} value={visibleText} inputRef={inputRef} onChange={value => {
           if (directoryPending && value.trim()) onNewConversation?.()
           void composer.change({ ...composer.value, text: value }).catch(() => {})
         }} autoFocus
         onSend={send} canSend={canSend}
-        submitting={busy || waitingForReceipt || !writable || !composer.ready} busy={controls.active && !hasDraft} onStop={controls.stop}
+        submitting={busy || sendInFlight || waitingForReceipt || !writable || !composer.ready} sending={sending || sendInFlight}
+        busy={controls.active && !hasDraft && !sendInFlight} onStop={controls.stop}
         sendLabel={!controls.active ? undefined : interaction.mode === 'queue' ? '排队发送' : '补充当前任务'}
         onResume={controls.canResume && !hasDraft && canUseModel ? controls.resume : undefined} actionDisabled={controls.disabled} resumeLabel="继续生成"
         files={files} pasteImages skills={skills} allowFiles
         textareaProps={teacher ? { 'aria-label': '向教师 Agent 提问' } : undefined} selection={selection} modelLocked={controller.active} readOnly={!writable}
         onModelSettings={onSettings} contextUsage={controller.conversation?.contextUsage} />}
     </ProductComposerDock>
+    {sendFlight && <SendFlight source={sendFlight.source} targetId={sendFlight.requestId}
+      onDone={() => finishSendFlight(sendFlight.requestId)} />}
   </div>
 }

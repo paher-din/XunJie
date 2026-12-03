@@ -13,12 +13,14 @@ import { orderedAgentTrace } from './trace-order'
 import { AgentQuestionRecord } from './SessionQuestion'
 import { MessageCitations, type CitationRecord } from '@xunjie/ui/chat'
 
-export function SessionConversation({ controller, readOnly = false, onOpenWorkspace, onWorkspaceCreated, renderTool, renderReplyTools, onOpenCitation, pendingMessages }: {
+export function SessionConversation({ controller, readOnly = false, onOpenWorkspace, onWorkspaceCreated, renderTool, renderReplyTools, onOpenCitation, pendingMessages, sendFlightInputId }: {
   renderTool?: (tool: AgentConversation['tools'][number]) => ReactNode
   renderReplyTools?: (tools: AgentConversation['tools']) => ReactNode
   controller: AgentSessionController; readOnly?: boolean; onOpenWorkspace?: (activityId: string) => void; onWorkspaceCreated?: () => void
   onOpenCitation?: (citation: CitationRecord) => void | Promise<void>
   pendingMessages?: ReactNode
+  /** 该请求的发送接力还在进行：目标消息先隐藏，交给固定层落位。 */
+  sendFlightInputId?: string
 }) {
   const { conversation, busy, error } = controller
   const cardsSeen = useRef(new Set<string>())
@@ -36,8 +38,15 @@ export function SessionConversation({ controller, readOnly = false, onOpenWorksp
   // A deferred input belongs to the Turn that will open next, so it must not become the Turn's
   // "latest input": that would hide the current Turn's trace while the message waits in the queue.
   for (const input of conversation.inputs) if (input.state !== 'removed' && input.state !== 'deferred') latestInputs.set(input.turnId, input.inputId)
-  const messages = conversation.messages.filter(message => message.role === 'assistant' ||
-    !message.inputId || inputs.get(message.inputId)?.state !== 'removed')
+  const messages = conversation.messages.filter(message => {
+    // 发送接力期间真实消息先不进 DOM：乐观气泡是唯一落点，真实节点提前插进来会把落点顶走。
+    if (sendFlightInputId && message.role === 'user' && message.inputId === sendFlightInputId) return false
+    return message.role === 'assistant' || !message.inputId || inputs.get(message.inputId)?.state !== 'removed'
+  })
+  // 接力的真实消息被暂时移出 DOM 后，不能让它所属 Turn 的等待状态跑到乐观气泡上方；否则输入区不动、落点也会被顶下去。
+  const flightTurnId = sendFlightInputId
+    ? conversation.messages.find(message => message.role === 'user' && message.inputId === sendFlightInputId)?.turnId
+    : undefined
   const lastAssistants = new Map<string, string>()
   for (const message of messages) if (message.role === 'assistant') lastAssistants.set(message.turnId, message.messageId)
   const replyTools = new Map<string, AgentConversation['tools']>()
@@ -86,14 +95,14 @@ export function SessionConversation({ controller, readOnly = false, onOpenWorksp
       const messageCitations = citationsFor(message)
       return <div key={message.messageId} className={initial.current?.messages.has(message.messageId) ? 'message-history' : undefined} data-message-id={message.messageId} data-turn-id={message.turnId} data-state={message.state}>
         {message.role === 'user' ? <>
-          {input ? <SessionUserMessage input={input} at={message.editedAt ?? message.createdAt} controller={controller} readOnly={readOnly} />
+          {input ? <SessionUserMessage input={input} at={message.editedAt ?? message.createdAt} controller={controller} readOnly={readOnly} sendFlightInputId={sendFlightInputId} />
             : <UserMessage text={message.text} at={message.editedAt ?? message.createdAt} busy={busy || readOnly} />}
           {(!input || latestInputs.get(message.turnId) === input.inputId || !latestInputs.has(message.turnId))
             && <SessionTrace controller={controller} runId={message.turnId} inputId={input?.inputId} renderTool={renderTool} />}
         </> : <>{!messages.some(item => item.turnId === message.turnId && item.role === 'user') && messages.find(item => item.turnId === message.turnId && item.role === 'assistant')?.messageId === message.messageId && <SessionTrace controller={controller} runId={message.turnId} renderTool={renderTool} />}<AgentMessage reveal={!initial.current?.messages.has(message.messageId)} message={{ role: 'agent', text: message.text, at: message.createdAt, phase: message.state }} markdownVariant="astryx" showStopActions={false}>{lastAssistant ? cards(message.turnId) : null}{renderReplyTools?.(replyTools.get(message.messageId) ?? [])}{messageCitations.length ? <MessageCitations citations={messageCitations} onOpen={onOpenCitation} /> : null}</AgentMessage></>}
       </div>
     })}
-    {conversation.turns.filter(run => !messages.some(message => message.turnId === run.turnId))
+    {conversation.turns.filter(run => run.turnId !== flightTurnId && !messages.some(message => message.turnId === run.turnId))
       .map(run => <SessionTrace key={run.turnId} controller={controller} runId={run.turnId} renderTool={renderTool} />)}
     {conversation.workspaces.filter(item => !renderedCards.has(item.toolCallId)).map(item => <div key={item.toolCallId}>{cards(item.turnId)}</div>)}
     {pendingMessages}
@@ -114,7 +123,7 @@ export function ConversationUserMessage({ scope, imageReferences = [], ...messag
   const unavailableImages = imageReferences.filter(image => !previews[image.imageId]).map(image => image.name)
   return <UserMessage {...message} images={images} unavailableImages={unavailableImages} />
 }
-function SessionUserMessage({ input, at, controller, readOnly }: { input: AgentConversation['inputs'][number]; at: string; controller: AgentSessionController; readOnly: boolean }) {
+function SessionUserMessage({ input, at, controller, readOnly, sendFlightInputId }: { input: AgentConversation['inputs'][number]; at: string; controller: AgentSessionController; readOnly: boolean; sendFlightInputId?: string }) {
   const draft = useSessionDraft(controller.client.scope, controller.sessionId, 'input:' + input.inputId,
     { text: input.text, editing: false, expectedVersion: input.version })
   const [stopping, setStopping] = useState(false), [error, setError] = useState('')
@@ -136,6 +145,8 @@ function SessionUserMessage({ input, at, controller, readOnly }: { input: AgentC
     finally { setStopping(false) }
   }
   return <><ConversationUserMessage scope={controller.client.scope} text={input.text} at={at}
+    sendId={input.inputId} sendFlight={sendFlightInputId === input.inputId}
+    sendState={input.state === 'pending' ? 'sending' : undefined}
     imageReferences={input.images} attachmentNames={input.attachmentNames} busy={controller.busy || stopping || !draft.ready}
     editDraft={draft.value} onRequestEdit={stopForEdit} onEditDraftChange={value => {
       void draft.change({ ...value, expectedVersion: value.editing && !draft.value.editing ? input.version : draft.value.expectedVersion }).catch(() => {})
