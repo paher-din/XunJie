@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import type { Course } from '@xunjie/contracts/courses'
 import { DASHBOARD_WIDGETS, DashboardSection, defaultDashboardLayout, type DashboardLayout } from '@xunjie/ui/dashboard'
@@ -7,9 +7,12 @@ import { ContinueTaskCard, CourseBreadcrumb, CourseTiles, HomeCourseRegion, Home
 import { EmptyState } from '@xunjie/ui/empty'
 import { Icon } from '@xunjie/ui/icons'
 import { useHomeCourseNavigation } from '../lib/homeCourseNavigation'
-import { SchoolCourseTasks, schoolActivityEntries, type CourseTaskSelection } from './SchoolCourseTasks'
+import { schoolActivityEntries, type CourseTaskSelection } from './course-tasks'
 import type { SchoolNotice } from './SchoolNotifications'
 import './product-home.css'
+
+const SchoolCourseTasks = lazy(() => import('./SchoolCourseTasks').then(module => ({ default: module.SchoolCourseTasks })))
+export const localLearningAccountName = '本地学习空间'
 
 export interface ProductHomeProps {
   notifications?: ReactNode
@@ -24,8 +27,10 @@ export interface ProductHomeProps {
   courses: Course[] | null
   selectedCourseId?: string | null
   dashboardKey: string
+  includeLayoutTemplates?: boolean
   busy: boolean
   onOpenActivity: (id: string, sourceKey: string, courseId?: string) => void
+  onActivityIntent?: () => void
   onActivityStatus?: (activity: LearningActivity, sourceKey: string) => Promise<void>
   onOpenCourse: (id: string | null) => void
   onOpenTask: (selection: CourseTaskSelection) => void
@@ -45,6 +50,7 @@ function activityTitle(activity: LearningActivity) {
 }
 
 function readLayout(key: string): DashboardLayout {
+  if (!key) return defaultDashboardLayout()
   try {
     const saved = JSON.parse(localStorage.getItem(key) ?? 'null') as DashboardLayout | null
     const all = saved && Array.isArray(saved.board) && Array.isArray(saved.tray) ? [...saved.board, ...saved.tray] : []
@@ -55,8 +61,8 @@ function readLayout(key: string): DashboardLayout {
 }
 
 export function ProductHome({ projectTitles = {}, accountName, personalActivities: personalData, schoolActivities: schoolData, courses, selectedCourseId = null,
-  personalKey, schoolKey, initialCategory = schoolKey ? 'school' : 'personal', dashboardKey,
-  busy, onOpenActivity, onActivityStatus, onOpenCourse, onOpenTask, onStartConversation, onRefresh,
+  personalKey, schoolKey, initialCategory = schoolKey ? 'school' : 'personal', dashboardKey, includeLayoutTemplates,
+  busy, onOpenActivity, onActivityIntent, onActivityStatus, onOpenCourse, onOpenTask, onStartConversation, onRefresh,
   personalError, courseError, courseSnapshotAt, onConnectSchool, notifications, schoolNotices, demoStatistics = false }: ProductHomeProps) {
   const [categoryFilter, setCategory] = useState(initialCategory)
   const category = selectedCourseId ? 'school' : categoryFilter
@@ -92,7 +98,7 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
   return <div className="content home-page product-home">
     <HomeIntro title={<>{greeting}，{accountName}</>} date={<span className="product-home-date">{notifications}<span>{now.getMonth() + 1} 月 {now.getDate()} 日</span></span>} />
     <DashboardSection data={demoStatistics ? demoDashboard : {}} tasks={demoStatistics ? demoTasks : null}
-      taskCount={demoStatistics ? assignedTaskCount : undefined} now={now} layout={layout} onLayoutChange={changeLayout}
+      taskCount={demoStatistics ? assignedTaskCount : undefined} now={now} layout={layout} onLayoutChange={changeLayout} includeLayoutTemplates={includeLayoutTemplates}
       periodLabel={demoStatistics ? '演示统计' : '学习概览'}
       periodTitle={demoStatistics ? '完成率、学习时长等为演示数据，课程和任务入口来自真实服务' : undefined}
       taskCountLabel={demoStatistics && assignedTaskCount !== undefined ? `真实分配 ${assignedTaskCount} 个任务` : undefined}
@@ -100,7 +106,7 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
       continueSlot={recent ? <ContinueTaskCard tag="继续学习" title={(projectTitles[recent.activityId] || activityTitle(recent))}
         description={recent.goal && recent.goal !== (projectTitles[recent.activityId] || activityTitle(recent)) ? recent.goal : undefined}
         meta="最近创建的进行中活动" metaClassName="db-side" action="继续学习"
-        onOpen={() => onOpenActivity(recent.activityId, sourceKey!)} /> : <div className="product-home-continue-empty">
+        onOpen={() => onOpenActivity(recent.activityId, sourceKey!)} onOpenIntent={onActivityIntent} /> : <div className="product-home-continue-empty">
           {currentActivities === null
             ? <EmptyState scale="card" headingLevel={3} title="学习活动尚未加载" description="连上学校或打开本机空间后，这里会显示最近一次学习。" />
             : <EmptyState scale="card" headingLevel={3} title="没有进行中的学习" description="打开任务或学习项目后，最近一次进行中的学习会显示在这里。"
@@ -124,10 +130,10 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
           description={category === 'school' ? '读取课程目录时出错了；重试会再读一次。' : '读取个人学习记录时出错了；重试会再读一次。'}
           actions={<button type="button" className="outline" disabled={busy} onClick={onRefresh}>重试</button>} />
         : category === 'school' ? courses === null ? <HomeStatus kind="loading" message="学校课程" />
-          : selectedCourseId ? selectedCourse ? <SchoolCourseTasks key={selectedCourse.courseId} course={selectedCourse} activities={schoolActivities}
+          : selectedCourseId ? selectedCourse ? <Suspense fallback={<HomeStatus kind="loading" message="课程任务" />}><SchoolCourseTasks key={selectedCourse.courseId} course={selectedCourse} activities={schoolActivities}
               busy={busy} onOpen={onOpenTask} notices={schoolNotices}
               onOpenActivity={id => onOpenActivity(id, sourceKey, selectedCourse.courseId)}
-              onStatus={onActivityStatus && (activity => onActivityStatus(activity, sourceKey))} /> : <EmptyState art="locked" headingLevel={3}
+              onStatus={onActivityStatus && (activity => onActivityStatus(activity, sourceKey))} /></Suspense> : <EmptyState art="locked" headingLevel={3}
               title="这门课程打不开" description="这门课不在你的课程列表里，可能已被撤下或收回资格。"
               actions={<button type="button" className="outline" onClick={() => onOpenCourse(null)}>返回课程列表</button>} />
           : courses.length === 0 ? <EmptyState art="courses" headingLevel={3}
@@ -146,7 +152,7 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
                 titleOf={id => projectTitles[id] || activityTitle(activitiesById.get(id)!.activity)}
                 summaryOf={id => activitiesById.get(id)!.activity.status === 'closed' ? '已关闭' : '进行中'}
                 actionOf={id => activitiesById.get(id)!.activity.status === 'closed' ? '查看活动' : '继续学习'}
-                onOpen={id => onOpenActivity(id, personalKey!)} />}
+                onOpen={id => onOpenActivity(id, personalKey!)} onOpenIntent={onActivityIntent} />}
     </HomeCourseRegion>
   </div>
 }

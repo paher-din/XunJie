@@ -57,6 +57,8 @@ export interface DashboardSectionProps {
   now: Date
   continueSlot?: React.ReactNode
   layout: DashboardLayout
+  /** A desktop document includes the other widgets as inert templates for this browser's saved board. */
+  includeLayoutTemplates?: boolean
   onLayoutChange: (layout: DashboardLayout) => void
   periodLabel: string
   periodTitle?: string
@@ -71,6 +73,7 @@ export function DashboardSection({
   now,
   continueSlot,
   layout,
+  includeLayoutTemplates = false,
   onLayoutChange,
   periodLabel,
   periodTitle,
@@ -122,10 +125,10 @@ export function DashboardSection({
         </div>
       )}
       <div className="dash-grid">
-        {board.map((id) => {
+        {(includeLayoutTemplates ? [...board, ...tray] : board).map((id) => {
           const w = DASHBOARD_WIDGETS[id]
-          return (
-            <div key={id} className={`db-card${w.span ? ' span2' : ''}`}>
+          const card = (
+            <div key={id} data-home-widget={includeLayoutTemplates ? id : undefined} className={`db-card${w.span ? ' span2' : ''}`}>
               {editing && (
                 <button
                   className="db-rm"
@@ -141,6 +144,7 @@ export function DashboardSection({
               {id === 'progress' && continueSlot}
             </div>
           )
+          return includeLayoutTemplates && !board.includes(id) ? <template key={id}>{card}</template> : card
         })}
       </div>
       {editing && (

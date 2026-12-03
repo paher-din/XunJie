@@ -8,6 +8,9 @@ export { routeArtifacts };
 import { materialSearchInputSchema } from '@xunjie/contracts/personal-materials';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
+import { acceptsGzip } from '../http-encoding.js';
 import { z } from 'zod';
 import { componentBundleSchema } from '@xunjie/contracts/components';
 import { teacherTaskPageFromRows, teacherTaskPageRequestSchema, type TeacherTaskSummary } from '@xunjie/contracts/teacher-agent';
@@ -32,6 +35,7 @@ import { routeModels } from '@xunjie/model-gateway/wire';
 import { ModelCapabilityError } from '@xunjie/model-gateway/capabilities';
 import { TeachingSkillImportError } from '@xunjie/learning-space/skill-packages';
 import { routeAgentInspection, routeAgentSessions, type SessionHttpPort, type SessionInspectionPort } from './sessions-http.js';
+import { createPersonalHistoryPages } from './personal-history.js';
 import type { PersonalProjectsPort } from '@xunjie/contracts/student-learning';
 import { agentSourceDescriptionSchema } from '@xunjie/contracts/agent-dependencies';
 import type { AgentInput } from '@xunjie/contracts/agent-runtime';
@@ -47,9 +51,18 @@ export async function readLearningBody(request: IncomingMessage, limit = 65536):
   try { return z.record(z.string(), z.unknown()).parse(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
   catch { throw new StorageError('invalid'); }
 }
+const jsonHeaders = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
+const gzipJson = promisify(gzip);
 export function sendLearning(response: ServerResponse, code: number, value: unknown) {
-  response.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  response.writeHead(code, jsonHeaders);
   response.end(JSON.stringify(value));
+}
+async function sendLearningList(request: IncomingMessage, response: ServerResponse, value: unknown) {
+  const json = JSON.stringify(value);
+  const compress = Buffer.byteLength(json) >= 4096 && acceptsGzip(request.headers['accept-encoding']);
+  const body = compress ? await gzipJson(json, { level: 4 }) : json;
+  response.writeHead(200, { ...jsonHeaders, vary: 'Accept-Encoding', ...(compress ? { 'content-encoding': 'gzip' } : {}) });
+  response.end(body);
 }
 export function learningFailure(response: ServerResponse, error: unknown) {
   if (error instanceof TeachingSkillImportError) {
@@ -126,6 +139,7 @@ export function createLearningEntry(options: {
   };
 }) {
   const { spaces, learning, environment } = options;
+  const personalHistory = createPersonalHistoryPages();
   const isReadOnly = options.readOnly ?? (async () => false);
   // Recovery credentials are process-local, short-lived read capabilities. They cannot become
   // normal sessions after takeover and never mutate the restored account/session tables.
@@ -350,9 +364,15 @@ export function createLearningEntry(options: {
           });
           if (school) await options.authorizeExperimentInput(identity, school.member, school.loginId, input);
         };
+        const url = new URL(request.url!, endpoint);
+        const pageHistory = method === 'GET' && route.endsWith('/conversation') && url.searchParams.has('history')
+          && environment.profile === 'local' && !readOnly && !teacher && remote === 'personal' && identity.kind === 'personal'
+          && !(await options.client?.list())?.length;
         result = await routeAgentSessions(host, identity, route, method ?? 'GET', body,
-          new URL(request.url!, endpoint).search, '3', teacher, authorizeInput);
-        sendLearning(response, 200, result);
+          url.search, '3', teacher, authorizeInput, pageHistory ? personalHistory : undefined);
+        if (method === 'GET' && (route === 'agent-sessions' || route.endsWith('/conversation')))
+          await sendLearningList(request, response, result);
+        else sendLearning(response, 200, result);
         return true;
       }
       if (environment.profile === 'school' && learning && (/^(?:drafts|intents|materials|pdf|artifacts|executions|agent|agent-settings|conversation-archives|conversation-history)(?:\/|$)/.test(route)
@@ -869,8 +889,11 @@ export function createLearningEntry(options: {
         else if (parts.length === 4 && parts[2] === 'receipts' && method === 'GET') result = await learning.works.receipt(identity, parts[1]!, parts[3]!);
         else if (parts.length === 4 && parts[2] === 'contents' && method === 'GET') result = await learning.works.content(identity, parts[1]!, parts[3]!);
         else throw new StorageError('missing');
-      } else if (route === 'activities' && method === 'GET') result = await learning.list(await current(request));
-      else if (route === 'activities' && method === 'POST') {
+      } else if (route === 'activities' && method === 'GET') {
+        const identity = await current(request);
+        result = identity.kind === 'personal' && new URL(request.url!, endpoint).searchParams.get('view') === 'home'
+          ? await learning.listForHome(identity) : await learning.list(identity);
+      } else if (route === 'activities' && method === 'POST') {
         result = await learning.create(await current(request), await readLearningBody(request) as never);
       } else if (/^activities\/[0-9a-f-]{36}\/project$/.test(route) && method === 'GET') {
         if (!options.projects) throw new StorageError('unavailable');
@@ -901,6 +924,8 @@ export function createLearningEntry(options: {
           'permissions-policy': 'camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=()',
           'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; sandbox allow-scripts; frame-ancestors 'self'" });
         response.end(document);
+      } else if (method === 'GET' && (route === 'activities' || route === 'courses' || /^workspaces\/[\da-f-]{36}$/i.test(route))) {
+        await sendLearningList(request, response, result);
       } else sendLearning(response, 200, result);
     } catch (error) { learningFailure(response, error); }
     return true;

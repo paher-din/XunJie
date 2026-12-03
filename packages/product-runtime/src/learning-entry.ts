@@ -1458,7 +1458,22 @@ export async function createProductLearningApplication(context: {
           handlers: { [agentDependenciesCapability]: dependencyCapability } }),
         assertWritable: async () => { if (await readOnly()) throw new StorageError('maintenance'); },
       }) : undefined;
-    return { owners, isolatedReads: true as const, lifecycle: {
+    return { owners, isolatedReads: true as const,
+      ...(environment.profile === 'local' && data && schoolClient ? {
+        async hasLocalPersonalAccount() {
+          if ((await schoolClient!.list({ rememberCleanup: false })).length) return false;
+          return (await spaces.readPersonal()).kind === 'personal';
+        },
+        async readLocalPersonalHome() {
+          if (!learning || (await schoolClient!.list({ rememberCleanup: false })).length) return;
+          const identity = await spaces.readPersonal();
+          if (identity.kind !== 'personal') return;
+          const list = await learning.listForHome(identity);
+          if (list.activities.some(activity => !sameAgentSubject(activity.identity, identity))) return;
+          if ((await schoolClient!.list({ rememberCleanup: false })).length || !sameAgentSubject(await spaces.readPersonal(), identity)) return;
+          return { identity, ...list };
+        },
+      } : {}), lifecycle: {
       async pause() {
         if (standaloneAgent) await standaloneAgent.lifecycle.pause(); else sessionAgent?.closeDispatch();
         await lifecycle?.pause();

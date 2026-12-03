@@ -212,8 +212,14 @@
 .product-discussion-header h2 .ui-icon { color: var(--muted); }
 .product-discussion-header .outline { padding-inline: 10px; }
 .session-conversation > [data-message-id] { margin: 20px 0; }
+.session-conversation > .message-history .chat-message { animation: none; }
 .session-conversation .chat-message { content-visibility: auto; contain-intrinsic-size: auto 120px; }
+/* The first scroll to the newest messages must use their measured heights. */
+.session-conversation > [data-message-id]:nth-last-child(-n+32) .chat-message,
 .session-conversation [data-state='streaming'] .chat-message { content-visibility: visible; }
+/* Prepend compensation needs the actual height of each mounted batch before the next paint. */
+.session-conversation.progressive-history .chat-message { content-visibility: visible; }
+.chat-wrap[data-reading-history]:has(.session-conversation.progressive-history) { overflow-anchor: auto; }
 .product-discussion .chat-wrap { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px 42px 32px; overscroll-behavior: contain; scrollbar-color: var(--scroll-thumb) transparent; }
 .product-discussion .chat-empty { margin: clamp(24px, 8dvh, 72px) 0 24px; }
 .product-discussion .chat-empty h1 { margin: 10px 0 4px; font: 600 17px/1.5 var(--font-sans); }

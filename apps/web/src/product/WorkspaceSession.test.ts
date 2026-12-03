@@ -6,6 +6,25 @@ import { ReliableWorkspace } from '../reliable-workspace'
 import { ReliableQuestionDraft } from '../reliable-workspace/draft'
 import type { WorkFile } from '@xunjie/contracts/learning-data'
 import type { AgentSession } from '@xunjie/contracts/agent-sessions'
+it('uses a prefetched work view on first open and restores protected local edits on reopening', async () => {
+  const scope = JSON.stringify(['first-work', ...Array.from({ length: 4 }, () => crypto.randomUUID())])
+  const file = { objectId: crypto.randomUUID(), contentId: crypto.randomUUID(), name: 'notes.txt', kind: 'text' as const,
+    encoding: 'utf8' as const, mediaType: 'text/plain', value: '课堂记录' }
+  const view = { revision: 1, files: [file] }
+  const transport = { read: async () => view, readInitial: vi.fn(async () => view), receipt: async () => null, sync: vi.fn() }
+  const first = new ReliableWorkspace(scope, transport), reopened = new ReliableWorkspace(scope, transport)
+  try {
+    await first.open()
+    expect(first.snapshot().files).toEqual([file])
+    first.suspend()
+    const draft = { ...file, contentId: crypto.randomUUID(), value: '尚未同步的笔记' }
+    first.change([draft]); await first.leave()
+    reopened.suspend(); await reopened.open()
+    expect(reopened.snapshot().files).toEqual([draft])
+    expect(transport.readInitial).toHaveBeenCalledTimes(1)
+  } finally { first.dispose(); reopened.dispose() }
+})
+
 it('the protected workspace question reaches v2 directly with original works and draft, without legacy capabilities or intent dispatch', async () => {
   const id = () => crypto.randomUUID(), identity = { kind: 'personal' as const, environmentId: id(), spaceId: id(), principalId: id(), name: '个人' }, activityId = id(), now = new Date().toISOString()
   const scope = JSON.stringify(['session-queue', identity.environmentId, identity.spaceId, identity.principalId, activityId])

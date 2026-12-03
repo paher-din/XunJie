@@ -1,0 +1,58 @@
+import { useLayoutEffect, useRef, type RefObject } from 'react'
+import type { LearningActivity } from '@xunjie/contracts/learning-data'
+import { ChatViewport, type CitationRecord } from '@xunjie/ui/chat'
+import { Button } from '@xunjie/ui/foundation'
+import type { TeachingArtifactsController } from '../teaching-artifacts/useTeachingArtifacts'
+import type { TeachingToolLocator } from './TeachingToolRecords'
+import type { ModelSelectionController } from './ModelSelection'
+import { ActivityActions } from './ActivityActions'
+import { ActivityConversation } from './ActivityConversation'
+import { ActivityPromptComposer } from './ActivityPromptComposer'
+import { useActivitySession } from './ActivitySession'
+import { ProductComposerDock } from './ProductPromptInput'
+import { useClosingQuestion } from './useClosingQuestion'
+import { SessionQuestionBox } from './SessionQuestion'
+import { useConversationScroll } from './conversation-scroll'
+
+export default function ActivityDiscussion({ activity, spaceKey, namespace, authorized, readOnly, open, ask,
+  selection, onModels, focusQuestionId, onFocusHandled, artifacts, locateTool, openCitation, openArtifact }: {
+  activity: LearningActivity; spaceKey: string; namespace: string; authorized: boolean; readOnly?: boolean; open: boolean
+  ask: RefObject<HTMLButtonElement | null>; selection: ModelSelectionController; onModels?: () => void
+  focusQuestionId: string | null; onFocusHandled: (id: null) => void
+  artifacts: TeachingArtifactsController; locateTool: TeachingToolLocator; openCitation: (item: CitationRecord) => Promise<void>
+  openArtifact: (id: string) => Promise<void>
+}) {
+  const { agent, agentSessionError, retryAgentSession, viewActive = true } = useActivitySession()
+  const pendingQuestion = agent?.conversation?.questions.find(question => question.state === 'pending')
+  const closingQuestion = useClosingQuestion(pendingQuestion)
+  const conversationActive = !!agent?.active
+  const conversationScroll = useConversationScroll(open && viewActive)
+  const sending = useRef<Promise<void> | null>(null)
+  const questionBox = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    if (!open || !focusQuestionId) return
+    if (focusQuestionId === pendingQuestion?.questionId) questionBox.current?.focus({ preventScroll: true })
+    onFocusHandled(null)
+  }, [open, focusQuestionId, pendingQuestion?.questionId, onFocusHandled])
+  return <>
+    <ActivityActions activity={activity} />
+    <ChatViewport scrollerRef={conversationScroll.scroller} onScroll={conversationScroll.onScroll} onJump={conversationScroll.onJump} readingHistory={!conversationScroll.atBottom}
+      busy={conversationActive} phase={conversationActive ? 'streaming' : undefined} padSuggestions={false} queued={false}>
+      <ActivityConversation activity={activity} onLocateTool={locateTool} onOpenCitation={openCitation}
+        visible={open} artifacts={artifacts} onOpenArtifact={openArtifact} />
+      {agentSessionError && <p role="alert" className="learning-error product-discussion-error">
+        {agentSessionError}<Button type="button" variant="outline" onClick={retryAgentSession}>重新打开对话</Button>
+      </p>}
+    </ChatViewport>
+    <div className="product-discussion-input">
+      <ProductComposerDock atBottom={conversationScroll.atBottom} onBackToBottom={conversationScroll.backToBottom}>
+        {agent && closingQuestion && open
+          ? <SessionQuestionBox key={closingQuestion.value.questionId + ':' + closingQuestion.value.version} focusRef={questionBox}
+            closing={closingQuestion.closing} question={closingQuestion.value} controller={agent} readOnly={readOnly || !authorized || activity.status !== 'open'} />
+          : <ActivityPromptComposer activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized}
+            selection={selection} onModels={onModels} active={conversationActive}
+            sending={sending} closeFocusRef={ask} onSend={conversationScroll.backToBottom} />}
+      </ProductComposerDock>
+    </div>
+  </>
+}

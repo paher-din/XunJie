@@ -34,17 +34,18 @@ export interface ContinueTaskCardProps {
   metaClassName: 'db-side' | 'pct'
   action: string
   onOpen: () => void
+  onOpenIntent?: () => void
 }
 
 /** 继续任务的纯展示；推荐、进度计算与导航由页面负责。 */
-export function ContinueTaskCard({ tag, title, description, meta, metaClassName, action, onOpen }: ContinueTaskCardProps) {
+export function ContinueTaskCard({ tag, title, description, meta, metaClassName, action, onOpen, onOpenIntent }: ContinueTaskCardProps) {
   return <div className="db-continue">
     <span className="course-tag"><i className="dot" />{tag}</span>
     <h3>{title}</h3>
     {description !== undefined && <p>{description}</p>}
     <div className="db-continue-foot">
       <span className={metaClassName}>{meta}</span>
-      <Button onClick={onOpen}>
+      <Button onClick={onOpen} onFocus={onOpenIntent} onPointerEnter={onOpenIntent}>
         <IconText name="arrow-right" position="end">{action}</IconText>
       </Button>
     </div>

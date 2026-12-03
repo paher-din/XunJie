@@ -45,6 +45,7 @@ it('filters independent school and personal lists without changing route or requ
     await act(async () => host.querySelector<HTMLButtonElement>('[data-course-id="course-1"]')!.click())
     expect(onOpenCourse).toHaveBeenCalledWith('course-1')
     await render({ ...props, selectedCourseId: 'course-1' })
+    await act(() => vi.dynamicImportSettled())
     expect(host.querySelector('.course-region h2')?.textContent).toContain('课程与任务')
     const taskCard = host.querySelector<HTMLButtonElement>('.course-region button[aria-haspopup="dialog"]')!
     expect(taskCard.textContent).toContain('继续任务')

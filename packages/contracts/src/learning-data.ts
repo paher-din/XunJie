@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import { spaceIdentitySchema, learningTargetSchema } from './spaces.js';
 import { courseActivityBindingSchema } from './courses.js';
+import { standaloneActivitySchema, standaloneHomeActivityListSchema } from './activity-list.js';
+export { createActivitySchema, type CreateActivity } from './activity-list.js';
 
 /** UTF-8 text preserves original newline separators; binary and component state remain typed. */
 export const workFileSchema = z.object({ objectId: z.uuid(), name: z.string().min(1).max(240)
@@ -18,24 +19,22 @@ export const workSyncSchema = z.object({ requestId: z.uuid(), baseRevision: z.nu
 export type WorkSync = z.infer<typeof workSyncSchema>;
 
 /** Learning-data owner wire. Course releases and works have their own subsequent contracts. */
-export const createActivitySchema = z.object({ requestId: z.uuid(), goal: z.string().max(4000),
-  question: z.string().max(10000), references: z.array(z.object({ kind: z.literal('url'),
-    url: z.url().refine(value => /^https:\/\//.test(value)), label: z.string().min(1).max(300) }).strict()).max(50),
-}).strict().refine(value => !!(value.goal.trim() || value.question.trim() || value.references.length));
-export type CreateActivity = z.infer<typeof createActivitySchema>;
 const courseObjectiveIndexSchema = z.number().int().min(0).max(19);
 export const courseProgressInputSchema = z.object({ requestId: z.uuid(), activityId: z.uuid(),
   objectiveIndex: courseObjectiveIndexSchema, completed: z.boolean() }).strict();
 
-export const activitySchema = z.object({ activityId: z.uuid(), identity: spaceIdentitySchema,
-  target: learningTargetSchema, goal: z.string(), question: z.string(), references: createActivitySchema.shape.references,
-  status: z.enum(['open', 'closed']), createdAt: z.string(), course: courseActivityBindingSchema.optional(), purpose: z.literal('preview').optional(),
+export const activitySchema = standaloneActivitySchema.extend({
+  course: courseActivityBindingSchema.optional(),
   completedObjectives: z.array(courseObjectiveIndexSchema).max(20).refine(indexes => new Set(indexes).size === indexes.length).optional(),
-}).strict().refine(activity => {
+}).refine(activity => {
   const { completedObjectives, course, purpose } = activity;
   return completedObjectives === undefined || (!!course && !purpose && completedObjectives.every(index => index < course.objectives.length));
 });
 export type LearningActivity = z.infer<typeof activitySchema>;
+
+export const homeActivityListSchema = standaloneHomeActivityListSchema.extend({
+  activities: z.array(activitySchema),
+});
 
 export const courseActivityResultSchema = z.object({ requestId: z.uuid(),
   state: z.enum(['pending', 'accepted', 'rejected']), activity: activitySchema.nullable(),

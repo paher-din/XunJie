@@ -47,6 +47,11 @@ async function fixture(t) {
   await put(root,'apps/server/tsconfig.build.json','{}');
   await put(root,'apps/server/tools/check-runtime.mjs','');
   await put(root,'apps/web/tsconfig.node.json','{}');
+  await put(root,'scripts/build-personal-home.mjs',`import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+const directory = process.argv[2];
+await mkdir(directory, { recursive: true });
+await writeFile(join(directory, 'personal-home.cjs'), 'module.exports = {};');`);
   for(const name of ['vite','esbuild','rollup']) {
     await put(root,`apps/web/node_modules/${name}/package.json`,JSON.stringify({name,version:'1.0.0',type:'module',bin:{[name]:'cli.mjs'}}));
     await put(root,`apps/web/node_modules/${name}/cli.mjs`,bundler);

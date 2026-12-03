@@ -186,9 +186,10 @@ function store(): ThemeStore {
 // 传引用而不是内联箭头：useSyncExternalStore 需要在多次渲染间拿到稳定的 subscribe
 const subscribe = (listener: () => void) => store().subscribe(listener)
 const snapshot = () => store().getSnapshot()
+const defaultTheme = { preference: 'system', resolved: 'light' } as const
 
 export function useTheme(): { preference: ThemePreference; resolved: ResolvedTheme } {
-  return useSyncExternalStore(subscribe, snapshot)
+  return useSyncExternalStore(subscribe, snapshot, () => defaultTheme)
 }
 
 export function setThemePreference(pref: ThemePreference): void {
