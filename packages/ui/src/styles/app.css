@@ -7415,7 +7415,7 @@ h3 {
 
 /* Verilog 迷你高亮（Markdown.tsx highlightVerilog） */
 .turn-body .md-pre .tok-k {
-  color: var(--tint-blue-mark);
+  color: var(--tok-k);
   font-weight: 500;
 }
 .turn-body .md-pre .tok-c {
@@ -11044,8 +11044,9 @@ button.st-check.checked:hover {
 .turn-body.astryx-prose .md-tablecard { border-radius: 12px; }
 .turn-body.astryx-prose .md-table th, .turn-body.astryx-prose .md-table td { padding: 10px 16px; min-width: 90px; }
 .turn-body.astryx-prose .md-table tbody tr:hover { background: var(--hover-bg); }
-.turn-body .ast-token-keyword, .turn-body .ast-token-boolean { color: var(--tok-k); }
+.turn-body .ast-token-keyword, .turn-body .ast-token-boolean { color: var(--tok-k); font-weight: 500; }
 .turn-body .ast-token-string { color: var(--tok-s); }
-.turn-body .ast-token-comment { color: var(--muted); }
+.turn-body .ast-token-comment { color: var(--tok-c); }
 .turn-body .ast-token-number { color: var(--tok-n); }
 .turn-body .ast-token-function { color: var(--tok-f); }
+.turn-body .ast-token-type { color: var(--tok-t); }

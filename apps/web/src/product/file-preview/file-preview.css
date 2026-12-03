@@ -153,11 +153,12 @@
   user-select: none;
 }
 .file-code-source { min-width: 0; white-space: pre; }
-:is(.file-code-preview, .course-reader-code) :is(.ast-token-keyword, .ast-token-boolean) { color: var(--tok-k); }
+:is(.file-code-preview, .course-reader-code) :is(.ast-token-keyword, .ast-token-boolean) { color: var(--tok-k); font-weight: 500; }
 :is(.file-code-preview, .course-reader-code) .ast-token-string { color: var(--tok-s); }
-:is(.file-code-preview, .course-reader-code) .ast-token-comment { color: var(--muted); }
+:is(.file-code-preview, .course-reader-code) .ast-token-comment { color: var(--tok-c); }
 :is(.file-code-preview, .course-reader-code) .ast-token-number { color: var(--tok-n); }
 :is(.file-code-preview, .course-reader-code) .ast-token-function { color: var(--tok-f); }
+:is(.file-code-preview, .course-reader-code) .ast-token-type { color: var(--tok-t); }
 .file-markdown-preview {
   overflow: auto;
   overscroll-behavior: contain;
