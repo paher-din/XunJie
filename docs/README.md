@@ -11,7 +11,6 @@
 | 成员接入、权限和云端运行 | [接入与运维](development-access-operations.md) |
 | 开发协作工具规范与实施子票 | [开发协作工具规范](https://github.com/paher-din/XunJie/issues/126) |
 | 开发环境的资源、交付和运行核查 | [服务器核查](references/2026-10-23-development-server-assessment.md)、[交付核查](references/2026-10-24-development-delivery-closeout.md)、[团队交接](references/2026-10-24-team-development-handoff.md) |
-| 已完成的界面优化与验证 | [UI 优化记录](ui-optimization/README.md) |
 | GitHub 议题、原生依赖和后续会话工作方式 | [Issue tracker](agents/issue-tracker.md) |
 | 当前 session v2 架构与源码职责 | [架构](student-agent-implementation/student-agent-architecture.md) · [Agent 场景](../packages/agents/README.md) · [通用内核](../packages/agent-runtime/README.md) |
 | 历史架构决定及其理由 | [教师运行方案](student-agent-implementation/adr/0001-teacher-owned-course-execution-plan.md)、[早期 driver 选型](student-agent-implementation/adr/0002-own-teaching-state-and-effect-control.md) |

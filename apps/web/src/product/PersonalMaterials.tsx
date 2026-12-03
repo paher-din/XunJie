@@ -338,7 +338,7 @@ export function usePersonalMaterials({ activity, spaceKey, namespace, authorized
 }
 export type PersonalMaterialsController = ReturnType<typeof usePersonalMaterials>
 
-function PersonalMaterialEntries({ personal }: { personal: PersonalMaterialsController }) {
+function PersonalMaterialEntries({ personal, query = '' }: { personal: PersonalMaterialsController; query?: string }) {
   const { open: adding, name, text, mediaType } = personal.addForm
   const updateForm = (patch: Partial<typeof personal.addForm>) => personal.setAddForm(previous => ({ ...previous, ...patch }))
   const localErrorToast = useRef<string | number | undefined>(undefined)
@@ -346,7 +346,9 @@ function PersonalMaterialEntries({ personal }: { personal: PersonalMaterialsCont
     if (message) localErrorToast.current = toast.error(message, { id: localErrorToast.current, duration: 8000 })
     else if (localErrorToast.current !== undefined) toast.dismiss(localErrorToast.current)
   }
-  const visible = personal.materials.filter(material => !material.removedAt)
+  const term = query.trim().toLocaleLowerCase()
+  const visible = personal.materials.filter(material => !material.removedAt
+    && (!term || material.name.toLocaleLowerCase().includes(term)))
   const pending = personal.requests.filter(request => !request.material)
   const choose = async (file: File) => {
     setLocalError('')
@@ -404,7 +406,7 @@ function PersonalMaterialEntries({ personal }: { personal: PersonalMaterialsCont
           { label: '移除', onSelect: () => void personal.remove(material) },
         ]} />} />)}
     </WorkspaceResourceList> : !personal.loading && !personal.busy && !personal.loadError && !pending.length
-      && <p className="detail">还没有个人笔记。添加后可在阅读区选择正文引用到问题。</p>}
+      && <p className="detail">{term ? `没有匹配「${query.trim()}」的个人笔记。` : '还没有个人笔记。添加后可在阅读区选择正文引用到问题。'}</p>}
     {pending.map(request => <div className="personal-material-pending" key={request.key}>
       <span>「{request.name}」· {requestLabel(request)}尚未确认</span>
       <button type="button" className="ws-btn ghost" disabled={!personal.writable || personal.busy}
@@ -425,7 +427,7 @@ function PersonalMarkdown({ reading, source }: { reading: PersonalMaterialVersio
   </div>
 }
 
-export function PersonalMaterials({ personal }: { personal: PersonalMaterialsController }) {
+export function PersonalMaterials({ personal, query = '' }: { personal: PersonalMaterialsController; query?: string }) {
   const { reading, editing } = personal
   const [text, setText] = useState('')
   const noteEditor = useRef<WorkspaceMarkdownEditorHandle>(null)
@@ -437,7 +439,7 @@ export function PersonalMaterials({ personal }: { personal: PersonalMaterialsCon
     wasEditing.current = editing
   }, [editing])
   useEffect(() => () => { personal.clearReading() }, [personal.clearReading])
-  if (!reading) return <PersonalMaterialEntries personal={personal} />
+  if (!reading) return <PersonalMaterialEntries personal={personal} query={query} />
   return <section className="personal-materials" aria-label="个人笔记阅读区" aria-busy={personal.busy}>
     <header className="personal-material-toolbar">
       <button type="button" className="ws-btn ghost" disabled={personal.busy || editing}

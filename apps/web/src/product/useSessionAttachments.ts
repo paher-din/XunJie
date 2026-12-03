@@ -57,6 +57,7 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
   const { identity, spaceKey, namespace, teacherCourseId } = client.subject
   const viewKey = scope + ':' + sessionId
   const route = useRef(viewKey); route.current = viewKey
+  const lastSession = useRef(sessionId)
   const alive = useRef(true)
   const attaching = useRef(false)
   const [uploads, setUploads] = useState<SessionMaterialUpload[]>([])
@@ -110,8 +111,12 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
   }
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   useEffect(() => {
+    const previous = lastSession.current
+    lastSession.current = sessionId
     uploadRevision.current += 1
-    setUploads([])
+    // 首条消息从「无会话」进入新会话时，刚保护成功的上传不应被这次切换清空；
+    // 只有真正换到另一个会话（或回到新对话）才丢弃上一会话的记录。
+    if (previous && previous !== sessionId) setUploads([])
     setUploadProgress({})
     setMaterialDraft({ sessionId, ids: readMaterialDraft(client.scope, sessionId) })
     setImageDraft({ sessionId, images: readImageDraft(client.scope, sessionId) })
@@ -317,8 +322,14 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
     } }
   return {
     uploads, images, files, uploadsPending, attaching, clearSentAttachments, addFiles,
-    references: sessionId ? activeUploads.map(item => materialReference(item, sessionId)) : [],
-    attachmentNames: activeUploads.map(item => ({ requestId: item.input.requestId, name: item.input.name })),
+    references: sessionId ? [...activeUploads]
+      .sort((left, right) => ensureOrder(uploadStableIds.current.get(left.key) ?? left.key)
+        - ensureOrder(uploadStableIds.current.get(right.key) ?? right.key))
+      .map(item => materialReference(item, sessionId)) : [],
+    attachmentNames: [...activeUploads]
+      .sort((left, right) => ensureOrder(uploadStableIds.current.get(left.key) ?? left.key)
+        - ensureOrder(uploadStableIds.current.get(right.key) ?? right.key))
+      .map(item => ({ requestId: item.input.requestId, name: item.input.name })),
     failedFiles: pendingFiles.filter(item => item.failed),
     hasUnreadablePdf: notReady.some(item => item.remote && 'state' in item.remote && !['received', 'ready'].includes(item.remote.state)),
     retryFile(id: string) {

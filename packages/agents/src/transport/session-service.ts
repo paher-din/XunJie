@@ -44,7 +44,7 @@ export function createAgentSessionService(agent: AgentSessionBackend, options: A
       case 'submit': output = await agent.submit(identity, call.args.input); break;
       case 'answerQuestion': output = await agent.answerQuestion(identity, sessionId, call.args.response); break;
       case 'stop': output = await agent.stop(identity, sessionId, call.args.turnId, call.args.requestId); break;
-      case 'continueSession': output = await agent.continueSession(identity, sessionId, call.args.requestId); break;
+      case 'continueSession': output = await agent.continueSession(identity, sessionId, call.args.requestId, call.args.expectedTurnId); break;
       case 'turn': output = await agent.turn(identity, sessionId, call.args.turnId); break;
       case 'conversation': output = await agent.conversation!(identity, sessionId, call.args.after); break;
       case 'events': output = await agent.events(identity, sessionId, call.args.after); break;
@@ -79,7 +79,8 @@ export function createAgentSessionClient(transport: (call: AgentSessionCall) => 
     submit: (identity, input) => invoke({ version: 3, operation: 'submit', identity, sessionId: input.sessionId, args: { input } }),
     answerQuestion: (identity, sessionId, response) => invoke({ version: 3, operation: 'answerQuestion', identity, sessionId, args: { response } }),
     stop: (identity, sessionId, turnId, requestId) => invoke({ version: 3, operation: 'stop', identity, sessionId, args: { turnId, requestId } }),
-    continueSession: (identity, sessionId, requestId) => invoke({ version: 3, operation: 'continueSession', identity, sessionId, args: { requestId } }),
+    continueSession: (identity, sessionId, requestId, expectedTurnId) => invoke({ version: 3, operation: 'continueSession', identity, sessionId,
+      args: { requestId, ...(expectedTurnId ? { expectedTurnId } : {}) } }),
     turn: (identity, sessionId, turnId) => invoke({ version: 3, operation: 'turn', identity, sessionId, args: { turnId } }),
     conversation: (identity, sessionId, after = 0) => invoke({ version: 3, operation: 'conversation', identity, sessionId, args: { after } }),
     events: (identity, sessionId, after = 0) => invoke({ version: 3, operation: 'events', identity, sessionId, args: { after } }),

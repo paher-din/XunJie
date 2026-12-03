@@ -11,13 +11,17 @@ const resolveAddresses: Resolver = hostname => lookup(hostname, { all: true, ver
 const hostOf = (url: URL) => url.hostname.replace(/^\[|\]$/g, '');
 const endpointOf = (configuration: ModelConfiguration) => new URL(configuration.baseUrl.replace(/\/+$/, '') + configuration.path);
 
-function ipv4Class(address: string): 'public' | 'private' | 'loopback' | 'special' {
+function ipv4Class(address: string): 'public' | 'private' | 'loopback' | 'proxy' | 'special' {
   const [a = 0, b = 0, c = 0] = address.split('.').map(Number);
   if (a === 127) return 'loopback';
   if (a === 10 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168) return 'private';
+  // Clash/Surge/Sing-box TUN proxies answer every name with an address in the RFC 2544
+  // benchmark range and translate it back to that name when the connection arrives. It marks
+  // the machine's own egress, not a destination.
+  if (a === 198 && (b === 18 || b === 19)) return 'proxy';
   if (a === 0 || a >= 224 || a === 100 && b >= 64 && b <= 127 || a === 169 && b === 254
     || a === 192 && b === 0 && (c === 0 || c === 2) || a === 192 && b === 88 && c === 99
-    || a === 198 && (b === 18 || b === 19 || b === 51 && c === 100) || a === 203 && b === 0 && c === 113) return 'special';
+    || a === 198 && b === 51 && c === 100 || a === 203 && b === 0 && c === 113) return 'special';
   return 'public';
 }
 export function modelAddressAllowed(address: string, target: ModelTargetClass) {
@@ -48,6 +52,13 @@ function checkUrl(configuration: ModelConfiguration, target: ModelTargetClass) {
     throw new StorageError('forbidden');
   return { url, hostname, literal };
 }
+/**
+ * A synthetic answer is the local transparent proxy speaking, not a destination: the proxy
+ * translates this address back to the resolved name when the connection arrives. Synthetic
+ * answers are skipped and every real answer is still checked; the range itself is never a
+ * literal host (checkUrl rejects it).
+ */
+const syntheticAnswer = (item: Address) => item.family === 4 && ipv4Class(item.address) === 'proxy';
 export async function resolveModelTarget(configuration: ModelConfiguration, target: ModelTargetClass, resolve: Resolver = resolveAddresses) {
   const { url, hostname, literal } = checkUrl(configuration, target);
   let addresses: Address[];
@@ -60,7 +71,8 @@ export async function resolveModelTarget(configuration: ModelConfiguration, targ
     if (networkCode) error.cause = { code: networkCode };
     throw error;
   }
-  if (!addresses.length || addresses.some(item => !modelAddressAllowed(item.address, target))) throw new StorageError('forbidden');
+  if (!addresses.length || addresses.filter(item => !syntheticAnswer(item)).some(item => !modelAddressAllowed(item.address, target)))
+    throw new StorageError('forbidden');
   return { url, hostname, addresses };
 }
 /** Saving on a device grants that device's local network scope, not the school's scope. */

@@ -143,7 +143,7 @@ it('keeps unrelated actions available while a material request is pending', asyn
   expect(downloadButton('first.md').getAttribute('aria-disabled')).toBe('true')
   expect(downloadButton('second.md').disabled).toBe(false)
   expect(button('开始任务').disabled).toBe(false)
-  expect(document.querySelector<HTMLButtonElement>('button[aria-label="关闭任务预览"]')?.disabled).toBe(false)
+  expect(document.querySelector<HTMLButtonElement>('button[aria-label="退出任务预览"]')?.disabled).toBe(false)
   await finish(0)
   expect(downloadButton('first.md').getAttribute('aria-disabled')).toBeNull()
   await download('first.md')
@@ -183,7 +183,7 @@ it('reports a current read failure and allows a retry without blocking other act
 
 it.each([false, true])('does not download or report a stale response after leaving the course (failure=%s)', async failure => {
   await download('first.md')
-  await act(async () => { document.querySelector<HTMLButtonElement>('button[aria-label="关闭任务预览"]')!.click(); await settle() })
+  await act(async () => { document.querySelector<HTMLButtonElement>('button[aria-label="退出任务预览"]')!.click(); await settle() })
   await click('全部课程')
   await finish(0, failure)
   expect(new URLSearchParams(location.search).has('course')).toBe(false)

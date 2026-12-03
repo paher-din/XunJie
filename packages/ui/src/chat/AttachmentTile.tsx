@@ -79,6 +79,8 @@ export function AttachmentTile({
       ref={tileRef}
       className={className}
       title={attachment.name}
+      data-attachment-id={attachment.id}
+      data-attachment-kind={attachment.kind}
       style={
         leavingRect
           ? {

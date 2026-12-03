@@ -1,9 +1,8 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import { toast } from '@xunjie/ui/feedback'
-import { Button, StatusChip } from '@xunjie/ui/foundation'
-import { GuidancePresentation, SideDock, TaskInfo } from '@xunjie/ui/workspace'
-import { courseReleaseSchema } from '@xunjie/contracts/courses'
+import { Button, FilterRail, SearchField } from '@xunjie/ui/foundation'
+import { GuidancePresentation } from '@xunjie/ui/workspace'
 import { workFileSchema, type LearningActivity } from '@xunjie/contracts/learning-data'
 import { Icon, IconText } from '@xunjie/ui/icons'
 import { CenterToolArea, type ToolKey, type ToolSpec, type CenterToolAreaHandle } from '../components/workspace/CenterToolArea'
@@ -31,7 +30,6 @@ import { useTeachingArtifacts } from '../teaching-artifacts/useTeachingArtifacts
 import { ArtifactCard } from '../teaching-artifacts/ArtifactCard'
 import { PersonalProjectPlan, usePersonalProject } from './PersonalProjectPlan'
 import { ActivitySubmission } from './ActivitySubmission'
-import { formatDeadline } from '../lib/tasks'
 import { experimentReference, type ExperimentReference } from './experiment-reference'
 import { toolResultData } from './workspace-conversation'
 
@@ -78,7 +76,7 @@ const CourseComponentTool = lazy(() => import('./CourseComponentTool'))
 
 /** The existing workspace container consumes the reliable session; it owns only layout and focus. */
 export function ActivityPage({ activity, spaceKey, namespace, authorized, courseMaterialsAvailable = true, nativeAvailable, materialSearchAvailable, workspaceRef, busy, onBack, onStatus, onRefresh,
-  onModels, onAskHome, details, courseResources, account, requestedArtifactId, requestedExperiment, selection, taskInfoEntryRef, taskProgress }: {
+  onModels, onAskHome, details, courseResources, account, requestedArtifactId, requestedExperiment, selection }: {
   activity: LearningActivity; spaceKey: string; namespace: string; authorized: boolean; nativeAvailable: boolean
   courseMaterialsAvailable?: boolean; materialSearchAvailable?: boolean
   workspaceRef: RefObject<ActivityWorkspaceHandle | null>; busy: boolean
@@ -87,10 +85,8 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   onAskHome?: (reference: ExperimentReference) => void | Promise<void>
   requestedArtifactId?: string | null
   requestedExperiment?: { requestId: string; bindingKey: string } | undefined
-  taskInfoEntryRef?: Ref<HTMLButtonElement>
-  taskProgress?: { percent: number; done: boolean }
   details: ReactNode; account: ReactNode
-  courseResources?: (openCourseMaterial: (materialId: string) => void) => ReactNode
+  courseResources?: (openCourseMaterial: (materialId: string) => void, query: string) => ReactNode
 }) {
   const project = usePersonalProject(activity, spaceKey, namespace, authorized)
   const course = activity.course
@@ -106,45 +102,16 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   const [boardDetailsOpen, setBoardDetailsOpen] = useState(false)
   const detailsOpen = showsAluPanel ? boardDetailsOpen : courseDetailsOpen
   const setDetailsOpen = showsAluPanel ? setBoardDetailsOpen : setCourseDetailsOpen
-  const [detailsMounted, setDetailsMounted] = useState(detailsOpen)
-  const hasToggledDetails = useRef(false)
   useEffect(() => { if (project.project) setCourseDetailsOpen(true) }, [project.project])
-  useEffect(() => {
-    if (detailsOpen) {
-      setDetailsMounted(true)
-      return
-    }
-    if (!detailsMounted) return
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      setDetailsMounted(false)
-      return
-    }
-    const timer = window.setTimeout(() => setDetailsMounted(false), 240)
-    return () => window.clearTimeout(timer)
-  }, [detailsOpen, detailsMounted])
   const detailsToggle = useRef<HTMLButtonElement>(null)
   const detailsCollapse = useRef<HTMLButtonElement>(null)
-  const detailsRailToggle = useRef<HTMLButtonElement>(null)
   const returnDetailsFocus = useRef(false)
   useLayoutEffect(() => {
     if (!returnDetailsFocus.current) return
     returnDetailsFocus.current = false
-    const target = detailsOpen ? detailsCollapse.current : (courseWorkspace ? detailsRailToggle.current : detailsToggle.current)
+    const target = detailsOpen ? detailsCollapse.current : detailsToggle.current
     target?.focus({ preventScroll: true })
   }, [detailsOpen])
-  const [dockPanel, setDockPanel] = useState<'task' | 'stash' | null>(null)
-  const [releaseDeadline, setReleaseDeadline] = useState<{ releaseId: string; deadlineAt?: string }>()
-  const deadline = releaseDeadline?.releaseId === course?.releaseId ? releaseDeadline : undefined
-  useEffect(() => {
-    if (dockPanel !== 'task' || !authorized || !course || deadline) return
-    let current = true
-    void learningRequest(activity, spaceKey, namespace, 'releases/' + course.releaseId).then(value => {
-      const result = courseReleaseSchema.safeParse(value)
-      if (current && result.success && result.data.releaseId === course.releaseId && result.data.contentDigest === course.contentDigest)
-        setReleaseDeadline({ releaseId: course.releaseId, deadlineAt: result.data.deadlineAt })
-    }).catch(() => { /* The activity still has its basic details if the release is unavailable. */ })
-    return () => { current = false }
-  }, [dockPanel, authorized, activity, course, deadline, spaceKey, namespace])
   const [tabsSlot, setTabsSlot] = useState<HTMLDivElement | null>(null)
   const references = useWorkspaceReferences()
   const [discussionVisited, setDiscussionVisited] = useState(false)
@@ -159,6 +126,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   const resourceTitle = course ? '课程材料' : activity.references.length ? '学习链接' : null
   const [coursePdfOpen, setCoursePdfOpen] = useState(false)
   const [selectedResource, setResourceSection] = useState<'course' | 'pdf' | 'notes'>(resourceTitle ? 'course' : 'pdf')
+  const [resourceQuery, setResourceQuery] = useState('')
   const resourceSection = !resourceTitle && selectedResource === 'course' ? 'pdf' : selectedResource
   const center = useRef<CenterToolAreaHandle>(null)
   const artifactTabs = useRef<string[]>([])
@@ -391,9 +359,9 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     const result = await locateTool(view)
     if (!result.ok) toast.error(result.reason)
   }
-  const tools: ToolSpec[] = [{ key: 'design', label: '作品', icon: 'code-square' },
-    { key: PDF_TOOL, label: '学习资料', icon: 'file-text' },
-    ...(activity.course?.components ?? []).map(binding => ({ key: `component:${binding.key}` as const, label: binding.configuration.title, icon: 'clipboard-text' as const }))]
+  const tools: ToolSpec[] = [{ key: 'design', label: '作品', icon: 'code-square', tone: 'blue' },
+    { key: PDF_TOOL, label: '学习资料', icon: 'file-text', tone: 'teal' },
+    ...(activity.course?.components ?? []).map(binding => ({ key: `component:${binding.key}` as const, label: binding.configuration.title, icon: 'clipboard-text' as const, tone: 'amber' as const }))]
   // A component may declare a restricted run or a native stateful session; both keep their
   // record, query and stop in this area instead of inside the opaque view.
   const courseTool = (binding: ComponentBinding, compact = false) =>
@@ -404,7 +372,14 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   const toolBodies = Object.fromEntries((activity.course?.components ?? []).map(binding => [`component:${binding.key}`, courseTool(binding)]))
   const pdfContent = pdf.document && !pdf.document.courseSource
     ? <PdfMaterials pdf={pdf} active={tool === PDF_TOOL && resourceSection === 'pdf'} onBackToList={pdf.closeDocument} />
-    : <PersonalPdfLibrary pdf={pdf} />
+    : <PersonalPdfLibrary pdf={pdf} query={resourceQuery} />
+  const resourceTerm = resourceQuery.trim().toLocaleLowerCase()
+  const studyLinks = activity.references.filter(item => !resourceTerm
+    || `${item.label} ${item.url}`.toLocaleLowerCase().includes(resourceTerm))
+  const resourceReading = resourceSection === 'course'
+    ? !!courseMaterials.reading || !!(coursePdfOpen && pdf.document?.courseSource)
+    : resourceSection === 'pdf' ? !!pdf.document && !pdf.document.courseSource
+      : !!personal.reading || personal.editing
   let courseContent: ReactNode = null
   if (resourceTitle) {
     courseContent = !courseMaterialsAvailable
@@ -418,17 +393,28 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
       : <CourseMaterialReader reader={courseMaterials} title={resourceTitle}
         description={course ? `${course.materials.length} 份随课程发布的材料` : `${activity.references.length} 条学习链接`}
         library={course ? <>
-          {courseResources?.(openCourseMaterial)}
+          {courseResources?.(openCourseMaterial, resourceQuery)}
           <PendingCoursePdfs pdf={pdf} materials={course.materials} />
-        </> : <ul className="workspace-study-links">
-          {activity.references.map((item, index) => <li key={index}><a href={item.url} target="_blank" rel="noreferrer">{item.label}</a></li>)}
-        </ul>} />
+        </> : studyLinks.length > 0 ? <ul className="workspace-study-links">
+          {studyLinks.map((item, index) => <li key={index}><a href={item.url} target="_blank" rel="noreferrer">{item.label}</a></li>)}
+        </ul> : <p className="detail">没有匹配的学习链接。</p>} />
   }
   toolBodies[PDF_TOOL] = <section className="workspace-resources" aria-label="学习资料">
-    <div className="workspace-resource-nav" role="group" aria-label="资料分类">
-      {resourceTitle && <button type="button" aria-pressed={resourceSection === 'course'} onClick={() => setResourceSection('course')}>{resourceTitle}</button>}
-      <button type="button" aria-pressed={resourceSection === 'pdf'} onClick={() => setResourceSection('pdf')}>个人 PDF</button>
-      <button type="button" aria-pressed={resourceSection === 'notes'} onClick={() => setResourceSection('notes')}>个人笔记</button>
+    <div className="workspace-resource-toolbar">
+      <FilterRail ariaLabel="资料分类"
+        items={[
+          ...(resourceTitle ? [{ id: 'course' as const, label: resourceTitle }] : []),
+          { id: 'pdf' as const, label: '个人 PDF' },
+          { id: 'notes' as const, label: '个人笔记' },
+        ]}
+        value={resourceSection}
+        onChange={next => {
+          if (next === resourceSection) return
+          setResourceSection(next)
+          setResourceQuery('')
+        }} />
+      {!resourceReading && <SearchField value={resourceQuery} onChange={setResourceQuery}
+        ariaLabel="搜索学习资料" placeholder="搜索学习资料…" />}
     </div>
     {authorized && materialSearchAvailable && activity.purpose !== 'preview' && <WorkspaceMaterialSearch
       key={workspaceScope(namespace, activity) + JSON.stringify([courseMaterialsAvailable, pdf.documents.filter(d => !d.courseSource && !d.removedAt).map(d => d.documentId),
@@ -437,7 +423,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     {courseContent && <div className="workspace-resource-content" hidden={resourceSection !== 'course'}>{courseContent}</div>}
     <div className="workspace-resource-content" hidden={resourceSection !== 'pdf'}>{pdfContent}</div>
     <div className="workspace-resource-content" hidden={resourceSection !== 'notes'}>
-      <PersonalMaterials personal={personal} />
+      <PersonalMaterials personal={personal} query={resourceQuery} />
     </div>
   </section>
   for (const entry of artifacts.entries.filter(item => item.revision)) toolBodies[`gen:${entry.artifact.artifactId}`] =
@@ -446,120 +432,88 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     }} />
   const title = activity.course?.taskTitle || project.project?.content.title || activity.goal || activity.question || '资料学习'
   const shelvedEntries = artifacts.entries.filter(entry => entry.artifact.shelved)
-  const artifactShelf = shelvedEntries.length > 0 && <div className="teaching-artifact-shelf" aria-label="收纳的学习页面">
+  const artifactShelf = shelvedEntries.length > 0 && <div className="teaching-artifact-shelf" role="region" aria-label="收纳的学习页面">
     {shelvedEntries.map(entry => <button key={entry.artifact.artifactId} type="button" className="ws-btn ghost"
-      disabled={!entry.revision} onClick={() => void openArtifact(entry.artifact.artifactId).then(() => {
-        if (courseWorkspace) setDockPanel(panel => panel === 'stash' ? null : panel)
-      }).catch(() => toast.error('当前输入尚未保护，请保留页面后继续。'))}>{entry.artifact.title}</button>)}
+      disabled={!entry.revision} onClick={() => void openArtifact(entry.artifact.artifactId)
+        .catch(() => toast.error('当前输入尚未保护，请保留页面后继续。'))}>{entry.artifact.title}</button>)}
   </div>
   const detailsLabel = course ? '目标与要求' : '学习目标'
   const detailsCovered = () => references.open && window.matchMedia('(width < 1024px)').matches
   const openDetails = () => {
-    hasToggledDetails.current = true
     if (detailsCovered()) references.setOpen(false)
     setDetailsOpen(true)
   }
-  const personalDetailsEntry = !courseWorkspace && <button ref={detailsToggle} type="button" className="ws-btn ghost product-task-details-toggle" aria-expanded={detailsOpen}
-    aria-controls={detailsOpen ? 'activity-details' : undefined} onClick={() => {
-      hasToggledDetails.current = true
-      if (detailsOpen && !detailsCovered()) setDetailsOpen(false)
-      else openDetails()
-    }}><IconText name="clipboard-text">{detailsLabel}</IconText></button>
+  const toggleDetails = () => {
+    if (detailsOpen) setDetailsOpen(false)
+    else openDetails()
+  }
   const detailsContent = <>
     {project.project ? <PersonalProjectPlan project={project.project} /> : details}
     {project.error && <p role="alert">项目清单暂时无法读取。<button type="button" onClick={() => void project.retry()}>重试</button></p>}
   </>
-  const detailsShellVisible = detailsOpen || detailsMounted
   return <div ref={root} className={'ws ws-organized product-workspace' + (references.open ? ' discussion-open' : '')}>
-    <header className="ws-head">
-      <button type="button" className="ws-navbtn" aria-label="返回活动列表" onClick={onBack}><Icon name="arrow-left" size={18} /></button>
-      <div className="product-activity-title"><span>{activity.course?.courseName ?? '自主学习'}</span><h1 id="activity-title">{title}</h1></div>
-      <div className="ws-head-utilities">
-        <ActivitySubmission activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized}
-          workspace={workspace} execution={execution} artifacts={artifacts.entries} beforeFreeze={() => waitForComposerComposition(scope)}
-          isComposing={() => [...artifacts.guards.values()].some(guard => guard.composing)} />
-        {personalDetailsEntry}
-        <button ref={ask} type="button" className="ws-btn ghost" aria-label={references.open ? '问题与引用' : '打开对话'}
-          aria-expanded={references.open} onPointerEnter={() => { void loadDiscussion().catch(() => {}) }}
-          onFocus={() => { void loadDiscussion().catch(() => {}) }} onClick={() => references.setOpen(!references.open)}><IconText name="chat-round-dots">询问 Agent</IconText></button>
-        {latestExperimentReference && onAskHome && <button type="button" className="ws-btn ghost"
-          onClick={() => void onAskHome(latestExperimentReference)}><IconText name="chat-round-dots">到主页追问</IconText></button>}
-        <WorkspacePopover label="活动" icon="menu-dots">
-          <p>{activity.status === 'closed' ? '活动已关闭，可随时重新开始。' : '继续围绕这个目标学习。'}</p>
-          <button type="button" className="ws-btn ghost" disabled={busy || readOnly} onClick={onStatus}>{activity.status === 'closed' ? '重新开始活动' : '关闭活动'}</button>
-          <button type="button" className="ws-btn ghost" disabled={busy} onClick={onRefresh}>刷新列表</button>
-          {!courseWorkspace && artifactShelf}
-          {account}
-        </WorkspacePopover>
+    <header className="ws-topbar ui-tabs">
+      <div className="ui-tabs-leading">
+        <button type="button" className="ui-tabs-back" aria-label="返回活动列表" onClick={onBack}>
+          <Icon name="alt-arrow-left" size={16} />
+        </button>
+      </div>
+      <button ref={detailsToggle} type="button" className="ws-topbar-task ui-tab" data-open={detailsOpen ? 'true' : undefined}
+        title={title} aria-labelledby="activity-title" aria-expanded={detailsOpen} aria-controls="activity-details"
+        onClick={toggleDetails}>
+        <span className="ui-tab-icon" aria-hidden="true"><Icon name="clipboard-check" size={16} tone="neutral" variant="linear" /></span>
+        <span id="activity-title" role="heading" aria-level={1} className="ws-topbar-task-name">{title}</span>
+      </button>
+      <div className="ws-head-tabs" ref={setTabsSlot} />
+      <div className="ws-topbar-right">
+        <div className="ws-topbar-status">
+          <WorkspaceStatus closed={activity.status === 'closed'} hasTools={!!course?.components?.length} />
+        </div>
+        <div className="ws-head-utilities">
+          <ActivitySubmission activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized}
+            workspace={workspace} execution={execution} artifacts={artifacts.entries} beforeFreeze={() => waitForComposerComposition(scope)}
+            isComposing={() => [...artifacts.guards.values()].some(guard => guard.composing)} />
+          <button ref={ask} type="button" className="ws-btn ghost ws-topbar-ask" aria-label={references.open ? '问题与引用' : '打开对话'}
+            aria-expanded={references.open} title="询问 Agent" onPointerEnter={() => { void loadDiscussion().catch(() => {}) }}
+            onFocus={() => { void loadDiscussion().catch(() => {}) }} onClick={() => references.setOpen(!references.open)}><IconText name="chat-round-dots">询问 Agent</IconText></button>
+          {latestExperimentReference && onAskHome && <button type="button" className="ws-btn ghost"
+            onClick={() => void onAskHome(latestExperimentReference)}><IconText name="chat-round-dots">到主页追问</IconText></button>}
+          <WorkspacePopover label="活动" icon="menu-dots">
+            <p>{activity.status === 'closed' ? '活动已关闭，可随时重新开始。' : '继续围绕这个目标学习。'}</p>
+            <button type="button" className="ws-btn ghost" disabled={busy || readOnly} onClick={onStatus}>{activity.status === 'closed' ? '重新开始活动' : '关闭活动'}</button>
+            <button type="button" className="ws-btn ghost" disabled={busy} onClick={onRefresh}>刷新列表</button>
+            {artifactShelf}
+            {account}
+          </WorkspacePopover>
+        </div>
       </div>
     </header>
     {readOnly && <div role="status" className="product-workspace-notice">这是还原校验副本，作品与学习对话只读，不会启动 Agent 或实验；请由维护者完成接管后继续。</div>}
-    <div className="ws-commandbar">
-      <div className="ws-head-tabs" ref={setTabsSlot} />
-      <WorkspaceStatus closed={activity.status === 'closed'} hasTools={!!course?.components?.length} />
-    </div>
-    <div className="ws-body" data-task-dock={courseWorkspace || undefined}>
-      {courseWorkspace && (
-        <button
-          ref={detailsRailToggle}
-          type="button"
-          className="product-task-details-rail-toggle"
-          aria-expanded={detailsOpen}
-          aria-controls={detailsOpen ? 'activity-details' : undefined}
-          aria-label={detailsOpen ? `收起${detailsLabel}` : `展开${detailsLabel}`}
-          data-tip={detailsOpen ? `收起${detailsLabel}` : `展开${detailsLabel}`}
-          onClick={() => {
-            hasToggledDetails.current = true
-            if (detailsOpen && !detailsCovered()) setDetailsOpen(false)
-            else openDetails()
-          }}
-        >
-          <Icon name="panel-left-close" className={detailsOpen ? undefined : 'panel-left-open'} />
-        </button>
-      )}
-      {detailsShellVisible && <div className="product-task-details-shell" data-open={detailsOpen ? 'true' : 'false'}
-        data-animate={hasToggledDetails.current || undefined}>
-        {detailsOpen ? (
-          <aside id="activity-details" className="product-task-details" aria-label={detailsLabel}>
-            <div className="product-task-details-bar">
-              <span className="product-task-details-label">{detailsLabel}</span>
-              {!courseWorkspace && (
-                <button
-                  ref={detailsCollapse}
-                  type="button"
-                  className="product-task-details-collapse"
-                  aria-label={`收起${detailsLabel}`}
-                  data-tip={`收起${detailsLabel}`}
-                  onClick={() => {
-                    hasToggledDetails.current = true
-                    returnDetailsFocus.current = true
-                    setDetailsOpen(false)
-                  }}
-                >
-                  <Icon name="panel-left-close" size={16} variant="linear" tone="neutral" />
-                </button>
-              )}
-            </div>
-            <div className="product-task-details-body">
-              {detailsContent}
-            </div>
-          </aside>
-        ) : (
-          <div className="product-task-details" aria-hidden="true" inert={true}>
-            <div className="product-task-details-bar">
-              <span className="product-task-details-label">{detailsLabel}</span>
-              {!courseWorkspace && (
-                <button type="button" className="product-task-details-collapse" tabIndex={-1} aria-hidden="true">
-                  <Icon name="panel-left-close" size={16} variant="linear" tone="neutral" />
-                </button>
-              )}
-            </div>
-            <div className="product-task-details-body">
-              {detailsContent}
-            </div>
+    <div className="ws-body">
+      <div className="product-task-details-shell" data-open={detailsOpen ? 'true' : 'false'}>
+        <aside id="activity-details" className="product-task-details" aria-label={detailsLabel}
+          data-collapsible={!courseWorkspace && detailsOpen ? 'true' : undefined}
+          aria-hidden={detailsOpen ? undefined : true} inert={detailsOpen ? undefined : true}>
+          {!courseWorkspace && detailsOpen && (
+            <button
+              ref={detailsCollapse}
+              type="button"
+              className="product-task-details-collapse"
+              aria-label={`收起${detailsLabel}`}
+              data-tip={`收起${detailsLabel}`}
+              onClick={() => {
+                returnDetailsFocus.current = true
+                setDetailsOpen(false)
+              }}
+            >
+              <Icon name="panel-left-close" size={16} variant="linear" tone="neutral" />
+            </button>
+          )}
+          <div className="product-task-details-body">
+            {detailsContent}
           </div>
-        )}
-      </div>}
+        </aside>
+      </div>
       {layoutReady && <CenterToolArea ref={center} taskId={namespace + ':' + activity.activityId} tools={tools} toolBodies={toolBodies}
         {...(experimentTool ? { initialTool: experimentTool } : {})}
         genCards={artifacts.entries.flatMap(entry => entry.revision ? [{ cardId: entry.artifact.artifactId, title: entry.artifact.title,
@@ -591,16 +545,6 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
             artifacts={artifacts} locateTool={locateTool} openCitation={openCitation} openArtifact={openArtifact} />
         </Suspense>}
       </aside>
-      {course && <SideDock taskButtonRef={taskInfoEntryRef} openPanel={dockPanel} onOpenPanelChange={setDockPanel}
-        taskInfo={<TaskInfo name={title} course={course.courseName}
-          status={<StatusChip status={activity.status === 'closed' ? '已关闭' : '进行中'} />}
-          percent={taskProgress?.percent} done={taskProgress?.done}
-          deadline={deadline?.deadlineAt ? <time dateTime={deadline.deadlineAt}>{formatDeadline(deadline.deadlineAt)}</time>
-            : deadline ? '无截止时间' : undefined} />}
-        stashPanel={{ count: shelvedEntries.length, content: <section className="ws-dock-content">
-          <h2>卡片收纳</h2>
-          {artifactShelf || <p>{artifacts.error || '在学习页面点「收纳」后，卡片会显示在这里。'}</p>}
-        </section> }} />}
     </div>
     <SelectionToolbar />
     <Dialog.Root open={!!fixedWork} onOpenChange={open => { if (!open) setFixedWork(null) }}>

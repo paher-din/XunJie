@@ -67,13 +67,13 @@ export function ConnectionModelFields({ modelId, effort, efforts, manualLevels, 
       {manualLevels === undefined && source === 'unknown' && <p className="detail">尚无此型号的思考档位资料，可按供应商文档手动配置。</p>}
       <div className="st-reasoning-manual"><label htmlFor={`${capacityId}-manual`}>手动配置</label><Toggle id={`${capacityId}-manual`} checked={manualLevels !== undefined} label={`${idLabel}的手动配置`}
         onChange={checked => onLevels(checked ? efforts.filter(value => value !== 'auto') : undefined)} /></div>
-      {manualLevels !== undefined ? <div className="st-checks" role="group" aria-label={`${idLabel}的可用思考档位`}>
+      {manualLevels !== undefined ? <div className="st-reveal"><div className="st-checks" role="group" aria-label={`${idLabel}的可用思考档位`}>
         {levels.map(level => <button type="button" key={level} className={'st-check' + (manualLevels.includes(level) ? ' checked' : '')}
           aria-pressed={manualLevels.includes(level)} onClick={() => onLevels(manualLevels.includes(level)
             ? manualLevels.filter(value => value !== level) : levels.filter(value => value === level || manualLevels.includes(value)))}>
           {reasoningEffortLabels[level]} · {level}
         </button>)}
-      </div> : null}
+      </div></div> : null}
     </div>
   </>
 }

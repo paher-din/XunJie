@@ -4,7 +4,7 @@ import { Icon, type IconName } from '../icons'
 export interface PromptContextItem {
   id: string
   label: string
-  kind: 'attachment' | 'skill'
+  kind: 'attachment' | 'skill' | 'plugin'
   /** 引用标签左侧的图标：文件用对应类型的文件图标，技能沿用 skill 图标。 */
   icon?: IconName
   /** 纯文本里的插入位置；同一位置的标记按数组顺序排列。缺省贴在开头。 */
@@ -23,6 +23,7 @@ export interface PromptAdditionsProps {
   allowFiles?: boolean
   disabled?: boolean
   skills: readonly { id: string; label: string; description: string; disabled?: boolean; selected?: boolean }[]
+  plugins?: PromptAdditionsProps['skills']
   skillStatus?: string
   onView: (view: PromptAdditionsProps['view']) => void
   onFiles: () => void
@@ -58,11 +59,12 @@ export function PromptAddTrigger({ view, allowFiles = true, disabled, listId, on
  * 从输入框顶端长出来的命令面板：「添加」在上、「技能」在下，用分组标题和一条 hairline
  * 与输入区分开。高度由外层覆盖层实测，关闭时内容保留到收起动画结束。
  */
-export function PromptAddPanel({ view, open, skills, skillStatus, onSkill, onFiles, focusSkills,
+export function PromptAddPanel({ view, open, skills, plugins, skillStatus, onSkill, onFiles, focusSkills,
   listId: suppliedId, activeSkillId, onActiveSkill, isSlash, restoreFocus, rootRef }: {
   view: PanelView
   open: boolean
   skills: PromptAdditionsProps['skills']
+  plugins?: PromptAdditionsProps['skills']
   skillStatus?: string
   onSkill: (id: string) => void
   onFiles: () => void
@@ -76,10 +78,11 @@ export function PromptAddPanel({ view, open, skills, skillStatus, onSkill, onFil
 }) {
   const fallbackId = useId(), listId = suppliedId ?? fallbackId
   const [localActive, setLocalActive] = useState('')
-  const active = skills.find(skill => skill.id === (view === 'skills' ? activeSkillId || localActive : localActive) && !skill.disabled)?.id
+  const options = [...skills, ...plugins ?? []]
+  const active = options.find(skill => skill.id === (view === 'skills' ? activeSkillId || localActive : localActive) && !skill.disabled)?.id
   const fileActive = view === 'add' && localActive === FILE_ITEM
   const firstEnabledId = skills.find(skill => !skill.disabled)?.id
-  const hasEnabled = skills.some(skill => !skill.disabled)
+  const hasEnabled = options.some(skill => !skill.disabled)
   const highlight = (id: string) => { setLocalActive(id); onActiveSkill?.(id) }
   const highlightFile = () => { setLocalActive(FILE_ITEM); onActiveSkill?.('') }
   const scroller = useRef<HTMLDivElement>(null)
@@ -101,7 +104,7 @@ export function PromptAddPanel({ view, open, skills, skillStatus, onSkill, onFil
     first.focus({ preventScroll: true })
   }, [open, view, focusSkills, firstEnabledId])
 
-  const skillRow = (skill: PromptAdditionsProps['skills'][number]) => <button key={skill.id} id={`${listId}-${skill.id}`} type="button"
+  const skillRow = (skill: PromptAdditionsProps['skills'][number], plugin = false) => <button key={skill.id} id={`${listId}-${skill.id}`} type="button"
     className="prompt-panel-item" data-kind="skill" data-active={active === skill.id} data-skill={skill.id}
     role={view === 'add' ? 'menuitemcheckbox' : 'option'} aria-checked={view === 'add' ? !!skill.selected : undefined}
     aria-selected={view === 'skills' ? !!skill.selected : undefined} aria-label={skill.label}
@@ -113,7 +116,7 @@ export function PromptAddPanel({ view, open, skills, skillStatus, onSkill, onFil
       if (open && view === 'add') event.currentTarget.focus({ preventScroll: true })
     }}
     onClick={() => { onSkill(skill.id); restoreFocus() }}>
-    <span className="prompt-panel-icon"><Icon name="skill" size={18} /></span>
+    <span className="prompt-panel-icon"><Icon name={plugin ? 'emoji-puzzle-piece' : 'skill'} size={18} /></span>
     <span className="prompt-panel-copy"><strong>{skill.label}</strong>{skill.description && <small id={`${listId}-${skill.id}-desc`}>{skill.description}</small>}</span>
     {skill.selected && <span className="prompt-panel-check"><Icon name="check" size={14} /></span>}
   </button>
@@ -123,7 +126,7 @@ export function PromptAddPanel({ view, open, skills, skillStatus, onSkill, onFil
       <div className="prompt-panel-inner">
         <div className="prompt-panel-scroll" ref={scroller} id={listId}
           role={view === 'add' ? 'menu' : 'listbox'}
-          aria-multiselectable={view === 'skills' ? true : undefined} aria-label={view === 'add' ? '添加' : '选择技能'}>
+          aria-multiselectable={view === 'skills' ? true : undefined} aria-label={view === 'add' ? '添加' : plugins ? '选择技能或插件' : '选择技能'}>
           {view === 'add' && <div role="group" aria-labelledby={`${listId}-actions`}>
             <div className="prompt-panel-group" id={`${listId}-actions`}>
               <span className="prompt-panel-label">添加</span>
@@ -146,10 +149,18 @@ export function PromptAddPanel({ view, open, skills, skillStatus, onSkill, onFil
               <span className="prompt-panel-count">({skills.length})</span>
               {view === 'add' && <span className="prompt-panel-hint" aria-hidden="true">输入 / 快速调用</span>}
             </div>
-            {skills.map(skillRow)}
+            {skills.map(skill => skillRow(skill))}
             {skillStatus ? <p className="prompt-panel-status" role="status">{skillStatus}</p>
               : !skills.length && <p className="prompt-panel-status" role="status">{isSlash ? '没有匹配的技能' : '暂无可用技能'}</p>}
           </div>
+          {plugins && <div role="group" aria-labelledby={`${listId}-plugins`}>
+            <div className="prompt-panel-group" id={`${listId}-plugins`}><span className="prompt-panel-label">插件</span>
+              <span className="prompt-panel-count">({plugins.length})</span>
+              {view === 'add' && <span className="prompt-panel-hint" aria-hidden="true">输入 / 快速调用</span>}
+            </div>
+            {plugins.map(plugin => skillRow(plugin, true))}
+            {!plugins.length && <p className="prompt-panel-status" role="status">{isSlash ? '没有匹配的插件' : '还没有可用插件，可在设置中安装。'}</p>}
+          </div>}
         </div>
         {view === 'skills' && isSlash && hasEnabled && <div className="prompt-panel-footer" aria-hidden="true">↑↓ 选择 · Enter 确认 · Esc 关闭</div>}
       </div>

@@ -1,4 +1,4 @@
-export { openProductRuntime } from './runtime.js';
+export { DesktopOwnerConflict, validateDesktopOwner, openProductRuntime } from './runtime.js';
 export { prepareProductPrerequisites } from './prerequisites.js';
 export { ProductInstallationRequiredError, ProductPrerequisitePreparationError } from './prerequisites.js';
 export type { ProductPrerequisiteResult } from './prerequisites.js';

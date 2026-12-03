@@ -83,12 +83,16 @@ export async function storeCredential(root: string, ref: string, value: string):
   await writeFile(join(root, 'credentials', ref), value, { mode: 0o600, flag: 'wx' });
 }
 
-export async function prepareDatabase(root: string, resources: RuntimeResources): Promise<void> {
+export async function verifyPostgresTools(resources: RuntimeResources): Promise<void> {
   if (!resources.postgresVersion || !/^\d+\.\d+$/.test(resources.postgresVersion)) throw new Error('A pinned PostgreSQL version is required.');
   for (const tool of ['postgres', 'initdb', 'pg_ctl', 'pg_controldata', 'psql', 'pg_dump', 'pg_dumpall', 'pg_restore', 'pg_upgrade']) {
     const version = await runPg(resources, tool, ['--version']);
     if (/\(PostgreSQL\) (\d+\.\d+)(?:\s|$)/.exec(version)?.[1] !== resources.postgresVersion) throw new Error(`Unexpected ${tool} version.`);
   }
+}
+export async function prepareDatabase(root: string, resources: RuntimeResources): Promise<void> {
+  await verifyPostgresTools(resources);
+  if (!resources.postgresVersion) throw new Error('A pinned PostgreSQL version is required.');
   if (await exists(join(root, 'database.json'))) return;
   const journal = join(root, 'preparing-database.json');
   let preparation: DatabasePreparation;

@@ -5,10 +5,10 @@ import {
   ActionBar, AgentEmptyState, AgentMessage, AttachmentTile, BackToBottom, Block, Chars,
   ChatComposerDock, ChatError, ChatViewport, CodeBlock, ConceptBlock, ConceptCard, FailureCard,
   GenCard, GenFailCard, GenLiveCard, Inline, ListBlock, Markdown, MessageCitations, MessageRail, MessageTaskCard,
-  PromptInput, PromptModelPicker, QueueNotice, QuizCard, StepsBlock, StopLine, TableBlock, TaskPicker,
+  PromptInput, PromptModelPicker, QueueNotice, QuizCard, SendFlight, captureSendFlightSource, StepsBlock, StopLine, TableBlock, TaskPicker,
   ThinkingSettled, ThinkTail, TurnAriaStatus, UserMessage, WaitTail, Waveform,
   type ChatMessageData, type ConceptCardData, type GenCardData, type GenHostFactory,
-  type PromptAttachment, type TileRect, type TurnPhase,
+  type PromptAttachment, type SendFlightSource, type TileRect, type TurnPhase,
 } from '@xunjie/ui/chat'
 import { Button, ContextRing } from '@xunjie/ui/foundation'
 import type { CatalogEntry } from '../types'
@@ -21,6 +21,7 @@ const markdownSource = 'packages/ui/src/chat/Markdown.tsx'
 const genSource = 'packages/ui/src/chat/GenCard.tsx'
 const citationsSource = 'packages/ui/src/chat/MessageCitations.tsx'
 const image = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><rect width="160" height="100" fill="#e6f0ff"/><text x="20" y="57" font-size="20" fill="#155e75">EXAMPLE</text></svg>')
+const squareImage = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240"><rect width="240" height="240" fill="#e7eef8"/><circle cx="174" cy="66" r="28" fill="#f2c85b"/><path d="M0 198 70 120 122 180 168 130 240 198V240H0Z" fill="#b7d1c4"/><path d="M0 218 86 158 144 208 192 168 240 206V240H0Z" fill="#7fa99a"/></svg>')
 const wave = { rows: [{ name: 'CLK', clk: true }, { name: 'reset', segs: [[140, 0], [260, 1]] as [number, number][] }], highlight: [120, 200] as [number, number], markers: [140], labels: [{ x: 140, text: '示例复位' }] }
 const concept: ConceptCardData = { title: '示例：同步复位', points: ['先确认采样边沿。', '比较边沿前后的复位信号。'], note: '示例图中的高亮表示观察区间。', wave }
 const quiz = { title: '示例单选', topic: '采样边沿', stem: '同步复位在什么时候被采样？', options: [{ key: 'A', text: '有效时钟边沿' }, { key: 'B', text: '任意时刻' }], answer: 'A', explain: '本示例约定同步复位只在有效边沿被采样。' }
@@ -48,9 +49,11 @@ function ActionsDemo() {
   const [count, setCount] = useState(0)
   return <Frame><Markdown text="示例：复制这条回复，或触发本地重新生成回调。" /><ActionBar text="示例回复" at="2026-11-08T10:30:00+08:00" onRetry={() => setCount(value => value + 1)} /><output>重新生成回调 {count} 次</output></Frame>
 }
-function UserDemo({ images = false }: { images?: boolean }) {
+function UserDemo({ images = false, files = false }: { images?: boolean; files?: boolean }) {
   const [text, setText] = useState('示例：如何检查文本分析的边界输入？'), [busy, setBusy] = useState(false)
-  return <Frame><UserMessage text={text} at="2026-11-08T10:30:00+08:00" onEdit={setText} busy={busy} images={images ? [{ name: '示例图片.svg', dataUrl: image }] : undefined} />
+  return <Frame><UserMessage text={text} at="2026-11-08T10:30:00+08:00" onEdit={setText} busy={busy}
+    images={images ? [{ name: '示例图片.svg', dataUrl: squareImage }] : undefined}
+    attachmentNames={files ? ['11 寄存器、计数器-作业.pdf', '设计说明.docx', '波形数据.xlsx'] : undefined} />
     <Button type="button" variant="outline" onClick={() => setBusy(!busy)}>{busy ? '允许编辑' : '示例：生成中，禁用编辑'}</Button><output>编辑仅更新本页内存。</output></Frame>
 }
 function AgentDemo({ phase }: { phase: TurnPhase }) {
@@ -114,6 +117,54 @@ function InputDemo({ mode = 'ready', embedded = false, value: controlled, onValu
     {(blocked || error) && <Button type="button" variant="outline" onClick={() => { setBlocked(false); setError(false) }}>恢复示例输入</Button>}</>
   return embedded ? <div>{content}</div> : <Frame><div style={{ paddingTop: 180 }}>{content}</div></Frame>
 }
+function SendFlightDemo({ attachments: withAttachments = false }: { attachments?: boolean }) {
+  const root = useRef<HTMLDivElement>(null)
+  const initialText = withAttachments ? '请把这两份作业和示意图一起收进这一条消息。' : '这条消息会从输入框连续接到消息面板里。'
+  const initialAttachments: PromptAttachment[] = withAttachments ? [
+    { id: 'send-image', name: '示意图.svg', kind: 'image', src: squareImage, size: 512 },
+    { id: 'send-pdf', name: '11 寄存器、计数器-作业.pdf', kind: 'document', size: 1024 },
+    { id: 'send-doc', name: '设计说明.docx', kind: 'document', size: 1024 },
+  ] : []
+  const [text, setText] = useState(initialText)
+  const [attachments, setAttachments] = useState<PromptAttachment[]>(initialAttachments)
+  const [sent, setSent] = useState<{ id: string; text: string; images: { name: string; dataUrl: string }[]; files: string[] } | null>(null)
+  const [sending, setSending] = useState(false)
+  const [flight, setFlight] = useState<{ id: string; source: SendFlightSource } | null>(null)
+  const nextId = useRef(0)
+  const models = [{ id: 'sample-one', name: '示例模型一', note: '纯内存选项', icon: 'model' as const }]
+  const reset = () => {
+    setText(initialText); setAttachments(initialAttachments); setSent(null); setSending(false); setFlight(null)
+  }
+  const send = () => {
+    const source = captureSendFlightSource(root.current, new Map(attachments.map(item =>
+      [item.id, item.kind === 'image' ? 'image' as const : 'file' as const])))
+    if (!source) return
+    const id = 'send-flight-' + (++nextId.current)
+    setSent({ id, text, images: attachments.filter(item => item.kind === 'image').map(item =>
+      ({ name: item.name, dataUrl: item.src ?? squareImage })), files: attachments.filter(item => item.kind !== 'image').map(item => item.name) })
+    setText(''); setAttachments([]); setSending(true); setFlight({ id, source })
+  }
+  return <Frame><div ref={root} className="send-flight-demo" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div className="chat-wrap" style={{ height: 300, overflowY: 'auto', border: '1px solid var(--line)', borderRadius: 12, background: 'var(--paper)' }}>
+      <div className="chat-inner" style={{ padding: '10px 24px' }}>
+        {sent ? <UserMessage text={sent.text} at="2026-12-03T10:30:00+08:00" sendId={flight?.id ?? sent.id}
+          sendFlight={!!flight} sendState={sending ? 'sending' : 'sent'} images={sent.images} attachmentNames={sent.files} /> : null}
+      </div>
+    </div>
+    <PromptInput value={text} onChange={setText} onSend={send} canSend={!sending && (!!text.trim() || attachments.length > 0)}
+      submitting={sending} sending={sending} attachments={attachments}
+      onAddFiles={files => setAttachments(previous => [...previous, ...files.map(file => ({ id: `selected-${++nextId.current}`,
+        name: file.name, size: file.size, kind: file.type.startsWith('image/') ? 'image' as const : 'document' as const,
+        ...(file.type.startsWith('image/') ? { src: squareImage } : {}) }))])}
+      onRemoveAttachment={id => setAttachments(previous => previous.filter(item => item.id !== id))}
+      attachmentTitle="添加本地示例附件（不会上传）"
+      model={models[0]} models={models} onModelChange={() => {}} effort="高" efforts={['低', '高']} onEffortChange={() => {}} />
+    <div className="demo-row"><Button type="button" variant="outline" onClick={send} disabled={sending || (!text.trim() && !attachments.length)}>播放发送</Button>
+      <Button type="button" variant="outline" onClick={reset}>重置示例</Button></div>
+    <output aria-live="polite">{sending ? '示例：发送接力进行中' : sent ? '示例：消息已落位' : '示例：点击发送，观察输入内容如何接到消息面板。'}</output>
+    {flight && <SendFlight source={flight.source} targetId={flight.id} onDone={() => { setFlight(null); setSending(false) }} />}
+  </div></Frame>
+}
 function DockDemo({ away = false, queued = false }: { away?: boolean; queued?: boolean }) {
   const anchorRef = useRef<HTMLDivElement>(null), [atBottom, setAtBottom] = useState(!away), [draft, setDraft] = useState(''), [pending, setPending] = useState(queued)
   return <Frame><div style={{ paddingTop: 40 }}><Button type="button" variant="outline" onClick={() => setAtBottom(!atBottom)}>{atBottom ? '示例：翻阅历史' : '示例：回到底部'}</Button></div>
@@ -129,14 +180,15 @@ function ErrorDemo({ empty = false }: { empty?: boolean }) {
 }
 function RailDemo({ short = false, viewport = false }: { short?: boolean; viewport?: boolean }) {
   const scrollerRef = useRef<HTMLDivElement>(null), [jumped, setJumped] = useState('')
+  const base = useRef(Date.now()).current
   const onJump = (target: HTMLElement, last: boolean) => {
     const scroller = scrollerRef.current
     if (scroller) scroller.scrollTo({ top: scroller.scrollTop + target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 70, behavior: 'smooth' })
     setJumped(last ? '已跳到最后一条' : '已跳到所选消息')
   }
   const messages = Array.from({ length: short ? 1 : 16 }, (_, index) => index % 2 === 0
-    ? <UserMessage key={index} text={`示例问题 ${index / 2 + 1}：怎样检查输入边界？`} />
-    : <AgentMessage key={index} message={{ role: 'agent', text: `示例回答 ${Math.ceil(index / 2)}：先写出预期，再观察实际输出。\n\n检查空文本、重复词和末尾换行，分别说明结果。`, phase: 'settled' }} />)
+    ? <UserMessage key={index} text={`示例问题 ${index / 2 + 1}：怎样检查输入边界？`} at={new Date(base - (16 - index) * 60_000).toISOString()} />
+    : <AgentMessage key={index} message={{ role: 'agent', text: `示例回答 ${Math.ceil(index / 2)}：先写出预期，再观察实际输出。\n\n检查空文本、重复词和末尾换行，分别说明结果。`, phase: 'settled', at: new Date(base - (16 - index) * 60_000).toISOString() }} />)
   return <Frame><div style={{ height: 430, display: 'flex', flexDirection: 'column', position: 'relative' }}>
     {viewport ? <ChatViewport scrollerRef={scrollerRef} onJump={onJump} onScroll={() => {}} phase="settled" padSuggestions={false} queued={false} busy={false}>{messages}</ChatViewport>
       : <div className="chat-viewport"><MessageRail scrollerRef={scrollerRef} onJump={onJump} /><div className="chat-wrap" ref={scrollerRef}><div className="chat-inner">{messages}</div></div></div>}
@@ -371,6 +423,10 @@ export const chatEntries: CatalogEntry[] = [
     { id: 'progress', name: '明确示例进度', component: () => <TaskDemo /> }, { id: 'unknown', name: '完成状态未知', component: () => <TaskDemo unknown /> },
     { id: 'published', name: '教师查询的发布任务', component: () => <TaskDemo published /> },
   ] },
+  { id: 'send-flight', name: 'SendFlight', description: '发送时把正文、图片与文件从输入框连续接到消息面板；覆盖无附件和多附件。', importPath, source: 'packages/ui/src/chat/SendFlight.tsx', exampleSource, props: ['source/targetId/onDone/duration'], dependencies: ['PromptInput', 'UserMessage', 'createPortal'], states: [
+    { id: 'text', name: '无附件发送', component: () => <SendFlightDemo />, height: 640 },
+    { id: 'attachments', name: '图片与多文件', component: () => <SendFlightDemo attachments />, height: 720 },
+  ] },
   { id: 'prompt-input', name: 'PromptInput', description: '真实受控输入、附件与模型／强度菜单，选择文件也不会上传。', importPath, source: 'packages/ui/src/chat/PromptInput.tsx', exampleSource, props: ['value/onChange/onSend/canSend/submitting/busy', 'attachments/onAddFiles/onRemoveAttachment', 'model/models/effort/efforts/选择回调/status'], dependencies: ['AttachmentTile', 'ContextRing', 'ResizeObserver'], states: [
     { id: 'ready', name: '输入／菜单／发送', component: () => <InputDemo />, height: 680 }, { id: 'attachments', name: '附件／移除／文件选择', component: () => <InputDemo mode="attachments" />, height: 700 },
     { id: 'add', name: '加号菜单／附件与技能', component: () => <InputDemo mode="add" />, height: 680 },
@@ -401,8 +457,8 @@ export const chatEntries: CatalogEntry[] = [
     { id: 'timer', name: '本地计时', component: () => <ThinkDemo /> }, { id: 'known', name: '提供的秒数', component: () => <ThinkDemo known /> },
   ] },
   { id: 'turn-aria-status', name: 'TurnAriaStatus', description: '通过相位按钮体验真实 polite 状态播报。', importPath, source: 'packages/ui/src/chat/TurnAriaStatus.tsx', exampleSource, props: ['phase'], dependencies: ['屏幕阅读器可读取 status 区'], states: [{ id: 'phases', name: '相位切换与读屏', component: AriaDemo }] },
-  { id: 'user-message', name: 'UserMessage', description: '消息复制、原位编辑、取消与忙碌禁用。', importPath, source: 'packages/ui/src/chat/UserMessage.tsx', exampleSource, props: ['text/at/onEdit/busy/images'], dependencies: ['浏览器剪贴板'], states: [
-    { id: 'text', name: '编辑／复制／禁用', component: () => <UserDemo /> }, { id: 'images', name: '内联示例图片', component: () => <UserDemo images /> },
+  { id: 'user-message', name: 'UserMessage', description: '消息复制、原位编辑、取消与忙碌禁用。', importPath, source: 'packages/ui/src/chat/UserMessage.tsx', exampleSource, props: ['text/at/onEdit/busy/images/attachmentNames'], dependencies: ['浏览器剪贴板'], states: [
+    { id: 'text', name: '编辑／复制／禁用', component: () => <UserDemo /> }, { id: 'images', name: '图片附件卡片', component: () => <UserDemo images /> }, { id: 'attachments', name: '消息附件卡片', component: () => <UserDemo images files />, height: 860 },
   ] },
   { id: 'wait-tail', name: 'WaitTail', description: '等待首个模型输出时显示三点动效。', importPath, source: agentSource, exampleSource, props: ['无 props'], dependencies: [], states: [{ id: 'timer', name: '等待中', component: WaitDemo }] },
   { id: 'waveform', name: 'Waveform', description: '带信号、区间、标记与文字的真实 SVG 波形。', importPath, source: 'packages/ui/src/chat/ConceptCard.tsx', exampleSource, props: ['spec.rows/highlight/markers/labels'], dependencies: ['WaveSpec 示例'], states: [

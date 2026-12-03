@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pluginReferencesSchema } from './agent-plugins.js';
 import { teachingSkillLoadedSchema } from './agent-skills.js';
 import { agentCitationSchema } from './agent-citations.js';
 import { modelMessageImagesSchema } from './model-connections.js';
@@ -56,7 +57,7 @@ export const agentSessionCallSchema = z.discriminatedUnion('operation', [
   envelope.extend({ operation: z.literal('submit'), args: z.object({ input: agentInputSchema }).strict() }),
   envelope.extend({ operation: z.literal('answerQuestion'), args: z.object({ response: agentQuestionResponseSchema }).strict() }),
   envelope.extend({ operation: z.literal('stop'), args: controlArgs }),
-  envelope.extend({ operation: z.literal('continueSession'), args: z.object({ requestId: z.uuid() }).strict() }),
+  envelope.extend({ operation: z.literal('continueSession'), args: z.object({ requestId: z.uuid(), expectedTurnId: z.uuid().optional() }).strict() }),
   envelope.extend({ operation: z.literal('turn'), args: turnArgs }),
   envelope.extend({ operation: z.literal('conversation'), args: z.object({ after: z.number().int().nonnegative().default(0) }).strict() }),
   envelope.extend({ operation: z.literal('events'), args: z.object({ after: z.number().int().nonnegative().default(0) }).strict() }),
@@ -94,6 +95,7 @@ export const agentConversationInputSchema = z.object({
   state: z.enum(['pending', 'adopted', 'removed', 'deferred']), text: z.string(), createdAt: z.iso.datetime(),
   images: modelMessageImagesSchema.optional(),
   attachmentNames: conversationAttachmentNamesSchema.optional(),
+  pluginRefs: pluginReferencesSchema.optional(),
 }).strict();
 export const agentConversationToolSchema = z.object({
   toolCallId: z.uuid(), turnId: z.uuid(), stepId: z.uuid(), name: z.string().min(1).max(200),
@@ -176,7 +178,7 @@ export interface AgentSessionPort {
   submit(identity: SpaceIdentity, input: AgentInput): Promise<AgentInputReceipt>;
   answerQuestion(identity: SpaceIdentity, sessionId: string, response: AgentQuestionResponse): Promise<AgentQuestionReceipt>;
   stop(identity: SpaceIdentity, sessionId: string, turnId: string, requestId: string): Promise<AgentTurn>;
-  continueSession(identity: SpaceIdentity, sessionId: string, requestId: string): Promise<AgentTurn>;
+  continueSession(identity: SpaceIdentity, sessionId: string, requestId: string, expectedTurnId?: string): Promise<AgentTurn>;
   turn(identity: SpaceIdentity, sessionId: string, turnId: string): Promise<AgentTurn>;
   conversation(identity: SpaceIdentity, sessionId: string, after?: number): Promise<AgentConversation>;
   events(identity: SpaceIdentity, sessionId: string, after?: number): Promise<AgentEvent[]>;

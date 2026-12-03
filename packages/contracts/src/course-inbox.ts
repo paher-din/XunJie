@@ -1,0 +1,90 @@
+import { z } from 'zod';
+
+/** One row in the inbox feed. A release notice and a submission notice share the shape; only the role sees one kind. */
+export const inboxNoticeKindSchema = z.enum(['new', 'updated', 'submitted']);
+export const inboxNoticeSchema = z.object({
+  noticeId: z.uuid(),
+  kind: inboxNoticeKindSchema,
+  title: z.string().min(1).max(400),
+  courseId: z.uuid(),
+  courseName: z.string().min(1).max(200),
+  taskId: z.uuid(),
+  releaseId: z.uuid(),
+  submissionId: z.uuid().optional(),
+  studentId: z.uuid().optional(),
+  studentName: z.string().min(1).max(200).optional(),
+  /** The submission's ordinal for the same student and release. 1 is the first delivery. */
+  attempt: z.number().int().min(1).optional(),
+  late: z.boolean().optional(),
+  at: z.iso.datetime(),
+  read: z.boolean(),
+}).strict();
+export type InboxNotice = z.infer<typeof inboxNoticeSchema>;
+
+/** A conversation with one person of one course; the person is the teacher for a student and the student for a teacher. */
+export const inboxThreadSchema = z.object({
+  threadId: z.uuid(),
+  courseId: z.uuid(),
+  courseName: z.string().min(1).max(200),
+  personId: z.uuid(),
+  personName: z.string().min(1).max(200),
+  lastAt: z.iso.datetime(),
+  preview: z.string().max(200),
+  unread: z.number().int().nonnegative(),
+}).strict();
+export type InboxThread = z.infer<typeof inboxThreadSchema>;
+
+export const inboxMessageSchema = z.object({
+  messageId: z.uuid(),
+  authorRole: z.enum(['teacher', 'student']),
+  body: z.string().min(1).max(4000),
+  createdAt: z.iso.datetime(),
+}).strict();
+export type InboxMessage = z.infer<typeof inboxMessageSchema>;
+
+/** The people this principal may write to, discovered from the teaching roster. */
+export const inboxContactSchema = z.object({
+  courseId: z.uuid(),
+  courseName: z.string().min(1).max(200),
+  personId: z.uuid(),
+  personName: z.string().min(1).max(200),
+}).strict();
+export type InboxContact = z.infer<typeof inboxContactSchema>;
+
+export const courseInboxSchema = z.object({
+  role: z.enum(['student', 'teacher']),
+  notices: z.array(inboxNoticeSchema).max(300),
+  threads: z.array(inboxThreadSchema).max(500),
+}).strict();
+export type CourseInbox = z.infer<typeof courseInboxSchema>;
+
+export const inboxContactsSchema = z.object({ contacts: z.array(inboxContactSchema).max(2000) }).strict();
+export type InboxContacts = z.infer<typeof inboxContactsSchema>;
+
+export const inboxThreadViewSchema = z.object({
+  thread: inboxThreadSchema,
+  messages: z.array(inboxMessageSchema).max(500),
+}).strict();
+export type InboxThreadView = z.infer<typeof inboxThreadViewSchema>;
+
+export const inboxSendResultSchema = z.object({
+  thread: inboxThreadSchema,
+  message: inboxMessageSchema,
+}).strict();
+export type InboxSendResult = z.infer<typeof inboxSendResultSchema>;
+
+/**
+ * `send` names the relationship, never a thread: the conversation is decided by
+ * (course, other person, me), so a client cannot pick the wrong one.
+ */
+export const inboxCommandSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('readNotices'), noticeIds: z.array(z.uuid()).min(1).max(200) }).strict(),
+  z.object({ action: z.literal('openThread'), threadId: z.uuid() }).strict(),
+  z.object({ action: z.literal('send'), requestId: z.uuid(), courseId: z.uuid(), personId: z.uuid(),
+    body: z.string().trim().min(1).max(4000) }).strict(),
+]);
+export type InboxCommand = z.infer<typeof inboxCommandSchema>;
+
+export const INBOX_MESSAGE_MAX = 4000;
+export const INBOX_NOTICE_WINDOW_DAYS = 30;
+export const INBOX_SUBMISSION_LIMIT = 200;

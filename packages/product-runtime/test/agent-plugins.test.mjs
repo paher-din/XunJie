@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Writable } from 'node:stream';
+import { setImmediate } from 'node:timers/promises';
+import test from 'node:test';
+import { createAgentPluginStore, validatePluginPackage, assemblePluginTools } from '../dist/agent-plugins.js';
+import { createPluginObservationQueue } from '../dist/plugin-observations.js';
+
+const manifest = {
+  schemaVersion: 1, id: 'lesson-observation', version: '1.0.0',
+  name: '备课观察', description: '记录提案工具状态',
+  scenarios: ['teacher-assistant'], skills: ['lesson'], tools: ['create_design_proposal'],
+  hooks: [{ event: 'PostToolUse', tool: 'create_design_proposal', handlerId: 'record-tool-outcome' }],
+};
+const bundle = (overrides = {}) => ({ files: [
+  { path: 'plugin.json', text: JSON.stringify({ ...manifest, ...overrides }) },
+  { path: 'skills/lesson/SKILL.md', text: '---\nname: lesson\ndescription: Prepare an example lesson.\n---\n# Lesson\nUse observable evidence.' },
+] });
+const teacher = { kind: 'school', environmentId: 'env', spaceId: 'space', principalId: 'teacher' };
+const reference = { pluginId: manifest.id, version: manifest.version };
+
+test('plugin install pins exact content and isolates versions, principals and scenes', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'xj-plugins-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = createAgentPluginStore(root);
+  const pack = bundle();
+  const preview = store.preview(pack);
+  await assert.rejects(store.install(teacher, pack, 'changed'));
+  await store.install(teacher, pack, preview.digest);
+  const pins = await store.pin(teacher, [reference], 'teacher-assistant');
+  const resolve = (identity = teacher, scenario = 'teacher-assistant', accepted = pins) =>
+    createAgentPluginStore(root).resolve(identity, [reference], scenario, accepted).then(([{ item }]) => item);
+  assert.equal((await resolve()).digest, preview.digest);
+  assert.equal(await resolve(teacher, 'workspace-assistant'), undefined);
+  assert.equal(await resolve({ ...teacher, principalId: 'other' }), undefined);
+  const changed = bundle({ name: 'new name' });
+  await assert.rejects(store.install(teacher, changed, store.preview(changed).digest));
+  const upgraded = bundle({ version: '2.0.0' });
+  await store.install(teacher, upgraded, store.preview(upgraded).digest);
+  assert.equal((await resolve()).digest, preview.digest, 'an accepted input uses the archived version');
+  assert.equal(await resolve(teacher, 'teacher-assistant', {}), undefined, 'unaccepted archived references do not activate');
+  const latest = { ...reference, version: '2.0.0' };
+  const retry = await store.pin(teacher, [reference], 'teacher-assistant');
+  const [retried] = await store.resolve(teacher, [reference], 'teacher-assistant', retry);
+  assert.deepEqual(retried.ref, latest, 'a fresh execution resolves a stale selection to the installed version');
+  assert.equal(retried.item.digest, store.preview(upgraded).digest);
+  assert.equal((await resolve(teacher, 'teacher-assistant', { [manifest.id]: preview.digest })).digest, preview.digest,
+    'saved input contexts written before this change still resolve');
+  await store.enable(teacher, latest, false);
+  assert.deepEqual(await store.pin(teacher, [reference], 'teacher-assistant'), {});
+  assert.equal(await resolve(teacher, 'teacher-assistant', retry), undefined);
+  assert.equal(await resolve(), undefined, 'disabling takes effect across pinned versions');
+  const workspaceOnly = bundle({ version: '3.0.0', scenarios: ['workspace-assistant'] });
+  await store.install(teacher, workspaceOnly, store.preview(workspaceOnly).digest);
+  assert.deepEqual(await store.pin(teacher, [reference], 'teacher-assistant'), {},
+    'retry does not fall back to an archived version when the latest version excludes the scene');
+});
+
+test('manifest and scope do not grant unknown tools or executable hooks', async () => {
+  assert.throws(() => validatePluginPackage(bundle({ id: 'con' })));
+  assert.throws(() => validatePluginPackage(bundle({ tools: ['shell_exec'] })));
+  assert.throws(() => validatePluginPackage(bundle({ hooks: [{ ...manifest.hooks[0], handlerId: 'shell' }] })));
+  assert.throws(() => validatePluginPackage({ files: [...bundle().files, { path: 'skills/lesson/references/../not-allowed.md', text: 'X' }] }));
+  const allowed = [{ definition: { name: 'read_course_task' } }];
+  const item = { ...validatePluginPackage(bundle()), enabled: true };
+  const { tools, plugins } = await assemblePluginTools(allowed, [{ ref: reference, item }], { identity: teacher }, {});
+  assert.deepEqual(tools.map(tool => tool.definition.name), ['read_course_task']);
+  assert.deepEqual(plugins[0].missingTools, ['create_design_proposal']);
+});
+
+test('registered plugin tools are contributed only on the selected message and deduplicated', async () => {
+  const item = { ...validatePluginPackage(bundle({ tools: ['create_design_proposal', 'read_plugin_info'] })), enabled: true };
+  const candidate = { definition: { name: 'create_design_proposal' }, async execute() { return 'host proposal'; } };
+  const provide = async keys => {
+    assert.deepEqual([...keys], ['create_design_proposal']);
+    return [candidate, { definition: { name: 'read_course_task' } }];
+  };
+  const names = tools => tools.map(tool => tool.definition.name);
+  const selected = [{ ref: reference, item }];
+  let enabled = true;
+  const { tools } = await assemblePluginTools([], selected, { identity: teacher }, { canRead: async () => enabled }, provide);
+  assert.deepEqual(names(tools), ['create_design_proposal', 'read_plugin_info', 'plugin_skill_read']);
+  assert.equal(await tools[0].execute({}, { assertActive: async () => {} }), 'host proposal');
+  enabled = false;
+  await assert.rejects(tools[0].execute({}, { assertActive: async () => {} }), { code: 'forbidden' });
+  const existing = await assemblePluginTools([candidate], selected, { identity: teacher }, {});
+  assert.deepEqual(names(existing.tools), names(tools));
+  assert.deepEqual(names((await assemblePluginTools([], [], { identity: teacher }, {}, provide)).tools), []);
+});
+
+test('hook diagnostics keep a bounded backlog and report dropped events', async () => {
+  const lines = [];
+  const pending = [];
+  const sink = new Writable({ write(chunk, _encoding, done) {
+    lines.push(JSON.parse(chunk.toString()));
+    pending.push(done);
+  } });
+  const record = createPluginObservationQueue(sink, 2);
+  record({ event: 'first' });
+  await setImmediate();
+  for (let n = 0; n < 10; n++) record({ event: n });
+  assert.deepEqual(lines, [{ event: 'first' }]);
+  while (pending.length) {
+    pending.shift()();
+    await setImmediate();
+  }
+  assert.deepEqual(lines, [{ event: 'first' }, { kind: 'plugin-tool-observations-dropped', count: 8 }, { event: 0 }, { event: 1 }]);
+});
+
+test('hook diagnostics isolate a failed log destination', async () => {
+  let writes = 0;
+  const sink = new Writable({ write(_chunk, _encoding, done) {
+    writes++;
+    done(new Error('log destination closed'));
+  } });
+  const record = createPluginObservationQueue(sink);
+  record({ event: 'first' });
+  record({ event: 'queued' });
+  await setImmediate();
+  record({ event: 'later' });
+  await setImmediate();
+  assert.equal(writes, 1);
+});

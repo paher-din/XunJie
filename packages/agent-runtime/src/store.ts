@@ -14,6 +14,13 @@ import type { Facts, HistoryEntry, TaskTerminalFact, ToolEffectReference, Genera
   RequestCapacity, TurnRuntime } from './ports.js';
 import { AgentError } from './errors.js';
 
+/** Delivery is execution metadata, not message content: it must not change the immutable input digest. */
+export function agentInputDigest(input: AgentInput): string {
+  const content = { ...input };
+  delete (content as Partial<AgentInput>).delivery;
+  return canonicalDigest(content);
+}
+
 export const agentRuntimeMigrations: readonly Migration[] = [{ version: 1, name: 'independent-agent-sessions', sql: `
   CREATE TABLE agent_runtime_sessions(session_id uuid PRIMARY KEY,body jsonb NOT NULL,next_seq bigint NOT NULL DEFAULT 1);
   CREATE TABLE agent_runs(run_id uuid PRIMARY KEY,session_id uuid NOT NULL REFERENCES agent_runtime_sessions(session_id),
@@ -127,6 +134,13 @@ export const agentRuntimeMigrations: readonly Migration[] = [{ version: 1, name:
 ` }, { version: 10, name: 'attempt-owned-tool-calls', sql: `
   ALTER TABLE agent_tool_calls ADD COLUMN attempt_id uuid REFERENCES agent_attempts(attempt_id);
   CREATE INDEX agent_tool_calls_attempt ON agent_tool_calls(attempt_id);
+` }, { version: 11, name: 'input-delivery-modes', sql: `
+  ALTER TABLE agent_inputs ADD COLUMN delivery text NOT NULL DEFAULT 'steering'
+    CHECK(delivery IN ('steering','queue'));
+  UPDATE agent_inputs SET body = body || '{"delivery":"steering"}'::jsonb,
+    original_body = original_body || '{"delivery":"steering"}'::jsonb;
+` }, { version: 12, name: 'accepted-agent-input-host-context', sql: `
+  ALTER TABLE agent_inputs ADD COLUMN host_context jsonb;
 ` }];
 
 type Row = Record<string, unknown>;
@@ -176,6 +190,11 @@ function inputFromRow(row: Row): AgentSessionInput {
   return { inputId: String(row.input_id), turnId: String(row.turn_id), version: Number(row.version),
     state: row.state as AgentSessionInput['state'], input: agentInputSchema.parse(row.body), createdAt: iso(row.created_at) };
 }
+export type PrepareInputContext = (context: Facts) => Promise<{ overrides?: Facts; hostContext: Facts } | undefined>;
+const inputFactsSchema = z.record(z.string(), z.json());
+export const resumedInputEventSchema = z.strictObject({
+  inputId: z.uuid(), overrides: inputFactsSchema.optional(), hostContext: inputFactsSchema,
+});
 export interface AgentSessionSnapshot {
   session: AgentRuntimeSession; automaticWakeBlocked: string | null; turns: AgentTurn[]; inputs: AgentSessionInput[];
   steps: AgentStep[]; attempts: AgentAttempt[]; toolCalls: AgentToolCall[]; questions: AgentQuestion[]; notifications: AgentNotification[];
@@ -264,51 +283,80 @@ export function createAgentStore(storage: OwnedStorage, options: StoreOptions) {
     return row ? turnFromRow(row) : null;
   }
   /**
-   * The one idle rule: a pending notification whose origin completed normally may open a task notification
-   * Turn when the Session is idle. Called by registration and by every explicit idle boundary (Stop etc.).
+   * The one idle rule: an idle Session opens exactly one Turn for work already accepted — a pending
+   * completed-origin notification first, otherwise the oldest user message queued for after the Turn.
+   * Called by registration and by every explicit idle boundary (Stop etc.).
    */
   async function maybeOpenPendingTurn(tx: OwnedTransaction, sessionId: string): Promise<string | null> {
     const { rows: [sessionRow] } = await tx.query('SELECT automatic_wake_blocked FROM agent_runtime_sessions WHERE session_id=$1', [sessionId]);
-    if (!sessionRow || sessionRow.automatic_wake_blocked) return null;
+    if (!sessionRow) return null;
     if (await activeTurn(tx, sessionId)) return null;
-    const { rows: [n] } = await tx.query("SELECT notification_id, origin_turn_id FROM agent_notifications WHERE session_id=$1 AND state='pending' ORDER BY created_at,notification_id LIMIT 1", [sessionId]);
-    if (!n) return null;
-    const { rows: [origin] } = await tx.query('SELECT state FROM agent_turns WHERE turn_id=$1', [n.origin_turn_id]);
-    if (String(origin?.state) !== 'completed') return null;
-    const turnId = await insertTurn(tx, sessionId, String(n.notification_id), 'task-notification', String(n.notification_id));
-    await appendEvent(tx, sessionId, 'turn-started', { turnId, trigger: 'task-notification', notificationId: n.notification_id });
+    if (!sessionRow.automatic_wake_blocked) {
+      const { rows: [n] } = await tx.query("SELECT notification_id, origin_turn_id FROM agent_notifications WHERE session_id=$1 AND state='pending' ORDER BY created_at,notification_id LIMIT 1", [sessionId]);
+      if (n) {
+        const { rows: [origin] } = await tx.query('SELECT state FROM agent_turns WHERE turn_id=$1', [n.origin_turn_id]);
+        if (String(origin?.state) === 'completed') {
+          const turnId = await insertTurn(tx, sessionId, String(n.notification_id), 'task-notification', String(n.notification_id));
+          await appendEvent(tx, sessionId, 'turn-started', { turnId, trigger: 'task-notification', notificationId: n.notification_id });
+          return turnId;
+        }
+      }
+    }
+    // A queued user message is explicit user intent: it opens its own Turn even while automatic
+    // notification wakes are blocked, and it never waits behind an unrelated pending notification.
+    const { rows: [queuedInput] } = await tx.query(
+      "SELECT request_id FROM agent_inputs WHERE session_id=$1 AND state='deferred' AND delivery='queue' ORDER BY seq LIMIT 1", [sessionId]);
+    if (!queuedInput) return null;
+    const turnId = await insertTurn(tx, sessionId, String(queuedInput.request_id), 'user', null);
+    await adoptDeferred(tx, sessionId, turnId);
+    await tx.query('UPDATE agent_runtime_sessions SET automatic_wake_blocked=NULL WHERE session_id=$1', [sessionId]);
+    await appendEvent(tx, sessionId, 'turn-started', { turnId, trigger: 'user' });
     return turnId;
   }
   async function openPendingTurn(sessionId: string): Promise<string | null> {
     return transition(sessionId, tx => maybeOpenPendingTurn(tx, sessionId));
   }
   /** Adopt deferred user messages into a freshly opened user/continue Turn, in original order. */
-  async function adoptDeferred(tx: OwnedTransaction, sessionId: string, turnId: string) {
-    const { rows } = await tx.query("SELECT input_id, version, turn_id FROM agent_inputs WHERE session_id=$1 AND state='deferred' ORDER BY seq", [sessionId]);
+  async function adoptDeferred(tx: OwnedTransaction, sessionId: string, turnId: string, prepare?: PrepareInputContext) {
+    const { rows } = await tx.query("SELECT input_id, version, turn_id, body FROM agent_inputs WHERE session_id=$1 AND state='deferred' ORDER BY seq", [sessionId]);
+    if (prepare) for (const row of rows) {
+      const input = agentInputSchema.parse(row.body);
+      const accepted = await prepare(input.context);
+      if (!accepted) continue;
+      const body = agentInputSchema.parse({ ...input, context: { ...input.context, ...accepted.overrides } });
+      await tx.query('UPDATE agent_inputs SET body=$2,host_context=$3 WHERE input_id=$1', [row.input_id, body, accepted.hostContext]);
+    }
     await tx.query("UPDATE agent_inputs SET turn_id=$2, state='pending' WHERE session_id=$1 AND state='deferred'", [sessionId, turnId]);
     // Content origin stays the original event; this records the legitimate consumption move for
     // facts/closure readers without rewriting the input-received event or bumping the version.
     for (const row of rows) await appendEvent(tx, sessionId, 'input-adopted', {
       turnId, previousTurnId: row.turn_id, inputId: row.input_id, version: Number(row.version) });
+    return rows.length;
   }
-  async function submitInput(value: AgentInput): Promise<AgentInputReceipt> {
-    const input = agentInputSchema.parse(value), inputDigest = canonicalDigest(input);
+  async function submitInput(value: AgentInput, prepare?: PrepareInputContext): Promise<AgentInputReceipt> {
+    const input = agentInputSchema.parse(value), inputDigest = agentInputDigest(input);
     const accepted = await storage.request({ requestId: 'agent-input:' + input.requestId, fingerprint: inputDigest }, async tx => {
       const { rows: [locked] } = await tx.query('SELECT body FROM agent_runtime_sessions WHERE session_id=$1 FOR UPDATE', [input.sessionId]);
       if (!locked) throw new StorageError('missing');
+      const prepared = await prepare?.(input.context);
+      const applied = prepared?.overrides ? agentInputSchema.parse({ ...input, context: { ...input.context, ...prepared.overrides } }) : input;
       const active = await activeTurn(tx, input.sessionId);
       let turnId: string;
       if (active) turnId = active.turnId;
       else {
         turnId = await insertTurn(tx, input.sessionId, input.requestId, 'user', null);
-        await adoptDeferred(tx, input.sessionId, turnId);
+        await adoptDeferred(tx, input.sessionId, turnId, prepare);
         await tx.query('UPDATE agent_runtime_sessions SET automatic_wake_blocked=NULL WHERE session_id=$1', [input.sessionId]);
         await appendEvent(tx, input.sessionId, 'turn-started', { turnId, trigger: 'user' });
       }
+      // Queued input never joins the running Turn: it is deferred on arrival, so no Step of this Turn
+      // can adopt it and the natural-end check is not held open by it.
+      const state = active && input.delivery === 'queue' ? 'deferred' : 'pending';
       const inputId = operationId('agent-input:' + input.requestId);
       const received = await appendEvent(tx, input.sessionId, 'input-received', { turnId, inputId, input });
-      await tx.query(`INSERT INTO agent_inputs(input_id,request_id,session_id,turn_id,seq,body,input_digest,original_body)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$6)`, [inputId, input.requestId, input.sessionId, turnId, received.seq, input, inputDigest]);
+      await tx.query(`INSERT INTO agent_inputs(input_id,request_id,session_id,turn_id,seq,state,delivery,body,input_digest,original_body,host_context)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, [inputId, input.requestId, input.sessionId, turnId, received.seq,
+        state, input.delivery, applied, inputDigest, input, prepared?.hostContext ?? null]);
       return { requestId: input.requestId, sessionId: input.sessionId, inputId, turnId, inputDigest };
     });
     const receipt = agentInputReceiptSchema.parse(accepted.result);
@@ -331,21 +379,41 @@ export function createAgentStore(storage: OwnedStorage, options: StoreOptions) {
       inputId: String(row.input_id), turnId: String(row.turn_id), inputDigest: String(row.input_digest),
       state: String(row.state), currentTurnId: row.turn_id ? String(row.turn_id) : null }), input };
   }
-  async function continueSession(sessionId: string, requestId: string): Promise<AgentTurn> {
-    const body = { sessionId, requestId }, fingerprint = canonicalDigest(body);
-    const result = await storage.request({ requestId: 'agent-continue:' + requestId, fingerprint }, async tx => {
+  async function continueSession(sessionId: string, requestId: string, expectedTurnId?: string, prepare?: PrepareInputContext): Promise<AgentTurn> {
+    const body = { sessionId, requestId };
+    const operation = 'agent-continue:' + requestId;
+    const fingerprint = canonicalDigest(expectedTurnId ? { ...body, expectedTurnId } : body);
+    const result = await storage.request({ requestId: operation, fingerprint }, async tx => {
       const { rows: [locked] } = await tx.query('SELECT body FROM agent_runtime_sessions WHERE session_id=$1 FOR UPDATE', [sessionId]);
       if (!locked) throw new StorageError('missing');
       if (await activeTurn(tx, sessionId)) throw new StorageError('conflict');
+      const { rows: [previous] } = await tx.query(`SELECT turn_id,state,trigger FROM agent_turns
+        WHERE session_id=$1 ORDER BY created_at DESC, turn_id DESC LIMIT 1`, [sessionId]);
+      if (expectedTurnId && previous?.turn_id !== expectedTurnId) throw new StorageError('conflict');
       const turnId = await insertTurn(tx, sessionId, requestId, 'continue', null);
-      await adoptDeferred(tx, sessionId, turnId);
+      const adopted = await adoptDeferred(tx, sessionId, turnId, prepare);
+      let resumed: z.infer<typeof resumedInputEventSchema> | undefined;
+      if (!adopted && prepare && previous && ['stopped', 'failed', 'interrupted'].includes(String(previous.state))) {
+        const priorId = String(previous.turn_id);
+        const query = tx.query.bind(tx);
+        const origin = await originInput(query, priorId) ?? (previous.trigger === 'continue'
+          ? await resumedInput(query, sessionId, priorId) : null);
+        const prepared = origin && await prepare(origin.input.context);
+          if (origin && prepared) resumed = resumedInputEventSchema.parse({ inputId: origin.inputId, ...prepared });
+      }
       await tx.query('UPDATE agent_runtime_sessions SET automatic_wake_blocked=NULL WHERE session_id=$1', [sessionId]);
-      await appendEvent(tx, sessionId, 'turn-started', { turnId, trigger: 'continue' });
+      await appendEvent(tx, sessionId, 'turn-started', { turnId, trigger: 'continue', ...(resumed ? { resumed } : {}) });
       return turnId;
+    }).catch(async error => {
+      // An older client may already have received this action without an expected Turn ID.
+      if (!expectedTurnId || !(error instanceof StorageError) || error.code !== 'identity-conflict') throw error;
+      const original = await storage.receipt(operation, canonicalDigest(body));
+      if (!original) throw error;
+      return original;
     });
     return turn(sessionId, result.result as string);
   }
-  async function inputControl(sessionId: string, inputId: string, control: { requestId: string; expectedVersion: number; operation: 'edit' | 'remove'; text?: string; context?: Facts }) {
+  async function inputControl(sessionId: string, inputId: string, control: { requestId: string; expectedVersion: number; operation: 'edit' | 'remove'; text?: string; context?: Facts }, prepare?: PrepareInputContext) {
     const body = { sessionId, inputId, control }, fingerprint = canonicalDigest(body);
     const receipt = await storage.request({ requestId: 'agent-control:' + control.requestId, fingerprint }, async tx => {
       await tx.query('SELECT session_id FROM agent_runtime_sessions WHERE session_id=$1 FOR UPDATE', [sessionId]);
@@ -381,11 +449,16 @@ export function createAgentStore(storage: OwnedStorage, options: StoreOptions) {
         await appendEvent(tx, sessionId, 'turn-started', { turnId, trigger: 'user' });
       } else if (row.state !== 'pending') throw new StorageError('conflict');
       const original = agentInputSchema.parse(row.body);
-      const input = control.operation === 'remove' ? original : agentInputSchema.parse({ ...original,
+      let input = control.operation === 'remove' ? original : agentInputSchema.parse({ ...original,
         ...(control.text !== undefined ? { text: control.text } : {}), ...(control.context !== undefined ? { context: control.context } : {}) });
-      const { rows: [updated] } = await tx.query(`UPDATE agent_inputs SET body=$2, version=version+1,turn_id=$4,
+      const previous = row.host_context ? facts(row.host_context) : undefined;
+      const shouldPrepare = prepare && control.operation === 'edit' && (replacing || control.context !== undefined);
+      const prepared = shouldPrepare ? await prepare(input.context) : undefined;
+      const hostContext = shouldPrepare ? prepared?.hostContext : previous;
+      if (prepared?.overrides) input = agentInputSchema.parse({ ...input, context: { ...input.context, ...prepared.overrides } });
+      const { rows: [updated] } = await tx.query(`UPDATE agent_inputs SET body=$2, version=version+1,turn_id=$4,host_context=$6,
         state=CASE WHEN $3 THEN 'removed' WHEN $5 THEN 'pending' ELSE state END,
-        adopted_step_id=CASE WHEN $5 THEN NULL ELSE adopted_step_id END WHERE input_id=$1 RETURNING *`, [inputId, input, control.operation === 'remove', turnId, replacing]);
+        adopted_step_id=CASE WHEN $5 THEN NULL ELSE adopted_step_id END WHERE input_id=$1 RETURNING *`, [inputId, input, control.operation === 'remove', turnId, replacing, hostContext ?? null]);
       await appendEvent(tx, sessionId, 'input-' + (control.operation === 'remove' ? 'removed' : 'edited'), {
         turnId, inputId, version: Number(updated!.version), requestId: control.requestId,
         ...(replacing ? { retiredTurnIds } : {}) });
@@ -856,11 +929,27 @@ export function createAgentStore(storage: OwnedStorage, options: StoreOptions) {
     return rows.map(inputFromRow);
   }
   /** The stable real user request of this Turn: the latest non-answer input, never a system answer. */
-  async function turnOriginInput(turnId: string): Promise<AgentSessionInput | null> {
-    const { rows: [row] } = await storage.read(`SELECT * FROM agent_inputs
+  async function originInput(query: OwnedTransaction['query'], turnId: string): Promise<(AgentSessionInput & { hostContext?: Facts }) | null> {
+    const { rows: [row] } = await query(`SELECT * FROM agent_inputs
       WHERE turn_id=$1 AND state='adopted' AND NOT COALESCE(body->'context' ? 'questionId', false)
       ORDER BY seq DESC LIMIT 1`, [turnId]);
-    return row ? inputFromRow(row) : null;
+    return row ? { ...inputFromRow(row), ...(row.host_context ? { hostContext: facts(row.host_context) } : {}) } : null;
+  }
+  async function resumedInput(query: OwnedTransaction['query'], sessionId: string, turnId: string) {
+    const { rows: [source] } = await query(`SELECT i.*, e.body->'resumed' AS resumed FROM agent_events e
+      JOIN agent_inputs i ON i.input_id::text=e.body->'resumed'->>'inputId' AND i.session_id=e.session_id
+      WHERE e.session_id=$1 AND e.kind='turn-started' AND e.body->>'turnId'=$2 AND i.state='adopted'`, [sessionId, turnId]);
+    if (!source) return null;
+    const input = inputFromRow(source);
+    const resumed = resumedInputEventSchema.parse(source.resumed);
+    return { ...input, input: agentInputSchema.parse({ ...input.input,
+      context: { ...input.input.context, ...resumed.overrides } }), hostContext: resumed.hostContext };
+  }
+  async function turnOriginInput(turnId: string) {
+    return originInput(storage.read.bind(storage), turnId);
+  }
+  async function turnResumedInput(sessionId: string, turnId: string) {
+    return resumedInput(storage.read.bind(storage), sessionId, turnId);
   }
   /** Every adopted input of this Session that carries a trusted workspace action, in original order. */
   async function workspaceInputs(sessionId: string): Promise<{ inputId: string; action: Facts }[]> {
@@ -982,7 +1071,7 @@ function answerText(presentation: Facts, answer: Facts): string {
       const received = await appendEvent(tx, sessionId, 'input-received', { turnId: q.turnId, inputId, input });
       await tx.query(`INSERT INTO agent_inputs(input_id,request_id,session_id,turn_id,seq,body,input_digest,original_body)
         VALUES($1,$2,$3,$4,$5,$6,$7,$6) ON CONFLICT(request_id) DO NOTHING`,
-      [inputId, value.requestId, sessionId, q.turnId, received.seq, input, canonicalDigest(input)]);
+      [inputId, value.requestId, sessionId, q.turnId, received.seq, input, agentInputDigest(input)]);
       return { requestId: value.requestId, questionId: value.questionId, questionVersion: version, turnId: q.turnId, status: 'accepted' as const, reason: '' };
     }).catch(error => { throw validationFailure ? validationFailure.error : error; });
     return receipt.result as { requestId: string; questionId: string; questionVersion: number; turnId: string; status: 'accepted'; reason: string };
@@ -1149,10 +1238,20 @@ function answerText(presentation: Facts, answer: Facts): string {
     });
     return result.result as string[];
   }
+  /** Sessions that still hold user messages queued for after their last Turn. */
+  async function queuedInputSessions(): Promise<string[]> {
+    const { rows } = await storage.read("SELECT DISTINCT session_id FROM agent_inputs WHERE state='deferred' AND delivery='queue'");
+    return rows.map(row => String(row.session_id));
+  }
+  async function hasQueuedInputs(sessionId: string): Promise<boolean> {
+    const { rows } = await storage.read("SELECT 1 FROM agent_inputs WHERE session_id=$1 AND state='deferred' AND delivery='queue' LIMIT 1", [sessionId]);
+    return rows.length > 0;
+  }
   return { storage, session, initialize, submitInput, request, continueSession, inputControl, turn, activeTurnOf, openPendingTurn, events, sessionSnapshot,
+    queuedInputSessions, hasQueuedInputs,
     appendEvent: appendEventPublic, turnRuntime, saveTurnRuntime, saveTurnRules, recordStepContext, recordRequestCapacity,
     openStep, saveAttempt, finishAttempt, saveResponse, startToolCall, saveToolResult,
-    completeStep, finishTurn, budgetOf, stepsOf, recentCompletedSteps, compactionCount, workspaceInputs, visibleInputs, adoptedInputs, turnOriginInput, toolCallsOf, toolCallsForTurn, toolCallByNative, toolResultsByNative, attemptsOf, sessionState, setSessionState, recordProgress,
+    completeStep, finishTurn, budgetOf, stepsOf, recentCompletedSteps, compactionCount, workspaceInputs, visibleInputs, adoptedInputs, turnOriginInput, turnResumedInput, toolCallsOf, toolCallsForTurn, toolCallByNative, toolResultsByNative, attemptsOf, sessionState, setSessionState, recordProgress,
     saveQuestion, question, answerQuestion, closeQuestion, registerNotification, notificationsOf,
     stopTurn, pendingCancellations, acknowledgeCancellation, requestCallCancellation, pendingCallCancellations,
     acknowledgeCallCancellation, recoverInterrupted, assertDispatch, ownerInstanceId };

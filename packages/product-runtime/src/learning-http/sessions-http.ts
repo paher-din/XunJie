@@ -179,7 +179,9 @@ export async function routeAgentSessions(host: SessionHttpPort, identity: SpaceI
     if (parts[2] === 'runs' && ['stop', 'continue'].includes(parts[4]!)) {
       const input = control.parse(body);
       call = parts[4] === 'stop' ? make(identity, sessionId, 'stop', { turnId: id, requestId: input.requestId })
-        : make(identity, sessionId, 'continueSession', { requestId: input.requestId });
+        : make(identity, sessionId, 'continueSession', {
+          requestId: input.requestId, ...(id !== sessionId ? { expectedTurnId: id } : {}),
+        });
     } else if (parts[2] === 'waits' && parts[4] === 'responses') {
       const input = record.parse(body);
       const questionId = z.uuid().parse(input.questionId ?? input.waitId ?? id);

@@ -31,7 +31,8 @@ async function readProcessIdentity(pid: number): Promise<string | null> {
       const startTicks = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
       identity = `${await readFile('/proc/sys/kernel/random/boot_id', 'utf8')}:${startTicks}`;
     } else if (process.platform === 'win32') {
-      const { stdout } = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      const powershell = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      const { stdout } = await promisify(execFile)(powershell, ['-NoProfile', '-NonInteractive', '-Command',
         `try { $started = (Get-Process -Id ${pid} -ErrorAction Stop).StartTime } ` +
         `catch { if ($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId,*') { exit 0 }; throw }; ` +
         `if ($null -ne $started) { $started.ToUniversalTime().Ticks }`], { timeout: 5000, windowsHide: true });

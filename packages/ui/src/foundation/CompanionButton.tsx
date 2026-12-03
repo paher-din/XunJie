@@ -75,7 +75,7 @@ export function CompanionButton({ attention = false, working = false, tool = 'no
     advance(ambientIdx)
     return () => clearTimeout(timer)
     // ambientIdx 只作起步；轮换由闭包推进，不重复订阅
-  }, [ambient, attention, working, play]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ambient, attention, working, play])
   const greet = () => {
     const now = performance.now()
     if (attention || working || feedback?.context === context || now - lastGreeting.current < 8000) return

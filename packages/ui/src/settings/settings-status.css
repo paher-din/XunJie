@@ -11,6 +11,28 @@
   color: var(--ink);
 }
 
+/* 条件状态块出现时按内容高度展开，避免把下方内容瞬间推开。 */
+.st-reveal {
+  display: grid;
+  grid-template-rows: 1fr;
+  min-width: 0;
+  animation: st-reveal-in 240ms cubic-bezier(0.3, 1, 0.35, 1) both;
+}
+.st-reveal > * {
+  min-height: 0;
+  overflow: hidden;
+}
+.st-reveal:focus-within > * {
+  overflow: visible;
+}
+@keyframes st-reveal-in {
+  from { grid-template-rows: 0fr; opacity: 0; }
+  to { grid-template-rows: 1fr; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .st-reveal { animation: none; }
+}
+
 .st-status[data-tone='error'] {
   border-color: color-mix(in srgb, var(--status-overdue-fg) 24%, var(--line));
   background: var(--status-overdue-bg);
@@ -66,6 +88,13 @@
   gap: 8px;
 }
 
+.st-loading {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--muted);
+}
 @keyframes st-status-spin {
   to { transform: rotate(360deg); }
 }

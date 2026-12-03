@@ -81,7 +81,7 @@ function supervisor() {
 /** One task occupies one global worker. Nested runners must also use one worker. */
 export async function runVerification({ root, options, phases }) {
   const jobs = options.jobs ?? 4;
-  if (!Number.isInteger(jobs) || jobs < 1 || jobs > 4) throw new Error('jobs must be an integer from 1 to 4');
+  if (!Number.isInteger(jobs) || jobs < 1 || jobs > 8) throw new Error('jobs must be an integer from 1 to 8');
   const started = Date.now();
   const logRoot = options.reportDir ? resolve(root, options.reportDir) : null;
   if (logRoot) mkdirSync(logRoot, { recursive: true });

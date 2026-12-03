@@ -118,9 +118,9 @@ export function createAgentSessionApplication(host: AgentSessionApplicationHost)
       const { runtime } = await endpoint(identity, sessionId, true);
       return runtime.stop(identity, sessionId, turnId, requestId);
     },
-    async continueSession(identity: SpaceIdentity, sessionId: string, requestId: string) {
+    async continueSession(identity: SpaceIdentity, sessionId: string, requestId: string, expectedTurnId?: string) {
       const { runtime } = await endpoint(identity, sessionId, true);
-      return runtime.continueSession(identity, sessionId, requestId);
+      return runtime.continueSession(identity, sessionId, requestId, expectedTurnId);
     },
   };
 }

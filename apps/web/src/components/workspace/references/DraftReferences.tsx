@@ -148,7 +148,7 @@ function DraftReferencesSession({ workspaceKey, draft, actions, children, delive
       else showFailure(result?.reason ?? fallback)
     } catch { if (sequence === locateSequence.current) showFailure(fallback) }
   }
-  const submit = async () => {
+  const submit: ReferencesController['submit'] = async pluginRefs => {
     if (!receiver || !actionState.ready) { setNotice('真实 Agent 尚未接入，暂不能发送；问题与引用会自动保存在原工作区。'); return }
     if (!deliveryReady) { setNotice('本次发送方式尚未就绪，原问题与引用仍保留。'); return }
     if (creating.current || uploading.current || !draft.snapshot().question.trim()) return
@@ -167,12 +167,14 @@ function DraftReferencesSession({ workspaceKey, draft, actions, children, delive
       const previous = items.find(item => item.input.requestId === remembered)
       const requestId = remembered && !previous ? remembered : crypto.randomUUID()
       actionIds.current.set(token, requestId)
-      await actions.create({ requestId, receiver, ...(delivery && receiver.receiverId.startsWith('teaching-agent:') ? { delivery } : {}) })
+      await actions.create({ requestId, receiver, ...(pluginRefs?.length ? { pluginRefs } : {}),
+        ...(delivery && receiver.receiverId.startsWith('teaching-agent:') ? { delivery } : {}) })
       // The action now owns a durable copy. A delayed receipt must not keep its text
       // in the composer or clear anything the student has added since sending.
       if (handsOffToSession && draft.acknowledge(draftToken)) void draft.protect().catch(() => {})
       onCreated?.()
       setNotice('已保留这次问题，可继续编辑；接收情况见下方记录。')
+      return true
     } catch { setNotice('这次问题尚未可靠保留，未继续派发。请保留此页，原文仍可复制。') }
     finally { creating.current = false; setBusy(false) }
   }

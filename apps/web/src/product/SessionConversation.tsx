@@ -22,9 +22,11 @@ type SessionProps = {
   onHistoryReady?: (sessionId: string) => void
   progressiveHistory?: boolean
   pendingMessages?: ReactNode
+  /** 该请求的发送接力还在进行：目标消息先隐藏，交给固定层落位。 */
+  sendFlightInputId?: string
 }
 
-export function SessionConversation({ controller, readOnly = false, onOpenWorkspace, onWorkspaceCreated, renderTool, renderReplyTools, onOpenCitation, onHistoryReady, pendingMessages, progressiveHistory = true }: SessionProps) {
+export function SessionConversation({ controller, readOnly = false, onOpenWorkspace, onWorkspaceCreated, renderTool, renderReplyTools, onOpenCitation, onHistoryReady, pendingMessages, sendFlightInputId, progressiveHistory = true }: SessionProps) {
   const { conversation, busy, error } = controller
   const cardsSeen = useRef(new Set<string>())
   const actions = useRef({ controller, onOpenCitation, onOpenWorkspace })
@@ -45,6 +47,7 @@ export function SessionConversation({ controller, readOnly = false, onOpenWorksp
   return <section aria-label="与 Agent 的对话" className={'session-conversation' + (progressiveHistory && (conversation.earlierRoles !== undefined || conversation.messages.length > RECENT_MESSAGES) ? ' progressive-history' : '')}>
     <SessionMessages key={conversation.sessionId} conversation={conversation} client={controller.client} sessionId={controller.sessionId}
       currentController={currentController} busy={busy} readOnly={readOnly} onOpenWorkspace={openWorkspace} progressiveHistory={progressiveHistory}
+      sendFlightInputId={sendFlightInputId}
       renderTool={renderTool} renderReplyTools={renderReplyTools} onOpenCitation={onOpenCitation ? openCitation : undefined} />
     {pendingMessages}
     {error && <p role="alert" className="learning-error">{error} <button type="button" onClick={() => void (readOnly ? controller.refresh() : controller.replay())}>{readOnly ? '重新读取' : '核对并重试'}</button></p>}
@@ -61,15 +64,25 @@ function byTurn<T extends { turnId: string }>(items: readonly T[]) {
   return groups
 }
 
-function indexConversation(conversation: AgentConversation) {
+function indexConversation(conversation: AgentConversation, sendFlightInputId?: string) {
   const inputs = new Map(conversation.inputs.map(input => [input.inputId, input]))
   const latestInputs = new Map<string, string>()
   let lastInput: AgentConversation['inputs'][number] | undefined
-  for (const input of conversation.inputs) if (input.state !== 'removed') {
+  // A deferred input belongs to the Turn that will open next, so it must not become the Turn's
+  // "latest input": that would hide the current Turn's trace while the message waits in the queue.
+  for (const input of conversation.inputs) if (input.state !== 'removed' && input.state !== 'deferred') {
     latestInputs.set(input.turnId, input.inputId)
     lastInput = input
   }
-  const messages = conversation.messages.filter(message => message.role === 'assistant' || !message.inputId || inputs.get(message.inputId)?.state !== 'removed')
+  // 发送接力期间真实消息先不进 DOM：乐观气泡是唯一落点，真实节点提前插进来会把落点顶走。
+  const messages = conversation.messages.filter(message => {
+    if (sendFlightInputId && message.role === 'user' && message.inputId === sendFlightInputId) return false
+    return message.role === 'assistant' || !message.inputId || inputs.get(message.inputId)?.state !== 'removed'
+  })
+  // 接力的真实消息被暂时移出 DOM 后，不能让它所属 Turn 的等待状态跑到乐观气泡上方；否则输入区不动、落点也会被顶下去。
+  const flightTurnId = sendFlightInputId
+    ? conversation.messages.find(message => message.role === 'user' && message.inputId === sendFlightInputId)?.turnId
+    : undefined
   const firstAssistants = new Map<string, string>(), lastAssistants = new Map<string, string>()
   const userTurns = new Set<string>()
   for (const message of messages) {
@@ -83,7 +96,7 @@ function indexConversation(conversation: AgentConversation) {
   for (const item of conversation.workspaces) {
     if (!workspaces.has(item.toolCallId) && workspaceCard(item.workspace)) workspaces.set(item.toolCallId, item)
   }
-  return { inputs, latestInputs, lastInput, messages, userTurns, firstAssistants, lastAssistants,
+  return { inputs, latestInputs, lastInput, messages, flightTurnId, userTurns, firstAssistants, lastAssistants,
     turns: new Map(conversation.turns.map(run => [run.turnId, run])),
     toolsById: new Map(conversation.tools.map(tool => [tool.toolCallId, tool])),
     questionsByTool: new Map(conversation.questions.map(question => [question.toolCallId, question])),
@@ -205,10 +218,10 @@ function ProgressiveHistory({ messages, initial, render, earlierRoles = '', curr
 
 type MessageActions = Pick<AgentSessionController, 'client' | 'sessionId' | 'busy'> & { currentController(): AgentSessionController }
 const SessionMessages = memo(function SessionMessages({ conversation, client, sessionId, currentController, busy, readOnly, onOpenWorkspace,
-  onOpenCitation, renderTool, renderReplyTools, progressiveHistory }: MessageActions & Pick<SessionProps, 'renderTool' | 'renderReplyTools' | 'onOpenCitation' | 'progressiveHistory'> & {
+  onOpenCitation, renderTool, renderReplyTools, progressiveHistory, sendFlightInputId }: MessageActions & Pick<SessionProps, 'renderTool' | 'renderReplyTools' | 'onOpenCitation' | 'progressiveHistory' | 'sendFlightInputId'> & {
     conversation: SessionProjection; readOnly: boolean; onOpenWorkspace(id: string): void
   }) {
-  const index = useMemo(() => indexConversation(conversation), [conversation])
+  const index = useMemo(() => indexConversation(conversation, sendFlightInputId), [conversation, sendFlightInputId])
   const [original] = useState(() => new Map(index.messages.map((message, i) => [message.messageId, i])))
   const [originalLength] = useState(() => (conversation.earlierRoles?.length ?? 0) + index.messages.length)
   const offset = conversation.earlierRoles?.length
@@ -255,9 +268,10 @@ const SessionMessages = memo(function SessionMessages({ conversation, client, se
       return <div key={message.messageId} className={initial.has(message.messageId) ? 'message-history' : undefined} data-message-id={message.messageId} data-turn-id={message.turnId} data-state={message.state}>
         {message.role === 'user' ? <>
           {input ? <SessionUserMessage input={input} at={message.editedAt ?? message.createdAt} currentController={currentController}
-              client={client} sessionId={sessionId} busy={busy} editable={!readOnly && (input.canEdit ?? input === index.lastInput)} />
+              client={client} sessionId={sessionId} busy={busy} editable={!readOnly && (input.canEdit ?? input === index.lastInput)}
+              sendFlight={sendFlightInputId === input.inputId} />
             : <UserMessage text={message.text} at={message.editedAt ?? message.createdAt} busy={busy || readOnly} />}
-          {(!input || index.latestInputs.get(message.turnId) === input.inputId)
+          {(!input || index.latestInputs.get(message.turnId) === input.inputId || !index.latestInputs.has(message.turnId))
             && <SessionTrace index={index} runId={message.turnId} inputId={input?.inputId} renderTool={renderTool} />}
         </> : <>
           {!index.userTurns.has(message.turnId) && index.firstAssistants.get(message.turnId) === message.messageId
@@ -274,7 +288,7 @@ const SessionMessages = memo(function SessionMessages({ conversation, client, se
     {progressiveHistory && (offset !== undefined || initial.size > RECENT_MESSAGES)
       ? <ProgressiveHistory messages={index.messages} initial={initial} render={renderMessage} earlierRoles={conversation.earlierRoles} currentController={currentController} />
       : index.messages.map(renderMessage)}
-    {conversation.turns.filter(run => !index.userTurns.has(run.turnId) && !index.firstAssistants.has(run.turnId))
+    {conversation.turns.filter(run => run.turnId !== index.flightTurnId && !index.userTurns.has(run.turnId) && !index.firstAssistants.has(run.turnId))
       .map(run => <SessionTrace key={run.turnId} index={index} runId={run.turnId} renderTool={renderTool} />)}
     {[...index.workspaces.keys()].filter(turnId => !index.lastAssistants.has(turnId)).map(turnId => <div key={turnId}>{cards(turnId)}</div>)}
   </>
@@ -282,8 +296,8 @@ const SessionMessages = memo(function SessionMessages({ conversation, client, se
 function DraftProtectionFeedback({ error, retry }: { error: string; retry: () => Promise<void> }) {
   return error ? <p role="alert" className="learning-error">{error} <button type="button" onClick={() => void retry().catch(() => {})}>重试保留输入</button></p> : null
 }
-const SessionUserMessage = memo(function SessionUserMessage({ input, at, client, sessionId, currentController, busy, editable }:
-  MessageActions & { input: AgentConversation['inputs'][number]; at: string; editable: boolean }) {
+const SessionUserMessage = memo(function SessionUserMessage({ input, at, client, sessionId, currentController, busy, editable, sendFlight }:
+  MessageActions & { input: AgentConversation['inputs'][number]; at: string; editable: boolean; sendFlight: boolean }) {
   const draft = useSessionDraft(client.scope, sessionId, 'input:' + input.inputId,
     { text: input.text, editing: false, expectedVersion: input.version })
   const [stopping, setStopping] = useState(false), [error, setError] = useState('')
@@ -304,7 +318,9 @@ const SessionUserMessage = memo(function SessionUserMessage({ input, at, client,
     finally { setStopping(false) }
   }
   return <><ConversationUserMessage scope={client.scope} text={input.text} at={at}
-    imageReferences={input.images} attachmentNames={input.attachmentNames} busy={busy || stopping || !draft.ready}
+    sendId={input.inputId} sendFlight={sendFlight}
+    sendState={input.state === 'pending' ? 'sending' : undefined}
+    imageReferences={input.images} attachmentNames={input.attachmentNames} pluginRefs={input.pluginRefs} busy={busy || stopping || !draft.ready}
     editDraft={draft.value} onRequestEdit={stopForEdit} onEditDraftChange={value => {
       void draft.change({ ...value, expectedVersion: value.editing && !draft.value.editing ? input.version : draft.value.expectedVersion }).catch(() => {})
     }} onEdit={editable ? async text => {

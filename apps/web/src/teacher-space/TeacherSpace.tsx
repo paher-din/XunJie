@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { CourseTiles, HomeSectionHeading } from '@xunjie/ui/home'
 import { EmptyState } from '@xunjie/ui/empty'
-import { Button, ConfirmationDialog, SelectField } from '@xunjie/ui/foundation'
+import { Button, ConfirmationDialog, SectionTabs, SelectField, type SectionTabItem } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { LibraryPane } from './LibraryPane'
@@ -11,6 +11,8 @@ import { DelayedSkeleton } from '../components/SkeletonGate'
 import { fileIconName, Icon } from '@xunjie/ui/icons'
 import { SettingsSkeleton } from '../components/settings/SettingsSkeleton'
 import { AnimatedSendIcon, SEND_MOTION_DURATION } from './AnimatedSendIcon'
+import { FirstRunFlow } from '../first-run/FirstRunFlow'
+import { beginFirstRun, finishFirstRun, readFirstRun, type FirstRunRecord } from '../first-run/first-run'
 import { ProductSettings, type ProductSettingsTab } from '../product/ProductSettings'
 import { SchoolConnectionRow } from '../product/SchoolConnectionRows'
 import { SettingsFailureBoundary } from '../product/SettingsFailureBoundary'
@@ -31,6 +33,8 @@ import { FilePreviewDialog } from '../product/file-preview/FilePreviewDialog'
 import { previewKind, type PreviewFile, type RelativePreviewAsset } from '../product/file-preview/file-kind'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
 import { TaskDesignClient } from './task-design'
+import { useCourseInbox } from '../product/inbox'
+import { InboxWorkspace } from '../product/ProductInbox'
 import './teacher-space.css'
 import {
   latestTaskOf, loadTeacherCatalog, loadTeacherCohort, submissionLabel, teacherCohort, teacherReviewQueue,
@@ -44,7 +48,7 @@ const loadPersonalModelSettings = () => import('../product/PersonalModelSettings
 const preloadPersonalModelSettings = () => { void loadPersonalModelSettings().catch(() => {}) }
 const PersonalModelSettings = lazy(() => loadPersonalModelSettings().then(module => ({ default: module.PersonalModelSettings })))
 
-type TeacherView = 'overview' | 'workbench'
+type TeacherView = 'overview' | 'inbox' | 'workbench'
 type TeacherTab = 'agent' | 'review' | 'design' | 'library'
 type InboxKind = 'pending' | 'revised' | 'draft' | 'stalled'
 type InboxAction = 'review' | 'design' | 'workbench'
@@ -232,6 +236,8 @@ export function TeacherSpace() {
   const [unbindOpen, setUnbindOpen] = useState(false)
   const [unbindBusy, setUnbindBusy] = useState(false)
   const [unbindError, setUnbindError] = useState('')
+  const [firstRun, setFirstRun] = useState<FirstRunRecord | null>(() => readFirstRun())
+  const [firstRunDone, setFirstRunDone] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const authGeneration = useRef(0)
 
@@ -277,14 +283,24 @@ export function TeacherSpace() {
   useEffect(() => {
     if (context && !context.account) location.replace('/')
   }, [context])
+  const teacherGuidePending = !firstRunDone && firstRun?.status === 'pending' && firstRun.role === 'teacher'
   useEffect(() => {
+    // A pending teacher guide is evidence of a successful teacher probe; finish it
+    // before the catalog's stale or partial answer bounces the account to the student surface.
+    if (teacherGuidePending) return
     if (catalog && !catalog.available) location.replace('/')
-  }, [catalog])
+  }, [catalog, teacherGuidePending])
 
   const schoolIdentity = context?.identities?.find(item => item.key === context.account?.key && item.identity.kind === 'school')
   const agentSubject = useMemo<SessionSubject | undefined>(() => schoolIdentity && context
     ? { identity: schoolIdentity.identity, spaceKey: schoolIdentity.key, namespace: context.clientNamespace }
     : undefined, [schoolIdentity, context?.clientNamespace])
+  // 收件箱的轮询同时喂侧栏徽标和页面，两者不会对不上。
+  const courseInbox = useCourseInbox({
+    identity: agentSubject?.identity, spaceKey: agentSubject?.spaceKey, namespace: context?.clientNamespace ?? '',
+    enabled: Boolean(agentSubject), teacher: true,
+    onShow: () => requestDesignExit(() => { setSettingsOpen(false); setView('inbox'); setCourseId(null); setCourseTaskId(null) }),
+  })
   const [cohortState, setCohortState] = useState<{ subject: SessionSubject; catalog: TeacherCatalog; data?: typeof emptyCohort; error?: string }>()
   const [reviewRefresh, setReviewRefresh] = useState(0)
   useEffect(() => {
@@ -339,14 +355,23 @@ export function TeacherSpace() {
   const entrySkeleton = <TeacherEntrySkeleton route={entryRoute}
     label={!context || (context.account && catalog?.available !== false) ? '正在打开教学空间' : '正在返回学生端'}
     content={showEntrySkeleton ? <TeacherContentSkeleton route={entryRoute} /> : null} />
+  const inboxContent = <div className="content content--inbox-workspace">
+    <InboxWorkspace role="teacher" inbox={courseInbox.inbox} ready={courseInbox.ready} error={courseInbox.error}
+      onRefresh={courseInbox.refresh} contacts={courseInbox.contacts} onReadNotices={courseInbox.markNoticesRead}
+      onOpenThread={courseInbox.openThread} onSend={courseInbox.send}
+      onOpenNotice={notice => { if (notice.courseId) requestDesignExit(() => {
+        setCourseId(notice.courseId); setCourseTab('review'); setCourseTaskId(notice.taskId ?? null); setView('workbench')
+      }) }} />
+  </div>
   const content = entryLoading
     ? entrySkeleton
     : error ? errorContent
       : context && context.account && catalog && catalog.available
         ? <>{review?.error && <div className="t-inline-error" role="alert">{review.error} <button type="button" className="outline" onClick={() => setReviewRefresh(value => value + 1)}>重试</button></div>}
-          {view === 'overview' && !courseId && !cohortReady
-            ? !review?.error && <div role="status" aria-label="正在读取课程提交记录">{showCohortSkeleton && <TeacherContentSkeleton route={entryRoute} />}</div>
-            : <TeacherWorkspace key={agentSubject?.spaceKey} catalog={catalog} cohort={cohort} cohortReady={cohortReady} view={view} courseId={courseId} courseTab={courseTab} courseTaskId={courseTaskId}
+          {view === 'inbox' ? inboxContent
+            : view === 'overview' && !courseId && !cohortReady
+              ? !review?.error && <div role="status" aria-label="正在读取课程提交记录">{showCohortSkeleton && <TeacherContentSkeleton route={entryRoute} />}</div>
+              : <TeacherWorkspace key={agentSubject?.spaceKey} catalog={catalog} cohort={cohort} cohortReady={cohortReady} view={view} courseId={courseId} courseTab={courseTab} courseTaskId={courseTaskId}
               agentSubject={agentSubject} readOnly={context.readOnly} onPublished={(courseId, task) => setCatalog(current => {
                 if (!current) return current
                 const next = { ...current, courses: current.courses.map(course => course.courseId !== courseId ? course : { ...course,
@@ -375,6 +400,22 @@ export function TeacherSpace() {
     return () => window.clearTimeout(timer)
   }, [showShell])
 
+  function finishTeacherGuide() {
+    if (firstRun) finishFirstRun('teacher', firstRun.mode, firstRun.schoolName)
+    setFirstRun(readFirstRun())
+    setFirstRunDone(true)
+  }
+  function replayTeacherGuide() {
+    beginFirstRun('teacher', firstRun?.mode ?? 'school', firstRun?.schoolName ?? context?.account?.schoolName)
+    setFirstRun(readFirstRun())
+    setFirstRunDone(false)
+  }
+
+  if (!firstRunDone && firstRun?.status === 'pending' && firstRun.role === 'teacher' && context?.account) {
+    return <FirstRunFlow stage="onboarding" role="teacher" mode={firstRun.mode} schoolName={firstRun.schoolName}
+      onDone={finishTeacherGuide} onSkip={finishTeacherGuide} />
+  }
+
   return <>
     {showShell ? <ProductShell immersive={false} brandRole="教师" accountName={context!.account!.accountName}
       accountSubtitle="教师 · 教学空间"
@@ -389,6 +430,7 @@ export function TeacherSpace() {
       })}
       onUnbindSchool={() => requestDesignExit(() => { setUnbindError(''); setUnbindOpen(true) })}
       navItems={[{ id: 'overview', label: '教学概览', icon: 'home-2', activeIcon: 'home-2' },
+        { id: 'inbox', label: '收件箱', icon: 'inbox', activeIcon: 'inbox', badge: courseInbox.unread },
         { id: 'workbench', label: '工作台', icon: 'workbench', activeIcon: 'workbench' }]}
       onNavItem={id => requestDesignExit(() => {
         setSettingsOpen(false); setView(id as TeacherView); setCourseId(null); setCourseTaskId(null)
@@ -396,7 +438,7 @@ export function TeacherSpace() {
       activeNavItem={settingsOpen ? undefined : view}>
       {settingsOpen ? <TeacherSettingsPage context={context!} account={context!.account!} tab={settingsTab}
         onTab={setSettingsTab} onClose={() => setSettingsOpen(false)} identity={agentSubject?.identity} spaceKey={agentSubject?.spaceKey ?? ''}
-        selection={selection} cache={settingsCache} /> : content}
+        selection={selection} cache={settingsCache} onReplayGuide={() => { setSettingsOpen(false); replayTeacherGuide() }} /> : content}
     </ProductShell> : content}
     {showShell && <ConfirmationDialog open={unbindOpen} title="断开学校连接？"
       description={<>断开后，将无法在此访问<strong>「{shellSchool}」</strong>的教学内容。本机数据会保留，重新绑定原账号后可继续教学。</>}
@@ -422,7 +464,7 @@ function TeacherWorkspace({ catalog, cohort, cohortReady, view, courseId, course
     : <Workbench courses={catalog.courses} cohort={cohortReady ? cohort : undefined} onCourse={onCourse} />
 }
 
-function Overview({ courses, cohort, onCourse, onWorkbench }: {
+export function Overview({ courses, cohort, onCourse, onWorkbench }: {
   courses: TeacherCourse[]; cohort: ReturnType<typeof teacherCohort>
   onCourse: (id: string, tab?: 'review' | 'design', taskId?: string | null) => void; onWorkbench: () => void
 }) {
@@ -729,20 +771,6 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
       document.removeEventListener('keydown', escape)
     }
   }, [courseMenu])
-  const pagesRef = useRef<HTMLDivElement>(null)
-  const [glider, setGlider] = useState<{ left: number; width: number } | null>(null)
-  useLayoutEffect(() => {
-    const pages = pagesRef.current
-    if (!pages) return
-    const measure = () => {
-      const active = pages.querySelector<HTMLElement>('[data-tab-active]')
-      if (active) setGlider({ left: Math.round(active.offsetLeft), width: Math.round(active.offsetWidth) })
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(pages)
-    return () => observer.disconnect()
-  }, [tab, course.courseId])
   const [taskScope, setTaskScope] = useState<string | null>(initialTaskId ?? null)
   const [designOpenId, setDesignOpenId] = useState<string | null>(initialTab === 'design' ? initialTaskId ?? null : null)
   const [submissions, setSubmissions] = useState<TeacherSubmission[]>([])
@@ -784,44 +812,15 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
   const warmLibrary = () => { if (agentSubject) void warmLibraryList(agentSubject, course.courseId) }
   const scopedTask = taskScope ? course.tasks.find(item => item.taskId === taskScope) : undefined
   const scopedCount = scopedTask ? submissions.filter(item => item.taskId === scopedTask.taskId).length : 0
-  const tabIds: Record<TeacherTab, string> = { agent: 't-tab-agent', review: 't-tab-review', design: 't-tab-design', library: 't-tab-library' }
-  const tabOrder: TeacherTab[] = ['agent', 'review', 'design', 'library']
-  const onTabKey = (current: TeacherTab) => (event: { key: string; preventDefault: () => void }) => {
-    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
-    event.preventDefault()
-    const next = tabOrder[(tabOrder.indexOf(current) + (event.key === 'ArrowRight' ? 1 : tabOrder.length - 1)) % tabOrder.length]
-    setTab(next)
-    requestAnimationFrame(() => document.getElementById(tabIds[next])?.focus())
-  }
-  return <div className={'content teacher-page' + (tab === 'agent' ? ' teacher-page--agent' : '') + (tab === 'review' ? ' content--review-workspace' : '') + (tab === 'design' || tab === 'library' ? ' content--list-workspace' : '')}>
-    <header className="t-tabbar">
-      <button type="button" className="t-tabbar-back" aria-label="返回课程列表" onClick={onBack}>
-        <Icon name="alt-arrow-left" size={16} />
-      </button>
-      <div className="t-tabbar-pages" role="tablist" aria-label="课程工作区" ref={pagesRef}>
-      {glider && (
-        <span className="t-btab-glider" aria-hidden="true" style={{ width: glider.width, transform: `translateX(${glider.left}px)` }}>
-          <span className="t-btab-glider-edge" />
-          <svg className="t-btab-glider-arc is-left" viewBox="0 0 13 14" width="13" height="14" aria-hidden="true">
-            <path className="arc-fill" d="M 0 13 A 12 12 0 0 0 12 1 L 13 1 L 13 13 L 0 13 Z" />
-            <path className="arc-fill" d="M 1 13 L 13 13 L 13 14 L 1 14 Z" />
-            <path className="arc-line" d="M 12 1 A 12 12 0 0 1 0 13" />
-          </svg>
-          <svg className="t-btab-glider-arc is-right" viewBox="0 0 13 14" width="13" height="14" aria-hidden="true">
-            <path className="arc-fill" d="M 13 13 A 12 12 0 0 1 1 1 L 0 1 L 0 13 L 13 13 Z" />
-            <path className="arc-fill" d="M 0 13 L 12 13 L 12 14 L 0 14 Z" />
-            <path className="arc-line" d="M 1 1 A 12 12 0 0 0 13 13" />
-          </svg>
-        </span>
-      )}
-      <div className="t-tabbar-course" ref={menuWrap} role="presentation" data-tab-active={tab === 'agent' ? '' : undefined}>
-        <button type="button" role="tab" id="t-tab-agent" aria-selected={tab === 'agent'} aria-controls="t-panel-agent"
-          aria-label={`${course.name} · 教师 Agent`}
-          tabIndex={tab === 'agent' ? 0 : -1} className={'t-btab t-btab-course' + (tab === 'agent' ? ' on' : '')}
-          onClick={() => { setCourseMenu(false); setTab('agent') }} onKeyDown={onTabKey('agent')}>
-          <span className="t-tab-icon t-tab-icon-course" aria-hidden="true"><Icon name="course-agent" variant="linear" tone="neutral" size={16} /></span>
-          <span className="t-btab-course-name">{course.name}</span>
-        </button>
+  const activateTab = (id: string) => { setCourseMenu(false); setTab(id as TeacherTab) }
+  const tabs: SectionTabItem[] = [
+    {
+      id: 'agent', tabId: 't-tab-agent', panelId: 't-panel-agent',
+      label: course.name, title: course.name, ariaLabel: `${course.name} · 教师 Agent`,
+      icon: <Icon name="course-agent" variant="linear" tone="neutral" size={16} />,
+      iconClassName: 't-tab-icon-course', tone: 'green',
+      className: 't-tabbar-course', buttonClassName: 't-btab-course', itemRef: menuWrap,
+      accessory: <>
         <button type="button" ref={menuTrigger} className={'t-tab-toggle' + (courseMenu ? ' open' : '')}
           aria-haspopup="menu" aria-expanded={courseMenu} aria-label={`切换课程，当前${course.name}`}
           onClick={() => setCourseMenu(value => !value)}>
@@ -848,29 +847,31 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
             {item.courseId === course.courseId && <Icon name="check" size={14} />}
           </button>)}
         </div>
-      </div>
-      <button type="button" role="tab" id="t-tab-review" aria-selected={tab === 'review'} aria-controls="t-panel-review"
-        tabIndex={tab === 'review' ? 0 : -1} className={'t-btab t-btab-review' + (tab === 'review' ? ' on' : '')}
-        data-tab-active={tab === 'review' ? '' : undefined} onClick={() => setTab('review')} onKeyDown={onTabKey('review')}>
-        <span className="t-tab-icon t-tab-icon-review" aria-hidden="true"><Icon name="student-review" variant="linear" tone="neutral" size={16} /></span>
-        <span className="t-btab-label">作业审阅</span>
-      </button>
-      <button type="button" role="tab" id="t-tab-design" aria-selected={tab === 'design'} aria-controls="t-panel-design"
-        tabIndex={tab === 'design' ? 0 : -1} className={'t-btab t-btab-design' + (tab === 'design' ? ' on' : '')}
-        data-tab-active={tab === 'design' ? '' : undefined} onClick={() => setTab('design')} onKeyDown={onTabKey('design')}
-        onPointerEnter={warmDesignList} onFocus={warmDesignList}>
-        <span className="t-tab-icon t-tab-icon-design" aria-hidden="true"><Icon name="task-design" variant="linear" tone="neutral" size={16} /></span>
-        <span className="t-btab-label">任务设计</span>
-      </button>
-      <button type="button" role="tab" id="t-tab-library" aria-selected={tab === 'library'} aria-controls="t-panel-library"
-        tabIndex={tab === 'library' ? 0 : -1} className={'t-btab t-btab-library' + (tab === 'library' ? ' on' : '')}
-        data-tab-active={tab === 'library' ? '' : undefined} onClick={() => setTab('library')} onKeyDown={onTabKey('library')}
-        onPointerEnter={warmLibrary} onFocus={warmLibrary}>
-        <span className="t-tab-icon t-tab-icon-library" aria-hidden="true"><Icon name="library" variant="linear" tone="neutral" size={16} /></span>
-        <span className="t-btab-label">资料库</span>
-      </button>
-      </div>
-    </header>
+      </>,
+    },
+    {
+      id: 'review', tabId: 't-tab-review', panelId: 't-panel-review', label: '作业审阅',
+      icon: <Icon name="student-review" variant="linear" tone="neutral" size={16} />,
+      iconClassName: 't-tab-icon-review', tone: 'amber',
+    },
+    {
+      id: 'design', tabId: 't-tab-design', panelId: 't-panel-design', label: '任务设计',
+      icon: <Icon name="task-design" variant="linear" tone="neutral" size={16} />,
+      iconClassName: 't-tab-icon-design', tone: 'blue',
+      buttonProps: { onPointerEnter: warmDesignList, onFocus: warmDesignList },
+    },
+    {
+      id: 'library', tabId: 't-tab-library', panelId: 't-panel-library', label: '资料库',
+      icon: <Icon name="library" variant="linear" tone="neutral" size={16} />,
+      iconClassName: 't-tab-icon-library', tone: 'teal',
+      buttonProps: { onPointerEnter: warmLibrary, onFocus: warmLibrary },
+    },
+  ]
+  return <div className={'content teacher-page' + (tab === 'agent' ? ' teacher-page--agent' : '') + (tab === 'review' ? ' content--review-workspace' : '') + (tab === 'design' || tab === 'library' ? ' content--list-workspace' : '')}>
+    <SectionTabs as="header" className="t-tabbar" ariaLabel="课程工作区" activeId={tab} onActivate={activateTab} items={tabs}
+      leading={<button type="button" className="ui-tabs-back t-tabbar-back" aria-label="返回课程列表" onClick={onBack}>
+        <Icon name="alt-arrow-left" size={16} />
+      </button>} />
     {scopedTask && tab === 'review' && <div className="t-task-focus">
       <div className="t-task-focus-main">
         <span>当前任务</span>
@@ -934,8 +935,9 @@ const SEND_LEAVE_DURATION = 240
 const SEND_ENTER_DURATION = 350
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent)
 
-function ReviewPane({ course, submissions, client, taskId, onChange, onOpenDesign, onClearScope }: {
+export function ReviewPane({ course, submissions, client, taskId, initialView, onChange, onOpenDesign, onClearScope }: {
   course: TeacherCourse; submissions: TeacherSubmission[]; client: TaskDesignClient; taskId?: string | null
+  initialView?: ReviewView
   onChange?: (submission: TeacherSubmission) => void
   onOpenDesign?: () => void
   onClearScope?: () => void
@@ -972,7 +974,7 @@ function ReviewPane({ course, submissions, client, taskId, onChange, onOpenDesig
   const hasPending = scoped.some(item => item.state === 'pending')
   const hasRevised = scoped.some(item => item.state === 'revised')
   // 默认进处理队列；待审阅与待复核都属待处理，不能被漏在默认视图外。
-  const initialFilter: ReviewView = hasPending || hasRevised ? 'inbox' : 'all'
+  const startingView: ReviewView = initialView ?? (hasPending || hasRevised ? 'inbox' : 'all')
   const matchesFilter = (item: TeacherSubmission, value: ReviewView) => value === 'all' || (value === 'inbox'
     ? item.state === 'pending' || item.state === 'revised'
     : item.state === value)
@@ -981,8 +983,8 @@ function ReviewPane({ course, submissions, client, taskId, onChange, onOpenDesig
     return orderSubmissions(items.filter(item => matchesFilter(item, status)
       && (!normalizedQuery || `${item.studentName} ${taskTitles.get(item.taskId) ?? ''}`.toLocaleLowerCase().includes(normalizedQuery))), status)
   }
-  const initialVisible = visibleFor(scoped, initialFilter, '')
-  const [filter, setFilter] = useState<ReviewView>(initialFilter)
+  const initialVisible = visibleFor(scoped, startingView, '')
+  const [filter, setFilter] = useState<ReviewView>(startingView)
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string | undefined>(() => initialVisible[0]?.submissionId)
   const [drafts, setDrafts] = useState<Record<string, string>>(() => Object.fromEntries(scoped.map(item => [item.submissionId, item.feedback])))
@@ -1704,10 +1706,11 @@ async function revokeSchoolConnection(key: string, namespace: string) {
   }
 }
 
-function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, spaceKey, selection, cache }: {
+function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, spaceKey, selection, cache, onReplayGuide }: {
   context: TeacherContext; account: { key: string; accountName: string; schoolName?: string }
   tab: ProductSettingsTab; onTab: (tab: ProductSettingsTab) => void; onClose: () => void
   identity?: SpaceIdentity; spaceKey: string; selection: ReturnType<typeof useModelSelection>; cache: LearningReadCache
+  onReplayGuide: () => void
 }) {
   const settingsIdentity = identity
   const settingsKey = spaceKey
@@ -1743,7 +1746,7 @@ function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, 
 
   return <>
     <ProductSettings accountName={account.accountName} schoolName={school} readOnly={context.readOnly}
-      spaceLabel="教学空间" accountState={{ status: 'ready' }} hiddenTabs={['portrait']} initialTab={tab} onTabChange={onTab}
+      spaceLabel="教学空间" accountState={{ status: 'ready' }} hiddenTabs={['portrait']} initialTab={tab} onTabChange={onTab} onReplayGuide={onReplayGuide}
       schoolControls={<TeacherSchoolConnection school={school} busy={busy}
         onRebind={() => { setError(''); setMode('replace') }}
         onDisconnect={() => { setError(''); setMode('disconnect') }} />}

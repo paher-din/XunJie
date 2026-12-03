@@ -3,7 +3,7 @@ import type { Course } from '@xunjie/contracts/courses'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { toast } from '@xunjie/ui/feedback'
 import { DeferredConfirmationDialog } from '@xunjie/ui/foundation'
-import { ActivityCardMenu, HomeTaskCard, LearningCardGrid, TaskToolbar } from '@xunjie/ui/home'
+import { ActivityCardMenu, HomeTaskCard, LearningCardGrid, TaskToolbar, type TaskCardOrigin } from '@xunjie/ui/home'
 import { EmptyState } from '@xunjie/ui/empty'
 import { Icon } from '@xunjie/ui/icons'
 import { formatDeadline } from '../lib/tasks'
@@ -11,12 +11,13 @@ import { courseTaskEntry, courseTaskProgress, taskFilters, type CourseTaskSelect
 import { courseChecklist } from './course-content'
 import type { SchoolNotice } from './SchoolNotifications'
 
-export function SchoolCourseTasks({ course, activities, busy, onOpen, onOpenActivity, onStatus, notices = [] }: {
+export function SchoolCourseTasks({ course, activities, busy, onOpen, onOpenActivity, onOpenTaskIntent, onStatus, notices = [] }: {
   notices?: SchoolNotice[]
   course: Course
   activities: LearningActivity[] | null
   busy: boolean
-  onOpen: (selection: CourseTaskSelection) => void
+  onOpen: (selection: CourseTaskSelection, origin?: TaskCardOrigin) => void
+  onOpenTaskIntent?: (selection: CourseTaskSelection) => void
   onOpenActivity: (id: string) => void
   onStatus?: (activity: LearningActivity) => Promise<void>
 }) {
@@ -89,8 +90,10 @@ export function SchoolCourseTasks({ course, activities, busy, onOpen, onOpenActi
         const updated = previousRelease || notices.some(notice => notice.courseId === course.courseId && notice.taskId === task.taskId
           && notice.releaseId === release?.releaseId && notice.kind === 'updated')
         const progressContent = activity?.course?.releaseId === release?.releaseId ? activity.course : release
+        const selection = release ? { courseId: course.courseId, courseName: course.name, task, releaseId: release.releaseId } : null
         return <HomeTaskCard key={task.taskId} title={task.title} goal={task.summary || release?.objectives[0]} status={release ? status : undefined}
           activityId={activity?.activityId}
+          onPrefetch={selection ? () => onOpenTaskIntent?.(selection) : undefined}
           opensDialog={!!release} disabled={!release || busy}
           menu={activity && onStatus && <ActivityCardMenu title={task.title} closed={activity.status === 'closed'} disabled={busy} statusPending={updatingStatus}
             onOpen={() => onOpenActivity(activity.activityId)} onChangeStatus={trigger => {
@@ -101,8 +104,8 @@ export function SchoolCourseTasks({ course, activities, busy, onOpen, onOpenActi
           progress={progressContent && entry.status && !previousRelease ? courseTaskProgress(courseChecklist(progressContent).length, entry.activity?.completedObjectives) : undefined}
           footer={<>{updated && <span className="course-update-label">任务已更新 · </span>}{release?.deadlineAt ? <time dateTime={release.deadlineAt}>截止 {formatDeadline(release.deadlineAt)}</time>
             : release ? '无截止时间' : undefined}</>}
-          action={release ? entry.action : '尚未发布'} onOpen={() => {
-            if (release) onOpen({ courseId: course.courseId, courseName: course.name, task, releaseId: release.releaseId })
+          action={release ? entry.action : '尚未发布'} onOpen={origin => {
+            if (selection) onOpen(selection, origin)
           }} />
       })}</LearningCardGrid>}
     <DeferredConfirmationDialog open={!!closing} title="关闭活动" confirmLabel="关闭活动" busy={updatingStatus} error={statusError}

@@ -212,7 +212,8 @@ export function createModelAdapter(source: ModelGatewaySource, store: AgentStore
         const deadline = Math.min(Date.parse(input.budget.deadline), Date.now() + timeoutMs);
         let progressRevision = 0;
         while (!fact.physicalRequestEnded && fact.state !== 'accepted' && fact.state !== 'unknown' && Date.now() < deadline) {
-          if (input.signal.aborted) { await gateway.checks.cancel(input.identity, attemptId).catch(() => {}); throw new AgentError('cancelled'); }
+          // 取消统一由下方 catch 处理，避免轮询起点观察到 abort 后又重复取消上游。
+          if (input.signal.aborted) throw new AgentError('cancelled');
           if (input.onProgress) {
             const progress = await raceAbort(gateway.checks.progress(input.identity, attemptId), input.signal);
             if (progress && progress.revision > progressRevision) {

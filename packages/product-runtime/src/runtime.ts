@@ -1,9 +1,10 @@
-import { spawn, execFile } from 'node:child_process';
+import { commitDesktopResources, type DesktopReleases } from './desktop-resources.js';
+import { spawn, execFile, type ChildProcess } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, readFile, readdir, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runtimeConnectionSchema, runtimeEnvironmentSchema, fixedRuntimeConnectionDescriptor } from '@xunjie/contracts/product-runtime';
 import type { RuntimeConnection, RuntimeEnvironment, RuntimeStatus } from '@xunjie/contracts/product-runtime';
@@ -12,7 +13,7 @@ import type { ConnectionAuthorization } from './connections.js';
 import { assertFrontendReusable, inspectProductFrontend } from './frontend.js';
 import { acquireLock, assertRoot, atomicJson, exists, initializeRoot, ownsProcess, processIdentity, readJson, removeOwned, withLock } from './io.js';
 import type { ProcessOwner } from './io.js';
-import { databaseBinding, freePort, inspectDatabase, prepareDatabase, resolveCredential, stopDatabase, storeCredential } from './postgres.js';
+import { verifyPostgresTools, databaseBinding, freePort, inspectDatabase, prepareDatabase, resolveCredential, stopDatabase, storeCredential } from './postgres.js';
 import type { DatabaseConfiguration, RuntimeResources } from './postgres.js';
 import { checkWindowsSessionPrerequisite, prepareProductPrerequisites, ProductInstallationRequiredError } from './prerequisites.js';
 import type { ProductPrerequisiteResult } from './prerequisites.js';
@@ -38,6 +39,8 @@ export interface InstallOptions {
 }
 export interface InstalledConfiguration {
   installed: boolean;
+  desktopReleases?: DesktopReleases;
+  desktopLaunch?: string;
   resources: RuntimeResources;
   database: DatabaseConfiguration;
   host: string;
@@ -49,7 +52,16 @@ export interface InstalledConfiguration {
   learningAdmissionPolicy?: LearningAdmissionPolicy;
   deployment?: DeploymentConfiguration;
 }
-export interface RunningInstance extends ProcessOwner { endpoint: string }
+interface LaunchOwner extends ProcessOwner { desktopOwner?: string }
+export interface RunningInstance extends LaunchOwner { endpoint: string; resources?: RuntimeResources }
+export class DesktopOwnerConflict extends Error {
+  readonly code = 'desktop-owner-conflict';
+  constructor() { super('本机环境正由其他入口使用，请先保存工作并在原入口停止运行，再重试。'); }
+}
+export function validateDesktopOwner(value: string): string {
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)) throw new Error('desktop-owner 必须是 UUID');
+  return value.toLowerCase();
+}
 
 // Only runtime-owned entries are deleted: other environments and resource/backup
 // locations are never traversed through configuration or blanket root removal.
@@ -76,13 +88,14 @@ export function openProductRuntime(options: { root: string; resources?: RuntimeR
   const environmentPath = join(root, 'environment.json');
   const environment = async () => runtimeEnvironmentSchema.parse(await readJson(environmentPath));
   const configuration = async () => { await assertRoot(root); return readJson<InstalledConfiguration>(configPath); };
-  async function recoveryControl<T>(action: string, input?: unknown): Promise<T> {
+  async function recoveryControl<T>(action: string, input?: unknown, desktopOwner?: string): Promise<T> {
     await assertRoot(root);
     const instance = await readJson<RunningInstance>(join(root, 'instance.json'));
     if (!await ownsProcess(instance)) throw new RecoveryError('source-unreachable');
     const response = await fetch(new URL('/runtime/control/recovery', instance.endpoint), {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(300_000),
-      headers: { authorization: `Bearer ${await resolveCredential(root, 'control')}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${await resolveCredential(root, 'control')}`, 'content-type': 'application/json',
+        ...(desktopOwner ? { 'x-xunjie-desktop-owner': desktopOwner } : {}) },
       body: JSON.stringify({ action, input }),
     });
     if (!response.ok) {
@@ -133,14 +146,15 @@ export function openProductRuntime(options: { root: string; resources?: RuntimeR
     if (result.status === 'installation-required') throw new ProductInstallationRequiredError(result);
   }
 
-  async function control(action: 'status' | 'stop'): Promise<RuntimeStatus | null> {
+  async function control(action: 'status' | 'stop', desktopOwner?: string): Promise<RuntimeStatus | null> {
     if (!await exists(join(root, 'instance.json'))) return null;
     const instance = await readJson<RunningInstance>(join(root, 'instance.json'));
-    if (!await ownsProcess(instance)) return null;
+    if (!await ownsProcess(instance) || (desktopOwner && desktopOwner !== instance.desktopOwner)) return null;
     try {
       const response = await fetch(new URL(`/runtime/control/${action}`, instance.endpoint), {
         method: action === 'stop' ? 'POST' : 'GET', redirect: 'error',
-        headers: { authorization: `Bearer ${await resolveCredential(root, 'control')}` },
+        headers: { authorization: `Bearer ${await resolveCredential(root, 'control')}`,
+          ...(desktopOwner ? { 'x-xunjie-desktop-owner': desktopOwner } : {}) },
         signal: AbortSignal.timeout(action === 'stop' ? 60_000 : 15_000),
       });
       if (!response.ok) throw new Error(`Runtime control returned ${response.status}.`);
@@ -185,6 +199,74 @@ export function openProductRuntime(options: { root: string; resources?: RuntimeR
     const stopped: RuntimeStatus = { state: config.installed ? 'stopped' : 'uninstalled', environment: await environment(), dependencies: [] };
     await atomicJson(join(root, 'status.json'), stopped);
     return stopped;
+  }
+
+  async function liveRecord<T extends LaunchOwner>(name: string): Promise<T | undefined> {
+    try {
+      const value = await readJson<T>(join(root, name));
+      return await ownsProcess(value) ? value : undefined;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      return undefined;
+    }
+  }
+  async function ownedInstance(owner: string) {
+    const instance = await liveRecord<RunningInstance>('instance.json');
+    return instance?.desktopOwner === owner ? instance : undefined;
+  }
+  async function stopOwned(owner: string) {
+    const result = await control('stop', owner);
+    if (!result) return { stopped: false };
+    const deadline = Date.now() + 10000;
+    while (await ownedInstance(owner)) {
+      if (Date.now() > deadline) throw new Error('Runtime shutdown is still in progress.');
+      await delay(50);
+    }
+    return { stopped: true };
+  }
+
+  async function startProcess(resources: RuntimeResources, requested?: Awaited<ReturnType<typeof inspectProductFrontend>>, desktopOwner?: string, attempt?: string, onChild?: (child: ChildProcess) => void) {
+    const launchPath = join(root, 'launch.json');
+    let launch = await exists(launchPath) ? await readJson<LaunchOwner>(launchPath) : undefined;
+    if (launch && await ownsProcess(launch) && desktopOwner && launch.desktopOwner !== desktopOwner) throw new DesktopOwnerConflict();
+    if (!launch || !await ownsProcess(launch)) {
+      await mkdir(join(root, 'logs'), { recursive: true, mode: 0o700 });
+      const log = await open(join(root, 'logs', 'runtime.log'), 'a', 0o600);
+      try {
+        const child = spawn(resources.nodePath, [fileURLToPath(new URL('./daemon.js', import.meta.url)), '--root', root,
+          ...(desktopOwner ? ['--desktop-owner', desktopOwner, '--desktop-launch', attempt!, '--desktop-resources', JSON.stringify(resources)] : []),
+          ...(requested ? ['--web-root', requested.root] : [])], {
+          cwd: root, detached: true, windowsHide: true, stdio: desktopOwner ? ['ignore', log.fd, log.fd, 'ipc'] : ['ignore', log.fd, log.fd],
+          // Parent development flags (NODE_OPTIONS/NODE_PATH) cannot inject
+          // loaders into a packaged product process.
+          env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !['NODE_OPTIONS', 'NODE_PATH', 'PGPASSWORD', 'PGSERVICE', 'PGSERVICEFILE'].includes(name))),
+        });
+        await new Promise<void>((done, reject) => { child.once('spawn', done); child.once('error', reject); });
+        onChild?.(child);
+        const identity = await processIdentity(child.pid!);
+        if (!identity) throw new Error('Runtime exited before recording its process identity.');
+        launch = { pid: child.pid!, processIdentity: identity, desktopOwner };
+        await atomicJson(launchPath, launch);
+        child.unref();
+      } finally { await log.close(); }
+    }
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline) {
+      if (!await ownsProcess(launch)) {
+        const saved = await status();
+        throw new Error(saved.reason ?? 'Runtime exited during startup; inspect logs/runtime.log.');
+      }
+      // The daemon writes instance.json before its maintenance participants finish
+      // opening; a refused connection here is a startup race, not a dead runtime.
+      const running = await control('status').catch(() => null);
+      if (running && running.state !== 'starting') {
+        if (desktopOwner && !isDeepStrictEqual((await ownedInstance(desktopOwner))?.resources, resources)) throw new DesktopOwnerConflict();
+        if (requested) assertFrontendReusable(requested, running.frontend);
+        return running;
+      }
+      await delay(100);
+    }
+    throw new Error('Runtime startup timed out; data is preserved.');
   }
 
   async function configureConnection(connection: RuntimeConnection, credential: string, replacing = false): Promise<void> {
@@ -309,57 +391,81 @@ export function openProductRuntime(options: { root: string; resources?: RuntimeR
         return { applied: !settings.dryRun, deployment: after, changes, restartRequired: true };
       });
     },
-    async start(input: { frontendRoot?: string } = {}): Promise<RuntimeStatus> {
-      if (await exists(join(root, 'retired.json'))) throw new RecoveryError('source-retired');
-      await requirePrepared();
-      // Resolve the selection before touching any running process: a missing
-      // frontend must not stop, restart or otherwise disturb what is serving.
-      const requested = input.frontendRoot === undefined ? undefined : await inspectProductFrontend(input.frontendRoot);
+    async start(input: { frontendRoot?: string; desktopOwner?: string; resourceManifest?: string } = {}): Promise<RuntimeStatus> {
+      const owner = input.desktopOwner === undefined ? undefined : validateDesktopOwner(input.desktopOwner);
+      await assertRoot(root);
       return withLock(root, async () => {
+        if (await exists(join(root, 'retired.json'))) throw new RecoveryError('source-retired');
         const config = await configuration();
         if (!config.installed) throw new Error('Install the product before starting it.');
+        if (owner) {
+          for (const file of ['instance.json', 'launch.json']) {
+            const record = await liveRecord(file);
+            if (record && record.desktopOwner !== owner) throw new DesktopOwnerConflict();
+          }
+        }
+        const requested = input.frontendRoot === undefined ? undefined : await inspectProductFrontend(input.frontendRoot);
         const current = await control('status');
         if (current) {
+          if (owner) {
+            const instance = await ownedInstance(owner);
+            if (!instance || !isDeepStrictEqual(instance.resources, options.resources)
+              || !isDeepStrictEqual(config.resources, options.resources)) throw new DesktopOwnerConflict();
+            if (!['ready', 'degraded'].includes(current.state)) throw new Error('桌面运行时未就绪。');
+          }
           if (requested) assertFrontendReusable(requested, current.frontend);
           return current;
         }
-        const launchPath = join(root, 'launch.json');
-        let launch = await exists(launchPath) ? await readJson<ProcessOwner>(launchPath) : undefined;
-        if (!launch || !await ownsProcess(launch)) {
-          await mkdir(join(root, 'logs'), { recursive: true, mode: 0o700 });
-          const log = await open(join(root, 'logs', 'runtime.log'), 'a', 0o600);
-          try {
-            const child = spawn(config.resources.nodePath, [fileURLToPath(new URL('./daemon.js', import.meta.url)), '--root', root,
-              ...(requested ? ['--web-root', requested.root] : [])], {
-              cwd: root, detached: true, windowsHide: true, stdio: ['ignore', log.fd, log.fd],
-              // Parent development flags (NODE_OPTIONS/NODE_PATH) cannot inject
-              // loaders into a packaged product process.
-              env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !['NODE_OPTIONS', 'NODE_PATH', 'PGPASSWORD', 'PGSERVICE', 'PGSERVICEFILE'].includes(name))),
-            });
-            await new Promise<void>((done, reject) => { child.once('spawn', done); child.once('error', reject); });
-            const identity = await processIdentity(child.pid!);
-            if (!identity) throw new Error('Runtime exited before recording its process identity.');
-            launch = { pid: child.pid!, processIdentity: identity };
-            await atomicJson(launchPath, launch);
-            child.unref();
-          } finally { await log.close(); }
+        if (!owner) {
+          await requirePrepared();
+          return startProcess(config.resources, requested);
         }
-        const deadline = Date.now() + 60_000;
-        while (Date.now() < deadline) {
-          if (!await ownsProcess(launch)) {
-            const saved = await status();
-            throw new Error(saved.reason ?? 'Runtime exited during startup; inspect logs/runtime.log.');
+        const candidate = options.resources;
+        if (!candidate || !requested) throw new Error('桌面启动需要完整产品资源。');
+        if (candidate.nodeVersion !== config.resources.nodeVersion || (config.database.mode === 'managed'
+          && candidate.postgresVersion !== config.resources.postgresVersion)) throw new Error('运行库版本变化需要先执行产品恢复升级。');
+        const prep = await prepareProductPrerequisites(candidate, config.database);
+        if (prep.status === 'installation-required') throw new ProductInstallationRequiredError(prep);
+        if ((await environment()).profile === 'local') await checkWindowsSessionPrerequisite(candidate);
+        if (!isDeepStrictEqual(candidate, config.resources)) {
+          const { stdout } = await promisify(execFile)(candidate.nodePath, ['--version'], { timeout: 5000, windowsHide: true });
+          if (stdout.trim() !== 'v' + candidate.nodeVersion) throw new Error('Bundled Node.js version mismatch.');
+          if (config.database.mode === 'managed') {
+            const pg = await readJson<{ version: string }>(join(root, 'database.json'));
+            if (pg.version !== candidate.postgresVersion) throw new Error('PostgreSQL version mismatch.');
+            await verifyPostgresTools(candidate);
           }
-          // The daemon writes instance.json before its maintenance participants finish
-          // opening; a refused connection here is a startup race, not a dead runtime.
-          const running = await control('status').catch(() => null);
-          if (running && running.state !== 'starting') {
-            if (requested) assertFrontendReusable(requested, running.frontend);
-            return running;
-          }
-          await delay(100);
         }
-        throw new Error('Runtime startup timed out; data is preserved.');
+        let child: ChildProcess | undefined;
+        try {
+          const attempt = randomUUID();
+          const running = await startProcess(candidate, requested, owner, attempt, launched => { child = launched; });
+          if (!['ready', 'degraded'].includes(running.state)) throw new Error(running.reason ?? '桌面运行时未就绪。');
+          // Publication follows the authenticated health and frontend checks.
+          // Until this point the previous installation is the restart fallback.
+          if (!child) throw new Error('上次桌面启动正在收尾，请重试。');
+          await commitDesktopResources(root, await configuration(), candidate, attempt, input.resourceManifest);
+          return running;
+        } catch (error) {
+          if (child) await stopOwned(owner);
+          throw error;
+        } finally {
+          if (child?.connected) child.disconnect();
+        }
+      });
+    },
+    async stopDesktop(value: string) {
+      const owner = validateDesktopOwner(value);
+      if (!await exists(configPath)) return { stopped: false };
+      await assertRoot(root);
+      return withLock(root, () => stopOwned(owner));
+    },
+    async activeWork(value: string) {
+      const owner = validateDesktopOwner(value);
+      await assertRoot(root);
+      return withLock(root, async () => {
+        if (!await ownedInstance(owner)) throw new DesktopOwnerConflict();
+        return recoveryControl<{ active: boolean }>('active-work', undefined, owner);
       });
     },
     status,
