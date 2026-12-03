@@ -1171,6 +1171,11 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     if (readCache.peek(key, path)) return
     void readCache.read(key, path, () => api(path, undefined, key)).catch(() => {})
   }
+  useEffect(() => {
+    // The task preview is lazy; warm its chunk while the course task list is on screen
+    // so the first card click can grow from the card immediately.
+    if (selectedCourseId) void loadCoursePresentation().catch(() => {})
+  }, [selectedCourseId])
   async function viewRelease(selection: CourseTaskSelection, releaseId = selection.releaseId, origin?: TaskCardOrigin) {
     if (!context || !releaseId || identity?.kind !== 'school' || key !== schoolKey || selectedCourseId !== selection.courseId) return
     void loadCoursePresentation().catch(() => {})
