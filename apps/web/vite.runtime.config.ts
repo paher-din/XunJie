@@ -50,7 +50,7 @@ export default defineConfig({
           }
           // Vite's build-time SSR dev server returns filesystem URLs for the mascot textures.
           const frame = (renderLocalHomeFrame() as string).replace(/\/@fs\/[^"'\s)<>]+/g, url => {
-            const path = decodeURI(url.slice(5))
+            const path = resolve('/', decodeURI(url.slice('/@fs/'.length))).replaceAll('\\', '/')
             const file = builtAssets.get(path)
             if (!file) this.error('Missing built personal home asset: ' + path)
             return '/' + file
