@@ -100,6 +100,10 @@ async function runTurnLoop(deps: LoopDependencies, turnId: string): Promise<void
     let hadTools: boolean;
     try { hadTools = await runStep(deps, turn, opened.step, opened.inputs, opened.notifications); }
     catch (error) {
+      // A failed Step must also surrender any model ticket it still owns. Without
+      // this, a Turn that dies while waiting in admission leaves an accepted
+      // attempt in the queue and that Session's next message inherits the block.
+      await cancelOpenAttempts(deps, store, turn, opened.step.stepId).catch(() => {});
       // A Turn deadline is a real failure; a student Stop already closed the Turn.
       if (deps.deadlineReached(turnId)) { await store.finishTurn(turnId, 'failed', 'deadline-exceeded'); return; }
       if (error instanceof AgentError && error.code === 'cancelled') return;
@@ -114,6 +118,15 @@ async function runTurnLoop(deps: LoopDependencies, turnId: string): Promise<void
     if (await store.finishTurn(turnId, 'completed', '')) return;
     force = true; // new input arrived during the natural-end check
   }
+}
+/** A Turn that can no longer execute must release model attempts it never settled. */
+async function cancelOpenAttempts(deps: LoopDependencies, store: AgentStore, turn: AgentTurn, stepId: string): Promise<void> {
+  const attempts = await store.attemptsOf(stepId);
+  if (!attempts.length) return;
+  const session = await store.session(turn.sessionId);
+  // Cancel every Attempt, not only pending local rows: the model owner may still
+  // hold an accepted admission after this Step recorded its own failure.
+  await Promise.all(attempts.map(attempt => deps.model.cancel(session.identity, attempt.attemptId).catch(() => {})));
 }
 async function turnSession(store: AgentStore, turnId: string): Promise<string> {
   const { rows } = await store.storage.read('SELECT session_id FROM agent_turns WHERE turn_id=$1', [turnId]);
