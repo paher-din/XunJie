@@ -1527,7 +1527,8 @@ test('cross-space browser history waits for the destination list before reopenin
     data: { requestId: randomUUID(), goal: schoolGoal, question: '', references: [] } })
   expect(created.status()).toBe(200)
   const schoolId = (await created.json()).activityId
-  await page.getByRole('button', { name: '刷新任务', exact: true }).click()
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.locator(`[data-activity-id="${schoolId}"]`)).toBeVisible()
   await page.locator(`[data-activity-id="${schoolId}"]`).click()
   await expect(page.locator('#activity-title')).toHaveText(schoolGoal)
   await newFile(page, '学校历史.txt'); await page.keyboard.insertText('学校空间的原文')

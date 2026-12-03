@@ -37,6 +37,7 @@ import { learningSubjectRequest } from './learningTransport'
 import { courseChecklist, type CourseInstructionsContent } from './course-content'
 import { SchoolNotifications, type SchoolNotice } from './SchoolNotifications'
 import { useCourseInbox } from './inbox'
+import { useViewPolling } from './useViewPolling'
 import { InboxWorkspace } from './ProductInbox'
 import { readCourseCatalogCache, writeCourseCatalogCache } from './course-catalog-cache'
 import { EmptyState } from '@xunjie/ui/empty'
@@ -680,10 +681,10 @@ function LearningView() {
     if (!context) return
     for (const activity of values) writeOfflineActivity(context.clientNamespace, space, activity)
   }
-  const readActivities = (space: string) => {
+  const readActivities = (space: string, maxAgeMs = 30000) => {
     if (!contextVerified) return Promise.resolve(offlineActivities(space))
     return readCache.read<LearningActivity[]>(space, 'activities', async () =>
-      (await api('activities', undefined, space) as unknown[]).map(item => activitySchema.parse(item)))
+      (await api('activities', undefined, space) as unknown[]).map(item => activitySchema.parse(item)), { maxAgeMs })
       .then(value => { rememberActivities(space, value); return value })
       .catch(cause => {
         if (context && networkOffline(cause)) return offlineActivities(space)
@@ -755,6 +756,27 @@ function LearningView() {
     }
     return () => controller.abort()
   }, [homeVisible, readCache, contextVerified, selectedCourseId])
+  /* 课程与任务不靠手动刷新：前台可见时定时读最新的课程目录、活动状态，切回页面或恢复网络立即补一次。 */
+  const refreshHomeData = async () => {
+    if (!context || !contextVerified) return
+    const scope = homeScope
+    const cache = readCache
+    const generation = epoch.current
+    const apply = (patch: Partial<HomeData>) => {
+      const view = activityView.current
+      if (view.homeScope !== scope || view.readCache !== cache || generation !== epoch.current) return
+      setHomeData(previous => previous?.scope === scope ? { ...previous, ...patch } : previous)
+    }
+    const reads: Promise<void>[] = []
+    if (personalKey) reads.push(readActivities(personalKey, 0).then(personal => apply({ personal })).catch(() => {}))
+    if (schoolKey) {
+      reads.push(readActivities(schoolKey, 0).then(school => apply({ school })).catch(() => {}))
+      reads.push(readCourses(schoolKey).then(catalog => apply(catalogView(catalog))).catch(() => {}))
+    }
+    await Promise.all(reads)
+  }
+  useViewPolling(() => refreshHomeData(), `${homeScope}:${selectedCourseId ?? 'courses'}`, 30_000,
+    !!context && contextVerified && homeVisible && !!homeScope, undefined, false)
   useEffect(() => {
     if (!schoolKey || !contextVerified || !context) return
     const accepted = (event: Event) => {

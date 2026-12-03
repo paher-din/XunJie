@@ -115,8 +115,7 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
               actions={<button type="button" className="outline" disabled={busy} onClick={onStartConversation}>开始对话</button>} />}
         </div>} />
     <HomeCourseRegion selected={!!selectedCourseId} regionRef={navigation.regionRef}>
-      <HomeSectionHeading title={selectedCourseId ? '课程与任务' : '我的课程'} count={error ? '' : count} headingRef={navigation.headingRef}
-        refresh={selectedCourseId ? undefined : { disabled: busy, onRefresh }} />
+      <HomeSectionHeading title={selectedCourseId ? '课程与任务' : '我的课程'} count={error ? '' : count} headingRef={navigation.headingRef} />
       {courseSnapshotAt && <p className="product-home-course-snapshot">
         本机资料 · 上次同步 {new Date(courseSnapshotAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
       </p>}
