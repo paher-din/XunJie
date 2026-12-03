@@ -126,8 +126,8 @@ test('trusted input context is committed once and only exposed to the consuming 
     assert.equal(preparations, 1);
     assert.deepEqual(seen, [{ acceptedVersion: 1, selected: 'lesson' }]);
     const snapshot = await runtime.sessionSnapshot(identity, session.sessionId);
-    assert.deepEqual(snapshot.inputs[0].input, { ...message, context: { ...message.context, appliedVersion: 1 } });
-    assert.deepEqual((await runtime.request(identity, session.sessionId, message.requestId)).input, message);
+    assert.deepEqual(snapshot.inputs[0].input, { ...message, context: { ...message.context, appliedVersion: 1 }, delivery: 'steering' });
+    assert.deepEqual((await runtime.request(identity, session.sessionId, message.requestId)).input, { ...message, delivery: 'steering' });
     assert.equal(snapshot.inputs[0].hostContext, undefined);
     const edit = { requestId: randomUUID(), expectedVersion: 1, operation: 'edit', text: '用当前版本重新执行' };
     await runtime.inputControl(identity, session.sessionId, first.inputId, edit);

@@ -121,11 +121,13 @@ async function runTurnLoop(deps: LoopDependencies, turnId: string): Promise<void
 }
 /** A Turn that can no longer execute must release model attempts it never settled. */
 async function cancelOpenAttempts(deps: LoopDependencies, store: AgentStore, turn: AgentTurn, stepId: string): Promise<void> {
-  const attempts = await store.attemptsOf(stepId);
+  // Only Attempts still pending are unsettled; a model failure/interrupt already
+  // cancelled its own upstream and settled the row, so cancelling again is a duplicate.
+  const attempts = (await store.attemptsOf(stepId)).filter(attempt => attempt.state === 'pending');
   if (!attempts.length) return;
   const session = await store.session(turn.sessionId);
-  // Cancel every Attempt, not only pending local rows: the model owner may still
-  // hold an accepted admission after this Step recorded its own failure.
+  // Pending rows are the ones whose model owner may still hold an accepted
+  // admission after this Step recorded its own failure.
   await Promise.all(attempts.map(attempt => deps.model.cancel(session.identity, attempt.attemptId).catch(() => {})));
 }
 async function turnSession(store: AgentStore, turnId: string): Promise<string> {
