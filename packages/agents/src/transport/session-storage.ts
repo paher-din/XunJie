@@ -7,9 +7,9 @@ import { agentSessionCallSchema } from '@xunjie/contracts/agent-service';
 
 /** The application composes transport storage; the generic kernel remains unaware of RPC. */
 export const agentServiceMigrations: readonly Migration[] = [...agentRuntimeMigrations,
-  // Published layouts installed this same transport tail at 9 and 10. Both can move
+  // Published layouts installed this same transport tail at 9, 10 and 11. All can move
   // to the current position after the unchanged prefix and the old checksum are verified.
-  { version: agentRuntimeMigrations.length + 1, name: 'agent-session-transport-v2', formerVersion: [9, 10], sql: chunkChannelMigrationSql }];
+  { version: agentRuntimeMigrations.length + 1, name: 'agent-session-transport-v2', formerVersion: [9, 10, 11], sql: chunkChannelMigrationSql }];
 export const agentServiceSourceOwner = 'xunjie.agent-service';
 export function isAgentSessionRead(value: unknown) {
   const call = agentSessionCallSchema.safeParse(value);
