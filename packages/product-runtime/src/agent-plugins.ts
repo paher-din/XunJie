@@ -5,7 +5,7 @@ import { isUtf8 } from 'node:buffer';
 import { z } from 'zod';
 import { StorageError } from '@xunjie/storage';
 import { canonicalDigest } from '@xunjie/storage/identity';
-import { pluginManifestSchema, pluginPackageLimit, pluginPackageSchema, pluginReferencesSchema, type PluginCatalogEntry,
+import { pluginManifestSchema, pluginPackageLimit, pluginPackageSchema, pluginReferencesSchema, pluginVersionSchema, type PluginCatalogEntry,
   type PluginPackage, type PluginReference } from '@xunjie/contracts/agent-plugins';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import type { AgentTool, ScenarioInput } from '@xunjie/agent-runtime';
@@ -22,7 +22,9 @@ const installedSchema = z.object({
   manifest: pluginManifestSchema, digest: z.string(), enabled: z.boolean(), package: pluginPackageSchema,
 });
 type Installed = z.infer<typeof installedSchema>;
-const pinnedPluginsSchema = z.record(z.string(), z.string().regex(/^[0-9a-f]{64}$/));
+const digestSchema = z.string().regex(/^[0-9a-f]{64}$/);
+const pinnedPluginsSchema = z.record(z.string(), z.union([digestSchema,
+  z.strictObject({ digest: digestSchema, version: pluginVersionSchema })]));
 
 export function validatePluginPackage(value: unknown): Omit<Installed, 'enabled'> {
   const input = pluginPackageSchema.parse(value);
@@ -131,17 +133,19 @@ export function createAgentPluginStore(root: string) {
       const parsed = pluginReferencesSchema.parse(refs ?? []);
       const entries = await Promise.all(parsed.map(async ref => {
         const item = await read(file(identity, ref.pluginId));
-        return item?.enabled && item.manifest.version === ref.version
-          && item.manifest.scenarios.some(name => name === scenario) ? [[ref.pluginId, item.digest] as const] : [];
+        return item?.enabled && item.manifest.scenarios.some(name => name === scenario)
+          ? [[ref.pluginId, { digest: item.digest, version: item.manifest.version }] as const] : [];
       }));
       return Object.fromEntries(entries.flat());
     },
     async resolve(identity: SpaceIdentity, refs: unknown, scenario: string, pins: unknown) {
       const parsed = pluginReferencesSchema.parse(refs ?? []);
-      const digests = pinnedPluginsSchema.parse(pins ?? {});
-      return Promise.all(parsed.map(async ref => {
-        const digest = Object.hasOwn(digests, ref.pluginId) ? digests[ref.pluginId] : undefined;
-        if (!digest) return { ref };
+      const fixed = pinnedPluginsSchema.parse(pins ?? {});
+      return Promise.all(parsed.map(async selected => {
+        const pin = Object.hasOwn(fixed, selected.pluginId) ? fixed[selected.pluginId] : undefined;
+        if (!pin) return { ref: selected };
+        const ref = typeof pin === 'string' ? selected : { ...selected, version: pin.version };
+        const digest = typeof pin === 'string' ? pin : pin.digest;
         const current = await read(file(identity, ref.pluginId));
         if (!current?.enabled) return { ref };
         const item = current.manifest.version === ref.version ? current
@@ -236,7 +240,7 @@ export async function assemblePluginTools(sceneTools: readonly AgentTool[], plug
       const buffer = Buffer.from(document.text);
       if (args.offset > buffer.length) throw new StorageError('invalid');
       const slice = buffer.subarray(args.offset, args.offset + args.length);
-      const data = { role: 'source-data', source: { kind: 'plugin-skill', inputId: input.originInput?.inputId ?? null,
+      const data = { role: 'source-data', source: { kind: 'plugin-skill', inputId: (input.originInput ?? input.resumedInput)?.inputId ?? null,
         pluginId: plugin.manifest.id, version: plugin.manifest.version },
         pluginId: plugin.manifest.id, version: plugin.manifest.version,
         skill: args.skill, path: args.path, offset: args.offset, byteLength: slice.length, totalByteLength: buffer.length,

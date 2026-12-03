@@ -167,7 +167,7 @@ export function createProductAgent(options: ProductAgentOptions) {
     const session = await options.directory.read(input.identity, input.sessionId);
     const scene = await build(session);
     const tools = await scene.tools(input);
-    const origin = input.originInput;
+    const origin = input.originInput ?? input.resumedInput;
     if (!options.plugins || !origin?.context.pluginRefs) return { tools, plugins: [] };
     const plugins = await options.plugins.resolve(session.identity, origin.context.pluginRefs, session.scenario,
       origin.hostContext?.pluginDigests);
@@ -199,13 +199,14 @@ export function createProductAgent(options: ProductAgentOptions) {
     },
     async authorizeHistory(input, history) {
       const scene = await sceneFor(input.identity, input.sessionId);
-      const selected = input.originInput?.context.pluginRefs ? (await toolsFor(input)).plugins : [];
+      const origin = input.originInput ?? input.resumedInput;
+      const selected = origin?.context.pluginRefs ? (await toolsFor(input)).plugins : [];
       const active = selected.filter(entry => entry.item && !entry.missingTools.length);
       const scoped = history.flatMap(entry => {
         const sources = entry.sources?.filter(({ source }) => {
           if (source.kind !== 'tool-call' || source.toolName !== 'plugin_skill_read') return true;
           const detail = recordOf(source.source);
-          return detail?.kind === 'plugin-skill' && detail.inputId === input.originInput?.inputId
+          return detail?.kind === 'plugin-skill' && detail.inputId === origin?.inputId
             && active.some(({ ref }) => ref.pluginId === detail.pluginId && ref.version === detail.version);
         });
         if (entry.toolName === 'plugin_skill_read' && (entry.turnId !== input.turnId
@@ -224,17 +225,13 @@ export function createProductAgent(options: ProductAgentOptions) {
   };
   let tasks: ReturnType<typeof createWorkspaceAgentTasks> | undefined;
   const host = createSessionRuntimeHost({ storage: options.storage, directory: options.directory,
-    prepareInputContext: session => async (context, previous) => {
+    prepareInputContext: session => async context => {
       if (!options.plugins || !context.pluginRefs) return undefined;
       const refs = pluginReferencesSchema.parse(context.pluginRefs);
-      const oldRefs = pluginReferencesSchema.parse(previous?.context.pluginRefs ?? []);
-      const oldDigests = recordOf(previous?.hostContext?.pluginDigests);
-      const retained = refs.filter(ref => oldRefs.some(old => old.pluginId === ref.pluginId && old.version === ref.version));
-      const fresh = refs.filter(ref => !retained.includes(ref));
-      const digests = Object.fromEntries(retained.flatMap(({ pluginId }) =>
-        typeof oldDigests?.[pluginId] === 'string' ? [[pluginId, oldDigests[pluginId]]] : []));
-      if (!fresh.length) return { pluginDigests: digests };
-      return { pluginDigests: { ...digests, ...await options.plugins.pin(session.identity, fresh, session.scenario) } };
+      if (!refs.length) return undefined;
+      const pluginDigests = await options.plugins.pin(session.identity, refs, session.scenario);
+      return { hostContext: { pluginDigests }, overrides: { pluginRefs: refs.map(ref =>
+        Object.hasOwn(pluginDigests, ref.pluginId) ? { ...ref, version: pluginDigests[ref.pluginId]!.version } : ref) } };
     },
     ...(options.validateTeacherMaterials ? { validateTeacherMaterials: options.validateTeacherMaterials } : {}),
     authorize: options.authorize, scenario: dispatcher, gateway: options.models, budgetForSession: options.budgetForSession,

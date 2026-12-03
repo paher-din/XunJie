@@ -3,7 +3,7 @@ import { teachingSkillPathSchema } from './agent-skills.js';
 
 export const pluginIdSchema = z.string().regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/).max(64)
   .refine(id => !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(id), 'Reserved filesystem name');
-const pluginVersionSchema = z.string().regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/).max(40);
+export const pluginVersionSchema = z.string().regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/).max(40);
 export const pluginReferenceSchema = z.strictObject({ pluginId: pluginIdSchema, version: pluginVersionSchema });
 export const pluginReferencesSchema = z.array(pluginReferenceSchema).max(8)
   .refine(items => new Set(items.map(item => item.pluginId)).size === items.length);

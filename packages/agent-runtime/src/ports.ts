@@ -117,6 +117,8 @@ export interface ScenarioInput {
   inputIds: readonly string[]; inputs?: readonly ScenarioInputEntry[]; sessionState: Facts;
   /** Latest adopted user input in this Turn, including on a tool-follow-up Step. */
   originInput?: ScenarioInputEntry;
+  /** Host-only selection source for a Continue Turn without a newly adopted input. */
+  resumedInput?: Pick<ScenarioInputEntry, 'inputId' | 'context' | 'hostContext'>;
 }
 export interface ScenarioContext { system: string; facts: Facts; sources: Facts[];
   materials?: readonly ContextMaterial[]; ruleVersions?: readonly RuleVersion[]; }

@@ -630,6 +630,18 @@ test('教师通过独立插件栏选用一次，并在消息中保留版本', as
   await expect(page.getByText('本轮已装配插件技能。', { exact: true })).toBeVisible()
   await expect(page.getByLabel('本条消息引用的插件')).toContainText('alu-round · 1.0.0')
   if (evidenceDirectory()) await page.screenshot({ path: evidencePath('plugin-message.png') })
+  const updated = { files: [
+    { path: 'plugin.json', text: JSON.stringify({ ...manifest, version: '2.0.0' }) },
+    files[1]!,
+  ] }
+  const { body: candidate } = await api(device, 'plugins/preview', updated, teacherHeaders)
+  await api(device, 'plugins/install', { ...updated, digest: candidate.digest }, teacherHeaders)
+  await page.getByRole('button', { name: '编辑这条消息', exact: true }).click()
+  const editing = page.getByRole('textbox', { name: '修改这条消息' })
+  await editing.fill('插件单轮验证，重新执行')
+  await editing.press('Control+Enter')
+  await expect(page.getByLabel('本条消息引用的插件')).toContainText('alu-round · 2.0.0')
+  await expect(page.getByText('本轮已装配插件技能。', { exact: true })).toBeVisible()
   await send(page, '插件单轮验证，下一条')
   await expect(page.getByText('本轮没有装配插件技能。', { exact: true })).toBeVisible()
   await page.reload()

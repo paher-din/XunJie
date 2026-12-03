@@ -598,7 +598,8 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
         case 'sessionSnapshot': return call(connection, prefix + '/snapshots/' + sessionId, undefined, true);
         case 'request': return call(connection, prefix + '/requests/' + request.args.requestId, undefined, true);
         case 'stop': return call(connection, prefix + '/runs/' + request.args.turnId + '/stop', { requestId: request.args.requestId }, true);
-        case 'continueSession': return call(connection, prefix + '/runs/' + sessionId + '/continue', { requestId: request.args.requestId }, true);
+        case 'continueSession': return call(connection, prefix + '/runs/' + (request.args.expectedTurnId ?? sessionId) + '/continue',
+          { requestId: request.args.requestId }, true);
         case 'answerQuestion': return call(connection, prefix + '/waits/' + request.args.response.questionId + '/responses', request.args.response, true);
         case 'inputControl': return call(connection, prefix + '/inputs/' + request.args.inputId + '/control', request.args.control, true);
         default: throw new StorageError('forbidden');

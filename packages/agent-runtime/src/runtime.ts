@@ -218,9 +218,9 @@ export function createAgentRuntime(storage: OwnedStorage, options: AgentRuntimeO
       if (stopped.stopped) wake(sessionId);
       return stopped.turn;
     },
-    async continueSession(identity: AgentRuntimeSession['identity'], sessionId: string, requestId: string): Promise<AgentTurn> {
-      await authorized(identity, sessionId); writable();
-      const turn = await store.continueSession(sessionId, requestId);
+    async continueSession(identity: AgentRuntimeSession['identity'], sessionId: string, requestId: string, expectedTurnId?: string): Promise<AgentTurn> {
+      const session = await authorized(identity, sessionId); writable();
+      const turn = await store.continueSession(sessionId, requestId, expectedTurnId, options.prepareInputContext?.(session));
       wake(sessionId);
       return turn;
     },
@@ -230,7 +230,11 @@ export function createAgentRuntime(storage: OwnedStorage, options: AgentRuntimeO
     },
     async events(identity: AgentRuntimeSession['identity'], sessionId: string, after = 0): Promise<AgentEvent[]> {
       await authorized(identity, sessionId);
-      return store.events(sessionId, after);
+      return (await store.events(sessionId, after)).map(event => {
+        if (event.kind !== 'turn-started' || !Object.hasOwn(event.body, 'resumed')) return event;
+        const { resumed: _private, ...body } = event.body;
+        return { ...event, body };
+      });
     },
     async sessionSnapshot(identity: AgentRuntimeSession['identity'], sessionId: string): Promise<AgentSessionSnapshot> {
       await authorized(identity, sessionId);

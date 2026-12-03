@@ -88,8 +88,8 @@ export function createSessionRuntimeHost(options: SessionRuntimeHostOptions) {
     async stop(identity, sessionId, turnId, requestId) {
       await saved(identity, sessionId, true); return runtime.stop(identity, sessionId, turnId, requestId);
     },
-    async continueSession(identity, sessionId, requestId) {
-      await saved(identity, sessionId, true); return runtime.continueSession(identity, sessionId, requestId);
+    async continueSession(identity, sessionId, requestId, expectedTurnId) {
+      await saved(identity, sessionId, true); return runtime.continueSession(identity, sessionId, requestId, expectedTurnId);
     },
     async assertDispatch(identity, permit) {
       await saved(identity, permit.sessionId, true); return runtime.assertDispatch(identity, permit);

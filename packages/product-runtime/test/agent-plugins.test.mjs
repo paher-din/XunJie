@@ -41,9 +41,21 @@ test('plugin install pins exact content and isolates versions, principals and sc
   await store.install(teacher, upgraded, store.preview(upgraded).digest);
   assert.equal((await resolve()).digest, preview.digest, 'an accepted input uses the archived version');
   assert.equal(await resolve(teacher, 'teacher-assistant', {}), undefined, 'unaccepted archived references do not activate');
-  assert.deepEqual(await store.pin(teacher, [reference], 'teacher-assistant'), {}, 'new inputs cannot select an archived version');
-  await store.enable(teacher, { ...reference, version: '2.0.0' }, false);
+  const latest = { ...reference, version: '2.0.0' };
+  const retry = await store.pin(teacher, [reference], 'teacher-assistant');
+  const [retried] = await store.resolve(teacher, [reference], 'teacher-assistant', retry);
+  assert.deepEqual(retried.ref, latest, 'a fresh execution resolves a stale selection to the installed version');
+  assert.equal(retried.item.digest, store.preview(upgraded).digest);
+  assert.equal((await resolve(teacher, 'teacher-assistant', { [manifest.id]: preview.digest })).digest, preview.digest,
+    'saved input contexts written before this change still resolve');
+  await store.enable(teacher, latest, false);
+  assert.deepEqual(await store.pin(teacher, [reference], 'teacher-assistant'), {});
+  assert.equal(await resolve(teacher, 'teacher-assistant', retry), undefined);
   assert.equal(await resolve(), undefined, 'disabling takes effect across pinned versions');
+  const workspaceOnly = bundle({ version: '3.0.0', scenarios: ['workspace-assistant'] });
+  await store.install(teacher, workspaceOnly, store.preview(workspaceOnly).digest);
+  assert.deepEqual(await store.pin(teacher, [reference], 'teacher-assistant'), {},
+    'retry does not fall back to an archived version when the latest version excludes the scene');
 });
 
 test('manifest and scope do not grant unknown tools or executable hooks', async () => {

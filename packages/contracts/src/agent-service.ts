@@ -57,7 +57,7 @@ export const agentSessionCallSchema = z.discriminatedUnion('operation', [
   envelope.extend({ operation: z.literal('submit'), args: z.object({ input: agentInputSchema }).strict() }),
   envelope.extend({ operation: z.literal('answerQuestion'), args: z.object({ response: agentQuestionResponseSchema }).strict() }),
   envelope.extend({ operation: z.literal('stop'), args: controlArgs }),
-  envelope.extend({ operation: z.literal('continueSession'), args: z.object({ requestId: z.uuid() }).strict() }),
+  envelope.extend({ operation: z.literal('continueSession'), args: z.object({ requestId: z.uuid(), expectedTurnId: z.uuid().optional() }).strict() }),
   envelope.extend({ operation: z.literal('turn'), args: turnArgs }),
   envelope.extend({ operation: z.literal('conversation'), args: z.object({ after: z.number().int().nonnegative().default(0) }).strict() }),
   envelope.extend({ operation: z.literal('events'), args: z.object({ after: z.number().int().nonnegative().default(0) }).strict() }),
@@ -178,7 +178,7 @@ export interface AgentSessionPort {
   submit(identity: SpaceIdentity, input: AgentInput): Promise<AgentInputReceipt>;
   answerQuestion(identity: SpaceIdentity, sessionId: string, response: AgentQuestionResponse): Promise<AgentQuestionReceipt>;
   stop(identity: SpaceIdentity, sessionId: string, turnId: string, requestId: string): Promise<AgentTurn>;
-  continueSession(identity: SpaceIdentity, sessionId: string, requestId: string): Promise<AgentTurn>;
+  continueSession(identity: SpaceIdentity, sessionId: string, requestId: string, expectedTurnId?: string): Promise<AgentTurn>;
   turn(identity: SpaceIdentity, sessionId: string, turnId: string): Promise<AgentTurn>;
   conversation(identity: SpaceIdentity, sessionId: string, after?: number): Promise<AgentConversation>;
   events(identity: SpaceIdentity, sessionId: string, after?: number): Promise<AgentEvent[]>;
