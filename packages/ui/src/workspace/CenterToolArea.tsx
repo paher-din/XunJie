@@ -1,16 +1,15 @@
-import { IconText, type IconName } from '../icons'
+import { Icon, IconText, type IconName } from '../icons'
 import {
   forwardRef,
   useEffect,
   useImperativeHandle,
-  useLayoutEffect,
-  useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { SectionTabs, type SectionTabItem, type SectionTabTone } from '../foundation'
 import {
   activateTool,
   addTool,
@@ -268,15 +267,17 @@ export interface ToolSpec {
   key: CoreToolKey
   label: string
   icon: IconName
+  /** 选中页签时图标拿出的语义色，默认沿用资料库的青。 */
+  tone?: SectionTabTone
 }
 
 export const DIGITAL_LOGIC_TOOLS: ToolSpec[] = [
-  { key: 'design', label: '设计', icon: 'code-square' },
-  { key: 'board', label: '虚拟板', icon: 'virtual-board' },
-  { key: 'wave', label: '波形', icon: 'digital-waveform' },
+  { key: 'design', label: '设计', icon: 'code-square', tone: 'blue' },
+  { key: 'board', label: '虚拟板', icon: 'virtual-board', tone: 'teal' },
+  { key: 'wave', label: '波形', icon: 'digital-waveform', tone: 'amber' },
 ]
 
-export const CODE_TOOLS: ToolSpec[] = [{ key: 'design', label: '代码', icon: 'code-square' }]
+export const CODE_TOOLS: ToolSpec[] = [{ key: 'design', label: '代码', icon: 'code-square', tone: 'blue' }]
 
 const GEN_TAB_ICON: IconName = 'play-circle'
 
@@ -327,7 +328,7 @@ export function Divider({ horiz, onResize }: { horiz: boolean; onResize: (ratio:
   return <div className={horiz ? 'ws-divider row' : 'ws-divider col'} onPointerDown={onPointerDown} />
 }
 
-/** 分段控件式工具标签：滑动高亮跟随激活项；拖到标签栏 = 并入该窗格。生成卡标签带 ×（只关视图）。 */
+/** 顶栏工具页签：与教师课程工作区共用 SectionTabs；拖到标签栏 = 并入该窗格。生成卡页签带 ×（只关视图）。 */
 export function ToolTabs({
   pane,
   tools,
@@ -351,60 +352,25 @@ export function ToolTabs({
   /** 关闭生成卡标签（只关视图，卡本体仍在会话与收纳里）。 */
   onClose: (k: ToolKey) => void
 }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [glider, setGlider] = useState({ x: 0, w: 0 })
-
-  useLayoutEffect(() => {
-    const el = ref.current?.querySelector<HTMLElement>('.ws-tooltab.active')
-    if (el) setGlider({ x: el.offsetLeft, w: el.offsetWidth })
-  }, [pane.active, pane.tabs])
-
-  return (
-    <div
-      ref={ref}
-      className="ws-tooltabs"
-      role="tablist"
-      aria-label="工具"
-      onDragOver={(e) => {
-        if (allowDrop) e.preventDefault()
-      }}
-      onDrop={(e) => {
-        e.preventDefault()
-        onDropOn(pane.id)
-      }}
-    >
-      <span className="ws-tabglider" style={{ transform: `translateX(${glider.x}px)`, width: glider.w }} />
-      {pane.tabs.map((k) => {
-        const meta = toolMeta(k, tools, genCards)
-        return (
-          <button
-            key={k}
-            role="tab"
-            aria-selected={pane.active === k}
-            draggable
-            className={pane.active === k ? 'ws-tooltab active' : 'ws-tooltab'}
-            onDragStart={() => onDragStart(k)}
-            onDragEnd={onDragEnd}
-            onClick={() => onActivate(k)}
-          >
-            <IconText name={meta.icon} tone="neutral" variant="linear">{meta.name}</IconText>
-            {meta.gen && (
-              <span
-                className="ws-tabx"
-                title="关闭标签（卡还在会话与收纳里）"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onClose(k)
-                }}
-              >
-                ×
-              </span>
-            )}
-          </button>
-        )
-      })}
-    </div>
-  )
+  const items: SectionTabItem[] = pane.tabs.map((k) => {
+    const meta = toolMeta(k, tools, genCards)
+    const spec = tools.find((tool) => tool.key === k)
+    return {
+      id: k,
+      label: meta.name,
+      title: meta.name,
+      tone: meta.gen ? 'green' : spec?.tone ?? 'teal',
+      icon: <Icon name={meta.icon} size={16} tone="neutral" variant="linear" />,
+      buttonProps: { draggable: true, onDragStart: () => onDragStart(k), onDragEnd },
+      accessory: meta.gen
+        ? <button type="button" className="ui-tab-close" title="关闭标签（卡还在会话与收纳里）"
+          aria-label={`关闭${meta.name}标签`} onClick={() => onClose(k)}>×</button>
+        : undefined,
+    }
+  })
+  return <SectionTabs ariaLabel="工具" activeId={pane.active} items={items}
+    onActivate={(id) => onActivate(id as ToolKey)} onDragOver={(event) => { if (allowDrop) event.preventDefault() }}
+    onDrop={(event) => { event.preventDefault(); onDropOn(pane.id) }} />
 }
 
 export const CenterToolArea = forwardRef(function CenterToolArea({

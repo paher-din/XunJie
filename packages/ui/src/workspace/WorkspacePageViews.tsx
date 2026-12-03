@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode, type Ref } from 'react'
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref, type RefObject } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Icon, IconText } from '../icons'
 import { ProgressBar } from '../foundation/ProgressBar'
@@ -38,6 +38,18 @@ export interface WorkspaceTaskIntroProps {
   percent?: number
   done?: boolean
   currentProgress?: string
+  /** 与课程、截止时间同排的事实，例如材料缓存状态。 */
+  metaExtra?: ReactNode
+  /** 浮窗头部状态旁的一条短提示，例如「任务已更新」。 */
+  notice?: ReactNode
+  /** 浮窗右侧资料轨的内容；进度块由组件按 percent 生成，排在它前面。 */
+  sidebar?: ReactNode
+  /** 清单完成数 / 总数，显示在进度块右上方。 */
+  progressDetail?: string
+  /** 清单条目数；大于 1 时进度按条目分段显示。 */
+  progressSegments?: number
+  /** 内容版本；变化时把主列回到顶部，避免切换版本后停在旧位置。 */
+  contentKey?: string | number
   actionLabel: string
   flying?: boolean
   onStart: () => void
@@ -52,31 +64,109 @@ export interface WorkspaceTaskIntroProps {
 
 /** Only presentation and the start action live here; the host owns first-entry state. */
 export function WorkspaceTaskIntro({ status, name, course, deadline, goal, percent, done = false, currentProgress,
-  actionLabel, flying, onStart, children, dialog }: WorkspaceTaskIntroProps) {
+  metaExtra, notice, sidebar, progressDetail, progressSegments, contentKey, actionLabel, flying, onStart, children, dialog }: WorkspaceTaskIntroProps) {
   const badge = status && <StatusChip status={status} />
-  const meta = <p className="ws-intro-meta">{course}{deadline && ` · ${deadline}`}</p>
-  const overview = <>
-    {goal && <p className="ws-intro-goal">{goal}</p>}
-    {percent != null && <div className="ws-intro-progress"><span>当前进度 {percent}%</span><ProgressBar percent={percent} done={done} /></div>}
-    {currentProgress && <p className="ws-intro-last">{currentProgress}</p>}
-    {children}
-  </>
+  const meta = <p className="ws-intro-meta">{course}{deadline && ` · ${deadline}`}{metaExtra && <> · {metaExtra}</>}</p>
+  const progress = percent != null && <div className="ws-intro-progress"><span>当前进度 {percent}%</span><ProgressBar percent={percent} done={done} /></div>
   const actions = <div className="ws-intro-actions"><button type="button" className="primary"
     disabled={dialog?.busy || dialog?.startDisabled} onClick={onStart}>
     <IconText name="arrow-right" position="end">{actionLabel}</IconText>
   </button></div>
-  if (dialog) return <TaskIntroDialog name={name} badge={badge} meta={meta} actions={actions} {...dialog}>{overview}</TaskIntroDialog>
+  if (dialog) return <TaskIntroDialog name={name} badge={badge} notice={notice} meta={meta} actions={actions}
+    goal={goal} percent={percent} done={done} currentProgress={currentProgress}
+    progressDetail={progressDetail} progressSegments={progressSegments} sidebar={sidebar} contentKey={contentKey} {...dialog}>{children}</TaskIntroDialog>
   return <div className="ws-intro-veil"><div className={flying ? 'ws-intro-card fly' : 'ws-intro-card'}>
-    {badge}<h1>{name}</h1>{meta}{overview}{actions}
+    {badge}<h1>{name}</h1>{meta}{goal && <p className="ws-intro-goal">{goal}</p>}{progress}
+    {currentProgress && <p className="ws-intro-last">{currentProgress}</p>}{children}{sidebar}{actions}
   </div></div>
 }
 
-function TaskIntroDialog({ name, badge, meta, actions, children, onClose, busy, dock }: NonNullable<WorkspaceTaskIntroProps['dialog']> & {
-  name: string; badge: ReactNode; meta: ReactNode; actions: ReactNode; children: ReactNode
+/** 浮窗自绘滚动条：原生滚动条隐藏，thumb 叠在面板右缘，滚动时淡入、停手后淡出。 */
+function ScrollThumb({ target }: { target: RefObject<HTMLElement | null> }) {
+  const [state, setState] = useState({ visible: false, height: 0, top: 0 })
+  const hideTimer = useRef<number | undefined>(undefined)
+  const clearHide = () => {
+    if (hideTimer.current) { window.clearTimeout(hideTimer.current); hideTimer.current = undefined }
+  }
+  const hideLater = () => {
+    clearHide()
+    hideTimer.current = window.setTimeout(() => setState(s => ({ ...s, visible: false })), 900)
+  }
+  useEffect(() => {
+    const el = target.current
+    if (!el) return
+    let frame = 0
+    const measure = () => {
+      frame = 0
+      const { scrollTop, scrollHeight, clientHeight } = el
+      if (scrollHeight <= clientHeight + 1) {
+        setState(s => s.visible ? { ...s, visible: false } : s)
+        return
+      }
+      const track = Math.max(0, clientHeight - 14)
+      const height = Math.max(28, Math.round(clientHeight / scrollHeight * track))
+      const maxTop = Math.max(0, track - height)
+      const top = Math.round(scrollTop / Math.max(1, scrollHeight - clientHeight) * maxTop)
+      setState(s => s.height === height && s.top === top ? s : { ...s, height, top })
+    }
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(measure) }
+    const show = () => {
+      clearHide()
+      setState(s => s.visible ? s : { ...s, visible: true })
+      schedule()
+      hideLater()
+    }
+    measure()
+    el.addEventListener('scroll', show, { passive: true })
+    const resize = new ResizeObserver(schedule)
+    resize.observe(el)
+    const mutation = new MutationObserver(schedule)
+    mutation.observe(el, { childList: true, subtree: true, characterData: true })
+    return () => {
+      el.removeEventListener('scroll', show)
+      if (frame) cancelAnimationFrame(frame)
+      clearHide()
+      resize.disconnect()
+      mutation.disconnect()
+    }
+  }, [target])
+  const drag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const el = target.current
+    if (!el || event.button !== 0) return
+    event.preventDefault()
+    clearHide()
+    const startY = event.clientY
+    const startTop = el.scrollTop
+    const track = Math.max(1, el.clientHeight - 14)
+    const height = Math.max(28, el.clientHeight / el.scrollHeight * track)
+    const maxTop = Math.max(1, track - height)
+    const ratio = (el.scrollHeight - el.clientHeight) / maxTop
+    const move = (next: PointerEvent) => { el.scrollTop = startTop + (next.clientY - startY) * ratio }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up, { once: true })
+  }
+  return <div className="ws-scroll-thumb" data-visible={state.visible || undefined} aria-hidden="true"
+    style={{ height: state.height, transform: `translateY(${state.top}px)` }}
+    onPointerDown={drag} onPointerEnter={clearHide} onPointerLeave={hideLater} />
+}
+
+function TaskIntroDialog({ name, badge, notice, meta, actions, children, goal, percent, done, currentProgress,
+  progressDetail, progressSegments, sidebar, contentKey, onClose, busy, dock }: NonNullable<WorkspaceTaskIntroProps['dialog']> & {
+  name: string; badge: ReactNode; notice?: ReactNode; meta: ReactNode; actions: ReactNode; children: ReactNode
+  goal?: string; percent?: number; done?: boolean; currentProgress?: string
+  progressDetail?: string; progressSegments?: number; sidebar?: ReactNode; contentKey?: string | number
 }) {
   const card = useRef<HTMLDivElement>(null)
   const overlay = useRef<HTMLDivElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
+  const main = useRef<HTMLDivElement>(null)
+  const body = useRef<HTMLDivElement>(null)
+  const aside = useRef<HTMLElement>(null)
+  const [more, setMore] = useState(false)
   const previousFocus = useRef<HTMLElement | null>(null)
   const target = dock?.target
   const complete = dock?.onComplete
@@ -103,7 +193,35 @@ function TaskIntroDialog({ name, badge, meta, actions, children, onClose, busy, 
     void animation.finished.then(() => { if (active) complete() }, () => {})
     return () => { active = false; animation.cancel(); fade?.cancel() }
   }, [target, complete])
+  useEffect(() => {
+    const panes = [main.current, aside.current, body.current]
+      .filter((el): el is HTMLElement => !!el)
+    if (!panes.length) return
+    const update = () => {
+      const el = panes.find(node => node.scrollHeight - node.clientHeight > 1)
+      setMore(!!el && el.scrollTop + el.clientHeight < el.scrollHeight - 1)
+    }
+    update()
+    panes.forEach(el => el.addEventListener('scroll', update, { passive: true }))
+    const resize = new ResizeObserver(update)
+    panes.forEach(el => resize.observe(el))
+    const mutation = new MutationObserver(update)
+    panes.forEach(el => mutation.observe(el, { childList: true, subtree: true, characterData: true }))
+    return () => {
+      panes.forEach(el => el.removeEventListener('scroll', update))
+      resize.disconnect()
+      mutation.disconnect()
+    }
+  }, [children, sidebar, percent, currentProgress])
+  useEffect(() => {
+    main.current?.scrollTo({ top: 0 })
+    body.current?.scrollTo({ top: 0 })
+  }, [contentKey])
   const locked = busy || !!dock
+  const hasAside = percent != null || currentProgress != null || sidebar != null
+  const segments = progressSegments != null && Number.isFinite(progressSegments) && progressSegments > 1
+    ? Math.floor(progressSegments) : 0
+  const filled = percent == null ? 0 : Math.min(segments, Math.max(0, Math.round(percent / 100 * segments)))
   return <Dialog.Root open onOpenChange={open => { if (!open && !locked) onClose() }}>
     <Dialog.Portal>
       <Dialog.Overlay ref={overlay} className="ws-intro-veil ws-task-dialog-veil" />
@@ -118,16 +236,58 @@ function TaskIntroDialog({ name, badge, meta, actions, children, onClose, busy, 
           if (focus?.isConnected) focus.focus({ preventScroll: true })
         }} onEscapeKeyDown={event => { if (locked) event.preventDefault() }}
         onPointerDownOutside={event => { if (locked) event.preventDefault() }}>
-        <Dialog.Close asChild><button type="button" className="ws-task-dialog-close" aria-label="关闭任务预览" disabled={locked}>
-          <Icon name="close" size={16} />
-        </button></Dialog.Close>
-        <div className="ws-task-dialog-body">
-          <header className="ws-task-dialog-heading">
-            {badge}<Dialog.Title asChild><h2 ref={title} tabIndex={-1}>{name}</h2></Dialog.Title>{meta}
-          </header>
-          {children}
+        <header className="ws-task-dialog-heading">
+          <div className="ws-task-dialog-identity">
+            <Dialog.Title asChild><h2 ref={title} tabIndex={-1}>{name}</h2></Dialog.Title>
+            <div className="ws-task-dialog-sub">
+              {badge}
+              {meta}
+              {notice && <span className="ws-task-dialog-notice">{notice}</span>}
+            </div>
+          </div>
+          <div className="ws-task-dialog-actions">
+            <Dialog.Close asChild><button type="button" className="ws-task-dialog-exit" aria-label="退出任务预览" title="退出任务预览" disabled={locked}>
+              <Icon name="logout-2" size={18} />
+            </button></Dialog.Close>
+            {actions}
+          </div>
+        </header>
+        <div className="ws-task-dialog-bodypane">
+          <div ref={body} className={hasAside ? 'ws-task-dialog-body has-aside' : 'ws-task-dialog-body'}>
+            <div className="ws-task-dialog-pane">
+              <div ref={main} className="ws-task-dialog-main" role="region" aria-label="任务内容" tabIndex={0}>
+                {goal && <p className="ws-task-dialog-lede">{goal}</p>}
+                {children}
+              </div>
+              <div className="ws-task-dialog-more" data-show={more || undefined} aria-hidden="true" />
+              <ScrollThumb target={main} />
+            </div>
+            {hasAside && <div className="ws-task-dialog-pane ws-task-dialog-pane-aside">
+              <aside ref={aside} className="ws-task-dialog-aside" aria-label="任务资料与进度">
+                <div className="ws-task-dialog-aside-inner">
+                  {percent != null && <div className="ws-task-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100}
+                    aria-valuenow={percent} aria-valuetext={`${percent}%${progressDetail ? `，${progressDetail}` : ''}`} aria-label="任务进度">
+                    <div className="ws-task-progress-head"><span>任务进度</span>
+                      {progressDetail && <span className="ws-task-progress-detail">{progressDetail}</span>}</div>
+                    <p className="ws-task-progress-value" aria-hidden="true">{percent}<span>%</span></p>
+                    {segments > 0
+                      ? <div className="ws-task-progress-track" aria-hidden="true">
+                        {Array.from({ length: segments }, (_, index) => <span key={index} className="ws-task-progress-seg"
+                          data-on={index < filled || undefined} data-done={done && index < filled || undefined} />)}
+                      </div>
+                      : <div className="ws-task-progress-bar" aria-hidden="true">
+                        <span className={done ? 'done' : undefined} style={{ width: `${percent}%` }} />
+                      </div>}
+                  </div>}
+                  {currentProgress && <p className="ws-task-progress-note">{currentProgress}</p>}
+                  {sidebar && <div className="ws-task-dialog-side">{sidebar}</div>}
+                </div>
+              </aside>
+              <ScrollThumb target={aside} />
+            </div>}
+          </div>
+          <ScrollThumb target={body} />
         </div>
-        {actions}
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>

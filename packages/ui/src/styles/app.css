@@ -1046,90 +1046,6 @@ h3 {
   flex-wrap: wrap;
   margin-bottom: 12px;
 }
-.filters {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.filter {
-  padding: 6px 12px;
-  border-radius: 6px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.filter.active {
-  background: var(--chip-bg);
-  color: var(--ink);
-}
-/* 任务搜索框（无边框字段：前置放大镜 + 下划线，焦点反馈落在字段自身，不用全局 3px 方框环） */
-.search {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 224px;
-  padding: 6px 8px;
-  background: transparent;
-  border-bottom: 1px solid var(--line-strong);
-  border-radius: 6px 6px 0 0;
-  color: var(--faint);
-  cursor: text;
-  transition:
-    background-color 0.15s cubic-bezier(0.3, 1, 0.35, 1),
-    border-bottom-color 0.15s cubic-bezier(0.3, 1, 0.35, 1),
-    box-shadow 0.15s cubic-bezier(0.3, 1, 0.35, 1),
-    color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
-}
-.search > .ui-icon {
-  flex: none;
-}
-.search input {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  background: transparent;
-  border: 0;
-  outline: none;
-  font-size: 12px;
-  color: var(--ink-soft);
-}
-.search input::placeholder {
-  color: var(--faint);
-}
-.search:hover {
-  border-bottom-color: var(--line-faint);
-  color: var(--muted);
-}
-.search:focus-within {
-  background: var(--hover-bg);
-  border-bottom-color: var(--accent);
-  box-shadow: 0 1px 0 0 var(--accent);
-  color: var(--accent);
-}
-/* 有内容时出现的清除键：与设置页 chip 的 × 同规格（16px 圆底、hover 浅灰面） */
-@keyframes search-clear-in {
-  from {
-    opacity: 0;
-    transform: scale(0.8);
-  }
-}
-.search-clear {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  color: var(--faint);
-  animation: search-clear-in 0.15s cubic-bezier(0.3, 1, 0.35, 1);
-  transition:
-    color 0.15s cubic-bezier(0.3, 1, 0.35, 1),
-    background-color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
-}
-.search-clear:hover {
-  color: var(--ink);
-  background: var(--veil);
-}
 
 /* 课程卡片 */
 .course-tiles {
@@ -4532,7 +4448,12 @@ h3 {
 }
 @container course-region (width < 720px) {
   .task-toolbar { flex-direction: column; align-items: stretch; }
-  .search { width: 100%; }
+  .task-toolbar .ui-filter-rail {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .task-toolbar .ui-filter-rail::-webkit-scrollbar { display: none; }
+  .task-toolbar .ui-search { width: 100%; }
 }
 @media (max-width: 850px) {
   .dash-grid {
@@ -4835,46 +4756,10 @@ h3 {
   min-width: 0;
   min-height: 0;
 }
-/* 分段控件式工具标签：单窗格 portal 到顶栏，分屏时浮在各窗格左上 */
-.ws-tooltabs {
-  position: relative;
-  display: flex;
-  width: max-content;
-  background: var(--chip-bg);
-  border-radius: 12px;
-  padding: 4px;
-  flex: none;
-}
-.ws-pane > .ws-tooltabs {
-  margin: 8px 12px 0;
-}
-.ws-tabglider {
-  position: absolute;
-  top: 3px;
-  left: 0;
-  height: calc(100% - 6px);
-  background: var(--paper);
-  border-radius: 8px;
-  box-shadow: var(--shadow-control);
-  transition:
-    transform 0.24s cubic-bezier(0.3, 1, 0.35, 1),
-    width 0.24s cubic-bezier(0.3, 1, 0.35, 1);
-}
-.ws-tooltab {
-  position: relative;
-  z-index: 1;
-  padding: 6px 16px;
-  font-size: 13px;
-  color: var(--muted);
-  border-radius: 8px;
-  transition: color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
-}
-.ws-tooltab:hover {
-  color: var(--ink-soft);
-}
-.ws-tooltab.active {
-  color: var(--ink);
-  font-weight: 600;
+/* 工具页签复用 SectionTabs：单窗格升到顶栏，分屏后每个窗格自带标签条。 */
+.ws-pane > .ui-tabs {
+  --ui-tabs-inset-start: 12px;
+  --ui-tabs-inset-end: 12px;
 }
 .ws-toolpane {
   flex: 1;

@@ -1,7 +1,6 @@
 /* Course and material presentation; Agent output keeps its shared renderer. */
 .course-version-select { margin-bottom: 20px; }
 .course-preview-status { color: var(--muted); font-size: 13px; }
-.product-course-sections { display: grid; gap: 24px; }
 .course-content-main, .course-content-resources { min-width: 0; display: grid; align-content: start; gap: 24px; font-size: 13px; line-height: 1.9; overflow-wrap: anywhere; }
 .course-content-section > :is(h3, h4) { margin: 0 0 12px; font-size: 15px; font-weight: 600; line-height: 1.5; }
 .course-content-section p { margin: 0; }
@@ -39,6 +38,207 @@
 .course-tool-technical dl > div { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 8px; align-items: baseline; }
 .course-tool-technical :is(dt, dd) { margin: 0; }
 .course-tool-technical code { font-size: inherit; overflow-wrap: anywhere; }
+
+/* ---------- 任务预览浮窗：主列按阅读节奏分节，清单改成编号步骤 ---------- */
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-main .course-content-main {
+  gap: 0;
+  font-size: 15px;
+  line-height: 1.9;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-main .course-content-section:not(:first-child) {
+  margin-top: 24px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-main .course-content-section > h3 {
+  margin: 0 0 12px;
+  font-family: var(--font-serif);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-main .course-content-section p {
+  max-width: 38em;
+  font-size: 15px;
+  line-height: 1.9;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-main .course-content-section .course-points:not(.course-objectives) {
+  counter-reset: ws-step;
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-main .course-content-section .course-points:not(.course-objectives) li {
+  counter-increment: ws-step;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  max-width: 38em;
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-main .course-content-section .course-points:not(.course-objectives) li::before {
+  content: counter(ws-step, decimal-leading-zero);
+  padding-top: 3px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.7;
+  font-variant-numeric: tabular-nums;
+}
+
+.ws-task-dialog-main .course-preview-status { margin: 0; color: var(--muted); font-size: 13px; }
+
+/* ---------- 任务预览浮窗：右侧资料轨 ---------- */
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .course-content-resources {
+  gap: 18px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .course-content-section > h3 {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .course-content-section + .course-content-section {
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-list { gap: 2px; }
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-row {
+  min-height: 38px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-row:hover,
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-row:focus-within {
+  background: var(--hover-bg);
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-row-main {
+  min-height: 36px;
+  padding: 6px 8px;
+  font-size: 13px;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-row-actions {
+  padding: 4px 6px 4px 0;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .material-action { min-width: 44px; }
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .material-size { font-size: 11px; }
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .material-action .material-download-trigger {
+  height: 28px;
+  font-size: 12px;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .course-content-section .course-points {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .course-points li {
+  margin: 0;
+  max-width: none;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .course-points strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .capability-note {
+  margin: 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .capability-note summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  padding: 2px 0;
+  list-style: none;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .capability-note summary::-webkit-details-marker {
+  display: none;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .capability-note summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  flex: none;
+  margin-inline-end: 3px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+  transition: transform 150ms cubic-bezier(0.3, 1, 0.35, 1);
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .capability-note[open] summary::after {
+  transform: rotate(225deg);
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .capability-note .course-tool-list {
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .course-tool-name { font-size: 13px; }
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .course-tool-description {
+  margin: 4px 0 6px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .course-tool-technical dl > div {
+  grid-template-columns: 48px minmax(0, 1fr);
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .course-version-select { margin-bottom: 0; }
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .course-version-select .ui-select-trigger {
+  width: 100%;
+  font-size: 13px;
+}
+
 .product-task-details-shell {
   --details-w: 360px;
   position: absolute;
@@ -65,8 +265,6 @@
 .product-task-details-shell[data-open='false'] {
   pointer-events: none;
 }
-/* 任务栏停靠时给左侧 64px 工具轨让位，面板与正文左缘贴住，不盖住轨道按钮。 */
-.product-workspace .ws-body[data-task-dock] .product-task-details-shell { left: 64px; }
 .product-task-details {
   box-sizing: border-box;
   width: var(--details-w);
@@ -173,77 +371,6 @@
   scrollbar-width: thin;
   scrollbar-color: var(--scroll-thumb) transparent;
 }
-.product-task-details-rail-toggle {
-  position: absolute;
-  top: 4px;
-  left: 21px;
-  z-index: 61;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  transition:
-    background-color 150ms cubic-bezier(0.3, 1, 0.35, 1),
-    color 150ms cubic-bezier(0.3, 1, 0.35, 1),
-    transform 150ms cubic-bezier(0.3, 1, 0.35, 1);
-}
-.product-task-details-rail-toggle[aria-expanded='true']:hover {
-  background: var(--hover-bg);
-  color: var(--ink);
-  filter: none;
-}
-.product-task-details-rail-toggle[aria-expanded='false'] {
-  color: var(--ink-soft);
-}
-.product-task-details-rail-toggle[aria-expanded='false']:hover {
-  background: var(--accent-soft);
-  color: var(--accent-deep);
-  filter: none;
-}
-.product-task-details-rail-toggle:active {
-  transform: scale(0.95);
-}
-.product-task-details-rail-toggle:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
-}
-.product-task-details-rail-toggle::after {
-  content: attr(data-tip);
-  position: absolute;
-  top: calc(100% + 6px);
-  left: -9px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: var(--inverse);
-  color: var(--on-inverse);
-  font-size: 11px;
-  line-height: 1;
-  white-space: nowrap;
-  box-shadow: var(--shadow-tip);
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-4px) scale(0.96);
-  transform-origin: top left;
-  transition:
-    opacity 150ms cubic-bezier(0.3, 1, 0.35, 1),
-    transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-.product-task-details-rail-toggle:hover::after {
-  opacity: 1;
-  transform: translateY(0) scale(1);
-  transition-delay: 240ms;
-}
-.product-task-details-rail-toggle:focus-visible::after {
-  opacity: 1;
-  transform: translateY(0) scale(1);
-  transition-delay: 0ms;
-}
 .product-workspace .product-task-details-toggle[aria-expanded='true'] {
   background: var(--chip-bg);
   border-color: var(--line-strong);
@@ -271,9 +398,7 @@
   .product-task-details-shell,
   .product-task-details,
   .product-task-details-collapse,
-  .product-task-details-collapse::after,
-  .product-task-details-rail-toggle,
-  .product-task-details-rail-toggle::after {
+  .product-task-details-collapse::after {
     animation: none;
     transition: none;
   }

@@ -1,6 +1,14 @@
+/* 任务预览浮窗：宽幅简报。
+   头部承担任务身份，主列按「做什么 → 怎么查 → 有什么约束」排，右轨放进度与资料，
+   底部只留进入动作。三块各自固定，只有中段随内容滚动。 */
+
 .ws-intro-veil.ws-task-dialog-veil {
   position: fixed;
   z-index: 80;
+  background: var(--overlay);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  animation: ws-task-dialog-veil-in 240ms cubic-bezier(0.3, 1, 0.35, 1) both;
 }
 
 .ws-intro-card.ws-task-dialog {
@@ -10,35 +18,445 @@
   margin: auto;
   display: flex;
   flex-direction: column;
-  width: min(450px, calc(100% - 32px));
+  width: min(1000px, calc(100vw - 64px));
   max-width: none;
   height: fit-content;
-  max-height: calc(100dvh - 32px);
+  max-height: calc(100dvh - 80px);
+  padding: 0;
+  overflow: hidden;
+  background: var(--raised);
+  border: 0;
+  border-radius: 20px;
+  box-shadow: var(--shadow-tray);
   overflow-wrap: anywhere;
-  animation-name: enterFade;
+  animation: ws-task-dialog-in 240ms cubic-bezier(0.3, 1, 0.35, 1) both;
 }
 
-.ws-task-dialog-heading { padding-inline-end: 28px; }
-.ws-task-dialog-heading h2:focus { outline: none; }
-.ws-task-dialog-close {
-  position: absolute;
-  top: 16px;
-  right: 16px;
-  width: 32px;
-  height: 32px;
+@keyframes ws-task-dialog-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+}
+
+@keyframes ws-task-dialog-veil-in {
+  from { opacity: 0; }
+}
+
+/* ---------- 头部：标题与状态在左，退出与进入动作成组在右 ---------- */
+
+.ws-task-dialog-heading {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 18px 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ws-task-dialog-exit {
+  width: 34px;
+  height: 34px;
   display: grid;
   place-items: center;
-  color: var(--muted);
+  color: var(--danger);
   border-radius: 8px;
+  transition: color 150ms cubic-bezier(0.3, 1, 0.35, 1), background-color 150ms cubic-bezier(0.3, 1, 0.35, 1);
 }
-.ws-task-dialog-close:hover:enabled { color: var(--ink); background: var(--hover-bg); }
-.ws-task-dialog-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
-.ws-task-dialog .ws-intro-actions { flex: none; margin-top: 20px; }
+.ws-task-dialog-exit:hover:enabled { color: var(--danger-deep); background: var(--danger-soft); }
+.ws-task-dialog-exit:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.ws-task-dialog-exit:disabled { opacity: 0.45; }
 
-@media (max-width: 600px), (max-height: 640px) {
-  .ws-intro-card.ws-task-dialog { padding: 24px; }
+.ws-task-dialog-identity {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 18px;
+  row-gap: 4px;
+}
+
+.ws-task-dialog-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-heading h2 {
+  min-width: 0;
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.3px;
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+.ws-task-dialog-heading h2:focus { outline: none; }
+
+.ws-task-dialog-sub {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.ws-task-dialog-sub .ws-intro-meta {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.ws-task-dialog-notice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent-deep);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.ws-task-dialog-notice::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-heading .ws-intro-actions {
+  margin: 0;
+  padding: 0;
+}
+.ws-task-dialog-heading .ws-intro-actions .primary { white-space: nowrap; }
+
+/* ---------- 中段：主列 + 资料轨 ---------- */
+
+.ws-task-dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+  scrollbar-width: none;
+}
+
+.ws-task-dialog-bodypane {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.ws-task-dialog-bodypane > .ws-task-dialog-body { flex: 1; min-width: 0; }
+
+.ws-task-dialog-body.has-aside {
+  grid-template-columns: minmax(0, 1fr) 336px;
+}
+
+.ws-task-dialog-main {
+  min-width: 0;
+  padding: 28px 40px 32px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.ws-task-dialog-aside { scrollbar-width: none; }
+
+.ws-task-dialog-main::-webkit-scrollbar,
+.ws-task-dialog-aside::-webkit-scrollbar,
+.ws-task-dialog-body::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+/* 自绘 thumb：滚动时淡入，停手 900ms 后 320ms 淡出，不常驻。 */
+.ws-scroll-thumb {
+  position: absolute;
+  top: 4px;
+  right: 3px;
+  width: 4px;
+  border-radius: 4px;
+  background: var(--scroll-thumb);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+  touch-action: none;
+  transition: opacity 320ms cubic-bezier(0.4, 0, 0.2, 1), background-color 160ms ease;
+}
+
+.ws-scroll-thumb[data-visible] { opacity: 1; pointer-events: auto; transition-duration: 140ms, 160ms; }
+.ws-scroll-thumb:hover { background: var(--scroll-thumb-hover); }
+.ws-scroll-thumb::before { content: ''; position: absolute; inset: 0 -5px; }
+
+.ws-task-dialog-main:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+/* 主列可继续滚动时，底部压一层很轻的渐隐，读到头就收起。 */
+.ws-task-dialog-pane {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.ws-task-dialog-pane > .ws-task-dialog-main { flex: 1; min-width: 0; }
+.ws-task-dialog-pane > .ws-task-dialog-aside { flex: 1; min-width: 0; }
+
+.ws-task-dialog-more {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 40px;
+  background: linear-gradient(to top, var(--raised) 22%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms cubic-bezier(0.3, 1, 0.35, 1);
+}
+
+.ws-task-dialog-more[data-show] { opacity: 1; }
+
+.ws-task-dialog-main > * + * { margin-top: 24px; }
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-main h3 {
+  margin: 0 0 12px;
+  font-family: var(--font-serif);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: 0;
+  color: var(--ink);
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-main p {
+  margin: 0;
+  max-width: 38em;
+  font-size: 15px;
+  line-height: 1.9;
+  color: var(--ink);
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-main ul {
+  margin: 0;
+  padding-inline-start: 20px;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-main li {
+  max-width: 38em;
+  margin: 8px 0;
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-main li::marker { color: var(--muted); }
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-main .ws-task-dialog-lede {
+  margin-bottom: 24px;
+  color: var(--ink-soft);
+}
+
+.ws-task-dialog-aside {
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-inline-start: 1px solid var(--line);
+  background: var(--sunken);
+  scrollbar-width: none;
+}
+
+.ws-task-dialog-aside-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 26px 24px 28px;
+}
+
+.ws-task-dialog-side {
+  display: grid;
+  align-content: start;
+  gap: 18px;
+  min-width: 0;
+}
+
+/* 资料轨里的通用小节；课程材料沿用同一套标题气质。 */
+.ws-task-side-section { min-width: 0; }
+.ws-task-side-section + .ws-task-side-section {
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.ws-task-side-section h3 {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.ws-task-side-section p {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+/* ---------- 进度：数字、条目读数、分段轨 ---------- */
+
+.ws-task-progress { min-width: 0; }
+
+.ws-task-progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ws-task-progress-detail {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .ws-task-progress-value {
+  margin-top: 4px;
+  color: var(--ink);
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ws-task-progress-value span {
+  margin-inline-start: 1px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.ws-task-progress-track {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  height: 6px;
+  margin-top: 12px;
+}
+
+.ws-task-progress-seg {
+  border-radius: 4px;
+  background: var(--line-strong);
+  transition: background-color 350ms cubic-bezier(0.3, 1, 0.35, 1);
+}
+
+.ws-task-progress-seg[data-on] { background: var(--progress-fill); }
+.ws-task-progress-seg[data-done] { background: var(--progress-fill-done); }
+
+.ws-task-progress-bar {
+  height: 6px;
+  margin-top: 12px;
+  border-radius: 4px;
+  background: var(--line-strong);
+  overflow: hidden;
+}
+
+.ws-task-progress-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--progress-fill);
+  transition: width 350ms cubic-bezier(0.3, 1, 0.35, 1);
+}
+
+.ws-task-progress-bar span.done { background: var(--progress-fill-done); }
+
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .ws-task-progress-note {
+  margin: -12px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+/* ---------- 窄窗口 ---------- */
+
+@media (max-width: 920px) {
+  .ws-intro-card.ws-task-dialog {
+    width: calc(100vw - 40px);
+    max-height: calc(100dvh - 48px);
+  }
+  .ws-task-dialog-heading { padding: 16px 24px 18px; }
+  .ws-task-dialog-body.has-aside { grid-template-columns: minmax(0, 1fr) 300px; }
+  .ws-task-dialog-main { padding: 26px 32px 30px; }
+  .ws-task-dialog-aside-inner { padding: 22px 20px 24px; }
+}
+
+@media (max-width: 880px) {
+  .ws-task-dialog-body { display: block; overflow-y: auto; }
+  .ws-task-dialog-body.has-aside { grid-template-columns: minmax(0, 1fr); }
+  .ws-task-dialog-main { overflow: visible; }
+  .ws-task-dialog-more { display: none; }
+  .ws-task-dialog-aside {
+    overflow: visible;
+    border-inline-start: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+
+@media (max-width: 760px) {
+  .ws-intro-card.ws-task-dialog {
+    width: calc(100vw - 24px);
+    max-height: calc(100dvh - 24px);
+    border-radius: 16px;
+  }
+  .ws-task-dialog-body.has-aside { grid-template-columns: minmax(0, 1fr); }
+  .ws-task-dialog-aside {
+    border-inline-start: 0;
+    border-top: 1px solid var(--line);
+  }
+  .ws-task-dialog-aside-inner {
+    position: static;
+    padding: 22px 24px 24px;
+  }
+  .ws-intro-card.ws-task-dialog .ws-task-dialog-heading h2 { font-size: 20px; }
+  .ws-task-dialog-heading { row-gap: 8px; padding: 14px 20px 16px; }
+  .ws-task-dialog-main { padding: 22px 24px 24px; }
+}
+
+@media (max-width: 720px) {
+  .ws-task-dialog-heading { flex-wrap: wrap; row-gap: 8px; }
+  .ws-task-dialog-actions { order: -1; flex-basis: 100%; justify-content: flex-end; }
+  .ws-task-dialog-identity { flex-basis: 100%; }
+}
+
+@media (max-width: 460px) {
+  .ws-task-dialog-heading { padding: 14px 16px 16px; }
+  .ws-intro-card.ws-task-dialog .ws-task-dialog-heading h2 { font-size: 20px; }
+  .ws-task-dialog-main { padding: 20px; }
+  .ws-task-dialog-aside-inner { padding: 20px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ws-intro-card.ws-task-dialog { animation: none; transition: none; }
+  .ws-intro-card.ws-task-dialog,
+  .ws-intro-veil.ws-task-dialog-veil {
+    animation: none;
+  }
+  .ws-task-dialog-main { scroll-behavior: auto; }
+  .ws-task-dialog-exit { transition: none; }
+  .ws-scroll-thumb { transition: none; }
+  .ws-task-progress-seg,
+  .ws-task-progress-bar span,
+  .ws-task-dialog-more {
+    transition: none;
+  }
 }

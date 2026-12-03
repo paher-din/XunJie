@@ -1,0 +1,314 @@
+/* 课程工作台与学生工作区共用：纸面页签、选中白面落到底线、两侧弧脚并入内容。 */
+.ui-tabs {
+  /* 默认取纸面与控件档描边，深色主题只换投影，不动纸面 */
+  --ui-tabs-band: var(--paper);
+  --ui-tabs-face: var(--paper);
+  --ui-tabs-hover: var(--chip-bg);
+  --ui-tabs-line: var(--line);
+  --ui-tabs-shadow: rgba(28, 36, 48, 0.1);
+  --ui-tabs-gap: 6px;
+  --ui-tabs-height: 51px;
+  --ui-tab-width: 136px;
+  position: relative;
+  z-index: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--ui-tabs-gap);
+  width: 100%;
+  height: var(--ui-tabs-height);
+  flex: none;
+  padding: 0 var(--ui-tabs-inset-end, 12px) 7px var(--ui-tabs-inset-start, 8px);
+  background: var(--ui-tabs-band);
+}
+.ui-tabs::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 0;
+  height: 1px;
+  background: var(--ui-tabs-line);
+}
+:root[data-theme='dark'] .ui-tabs {
+  --ui-tabs-shadow: rgba(255, 255, 255, 0.075);
+}
+.ui-tabs-leading {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  height: 36px;
+  flex: none;
+}
+.ui-tabs-list {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-tabs-gap);
+  height: 36px;
+  flex: none;
+}
+.ui-tabs-actions {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  align-self: center;
+  min-width: 0;
+}
+
+/* 标签条最左侧的返回块：与页签同一套 36 / 12 / 6 几何，只有长度不同。 */
+.ui-tabs-back {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background-color 0.15s cubic-bezier(0.3, 1, 0.35, 1),
+    color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
+}
+.ui-tabs-back:hover {
+  background: var(--chip-bg);
+  color: var(--ink);
+  filter: none;
+}
+.ui-tabs-back:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+/* 选中白面：比页签块多伸 7 接上底部的线，只显示当前块，不跟随滑动。 */
+.ui-tabs-glider {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  height: 43px;
+  border-radius: 12px 12px 0 0;
+  background: var(--ui-tabs-face);
+  pointer-events: none;
+  transition: none;
+}
+/* 轮廓线画在块边界上，阴影只留顶边和两侧上半段，下沿裁掉免得块内出现横影 */
+.ui-tabs-glider-edge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 30.5px;
+  border: 1px solid var(--ui-tabs-line);
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
+  box-shadow:
+    0 0 5px -1px var(--ui-tabs-shadow),
+    0 -2px 7px -3px var(--ui-tabs-shadow);
+  clip-path: inset(-12px -12px 0 -12px);
+  pointer-events: none;
+}
+.ui-tabs-glider-edge::before,
+.ui-tabs-glider-edge::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  background: linear-gradient(to bottom, transparent 14px, var(--ui-tabs-face) 29px);
+  pointer-events: none;
+}
+.ui-tabs-glider-edge::before {
+  left: -9px;
+}
+.ui-tabs-glider-edge::after {
+  right: -9px;
+}
+/* 弧脚与相邻标签的底角同心：半径 = 底角 6 + 缝 6 = 12 */
+.ui-tabs-glider-arc {
+  position: absolute;
+  bottom: 0;
+  width: 13px;
+  height: 14px;
+  pointer-events: none;
+}
+.ui-tabs-glider-arc.is-left {
+  left: -12px;
+}
+.ui-tabs-glider-arc.is-right {
+  right: -12px;
+}
+.ui-tabs-glider-arc .arc-fill {
+  fill: var(--ui-tabs-face);
+}
+.ui-tabs-glider-arc .arc-line {
+  fill: none;
+  stroke: var(--ui-tabs-line);
+  stroke-width: 1;
+  stroke-linecap: butt;
+  shape-rendering: geometricPrecision;
+}
+
+/* 一条页签块：悬停灰面落在整块上，附属动作与页签共用一个圆角 */
+.ui-tab {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  height: 36px;
+  flex: none;
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
+}
+.ui-tabs-list > .ui-tab {
+  width: var(--ui-tab-width, 136px);
+  min-width: var(--ui-tab-width, 136px);
+}
+.ui-tab::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 12px;
+  background: transparent;
+  transition: background-color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
+}
+.ui-tab:hover {
+  color: var(--ink);
+}
+.ui-tab:hover::before {
+  background: var(--ui-tabs-hover);
+}
+.ui-tab[data-active] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.ui-tab[data-active]::before,
+.ui-tab[data-active]:hover::before {
+  background: transparent;
+}
+.ui-tab-button {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  min-width: 0;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  appearance: none;
+  cursor: pointer;
+}
+.ui-tab-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.ui-tab-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+.ui-tab-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+  transition: color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
+}
+.ui-tab:hover .ui-tab-icon {
+  color: var(--ink-soft);
+}
+.ui-tab[data-active] .ui-tab-icon {
+  color: var(--ui-tab-accent, var(--icon-blue));
+}
+.ui-tab--blue {
+  --ui-tab-accent: var(--icon-blue);
+}
+.ui-tab--green {
+  --ui-tab-accent: var(--icon-green);
+}
+.ui-tab--amber {
+  --ui-tab-accent: var(--icon-amber);
+}
+.ui-tab--teal {
+  --ui-tab-accent: var(--icon-teal);
+}
+
+/* 未选中页签之间的短竖线，落在两块缝隙正中；选中块两侧不画 */
+.ui-tabs-list > .ui-tab + .ui-tab::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: calc(-1 * var(--ui-tabs-gap) / 2 - 0.5px);
+  width: 1px;
+  height: 16px;
+  background: var(--line-strong);
+  transform: translateY(-50%);
+  pointer-events: none;
+  transition: opacity 0.15s cubic-bezier(0.3, 1, 0.35, 1);
+}
+.ui-tabs-list > .ui-tab[data-active]::after,
+.ui-tabs-list > .ui-tab[data-active] + .ui-tab::after {
+  opacity: 0;
+}
+
+/* 生成卡页签的关闭：只关视图，同时保留键盘可聚焦的独立点击区 */
+.ui-tab-close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin: 0 4px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.ui-tab-close:hover {
+  background: var(--hover-bg);
+  color: var(--ink);
+}
+.ui-tab-close:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-tab,
+  .ui-tab::before,
+  .ui-tab-icon,
+  .ui-tabs-list > .ui-tab + .ui-tab::after {
+    transition: none;
+  }
+}

@@ -23,14 +23,106 @@
 .product-home .status.pending { background: var(--status-pending-bg); color: var(--status-pending-fg); }
 .learning-error { padding: 12px 16px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--status-overdue-bg); color: var(--status-overdue-fg); font-size: 13px; }
 .product-workspace { height: 100dvh; min-height: 0; }
-.product-workspace .ws-head { flex: none; gap: 12px; }
-.product-activity-title { min-width: 0; flex: 1; }
-.product-activity-title > span { display: block; color: var(--muted); font-size: 12px; }
-.product-activity-title h1 { font-size: 17px; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.product-workspace .ws-head-utilities { display: flex; gap: 8px; align-items: center; }
-.product-workspace .ws-commandbar { justify-content: space-between; gap: 16px; }
+/* 主卡有 1px 描边，100vh 的工作区会多出 2px 主卡滚动量；滚动内容时会带着顶栏一起走。
+   工作区改为填满主卡内容高度，滚动只发生在各自的工具面板里。 */
+.main:has(> .product-workspace),
+.main:has(> div > .product-workspace) { overflow: hidden; }
+.main > .product-workspace,
+.main > div > .product-workspace { height: 100%; }
+/* 学生端顶栏就是标签条本身：几何、纸面底线和返回块直接复用 SectionTabs 的 ui-tabs 规则。 */
+.product-workspace .ws-topbar {
+  position: relative;
+  z-index: 2;
+}
+.product-workspace .ws-topbar > * { position: relative; z-index: 1; }
+/* 任务名只是显示块：保留页签的 36 / 12 / 6 几何、悬停灰面与分隔线，但不承载点击和下拉。 */
+.product-workspace .ws-topbar-task {
+  flex: 0 1 auto;
+  min-width: 164px;
+  max-width: 320px;
+  padding: 0 10px;
+  gap: 8px;
+  color: var(--ink);
+  cursor: default;
+  user-select: none;
+}
+.product-workspace .ws-topbar-task-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font: inherit;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 任务名与第一个工具页签之间保留教师端的短竖线；选中页签的白面会自然盖住它。 */
+.product-workspace .ws-topbar:has(.ws-head-tabs .ui-tabs) .ws-topbar-task::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: -3.5px;
+  width: 1px;
+  height: 16px;
+  background: var(--line-strong);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.product-workspace .ws-topbar:has(.ws-head-tabs .ui-tabs-list > .ui-tab:first-of-type[data-active]) .ws-topbar-task::after {
+  opacity: 0;
+}
+.product-workspace .ws-topbar .ws-head-tabs { display: flex; flex: 1 1 auto; min-width: 0; height: 36px; overflow: hidden; }
+/* 页签条寄居在顶栏里：外层顶栏负责 51px 纸面与底线，这里只保留 36px 页签行。 */
+.product-workspace .ws-topbar .ws-head-tabs .ui-tabs {
+  --ui-tabs-inset-start: 0;
+  --ui-tabs-inset-end: 0;
+  height: 36px;
+  padding: 0;
+  background: transparent;
+}
+.product-workspace .ws-topbar .ws-head-tabs .ui-tabs::after { content: none; }
+.product-workspace .ws-topbar-right {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+.product-workspace .ws-topbar-status { display: flex; flex: none; align-items: center; }
+.product-workspace .ws-topbar-status .ui-workspace-status { margin-inline-start: 0; flex-wrap: nowrap; }
+.product-workspace .ws-topbar .ws-head-utilities { display: flex; gap: 8px; align-items: center; flex-wrap: nowrap; width: auto; margin-left: 0; }
+/* 顶栏已经画了纸面底线；工作区工具自带的顶边会在这条线下方再压一条，形成双线。 */
+.product-workspace .ws-pane-body > .ws-toolpane > .execution-panel:first-child { border-top: 0; }
+@media (max-width: 1240px) {
+  .product-workspace .ws-topbar-status { display: none; }
+}
+@media (max-width: 1000px) {
+  .product-workspace .ws-topbar-task { min-width: 0; max-width: 220px; }
+  .product-workspace .ws-topbar .ws-head-tabs .ui-tabs { --ui-tab-width: 108px; }
+}
+@media (max-width: 900px) {
+  .product-workspace .ws-topbar .ws-topbar-ask .icon-text-label { display: none; }
+  .product-workspace .ws-topbar .ws-head-utilities .ws-topbar-ask { padding-inline: 8px; }
+  .product-workspace .ws-topbar .ws-head-utilities .product-task-details-toggle .icon-text-label { display: none; }
+  .product-workspace .ws-topbar .ws-head-utilities .product-task-details-toggle { padding-inline: 8px; }
+}
+@media (max-width: 820px) {
+  .product-workspace .ws-topbar .ws-head-tabs .ui-tabs { --ui-tab-width: 92px; }
+  .product-workspace .ws-topbar .ws-head-tabs .ui-tab-icon { display: none; }
+  .product-workspace .ws-topbar .ws-head-tabs .ui-tab-button { padding-inline: 8px; gap: 6px; }
+  .product-workspace .ws-topbar .ws-head-tabs .ui-tab-label { font-size: 13px; }
+}
+@media (max-width: 760px) {
+  .product-workspace .ws-topbar-task { max-width: 180px; }
+  .product-workspace .ws-topbar .ws-head-tabs .ui-tabs { --ui-tab-width: 88px; }
+}
+@media (max-width: 700px) {
+  .product-workspace .ws-topbar-task { max-width: 100px; }
+  .product-workspace .ws-topbar .ws-head-tabs { overflow-x: auto; scrollbar-width: none; }
+  .product-workspace .ws-topbar .ws-head-tabs::-webkit-scrollbar { display: none; }
+  .product-workspace .ws-topbar .ws-head-tabs .ui-tabs { --ui-tab-width: 88px; }
+}
 .product-workspace .ws-body { min-height: 0; }
-.product-workspace .ws-body[data-task-dock] { padding-inline-start: 64px; }
 .product-workspace .ws-center { min-width: 280px; position: relative; overflow: hidden; }
 .product-workspace .ws-body { position: relative; overflow: hidden; }
 .product-workspace .ws-toolpane { padding: 0; display: flex; min-height: 0; }
@@ -160,8 +252,6 @@
 .product-workspace-notice:empty { display: none; }
 @media (max-width: 1200px) { .product-discussion { width: 340px; } }
 @media (max-width: 1023px) {
-  .product-workspace .ws-head { flex-wrap: wrap; }
-  .product-workspace .ws-head-utilities { margin-left: auto; }
   .product-workspace.discussion-open .ws-body > :is(.product-task-details-shell, .product-task-details) { display: none; }
   .product-discussion { width: 320px; }
 }

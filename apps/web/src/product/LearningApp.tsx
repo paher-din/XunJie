@@ -1,6 +1,6 @@
 import { usePersonalProjectTitles } from './PersonalProjectPlan'
 import { sessionInputProtection } from '../reliable-workspace/input-protection'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { activitySchema, courseActivityResultSchema } from '@xunjie/contracts/learning-data'
 import type { LearningActivity, CourseActivityResult } from '@xunjie/contracts/learning-data'
 import { courseCatalogSchema, courseReleaseSchema, createCourseActivitySchema } from '@xunjie/contracts/courses'
@@ -226,6 +226,9 @@ function CourseInstructions({ content, busy, requirementsContent, objectiveProgr
     {content.taskContent !== undefined && <section className="course-content-section"><h3>学习内容</h3>
       <p className="preserve-lines">{content.taskContent}</p>
     </section>}
+    <section className="course-content-section"><h3>任务要求</h3>
+      {requirementsContent ?? <p className="preserve-lines">{content.requirements}</p>}
+    </section>
     {checklist.length > 0 && <section className="course-content-section"><h3>{modern ? '学习清单' : '学习目标'}</h3>
       <ul className={objectiveProgress ? 'course-points course-objectives' : 'course-points'}>
         {checklist.map((item, index) => <li key={item.itemId}>{objectiveProgress ? <label>
@@ -237,9 +240,6 @@ function CourseInstructions({ content, busy, requirementsContent, objectiveProgr
         </label> : item.text}</li>)}
       </ul>
     </section>}
-    <section className="course-content-section"><h3>任务要求</h3>
-      {requirementsContent ?? <p className="preserve-lines">{content.requirements}</p>}
-    </section>
   </div>
 }
 
@@ -332,9 +332,6 @@ function LearningView() {
   const [taskPreview, setTaskPreview] = useState<CourseTaskPreview | null>(null)
   const [taskPreviewFile, setTaskPreviewFile] = useState<TaskPreviewFile | null>(null)
   const taskFileRequest = useRef<object>(null)
-  const [taskInfoEntry, setTaskInfoEntry] = useState<HTMLButtonElement | null>(null)
-  const [taskEntryFocus, setTaskEntryFocus] = useState<string | null>(null)
-  const finishTaskDocking = useCallback(() => setTaskPreview(null), [])
   const [material, setMaterial] = useState<MaterialDownload | null>(null)
   const [readingMaterial, setReadingMaterial] = useState<MaterialLocation | null>(null)
   const [error, setError] = useState('')
@@ -980,7 +977,6 @@ function LearningView() {
       if (!applies()) return
       if (previewAtStart) {
         setTaskPreview(current => current === previewAtStart ? { ...current, activityId: activity.activityId } : current)
-        setTaskEntryFocus(activity.activityId)
       }
       rememberActivity(activity)
       publishActivity(activity, selected)
@@ -1493,17 +1489,6 @@ function LearningView() {
     </section>
   const preview = !modelsOpen && taskPreview && (taskPreview.activityId
     ? taskPreview.activityId === opened?.activityId : taskPreview.search === route.search) ? taskPreview : null
-  useEffect(() => {
-    if (!taskEntryFocus || preview || modelsOpen || !taskInfoEntry
-      || opened?.activityId !== taskEntryFocus || routeActivityId !== taskEntryFocus) return
-    // Route changes can retire the preview before the docking animation finishes.
-    const frame = requestAnimationFrame(() => {
-      if (!taskInfoEntry.isConnected) return
-      taskInfoEntry.focus({ preventScroll: true })
-      if (document.activeElement === taskInfoEntry) setTaskEntryFocus(null)
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [taskEntryFocus, preview, modelsOpen, taskInfoEntry, opened?.activityId, routeActivityId])
   // Persist a new request immediately, but only show recovery once it needs attention.
   const enteringCourse = busy && !!preview && courseStart?.releaseId === preview.releaseId
   const courseRecovery = enteringCourse && coursePending?.releaseId === preview.releaseId ? null : coursePending
@@ -1515,6 +1500,12 @@ function LearningView() {
   const previewRelease = preview?.task.releases.find(release => release.releaseId === preview.releaseId)
   const previewProgress = previewRelease && previewEntry?.status
     ? courseTaskProgress(courseChecklist(preview?.detail ?? previewRelease).length, previewEntry.activity?.completedObjectives) : undefined
+  const previewChecklist = preview?.detail ? courseChecklist(preview.detail) : []
+  const previewChecklistDone = previewChecklist.length === 0 ? 0 : [...new Set(previewEntry?.activity?.completedObjectives ?? [])]
+    .filter(index => Number.isInteger(index) && index >= 0 && index < previewChecklist.length).length
+  const previewUpdated = !!preview && (
+    (taskActivity && taskActivity.course?.releaseId !== preview.releaseId)
+    || schoolNotifications.inbox.notices.some(notice => notice.releaseId === preview.releaseId && notice.kind === 'updated'))
   const openedObjectives = opened && (recordedProgress?.activity === opened ? recordedProgress.completed : opened.completedObjectives)
   const changePage = (page: 'home' | 'inbox' | 'agent', options?: { experiment?: ExperimentReference; question?: string }) => void action(async generation => {
     const startedSearch = currentSearch.current
@@ -1741,8 +1732,6 @@ function LearningView() {
         requestedArtifactId={requestedArtifactId}
         nativeAvailable={context.profile === 'local'}
         workspaceRef={workspace} busy={busy} onBack={returnFromWorkspace} onStatus={() => void action(() => changeStatus(opened))}
-        taskInfoEntryRef={setTaskInfoEntry}
-        taskProgress={opened.course && !opened.purpose ? courseTaskProgress(courseChecklist(opened.course).length, openedObjectives ?? []) : undefined}
         onRefresh={() => void action(async generation => { await refreshContext(undefined, generation) })} onModels={openModels}
         onAskHome={askHomeFromExperiment} account={schoolControls}
         requestedExperiment={requestedExperimentId && requestedExperimentKey ? { requestId: requestedExperimentId, bindingKey: requestedExperimentKey } : undefined}
@@ -1861,6 +1850,10 @@ function LearningView() {
     {preview && previewEntry && <WorkspaceTaskIntro status={previewEntry.status} name={preview.detail?.taskTitle ?? preview.task.title} course={preview.courseName}
       deadline={previewRelease?.deadlineAt ? `截止 ${formatDeadline(previewRelease.deadlineAt)}` : '无截止时间'}
       percent={previewProgress?.percent} done={previewProgress?.done}
+      progressDetail={previewChecklist.length ? `${previewChecklistDone} / ${previewChecklist.length} 项` : undefined}
+      progressSegments={previewChecklist.length || undefined}
+      notice={previewUpdated ? '任务已更新' : undefined}
+      contentKey={preview.releaseId}
       actionLabel={enteringCourse || preview.activityId ? '正在进入学习工作区…'
         : courseRecovery?.releaseId === preview.releaseId ? '核对并继续原请求' : previewEntry.action}
       onStart={() => void action(() => startCourse(preview.releaseId))}
@@ -1868,29 +1861,28 @@ function LearningView() {
         startDisabled: busy || !!preview.activityId || !preview.detail || (!contextVerified && !previewEntry?.activity)
           || !!context?.readOnly
           || !!coursePending && coursePending.releaseId !== preview.releaseId,
-        dock: preview.activityId && taskInfoEntry ? { target: taskInfoEntry, onComplete: finishTaskDocking } : undefined }}>
-      {preview.task.releases.length > 1 && <SelectField className="course-version-select" label="任务发布版本"
-        value={preview.releaseId} disabled={busy || !!preview.activityId}
-        options={preview.task.releases.map((item, index) => ({ value: item.releaseId,
-          label: `发布于 ${courseReleaseDate(item.publishedAt)}${index === 0 ? ' · 最新版本' : ''}` }))}
-        onChange={id => void viewRelease(preview, id)} />}
+      }}
+      sidebar={preview.task.releases.length > 1 || preview.detail ? <>
+        {preview.task.releases.length > 1 && <section className="ws-task-side-section">
+          <h3>任务发布版本</h3>
+          <SelectField className="course-version-select" label="任务发布版本"
+            value={preview.releaseId} disabled={busy || !!preview.activityId}
+            options={preview.task.releases.map((item, index) => ({ value: item.releaseId,
+              label: `发布于 ${courseReleaseDate(item.publishedAt)}${index === 0 ? ' · 最新版本' : ''}` }))}
+            onChange={id => void viewRelease(preview, id)} />
+        </section>}
+        {preview.detail && <>
+          <CourseResources content={preview.detail} busy={busy || !!preview.activityId} readingMaterial={readingMaterial}
+            onOpenMaterial={materialId => void openTaskMaterial(preview.detail!, materialId)}
+            onDownload={item => void downloadMaterial({ releaseId: preview.releaseId }, item)} />
+          <CourseTools capabilities={preview.detail.capabilities} components={preview.detail.components} />
+        </>}
+      </> : undefined}>
       {courseRecovery && <div className="course-pending"><p>{courseRecovery.releaseId === preview.releaseId
         ? '上次课程任务的请求结果尚未核对。' : '请先返回课程列表处理上次课程任务请求。'}</p>
         {courseRecovery.releaseId === preview.releaseId && <Button variant="outline" disabled={busy} onClick={discardCoursePending}>放弃这次请求</Button>}
       </div>}
-      {preview.detail ? <>
-        {(taskActivity && taskActivity.course?.releaseId !== preview.releaseId
-          || schoolNotifications.inbox.notices.some(notice => notice.releaseId === preview.releaseId && notice.kind === 'updated'))
-          && <p className="course-update-label">任务已更新</p>}
-        {preview.synced && <p className="detail">材料可离线阅读</p>}
-        <div className="product-course-sections">
-          <CourseInstructions content={preview.detail} busy={busy || !!preview.activityId} />
-          <CourseResources content={preview.detail} busy={busy || !!preview.activityId} readingMaterial={readingMaterial}
-            onOpenMaterial={materialId => void openTaskMaterial(preview.detail!, materialId)}
-            onDownload={item => void downloadMaterial({ releaseId: preview.releaseId }, item)} />
-        </div>
-        <CourseTools capabilities={preview.detail.capabilities} components={preview.detail.components} />
-      </>
+      {preview.detail ? <CourseInstructions content={preview.detail} busy={busy || !!preview.activityId} />
         : preview.error ? <div className="course-preview-status" role="alert"><p>{preview.error}</p>
           <Button variant="outline" onClick={() => void viewRelease(preview, preview.releaseId)}>重新读取任务</Button></div>
           : <p className="course-preview-status" role="status">正在读取任务要求…</p>}
