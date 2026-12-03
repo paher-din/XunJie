@@ -853,6 +853,7 @@ class ArtifactPublicationWorkflowTests(unittest.TestCase):
             for name in ['GH_TOKEN', 'GITHUB_TOKEN']:
                 environment.pop(name, None)
             if os.name == 'nt':
+                environment['PATH'] = os.pathsep.join((str(commands), str(Path(bash).parent), os.environ['PATH']))
                 environment.update(FIXTURE_PYTHON=sys.executable, FIXTURE_GH=str(gh_program),
                                    NODE_OPTIONS=environment.get('NODE_OPTIONS', '') + f' --require "{boundary.as_posix()}"')
             def publish(index, cancel=False, query_failure=''):

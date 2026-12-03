@@ -5,9 +5,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { atomicJson, readJson } from '../src/io.ts';
+import { atomicJson, processIdentity, readJson } from '../src/io.ts';
 
 const exec = promisify(execFile);
+
+test('Windows treats a process that exits between the liveness check and Get-Process as gone', { skip: process.platform !== 'win32' }, async t => {
+  const pid = 2147483647;
+  const kill = process.kill.bind(process);
+  t.mock.method(process, 'kill', (target, signal) => target === pid && signal === 0 ? true : kill(target, signal));
+  assert.equal(await processIdentity(pid), null);
+  assert.match(await processIdentity(process.pid), /^[a-f0-9]{64}$/);
+});
 const ioUrl = new URL('../src/io.ts', import.meta.url).href;
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'xj JSON 持久化 '));

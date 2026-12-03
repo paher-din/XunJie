@@ -117,7 +117,7 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
       return draft;
     }
     if (input.action === 'roster') return deps.publications.roster(identity, courseId);
-    if (input.action === 'submissionReceipts') throw new StorageError('unavailable');
+    if (input.action === 'submissionReceipts' || input.action === 'courseReview') throw new StorageError('unavailable');
     if (input.action === 'releaseSettings') {
       const release = await deps.readRelease(identity, courseId, input.releaseId);
       const settings = await deps.publications.settings(input.releaseId);
@@ -432,7 +432,7 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
           await assertDraftFile(preview.draftId, item);
           const { assetId, sourceLibraryItemId: _sourceLibraryItemId,
             sourceLibraryVersion: _sourceLibraryVersion, ...material } = item;
-          const resourceId = await uploads.deduplicate(assetId);
+          const resourceId = await uploads.deduplicate(preview.draftId, item);
           retainMaterial({ ...material, chunked: true,
             materialId: operationId(`teacher-file-material:${preview.candidateReleaseId}:${index}:${assetId}`),
           }, resourceId);

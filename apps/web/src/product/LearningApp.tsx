@@ -6,7 +6,7 @@ import type { LearningActivity, CourseActivityResult } from '@xunjie/contracts/l
 import { courseCatalogSchema, courseReleaseSchema, courseMaterialContentSchema, courseMaterialPartSchema, createCourseActivitySchema } from '@xunjie/contracts/courses'
 import type { Course, CourseRelease, CourseMaterial } from '@xunjie/contracts/courses'
 import { schoolSubmissionListSchema } from '@xunjie/contracts/school-deliveries'
-import { spaceIdentitySchema, type SpaceIdentity } from '@xunjie/contracts/spaces'
+import { memberPermissionsSchema, spaceIdentitySchema, type SpaceIdentity } from '@xunjie/contracts/spaces'
 import { Button, ConfirmationDialog, SelectField, SessionLogin } from '@xunjie/ui/foundation'
 import { WorkspaceResourceList, WorkspaceResourceRow, WorkspaceTaskIntro } from '@xunjie/ui/workspace'
 import { Icon, IconText } from '@xunjie/ui/icons'
@@ -26,7 +26,6 @@ import { ProductSettings, type ProductSettingsTab } from './ProductSettings'
 import { SettingsFailureBoundary } from './SettingsFailureBoundary'
 import { ProductProfile } from './ProductProfile'
 import { SchoolConnectionRow, SchoolSessionRow } from './SchoolConnectionRows'
-import { loadTeacherCatalog } from '../teacher-space/data'
 import { clearTeacherCache } from '../teacher-space/teacher-cache'
 import { Toaster, toast, useToastFeedback } from '@xunjie/ui/feedback'
 import { SettingsStatus, TextInput } from '@xunjie/ui/settings'
@@ -406,14 +405,15 @@ function LearningView() {
   const personalKey = context?.identities.find(item => item.identity.kind === 'personal')?.key
   const schoolKey = context?.account?.key
   const schoolIdentity = context?.identities.find(item => item.key === schoolKey)?.identity
+  const roleCheckedContext = useRef<Context | null>(null)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [pendingNotice, setPendingNotice] = useState<{ scope: string; notice: SchoolNotice } | null>(null)
   useEffect(() => {
-    if (!context?.account?.key || authorize || context.profile === 'school') return
+    if (!context?.account?.key || authorize || context.profile === 'school' || context === roleCheckedContext.current) return
     let alive = true
     // Teacher accounts own the teacher workspace; this also covers a completed login/binding.
-    loadTeacherCatalog(context.clientNamespace, context.account.key)
-      .then(value => { if (alive && value.available) location.replace('/?teacher=overview') })
+    api('member-permissions', undefined, context.account.key)
+      .then(value => { if (alive && memberPermissionsSchema.parse(value).canManageCourses) location.replace('/?teacher=overview') })
       .catch(() => {})
     return () => { alive = false }
   }, [context?.account?.key, context?.clientNamespace, context?.profile, authorize])
@@ -499,9 +499,10 @@ function LearningView() {
       // The direct school entry keeps its default student landing.
       if (next.account?.key && !authorize && next.profile !== 'school') {
         try {
-          const catalog = await loadTeacherCatalog(next.clientNamespace, next.account.key)
+          const permissions = await api('member-permissions', undefined, next.account.key)
           if (disposed) return
-          if (catalog.available) { location.replace('/?teacher=overview'); return }
+          if (memberPermissionsSchema.parse(permissions).canManageCourses) { location.replace('/?teacher=overview'); return }
+          roleCheckedContext.current = next
         } catch { /* A failed probe keeps the student surface available. */ }
       }
       if (!disposed) { setContext(next);
@@ -875,8 +876,21 @@ function LearningView() {
   }
   async function changeCourseProgress(activity: LearningActivity, objectiveIndex: number, completed: boolean) {
     const generation = epoch.current
-    const next = activitySchema.parse(await api('course-progress', { requestId: crypto.randomUUID(), activityId: activity.activityId,
-      objectiveIndex, completed }, key))
+    const previous = recordedProgress?.activity === activity ? recordedProgress.completed : activity.completedObjectives ?? []
+    const optimistic = previous.filter(index => index !== objectiveIndex)
+    if (completed) optimistic.push(objectiveIndex)
+    setRecordedProgress({ activity, completed: optimistic })
+    let next: LearningActivity
+    try {
+      next = activitySchema.parse(await api('course-progress', { requestId: crypto.randomUUID(), activityId: activity.activityId,
+        objectiveIndex, completed }, key))
+      if (next.activityId !== activity.activityId || !activityBelongsTo(next, activity.identity))
+        throw new Error('学习清单回执不属于当前活动。')
+    } catch (error) {
+      if (generation === epoch.current && currentView.current.opened === activity)
+        setRecordedProgress({ activity, completed: previous })
+      throw error
+    }
     if (generation !== epoch.current || currentView.current.opened !== activity) return
     setRecordedProgress({ activity, completed: next.completedObjectives ?? [] })
     publishActivity(next)
@@ -1177,8 +1191,8 @@ function LearningView() {
   const enteringCourse = busy && !!preview && courseStart?.releaseId === preview.releaseId
   const courseRecovery = enteringCourse && coursePending?.releaseId === preview.releaseId ? null : coursePending
   const visibleActivities = activitiesFor === pendingKey ? activities : null
-  const previewEntry = preview && courseTaskEntry(visibleHome?.school ?? visibleActivities, preview.courseId, preview.task.taskId,
-    preview.task.releases.map(release => release.releaseId))
+  const schoolActivities = visibleHome?.school ?? visibleActivities
+  const previewEntry = preview && courseTaskEntry(schoolActivities, preview.courseId, preview.task.taskId, [preview.releaseId])
   const previewRelease = preview?.task.releases.find(release => release.releaseId === preview.releaseId)
   const previewProgress = previewRelease && previewEntry?.status
     && (!previewEntry.activity || previewEntry.activity.course?.releaseId === previewRelease.releaseId)
@@ -1507,7 +1521,8 @@ function LearningView() {
         {courseRecovery.releaseId === preview.releaseId && <Button variant="outline" disabled={busy} onClick={discardCoursePending}>放弃这次请求</Button>}
       </div>}
       {preview.detail ? <>
-        {(previewEntry.activity?.course?.releaseId !== preview.releaseId && previewEntry.activity
+        {(schoolActivities?.some(activity => activity.course?.courseId === preview.courseId && activity.course.taskId === preview.task.taskId
+            && activity.course.releaseId !== preview.releaseId) && preview.releaseId === preview.task.releases[0]?.releaseId
           || schoolNotifications.notices.some(notice => notice.releaseId === preview.releaseId && notice.kind === 'updated'))
           && <p className="course-update-label">任务已更新</p>}
         <div className="product-course-sections">
@@ -1519,7 +1534,7 @@ function LearningView() {
       </>
         : preview.error ? <div className="course-preview-status" role="alert"><p>{preview.error}</p>
           <Button variant="outline" onClick={() => void viewRelease(preview, preview.releaseId)}>重新读取任务</Button></div>
-          : <p className="course-preview-status" role="status">正在读取任务要求…</p>}
+          : <span role="status" aria-label="正在读取任务要求" />}
     </WorkspaceTaskIntro>}
   </ProductShell></HomeNavigationProvider>
 }

@@ -310,15 +310,17 @@ export function usePdfMaterials({ activity, spaceKey, namespace, authorized, rev
     } catch (error) { if (alive.current) setError(failureText(error)) }
     finally { operation.current = false; if (alive.current) setBusy(false) }
   }
-  async function receive(record: PdfMaterialRequest) {
+  async function receive(record: PdfMaterialRequest, firstReceive = false) {
     if (!canWrite() || operation.current) return
     ++listEpoch.current; setLoading(false)
     operation.current = true; setBusy(true); setError(''); setNotice('')
     try {
       let value: unknown
       // Query before replay; an unknown outcome never creates a new upload identity.
-      try { value = await api(`/documents/${record.input.documentId}`) }
-      catch (error) { if ((error as { code?: string }).code !== 'missing') throw error }
+      if (!firstReceive) {
+        try { value = await api(`/documents/${record.input.documentId}`) }
+        catch (error) { if ((error as { code?: string }).code !== 'missing') throw error }
+      }
       const prior = value === undefined ? undefined : pdfDocumentSchema.parse(value)
       if (!prior || (prior.state === 'received' && !prior.removedAt)) {
         if (!canWrite()) return
@@ -353,7 +355,7 @@ export function usePdfMaterials({ activity, spaceKey, namespace, authorized, rev
       if (!canWrite()) return
       setRequests(saved)
       operation.current = false; setBusy(false)
-      await receive(record)
+      await receive(record, true)
     } catch (error) { if (alive.current) setError(failureText(error)) }
     finally { operation.current = false; if (alive.current) setBusy(false) }
   }
@@ -390,13 +392,13 @@ export function usePdfMaterials({ activity, spaceKey, namespace, authorized, rev
     try {
       await current.current.reveal('course')
       if (!canWrite()) return
-      const record = await retainCoursePdf(scope, materialId, existing)
+      const { record, firstReceive } = await retainCoursePdf(scope, materialId, existing)
       if (!canWrite()) return
       const saved = await listPdfRequests(scope)
       if (!canWrite()) return
       setRequests(saved)
       operation.current = false; setBusy(false)
-      await receive(record)
+      await receive(record, firstReceive)
     } catch (error) { if (alive.current) setError(failureText(error)) }
     finally { operation.current = false; if (alive.current) setBusy(false) }
   }
@@ -1052,13 +1054,11 @@ export function PdfMaterials({ pdf, active, onBackToList }: {
               onClick={() => void pdf.retryRead()}>核对并继续本次阅读</Button>}
             {reading?.pages.some(item => item.state === 'failed' || item.state === 'timeout') && <Button type="button" variant="outline"
               disabled={!canNavigate} onClick={() => void pdf.readPages(reading.requestedPages, reading.region)}>重新读取页图</Button>}
-            {pdf.busy && !pendingPages && <p className="pdf-hint" role="status">正在读取 PDF…</p>}
+            {pdf.busy && !pendingPages && <span role="status" aria-label="正在读取 PDF" />}
           </div>
           <PdfSelectionCopy viewport={viewport} readingId={textScopeId} scale={percent} enabled={!selecting && !findOpen && !pdf.busy} />
         </div>
-        {pendingPages && <p className="pdf-hint pdf-reading-status" role="status">
-          正在读取第 {pendingPages.join('、')} 页…
-        </p>}
+        {pendingPages && <span role="status" aria-label={`正在读取第 ${pendingPages.join('、')} 页…`} />}
         <form className="pdf-find-popover" id={findId} role="search" aria-label="PDF 页内查找" hidden={!findOpen}
           onSubmit={event => event.preventDefault()}>
           <input ref={findInput} type="search" aria-label="当前页文字查找" value={query} onChange={event => setQuery(event.target.value)}

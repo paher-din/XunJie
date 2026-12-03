@@ -85,7 +85,9 @@ export function ExecutionPanel({ activity, binding, authorized, requestIds }: {
     </header>
     {state.error && <p role="alert" className="execution-warn">{state.error}</p>}
     {!state.ready ? <p className="execution-hint" role="status" aria-label="正在读取本机执行记录" />
-      : records.length === 0 ? <p className="execution-hint">{supported
+      : records.length === 0 ? <p className="execution-hint">{requestIds && canRead && state.records.some(record =>
+        record.action.scope.activityId === activity.activityId && record.action.execution.instance.key === binding.key)
+        ? '已有运行记录，选择可查看的实验结果后显示详情。' : supported
         ? '还没有计算记录。在上方表格视图里选好分组列与数值列后运行计算。'
         : '还没有运行记录。在实验区设置输入后运行一次。'}</p>
       : <ol className="execution-records">

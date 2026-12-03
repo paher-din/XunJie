@@ -52,7 +52,7 @@ test('ALU 发布 306 可在已有 v4 的环境导入，旧活动仍绑定原发�
   let allowed = true;
   const authorize = async () => { if (!allowed) throw new StorageError('forbidden'); };
   const published = courses.teacherPublished(teacher, publication.course.courseId, authorize);
-  assert.equal((await published.find(publication.task.title)).length, 2);
+  assert.deepEqual((await published.find(publication.task.title)).map(task => task.releaseId), [publication.release.releaseId]);
   await assert.rejects(courses.readRelease(teacher, publication.release.releaseId), { code: 'forbidden' });
   const teacherRelease = await published.release(publication.release.releaseId);
   assert.equal(teacherRelease.releaseId, publication.release.releaseId);
@@ -61,7 +61,7 @@ test('ALU 发布 306 可在已有 v4 的环境导入，旧活动仍绑定原发�
   const wrongCourse = courses.teacherPublished(teacher, randomUUID(), authorize);
   await assert.rejects(wrongCourse.release(teacherRelease.releaseId), { code: 'forbidden' });
   assert.equal((await published.list(0, 2)).length, 1);
-  assert.equal((await published.find('设计并验证４位ＡＬＵ')).length, 2);
+  assert.deepEqual((await published.find('设计并验证４位ＡＬＵ')).map(task => task.releaseId), [publication.release.releaseId]);
   await assert.rejects(courses.teacherDesign(teacher, publication.course.courseId, { action: 'list' }), { code: 'forbidden' });
   await spaces.setMemberPermission({ requestId: randomUUID(), principalId: teacher.principalId, permission: 'course.manage', enabled: true });
   const design = command => courses.teacherDesign(teacher, publication.course.courseId, command);

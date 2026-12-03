@@ -23,12 +23,22 @@ export async function retainPdfUpload(scope: string, file: File): Promise<PdfMat
   try { return await records.change(record.key, saved => saved ?? record) }
   catch { throw new Error('PDF 尚未在本机可靠保存，未开始上传。请检查浏览器存储空间后重试。') }
 }
-export async function retainCoursePdf(scope: string, materialId: string, document?: PdfDocument): Promise<PdfMaterialRequest> {
-  const existing = (await listPdfRequests(scope)).find(item => item.kind === 'course' && item.input.materialId === materialId)
-  if (existing) return existing
+export async function retainCoursePdf(scope: string, materialId: string, document?: PdfDocument) {
   const input = { requestId: document?.requestId ?? crypto.randomUUID(), documentId: document?.documentId ?? crypto.randomUUID(), materialId }
   const record: PdfMaterialRequest = { key: pdfMaterialKey(scope, input.documentId), scope, kind: 'course', input }
-  return records.change(record.key, saved => saved ?? record)
+  const db = await openWorkspaceDatabase()
+  return new Promise<{ record: PdfMaterialRequest; firstReceive: boolean }>((resolve, reject) => {
+    const tx = db.transaction('pdfMaterials', 'readwrite'), store = tx.objectStore('pdfMaterials')
+    const lookup = store.index('scope').getAll(scope)
+    let existing: PdfMaterialRequest | undefined
+    lookup.onsuccess = () => {
+      existing = (lookup.result as PdfMaterialRequest[]).find(item => item.kind === 'course' && item.input.materialId === materialId)
+      if (!existing) store.add(record)
+    }
+    tx.oncomplete = () => resolve({ record: existing ?? record, firstReceive: !existing && !document })
+    tx.onabort = () => reject(tx.error)
+    tx.onerror = () => {}
+  })
 }
 export async function listPdfRequests(scope: string): Promise<PdfMaterialRequest[]> {
   const db = await openWorkspaceDatabase()

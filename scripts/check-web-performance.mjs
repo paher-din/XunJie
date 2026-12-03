@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const require = createRequire(join(root, 'apps/web/package.json'));
 const viteRequire = createRequire(require.resolve('vite/package.json'));
-const { parseAst } = await import(viteRequire.resolve('rollup/parseAst'));
+const { parseAst } = await import(pathToFileURL(viteRequire.resolve('rollup/parseAst')).href);
 const sprout = join(root, 'packages/ui/src/assets/brand/sprout/compact');
 const compactBytes = (await Promise.all(['master.webp', 'rig/underpaint-v1.webp']
   .map(path => readFile(join(sprout, path))))).reduce((total, buffer) => total + buffer.length, 0);

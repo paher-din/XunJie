@@ -27,16 +27,21 @@ it('picks the newest usable release across tasks and ignores unreleased or inval
   expect(latestTaskOf(tie)).toMatchObject({ task: { taskId: 'first' }, release: { releaseId: 'one' } })
 })
 
-it('builds a deterministic cohort only for courses with a published task', () => {
-  const withWork = course('course-a')
-  const withoutWork = course('course-b', [task('draft', [])])
-  const first = teacherCohort([withWork, withoutWork])
-  const second = teacherCohort([withWork, withoutWork])
-  expect(first).toEqual(second)
-  expect(first.submissions).toHaveLength(9)
-  expect(first.submissions.every(item => item.courseId === 'course-a' && item.taskId === 'task-course-a')).toBe(true)
-  expect(first.drafts).toHaveLength(1)
-  expect(first.students).toHaveLength(12)
+it('counts only enrolled students and keeps the actual files of each submitted version', () => {
+  const student = { principalId: 'member', name: '本班学生' }
+  const receipts = ['第一版.txt', '第二版.txt'].map((name, index) => ({ submissionId: String(index), taskId: 'task',
+    studentId: student.principalId, releaseId: 'release', receivedAt: new Date(index).toISOString(),
+    files: [{ name, kind: 'text/plain', bytes: 6 }] }))
+  const cohort = teacherCohort([
+    { courseId: 'course-a', summary: { students: [student], receipts }, drafts: [] },
+    { courseId: 'course-b', summary: { students: [], receipts: [] }, drafts: [] },
+  ])
+  expect(cohort.courseSizes).toEqual({ 'course-a': 1, 'course-b': 0 })
+  expect(cohort.students).toEqual([{ studentId: 'member', name: '本班学生' }])
+  expect(cohort.drafts).toEqual([])
+  expect(cohort.submissions).toHaveLength(1)
+  expect(cohort.submissions[0]).toMatchObject({ version: 2, state: 'pending', progress: null,
+    artifacts: [{ name: '第二版.txt', size: '6 B' }], history: [{ artifacts: [{ name: '第一版.txt' }] }, { artifacts: [{ name: '第二版.txt' }] }] })
 })
 
 it('does not turn a catalog 403 into a session-long denial', async () => {

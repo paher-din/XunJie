@@ -26,12 +26,13 @@ import { LearningReadCache } from '../product/learning-read-cache'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
 import './teacher-space.css'
 import {
-  latestTaskOf, loadTeacherCatalog, submissionLabel, teacherCohort,
+  latestTaskOf, loadTeacherCatalog, loadTeacherCohort, submissionLabel, teacherCohort,
   type SubmissionState, type TeacherCatalog, type TeacherCourse, type TeacherRelease, type TeacherSubmission, type TeacherTask,
 } from './data'
 import { clearTeacherCache, readTeacherCache, writeTeacherCache, type TeacherContext } from './teacher-cache'
 import { orderSubmissions, submissionGroups, waitingText as submissionWaitingText, type ReviewView } from './review-order'
 
+const emptyCohort = teacherCohort([])
 const loadPersonalModelSettings = () => import('../product/PersonalModelSettings')
 const preloadPersonalModelSettings = () => { void loadPersonalModelSettings().catch(() => {}) }
 const PersonalModelSettings = lazy(() => loadPersonalModelSettings().then(module => ({ default: module.PersonalModelSettings })))
@@ -150,18 +151,16 @@ function pulseMeter(item: CoursePulseRowData) {
 
 /** One row is one task; pending and revised submissions stay in the same reviewing context. */
 function reviewInboxRows(courses: TeacherCourse[], submissions: TeacherSubmission[]): InboxRow[] {
-  const groups = new Map<string, { courseId: string; taskId: string; people: Map<string, string>; submissions: TeacherSubmission[] }>()
+  const groups = new Map<string, { courseId: string; taskId: string; submissions: TeacherSubmission[] }>()
   for (const submission of submissions) {
     if (submission.state !== 'pending' && submission.state !== 'revised') continue
     const key = `${submission.courseId}:${submission.taskId}`
     let group = groups.get(key)
     if (!group) {
-      group = { courseId: submission.courseId, taskId: submission.taskId, people: new Map(), submissions: [] }
+      group = { courseId: submission.courseId, taskId: submission.taskId, submissions: [] }
       groups.set(key, group)
     }
     group.submissions.push(submission)
-    const prior = group.people.get(submission.studentName)
-    if (!prior || submission.submittedAt > prior) group.people.set(submission.studentName, submission.submittedAt)
   }
   return [...groups.values()].map<InboxRow>(group => {
     const pendingCount = group.submissions.filter(item => item.state === 'pending').length
@@ -174,7 +173,7 @@ function reviewInboxRows(courses: TeacherCourse[], submissions: TeacherSubmissio
       label: pendingCount ? '待审阅' : '待复核',
       title: taskTitleOf(courses, group.taskId),
       course: courseName(courses, group.courseId),
-      people: [...group.people.entries()].map(([name, submittedAt]) => ({ name, time: timeText(submittedAt), submittedAt })),
+      people: group.submissions.map(({ studentName: name, submittedAt }) => ({ name, time: timeText(submittedAt), submittedAt })),
       objectLabel: `${group.submissions.length} 份提交`,
       statusSummary,
       waitingSince,
@@ -257,11 +256,26 @@ export function TeacherSpace() {
     if (catalog && !catalog.available) location.replace('/')
   }, [catalog])
 
-  const cohort = useMemo(() => teacherCohort(catalog?.courses ?? []), [catalog])
   const schoolIdentity = context?.identities?.find(item => item.key === context.account?.key && item.identity.kind === 'school')
   const agentSubject = useMemo<SessionSubject | undefined>(() => schoolIdentity && context
     ? { identity: schoolIdentity.identity, spaceKey: schoolIdentity.key, namespace: context.clientNamespace }
     : undefined, [schoolIdentity, context?.clientNamespace])
+  const [cohortState, setCohortState] = useState<{ subject: SessionSubject; catalog: TeacherCatalog; data?: typeof emptyCohort; error?: string }>()
+  const [reviewRefresh, setReviewRefresh] = useState(0)
+  useEffect(() => {
+    if (!agentSubject || !catalog?.available || context === initialCache?.context) return
+    let active = true
+    loadTeacherCohort(agentSubject, catalog.courses).then(data => {
+      if (active) setCohortState({ subject: agentSubject, catalog, data })
+    }).catch(() => {
+      if (active) setCohortState({ subject: agentSubject, catalog, error: '课程名册与提交记录暂时无法读取。' })
+    })
+    return () => { active = false }
+  }, [agentSubject, catalog, context, initialCache, reviewRefresh, view, courseId])
+  const review = agentSubject && cohortState?.subject === agentSubject && cohortState.catalog === catalog ? cohortState : undefined
+  const cohort = review?.data ?? emptyCohort
+  const cohortReady = !!review?.data || !agentSubject || catalog?.courses.length === 0
+  const showCohortSkeleton = useDelayedFlag(!cohortReady && !review?.error)
   // Settings drafts and read caches should survive closing the page within this account.
   const settingsCache = useMemo(() => new LearningReadCache(), [context?.clientNamespace, agentSubject?.spaceKey])
   const selection = useModelSelection(agentSubject?.identity, agentSubject?.spaceKey ?? '', agentSubject?.namespace ?? '', true)
@@ -301,7 +315,10 @@ export function TeacherSpace() {
     ? entrySkeleton
     : error ? errorContent
       : context && context.account && catalog && catalog.available
-        ? <TeacherWorkspace catalog={catalog} cohort={cohort} view={view} courseId={courseId} courseTab={courseTab} courseTaskId={courseTaskId}
+        ? <>{review?.error && <div className="t-inline-error" role="alert">{review.error} <button type="button" className="outline" onClick={() => setReviewRefresh(value => value + 1)}>重试</button></div>}
+          {view === 'overview' && !courseId && !cohortReady
+            ? !review?.error && <div role="status" aria-label="正在读取课程提交记录">{showCohortSkeleton && <TeacherContentSkeleton route={entryRoute} />}</div>
+            : <TeacherWorkspace key={agentSubject?.spaceKey} catalog={catalog} cohort={cohort} cohortReady={cohortReady} view={view} courseId={courseId} courseTab={courseTab} courseTaskId={courseTaskId}
               agentSubject={agentSubject} readOnly={context.readOnly} onPublished={(courseId, task) => setCatalog(current => {
                 if (!current) return current
                 const next = { ...current, courses: current.courses.map(course => course.courseId !== courseId ? course : { ...course,
@@ -311,7 +328,7 @@ export function TeacherSpace() {
               })} selection={selection} onOpenModelSettings={() => { preloadPersonalModelSettings(); setSettingsTab('models'); setSettingsOpen(true) }}
               onView={next => { setView(next); if (next === 'overview') setCourseId(null); setCourseTaskId(null) }}
               onCourse={(id, tab = 'agent', taskId = null) => { setCourseId(id); setCourseTab(tab); setCourseTaskId(taskId); setView('workbench') }}
-              onBackToCourses={() => { setCourseId(null); setCourseTaskId(null) }} />
+              onBackToCourses={() => { setCourseId(null); setCourseTaskId(null) }} />}</>
         : errorContent
 
   // 身份一到就挂正式外壳；目录还在路上时只替换内容区，避免整个品牌行和侧栏再挂载一次。
@@ -349,19 +366,19 @@ export function TeacherSpace() {
   </>
 }
 
-function TeacherWorkspace({ catalog, cohort, view, courseId, courseTab, courseTaskId, agentSubject, readOnly, onPublished, selection, onOpenModelSettings, onView, onCourse, onBackToCourses }: {
+function TeacherWorkspace({ catalog, cohort, cohortReady, view, courseId, courseTab, courseTaskId, agentSubject, readOnly, onPublished, selection, onOpenModelSettings, onView, onCourse, onBackToCourses }: {
   agentSubject?: SessionSubject; readOnly?: boolean
   onPublished: (courseId: string, task: TeacherTask) => void
-  catalog: TeacherCatalog; cohort: ReturnType<typeof teacherCohort>; selection: ModelSelectionController; onOpenModelSettings: () => void
+  catalog: TeacherCatalog; cohort: ReturnType<typeof teacherCohort>; cohortReady: boolean; selection: ModelSelectionController; onOpenModelSettings: () => void
   view: TeacherView; courseId: string | null; courseTab: TeacherTab; courseTaskId: string | null
   onView: (view: TeacherView) => void; onCourse: (id: string, tab?: TeacherTab, taskId?: string | null) => void; onBackToCourses: () => void
 }) {
   const course = catalog.courses.find(item => item.courseId === courseId)
-  if (course) return <CourseWorkspace key={course.courseId + ':' + (courseTaskId ?? '')} course={course} courses={catalog.courses} cohort={cohort}
+  if (course) return <CourseWorkspace key={course.courseId + ':' + (courseTaskId ?? '')} course={course} courses={catalog.courses} cohort={cohort} cohortReady={cohortReady}
     agentSubject={agentSubject} readOnly={readOnly} onPublished={task => onPublished(course.courseId, task)} selection={selection} onOpenModelSettings={onOpenModelSettings} initialTab={courseTab} initialTaskId={courseTaskId} onBack={onBackToCourses} onSwitch={(id, tab) => onCourse(id, tab, null)} />
   return view === 'overview'
     ? <Overview courses={catalog.courses} cohort={cohort} onCourse={onCourse} onWorkbench={() => onView('workbench')} />
-    : <Workbench courses={catalog.courses} cohort={cohort} onCourse={onCourse} />
+    : <Workbench courses={catalog.courses} cohort={cohortReady ? cohort : undefined} onCourse={onCourse} />
 }
 
 function Overview({ courses, cohort, onCourse, onWorkbench }: {
@@ -411,7 +428,7 @@ function Overview({ courses, cohort, onCourse, onWorkbench }: {
   const feedbackCovered = cohort.submissions.filter(item => item.state !== 'pending').length
   const coursePulse: CoursePulseRowData[] = courses.map(course => {
     const latest = latestTaskOf(course)
-    const assigned = cohort.students.length
+    const assigned = cohort.courseSizes[course.courseId] ?? 0
     const emptyCounts: Record<SubmissionState, number> = { done: 0, revised: 0, pending: 0, feedback: 0 }
     if (!latest) return { course, task: null, release: null, submitted: 0, assigned, missing: assigned, statusCounts: emptyCounts }
     const latestSubmissions = new Map<string, TeacherSubmission>()
@@ -509,7 +526,7 @@ function Overview({ courses, cohort, onCourse, onWorkbench }: {
         </div>}
     </section>
 
-    <p className="t-data-note">课程与任务来自学校发布的真实目录；学生、提交、草稿为界面预览用的示例数据，接入审阅接口后替换。</p>
+    <p className="t-data-note">学生人数按任课名册统计，提交时间以学校接收作品的回执为准。</p>
   </div>
 }
 
@@ -590,17 +607,23 @@ function FeedbackRing({ covered, total }: { covered: number; total: number }) {
 }
 
 function WeekBars({ submissions }: { submissions: TeacherSubmission[] }) {
-  const groups = [0, 1, 2].map(week => {
-    const start = Date.UTC(2026, 10, 2 + week * 7)
-    const end = start + 7 * 86400000
-    const owns = submissions.filter(item => {
-      const time = new Date(item.submittedAt).getTime()
-      return time >= start && time < end
-    })
-    return { total: owns.length, covered: owns.filter(item => item.state !== 'pending').length }
+  const versions = submissions.flatMap(item => item.history.map(receipt => ({
+    time: new Date(receipt.submittedAt).getTime(), covered: item.state !== 'pending' && item.version === receipt.version,
+  })))
+  const monday = new Date()
+  monday.setHours(0, 0, 0, 0)
+  monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7)
+  const groups = [-2, -1, 0].map(week => {
+    const start = new Date(monday)
+    start.setDate(start.getDate() + week * 7)
+    const end = new Date(start)
+    end.setDate(start.getDate() + 7)
+    const owns = versions.filter(item => item.time >= start.getTime() && item.time < end.getTime())
+    const label = [start.getMonth() + 1, start.getDate()].map(value => String(value).padStart(2, '0')).join('-')
+    return { label, total: owns.length, covered: owns.filter(item => item.covered).length }
   })
   const max = Math.max(1, ...groups.map(group => group.total))
-  const description = groups.map((group, index) => `${['11-02', '11-09', '11-16'][index]} 提交 ${group.total}、已反馈 ${group.covered}`).join('；')
+  const description = groups.map(group => `${group.label} 提交 ${group.total}、已反馈 ${group.covered}`).join('；')
   return <div className="t-week-bars" role="img" aria-label={`近三周提交与反馈覆盖：${description}`}>
     {groups.map((group, index) => {
       const barHeight = group.total ? Math.max(12, Math.round(group.total / max * 80)) : 0
@@ -612,13 +635,13 @@ function WeekBars({ submissions }: { submissions: TeacherSubmission[] }) {
             {group.covered > 0 && <i style={{ height: `${coveredHeight}%` }} />}
           </span>
         </div>
-        <small>{['11-02', '11-09', '11-16'][index]}</small>
+        <small>{group.label}</small>
       </div>
     })}
   </div>
 }
 
-function Workbench({ courses, cohort, onCourse }: { courses: TeacherCourse[]; cohort: ReturnType<typeof teacherCohort>; onCourse: (id: string) => void }) {
+function Workbench({ courses, cohort, onCourse }: { courses: TeacherCourse[]; cohort: ReturnType<typeof teacherCohort> | undefined; onCourse: (id: string) => void }) {
   const indexOf = (id: string) => Math.max(0, courses.findIndex(course => course.courseId === id))
   return <div className="content teacher-page">
     <section className="t-section t-section-flush">
@@ -626,16 +649,16 @@ function Workbench({ courses, cohort, onCourse }: { courses: TeacherCourse[]; co
       {courses.length === 0 ? <HomeStatus kind="empty" message="学校还没有可管理的课程。" />
         : <CourseTiles courses={courses.map(course => course.courseId)} toneOf={id => indexOf(id)}
           titleOf={id => courses[indexOf(id)]!.name}
-          summaryOf={id => `${cohort.submissions.filter(item => item.courseId === id && item.state === 'pending').length} 份待审阅 · ${courses[indexOf(id)]!.tasks.length} 个任务 · ${cohort.students.length} 名学生`}
+          summaryOf={id => `${cohort?.submissions.filter(item => item.courseId === id && item.state === 'pending').length ?? '—'} 份待审阅 · ${courses[indexOf(id)]!.tasks.length} 个任务 · ${cohort?.courseSizes[id] ?? '—'} 名学生`}
           actionOf={() => '进入课程'} onOpen={id => onCourse(id)} />}
     </section>
   </div>
 }
 
-function CourseWorkspace({ course, courses, cohort, agentSubject, readOnly, onPublished, selection, onOpenModelSettings, initialTab, initialTaskId, onBack, onSwitch }: {
+function CourseWorkspace({ course, courses, cohort, cohortReady, agentSubject, readOnly, onPublished, selection, onOpenModelSettings, initialTab, initialTaskId, onBack, onSwitch }: {
   agentSubject?: SessionSubject; readOnly?: boolean
   onPublished: (task: TeacherTask) => void
-  course: TeacherCourse; courses: TeacherCourse[]; cohort: ReturnType<typeof teacherCohort>; selection: ModelSelectionController; onOpenModelSettings: () => void
+  course: TeacherCourse; courses: TeacherCourse[]; cohort: ReturnType<typeof teacherCohort>; cohortReady: boolean; selection: ModelSelectionController; onOpenModelSettings: () => void
   initialTab: TeacherTab; initialTaskId?: string | null
   onBack: () => void
   onSwitch: (id: string, tab: TeacherTab) => void
@@ -678,7 +701,9 @@ function CourseWorkspace({ course, courses, cohort, agentSubject, readOnly, onPu
   }, [tab, course.courseId])
   const [taskScope, setTaskScope] = useState<string | null>(initialTaskId ?? null)
   const [designOpenId, setDesignOpenId] = useState<string | null>(initialTab === 'design' ? initialTaskId ?? null : null)
-  const [submissions, setSubmissions] = useState<TeacherSubmission[]>(() => cohort.submissions.filter(item => item.courseId === course.courseId))
+  const [previewReviews, setPreviewReviews] = useState<Record<string, TeacherSubmission>>({})
+  const submissions = useMemo(() => cohort.submissions.filter(item => item.courseId === course.courseId)
+    .map(item => previewReviews[item.submissionId] ?? item), [cohort.submissions, course.courseId, previewReviews])
   const [libraryRevision, setLibraryRevision] = useState(0)
   const [designVisited, setDesignVisited] = useState(initialTab === 'design')
   useEffect(() => { if (tab === 'design') setDesignVisited(true) }, [tab])
@@ -786,7 +811,7 @@ function CourseWorkspace({ course, courses, cohort, agentSubject, readOnly, onPu
       <div className="t-task-focus-main">
         <span>当前任务</span>
         <strong>{scopedTask.title}</strong>
-        <small>{scopedCount} 份提交</small>
+        <small>{cohortReady ? scopedCount : '—'} 份提交</small>
       </div>
       <button type="button" className="t-task-focus-clear" onClick={() => setTaskScope(null)}>查看全部任务</button>
     </div>}
@@ -796,8 +821,10 @@ function CourseWorkspace({ course, courses, cohort, agentSubject, readOnly, onPu
         onSeedApplied={() => setAgentSeed(null)} scrollMemory={agentScroll} />
         : <p role="alert" className="t-loading">无法确认当前学校账号，请重新连接学校。</p>}
     </div>}
-    {tab === 'review' && <div id="t-panel-review" role="tabpanel" aria-labelledby="t-tab-review"><ReviewPane key={scopedTask?.taskId ?? 'all'} course={course} submissions={submissions} taskId={scopedTask?.taskId ?? null}
-      onChange={next => setSubmissions(current => current.map(item => item.submissionId === next.submissionId ? next : item))} /></div>}
+    {tab === 'review' && <div id="t-panel-review" role="tabpanel" aria-labelledby="t-tab-review">{cohortReady
+      ? <ReviewPane key={scopedTask?.taskId ?? 'all'} course={course} submissions={submissions} taskId={scopedTask?.taskId ?? null}
+        onChange={next => setPreviewReviews(current => ({ ...current, [next.submissionId]: next }))} />
+      : <span role="status" aria-label="等待课程提交记录" />}</div>}
     {(tab === 'design' || designVisited) && <div hidden={tab !== 'design'} id="t-panel-design" role="tabpanel" aria-labelledby="t-tab-design">
       {agentSubject ? <TaskDesignPane course={course} subject={agentSubject} readOnly={readOnly} openId={designOpenId} onOpen={setDesignOpenId}
         onSaved={() => setLibraryRevision(n => n + 1)} onPublished={onPublished} onDiscuss={seed => { setAgentSeed(seed); setTab('agent') }} />
@@ -903,9 +930,11 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
   const reviewEntry = selected?.history.find(item => item.version === reviewVersion)
   const reviewNote = reviewEntry?.note ?? selected?.note ?? ''
   const reviewAt = reviewEntry?.submittedAt ?? selected?.submittedAt ?? ''
-  const selectedKinds = selected ? artifactKinds(selected.artifacts) : []
+  const artifacts = reviewEntry?.artifacts ?? selected?.artifacts ?? []
+  const selectedKinds = artifactKinds(artifacts)
   const selectedClock = clockHands(reviewAt)
-  const segmentedProgress = !!selected && selected.progress.total > 0 && selected.progress.total <= 8
+  const progress = selected?.progress
+  const segmentedProgress = !!progress && progress.total > 0 && progress.total <= 8
   const feedback = selected ? drafts[selected.submissionId] ?? selected.feedback : ''
   const draftChanged = !!selected && !!feedback.trim() && feedback !== selected.feedback
   const noteQuoted = !!reviewNote.trim() && feedback.includes(studentNoteQuote(reviewNote))
@@ -1276,22 +1305,22 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
           <div className="t-fact">
             <span className="t-fact-label">目标进度</span>
             <span className="t-fact-icon t-fact-icon--progress" aria-hidden="true"><Icon name="target" size={18} /></span>
-            <span className="t-fact-value">{selected.progress.done}<span className="t-fact-sub"> / {selected.progress.total}</span></span>
-            <span className="t-fact-bar">
+            <span className="t-fact-value">{progress ? <>{progress.done}<span className="t-fact-sub"> / {progress.total}</span></> : '—'}</span>
+            {progress && <span className="t-fact-bar">
               <span className={'t-fact-track' + (segmentedProgress ? ' is-segmented' : '')} role="progressbar" aria-label="目标进度" aria-valuemin={0}
-                aria-valuemax={selected.progress.total} aria-valuenow={selected.progress.done}>
+                aria-valuemax={progress.total} aria-valuenow={progress.done}>
                 {segmentedProgress
-                  ? Array.from({ length: selected.progress.total }, (_, index) => (
-                    <span key={index} className={'t-fact-seg' + (index < selected.progress.done ? ' is-on' : '')} aria-hidden="true" />
+                  ? Array.from({ length: progress.total }, (_, index) => (
+                    <span key={index} className={'t-fact-seg' + (index < progress.done ? ' is-on' : '')} aria-hidden="true" />
                   ))
                   : <span className="t-fact-fill" style={{
-                    width: `${selected.progress.total ? Math.round((selected.progress.done / selected.progress.total) * 100) : 0}%`,
+                    width: `${progress.total ? Math.round((progress.done / progress.total) * 100) : 0}%`,
                   }} />}
               </span>
-            </span>
+            </span>}
           </div>
-          <button type="button" className="t-fact t-fact-action" disabled={!selected.artifacts.length}
-            aria-label={`查看提交附件，共 ${selected.artifacts.length} 个${selected.artifacts.length ? `：${artifactKindText(selected.artifacts)}` : ''}`}
+          <button type="button" className="t-fact t-fact-action" disabled={!artifacts.length}
+            aria-label={`查看提交附件，共 ${artifacts.length} 个${artifacts.length ? `：${artifactKindText(artifacts)}` : ''}`}
             onClick={() => {
               const section = document.getElementById('t-submission-files-section')
               if (!section) return
@@ -1301,8 +1330,8 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
             }}>
             <span className="t-fact-label">附件</span>
             <span className="t-fact-icon t-fact-icon--files" aria-hidden="true"><Icon name="submission-paperclip" size={18} /></span>
-            <span className="t-fact-value">{selected.artifacts.length}<span className="t-fact-sub"> 个</span>
-              {selected.artifacts.length > 0 && <span className="t-fact-jump" aria-hidden="true"><Icon name="alt-arrow-down" size={13} /></span>}
+            <span className="t-fact-value">{artifacts.length}<span className="t-fact-sub"> 个</span>
+              {artifacts.length > 0 && <span className="t-fact-jump" aria-hidden="true"><Icon name="alt-arrow-down" size={13} /></span>}
             </span>
             <span className="t-fact-note t-fact-types">
               {selectedKinds.length ? <>
@@ -1321,11 +1350,11 @@ function ReviewPane({ course, submissions, taskId, onChange }: {
           timeline={noteTimeline} currentVersion={reviewVersion} quoted={noteQuoted} feedbackLocked={sendLocked}
           onQuote={quoteNoteIntoFeedback} />
         <section className="t-detail-section" id="t-submission-files-section" aria-labelledby="t-submission-files" tabIndex={-1}>
-          <h3 id="t-submission-files"><Icon name="submission-paperclip" size={16} />提交附件<span>{selected.artifacts.length}</span></h3>
-          {selected.artifacts.length ? <ul className={'t-artifacts' + (selected.artifacts.length > 1 ? ' is-paired' : '')}>
-            {selected.artifacts.map(artifact => <li key={artifact.name}>
+          <h3 id="t-submission-files"><Icon name="submission-paperclip" size={16} />提交附件<span>{artifacts.length}</span></h3>
+          {artifacts.length ? <ul className={'t-artifacts' + (artifacts.length > 1 ? ' is-paired' : '')}>
+            {artifacts.map(artifact => <li key={artifact.name}>
               <span className="t-artifact-icon"><Icon name={artifactIconName(artifact.kind)} size={18} /></span>
-              <span className="t-artifact-copy"><strong>{artifact.name}</strong><small>{artifact.kind} · {artifact.size}</small></span>
+              <span className="t-artifact-copy"><strong>{artifact.name}</strong><small>{artifact.kind}{artifact.size && ` · ${artifact.size}`}</small></span>
             </li>)}
           </ul> : <p className="t-detail-empty-copy">本次提交没有附件。</p>}
         </section>

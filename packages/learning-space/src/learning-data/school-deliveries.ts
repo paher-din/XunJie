@@ -214,7 +214,25 @@ export function createSchoolDeliveries(storage: OwnedStorage, options: {
       ORDER BY s.body->>'receivedAt' DESC,s.submission_id`, [identity.environmentId, identity.spaceId, courseId, taskId]);
     return rows.map(row => schoolSubmissionReceiptSchema.parse(row.receipt));
   }
-  return { acquire, acquisitionReceipt, submit, receipt, list, read, teacherTaskReceipts };
+  /** The course authority supplies this teacher's current roster and visible release IDs. */
+  async function courseReviewReceipts(identity: SpaceIdentity, courseId: string, releaseIds: string[], studentIds: string[]) {
+    if (!releaseIds.length || !studentIds.length) return [];
+    const { rows } = await storage.read(`SELECT s.submission_id AS "submissionId", a.principal_id AS "studentId",
+      s.body->'course'->>'taskId' AS "taskId", s.body->'course'->>'releaseId' AS "releaseId", s.body->>'receivedAt' AS "receivedAt",
+      (SELECT COALESCE(jsonb_agg(jsonb_build_object('name', w->>'name', 'kind', w->>'mediaType', 'bytes',
+        CASE WHEN w->>'encoding'='base64' THEN (length(w->>'value') * 3 / 4) - (length(w->>'value') - length(rtrim(w->>'value','=')))
+        ELSE octet_length(w->>'value') END)), '[]') FROM jsonb_array_elements(s.body->'works') w)
+      || (SELECT COALESCE(jsonb_agg(jsonb_build_object('name', f->'payload'->>'title', 'kind', '学习作品', 'bytes', NULL)), '[]')
+          FROM jsonb_array_elements(s.body->'artifacts') f)
+      || (SELECT COALESCE(jsonb_agg(jsonb_build_object('name', e->>'executionRef', 'kind', e->>'mediaType', 'bytes', octet_length(e->>'text'))), '[]')
+          FROM jsonb_array_elements(s.body->'evidence') e) AS files
+      FROM school_submissions s JOIN activities a ON a.id=s.activity_id
+      WHERE a.space_environment_id=$1 AND a.space_id=$2 AND s.body->'course'->>'courseId'=$3
+        AND s.body->'course'->>'releaseId'=ANY($4::text[]) AND a.principal_id=ANY($5::uuid[])
+      ORDER BY s.body->>'receivedAt',s.submission_id`, [identity.environmentId, identity.spaceId, courseId, releaseIds, studentIds]);
+    return rows;
+  }
+  return { acquire, acquisitionReceipt, submit, receipt, list, read, teacherTaskReceipts, courseReviewReceipts };
 }
 
 /** Restore validation checks the same owner's original bytes, pins, immutable scope and request receipts. */

@@ -9,6 +9,7 @@ export const schoolAccountSchema = z.object({ accountName: z.string().min(1).max
   schoolName: z.string().min(1).max(200) }).strict();
 export type SchoolAccount = z.infer<typeof schoolAccountSchema>;
 export const memberPermissionSchema = z.literal('course.manage');
+export const memberPermissionsSchema = z.object({ canManageCourses: z.boolean() });
 export const memberPermissionInputSchema = z.object({ requestId: z.uuid(), principalId: z.uuid(),
   permission: memberPermissionSchema, enabled: z.boolean() }).strict();
 export type MemberPermission = z.infer<typeof memberPermissionSchema>;

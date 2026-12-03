@@ -1,4 +1,4 @@
-import { teacherDesignCommandSchema, teacherDesignProposalSchema, type TeacherAttachment } from '@xunjie/contracts/teacher-agent';
+import { courseReviewSummarySchema, teacherDesignCommandSchema, teacherDesignProposalSchema, type TeacherAttachment } from '@xunjie/contracts/teacher-agent';
 import { courseCatalogSchema } from '@xunjie/contracts/courses';
 import { createSkillDescriptionTranslator } from '@xunjie/model-gateway/skill-description';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -679,6 +679,14 @@ export async function createProductLearningApplication(context: {
         await verifyTeacherAttachment(session, attachment);
       };
       if (!isBoundTeacher(identity)) {
+        if (command.action === 'courseReview') {
+          if (!learning) throw new StorageError('unavailable');
+          const [catalog, students] = await Promise.all([courses.listTeacherCourses(identity), courses.teacherPublications.roster(identity, courseId)]);
+          const course = courseCatalogSchema.parse(catalog).courses.find(item => item.courseId === courseId);
+          const releaseIds = course?.tasks.flatMap(task => task.releases.map(release => release.releaseId)) ?? [];
+          const receipts = await learning.schoolDeliveries.courseReviewReceipts(identity, courseId, releaseIds, students.map(s => s.principalId));
+          return courseReviewSummarySchema.parse({ students, receipts });
+        }
         if (command.action === 'submissionReceipts') {
           if (!learning) throw new StorageError('unavailable');
           const release = await courses.teacherPublished(identity, courseId, async () => {}).release(command.releaseId);

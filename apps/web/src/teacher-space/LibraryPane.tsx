@@ -283,7 +283,7 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
         </Dialog.Root>
       </div>
     </div>
-    {!catalog && !error && <p className="t-library-notice" role="status">正在读取课程资料…</p>}
+    {!catalog && !error && <span role="status" aria-label="正在读取课程资料" />}
     {(error || !!failed?.length) && <div className="t-library-error" role="alert">
       <p>{error || `暂时无法读取以下任务的资料：${failed?.map(task => task.title).join('、')}。`}</p>
       <Button variant="outline" onClick={refresh}>重试</Button>

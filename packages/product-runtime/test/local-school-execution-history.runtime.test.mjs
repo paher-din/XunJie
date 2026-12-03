@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -67,12 +68,12 @@ test('local study API merges original execution owners with read-only school his
     const activity = (await schoolApi('course-activities', { requestId: randomUUID(), releaseId }, member)).value;
     const scope = { environmentId: actor.environmentId, spaceId: actor.spaceId, principalId: actor.principalId, activityId: activity.activityId };
     const manifest = definition.manifest;
-    function input(id) {
+    function input(id, parameters = {}) {
       const action = executionActionSchema.parse({ protocolVersion: 2, kind: 'execution', requestId: fixedId(id), scope,
         receiver: { receiverId: 'browser-execution', location: 'local', kind: 'execution' }, execution: {
           instance: { instanceId: activity.activityId + ':table', key: component.key, componentId: manifest.componentId,
             componentVersion: manifest.version, definitionDigest: definition.digest, hostApiVersion: 1, stateVersion: manifest.stateVersion },
-          operation: { operationId: 'aggregate', effect: 'execute' }, parameters: {},
+          operation: { operationId: 'aggregate', effect: 'execute' }, parameters,
           basis: { works: [], state: null, expected: { stateContentId: null },
             resources: [{ kind: 'entry', ...manifest.entry }, { kind: 'algorithm', ...manifest.algorithm.resource }] },
           limits: { timeMs: 5000, memoryPages: 256, inputBytes: 1048576, outputBytes: 65536, concurrentJobs: 1, queuedJobs: 4 },
@@ -189,8 +190,25 @@ test('local study API merges original execution owners with read-only school his
     assert.deepEqual((await executionStorage.read('SELECT * FROM execution_commands ORDER BY request_id')).rows, originalRows);
     assert.deepEqual(await executionStorage.pendingIntents(), []);
     assert.deepEqual((await deviceApi(`${base}/${archived[0].action.requestId}`, undefined, connected)).value, archivedQuery);
-    const next = input(70), newQuery = (await deviceApi(base, next, connected)).value;
-    await deviceApi(`${base}/${next.action.requestId}/report`, { ...newQuery, state: 'succeeded', confirmedSeq: 2 }, connected);
+    // Some archived inputs predate validated aggregate parameters. They must not starve a valid new result.
+    const next = input(70, { groupColumn: '组', valueColumn: '值', aggregate: 'mean' });
+    const newQuery = (await deviceApi(base, next, connected)).value;
+    const nextPath = `${base}/${next.action.requestId}`, nextContent = randomUUID();
+    const withOutput = (await deviceApi(nextPath + '/result', { contentId: nextContent, text, name: 'next.csv',
+      mediaType: 'text/csv', output, sha256: sha(text), byteLength: Buffer.byteLength(text) }, connected)).value;
+    assert.equal(withOutput.executionRef, newQuery.executionRef);
+    await deviceApi(nextPath + '/report', { ...withOutput, state: 'succeeded', confirmedSeq: 2 }, connected);
+    let visibility;
+    const deadline = Date.now() + 30000;
+    do {
+      visibility = (await deviceApi(nextPath + '/visibility', undefined, connected)).value;
+      if (visibility?.state === 'succeeded') break;
+      await delay(200);
+    } while (Date.now() < deadline);
+    assert.equal(visibility?.state, 'succeeded', 'the learning owner should receive the independently published result');
+    assert.equal(visibility.reveal, true);
+    assert.deepEqual((await deviceApi(nextPath + '/displayed', { contentId: nextContent }, connected)).value, { recorded: true });
+    assert.equal((await deviceApi(nextPath + '/visibility', undefined, connected)).value.previouslyShown, true);
     await deviceApi(`${base}/${archived[0].action.requestId}`, undefined,
       { ...connected, 'x-xj-expected-subject': [actor.environmentId, actor.spaceId, randomUUID()].join('.') }, 403);
     const localData = await ledger(deviceRoot, deviceState, 'learning-data', learningMigrations);
@@ -211,6 +229,6 @@ test('local study API merges original execution owners with read-only school his
   } finally {
     await Promise.allSettled(handles.map(storage => storage.close()));
     await Promise.allSettled([device.stop(), school.stop()]);
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

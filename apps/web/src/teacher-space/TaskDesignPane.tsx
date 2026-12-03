@@ -239,7 +239,7 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
         <button type="button" className="t-project-hit" disabled={!entry.release && !!readOnly}
           aria-label={`${entry.kind === 'draft' ? '继续设计' : '打开任务'}：${entry.title}`} onClick={() => openDesign(entry.id)} />
       </article>)}
-      {showListSkeleton && Array.from({ length: Math.max(1, 2 - visible.length) },
+      {showListSkeleton && Array.from({ length: Math.max(0, 2 - visible.length) },
         (_, index) => <TaskListSkeletonCard key={'skeleton-' + index} />)}
     </div>}
     {drafts !== null && !visible.length && <div className="t-projects-empty">

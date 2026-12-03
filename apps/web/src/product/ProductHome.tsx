@@ -98,8 +98,9 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
       continueSlot={recent ? <ContinueTaskCard tag="继续学习" title={(projectTitles[recent.activityId] || activityTitle(recent))}
         description={recent.goal && recent.goal !== (projectTitles[recent.activityId] || activityTitle(recent)) ? recent.goal : undefined}
         meta="最近创建的进行中活动" metaClassName="db-side" action="继续学习"
-        onOpen={() => onOpenActivity(recent.activityId, sourceKey!)} /> : <div className="product-home-continue-empty">
-          <p>{currentActivities === null ? '学习活动尚未加载' : '从一个问题开始学习'}</p>
+        onOpen={() => onOpenActivity(recent.activityId, sourceKey!)} /> : currentActivities === null
+        ? <HomeStatus kind="loading" message="最近的学习活动" /> : <div className="product-home-continue-empty">
+          <p>从一个问题开始学习</p>
           <button type="button" className="outline" disabled={busy} onClick={onStartConversation}>开始对话</button>
         </div>} />
     <HomeCourseRegion selected={!!selectedCourseId} regionRef={navigation.regionRef}>
