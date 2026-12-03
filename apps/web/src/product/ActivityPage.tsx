@@ -424,7 +424,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     }} />
   const title = activity.course?.taskTitle || project.project?.content.title || activity.goal || activity.question || '资料学习'
   const shelvedEntries = artifacts.entries.filter(entry => entry.artifact.shelved)
-  const artifactShelf = shelvedEntries.length > 0 && <div className="teaching-artifact-shelf" aria-label="收纳的学习页面">
+  const artifactShelf = shelvedEntries.length > 0 && <div className="teaching-artifact-shelf" role="region" aria-label="收纳的学习页面">
     {shelvedEntries.map(entry => <button key={entry.artifact.artifactId} type="button" className="ws-btn ghost"
       disabled={!entry.revision} onClick={() => void openArtifact(entry.artifact.artifactId)
         .catch(() => toast.error('当前输入尚未保护，请保留页面后继续。'))}>{entry.artifact.title}</button>)}
@@ -484,25 +484,23 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     <div className="ws-body">
       <div className="product-task-details-shell" data-open={detailsOpen ? 'true' : 'false'}>
         <aside id="activity-details" className="product-task-details" aria-label={detailsLabel}
+          data-collapsible={!courseWorkspace && detailsOpen ? 'true' : undefined}
           aria-hidden={detailsOpen ? undefined : true} inert={detailsOpen ? undefined : true}>
-          <div className="product-task-details-bar">
-            <span className="product-task-details-label">{detailsLabel}</span>
-            {!courseWorkspace && detailsOpen && (
-              <button
-                ref={detailsCollapse}
-                type="button"
-                className="product-task-details-collapse"
-                aria-label={`收起${detailsLabel}`}
-                data-tip={`收起${detailsLabel}`}
-                onClick={() => {
-                  returnDetailsFocus.current = true
-                  setDetailsOpen(false)
-                }}
-              >
-                <Icon name="panel-left-close" size={16} variant="linear" tone="neutral" />
-              </button>
-            )}
-          </div>
+          {!courseWorkspace && detailsOpen && (
+            <button
+              ref={detailsCollapse}
+              type="button"
+              className="product-task-details-collapse"
+              aria-label={`收起${detailsLabel}`}
+              data-tip={`收起${detailsLabel}`}
+              onClick={() => {
+                returnDetailsFocus.current = true
+                setDetailsOpen(false)
+              }}
+            >
+              <Icon name="panel-left-close" size={16} variant="linear" tone="neutral" />
+            </button>
+          )}
           <div className="product-task-details-body">
             {detailsContent}
           </div>

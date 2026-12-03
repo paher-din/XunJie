@@ -477,7 +477,8 @@
 @media (max-width: 920px) {
   .ws-intro-card.ws-task-dialog {
     width: calc(100vw - 40px);
-    height: calc(100dvh - 48px);
+    height: min(900px, calc(100dvh - 48px));
+    max-height: calc(100dvh - 48px);
   }
   .ws-task-dialog-heading { padding: 16px 24px 18px; }
   .ws-task-dialog-body.has-aside { grid-template-columns: minmax(0, 1fr) 300px; }
@@ -500,7 +501,8 @@
 @media (max-width: 760px) {
   .ws-intro-card.ws-task-dialog {
     width: calc(100vw - 24px);
-    height: calc(100dvh - 24px);
+    height: min(900px, calc(100dvh - 24px));
+    max-height: calc(100dvh - 24px);
     border-radius: 16px;
   }
   .ws-task-dialog-body.has-aside { grid-template-columns: minmax(0, 1fr); }

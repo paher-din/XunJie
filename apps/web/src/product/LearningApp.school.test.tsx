@@ -88,6 +88,7 @@ beforeEach(() => {
   profile = 'local'; connected = false; failStart = false; failRefresh = false; failRevoke = false; connectionRequest = ''; completeCalls = 0; starts = []; revoked = []; waitForRevoke = null; activityAvailable = false
   failLogin = false; failApproval = false; failApprovalForbidden = false; failApprovalExpired = false; authorizationStatus = 'pending'; failAuthorizationStatus = false; approvals = []
   localStorage.clear(); sessionStorage.clear()
+  localStorage.setItem('xj.first-run.v1', JSON.stringify({ version: 1, status: 'complete', role: 'student', mode: 'local', updatedAt: Date.now() }))
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit = {}) => {
     const route = url.replace('/api/learning/', '')

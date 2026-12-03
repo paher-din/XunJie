@@ -318,7 +318,7 @@ function TaskIntroDialog({ name, badge, notice, meta, actions, children, goal, p
     ? Math.floor(progressSegments) : 0
   const filled = percent == null ? 0 : Math.min(segments, Math.max(0, Math.round(percent / 100 * segments)))
   const heading = <h2 ref={title} tabIndex={-1}>{name}</h2>
-  const exitButton = <button type="button" className="ws-task-dialog-exit" aria-label="关闭任务预览" title="关闭任务预览"
+  const exitButton = <button type="button" className="ws-task-dialog-exit" aria-label="退出任务预览" title="退出任务预览"
     disabled={locked} onClick={requestClose}>
     <Icon name="logout-2" size={18} />
   </button>

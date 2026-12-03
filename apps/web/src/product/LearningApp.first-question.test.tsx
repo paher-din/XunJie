@@ -59,6 +59,7 @@ beforeEach(() => {
   vi.stubGlobal('Image', class { src = ''; decode() { return Promise.resolve() } })
   HTMLElement.prototype.scrollTo = vi.fn(); HTMLElement.prototype.scrollIntoView = vi.fn()
   localStorage.clear(); sessionStorage.clear(); history.replaceState(null, '', '/?view=agent&space=personal')
+  localStorage.setItem('xj.first-run.v1', JSON.stringify({ version: 1, status: 'complete', role: 'student', mode: 'local', updatedAt: Date.now() }))
   sessions = new Map(); conversations = new Map(); receipts = new Map(); writes = []; loss = false; activityReads = 0; workspaces = []
   vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit = {}) => {
     const path = url.replace('/api/learning/', ''), body = options.body ? JSON.parse(String(options.body)) : undefined

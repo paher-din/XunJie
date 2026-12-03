@@ -103,6 +103,36 @@ h3 {
 .shell.collapsed {
   grid-template-columns: 0 minmax(0, 1fr);
 }
+/* Immersive 切换：外壳先到位，纸面层从旧主卡 FLIP 到新主卡；此处只停 grid/margin 过渡。 */
+.shell[data-shell-morph] {
+  transition: none;
+}
+.shell[data-shell-morph] .main {
+  transition: none;
+}
+.shell[data-shell-morph] .sidebar {
+  transition: opacity 240ms var(--ease-s), transform 240ms var(--ease-s);
+}
+.shell[data-shell-morph] .main > * {
+  animation: shell-content-in 150ms var(--ease-s) 160ms both;
+}
+.shell-morph-paper {
+  position: fixed;
+  z-index: 60;
+  display: none;
+  pointer-events: none;
+  background: var(--paper);
+  transform-origin: 0 0;
+  will-change: transform, clip-path, opacity;
+}
+@keyframes shell-content-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell[data-shell-morph] .main > * { animation: none; }
+  .shell-morph-paper { display: none !important; }
+}
 .sidebar {
   position: sticky;
   top: 0;
@@ -3038,6 +3068,29 @@ h3 {
      中文与正常英文排版不受影响。代码块反过来（见 .turn-body .md-pre pre）。 */
   overflow-wrap: break-word;
 }
+.chat-message.user {
+  text-align: right;
+  /* 用户消息的显形由发送接力层负责，不再叠一次 .chat-message 的 enter 淡入；
+     否则落位那一帧会留下半透明的旧合成层。 */
+  animation: none;
+}
+.chat-message.user > .bubble { display: inline-block; width: fit-content; }
+
+.chat-message.agent {
+  line-height: 1.9;
+  color: var(--ink-soft);
+  font-size: 15px;
+  white-space: pre-wrap;
+}
+.agentmark {
+  font-size: 12px;
+  letter-spacing: 0px;
+  color: var(--faint);
+  margin-bottom: 12px;
+}
+.chat-message.is-send-flight { visibility:hidden; animation:none; }
+/* 目标消息在接力期间隐藏时，操作行不需要先跑一遍入场；否则落位那一拍只剩它还在渐显。 */
+.chat-message.is-send-flight .turn-actions { animation:none; }
 /* 滚到最底时，最后一条消息到输入框的留白收三分之一（26 下边距 + 30 滚动区下内距 + 6 输入区上内距
    → 6 + 30 + 6）。只动尾条的下外边距，消息之间的 26 节奏不变；滚动区下内距保留，底缘渐隐的
    落点跟着不变。 */
@@ -3047,6 +3100,11 @@ h3 {
    占好位置。图片不显示文件名和类型，发送后不再把气泡或下一条消息推走。 */
 .chat-user-attachments { display:flex; flex-direction:column; align-items:flex-end; gap:8px; max-width:100%; margin:0 0 8px auto; text-align:left; }
 .chat-user-image-grid { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; width:min(520px,100%); }
+.chat-attachment-card { display:flex; box-sizing:border-box; align-items:center; width:auto; max-width:100%; min-height:72px; gap:14px; padding:14px 18px 14px 14px; border:1px solid var(--line); border-radius:12px; background:var(--raised); color:var(--ink); box-shadow:var(--panel-shadow); }
+.chat-attachment-media { display:grid; flex:none; width:40px; height:40px; place-items:center; }
+.chat-attachment-copy { display:flex; flex-direction:column; min-width:0; gap:1px; }
+.chat-attachment-name { display:block; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:15px; font-weight:500; line-height:1.35; }
+.chat-attachment-type { flex:none; overflow:hidden; color:var(--muted); font-size:12px; line-height:1.4; white-space:nowrap; letter-spacing:.02em; }
 .chat-user-file-list { display:grid; gap:8px; width:max-content; max-width:min(520px,100%); }
 .chat-image-card { display:grid; box-sizing:border-box; flex:none; width:120px; height:120px; place-items:center; overflow:hidden; border:1px solid var(--line); border-radius:12px; background:var(--raised); color:var(--faint); box-shadow:var(--panel-shadow); text-decoration:none; }
 .chat-image-card img { display:block; width:100%; height:100%; object-fit:cover; }
@@ -3070,52 +3128,6 @@ h3 {
 .send-flight-file-tile { pointer-events:none; }
 .send-flight-file-card { pointer-events:none; }
 .send-flight-file-tile .pt-dismiss { display:none; }
-.chat-message.is-send-flight { visibility:hidden; animation:none; }
-/* 目标消息在接力期间隐藏时，操作行不需要先跑一遍入场；否则落位那一拍只剩它还在渐显。 */
-.chat-message.is-send-flight .turn-actions { animation:none; }
-.chat-image-card:not(.unavailable):hover { border-color:var(--line-strong); }
-.chat-image-card:not(.unavailable):focus-visible { outline:2px solid var(--focus-ring); outline-offset:2px; }
-.chat-attachment-card { display:flex; box-sizing:border-box; align-items:center; width:auto; max-width:100%; min-height:72px; gap:14px; padding:14px 18px 14px 14px; border:1px solid var(--line); border-radius:12px; background:var(--raised); color:var(--ink); box-shadow:var(--panel-shadow); }
-.chat-attachment-media { display:grid; flex:none; width:40px; height:40px; place-items:center; }
-.chat-attachment-copy { display:flex; flex-direction:column; min-width:0; gap:1px; }
-.chat-attachment-name { display:block; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:15px; font-weight:500; line-height:1.35; }
-.chat-attachment-type { flex:none; overflow:hidden; color:var(--muted); font-size:12px; line-height:1.4; white-space:nowrap; letter-spacing:.02em; }
-.chat-message.user {
-  /* 用户消息由发送接力落位；真实节点出现时不能再叠加入场位移，否则落点会二次上跳。 */
-  animation: none;
-  text-align: right;
-}
-.chat-message.user > .bubble { display: inline-block; width: fit-content; }
-.bubble {
-  display: inline-block;
-  max-width: 85%;
-  text-align: left;
-  white-space: pre-wrap;
-  padding: 12px 18px;
-  background: var(--chip-bg);
-  color: var(--ink);
-  border-radius: 12px 12px 4px 12px;
-}
-.chat-message.agent {
-  line-height: 1.9;
-  color: var(--ink-soft);
-  font-size: 15px;
-  white-space: pre-wrap;
-}
-/* 「思考与执行」是上一轮的过程记录，紧贴它回答的那段回复，不沿用消息之间的 26px 留白。
-   两种排布都收：跨消息容器（带用户消息的常规轮）与同容器续写（无用户消息的轮次）；
-   容器与消息自身的上边距一起降到 10px，与导轨行的 10px 底距折叠后就是 10px 间距。
-   用 [data-message-id] 而不是 .message-history：后者只标在首屏历史消息上，新消息没有这个类。 */
-.session-conversation > [data-message-id]:has(> .agent-trace) + [data-message-id],
-.session-conversation > [data-message-id]:has(> .agent-trace) + [data-message-id] > .chat-message,
-.session-conversation > [data-message-id]:has(> .agent-trace) > .chat-message.agent { margin-top: 10px; }
-.agentmark {
-  font-size: 12px;
-  letter-spacing: 0px;
-  color: var(--faint);
-  margin-bottom: 12px;
-}
-
 /* ---------- 消息导航导轨（2026-10-11 定稿，对照 beUI Message Scroller，落在对话流左侧） ----------
    一条消息一枚刻度：静止时全部短、右缘齐平，仅当前条用黑色标出读到哪；
    指针悬停 / 聚焦才展开：指针下满长、邻条按 0.68 / 0.44 / 0.25 逐级收短，并出预览卡，
@@ -5675,12 +5687,11 @@ h3 {
   flex-direction: column;
   padding-left: 60px;
 }
-.ws-tooltab {
+.ws-pane .ui-tab-button[draggable='true'] {
   cursor: grab;
   user-select: none;
-  color: var(--muted);
 }
-.ws-tooltab:active {
+.ws-pane .ui-tab-button[draggable='true']:active {
   cursor: grabbing;
 }
 /* 拖拽中的放置区：四缘分屏 + 中央并入 */
@@ -9410,18 +9421,6 @@ button.st-check.checked:hover {
   padding: 48px 20px;
   color: var(--muted);
   font-size: 13.5px;
-}
-.ws-tooltab .ws-tabx {
-  margin-left: 5px;
-  color: var(--faint);
-  font-size: 12px;
-  line-height: 1;
-  padding: 1px 2px;
-  border-radius: 4px;
-}
-.ws-tooltab .ws-tabx:hover {
-  color: var(--ink);
-  background: var(--hover-bg);
 }
 /* 胶囊收纳的生成卡行：静态快照封面 + 「已暂停」 */
 .ws-popstash .ws-gcover {

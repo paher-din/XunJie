@@ -1603,6 +1603,8 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     (taskActivity && taskActivity.course?.releaseId !== preview.releaseId)
     || schoolNotifications.inbox.notices.some(notice => notice.releaseId === preview.releaseId && notice.kind === 'updated'))
   const openedObjectives = opened && (recordedProgress?.activity === opened ? recordedProgress.completed : opened.completedObjectives)
+  const openedTaskUpdated = !!opened?.course && schoolNotifications.inbox.notices.some(notice =>
+    notice.courseId === opened.course!.courseId && notice.taskId === opened.course!.taskId && notice.kind === 'updated')
   const changePage = (page: 'home' | 'inbox' | 'agent', options?: { experiment?: ExperimentReference; question?: string }) => void action(async generation => {
     const startedSearch = currentSearch.current
     await protectActivity()
@@ -1841,10 +1843,14 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
           {opened.course ? <>
             <header className="product-task-details-heading">
               <h2>{opened.course.taskTitle}</h2>
-              <p className="detail">{opened.course.courseName}</p>
-              {opened.course.deadlineAt && <p className="detail">截止 {formatDeadline(opened.course.deadlineAt)}</p>}
-              {schoolNotifications.inbox.notices.some(notice => notice.courseId === opened.course!.courseId && notice.taskId === opened.course!.taskId
-                && notice.kind === 'updated') && <p className="course-update-label">任务已更新</p>}
+              <p className="product-task-details-course">{opened.course.courseName}</p>
+              {(opened.course.deadlineAt || openedTaskUpdated) && <div className="product-task-details-meta">
+                {opened.course.deadlineAt && <span className="product-task-details-deadline">
+                  <Icon name="clock-circle" size={13} variant="linear" tone="neutral" />
+                  截止 {formatDeadline(opened.course.deadlineAt)}
+                </span>}
+                {openedTaskUpdated && <span className="course-update-label">任务已更新</span>}
+              </div>}
             </header>
             <CourseInstructions content={opened.course} busy={busy}
               objectiveProgress={opened.purpose ? undefined : {

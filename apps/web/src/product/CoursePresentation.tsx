@@ -46,24 +46,40 @@ export function CourseInstructions({ content, busy, requirementsContent, objecti
 }) {
   const checklist = courseChecklist(content)
   const modern = content.taskContent !== undefined || content.checklist !== undefined
+  const completed = objectiveProgress
+    ? new Set(objectiveProgress.completed.filter(index => Number.isInteger(index) && index >= 0 && index < checklist.length))
+    : null
   return <div className="course-content-main">
     {content.taskContent !== undefined && <section className="course-content-section"><h3>学习内容</h3>
       <p className="preserve-lines">{content.taskContent}</p>
     </section>}
-    {checklist.length > 0 && <section className="course-content-section"><h3>{modern ? '学习清单' : '学习目标'}</h3>
-      <ul className={objectiveProgress ? 'course-points course-objectives' : 'course-points'}>
-        {checklist.map((item, index) => <li key={item.itemId}>{objectiveProgress ? <label>
-          <input type="checkbox" checked={objectiveProgress.completed.includes(index)} disabled={!objectiveProgress.onChange}
-            aria-disabled={busy || undefined} onChange={event => {
-              if (!busy) objectiveProgress.onChange?.(index, event.currentTarget.checked)
-            }} />
-          <span>{item.text}</span>
-        </label> : item.text}</li>)}
-      </ul>
-    </section>}
     <section className="course-content-section"><h3>任务要求</h3>
       {requirementsContent ?? <p className="preserve-lines">{content.requirements}</p>}
     </section>
+    {checklist.length > 0 && <section className="course-content-section">
+      {completed ? <div className="course-section-head">
+        <h3>{modern ? '学习清单' : '学习目标'}</h3>
+        <span className="course-checklist-count" role="status"
+          data-complete={completed.size === checklist.length ? 'true' : undefined}>
+          <strong aria-hidden="true">{completed.size}</strong><span aria-hidden="true">/{checklist.length}</span>
+          <span className="course-sr-only">已完成 {completed.size} 项，共 {checklist.length} 项</span>
+        </span>
+      </div> : <h3>{modern ? '学习清单' : '学习目标'}</h3>}
+      {completed && <div className="course-checklist-track" aria-hidden="true">{checklist.map((item, index) =>
+        <span key={item.itemId} data-done={completed.has(index) ? 'true' : undefined} />)}</div>}
+      <ul className={objectiveProgress ? 'course-points course-objectives is-interactive' : 'course-points'}>
+        {checklist.map((item, index) => <li key={item.itemId} data-done={completed?.has(index) ? 'true' : undefined}>
+          {objectiveProgress ? <label data-disabled={!objectiveProgress.onChange ? 'true' : undefined}>
+            <input type="checkbox" checked={completed?.has(index) ?? false} disabled={!objectiveProgress.onChange}
+              aria-disabled={busy || undefined} onChange={event => {
+                if (!busy) objectiveProgress.onChange?.(index, event.currentTarget.checked)
+              }} />
+            <span className="course-check" aria-hidden="true" />
+            <span className="course-check-text">{item.text}</span>
+          </label> : item.text}
+        </li>)}
+      </ul>
+    </section>}
   </div>
 }
 

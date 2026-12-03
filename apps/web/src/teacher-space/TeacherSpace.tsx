@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { CourseTiles, HomeSectionHeading } from '@xunjie/ui/home'
 import { EmptyState } from '@xunjie/ui/empty'
-import { Button, ConfirmationDialog, SelectField } from '@xunjie/ui/foundation'
+import { Button, ConfirmationDialog, SectionTabs, SelectField, type SectionTabItem } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { LibraryPane } from './LibraryPane'
@@ -771,20 +771,6 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
       document.removeEventListener('keydown', escape)
     }
   }, [courseMenu])
-  const pagesRef = useRef<HTMLDivElement>(null)
-  const [glider, setGlider] = useState<{ left: number; width: number } | null>(null)
-  useLayoutEffect(() => {
-    const pages = pagesRef.current
-    if (!pages) return
-    const measure = () => {
-      const active = pages.querySelector<HTMLElement>('[data-tab-active]')
-      if (active) setGlider({ left: Math.round(active.offsetLeft), width: Math.round(active.offsetWidth) })
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(pages)
-    return () => observer.disconnect()
-  }, [tab, course.courseId])
   const [taskScope, setTaskScope] = useState<string | null>(initialTaskId ?? null)
   const [designOpenId, setDesignOpenId] = useState<string | null>(initialTab === 'design' ? initialTaskId ?? null : null)
   const [submissions, setSubmissions] = useState<TeacherSubmission[]>([])
@@ -826,44 +812,15 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
   const warmLibrary = () => { if (agentSubject) void warmLibraryList(agentSubject, course.courseId) }
   const scopedTask = taskScope ? course.tasks.find(item => item.taskId === taskScope) : undefined
   const scopedCount = scopedTask ? submissions.filter(item => item.taskId === scopedTask.taskId).length : 0
-  const tabIds: Record<TeacherTab, string> = { agent: 't-tab-agent', review: 't-tab-review', design: 't-tab-design', library: 't-tab-library' }
-  const tabOrder: TeacherTab[] = ['agent', 'review', 'design', 'library']
-  const onTabKey = (current: TeacherTab) => (event: { key: string; preventDefault: () => void }) => {
-    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
-    event.preventDefault()
-    const next = tabOrder[(tabOrder.indexOf(current) + (event.key === 'ArrowRight' ? 1 : tabOrder.length - 1)) % tabOrder.length]
-    setTab(next)
-    requestAnimationFrame(() => document.getElementById(tabIds[next])?.focus())
-  }
-  return <div className={'content teacher-page' + (tab === 'agent' ? ' teacher-page--agent' : '') + (tab === 'review' ? ' content--review-workspace' : '') + (tab === 'design' || tab === 'library' ? ' content--list-workspace' : '')}>
-    <header className="t-tabbar">
-      <button type="button" className="t-tabbar-back" aria-label="返回课程列表" onClick={onBack}>
-        <Icon name="alt-arrow-left" size={16} />
-      </button>
-      <div className="t-tabbar-pages" role="tablist" aria-label="课程工作区" ref={pagesRef}>
-      {glider && (
-        <span className="t-btab-glider" aria-hidden="true" style={{ width: glider.width, transform: `translateX(${glider.left}px)` }}>
-          <span className="t-btab-glider-edge" />
-          <svg className="t-btab-glider-arc is-left" viewBox="0 0 13 14" width="13" height="14" aria-hidden="true">
-            <path className="arc-fill" d="M 0 13 A 12 12 0 0 0 12 1 L 13 1 L 13 13 L 0 13 Z" />
-            <path className="arc-fill" d="M 1 13 L 13 13 L 13 14 L 1 14 Z" />
-            <path className="arc-line" d="M 12 1 A 12 12 0 0 1 0 13" />
-          </svg>
-          <svg className="t-btab-glider-arc is-right" viewBox="0 0 13 14" width="13" height="14" aria-hidden="true">
-            <path className="arc-fill" d="M 13 13 A 12 12 0 0 1 1 1 L 0 1 L 0 13 L 13 13 Z" />
-            <path className="arc-fill" d="M 0 13 L 12 13 L 12 14 L 0 14 Z" />
-            <path className="arc-line" d="M 1 1 A 12 12 0 0 0 13 13" />
-          </svg>
-        </span>
-      )}
-      <div className="t-tabbar-course" ref={menuWrap} role="presentation" data-tab-active={tab === 'agent' ? '' : undefined}>
-        <button type="button" role="tab" id="t-tab-agent" aria-selected={tab === 'agent'} aria-controls="t-panel-agent"
-          aria-label={`${course.name} · 教师 Agent`}
-          tabIndex={tab === 'agent' ? 0 : -1} className={'t-btab t-btab-course' + (tab === 'agent' ? ' on' : '')}
-          onClick={() => { setCourseMenu(false); setTab('agent') }} onKeyDown={onTabKey('agent')}>
-          <span className="t-tab-icon t-tab-icon-course" aria-hidden="true"><Icon name="course-agent" variant="linear" tone="neutral" size={16} /></span>
-          <span className="t-btab-course-name">{course.name}</span>
-        </button>
+  const activateTab = (id: string) => { setCourseMenu(false); setTab(id as TeacherTab) }
+  const tabs: SectionTabItem[] = [
+    {
+      id: 'agent', tabId: 't-tab-agent', panelId: 't-panel-agent',
+      label: course.name, title: course.name, ariaLabel: `${course.name} · 教师 Agent`,
+      icon: <Icon name="course-agent" variant="linear" tone="neutral" size={16} />,
+      iconClassName: 't-tab-icon-course', tone: 'green',
+      className: 't-tabbar-course', buttonClassName: 't-btab-course', itemRef: menuWrap,
+      accessory: <>
         <button type="button" ref={menuTrigger} className={'t-tab-toggle' + (courseMenu ? ' open' : '')}
           aria-haspopup="menu" aria-expanded={courseMenu} aria-label={`切换课程，当前${course.name}`}
           onClick={() => setCourseMenu(value => !value)}>
@@ -890,29 +847,31 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
             {item.courseId === course.courseId && <Icon name="check" size={14} />}
           </button>)}
         </div>
-      </div>
-      <button type="button" role="tab" id="t-tab-review" aria-selected={tab === 'review'} aria-controls="t-panel-review"
-        tabIndex={tab === 'review' ? 0 : -1} className={'t-btab t-btab-review' + (tab === 'review' ? ' on' : '')}
-        data-tab-active={tab === 'review' ? '' : undefined} onClick={() => setTab('review')} onKeyDown={onTabKey('review')}>
-        <span className="t-tab-icon t-tab-icon-review" aria-hidden="true"><Icon name="student-review" variant="linear" tone="neutral" size={16} /></span>
-        <span className="t-btab-label">作业审阅</span>
-      </button>
-      <button type="button" role="tab" id="t-tab-design" aria-selected={tab === 'design'} aria-controls="t-panel-design"
-        tabIndex={tab === 'design' ? 0 : -1} className={'t-btab t-btab-design' + (tab === 'design' ? ' on' : '')}
-        data-tab-active={tab === 'design' ? '' : undefined} onClick={() => setTab('design')} onKeyDown={onTabKey('design')}
-        onPointerEnter={warmDesignList} onFocus={warmDesignList}>
-        <span className="t-tab-icon t-tab-icon-design" aria-hidden="true"><Icon name="task-design" variant="linear" tone="neutral" size={16} /></span>
-        <span className="t-btab-label">任务设计</span>
-      </button>
-      <button type="button" role="tab" id="t-tab-library" aria-selected={tab === 'library'} aria-controls="t-panel-library"
-        tabIndex={tab === 'library' ? 0 : -1} className={'t-btab t-btab-library' + (tab === 'library' ? ' on' : '')}
-        data-tab-active={tab === 'library' ? '' : undefined} onClick={() => setTab('library')} onKeyDown={onTabKey('library')}
-        onPointerEnter={warmLibrary} onFocus={warmLibrary}>
-        <span className="t-tab-icon t-tab-icon-library" aria-hidden="true"><Icon name="library" variant="linear" tone="neutral" size={16} /></span>
-        <span className="t-btab-label">资料库</span>
-      </button>
-      </div>
-    </header>
+      </>,
+    },
+    {
+      id: 'review', tabId: 't-tab-review', panelId: 't-panel-review', label: '作业审阅',
+      icon: <Icon name="student-review" variant="linear" tone="neutral" size={16} />,
+      iconClassName: 't-tab-icon-review', tone: 'amber',
+    },
+    {
+      id: 'design', tabId: 't-tab-design', panelId: 't-panel-design', label: '任务设计',
+      icon: <Icon name="task-design" variant="linear" tone="neutral" size={16} />,
+      iconClassName: 't-tab-icon-design', tone: 'blue',
+      buttonProps: { onPointerEnter: warmDesignList, onFocus: warmDesignList },
+    },
+    {
+      id: 'library', tabId: 't-tab-library', panelId: 't-panel-library', label: '资料库',
+      icon: <Icon name="library" variant="linear" tone="neutral" size={16} />,
+      iconClassName: 't-tab-icon-library', tone: 'teal',
+      buttonProps: { onPointerEnter: warmLibrary, onFocus: warmLibrary },
+    },
+  ]
+  return <div className={'content teacher-page' + (tab === 'agent' ? ' teacher-page--agent' : '') + (tab === 'review' ? ' content--review-workspace' : '') + (tab === 'design' || tab === 'library' ? ' content--list-workspace' : '')}>
+    <SectionTabs as="header" className="t-tabbar" ariaLabel="课程工作区" activeId={tab} onActivate={activateTab} items={tabs}
+      leading={<button type="button" className="ui-tabs-back t-tabbar-back" aria-label="返回课程列表" onClick={onBack}>
+        <Icon name="alt-arrow-left" size={16} />
+      </button>} />
     {scopedTask && tab === 'review' && <div className="t-task-focus">
       <div className="t-task-focus-main">
         <span>当前任务</span>

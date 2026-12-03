@@ -56,15 +56,6 @@
   padding-left: 0;
 }
 
-.fr-scene-canvas .ws-pane > .ws-tooltabs {
-  margin: 0;
-}
-
-.fr-scene-canvas .product-workspace .ws-commandbar {
-  min-height: 44px;
-  padding-block: 6px;
-}
-
 .fr-scene-canvas .product-task-details-shell {
   left: 0;
   box-shadow: 10px 0 28px rgb(0 0 0 / 5%);

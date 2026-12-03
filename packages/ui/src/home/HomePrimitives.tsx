@@ -1,6 +1,6 @@
-import { useRef, type ReactNode } from 'react'
-import { Icon, IconText } from '../icons'
-import { Button } from '../foundation'
+import type { ReactNode } from 'react'
+import { IconText } from '../icons'
+import { Button, FilterRail, SearchField } from '../foundation'
 
 export interface TaskToolbarProps<T extends string> {
   filters: readonly T[]
@@ -12,16 +12,10 @@ export interface TaskToolbarProps<T extends string> {
 
 /** 筛选与搜索的展示；实际任务过滤由页面负责。 */
 export function TaskToolbar<T extends string>({ filters, value, onFilter, query, onQuery }: TaskToolbarProps<T>) {
-  const searchRef = useRef<HTMLInputElement>(null)
   return <div className="task-toolbar">
-    <div className="filters">{filters.map(filter => <button key={filter} type="button" aria-pressed={value === filter}
-      className={value === filter ? 'filter active' : 'filter'} onClick={() => onFilter(filter)}>{filter}</button>)}</div>
-    <label className="search">
-      <Icon name="minimalistic-magnifier" size={14} />
-      <input ref={searchRef} aria-label="搜索任务" placeholder="搜索任务或课程…" value={query} onChange={event => onQuery(event.target.value)} />
-      {query !== '' && <button type="button" className="search-clear" aria-label="清除搜索"
-        onClick={() => { onQuery(''); searchRef.current?.focus() }}><Icon name="close" size={12} /></button>}
-    </label>
+    <FilterRail ariaLabel="筛选任务" items={filters.map(filter => ({ id: filter, label: filter }))}
+      value={value} onChange={onFilter} />
+    <SearchField ariaLabel="搜索任务" placeholder="搜索任务或课程…" value={query} onChange={onQuery} />
   </div>
 }
 

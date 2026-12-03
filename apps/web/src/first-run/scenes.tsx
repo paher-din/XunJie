@@ -61,6 +61,7 @@ function SceneCanvas({ children }: { children: ReactNode }) {
   </div>
 }
 
+/** The guide shares the product's router when mounted inside it; never nest a second one. */
 function SceneRouter({ children }: { children: ReactNode }) {
   return useInRouterContext() ? <>{children}</> : <MemoryRouter initialEntries={['/']}>{children}</MemoryRouter>
 }
@@ -119,15 +120,25 @@ function CourseInstructions({ completed }: { completed: number[] }) {
     <section className="course-content-section"><h3>学习内容</h3>
       <p className="preserve-lines">{demoDetails.taskContent}</p>
     </section>
-    <section className="course-content-section"><h3>学习清单</h3>
-      <ul className="course-points course-objectives">
-        {checklist.map((item, index) => <li key={item.itemId}>
-          <label><input type="checkbox" checked={completed.includes(index)} readOnly /><span>{item.text}</span></label>
-        </li>)}
-      </ul>
-    </section>
     <section className="course-content-section"><h3>任务要求</h3>
       <p className="preserve-lines">{demoDetails.requirements}</p>
+    </section>
+    <section className="course-content-section">
+      <div className="course-section-head">
+        <h3>学习清单</h3>
+        <span className="course-checklist-count" aria-label={`已完成 ${completed.length} 项，共 ${checklist.length} 项`}
+          data-complete={completed.length === checklist.length ? 'true' : undefined}>
+          <strong aria-hidden="true">{completed.length}</strong><span aria-hidden="true">/{checklist.length}</span>
+        </span>
+      </div>
+      <div className="course-checklist-track" aria-hidden="true">{checklist.map((item, index) =>
+        <span key={item.itemId} data-done={completed.includes(index) ? 'true' : undefined} />)}</div>
+      <ul className="course-points course-objectives is-interactive">
+        {checklist.map((item, index) => <li key={item.itemId}>
+          <label><input type="checkbox" checked={completed.includes(index)} readOnly /><span className="course-check" aria-hidden="true" />
+            <span className="course-check-text">{item.text}</span></label>
+        </li>)}
+      </ul>
     </section>
   </div>
 }
@@ -174,18 +185,22 @@ const model: PromptModelOption = { id: 'deepseek-flash', name: 'DeepSeek Flash',
 
 function WorkspaceDetails({ open, onClose }: { open: boolean; onClose: () => void }) {
   return <aside id="activity-details" className="product-task-details" aria-label="目标与要求"
+    data-collapsible={open ? 'true' : undefined}
     aria-hidden={open ? undefined : true} inert={open ? undefined : true}>
-    <div className="product-task-details-bar">
-      <span className="product-task-details-label">目标与要求</span>
-      {open && <button type="button" className="product-task-details-collapse" aria-label="收起目标与要求" onClick={onClose}>
-        <Icon name="panel-left-close" size={16} variant="linear" tone="neutral" />
-      </button>}
-    </div>
+    {open && <button type="button" className="product-task-details-collapse" aria-label="收起目标与要求"
+      data-tip="收起目标与要求" onClick={onClose}>
+      <Icon name="panel-left-close" size={16} variant="linear" tone="neutral" />
+    </button>}
     <div className="product-task-details-body">
       <header className="product-task-details-heading">
         <h2>设计并验证 4 位 ALU</h2>
-        <p className="detail">数字逻辑与部件设计</p>
-        <p className="detail">截止 12月20日 23:59</p>
+        <p className="product-task-details-course">数字逻辑与部件设计</p>
+        <div className="product-task-details-meta">
+          <span className="product-task-details-deadline">
+            <Icon name="clock-circle" size={13} variant="linear" tone="neutral" />
+            截止 12月20日 23:59
+          </span>
+        </div>
       </header>
       <CourseInstructions completed={[0, 1]} />
     </div>
@@ -349,59 +364,28 @@ function TeacherShell({ active, children }: { active: 'overview' | 'workbench'; 
 }
 
 function TeacherTabs({ active, courseName }: { active: 'review' | 'design'; courseName: string }) {
-  const pages = useRef<HTMLDivElement>(null)
-  const [glider, setGlider] = useState<{ left: number; width: number } | null>(null)
-  useLayoutEffect(() => {
-    const node = pages.current
-    if (!node) return
-    const measure = () => {
-      const current = node.querySelector<HTMLElement>('[data-tab-active]')
-      if (current) setGlider({ left: Math.round(current.offsetLeft), width: Math.round(current.offsetWidth) })
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [active])
-  return <header className="t-tabbar">
-    <button type="button" className="t-tabbar-back" aria-label="返回课程列表"><Icon name="alt-arrow-left" size={16} /></button>
-    <div className="t-tabbar-pages" role="tablist" aria-label="课程工作区" ref={pages}>
-      {glider && <span className="t-btab-glider" aria-hidden="true" style={{ width: glider.width, transform: `translateX(${glider.left}px)` }}>
-        <span className="t-btab-glider-edge" />
-        <svg className="t-btab-glider-arc is-left" viewBox="0 0 13 14" width="13" height="14" aria-hidden="true">
-          <path className="arc-fill" d="M 0 13 A 12 12 0 0 0 12 1 L 13 1 L 13 13 L 0 13 Z" />
-          <path className="arc-fill" d="M 1 13 L 13 13 L 13 14 L 1 14 Z" />
-          <path className="arc-line" d="M 12 1 A 12 12 0 0 1 0 13" />
-        </svg>
-        <svg className="t-btab-glider-arc is-right" viewBox="0 0 13 14" width="13" height="14" aria-hidden="true">
-          <path className="arc-fill" d="M 13 13 A 12 12 0 0 1 1 1 L 0 1 L 0 13 L 13 13 Z" />
-          <path className="arc-fill" d="M 0 13 L 12 13 L 12 14 L 0 14 Z" />
-          <path className="arc-line" d="M 1 1 A 12 12 0 0 0 13 13" />
-        </svg>
-      </span>}
-      <div className="t-tabbar-course" role="presentation">
-        <button type="button" role="tab" className="t-btab t-btab-course" aria-selected={false} tabIndex={-1}>
-          <span className="t-tab-icon t-tab-icon-course" aria-hidden="true"><Icon name="course-agent" variant="linear" tone="neutral" size={16} /></span>
-          <span className="t-btab-course-name">{courseName}</span>
-        </button>
-        <button type="button" className="t-tab-toggle" aria-label={`切换课程，当前${courseName}`}><Icon name="alt-arrow-down" size={14} /></button>
-      </div>
-      <button type="button" role="tab" className="t-btab t-btab-review" aria-selected={active === 'review'} tabIndex={-1}
-        data-tab-active={active === 'review' ? '' : undefined}>
-        <span className="t-tab-icon t-tab-icon-review" aria-hidden="true"><Icon name="student-review" variant="linear" tone="neutral" size={16} /></span>
-        <span className="t-btab-label">作业审阅</span>
-      </button>
-      <button type="button" role="tab" className="t-btab t-btab-design" aria-selected={active === 'design'} tabIndex={-1}
-        data-tab-active={active === 'design' ? '' : undefined}>
-        <span className="t-tab-icon t-tab-icon-design" aria-hidden="true"><Icon name="task-design" variant="linear" tone="neutral" size={16} /></span>
-        <span className="t-btab-label">任务设计</span>
-      </button>
-      <button type="button" role="tab" className="t-btab t-btab-library" aria-selected={false} tabIndex={-1}>
-        <span className="t-tab-icon t-tab-icon-library" aria-hidden="true"><Icon name="library" variant="linear" tone="neutral" size={16} /></span>
-        <span className="t-btab-label">资料库</span>
-      </button>
-    </div>
-  </header>
+  return <SectionTabs as="header" className="t-tabbar" ariaLabel="课程工作区" activeId={active} onActivate={() => {}}
+    leading={<button type="button" className="ui-tabs-back t-tabbar-back" aria-label="返回课程列表"><Icon name="alt-arrow-left" size={16} /></button>}
+    items={[
+      {
+        id: 'agent', label: courseName, title: courseName, tone: 'green',
+        icon: <Icon name="course-agent" variant="linear" tone="neutral" size={16} />,
+        iconClassName: 't-tab-icon-course', className: 't-tabbar-course', buttonClassName: 't-btab-course',
+        accessory: <button type="button" className="t-tab-toggle" aria-label={`切换课程，当前${courseName}`}><Icon name="alt-arrow-down" size={14} /></button>,
+      },
+      {
+        id: 'review', label: '作业审阅', tone: 'amber',
+        icon: <Icon name="student-review" variant="linear" tone="neutral" size={16} />, iconClassName: 't-tab-icon-review',
+      },
+      {
+        id: 'design', label: '任务设计', tone: 'blue',
+        icon: <Icon name="task-design" variant="linear" tone="neutral" size={16} />, iconClassName: 't-tab-icon-design',
+      },
+      {
+        id: 'library', label: '资料库', tone: 'teal',
+        icon: <Icon name="library" variant="linear" tone="neutral" size={16} />, iconClassName: 't-tab-icon-library',
+      },
+    ]} />
 }
 
 function TeacherOverview() {

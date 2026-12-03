@@ -150,7 +150,7 @@ it('paints the workbench shape, not the overview shape, before the workbench rou
   await act(async () => { root.render(<TeacherSpace />); await settle() })
   expect(host.querySelector('.teacher-entry--workbench')).not.toBeNull()
   expect(host.querySelector('.teacher-entry-content--workbench')).toBeNull()
-  expect(host.querySelectorAll('.teacher-entry-nav-item')[1]?.classList.contains('is-active')).toBe(true)
+  expect(host.querySelectorAll('.teacher-entry-nav-item')[2]?.classList.contains('is-active')).toBe(true)
   expect(host.textContent).not.toContain('正在打开')
 
   await wait(320)
@@ -290,7 +290,7 @@ it('filters library materials and adds a local upload to the chosen task', async
 
   const toolbar = host.querySelector('.t-library-toolbar')!
   expect(toolbar).not.toBeNull()
-  expect(toolbar.querySelector('.t-list-search input')).not.toBeNull()
+  expect(toolbar.querySelector('.ui-search input')).not.toBeNull()
   expect(toolbar.querySelector('.t-library-upload-button')?.textContent).toContain('上传资料')
 
   const uploadButton = toolbar.querySelector<HTMLButtonElement>('.t-library-upload-button')!
@@ -350,7 +350,7 @@ it('filters library materials and adds a local upload to the chosen task', async
   })
   expect(document.querySelector('#t-library-upload-panel')).toBeNull()
 
-  const search = toolbar.querySelector<HTMLInputElement>('.t-list-search input')!
+  const search = toolbar.querySelector<HTMLInputElement>('.ui-search input')!
   const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
   await act(async () => {
     setValue.call(search, '现场')

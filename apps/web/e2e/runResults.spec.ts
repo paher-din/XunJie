@@ -36,7 +36,7 @@ test('明确运行固定 Core 快照，先落盘原命令再 POST，GET 公开�
   for (const theme of ['light', 'dark']) {
     await page.evaluate(theme => document.documentElement.setAttribute('data-theme', theme), theme)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    const tabs = await page.locator('.ws-head-tabs .ws-tooltabs').boundingBox()
+    const tabs = await page.locator('.ws-head-tabs .ui-tabs-list').boundingBox()
     const badge = await page.locator('.ts-badge').boundingBox()
     expect(tabs).not.toBeNull(); expect(badge).not.toBeNull()
     expect(tabs!.x + tabs!.width).toBeLessThanOrEqual(badge!.x)
