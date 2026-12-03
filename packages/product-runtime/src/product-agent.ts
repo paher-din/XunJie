@@ -6,7 +6,7 @@ import type { AgentSession } from '@xunjie/contracts/agent-sessions';
 import type { AgentSessionPort } from '@xunjie/contracts/agent-service';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import type { PersonalProject } from '@xunjie/contracts/student-learning';
-import { createStudentAssistant } from '@xunjie/agents/student-assistant/index';
+import { createStudentAssistant, type StudentAssistantOptions } from '@xunjie/agents/student-assistant/index';
 import { createTeacherAssistant } from '@xunjie/agents/teacher-assistant/index';
 import type { LearningToolsHost } from '@xunjie/agents/student-assistant/tools/learning-tools';
 import { createWorkspaceAssistant, type WorkspaceToolOptions } from '@xunjie/agents/workspace-assistant/index';
@@ -25,6 +25,8 @@ export interface ProductAgentScene {
   tools?(input: ScenarioInput): Promise<readonly AgentTool[]>;
   pluginTools?: AgentScenario['pluginTools'];
   documents?: readonly AgentTool[];
+  documentsForInput?(input: ScenarioInput): readonly AgentTool[];
+  materialSearchOwner?: StudentAssistantOptions['materialSearchOwner'];
   skills?: readonly AgentTool[];
   contextExtension?(input: ScenarioInput): Promise<string | undefined>;
   experimentMaterials?(input: ScenarioInput): Promise<readonly import('@xunjie/agent-runtime').ContextMaterial[]>;
@@ -143,6 +145,8 @@ export function createProductAgent(options: ProductAgentOptions) {
           const scene = createStudentAssistant({ ...(parts.student ? { learning: parts.student } : {}),
             ...(parts.tools ? { tools: parts.tools } : {}),
             ...(parts.documents ? { documents: parts.documents } : {}), ...(parts.skills ? { skills: parts.skills } : {}),
+            ...(parts.documentsForInput ? { documentsForInput: parts.documentsForInput } : {}),
+            ...(parts.materialSearchOwner ? { materialSearchOwner: parts.materialSearchOwner } : {}),
             ...(parts.experimentMaterials ? { experimentMaterials: parts.experimentMaterials } : {}),
             ...(parts.contextExtension ? { contextExtension: parts.contextExtension } : {}) });
           return { ...scene, ...(parts.pluginTools ? { pluginTools: parts.pluginTools.bind(parts) } : {}) };

@@ -24,10 +24,13 @@ import { createCourseActivitySchema, courseActivityBindingSchema } from '@xunjie
 import type { CourseActivityBinding, CourseBindingAuthority } from '@xunjie/contracts/courses';
 import type { SpaceIdentity, SpaceAuthority } from '@xunjie/contracts/spaces';
 import { createWorks, workMigration, validateWorks } from './works.js';
+import type { PdfIndexNotice } from './pdf-index.js';
+import { pdfIndexMigration } from './pdf-index-schema.js';
 import { createPdfMaterials, pdfMaterialMigration, validatePdfMaterials } from './pdf-materials.js';
 import { createPersonalMaterials, personalMaterialMigration, validatePersonalMaterials } from './personal-materials.js';
-import { createMaterialSearch } from './material-search.js';
-import { createQuestionDrafts, questionDraftMigration, validateQuestionDrafts } from './drafts.js';import { createActionIntents, actionIntentMigration, validateActionIntents } from './intents.js';
+import { createIndexedMaterialReader, createMaterialSearch, type PdfPageLookup } from './material-search.js';
+import { createQuestionDrafts, questionDraftMigration, validateQuestionDrafts } from './drafts.js';
+import { createActionIntents, actionIntentMigration, validateActionIntents } from './intents.js';
 import type { ActionIntentOptions } from './intents.js';
 import { createExecutions, executionActionTextMigration, executionMigration, agentExecutionMigration, validateExecutions } from './executions.js';
 import { createExecutionRecords, executionRecordMigration, validateExecutionRecords } from './execution-records.js';
@@ -70,7 +73,7 @@ teacherWorkspaceMigration, { version: 37, name: 'shared-material-originals', sql
   -- NULL preserves the document-id locator and frozen wire representation of historical PDFs.
   ALTER TABLE pdf_documents ADD COLUMN resource_id uuid;
   ALTER TABLE study_copy_cache ADD COLUMN resource_id uuid;
-` }, teacherWorkspaceSettingsMigration, teacherWorkspaceRecoveryMigration, submissionNoticeMigration];
+` }, teacherWorkspaceSettingsMigration, teacherWorkspaceRecoveryMigration, pdfIndexMigration, submissionNoticeMigration];
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const scope = (identity: SpaceIdentity) => [identity.environmentId, identity.spaceId, identity.principalId];
 const fail = (code: 'missing' | 'forbidden' | 'identity-conflict' | 'invalid'): never => { throw new StorageError(code); };
@@ -147,7 +150,7 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
     latestEligibleRelease?(identity: SpaceIdentity, binding: CourseActivityBinding): Promise<string | null>;
   },
   actions: ActionIntentOptions = {}, native?: NativeSessionHostOptions, channel?: ReturnType<typeof createNativeChannel>,
-  assertArtifactAdoption?: ArtifactAdoptionGuard) {
+  assertArtifactAdoption?: ArtifactAdoptionGuard, pdfIndex?: { notice: PdfIndexNotice; lookup?: PdfPageLookup; wake(identity: SpaceIdentity): void }) {
   async function access(identity: SpaceIdentity) {
     const target = await authority.resolveBinding(identity);
     if (target.environmentId !== storage.owner.environmentId || target.serviceId !== storage.owner.serviceId || target.version !== 1) fail('forbidden');
@@ -387,9 +390,26 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
     return open(identity, input.activityId);
   }
   const works = createWorks(storage, open);
-  const pdf = createPdfMaterials(storage, open, courses);
+  const pdf = createPdfMaterials(storage, open, courses, pdfIndex?.notice);
   const materials = createPersonalMaterials(storage, open);
-  const search = createMaterialSearch({ open, ...(courses ? { courses } : {}), pdf, personal: materials });
+  const indexedPages = pdfIndex?.lookup ? createIndexedMaterialReader(pdfIndex.lookup, (who, scope, id) => {
+    if (typeof scope === 'string') return pdf.reading(who, scope, id);
+    if (scope.kind !== 'workspace') throw new StorageError('forbidden');
+    return pdf.reading(who, scope.activityId, id);
+  }) : undefined;
+  const search = createMaterialSearch({ open, ...(courses ? { courses } : {}), pdf, personal: materials,
+    ...(indexedPages ? { indexedPages } : {}),
+    async library(identity, activityId) {
+      if ((await open(identity, activityId)).purpose === 'preview') throw new StorageError('forbidden');
+      const [notes, documents] = await Promise.all([materials.list(identity, activityId), pdf.list(identity, activityId)]);
+      return { pdfDocuments: documents.filter(d => !d.removedAt && !d.courseSource).map(({ documentId, sha256 }) => ({ documentId, sha256 })),
+        personalReferences: notes.filter(note => !note.removedAt).map(note => {
+          const version = note.versions.find(v => v.version === note.currentVersion);
+          if (!version) throw new StorageError('corrupt');
+          return { source: { kind: 'personal-material', activityId, materialId: note.materialId,
+            version: version.version, sha256: version.sha256 } };
+        }) };
+    } });
   const drafts = createQuestionDrafts(storage, { activity: open, works, courses });
   const intents = createActionIntents(storage, { activity: open, works, drafts, ...actions });
   const executionRecords = createExecutionRecords(storage, { activity: open, works });
@@ -400,8 +420,8 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
         await courses.verifyComponentReference(identity, { releaseId: activity.course.releaseId,
           key: action.execution.instance.key, definitionDigest: action.execution.instance.definitionDigest });
       } } } : {}) });
-  return { create, createCourse, courseResult, list, listForHome, open, readForInspection, receipt, setStatus, setCourseProgress, artifacts: createTeachingArtifacts(storage, open, assertArtifactAdoption), works, pdf, materials, search, drafts, intents, executions, executionRecords,
-    studyCopies: createStudyCopies(storage), schoolDeliveries: createSchoolDeliveries(storage, { activity: open }),
+  return { create, createCourse, courseResult, list, listForHome, open, readForInspection, receipt, setStatus, setCourseProgress, artifacts: createTeachingArtifacts(storage, open, assertArtifactAdoption), works, pdf, materials, search, indexedPages, drafts, intents, executions, executionRecords,
+    studyCopies: createStudyCopies(storage, pdfIndex), schoolDeliveries: createSchoolDeliveries(storage, { activity: open }),
     agentPreferences: createAgentPreferences(storage, access),
     conversationArchives: createConversationArchives(storage, access),
     conversationHistory: createConversationHistory(storage, access),

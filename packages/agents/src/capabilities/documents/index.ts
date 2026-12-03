@@ -5,14 +5,15 @@ import { StorageError } from '@xunjie/storage';
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import { learningTargetSchema, type LearningTarget } from '@xunjie/contracts/spaces';
 import { personalProjectMaterialReferenceSchema, type PersonalProjectMaterialReference } from '@xunjie/contracts/student-learning';
-import { materialScopeSchema, type MaterialScope, type SessionMaterialPort,
+import { materialScopeSchema, sessionMessageMaterialSchema, type MaterialScope, type SessionMaterialPort,
   type PersonalMaterialPort, type PdfMaterialPort } from '@xunjie/contracts/session-materials';
 import { pdfRegionSchema, type ScopedPdfReading } from '@xunjie/contracts/pdf-materials';
-import type { MaterialSourceRef } from '@xunjie/contracts/personal-materials';
+import { agentDependencyMaterialSelectionSchema } from '@xunjie/contracts/agent-dependencies';
+import { materialSearchInputSchema, fixedPdfDocumentSchema, type MaterialSearchInput, type MaterialSearchResult, type FixedPdfDocument, type MaterialSourceRef } from '@xunjie/contracts/personal-materials';
 import { modelImageRefSchema, type ModelImageRef } from '@xunjie/contracts/model-connections';
 import type { LearningModelPort } from '@xunjie/model-gateway/service';
 import type { AgentToolResult } from '@xunjie/contracts/agent-runtime';
-import type { AgentTool, ToolCall, ToolContext } from '@xunjie/agent-runtime';
+import type { AgentTool, ScenarioInput, ToolCall, ToolContext } from '@xunjie/agent-runtime';
 import { completed, errored, json } from '../tool-support.js';
 import { imageRoute, type TeachingImageModels } from './tools-images.js';
 
@@ -33,9 +34,37 @@ export interface DocumentToolOptions {
   /** Fixed by the assembling host: the session's own materials or its workspace activity. */
   scope: MaterialScope;
   attachments?: readonly TeacherAttachment[];
+  /** PDFs explicitly attached to this student turn, supplied by the scenario host. */
+  pdfDocuments?: readonly FixedPdfDocument[];
+}
+export function attachedSearchDocuments(input: ScenarioInput): FixedPdfDocument[] {
+  const values = input.originInput?.context.materials;
+  return (Array.isArray(values) ? values : []).slice(0, 64).flatMap(raw => {
+    const ref = sessionMessageMaterialSchema.safeParse(raw).data;
+    return ref?.kind === 'pdf' && ref.scope.sessionId === input.sessionId && ref.version === ref.sha256
+      ? [{ documentId: ref.objectId, sha256: ref.sha256 }] : [];
+  });
 }
 const sourceSchema = z.object({ sourceId: z.string().min(1).max(200), owner: learningTargetSchema }).strict();
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
+// Search summaries may contain several excerpts. Recheck the exact owner result before replaying any of them.
+export const searchReceiptSchema = z.strictObject({ kind: z.literal('material-search'), turnId: z.uuid(), scope: materialScopeSchema,
+  input: materialSearchInputSchema, digest: sha256, selection: agentDependencyMaterialSelectionSchema.optional() });
+export function searchReceipt(turnId: string, scope: MaterialScope, input: MaterialSearchInput, result: MaterialSearchResult,
+  selection?: unknown) {
+  return json({ kind: 'material-search', turnId, scope, input, digest: canonicalDigest(result), ...(selection ? { selection } : {}) });
+}
+export async function verifySessionSearch(materials: Pick<DocumentMaterialsPort, 'search'>, turn: ScenarioInput, source: unknown) {
+  const receipt = searchReceiptSchema.safeParse(source).data;
+  if (!receipt || receipt.turnId !== turn.turnId || receipt.scope.kind !== 'session'
+    || receipt.scope.sessionId !== turn.sessionId || !receipt.selection) return false;
+  const { personalReferences, pdfReferences, pdfDocuments } = receipt.selection;
+  const grants = attachedSearchDocuments(turn);
+  if (pdfDocuments?.some(doc => !grants.some(ref => ref.documentId === doc.documentId && ref.sha256 === doc.sha256))) return false;
+  const current = await materials.search(turn.identity, receipt.scope, receipt.input,
+    { personalReferences, pdfReferences, ...(pdfDocuments ? { pdfDocuments } : {}) });
+  return canonicalDigest(current) === receipt.digest;
+}
 const textReference = z.object({ materialId: z.uuid(), version: z.number().int().min(1).max(64), sha256 }).strict();
 const pdfReference = z.object({ documentId: z.uuid(), sha256, readingId: z.uuid() }).strict();
 const schemas = {
@@ -48,6 +77,7 @@ const schemas = {
   read_pdf_text: z.object({ documentId: z.uuid(), sha256, readingId: z.uuid(), page: z.number().int().min(1).max(100000),
     start: z.number().int().min(0).max(1000000), length: z.number().int().min(1).max(2400) }).strict(),
   search_materials: z.object({ query: z.string().trim().min(1).max(200),
+    pdfDocuments: z.array(fixedPdfDocumentSchema).max(64).optional(),
     personalReferences: z.array(textReference).max(64).optional(), pdfReferences: z.array(pdfReference).max(16).optional() }).strict(),
   read_pdf_images: pdfReference.extend({ pages: z.array(z.number().int().min(1).max(100000)).min(1).max(2)
     .refine(pages => new Set(pages).size === pages.length).optional() }).strict(),
@@ -58,7 +88,7 @@ const descriptions: Record<Name, string> = {
   read_personal_material: '按目录中的固定版本、SHA256 和 UTF-16 范围读取文本。nextStart 继续读取同一版本。',
   read_pdf: '读取固定 PDF 的最多两页，保留一次不可变 reading。仅返回原生文字；扫描页没有文字时如实返回。',
   read_pdf_text: '按 readingId、页码和 UTF-16 范围继续读取已保留的 PDF 原生文字，不重新渲染。',
-  search_materials: '搜索当前获准的固定文本版本及已保留 PDF reading 的原生文字。省略文本引用时固定当前目录版本；PDF 需先 read_pdf。',
+  search_materials: '搜索固定文本、课程 PDF 和已授权 PDF 页。结果标明原生文字或 OCR、摘录、实际页码和覆盖。pdfReferences 只查固定 reading 的获准页，选区不查整页。仅可用 pdfDocuments 显式选择本轮附带的完整 PDF，省略或空列表均不扩大范围。',
   read_pdf_images: '读取已保留 reading 的页图。仅在装配了模型图像能力时提供，不切换模型或重新渲染。',
 };
 const subject = (identity: { environmentId: string; spaceId: string; principalId: string; kind: string }) =>
@@ -240,14 +270,24 @@ export function createDocumentTools(options: DocumentToolOptions): AgentTool[] {
           return { materialId: reference.materialId, version: reference.version, sha256: reference.sha256 };
         }));
       const personalReferences = personalSelections.map(ref => ({ source: { kind: 'personal-material' as const, ...placement(scope), ...ref } }));
+      const pdfDocuments = input.pdfDocuments ?? [];
+      for (const grant of pdfDocuments) {
+        if (!options.pdfDocuments?.some(doc => doc.documentId === grant.documentId && doc.sha256 === grant.sha256))
+          throw new StorageError('forbidden');
+        const fixed = await document(ctx, grant);
+        if (fixed.removedAt || fixed.courseSource) throw new StorageError('forbidden');
+      }
       if (attachments) await Promise.all((input.pdfReferences ?? []).map(ref => reading(ctx, ref)));
       const pdfReferences = (input.pdfReferences ?? []).map(ref => ({ source: { kind: 'pdf' as const, ...placement(scope),
         documentId: ref.documentId, documentSha256: ref.sha256, readingId: ref.readingId } }));
-      const found = await materials.search(ctx.identity, scope, { query: input.query, scope: {
+      const searchInput = { query: input.query, scope: {
         courseMaterials: scope.kind === 'workspace', skillAttachments: false,
         personalMaterialIds: [...new Set(personalSelections.map(ref => ref.materialId))],
         pdfReferenceIds: [...new Set((input.pdfReferences ?? []).map(ref => ref.readingId))],
-      } }, { personalReferences, pdfReferences });
+        ...(input.pdfDocuments === undefined ? {} : { pdfDocumentIds: pdfDocuments.map(d => d.documentId) }),
+      } };
+      const selection = { personalReferences, pdfReferences, ...(pdfDocuments.length ? { pdfDocuments } : {}) };
+      const found = await materials.search(ctx.identity, scope, searchInput, selection);
       function searchReference(matchSource?: MaterialSourceRef) {
         if (!matchSource || !['personal-material', 'pdf'].includes(matchSource.kind)) return {};
         if (matchSource.scope ? !equal(matchSource.scope, scope) : scope.kind !== 'workspace') throw new StorageError('corrupt');
@@ -256,7 +296,10 @@ export function createDocumentTools(options: DocumentToolOptions): AgentTool[] {
           if (!fixed) throw new StorageError('corrupt');
           return { reference: reference(ctx, 'personal-material', fixed.materialId, String(fixed.version), fixed.sha256, source) };
         }
-        const fixed = input.pdfReferences?.find(item => item.readingId === matchSource.id && item.documentId === matchSource.documentId && item.sha256 === matchSource.sha256);
+        const fixed = matchSource.readingId
+          ? input.pdfReferences?.find(item => item.readingId === matchSource.readingId && item.readingId === matchSource.id
+            && item.documentId === matchSource.documentId && item.sha256 === matchSource.sha256)
+          : pdfDocuments.find(item => item.documentId === matchSource.id && item.documentId === matchSource.documentId && item.sha256 === matchSource.sha256);
         if (!fixed) throw new StorageError('corrupt');
         return { reference: reference(ctx, 'pdf', fixed.documentId, fixed.sha256, fixed.sha256, source) };
       }
@@ -266,9 +309,10 @@ export function createDocumentTools(options: DocumentToolOptions): AgentTool[] {
         const result = { ...found, matches, sources, retainedMatchCount: found.matches.length,
           retainedSourceCount: found.sources.length, feedbackMatchesTruncated: matches.length < found.matches.length,
           sourceStatesTruncated: sources.length < found.sources.length };
-        if (fits(result)) return completed(JSON.stringify(result), json(result));
-        if (matches.length) matches.pop();
-        else if (sources.length) sources.pop();
+        if (fits(result)) return completed(JSON.stringify(result), json({ ...result,
+          source: searchReceipt(ctx.turnId, scope, searchInput, found, selection) }));
+        if (sources.length > 1 || !matches.length && sources.length) sources.pop();
+        else if (matches.length) matches.pop();
         else throw new StorageError('invalid');
       }
     }

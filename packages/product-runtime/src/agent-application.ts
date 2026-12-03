@@ -20,6 +20,7 @@ import type { RuntimeEnvironment } from '@xunjie/contracts/product-runtime';
 import type { InstalledConfiguration } from './runtime.js';
 import { createStorageRecoveryOwner } from './storage-recovery.js';
 import { createAgentConnection } from './agent-connections.js';
+import { createDocumentTools, attachedSearchDocuments } from '@xunjie/agents/capabilities/documents/index';
 import { createProductAgent } from './product-agent.js';
 import { createAgentPluginStore } from './agent-plugins.js';
 import type { WorkspaceTaskOwner, WorkspaceTaskRecord } from './workspace-agent-tasks.js';
@@ -98,7 +99,14 @@ export function createStandaloneAgentApplication(options: {
       const ports = dependencies.forSession(session.identity, session.sessionId);
       if (session.scenario === 'student-assistant') {
         // The data owner supplies the Step's tool set; the kernel runs on the authenticated device host.
-        return { tools: input => ports.tools({ sessionId: input.sessionId, turnId: input.turnId, stepId: input.stepId,
+        return { materialSearchOwner: ports.materials, documentsForInput: input => createDocumentTools({
+          materials: ports.materials, scope: { kind: 'session', sessionId: session.sessionId }, pdfDocuments: attachedSearchDocuments(input),
+          source: async () => {
+            const { learningTarget } = await dependencies.source.describe(session.identity);
+            return { sourceId: 'owner:' + learningTarget.serviceId, owner: learningTarget };
+          },
+        }).filter(tool => ['list_materials', 'search_materials'].includes(tool.definition.name)),
+          tools: input => ports.tools({ sessionId: input.sessionId, turnId: input.turnId, stepId: input.stepId,
           toolCallId: operationId('agent-step-tools:' + input.stepId),
           context: { system: '', facts: {}, sources: [] }, inputIds: [...input.inputIds], sessionState: input.sessionState }) };
       }

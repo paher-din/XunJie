@@ -630,23 +630,31 @@ try {
     check(rawTicks.length > 0, 'real VCD contains timestamps');
     const lastTick = rawTicks.reduce((max, tick) => tick > max ? tick : max, 0n).toString();
     const wave = tool().getByRole('region', { name: '实验波形', exact: true }); await expect(wave).toBeVisible({ timeout: T.ui });
-    const names = await wave.getByRole('checkbox').evaluateAll(elements => elements.map(element => element.getAttribute('aria-label').replace(/^选择 /, '')));
+    await click(wave.getByRole('button', { name: '选择波形信号' }));
+    const picker = page.getByRole('region', { name: '信号', exact: true });
+    const names = await picker.getByRole('checkbox').evaluateAll(elements => elements.map(element => element.getAttribute('aria-label').replace(/^选择 /, '')));
     const signalIds = ['F', 'Cout'].map(name => names.find(id => id.split('.').at(-1).replace(/\[[^\]]+\]$/, '') === name)).filter(Boolean);
     check(signalIds.length >= 1, 'real F or Cout signal exists');
     for (const id of signalIds) {
-      const checkbox = wave.getByRole('checkbox', { name: `选择 ${id}`, exact: true });
-      if (!await checkbox.isVisible()) await click(wave.locator('.alu-waveform__signals > summary'));
+      const checkbox = picker.getByRole('checkbox', { name: `选择 ${id}`, exact: true });
       await checkbox.check();
     }
-    await wave.getByLabel('起始 tick', { exact: true }).fill('0'); await wave.getByLabel('结束 tick', { exact: true }).fill(lastTick);
-    await click(wave.getByRole('button', { name: '查看范围', exact: true }));
+    await page.keyboard.press('Escape');
+    const viewButton = wave.getByRole('button', { name: '波形视图设置' });
+    await click(viewButton);
+    const settings = page.getByRole('form', { name: '波形范围' });
+    await settings.getByLabel('起始 tick', { exact: true }).fill('0'); await settings.getByLabel('结束 tick', { exact: true }).fill(lastTick);
+    await click(settings.getByRole('button', { name: '查看范围', exact: true }));
     originalWave = { requestId: firstCase.requestId, range: { signalIds: signalIds.sort(), fromTick: '0', toTick: lastTick } };
     await until('exact waveform selection is protected', local, value => {
       const saved = localState(value).waveSelection;
       return Boolean(saved) && JSON.stringify(JSON.parse(saved)) === JSON.stringify(originalWave);
     });
     const bounds = await wave.locator('.alu-waveform__bounds').innerText();
-    await wave.getByLabel('显示缩放', { exact: true }).selectOption('4');
+    await click(viewButton);
+    await click(settings.getByRole('combobox', { name: '显示缩放' }));
+    await click(page.getByRole('option', { name: '4×', exact: true }));
+    await page.keyboard.press('Escape');
     equal(await wave.locator('.alu-waveform__bounds').innerText(), bounds, 'display scaling preserves original ticks');
     equal(JSON.parse(localState(await local()).waveSelection), originalWave);
     await click(wave.getByRole('button', { name: '引用波形', exact: true }));
@@ -703,8 +711,11 @@ try {
     await noAutoObserve(after); equal(ids(await local()), ids(before), 'reload and tool switching do not create executions');
     await chooseCase(firstCase.requestId);
     await expect(tool().getByLabel('实验解释', { exact: true })).toHaveValue(expected.reflectionDraft);
-    await expect(tool().getByLabel('起始 tick', { exact: true })).toHaveValue('0');
-    await expect(tool().getByLabel('结束 tick', { exact: true })).toHaveValue(originalWave.range.toTick);
+    await click(tool().getByRole('button', { name: '波形视图设置' }));
+    const settings = page.getByRole('form', { name: '波形范围' });
+    await expect(settings.getByLabel('起始 tick', { exact: true })).toHaveValue('0');
+    await expect(settings.getByLabel('结束 tick', { exact: true })).toHaveValue(originalWave.range.toTick);
+    await page.keyboard.press('Escape');
     equal(JSON.parse(localState(await local()).waveSelection), originalWave);
     await evidence('restore-before', before); await evidence('restore-after', after); await screenshot('restored-drafts');
     return { preserved: ['inputs', 'prediction', 'reflectionDraft', 'waveSelection', 'references', 'question'], executionsBefore: ids(before), executionsAfter: ids(after) };

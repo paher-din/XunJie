@@ -24,6 +24,7 @@ beforeEach(() => {
   preparation.prepare.mockReset().mockResolvedValue({ status: 'ready', diagnostics: [] })
   preparation.entry.mockReset().mockResolvedValue('<p>原实验说明</p>')
   vi.stubGlobal('crypto', webcrypto); vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   container = document.createElement('div'); document.body.append(container)
 })
 afterEach(async () => { await act(async () => root?.unmount()); container.remove(); vi.unstubAllGlobals() })
@@ -183,29 +184,39 @@ const clickNamed = async (text: string) => {
   expect(button, `button ${text}`).toBeTruthy()
   await act(async () => button.click())
 }
-const setText = async (label: string, value: string) => {
-  const input = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+async function waveTool(label: '选择波形信号' | '波形视图设置') {
+  const trigger = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+  if (trigger.getAttribute('aria-expanded') === 'false')
+    await act(async () => { trigger.focus(); trigger.click() })
+  return document.getElementById(trigger.getAttribute('aria-controls')!)!
+}
+async function selectWaveSignal() {
+  const picker = await waveTool('选择波形信号')
+  const signal = picker.querySelector<HTMLInputElement>('input[aria-label="选择 tb.F[3:0]"]')!
+  await act(async () => signal.click())
+}
+async function setWaveEnd(value: string) {
+  const settings = await waveTool('波形视图设置')
+  const input = settings.querySelector<HTMLInputElement>('input[aria-label="结束 tick"]')!
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
+  await act(async () => settings.querySelector<HTMLFormElement>('form[aria-label="波形范围"]')!
+    .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
 }
 
 describe('independent WP04 frontend requirement probes', () => {
   it('reopens the exact retained signal and time range when locating a waveform reference', async () => {
     const env = await experiment({ selectedObservation: 'enabled', selectedObservationRevision: 0 }, false, 3)
-    const signal = container.querySelector<HTMLInputElement>('input[aria-label="选择 tb.F[3:0]"]')!
-    expect(signal).toBeTruthy()
-    await act(async () => signal.click())
-    await setText('结束 tick', '10')
-    await act(async () => container.querySelector<HTMLFormElement>('form[aria-label="波形范围"]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    await selectWaveSignal()
+    await setWaveEnd('10')
     const original = env.read().waveSelection
     expect(JSON.parse(original).range).toEqual({ signalIds: ['tb.F[3:0]'], fromTick: '0', toTick: '10' })
     await clickNamed('引用波形')
     expect(referenceController.references).toHaveLength(1)
     expect(referenceController.references[0]!.text).toContain('原始 tick 闭区间：0 至 10')
-    await setText('结束 tick', '20')
-    await act(async () => container.querySelector<HTMLFormElement>('form[aria-label="波形范围"]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    await setWaveEnd('20')
     expect(JSON.parse(env.read().waveSelection).range.toTick).toBe('20')
     await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label^="定位引用 1"]')!.click())
     expect(container.querySelector('[data-probe-notice]')!.textContent).toBe('已定位引用来源。')
@@ -244,10 +255,8 @@ describe('independent WP04 frontend requirement probes', () => {
 })
 
 async function citeWave() {
-  await act(async () => container.querySelector<HTMLInputElement>('input[aria-label="选择 tb.F[3:0]"]')!.click())
-  await setText('结束 tick', '10')
-  await act(async () => container.querySelector<HTMLFormElement>('form[aria-label="波形范围"]')!
-    .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+  await selectWaveSignal()
+  await setWaveEnd('10')
   await clickNamed('引用波形')
 }
 async function locateFirst() {
@@ -315,9 +324,11 @@ describe('retained ALU semantic navigation', () => {
     await locateFirst()
     await vi.waitFor(success)
     expect(document.activeElement).toBe(container.querySelector('.alu-waveform'))
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="结束 tick"]')!.value).toBe('10')
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="选择 tb.F[3:0]"]')!.checked).toBe(true)
-    expect(container.querySelector('.alu-case-results')!.textContent).toContain(env.enabled.requestId)
+    const settings = await waveTool('波形视图设置')
+    expect(settings.querySelector<HTMLInputElement>('input[aria-label="结束 tick"]')!.value).toBe('10')
+    const picker = await waveTool('选择波形信号')
+    expect(picker.querySelector<HTMLInputElement>('input[aria-label="选择 tb.F[3:0]"]')!.checked).toBe(true)
+    expect(container.querySelector('.alu-case-results')?.getAttribute('data-execution-request-id')).toBe(env.enabled.requestId)
     if (readOnly) {
       expect(env.files()).toBe(before)
       expect(env.changes).toHaveLength(writes)
@@ -365,7 +376,7 @@ describe('retained ALU semantic navigation', () => {
     const files = env.files(), writes = env.changes.length
     await locateFirst()
     await vi.waitFor(success)
-    expect(document.activeElement).toBe(container.querySelector('table[aria-label="预测与实际比较"]'))
+    expect(document.activeElement).toBe(container.querySelector('[aria-label="当前读数"]'))
     await act(async () => first.click())
     await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label^="定位引用 2"]')!.click())
     await vi.waitFor(success)
@@ -377,7 +388,7 @@ describe('retained ALU semantic navigation', () => {
 
   it('focuses the original case and rejects its changed content', async () => {
     const env = await experiment({ selectedObservation: 'enabled', selectedObservationRevision: 0 }, false, 3)
-    await clickNamed('新用例')
+    await clickNamed('先做预测')
     await clickNamed('用例加入问题')
     await locateFirst()
     success()

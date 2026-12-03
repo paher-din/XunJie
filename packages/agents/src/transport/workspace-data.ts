@@ -3,7 +3,7 @@ import { StorageError } from '@xunjie/storage';
 import { activitySchema, workFileSchema } from '@xunjie/contracts/learning-data';
 import { questionDraftSyncSchema } from '@xunjie/contracts/question-drafts';
 import { pdfReadingSchema, pdfSearchResultSchema } from '@xunjie/contracts/pdf-materials';
-import { personalMaterialReadResultSchema, personalMaterialVersionContentSchema } from '@xunjie/contracts/personal-materials';
+import { indexedPdfResultSchema, pdfSearchGrantSchema, materialSearchInputSchema, personalMaterialReadResultSchema, personalMaterialVersionContentSchema } from '@xunjie/contracts/personal-materials';
 import { teachingArtifactSchema, teachingArtifactRevisionSchema, teachingArtifactReceiptSchema,
   teachingArtifactOriginSchema, teachingArtifactPublishSchema } from '@xunjie/contracts/teaching-artifacts';
 import { componentBundleSchema, componentAlgorithmBundleSchema } from '@xunjie/contracts/components';
@@ -54,6 +54,12 @@ export function createWorkspaceDataService(options: { learning: Data; courses: C
           questionDraftSyncSchema.pick({ references: true, bases: true }).parse(args[1])); return null;
       case 'pdf.read': return options.learning.pdf.read(identity, activityId, args[1]);
       case 'pdf.reading': return options.learning.pdf.reading(identity, activityId, id());
+      case 'pdf.indexedPages': {
+        const grant = pdfSearchGrantSchema.parse(args[1]);
+        if (grant.kind === 'document') throw new StorageError('forbidden');
+        const query = materialSearchInputSchema.shape.query.parse(args[2]);
+        return await options.learning.indexedPages?.(identity, { kind: 'workspace', activityId }, grant, query) ?? null;
+      }
       case 'pdf.find': return options.learning.pdf.find(identity, activityId, args[1]);
       case 'materials.original': return options.learning.materials.original(identity, activityId, id(), z.number().int().positive().parse(args[2]));
       case 'materials.readRange': return options.learning.materials.readRange(identity, activityId, id(),
@@ -114,6 +120,14 @@ export function createWorkspaceDataClient(call: (input: WorkspaceDataCall) => Pr
       },
     },
     search: createMaterialSearch({
+      indexedPages: async (identity, scope, grant, query) => {
+        if (scope.kind !== 'workspace' || grant.kind === 'document') throw new StorageError('forbidden');
+        try { return await read('pdf.indexedPages', identity, scope.activityId, [grant, query], indexedPdfResultSchema.nullable()); }
+        catch (error) {
+          if (error instanceof StorageError && error.code === 'incompatible') return null;
+          throw error;
+        }
+      },
       open: (identity, activityId) => read('open', identity, activityId, [], activitySchema), courses, pdf,
       personal: { original: (identity, activityId, id, version) =>
         read('materials.original', identity, activityId, [id, version], personalMaterialVersionContentSchema) },

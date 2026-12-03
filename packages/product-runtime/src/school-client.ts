@@ -18,7 +18,7 @@ import { executionQuerySchema, executionControlReceiptSchema, checkpointPageSche
   executionArtifactSchema, type ExecutionQuery } from '@xunjie/contracts/execution';
 import { questionDraftViewSchema } from '@xunjie/contracts/question-drafts';
 import { pdfDocumentSchema, pdfReadingSchema, pdfSearchResultSchema } from '@xunjie/contracts/pdf-materials';
-import { personalMaterialSchema, personalMaterialVersionContentSchema, personalMaterialReadResultSchema } from '@xunjie/contracts/personal-materials';
+import { personalMaterialSchema, personalMaterialVersionContentSchema, personalMaterialReadResultSchema, materialSearchInputSchema, materialSearchResultSchema } from '@xunjie/contracts/personal-materials';
 import { actionViewSchema, actionReceiverSchema } from '@xunjie/contracts/action-intents';
 import { teachingInteractionSettingsSchema } from '@xunjie/contracts/teaching-agent';
 import { sessionSkillSelectSchema, sessionSkillStateSchema, type SessionSkillsPort } from '@xunjie/contracts/agent-skills';
@@ -125,6 +125,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
   courseTarget?: LearningTarget;
   create?(authority: SpaceAuthority, courses: CourseBindingAuthority): ReturnType<typeof createLearningData>;
   studyCopies?: ReturnType<typeof createStudyCopies>;
+  forgetPdfIndex?(identity: SpaceIdentity): Promise<void>;
   models?: Awaited<ReturnType<typeof createModelGateway>> | undefined;
   personal?(): Promise<SpaceIdentity>;
   sessions?: SessionHttpPort;
@@ -189,22 +190,16 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       if (!connection.grant || subject(identity) !== subject(connection.grant.identity)) throw new StorageError('forbidden');
       await assertStudyIdentity(connection);
     }, (_identity, route) => call(connection, route, undefined, true),
-    verifyCatalog ? (_identity, releaseId) => assertCachedReleaseAccess(connection, releaseId) : undefined);
+    verifyCatalog ? local!.studyCopies!.assertCachedReleaseAccess : undefined);
   }
   const courseOriginalRoute = /^releases\/([0-9a-f-]{36})(?:\/materials\/([0-9a-f-]{36})(?:\/parts\/(\d+))?)?$/;
-  async function assertCachedReleaseAccess(connection: Connection, releaseId: string) {
-    const catalog = await local!.studyCopies!.cached(connection.grant!.identity, 'courses');
-    if (catalog && !courseCatalogSchema.parse(catalog).courses.some(course =>
-      course.tasks.some(task => task.readableHistory?.includes(releaseId) || task.releases.some(release => release.releaseId === releaseId))))
-      throw new StorageError('forbidden');
-  }
   async function readCourseForConnection(connection: Connection, route: string): Promise<unknown> {
     if (route === 'courses') return cacheSchoolRead(connection, route, true);
     const fixed = courseOriginalRoute.exec(route);
     if (!fixed) throw new StorageError('missing');
     const [, releaseId, materialId, part] = fixed;
     const identity = connection.grant!.identity, copies = local!.studyCopies!;
-    await assertCachedReleaseAccess(connection, releaseId!);
+    await copies.assertCachedReleaseAccess(identity, releaseId!);
     const release = courseReleaseSchema.parse(await cacheSchoolRead(connection, 'releases/' + releaseId));
     if (!materialId) return release;
     if (!release.materials.some(material => material.materialId === materialId)) throw new StorageError('missing');
@@ -636,6 +631,32 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     };
   }
   const sessionDependency = (call: AgentDependencyCall) => agentDependency(call.identity, call);
+  // Background indexing uses only an installed, still-granted study copy. It never contacts a school to obtain a PDF.
+  async function deviceStudy(identity: SpaceIdentity) {
+    const member = (await list({ rememberCleanup: false })).find(item => sameAgentSubject(identity, item.identity));
+    if (!member) throw new StorageError('forbidden');
+    const connection = await read(member.key.slice('school:'.length));
+    if (localStudyMode(connection)) await assertStudyIdentity(connection);
+    else if (connection.localBinding) await checkLocal(connection, connection.localBinding.runtimeConnectionId);
+    else throw new StorageError('unavailable');
+    return connection;
+  }
+  async function openDeviceStudy(identity: SpaceIdentity, activityId: string, repairLegacy = false) {
+    const connection = await deviceStudy(identity);
+    if (connection.localBinding) return localLearning(connection).open(identity, activityId);
+    const activity = await studyLearning(connection).open(identity, activityId);
+    const copies = local!.studyCopies!;
+    if (repairLegacy && activity.course) {
+      const fixed = activity.course, legacy = await copies.legacyPdfMaterials(identity, fixed.releaseId);
+      const localCourses = createDownloadedCourses(copies, async who => { await deviceStudy(who); });
+      for (const material of fixed.materials) {
+        if (!legacy.has(material.materialId) || material.mediaType.split(';')[0]?.trim().toLowerCase() !== 'application/pdf') continue;
+        try { await localCourses.readMaterial(identity, fixed.releaseId, material.materialId); }
+        catch (error) { if (!(error instanceof StorageError) || !['missing', 'unavailable', 'corrupt'].includes(error.code)) throw error; }
+      }
+    }
+    return activity;
+  }
   async function openActivity(identity: SpaceIdentity, activityId: string) {
     const connection = await identityConnection(identity);
     const expected = [identity.environmentId, identity.spaceId, identity.principalId].join('.');
@@ -1485,6 +1506,8 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     if (route.startsWith('course-activity-results/')) return learning.courseResult(identity, route.slice('course-activity-results/'.length));
     const parts = route.split('/');
     if (parts[0] === 'materials') {
+      if (parts.length === 3 && parts[2] === 'search' && body !== undefined)
+        return learning.search.library(identity, parts[1]!, materialSearchInputSchema.pick({ query: true }).parse(body).query);
       if (parts.length === 2) return body === undefined ? learning.materials.list(identity, parts[1]!) : learning.materials.receive(identity, parts[1]!, body);
       if (parts.length === 3 && body !== undefined) return learning.materials.update(identity, parts[1]!, parts[2]!, body);
       if (parts.length === 4 && parts[2] === 'requests' && body === undefined) return learning.materials.receipt(identity, parts[1]!, parts[3]!);
@@ -1631,6 +1654,8 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       try {
         const remote = z.array(activitySchema).parse(await call(connection, route, undefined, true));
         const localActivities = await learning.list(identity);
+        if (remote.some(activity => !sameAgentSubject(identity, activity.identity))) throw new StorageError('forbidden');
+        await copies.observePdfAccess(identity, localActivities.filter(a => a.course).map(a => a.activityId), remote.map(a => a.activityId));
         for (const activity of remote) {
           const previous = localActivities.find(item => item.activityId === activity.activityId);
           if (previous?.course?.releaseId === activity.course?.releaseId && previous) continue;
@@ -1649,8 +1674,14 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
         return null;
       });
       if (current && !current.course) return current;
-      const activity = await call(connection, route, undefined, true).then(value => activitySchema.parse(value)).catch(error => {
+      const activity = await call(connection, route, undefined, true).then(async value => {
+        const found = activitySchema.parse(value);
+        if (!sameAgentSubject(found.identity, identity) || found.activityId !== route.slice('activities/'.length)) throw new StorageError('identity-conflict');
+        if (current) await copies.observePdfAccess(identity, [current.activityId], [found.activityId]);
+        return found;
+      }).catch(async error => {
         if (!current || !(error instanceof StorageError) || !['forbidden','missing','unavailable'].includes(error.code)) throw error;
+        if (error.code !== 'unavailable') await copies.observePdfAccess(identity, [current.activityId], []);
         return current;
       });
       if (current?.course?.releaseId === activity.course?.releaseId && current) return current;
@@ -1790,7 +1821,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       `|activity-receipts/${id}(?:/${id})?|submissions/${id}(?:/${id}|/receipts/${id})?` +
       `|agent-sessions(?:/(?:update|workspace|${id}(?:/(?:conversation|events|skills(?:/select)?|materials(?:/.*)?|pdf(?:/.*)?|inputs(?:/${id}/control)?|runs/${id}(?:/(?:stop|continue))?|snapshots/${id}|requests/${id}|waits/${id}/responses))?))?` +
       `|pdf/${id}(?:/read|/find|/course|/(?:documents|reads|originals)/${id})?` +
-      `|materials/${id}(?:/requests/${id}|/${id}(?:/remove|/versions/[1-9][0-9]*(?:/read)?)?)?` +
+      `|materials/${id}(?:/search|/requests/${id}|/${id}(?:/remove|/versions/[1-9][0-9]*(?:/read)?)?)?` +
       `|releases/${id}/materials/${id}(?:/parts/(?:0|[1-9][0-9]*))?|releases/${id}/components/${key}(?:/algorithm|/dependencies/${key}|/preparation-reports?` +
       `|/resources/${runtimeResourcePathPattern})?` +
       `|course-activities|course-activity-results/${id}|workspaces/${id}(?:/(?:receipts|contents)/${id})?` +
@@ -1807,6 +1838,8 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     if (!connection.grant) throw new StorageError('forbidden');
     if (expectedSubject !== undefined && expectedSubject !== [connection.grant.identity.environmentId, connection.grant.identity.spaceId,
       connection.grant.identity.principalId].join('.')) throw new StorageError('forbidden');
+    if (/^materials\/[0-9a-f-]{36}\/search$/.test(route) && !localStudyMode(connection) && !connection.localBinding)
+      throw new StorageError('forbidden');
     if (courseRead) return readCourseForConnection(connection, route);
     if (route === 'agent-sources') return sourceDescription(connection);
     if (route === 'conversation-archives' && body !== undefined
@@ -1938,10 +1971,12 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       // The school may already have revoked this grant (or the membership).
       if (route !== 'connections/revoke' || !(error instanceof StorageError) || error.code !== 'forbidden') throw error;
       await update(connectionId, () => rm(path(connectionId), { force: true }));
+      await local?.forgetPdfIndex?.(connection.grant.identity);
       return { revoked: true };
     }
     if (route === 'connections/revoke') {
       await update(connectionId, () => rm(path(connectionId), { force: true }));
+      await local?.forgetPdfIndex?.(connection.grant.identity);
       return value;
     }
     if (route.startsWith('workspaces/')) return value;
@@ -1973,6 +2008,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     }
     if (route.startsWith('materials/')) {
       const parts = route.split('/');
+      if (parts[2] === 'search') return parsed(materialSearchResultSchema, value);
       if (value === null) return null;
       if (parts.length === 2 && body === undefined) return parsed(z.array(personalMaterialSchema), value);
       if (parts.length === 6) return parsed(personalMaterialReadResultSchema, value);
@@ -2081,5 +2117,6 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     return call(connection, `native-channel/${operation}`, input, true);
   }
   return { list, account, start, complete, configureLocal, configureModel, configureAgent, forward, teacherCatalog, teacherPublished, teacherDesign, nativeChannelCall,
-    authorizeModel, authorizeModelDispatch, authorizePermit, inRemoteModelTask: () => !!modelTaskAuthorization.getStore() || !!pairedModelScope.getStore(), schoolModel, pollModelTasks, agentDependency, sessionDependency, sessionDirectory, sessionAgent, sessionSkills, learningSources, openActivity, dependenciesForSession, querySource, identityForAgent, publishExecutionRecord, executionEnvironmentFor };
+    authorizeModel, authorizeModelDispatch, authorizePermit, inRemoteModelTask: () => !!modelTaskAuthorization.getStore() || !!pairedModelScope.getStore(), schoolModel, pollModelTasks, agentDependency, sessionDependency, sessionDirectory, sessionAgent, sessionSkills, learningSources, openActivity, openDeviceStudy, authorizeDeviceStudy: async (identity: SpaceIdentity) => { await deviceStudy(identity); }, dependenciesForSession, querySource, identityForAgent, publishExecutionRecord, executionEnvironmentFor
+  };
 }

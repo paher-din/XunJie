@@ -263,10 +263,13 @@ try {
     && JSON.parse(file.value).parentNoteId === firstNote.contentId));
   const wave = tool().getByRole('region', { name: '实验波形', exact: true });
   await expect(wave).toBeVisible();
-  const checkbox = wave.getByRole('checkbox').first();
-  if (!await checkbox.isVisible()) await wave.locator('.alu-waveform__signals > summary').click();
-  await checkbox.check(); await wave.getByLabel('起始 tick', { exact: true }).fill('0');
-  await wave.getByRole('button', { name: '查看范围', exact: true }).click();
+  await wave.getByRole('button', { name: '选择波形信号' }).click();
+  await page.getByRole('region', { name: '信号', exact: true }).getByRole('checkbox').first().check();
+  await page.keyboard.press('Escape');
+  await wave.getByRole('button', { name: '波形视图设置' }).click();
+  const waveRange = page.getByRole('form', { name: '波形范围' });
+  await waveRange.getByLabel('起始 tick', { exact: true }).fill('0');
+  await waveRange.getByRole('button', { name: '查看范围', exact: true }).click();
   await wave.getByRole('button', { name: '引用波形', exact: true }).click();
   await waitFor('all semantic copies received by owner', () => api('drafts/' + activity.activityId), draft =>
     draft.question === QUESTION && ['alu-case', 'alu-observation', 'alu-waveform', 'alu-reflection'].every(type => draft.references.some(ref => ref.range.typeId === type)));

@@ -5,8 +5,12 @@ import { createServer, defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { studentEntryPreload } from './student-entry-plugin'
 
+const targetPlatform = process.env.XUNJIE_PRODUCT_PLATFORM ?? `${process.platform}-${process.arch}`
+const includeOcr = targetPlatform === 'win32-x64'
+
 export default defineConfig({
   base: '/',
+  define: { 'import.meta.env.XUNJIE_BUNDLED_OCR': JSON.stringify(includeOcr) },
   publicDir: 'public',
   plugins: [react(), studentEntryPreload(), {
     name: 'runtime-root-entry',
@@ -67,6 +71,8 @@ export default defineConfig({
         const pages = { agent: ['ProductAgent'], session: ['ProductAgent', 'SessionConversation'], activity: ['ActivityRoute'],
           course: ['SchoolCourseTasks'], models: ['PersonalModelSettings'] }
         const chunks = Object.values(bundle).filter(chunk => chunk.type === 'chunk')
+        if (!includeOcr && chunks.some(chunk => chunk.moduleIds.some(id => id.endsWith('/src/product/OcrSettings.tsx'))))
+          this.error(`Windows OCR settings in ${targetPlatform} web bundle`)
         for (const [page, modules] of Object.entries(pages)) {
           const links = new Set<string>()
           const visited = new Set<string>()

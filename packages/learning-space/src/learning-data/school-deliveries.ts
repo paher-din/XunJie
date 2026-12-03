@@ -23,7 +23,7 @@ CREATE INDEX school_submissions_activity ON school_submissions(activity_id);
 
 /** A teacher's read mark for one received submission; the submission itself stays immutable.
  *  `teacher_id` carries no foreign key: principals belong to the space owner, not this one. */
-export const submissionNoticeMigration: Migration = { version: 40, name: 'school-submission-inbox-reads', sql: `
+export const submissionNoticeMigration: Migration = { version: 41, name: 'school-submission-inbox-reads', sql: `
 CREATE TABLE course_submission_notice_reads(teacher_id uuid NOT NULL,
   submission_id uuid NOT NULL,read_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   PRIMARY KEY(teacher_id,submission_id));
