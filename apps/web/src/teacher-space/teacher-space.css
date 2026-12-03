@@ -2506,7 +2506,6 @@ small.t-pulse-counts {
 }
 .t-review-detail--empty {
   width: 100%;
-  padding: 24px;
 }
 .t-list-empty-wrap {
   padding: 20px 12px;
@@ -2520,6 +2519,12 @@ small.t-pulse-counts {
      28 是旧单列页的左留白翻面后留下的值，和本类型左缘 24 不齐。 */
   padding: 4px 24px 32px 0;
   transition: max-width 350ms var(--ease-s), padding 350ms var(--ease-s);
+}
+/* 空态自己管四边：详情为右栏与折叠态留的 0/24/32 非对称内边距，
+   会让空态在栏内偏左 12px。 */
+.t-review-detail.t-review-detail--empty,
+.t-review.is-list-collapsed .t-review-detail.t-review-detail--empty {
+  padding: 24px;
 }
 .t-review-detail.is-send-leaving {
   opacity: 0;
@@ -6704,8 +6709,17 @@ small.t-pulse-counts {
     flex: 1;
     min-width: 0;
     min-height: 0;
-    padding-right: 308px;
-    transition: padding-right 350ms var(--ease-s);
+  }
+  /* 308 的右栏只由审阅自己让出：空态与读取失败没有清单，铺满面板并水平居中。
+     纵向按视平线略高于几何中心：底部多留 64px，把整组内容抬起 32px。 */
+  #t-panel-review > .t-review-empty,
+  #t-panel-review > .xj-empty {
+    height: 100%;
+    min-height: 0;
+    padding: 24px 24px 88px;
+  }
+  #t-panel-review > .xj-empty {
+    justify-content: center;
   }
   .t-review {
     display: block;
@@ -6713,6 +6727,8 @@ small.t-pulse-counts {
     width: 100%;
     height: 100%;
     min-height: 0;
+    padding-right: 308px;
+    transition: padding-right 350ms var(--ease-s);
   }
   .t-review-detail {
     max-width: none;
@@ -6742,9 +6758,9 @@ small.t-pulse-counts {
     transform: translateX(100%);
     transition: transform 240ms var(--ease-s), visibility 0s linear 240ms;
   }
-  #t-panel-review:has(.t-review.is-list-collapsed) {
+  .t-review.is-list-collapsed {
     padding-right: 0;
-    transition-duration: 240ms;
+    transition: padding-right 240ms var(--ease-s);
   }
   .t-review-list-head {
     flex: none;
