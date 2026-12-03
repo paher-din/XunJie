@@ -5,7 +5,9 @@ import { actionInputSchema, type ActionInput } from '@xunjie/contracts/action-in
 import { activitySchema, type LearningActivity } from '@xunjie/contracts/learning-data';
 import type { AgentTool, Facts, ScenarioInput, ToolCall, ToolContext } from '@xunjie/agent-runtime';
 import type { TeachingToolScope } from '../../capabilities/tool-discovery/tool-types.js';
-import { errored } from '../../capabilities/tool-support.js';
+import { completed, errored } from '../../capabilities/tool-support.js';
+import { workspaceIndexQuerySchema, type IndexPassage, type WorkspaceIndexResult } from '@xunjie/contracts/workspace-material-index';
+import type { MaterialSourceRef } from '@xunjie/contracts/personal-materials';
 import { createTeachingTools } from './tools.js';
 import type { TeachingToolData } from './tool-data.js';
 import { workspaceOperationsAllowed } from '@xunjie/contracts/course-help';
@@ -19,11 +21,37 @@ export interface WorkspaceToolOptions {
   courses: ToolHostOptions['courses'];
   models?: ToolHostOptions['models'];
   studentFacts?: ToolHostOptions['studentFacts'];
+  materialIndex?: {
+    search(who: ScenarioInput['identity'], id: string, args: { query: string }, signal?: AbortSignal): Promise<WorkspaceIndexResult>;
+    canRead(who: ScenarioInput['identity'], id: string, ref: MaterialSourceRef): Promise<boolean>;
+  };
   executionOrigin?: ToolHostOptions['executionOrigin'];
   device?: ToolHostOptions['device'];
   environment?: ToolHostOptions['environment'];
 }
 export const workspaceFacts = (value: unknown): Facts => z.record(z.string(), z.json()).parse(JSON.parse(JSON.stringify(value)));
+
+/** Put each citation next to its evidence while keeping the original passage intact in the tool record. */
+export function formatIndexExcerpt({ text, locator }: IndexPassage): string {
+  if (locator.page) return `【第 ${locator.page} 页】${text}`;
+  if (locator.slide) return `【第 ${locator.slide} 张幻灯片】${text}`;
+  const first = locator.line ?? locator.paragraph;
+  if (first === undefined) return text;
+  const unit = locator.line !== undefined ? '行' : '段';
+  const rows = text.replace(/\r?\n$/u, '').split(/\r?\n/u);
+  // Group dense passages so that location labels leave room for all three hits in the tool feedback.
+  const groupSize = Math.ceil(rows.length / 16);
+  const excerpts: string[] = [];
+  for (let index = 0; index < rows.length; index += groupSize) {
+    const end = Math.min(index + groupSize, rows.length);
+    const body = rows.slice(index, end).join('\n');
+    if (!body.trim()) continue;
+    const range = end === index + 1 ? String(first + index) : `${first + index}–${first + end - 1}`;
+    excerpts.push(`【第 ${range} ${unit}】${body}`);
+  }
+  return excerpts.join('\n');
+}
+
 const subject = (value: LearningActivity['identity']) => canonicalDigest({ kind: value.kind,
   environmentId: value.environmentId, spaceId: value.spaceId, principalId: value.principalId });
 
@@ -100,7 +128,7 @@ const workspaceTools = new Set(['read_work', 'read_reference', 'read_material', 
   'read_student_facts', 'read_result', 'execution_query', 'execution_stop', 'course_operation',
   'read_teaching_artifact', 'generate_teaching_artifact']);
 /** Stable names of the fixed workspace tool family; hosts use it for Skill allowed-tools consistency. */
-export const workspaceToolNames: readonly string[] = [...workspaceTools];
+export const workspaceToolNames: readonly string[] = [...workspaceTools, 'search_workspace_index'];
 
 /** Fixed workspace tools consumed by the kernel serial loop, with teaching permission and help-policy guards. */
 export async function createWorkspaceTools(options: WorkspaceToolOptions, input: ScenarioInput): Promise<AgentTool[]> {
@@ -117,7 +145,7 @@ export async function createWorkspaceTools(options: WorkspaceToolOptions, input:
     && (definition.name !== 'read_student_facts' || options.studentFacts)
     && (workspaceOperationsAllowed(workspace.activity.course?.helpPolicy)
       || !workspaceOperationToolNames.includes(definition.name)));
-  return definitions.map(definition => ({
+  const tools: AgentTool[] = definitions.map(definition => ({
     definition: definition.name !== 'read_student_facts' ? definition : { ...definition,
       inputSchema: { ...definition.inputSchema, required: ['scope'], properties: {
         ...(definition.inputSchema.properties as Record<string, unknown>),
@@ -134,4 +162,22 @@ export async function createWorkspaceTools(options: WorkspaceToolOptions, input:
       return host.execute(toolScope(ctx, workspace), call, ctx);
     },
   }));
+  if (options.materialIndex) tools.push({
+    definition: { name: 'search_workspace_index',
+      description: '按含义检索当前工作区的课程资料和个人资料。查讲义、扫描 PDF、Word、幻灯片里的事实时使用。返回候选摘录、来源、位置和索引覆盖情况。',
+      inputSchema: { type: 'object', properties: { query: { type: 'string', minLength: 1, maxLength: 500 } },
+        required: ['query'], additionalProperties: false } },
+    supportsBackground: false,
+    async execute(call, ctx) {
+      const current = await authorizedWorkspace(options, ctx.sessionId, ctx.identity);
+      if (current.activityId !== workspace.activity.activityId) throw new StorageError('forbidden');
+      await ctx.assertActive();
+      const result = await options.materialIndex!.search(ctx.identity, current.activityId, workspaceIndexQuerySchema.parse(call.input), ctx.signal);
+      const { hits, ...coverage } = result;
+      const summary = { ...coverage, hits: hits.map(hit => ({ name: hit.source.label, method: hit.method, text: formatIndexExcerpt(hit) })) };
+      return completed(JSON.stringify(summary), workspaceFacts({ ...result,
+        source: { kind: 'workspace-index', activityId: current.activityId, references: hits.map(hit => hit.source) } }));
+    },
+  });
+  return tools;
 }

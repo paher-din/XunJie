@@ -113,6 +113,8 @@ export interface HistoryEntry { id: string; version: number; role: 'user' | 'ass
   readback?: boolean; feedbackCompressed?: boolean; images?: ModelImageRef[]; sources?: HistorySource[]; }
 export interface ScenarioInputEntry { inputId: string; requestId?: string; text: string; context: Facts; hostContext?: Facts; }
 export interface ScenarioInput {
+  /** The pinned generation route cannot dispatch tools. Scenes may supply relevant authorized material. */
+  textOnlyModel?: boolean;
   identity: SpaceIdentity; sessionId: string; turnId: string; stepId: string;
   inputIds: readonly string[]; inputs?: readonly ScenarioInputEntry[]; sessionState: Facts;
   /** Latest adopted user input in this Turn, including on a tool-follow-up Step. */

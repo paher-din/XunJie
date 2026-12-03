@@ -641,6 +641,11 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     else throw new StorageError('unavailable');
     return connection;
   }
+  async function workspaceIndexOwner(identity: SpaceIdentity): Promise<import('@xunjie/learning-space/learning-data/workspace-material-index').WorkspaceIndexOwner> {
+    const connection = await deviceStudy(identity);
+    const owner = connection.localBinding ? localLearning(connection) : studyLearning(connection);
+    return { open: owner.open, materials: owner.materials, pdf: owner.pdf, readMaterial: boundCourses(connection).readMaterial };
+  }
   async function openDeviceStudy(identity: SpaceIdentity, activityId: string, repairLegacy = false) {
     const connection = await deviceStudy(identity);
     if (connection.localBinding) return localLearning(connection).open(identity, activityId);
@@ -2116,7 +2121,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     await rememberCleanupDestination(connection);
     return call(connection, `native-channel/${operation}`, input, true);
   }
-  return { list, account, start, complete, configureLocal, configureModel, configureAgent, forward, teacherCatalog, teacherPublished, teacherDesign, nativeChannelCall,
+  return { list, account, start, complete, configureLocal, configureModel, configureAgent, forward, teacherCatalog, teacherPublished, teacherDesign, nativeChannelCall, workspaceIndexOwner,
     authorizeModel, authorizeModelDispatch, authorizePermit, inRemoteModelTask: () => !!modelTaskAuthorization.getStore() || !!pairedModelScope.getStore(), schoolModel, pollModelTasks, agentDependency, sessionDependency, sessionDirectory, sessionAgent, sessionSkills, learningSources, openActivity, openDeviceStudy, authorizeDeviceStudy: async (identity: SpaceIdentity) => { await deviceStudy(identity); }, dependenciesForSession, querySource, identityForAgent, publishExecutionRecord, executionEnvironmentFor
   };
 }

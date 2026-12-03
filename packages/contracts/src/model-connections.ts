@@ -78,6 +78,11 @@ export const modelConnectionSchema = modelConfigurationSchema.safeExtend({ versi
     protocol: modelProtocolSchema, parameterMode: z.enum(['plain', 'thinking']), testedToolChoice: z.enum(['auto', 'named', 'not-tested']),
     toolImageStrategy: z.enum(['paired-text-adjacent-user-image', 'native-function-output-image', 'native-tool-result-image', 'not-applicable']), limitations: z.array(z.string()) }).strict().optional() });
 export type ModelConfiguration = z.infer<typeof modelConfigurationSchema>;
+/** The device bridge serves chat, status and embeddings on the same loopback listener. */
+export function isWePocketDeviceConnection(c: Pick<ModelConfiguration, 'modelId' | 'protocol' | 'baseUrl' | 'path'>) {
+  return c.protocol === 'chat-completions' && c.path === '/chat/completions' && /^wepocketmodel-[24]b$/.test(c.modelId)
+    && /^http:\/\/127\.0\.0\.1:\d+\/v1\/xunjie\/?$/.test(c.baseUrl);
+}
 export type ModelConnection = z.infer<typeof modelConnectionSchema>;
 export function modelAllowsImages(connection: Pick<ModelConnection, 'imageInput' | 'capabilities'>): boolean {
   return connection.imageInput ?? connection.capabilities.images === 'verified';

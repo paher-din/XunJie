@@ -10,7 +10,7 @@ import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/types/src/displa
 // Only fixed stdin bytes and shipped resource paths enter PDF.js. No PDF URLs,
 // link traversal, document scripting, XFA, OCR, or network resource fetches.
 globalThis.fetch = async () => { throw new Error('PDF network access disabled.'); };
-const request = JSON.parse(process.argv[2] ?? '{}') as { mode: string; pages?: number[]; region?: Region | null; page?: number; imagePath?: string };
+const request = JSON.parse(process.argv[2] ?? '{}') as { mode: string; pages?: number[]; region?: Region | null; page?: number; imagePath?: string; forceOcr?: boolean };
 const require = createRequire(import.meta.url);
 const assets = dirname(require.resolve('pdfjs-dist/package.json'));
 // PDF.js requires directory URLs ending in '/', including on Windows.
@@ -104,7 +104,7 @@ async function main(): Promise<Inspection | IndexPage | PdfPage[]> {
       return { state: 'limit', pageCount: document.numPages, pageLabels: [], detail: 'PDF page labels exceed supported bounds.' };
     }
     if (request.mode === 'inspect') return { state: 'ready', pageCount: document.numPages, pageLabels: labels };
-    if (request.mode === 'index') return await indexPage(document, request.page!, request.imagePath);
+    if (request.mode === 'index') return await indexPage(document, request.page!, request.imagePath, request.forceOcr);
     const results: PdfPage[] = [];
     for (const number of request.pages ?? []) {
       const pageResult = await render(document, number, labels, request.region ?? null);

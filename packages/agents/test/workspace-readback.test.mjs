@@ -4,6 +4,18 @@ import { test } from 'node:test';
 import { actionInputSchema } from '@xunjie/contracts/action-intents';
 import { StorageError } from '@xunjie/storage';
 import { createWorkspaceTools } from '../dist/workspace-assistant/index.js';
+import { formatIndexExcerpt } from '../dist/workspace-assistant/tools/module.js';
+
+test('index evidence labels the actual line or Word paragraph of a fact, including blanks and later chunks', () => {
+  const text = '# 标题\r\n\r\n每盆 228 毫升\r\n';
+  assert.equal(formatIndexExcerpt({ method: 'text', text, locator: { line: 12, endLine: 14 } }),
+    '【第 12 行】# 标题\n【第 14 行】每盆 228 毫升');
+  const paragraphs = Array.from({ length: 32 }, (_, i) => '原文' + i);
+  const result = formatIndexExcerpt({ method: 'docx-paragraph', text: paragraphs.join('\n'), locator: { paragraph: 31, endParagraph: 62 } });
+  assert.ok(result.startsWith('【第 31–32 段】原文0\n原文1\n'));
+  assert.ok(result.endsWith('【第 61–62 段】原文30\n原文31'));
+  assert.equal(result.split('【').length - 1, 16);
+});
 
 test('read_work 超长文本按工具自身的 offset/nextOffset 分页返回', async () => {
   const identity = { kind: 'personal', environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID(), name: '学生' };

@@ -126,6 +126,8 @@ export function createLearningEntry(options: {
   deviceSetup?(identity: SpaceIdentity, input: unknown): Promise<unknown>;
   /** The trusted host checks enabled modules and explicit member/activity owners; absence never authorizes a move. */
   localStudyAllowed?(identity: SpaceIdentity): Promise<boolean>;
+  prepareWorkspaceIndex?(identity: SpaceIdentity, activityId: string): Promise<void>;
+  workspaceMaterialsChanged?(activityId?: string): void;
   deviceOcr?: DeviceOcr;
   restoredInstallation?(): Promise<boolean>;
   administratorToken: string;
@@ -253,6 +255,18 @@ export function createLearningEntry(options: {
       if (/^materials\/[0-9a-f-]{36}\/search$/.test(route) && (method !== 'POST' || environment.profile !== 'local'
         || !options.deviceOcr || readOnly || teacher || request.headers.authorization || !request.headers['x-xj-expected-subject']
         || request.headers['x-xj-namespace'] !== environment.clientNamespace)) throw new StorageError('forbidden');
+      if (route === 'workspace-index/prepare') {
+        if (!options.prepareWorkspaceIndex || environment.profile !== 'local' || method !== 'POST') throw new StorageError('missing');
+        if (teacher || readOnly || request.headers['x-xj-namespace'] !== environment.clientNamespace) throw new StorageError('forbidden');
+        const identity = remote === 'personal' ? await current(request)
+          : typeof remote === 'string' && remote.startsWith('school:') ? (await options.client?.list())?.find(item => item.key === remote)?.identity : undefined;
+        if (!identity || request.headers['x-xj-expected-subject'] !== [identity.environmentId, identity.spaceId, identity.principalId].join('.'))
+          throw new StorageError('forbidden');
+        const input = z.strictObject({ activityId: z.uuid() }).parse(await readLearningBody(request, 4096));
+        await options.prepareWorkspaceIndex(identity, input.activityId);
+        sendLearning(response, 202, { accepted: true });
+        return true;
+      }
       if (route.startsWith('ocr/')) {
         // The install owner is the user's desktop, including when the open workspace is a school course.
         if (!loadOcrRoute || environment.profile !== 'local' || !options.deviceOcr || readOnly || teacher || request.headers.authorization
@@ -498,6 +512,7 @@ export function createLearningEntry(options: {
         const account = !readOnly && options.client?.account ? await options.client.account()
           : schoolSession && spaces ? { key: 'school', ...await spaces.account(schoolSession.identity) } : null;
         result = { profile: environment.profile, clientNamespace: environment.clientNamespace, readOnly, account,
+          ...(options.prepareWorkspaceIndex && !readOnly ? { workspaceMaterialIndex: true } : {}),
           ...(environment.profile === 'local' && options.deviceOcr && !readOnly ? { deviceOcr: true } : {}),
           identities: [...identities, ...(!readOnly ? await options.client?.list() ?? [] : [])] };
       } else if (!spaces || !options.target) throw new StorageError('forbidden');
@@ -978,6 +993,13 @@ export function createLearningEntry(options: {
       else if (route === 'course-progress' && method === 'POST') result = await learning.setCourseProgress(await current(request), await readLearningBody(request));
       else if (route.startsWith('receipts/') && method === 'GET') result = await learning.receipt(await current(request), route.slice(9));
       else throw new StorageError('missing');
+      if (method === 'POST' && options.workspaceMaterialsChanged) {
+        const [resource, activityId, item, action, pdfAction] = route.split('/');
+        if (resource === 'models' && (activityId === 'providers' || activityId === 'profiles')) options.workspaceMaterialsChanged();
+        if (activityId && ((resource === 'materials' && (!action || action === 'remove'))
+          || (resource === 'pdf' && (!item || item === 'course' || (item === 'documents' && pdfAction === 'remove')))))
+          options.workspaceMaterialsChanged(activityId);
+      }
       if (route === 'models/selection' && method === 'GET' && await options.restoredInstallation?.())
         result = { ...modelSelectionSchema.parse(result), restoredInstallation: true };
       if (route === 'courses' && method === 'GET') {

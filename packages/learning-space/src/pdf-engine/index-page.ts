@@ -50,12 +50,12 @@ async function hasLargeImage(page: PDFPageProxy) {
   return false;
 }
 
-export async function indexPage(document: PDFDocumentProxy, number: number, imagePath?: string): Promise<IndexPage> {
+export async function indexPage(document: PDFDocumentProxy, number: number, imagePath?: string, forceOcr = false): Promise<IndexPage> {
   const page = await document.getPage(number);
   try {
     const viewport = page.getViewport({ scale: 1 });
     if (![viewport.width, viewport.height].every(n => Number.isFinite(n) && n > 0)) return { state: 'failed', detail: 'geometry' };
-    const native = await readNativeLayer(page, true);
+    const native = forceOcr ? { text: '', body: false } : await readNativeLayer(page, true);
     if (!native) return { state: 'limit', detail: 'native-text-limit' };
     const needsOcr = !native.body || /^[\s\d\-–/]+$/u.test(native.text) || await hasLargeImage(page).catch(() => true);
     if (imagePath && needsOcr) {

@@ -29,7 +29,7 @@ const toolLabels: Record<string, string> = {
   course_operation: '运行课程实验', execution_stop: '停止课程实验',
   skill_load: '使用技能', skill_read: '查看技能资料', read_teaching_artifact: '查看学习页面',
   read_pdf: '查看 PDF', read_pdf_text: '继续阅读 PDF', find_pdf: '查找 PDF 内容',
-  search_materials: '查找学习材料', read_student_facts: '查看学习偏好',
+  search_materials: '查找学习材料', search_workspace_index: '检索工作区资料', read_student_facts: '查看学习偏好',
   discover_tools: '查找可用工具', load_tools: '准备工具', read_tool_result: '读取工具结果', execution_query: '查看实验状态',
   student_ask: '向你提问', discover_skills: '查找可用技能', list_materials: '查看资料列表',
   read_pdf_images: '查看 PDF 页面', create_workspace: '创建学习项目',
@@ -42,7 +42,7 @@ function toolIcon(name: string): IconName {
   if (name === 'student_ask') return 'chat-round-dots'
   if (name.startsWith('skill_')) return 'skill'
   if (name === 'read_student_facts') return 'user-rounded'
-  if (name === 'search_materials' || name === 'discover_tools' || name.startsWith('find_')) return 'minimalistic-magnifier'
+  if (name === 'search_materials' || name === 'search_workspace_index' || name === 'discover_tools' || name.startsWith('find_')) return 'minimalistic-magnifier'
   if (name.startsWith('execution_') || name === 'course_operation') return 'code-square'
   return 'clipboard-text'
 }
@@ -75,7 +75,7 @@ function skillName(record: TeachingToolRecord) {
 function studentTarget(record: TeachingToolRecord) {
   const result = record.result ?? {}, file = objectValue(result.file), reading = objectValue(result.reading)
   const reference = objectValue(result.reference), source = objectValue(result.source)
-  if (record.name === 'search_materials') return textValue(record.arguments.query)
+  if (record.name === 'search_materials' || record.name === 'search_workspace_index') return textValue(record.arguments.query)
   if (record.name === 'read_work') return textValue(file?.name)
   if (record.name === 'read_course_task') return textValue(result.taskTitle)
   if (record.name === 'read_design_material') return textValue(result.title)

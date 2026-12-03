@@ -180,6 +180,10 @@
     "./agent-dependencies": {
       "types": "./dist/agent-dependencies.d.ts",
       "import": "./dist/agent-dependencies.js"
+    },
+    "./workspace-material-index": {
+      "types": "./dist/workspace-material-index.d.ts",
+      "import": "./dist/workspace-material-index.js"
     }
   },
   "scripts": {

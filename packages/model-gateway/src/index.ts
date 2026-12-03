@@ -88,6 +88,7 @@ export interface ModelGatewayOptions {
   /** Trusted composition/test transport; the target is still checked before credentials leave. */
   supplierFetch?: typeof fetch;
   catalogueNow?: () => number;
+  onConnectionSaved?(): void;
   /** Recheck live remote authorization immediately before the SDK opens its request. */
   authorizeDispatch?(identity: SpaceIdentity): Promise<void>;
   /** Live check for a running original attempt; MUST bypass any task admission cache. */
@@ -204,7 +205,9 @@ export async function createModelGateway(storage: OwnedStorage, options: ModelGa
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['model-config:' + scope]);
       return writeConnection(tx, scope, input, policy);
     });
-    return modelConnectionSchema.parse(receipt.result);
+    const connection = modelConnectionSchema.parse(receipt.result);
+    options.onConnectionSaved?.();
+    return connection;
   }
   const directoryCache = createCatalogueCache(options.catalogueNow, cataloguePersistence(storage));
   await directoryCache.initialize();

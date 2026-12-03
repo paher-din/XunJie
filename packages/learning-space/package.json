@@ -107,6 +107,10 @@
     "./learning-data/project-materials": {
       "types": "./dist/learning-data/project-materials.d.ts",
       "import": "./dist/learning-data/project-materials.js"
+    },
+    "./learning-data/workspace-material-index": {
+      "types": "./dist/learning-data/workspace-material-index.d.ts",
+      "import": "./dist/learning-data/workspace-material-index.js"
     }
   },
   "scripts": {
@@ -117,7 +121,9 @@
     "@napi-rs/canvas": "1.1.0",
     "@xunjie/contracts": "0.1.0",
     "@xunjie/storage": "0.1.0",
+    "fflate": "0.8.3",
     "pdfjs-dist": "6.5.438",
+    "saxes": "6.0.0",
     "yaml": "2.8.2",
     "zod": "4.6.5"
   },
