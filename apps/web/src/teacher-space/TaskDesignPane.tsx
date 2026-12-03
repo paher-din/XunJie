@@ -328,7 +328,7 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
             openDesign(entry.id)
           }} />
       </article>)}
-      {showListSkeleton && Array.from({ length: Math.max(1, 2 - visible.length) },
+      {showListSkeleton && Array.from({ length: Math.max(0, 2 - visible.length) },
         (_, index) => <TaskListSkeletonCard key={'skeleton-' + index} />)}
     </div>}
     {drafts !== null && !visible.length && <div className="t-projects-empty">

@@ -236,8 +236,8 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
       }
       localStorage.removeItem('xj.agent-material-session.' + scope)
       const items = await sessionUploads(client, id)
-      uploadRevision.current += 1
       if (alive.current && route.current === viewKey) {
+        uploadRevision.current += 1
         setUploads(current => {
           const keys = new Set(items.map(item => item.key))
           const optimistic = current.filter(item => !keys.has(item.key)

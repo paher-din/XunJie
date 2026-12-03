@@ -94,7 +94,7 @@ beforeEach(() => {
     if (route === 'context') return response({ clientNamespace: 'account-navigation', profile: 'local',
       ...(!legacyContext ? { account: connected && !explicitUnbound ? { key: currentSchoolKey, accountName: 'Robert', schoolName: '示例大学' } : null } : {}),
       identities: [{ key: 'personal', identity: personal }, ...(connected ? [{ key: currentSchoolKey, identity: school }] : [])] })
-    if (route === 'manage/course-catalog') return response({ error: 'forbidden' }, 403)
+    if (route === 'member-permissions') return response({ canManageCourses: false })
     if (space === currentSchoolKey) {
       if (schoolOffline) return response({ error: 'unavailable' }, 503)
       await holdSchool
@@ -240,7 +240,8 @@ it('shares initial list reads and shows loaded content immediately across home a
   expect(listReads().filter(item => item.route === 'activities' && item.space === schoolKey)).toHaveLength(1)
   expect(listReads().filter(item => item.route === 'courses')).toHaveLength(1)
   const count = listReads().length
-  expect(reads.filter(item => item.route === 'manage/course-catalog')).toHaveLength(1)
+  expect(reads.filter(item => item.route === 'member-permissions')).toHaveLength(1)
+  expect(reads.filter(item => item.route === 'manage/course-catalog')).toHaveLength(0)
   expect(reads.some(item => item.route === 'agent-sessions' || item.route.endsWith('/project'))).toBe(false)
   await click('个人')
   expect(host.textContent).toContain('自主学习项目标题')
@@ -327,6 +328,7 @@ it('keeps personal learning available when school reads fail and clears late sch
   await clickSelector('[aria-label="设置与帮助"]')
   // The revoke itself must complete while the stale list read remains in flight.
   holdSchool = undefined
+  await vi.waitFor(() => expect(document.querySelector('[aria-label="学校连接"]')?.textContent).toContain('断开连接'))
   await click('断开连接'); await click('确认断开')
   expect(accountLabel()).toBe('本地学习空间')
   await act(async () => { finishSchool!(); await settle() })

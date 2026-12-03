@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import type { Course } from '@xunjie/contracts/courses'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { toast } from '@xunjie/ui/feedback'
-import { ConfirmationDialog } from '@xunjie/ui/foundation'
+import { DeferredConfirmationDialog } from '@xunjie/ui/foundation'
 import { ActivityCardMenu, HomeTaskCard, LearningCardGrid, TaskToolbar } from '@xunjie/ui/home'
 import { EmptyState } from '@xunjie/ui/empty'
 import { Icon } from '@xunjie/ui/icons'
@@ -105,7 +105,7 @@ export function SchoolCourseTasks({ course, activities, busy, onOpen, onOpenActi
             if (release) onOpen({ courseId: course.courseId, courseName: course.name, task, releaseId: release.releaseId })
           }} />
       })}</LearningCardGrid>}
-    <ConfirmationDialog open={!!closing} title="关闭活动" confirmLabel="关闭活动" busy={updatingStatus} error={statusError}
+    <DeferredConfirmationDialog open={!!closing} title="关闭活动" confirmLabel="关闭活动" busy={updatingStatus} error={statusError}
       description={<>关闭「{closing?.course?.taskTitle}」后会停止活动的运行。已有作品和学习记录会保留，你可以重新开始。</>}
       onClose={() => { setClosing(null); setStatusError('') }} onConfirm={() => { if (closing) void updateStatus(closing) }}
       onReturnFocus={() => {

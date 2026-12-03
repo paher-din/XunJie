@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Toaster, toast, useToastFeedback } from '@xunjie/ui/feedback'
 
 let host: HTMLDivElement, root: Root
-const settle = async () => { for (let turn = 0; turn < 4; turn++) await new Promise(resolve => setTimeout(resolve, 0)) }
+const settle = () => vi.advanceTimersByTimeAsync(32)
 function Feedback({ message }: { message: string }) {
   useToastFeedback(message)
   return <input aria-label="学校链接" defaultValue="https://school.example.edu" />
@@ -18,13 +18,14 @@ const render = async (message: string) => {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers()
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
 })
 afterEach(async () => {
-  await act(async () => { toast.dismiss(); await settle(); root.unmount(); await settle() })
-  host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals()
+  await act(async () => { toast.dismiss(); await settle(); root.unmount(); await vi.runOnlyPendingTimersAsync() })
+  host.remove(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 
 it('shows an initial error even before the root subscribes, once in StrictMode', async () => {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode, type Ref } from 'react'
+import { createPortal } from 'react-dom'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Icon, IconText } from '../icons'
 import { ProgressBar } from '../foundation/ProgressBar'
@@ -79,6 +80,8 @@ function TaskIntroDialog({ name, badge, meta, actions, children, onClose, busy, 
   const title = useRef<HTMLHeadingElement>(null)
   const previousFocus = useRef<HTMLElement | null>(null)
   const target = dock?.target
+  const dockTarget = useRef(target)
+  dockTarget.current = target
   const complete = dock?.onComplete
   useEffect(() => {
     if (!target || !complete) return
@@ -104,6 +107,25 @@ function TaskIntroDialog({ name, badge, meta, actions, children, onClose, busy, 
     return () => { active = false; animation.cancel(); fade?.cancel() }
   }, [target, complete])
   const locked = busy || !!dock
+  const closeButton = <button type="button" className="ws-task-dialog-close" aria-label="关闭任务预览" disabled={locked}>
+    <Icon name="close" size={16} />
+  </button>
+  const heading = <h2 ref={title} tabIndex={-1}>{name}</h2>
+  const content = <>
+    {target ? closeButton : <Dialog.Close asChild>{closeButton}</Dialog.Close>}
+    <div className="ws-task-dialog-body">
+      <header className="ws-task-dialog-heading">
+        {badge}{target ? heading : <Dialog.Title asChild>{heading}</Dialog.Title>}{meta}
+      </header>
+      {children}
+    </div>
+    {actions}
+  </>
+  // Once the workspace is mounted, only the outgoing animation needs these elements.
+  if (target) return createPortal(<div inert aria-hidden="true" style={{ pointerEvents: 'none' }}>
+    <div ref={overlay} className="ws-intro-veil ws-task-dialog-veil" />
+    <div ref={card} className="ws-intro-card ws-task-dialog">{content}</div>
+  </div>, document.body)
   return <Dialog.Root open onOpenChange={open => { if (!open && !locked) onClose() }}>
     <Dialog.Portal>
       <Dialog.Overlay ref={overlay} className="ws-intro-veil ws-task-dialog-veil" />
@@ -114,20 +136,12 @@ function TaskIntroDialog({ name, badge, meta, actions, children, onClose, busy, 
           title.current?.focus({ preventScroll: true })
         }} onCloseAutoFocus={event => {
           event.preventDefault()
-          const focus = target ?? previousFocus.current
-          if (focus?.isConnected) focus.focus({ preventScroll: true })
+          const focus = dockTarget.current ?? previousFocus.current
+          if (focus?.isConnected && (!dockTarget.current || document.activeElement === document.body))
+            focus.focus({ preventScroll: true })
         }} onEscapeKeyDown={event => { if (locked) event.preventDefault() }}
         onPointerDownOutside={event => { if (locked) event.preventDefault() }}>
-        <Dialog.Close asChild><button type="button" className="ws-task-dialog-close" aria-label="关闭任务预览" disabled={locked}>
-          <Icon name="close" size={16} />
-        </button></Dialog.Close>
-        <div className="ws-task-dialog-body">
-          <header className="ws-task-dialog-heading">
-            {badge}<Dialog.Title asChild><h2 ref={title} tabIndex={-1}>{name}</h2></Dialog.Title>{meta}
-          </header>
-          {children}
-        </div>
-        {actions}
+        {content}
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>

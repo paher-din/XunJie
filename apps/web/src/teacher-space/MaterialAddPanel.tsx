@@ -345,6 +345,7 @@ export function MaterialAddPanel({ id: draftId, title: heading, disabled, initia
                           {sourceError || '部分任务资料暂时无法读取。'}
                           <button type="button" className="t-material-retry" onClick={() => setAttempt(n => n + 1)}>重试</button>
                         </span>}
+                        {!sourceError && !catalog && <span role="status" aria-label="正在读取课程资料" />}
                       </div>
                     </div>}
                   </div>

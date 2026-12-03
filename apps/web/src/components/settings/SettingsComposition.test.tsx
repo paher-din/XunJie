@@ -1,13 +1,11 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
-import { createRequire } from 'node:module'
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, createElement, Fragment } from 'react'
-import type { Root } from 'react-dom/client'
+import { createRoot, type Root } from 'react-dom/client'
+import * as ui from '@xunjie/ui/settings'
+import * as feedback from '@xunjie/ui/feedback'
 
-const { JSDOM } = createRequire(import.meta.url)('jsdom')
-let dom: ReturnType<typeof JSDOM>, root: Root
-let ui: typeof import('@xunjie/ui/settings')
-let feedback: typeof import('@xunjie/ui/feedback')
-let createRoot: typeof import('react-dom/client').createRoot
+let root: Root
 const settle = async () => { await new Promise(resolve => setTimeout(resolve, 0)) }
 const model = { id: 'original', contextWindow: '1000', maxOutput: '100', inputTypes: [], reasoningLevels: [] }
 const provider = { id: 'p1', name: '原供应商', baseUrl: 'https://synthetic.invalid/v1', apiKey: '', hasKey: true, models: [model] }
@@ -22,28 +20,19 @@ async function click(label: string) {
 }
 async function draw(element: React.ReactNode) { await act(async () => { root.render(createElement(Fragment, null, createElement(feedback.Toaster), element)); await settle() }) }
 
-beforeAll(async () => {
-  dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://settings.invalid', pretendToBeVisual: true })
-  for (const name of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'HTMLInputElement', 'HTMLSelectElement', 'Node', 'NodeFilter', 'Event', 'MouseEvent', 'FocusEvent', 'CustomEvent', 'MutationObserver', 'DocumentFragment'])
-    vi.stubGlobal(name, dom.window[name])
-  vi.stubGlobal('getComputedStyle', dom.window.getComputedStyle.bind(dom.window))
-  vi.stubGlobal('requestAnimationFrame', dom.window.requestAnimationFrame.bind(dom.window))
-  vi.stubGlobal('cancelAnimationFrame', dom.window.cancelAnimationFrame.bind(dom.window))
+beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
-  dom.window.matchMedia ??= vi.fn().mockReturnValue({ matches: false, addEventListener() {}, removeEventListener() {} })
-  dom.window.HTMLElement.prototype.scrollIntoView ??= vi.fn()
-  ;({ createRoot } = await import('react-dom/client'))
-  ui = await import('@xunjie/ui/settings')
-  feedback = await import('@xunjie/ui/feedback')
-})
-beforeEach(() => {
+  vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false, addEventListener() {}, removeEventListener() {} }))
+  HTMLElement.prototype.scrollIntoView ??= vi.fn()
   const host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
 })
-afterEach(async () => { await act(async () => { feedback.toast.dismiss(); root.unmount() }); document.body.innerHTML = '' })
-afterAll(() => { dom.window.close(); vi.unstubAllGlobals() })
+afterEach(async () => {
+  await act(async () => { root.unmount(); feedback.toast.dismiss(); await settle() })
+  document.body.innerHTML = ''; vi.unstubAllGlobals()
+})
 
 it('moves radio focus and selection with arrow keys while skipping unavailable choices', async () => {
   const onChange = vi.fn()
@@ -51,10 +40,10 @@ it('moves radio focus and selection with arrow keys while skipping unavailable c
     options: [{ value: 'a', title: '方式 A' }, { value: 'b', title: '不可用', disabled: true }, { value: 'c', title: '方式 C' }] }))
   const radios = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
   expect(radios.map(item => item.tabIndex)).toEqual([0, -1, -1])
-  await act(async () => { radios[0].focus(); radios[0].dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })) })
+  await act(async () => { radios[0].focus(); radios[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })) })
   expect(document.activeElement).toBe(radios[2])
   expect(onChange).toHaveBeenLastCalledWith('c')
-  await act(async () => radios[2].dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Home', bubbles: true })))
+  await act(async () => radios[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })))
   expect(document.activeElement).toBe(radios[0])
   expect(onChange).toHaveBeenLastCalledWith('a')
 })
@@ -88,7 +77,7 @@ it('imports supplied capabilities, retains a failed save and closes only after c
   await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="供应商可用模型"]')!.click(); await settle() })
   await act(async () => {
     const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent?.includes('新模型'))!
-    option.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true, button: 0 })); option.click(); await settle()
+    option.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 })); option.click(); await settle()
   })
   await click('保存')
   expect(onClose).not.toHaveBeenCalled()

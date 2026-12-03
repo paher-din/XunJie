@@ -9,7 +9,7 @@ import { createAgentRuntime, agentRuntimeMigrations } from '../../agent-runtime/
 import { createWorkspaceAgentTasks, createLearningSpaceTaskOwner } from '../dist/workspace-agent-tasks.js';
 
 const connection = { routeId: randomUUID(), version: 1, maxOutputTokens: 4096, contextWindow: 1_000_000,
-  protocol: 'openai-chat', parameterMode: 'plain', capabilities: {}, hasCredential: true, adapterState: 'ready' };
+  protocol: 'openai-chat', parameterMode: 'plain', capabilities: {}, enabled: true, hasCredential: true, adapterState: 'ready' };
 function mockGateway(responses) {
   const queue = [...responses]; const segments = new Map(); const attempts = new Map(); let sequence = 0;
   const segment = (segmentId, seq) => ({ sessionId: undefined, segmentId, formatVersion: 1, sequence: seq,

@@ -80,16 +80,16 @@ export function createTeacherUploads(storage: OwnedStorage) {
     return Buffer.concat(buffers);
   }
 
-  async function deduplicate(assetId: string) {
-    const metadataValue = await metadata(assetId);
-    if (!metadataValue) throw new StorageError('missing');
-    const bytes = await read(assetId);
-    const resourceId = contentResourceId(metadataValue.material.sha256, metadataValue.material.byteLength);
+  async function deduplicate(draftId: string, material: { assetId: string; sha256: string; byteLength: number }) {
+    const bytes = await read(material.assetId);
+    if (bytes.byteLength !== material.byteLength || createHash('sha256').update(bytes).digest('hex') !== material.sha256)
+      throw new StorageError('corrupt');
+    const resourceId = contentResourceId(material.sha256, material.byteLength);
     const resource = await storage.stageResource({ uploadId: resourceId,
-      scope: 'course-content/' + metadataValue.draftId, bytes,
+      scope: 'course-content/' + draftId, bytes,
       mediaType: 'application/octet-stream', contentVersion: 1 });
-    if (resource.resourceId !== resourceId || resource.byteLength !== metadataValue.material.byteLength
-      || resource.sha256 !== metadataValue.material.sha256) throw new StorageError('corrupt');
+    if (resource.resourceId !== resourceId || resource.byteLength !== material.byteLength
+      || resource.sha256 !== material.sha256) throw new StorageError('corrupt');
     return resourceId;
   }
 

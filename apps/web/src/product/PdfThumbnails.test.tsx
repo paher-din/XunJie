@@ -28,10 +28,6 @@ class FakeIntersectionObserver {
 
 const originalObserver = globalThis.IntersectionObserver
 
-function flushFrames() {
-  return new Promise<void>(resolve => setTimeout(resolve, 20))
-}
-
 describe('PdfThumbnails', () => {
   let host: HTMLDivElement
   let root: Root
@@ -110,10 +106,7 @@ describe('PdfThumbnails', () => {
       for (const callback of observerCallbacks) {
         callback(observedElements.map(target => ({ target, isIntersecting: true })))
       }
-      await flushFrames()
-      await flushFrames()
-      await flushFrames()
-      await flushFrames()
+      await vi.waitFor(() => expect(drawImage).toHaveBeenCalledTimes(3))
     })
 
     expect(maxInFlight).toBe(1)

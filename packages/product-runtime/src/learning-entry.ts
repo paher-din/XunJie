@@ -1,4 +1,4 @@
-import { teacherDesignCommandSchema, teacherDesignProposalSchema, type TeacherAttachment } from '@xunjie/contracts/teacher-agent';
+import { courseReviewSummarySchema, teacherDesignCommandSchema, teacherDesignProposalSchema, type TeacherAttachment } from '@xunjie/contracts/teacher-agent';
 import { teacherReviewListSchema } from '@xunjie/contracts/school-deliveries';
 import { courseCatalogSchema } from '@xunjie/contracts/courses';
 import { createSkillDescriptionTranslator } from '@xunjie/model-gateway/skill-description';
@@ -684,14 +684,22 @@ export async function createProductLearningApplication(context: {
         await verifyTeacherAttachment(session, attachment);
       };
       if (!isBoundTeacher(identity)) {
-        if (command.action === 'reviewSubmissions' || command.action === 'reviewAttachment') {
+        if (command.action === 'courseReview' || command.action === 'reviewSubmissions' || command.action === 'reviewAttachment') {
           if (!learning) throw new StorageError('unavailable');
-          const releaseIds = await courses.teacherPublications.publishedReleaseIds(identity, courseId);
+          const [catalog, publications, students] = await Promise.all([courses.listTeacherCourses(identity),
+            courses.teacherPublications.publishedReleaseIds(identity, courseId), courses.teacherPublications.roster(identity, courseId)]);
+          const course = courseCatalogSchema.parse(catalog).courses.find(item => item.courseId === courseId);
+          const catalogReleases = course?.tasks.flatMap(task => task.releases.map(release => release.releaseId)) ?? [];
+          const releaseIds = [...new Set([...publications, ...catalogReleases])];
+          const studentIds = students.map(student => student.principalId);
+          if (command.action === 'courseReview') {
+            const receipts = await learning.schoolDeliveries.courseReviewReceipts(identity, courseId, releaseIds, studentIds);
+            return courseReviewSummarySchema.parse({ students, receipts });
+          }
           if (command.action === 'reviewAttachment')
-            return learning.schoolDeliveries.reviewAttachment(identity, courseId, releaseIds, command);
-          const rows = await learning.schoolDeliveries.reviewSubmissions(identity, courseId, releaseIds);
-          const names = await courses.teacherPublications.names(identity,
-            [...new Set(rows.map(row => row.receipt.scope.principalId))]);
+            return learning.schoolDeliveries.reviewAttachment(identity, courseId, releaseIds, studentIds, command);
+          const rows = await learning.schoolDeliveries.reviewSubmissions(identity, courseId, releaseIds, studentIds);
+          const names = new Map(students.map(student => [student.principalId, student.name]));
           return teacherReviewListSchema.parse({ submissions: rows.map(({ receipt, attachments }) => ({
             submissionId: receipt.submissionId, taskId: receipt.course.taskId, studentId: receipt.scope.principalId,
             studentName: names.get(receipt.scope.principalId) ?? '学生', submittedAt: receipt.receivedAt, attachments,

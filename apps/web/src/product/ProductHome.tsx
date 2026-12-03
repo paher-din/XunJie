@@ -108,7 +108,8 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
         meta="最近创建的进行中活动" metaClassName="db-side" action="继续学习"
         onOpen={() => onOpenActivity(recent.activityId, sourceKey!)} onOpenIntent={onActivityIntent} /> : <div className="product-home-continue-empty">
           {currentActivities === null
-            ? <EmptyState scale="card" headingLevel={3} title="学习活动尚未加载" description="连上学校或打开本机空间后，这里会显示最近一次学习。" />
+            ? sourceKey && !error ? <HomeStatus kind="loading" message="最近的学习活动" />
+              : <EmptyState scale="card" headingLevel={3} title="学习活动尚未加载" description="连上学校或打开本机空间后，这里会显示最近一次学习。" />
             : <EmptyState scale="card" headingLevel={3} title="没有进行中的学习" description="打开任务或学习项目后，最近一次进行中的学习会显示在这里。"
               actions={<button type="button" className="outline" disabled={busy} onClick={onStartConversation}>开始对话</button>} />}
         </div>} />
