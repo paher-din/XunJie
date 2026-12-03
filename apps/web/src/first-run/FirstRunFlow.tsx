@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { XunjieLogo } from '@xunjie/ui/brand'
 import { Button } from '@xunjie/ui/foundation'
-import { Icon } from '@xunjie/ui/icons'
+import { Icon, type IconName } from '@xunjie/ui/icons'
 import { TextInput } from '@xunjie/ui/settings'
 import { setThemePreference, useTheme } from '../lib/theme'
 import type { FirstRunMode, FirstRunRole } from './first-run'
@@ -42,7 +42,10 @@ interface TourStep {
   title: [string, string]
   body: ReactNode
   scene: SceneId
+  label: string
   caption: string
+  focus: string
+  icon: IconName
 }
 
 const studentSteps = (mode: FirstRunMode): TourStep[] => [
@@ -50,13 +53,19 @@ const studentSteps = (mode: FirstRunMode): TourStep[] => [
     title: ['课程和任务，', '都在一页里。'],
     body: <>打开首页，最近的学习和课程排在一起。<br />先选一门课，再打开任务。</>,
     scene: 'student-home',
-    caption: '课程、任务与最近的学习，从同一页开始。',
+    label: '学习总览',
+    caption: '从最近的学习继续',
+    focus: '.db-continue',
+    icon: 'home-2',
   },
   {
     title: ['在任务里，', '边做边问。'],
     body: <>材料、作品和运行结果都在同一个工作区。<br />卡住时，引用具体内容问 Agent。</>,
     scene: 'student-workspace',
-    caption: '引用材料和作品提问，回答留在这次任务里。',
+    label: '任务工作区',
+    caption: '引用作品，问题留在任务里',
+    focus: '.product-discussion-input',
+    icon: 'chat-round-dots',
   },
   {
     title: ['提交，', '是一次明确的动作。'],
@@ -64,7 +73,10 @@ const studentSteps = (mode: FirstRunMode): TourStep[] => [
       ? <>作品持续保存在本机。<br />连接学校后，提交才会交给学校；<br />反馈回到同一个工作区。</>
       : <>作品持续保存在本机。<br />只有提交时，这一版才会交给学校；<br />反馈回到同一个工作区。</>,
     scene: 'student-submit',
-    caption: mode === 'local' ? '连接学校后，提交才会离开这台设备。' : '只有提交时，这一版才离开这台设备。',
+    label: '提交与反馈',
+    caption: mode === 'local' ? '连接学校后，确认提交这一版' : '确认后，只提交这一版',
+    focus: '.fr-submit-confirm',
+    icon: 'send',
   },
 ]
 
@@ -73,19 +85,28 @@ const teacherSteps: TourStep[] = [
     title: ['每门课，', '现在走到哪里。'],
     body: <>每门课的最新任务、提交与待审阅，<br />都汇总在教学概览里。</>,
     scene: 'teacher-overview',
-    caption: '每门课的提交、审阅与反馈，都在这条进度里。',
+    label: '教学概览',
+    caption: '课程进展与反馈，一眼看清',
+    focus: '.t-pulse-card',
+    icon: 'target',
   },
   {
     title: ['和 Agent 一起，', '设计一项任务。'],
     body: <>任务目标、要求、清单与材料，写在同一页。<br />发布准备逐项核对。</>,
     scene: 'teacher-design',
-    caption: '从任务目标到发布准备，都在同一页。',
+    label: '任务设计',
+    caption: '逐项核对，再发布',
+    focus: '.t-readiness',
+    icon: 'task-design',
   },
   {
     title: ['先看过程，', '再给判断。'],
     body: <>审阅队列按处理状态排序，<br />作品、运行记录和讨论都在同一页。<br />反馈写完后，学生回到同一个工作区。</>,
     scene: 'teacher-review',
-    caption: '反馈写在同一页，学生回到同一个工作区继续。',
+    label: '审阅与反馈',
+    caption: '看完过程，在同一页写反馈',
+    focus: '.t-feedback',
+    icon: 'student-review',
   },
 ]
 
@@ -223,6 +244,69 @@ function ConnectView({ role, pending, busy, error, onStartSchool, onCompleteScho
   </div>
 }
 
+interface FocusRect { x: number; y: number; width: number; height: number }
+
+/** The guide annotates the real scene without changing or intercepting it. */
+function SceneFocus({ target, caption, icon, scene }: { target: string; caption: string; icon: IconName; scene: SceneId }) {
+  const overlay = useRef<HTMLDivElement>(null)
+  const note = useRef<HTMLSpanElement>(null)
+  const [rect, setRect] = useState<FocusRect | null>(null)
+  const [position, setPosition] = useState<{ x: number; y: number } | null>(null)
+
+  useLayoutEffect(() => {
+    const stage = overlay.current?.parentElement
+    if (!stage) return
+    let active = true
+    const measure = () => {
+      if (!active) return
+      const anchor = stage.querySelector<HTMLElement>(target)
+      if (!anchor) { setRect(null); return }
+      const outer = stage.getBoundingClientRect()
+      const box = anchor.getBoundingClientRect()
+      if (!outer.width || !box.width || !box.height) { setRect(null); return }
+      const inset = 5
+      setRect({
+        x: Math.max(4, box.left - outer.left - inset),
+        y: Math.max(4, box.top - outer.top - inset),
+        width: Math.min(outer.width - 8, box.width + inset * 2),
+        height: Math.min(outer.height - 8, box.height + inset * 2),
+      })
+    }
+    const frame = requestAnimationFrame(measure)
+    const observer = new ResizeObserver(measure)
+    observer.observe(stage)
+    const anchor = stage.querySelector<HTMLElement>(target)
+    if (anchor) observer.observe(anchor)
+    void document.fonts.ready.then(measure)
+    return () => { active = false; cancelAnimationFrame(frame); observer.disconnect() }
+  }, [target, scene])
+
+  useLayoutEffect(() => {
+    const stage = overlay.current?.parentElement
+    if (!stage || !rect || !note.current) { setPosition(null); return }
+    const stageWidth = stage.clientWidth
+    const stageHeight = stage.clientHeight
+    const noteWidth = note.current.offsetWidth
+    const noteHeight = note.current.offsetHeight
+    const gutter = 12
+    const x = Math.max(gutter, Math.min(stageWidth - noteWidth - gutter, rect.x + rect.width / 2 - noteWidth / 2))
+    const below = rect.y + rect.height + 12
+    const y = below + noteHeight <= stageHeight - gutter ? below : Math.max(gutter, rect.y - noteHeight - 12)
+    setPosition({ x, y })
+  }, [rect, caption])
+
+  return <div ref={overlay} className="fr-scene-focus" data-scene={scene} aria-hidden="true">
+    {rect && <>
+      <span className="fr-scene-focus-ring" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />
+      <span ref={note} className="fr-scene-focus-note" data-positioned={position ? 'true' : undefined}
+        style={{ left: position?.x ?? 0, top: position?.y ?? 0 }}>
+        <span className="fr-scene-focus-icon"><Icon name={icon} size={15} /></span>
+        <span>{caption}</span>
+      </span>
+    </>}
+  </div>
+}
+
 function TourView({ role, mode, step, setStep, onDone, onStepChange }: {
   role: FirstRunRole
   mode: FirstRunMode
@@ -234,61 +318,77 @@ function TourView({ role, mode, step, setStep, onDone, onStepChange }: {
   const steps = role === 'teacher' ? teacherSteps : studentSteps(mode)
   const current = steps[Math.min(step, steps.length - 1)]
   const heading = useRef<HTMLHeadingElement>(null)
+  const [direction, setDirection] = useState<'forward' | 'backward'>('forward')
   const last = step === steps.length - 1
+
+  const go = useCallback((index: number) => {
+    const next = Math.max(0, Math.min(steps.length - 1, index))
+    if (next === step) return
+    setDirection(next > step ? 'forward' : 'backward')
+    setStep(next)
+    onStepChange?.(next)
+    requestAnimationFrame(() => heading.current?.focus({ preventScroll: true }))
+  }, [step, steps.length, onStepChange, setStep])
+  const advance = useCallback(() => {
+    if (last) onDone?.()
+    else go(step + 1)
+  }, [go, last, onDone, step])
+
   useEffect(() => {
     const frame = requestAnimationFrame(() => heading.current?.focus({ preventScroll: true }))
     return () => cancelAnimationFrame(frame)
   }, [])
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return
-      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft' && event.key !== 'Enter') return
       const target = event.target as HTMLElement
       if (target.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (event.key === 'Enter') {
+        if (target.closest('button, a, [role="button"]')) return
+        event.preventDefault()
+        advance()
+        return
+      }
       event.preventDefault()
-      const next = event.key === 'ArrowRight'
-        ? Math.min(steps.length - 1, step + 1)
-        : Math.max(0, step - 1)
-      if (next === step) return
-      setStep(next)
-      onStepChange?.(next)
-      requestAnimationFrame(() => heading.current?.focus({ preventScroll: true }))
+      go(step + (event.key === 'ArrowRight' ? 1 : -1))
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [step, steps.length, onStepChange, setStep])
-  const go = (index: number) => {
-    const next = Math.max(0, Math.min(steps.length - 1, index))
-    if (next === step) return
-    setStep(next)
-    onStepChange?.(next)
-    requestAnimationFrame(() => heading.current?.focus({ preventScroll: true }))
-  }
-  return <div className="fr-tour">
-    <div className="fr-tour-copy" key={`${role}-${step}`}>
-      <h1 ref={heading} tabIndex={-1}>{current.title[0]}<br />{current.title[1]}</h1>
-      <p>{current.body}</p>
+  }, [advance, go, step])
+
+  return <div className="fr-tour" data-direction={direction}>
+    <div className="fr-tour-copy">
+      <div className="fr-tour-message" key={`${role}-${step}`}>
+        <h1 ref={heading} tabIndex={-1}>{current.title[0]}<br />{current.title[1]}</h1>
+        <p>{current.body}</p>
+      </div>
       <div className="fr-tour-actions">
-        <Button className="fr-action fr-action--primary" onClick={() => last ? onDone?.() : go(step + 1)}>
+        <Button className="fr-action fr-action--primary" onClick={advance}>
           {last ? role === 'teacher' ? '进入教学空间' : '开始学习' : '下一步'}<Icon name="arrow-right" size={15} />
         </Button>
         <button type="button" className="fr-textbtn" disabled={step === 0} onClick={() => go(step - 1)}>
           <Icon name="arrow-left" size={14} />上一步
         </button>
       </div>
-      <div className="fr-steps" role="group" aria-label="引导步骤">
+      <nav className="fr-chapters" aria-label={`${role === 'teacher' ? '教师' : '学生'}引导步骤`}>
         {steps.map((item, index) => <button key={item.scene} type="button"
-          className={'fr-step' + (index === step ? ' active' : '') + (index < step ? ' done' : '')}
-          aria-label={`第 ${index + 1} 步：${item.title.join('')}`} aria-current={index === step ? 'step' : undefined}
-          onClick={() => go(index)} />)}
-        <span className="fr-step-count" aria-hidden="true">{step + 1} / {steps.length}</span>
-      </div>
+          className={'fr-chapter' + (index === step ? ' active' : '') + (index < step ? ' done' : '')}
+          aria-label={`第 ${index + 1} 步：${item.label}`} aria-current={index === step ? 'step' : undefined}
+          onClick={() => go(index)}>
+          <span className="fr-chapter-index" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+          <span className="fr-chapter-label">{item.label}</span>
+          <span className="fr-chapter-state" aria-hidden="true">
+            {index === step ? <Icon name="arrow-right" size={14} /> : index < step ? <Icon name="check-circle" size={14} /> : null}
+          </span>
+        </button>)}
+      </nav>
     </div>
     <div className="fr-tour-visual" key={`${role}-${current.scene}`}>
       <div className="fr-stage">
         <ProductScene id={current.scene} />
+        <SceneFocus target={current.focus} caption={current.caption} icon={current.icon} scene={current.scene} />
       </div>
-      <p className="fr-caption"><span className="fr-caption-dot" />{current.caption}</p>
     </div>
   </div>
 }
@@ -332,7 +432,7 @@ export function FirstRunFlow({ stage, role, mode, busy, error, pending, onStartS
     </div>
     {onboarding && <footer className="fr-foot">
       <span>跳过引导后，可在设置中重新打开。</span>
-      <span>← → 切换步骤</span>
+      <span className="fr-keyboard-hint"><span><kbd>←</kbd><kbd>→</kbd>切换步骤</span><span><kbd>↵</kbd>继续</span></span>
     </footer>}
   </main>
 }

@@ -55,11 +55,6 @@ export function finishFirstRun(role: FirstRunRole, mode: FirstRunMode, schoolNam
   write('complete', role, mode, schoolName)
 }
 
-/** Only used by the replay entry and local design review. */
-export function clearFirstRun() {
-  try { localStorage.removeItem(key) } catch { /* Storage is optional. */ }
-}
-
 export function firstRunNeedsGuide() {
   return readFirstRun()?.status === 'pending'
 }

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useInRouterContext } from 'react-router-dom'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { Button } from '@xunjie/ui/foundation'
 import { defaultDashboardLayout } from '@xunjie/ui/dashboard'
@@ -59,6 +59,10 @@ function SceneCanvas({ children }: { children: ReactNode }) {
   </div>
 }
 
+function SceneRouter({ children }: { children: ReactNode }) {
+  return useInRouterContext() ? <>{children}</> : <MemoryRouter initialEntries={['/']}>{children}</MemoryRouter>
+}
+
 function StudentShell({ children }: { children: ReactNode }) {
   return <ProductShell immersive={false} accountName={demoStudentName} accountSubtitle="学生 · 学习空间" brandRole="学生"
     active="home" onHome={() => {}} onAgent={() => {}} onSettings={() => {}} onProfile={() => {}}>
@@ -76,7 +80,7 @@ const studentActivities = [{
 function StudentHome() {
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null)
   return <StudentShell>
-    <MemoryRouter initialEntries={['/']}>
+    <SceneRouter>
       <HomeNavigationProvider scope="first-run-demo">
         <ProductHome accountName={demoStudentName} personalActivities={[]} schoolActivities={studentActivities}
           schoolKey="school:demo-student-space" personalKey="personal:demo" courses={studentCourses}
@@ -86,7 +90,7 @@ function StudentHome() {
           onOpenActivity={() => {}} onOpenCourse={setSelectedCourseId} onOpenTask={() => {}}
           onStartConversation={() => {}} onRefresh={() => {}} />
       </HomeNavigationProvider>
-    </MemoryRouter>
+    </SceneRouter>
   </StudentShell>
 }
 
