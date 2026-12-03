@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { createContext, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 
 /** 刻度行距上限（px）：与 app.css `.msg-rail-tick` 的内联 height 一致。 */
 const ITEM_H_MAX = 14
@@ -21,7 +21,6 @@ const DESC_LEN = 44
 
 interface RailState {
   els: HTMLElement[]
-  itemH: number
   railH: number
   visible: boolean
 }
@@ -37,19 +36,36 @@ interface RailState {
  */
 export interface MessageRailProps {
   scrollerRef: RefObject<HTMLDivElement | null>
+  history?: MessageRailHistory | null
   /** 跳到某条消息；last 为 true 表示目标是末条（回到底部、重新吸附跟随）。 */
   onJump: (el: HTMLElement, last: boolean) => void
 }
 
-export function MessageRail({
+export interface MessageRailHistory {
+  messages: readonly { messageId: string; role: 'user' | 'assistant'; text: string }[]
+  reveal(messageId: string): HTMLElement | null
+  unloaded?: {
+    roles: string
+    reveal(index: number): Promise<HTMLElement | null>
+    preview(index: number): Promise<{ role: 'user' | 'assistant'; text: string } | undefined>
+  }
+}
+export const MessageRailHistoryContext = createContext<((history: MessageRailHistory | null) => void) | null>(null)
+
+export const MessageRail = memo(function MessageRail({
   scrollerRef,
   onJump,
+  history,
 }: MessageRailProps) {
   const railRef = useRef<HTMLDivElement>(null)
-  const [state, setState] = useState<RailState>({ els: [], itemH: ITEM_H_MAX, railH: 0, visible: false })
+  const ticksRef = useRef<HTMLElement>(null)
+  const [state, setState] = useState<RailState>({ els: [], railH: 0, visible: false })
   const [hover, setHover] = useState<number | null>(null)
   const [focus, setFocus] = useState<number | null>(null)
-  const [active, setActive] = useState(-1)
+  const [railScroll, setRailScroll] = useState(0)
+  const [activeElement, setActiveElement] = useState<HTMLElement | null>(null)
+  const jump = useRef(0)
+  const [remotePreview, setRemotePreview] = useState<{ history: MessageRailHistory; index: number; text: string; reply: string }>()
 
   /**
    * 整列导轨的中轴压在侧栏拖动柄的轴心上（拖动柄整列居中于窗口，所以就是窗口中轴）。
@@ -71,142 +87,186 @@ export function MessageRail({
 
   useLayoutEffect(() => { alignRail() }, [alignRail])
 
-  const sync = useCallback(() => {
+  useEffect(() => {
     const scroller = scrollerRef.current
     const rail = railRef.current
     if (!scroller || !rail) return
-    const els = Array.from(scroller.querySelectorAll<HTMLElement>('.chat-message')).filter(el=>!el.closest('details:not([open])')&&el.getClientRects().length>0)
-    const railH = rail.clientHeight
-    const itemH = els.length
-      ? Math.max(ITEM_H_MIN, Math.min(ITEM_H_MAX, Math.floor(railH / els.length)))
-      : ITEM_H_MAX
-    const visible = els.length > 1 && scroller.scrollHeight > scroller.clientHeight + 1
-    // 流式逐字触发的同步走这里：名单与几何没变就不落 state，导轨不跟着重渲
-    setState((prev) =>
-      prev.railH === railH &&
-      prev.itemH === itemH &&
-      prev.visible === visible &&
-      prev.els.length === els.length &&
-      prev.els.every((el, i) => el === els[i])
-        ? prev
-        : { els, itemH, railH, visible },
-    )
-  }, [scrollerRef])
-
-  const updateActive = useCallback(() => {
-    const scroller = scrollerRef.current
-    if (!scroller) return
-    const els = Array.from(scroller.querySelectorAll<HTMLElement>('.chat-message')).filter(el=>!el.closest('details:not([open])')&&el.getClientRects().length>0)
-    if (els.length === 0) {
-      setActive(-1)
-      return
-    }
-    let next = 0
-    const fromEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight
-    if (scroller.scrollTop > EDGE_PX) {
-      if (fromEnd <= EDGE_PX) {
-        next = els.length - 1
-      } else {
-        const mid = scroller.getBoundingClientRect().top + scroller.clientHeight / 2
-        let nearest = Number.POSITIVE_INFINITY
-        els.forEach((el, i) => {
-          const rect = el.getBoundingClientRect()
-          const distance = Math.abs(rect.top + rect.height / 2 - mid)
-          if (distance < nearest) {
-            nearest = distance
-            next = i
-          }
-        })
-      }
-    }
-    setActive((current) => (current === next ? current : next))
-  }, [scrollerRef])
-
-  // 消息增减 / 卡片挂载（MutationObserver）、尺寸变化（ResizeObserver）与滚动都折进一帧里同步，
-  // 流式逐字不各自触发一轮布局读数
-  useEffect(() => {
-    const scroller = scrollerRef.current
-    if (!scroller) return
+    let els: HTMLElement[] = []
+    let listDirty = true
+    let layoutDirty = true
     const content = scroller.querySelector<HTMLElement>('.chat-inner')
     let frame = 0
     const schedule = () => {
       if (frame) return
       frame = requestAnimationFrame(() => {
         frame = 0
-        alignRail()
-        sync()
-        updateActive()
+        if (layoutDirty) {
+          alignRail()
+          layoutDirty = false
+        }
+        if (listDirty) {
+          const visible = Array.from(scroller.querySelectorAll<HTMLElement>('.chat-message'))
+            .filter(el => !el.closest('details:not([open])') && el.getClientRects().length > 0)
+          if (visible.length !== els.length || visible.some((el, index) => el !== els[index])) els = visible
+          listDirty = false
+        }
+        const railH = rail.clientHeight
+        const visible = els.length > 1 && scroller.scrollHeight > scroller.clientHeight + 1
+        const items = els
+        setState(prev => prev.railH === railH && prev.visible === visible && prev.els === items
+          ? prev : { els: items, railH, visible })
+        setActiveElement(els[nearestMessage(scroller, els)] ?? null)
       })
     }
     schedule()
-    const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
+    const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
+      layoutDirty = true
+      if (entries.some(entry => entry.target === scroller)) listDirty = true
+      schedule()
+    })
     resizeObserver?.observe(scroller)
     resizeObserver?.observe(railRef.current?.offsetParent ?? scroller)
     if (content) resizeObserver?.observe(content)
-    const mutationObserver = typeof MutationObserver === 'undefined' ? null : new MutationObserver(schedule)
-    mutationObserver?.observe(scroller, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] })
+    const containsMessage = (node: Node) => node instanceof Element && (node.matches('.chat-message') || !!node.querySelector('.chat-message'))
+    const mutationObserver = typeof MutationObserver === 'undefined' ? null : new MutationObserver(records => {
+      if (records.some(record => record.type === 'attributes'
+        || Array.from(record.addedNodes).some(containsMessage) || Array.from(record.removedNodes).some(containsMessage))) listDirty = true
+      schedule()
+    })
+    mutationObserver?.observe(scroller, { childList: true, subtree: true, attributes: true, attributeFilter: ['open', 'hidden'] })
     scroller.addEventListener('scroll', schedule, { passive: true })
-    window.addEventListener('resize', schedule)
+    const resize = () => { layoutDirty = true; schedule() }
+    window.addEventListener('resize', resize)
     return () => {
       if (frame) cancelAnimationFrame(frame)
       resizeObserver?.disconnect()
       mutationObserver?.disconnect()
       scroller.removeEventListener('scroll', schedule)
-      window.removeEventListener('resize', schedule)
+      window.removeEventListener('resize', resize)
     }
-  }, [scrollerRef, alignRail, sync, updateActive])
+  }, [scrollerRef, alignRail])
 
-  const jump = (index: number) => {
-    const el = state.els[index]
-    if (!el) return
-    setActive(index)
-    onJump(el, index === state.els.length - 1)
-  }
-
+  const positions = useMemo(() => new Map(history?.messages.map((message, i) => [message.messageId, i])), [history?.messages])
+  // Canonical messages before the first mounted row still have a tick. Mounted rows include
+  // pending messages and the extra entries exposed by expanded details.
+  const localEarlier = useMemo(() => {
+    if (!history) return 0
+    for (const el of state.els) {
+      const id = el.closest<HTMLElement>('[data-message-id]')?.dataset.messageId
+      if (id && positions.has(id)) return positions.get(id)!
+    }
+    return history.messages.length
+  }, [history, positions, state.els])
+  const prefix = history?.unloaded?.roles ?? ''
+  const earlier = prefix.length + localEarlier
+  const active = useMemo(() => {
+    const index = activeElement ? state.els.indexOf(activeElement) : -1
+    return index < 0 ? -1 : earlier + index
+  }, [activeElement, state.els, earlier])
   const displayed = hover ?? focus
+  useEffect(() => {
+    if (displayed === null || displayed >= prefix.length || !history?.unloaded) return
+    const source = history.unloaded
+    let live = true
+    const timer = setTimeout(() => {
+      const reply = source.roles[displayed + 1] === 'a' ? source.preview(displayed + 1)
+        : displayed + 1 === prefix.length && history.messages[0]?.role === 'assistant' ? history.messages[0] : undefined
+      void Promise.all([source.preview(displayed), reply]).then(([message, next]) => {
+        if (live && message) setRemotePreview({ history, index: displayed, text: message.text, reply: next?.text ?? '' })
+      }).catch(() => {})
+    }, 160)
+    return () => { live = false; clearTimeout(timer) }
+  }, [history, displayed, prefix])
   // 放大镜只在指针 / 焦点落上来时展开；空手时所有刻度等高，当前条靠颜色（.lit）定位
   const anchor = displayed ?? (active >= 0 ? active : null)
-  const shown = displayed === null ? undefined : state.els[displayed]
-  const count = state.els.length
-  const center = displayed === null ? 0 : (state.railH - count * state.itemH) / 2 + displayed * state.itemH + state.itemH / 2
+  const count = earlier + state.els.length
+  const itemH = count ? Math.max(ITEM_H_MIN, Math.min(ITEM_H_MAX, Math.floor(state.railH / count))) : ITEM_H_MAX
+  const overflowing = count * itemH > state.railH
+  const center = displayed === null ? 0 : (overflowing ? -railScroll : (state.railH - count * itemH) / 2) + (displayed + .5) * itemH
   const cardY = Math.min(
     Math.max(center, CARD_H / 2 + CARD_SAFE),
     Math.max(CARD_H / 2 + CARD_SAFE, state.railH - CARD_H / 2 - CARD_SAFE),
   )
-  const preview = shown ? excerpt(shown, displayed === null ? undefined : state.els[displayed + 1]) : null
+  const previewAt = (i: number) => {
+    if (i < prefix.length) return undefined
+    if (i < earlier) return history?.messages[i - prefix.length]
+    const el = state.els[i - earlier]
+    return el && { text: messageText(el), role: el.classList.contains('user') ? 'user' : 'assistant' }
+  }
+  const shown = displayed === null ? undefined : previewAt(displayed)
+  const next = displayed === null ? undefined : previewAt(displayed + 1)
+  const preview = shown ? excerpt(shown.text, next?.role === 'assistant' ? next.text : '')
+    : displayed !== null && displayed < prefix.length
+      ? remotePreview && remotePreview.history === history && remotePreview.index === displayed
+        ? excerpt(remotePreview.text, remotePreview.reply) : { label: '第 ' + (displayed + 1) + ' 条消息', desc: '' }
+      : null
+
+  // Scrolling changes two active markers. Keep the other buttons (and keyboard focus) in place.
+  const roles = useMemo(() => prefix + (history?.messages.slice(0, localEarlier).map(m => m.role === 'user' ? 'u' : 'a').join('') ?? '')
+    + state.els.map(el => el.classList.contains('user') ? 'u' : 'a').join(''), [history, prefix, localEarlier, state.els])
+  const ticks = useMemo(() => state.visible ? Array.from(roles, (role, i) => (
+    <button key={i} type="button" className="msg-rail-tick" data-index={i} style={{ height: itemH }}
+      aria-label={`跳到第 ${i + 1} 条消息（${role === 'u' ? '我' : '学习助手'}）`}>
+      <i aria-hidden="true" />
+    </button>
+  )) : [], [state.visible, roles, itemH])
+
+  useLayoutEffect(() => {
+    const nav = ticksRef.current
+    if (!nav || !overflowing || displayed !== null || active < 0) return
+    const top = active * itemH
+    if (top < nav.scrollTop) nav.scrollTop = top
+    else if (top + itemH > nav.scrollTop + nav.clientHeight) nav.scrollTop = top + itemH - nav.clientHeight
+  }, [active, displayed, itemH, overflowing, state.railH])
+
+  useLayoutEffect(() => {
+    const items = ticksRef.current?.children
+    const current = items?.[active]
+    const lit = anchor === null ? undefined : items?.[anchor]
+    current?.classList.add('active')
+    current?.setAttribute('aria-current', 'true')
+    lit?.classList.add('lit')
+    return () => {
+      current?.classList.remove('active')
+      current?.removeAttribute('aria-current')
+      lit?.classList.remove('lit')
+    }
+  }, [active, anchor, ticks])
+
+  useLayoutEffect(() => {
+    if (!state.visible || displayed === null || !ticksRef.current) return
+    const nearby: HTMLElement[] = []
+    for (let i = Math.max(0, displayed - 2); i <= Math.min(count - 1, displayed + 2); i++) {
+      const tick = ticksRef.current.children[i] as HTMLElement
+      tick.style.setProperty('--s', String(scaleAt(i, displayed)))
+      nearby.push(tick)
+    }
+    return () => nearby.forEach(tick => tick.style.removeProperty('--s'))
+  }, [state.visible, displayed, count, ticks])
 
   return (
     <div className={'msg-rail' + (state.visible ? '' : ' off')} ref={railRef}>
       <nav
-        className="msg-rail-nav"
+        ref={ticksRef}
+        className={'msg-rail-nav' + (overflowing ? ' overflowing' : '')}
         aria-label="消息导航"
+        onPointerOver={event => { const tick = tickButton(event.target); if (tick) setHover(Number(tick.dataset.index)) }}
         onPointerLeave={() => setHover(null)}
+        onFocus={event => { const tick = tickButton(event.target); if (tick?.matches(':focus-visible')) setFocus(Number(tick.dataset.index)) }}
+        onBlur={() => setFocus(null)}
+        onScroll={event => { if (overflowing) setRailScroll(event.currentTarget.scrollTop) }}
+        onClick={async event => {
+          const tick = tickButton(event.target)
+          if (!tick) return
+          const i = Number(tick.dataset.index)
+          const visit = ++jump.current
+          const el = i < prefix.length ? await history?.unloaded?.reveal(i)
+            : i < earlier ? history?.reveal(history.messages[i - prefix.length]!.messageId) : state.els[i - earlier]
+          if (visit === jump.current && el && scrollerRef.current?.contains(el)) { setActiveElement(el); onJump(el, i === count - 1) }
+        }}
+        style={{ '--s': displayed === null ? IDLE_SCALE : SCALES[SCALES.length - 1] } as CSSProperties}
       >
-        {state.els.map((el, i) => {
-          const current = i === active
-          return (
-            <button
-              key={i}
-              type="button"
-              className={'msg-rail-tick' + (current ? ' active' : '') + (i === anchor ? ' lit' : '')}
-              style={{ height: state.itemH }}
-              aria-label={`跳到第 ${i + 1} 条消息（${el.classList.contains('user') ? '我' : '学习助手'}）`}
-              aria-current={current ? 'true' : undefined}
-              onPointerEnter={() => setHover(i)}
-              onFocus={(event) => {
-                // 只认键盘聚焦：鼠标点击也落焦点，卡片不该一直挂着（对照 beUI 的 :focus-visible 判定）
-                if (event.currentTarget.matches(':focus-visible')) setFocus(i)
-              }}
-              onBlur={() => setFocus(null)}
-              onClick={() => jump(i)}
-            >
-              <i
-                style={{ '--s': displayed === null ? IDLE_SCALE : scaleAt(i, anchor) } as CSSProperties}
-                aria-hidden="true"
-              />
-            </button>
-          )
-        })}
+        {ticks}
       </nav>
       <div
         className={'msg-rail-card' + (preview ? ' show' : '')}
@@ -218,6 +278,29 @@ export function MessageRail({
       </div>
     </div>
   )
+})
+
+function tickButton(target: EventTarget | null) {
+  return target instanceof Element ? target.closest<HTMLButtonElement>('button[data-index]') : null
+}
+
+/** Messages follow document order. Only probe the two centers bracketing the viewport midpoint. */
+function nearestMessage(scroller: HTMLElement, els: HTMLElement[]) {
+  if (!els.length) return -1
+  if (scroller.scrollTop <= EDGE_PX) return 0
+  if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= EDGE_PX) return els.length - 1
+  const midpoint = scroller.getBoundingClientRect().top + scroller.clientHeight / 2
+  const center = (index: number) => {
+    const rect = els[index]!.getBoundingClientRect()
+    return rect.top + rect.height / 2
+  }
+  let low = 0, high = els.length - 1
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2)
+    if (center(middle) < midpoint) low = middle + 1
+    else high = middle
+  }
+  return low > 0 && midpoint - center(low - 1) <= center(low) - midpoint ? low - 1 : low
 }
 
 /** 到锚条的距离查阶梯：锚条满长，两侧按 1 / 0.68 / 0.44 / 0.25 递减；无锚时取静止态长度。 */
@@ -237,15 +320,13 @@ function messageText(el: HTMLElement) {
 }
 
 /** 预览卡文案：标题 = 本条开头；描述 = 学生消息给下一条回复的摘要，agent 消息给自身余文。 */
-function excerpt(el: HTMLElement, next?: HTMLElement) {
-  const reply = next && next.classList.contains('agent') ? next : undefined
-  const text = messageText(el)
+function excerpt(text: string, reply: string) {
   if (!text) return { label: '等待回复', desc: '' }
   if (text.length <= TITLE_LEN) {
-    return { label: text, desc: reply ? clip(messageText(reply), DESC_LEN) : '' }
+    return { label: text, desc: clip(reply, DESC_LEN) }
   }
   return {
     label: clip(text, TITLE_LEN),
-    desc: reply ? clip(messageText(reply), DESC_LEN) : clip(text.slice(TITLE_LEN).trim(), DESC_LEN),
+    desc: reply ? clip(reply, DESC_LEN) : clip(text.slice(TITLE_LEN).trim(), DESC_LEN),
   }
 }

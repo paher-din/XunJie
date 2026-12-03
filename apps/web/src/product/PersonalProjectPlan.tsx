@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
-import { personalProjectSchema, type PersonalProject } from '@xunjie/contracts/student-learning'
+import type { PersonalProject } from '@xunjie/contracts/student-learning'
 import { learningRequest, workspaceScope } from './learningTransport'
 import { sessionError } from './useAgentSession'
 
 async function readPersonalProject(activity: LearningActivity, spaceKey: string, namespace: string) {
-  const project = personalProjectSchema.nullable().parse(await learningRequest(activity, spaceKey, namespace, `activities/${activity.activityId}/project`))
+  const [{ personalProjectSchema }, raw] = await Promise.all([import('@xunjie/contracts/student-learning'),
+    learningRequest(activity, spaceKey, namespace, `activities/${activity.activityId}/project`)])
+  const project = personalProjectSchema.nullable().parse(raw)
   if (project && (project.activityId !== activity.activityId || project.identity.environmentId !== activity.identity.environmentId
     || project.identity.spaceId !== activity.identity.spaceId || project.identity.principalId !== activity.identity.principalId
     || project.target.environmentId !== activity.target.environmentId || project.target.serviceId !== activity.target.serviceId)) throw new Error('项目不属于当前工作区。')

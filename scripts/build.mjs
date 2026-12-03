@@ -20,7 +20,7 @@ const dependencies = {
   server: ['contracts', 'storage', 'agents', 'agent-runtime', 'model-gateway', 'learning-space'],
   'product-runtime': ['contracts', 'storage', 'agents', 'agent-runtime', 'model-gateway', 'learning-space'], ui: ['contracts'], web: ['contracts', 'ui'], 'local-runtime': ['product-runtime'],
 };
-const excluded = name => /(?:^|\/)(?:node_modules|dist|dist-runtime|\.git|\.cache|\.verification|\.playwright|test-results|playwright-report|evidence)(?:\/|$)/.test(name)
+const excluded = name => /(?:^|\/)(?:node_modules|dist|dist-runtime|dist-home|\.git|\.cache|\.verification|\.playwright|test-results|playwright-report|evidence)(?:\/|$)/.test(name)
   || /\.tsbuildinfo$/.test(name);
 const environment = env => Object.fromEntries(Object.entries(env).filter(([key]) =>
   /^(?:VITE_|TS_|TSC_|BROWSERSLIST|XUNJIE_)/.test(key) || ['NODE_ENV', 'NODE_OPTIONS', 'SOURCE_DATE_EPOCH', 'TZ', 'LANG'].includes(key))
@@ -76,7 +76,7 @@ export async function createBuildTasks({ root = repository, env = process.env } 
     source: await contentManifest(root, [
       ...paths.map(path => join(workspaces[workspace], path)),
       // Web consumes the UI workspace directly from source, including its CSS and assets.
-      ...(workspace === 'web' ? ['packages/ui/src', 'packages/ui/package.json'] : []),
+      ...(workspace === 'web' ? ['packages/ui/src', 'packages/ui/package.json', 'scripts/build-personal-home.mjs'] : []),
     ], { exclude: excluded }),
     tools: await Promise.all(names.map(async ([name, bin]) => toolIdentity(await tool(workspace, name, bin)))),
   });
@@ -148,12 +148,17 @@ export async function createBuildTasks({ root = repository, env = process.env } 
     },
   };
   for (const [id, output, args] of [['web', 'dist', []], ['web:runtime', 'dist-runtime', ['--config', 'vite.runtime.config.ts']]]) {
+    const homeRenderer = 'packages/product-runtime/dist-home';
     tasks[id] = {
-      deps: ['web:src'], outputs: [`${workspaces.web}/${output}`], requiredOutputs: [`${workspaces.web}/${output}/index.html`],
+      deps: ['web:src'], outputs: [`${workspaces.web}/${output}`, ...(id === 'web:runtime' ? [homeRenderer] : [])],
+      requiredOutputs: [`${workspaces.web}/${output}/index.html`, ...(id === 'web:runtime' ? [homeRenderer + '/personal-home.cjs'] : [])],
       fingerprint: fingerprint('web', ['.'], [['vite', 'vite'], ['esbuild', 'esbuild'], ['rollup', 'rollup']]),
       async run({ run }) {
         await rm(join(root, workspaces.web, output), { recursive: true, force: true });
         await run(process.execPath, [(await tool('web', 'vite', 'vite')).path, 'build', ...args], { cwd: join(root, workspaces.web) });
+        if (id === 'web:runtime') {
+          await run(process.execPath, [join(root, 'scripts/build-personal-home.mjs'), join(root, homeRenderer)], { cwd: root });
+        }
       },
     };
   }

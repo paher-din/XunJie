@@ -444,6 +444,7 @@ export async function packageProduct(options) {
         env: { ...process.env, XUNJIE_PRODUCT_WEB_OUT: web },
       });
     if (!await exists(join(web, 'index.html'))) throw new Error('Runtime web build did not produce index.html.');
+    await run(process.execPath, [join(root, 'scripts/build-personal-home.mjs'), join(staging, 'dist-home')]);
     await mkdir(join(staging, 'resources'), { recursive: true });
     const specifications = [['node', catalog.node], ...(profile === 'full' ? [['postgres', postgres]] : [])];
     const archives = await Promise.all(specifications.map(async ([id, spec]) => ({ id, spec, asset: spec.platforms[platform], archive: await cachedArchive(cache, spec.platforms[platform]) })));
@@ -505,7 +506,7 @@ export async function packageProduct(options) {
     const entryHashes = {};
     if (windowsPrerequisitePath) entryHashes[windowsPrerequisitePath] = { sha256: await sha256(join(staging, windowsPrerequisitePath)) };
     if (windowsSessionHelper) entryHashes[windowsSessionHelper] = { sha256: runtimeResources.windowsSessionHelperSha256 };
-    for (const directory of ['app', 'web']) {
+    for (const directory of ['app', 'web', 'dist-home']) {
       for (const file of await walk(join(staging, directory))) entryHashes[`${directory}/${file.name}`] = file.symlink
         ? { symlink: await readlink(file.path) } : { sha256: await sha256(file.path) };
     }

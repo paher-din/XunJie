@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { transferableAbortController } from 'node:util'
+import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, createElement, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -19,7 +20,12 @@ let reads: { material: CourseMaterial; resolve(response: Response): void; settle
 let downloads: { name: string; url: string }[]
 let materialContents: Map<string, string>
 const visibleErrorToast = '[data-sonner-toast][data-type="error"][data-removed="false"]'
-const settle = async () => { await new Promise(resolve => setTimeout(resolve, 0)); await new Promise(resolve => setTimeout(resolve, 0)) }
+const settle = async () => {
+  for (let turn = 0; turn < 2; turn++) {
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(1)
+    await delay(0)
+  }
+}
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } })
 const materialText = (material: CourseMaterial) => materialContents.get(material.materialId) ?? ''
 const materialResponse = (material: CourseMaterial) => response({ ...material, contentBase64: btoa(materialText(material)) })
@@ -98,7 +104,11 @@ beforeEach(async () => {
   }))
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   await act(async () => { root.render(createElement(LearningApp)); await settle() })
+  await act(() => vi.dynamicImportSettled())
+  // The user opens the preview and selects a file before the background prefetch timer expires.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   await act(async () => { host.querySelector<HTMLButtonElement>('.course-region .task-card')!.click(); await settle() })
+  await act(() => vi.dynamicImportSettled())
 })
 
 afterEach(async () => {
@@ -115,7 +125,7 @@ afterEach(async () => {
     root.unmount()
     await settle()
   })
-  host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals()
+  host.remove(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 
 it('gives the selected original priority over the background prefetch', async () => {

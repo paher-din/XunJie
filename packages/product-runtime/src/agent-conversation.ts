@@ -56,11 +56,27 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
       const retired = new Map(events.filter(event => event.kind === 'input-edited' && Array.isArray(event.body.retiredTurnIds))
         .flatMap(event => (event.body.retiredTurnIds as string[]).map(turnId => [turnId, received.get(String(event.body.inputId)) ?? 0] as const)));
       const edited = new Map(events.filter(event => event.kind === 'input-edited').map(event => [String(event.body.inputId), event.createdAt]));
+      const inputTimes = new Map<string, string>();
+      const turnInputs = new Map<string, typeof snapshot.inputs>();
+      let editableInput: string | undefined;
+      for (const input of snapshot.inputs) {
+        inputTimes.set(input.inputId, input.createdAt);
+        if (input.state !== 'removed' && !('questionId' in input.input.context)) editableInput = input.inputId;
+        const group = turnInputs.get(input.turnId);
+        if (group) group.push(input);
+        else turnInputs.set(input.turnId, [input]);
+      }
       const retiredAfter = new Map(events.filter(event => event.kind === 'input-edited' && Array.isArray(event.body.retiredTurnIds))
-        .flatMap(event => (event.body.retiredTurnIds as string[]).map(turnId => [turnId, snapshot.inputs.find(input => input.inputId === event.body.inputId)?.createdAt ?? event.createdAt] as const)));
-      const inputAt = (turnId: string, at: string) => snapshot.inputs.filter(input => input.turnId === turnId && input.createdAt <= at).at(-1)?.inputId;
+        .flatMap(event => (event.body.retiredTurnIds as string[]).map(turnId => [turnId, inputTimes.get(String(event.body.inputId)) ?? event.createdAt] as const)));
+      const inputAt = (turnId: string, at: string) => {
+        const group = turnInputs.get(turnId);
+        if (!group) return;
+        for (let i = group.length - 1; i >= 0; i--) {
+          const input = group[i]!;
+          if (input.createdAt <= at) return input.inputId;
+        }
+      };
       let contextUsage: AgentConversation['contextUsage'] = archive?.contextUsage;
-      const editableInput = snapshot.inputs.filter(input => input.state !== 'removed' && !('questionId' in input.input.context)).at(-1)?.inputId;
       for (const input of snapshot.inputs) {
         if (input.state === 'removed') continue;
         // Answers are already represented by their bound Question record. Showing the synthetic

@@ -4,9 +4,11 @@ import { componentBindingsSchema } from './components.js';
 import { courseExecutionPlanSchema, courseExecutionPlanV2Schema } from './execution-plan.js';
 import { teachingHelpPolicySchema } from './course-help.js';
 import { courseSkillPackagesSchema } from './agent-skills.js';
+import { courseDigestSchema, courseDeadlineSchema as deadlineAtSchema } from './course-catalog.js';
+export { courseCatalogSchema, courseDigestSchema, courseReleaseSummarySchema, courseSchema, courseTaskSchema, createCourseActivitySchema,
+  type Course, type CourseCatalog, type CourseReleaseSummary, type CourseTask, type CreateCourseActivity } from './course-catalog.js';
 
 /** Course owner wire. Student projections never contain teacher-private material or storage locators. */
-export const courseDigestSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const safeResourcePath = z.string().min(1).max(300).refine(value =>
   !value.startsWith('/') && !value.includes('\\') && !value.split('/').some(part => part === '' || part === '.' || part === '..'),
 { message: 'resource paths are relative, normalized and confined to the import root' });
@@ -38,7 +40,6 @@ export const courseChecklistSchema = z.array(z.strictObject({
 export const courseTaskContentSchema = z.string().trim().min(1).max(4000);
 const starterWorksSchema = z.array(courseStarterWorkSchema).max(50);
 const capabilitiesSchema = z.array(courseCapabilitySchema).max(50);
-const deadlineAtSchema = z.iso.datetime({ offset: true }).optional();
 
 /** A release is immutable; a changed registration needs a new releaseId. */
 export const courseReleaseSchema = z.object({
@@ -57,33 +58,6 @@ export const courseReleaseSchema = z.object({
   taskTitle: z.string().min(1).max(300),
 }).strict();
 export type CourseRelease = z.infer<typeof courseReleaseSchema>;
-
-export const courseReleaseSummarySchema = z.object({
-  releaseId: z.uuid(), contentDigest: courseDigestSchema, objectives: z.array(z.string().min(1).max(500)),
-  publishedAt: z.string(), deadlineAt: deadlineAtSchema,
-  /** Present on the authenticated member catalog so the card status shares its one request. */
-  submitted: z.boolean().optional(),
-}).strict();
-export type CourseReleaseSummary = z.infer<typeof courseReleaseSummarySchema>;
-
-export const courseTaskSchema = z.object({
-  taskId: z.uuid(), title: z.string().min(1).max(300), summary: z.string().max(4000),
-  releases: z.array(courseReleaseSummarySchema),
-  readableHistory: z.array(z.uuid()).optional(),
-}).strict();
-export type CourseTask = z.infer<typeof courseTaskSchema>;
-
-export const courseSchema = z.object({
-  courseId: z.uuid(), name: z.string().min(1).max(200), tasks: z.array(courseTaskSchema),
-}).strict();
-export type Course = z.infer<typeof courseSchema>;
-
-export const courseCatalogSchema = z.object({
-  courses: z.array(courseSchema),
-  checkedAt: z.iso.datetime().optional(),
-  offline: z.literal(true).optional(),
-}).strict();
-export type CourseCatalog = z.infer<typeof courseCatalogSchema>;
 
 export const courseMaterialContentSchema = z.object({
   materialId: z.uuid(), title: z.string().min(1).max(300), mediaType: z.string().min(1).max(200),
@@ -152,9 +126,6 @@ export const courseAccessInputSchema = z.object({
   requestId: z.uuid(), courseId: z.uuid(), principalId: z.uuid(), active: z.boolean(),
 }).strict();
 export type CourseAccessInput = z.infer<typeof courseAccessInputSchema>;
-
-export const createCourseActivitySchema = z.object({ requestId: z.uuid(), releaseId: z.uuid(), purpose: z.literal('preview').optional() }).strict();
-export type CreateCourseActivity = z.infer<typeof createCourseActivitySchema>;
 
 /** Fixed evidence stored on the activity: task, release and student-open material basis. */
 export const courseActivityBindingSchema = z.object({

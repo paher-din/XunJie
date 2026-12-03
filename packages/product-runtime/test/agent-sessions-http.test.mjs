@@ -8,11 +8,74 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createLearningEntry } from '../dist/learning-http/index.js';
 import { routeAgentSessions } from '../dist/learning-http/sessions-http.js';
+import { createPersonalHistoryPages } from '../dist/learning-http/personal-history.js';
+import { conversationHistoryHeadSchema, conversationHistoryPageSchema } from '@xunjie/contracts/agent-service';
 import { teacherChatGateway, teacherCourseGrants } from '../dist/teacher-chat.js';
 import { createTeacherAssistant } from '@xunjie/agents/teacher-assistant/index';
 import { createTeacherCourseTools } from '@xunjie/agents/teacher-assistant/course-tools';
 import { createAgentSessionSchema } from '@xunjie/contracts/agent-sessions';
 import { StorageError } from '@xunjie/storage';
+
+test('personal history pages keep controls, attachments and revision-bound content at the authorized owner', async () => {
+  const sessionId = randomUUID(), identity = { environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID(), kind: 'personal', name: '学生' };
+  const time = new Date().toISOString(), turnIds = Array.from({ length: 60 }, () => randomUUID());
+  const inputs = turnIds.map((turnId, i) => ({ turnId, inputId: randomUUID(), version: 1, state: 'adopted',
+    text: '原问题' + i, createdAt: time, canEdit: i === 59, attachmentNames: ['题目.txt'] }));
+  const messages = inputs.flatMap((input, i) => ['user', 'assistant'].map(role => ({
+    messageId: role + i, inputId: input.inputId, turnId: input.turnId, role, state: 'settled', createdAt: time,
+    text: role === 'user' ? input.text : '原回答' + i })));
+  const tool = { toolCallId: randomUUID(), turnId: turnIds[0], stepId: randomUUID(), name: 'read_result',
+    state: 'closed', result: { summary: '早期工具结果' } };
+  for (const [i, message] of messages.entries()) message.createdAt = new Date(Date.UTC(2026, 9, 1) + i * 1000).toISOString();
+  const citation = { toolCallId: tool.toolCallId, turnId: tool.turnId, stepId: tool.stepId, inputId: inputs[0].inputId,
+    citation: { citationId: randomUUID(), label: '讲义', claim: '早期引用', source: {}, range: null, version: null, digest: 'stable' } };
+  const question = { sessionId, turnId: turnIds[4], questionId: randomUUID(), stepId: randomUUID(), toolCallId: randomUUID(),
+    version: 1, state: 'pending', presentation: { prompt: '仍待回答' }, answer: null, answerRequestId: null,
+    deadline: null, createdAt: time, updatedAt: time };
+  const value = { sessionId, lastSeq: 1, reset: true, messages, inputs, tools: [tool], citations: [citation], turns: [], questions: [question], workspaces: [] };
+  const cursors = [];
+  let fullReads = 0, allowed = true;
+  const owner = { sessions: { async read() { if (!allowed) throw new StorageError('forbidden'); return { scenario: 'student-assistant' }; } },
+    async agent() { return { async conversation(_who, _id, after) {
+      fullReads++; cursors.push(after);
+      return after === 2 ? { ...value, reset: false, messages: value.messages.slice(-1), inputs: [], tools: [], citations: [] } : value;
+    },
+      async events(_subject, _session, after) { return value.lastSeq === after ? [] : [{ sessionId, seq: value.lastSeq,
+        eventId: randomUUID(), version: 1, kind: 'input-edited', body: {}, createdAt: time }]; } }; } };
+  const pages = createPersonalHistoryPages();
+  const get = suffix => routeAgentSessions(owner, identity, 'agent-sessions/' + sessionId + '/conversation', 'GET',
+    undefined, '?after=0&history=' + suffix, '3', false, undefined, pages);
+  const head = conversationHistoryHeadSchema.parse(await get('recent'));
+  assert.equal(head.conversation.messages.length, 40);
+  assert.equal(head.conversation.inputs.length, 20);
+  assert.deepEqual(head.conversation.questions, [question]);
+  assert.equal(head.roles.length, 120);
+  assert.doesNotMatch(JSON.stringify(head), /早期工具结果|"原问题0"/);
+  assert.deepEqual(await get('recent&known=1'), { unchanged: true, sessionId, lastSeq: 1 });
+  const page = conversationHistoryPageSchema.parse(await get('page&page=0&tag=' + head.tags[0]));
+  assert.deepEqual(page.conversation.tools, [tool]);
+  assert.deepEqual(page.conversation.citations, [citation]);
+  assert.deepEqual(page.conversation.inputs[0].attachmentNames, ['题目.txt']);
+  assert.equal(fullReads, 1);
+  allowed = false;
+  await assert.rejects(get('page&page=0&tag=' + head.tags[0]), { code: 'forbidden' });
+  allowed = true;
+  value.lastSeq++;
+  value.messages[1].text = '已修订';
+  await assert.rejects(get('page&page=0&tag=' + head.tags[0]), { code: 'conflict' });
+  const updated = await get('recent&known=1');
+  assert.notEqual(updated.tags[0], head.tags[0]);
+  assert.equal(updated.tags[1], head.tags[1]);
+  assert.equal((await get('page&page=0&tag=' + updated.tags[0])).conversation.messages[1].text, '已修订');
+  value.lastSeq++;
+  const appended = { ...value.messages.at(-1), messageId: 'last', text: '新的回答', createdAt: '2026-11-01T00:00:00.000Z' };
+  value.messages.push(appended);
+  const latest = await get('recent&known=2');
+  assert.equal(latest.roles.length, 121);
+  assert.equal(latest.conversation.messages.at(-1).text, appended.text);
+  assert.equal(latest.tags[0], updated.tags[0]);
+  assert.deepEqual(cursors, [0, 1, 2]);
+});
 
 test('teacher chat requires a course and exposes no student or business tools', async () => {
   const input = { requestId: randomUUID(), sessionId: randomUUID(), scenario: 'teacher-assistant' };
@@ -154,7 +217,7 @@ test('teacher gateway reads and pins the independent selection without touching 
 });
 
 test('the product HTTP boundary rejects old Agent contracts and authenticates a connected subject before session routing', async t => {
-  let entry, forwarded = 0, selected = 0;
+  let entry, forwarded = 0, selected = 0, items = [];
   const server = createServer((request, response) => void entry(request, response));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
@@ -171,7 +234,7 @@ test('the product HTTP boundary rejects old Agent contracts and authenticates a 
   assert.equal(forwarded, 0);
   entry = createLearningEntry({ environment, administratorToken: 'synthetic-control', client, async agentSessions(who) {
     assert.deepEqual(who, identity); selected++;
-    return { sessions: { async list() { return []; } } };
+    return { sessions: { async list() { return items; } } };
   } });
   const wrong = await fetch(endpoint + '/api/learning/agent-sessions', { headers: { ...headers,
     'x-xj-agent-contract': '3', 'x-xj-expected-subject': randomUUID() } });
@@ -182,6 +245,22 @@ test('the product HTTP boundary rejects old Agent contracts and authenticates a 
   assert.deepEqual(await current.json(), { items: [] });
   assert.equal(selected, 1);
   assert.equal(forwarded, 0);
+  const now = new Date().toISOString();
+  items = Array.from({ length: 12 }, () => ({ sessionId: randomUUID(), requestId: randomUUID(), identity,
+    scenario: 'student-assistant', title: '反馈', pinned: false, archived: false, deleted: false, state: 'ready',
+    createdAt: now, updatedAt: now, readyAt: now, owner: { version: 1, connectionId, installationId: environment.installationId,
+      target: { environmentId: identity.environmentId, serviceId: randomUUID(), unit: 'teaching-agent', endpoint,
+        protocolVersion: 1, capabilities: ['agent.sessions.v3'] } } }));
+  for (const encoding of ['gzip', 'gzip;q=0, *;q=1']) {
+    const result = await fetch(endpoint + '/api/learning/agent-sessions', {
+      headers: { ...headers, 'x-xj-agent-contract': '3', 'accept-encoding': encoding },
+    });
+    assert.equal(result.status, 200);
+    assert.equal(result.headers.get('content-encoding'), encoding === 'gzip' ? 'gzip' : null);
+    assert.equal(result.headers.get('cache-control'), 'no-store');
+    assert.equal(result.headers.get('vary'), 'Accept-Encoding');
+    assert.deepEqual(await result.json(), { items });
+  }
 });
 
 test('the school honors explicit teacher course grants on its connected detail route', async t => {

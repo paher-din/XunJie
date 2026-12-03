@@ -10,6 +10,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./foundation": "./src/foundation/index.ts",
+    "./foundation/confirmation": "./src/foundation/ConfirmationDialog.tsx",
     "./feedback": "./src/feedback/index.tsx",
     "./theme": "./src/foundation/theme.ts",
     "./icons": "./src/icons/index.ts",
@@ -20,6 +21,7 @@
     "./brand/useSproutAnimation": "./src/brand/useSproutAnimation.ts",
     "./home": "./src/home/index.ts",
     "./chat": "./src/chat/index.ts",
+    "./chat/markdown": "./src/chat/Markdown.tsx",
     "./dashboard": "./src/dashboard/index.ts",
     "./settings": "./src/settings/index.ts",
     "./settings/model-presentation": "./src/settings/modelPresentation.ts",

@@ -1,7 +1,5 @@
-import { ChatViewport } from '@xunjie/ui/chat'
 import * as Dialog from '@radix-ui/react-dialog'
-import { useConversationScroll } from './conversation-scroll'
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from 'react'
 import { toast } from '@xunjie/ui/feedback'
 import { Button, StatusChip } from '@xunjie/ui/foundation'
 import { GuidancePresentation, SideDock, TaskInfo } from '@xunjie/ui/workspace'
@@ -11,23 +9,16 @@ import { Icon, IconText } from '@xunjie/ui/icons'
 import { CenterToolArea, type ToolKey, type ToolSpec, type CenterToolAreaHandle } from '../components/workspace/CenterToolArea'
 import { questionReferenceInputSchema, questionReferenceSchema, questionReferenceRangeSchema, questionReferenceSourceId, questionReferenceSourceSchema } from '@xunjie/contracts/question-drafts'
 import { executionQuerySchema } from '@xunjie/contracts/execution'
-import { componentStateName } from '@xunjie/contracts/components'
+import { componentStateName, type ComponentBinding } from '@xunjie/contracts/components'
 import type { TeachingToolLocator, TeachingToolRecordView } from './TeachingToolRecords'
 import type { CitationRecord } from '@xunjie/ui/chat'
-import { ComponentView } from '../component-host/ComponentView'
 import { useActivitySession } from './ActivitySession'
 import { WorkspacePopover } from '../components/workspace/WorkspacePopover'
 import { SelectionToolbar, useWorkspaceReferences } from '../components/workspace/references'
 import { ActivityWorkspace, type ActivityWorkspaceHandle } from './ActivityWorkspace'
 import { WorkspaceStatus } from './WorkspaceStatus'
-import { ActivityActions } from './ActivityActions'
-import { ActivityConversation } from './ActivityConversation'
-import { ExecutionPanel } from './ExecutionPanel'
-import { NativeSessionPanel } from './NativeSessionPanel'
+import type { ComponentResultLocation } from './RuntimeTool'
 import { learningRequest, workspaceScope } from './learningTransport'
-import { ActivityPromptComposer } from './ActivityPromptComposer'
-import { ProductComposerDock } from './ProductPromptInput'
-import { SessionQuestionBox, useClosingQuestion } from './SessionQuestion'
 import type { ModelSelectionController } from './ModelSelection'
 import { waitForComposerComposition } from '../components/workspace/references/composer-view'
 import { PdfMaterials, PendingCoursePdfs, PersonalPdfLibrary, usePdfMaterials, type PdfOrigin } from './PdfMaterials'
@@ -79,7 +70,9 @@ async function focusLocation(root: HTMLDivElement | null, selector: string) {
   }
   return { ok: false as const, reason: '原位置当前无法打开，固定依据和结果仍保留。' }
 }
-import { RuntimeTool, type ComponentResultLocation } from './RuntimeTool'
+const loadDiscussion = () => import('./ActivityDiscussion')
+const ActivityDiscussion = lazy(loadDiscussion)
+const CourseComponentTool = lazy(() => import('./CourseComponentTool'))
 
 /** The existing workspace container consumes the reliable session; it owns only layout and focus. */
 export function ActivityPage({ activity, spaceKey, namespace, authorized, courseMaterialsAvailable = true, nativeAvailable, workspaceRef, busy, onBack, onStatus, onRefresh,
@@ -142,10 +135,10 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   }, [dockPanel, authorized, activity, course, deadline, spaceKey, namespace])
   const [tabsSlot, setTabsSlot] = useState<HTMLDivElement | null>(null)
   const references = useWorkspaceReferences()
-  const conversationScroll = useConversationScroll()
+  const [discussionVisited, setDiscussionVisited] = useState(false)
+  useEffect(() => { if (references.open) setDiscussionVisited(true) }, [references.open])
   const ask = useRef<HTMLButtonElement>(null)
-  const { workspace, draft, actions, execution, sessions, agent, agentSessionError, retryAgentSession } = useActivitySession()
-  const conversationActive = !!agent?.active
+  const { workspace, draft, actions, execution, sessions, agent } = useActivitySession()
   const executionState = useSyncExternalStore(execution.subscribe, execution.snapshot)
   const latestExperiment = executionState.records.find(record => record.action.protocolVersion === 3
     && record.query.statusKnowledge === 'confirmed' && record.query.state === 'succeeded' && !!record.query.output)
@@ -172,7 +165,6 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   const [fixedWork, setFixedWork] = useState<{ name: string; version: string; text: string } | null>(null)
   const [componentLocation, setComponentLocation] = useState<ComponentResultLocation & { key: string }>()
   const readOnly = workspace.isReadOnly()
-  const sending = useRef<Promise<void> | null>(null)
   const scope = workspaceScope(namespace, activity)
   const [layoutReady, setLayoutReady] = useState(false)
   useEffect(() => {
@@ -228,15 +220,8 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     } else void courseMaterials.open(materialId)
   }
   const pendingQuestion = agent?.conversation?.questions.find(question => question.state === 'pending')
-  const closingQuestion = useClosingQuestion(pendingQuestion)
   const waitText = typeof pendingQuestion?.presentation.question === 'string' ? pendingQuestion.presentation.question : 'Agent 有一个问题想与你确认。'
   const [focusQuestionId, setFocusQuestionId] = useState<string | null>(null)
-  const questionBox = useRef<HTMLElement>(null)
-  useLayoutEffect(() => {
-    if (!references.open || !focusQuestionId) return
-    if (focusQuestionId === pendingQuestion?.questionId) questionBox.current?.focus({ preventScroll: true })
-    setFocusQuestionId(null)
-  }, [references.open, focusQuestionId, pendingQuestion?.questionId])
   useImperativeHandle(workspaceRef, () => ({ leave: async () => {
     await waitForComposerComposition(scope)
     await workspace.leave(); await draft.leave(); await actions.leave()
@@ -407,23 +392,12 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     ...(activity.course?.components ?? []).map(binding => ({ key: `component:${binding.key}` as const, label: binding.configuration.title, icon: 'clipboard-text' as const }))]
   // A component may declare a restricted run or a native stateful session; both keep their
   // record, query and stop in this area instead of inside the opaque view.
-  const toolBodies = Object.fromEntries((activity.course?.components ?? []).map(binding => [`component:${binding.key}`,
-    (binding.definition.manifest.formatVersion === 3
-      ? <RuntimeTool key={binding.key} activity={activity} binding={binding} spaceKey={spaceKey} namespace={namespace} authorized={authorized}
-        location={componentLocation?.key === binding.key ? componentLocation : undefined}/>
-      : binding.definition.manifest.formatVersion === 1 && binding.definition.manifest.session
-      ? <div key={binding.key} className="component-tool" data-component-key={binding.key} tabIndex={-1}>
-        <ComponentView activity={activity} binding={binding} spaceKey={spaceKey} namespace={namespace} authorized={authorized} />
-        {nativeAvailable || activity.course?.executionPlan ? <NativeSessionPanel activity={activity} binding={binding} authorized={authorized} spaceKey={spaceKey} namespace={namespace} />
-          : <p className="execution-hint">当前运行方式不提供原生会话；已有作品与记录仍保留。</p>}
-      </div>
-      : binding.definition.manifest.formatVersion === 1 && binding.definition.manifest.operations?.length
-        ? <div key={binding.key} className="component-tool" data-component-key={binding.key} tabIndex={-1}>
-          <ComponentView activity={activity} binding={binding} spaceKey={spaceKey} namespace={namespace} authorized={authorized} />
-          <ExecutionPanel activity={activity} binding={binding} authorized={authorized} />
-        </div>
-        : <div key={binding.key} style={{ height: '100%' }} data-component-key={binding.key} tabIndex={-1}>
-          <ComponentView activity={activity} binding={binding} spaceKey={spaceKey} namespace={namespace} authorized={authorized} /></div>)]))
+  const courseTool = (binding: ComponentBinding, compact = false) =>
+    <Suspense key={binding.key} fallback={<p role="status">正在打开实验工具…</p>}>
+      <CourseComponentTool activity={activity} binding={binding} spaceKey={spaceKey} namespace={namespace} authorized={authorized}
+        nativeAvailable={nativeAvailable} compact={compact} location={!compact && componentLocation?.key === binding.key ? componentLocation : undefined} />
+    </Suspense>
+  const toolBodies = Object.fromEntries((activity.course?.components ?? []).map(binding => [`component:${binding.key}`, courseTool(binding)]))
   const pdfContent = pdf.document && !pdf.document.courseSource
     ? <PdfMaterials pdf={pdf} active={tool === PDF_TOOL && resourceSection === 'pdf'} onBackToList={pdf.closeDocument} />
     : <PersonalPdfLibrary pdf={pdf} />
@@ -498,7 +472,8 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
           isComposing={() => [...artifacts.guards.values()].some(guard => guard.composing)} />
         {personalDetailsEntry}
         <button ref={ask} type="button" className="ws-btn ghost" aria-label={references.open ? '问题与引用' : '打开对话'}
-          aria-expanded={references.open} onClick={() => references.setOpen(!references.open)}><IconText name="chat-round-dots">询问 Agent</IconText></button>
+          aria-expanded={references.open} onPointerEnter={() => { void loadDiscussion().catch(() => {}) }}
+          onFocus={() => { void loadDiscussion().catch(() => {}) }} onClick={() => references.setOpen(!references.open)}><IconText name="chat-round-dots">询问 Agent</IconText></button>
         {latestExperimentReference && onAskHome && <button type="button" className="ws-btn ghost"
           onClick={() => void onAskHome(latestExperimentReference)}><IconText name="chat-round-dots">到主页追问</IconText></button>}
         <WorkspacePopover label="活动" icon="menu-dots">
@@ -592,8 +567,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
           if (value === PDF_TOOL) showResource()
           else setTool(value)
         }).catch(() => toast.error('当前输入尚未保护，请保留页面后继续。')) }} onToast={message => toast(message)} tabsSlot={tabsSlot}
-        designBody={<>{(activity.course?.components??[]).filter(b=>b.definition.manifest.formatVersion===3).map(binding=>
-          <RuntimeTool compact key={binding.key} activity={activity} binding={binding} spaceKey={spaceKey} namespace={namespace} authorized={authorized}/>)}
+        designBody={<>{(activity.course?.components ?? []).filter(binding => binding.definition.manifest.formatVersion === 3).map(binding => courseTool(binding, true))}
           <ActivityWorkspace activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized} location={workLocation} /></>} />}
       <aside className="product-discussion" aria-label="问题与引用" inert={!references.open}
         data-open={references.open ? 'true' : undefined}>
@@ -603,26 +577,11 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
             <Icon name="close" size={14} />收起对话
           </Button>
         </header>
-        <ActivityActions activity={activity} />
-        <ChatViewport scrollerRef={conversationScroll.scroller} onScroll={conversationScroll.onScroll} onJump={conversationScroll.onJump}
-          busy={conversationActive} phase={conversationActive ? 'streaming' : undefined} padSuggestions={false} queued={false}>
-          <ActivityConversation activity={activity} onLocateTool={locateTool} onOpenCitation={openCitation}
-            artifacts={artifacts} onOpenArtifact={openArtifact} />
-          {agentSessionError && <p role="alert" className="learning-error product-discussion-error">
-            {agentSessionError}<Button type="button" variant="outline" onClick={retryAgentSession}>重新打开对话</Button>
-          </p>}
-        </ChatViewport>
-        <div className="product-discussion-input">
-          <ProductComposerDock atBottom={conversationScroll.atBottom} onBackToBottom={conversationScroll.backToBottom}>
-            {agent && closingQuestion && references.open
-              ? <SessionQuestionBox key={closingQuestion.value.questionId + ':' + closingQuestion.value.version} focusRef={questionBox}
-                closing={closingQuestion.closing}
-                question={closingQuestion.value} controller={agent} readOnly={readOnly || !authorized || activity.status !== 'open'} />
-              : <ActivityPromptComposer activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized}
-                selection={selection} onModels={onModels} active={conversationActive}
-                sending={sending} closeFocusRef={ask} onSend={conversationScroll.backToBottom} />}
-          </ProductComposerDock>
-        </div>
+        {(references.open || discussionVisited) && <Suspense fallback={<p role="status">正在打开对话…</p>}>
+          <ActivityDiscussion activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized} readOnly={readOnly}
+            open={references.open} ask={ask} selection={selection} onModels={onModels} focusQuestionId={focusQuestionId} onFocusHandled={setFocusQuestionId}
+            artifacts={artifacts} locateTool={locateTool} openCitation={openCitation} openArtifact={openArtifact} />
+        </Suspense>}
       </aside>
       {course && <SideDock taskButtonRef={taskInfoEntryRef} openPanel={dockPanel} onOpenPanelChange={setDockPanel}
         taskInfo={<TaskInfo name={title} course={course.courseName}

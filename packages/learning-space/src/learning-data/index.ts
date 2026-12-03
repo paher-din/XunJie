@@ -5,7 +5,7 @@ import { studyCopyMigration, createStudyCopies, validateStudyCopies } from './st
 import { schoolDeliveryMigration, createSchoolDeliveries, validateSchoolDeliveries } from './school-deliveries.js';
 import { agentSessionMigration, validateAgentSessions } from './agent-sessions.js';
 import { sessionMaterialMigration, validateSessionMaterials } from './session-materials.js';
-import { personalProjectMigration, validatePersonalProjects } from './personal-projects.js';
+import { personalProjectMigration, readPersonalProjectTitles, validatePersonalProjects } from './personal-projects.js';
 import { learningSkillsMigration, validateSkills } from './skills.js';
 import { agentExecutionOriginMigration, agentExecutionAuthorityMigration } from './agent-executions.js';
 import { activityAgentRouteMigration, validateActivityAgentRoutes } from './agent-routes.js';
@@ -229,6 +229,11 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
     }
     return visible;
   }
+  async function listForHome(identity: SpaceIdentity) {
+    const activities = await list(identity);
+    const projectTitles = await readPersonalProjectTitles(storage, identity, activities);
+    return { activities, projectTitles };
+  }
   async function create(identity: SpaceIdentity, value: CreateActivity): Promise<LearningActivity> {
     const target = await access(identity);
     const input = createActivitySchema.parse(value);
@@ -396,7 +401,7 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
         await courses.verifyComponentReference(identity, { releaseId: activity.course.releaseId,
           key: action.execution.instance.key, definitionDigest: action.execution.instance.definitionDigest });
       } } } : {}) });
-  return { create, createCourse, courseResult, list, open, readForInspection, receipt, setStatus, setCourseProgress, artifacts: createTeachingArtifacts(storage, open, assertArtifactAdoption), works, pdf, materials, search, drafts, intents, executions, executionRecords,
+  return { create, createCourse, courseResult, list, listForHome, open, readForInspection, receipt, setStatus, setCourseProgress, artifacts: createTeachingArtifacts(storage, open, assertArtifactAdoption), works, pdf, materials, search, drafts, intents, executions, executionRecords,
     studyCopies: createStudyCopies(storage), schoolDeliveries: createSchoolDeliveries(storage, { activity: open }),
     agentPreferences: createAgentPreferences(storage, access),
     conversationArchives: createConversationArchives(storage, access),
