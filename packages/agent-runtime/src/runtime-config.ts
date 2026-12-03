@@ -1,4 +1,5 @@
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
+import { StorageError } from '@xunjie/storage';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import type { AgentStore } from './store.js';
 import type { ModelGatewaySource } from './model.js';
@@ -18,9 +19,14 @@ export async function ensureTurnRuntime(store: AgentStore, source: TurnRuntimeSo
   if (existing) return existing;
   const gateway = await resolveGateway(source.gateway, identity, sessionId);
   const selection = await gateway.selection.read(identity);
-  if (!selection.selected) throw new AgentError('model-not-selected');
+  if (!selection.selected) throw new AgentError(selection.unavailableReason && selection.unavailableReason !== 'model-not-selected'
+    ? 'model-unavailable' : 'model-not-selected');
   const pinId = operationId('agent-turn-pin:' + turnId);
-  const pinned = await gateway.selection.pin(identity, pinId, selection.version);
+  const pinned = await gateway.selection.pin(identity, pinId, selection.version).catch(error => {
+    if (error instanceof StorageError && ['unavailable', 'missing', 'forbidden', 'conflict'].includes(error.code))
+      throw new AgentError('model-unavailable');
+    throw error;
+  });
   const runtime: TurnRuntime = {
     formatVersion: 1,
     scenario: source.scenario,

@@ -80,7 +80,7 @@ test.beforeAll(async () => {
       if (response.destroyed) return
       send({ content: '停止后不应出现。' })
       send({}, 'stop')
-    } else if (readingTools || turnText.includes('任务：ALU 设计')) {
+    } else if (readingTools || turnText.includes('请用所选技能核对这项任务')) {
       readingTools = true
       const calls: [string, object, string][] = [
         ['skill_load', skill, 'teacher-load'], ['skill_read', { ...skill, path: 'references/lesson.md' }, 'teacher-skill-ref'],
@@ -189,6 +189,31 @@ const send = async (page: Page, text?: string) => {
   await page.getByRole('button', { name: '发送消息', exact: true }).click()
 }
 
+test('真实课程只展示任课教师名册中的提交和原始文件名', async ({ page }) => {
+  const students = []
+  for (const loginName of ['review-assigned', 'review-other']) {
+    const password = id()
+    const member = (await api(school, 'manage/members', { requestId: id(), loginName, password }, schoolAdmin)).body
+    await api(school, 'manage/course-access', { requestId: id(), courseId: firstCourse, principalId: member.principalId, active: true }, schoolAdmin)
+    const cookie = (await api(school, 'login', { loginName, password })).cookie!
+    const activity = (await api(school, 'course-activities', { requestId: id(), releaseId }, { cookie })).body
+    await api(school, 'submissions/' + activity.activityId, { requestId: id(), works: [{ name: loginName + '.txt',
+      kind: 'text', mediaType: 'text/plain', encoding: 'utf8', value: '作业', contentId: id(), objectId: id() }] }, { cookie })
+    students.push(member.principalId)
+  }
+  await api(school, 'manage/course-teaching-roster', { requestId: id(), courseId: firstCourse,
+    teacherId: teacherIdentity.principalId, studentIds: [students[0]], active: true }, schoolAdmin)
+  const { body } = await api(device, 'teacher-task-design', { courseId: firstCourse, command: { action: 'courseReview' } }, teacherHeaders)
+  expect(body.students.map((student: { principalId: string }) => student.principalId)).toEqual([students[0]])
+  expect(body.receipts).toMatchObject([{ studentId: students[0], taskId, releaseId, files: [{ name: 'review-assigned.txt', bytes: 6 }] }])
+  await page.goto(device)
+  await page.getByRole('button', { name: '工作台', exact: true }).click()
+  await page.getByRole('button', { name: /数字逻辑/ }).click()
+  await page.getByRole('tab', { name: /审阅/ }).click()
+  await expect(page.getByText('review-assigned.txt', { exact: true })).toBeVisible()
+  await expect(page.getByText('review-other.txt', { exact: true })).toHaveCount(0)
+})
+
 test('教师任务设计保持一项任务一行并可回看只读发布历史', async ({ page }) => {
   await page.goto(device)
   await page.getByRole('button', { name: '工作台', exact: true }).click()
@@ -256,21 +281,22 @@ test('教师工作台使用未登录时配置的本机模型和本机技能', as
   await page.getByRole('button', { name: '和 Agent 讨论', exact: true }).click()
   await expect(page.getByText(/本条消息参考发布任务/)).toBeVisible()
   await expect(composer(page)).toHaveValue(/任务：ALU 设计/)
+  await composer(page).fill('请用所选技能核对这项任务的目标、要求和公开材料。')
   await page.getByRole('button', { name: '添加', exact: true }).click()
   await page.getByRole('menuitemcheckbox', { name: /项目式备课/ }).click()
   const received = page.waitForRequest(request => /\/agent-sessions\/[^/]+\/inputs$/.test(request.url()) && request.method() === 'POST')
   await send(page)
-  expect((await received).postDataJSON().context).toEqual({
+  const toolRequest = await received
+  expect(toolRequest.postDataJSON().context).toEqual({
     teacherTarget: { kind: 'release', taskId, releaseId }, teacherSkills: [{ skillId: skill.skillId, version: skill.version }],
   })
-  const session = (await api(device, 'agent-sessions?courseId=' + firstCourse, undefined, {
-    ...teacherHeaders, 'x-xj-agent-contract': '3',
-  })).body.items[0]
+  const session = { sessionId: new URL(toolRequest.url()).pathname.split('/').at(-2)! }
+  const receipt = await (await toolRequest.response())!.json()
   const readHistory = async () => (await api(device, `agent-sessions/${session.sessionId}/conversation`, undefined, {
     ...teacherHeaders, 'x-xj-agent-contract': '3',
   })).body
   await expect.poll(async () => {
-    const turn = (await readHistory()).turns.at(-1)
+    const turn = (await readHistory()).turns.find((item: { turnId: string }) => item.turnId === receipt.turnId)
     return turn?.state === 'failed' ? 'failed: ' + turn.reason : turn?.state
   }, { timeout: 25_000 }).toBe('completed')
   const history = await readHistory()
@@ -509,7 +535,10 @@ test('学生对话发送文本附件后只清空待发送选择，刷新和下�
   const input = page.getByRole('textbox', { name: '向 Agent 提问', exact: true })
   const submit = page.getByRole('button', { name: '发送消息', exact: true })
   await expect(input).toBeEnabled()
-  await page.locator('.product-agent input[type=file]').setInputFiles({
+  await page.getByRole('button', { name: '添加', exact: true }).click()
+  const fileChooser = page.waitForEvent('filechooser')
+  await page.getByRole('menuitem', { name: '附件', exact: true }).click()
+  await (await fileChooser).setFiles({
     name: '学生笔记.txt', mimeType: 'text/plain', buffer: Buffer.from('学生先预测，再比较结果。'),
   })
   await expect(page.getByRole('button', { name: '移除附件 学生笔记.txt' })).toBeVisible()

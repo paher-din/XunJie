@@ -99,6 +99,29 @@ async function harness(responses, tools = [echoTool()], faults = {}, budget = un
 }
 const input = (sessionId, text) => ({ requestId: randomUUID(), sessionId, text, context: {} });
 
+test('已选模型停用或缺少凭据时保留问题并返回模型不可用，恢复配置后可继续对话', async () => {
+  const h = await harness([{ text: '连接已恢复' }], []);
+  try {
+    for (const settings of [{ enabled: false, hasCredential: false }, { enabled: true, hasCredential: false }]) {
+      h.gateway.setConnection({ ...connection, ...settings });
+      const question = input(h.session.sessionId, '核对连接');
+      const receipt = await h.runtime.submit(h.identity, question);
+      await h.settle();
+      const snapshot = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
+      assert.equal(snapshot.turns.find(turn => turn.turnId === receipt.turnId)?.reason, 'model-unavailable');
+      assert.ok(snapshot.inputs.some(item => item.inputId === receipt.inputId));
+      assert.equal(h.gateway.segmentInputs.length, 0);
+      assert.equal(h.gateway.calls.dispatched.length, 0);
+    }
+    h.gateway.setConnection(connection);
+    const retry = await h.runtime.submit(h.identity, input(h.session.sessionId, '再次提问'));
+    await h.settle();
+    const snapshot = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
+    assert.equal(snapshot.turns.find(turn => turn.turnId === retry.turnId)?.state, 'completed');
+    assert.equal(h.gateway.calls.dispatched.length, 1);
+  } finally { await h.close(); }
+});
+
 test('撤权切断旧原生段，移除旧工具正文并拒绝原调用 ID 的出处', async () => {
   let revoked = false;
   const source = { kind: 'work', objectId: randomUUID(), contentId: randomUUID() };

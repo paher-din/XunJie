@@ -74,7 +74,22 @@ beforeEach(async () => {
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   await render()
 })
-afterEach(async () => { await act(async () => { toast.dismiss(); root.unmount() }); host.remove(); vi.unstubAllGlobals() })
+afterEach(async () => {
+  await act(async () => { toast.dismiss(); await settle() })
+  await waitFor(() => !host.querySelector('[data-sonner-toast]'), 'Toast remained mounted after dismissal')
+  await act(async () => { root.unmount() })
+  host.remove(); vi.unstubAllGlobals()
+})
+
+it('keeps a configured but disabled model distinct from an empty configuration', async () => {
+  const choice = { ...server.options[0]!, connection: { ...connection, enabled: false, hasCredential: false } }
+  server = { version: 1, selected: choice, options: [choice] }
+  await act(async () => { await controller.reload() })
+  expect(host.textContent).not.toContain('尚未配置模型')
+  server = { version: 2, selected: null, options: [] }
+  await act(async () => { await controller.reload() })
+  expect(host.textContent).toContain('尚未配置模型')
+})
 
 it('shows specific models and selects configured self/device models without a grant request', async () => {
   await choose(0)

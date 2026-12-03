@@ -119,7 +119,7 @@ export function targetTasks(root, target, files) {
   const group = ['server', 'tools'].includes(target) ? target : 'unit';
   return files.map(file => ({
     name: file, group, cwd: join(root, directory),
-    command: file.endsWith('.py') ? 'python3' : process.execPath,
+    command: file.endsWith('.py') ? (process.platform === 'win32' ? 'python' : 'python3') : process.execPath,
     args: file.endsWith('.py') ? [join(root, file)] : ['--test', '--test-concurrency=1', join(root, file)],
     // Contracts compile into staging; byte-identical outputs stay in place.
     // Keep the bounded fencing protocol assertion outside competing test load.

@@ -332,6 +332,7 @@ function SessionTrace({ index, runId, inputId, renderTool }: Pick<SessionProps, 
     && !assistants.some(message => !inputId || !message.inputId || message.inputId === inputId)
   const failure = run?.state === 'failed' ? run.reason === 'teacher-model-unavailable'
     ? '当前教师模型不可用，请切换或重新配置模型。原问题仍保留。'
+    : run.reason === 'model-unavailable' ? '所选模型当前不可用。请在设置中确认连接已启用且凭据有效，或切换模型后重试。'
     : ['budget_exhausted', 'budget-exhausted', 'input-budget-exhausted', 'output-budget-exhausted'].includes(run.reason)
     ? '本次回答已达到预算上限，原问题和内容已保留。'
     : ['context-capacity-exceeded', 'context-capacity-preflight'].includes(run.reason)

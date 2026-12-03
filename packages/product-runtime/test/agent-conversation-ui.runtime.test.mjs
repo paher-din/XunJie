@@ -15,7 +15,7 @@ test('v3 revision replaces the original bubble and answer, preserves its new tim
     backend: createFileBackend({ id: 'agent-ui', root: join(pg.root, 'agent-ui') }) });
   const segments = new Map(), attempts = new Map();
   const connection = { connectionId: randomUUID(), routeId: randomUUID(), version: 1, maxOutputTokens: 4096, contextWindow: 1000000,
-    protocol: 'chat-completions', modelId: 'fixture', parameterMode: 'plain', capabilities: {}, hasCredential: true, adapterState: 'ready' };
+    protocol: 'chat-completions', modelId: 'fixture', parameterMode: 'plain', capabilities: {}, enabled: true, hasCredential: true, adapterState: 'ready' };
   const choice = { choice: { connection }, source: { kind: 'personal', ownerScope: 'test', feeSource: 'test' } };
   const gateway = {
     selection: { read: async () => ({ selected: true, version: 1 }), snapshot: async () => choice, pin: async () => choice },

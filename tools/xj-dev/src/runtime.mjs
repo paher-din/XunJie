@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, globSync, lstatSync, readFileSync, statSync } from 'node:fs';
-import { delimiter, dirname, isAbsolute, join, normalize } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, normalize, relative } from 'node:path';
 import { CliError } from './envelope.mjs';
 import { PINNED_NODE, toolHome } from './paths.mjs';
 
@@ -81,8 +81,9 @@ export function dependenciesFresh(appDir) {
 
 export async function ensureDependencies(nodePath, appDir, log) {
   let installed = false;
-  if (!dependenciesFresh(appDir) || !existsSync(join(appDir, 'node_modules/vite/bin/vite.js'))
-    || !existsSync(join(appDir, 'node_modules/typescript/bin/tsc'))) {
+  const prepared = process.env.XJ_DEV_PREPARED_WORKTREE && relative(process.env.XJ_DEV_PREPARED_WORKTREE, appDir) === '';
+  if (!prepared && (!dependenciesFresh(appDir) || !existsSync(join(appDir, 'node_modules/vite/bin/vite.js'))
+    || !existsSync(join(appDir, 'node_modules/typescript/bin/tsc')))) {
     if (existsSync(join(appDir, 'node_modules')) && lstatSync(join(appDir, 'node_modules')).isSymbolicLink()) {
       throw new CliError('dependencies', 'LINKED_DEPENDENCIES_STALE',
         '链接的共享依赖与当前 workspace 不匹配，未执行安装。',

@@ -7,7 +7,6 @@ import { previewable } from './file-preview/file-kind'
 import { courseChecklist, type CourseInstructionsContent } from './course-content'
 
 export { WorkspaceTaskIntro } from '@xunjie/ui/workspace'
-export { SelectField } from '@xunjie/ui/foundation'
 export type MaterialLocation = { releaseId: string; materialId: string }
 
 const formatBytes = (value: number) => value < 1024 ? `${value} B` : value < 1024 * 1024 ? `${(value / 1024).toFixed(1)} KB` : `${(value / 1024 / 1024).toFixed(1)} MB`

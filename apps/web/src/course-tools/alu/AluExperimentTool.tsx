@@ -48,10 +48,11 @@ const executionStatusLabel: Partial<Record<ExecutionVisibility['state'], string>
 }
 const LOCATION_QUERY_ATTEMPTS = 3
 
-function useResultVisibility(enabled: boolean, requestId: string | undefined, contentId: string | undefined,
+function useResultVisibility(enabled: boolean, requestId: string | undefined, query: ExecutionRecord['query'] | undefined,
   token: string | undefined, workIds: string) {
   const { workspace, execution } = useActivitySession()
-  const key = JSON.stringify([requestId, contentId, token, workIds])
+  const terminalState = query?.statusKnowledge === 'confirmed' && isTerminalExecutionState(query.state) ? query.state : undefined
+  const key = JSON.stringify([requestId, query?.output?.contentId, terminalState, token, workIds])
   const [confirmed, setConfirmed] = useState<{ key: string; value: ExecutionVisibility | null }>()
   useEffect(() => {
     if (!enabled || !requestId) return
@@ -63,17 +64,21 @@ function useResultVisibility(enabled: boolean, requestId: string | undefined, co
         if (!active) return
         const result = await execution.visibility(requestId)
         if (!active) return
-        if (result?.workIds.join(',') === workIds) {
+        if (result && result.workIds.join(',') === workIds
+          && (!terminalState || result.statusKnowledge === 'confirmed' && result.state === terminalState)) {
           setConfirmed({ key, value: result })
           return
         }
-        if (attempt < 3) { retry = setTimeout(() => void verify(attempt + 1), 300 * 2 ** attempt); return }
       } catch { if (!active) return }
+      if (attempt < 10) {
+        retry = setTimeout(() => void verify(attempt + 1), Math.min(3000, 300 * 2 ** attempt))
+        return
+      }
       setConfirmed({ key, value: null })
     }
     void verify(0)
     return () => { active = false; clearTimeout(retry) }
-  }, [enabled, requestId, key, workIds, workspace, execution])
+  }, [enabled, requestId, key, workIds, terminalState, workspace, execution])
   return enabled && confirmed?.key === key ? confirmed.value : undefined
 }
 
@@ -244,7 +249,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
   const gated = predictionResultsHidden(activity.course?.helpPolicy)
   const workIds = work.files.filter(file => file.kind === 'state' || file.kind === 'code').map(file => file.contentId).sort().join(',')
   const locatedVisibility = useResultVisibility(authorized && gated, resultLocation?.requestId,
-    locatedRecord?.query.output?.contentId, resultLocation?.token, workIds)
+    locatedRecord?.query, resultLocation?.token, workIds)
   // The learning owner's visibility projection already applies the current phase, version,
   // inputs and prediction gate. Re-checking a name-scoped "before submission" helper here made
   // a submitted check-all permanently invisible.
@@ -507,7 +512,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
   const predictionHeld = alu.feedbackPolicy === 'hold' && !isCurrentComparison(alu, submittedCase)
   const normalCheck = predictionHeld ? undefined : alu.selectedCheck ? selectedCheckRecord : latestCheck ?? activeCheck
   const checkVisibility = useResultVisibility(authorized && gated, normalCheck?.requestId,
-    normalCheck?.query.output?.contentId, undefined, workIds)
+    normalCheck?.query, undefined, workIds)
   const displayCheckRecord = locatedCheck ?? (authorized && (!gated || !normalCheck?.query.output || checkVisibility?.reveal === true)
     ? normalCheck : undefined)
   const checkActive = !!displayCheckRecord && !settled(displayCheckRecord)
@@ -580,7 +585,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
   const feedbackHeld = predictionHeld && !locatedResult
   const boardCandidate = predictionHeld ? undefined : currentObservationRecord
   const boardVisibility = useResultVisibility(authorized && gated, boardCandidate?.requestId,
-    boardCandidate?.query.output?.contentId, undefined, workIds)
+    boardCandidate?.query, undefined, workIds)
   const boardRecord = authorized && (!gated || boardVisibility?.reveal === true) ? boardCandidate : undefined
   const currentReading = predictionHeld ? { state: 'none' as const }
     : readingOf(boardRecord, waitingForObservation || (!boardRecord && !!basis))
@@ -588,7 +593,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
   const historyCandidate = !predictionHeld && observationHistory ? selectedObservationRecord : undefined
   const caseCandidate = !predictionHeld && alu.selectedCase ? selectedCase : historyCandidate
   const caseVisibility = useResultVisibility(authorized && gated, caseCandidate?.requestId,
-    caseCandidate?.query.output?.contentId, undefined, workIds)
+    caseCandidate?.query, undefined, workIds)
   const allowedCase = authorized && (!gated || caseVisibility?.reveal === true) ? caseCandidate : undefined
   const readingRecord = resultLocation ? locatedObservation : observationHistory ? allowedCase : boardRecord
   const shownReading = resultLocation || observationHistory ? readingOf(readingRecord, false) : currentReading
@@ -720,7 +725,8 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
           <p className="alu-hint">
             {readingState === 'failed' ? `观察未完成：${readingRecord?.query.reason?.detail ?? '真实执行失败'}`
               : readingState === 'cancelled' ? '观察已停止；没有自动重试原输入。'
-              : observationHistory ? `${readingRecord?.action.execution.initiator.kind === 'agent' ? 'Agent 验证' : '历史观察'}：显示原输入和当时结果，不接成当前板卡读数。`
+              : gated && (observationHistory ? caseVisibility : boardVisibility) === null ? '原运行已保留，暂时无法核对读数的查看权限。'
+              : observationHistory && readingRecord ? `${readingRecord.action.execution.initiator.kind === 'agent' ? 'Agent 验证' : '历史观察'}：显示原输入和当时结果，不接成当前板卡读数。`
               : shownReading.state === 'binary' ? '已取得观察；不等同于“正确”。'
               : shownReading.state === 'unknown' ? '输出含未知值 X 或高阻 Z，不能显示成十进制零。'
               : shownReading.state === 'incomplete' ? '这次观察不完整，不能当作成功。'
@@ -772,6 +778,10 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
         <button className="ws-btn ghost" onClick={() => void queryRecord(displayCheckRecord)}>核对状态</button>
         <button className="ws-btn ghost" onClick={() => void stopCheck(displayCheckRecord)}>停止检查</button></p>}
       {(!predictionHeld || locatedCheck) && displayCheckRecord?.query.statusKnowledge !== 'unknown' && <CheckReportTool record={displayCheckRecord} active={checkActive}
+        visibilityMessage={gated && normalCheck && !displayCheckRecord
+          ? checkVisibility === null ? '原检查已保留，暂时无法核对报告的查看权限。'
+            : checkVisibility ? '原检查已保留，当前预测阶段暂不可查看报告。' : '正在核对原检查报告的查看权限…'
+          : undefined}
         canStart={canAct && !!basis && !!enabledRecord && enabledUsable && !activeCheck && !pendingCheck}
         report={reportState.recordId === displayCheckRecord?.requestId ? reportState.report : null}
         observations={reportState.recordId === displayCheckRecord?.requestId ? reportState.observations : null}

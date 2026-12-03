@@ -65,7 +65,7 @@ function bitText(f: string | null, cout: string | null) {
   return `${f} / ${cout}`
 }
 
-export function CheckReportTool({ record, active, canStart, report, observations, diagnostics, resources, loading, error,
+export function CheckReportTool({ record, active, canStart, report, observations, diagnostics, resources, loading, error, visibilityMessage,
   onUseInput, onRecheck, onStop, onQuery, onReference, location }: {
   record: ExecutionRecord | undefined
   active: boolean
@@ -76,6 +76,7 @@ export function CheckReportTool({ record, active, canStart, report, observations
   resources: ExecutionRetainedResource[]
   loading: boolean
   error: string
+  visibilityMessage?: string | undefined
   onUseInput: (inputs: CheckCounterexample['inputs']) => void
   onRecheck: () => void
   onStop: () => void
@@ -105,9 +106,9 @@ export function CheckReportTool({ record, active, canStart, report, observations
     return <section className="alu-check" aria-label="全量行为检查">
       <header className="alu-section-head"><div><h2>全量行为检查</h2><p>检查已启用作品的全部 4096 组公开输入。</p></div>
         <button type="button" className="ws-btn solid" disabled={!canStart} onClick={onRecheck}>检查全部输入</button></header>
-      <p className="alu-hint">{canStart
+      <p className="alu-hint">{visibilityMessage ?? (canStart
         ? '尚未检查。覆盖全部 4096 组输入，含 1536 组保留控制组合；完成前不会显示通过。'
-        : '先点「运行」启用作品。尚无启用依据时不会自动检查，也不会对当前编辑中的代码推断通过。'}</p>
+        : '先点「运行」启用作品。尚无启用依据时不会自动检查，也不会对当前编辑中的代码推断通过。')}</p>
     </section>
   }
   const stateLabel = active ? (record.query.statusKnowledge === 'unknown' ? '检查状态待核实' : record.query.state === 'queued' ? '已接收，等待执行槽' : '正在检查已启用作品…')

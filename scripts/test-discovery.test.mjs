@@ -89,7 +89,7 @@ test('test task commands use exact cwd, a single worker, and Python for external
   assert.deepEqual(tasks.map(task => task.exclusive), [false, false, false]);
   assert(tasks.every(task => task.cwd === join('/fixture', 'tools')));
   assert.deepEqual(tasks[0].args.slice(0, 2), ['--test', '--test-concurrency=1']);
-  assert.equal(tasks[2].command, 'python3');
+  assert.equal(tasks[2].command, process.platform === 'win32' ? 'python' : 'python3');
 });
 
 test('CLI defaults and compatibility include external, list, jobs and shards without a skip-build option', () => {
