@@ -84,6 +84,7 @@ beforeEach(async () => {
   }))
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   await act(async () => { root.render(createElement(LearningApp)); await settle() })
+  await act(() => vi.dynamicImportSettled())
   await act(async () => { host.querySelector<HTMLButtonElement>('.course-region .task-card')!.click(); await settle() })
 })
 

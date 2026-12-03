@@ -22,9 +22,7 @@ type Reading = {
   source: CourseSource
 } & ({ state: 'loading' } | { state: 'ready'; text: string } | { state: 'error'; reason: string })
 
-export function isCoursePdf(mediaType: string) {
-  return mediaType.split(';', 1)[0].trim().toLowerCase() === 'application/pdf'
-}
+export { isCoursePdf } from './material-links'
 
 function sourceOf(course: CourseActivityBinding, material: CourseMaterial): CourseSource {
   return {

@@ -1,3 +1,7 @@
+export function isCoursePdf(mediaType: string) {
+  return mediaType.split(';', 1)[0].trim().toLowerCase() === 'application/pdf'
+}
+
 /** Keep navigable source links outside the original-text selection root, so quote offsets stay exact. */
 export function materialLinks(text: string, uriList = false): { href: string; label: string }[] {
   const links: { href: string; label: string }[] = []

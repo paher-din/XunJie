@@ -7,7 +7,7 @@ import { courseCatalogSchema, courseReleaseSchema, courseMaterialContentSchema, 
 import type { Course, CourseRelease, CourseMaterial } from '@xunjie/contracts/courses'
 import { schoolSubmissionListSchema } from '@xunjie/contracts/school-deliveries'
 import { memberPermissionsSchema, spaceIdentitySchema, type SpaceIdentity } from '@xunjie/contracts/spaces'
-import { Button, ConfirmationDialog, SelectField, SessionLogin } from '@xunjie/ui/foundation'
+import { Button, DeferredConfirmationDialog, SessionLogin } from '@xunjie/ui/foundation'
 import { WorkspaceResourceList, WorkspaceResourceRow, WorkspaceTaskIntro } from '@xunjie/ui/workspace'
 import { Icon, IconText } from '@xunjie/ui/icons'
 import { useTheme } from '../lib/theme'
@@ -19,7 +19,7 @@ import { ProductShell } from '../components/ProductShell'
 import { useModelSelection } from './ModelSelection'
 import { ProductHome } from './ProductHome'
 import { ProductHomeAssistant } from './ProductHomeAssistant'
-import { courseReleaseDate, courseTaskEntry, courseTaskProgress, type CourseTaskSelection } from './SchoolCourseTasks'
+import { courseReleaseDate, courseTaskEntry, courseTaskProgress, type CourseTaskSelection } from './course-tasks'
 import { HomeNavigationProvider } from '../lib/homeCourseNavigation'
 import { ProductConversationHistory } from './ProductConversationHistory'
 import { ProductSettings, type ProductSettingsTab } from './ProductSettings'
@@ -41,7 +41,7 @@ import { AgentSessionsClient, SessionOutbox } from './agent-sessions'
 import type { AgentSession } from '@xunjie/contracts/agent-sessions'
 import type { ExperimentReference } from './experiment-reference'
 import type { AcceptedFirstMessage, CourseCitationDocument, CourseCitationLocation } from './ProductAgent'
-import { isCoursePdf } from './CourseMaterials'
+import { isCoursePdf } from './material-links'
 import { cacheableMaterial } from '../component-preparation/materials'
 import { startSchoolAuthorization, rememberSchoolConnection, restoreSchoolConnection, schoolAuthorizationReturnUrl, returnToSchoolClient,
   type PendingSchoolConnection } from './school-authorization'
@@ -50,6 +50,8 @@ const loadActivityPage = () => import('./ActivityPage')
 const loadReferences = () => import('./ActivityReferences')
 const loadAgent = () => import('./ProductAgent')
 const loadModelSettings = () => import('./PersonalModelSettings')
+const loadReleaseSelector = () => import('@xunjie/ui/foundation/select-field')
+const SelectField = lazy(() => loadReleaseSelector().then(module => ({ default: module.SelectField })))
 const prepareAgent = () => { void loadAgent().catch(() => {}) }
 const ProductAgent = lazy(() => loadAgent().then(module => ({ default: module.ProductAgent })))
 const ActivityPage = lazy(() => loadActivityPage().then(module => ({ default: module.ActivityPage })))
@@ -311,12 +313,6 @@ function LearningView() {
   const currentView = useRef({ context, key, opened })
   currentView.current = { context, key, opened }
   useEffect(() => {
-    if (typeof window.requestIdleCallback !== 'function') return
-    // Warm the settings module while the app is idle. Opening 设置 should not wait for a chunk.
-    const handle = window.requestIdleCallback(() => { void loadModelSettings().catch(() => {}) }, { timeout: 3000 })
-    return () => window.cancelIdleCallback(handle)
-  }, [])
-  useEffect(() => {
     if (!context || context.profile === 'school') return
     const params = new URLSearchParams(location.search)
     const returned = params.get('schoolAuthorization')
@@ -574,7 +570,7 @@ function LearningView() {
   }
   useEffect(() => {
     if (modelsOpen) {
-      void loadModelSettings().catch(() => {})
+      if (settingsPage === 'models' || settingsPage === 'agent') void loadModelSettings().catch(() => {})
     } else if (routeActivityId) {
       void Promise.all([loadReferences(), loadActivityPage()]).catch(() => {})
     } else if (agentOpen) prepareAgent()
@@ -901,6 +897,7 @@ function LearningView() {
   }
   async function viewRelease(selection: CourseTaskSelection, releaseId = selection.releaseId) {
     if (!releaseId || identity?.kind !== 'school' || key !== schoolKey || selectedCourseId !== selection.courseId) return
+    if (selection.task.releases.length > 1) void loadReleaseSelector().catch(() => {})
     const generation = epoch.current
     const contentGeneration = ++contentReadEpoch.current
     const preview: CourseTaskPreview = { courseId: selection.courseId, courseName: selection.courseName, task: selection.task,
@@ -1242,7 +1239,7 @@ function LearningView() {
     changePage('agent', { experiment: reference })
   }
   const openSettings = (tab: ProductSettingsTab | 'school' = 'account') => void action(async () => {
-    void loadModelSettings().catch(() => {})
+    if (tab === 'models' || tab === 'agent') void loadModelSettings().catch(() => {})
     // Open settings means both personal tabs are likely next; warm their reads in parallel.
     if (context && identity) void import('./personal-settings-prefetch').then(({ prefetchPersonalSettings }) =>
       prefetchPersonalSettings({ identity, spaceKey: key, namespace: context.clientNamespace, cache: readCache }))
@@ -1372,7 +1369,7 @@ function LearningView() {
       onArchive={id => changeConversationVisibility(id, false)} onDelete={id => changeConversationVisibility(id, true)}
       onRename={conversationHistory.rename} onPin={conversationHistory.setPinned}
       onRestore={id => conversationHistory.setArchived(id, false)} />}>
-    <ConfirmationDialog open={!!disconnectTarget} title={disconnectTarget?.replace ? '换绑学校？' : '断开学校连接？'}
+    <DeferredConfirmationDialog open={!!disconnectTarget} title={disconnectTarget?.replace ? '换绑学校？' : '断开学校连接？'}
       description={<>{disconnectTarget?.replace && '先解绑当前账号，再绑定新的学校账号。'}断开后，将无法在此访问<strong>「{disconnectTarget?.name}」</strong>的学习内容。{disconnectTarget?.key === key && context?.identities.some(item => item.key === 'personal') && '你将返回本地学习空间。'}本机数据会保留，重新绑定原账号后可继续学习。</>}
       confirmLabel={disconnectTarget?.replace ? '确认解绑并换绑' : '确认断开'} busy={busy} error={disconnectError}
       onClose={() => { setDisconnectTarget(null); setDisconnectError('') }} onConfirm={confirmDisconnect}
@@ -1501,40 +1498,42 @@ function LearningView() {
         changePage('agent', { question })
       }} />}
     </>}
-    {preview && previewEntry && <WorkspaceTaskIntro status={previewEntry.status} name={preview.detail?.taskTitle ?? preview.task.title} course={preview.courseName}
-      deadline={previewRelease?.deadlineAt ? `截止 ${formatDeadline(previewRelease.deadlineAt)}` : '无截止时间'}
-      percent={previewProgress?.percent} done={previewProgress?.done}
-      actionLabel={enteringCourse || preview.activityId ? '正在进入学习工作区…'
-        : courseRecovery?.releaseId === preview.releaseId ? '核对并继续原请求' : previewEntry.action}
-      onStart={() => void action(() => startCourse(preview.releaseId))}
-      dialog={{ onClose: closeTaskPreview, busy: enteringCourse || !!preview.activityId,
-        startDisabled: busy || !!preview.activityId || !preview.detail || !contextVerified || !!context?.readOnly
-          || !!coursePending && coursePending.releaseId !== preview.releaseId,
-        dock: preview.activityId && taskInfoEntry ? { target: taskInfoEntry, onComplete: finishTaskDocking } : undefined }}>
-      {preview.task.releases.length > 1 && <SelectField className="course-version-select" label="任务发布版本"
-        value={preview.releaseId} disabled={busy || !!preview.activityId}
-        options={preview.task.releases.map((item, index) => ({ value: item.releaseId,
-          label: `发布于 ${courseReleaseDate(item.publishedAt)}${index === 0 ? ' · 最新版本' : ''}` }))}
-        onChange={id => void viewRelease(preview, id)} />}
-      {courseRecovery && <div className="course-pending"><p>{courseRecovery.releaseId === preview.releaseId
-        ? '上次课程任务的请求结果尚未核对。' : '请先返回课程列表处理上次课程任务请求。'}</p>
-        {courseRecovery.releaseId === preview.releaseId && <Button variant="outline" disabled={busy} onClick={discardCoursePending}>放弃这次请求</Button>}
-      </div>}
-      {preview.detail ? <>
-        {(schoolActivities?.some(activity => activity.course?.courseId === preview.courseId && activity.course.taskId === preview.task.taskId
-            && activity.course.releaseId !== preview.releaseId) && preview.releaseId === preview.task.releases[0]?.releaseId
-          || schoolNotifications.notices.some(notice => notice.releaseId === preview.releaseId && notice.kind === 'updated'))
-          && <p className="course-update-label">任务已更新</p>}
-        <div className="product-course-sections">
-          <CourseInstructions content={preview.detail} busy={busy || !!preview.activityId} />
-          <CourseResources content={preview.detail} busy={busy || !!preview.activityId} readingMaterial={readingMaterial}
-            onDownload={item => void downloadMaterial(preview.releaseId, item)} />
-        </div>
-        <CourseTools capabilities={preview.detail.capabilities} components={preview.detail.components} />
-      </>
-        : preview.error ? <div className="course-preview-status" role="alert"><p>{preview.error}</p>
-          <Button variant="outline" onClick={() => void viewRelease(preview, preview.releaseId)}>重新读取任务</Button></div>
-          : <span role="status" aria-label="正在读取任务要求" />}
-    </WorkspaceTaskIntro>}
+    {preview && previewEntry && <Suspense fallback={null}>
+      <WorkspaceTaskIntro status={previewEntry.status} name={preview.detail?.taskTitle ?? preview.task.title} course={preview.courseName}
+        deadline={previewRelease?.deadlineAt ? `截止 ${formatDeadline(previewRelease.deadlineAt)}` : '无截止时间'}
+        percent={previewProgress?.percent} done={previewProgress?.done}
+        actionLabel={enteringCourse || preview.activityId ? '正在进入学习工作区…'
+          : courseRecovery?.releaseId === preview.releaseId ? '核对并继续原请求' : previewEntry.action}
+        onStart={() => void action(() => startCourse(preview.releaseId))}
+        dialog={{ onClose: closeTaskPreview, busy: enteringCourse || !!preview.activityId,
+          startDisabled: busy || !!preview.activityId || !preview.detail || !contextVerified || !!context?.readOnly
+            || !!coursePending && coursePending.releaseId !== preview.releaseId,
+          dock: preview.activityId && taskInfoEntry ? { target: taskInfoEntry, onComplete: finishTaskDocking } : undefined }}>
+        {preview.task.releases.length > 1 && <SelectField className="course-version-select" label="任务发布版本"
+          value={preview.releaseId} disabled={busy || !!preview.activityId}
+          options={preview.task.releases.map((item, index) => ({ value: item.releaseId,
+            label: `发布于 ${courseReleaseDate(item.publishedAt)}${index === 0 ? ' · 最新版本' : ''}` }))}
+          onChange={id => void viewRelease(preview, id)} />}
+        {courseRecovery && <div className="course-pending"><p>{courseRecovery.releaseId === preview.releaseId
+          ? '上次课程任务的请求结果尚未核对。' : '请先返回课程列表处理上次课程任务请求。'}</p>
+          {courseRecovery.releaseId === preview.releaseId && <Button variant="outline" disabled={busy} onClick={discardCoursePending}>放弃这次请求</Button>}
+        </div>}
+        {preview.detail ? <>
+          {(schoolActivities?.some(activity => activity.course?.courseId === preview.courseId && activity.course.taskId === preview.task.taskId
+              && activity.course.releaseId !== preview.releaseId) && preview.releaseId === preview.task.releases[0]?.releaseId
+            || schoolNotifications.notices.some(notice => notice.releaseId === preview.releaseId && notice.kind === 'updated'))
+            && <p className="course-update-label">任务已更新</p>}
+          <div className="product-course-sections">
+            <CourseInstructions content={preview.detail} busy={busy || !!preview.activityId} />
+            <CourseResources content={preview.detail} busy={busy || !!preview.activityId} readingMaterial={readingMaterial}
+              onDownload={item => void downloadMaterial(preview.releaseId, item)} />
+          </div>
+          <CourseTools capabilities={preview.detail.capabilities} components={preview.detail.components} />
+        </>
+          : preview.error ? <div className="course-preview-status" role="alert"><p>{preview.error}</p>
+            <Button variant="outline" onClick={() => void viewRelease(preview, preview.releaseId)}>重新读取任务</Button></div>
+            : <span role="status" aria-label="正在读取任务要求" />}
+      </WorkspaceTaskIntro>
+    </Suspense>}
   </ProductShell></HomeNavigationProvider>
 }

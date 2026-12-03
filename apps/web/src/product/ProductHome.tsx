@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import type { Course } from '@xunjie/contracts/courses'
 import { DASHBOARD_WIDGETS, DashboardSection, defaultDashboardLayout, type DashboardLayout } from '@xunjie/ui/dashboard'
 import { demoDashboard, demoTasks } from '../bridge/mockData'
 import { ContinueTaskCard, CourseBreadcrumb, CourseTiles, HomeCourseRegion, HomeIntro, HomeSectionHeading, HomeStatus } from '@xunjie/ui/home'
 import { useHomeCourseNavigation } from '../lib/homeCourseNavigation'
-import { SchoolCourseTasks, schoolActivityEntries, type CourseTaskSelection } from './SchoolCourseTasks'
+import { schoolActivityEntries, type CourseTaskSelection } from './course-tasks'
 import type { SchoolNotice } from './SchoolNotifications'
 import './product-home.css'
+
+const SchoolCourseTasks = lazy(() => import('./SchoolCourseTasks').then(module => ({ default: module.SchoolCourseTasks })))
 
 export interface ProductHomeProps {
   notifications?: ReactNode
@@ -115,10 +117,12 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
         {category === 'school' && onConnectSchool && <button type="button" className="outline" disabled={busy} onClick={onConnectSchool}>连接学校</button>}</div>
         : error ? <HomeStatus kind="error" message={error} retry={{ disabled: busy, onRetry: onRefresh }} />
         : category === 'school' ? courses === null ? <HomeStatus kind="loading" message="学校课程" />
-          : selectedCourseId ? selectedCourse ? <SchoolCourseTasks key={selectedCourse.courseId} course={selectedCourse} activities={schoolActivities}
-              busy={busy} readSubmission={readTaskSubmission} onOpen={onOpenTask} notices={schoolNotices}
-              onOpenActivity={id => onOpenActivity(id, sourceKey, selectedCourse.courseId)}
-              onStatus={onActivityStatus && (activity => onActivityStatus(activity, sourceKey))} /> : <HomeStatus kind="empty" message="无法找到这门课程。" />
+          : selectedCourseId ? selectedCourse ? <Suspense fallback={<HomeStatus kind="loading" message="课程任务" />}>
+              <SchoolCourseTasks key={selectedCourse.courseId} course={selectedCourse} activities={schoolActivities}
+                busy={busy} readSubmission={readTaskSubmission} onOpen={onOpenTask} notices={schoolNotices}
+                onOpenActivity={id => onOpenActivity(id, sourceKey, selectedCourse.courseId)}
+                onStatus={onActivityStatus && (activity => onActivityStatus(activity, sourceKey))} />
+            </Suspense> : <HomeStatus kind="empty" message="无法找到这门课程。" />
           : courses.length === 0 ? <HomeStatus kind="empty" message="暂无学校课程。" />
             : <CourseTiles courses={courses.map(course => course.courseId)} toneOf={id => coursesById.get(id)!.index}
               titleOf={id => coursesById.get(id)!.course.name}

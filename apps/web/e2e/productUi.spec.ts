@@ -66,6 +66,23 @@ async function newFile(page: Page, name: string) {
 const readWorks = async (page: Page, id: string) => (await page.request.get(endpoint + '/api/learning/workspaces/' + id,
   { headers: { 'x-xj-space': 'personal' } })).json()
 
+test('the home stays usable through browser idle and first requests model settings on navigation', async ({ page }) => {
+  const modelRequests: string[] = []
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (/\/PersonalModelSettings-[^/]+\.js$/.test(path)) modelRequests.push(path)
+  })
+  await page.goto(endpoint)
+  await expect(page.getByRole('group', { name: '课程分类' })).toBeVisible()
+  await page.evaluate(() => new Promise<void>(done => requestIdleCallback(() => done(), { timeout: 3000 })))
+  await page.waitForLoadState('networkidle')
+  expect(modelRequests).toEqual([])
+  await page.getByRole('button', { name: '设置与帮助', exact: true }).click()
+  await page.getByRole('button', { name: '模型', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '模型', exact: true })).toBeVisible()
+  await expect.poll(() => modelRequests.length).toBeGreaterThan(0)
+})
+
 test('default product entry uses shared UI and stable file identities through rename, deletion and recreation', async ({ page }) => {
   await page.addInitScript(() => {
     const fault = { refuse: false }
