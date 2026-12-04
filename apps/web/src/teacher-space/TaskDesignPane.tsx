@@ -5,7 +5,7 @@ import { Toggle } from '@xunjie/ui/settings'
 import { answerLevel } from '@xunjie/contracts/course-help'
 import { answerLevelChoices, answerLevelText, isAnswerLevel } from '../lib/answer-levels'
 import type { SessionSubject } from '../product/agent-sessions'
-import type { TeacherAgentSeed } from '../product/ProductAgent'
+import type { TeacherAgentSeed, TeacherDesignLink } from '../product/ProductAgent'
 import { Icon } from '@xunjie/ui/icons'
 import { EmptyState } from '@xunjie/ui/empty'
 import { latestReleaseOf, type TeacherCourse, type TeacherRelease, type TeacherTask } from './data'
@@ -74,8 +74,10 @@ const localDate = (value?: string) => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
 
-export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPublished, onDiscuss, onSaved }: {
+export function TaskDesignPane({ course, subject, readOnly, openId, agentPreview, refreshRevision, onOpen, onPublished, onDiscuss, onSaved }: {
   course: TeacherCourse; subject: SessionSubject; readOnly?: boolean; openId: string | null
+  agentPreview?: TeacherDesignLink | undefined
+  refreshRevision?: number
   onSaved?: () => void
   onOpen: (id: string | null) => void; onPublished: (task: TeacherTask) => void; onDiscuss: (seed: TeacherAgentSeed) => void
 }) {
@@ -102,20 +104,20 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
       if (live && generation === listGeneration.current && peekTaskList(subject, course.courseId) === undefined) setError(designError(reason))
     })
     return () => { live = false }
-  }, [client, subject, course.courseId, attempt])
+  }, [client, subject, course.courseId, attempt, refreshRevision])
   const publishedOpen = !!openId && course.tasks.some(task => task.taskId === openId)
   useEffect(() => {
     if (!openId) { setOpened(null); setBusy(false); return }
     let live = true
     const cached = peekDesign(subject, course.courseId, openId)
-    setError(''); setBusy(!cached)
+    setError(''); setBusy(!cached && !opened)
     void readDesign(subject, course.courseId, openId, publishedOpen, client).then(value => {
       if (live) { setOpened({ id: openId, design: value.value }); setBusy(false) }
     }).catch(reason => {
       if (live) { setBusy(false); if (!cached) setError(designError(reason)) }
     })
     return () => { live = false }
-  }, [client, subject, course.courseId, openId, publishedOpen, attempt])
+  }, [client, subject, course.courseId, openId, publishedOpen, attempt, refreshRevision])
   const warmDesign = (id: string) => {
     void readDesign(subject, course.courseId, id, course.tasks.some(task => task.taskId === id), client).catch(() => {})
   }
@@ -225,7 +227,7 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
   const showListSkeleton = useDelayedFlag(drafts === null && !error)
   const showDetailSkeleton = useDelayedFlag(!!openId && !design && !error)
   if (openId && design && !showDetailSkeleton) return <DraftDesigner key={openId} client={client} course={course} initial={design}
-    readOnly={readOnly} onBack={backToList} onDiscuss={onDiscuss}
+    readOnly={readOnly} agentPreview={agentPreview} onBack={backToList} onDiscuss={onDiscuss}
     onSaved={draft => {
       onSaved?.()
       storeDesign(subject, course.courseId, openId, { ...design, draft })
@@ -241,7 +243,7 @@ export function TaskDesignPane({ course, subject, readOnly, openId, onOpen, onPu
     onPublished={(result, fields) => {
       const previous = course.tasks.find(task => task.taskId === result.taskId)
       onPublished({ taskId: result.taskId, title: fields.title, summary: fields.summary,
-        releases: [{ releaseId: result.releaseId, publishedAt: result.publishedAt, objectives: fields.checklist.map(item => item.text) },
+        releases: [{ releaseId: result.releaseId, publishedAt: result.publishedAt, objectives: fields.checklist?.map(item => item.text) ?? fields.objectives },
           ...(previous?.releases ?? []).filter(release => release.releaseId !== result.releaseId)] })
       forgetPublishedDraft(subject, course.courseId, openId, result.taskId)
       listGeneration.current += 1
@@ -513,10 +515,11 @@ function UnsavedDesignDialog({ open, taskTitle, busy, error, onSave, onDiscard, 
   </Dialog.Root>
 }
 
-function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onPublished, onDiscuss }: {
+function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack, onSaved, onPublished, onDiscuss }: {
   course: TeacherCourse; initial: OpenedDesign; client: TaskDesignClient; readOnly?: boolean; onBack: () => void
   onSaved: (draft: TaskDraft) => void; onPublished: (result: Publication, fields: TeacherDraftFields) => void
   onDiscuss: (seed: TeacherAgentSeed) => void
+  agentPreview?: TeacherDesignLink | undefined
 }) {
   const openedFields = initial.draft?.fields ?? initial.release?.fields ?? emptyDraftFields()
   const initialFields: TeacherDraftFields = { ...openedFields, helpPolicy: { ...openedFields.helpPolicy, scope: 'course' } }
@@ -591,20 +594,45 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
   }
   const ensureDraftId = async () => (await ensureTaskDraft()).draftId
   useEffect(() => {
+    const latest = initial.draft
+    const current = draftRef.current
+    if (!latest || (current?.draftId === latest.draftId && current.revision >= latest.revision)) return
+    if (dirtyRef.current || active.current) {
+      setNote('草稿已有新修订。当前输入已保留，请核对后再保存。')
+      return
+    }
+    draftRef.current = latest
+    fieldsRef.current = latest.fields
+    savedFieldsRef.current = latest.fields
+    setDraft(latest)
+    setFields(latest.fields)
+    setSavedFields(latest.fields)
+    setPreview(null)
+    setPublishOpen(false)
+  }, [initial.draft])
+  useEffect(() => {
     const current = draftRef.current
     if (!current || readOnly || recoveredPublication.current === current.draftId) return
-    recoveredPublication.current = current.draftId
     let live = true
-    void client.request<DraftPublicationState | null>({
-      action: 'publicationForDraft', draftId: current.draftId,
-    }).then(state => {
-      if (!live || !state) return
+    const stateRequest = agentPreview?.requestId && agentPreview.previewId && agentPreview.draftId === current.draftId
+      ? client.request<ReleasePreview & { result?: Publication }>({ action: 'publication', requestId: agentPreview.requestId }).then(value => {
+        const { result, ...preview } = value
+        if (preview.previewId !== agentPreview.previewId) throw new Error('预览已经变化')
+        return { preview, result: result ?? null }
+      }) : client.request<DraftPublicationState | null>({ action: 'publicationForDraft', draftId: current.draftId })
+    void stateRequest.then(state => {
+      if (!live) return
+      recoveredPublication.current = current.draftId
+      if (!state) return
+      if (state.preview.draftId !== current.draftId || state.preview.revision !== current.revision ||
+        draftRef.current?.revision !== current.revision || dirtyRef.current) {
+        if (agentPreview) setNote('草稿已更新，请重新预览发布。')
+        return
+      }
       if (state.result) {
         onPublished(state.result, state.preview.fields)
         return
       }
-      if (state.preview.revision !== current.revision ||
-        teacherDesignFieldsSignature(state.preview.fields) !== teacherDesignFieldsSignature(current.fields)) return
       setSettings({
         scope: state.preview.scope,
         ...(state.preview.studentIds?.length ? { studentIds: state.preview.studentIds } : {}),
@@ -614,9 +642,9 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
       setPublishMode('publish')
       setPublishOpen(true)
       setNote('已恢复未完成的发布，请确认后继续。')
-    }).catch(() => undefined)
+    }).catch(() => { if (live && agentPreview) setNote('无法读回这份发布预览，请重新预览。') })
     return () => { live = false }
-  }, [client, onPublished, readOnly])
+  }, [agentPreview, client, onPublished, readOnly])
   useEffect(() => {
     if (!publishOpen) return
     let live = true
@@ -775,10 +803,15 @@ function DraftDesigner({ course, initial, client, readOnly, onBack, onSaved, onP
         {initial.versions.length > 0 && <Button variant="outline" disabled={busy || uploadBusy}
           onClick={() => { setHistoryError(''); setHistoryOpen(true) }}>
           <Icon name="clock-circle" size={15} />发布历史</Button>}
-        <Button variant="outline" onClick={() => onDiscuss({
-          text: `帮我看看这份任务设计的内容、要求和学习清单。\n\n任务：${fields.title.trim() || '未命名任务'}\n任务内容：${fields.summary}\n任务要求：${fields.requirements}\n学习清单：${fields.checklist.map(item => item.text).filter(Boolean).join('、')}`,
-          ...(release ? { target: { kind: 'release' as const, taskId: release.taskId, releaseId: release.releaseId,
-            title: fields.title.trim() || release.fields.title } } : {}),
+        <Button variant="outline" onClick={() => requestDesignExit(() => {
+          const saved = draftRef.current
+          const fixed = saved?.fields ?? release?.fields
+          if (!fixed) return
+          const title = fixed.title.trim() || '未命名任务'
+          onDiscuss({ text: `任务：${title}。帮我看看任务内容、要求和学习清单。`,
+            ...(saved ? { target: { kind: 'draft', draftId: saved.draftId, revision: saved.revision, title } }
+              : release ? { target: { kind: 'release', taskId: release.taskId, releaseId: release.releaseId, title } } : {}),
+          })
         })}><Icon name="chat-round-dots" size={15} />和 Agent 讨论</Button>
         <Button variant="outline" disabled={!dirty || locked} aria-keyshortcuts="Meta+S Control+S" onClick={() => void saveDraft()}>保存草稿</Button>
         <Button ref={publishButtonRef} variant={isPublished ? 'outline' : 'primary'} disabled={locked}

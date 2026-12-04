@@ -15,7 +15,7 @@ import { createPluginObservationQueue } from './plugin-observations.js';
 // Business keys are resolved only from tools granted by the concrete scene.
 const pluginInfoTool = 'read_plugin_info';
 const contributionKeys = new Set([
-  'read_course_task', 'read_design_material', 'create_design_proposal', 'preview_course_release',
+  'read_course_task', 'read_design_material', 'create_design_proposal', 'preview_course_release', 'save_task_design',
   'read_course_release_result', 'list_materials', 'read_personal_material', 'read_pdf_text', pluginInfoTool,
 ]);
 const installedSchema = z.object({
@@ -56,8 +56,12 @@ export function validatePluginPackage(value: unknown): Omit<Installed, 'enabled'
       })) });
     if (skill.metadata.name !== id) throw new StorageError('invalid');
   }
-  if (manifest.tools.some(key => !contributionKeys.has(key))
-    || manifest.hooks.some(hook => !manifest.tools.includes(hook.tool))) throw new StorageError('invalid');
+  if (manifest.tools.some(key => !contributionKeys.has(key)) ||
+    manifest.hooks.some(hook => !manifest.tools.includes(hook.tool))) throw new StorageError('invalid');
+  if (manifest.tools.includes('save_task_design') && (manifest.id !== 'teacher-task-design' ||
+    manifest.scenarios.some(scene => scene !== 'teacher-assistant') || !manifest.skills.includes('project-lesson-design') ||
+    !manifest.hooks.some(hook => hook.tool === 'save_task_design' && hook.event === 'PostToolUse' &&
+      hook.handlerId === 'record-tool-outcome'))) throw new StorageError('invalid');
   return { manifest, digest: canonicalDigest(files), package: { files } };
 }
 
@@ -170,6 +174,40 @@ const reading = z.strictObject({ pluginId: z.string(), skill: z.string(), path: 
   offset: z.number().int().nonnegative().default(0), length: z.number().int().min(1).max(4000).default(4000) });
 const recordToolOutcome = createPluginObservationQueue(process.stderr);
 
+const pluginSkillReadRange = z.object({
+  source: z.object({ kind: z.literal('plugin-skill'), inputId: z.uuid(), pluginId: z.string(), version: z.string() }),
+  skill: z.string(), path: z.literal('SKILL.md'), offset: z.number().int().nonnegative(),
+  byteLength: z.number().int().positive(), totalByteLength: z.number().int().positive(),
+});
+
+function hasReadTaskDesignSkill(input: ScenarioInput, item: Installed) {
+  const inputId = (input.originInput ?? input.resumedInput)?.inputId;
+  const file = item.package.files.find(file => file.path === 'skills/project-lesson-design/SKILL.md');
+  if (!inputId || !file || !Array.isArray(input.sessionState.history)) return false;
+  const total = Buffer.byteLength(file.text, 'utf8');
+  const history = input.sessionState.history;
+  const entrySchema = z.object({ turnId: z.literal(input.turnId), kind: z.literal('tool-result'),
+    toolName: z.literal('plugin_skill_read'), toolOutcome: z.literal('success'), text: z.string() });
+  const ranges = history.flatMap(value => {
+    const entry = entrySchema.safeParse(value);
+    if (!entry.success) return [];
+    try {
+      const read = pluginSkillReadRange.safeParse(JSON.parse(entry.data.text));
+      if (!read.success) return [];
+      const { source, skill, offset, byteLength, totalByteLength } = read.data;
+      return source.inputId === inputId && source.pluginId === item.manifest.id && source.version === item.manifest.version &&
+        skill === 'project-lesson-design' && totalByteLength === total && offset + byteLength <= total
+        ? [{ offset, end: offset + byteLength }] : [];
+    } catch { return []; }
+  }).sort((a, b) => a.offset - b.offset);
+  let covered = 0;
+  for (const range of ranges) {
+    if (range.offset > covered) break;
+    covered = Math.max(covered, range.end);
+  }
+  return covered === total;
+}
+
 export async function assemblePluginTools(sceneTools: readonly AgentTool[], plugins: TurnPlugins, input: ScenarioInput,
   store: AgentPluginStore, candidates?: (keys: ReadonlySet<string>) => Promise<readonly AgentTool[]>) {
   const requestedKeys = new Set(plugins.flatMap(({ item }) => item?.manifest.tools ?? []));
@@ -194,6 +232,10 @@ export async function assemblePluginTools(sceneTools: readonly AgentTool[], plug
       await context.assertActive();
       const granted = await Promise.all(owners.map(item => store.canRead(input.identity, item)));
       if (!granted.some(Boolean)) throw new StorageError('forbidden');
+      if (key === 'save_task_design' && !owners.some((item, index) => granted[index] && hasReadTaskDesignSkill(input, item))) {
+        const data = { reason: 'skill-required' };
+        return { kind: 'completed', outcome: 'error', summary: '先用 plugin_skill_read 读完本条消息选用的项目式备课 Skill，再保存草稿。', data };
+      }
       return tool.execute(call, context);
     } });
   }

@@ -474,6 +474,14 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
           throw new StorageError('conflict');
       }, distribution, existing, materialResources);
     }
+    if (input.action === 'draftSaveResult') {
+      const receipt = await storage.receipt(operationId('teacher-design:' + input.requestId));
+      const saved = teacherDraftSchema.safeParse(receipt?.result);
+      if (!saved.success || saved.data.courseId !== courseId) return null;
+      const { rows } = await storage.read(`SELECT 1 FROM teacher_task_drafts WHERE course_id=$1 AND draft_id=$2 AND author_id=$3`,
+        [courseId, saved.data.draftId, identity.principalId]);
+      return rows.length ? saved.data : null;
+    }
     if (input.action === 'create' && input.fields.publicMaterials.some(item => 'assetId' in item)) throw new StorageError('invalid');
     if (input.action === 'save') for (const item of input.fields.publicMaterials)
       if ('assetId' in item) await assertDraftFile(input.draftId, item);

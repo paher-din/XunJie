@@ -1,11 +1,12 @@
-import { operationId } from '@xunjie/storage/identity';
 import { z } from 'zod';
 import { StorageError } from '@xunjie/storage';
 import type { AgentTool } from '@xunjie/agent-runtime';
 import type { CourseMaterialContent, CourseRelease } from '@xunjie/contracts/courses';
 import { teacherDesignProposalSchema, teacherDraftSchema, teacherProposalInputSchema, teacherReleasePreviewSchema, teacherTargetSchema,
-  teacherReleaseReferenceSchema, teacherTaskPageFromRows, type TeacherTaskSummary } from '@xunjie/contracts/teacher-agent';
+  teacherDraftReferenceSchema, teacherPublicationSettingsSchema, teacherReleaseReferenceSchema, teacherTaskPageFromRows, type TeacherTaskSummary } from '@xunjie/contracts/teacher-agent';
+import { teacherLibraryListSchema } from '@xunjie/contracts/teacher-library';
 import { completed, errored, json } from '../capabilities/tool-support.js';
+import { teacherDraftMaterialId } from './task-design-tool.js';
 
 export interface TeacherPublishedCourse {
   list(offset: number, limit: number): Promise<TeacherTaskSummary[]>;
@@ -19,9 +20,9 @@ type Design = (command: object) => Promise<unknown>;
 const targetFields = teacherReleaseReferenceSchema.partial().shape;
 const offset = z.number().int().nonnegative().default(0);
 const length = z.number().int().min(1).max(800).default(800);
-const taskInput = z.object({ ...targetFields, mode: z.enum(['list', 'search', 'detail']).optional(), pageOffset: z.number().int().nonnegative().optional(), limit: z.number().int().min(1).max(5).optional(), query: z.string().trim().min(1).max(200).optional(),
+const taskInput = z.object({ ...targetFields, ...teacherDraftReferenceSchema.partial().shape, mode: z.enum(['list', 'search', 'detail', 'draft_list', 'save_result']).optional(), requestId: z.uuid().optional(), pageOffset: z.number().int().nonnegative().optional(), limit: z.number().int().min(1).max(5).optional(), query: z.string().trim().min(1).max(200).optional(),
   offset, length, objectiveOffset: offset, helpNoteOffset: offset }).strict();
-const materialInput = z.object({ ...targetFields, mode: z.enum(['list', 'detail']).optional(), materialId: z.uuid().optional(), offset, length, limit: z.number().int().min(1).max(3).optional() }).strict();
+const materialInput = z.object({ ...targetFields, ...teacherDraftReferenceSchema.partial().shape, mode: z.enum(['list', 'detail', 'library']).optional(), materialId: z.uuid().optional(), offset, length, limit: z.number().int().min(1).max(3).optional() }).strict();
 
 function textRange(text: string, offset: number, length: number, maxBytes = 4800) {
   const chars = Array.from(text);
@@ -37,7 +38,7 @@ function textRange(text: string, offset: number, length: number, maxBytes = 4800
     text: chars.slice(offset, end).join('') };
 }
 
-export function createTeacherCourseTools(course: TeacherPublishedCourse, current?: Target, design?: Design): AgentTool[] {
+export function createTeacherCourseTools(course: TeacherPublishedCourse, current?: Target, design?: Design, library?: Design): AgentTool[] {
   async function releaseOf(input: { taskId?: string | undefined; releaseId?: string | undefined }) {
     const target = teacherReleaseReferenceSchema.safeParse(input.taskId || input.releaseId
       ? { taskId: input.taskId, releaseId: input.releaseId } : current?.kind === 'release' ? { taskId: current.taskId, releaseId: current.releaseId } : undefined);
@@ -50,7 +51,7 @@ export function createTeacherCourseTools(course: TeacherPublishedCourse, current
     await design!({ action: 'read', draftId: draft.draftId, revision: draft.revision }));
   function tool<T extends z.ZodType>(name: string, description: string, schema: T, read: (input: z.output<T>, requestId: string) => Promise<object>): AgentTool {
     return { definition: { name, description, inputSchema: z.toJSONSchema(schema, { io: 'input',
-      override({ jsonSchema }) { if (jsonSchema.format === 'uuid') delete jsonSchema.format; } }) },
+      override({ jsonSchema }) { delete jsonSchema.format; } }) },
       supportsBackground: false,
       async execute(call, context) {
         if (call.executionMode === 'background') return errored('仅支持前台读取。');
@@ -67,8 +68,30 @@ export function createTeacherCourseTools(course: TeacherPublishedCourse, current
       } };
   }
   return [
-    tool('read_course_task', '读取本课发布任务。mode=list 无需名称，忽略页面选中项；mode=search 使用 query 查标题；列表和搜索用 pageOffset 和 limit 分页。mode=detail 使用 taskId+releaseId 或页面引用。用 offset、objectiveOffset、helpNoteOffset 续读详情。', taskInput, async input => {
+    tool('read_course_task', '查本课任务。list 列已发布任务，search 按标题查已发布任务，draft_list 列正式草稿并可按 query 过滤。列表用 pageOffset 和 limit。detail 用 taskId+releaseId、draftId+revision 或页面引用读取。save_result 用 requestId 核对同一保存请求。', taskInput, async input => {
       const { mode, query, taskId: requestedTask, releaseId: requestedRelease, pageOffset = 0, limit = 3 } = input;
+      if (mode === 'save_result') {
+        if (!design || !input.requestId || requestedTask || requestedRelease || input.draftId || input.revision ||
+          query || input.pageOffset !== undefined || input.limit !== undefined || input.offset || input.objectiveOffset ||
+          input.helpNoteOffset) throw new StorageError('invalid');
+        const draft = teacherDraftSchema.nullable().parse(await design({ action: 'draftSaveResult', requestId: input.requestId }));
+        return draft ? { status: 'saved', requestId: input.requestId, draftId: draft.draftId, revision: draft.revision,
+          taskId: draft.taskId, courseId: draft.courseId, title: draft.fields.title }
+          : { status: 'pending', requestId: input.requestId };
+      }
+      if (input.requestId) throw new StorageError('invalid');
+      if ((input.draftId === undefined) !== (input.revision === undefined) ||
+        (input.draftId && (requestedTask || requestedRelease || query || (mode && mode !== 'detail'))))
+        throw new StorageError('invalid');
+      if (mode === 'draft_list') {
+        if (!design || requestedTask || requestedRelease || input.offset || input.objectiveOffset || input.helpNoteOffset)
+          throw new StorageError('invalid');
+        const drafts = z.array(teacherDraftSchema).parse(await design({ action: 'list' }))
+          .filter(item => !query || item.fields.title.normalize('NFKC').toLowerCase().includes(query.normalize('NFKC').toLowerCase()));
+        return { drafts: drafts.slice(pageOffset, pageOffset + limit).map(item => ({
+          draftId: item.draftId, revision: item.revision, title: item.fields.title, taskId: item.taskId, baseReleaseId: item.baseReleaseId,
+        })), nextOffset: pageOffset + limit < drafts.length ? pageOffset + limit : null };
+      }
       if (mode === 'list' || mode === 'search') {
         if (requestedTask || requestedRelease || input.offset || input.objectiveOffset || input.helpNoteOffset ||
           (mode === 'search' ? !query : !!query)) throw new StorageError('invalid');
@@ -81,9 +104,13 @@ export function createTeacherCourseTools(course: TeacherPublishedCourse, current
       if ((mode === 'detail' && query) || input.pageOffset !== undefined || input.limit !== undefined)
         throw new StorageError('invalid');
       if (input.query && (input.taskId || input.releaseId)) throw new StorageError('invalid');
-      if (!query && !requestedTask && !requestedRelease && current?.kind === 'draft' && design) {
-        const draft = await readDraft(current);
+      const draftTarget = input.draftId && input.revision ? { kind: 'draft' as const, draftId: input.draftId, revision: input.revision }
+        : current?.kind === 'draft' ? current : undefined;
+      if (!query && !requestedTask && !requestedRelease && draftTarget && design) {
+        const draft = await readDraft(draftTarget);
         return { source: { kind: 'teacher-course-draft', courseId: draft.courseId, draftId: draft.draftId, revision: draft.revision },
+          summary: textRange(draft.fields.summary, Math.min(input.offset, Array.from(draft.fields.summary).length), input.length, 1400),
+          checklist: draft.fields.checklist?.slice(input.objectiveOffset, input.objectiveOffset + 1),
           taskTitle: draft.fields.title, objectives: draft.fields.objectives.slice(input.objectiveOffset, input.objectiveOffset + 1),
           nextObjectiveOffset: input.objectiveOffset + 1 < draft.fields.objectives.length ? input.objectiveOffset + 1 : null,
           requirements: textRange(draft.fields.requirements || draft.fields.summary, input.offset, input.length, 1400),
@@ -104,13 +131,24 @@ export function createTeacherCourseTools(course: TeacherPublishedCourse, current
         nextObjectiveOffset: input.objectiveOffset + 1 < release.objectives.length ? input.objectiveOffset + 1 : null,
         requirements: textRange(release.requirements, input.offset, input.length, 1400) };
     }),
-    tool('read_design_material', 'mode=list 列出固定发布版本的公开材料，mode=detail 加 materialId 读取公开 UTF-8 文本。用 nextOffset 续读。', materialInput, async input => {
+    tool('read_design_material', 'list 列固定任务发布版本或固定草稿的材料；detail 加 materialId 读取文本；library 列可选的任教课程资料库固定引用。用 nextOffset 续读。', materialInput, async input => {
+      if (input.mode === 'library') {
+        if (!library || input.taskId || input.releaseId || input.draftId || input.revision || input.materialId) throw new StorageError('invalid');
+        const { items } = teacherLibraryListSchema.parse(await library({ action: 'list' }));
+        const end = input.offset + (input.limit ?? 3);
+        return { items: items.slice(input.offset, end).map(({ itemId, version, title, kind }) => ({ itemId, version, title, kind })),
+          nextOffset: end < items.length ? end : null };
+      }
       if (input.mode === 'list' ? !!input.materialId : (!input.materialId || input.limit !== undefined))
         throw new StorageError('invalid');
-      if (!input.taskId && !input.releaseId && current?.kind === 'draft' && design) {
-        const draft = await readDraft(current);
+      if ((input.draftId === undefined) !== (input.revision === undefined) || (input.draftId && (input.taskId || input.releaseId)))
+        throw new StorageError('invalid');
+      const draftTarget = input.draftId && input.revision ? { kind: 'draft' as const, draftId: input.draftId, revision: input.revision }
+        : current?.kind === 'draft' ? current : undefined;
+      if (!input.taskId && !input.releaseId && draftTarget && design) {
+        const draft = await readDraft(draftTarget);
         const materials = draft.fields.publicMaterials.map((item, index) => ({ ...item,
-          materialId: operationId('teacher-draft-material:' + draft.draftId + ':' + draft.revision + ':' + index) }));
+          materialId: teacherDraftMaterialId(draft.draftId, draft.revision, index) }));
         const mediaType = (item: (typeof materials)[number]) => 'text' in item ? 'text/plain'
           : 'url' in item ? 'text/uri-list' : 'mediaType' in item ? item.mediaType : 'application/octet-stream';
         const source = { kind: 'teacher-course-draft-material', courseId: draft.courseId, draftId: draft.draftId, revision: draft.revision };
@@ -153,12 +191,33 @@ export function createTeacherCourseTools(course: TeacherPublishedCourse, current
           return { source: { kind: 'design-proposal', proposalId: saved.proposalId, draftId: saved.draftId, revision: saved.revision },
             proposalId: saved.proposalId, pending: saved.proposal.pending };
         }),
-      tool('preview_course_release', 'Check the selected draft for release and return the review reference. Only the teacher can confirm publishing.',
-        z.strictObject({}), async (_, requestId) => {
+    ] : [],
+    ...design ? [
+      tool('preview_course_release', '为已保存草稿生成正式发布预览。指定 draftId 和 revision，或使用页面草稿引用。可填 scope、studentIds、deadlineAt，null 清除截止时间。更新时未指定的发布设置沿用原版。教师在原发布窗口确认。',
+        z.strictObject({ ...teacherDraftReferenceSchema.partial().shape, ...teacherPublicationSettingsSchema.partial().shape,
+          deadlineAt: teacherPublicationSettingsSchema.shape.deadlineAt.unwrap().nullable().optional() }), async (input, requestId) => {
+          if ((input.draftId === undefined) !== (input.revision === undefined)) throw new StorageError('invalid');
+          const draft = input.draftId && input.revision ? { draftId: input.draftId, revision: input.revision } : current?.kind === 'draft' ? current : null;
+          if (!draft) throw new StorageError('invalid');
+          const state = await readDraft({ kind: 'draft', draftId: draft.draftId, revision: draft.revision });
+          const prior = state.baseReleaseId ? teacherPublicationSettingsSchema.parse(await design({
+            action: 'releaseSettings', releaseId: state.baseReleaseId,
+          })) : undefined;
+          const scope = input.scope ?? (input.studentIds ? 'selected' : prior?.scope ?? 'course');
+          if (scope === 'course' && input.studentIds?.length) throw new StorageError('invalid');
+          const studentIds = input.studentIds ? [...new Set(input.studentIds)]
+            : prior?.scope === 'selected' ? prior.studentIds : undefined;
+          const deadlineAt = input.deadlineAt === undefined ? prior?.deadlineAt : input.deadlineAt;
           const preview = teacherReleasePreviewSchema.parse(await design({ action: 'preview', requestId,
-            draftId: current.draftId, revision: current.revision }));
+            draftId: draft.draftId, revision: draft.revision, scope,
+            ...(scope === 'selected' && studentIds ? { studentIds } : {}), ...(deadlineAt ? { deadlineAt } : {}) }));
           return { source: { kind: 'release-preview', previewId: preview.previewId, requestId: preview.requestId },
-            candidateReleaseId: preview.candidateReleaseId, blocking: preview.blocking };
+            draftId: preview.draftId, revision: preview.revision, previewId: preview.previewId, requestId: preview.requestId,
+            taskId: state.taskId, courseId: state.courseId, title: preview.fields.title, scope: preview.scope, studentCount: preview.studentIds?.length,
+              summary: textRange(preview.fields.summary, 0, 500, 1400),
+              visibleMaterialTitles: preview.visibleMaterialTitles.slice(0, 8).map(title => textRange(title, 0, 100, 320).text),
+              visibleMaterialCount: preview.visibleMaterialTitles.length,
+            deadlineAt: preview.deadlineAt, candidateReleaseId: preview.candidateReleaseId, blocking: preview.blocking };
         }),
     ] : [],
     ...design ? [tool('read_course_release_result', 'Read the formal result for the original publication request.',

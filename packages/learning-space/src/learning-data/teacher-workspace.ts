@@ -1383,24 +1383,25 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
   }
 
   async function selectLibraryItem(identity: SpaceIdentity, courseId: string, input: Extract<
-    TeacherLibraryCommand, { action: 'select' }>): Promise<TeacherLibrarySelection> {
+    TeacherLibraryCommand, { action: 'select' | 'selectForNewDraft' }>): Promise<TeacherLibrarySelection> {
     const operation = { requestId: requestKey(input.requestId),
       fingerprint: digest({ identity: identity.principalId, courseId, input }) };
     const previous = await storage.receipt(operation.requestId, operation.fingerprint);
     if (previous) return teacherLibrarySelectionSchema.parse(previous.result);
-    await assertTarget(identity, courseId, input.targetTaskId);
+    const targetTaskId = input.action === 'select' ? input.targetTaskId : undefined;
+    if (targetTaskId) await assertTarget(identity, courseId, targetTaskId);
     const item = await itemById(identity, courseId, input.itemId, input.version);
     if (!item) fail('missing');
     const fixed = item!;
-    const draft = await currentDraft(identity, courseId, input.targetTaskId);
+    const draft = targetTaskId ? await currentDraft(identity, courseId, targetTaskId) : null;
     if (draft?.fields.publicMaterials.some(material =>
       material.sourceLibraryItemId === fixed.itemId && material.sourceLibraryVersion === fixed.version))
       fail('conflict');
     const course = await catalogCourse(identity, courseId);
-    const task = course!.tasks.find(item => item.taskId === input.targetTaskId);
+    const task = course!.tasks.find(item => item.taskId === targetTaskId);
     const currentReleaseId = task?.releases[0]?.releaseId;
-    if (currentReleaseId) {
-      const selected = await publishedSourceGroups(identity, courseId, input.targetTaskId, currentReleaseId);
+    if (currentReleaseId && targetTaskId) {
+      const selected = await publishedSourceGroups(identity, courseId, targetTaskId, currentReleaseId);
       if (!draft && [...selected.values()].some(source => source.groupKey === fixed.groupKey)) fail('conflict');
       if (draft) {
         for (const material of draft.fields.publicMaterials) {
@@ -1691,6 +1692,7 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
       requestId, candidateReleaseId, componentPreparation: [], visibleMaterialTitles: draft.fields.publicMaterials.map(item => item.title) });
     const receipt = await storage.request({ requestId: requestKey(input.requestId),
       fingerprint: digest({ identity: identity.principalId, courseId, input }) }, async tx => {
+      await assertRevision(tx, identity, courseId, draft.draftId, draft.revision);
       await tx.query(`INSERT INTO teacher_workspace_previews(preview_id,request_id,draft_id,content)
         VALUES($1,$2,$3,$4)`, [preview.previewId, preview.requestId, draft.draftId, JSON.stringify(preview)]);
       return preview;
@@ -1719,6 +1721,7 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
     await storage.request({ requestId: operationId('publish-local-begin:' + preview.requestId),
       fingerprint: digest({ courseId, authorId: identity.principalId, previewId: preview.previewId, draftId: draft.draftId }) },
     async tx => {
+      await assertRevision(tx, identity, courseId, draft.draftId, preview.revision);
       await tx.query(`INSERT INTO teacher_workspace_publications
         (request_id,course_id,author_id,draft_id,preview_id,state)
         VALUES($1,$2,$3,$4,$5,'pending') ON CONFLICT(request_id) DO NOTHING`,
@@ -1836,8 +1839,19 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
       fingerprint: digest({ requestId: preview.requestId, publication }) }, async tx => {
       await tx.query(`UPDATE teacher_workspace_publications SET state='published',result=$2,updated_at=clock_timestamp()
         WHERE request_id=$1`, [preview.requestId, JSON.stringify(publication)]);
-      await tx.query(`UPDATE teacher_workspace_drafts SET published_release_id=$2,
-        task_id=COALESCE(task_id,$3) WHERE draft_id=$1`, [draft.draftId, publication.releaseId, publication.taskId]);
+      const { rows: [head] } = await tx.query(`SELECT revision,published_release_id,discarded_at
+        FROM teacher_workspace_drafts WHERE draft_id=$1 FOR UPDATE`, [draft.draftId]);
+      if (head && !head.published_release_id && !head.discarded_at && Number(head.revision) > preview.revision) {
+        const newer = await readDraft(identity, courseId, draft.draftId, Number(head.revision), tx);
+        const revision = newer.revision + 1;
+        await tx.query(`UPDATE teacher_workspace_drafts SET revision=$2,task_id=$3,base_release_id=$4 WHERE draft_id=$1`,
+          [draft.draftId, revision, publication.taskId, publication.releaseId]);
+        await saveDraft(tx, identity, courseId, draft.draftId, revision, newer.fields,
+          { taskId: publication.taskId, baseReleaseId: publication.releaseId });
+      } else if (head && Number(head.revision) === preview.revision) {
+        await tx.query(`UPDATE teacher_workspace_drafts SET published_release_id=$2,
+          task_id=COALESCE(task_id,$3) WHERE draft_id=$1`, [draft.draftId, publication.releaseId, publication.taskId]);
+      }
       await tx.query(`UPDATE teacher_library_items SET target_task_id=$2,updated_at=clock_timestamp()
         WHERE course_id=$3 AND author_id=$4 AND target_task_id=$1`,
       [draft.draftId, publication.taskId, courseId, identity.principalId]);
@@ -1971,6 +1985,13 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
       return drafts;
     }
     if (input.action === 'read') return readDraft(identity, courseId, input.draftId, input.revision);
+    if (input.action === 'draftSaveResult') {
+      const receipt = await storage.receipt(requestKey(input.requestId));
+      const saved = teacherDraftSchema.safeParse(receipt?.result);
+      if (!saved.success || saved.data.courseId !== courseId ||
+        !await header(identity, courseId, saved.data.draftId)) return null;
+      return saved.data;
+    }
     if (input.action === 'proposal') {
       const { rows: [row] } = await storage.read(`SELECT content FROM teacher_workspace_proposals
         WHERE proposal_id=$1`, [input.proposalId]);

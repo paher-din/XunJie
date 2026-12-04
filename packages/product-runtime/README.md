@@ -165,6 +165,7 @@ node scripts/probe-recovery.mjs --help
 - 教师页面用 `POST /api/learning/teacher-task-design` 提交 `{ courseId, command }`，沿用教师会话请求标头。`command.action` 支持 `list`、`release`、`create`、`read`、`save`、`uploadMaterial`、`proposal`、`adopt`、`conflicts`、`recordConflict`、`resolveConflict`、`preview`、`confirm`、`result` 和 `publication`。修改命令附稳定 `requestId`，涉及草稿修订的命令附 `draftId` 和 `revision`。`uploadMaterial` 另收 `title` 和 `contentBase64`，返回供 `save.fields.publicMaterials` 引用的原件信息，单份最多 8 MiB。
 - 草稿页发问附 `context.teacherTarget: { kind: 'draft', draftId, revision }`。`create_design_proposal` 返回待审阅的 `proposalId`，页面 `adopt` 时提交选中的字段。学校可核验的附件才能成为正式出处。连接学校时设备私有附件可用于会话讨论，作为提案或冲突出处提交时返回 `forbidden`。预览返回 `previewId`、确认用 `requestId`、候选发布版本、公开材料、组件准备和阻断。确认用预览 ID 与原请求 ID，结果不明时用 `result` 查询原回执，刷新后可用 `publication` 找回原预览。旧修订返回 `conflict`，越权或缺失返回 `forbidden` 或 `missing`。已发布草稿退出 `list`，仍可按固定修订读取历史。
 - 页面在消息获接收回执后清理本次已发送的待发送附件，发送失败保留选择供重试。草稿编辑需保护离页或版本冲突时的未保存输入，正式状态以服务回执为准。
+- 任务设计插件须在本条执行中读完固定版本的备课 Skill 后才能保存。保存结果待核实时，Agent 可用 `read_course_task` 的 `save_result` 模式带原 `requestId` 查询。课程接口通过 `draftSaveResult` 返回同一作者在本课的已保存修订。预览仍走 `publication` 与现有发布窗口。教师确认发布期间若又保存了新修订，已确认版本照常发布，新修订保留为待编辑的更新草稿。
 - 新任务可选择本课一个固定发布版本来复用组件与公开资源。课程服务重新核对组件登记和发布条件。
 
 联调前可通过现有技能设置导入 [项目式备课 V3](../../skills/project-lesson-design/SKILL.md)。一条消息选用一个固定版本。
