@@ -41,12 +41,27 @@ const COURSE_READER_TOOL = 'component:__course-materials__' as const
 const DETAILS_HINT_KEY = 'xj.workspace-details-hint.v1'
 const DETAILS_HINT_DELAY = 450
 const DETAILS_HINT_READ = 900
+/** 目标面板落定后的停靠状态按任务记住；临时滑出不算最终状态。 */
+const DETAILS_MODE_KEY = 'xj.workspace-details-mode.v1:'
+const PEEK_CLOSE_DELAY = 220
 
 function detailsHintSeen() {
   try { return localStorage.getItem(DETAILS_HINT_KEY) === 'seen' } catch { return false }
 }
 function rememberDetailsHint() {
   try { localStorage.setItem(DETAILS_HINT_KEY, 'seen') } catch { /* 隐私模式可能拒绝写入；此时提示会再次出现。 */ }
+}
+function storedDetailsMode(taskKey: string): 'pinned' | 'closed' | null {
+  try {
+    const value = localStorage.getItem(DETAILS_MODE_KEY + taskKey)
+    return value === 'pinned' || value === 'closed' ? value : null
+  } catch { return null }
+}
+function rememberDetailsMode(taskKey: string, mode: 'pinned' | 'closed') {
+  try { localStorage.setItem(DETAILS_MODE_KEY + taskKey, mode) } catch { /* 隐私模式可能拒绝写入；本次会话仍按当前状态。 */ }
+}
+function defaultDetailsMode(): 'pinned' | 'closed' {
+  return window.matchMedia('(width <= 760px)').matches ? 'closed' : 'pinned'
 }
 
 function includeCenterTab(taskId: string, key: ToolKey) {
@@ -102,19 +117,57 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
 }) {
   const project = usePersonalProject(activity, spaceKey, namespace, authorized)
   const course = activity.course
-  const courseWorkspace = !!course
   const requestedRun = requestedExperiment?.requestId, requestedBinding = requestedExperiment?.bindingKey
   const experimentTool = requestedBinding && requestedRun && /^[0-9a-f-]{36}$/i.test(requestedRun)
     && course?.components?.some(item => item.key === requestedBinding)
     ? `component:${requestedBinding}` as const : undefined
   const [tool, setTool] = useState<ToolKey>(experimentTool ?? 'design')
-  const showsAluPanel = course?.components?.some(({ key, definition: { manifest } }) =>
-    manifest.formatVersion === 3 && manifest.runtime.adapterId === 'icarus-alu' && (tool === 'design' || tool === `component:${key}`))
-  const [courseDetailsOpen, setCourseDetailsOpen] = useState(() => courseWorkspace && !window.matchMedia('(width <= 760px)').matches)
-  const [boardDetailsOpen, setBoardDetailsOpen] = useState(false)
-  const detailsOpen = showsAluPanel ? boardDetailsOpen : courseDetailsOpen
-  const setDetailsOpen = showsAluPanel ? setBoardDetailsOpen : setCourseDetailsOpen
-  useEffect(() => { if (project.project) setCourseDetailsOpen(true) }, [project.project])
+  const taskKey = namespace + ':' + activity.activityId
+  const [detailsPinned, setDetailsPinned] = useState(() => (storedDetailsMode(taskKey) ?? defaultDetailsMode()) === 'pinned')
+  const [detailsPeeking, setDetailsPeeking] = useState(false)
+  const detailsMode = detailsPinned ? 'pinned' : detailsPeeking ? 'peek' : 'closed'
+  const detailsOpen = detailsMode !== 'closed'
+  const peekTimer = useRef<number | null>(null)
+  const cancelPeekClose = () => {
+    if (peekTimer.current === null) return
+    window.clearTimeout(peekTimer.current)
+    peekTimer.current = null
+  }
+  const pinDetails = () => {
+    setDetailsPinned(true)
+    setDetailsPeeking(false)
+    rememberDetailsMode(taskKey, 'pinned')
+  }
+  const closeDetails = () => {
+    setDetailsPinned(false)
+    setDetailsPeeking(false)
+    rememberDetailsMode(taskKey, 'closed')
+  }
+  const togglePin = () => {
+    if (!detailsPinned) { pinDetails(); return }
+    // 取消固定后先留在滑出态，指针离开再收回，避免按钮下方整块面板瞬间消失。
+    setDetailsPinned(false)
+    setDetailsPeeking(true)
+    rememberDetailsMode(taskKey, 'closed')
+  }
+  const openPeek = () => {
+    if (detailsPinned) return
+    cancelPeekClose()
+    setDetailsPeeking(true)
+  }
+  const schedulePeekClose = () => {
+    if (detailsPinned) return
+    cancelPeekClose()
+    peekTimer.current = window.setTimeout(() => {
+      peekTimer.current = null
+      setDetailsPeeking(false)
+    }, PEEK_CLOSE_DELAY)
+  }
+  useEffect(() => () => { if (peekTimer.current !== null) window.clearTimeout(peekTimer.current) }, [])
+  useEffect(() => {
+    setDetailsPinned((storedDetailsMode(taskKey) ?? defaultDetailsMode()) === 'pinned')
+    setDetailsPeeking(false)
+  }, [taskKey])
   const [detailsHintNear, setDetailsHintNear] = useState(false)
   const [detailsHintVisible, setDetailsHintVisible] = useState(false)
   const detailsHintLearned = useRef<boolean | null>(null)
@@ -186,14 +239,15 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     setLayoutReady(true)
   }, [namespace, activity.activityId, resourceTitle])
   const showResource = useCallback(() => {
-    if (window.matchMedia('(width < 1024px)').matches) setCourseDetailsOpen(false)
+    if (window.matchMedia('(width < 1024px)').matches) { setDetailsPinned(false); setDetailsPeeking(false) }
     if (window.matchMedia('(width <= 760px)').matches) references.setOpen(false)
     setTool(PDF_TOOL)
   }, [references.setOpen])
   const revealPdf = useCallback(async (origin: PdfOrigin) => {
     await workspace.leave()
     if (origin === 'course') {
-      setDetailsOpen(false)
+      setDetailsPinned(false)
+      setDetailsPeeking(false)
       setCoursePdfOpen(true)
       setResourceSection('course')
     } else setResourceSection('pdf')
@@ -212,7 +266,8 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
       throw cause
     }
     if (!isCurrent()) return
-    setDetailsOpen(false)
+    setDetailsPinned(false)
+    setDetailsPeeking(false)
     setCoursePdfOpen(false)
     setResourceSection('course'); showResource()
     if (window.matchMedia('(width < 1024px)').matches) references.setOpen(false)
@@ -345,7 +400,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     }
     if (fixed?.kind === 'course-field') {
       if (fixed.releaseId !== activity.course?.releaseId) return { ok: false, reason: '材料版本已变化，固定副本仍保留。' }
-      setDetailsOpen(true)
+      pinDetails()
       if (window.matchMedia('(width < 1024px)').matches) references.setOpen(false)
       return focusLocation(root.current, '[data-course-requirements]')
     }
@@ -465,6 +520,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     }} />
   const title = activity.course?.taskTitle || project.project?.content.title || activity.goal || activity.question || '资料学习'
   const [titleRef, titleTruncated] = useOverflowingLabel<HTMLSpanElement>(title)
+  const detailsToggle = useRef<HTMLButtonElement>(null)
   const [titleHover, setTitleHover] = useState(false)
   const [titleFocus, setTitleFocus] = useState(false)
   const [titleShift, setTitleShift] = useState(0)
@@ -514,13 +570,13 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   const detailsCovered = () => references.open && window.matchMedia('(width < 1024px)').matches
   const openDetails = () => {
     if (detailsCovered()) references.setOpen(false)
-    setDetailsOpen(true)
+    pinDetails()
   }
   const toggleDetails = () => {
     learnDetailsHint()
     setDetailsHintNear(false)
     setDetailsHintVisible(false)
-    if (detailsOpen) setDetailsOpen(false)
+    if (detailsPinned) closeDetails()
     else openDetails()
   }
   const detailsContent = <>
@@ -534,8 +590,8 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
           <Icon name="alt-arrow-left" size={16} />
         </button>
       </div>
-      <button type="button" className="ws-topbar-task ui-tab" data-open={detailsOpen ? 'true' : undefined}
-        aria-labelledby="activity-title" aria-expanded={detailsOpen} aria-controls="activity-details"
+      <button ref={detailsToggle} type="button" className="ws-topbar-task ui-tab" data-open={detailsPinned ? 'true' : undefined}
+        aria-labelledby="activity-title" aria-expanded={detailsPinned} aria-controls="activity-details"
         onPointerEnter={event => { if (event.pointerType === 'mouse') setTitleHover(true) }}
         onPointerLeave={() => setTitleHover(false)}
         onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setTitleFocus(true) }}
@@ -550,7 +606,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
           </span>
         </span>
         <span className="ws-topbar-task-hint" data-show={detailsHintVisible || undefined} aria-hidden="true">
-          点击上方标题，收起或展开面板
+          点击上方标题，固定或收起面板
         </span>
       </button>
       <div className="ws-head-tabs" ref={setTabsSlot} />
@@ -572,11 +628,29 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     </header>
     {readOnly && <div role="status" className="product-workspace-notice">这是还原校验副本，作品与学习对话只读，不会启动 Agent 或实验；请由维护者完成接管后继续。</div>}
     <div className="ws-body">
-      <div className="product-task-details-shell" data-open={detailsOpen ? 'true' : 'false'}
-        onPointerEnter={event => { if (event.pointerType === 'mouse' && !detailsHintLearned.current) setDetailsHintNear(true) }}
-        onPointerLeave={() => setDetailsHintNear(false)}>
+      {detailsMode !== 'pinned' && <div className="product-task-details-trigger" aria-hidden="true"
+        onPointerEnter={event => { if (event.pointerType === 'mouse') openPeek() }}
+        onPointerLeave={schedulePeekClose} />}
+      <div className="product-task-details-shell" data-mode={detailsMode}
+        onPointerEnter={event => {
+          cancelPeekClose()
+          if (event.pointerType === 'mouse' && !detailsHintLearned.current) setDetailsHintNear(true)
+        }}
+        onPointerLeave={() => { setDetailsHintNear(false); schedulePeekClose() }}
+        onFocusCapture={cancelPeekClose}
+        onBlurCapture={() => { if (detailsPeeking) schedulePeekClose() }}
+        onKeyDown={event => {
+          if (event.key !== 'Escape' || !detailsPeeking) return
+          event.stopPropagation()
+          setDetailsPeeking(false)
+          detailsToggle.current?.focus()
+        }}>
         <aside id="activity-details" className="product-task-details" aria-label={detailsLabel}
           aria-hidden={detailsOpen ? undefined : true} inert={detailsOpen ? undefined : true}>
+          <button type="button" className="product-task-details-pin" aria-label={detailsPinned ? '取消固定面板' : '固定面板'}
+            aria-pressed={detailsPinned} data-tip={detailsPinned ? '取消固定' : '固定面板'} onClick={togglePin}>
+            <Icon name="pin" size={16} variant="linear" />
+          </button>
           <div className="product-task-details-body">
             {detailsContent}
           </div>
