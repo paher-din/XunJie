@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ATTACHMENT_KIND_ICONS, ChatComposerDock, PromptInput, type PromptAttachment, type PromptAttachmentKind, type PromptInputProps, type PromptModelOption, type QueueNoticeProps } from '@xunjie/ui/chat'
 import { fileIconName, type IconName } from '@xunjie/ui/icons'
 import { ContextRing } from '@xunjie/ui/foundation'
@@ -6,6 +6,7 @@ import { resolveModelProfile, type ModelReasoningEffort } from '@xunjie/contract
 import type { DraftSkillsController } from '../components/workspace/references/WorkspaceReferences'
 import type { ModelSelectionController } from './ModelSelection'
 import { useAgentModelPicker } from './AgentModelPicker'
+import './composer-float.css'
 
 export interface PromptFiles {
   items: { id: string; name: string; size?: number; progress?: number; pending?: boolean; failed?: boolean; attachmentKind?: PromptAttachmentKind; src?: string }[]
@@ -62,16 +63,51 @@ function textChange(previous: string, next: string) {
   }
 }
 
+/**
+ * 对话输入坞：主页 Agent 对话与工作区侧栏共用同一种悬浮形态。
+ * 输入卡绝对贴在宿主底缘，宿主要 `data-composer-host` 才能收到实测高度并给消息区留底距。
+ */
 export function ProductComposerDock({ children, atBottom = true, onBackToBottom = () => {}, queue }: {
   children: ReactNode; atBottom?: boolean; onBackToBottom?: () => void; queue?: QueueNoticeProps
 }) {
   const anchor = useRef<HTMLDivElement>(null)
-  return <ChatComposerDock anchorRef={anchor} atBottom={atBottom}
-    suggestions={{ items: [], show: false, onPick: () => {} }}
-    followUps={{ items: [], show: false, onPick: () => {}, label: '' }}
-    queue={queue}
-    onBackToBottom={onBackToBottom} input={children}
-    disclaimer="" />
+  const layer = useRef<HTMLDivElement>(null)
+  const following = useRef(atBottom)
+  following.current = atBottom
+  // 输入卡高度随换行、附件与面板变化；写回宿主的 --product-composer-height，
+  // 消息区按同一数值留出底距，右侧滚动条仍走完整页高。
+  useLayoutEffect(() => {
+    const dock = layer.current
+    const host = dock?.closest<HTMLElement>('[data-composer-host]')
+    if (!dock || !host) return
+    let frame = 0
+    let measured = false
+    const sync = () => {
+      const height = dock.getBoundingClientRect().height
+      if (height <= 0) return
+      const next = `${Math.ceil(height)}px`
+      if (host.style.getPropertyValue('--product-composer-height') === next) return
+      host.style.setProperty('--product-composer-height', next)
+      if (!measured) { measured = true; return }
+      if (!following.current) return
+      const scroller = host.querySelector<HTMLElement>('.chat-wrap')
+      if (!scroller) return
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => { scroller.scrollTop = scroller.scrollHeight })
+    }
+    sync()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync)
+    observer?.observe(dock)
+    return () => { observer?.disconnect(); cancelAnimationFrame(frame) }
+  }, [])
+  return <div className="composer-float" ref={layer}>
+    <ChatComposerDock anchorRef={anchor} atBottom={atBottom}
+      suggestions={{ items: [], show: false, onPick: () => {} }}
+      followUps={{ items: [], show: false, onPick: () => {}, label: '' }}
+      queue={queue}
+      onBackToBottom={onBackToBottom} input={children}
+      disclaimer="" />
+  </div>
 }
 
 const effortLabels = { auto: '默认', none: '关闭', enabled: '开启', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '更高', max: '最高' } as const satisfies Record<ModelReasoningEffort, string>

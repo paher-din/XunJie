@@ -229,10 +229,6 @@ function WorkspaceDiscussion() {
     { id: 'notes', name: '实验记录.md', size: 6180, kind: 'document' },
   ])
   return <aside className="product-discussion" aria-label="问题与引用" data-open="true">
-    <header className="product-discussion-header">
-      <h2><Icon name="chat-round-dots" size={17} />与 Agent 对话</h2>
-      <Button type="button" variant="outline"><Icon name="close" size={14} />收起对话</Button>
-    </header>
     <div className="chat-viewport">
       <div className="chat-wrap">
         <div className="session-conversation">

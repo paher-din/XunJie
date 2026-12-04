@@ -5,38 +5,8 @@
 .product-agent-settings-link { color: var(--accent-deep); margin-left: 6px; text-decoration: underline; text-underline-offset: 3px; }
 .product-agent-pending { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .product-agent-pending p { flex: 1 1 100%; }
-/* 输入区是悬浮层：消息区铺到页面底部，输入卡浮在消息之上；
-   聊天区用输入区实际高度留出底距，最后一条不会被卡片盖住，右侧滚动条也走完整页高。 */
-.product-agent > .chat-composer {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 4;
-  pointer-events: none;
-}
-.product-agent > .chat-composer .chat-composer-inner { position: relative; pointer-events: auto; }
-.product-agent > .chat-composer .chat-composer-inner::before {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  background: var(--paper);
-  pointer-events: none;
-}
-/* 卡片下方留白再铺一层页面白，盖住滚动到卡片底缘后面的消息；
-   高度含卡片底部 12px 圆角，圆角缺口里也不露正文。 */
-.product-agent > .chat-composer::after {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  left: 38px;
-  right: 38px;
-  bottom: 0;
-  height: 27px;
-  background: var(--paper);
-  pointer-events: none;
-}
+/* 输入区是悬浮层（几何见 composer-float.css）：消息区铺到页面底部，
+   聊天区用输入区实测高度留出底距，最后一条不会被卡片盖住，右侧滚动条也走完整页高。 */
 .product-agent > .product-agent-notices {
   position: absolute;
   left: 0;
@@ -55,7 +25,6 @@
 }
 .product-agent > .product-agent-notices:empty { display: none; }
 .product-agent .chat-wrap { padding-bottom: calc(30px + var(--product-composer-height, 0px)); }
-.product-agent .chat-composer { flex: none; padding-bottom: 15px; }
 .product-agent .prompt-actions { margin-left: auto; }
 .product-model-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .product-model-feedback { color: var(--muted); font-size: 12px; line-height: 1.5; }
@@ -125,12 +94,4 @@
 @keyframes conversation-skeleton-in {
   from { opacity: 0; }
   to { opacity: 1; }
-}
-/* 发送接力期间输入区只留占位，不把整块白卡和底部白幕留在飞行下方。 */
-.product-agent:has(.prompt-input[data-flight]) > .chat-composer .chat-composer-inner::before,
-.product-agent:has(.prompt-input[data-flight]) > .chat-composer::after {
-  opacity: 0;
-}
-.product-agent .prompt-input[data-flight] {
-  box-shadow: none;
 }

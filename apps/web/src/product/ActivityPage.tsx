@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import { toast } from '@xunjie/ui/feedback'
-import { Button, FilterRail, SearchField, useOverflowingLabel } from '@xunjie/ui/foundation'
+import { FilterRail, SearchField, useOverflowingLabel } from '@xunjie/ui/foundation'
 import { GuidancePresentation } from '@xunjie/ui/workspace'
 import type { WorkspaceMessageLocation } from '@xunjie/contracts/student-learning'
 import { workFileSchema, type LearningActivity } from '@xunjie/contracts/learning-data'
@@ -673,14 +673,8 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
         }).catch(() => toast.error('当前输入尚未保护，请保留页面后继续。')) }} onToast={message => toast(message)} tabsSlot={tabsSlot}
         designBody={<>{(activity.course?.components ?? []).filter(binding => binding.definition.manifest.formatVersion === 3).map(binding => courseTool(binding, true))}
           <ActivityWorkspace activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized} location={workLocation} /></>} />}
-      <aside className="product-discussion" aria-label="问题与引用" inert={!references.open}
+      <aside className="product-discussion" aria-label="问题与引用" inert={!references.open} data-composer-host
         data-open={references.open ? 'true' : undefined}>
-        <header className="product-discussion-header">
-          <h2><Icon name="chat-round-dots" size={17} />与 Agent 对话</h2>
-          <Button type="button" variant="outline" onClick={() => { references.setOpen(false); ask.current?.focus() }}>
-            <Icon name="close" size={14} />收起对话
-          </Button>
-        </header>
         {(references.open || discussionVisited) && <Suspense fallback={<p role="status">正在打开对话…</p>}>
           <ActivityDiscussion activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized} readOnly={readOnly}
             open={references.open} ask={ask} selection={selection} onModels={onModels} requestedMessage={requestedMessage} focusQuestionId={focusQuestionId} onFocusHandled={setFocusQuestionId}

@@ -1,0 +1,65 @@
+/* 输入坞：主页 Agent 对话与工作区侧栏共用一套悬浮几何。
+   宿主负责定位并带 data-composer-host，实测高度写回宿主的 --product-composer-height，
+   消息区按同一数值留底距；这里只管把输入卡浮起来。 */
+.composer-float {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+.composer-float > .chat-composer {
+  padding: 6px var(--composer-float-gutter, 38px) var(--composer-float-bottom, 15px);
+}
+.composer-float .chat-composer-inner {
+  position: relative;
+  pointer-events: auto;
+}
+.composer-float .chat-composer-inner::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: var(--paper);
+  pointer-events: none;
+}
+/* 卡片上沿的 14px 渐隐：消息滚到卡片边缘前先化开，与独立对话页同一条。 */
+.composer-float .composer-anchor::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 14px;
+  background: linear-gradient(to top, color-mix(in srgb, var(--raised) 80%, transparent) 0%, transparent 100%);
+  pointer-events: none;
+}
+/* 卡片下方留白再铺一层页面白，盖住滚动到卡片底缘后面的消息；
+   高度含卡片底部 12px 圆角，圆角缺口里也不露正文。 */
+.composer-float::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  left: var(--composer-float-gutter, 38px);
+  right: var(--composer-float-gutter, 38px);
+  bottom: 0;
+  height: calc(var(--composer-float-bottom, 15px) + 12px);
+  background: var(--paper);
+  pointer-events: none;
+}
+/* 悬浮卡与独立对话页同一档：轻面板阴影，正文聚焦时只加一圈柔光。 */
+.composer-float .prompt-input {
+  box-shadow: var(--panel-shadow);
+}
+.composer-float .prompt-input:has(> .prompt-editor > textarea:focus):not(:has(> .prompt-panel-slot)) {
+  border-color: var(--accent);
+  box-shadow: var(--panel-shadow), var(--focus-glow);
+}
+/* 发送接力期间输入区只留占位，不把整块白卡和底部白幕留在飞行下方。 */
+.composer-float:has(.prompt-input[data-flight])::after,
+.composer-float:has(.prompt-input[data-flight]) .chat-composer-inner::before {
+  opacity: 0;
+}
+.composer-float .prompt-input[data-flight] {
+  box-shadow: none;
+}

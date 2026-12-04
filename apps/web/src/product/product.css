@@ -382,10 +382,6 @@
 .product-settings a.product-school-auth-link:hover { text-decoration: none; }
 
 
-.product-discussion-header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
-.product-discussion-header h2 { display: flex; align-items: center; gap: 8px; margin: 0; font: 600 15px/1.5 var(--font-sans); }
-.product-discussion-header h2 .ui-icon { color: var(--muted); }
-.product-discussion-header .outline { padding-inline: 10px; }
 .session-conversation > [data-message-id] { margin: 20px 0; }
 .session-conversation > .message-history .chat-message { animation: none; }
 .session-conversation .chat-message { content-visibility: auto; contain-intrinsic-size: auto 120px; }

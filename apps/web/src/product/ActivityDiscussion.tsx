@@ -93,15 +93,13 @@ export default function ActivityDiscussion({ activity, spaceKey, namespace, auth
         {agentSessionError}<Button type="button" variant="outline" onClick={retryAgentSession}>重新打开对话</Button>
       </p>}
     </ChatViewport>
-    <div className="product-discussion-input">
-      <ProductComposerDock atBottom={conversationScroll.atBottom} onBackToBottom={conversationScroll.backToBottom}>
-        {agent && closingQuestion && open
-          ? <SessionQuestionBox key={closingQuestion.value.questionId + ':' + closingQuestion.value.version} focusRef={questionBox}
-            closing={closingQuestion.closing} question={closingQuestion.value} controller={agent} readOnly={readOnly || !authorized || activity.status !== 'open'} />
-          : <ActivityPromptComposer activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized}
-            selection={selection} onModels={onModels} active={conversationActive}
-            sending={sending} closeFocusRef={ask} onSend={conversationScroll.backToBottom} />}
-      </ProductComposerDock>
-    </div>
+    <ProductComposerDock atBottom={conversationScroll.atBottom} onBackToBottom={conversationScroll.backToBottom}>
+      {agent && closingQuestion && open
+        ? <SessionQuestionBox key={closingQuestion.value.questionId + ':' + closingQuestion.value.version} focusRef={questionBox}
+          closing={closingQuestion.closing} question={closingQuestion.value} controller={agent} readOnly={readOnly || !authorized || activity.status !== 'open'} />
+        : <ActivityPromptComposer activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized}
+          selection={selection} onModels={onModels} active={conversationActive}
+          sending={sending} closeFocusRef={ask} onSend={conversationScroll.backToBottom} />}
+    </ProductComposerDock>
   </>
 }
