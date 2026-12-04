@@ -1,5 +1,5 @@
 /** Teacher-space data: real school course catalog plus review attachments. */
-import type { SubmissionFeedback, TeacherReviewList, TeacherReviewSource } from '@xunjie/contracts/school-deliveries'
+import { teacherReviewListSchema, type SubmissionFeedback, type TeacherReviewList, type TeacherReviewSource } from '@xunjie/contracts/school-deliveries'
 import { fileSizeLabel, previewKind } from '../product/file-preview/file-kind'
 import { courseReviewSummarySchema, type CourseReviewSummary } from '@xunjie/contracts/teacher-agent'
 import type { SessionSubject } from '../product/agent-sessions'
@@ -200,11 +200,33 @@ export function teacherCohort(courses: { courseId: string; summary: CourseReview
   return { students: [...students.values()], submissions, drafts, courseSizes }
 }
 
+const separateReviewReads = new WeakSet<SessionSubject>()
+
+async function readCourseReview(client: TaskDesignClient): Promise<CourseReviewSummary> {
+  if (!separateReviewReads.has(client.subject)) {
+    try {
+      return courseReviewSummarySchema.parse(await client.request({ action: 'courseReview' }))
+    } catch (error) {
+      // Older schools report an unknown read command as invalid.
+      if ((error as { code?: string })?.code !== 'invalid') throw error
+    }
+  }
+  const [roster, queue] = await Promise.all([client.request({ action: 'roster' }), client.request({ action: 'reviewSubmissions' })])
+  const students = courseReviewSummarySchema.shape.students.parse(roster)
+  const { submissions } = teacherReviewListSchema.parse(queue)
+  separateReviewReads.add(client.subject)
+  return { students, receipts: submissions.map(row => ({
+    submissionId: row.submissionId, studentId: row.studentId, taskId: row.taskId, releaseId: row.releaseId,
+    receivedAt: row.submittedAt, feedback: row.feedback,
+    files: row.attachments.map(file => ({ name: file.name, kind: file.mediaType, bytes: file.byteLength ?? null })),
+  })) }
+}
+
 export async function loadTeacherCohort(subject: SessionSubject, courses: TeacherCourse[]) {
   return teacherCohort(await Promise.all(courses.map(async ({ courseId }) => {
     const client = new TaskDesignClient(subject, courseId)
     const [summary, drafts] = await Promise.all([
-      client.request({ action: 'courseReview' }).then(value => courseReviewSummarySchema.parse(value)),
+      readCourseReview(client),
       warmTaskList(subject, courseId),
     ])
     return { courseId, summary, drafts }
