@@ -24,6 +24,12 @@ export interface SproutMascotProps {
 }
 // 资源由组件库持有，经过打包器解析后不依赖旧页面的 public 目录或部署根路径。
 const assets = import.meta.glob<string>('../assets/brand/sprout/**/*.webp', { query: '?url', import: 'default', eager: true })
+// 待机海报是母版或带道具姿态的静态裁切；没有对应海报的姿态继续走骨架。
+const posterUrls: Partial<Record<SproutTool, string>> = {
+  none: assets['../assets/brand/sprout/poster.webp'],
+  glasses: assets['../assets/brand/sprout/poster-glasses.webp'],
+  pencil: assets['../assets/brand/sprout/poster-pencil.webp'],
+}
 function asset(source: string, textureSize: SproutMascotProps['textureSize']) {
   const url = assets[`../assets/brand/sprout/${textureSize === 'compact' ? 'compact/' : ''}${source.replace(/\.png$/, '.webp')}`]
   if (!url) throw new Error(`Missing sprout asset: ${source}`)
@@ -53,6 +59,7 @@ export function SproutMascot({ expression = 'idle', tool = 'none', motion = 'non
   const imageUrl = (source: string) => asset(source, textureSize)
   const prefix = `sprout-${useId().replaceAll(':', '')}`
   const [shownTool, setShownTool] = useState<SproutTool>('none')
+  const posterUrl = posterUrls[shownTool]
   const [accessoryPoses, setAccessoryPoses] = useState<Partial<Record<SproutTool, AccessoryLayer[]>>>({})
   const [ready, setReady] = useState(false)
   // 换装相位：新道具先进场（透明 + 眼镜从下方升起），旧道具反向淡出后再卸载。
@@ -118,7 +125,8 @@ export function SproutMascot({ expression = 'idle', tool = 'none', motion = 'non
     {leavingLayers.map((layer, index) => layer.hand === hand ? prop(layer, index, 'leave') : null)}
   </>
   return (
-    <svg ref={svgRef} viewBox="0 0 1000 1200" className={`sprout-mascot ${className}`.trim()}
+    <>
+      <svg ref={svgRef} viewBox="0 0 1000 1200" className={`sprout-mascot ${className}`.trim()}
       data-motion={motion} data-expression={expression} data-tool={shownTool} data-rig-ready={ready}
       role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
       <defs>
@@ -172,7 +180,10 @@ export function SproutMascot({ expression = 'idle', tool = 'none', motion = 'non
           </> : <g mask={`url(#${prefix}-subject)`}>{picture}</g>}
         </g>
       </g></g>
-    </svg>
+      </svg>
+      {posterUrl ? <span className="sprout-poster" data-tool={shownTool} role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true}
+        style={{ backgroundImage: `url(${posterUrl})` }} /> : null}
+    </>
   )
 }
 

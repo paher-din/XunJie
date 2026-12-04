@@ -178,7 +178,7 @@ export function HomeAssistant({ open, value, onChange, onSend, onToggle, onOpen,
   onToggle: () => void; onOpen: () => void; onClose: () => void
 }) {
   return <>
-    <CompanionButton className="mascot" attention={open} ambient onClick={onToggle}
+    <CompanionButton className="mascot" attention={open} onClick={onToggle}
       aria-label="唤起 Agent 输入框" aria-expanded={open} title="唤起 Agent · ⌘ / Ctrl + J" />
     <Composer open={open} value={value} onChange={onChange} onSend={onSend} onOpen={onOpen} onClose={onClose} />
   </>

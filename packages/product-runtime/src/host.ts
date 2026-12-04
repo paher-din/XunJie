@@ -652,6 +652,9 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
     if (application?.poll) {
       const isOpen = () => !gatesClosed && !stopping;
       let polling = false;
+      // Four scans a second cost 7.4% of one core on an idle desktop because each
+      // pass reconciles owners and background tasks. Terminal facts are not
+      // latency-critical; 1 Hz keeps the same guarantees with a quarter of the work.
       applicationPoll = setInterval(() => {
         if (!isOpen() || polling) return;
         polling = true;
@@ -660,7 +663,7 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
           activeApplicationRequests--;
           polling = false;
         });
-      }, 250);
+      }, 1000);
       applicationPoll.unref();
     }
     return { status, stop, maintenance, recovery, environment, endpoint };

@@ -272,15 +272,24 @@ describe('sprout playback: hidden and offscreen recovery', () => {
 })
 
 describe('sprout playback: finite completion and reduced motion', () => {
-  it.each(['invite', 'celebrate'] as const)('renders the real idle leaf gesture after %s completes', motion => {
+  it.each(['invite', 'celebrate'] as const)('settles into the compositor idle after %s completes', motion => {
     const h = mountPlayback({ motion })
     h.frame()
     h.advance(1800)
     expect(h.svg.dataset.motionState).toBe('idle')
     expect(h.lift()).toBe(0)
     h.advance(12_050)
-    expect(h.rotation('leafRight')).toBeGreaterThan(8)
-    expectSample(h, 'idle', 13_850, 13_850)
+    // The rig holds the authored idle for a short grace, then hands the layer
+    // to the static poster so no SVG attribute is repainted per frame.
+    expect(h.svg.dataset.idle).toBe('true')
+    expect(h.svg.dataset.running).toBe('false')
+    expect(h.pendingFrames()).toBe(0)
+    const pose = h.snapshot()
+    h.advance(5000, false)
+    expect(h.snapshot()).toEqual(pose)
+    h.render({ replay: 1 })
+    h.advance(16)
+    expect(h.svg.dataset.idle).toBe('false')
     expect(h.pendingFrames()).toBe(1)
   })
 
