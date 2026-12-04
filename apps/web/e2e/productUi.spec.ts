@@ -22,6 +22,13 @@ import { courseTaskCard, createWorkFile, openCourseTasks, openWorkFileActions, o
 const postgresBin = process.env.XUNJIE_PRODUCT_POSTGRES_BIN
 test.skip(!postgresBin, 'Requires the native PostgreSQL distribution')
 test.use({ trace: 'off' })
+// 首启引导由设备本地记录决定（apps/web/src/first-run/first-run.ts:18）。这些用例验证的是引导之后的主界面，
+// 而每个测试的浏览器上下文默认没有这条记录，会先落在连接/引导页；统一先记为已完成，让用例从主界面开始。
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('xj.first-run.v1', JSON.stringify({ version: 1, status: 'complete', role: 'student', mode: 'local', updatedAt: Date.now() }))
+  })
+})
 const receiver = controlledActionReceiver('ui-regression-receiver')
 let root = '', endpoint = '', browserVersion = '', headless = true
 let runtime: ReturnType<typeof openProductRuntime>
