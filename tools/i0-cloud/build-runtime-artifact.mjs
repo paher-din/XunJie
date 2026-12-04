@@ -101,18 +101,25 @@ function parseArguments(argv) {
   };
 }
 
-// Same entry contract as the deployment verifier: exactly one local module script under /assets.
+// Same entry contract as the deployment verifier: exactly one local module
+// script under /assets is the application entry. The student preload is an
+// async auxiliary module emitted into the same directory, so it is validated
+// as a local asset but never mistaken for the application entry.
 function parseEntry(dist) {
   const index = join(dist, 'index.html');
   require(lstatSync(index).isFile(), 'BUILT_INDEX_REQUIRED');
   const html = readFileSync(index, 'utf8');
-  const entries = [...html.matchAll(/<script\b[^>]*>/g)].map(match => match[0])
-    .map(tag => ({ type: /\btype\s*=\s*["']([^"']+)["']/.exec(tag)?.[1], src: /\bsrc\s*=\s*["']([^"']+)["']/.exec(tag)?.[1] }))
+  const scripts = [...html.matchAll(/<script\b[^>]*>/g)].map(match => match[0])
+    .map(tag => ({ type: /\btype\s*=\s*["']([^"']+)["']/.exec(tag)?.[1],
+      src: /\bsrc\s*=\s*["']([^"']+)["']/.exec(tag)?.[1], async: /\basync\b/.test(tag) }))
     .filter(attribute => attribute.type === 'module' && attribute.src);
+  const entries = scripts.filter(attribute => !attribute.async);
   require(entries.length === 1, 'SINGLE_BUILT_ENTRY_REQUIRED');
+  for (const script of scripts) {
+    require(/^\/assets\/[A-Za-z0-9._-]+\.js$/.test(script.src) && !script.src.includes('..'), 'LOCAL_BUILT_ENTRY_REQUIRED');
+    require(existsSync(join(dist, script.src.slice(1))), 'BUILT_JAVASCRIPT_REQUIRED');
+  }
   const entry = entries[0].src;
-  require(/^\/assets\/[A-Za-z0-9._-]+\.js$/.test(entry) && !entry.includes('..'), 'LOCAL_BUILT_ENTRY_REQUIRED');
-  require(existsSync(join(dist, entry.slice(1))), 'BUILT_JAVASCRIPT_REQUIRED');
   return { entry, html };
 }
 

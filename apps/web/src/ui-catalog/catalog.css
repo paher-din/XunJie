@@ -77,6 +77,11 @@
 .demo-fluid button { position: relative; z-index: 1; width: 124px; height: 66px; border: 1px solid var(--line); border-radius: 12px; }
 .demo-progress { width: min(360px, 80vw); display: grid; gap: 18px; }
 .demo-progress > div { display: grid; grid-template-columns: 45px 1fr; align-items: center; gap: 12px; color: var(--muted); font-size: 12px; }
+.demo-section-tabs { width: min(760px, 100%); overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
+.demo-section-tabs .ui-tabs { --ui-tabs-inset-start: 16px; --ui-tabs-inset-end: 16px; }
+.demo-section-body { min-height: 132px; padding: 18px 20px; background: var(--paper); }
+.demo-section-body strong { font-size: 15px; }
+.demo-section-body p { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
 .demo-shell-navigation { display: grid; gap: 12px; padding: 20px 12px; color: var(--ink-soft); }
 .demo-shell-footer { margin-top: auto; padding: 12px; color: var(--muted); font-size: 12px; }
 .demo-shell-content { padding: 38px; }

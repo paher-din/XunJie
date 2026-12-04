@@ -11,7 +11,7 @@ import { sealCredential, openCredential } from './vault.js';
 import { createChecks, checkMigrations, type CheckSnapshot } from './checks.js';
 export { modelSessionIdentity } from './checks.js';
 export { readModelTracingSettings, traceChainRun } from './tracing.js';
-import { learningAdmissionMigration, learningTransportMigration, type LearningAdmissionPolicy } from './learning-admission.js';
+import { learningAdmissionMigration, learningSessionQueueMigration, learningTransportMigration, type LearningAdmissionPolicy } from './learning-admission.js';
 export type { LearningAdmissionPolicy } from './learning-admission.js';
 export { learningAdmissionPolicySchema, defaultLearningAdmissionPolicy } from './learning-admission.js';
 import type { ModelCheckInput, ModelAttempt } from '@xunjie/contracts/model-connections';
@@ -70,7 +70,7 @@ export const modelMigrations: readonly Migration[] = [{ version: 1, name: 'perso
   INSERT INTO model_paired_sessions(scope,kind,id,session_id) SELECT scope,kind,id,NULL FROM model_paired_routes;
 ` }, learningTransportMigration, { version: 26, name: 'teacher-model-selections', sql: `
   CREATE TABLE teacher_model_selections(scope text PRIMARY KEY,body jsonb NOT NULL);
-` }];
+` }, learningSessionQueueMigration];
 type StoredConnection = { configuration: ModelConfiguration; version: number; routeId: string; credentialRef: string | null; policy?: ModelCheckPolicy; retired?: true };
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const scopeOf = (identity: SpaceIdentity) => [identity.environmentId, identity.spaceId, identity.principalId].join('.');

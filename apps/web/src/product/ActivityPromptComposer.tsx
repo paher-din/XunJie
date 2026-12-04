@@ -11,6 +11,7 @@ import { releaseComposerAttachments, resolveComposerAttachments, useComposerAtta
 import { sessionComposerActions } from './session-composer'
 import { useAgentModelPicker } from './AgentModelPicker'
 import { isAgentImage } from '../reliable-workspace/agent-images'
+import { useDraftPlugins } from './plugins'
 
 /** Shared durable input for the full conversation and the workspace sidebar. */
 export function ActivityPromptComposer({ activity, spaceKey, namespace, authorized, selection, onModels, active, contextUsage, sending, closeFocusRef, onSend }: {
@@ -21,6 +22,7 @@ export function ActivityPromptComposer({ activity, spaceKey, namespace, authoriz
   const { workspace, draft, inputInteraction, agent } = useActivitySession()
   const references = useWorkspaceReferences()
   const scope = workspaceScope(namespace, activity)
+  const plugins = useDraftPlugins({ identity: activity.identity, spaceKey, namespace }, 'workspace-assistant', scope)
   const controls = sessionComposerActions(agent, workspace.isReadOnly() || !authorized)
   const picker = useAgentModelPicker(selection)
   const files = useComposerAttachments(scope)
@@ -69,12 +71,15 @@ export function ActivityPromptComposer({ activity, spaceKey, namespace, authoriz
         supportsImages={picker.supportsImages}
         blockedHint="正在核对本次发送方式，问题与引用仍保留。" blockedLabel="核对发送方式…"
         submitLabel={active ? inputInteraction.mode === 'queue' ? '排队发送' : '补充当前任务' : '发送问题'}
-        renderInput={props => <ProductPromptInput {...props} sendLabel="发送消息" files={composerFiles} skills={references.skills}
+        renderInput={props => <ProductPromptInput {...props} sendLabel="发送消息" files={composerFiles} skills={references.skills} plugins={plugins}
           pasteImages={!!references.addImages} submitting={preparing}
           busy={controls.active && !hasDraft} onStop={controls.stop}
           onResume={controls.canResume && !hasDraft ? controls.resume : undefined}
           actionDisabled={controls.disabled} resumeLabel="继续生成"
-          onSend={() => sendWithAttachments(() => { onSend?.(); return props.onSend() })} canSend={props.canSend && !preparing}
+          onSend={() => sendWithAttachments(async () => {
+            onSend?.()
+            if (await props.onSend(plugins.selected)) plugins.choose([])
+          })} canSend={props.canSend && !preparing}
           selection={selection} modelLocked={active} contextUsage={contextUsage ?? agent?.conversation?.contextUsage}
           readOnly={workspace.isReadOnly() || !authorized} onModelSettings={onModels} />} />
   </div>

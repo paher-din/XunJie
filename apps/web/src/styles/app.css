@@ -1,1 +1,35 @@
 @import '@xunjie/ui/styles.css';
+
+/* 开发验收入口：本地模拟后端，不参与产品界面布局。 */
+.acceptance-badge {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 80;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--raised) 90%, transparent);
+  box-shadow: 0 8px 24px rgb(20 24 28 / 8%);
+  backdrop-filter: blur(12px);
+  color: var(--muted);
+  font: 400 12px/1.4 var(--font-sans);
+  letter-spacing: 0.01em;
+  pointer-events: none;
+  user-select: none;
+}
+.acceptance-badge::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  flex: none;
+}
+@media (max-width: 760px) {
+  .acceptance-badge { right: 12px; bottom: 88px; }
+}

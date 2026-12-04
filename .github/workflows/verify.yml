@@ -98,13 +98,41 @@ jobs:
             packages/product-runtime/dist-home
           key: build-v1-${{ runner.os }}-${{ runner.arch }}-node24.21.0-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
           restore-keys: build-v1-${{ runner.os }}-${{ runner.arch }}-node24.21.0-${{ hashFiles('package-lock.json') }}-
-      - run: npm run verify -- --group prepare
+      - run: npm run verify -- --group build
       - run: node scripts/ci-build-artifact.mjs pack "$RUNNER_TEMP/build"
       - uses: actions/upload-artifact@v4
         with:
           name: build-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/build/
           retention-days: 7
+  static-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --include=dev --prefer-offline --no-audit --no-fund
+      # Reuse the prepare build cache; this job only reads it.
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            .cache/xunjie-build
+            packages/*/dist
+            apps/*/dist
+            apps/web/dist-runtime
+            packages/product-runtime/dist-home
+          key: build-v1-${{ runner.os }}-${{ runner.arch }}-node24.21.0-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: build-v1-${{ runner.os }}-${{ runner.arch }}-node24.21.0-${{ hashFiles('package-lock.json') }}-
+      # Typecheck, documentation links and browser contracts are independent of
+      # the build artifact, so they run beside prepare instead of extending it.
+      # Browser contract resolution reads the package's built exports, so emit
+      # the contracts once before the three read-only checks run in parallel.
+      - run: node scripts/build.mjs contracts
+      - run: npm run verify -- --group static
   tests:
     needs: prepare
     runs-on: ubuntu-24.04

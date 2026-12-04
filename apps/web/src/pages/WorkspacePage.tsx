@@ -244,7 +244,6 @@ export default function WorkspacePage() {
     } catch {
       // 交接意图损坏时忽略
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taskId])
 
   /** 状态续写：记录存在才合并（消息内卡未收纳时不进存储）。 */

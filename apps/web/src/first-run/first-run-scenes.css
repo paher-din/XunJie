@@ -1,0 +1,125 @@
+/* First-run scenes: a real 1440×900 product page, scaled once into the guide window. */
+
+.fr-scene-window {
+  background: var(--paper);
+  pointer-events: none;
+  user-select: none;
+}
+
+.fr-scene-host {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.fr-scene-canvas {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform-origin: center center;
+  overflow: hidden;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* The shell pages size themselves to the viewport; inside the scene they size to the canvas. */
+.fr-scene-canvas .shell,
+.fr-scene-canvas .shell .main,
+.fr-scene-canvas .sidebar,
+.fr-scene-canvas .product-workspace,
+.fr-scene-canvas .ws {
+  height: 100%;
+  min-height: 0;
+}
+
+.fr-scene-canvas .shell .main {
+  overflow: hidden;
+}
+
+.fr-scene-canvas .content {
+  height: 100%;
+  min-height: 0;
+}
+
+.fr-scene-canvas .teacher-page--overview {
+  overflow: hidden;
+}
+
+.fr-scene-canvas .t-data-note {
+  display: none;
+}
+
+/* The workspace scene has no side dock; the details rail starts at the body edge. */
+.fr-scene-canvas .ws-pane-body {
+  padding-left: 0;
+}
+
+.fr-scene-canvas .product-task-details-shell {
+  left: 0;
+  box-shadow: 10px 0 28px rgb(0 0 0 / 5%);
+}
+
+.fr-scene-canvas .product-discussion {
+  box-shadow: -10px 0 28px rgb(0 0 0 / 5%);
+}
+
+.fr-scene-canvas .learning-workspace {
+  min-height: 0;
+}
+
+.fr-scene-canvas .cw-filestrip {
+  min-height: 38px;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.fr-scene-canvas .ws-editor {
+  padding-top: 16px;
+}
+
+.fr-scene-canvas .ws-editor .code > span.kw,
+.fr-scene-canvas .ws-editor .code > span.cm {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.fr-scene-canvas .ws-editor .code > span.td {
+  color: var(--status-pending-fg);
+}
+
+.fr-scene-canvas .product-discussion .chat-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.fr-scene-canvas .product-discussion .chat-empty {
+  margin-top: 48px;
+}
+
+.fr-scene-canvas .product-discussion .prompt-input {
+  min-height: 0;
+}
+
+.fr-scene-canvas .activity-submission-dialog {
+  width: min(680px, calc(100vw - 40px));
+  max-height: calc(100% - 40px);
+  padding: 24px;
+  border-radius: 16px;
+}
+
+.fr-scene-canvas .t-tabbar {
+  flex: none;
+}
+
+/* The open details rail and Agent panel flank the work surface instead of covering it. */
+.fr-scene-canvas .ws-center {
+  padding-left: 360px;
+  padding-right: 380px;
+}
+
+/* The scene always renders its full 1440×900 page and scales as one canvas; guide height
+   must not remove product content or leave holes in the page. */

@@ -10,6 +10,7 @@ import pg from 'pg';
 import { z } from 'zod';
 import type { OwnedStorage, StorageBinding, DatabaseConnection } from '@xunjie/storage';
 import { createSpaces, spaceMigrations, createLearningData, learningMigrations, validateLearningData, createCourses, spaceCourseMigrations, linuxSessionEntry, productNativeAdapters, createNativeChannel, collectExecutionBoundary, validateExecutionBoundary, collectLearningSources, validateLearningSources, createTeacherWorkspace } from '@xunjie/learning-space';
+import { createCourseInbox } from './course-inbox.js';
 import { createLearningEntry } from './learning-http/index.js';
 import { createDevicePdfIndex, pdfIndexCacheTables, type PdfIndexNotice } from '@xunjie/learning-space/learning-data/pdf-index';
 import { createLearningAuthority } from './learning-http/authority.js';
@@ -58,6 +59,7 @@ import { createProjectMaterials } from '@xunjie/learning-space/learning-data/pro
 import { createLearningQuery, learningObjectVersion, type LearningQuerySource, type LearningQuerySourceResult, type OwnerConversationRead, type OwnerConversation } from '@xunjie/learning-space/learning-data/learning-query';
 import { readFixedExperiment } from '@xunjie/learning-space/learning-data/execution-visibility';
 import { createProductAgent } from './product-agent.js';
+import { createAgentPluginStore } from './agent-plugins.js';
 import { createLearningSpaceTaskOwner } from './workspace-agent-tasks.js';
 import { createAgentSessionClient, createAgentSessionService } from '@xunjie/agents/transport/session-service';
 import { agentSessionsCapability } from '@xunjie/contracts/agent-service';
@@ -135,6 +137,7 @@ export async function createProductLearningApplication(context: {
   const isolatedAtStartup = await readOnly();
   const requiresNamespace = await exists(join(root, 'recovery-state.json'));
   const modelOnly = environment.profile === 'model';
+  const plugins = createAgentPluginStore(join(root, 'agent-plugins'));
   const client = environment.profile === 'school' || environment.profile === 'agent' ? undefined : createSchoolClient(root, environment);
   let schoolClient: ReturnType<typeof createSchoolClient> | undefined;
   const lifecycle = client && enabled.has('tool-execution') ? await createNativeChannelClients({ root, environment, resources: configuration.resources,
@@ -142,7 +145,7 @@ export async function createProductLearningApplication(context: {
       nativeChannelCall: (id, operation, input) => (schoolClient ?? client).nativeChannelCall(id, operation, input) } }) : undefined;
   const database = await databaseBinding(root, configuration.database);
   if (!database && (environment.profile === 'school' || environment.profile === 'agent' || modelOnly)) throw new Error('This product profile requires PostgreSQL.');
-  if (!database) return { owners: [], isolatedReads: true as const, ...(lifecycle ? { lifecycle } : {}), handle: createLearningEntry({ environment,
+  if (!database) return { activeWork: async () => lifecycle?.activeWork() ?? false, owners: [], isolatedReads: true as const, ...(lifecycle ? { lifecycle } : {}), handle: createLearningEntry({ environment,
     administratorToken: await resolveCredential(root, 'control'), client, readOnly, requiresNamespace }) };
   const { credentialRef, ...connection } = database;
   const admin = { ...connection, password: await resolveCredential(root, credentialRef) };
@@ -163,7 +166,10 @@ export async function createProductLearningApplication(context: {
       }
       if (!configuration.requiredServiceIds.includes(descriptor.serviceId)) {
         configuration.requiredServiceIds.push(descriptor.serviceId);
-        await atomicJson(join(root, 'installation.json'), configuration);
+        // A desktop start may be testing a replacement resource directory.
+        // Only the supervising CLI commits that binding after a healthy launch.
+        const path = join(root, 'installation.json');
+        await atomicJson(path, { ...await readJson<InstalledConfiguration>(path), requiredServiceIds: configuration.requiredServiceIds });
       }
       if (descriptor.endpoint !== environment.services[0]!.endpoint || (unit === 'model-connection' && descriptor.capabilities.length)) {
         descriptor.endpoint = environment.services[0]!.endpoint;
@@ -1082,7 +1088,7 @@ export async function createProductLearningApplication(context: {
           pin: (who, pinId, version) => models.selection.pinTeacher(who, pinId, version, configured, localOnly),
         });
       };
-      sessionAgent = createProductAgent({ storage: agent.storage, directory,
+      sessionAgent = createProductAgent({ storage: agent.storage, directory, plugins,
         models: gatewayForSession,
         async validateTeacherMaterials(session, references) {
           for (const item of references) await verifyTeacherAttachment(session, item);
@@ -1468,6 +1474,16 @@ export async function createProductLearningApplication(context: {
           handlers: { [agentDependenciesCapability]: dependencyCapability } }),
         assertWritable: async () => { if (await readOnly()) throw new StorageError('maintenance'); },
       }) : undefined;
+    /** A bound school teacher reads its catalog from the school; the local catalog only knows local spaces. */
+    const teacherCatalog = async (identity: SpaceIdentity) => {
+      if (isBoundTeacher(identity)) return readSchoolTeacherCatalog(identity);
+      const catalog = await courses.listTeacherCourses(identity);
+      const granted = await teacherCourseGrants(root, identity);
+      const allowed = await Promise.all(catalog.courses.map(async course =>
+        granted.has(course.courseId) || await courses.teacherPublications.teaches(identity, course.courseId)));
+      return { courses: catalog.courses.filter((_, index) => allowed[index]) };
+    };
+    const courseInbox = createCourseInbox({ courses, ...(learning ? { learning } : {}), teacherCatalog });
     return { owners, isolatedReads: true as const,
       ...(environment.profile === 'local' && data && schoolClient ? {
         async hasLocalPersonalAccount() {
@@ -1483,7 +1499,19 @@ export async function createProductLearningApplication(context: {
           if ((await schoolClient!.list({ rememberCleanup: false })).length || !sameAgentSubject(await spaces.readPersonal(), identity)) return;
           return { identity, ...list };
         },
-      } : {}), lifecycle: {
+      } : {}),
+      async activeWork() {
+        if (lifecycle?.activeWork()) return true;
+        const checks = [
+          agent?.storage.read("SELECT 1 FROM agent_turns WHERE state='active' LIMIT 1"),
+          model?.storage.read('SELECT 1 FROM model_attempts WHERE NOT physical_ended LIMIT 1'),
+          ...[data, executionModule].map(module => module?.storage.read(`SELECT 1 WHERE
+            EXISTS (SELECT 1 FROM execution_commands WHERE state IN ('queued','running','paused'))
+            OR EXISTS (SELECT 1 FROM native_sessions WHERE state IN ('queued','running','paused'))`)),
+        ];
+        return (await Promise.all(checks)).some(result => !!result?.rows.length);
+      },
+      lifecycle: {
       async pause() {
         if (standaloneAgent) await standaloneAgent.lifecycle.pause(); else sessionAgent?.closeDispatch();
         await lifecycle?.pause();
@@ -1540,6 +1568,7 @@ export async function createProductLearningApplication(context: {
         }, isOpen);
         if (schoolClient && models && isOpen()) await schoolClient.pollModelTasks(isOpen);
       },
+      courseInbox,
       handle: withLearningRequestScope(createLearningEntry({ environment, spaces, ...(learning ? { learning, readCoursePdfCitation } : {}), courses,
         ...(deviceOcr ? { deviceOcr: { installer: deviceOcr, openActivity: workspaceOpen, index: deviceIndex! } } : {}),
         ...(sessionHttp ? { async agentSessions(_identity: SpaceIdentity, teacher?: boolean) {
@@ -1551,13 +1580,8 @@ export async function createProductLearningApplication(context: {
         teacherDesign,
         teacherLibrary,
         authorizeTeacherCourse: authorizeTeacherCourseAuthority,
-        async teacherCatalog(identity) {
-          const catalog = await courses.listTeacherCourses(identity);
-          const granted = await teacherCourseGrants(root, identity);
-          const allowed = await Promise.all(catalog.courses.map(async course =>
-            granted.has(course.courseId) || await courses.teacherPublications.teaches(identity, course.courseId)));
-          return { courses: catalog.courses.filter((_, index) => allowed[index]) };
-        },
+        courseInbox,
+        teacherCatalog,
         async teacherCourseQuery(identity, courseId, query, offset, limit) {
           await authorizeTeacherCourseAuthority(identity, courseId);
           const source = isBoundTeacher(identity) ? connectedSchool().teacherPublished(identity, courseId)
@@ -1574,7 +1598,7 @@ export async function createProductLearningApplication(context: {
           await spaces.authorize(identity);
           return { identity, learningTarget: await spaces.resolveBinding(identity), courseTarget: { ...space!.storage.owner, version: 1 } };
         },
-        ...(sessionSkills ? { skills: async () => sessionSkills } : {}),
+        ...(sessionSkills ? { skills: async () => sessionSkills } : {}), plugins,
         ...(personalProjects ? { projects: personalProjects } : {}),
         // Browser claim/accept use the durable accepted-task fence, not the original generating Step.
         assertAgentCommand: workspaceAuthority.assertTaskDispatch,

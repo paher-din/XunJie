@@ -7,10 +7,17 @@ const agentUsageSchema = z.object({ state: z.enum(['final', 'partial', 'unknown'
   totalTokens: z.number().nonnegative().optional(), cachedTokens: z.number().nonnegative().optional(),
   reasoningTokens: z.number().nonnegative().optional() }).strict();
 
-/** A real user input. The kernel decides steering vs new Turn from the active Turn, not a caller mode. */
+/**
+ * One user input. `delivery` is declared by the caller and executed by the kernel:
+ * `steering` joins the active Turn and is adopted at the next Step boundary; `queue` stays invisible
+ * to the active Turn and is adopted by the Turn opened after it ends. Submitting while idle always
+ * opens a Turn immediately, so the mode only matters while something is running.
+ */
+export const agentInputDeliverySchema = z.enum(['steering', 'queue']);
 export const agentInputSchema = z.object({
   requestId: z.uuid(), sessionId: z.uuid(), text: z.string().min(1).max(1_000_000),
   context: z.record(z.string(), z.json()).default({}),
+  delivery: agentInputDeliverySchema.default('steering'),
 }).strict().refine(value => JSON.stringify(value).length <= 4_000_000,
   'fixed agent input exceeds the supported envelope');
 export type AgentInput = z.infer<typeof agentInputSchema>;
@@ -160,7 +167,7 @@ export interface AgentRuntimePort {
   submit(identity: AgentRuntimeSession['identity'], input: AgentInput): Promise<AgentInputReceipt>;
   answerQuestion(identity: AgentRuntimeSession['identity'], sessionId: string, response: AgentQuestionResponse): Promise<AgentQuestionReceipt>;
   stop(identity: AgentRuntimeSession['identity'], sessionId: string, turnId: string, requestId: string): Promise<AgentTurn>;
-  continueSession(identity: AgentRuntimeSession['identity'], sessionId: string, requestId: string): Promise<AgentTurn>;
+  continueSession(identity: AgentRuntimeSession['identity'], sessionId: string, requestId: string, expectedTurnId?: string): Promise<AgentTurn>;
   turn(identity: AgentRuntimeSession['identity'], sessionId: string, turnId: string): Promise<AgentTurn>;
   events(identity: AgentRuntimeSession['identity'], sessionId: string, after?: number): Promise<AgentEvent[]>;
 }

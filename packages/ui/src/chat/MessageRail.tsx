@@ -1,4 +1,5 @@
 import { createContext, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { formatMessageTime } from './chatTime'
 
 /** 刻度行距上限（px）：与 app.css `.msg-rail-tick` 的内联 height 一致。 */
 const ITEM_H_MAX = 14
@@ -12,8 +13,8 @@ const RAIL_INSET = 12
 const IDLE_SCALE = 0.4
 /** 放大镜阶梯：指针下那条满长，两侧逐级收短（对照 beUI Message Scroller）。 */
 const SCALES = [1, 0.68, 0.44, 0.25]
-/** 预览卡高度与上下安全边（px）：与 app.css `.msg-rail-card` 一致，用于纵向夹取。 */
-const CARD_H = 80
+/** 预览卡高度与上下安全边（px）：与 app.css `.msg-rail-card` 一致（标题 1 行 + 摘要 2 行 + 时间 1 行），用于纵向夹取。 */
+const CARD_H = 104
 const CARD_SAFE = 8
 /** 预览文案截断（字符）：标题一行、回复两行。 */
 const TITLE_LEN = 24
@@ -25,11 +26,18 @@ interface RailState {
   visible: boolean
 }
 
+interface Preview {
+  label: string
+  desc: string
+  /** 与消息底部时间戳同源：`data-at` 原值，交给 formatMessageTime 统一表述。 */
+  at: string
+}
+
 /**
  * 消息导航导轨（2026-10-11 用户指定，对照 beUI Message Scroller，落在对话流左侧）：
  * 一条消息一枚刻度；无指针时全部短齐平，只有当前条以深色标出读到哪；
  * 指针悬停才展开放大镜：指针下满长，邻条按 0.68 / 0.44 / 0.25 逐级收短。
- * 悬停 / 聚焦出预览卡（本条摘要 + 对侧回复摘要），点击跳到该条；会话没超出一屏整条收隐身。
+ * 悬停 / 聚焦出预览卡（本条摘要 + 对侧回复摘要 + 时间），点击跳到该条；会话没超出一屏整条收隐身。
  * 滚动位置所在条随滚动更新（贴顶 / 贴底吸首末条，中间取视口中心最近）。
  * 刻度取自渲染结果（.chat-message 与 .turn-body / .bubble），流式追加、卡片挂载都自动跟上，
  * 不另立消息快照。跳转的滚动与吸附归 AgentPage（stickRef 那一套），本组件只报「跳哪条」。
@@ -60,12 +68,18 @@ export const MessageRail = memo(function MessageRail({
   const railRef = useRef<HTMLDivElement>(null)
   const ticksRef = useRef<HTMLElement>(null)
   const [state, setState] = useState<RailState>({ els: [], railH: 0, visible: false })
+  const [railScroll, setRailScroll] = useState(0)
   const [hover, setHover] = useState<number | null>(null)
   const [focus, setFocus] = useState<number | null>(null)
-  const [railScroll, setRailScroll] = useState(0)
   const [activeElement, setActiveElement] = useState<HTMLElement | null>(null)
   const jump = useRef(0)
   const [remotePreview, setRemotePreview] = useState<{ history: MessageRailHistory; index: number; text: string; reply: string }>()
+  /** 预览卡是否已经落位并开始播放入场；首帧先只写纵向位置，下一帧再展卡。 */
+  const [cardShown, setCardShown] = useState(false)
+  /** 卡片收起时停留在最后一次出现的位置，避免淡出途中纵向跳回顶部。 */
+  const lastCardY = useRef(CARD_H / 2 + CARD_SAFE)
+  /** 淡出期间沿用上一张卡的内容，文字不先于卡片消失。 */
+  const lastPreview = useRef<Preview | null>(null)
 
   /**
    * 整列导轨的中轴压在侧栏拖动柄的轴心上（拖动柄整列居中于窗口，所以就是窗口中轴）。
@@ -187,19 +201,43 @@ export const MessageRail = memo(function MessageRail({
     Math.max(center, CARD_H / 2 + CARD_SAFE),
     Math.max(CARD_H / 2 + CARD_SAFE, state.railH - CARD_H / 2 - CARD_SAFE),
   )
-  const previewAt = (i: number) => {
-    if (i < prefix.length) return undefined
-    if (i < earlier) return history?.messages[i - prefix.length]
+  // 挂载中的消息直接读渲染结果（带时间）；更早的历史消息只有 tool 层给的文本，没有时间。
+  const previewAt = (i: number): Preview | undefined => {
+    if (i < prefix.length) {
+      return remotePreview && remotePreview.history === history && remotePreview.index === i
+        ? excerpt(remotePreview.text, remotePreview.reply)
+        : { label: '第 ' + (i + 1) + ' 条消息', desc: '', at: '' }
+    }
+    if (i < earlier) {
+      const index = i - prefix.length
+      const message = history?.messages[index]
+      const reply = history?.messages[index + 1]
+      return message && excerpt(message.text, reply?.role === 'assistant' ? reply.text : '')
+    }
     const el = state.els[i - earlier]
-    return el && { text: messageText(el), role: el.classList.contains('user') ? 'user' : 'assistant' }
+    if (!el) return undefined
+    const reply = state.els[i - earlier + 1]
+    return excerpt(messageText(el), reply && reply.classList.contains('agent') ? messageText(reply) : '', el.dataset.at ?? '')
   }
   const shown = displayed === null ? undefined : previewAt(displayed)
-  const next = displayed === null ? undefined : previewAt(displayed + 1)
-  const preview = shown ? excerpt(shown.text, next?.role === 'assistant' ? next.text : '')
-    : displayed !== null && displayed < prefix.length
-      ? remotePreview && remotePreview.history === history && remotePreview.index === displayed
-        ? excerpt(remotePreview.text, remotePreview.reply) : { label: '第 ' + (displayed + 1) + ' 条消息', desc: '' }
-      : null
+  const preview = shown ?? null
+  if (displayed !== null) lastCardY.current = cardY
+  const restingY = displayed !== null ? cardY : lastCardY.current
+  // 收起动画还在走时保留上一张卡的内容与时间，文字不先于卡片消失
+  if (preview) lastPreview.current = preview
+  const card = preview ?? lastPreview.current
+
+  // 先在导轨上写好纵向落点（此时卡还不可见、也不带 transform 过渡），下一帧再展卡：
+  // 入场只从导轨向右滑出，不再从上往下滑；之后换刻度才做纵向跟随。
+  useLayoutEffect(() => {
+    if (!shown) {
+      setCardShown(false)
+      return
+    }
+    if (cardShown) return
+    const frame = requestAnimationFrame(() => setCardShown(true))
+    return () => cancelAnimationFrame(frame)
+  }, [shown, cardShown])
 
   // Scrolling changes two active markers. Keep the other buttons (and keyboard focus) in place.
   const roles = useMemo(() => prefix + (history?.messages.slice(0, localEarlier).map(m => m.role === 'user' ? 'u' : 'a').join('') ?? '')
@@ -269,12 +307,15 @@ export const MessageRail = memo(function MessageRail({
         {ticks}
       </nav>
       <div
-        className={'msg-rail-card' + (preview ? ' show' : '')}
-        style={{ '--card-y': cardY - CARD_H / 2 + 'px' } as CSSProperties}
+        className={'msg-rail-card' + (cardShown ? ' show' : '')}
+        style={{ '--card-y': restingY - CARD_H / 2 + 'px' } as CSSProperties}
         aria-hidden="true"
       >
-        <b>{preview?.label}</b>
-        {preview?.desc && <span>{preview.desc}</span>}
+        <div className="msg-rail-card-body">
+          <b>{card?.label}</b>
+          {card?.desc && <span>{card.desc}</span>}
+          {card?.at && <time className="msg-rail-time" dateTime={card.at}>{formatMessageTime(card.at)}</time>}
+        </div>
       </div>
     </div>
   )
@@ -319,14 +360,15 @@ function messageText(el: HTMLElement) {
   return (surface?.textContent ?? '').replace(/\s+/g, ' ').trim()
 }
 
-/** 预览卡文案：标题 = 本条开头；描述 = 学生消息给下一条回复的摘要，agent 消息给自身余文。 */
-function excerpt(text: string, reply: string) {
-  if (!text) return { label: '等待回复', desc: '' }
+/** 预览卡文案：标题 = 本条开头；描述 = 学生消息给下一条回复的摘要，agent 消息给自身余文；时间与消息底部同源。 */
+function excerpt(text: string, reply: string, at = ''): Preview {
+  if (!text) return { label: '等待回复', desc: '', at }
   if (text.length <= TITLE_LEN) {
-    return { label: text, desc: clip(reply, DESC_LEN) }
+    return { label: text, desc: clip(reply, DESC_LEN), at }
   }
   return {
     label: clip(text, TITLE_LEN),
     desc: reply ? clip(reply, DESC_LEN) : clip(text.slice(TITLE_LEN).trim(), DESC_LEN),
+    at,
   }
 }

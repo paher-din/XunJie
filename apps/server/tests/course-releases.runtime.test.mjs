@@ -236,7 +236,7 @@ test('teacher publication distributes files and upgrades the same school activit
       receivedHash.update(Buffer.from(part.contentBase64, 'base64'));
     }
     assert.equal(receivedHash.digest('hex'), largeMaterial.sha256);
-    assert.equal((await call('course-notifications', undefined, student.headers)).body.notices[0].kind, 'new');
+    assert.equal((await call('course-inbox', undefined, student.headers)).body.notices[0].kind, 'new');
     const activity = (await call('course-activities', { requestId: randomUUID(), releaseId: published.releaseId }, student.headers)).body;
     for (const objectiveIndex of [0, 1]) {
       await call('course-progress', { requestId: randomUUID(), activityId: activity.activityId, objectiveIndex, completed: true }, student.headers);
@@ -280,7 +280,7 @@ test('teacher publication distributes files and upgrades the same school activit
     assert.equal(historicalDesign.selected.isCurrent, false);
     assert.equal(historicalDesign.selected.fields.title, '真实任务');
     assert.equal(historicalDesign.draft, null);
-    assert.equal((await call('course-notifications', undefined, student.headers)).body.notices[0].kind, 'updated');
+    assert.equal((await call('course-inbox', undefined, student.headers)).body.notices[0].kind, 'updated');
     const opened = (await call(`activities/${activity.activityId}`, undefined, student.headers)).body;
     assert.equal(opened.course.releaseId, updated.releaseId);
     assert.deepEqual(opened.completedObjectives, [0]);
@@ -329,7 +329,7 @@ test('teacher publication distributes files and upgrades the same school activit
       await rm(teacherClientRoot, { recursive: true, force: true });
     }
     await roster([later.principalId]);
-    assert.equal((await call('course-notifications', undefined, later.headers)).body.notices[0].kind, 'new');
+    assert.equal((await call('course-inbox', undefined, later.headers)).body.notices[0].kind, 'new');
     await roster([student.principalId], false);
     await call(`releases/${updated.releaseId}`, undefined, student.headers, 403);
     await call(submissionPath, { requestId: randomUUID(), works: [work] }, student.headers, 403);

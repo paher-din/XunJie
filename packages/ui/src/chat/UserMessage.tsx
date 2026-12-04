@@ -1,7 +1,11 @@
-import { fileIconName, Icon } from '../icons'
+import { Icon } from '../icons'
+import { MessageAttachments } from './MessageAttachments'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { formatMessageTime } from './chatTime'
 import type {ChatImage} from './types'
+
+/** 发送链路在消息操作行里显示的短暂状态；成功后由宿主在约 1.2s 后收起。 */
+export type UserMessageSendState = 'sending' | 'sent' | 'unconfirmed'
 
 /**
  * 一条学生消息：气泡 + 消息级操作（复制 / 编辑，已确认 2026-10-11 第 24 条）。
@@ -23,6 +27,12 @@ export interface UserMessageProps {
   onRequestEdit?: () => Promise<void>
   /** 回合生成中：这一问正在被回答，编辑键先禁用。 */
   busy?: boolean
+  /** 发送请求 id，用于发送接力的目标匹配。 */
+  sendId?: string
+  /** sending / sent / unconfirmed；不传则不占操作行。 */
+  sendState?: UserMessageSendState
+  /** 发送接力期间由接力层接管显示，消息本身等落位后再出现。 */
+  sendFlight?: boolean
 }
 
 export function UserMessage({
@@ -36,6 +46,9 @@ export function UserMessage({
   editDraft,
   onEditDraftChange,
   onRequestEdit,
+  sendId,
+  sendState,
+  sendFlight,
 }: UserMessageProps) {
   const [localEditing, setLocalEditing] = useState(false)
   const [localDraft, setLocalDraft] = useState(text)
@@ -78,19 +91,10 @@ export function UserMessage({
   }, [editing, draft])
 
   return (
-    <div className={'chat-message user' + (editing ? ' editing' : '')}>
-      {!!(images?.length || attachmentNames?.length || unavailableImages?.length) &&
-        <div className="chat-user-images" role="group" aria-label="本条消息的附件">
-          {images?.map((image, index) => <a key={index} href={image.dataUrl} download={image.name} title={`下载图片：${image.name}`}>
-            <img src={image.dataUrl} alt={image.name} />
-          </a>)}
-          {attachmentNames?.map((name, index) => <span className="chat-user-file" key={index} title={name}>
-            <Icon name={fileIconName(name)} size={16} /><span>{name}</span>
-          </span>)}
-          {unavailableImages?.map((name, index) => <span className="chat-user-file" key={index} title={name}>
-            <Icon name={fileIconName(name) === 'file-unknown' ? 'file-image' : fileIconName(name)} size={16} /><span>{name}</span>
-          </span>)}
-        </div>}
+    <div className={'chat-message user' + (editing ? ' editing' : '') + (sendFlight ? ' is-send-flight' : '')}
+      {...(sendId ? { 'data-request-id': sendId } : {})}
+      {...(at ? { 'data-at': at } : {})}>
+      <MessageAttachments images={images} attachmentNames={attachmentNames} unavailableImages={unavailableImages} />
       {text&&<div className="bubble">{text}</div>}
       {editing ? (
         <div className="user-edit">
@@ -126,6 +130,13 @@ export function UserMessage({
         </div>
       ) : (
         <div className="turn-actions">
+          {sendState && (
+            <span className="turn-send-state" data-state={sendState} role="status">
+              {sendState === 'sending' ? <><i aria-hidden="true" />发送中</>
+                : sendState === 'sent' ? <><Icon name="check" size={12} />已发送</>
+                  : <><i aria-hidden="true" />待确认</>}
+            </span>
+          )}
           {/* 学生侧时间戳在操作键左边：先看到这条是何时说，再看到能对它做什么 */}
           {at && (
             <time className="turn-time" dateTime={at}>
@@ -149,8 +160,13 @@ export function UserMessage({
               aria-label="编辑这条消息"
               title={busy ? '正在核对操作' : '编辑'}
               disabled={busy}
-              onClick={async () => {
-                try { await onRequestEdit?.(); changeEdit(text, true) } catch {}
+              onClick={() => {
+                // 没有宿主确认步骤时直接进入编辑：少一次无意义的 microtask，
+                // 编辑框和焦点在同一帧出现，不会出现“点开了但焦点还在按钮上”的空档。
+                if (!onRequestEdit) { changeEdit(text, true); return }
+                void (async () => {
+                  try { await onRequestEdit(); changeEdit(text, true) } catch {}
+                })()
               }}
             >
               <Icon name="pen" size={16} />

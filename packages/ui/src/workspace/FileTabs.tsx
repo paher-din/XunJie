@@ -23,7 +23,7 @@ export function FileTabs({ files, activeId, onOpen, onClose, tabRoles = false }:
         aria-selected={tabRoles ? file.id === activeId : undefined} aria-pressed={tabRoles ? undefined : file.id === activeId}
         title={file.name} onClick={() => onOpen(file.id)}>
         <Icon name={fileIconName(file.name)} size={14} variant="linear" tone="neutral" />
-        <span className="cw-filetab-name">{file.name}</span>{file.decoration}
+        <span className="cw-filetab-name" data-label={file.name}><span>{file.name}</span></span>{file.decoration}
       </button>
       {onClose && <button type="button" className="cw-filetab-x" aria-label={`关闭 ${file.name} 的标签`}
         title="关闭标签（文件仍在项目里）" onClick={() => onClose(file.id)}><Icon name="close" size={12} /></button>}

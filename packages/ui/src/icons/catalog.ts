@@ -1,5 +1,11 @@
 // 2026-10-10 图标评审定稿。SVG 是唯一图形来源；页面与看板共用此清单。
 export const iconCatalog = {
+  "inbox": {
+    "label": "收件箱", "tone": "neutral", "variant": "linear",
+    "usages": [{ "label": "主导航：收件箱", "group": "全局导航与账号", "scope": "新增", "reviewId": "" }],
+    "files": { "linear": "inbox-linear.svg", "bold": "inbox-bold.svg" }, "source": "Project", "author": "学习空间项目",
+    "license": "Project", "sourceUrl": "", "modified": false
+  },
   "minus-circle": {
     "label": "已停用", "tone": "neutral", "variant": "linear",
     "usages": [{ "label": "技能停用通知", "group": "设置页", "scope": "现有", "reviewId": "" }],

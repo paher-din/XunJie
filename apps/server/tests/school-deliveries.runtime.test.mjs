@@ -7,7 +7,9 @@ import { provisionStorage, openStorage, createFileBackend, StorageError } from '
 import { nativeFixture } from '../../../packages/storage/test/native-fixture.mjs';
 import { activitySchema } from '@xunjie/contracts/learning-data';
 import { schoolAcquisitionInputSchema, schoolSubmissionInputSchema } from '@xunjie/contracts/school-deliveries';
-import { createSchoolDeliveries, schoolDeliveryMigration, submissionFeedbackMigration, validateSchoolDeliveries } from '../../../packages/learning-space/dist/learning-data/school-deliveries.js';
+import { courseInboxSchema } from '@xunjie/contracts/course-inbox';
+import { createCourseInbox } from '../../../packages/product-runtime/dist/course-inbox.js';
+import { createSchoolDeliveries, schoolDeliveryMigration, submissionNoticeMigration, submissionFeedbackMigration, validateSchoolDeliveries } from '../../../packages/learning-space/dist/learning-data/school-deliveries.js';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const textWork = (value = 'original\r\n中文\n') => ({ objectId: randomUUID(), contentId: randomUUID(), name: 'answer.txt',
@@ -38,7 +40,8 @@ test('school deliveries retain only acquired versions and explicit immutable sub
     const activity = makeActivity(), other = makeActivity(), foreign = makeActivity({ ...identity, principalId: randomUUID() });
     const migrations = [{ version: 1, name: 'test-activities', sql: `CREATE TABLE activities(id uuid PRIMARY KEY,
       space_environment_id uuid NOT NULL,space_id uuid NOT NULL,principal_id uuid NOT NULL,body jsonb NOT NULL);` },
-      { ...schoolDeliveryMigration, version: 2 }, { ...submissionFeedbackMigration, version: 3 }];
+      { ...schoolDeliveryMigration, version: 2 }, { ...submissionNoticeMigration, version: 3 },
+      { ...submissionFeedbackMigration, version: 4, formerVersion: 3 }];
     const binding = await provisionStorage({ admin: pg.admin, owner, password: randomUUID(), migrations });
     const root = join(pg.root, owner.serviceId), backend = createFileBackend({ id: 'originals', root });
     const options = { binding, migrations, backend };
@@ -113,7 +116,7 @@ test('school deliveries retain only acquired versions and explicit immutable sub
     const participant = f.storage().participant();
     await participant.closeWrites(); await participant.closeDispatch(); await participant.drain();
     await f.storage().snapshot(backupId, async ({ manifest }) => {
-      assert.deepEqual(manifest.owner, f.storage().owner); assert.equal(manifest.schemaVersion, 3);
+      assert.deepEqual(manifest.owner, f.storage().owner); assert.equal(manifest.schemaVersion, 4);
       assert.equal(manifest.resources.length, 5);
       const contents = await Promise.all(manifest.resources.map(resource => f.storage().readResource(resource.resourceId)));
       assert.ok(contents.some(value => Buffer.from(value).equals(Buffer.from([0, 255, 1, 128]))));
@@ -138,8 +141,13 @@ test('school deliveries retain only acquired versions and explicit immutable sub
     assert.deepEqual((await service().list(student, f.activity.activityId)).submissions[0].feedback, review);
     assert.deepEqual(await service().receipt(student, f.activity.activityId, saved.requestId), saved);
     assert.deepEqual(await service().feedbackNotices(f.foreign.identity, [command.requestId]), []);
-    assert.equal((await service().feedbackNotices(student))[0].read, false);
-    assert.equal((await service().feedbackNotices(student, [command.requestId]))[0].read, true);
+    const inbox = createCourseInbox({ learning: { schoolDeliveries: service() },
+      courses: { teacherPublications: { notices: async () => ({ notices: [] }) }, inbox: { threads: async () => [] } } });
+    const [notice] = courseInboxSchema.parse(await inbox.read(student, 'student')).notices;
+    assert.deepEqual(notice, { kind: 'feedback', noticeId: command.requestId, submissionId: saved.submissionId,
+      courseName: course.courseName, title: course.taskTitle, courseId: course.courseId, taskId: course.taskId,
+      releaseId: course.releaseId, at: review.reviewedAt, read: false, feedback: review });
+    assert.equal((await inbox.markNoticesRead(student, 'student', [notice.noticeId])).notices[0].read, true);
     const edits = await Promise.allSettled(['A', 'B'].map(text => write({ ...command, text, expectedRevision: 1, requestId: randomUUID() })));
     assert.equal(edits.filter(result => result.status === 'fulfilled').length, 1);
     assert.equal(edits.find(result => result.status === 'rejected').reason.code, 'conflict');

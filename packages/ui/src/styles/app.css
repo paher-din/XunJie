@@ -103,6 +103,36 @@ h3 {
 .shell.collapsed {
   grid-template-columns: 0 minmax(0, 1fr);
 }
+/* Immersive 切换：外壳先到位，纸面层从旧主卡 FLIP 到新主卡；此处只停 grid/margin 过渡。 */
+.shell[data-shell-morph] {
+  transition: none;
+}
+.shell[data-shell-morph] .main {
+  transition: none;
+}
+.shell[data-shell-morph] .sidebar {
+  transition: opacity 240ms var(--ease-s), transform 240ms var(--ease-s);
+}
+.shell[data-shell-morph] .main > * {
+  animation: shell-content-in 150ms var(--ease-s) 160ms both;
+}
+.shell-morph-paper {
+  position: fixed;
+  z-index: 60;
+  display: none;
+  pointer-events: none;
+  background: var(--paper);
+  transform-origin: 0 0;
+  will-change: transform, clip-path, opacity;
+}
+@keyframes shell-content-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell[data-shell-morph] .main > * { animation: none; }
+  .shell-morph-paper { display: none !important; }
+}
 .sidebar {
   position: sticky;
   top: 0;
@@ -227,6 +257,10 @@ h3 {
   top: 62px;
   --d: 0.1s;
 }
+.railbtn.r-inbox {
+  top: 102px;
+  --d: 0.12s;
+}
 .railbtn.r-agent {
   top: 102px;
   --d: 0.14s;
@@ -245,6 +279,35 @@ h3 {
 }
 /* 没有归档入口时，搜索行与展开态一样上移。 */
 .railbtn.r-archive.off + .railbtn.r-search { top: 174.5px; }
+/* 有收件箱入口时，它后面的每一行顺延 40px；旧版 AppShell 没有收件箱页，保持原坐标。 */
+.rail:has(.r-inbox) .railbtn.r-agent { top: 142px; }
+.rail:has(.r-inbox) .railbtn.r-new { top: 179.75px; }
+.rail:has(.r-inbox) .railbtn.r-archive { top: 214.5px; }
+.rail:has(.r-inbox) .railbtn.r-search { top: 248.5px; }
+.rail:has(.r-inbox) .railbtn.r-archive.off + .railbtn.r-search { top: 214.5px; }
+/* 收件箱未读：轨道态只留一枚 6px 点，不塞数字。 */
+.railbtn .rail-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.sidebtn .nav-badge {
+  min-width: 20px;
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1.5;
+  text-align: center;
+}
 /* 轨道底部的账户头像：头像圆心落在 31px 的图标列上（30px 头像在 38px 悬停圆底里居中 →
    圆心 = left 12 + 19），与展开态账号胶囊头像逐像素同坐标（圆圈 16–46 / 距底 19–49）。
    padding 必须清零：button 的 UA padding（1px 6px）把内容盒压得比 30px 头像还窄，
@@ -840,6 +903,7 @@ h3 {
   box-shadow: var(--panel-shadow);
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-gutter: stable;
   /* 主卡是应用级滚动容器：到顶/到底后不再把纵向滚动链交给视口，消除整页回弹 */
   overscroll-behavior-y: none;
   transition: margin 0.35s cubic-bezier(0.3, 1, 0.35, 1);
@@ -852,6 +916,38 @@ h3 {
   height: 100vh;
   margin: 0;
   border-radius: 0;
+}
+
+/* T4: the new shell is already laid out; this paper carries the old main card into it. */
+.shell[data-shell-morph] { transition: none; }
+.shell[data-shell-morph] .main { transition: none; }
+.shell[data-shell-morph] .sidebar { transition-duration: 240ms; }
+.shell[data-shell-morph] .main > * {
+  animation: shell-content-in 150ms var(--ease-s) 160ms both;
+}
+
+.shell-paper {
+  position: fixed;
+  z-index: 70;
+  display: none;
+  pointer-events: none;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  box-shadow: var(--panel-shadow);
+  transform-origin: top left;
+  will-change: transform, opacity;
+}
+
+@keyframes shell-content-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell-paper { display: none !important; }
+  .shell[data-shell-morph] .main > * { animation: none; }
+  .shell[data-shell-morph] .sidebar { transition-duration: 0s; }
 }
 .content {
   max-width: 1420px;
@@ -900,6 +996,34 @@ h3 {
   border: 1px solid var(--line-strong);
   background: var(--raised);
   color: var(--ink-soft);
+}
+.ui-button-busy {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+}
+.ui-button-busy > * {
+  grid-area: 1 / 1;
+}
+.ui-button-busy-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.ui-button-spinner {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid color-mix(in srgb, currentColor 32%, transparent);
+  border-block-start-color: currentColor;
+  border-radius: 50%;
+  animation: ui-button-spin 800ms linear infinite;
+}
+@keyframes ui-button-spin {
+  to { transform: rotate(360deg); }
 }
 
 /* 继续任务（内嵌在任务完成卡下半部分） */
@@ -984,90 +1108,6 @@ h3 {
   flex-wrap: wrap;
   margin-bottom: 12px;
 }
-.filters {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.filter {
-  padding: 6px 12px;
-  border-radius: 6px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.filter.active {
-  background: var(--chip-bg);
-  color: var(--ink);
-}
-/* 任务搜索框（无边框字段：前置放大镜 + 下划线，焦点反馈落在字段自身，不用全局 3px 方框环） */
-.search {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 224px;
-  padding: 6px 8px;
-  background: transparent;
-  border-bottom: 1px solid var(--line-strong);
-  border-radius: 6px 6px 0 0;
-  color: var(--faint);
-  cursor: text;
-  transition:
-    background-color 0.15s cubic-bezier(0.3, 1, 0.35, 1),
-    border-bottom-color 0.15s cubic-bezier(0.3, 1, 0.35, 1),
-    box-shadow 0.15s cubic-bezier(0.3, 1, 0.35, 1),
-    color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
-}
-.search > .ui-icon {
-  flex: none;
-}
-.search input {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  background: transparent;
-  border: 0;
-  outline: none;
-  font-size: 12px;
-  color: var(--ink-soft);
-}
-.search input::placeholder {
-  color: var(--faint);
-}
-.search:hover {
-  border-bottom-color: var(--line-faint);
-  color: var(--muted);
-}
-.search:focus-within {
-  background: var(--hover-bg);
-  border-bottom-color: var(--accent);
-  box-shadow: 0 1px 0 0 var(--accent);
-  color: var(--accent);
-}
-/* 有内容时出现的清除键：与设置页 chip 的 × 同规格（16px 圆底、hover 浅灰面） */
-@keyframes search-clear-in {
-  from {
-    opacity: 0;
-    transform: scale(0.8);
-  }
-}
-.search-clear {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  color: var(--faint);
-  animation: search-clear-in 0.15s cubic-bezier(0.3, 1, 0.35, 1);
-  transition:
-    color 0.15s cubic-bezier(0.3, 1, 0.35, 1),
-    background-color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
-}
-.search-clear:hover {
-  color: var(--ink);
-  background: var(--veil);
-}
 
 /* 课程卡片 */
 .course-tiles {
@@ -1098,6 +1138,47 @@ h3 {
   overflow: hidden;
   text-align: left;
   box-shadow: var(--panel-shadow);
+}
+.course-tiles-skeleton {
+  pointer-events: none;
+}
+.course-tile-skeleton {
+  cursor: default;
+  box-shadow: none;
+}
+.course-tile-skeleton .course-cover-ph {
+  background: var(--sunken);
+}
+.course-tile-skeleton .course-cover-ph::before,
+.course-tile-skeleton .course-cover-ph::after {
+  display: none;
+}
+.course-tile-skeleton .course-tile-body {
+  min-height: 100px;
+}
+.course-tile-skeleton-line {
+  display: block;
+  border-radius: 4px;
+  background: var(--sunken);
+}
+.course-tile-skeleton-title {
+  width: 64%;
+  height: 10px;
+}
+.course-tile-skeleton-copy {
+  width: 42%;
+  height: 8px;
+  margin-top: 8px;
+}
+.course-tile-skeleton .course-tile-foot {
+  padding-top: 14px;
+}
+.course-tile-skeleton-action {
+  display: block;
+  width: 76px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--sunken);
 }
 .course-cover {
   display: block;
@@ -1449,6 +1530,13 @@ h3 {
   font-weight: 600;
   letter-spacing: -0.4px;
   color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.db-num {
+  /* 数字贴卡片内容左缘，与下方的进度条、脚注共用同一条左轴线；
+     不按三位数预留空位——个位数时会空出两格死区，把整行推得和别的元素错位。
+     9→10、99→100 时后缀右移一格，随位数变化，属于正常的数字更新。 */
+  font-variant-numeric: tabular-nums;
 }
 .db-big small {
   font-size: 12px;
@@ -2923,6 +3011,8 @@ h3 {
 .chat-wrap {
   flex: 1;
   overflow-y: auto;
+  /* 消息数量跨过滚动阈值时保留固定滚动条槽，避免滚动条出现的一瞬把整列内容横向挤 10px。 */
+  scrollbar-gutter: stable;
   /* 滚动位置归贴底跟随自己管（useFollowBottom）：默认的 scroll anchoring 会在上方内容
      增减时自作主张补一段 scrollTop，那一下在页面上读不出是浏览器搬的，会被「离底 80px 即
      释放」判成学生上滑——改写消息后重新生成实测就是这样把跟随掐断、正文停在半路（离底 592）。 */
@@ -2978,50 +3068,66 @@ h3 {
      中文与正常英文排版不受影响。代码块反过来（见 .turn-body .md-pre pre）。 */
   overflow-wrap: break-word;
 }
-/* 滚到最底时，最后一条消息到输入框的留白收三分之一（26 下边距 + 30 滚动区下内距 + 6 输入区上内距
-   → 6 + 30 + 6）。只动尾条的下外边距，消息之间的 26 节奏不变；滚动区下内距保留，底缘渐隐的
-   落点跟着不变。 */
-.session-conversation > .message-history:last-child > .chat-message:last-child,
-.session-conversation > .chat-message:last-child { margin-bottom: 6px; }
-.chat-user-images { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; max-width:85%; margin:0 0 8px auto; }
-.chat-user-images a { min-width:0; max-width:100%; }
-.chat-user-images img { display:block; max-width:min(320px,60vw,100%); max-height:240px; object-fit:contain; border-radius:12px; border:1px solid var(--line); }
-.chat-user-file { display:inline-flex; min-width:0; max-width:100%; align-items:center; gap:8px; padding:6px 10px; border:1px solid var(--line); border-radius:6px; background:var(--chip-bg); color:var(--ink); font-size:13px; }
-.chat-user-file svg { flex-shrink:0; }
-.chat-user-file span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .chat-message.user {
   text-align: right;
+  /* 用户消息的显形由发送接力层负责，不再叠一次 .chat-message 的 enter 淡入；
+     否则落位那一帧会留下半透明的旧合成层。 */
+  animation: none;
 }
-.bubble {
-  display: inline-block;
-  max-width: 85%;
-  text-align: left;
-  white-space: pre-wrap;
-  padding: 12px 18px;
-  background: var(--chip-bg);
-  color: var(--ink);
-  border-radius: 12px 12px 4px 12px;
-}
+.chat-message.user > .bubble { display: inline-block; width: fit-content; }
+
 .chat-message.agent {
   line-height: 1.9;
   color: var(--ink-soft);
   font-size: 15px;
   white-space: pre-wrap;
 }
-/* 「思考与执行」是上一轮的过程记录，紧贴它回答的那段回复，不沿用消息之间的 26px 留白。
-   两种排布都收：跨消息容器（带用户消息的常规轮）与同容器续写（无用户消息的轮次）；
-   容器与消息自身的上边距一起降到 10px，与导轨行的 10px 底距折叠后就是 10px 间距。
-   用 [data-message-id] 而不是 .message-history：后者只标在首屏历史消息上，新消息没有这个类。 */
-.session-conversation > [data-message-id]:has(> .agent-trace) + [data-message-id],
-.session-conversation > [data-message-id]:has(> .agent-trace) + [data-message-id] > .chat-message,
-.session-conversation > [data-message-id]:has(> .agent-trace) > .chat-message.agent { margin-top: 10px; }
 .agentmark {
   font-size: 12px;
   letter-spacing: 0px;
   color: var(--faint);
   margin-bottom: 12px;
 }
+.chat-message.is-send-flight { visibility:hidden; animation:none; }
+/* 目标消息在接力期间隐藏时，操作行不需要先跑一遍入场；否则落位那一拍只剩它还在渐显。 */
+.chat-message.is-send-flight .turn-actions { animation:none; }
+/* 滚到最底时，最后一条消息到输入框的留白收三分之一（26 下边距 + 30 滚动区下内距 + 6 输入区上内距
+   → 6 + 30 + 6）。只动尾条的下外边距，消息之间的 26 节奏不变；滚动区下内距保留，底缘渐隐的
+   落点跟着不变。 */
+.session-conversation > .message-history:last-child > .chat-message:last-child,
+.session-conversation > .chat-message:last-child { margin-bottom: 6px; }
+/* 发送后的附件：图片是固定 120px 的方形预览，文件是 72px 的类型卡；两种都在字节到达前
+   占好位置。图片不显示文件名和类型，发送后不再把气泡或下一条消息推走。 */
+.chat-user-attachments { display:flex; flex-direction:column; align-items:flex-end; gap:8px; max-width:100%; margin:0 0 8px auto; text-align:left; }
+.chat-user-image-grid { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; width:min(520px,100%); }
+.chat-attachment-card { display:flex; box-sizing:border-box; align-items:center; width:auto; max-width:100%; min-height:72px; gap:14px; padding:14px 18px 14px 14px; border:1px solid var(--line); border-radius:12px; background:var(--raised); color:var(--ink); box-shadow:var(--panel-shadow); }
+.chat-attachment-media { display:grid; flex:none; width:40px; height:40px; place-items:center; }
+.chat-attachment-copy { display:flex; flex-direction:column; min-width:0; gap:1px; }
+.chat-attachment-name { display:block; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:15px; font-weight:500; line-height:1.35; }
+.chat-attachment-type { flex:none; overflow:hidden; color:var(--muted); font-size:12px; line-height:1.4; white-space:nowrap; letter-spacing:.02em; }
+.chat-user-file-list { display:grid; gap:8px; width:max-content; max-width:min(520px,100%); }
+.chat-image-card { display:grid; box-sizing:border-box; flex:none; width:120px; height:120px; place-items:center; overflow:hidden; border:1px solid var(--line); border-radius:12px; background:var(--raised); color:var(--faint); box-shadow:var(--panel-shadow); text-decoration:none; }
+.chat-image-card img { display:block; width:100%; height:100%; object-fit:cover; }
+.chat-image-card.failed, .chat-image-card.unavailable { background:var(--sunken); }
+.chat-image-card.failed { color:var(--muted); }
 
+/* 发送接力层：固定副本从输入框连续接到消息里的同一块内容；目标消息在落位前不可见。
+   只动 transform / opacity / clip-path，副本脱离消息流，不触发页面重排。 */
+.send-flight-layer { position:fixed; inset:0; z-index:70; overflow:hidden; pointer-events:none; contain:layout paint style; isolation:isolate; }
+.send-flight-item { position:fixed; left:0; top:0; transform-origin:top left; pointer-events:none; }
+.send-flight-preview { position:fixed; left:0; top:0; pointer-events:none; }
+.send-flight-preview > .prompt-tile { width:100%; height:100%; }
+.send-flight-source-text { overflow:hidden; white-space:pre-wrap; overflow-wrap:break-word; }
+.send-flight-text { position:fixed; left:0; top:0; margin:0; padding:0; pointer-events:none; text-align:left; text-rendering:optimizeLegibility; will-change:transform, opacity; }
+.send-flight-item > .bubble { display:block; width:100%; height:100%; max-width:none; margin:0; }
+.send-flight-item .chat-image-card { width:100%; height:100%; }
+.send-flight-item .chat-attachment-card { width:100%; height:100%; min-height:0; }
+.send-flight-item .prompt-tile { animation:none !important; }
+.send-flight-item .pt-dismiss { display:none; }
+/* 文件先以输入瓦片的真实尺寸和外观飞到目标位置，落位后由消息里的文件卡接住。 */
+.send-flight-file-tile { pointer-events:none; }
+.send-flight-file-card { pointer-events:none; }
+.send-flight-file-tile .pt-dismiss { display:none; }
 /* ---------- 消息导航导轨（2026-10-11 定稿，对照 beUI Message Scroller，落在对话流左侧） ----------
    一条消息一枚刻度：静止时全部短、右缘齐平，仅当前条用黑色标出读到哪；
    指针悬停 / 聚焦才展开：指针下满长、邻条按 0.68 / 0.44 / 0.25 逐级收短，并出预览卡，
@@ -3091,27 +3197,45 @@ h3 {
 .msg-rail-tick.lit {
   color: var(--ink);
 }
-/* 预览卡：浮在刻度右侧（导轨在左，卡片朝正文），只随刻度行距纵向滑移，不抢指针事件 */
+/* 预览卡：浮在刻度右侧（导轨在左，卡片朝正文）。
+   外层只管纵向跟随（--card-y 由 JS 写；未展开时不带 transform 过渡，首次出现前先把落点写好）；
+   内层负责卡片外观与出入场：从导轨一侧（左）向右滑出并淡入，收起时沿原路收回。不抢指针事件。 */
 .msg-rail-card {
   position: absolute;
   left: 44px;
   top: 0;
+  /* 高度与 MessageRail.tsx 的 CARD_H 对齐：标题 1 行 + 摘要 2 行 + 时间 1 行 */
   width: 256px;
-  height: 80px;
+  height: 104px;
+  pointer-events: none;
+  transform: translateY(var(--card-y, 0px));
+}
+/* 已经展开后换刻度，才让纵向位置跟着指针滑动；首帧落位不走过渡，避免卡片从上往下滑 */
+.msg-rail-card.show {
+  transition: transform 0.15s var(--ease-s);
+}
+.msg-rail-card-body {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
   padding: 12px;
   border: 1px solid var(--panel-border);
   border-radius: 12px;
   background: var(--raised);
   box-shadow: var(--shadow-menu);
-  pointer-events: none;
   opacity: 0;
-  transform: translateY(var(--card-y, 0px));
+  transform: translateX(-16px);
   transition:
-    opacity 0.15s cubic-bezier(0.3, 1, 0.35, 1),
-    transform 0.15s cubic-bezier(0.3, 1, 0.35, 1);
+    opacity 0.15s var(--ease-s),
+    transform 0.15s var(--ease-s);
 }
-.msg-rail-card.show {
+.msg-rail-card.show .msg-rail-card-body {
   opacity: 1;
+  transform: translateX(0);
+  transition:
+    opacity 0.24s var(--ease-s),
+    transform 0.24s var(--ease-s);
 }
 .msg-rail-card b {
   display: -webkit-box;
@@ -3132,6 +3256,16 @@ h3 {
   font-size: 12px;
   line-height: 1.4;
   color: var(--muted);
+}
+/* 最后一行时间：与消息底部同一套 formatMessageTime 口径，等宽数字，贴卡底 */
+.msg-rail-time {
+  margin-top: auto;
+  padding-top: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .chat-composer {
   position: relative;
@@ -3273,6 +3407,24 @@ h3 {
 }
 .prompt-input textarea::placeholder {
   color: var(--faint);
+}
+/* 发送接力期间输入卡本身不消失：外壳、边框和工具栏留在原位，让用户始终看得见输入区。
+   正文和附件在点击发送的同一帧清空，接力层随即接住；输入卡先落成空态，
+   目标消息就不会在飞行途中再被收起的高度推走。 */
+.prompt-input[data-flight] .prompt-editor > textarea,
+.prompt-input[data-flight] .prompt-attachments {
+  opacity: 0;
+  caret-color: transparent;
+}
+.prompt-input[data-flight] {
+  /* 只限制交互，不改边框、底色和阴影；输入卡不能在起跳时“闪没”。 */
+  pointer-events: none;
+}
+/* 发送后附件区随正文一起退场时立即归零：目标消息要按空态输入卡的位置测量，
+   输入区不能拖一段高度过渡，让飞行目标在途中继续上移。 */
+.prompt-input[data-flight] .prompt-attachments,
+.prompt-input[data-flight] .prompt-editor > textarea {
+  transition-duration: 0s;
 }
 .prompt-toolbar {
   display: flex;
@@ -3546,6 +3698,42 @@ h3 {
   background: var(--line-strong);
   cursor: default;
   filter: none;
+}
+
+.prompt-send {
+  position: relative;
+}
+/* 提交：箭头从按钮中向上离开，圆心留下一个发送中的小点；按钮保持实心，直到回执把状态交回。 */
+.prompt-send[data-sending] {
+  background: var(--primary);
+}
+.prompt-send[data-sending] .prompt-send-arrow {
+  animation: prompt-send-arrow 240ms cubic-bezier(0.3, 1, 0.35, 1) forwards;
+}
+.prompt-send[data-sending]::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  margin: -2.5px 0 0 -2.5px;
+  border-radius: 50%;
+  background: var(--on-primary);
+  animation: prompt-send-dot 240ms cubic-bezier(0.3, 1, 0.35, 1) both;
+}
+@keyframes prompt-send-arrow {
+  0% { opacity: 1; transform: translateY(0) scale(1); }
+  55% { opacity: .5; transform: translateY(-4px) scale(.9); }
+  100% { opacity: 0; transform: translateY(-9px) scale(.72); }
+}
+@keyframes prompt-send-dot {
+  0% { opacity: 0; transform: scale(.35); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* 全局会停掉箭头与圆点的关键帧；把箭头直接让位给静态圆点，避免两者叠在一起。 */
+  .prompt-send[data-sending] .prompt-send-arrow { visibility: hidden; }
 }
 
 /* 模型选择器（形态参考 MiMo model-btn）
@@ -4310,7 +4498,12 @@ h3 {
 }
 @container course-region (width < 720px) {
   .task-toolbar { flex-direction: column; align-items: stretch; }
-  .search { width: 100%; }
+  .task-toolbar .ui-filter-rail {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .task-toolbar .ui-filter-rail::-webkit-scrollbar { display: none; }
+  .task-toolbar .ui-search { width: 100%; }
 }
 @media (max-width: 850px) {
   .dash-grid {
@@ -4341,7 +4534,7 @@ h3 {
      只转真正的 spinner 元素或 ::before 圆环，文字容器（如状态标题、下拉空态）
      由伪元素转，容器本身不能整体旋转。 */
   svg[data-motion='essential'],
-  [data-motion='essential']:is(.st-spinner, .pt-progress-svg, .t-library-row-spinner),
+  [data-motion='essential']:is(.st-spinner, .ui-button-spinner, .pt-progress-svg, .t-library-row-spinner),
   [data-motion='essential']::before,
   [data-motion='essential']::after {
     animation: xj-motion-essential 800ms linear infinite !important;
@@ -4613,46 +4806,10 @@ h3 {
   min-width: 0;
   min-height: 0;
 }
-/* 分段控件式工具标签：单窗格 portal 到顶栏，分屏时浮在各窗格左上 */
-.ws-tooltabs {
-  position: relative;
-  display: flex;
-  width: max-content;
-  background: var(--chip-bg);
-  border-radius: 12px;
-  padding: 4px;
-  flex: none;
-}
-.ws-pane > .ws-tooltabs {
-  margin: 8px 12px 0;
-}
-.ws-tabglider {
-  position: absolute;
-  top: 3px;
-  left: 0;
-  height: calc(100% - 6px);
-  background: var(--paper);
-  border-radius: 8px;
-  box-shadow: var(--shadow-control);
-  transition:
-    transform 0.24s cubic-bezier(0.3, 1, 0.35, 1),
-    width 0.24s cubic-bezier(0.3, 1, 0.35, 1);
-}
-.ws-tooltab {
-  position: relative;
-  z-index: 1;
-  padding: 6px 16px;
-  font-size: 13px;
-  color: var(--muted);
-  border-radius: 8px;
-  transition: color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
-}
-.ws-tooltab:hover {
-  color: var(--ink-soft);
-}
-.ws-tooltab.active {
-  color: var(--ink);
-  font-weight: 600;
+/* 工具页签复用 SectionTabs：单窗格升到顶栏，分屏后每个窗格自带标签条。 */
+.ws-pane > .ui-tabs {
+  --ui-tabs-inset-start: 12px;
+  --ui-tabs-inset-end: 12px;
 }
 .ws-toolpane {
   flex: 1;
@@ -5530,12 +5687,11 @@ h3 {
   flex-direction: column;
   padding-left: 60px;
 }
-.ws-tooltab {
+.ws-pane .ui-tab-button[draggable='true'] {
   cursor: grab;
   user-select: none;
-  color: var(--muted);
 }
-.ws-tooltab:active {
+.ws-pane .ui-tab-button[draggable='true']:active {
   cursor: grabbing;
 }
 /* 拖拽中的放置区：四缘分屏 + 中央并入 */
@@ -6611,6 +6767,37 @@ h3 {
   white-space: nowrap;
 }
 
+/* 发送状态占操作行左侧；不改变行高，已发送的勾选会自然弹入。 */
+.turn-send-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: center;
+  padding-inline: 4px 2px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.turn-send-state i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.turn-send-state[data-state='sent'] {
+  color: var(--tint-green-fg);
+}
+.turn-send-state[data-state='sent'] .ui-icon {
+  animation: check-pop 0.24s cubic-bezier(0.3, 1, 0.35, 1);
+}
+.turn-send-state[data-state='unconfirmed'] {
+  color: var(--tint-amber-fg);
+}
+.turn-send-state[data-state='unconfirmed'] i {
+  background: var(--tint-amber-fg);
+}
+
 /* 学生消息的操作条（2026-10-11 定稿，docs/agent-page-design.md 已确认第 24 条）：
    与 agent 侧共用上面那套图标键，只把它推到气泡那一侧。
    气泡自带 12px 下内边距，所以这里比 agent 侧（紧跟正文或卡片）紧一档，不留两段空白。 */
@@ -7305,7 +7492,7 @@ h3 {
 
 /* Verilog 迷你高亮（Markdown.tsx highlightVerilog） */
 .turn-body .md-pre .tok-k {
-  color: var(--tint-blue-mark);
+  color: var(--tok-k);
   font-weight: 500;
 }
 .turn-body .md-pre .tok-c {
@@ -7448,7 +7635,18 @@ h3 {
   margin-bottom: 34px;
 }
 .st-section-head {
+  position: relative;
   margin-bottom: 12px;
+}
+.st-section-status {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
 }
 .st-section-title {
   font-size: 17px;
@@ -7825,8 +8023,14 @@ button.outline.danger {
 .st-secret-reveal[aria-pressed='true']:hover::before { background: var(--accent-soft-hover); }
 .st-secret-reveal:not(:disabled):active::before { background: var(--chip-active); opacity: 1; }
 .st-secret-input .st-secret-reveal:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.st-field-msg {
+  display: block;
+  min-height: 1.5em;
+}
 .st-field-error {
+  display: block;
   font-size: 12px;
+  line-height: 1.5;
   color: var(--danger-deep);
 }
 .st-field.invalid .st-input {
@@ -8460,6 +8664,7 @@ button.outline.danger {
   flex: 1 1 auto;
   padding: var(--st-dialog-fade) var(--st-dialog-inset);
   overflow-y: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   scroll-padding-block: var(--st-dialog-fade);
   scrollbar-width: thin;
@@ -9216,18 +9421,6 @@ button.st-check.checked:hover {
   padding: 48px 20px;
   color: var(--muted);
   font-size: 13.5px;
-}
-.ws-tooltab .ws-tabx {
-  margin-left: 5px;
-  color: var(--faint);
-  font-size: 12px;
-  line-height: 1;
-  padding: 1px 2px;
-  border-radius: 4px;
-}
-.ws-tooltab .ws-tabx:hover {
-  color: var(--ink);
-  background: var(--hover-bg);
 }
 /* 胶囊收纳的生成卡行：静态快照封面 + 「已暂停」 */
 .ws-popstash .ws-gcover {
@@ -10214,6 +10407,21 @@ button.st-check.checked:hover {
   color: var(--ink);
   font-weight: 500;
 }
+.cw-filetab-name {
+  display: inline-grid;
+  white-space: nowrap;
+}
+.cw-filetab-name > span,
+.cw-filetab-name::after {
+  grid-area: 1 / 1;
+}
+.cw-filetab-name::after {
+  content: attr(data-label);
+  height: 0;
+  visibility: hidden;
+  overflow: hidden;
+  font-weight: 500;
+}
 .cw-filetab-dir {
   font-size: 12px;
   color: var(--faint);
@@ -10909,8 +11117,9 @@ button.st-check.checked:hover {
 .turn-body.astryx-prose .md-tablecard { border-radius: 12px; }
 .turn-body.astryx-prose .md-table th, .turn-body.astryx-prose .md-table td { padding: 10px 16px; min-width: 90px; }
 .turn-body.astryx-prose .md-table tbody tr:hover { background: var(--hover-bg); }
-.turn-body .ast-token-keyword, .turn-body .ast-token-boolean { color: var(--tok-k); }
+.turn-body .ast-token-keyword, .turn-body .ast-token-boolean { color: var(--tok-k); font-weight: 500; }
 .turn-body .ast-token-string { color: var(--tok-s); }
-.turn-body .ast-token-comment { color: var(--muted); }
+.turn-body .ast-token-comment { color: var(--tok-c); }
 .turn-body .ast-token-number { color: var(--tok-n); }
 .turn-body .ast-token-function { color: var(--tok-f); }
+.turn-body .ast-token-type { color: var(--tok-t); }

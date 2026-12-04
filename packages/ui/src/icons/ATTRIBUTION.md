@@ -60,7 +60,7 @@
 
 `upload-minimalistic` 为资料库上传入口补绘的 Solar 衍生图形：保留 `download-minimalistic` 的底部托盘轮廓与 24px 画布、1.5px 线宽，箭头翻转为向上，与下载导出形成方向配对；按 CC BY 4.0 标注。
 
-## 文件图标系统（2026-12-02）
+`inbox` 为 2026-12-03 收件箱一级入口新增的项目自绘图形：方盒轮廓内收出一道托盘折线，沿用 24px 画布与 1.5px 圆头描边；选中态 `inbox-bold` 用同一轮廓加粗到 2.2px。此处不做实心填充是一次有意的例外：收件箱靠「盒体 + 托盘线」识别，全填充在 20px 下会糊成一块、内置的白色托盘缝又读成电池或卡片，加粗描边才能同时保住图形特征与选中重量。归属与许可同本节其他项目图形。## 文件图标系统（2026-12-02）
 
 - `file-text`、`file-pdf`、`file-word`、`file-slides`、`file-sheet`、`file-image`、`file-video`、`file-audio`、`file-archive`、`file-markdown`、`file-code`、`file-html`、`file-unknown`、`file-multi`、`material-text` 沿用 Solar `file-text-bold-duotone` 的 24px 页壳轮廓（圆角 7.0、折角 6.5），内部类型标志为学习空间项目自绘。按 CC BY 4.0 继续标注，作者记为 480 Design / 学习空间项目。
 - `link` 为项目自绘的三段圆角链环；`library` 继续沿用 Kubai `library`，图形路径未改。

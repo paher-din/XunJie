@@ -291,7 +291,7 @@ test('已有课程的介绍也保留教师端读取的任务内容与条目', as
     await expect(intro, '领取前应展示教师端可读的原任务内容').toContainText(legacySummary)
     await intro.getByRole('button', { name: '开始任务' }).click()
     const details = student.getByRole('complementary', { name: '目标与要求' })
-    await expect(details.locator('.course-content-section > h3')).toHaveText(['任务内容', '任务要求', '学习清单'])
+    await expect(details.getByRole('heading', { level: 3 })).toHaveText(['任务内容', '任务要求', '学习清单'])
     await expect(details.getByRole('checkbox', { name: legacyObjective })).toBeVisible()
     await expect(details, '领取后也应能读到旧版本的任务内容').toContainText(legacySummary)
     await student.reload()

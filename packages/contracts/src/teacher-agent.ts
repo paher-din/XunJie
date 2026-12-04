@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pluginReferencesSchema } from './agent-plugins.js';
 import { teachingSkillReferenceSchema, teachingSkillReferencesSchema, type TeachingSkillReference } from './agent-skills.js';
 import { modelMessageImagesSchema } from './model-connections.js';
 import { answerLevel, teachingHelpPolicySchema } from './course-help.js';
@@ -35,6 +36,7 @@ export function teacherSkillSelections(context: Pick<TeacherChatInputContext, 't
 }
 
 export const teacherCourseChatInputContextSchema = teacherChatInputContextSchema.extend({
+  pluginRefs: pluginReferencesSchema.optional(),
   teacherTarget: teacherTargetSchema.optional(),
   materials: z.array(teacherAttachmentSchema).max(64).optional(),
   attachmentNames: sessionMessageAttachmentNamesSchema.optional(),

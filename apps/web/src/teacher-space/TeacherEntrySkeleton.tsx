@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { ShellFrame } from '@xunjie/ui/foundation'
 import './teacher-entry-skeleton.css'
 
-export type TeacherEntryView = 'overview' | 'workbench'
+export type TeacherEntryView = 'overview' | 'inbox' | 'workbench'
 export interface TeacherEntryRoute {
   view: TeacherEntryView
   courseId: string | null
@@ -13,8 +13,9 @@ const overviewRoute: TeacherEntryRoute = { view: 'overview', courseId: null }
 /** Read the route before the teacher chunk arrives, so the first painted shell matches the tab. */
 export function readTeacherEntryRoute(search?: string): TeacherEntryRoute {
   const params = new URLSearchParams(search ?? (typeof location === 'undefined' ? '' : location.search))
+  const view = params.get('teacher')
   return {
-    view: params.get('teacher') === 'workbench' || params.has('course') ? 'workbench' : 'overview',
+    view: params.has('course') ? 'workbench' : view === 'workbench' || view === 'inbox' ? view : 'overview',
     courseId: params.get('course'),
   }
 }
@@ -32,6 +33,7 @@ export function TeacherEntrySkeleton({ label = '正在打开教学空间', brand
       <ShellFrame className="product-shell teacher-entry-shell" collapsed={false} immersive={false} brandRole={brandRole}
         navigation={<nav className="side-nav teacher-entry-nav">
           <div className={'teacher-entry-nav-item' + (route.view === 'overview' ? ' is-active' : '')}><span className="teacher-entry-nav-icon" /><span className="teacher-entry-line" style={{ width: 58 }} /></div>
+          <div className={'teacher-entry-nav-item' + (route.view === 'inbox' ? ' is-active' : '')}><span className="teacher-entry-nav-icon" /><span className="teacher-entry-line" style={{ width: 46 }} /></div>
           <div className={'teacher-entry-nav-item' + (route.view === 'workbench' ? ' is-active' : '')}><span className="teacher-entry-nav-icon" /><span className="teacher-entry-line" style={{ width: 42 }} /></div>
         </nav>}
         bottom={<div className="side-bottom teacher-entry-bottom">
@@ -55,8 +57,35 @@ export function LearningEntrySkeleton({ content }: { content?: ReactNode } = {})
 /** 只给区域轮廓和文本行形状；状态语义由外层负责。 */
 export function TeacherContentSkeleton({ route = overviewRoute }: { route?: TeacherEntryRoute }) {
   if (route.courseId) return <CourseContentSkeleton />
+  if (route.view === 'inbox') return <InboxContentSkeleton />
   if (route.view === 'workbench') return <WorkbenchContentSkeleton />
   return <OverviewContentSkeleton />
+}
+
+/** 收件箱同样先给两栏形状：左边留着详情，右边是清单行。 */
+function InboxContentSkeleton() {
+  return <div className="content content--inbox-workspace" aria-hidden="true">
+    <div className="inbox-workspace">
+      <section className="inbox-detail" />
+      <aside className="inbox-rail">
+        <div className="inbox-rail-head">
+          <span className="teacher-entry-line teacher-entry-line-title" style={{ width: 46 }} />
+          <span className="teacher-entry-line" style={{ width: 72 }} />
+        </div>
+        <div className="inbox-list">
+          {[0, 1, 2, 3, 4].map(row => <div className="inbox-row" key={row}>
+            <span className="inbox-row-top">
+              <span className="teacher-entry-line" style={{ width: row % 2 ? 132 : 164 }} />
+              <span className="teacher-entry-line" style={{ width: 28 }} />
+            </span>
+            <span className="inbox-row-meta">
+              <span className="teacher-entry-line teacher-entry-line-faint" style={{ width: 188 - row * 14 }} />
+            </span>
+          </div>)}
+        </div>
+      </aside>
+    </div>
+  </div>
 }
 
 function WorkbenchContentSkeleton() {

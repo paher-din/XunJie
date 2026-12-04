@@ -10,6 +10,8 @@ export interface ShellNavItem {
   label: string
   icon: IconName
   activeIcon?: IconName
+  /** Unread count; a count badge in the open sidebar and a dot on the rail. */
+  badge?: number
 }
 export interface ProductShellProps {
   children: ReactNode
@@ -18,6 +20,8 @@ export interface ProductShellProps {
   /** Space description under the account name; the teacher surface names its own space. */
   accountSubtitle?: string
   onHome: () => void
+  onInbox?: () => void
+  inboxUnread?: number
   onAgent: () => void
   onAgentIntent?: () => void
   onSettings: () => void
@@ -26,7 +30,7 @@ export interface ProductShellProps {
   /** Opens the shared school-connection confirmation dialog. */
   onUnbindSchool?: () => void
   onLogout?: () => void
-  active?: 'home' | 'agent' | 'settings'
+  active?: 'home' | 'inbox' | 'agent' | 'settings'
   avatar?: string | null
   agentHistory?: (close: () => void, visible: boolean) => ReactNode
   archivedCount?: number
@@ -130,7 +134,7 @@ function ProductAccount({ name, subtitle, avatar, visible, rail, onProfile, onSe
 }
 
 /** Product presentation consumes real data and callbacks; it owns no business services or routing. */
-export function ProductShell({ children, immersive, accountName, accountSubtitle = '学习空间', avatar, onHome, onAgent, onSettings, onProfile, onUnbindSchool, onLogout, active,
+export function ProductShell({ children, immersive, accountName, accountSubtitle = '学习空间', avatar, onHome, onInbox, inboxUnread = 0, onAgent, onSettings, onProfile, onUnbindSchool, onLogout, active,
   agentHistory, archivedCount = 0, archiveOpen = false, onArchiveOpenChange, onAgentIntent, brandRole,
   navItems, onNavItem, activeNavItem }: ProductShellProps) {
   const { collapsed, toggle, setCollapsed } = useShellNavigation()
@@ -173,8 +177,11 @@ export function ProductShell({ children, immersive, accountName, accountSubtitle
         aria-current={activeNavItem === item.id ? 'page' : undefined} onClick={() => onNavItem?.(item.id)}>
         <span className="navicon"><Icon name={activeNavItem === item.id ? item.activeIcon ?? item.icon : item.icon} size={20}
           variant={activeNavItem === item.id ? 'bold' : 'linear'} /></span>{item.label}
+        {!!item.badge && <span className="nav-badge" aria-label={`${item.badge} 条未读`}>{item.badge > 99 ? '99+' : item.badge}</span>}
       </button>)}
-    </nav> : <SidebarNavigation onHome={active === 'home'} onAgent={active === 'agent'} history={agentHistory?.(() => {}, !collapsed && !immersive && active === 'agent')} openHome={onHome} openAgent={onAgent} prepareAgent={onAgentIntent} />}
+    </nav> : <SidebarNavigation onHome={active === 'home'} onInbox={active === 'inbox'} onAgent={active === 'agent'}
+      inboxUnread={inboxUnread} history={agentHistory?.(() => {}, !collapsed && !immersive && active === 'agent')}
+      openHome={onHome} openInbox={onInbox} openAgent={onAgent} prepareAgent={onAgentIntent} />}
     bottom={<div className="side-bottom">
       <ProductAccount name={accountName} subtitle={accountSubtitle} avatar={avatar} visible={!collapsed && !immersive} onProfile={onProfile} onSettings={onSettings} onUnbindSchool={onUnbindSchool} onLogout={onLogout} />
       <button type="button" className={'side-icon' + (active === 'settings' ? ' active' : '')} data-tip="设置与帮助" aria-label="设置与帮助" onClick={onSettings}><Icon name="settings" size={16} /></button>
@@ -187,12 +194,15 @@ export function ProductShell({ children, immersive, accountName, accountSubtitle
           title={item.label} aria-label={item.label} onClick={() => onNavItem?.(item.id)}>
           <Icon name={activeNavItem === item.id ? item.activeIcon ?? item.icon : item.icon} size={20}
             variant={activeNavItem === item.id ? 'bold' : 'linear'} />
+          {!!item.badge && <span className="rail-dot" aria-label={`${item.badge} 条未读`} />}
         </button>)}
       </nav> : <nav aria-label="主导航">
-        <SidebarRailNavigation onHome={active === 'home'} onAgent={active === 'agent'} panel={railPanel}
+        <SidebarRailNavigation onHome={active === 'home'} onInbox={active === 'inbox'} onAgent={active === 'agent'}
+          inboxUnread={inboxUnread} panel={railPanel}
           prepareAgent={onAgentIntent}
           archivedCount={archivedCount} archiveOpen={archiveOpen} showEmptyArchive
           openHome={() => { setRailPanel(null); onHome() }}
+          openInbox={onInbox ? () => { setRailPanel(null); onInbox() } : undefined}
           openAgent={anchor => {
             if (active !== 'agent') { setRailPanel(null); onAgent(); return }
             if (railPanel) closeRailPanel()

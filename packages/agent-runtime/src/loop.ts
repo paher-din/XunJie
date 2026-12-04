@@ -100,6 +100,10 @@ async function runTurnLoop(deps: LoopDependencies, turnId: string): Promise<void
     let hadTools: boolean;
     try { hadTools = await runStep(deps, turn, opened.step, opened.inputs, opened.notifications); }
     catch (error) {
+      // A failed Step must also surrender any model ticket it still owns. Without
+      // this, a Turn that dies while waiting in admission leaves an accepted
+      // attempt in the queue and that Session's next message inherits the block.
+      await cancelOpenAttempts(deps, store, turn, opened.step.stepId).catch(() => {});
       // A Turn deadline is a real failure; a student Stop already closed the Turn.
       if (deps.deadlineReached(turnId)) { await store.finishTurn(turnId, 'failed', 'deadline-exceeded'); return; }
       if (error instanceof AgentError && error.code === 'cancelled') return;
@@ -115,6 +119,17 @@ async function runTurnLoop(deps: LoopDependencies, turnId: string): Promise<void
     force = true; // new input arrived during the natural-end check
   }
 }
+/** A Turn that can no longer execute must release model attempts it never settled. */
+async function cancelOpenAttempts(deps: LoopDependencies, store: AgentStore, turn: AgentTurn, stepId: string): Promise<void> {
+  // Only Attempts still pending are unsettled; a model failure/interrupt already
+  // cancelled its own upstream and settled the row, so cancelling again is a duplicate.
+  const attempts = (await store.attemptsOf(stepId)).filter(attempt => attempt.state === 'pending');
+  if (!attempts.length) return;
+  const session = await store.session(turn.sessionId);
+  // Pending rows are the ones whose model owner may still hold an accepted
+  // admission after this Step recorded its own failure.
+  await Promise.all(attempts.map(attempt => deps.model.cancel(session.identity, attempt.attemptId).catch(() => {})));
+}
 async function turnSession(store: AgentStore, turnId: string): Promise<string> {
   const { rows } = await store.storage.read('SELECT session_id FROM agent_turns WHERE turn_id=$1', [turnId]);
   return String(rows[0]!.session_id);
@@ -129,6 +144,7 @@ async function runStep(deps: LoopDependencies, turn: AgentTurn, step: AgentStep,
   // reuse the last validated action while new action-bearing inputs update it.
   const workspaceInputs = await store.workspaceInputs(sessionId);
   const origin = await store.turnOriginInput(turn.turnId);
+  const resumed = !origin && turn.trigger === 'continue' ? await store.turnResumedInput(sessionId, turn.turnId) : null;
   const originInputId = origin?.inputId ?? null;
   const visibleAnswerInputIds = (Array.isArray(persisted.answerInbox) ? persisted.answerInbox as Facts[] : [])
     .map(item => item.inputId).filter((id): id is string => typeof id === 'string');
@@ -137,7 +153,9 @@ async function runStep(deps: LoopDependencies, turn: AgentTurn, step: AgentStep,
     inputs: inputs.map(input => ({ inputId: input.inputId, requestId: input.input.requestId,
       text: input.input.text, context: input.input.context as Facts })),
     ...(origin ? { originInput: { inputId: origin.inputId, requestId: origin.input.requestId,
-      text: origin.input.text, context: origin.input.context as Facts } } : {}),
+      text: origin.input.text, context: origin.input.context as Facts,
+      ...(origin.hostContext ? { hostContext: origin.hostContext } : {}) } } : {}),
+    ...(resumed ? { resumedInput: { inputId: resumed.inputId, context: resumed.input.context, hostContext: resumed.hostContext } } : {}),
     sessionState: { ...persisted, workspaceInputs: asJson(workspaceInputs) } };
   const { budget, usage, counts } = await store.budgetOf(turn.turnId);
   let plan = await buildContext({ store, gateway: deps.gateway, scenario, taskFacts: deps.taskFacts, budget, spent: usage, signal }, scenarioInput, { inputs, notifications });

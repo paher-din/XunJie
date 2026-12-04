@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import type { Course } from '@xunjie/contracts/courses'
-import { DASHBOARD_WIDGETS, DashboardSection, defaultDashboardLayout, type DashboardLayout } from '@xunjie/ui/dashboard'
+import { DASHBOARD_WIDGETS, DashboardSection, defaultDashboardLayout, type DashboardData, type DashboardLayout, type DashboardTask } from '@xunjie/ui/dashboard'
 import { demoDashboard, demoTasks } from '../bridge/mockData'
-import { ContinueTaskCard, CourseBreadcrumb, CourseTiles, HomeCourseRegion, HomeIntro, HomeSectionHeading, HomeStatus } from '@xunjie/ui/home'
+import { ContinueTaskCard, CourseBreadcrumb, CourseTiles, CourseTilesSkeleton, HomeCourseRegion, HomeIntro, HomeSectionHeading, HomeStatus, type TaskCardOrigin } from '@xunjie/ui/home'
 import { EmptyState } from '@xunjie/ui/empty'
 import { Icon } from '@xunjie/ui/icons'
 import { useHomeCourseNavigation } from '../lib/homeCourseNavigation'
@@ -33,7 +33,8 @@ export interface ProductHomeProps {
   onActivityIntent?: () => void
   onActivityStatus?: (activity: LearningActivity, sourceKey: string) => Promise<void>
   onOpenCourse: (id: string | null) => void
-  onOpenTask: (selection: CourseTaskSelection) => void
+  onOpenTask: (selection: CourseTaskSelection, origin?: TaskCardOrigin) => void
+  onOpenTaskIntent?: (selection: CourseTaskSelection) => void
   onStartConversation: () => void
   onRefresh: () => void
   /** A failed read; null data without an error is still loading. */
@@ -43,6 +44,12 @@ export interface ProductHomeProps {
   onConnectSchool?: () => void
   /** 开发与演示环境使用演示统计；正式构建保持空态，避免展示虚构学习事实。 */
   demoStatistics?: boolean
+  /** A host-provided snapshot for previews and onboarding. It carries no demo badge. */
+  dashboardData?: Partial<DashboardData>
+  dashboardTasks?: DashboardTask[] | null
+  dashboardLayout?: DashboardLayout
+  dashboardPeriodLabel?: string
+  dashboardPeriodTitle?: string
 }
 
 function activityTitle(activity: LearningActivity) {
@@ -62,12 +69,13 @@ function readLayout(key: string): DashboardLayout {
 
 export function ProductHome({ projectTitles = {}, accountName, personalActivities: personalData, schoolActivities: schoolData, courses, selectedCourseId = null,
   personalKey, schoolKey, initialCategory = schoolKey ? 'school' : 'personal', dashboardKey, includeLayoutTemplates,
-  busy, onOpenActivity, onActivityIntent, onActivityStatus, onOpenCourse, onOpenTask, onStartConversation, onRefresh,
-  personalError, courseError, courseSnapshotAt, onConnectSchool, notifications, schoolNotices, demoStatistics = false }: ProductHomeProps) {
+  busy, onOpenActivity, onActivityIntent, onActivityStatus, onOpenCourse, onOpenTask, onOpenTaskIntent, onStartConversation, onRefresh,
+  personalError, courseError, courseSnapshotAt, onConnectSchool, notifications, schoolNotices, demoStatistics = false,
+  dashboardData, dashboardTasks, dashboardLayout, dashboardPeriodLabel, dashboardPeriodTitle }: ProductHomeProps) {
   const [categoryFilter, setCategory] = useState(initialCategory)
   const category = selectedCourseId ? 'school' : categoryFilter
-  const [layout, setLayout] = useState(() => readLayout(dashboardKey))
-  useEffect(() => setLayout(readLayout(dashboardKey)), [dashboardKey])
+  const [layout, setLayout] = useState(() => dashboardLayout ?? readLayout(dashboardKey))
+  useEffect(() => setLayout(dashboardLayout ?? readLayout(dashboardKey)), [dashboardKey, dashboardLayout])
   const changeLayout = (next: DashboardLayout) => {
     setLayout(next)
     try { localStorage.setItem(dashboardKey, JSON.stringify(next)) } catch { /* Keep this view usable when storage is unavailable. */ }
@@ -97,10 +105,11 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
 
   return <div className="content home-page product-home">
     <HomeIntro title={<>{greeting}，{accountName}</>} date={<span className="product-home-date">{notifications}<span>{now.getMonth() + 1} 月 {now.getDate()} 日</span></span>} />
-    <DashboardSection data={demoStatistics ? demoDashboard : {}} tasks={demoStatistics ? demoTasks : null}
+    <DashboardSection data={dashboardData ?? (demoStatistics ? demoDashboard : {})}
+      tasks={dashboardTasks !== undefined ? dashboardTasks : demoStatistics ? demoTasks : null}
       taskCount={demoStatistics ? assignedTaskCount : undefined} now={now} layout={layout} onLayoutChange={changeLayout} includeLayoutTemplates={includeLayoutTemplates}
-      periodLabel={demoStatistics ? '演示统计' : '学习概览'}
-      periodTitle={demoStatistics ? '完成率、学习时长等为演示数据，课程和任务入口来自真实服务' : undefined}
+      periodLabel={dashboardPeriodLabel ?? (demoStatistics ? '演示统计' : '学习概览')}
+      periodTitle={dashboardPeriodTitle ?? (demoStatistics ? '完成率、学习时长等为演示数据，课程和任务入口来自真实服务' : undefined)}
       taskCountLabel={demoStatistics && assignedTaskCount !== undefined ? `真实分配 ${assignedTaskCount} 个任务` : undefined}
       editHint={demoStatistics ? '编辑模式：点卡片右上角 ✕ 移出看板；下方托盘可添加其他组件。排布会自动记住。' : '添加或移出看板组件；暂无统计的数据会显示空态。'}
       continueSlot={recent ? <ContinueTaskCard tag="继续学习" title={(projectTitles[recent.activityId] || activityTitle(recent))}
@@ -114,8 +123,7 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
               actions={<button type="button" className="outline" disabled={busy} onClick={onStartConversation}>开始对话</button>} />}
         </div>} />
     <HomeCourseRegion selected={!!selectedCourseId} regionRef={navigation.regionRef}>
-      <HomeSectionHeading title={selectedCourseId ? '课程与任务' : '我的课程'} count={error ? '' : count} headingRef={navigation.headingRef}
-        refresh={selectedCourseId ? undefined : { disabled: busy, onRefresh }} />
+      <HomeSectionHeading title={selectedCourseId ? '课程与任务' : '我的课程'} count={error ? '' : count} headingRef={navigation.headingRef} />
       {courseSnapshotAt && <p className="product-home-course-snapshot">
         本机资料 · 上次同步 {new Date(courseSnapshotAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
       </p>}
@@ -130,9 +138,9 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
           title={category === 'school' ? '学校课程没有加载出来' : '个人学习记录没有加载出来'}
           description={category === 'school' ? '读取课程目录时出错了；重试会再读一次。' : '读取个人学习记录时出错了；重试会再读一次。'}
           actions={<button type="button" className="outline" disabled={busy} onClick={onRefresh}>重试</button>} />
-        : category === 'school' ? courses === null ? <HomeStatus kind="loading" message="学校课程" />
+        : category === 'school' ? courses === null ? <CourseTilesSkeleton label="正在读取学校课程" />
           : selectedCourseId ? selectedCourse ? <Suspense fallback={<HomeStatus kind="loading" message="课程任务" />}><SchoolCourseTasks key={selectedCourse.courseId} course={selectedCourse} activities={schoolActivities}
-              busy={busy} onOpen={onOpenTask} notices={schoolNotices}
+              busy={busy} onOpen={onOpenTask} onOpenTaskIntent={onOpenTaskIntent} notices={schoolNotices}
               onOpenActivity={id => onOpenActivity(id, sourceKey, selectedCourse.courseId)}
               onStatus={onActivityStatus && (activity => onActivityStatus(activity, sourceKey))} /></Suspense> : <EmptyState art="locked" headingLevel={3}
               title="这门课程打不开" description="这门课不在你的课程列表里，可能已被撤下或收回资格。"
@@ -144,7 +152,7 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
               titleOf={id => coursesById.get(id)!.course.name}
               summaryOf={id => `${coursesById.get(id)!.course.tasks.length} 个任务`}
               onOpen={navigation.setCourse} />
-          : personalActivities === null ? <HomeStatus kind="loading" message="学习活动" />
+          : personalActivities === null ? <CourseTilesSkeleton label="正在读取个人学习" />
             : personalActivities.length === 0 ? <EmptyState headingLevel={3} icon={<Icon name="chat-round-dots" size={24} />}
               title="还没有个人学习活动" description="个人学习不依附课程；在对话里建好学习项目后会收在这里。"
               actions={<button type="button" className="outline" disabled={busy} onClick={onStartConversation}>开始对话</button>} />

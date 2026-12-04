@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { SelectField } from '@xunjie/ui/foundation'
+import { Button, SelectField } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
-import { SettingsStatus } from '@xunjie/ui/settings'
+import { SettingsLoading, SettingsStatus } from '@xunjie/ui/settings'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { teachingInteractionSettingsSchema, type TeachingInteractionSettings } from '@xunjie/contracts/teaching-agent'
 import type { ActionInput } from '@xunjie/contracts/action-intents'
@@ -113,27 +113,24 @@ export function AgentInteractionSettings({ controller }: { controller: AgentInte
     setPendingMode(mode)
     try { await controller.save(mode) } finally { setPendingMode(null) }
   }
-  return <Section title="运行中发送方式">
+  return <Section title="运行中发送方式" status={controller.settings && (controller.loading || controller.busy) && !pendingMode
+    ? <SettingsLoading label={controller.loading ? '正在重新读取发送方式' : '正在确认上次设置'} /> : undefined}>
     <div className="agent-interaction-settings">
-      {!controller.writable && <SettingsStatus tone="neutral" title="当前学习空间为只读" />}
+      {!controller.writable && <SettingsStatus tone="neutral" title="当前学习空间为只读" reveal />}
       {!controller.settings && !controller.error && <DelayedSkeleton label="正在读取发送方式"><SettingsSkeleton variant="interaction" label="正在读取发送方式" /></DelayedSkeleton>}
-      {!controller.settings && controller.error && <SettingsStatus tone="error" title="发送方式暂时无法读取"
-        description={controller.error} action={<button type="button" className="outline" disabled={controller.loading}
-          aria-busy={controller.loading || undefined} onClick={() => void controller.reload()}>
-          {controller.loading ? '正在重新读取…' : '重新读取'}
-        </button>} />}
+      {!controller.settings && controller.error && <SettingsStatus tone="error" title="发送方式暂时无法读取" reveal
+        description={controller.error} action={<Button type="button" variant="outline" busy={controller.loading}
+          disabled={controller.loading} onClick={() => void controller.reload()}>重新读取</Button>} />}
       {controller.settings && <>
-        {controller.loading && !pendingMode && <SettingsStatus tone="loading" title="正在重新读取发送方式" />}
         <RadioCard<Mode> ariaLabel="忙碌时发送的默认方式" value={pendingMode ?? controller.settings.busyInputMode}
           onChange={mode => void selectMode(mode)} options={[
             { value: 'steering', title: '引导当前任务', desc: '在下一步开始前纳入补充；已经开始的操作不会被撤回。', disabled: !!pendingMode || controller.busy || !controller.writable },
             { value: 'queue', title: '排队处理', desc: '等这一轮正常结束后，再按发送顺序处理。', disabled: !!pendingMode || controller.busy || !controller.writable },
           ]} />
-        {controller.busy && !pendingMode && <SettingsStatus tone="loading" title="正在确认上次设置" />}
-        {controller.error && <SettingsStatus tone="error" title="发送方式尚未保存"
-          description={controller.error} action={<button type="button" className="outline"
-            disabled={controller.loading || controller.busy} aria-busy={controller.loading || undefined}
-            onClick={() => void controller.reload()}>{controller.loading ? '正在重新读取…' : '重新读取'}</button>} />}
+        {controller.error && <SettingsStatus tone="error" title="发送方式尚未保存" reveal
+          description={controller.error} action={<Button type="button" variant="outline"
+            busy={controller.loading} disabled={controller.loading || controller.busy}
+            onClick={() => void controller.reload()}>重新读取</Button>} />}
       </>}
     </div>
   </Section>

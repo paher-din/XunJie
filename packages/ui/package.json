@@ -23,6 +23,8 @@
     "./brand/useSproutAnimation": "./src/brand/useSproutAnimation.ts",
     "./home": "./src/home/index.ts",
     "./chat": "./src/chat/index.ts",
+    "./chat/code-language": "./src/chat/code-language.ts",
+    "./chat/verilog": "./src/chat/verilog.ts",
     "./chat/markdown": "./src/chat/Markdown.tsx",
     "./dashboard": "./src/dashboard/index.ts",
     "./settings": "./src/settings/index.ts",

@@ -106,6 +106,7 @@ export async function createNativeChannelClients(options: {
     return result;
   }
   return {
+    activeWork: () => [...workers.values()].some(worker => worker.activeWork()),
     pause: () => serialize(pause),
     resume: () => serialize(async () => {
       if (active || closed) return;
