@@ -165,11 +165,11 @@ async function runStep(deps: LoopDependencies, turn: AgentTurn, step: AgentStep,
       systemDigest: canonicalDigest(plan.system), historyDigest: historyDigest(plan.history),
       historySources: asJson(plan.history.flatMap(entry => entry.sources ?? [])),
       segmentEpoch: plan.segmentEpoch, compacted: plan.compacted,
-      toolNames: [...plan.tools.map(tool => tool.definition.name), 'cite_source'],
+      toolNames: plan.toolDefinitions.map(tool => tool.name),
     });
     return model.generate({
       identity: session.identity, sessionId, turnId: turn.turnId, stepId: step.stepId,
-      system: plan.system, tools: [...plan.tools, createCitationTool(plan.materials)].map(tool => tool.definition), history: plan.history,
+      system: plan.system, tools: plan.toolDefinitions, history: plan.history,
       text: plan.text, rebuildText: plan.rebuildText, images: plan.images, toolResults: [], budget, spent: usage, signal,
       ...(scenario.messageImages ? { messageImages: {
         resolve: route => inputs.length ? scenario.messageImages!(scenarioInput, inputs.map(item => item.input.context), route) : Promise.resolve(undefined),
@@ -283,8 +283,7 @@ async function runStep(deps: LoopDependencies, turn: AgentTurn, step: AgentStep,
     }
   }
   const dispatchedMaterials = response.rebuilt ? plan.rebuildMaterials : plan.materials;
-  const plannedCitation = createCitationTool(dispatchedMaterials);
-  const plannedTools = [...plan.tools, plannedCitation];
+  const plannedTools = plan.toolDefinitions.length ? [...plan.tools, createCitationTool(dispatchedMaterials)] : [];
   const readbackScope = stepReadbackScope(plannedTools.map(tool => tool.definition), plan.ruleVersions);
   const registry = createToolRegistry(plannedTools);
   const historySources = materialsAsHistorySources(dispatchedMaterials);

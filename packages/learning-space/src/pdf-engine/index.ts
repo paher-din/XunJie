@@ -10,7 +10,7 @@ export type { Inspection, PdfPage, Region } from './protocol.js';
 let pending = 0;
 let tail: Promise<void> = Promise.resolve();
 type Failure = { state: 'limit' | 'timeout' | 'failed'; detail: string };
-async function execute(bytes: Uint8Array, request: { mode: string; pages?: number[]; region?: Region | null; page?: number; imagePath?: string }, signal?: AbortSignal): Promise<unknown | Failure> {
+async function execute(bytes: Uint8Array, request: { mode: string; pages?: number[]; region?: Region | null; page?: number; imagePath?: string; forceOcr?: boolean }, signal?: AbortSignal): Promise<unknown | Failure> {
   if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) return { state: 'failed', detail: 'PDF input is empty.' };
   if (bytes.byteLength > LIMITS.bytes) return { state: 'limit', detail: 'PDF exceeds 20 MiB.' };
   if (pending >= 3) return { state: 'limit', detail: 'PDF queue is full (one active, two waiting).' };
@@ -97,10 +97,10 @@ export async function inspectIndexPdf(bytes: Uint8Array, signal: AbortSignal): P
   if (pending) return { state: 'busy' };
   return await execute(bytes, { mode: 'inspect' }, signal) as Inspection;
 }
-export async function extractIndexPage(bytes: Uint8Array, page: number, signal: AbortSignal, imagePath?: string): Promise<IndexPage> {
+export async function extractIndexPage(bytes: Uint8Array, page: number, signal: AbortSignal, imagePath?: string, forceOcr = false): Promise<IndexPage> {
   if (!Number.isSafeInteger(page) || page < 1 || page > LIMITS.pages) throw new RangeError('Invalid PDF index page.');
   if (pending) return { state: 'busy' };
-  return await execute(bytes, { mode: 'index', page, ...(imagePath ? { imagePath } : {}) }, signal) as IndexPage;
+  return await execute(bytes, { mode: 'index', page, ...(imagePath ? { imagePath } : {}), forceOcr }, signal) as IndexPage;
 }
 
 export async function inspectPdf(bytes: Uint8Array): Promise<Inspection> {

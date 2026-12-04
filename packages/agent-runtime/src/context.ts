@@ -1,6 +1,6 @@
 import { StorageError } from '@xunjie/storage';
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
-import { modelCompactionBudget, modelLearningInputSchema, modelSegmentInputSchema, type ModelImageRef } from '@xunjie/contracts/model-connections';
+import { modelCompactionBudget, modelLearningInputSchema, modelSegmentInputSchema, type ModelImageRef, type ModelTool } from '@xunjie/contracts/model-connections';
 import type { LearningModelPort } from '@xunjie/model-gateway/service';
 import type { AgentNotification, AgentToolCall, AgentTurnBudget } from '@xunjie/contracts/agent-runtime';
 import type { AgentStore } from './store.js';
@@ -30,7 +30,7 @@ export const MATERIAL_INLINE_MAX_CHARS = 400_000;
 export const MATERIAL_PRESSURE_MAX_CHARS = 100_000;
 
 export interface ContextPlan {
-  system: string; tools: Awaited<ReturnType<AgentScenario['tools']>>;
+  system: string; tools: Awaited<ReturnType<AgentScenario['tools']>>; toolDefinitions: ModelTool[];
   history: HistoryEntry[]; text: string; images: ModelImageRef[];
   rebuildText: string; rebuildMaterials: ContextMaterial[];
   inputIds: string[]; notificationIds: string[];
@@ -56,9 +56,11 @@ function renderFact(item: { taskId: string; taskVersion: string; name?: string; 
 /** Assemble the model-visible context: fixed system, current inputs, paired history, selected notifications/task facts. */
 export async function buildContext(options: BuildContextOptions, input: ScenarioInput, adopted: { inputs: { inputId: string; input: { text: string } }[]; notifications: AgentNotification[] }): Promise<ContextPlan> {
   const { store, scenario } = options;
-  const prepared = await scenario.context(input);
-  const tools = await scenario.tools(input);
   const runtime = await store.turnRuntime(input.turnId);
+  const textOnly = runtime?.model.connection.capabilities?.tools === 'unsupported';
+  const prepared = await scenario.context(textOnly ? { ...input, textOnlyModel: true } : input);
+  const tools = textOnly ? [] : await scenario.tools(input);
+  const toolDefinitions = textOnly ? [] : [...tools.map(tool => tool.definition), citationToolDefinition];
   const versions = prepared.ruleVersions?.length ? prepared.ruleVersions
     : [{ kind: 'scene' as const, id: scenario.id, version: scenario.version }];
   const rules = runtime?.rules ?? (runtime ? await store.saveTurnRules(input.turnId, { formatVersion: 1, system: prepared.system,
@@ -164,7 +166,7 @@ export async function buildContext(options: BuildContextOptions, input: Scenario
   const inlineRendered = renderMaterials(allMaterials, new Set(), materialMaxChars);
   const reuseNativeHistory = !historyRebuilt && !!state.segment && !!runtime
     && state.segmentSystemDigest === canonicalDigest(system)
-    && state.segmentToolsDigest === canonicalDigest([...tools.map(tool => tool.definition), citationToolDefinition])
+    && state.segmentToolsDigest === canonicalDigest(toolDefinitions)
     && state.segmentConnectionId === runtime.model.connection.connectionId
     && state.segmentConnectionVersion === runtime.model.connection.version
     && (typeof state.segmentEpoch === 'number' ? state.segmentEpoch : 0) === segmentEpoch;
@@ -209,7 +211,7 @@ export async function buildContext(options: BuildContextOptions, input: Scenario
     }
   }
   if (compacted) rendered = inlineRendered;
-  return { system, tools, history, text: assemble(rendered, false), rebuildText: assemble(inlineRendered, true),
+  return { system, tools, toolDefinitions, history, text: assemble(rendered, false), rebuildText: assemble(inlineRendered, true),
     rebuildMaterials: inlineRendered.materials, images: [], inputIds: adopted.inputs.map(i => i.inputId),
     notificationIds: consumed.map(n => n.notificationId), materials: rendered.materials,
     ruleVersions: rules.versions, factsDigest, segmentEpoch, historyRebuilt, compacted,

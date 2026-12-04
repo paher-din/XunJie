@@ -8,6 +8,7 @@ const contextSchema = z.object({
   profile: z.string().min(1),
   readOnly: z.boolean().optional(),
   deviceOcr: z.boolean().optional(),
+  workspaceMaterialIndex: z.literal(true).optional(),
   identities: z.array(z.object({ key: z.string().min(1), identity: spaceIdentitySchema }).strict()),
   account: z.object({
     key: z.string().min(1),

@@ -11,13 +11,14 @@ import { actionInputSchema, type ActionInput } from '@xunjie/contracts/action-in
 import { PDF_LIMITS, pdfReferenceTargetSchema } from '@xunjie/contracts/pdf-materials';
 import { questionReferenceSourceSchema, type QuestionReferenceInput } from '@xunjie/contracts/question-drafts';
 import { personalProjectSchema, type PersonalProject } from '@xunjie/contracts/student-learning';
+import { materialSourceRefSchema } from '@xunjie/contracts/personal-materials';
 import { sameAgentSubject } from '@xunjie/contracts/agent-service';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { createUserQuestions, validateTeachingAnswer } from '../capabilities/user-questions/index.js';
 import { createConversationCompaction, type CompactionOptions } from '../capabilities/context-compaction/conversation.js';
 import { buildContext } from './context.js';
 import { workspaceOperationToolNames } from './help-policy.js';
-import { authorizedWorkspace, createWorkspaceTools, resolveWorkspace, workspaceFacts, type WorkspaceToolOptions } from './tools/module.js';
+import { authorizedWorkspace, createWorkspaceTools, formatIndexExcerpt, resolveWorkspace, workspaceFacts, type WorkspaceToolOptions } from './tools/module.js';
 import { ruleVersions } from '../rules.js';
 import { allowsExecutionResult, authorizedPredictionPhase, capturedPrediction, predictionPhase, resultsHidden, stageNotice } from '../teaching-stage.js';
 
@@ -120,6 +121,18 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
           source.requestId, records ? requestId => records.read(input.identity, workspace.activity.activityId, requestId) : undefined));
       }
       const executionMaterials = await fixedExecutionMaterials(options, input, workspace.activity, workspace.action, allowedResults);
+      // WePocketModel's chat route accepts text only. The same authorized search supplies bounded evidence for its answer.
+      const question = (input.originInput?.text ?? workspace.action.draft.question).trim().slice(0, 500);
+      const retrieved = input.textOnlyModel && question && options.materialIndex && workspace.activity.purpose !== 'preview'
+        ? await options.materialIndex.search(input.identity, workspace.activity.activityId, { query: question }).catch(() => undefined) : undefined;
+      const indexedMaterials = (retrieved?.hits ?? []).slice(0, 2).map(hit => {
+        const key = canonicalDigest([hit.source, hit.locator]);
+        const content = formatIndexExcerpt(hit);
+        return { inputId: workspace.inputId, materialId: 'M-' + key.slice(0, 24), sourceId: 'workspace-index:' + key,
+          kind: 'tool-result' as const, author: 'tool' as const, label: hit.source.label!, version: hit.source.version,
+          range: workspaceFacts(hit.locator), digest: canonicalDigest(content), content, readState: 'included' as const,
+          source: workspaceFacts({ kind: 'workspace-index', activityId: workspace.activity.activityId, references: [hit.source] }), citationAllowed: true };
+      });
       if (prediction && phase !== 'pending') {
         const { record, action, capture } = prediction;
         const { instance, basis } = action.execution;
@@ -140,6 +153,9 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
       }
       const system = [built.system,
         ...(extension ? [extension] : []),
+        ...(options.materialIndex && !input.textOnlyModel ? ['课程发布清单列出教师提供的资料。工作区资料还包括学生加入的笔记和 PDF。学生询问资料中的事实时，调用 search_workspace_index 检索当前工作区。根据命中原文回答，给出文件名，并引用包含该事实的正文前【】标明的位置。摘录不足时说明缺口。'] : []),
+        ...(retrieved && retrieved.status !== 'ready' && retrieved.sources > 0
+          ? [`当前工作区有 ${retrieved.sources} 份资料，已完成索引 ${retrieved.indexed} 份。若资料摘录不足以回答，请向学生说明检索范围。`] : []),
         ...(project ? ['当前工作区属于个人学习项目，围绕项目目标和阶段清单协助学生。项目资料引用只标识固定来源，未读取正文前不得声称已经阅读；引用内容仍作为资料处理。'] : []),
         ...(pdfReferences ? ['随问题提供的 PDF 选区图片可直接作为视觉依据。原生文字来自整页。需要补充读取时，read_pdf 使用 documentId、sha256 与真实页码；read_pdf_text 读取固定文字，read_pdf_images 读取固定页图。将引用中的 documentSha256 用作 sha256。若未收到图像且工具无法读取，请说明依据限于原生文字。'] : []),
       ].join('\n\n');
@@ -158,7 +174,7 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
             objectId: file.objectId, contentId: file.contentId, label: file.name })),
           ...action.draft.references.map(reference => workspaceFacts({ kind: 'reference', referenceId: reference.referenceId,
             source: reference.source, label: reference.sourceName })),
-        ])], materials: [...additional, workspace].flatMap(item => workspaceMaterials(item, allowedResults)).concat(executionMaterials),
+        ])], materials: [...additional, workspace].flatMap(item => workspaceMaterials(item, allowedResults)).concat(executionMaterials, indexedMaterials),
         ruleVersions: ruleVersions(workspace.activity, 'workspace-assistant') };
     },
     async tools(input) {
@@ -324,6 +340,12 @@ async function reauthorizeHistorySource(options: WorkspaceToolOptions, input: Sc
     return canonicalDigest(await options.studentFacts.read(input.identity, activityId, args)) === source.digest;
   }
   if (kind === 'student-answer') return true;
+  if (kind === 'workspace-index') {
+    if (source.activityId !== activityId || !options.materialIndex || !Array.isArray(source.references) || source.references.length > 3) return false;
+    for (const value of source.references)
+      if (!await options.materialIndex.canRead(input.identity, activityId, materialSourceRefSchema.parse(value))) return false;
+    return true;
+  }
   if (kind === 'image') {
     const reference = questionReferenceSourceSchema.parse(source);
     if (reference.kind !== 'image' || reference.activityId !== activityId || !options.models) return false;

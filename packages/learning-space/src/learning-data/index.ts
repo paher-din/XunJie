@@ -25,6 +25,7 @@ import type { CourseActivityBinding, CourseBindingAuthority } from '@xunjie/cont
 import type { SpaceIdentity, SpaceAuthority } from '@xunjie/contracts/spaces';
 import { createWorks, workMigration, validateWorks } from './works.js';
 import type { PdfIndexNotice } from './pdf-index.js';
+import { workspaceIndexMigration } from './workspace-index-store.js';
 import { pdfIndexMigration } from './pdf-index-schema.js';
 import { createPdfMaterials, pdfMaterialMigration, validatePdfMaterials } from './pdf-materials.js';
 import { createPersonalMaterials, personalMaterialMigration, validatePersonalMaterials } from './personal-materials.js';
@@ -75,7 +76,8 @@ teacherWorkspaceMigration, { version: 37, name: 'shared-material-originals', sql
   -- NULL preserves the document-id locator and frozen wire representation of historical PDFs.
   ALTER TABLE pdf_documents ADD COLUMN resource_id uuid;
   ALTER TABLE study_copy_cache ADD COLUMN resource_id uuid;
-` }, teacherWorkspaceSettingsMigration, teacherWorkspaceRecoveryMigration, pdfIndexMigration, submissionNoticeMigration, workspaceHistoryIndexMigration];
+` }, teacherWorkspaceSettingsMigration, teacherWorkspaceRecoveryMigration, pdfIndexMigration, submissionNoticeMigration,
+workspaceHistoryIndexMigration, workspaceIndexMigration];
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const scope = (identity: SpaceIdentity) => [identity.environmentId, identity.spaceId, identity.principalId];
 const fail = (code: 'missing' | 'forbidden' | 'identity-conflict' | 'invalid'): never => { throw new StorageError(code); };

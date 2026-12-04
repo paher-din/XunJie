@@ -527,6 +527,17 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     ? `xj.course-activity-request.${context.clientNamespace}.${identity.environmentId}.${identity.spaceId}.${identity.principalId}` : ''
   const activityAuthorized = !!opened && !!identity && contextVerified && activityBelongsTo(opened, identity)
 
+  const indexActivity = activityAuthorized && opened.status === 'open' && opened.purpose !== 'preview' && !modelsOpen && !authorize
+    && context?.workspaceMaterialIndex && !context.readOnly ? opened.activityId : undefined
+  useEffect(() => {
+    if (!indexActivity || !identity || !key || !context) return
+    const prepare = () => { void learningSubjectRequest(identity, key, context.clientNamespace, 'workspace-index/prepare',
+      { activityId: indexActivity }).catch(() => {}) }
+    prepare()
+    window.addEventListener('online', prepare)
+    return () => window.removeEventListener('online', prepare)
+  }, [indexActivity, identity, key, context?.clientNamespace])
+
   const ocrNamespace = OcrSettings && contextVerified && context?.profile === 'local' && context.deviceOcr && !context.readOnly
     ? context.clientNamespace : undefined
   const ocrActivityId = activityAuthorized && !modelsOpen && !authorize ? opened?.activityId : undefined
