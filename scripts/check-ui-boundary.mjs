@@ -87,10 +87,71 @@ export async function checkUiBoundary(packageRoot = join(repository, 'packages/u
   return errors
 }
 
+const CONSUMER_SCOPES = ['apps', 'packages', 'tools']
+const MODULE_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs']
+const SPECIFIER = /(?:from|import)\s*\(?\s*['"]([^'"]+)['"]|require\s*\(\s*['"]([^'"]+)['"]/g
+const CSS_SPECIFIER = /@import\s+(?:url\()?['"]([^'"]+)['"]|url\(\s*['"]?([^'"\s)]+)['"]?\s*\)/g
+
+/**
+ * The other side of the same boundary: code outside the UI package reaches it
+ * only through `@xunjie/ui` or a subpath its `exports` map declares. A relative
+ * path into `packages/ui/src` couples the caller to the package's internals and
+ * breaks the moment a file moves.
+ */
+export async function checkUiConsumers(packageRoot = join(repository, 'packages/ui'), root = repository) {
+  packageRoot = resolve(packageRoot)
+  root = resolve(root)
+  const manifest = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'))
+  const declared = Object.keys(manifest.exports ?? {})
+  const errors = []
+
+  function resolveExport(subpath) {
+    if (subpath === '') return declared.includes('.') ? manifest.exports['.'] : undefined
+    const key = `./${subpath}`
+    for (const entry of declared) {
+      if (entry === key) return manifest.exports[entry]
+      const star = entry.indexOf('*')
+      if (star === -1) continue
+      const prefix = entry.slice(0, star), suffix = entry.slice(star + 1)
+      if (!key.startsWith(prefix) || !key.endsWith(suffix) || key.length <= prefix.length + suffix.length) continue
+      return String(manifest.exports[entry]).replace('*', key.slice(prefix.length, key.length - suffix.length))
+    }
+    return undefined
+  }
+
+  for (const scope of CONSUMER_SCOPES) {
+    const directory = join(root, scope)
+    if (!existsSync(directory)) continue
+    for (const file of await files(directory)) {
+      const extension = extname(file)
+      if (!MODULE_EXTENSIONS.includes(extension) && extension !== '.css') continue
+      const path = relative(root, file).split('\\').join('/')
+      if (path.startsWith('packages/ui/') || path.includes('/node_modules/') || path.includes('/dist/')) continue
+      const source = await readFile(file, 'utf8')
+      for (const match of source.matchAll(extension === '.css' ? CSS_SPECIFIER : SPECIFIER)) {
+        const specifier = match[1] ?? match[2]
+        const bare = specifier.split('?')[0].split('#')[0]
+        if (bare.startsWith('@xunjie/ui')) {
+          const subpath = bare.slice('@xunjie/ui'.length).replace(/^\//, '')
+          const target = resolveExport(subpath)
+          if (target === undefined) errors.push(`${path}: ${specifier} is not a declared @xunjie/ui export`)
+          else if (!existsSync(join(packageRoot, target))) errors.push(`${path}: ${specifier} resolves to a missing file ${target}`)
+          continue
+        }
+        if (!bare.startsWith('.') && !isAbsolute(bare)) continue
+        const target = relative(packageRoot, resolve(dirname(file), bare)).split('\\').join('/')
+        if (target.startsWith('..') || isAbsolute(target)) continue
+        errors.push(`${path}: ${specifier} reaches into packages/ui instead of an exported subpath`)
+      }
+    }
+  }
+  return errors
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const errors = await checkUiBoundary()
+  const errors = [...await checkUiBoundary(), ...await checkUiConsumers()]
   if (errors.length) {
     for (const error of errors) console.error(error)
     process.exitCode = 1
-  } else console.log('UI boundary: imports, assets and exports stay in the package or declared dependencies.')
+  } else console.log('UI boundary: imports, assets and exports stay in the package or declared dependencies, and callers reach it through exported subpaths.')
 }

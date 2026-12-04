@@ -210,6 +210,7 @@ export function verificationPlan(root, options) {
     { name: 'check:design-tokens', args: ['scripts/check-design-tokens.mjs'] },
     { name: 'check:ui-catalog', args: ['scripts/check-ui-catalog.mjs'] },
     { name: 'check:secrets', args: ['scripts/check-secrets.mjs'] },
+    { name: 'check:css-hex', args: ['scripts/check-css-hex.mjs'] },
   ].map(task => ({ ...task, command: process.execPath, cwd: root, group: 'prepare', exclusive: true }));
   if (selected === 'full' || selected === 'prepare') {
     phases.push(prepareTasks);
