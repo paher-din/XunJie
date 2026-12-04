@@ -64,11 +64,11 @@ import { desktopSchoolAuthorization, openSchoolAuthorization, startSchoolAuthori
 import { FirstRunBoot, FirstRunFlow, schoolEntryError, type SchoolConnectInput } from '../first-run/FirstRunFlow'
 import { beginFirstRun, finishFirstRun, readFirstRun, type FirstRunRecord } from '../first-run/first-run'
 
+import { WorkspaceTaskIntro } from './CoursePresentation'
 const loadCoursePresentation = () => import('./CoursePresentation')
 const CourseTools = lazy(() => loadCoursePresentation().then(module => ({ default: module.CourseTools })))
 const CourseResources = lazy(() => loadCoursePresentation().then(module => ({ default: module.CourseResources })))
 const CourseInstructions = lazy(() => loadCoursePresentation().then(module => ({ default: module.CourseInstructions })))
-const WorkspaceTaskIntro = lazy(() => loadCoursePresentation().then(module => ({ default: module.WorkspaceTaskIntro })))
 const loadReleaseSelector = () => import('@xunjie/ui/foundation/select-field')
 const SelectField = lazy(() => loadReleaseSelector().then(module => ({ default: module.SelectField })))
 const loadActivityRoute = () => import('./ActivityRoute')
@@ -1228,8 +1228,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     void readCache.read(key, path, () => api(path, undefined, key)).catch(() => {})
   }
   useEffect(() => {
-    // The task preview is lazy; warm its chunk while the course task list is on screen
-    // so the first card click can grow from the card immediately.
+    // The dialog shell is eager; warm the body components while the course task list is on screen.
     if (selectedCourseId) void loadCoursePresentation().catch(() => {})
   }, [selectedCourseId])
   async function viewRelease(selection: CourseTaskSelection, releaseId = selection.releaseId, origin?: TaskCardOrigin) {
@@ -2091,7 +2090,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
         changePage('agent', { question })
       }} />}
     </>}
-    {preview && <Suspense fallback={null}><WorkspaceTaskIntro status={previewEntry?.status} name={preview.detail?.taskTitle ?? preview.task.title} course={preview.courseName}
+    {preview && <WorkspaceTaskIntro status={previewEntry?.status} name={preview.detail?.taskTitle ?? preview.task.title} course={preview.courseName}
       deadline={previewRelease?.deadlineAt ? `截止 ${formatDeadline(previewRelease.deadlineAt)}` : '无截止时间'}
       percent={previewProgress?.percent} done={previewProgress?.done}
       progressDetail={previewChecklist.length ? `${previewChecklistDone} / ${previewChecklist.length} 项` : undefined}
@@ -2137,7 +2136,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
             <Button variant="outline" onClick={() => void viewRelease(preview, preview.releaseId, preview.origin)}>重新读取任务</Button></div>
             : null}
       </SkeletonSwap>
-    </WorkspaceTaskIntro></Suspense>}
+    </WorkspaceTaskIntro>}
     {taskPreviewFile && preview?.releaseId === taskPreviewFile.releaseId && <Suspense>
       <FilePreviewDialog file={taskPreviewFile.file} relativeAssets={taskPreviewFile.assets} returnFocus={taskPreviewFile.opener} open
         onOpenChange={open => { if (!open) setTaskPreviewFile(null) }} />

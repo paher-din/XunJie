@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref, type RefObject } from 'react'
+import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Icon, IconText } from '../icons'
@@ -168,6 +168,28 @@ function ScrollThumb({ target }: { target: RefObject<HTMLElement | null> }) {
     onPointerDown={drag} onPointerEnter={clearHide} onPointerLeave={hideLater} />
 }
 
+function TaskIntroBodySkeleton({ aside }: { aside: boolean }) {
+  return <div className={aside ? 'ws-task-dialog-skeleton has-aside' : 'ws-task-dialog-skeleton'} aria-hidden="true">
+    <div className="ws-task-dialog-skeleton-main">
+      <span className="ws-skeleton-line" style={{ width: '64%', height: 16, marginBottom: 22 }} />
+      <span className="ws-skeleton-line" style={{ width: '92%' }} />
+      <span className="ws-skeleton-line" style={{ width: '86%' }} />
+      <span className="ws-skeleton-line" style={{ width: '70%', marginBottom: 26 }} />
+      <span className="ws-skeleton-line" style={{ width: '42%', height: 15, marginBottom: 16 }} />
+      <span className="ws-skeleton-line" style={{ width: '88%' }} />
+      <span className="ws-skeleton-line" style={{ width: '81%' }} />
+      <span className="ws-skeleton-line" style={{ width: '57%' }} />
+    </div>
+    {aside && <div className="ws-task-dialog-skeleton-aside">
+      <span className="ws-skeleton-line" style={{ width: '48%', height: 14 }} />
+      <span className="ws-skeleton-line" style={{ width: '72%', height: 32, margin: '18px 0 26px' }} />
+      <span className="ws-skeleton-line" style={{ width: '100%', height: 8 }} />
+      <span className="ws-skeleton-line" style={{ width: '82%', marginTop: 26 }} />
+      <span className="ws-skeleton-line" style={{ width: '64%' }} />
+    </div>}
+  </div>
+}
+
 function TaskIntroDialog({ name, badge, notice, meta, actions, children, goal, percent, done, currentProgress,
   progressDetail, progressSegments, sidebar, contentKey, onClose, busy, dock, origin, onCancel }: NonNullable<WorkspaceTaskIntroProps['dialog']> & {
   name: string; badge: ReactNode; notice?: ReactNode; meta: ReactNode; actions: ReactNode; children: ReactNode
@@ -176,8 +198,8 @@ function TaskIntroDialog({ name, badge, notice, meta, actions, children, goal, p
 }) {
   const card = useRef<HTMLDivElement>(null)
   const overlay = useRef<HTMLDivElement>(null)
-  const ghost = useRef<HTMLDivElement>(null)
-  const ghostTitle = useRef<HTMLDivElement>(null)
+  const surface = useRef<HTMLDivElement>(null)
+  const surfaceHold = useRef<HTMLDivElement>(null)
   const closing = useRef(false)
   const title = useRef<HTMLHeadingElement>(null)
   const main = useRef<HTMLDivElement>(null)
@@ -239,80 +261,125 @@ function TaskIntroDialog({ name, badge, notice, meta, actions, children, goal, p
   }, [contentKey])
   // A docked catalog preview owns the route; a normal dialog stays dismissible while starting.
   const locked = !!dock
+  const surfaceClip = (from: DOMRect, to: DOMRect) => {
+    const top = Math.max(0, from.top - to.top)
+    const left = Math.max(0, from.left - to.left)
+    const right = Math.max(0, to.right - from.right)
+    const bottom = Math.max(0, to.bottom - from.bottom)
+    return `inset(${top}px ${right}px ${bottom}px ${left}px round 20px)`
+  }
   const requestClose = () => {
     if (locked || closing.current) return
     const panel = card.current
-    const frame = ghost.current
-    const originTitle = ghostTitle.current
-    if (!origin || origin.keyboard || reduced() || !panel || !frame) { closing.current = true; onClose(); return }
+    const layer = surface.current
+    if (!origin || origin.keyboard || reduced() || !panel) { closing.current = true; onClose(); return }
     closing.current = true
     onCancel?.()
-    const from = panel.getBoundingClientRect()
-    const to = origin.panel
-    const currentTitle = title.current?.getBoundingClientRect()
-    frame.style.display = 'block'
-    frame.style.left = `${from.left}px`
-    frame.style.top = `${from.top}px`
-    frame.style.width = `${from.width}px`
-    frame.style.height = `${from.height}px`
-    frame.style.opacity = '1'
-    frame.style.transform = 'none'
-    if (originTitle && currentTitle) {
-      originTitle.style.display = 'block'
-      originTitle.style.left = `${currentTitle.left}px`
-      originTitle.style.top = `${currentTitle.top}px`
-      originTitle.style.width = `${currentTitle.width}px`
-      originTitle.style.height = `${currentTitle.height}px`
-      originTitle.style.fontSize = `${Math.max(16, currentTitle.height * .8)}px`
-      originTitle.style.opacity = '1'
-      originTitle.style.transform = 'none'
+    overlay.current?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: 'cubic-bezier(0.3, 1, 0.35, 1)', fill: 'forwards' })
+    panel.style.clipPath = 'none'
+    cleanupOpen()
+    if (layer) {
+      layer.getAnimations().forEach(a => a.cancel())
+      layer.style.clipPath = 'none'
+      layer.style.opacity = '1'
+      layer.style.boxShadow = 'var(--shadow-tray)'
     }
-    const dx = to.left - from.left
-    const dy = to.top - from.top
-    const sx = to.width / Math.max(1, from.width)
-    const sy = to.height / Math.max(1, from.height)
-    const frameAnimation = frame.animate([
-      { transform: 'translate(0, 0) scale(1, 1)', opacity: 1, clipPath: 'inset(0 round 20px)' },
-      { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, opacity: 1, offset: .68, clipPath: 'inset(0 round 20px)' },
-      { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, opacity: 0, clipPath: 'inset(0 round 20px)' },
-    ], { duration: 240, easing: 'cubic-bezier(0.3, 1, 0.35, 1)', fill: 'forwards' })
-    const titleAnimation = originTitle && currentTitle ? originTitle.animate([
-      { transform: 'translate(0, 0) scale(1, 1)', opacity: 1 },
-      { transform: `translate(${origin.title.left - currentTitle.left}px, ${origin.title.top - currentTitle.top}px) scale(${origin.title.width / Math.max(1, currentTitle.width)}, ${origin.title.height / Math.max(1, currentTitle.height)})`, opacity: 1, offset: .68 },
-      { transform: `translate(${origin.title.left - currentTitle.left}px, ${origin.title.top - currentTitle.top}px) scale(${origin.title.width / Math.max(1, currentTitle.width)}, ${origin.title.height / Math.max(1, currentTitle.height)})`, opacity: 0 },
-    ], { duration: 240, easing: 'cubic-bezier(0.3, 1, 0.35, 1)', fill: 'forwards' }) : undefined
-    const contentAnimation = panel.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: 'cubic-bezier(0.3, 1, 0.35, 1)', fill: 'forwards' })
-    void Promise.allSettled([frameAnimation.finished, titleAnimation?.finished, contentAnimation.finished]).then(() => onClose())
+    panel.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: 'cubic-bezier(0.3, 1, 0.35, 1)', fill: 'forwards' })
+    const surfaceAnimation = layer?.animate([
+      { opacity: 1, transform: 'none' },
+      { opacity: 0, transform: 'scale(0.985)' },
+    ], { duration: 150, delay: 90, easing: 'cubic-bezier(0.3, 1, 0.35, 1)', fill: 'forwards' })
+    if (surfaceAnimation) surfaceAnimation.finished.then(() => onClose(), () => onClose())
+    else window.setTimeout(onClose, 240)
   }
-  useLayoutEffect(() => {
-    if (!origin || origin.keyboard || reduced()) return
+  const openStarted = useRef(false)
+  const openTimer = useRef<number | undefined>(undefined)
+  const openRetry = useRef<number | undefined>(undefined)
+  const openAttempts = useRef(0)
+  const openAnimation = useRef<Animation | null>(null)
+  const contentOpenAnimation = useRef<Animation | null>(null)
+  const cleanupOpen = () => {
+    if (openTimer.current) { window.clearTimeout(openTimer.current); openTimer.current = undefined }
+    if (openRetry.current) { cancelAnimationFrame(openRetry.current); openRetry.current = undefined }
+    openAttempts.current = 0
+    openAnimation.current?.cancel()
+    openAnimation.current = null
+    contentOpenAnimation.current?.cancel()
+    contentOpenAnimation.current = null
+    surfaceHold.current?.remove()
+    surfaceHold.current = null
+  }
+  const startOpen = useCallback(() => {
+    if (openStarted.current || !origin || origin.keyboard || reduced()) return
     const panel = card.current
-    const frame = ghost.current
-    const originTitle = ghostTitle.current
-    if (!panel || !frame) return
+    const layer = surface.current
+    const retry = () => {
+      if (openStarted.current || openRetry.current || openAttempts.current >= 4) return
+      openAttempts.current += 1
+      openRetry.current = requestAnimationFrame(() => { openRetry.current = undefined; startOpen() })
+    }
+    if (!panel || !layer) { retry(); return }
     const to = panel.getBoundingClientRect()
     const from = origin.panel
-    if (from.width < 1 || from.height < 1) return
-    const dx = to.left - from.left
-    const dy = to.top - from.top
-    const sx = to.width / from.width
-    const sy = to.height / from.height
-    frame.style.display = 'block'
-    const frameAnimation = frame.animate([
-      { transform: 'translate(0, 0) scale(1, 1)', opacity: 1, clipPath: 'inset(0 round 14px)' },
-      { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, opacity: 1, offset: .72, clipPath: 'inset(0 round 20px)' },
-      { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, opacity: 0, clipPath: 'inset(0 round 20px)' },
-    ], { duration: 350, easing: 'cubic-bezier(0.3, 1, 0.35, 1)', fill: 'forwards' })
-    frameAnimation.finished.then(() => { if (!closing.current) frame.style.display = 'none' }, () => {})
-    const targetTitle = title.current?.getBoundingClientRect()
-    const titleAnimation = originTitle && targetTitle ? originTitle.animate([
-      { transform: 'translate(0, 0) scale(1, 1)', opacity: 1 },
-      { transform: `translate(${targetTitle.left - origin.title.left}px, ${targetTitle.top - origin.title.top}px) scale(${targetTitle.width / Math.max(1, origin.title.width)}, ${targetTitle.height / Math.max(1, origin.title.height)})`, opacity: 1, offset: .72 },
-      { transform: `translate(${targetTitle.left - origin.title.left}px, ${targetTitle.top - origin.title.top}px) scale(${targetTitle.width / Math.max(1, origin.title.width)}, ${targetTitle.height / Math.max(1, origin.title.height)})`, opacity: 0 },
-    ], { duration: 350, easing: 'cubic-bezier(0.3, 1, 0.35, 1)', fill: 'forwards' }) : undefined
-    titleAnimation?.finished.then(() => { if (!closing.current && originTitle) originTitle.style.display = 'none' }, () => {})
-    return () => { frameAnimation.cancel(); titleAnimation?.cancel() }
+    if (from.width < 1 || from.height < 1 || to.width < 1 || to.height < 1) { retry(); return }
+    openStarted.current = true
+    const startClip = surfaceClip(from, to)
+    layer.style.display = 'block'
+    layer.style.left = `${to.left}px`
+    layer.style.top = `${to.top}px`
+    layer.style.width = `${to.width}px`
+    layer.style.height = `${to.height}px`
+    layer.style.clipPath = startClip
+    layer.style.boxShadow = 'var(--shadow-tray)'
+    layer.style.opacity = '1'
+    // The paper surface and the panel content must share one opening boundary.
+    // Clipping only the surface lets the sunken aside paint outside it near the end of the morph.
+    panel.style.clipPath = startClip
+    const hold = document.createElement('div')
+    hold.className = 'ws-task-dialog-card-hold'
+    hold.setAttribute('aria-hidden', 'true')
+    hold.style.left = `${from.left}px`
+    hold.style.top = `${from.top}px`
+    hold.style.width = `${from.width}px`
+    hold.style.height = `${from.height}px`
+    const holdCard = origin.trigger.cloneNode(true) as HTMLElement
+    holdCard.setAttribute('aria-hidden', 'true')
+    holdCard.setAttribute('tabindex', '-1')
+    hold.append(holdCard)
+    const sourceMenu = origin.trigger.parentElement?.classList.contains('task-card-shell')
+      ? origin.trigger.parentElement.querySelector('.task-card-menu') : null
+    if (sourceMenu) {
+      const menu = sourceMenu.cloneNode(true) as HTMLElement
+      menu.setAttribute('aria-hidden', 'true')
+      menu.querySelectorAll<HTMLElement>('button, a, [tabindex]').forEach(node => { node.tabIndex = -1 })
+      hold.append(menu)
+    }
+    document.body.append(hold)
+    surfaceHold.current = hold
+    hold.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: 'cubic-bezier(0.3, 1, 0.35, 1)', fill: 'forwards' })
+    openTimer.current = window.setTimeout(() => { hold.remove(); openTimer.current = undefined }, 160)
+    const clipKeyframes = [
+      { clipPath: startClip },
+      { clipPath: 'inset(0px round 20px)' },
+    ]
+    const clipOptions = { duration: 500, easing: 'cubic-bezier(0.3, 1, 0.35, 1)', fill: 'forwards' as const }
+    const layerAnimation = layer.animate(clipKeyframes, clipOptions)
+    openAnimation.current = layerAnimation
+    const contentAnimation = panel.animate(clipKeyframes, clipOptions)
+    contentOpenAnimation.current = contentAnimation
+    layerAnimation.finished.then(() => {
+      layer.style.clipPath = 'none'
+      layer.style.opacity = '1'
+      layer.style.boxShadow = 'var(--shadow-tray)'
+      layerAnimation.cancel()
+    }, () => {})
+    contentAnimation.finished.then(() => {
+      panel.style.clipPath = 'none'
+      contentAnimation.cancel()
+    }, () => {})
   }, [origin])
+  useLayoutEffect(() => { startOpen() }, [startOpen])
+  useEffect(() => () => { cleanupOpen() }, [])
   const hasAside = percent != null || currentProgress != null || sidebar != null
   const segments = progressSegments != null && Number.isFinite(progressSegments) && progressSegments > 1
     ? Math.floor(progressSegments) : 0
@@ -333,46 +400,47 @@ function TaskIntroDialog({ name, badge, notice, meta, actions, children, goal, p
         </div>
       </div>
       <div className="ws-task-dialog-actions">
-        {/* Closing runs the reverse ghost first; Radix must not unmount on pointerdown. */}
         {exitButton}
         {actions}
       </div>
     </header>
     <div className="ws-task-dialog-bodypane">
-      <div ref={body} className={hasAside ? 'ws-task-dialog-body has-aside' : 'ws-task-dialog-body'}>
-        <div className="ws-task-dialog-pane">
-          <div ref={main} className="ws-task-dialog-main" role="region" aria-label="任务内容" tabIndex={0}>
-            {goal && <p className="ws-task-dialog-lede">{goal}</p>}
-            {children}
-          </div>
-          <div className="ws-task-dialog-more" data-show={more || undefined} aria-hidden="true" />
-          <ScrollThumb target={main} />
-        </div>
-        {hasAside && <div className="ws-task-dialog-pane ws-task-dialog-pane-aside">
-          <aside ref={aside} className="ws-task-dialog-aside" aria-label="任务资料与进度">
-            <div className="ws-task-dialog-aside-inner">
-              {percent != null && <div className="ws-task-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100}
-                aria-valuenow={percent} aria-valuetext={`${percent}%${progressDetail ? `，${progressDetail}` : ''}`} aria-label="任务进度">
-                <div className="ws-task-progress-head"><span>任务进度</span>
-                  {progressDetail && <span className="ws-task-progress-detail">{progressDetail}</span>}</div>
-                <p className="ws-task-progress-value" aria-hidden="true">{percent}<span>%</span></p>
-                {segments > 0
-                  ? <div className="ws-task-progress-track" aria-hidden="true">
-                    {Array.from({ length: segments }, (_, index) => <span key={index} className="ws-task-progress-seg"
-                      data-on={index < filled || undefined} data-done={done && index < filled || undefined} />)}
-                  </div>
-                  : <div className="ws-task-progress-bar" aria-hidden="true">
-                    <span className={done ? 'done' : undefined} style={{ width: `${percent}%` }} />
-                  </div>}
-              </div>}
-              {currentProgress && <p className="ws-task-progress-note">{currentProgress}</p>}
-              {sidebar && <div className="ws-task-dialog-side">{sidebar}</div>}
+      <Suspense fallback={<TaskIntroBodySkeleton aside={hasAside} />}>
+        <div ref={body} className={hasAside ? 'ws-task-dialog-body has-aside' : 'ws-task-dialog-body'}>
+          <div className="ws-task-dialog-pane">
+            <div ref={main} className="ws-task-dialog-main" role="region" aria-label="任务内容" tabIndex={0}>
+              {goal && <p className="ws-task-dialog-lede">{goal}</p>}
+              {children}
             </div>
-          </aside>
-          <ScrollThumb target={aside} />
-        </div>}
-      </div>
-      <ScrollThumb target={body} />
+            <div className="ws-task-dialog-more" data-show={more || undefined} aria-hidden="true" />
+            <ScrollThumb target={main} />
+          </div>
+          {hasAside && <div className="ws-task-dialog-pane ws-task-dialog-pane-aside">
+            <aside ref={aside} className="ws-task-dialog-aside" aria-label="任务资料与进度">
+              <div className="ws-task-dialog-aside-inner">
+                {percent != null && <div className="ws-task-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100}
+                  aria-valuenow={percent} aria-valuetext={`${percent}%${progressDetail ? `，${progressDetail}` : ''}`} aria-label="任务进度">
+                  <div className="ws-task-progress-head"><span>任务进度</span>
+                    {progressDetail && <span className="ws-task-progress-detail">{progressDetail}</span>}</div>
+                  <p className="ws-task-progress-value" aria-hidden="true">{percent}<span>%</span></p>
+                  {segments > 0
+                    ? <div className="ws-task-progress-track" aria-hidden="true">
+                      {Array.from({ length: segments }, (_, index) => <span key={index} className="ws-task-progress-seg"
+                        data-on={index < filled || undefined} data-done={done && index < filled || undefined} />)}
+                    </div>
+                    : <div className="ws-task-progress-bar" aria-hidden="true">
+                      <span className={done ? 'done' : undefined} style={{ width: `${percent}%` }} />
+                    </div>}
+                </div>}
+                {currentProgress && <p className="ws-task-progress-note">{currentProgress}</p>}
+                {sidebar && <div className="ws-task-dialog-side">{sidebar}</div>}
+              </div>
+            </aside>
+            <ScrollThumb target={aside} />
+          </div>}
+        </div>
+        <ScrollThumb target={body} />
+      </Suspense>
     </div>
   </>
   // Once the workspace is mounted, only the outgoing animation needs these elements.
@@ -383,14 +451,8 @@ function TaskIntroDialog({ name, badge, notice, meta, actions, children, goal, p
   return <Dialog.Root open onOpenChange={open => { if (!open) requestClose() }}>
     <Dialog.Portal>
       <Dialog.Overlay ref={overlay} className="ws-intro-veil ws-task-dialog-veil" />
-      {origin && !origin.keyboard && <>
-        <div ref={ghost} className="ws-task-dialog-ghost" aria-hidden="true"
-          style={{ left: origin.panel.left, top: origin.panel.top, width: origin.panel.width, height: origin.panel.height }} />
-        <div ref={ghostTitle} className="ws-task-dialog-ghost-title" aria-hidden="true"
-          style={{ left: origin.title.left, top: origin.title.top, width: origin.title.width, height: origin.title.height,
-            fontSize: Math.max(16, origin.title.height * .8) }}>{name}</div>
-      </>}
-      <Dialog.Content ref={card} className="ws-intro-card ws-task-dialog" aria-describedby={undefined} aria-busy={busy || undefined}
+      {origin && !origin.keyboard && <div ref={node => { surface.current = node; if (node) startOpen() }} className="ws-task-dialog-surface" aria-hidden="true" />}
+      <Dialog.Content ref={node => { card.current = node; if (node) startOpen() }} className="ws-intro-card ws-task-dialog" aria-describedby={undefined} aria-busy={busy || undefined}
         data-origin={origin && !origin.keyboard ? 'card' : undefined}
         onOpenAutoFocus={event => {
           previousFocus.current = origin?.trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
