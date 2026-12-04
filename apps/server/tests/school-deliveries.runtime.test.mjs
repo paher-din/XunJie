@@ -38,10 +38,11 @@ test('school deliveries retain only acquired versions and explicit immutable sub
         releaseId: randomUUID(), contentDigest: 'a'.repeat(64), objectives: ['Submit own work'], requirements: 'Complete the task',
         starterWorks: [], capabilities: [], materials: [], helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } } });
     const activity = makeActivity(), other = makeActivity(), foreign = makeActivity({ ...identity, principalId: randomUUID() });
+    // The fixture renumbers production migrations, so it drops any formerVersion reference outside this history.
+    const at = (migration, version) => ({ version, name: migration.name, sql: migration.sql });
     const migrations = [{ version: 1, name: 'test-activities', sql: `CREATE TABLE activities(id uuid PRIMARY KEY,
       space_environment_id uuid NOT NULL,space_id uuid NOT NULL,principal_id uuid NOT NULL,body jsonb NOT NULL);` },
-      { ...schoolDeliveryMigration, version: 2 }, { ...submissionNoticeMigration, version: 3 },
-      { ...submissionFeedbackMigration, version: 4, formerVersion: 3 }];
+      at(schoolDeliveryMigration, 2), at(submissionNoticeMigration, 3), at(submissionFeedbackMigration, 4)];
     const binding = await provisionStorage({ admin: pg.admin, owner, password: randomUUID(), migrations });
     const root = join(pg.root, owner.serviceId), backend = createFileBackend({ id: 'originals', root });
     const options = { binding, migrations, backend };
