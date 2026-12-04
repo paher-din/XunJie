@@ -32,6 +32,37 @@
 .product-settings .st-title { margin: 0 12px 24px; font-size: 20px; }
 .product-settings .st-nav-item { position: relative; z-index: 1; min-height: var(--product-settings-tab-height); font-size: 13px; padding: 10px 12px; }
 .product-settings .st-nav-item.active { background: transparent; }
+/* The guide leaves settings instead of swapping a pane; a hairline separates the
+   action from the tab list, and the trailing arrow carries the departure. */
+.product-settings .st-nav nav > .product-settings-nav-rule {
+  flex: none;
+  height: 1px;
+  margin: 14px 12px 8px;
+  background: var(--line);
+}
+.product-settings .st-nav nav > .product-settings-guide-tab { justify-content: space-between; gap: 12px; }
+.product-settings-guide-tab .icon-text { min-width: 0; }
+.product-settings .st-nav nav > .product-settings-guide-tab:is(:hover, :focus-visible) { color: var(--ink); }
+.product-settings-guide-arrow {
+  flex: none;
+  color: var(--muted);
+  transition: transform 150ms var(--ease-s), color 150ms var(--ease-s);
+}
+.product-settings-guide-tab:is(:hover, :focus-visible) .product-settings-guide-arrow { color: var(--ink); transform: translateX(2px); }
+/* Kubai compass: the needle swings around the dial and settles north. */
+.ui-icon[data-icon='guide-compass'] .guide-compass-needle { transform-box: view-box; transform-origin: 12px 12px; }
+.product-settings-guide-tab:is(:hover, :focus-visible) .guide-compass-needle {
+  animation: product-guide-compass 900ms ease-in-out both;
+}
+@keyframes product-guide-compass {
+  0% { transform: rotate(0deg); }
+  10% { transform: rotate(28deg); }
+  28% { transform: rotate(-15deg); }
+  46% { transform: rotate(8deg); }
+  64% { transform: rotate(-4deg); }
+  82% { transform: rotate(2deg); }
+  100% { transform: rotate(0deg); }
+}
 .product-settings .st-body-in { width: 100%; max-width: 856px; box-sizing: border-box; padding: 40px 48px 64px; }
 .product-settings-heading { margin-bottom: 28px; animation: settings-arrive 240ms cubic-bezier(0.3, 1, 0.35, 1); }
 .product-settings-heading.has-subtabs { margin-bottom: 12px; }
@@ -196,6 +227,7 @@
   .product-settings .st-nav { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 8px;
     padding: 14px 16px 12px; border-right: 0; border-bottom: 1px solid var(--line); overflow: hidden; }
   .product-settings .st-nav nav::before { display: none; }
+  .product-settings .st-nav nav > .product-settings-nav-rule { display: none; }
   .product-settings .st-nav-item.active { background: var(--chip-bg); }
   .product-settings .st-title { grid-column: 1; grid-row: 1; margin: 0; font-size: 20px; }
   .product-settings .st-nav nav { grid-column: 1 / -1; grid-row: 2; flex-direction: row; flex-wrap: wrap; padding: 2px 0; gap: 6px; }
@@ -221,7 +253,9 @@
     .product-school-connect-form, .product-school-pending, [role='alert']),
   .product-settings :is(.st-skill-item, .st-provider, .st-provider-model-row) { animation: none; }
   .product-settings .st-nav nav::before, .product-settings .st-nav-item, .product-settings-subtab, .product-profile .pc-x,
+  .product-settings-guide-arrow,
   .product-school .product-school-add, .product-settings .product-provider-add { transition: none; }
+  .product-settings-guide-tab:is(:hover, :focus-visible) .guide-compass-needle { animation: none; }
 }
 
 .product-profile-title {
@@ -248,6 +282,3 @@
 .product-connection-dialog .st-dialog-foot { justify-content: flex-end; }
 
 .product-school-list + .product-school-connect-form, .product-school-list + .product-school-pending { margin-top: 16px; }
-
-.product-settings-guide { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
-.product-settings-guide p { margin: 0; font-size: 13px; color: var(--muted); }

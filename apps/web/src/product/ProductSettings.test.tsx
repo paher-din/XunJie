@@ -99,3 +99,15 @@ it('hides tabs that do not belong to the current surface and falls back to accou
   await click('关于')
   expect(host.querySelector('[aria-current="page"]')?.textContent).toBe('关于')
 })
+
+it('opens the guide from its own navigation action without switching panes', async () => {
+  const onReplayGuide = vi.fn()
+  await renderSettings({ initialTab: 'about', onReplayGuide })
+  expect(host.querySelector('nav[aria-label="设置导航"]')?.textContent).toContain('使用引导')
+  expect(host.querySelector('nav[aria-label="设置导航"] [aria-current="page"] svg[data-icon="badge-info"]')).not.toBeNull()
+  expect(host.querySelector('nav[aria-label="设置导航"] svg[data-icon="sprout"]')).not.toBeNull()
+  expect(host.querySelector('.product-settings-guide-tab svg[data-icon="guide-compass"]')).not.toBeNull()
+  await click('使用引导')
+  expect(onReplayGuide).toHaveBeenCalledOnce()
+  expect(host.querySelector('[aria-current="page"]')?.textContent).toBe('关于')
+})

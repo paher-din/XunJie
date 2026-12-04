@@ -34,16 +34,16 @@ export interface ProductSettingsProps {
   hiddenTabs?: ProductSettingsTab[]
   focusSchool?: boolean
   onTabChange?: (tab: ProductSettingsTab) => void
-  /** Reopens the role's first-run guide from 关于. */
+  /** Opens the role's first-run guide from the settings navigation. */
   onReplayGuide?: () => void
 }
 
 const tabs: ReadonlyArray<{ id: ProductSettingsTab; label: string; icon: IconName }> = [
   { id: 'account', label: '账户', icon: 'user-rounded' },
   { id: 'portrait', label: '学生画像', icon: 'user-id' },
-  { id: 'agent', label: 'Agent 个性化', icon: 'assistant-mark' },
+  { id: 'agent', label: 'Agent 个性化', icon: 'sprout' },
   { id: 'models', label: '模型', icon: 'model' },
-  { id: 'about', label: '关于', icon: 'info-circle' },
+  { id: 'about', label: '关于', icon: 'badge-info' },
 ]
 const modelSubTabs: ReadonlyArray<{ id: ProductModelSubTab; label: string }> = [
   { id: 'cloud', label: '云端模型' },
@@ -94,6 +94,13 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
           aria-controls={`${id}-${tab.id === 'agent' || tab.id === 'models' ? 'personal' : tab.id}`} onClick={() => select(tab.id)}>
           <IconText name={tab.icon} size={17}>{tab.label}</IconText>
         </button>)}
+        {onReplayGuide && <>
+          <span className="product-settings-nav-rule" aria-hidden="true" />
+          <button type="button" className="st-nav-item product-settings-guide-tab" onClick={onReplayGuide}>
+            <IconText name="guide-compass" size={17}>使用引导</IconText>
+            <Icon name="arrow-right" size={14} className="product-settings-guide-arrow" />
+          </button>
+        </>}
       </nav>
     </aside>
     <div className="st-body" ref={body}>
@@ -211,12 +218,6 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
               <div><dt>删除对话入口</dt><dd>移除侧栏中的对话入口，学习活动和作品仍保留。</dd></div>
             </dl>
           </Section>
-          {onReplayGuide && <Section title="使用引导">
-            <div className="product-settings-guide">
-              <p>重新查看这个空间的主要操作。</p>
-              <button type="button" className="outline" onClick={onReplayGuide}>重新查看引导</button>
-            </div>
-          </Section>}
           <Section title="项目仓库">
             <a className="product-settings-repository" href="https://github.com/paher-din/XunJie" target="_blank" rel="noreferrer">
               <IconText name="brand-github" size={16}>https://github.com/paher-din/XunJie</IconText>
