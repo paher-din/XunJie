@@ -23,7 +23,9 @@ import { parseSchoolDeviceSetupInput } from '../school-device-setup.js';
 import type { RuntimeEnvironment } from '@xunjie/contracts/product-runtime';
 import type { LearningTarget, SpaceIdentity } from '@xunjie/contracts/spaces';
 import { spaceIdentitySchema } from '@xunjie/contracts/spaces';
-import { modelSelectionSchema } from '@xunjie/contracts/model-connections';
+import { modelSelectionSchema, type OnDeviceModelProbe } from '@xunjie/contracts/model-connections';
+import type { OnDeviceInference } from '../on-device-inference.js';
+import type { OnDeviceInstall } from '../on-device-install.js';
 import { courseCatalogSchema } from '@xunjie/contracts/courses';
 import { schoolAcquisitionInputSchema, schoolSubmissionInputSchema } from '@xunjie/contracts/school-deliveries';
 import { teachingSkillImportSchema, teachingSkillSelectSchema, teachingSkillDisableSchema, teachingSkillTransportBytes,
@@ -102,6 +104,9 @@ export function createLearningEntry(options: {
   courses?: ReturnType<typeof createCourses>;
   nativeChannel?: ReturnType<typeof createNativeChannel>;
   models?: Awaited<ReturnType<typeof createModelGateway>>;
+  probeOnDeviceModel?: () => Promise<OnDeviceModelProbe>;
+  onDeviceInference?: OnDeviceInference;
+  onDeviceInstall?: OnDeviceInstall;
   teacherCourseQuery?(identity: SpaceIdentity, courseId: string, query: string | undefined, offset: number, limit: number): Promise<readonly TeacherTaskSummary[]>;
   teacherDesign?(identity: SpaceIdentity, courseId: string, command: unknown): Promise<unknown>;
   teacherLibrary?(identity: SpaceIdentity, courseId: string, command: unknown): Promise<unknown>;
@@ -120,6 +125,7 @@ export function createLearningEntry(options: {
   authorizeTeacher?(identity: SpaceIdentity): Promise<unknown>;
   authorizeExperimentInput?(identity: SpaceIdentity, school: SpaceIdentity, loginId: string, input: AgentInput): Promise<void>;
   readCoursePdfCitation?(identity: SpaceIdentity, input: unknown): Promise<unknown>;
+  locateWorkspaceMessage?(identity: SpaceIdentity, sourceId: string, input: unknown): Promise<{ position: number }>;
   bindAgent?(input: unknown): Promise<unknown>;
   bindModelDevice?(input: unknown): Promise<unknown>;
   courseExecutionDesign?(operation: 'compile' | 'prepare' | 'read', input: unknown): Promise<unknown>;
@@ -305,6 +311,26 @@ export function createLearningEntry(options: {
             throw new StorageError('forbidden');
         }
       }
+      if (route.startsWith('models/on-device/')) {
+        if (environment.profile !== 'local') throw new StorageError('missing');
+        if (readOnly || remote !== 'personal' || request.headers['x-xj-namespace'] !== environment.clientNamespace) throw new StorageError('forbidden');
+        const identity = await current(request);
+        if (request.headers['x-xj-expected-subject'] !== [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
+        const operation = route.slice('models/on-device/'.length);
+        if (method === 'GET' && operation === 'probe' && options.probeOnDeviceModel) result = await options.probeOnDeviceModel();
+        else if (method === 'POST' && operation === 'folders' && options.onDeviceInstall)
+          result = await options.onDeviceInstall.browse(identity, await readLearningBody(request, 8192));
+        else if (operation === 'install' && options.onDeviceInstall && method === 'GET') result = await options.onDeviceInstall.snapshot(identity);
+        else if (operation === 'install' && options.onDeviceInstall && method === 'POST')
+          result = await options.onDeviceInstall.command(identity, await readLearningBody(request, 8192));
+        else if (method === 'GET' && operation === 'status' && (options.onDeviceInference || options.onDeviceInstall))
+          result = await (options.onDeviceInference ?? options.onDeviceInstall!.inference(identity)).status();
+        else if (method === 'POST' && (operation === 'decide' || operation === 'embed') && (options.onDeviceInference || options.onDeviceInstall))
+          result = await (options.onDeviceInference ?? options.onDeviceInstall!.inference(identity))[operation](await readLearningBody(request, 65536));
+        else throw new StorageError('missing');
+        sendLearning(response, 200, result);
+        return true;
+      }
       if (/^plugins(?:\/(?:preview|install|enable))?$/.test(route)) {
         const plugins = options.plugins;
         if (!plugins) throw new StorageError('unavailable');
@@ -384,13 +410,20 @@ export function createLearningEntry(options: {
         sendLearning(response, 200, teacherTaskPageFromRows(rows, input.offset, input.limit));
         return true;
       }
-      if (route === 'course-pdf-reading' && method === 'POST') {
-        if (!options.readCoursePdfCitation) throw new StorageError('unavailable');
+      if ((route === 'course-pdf-reading' || route === 'workspace-message-location') && method === 'POST') {
         const identity = typeof remote === 'string' && remote.startsWith('school:')
           ? (await options.client?.list())?.find(item => item.key === remote)?.identity : await current(request);
         if (!identity || request.headers['x-xj-expected-subject'] !==
           [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
-        sendLearning(response, 200, await options.readCoursePdfCitation(identity, await readLearningBody(request)));
+        const body = await readLearningBody(request);
+        if (route === 'workspace-message-location') {
+          if (!options.locateWorkspaceMessage || typeof remote !== 'string' || remote !== 'personal' && !remote.startsWith('school:'))
+            throw new StorageError('forbidden');
+          sendLearning(response, 200, await options.locateWorkspaceMessage(identity, remote === 'personal' ? 'local-personal' : remote, body));
+        } else {
+          if (!options.readCoursePdfCitation) throw new StorageError('unavailable');
+          sendLearning(response, 200, await options.readCoursePdfCitation(identity, body));
+        }
         return true;
       }
       if (/^agent-inspections(?:\/|$)/.test(route)) {

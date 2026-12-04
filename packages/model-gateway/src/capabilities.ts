@@ -1,4 +1,4 @@
-import { isWePocketDeviceConnection, modelCapabilityDecisionSchema, modelCapabilityRequirementSchema } from '@xunjie/contracts/model-connections';
+import { isOnDeviceChatConnection, modelCapabilityDecisionSchema, modelCapabilityRequirementSchema } from '@xunjie/contracts/model-connections';
 import type { ModelConfiguration, ModelConnection, ModelCapabilityInput, ModelCapabilityDecision, ModelCapabilityRequirement } from '@xunjie/contracts/model-connections';
 import { sdkVersion, nativeAdapterVersion } from './chat.js';
 import { responsesAdapterVersion } from './responses.js';
@@ -64,9 +64,10 @@ export function measuredCapabilities(configuration: ModelConfiguration) {
   const capabilities = { text: 'unknown', images: 'unknown', tools: 'unknown', strictSchema: 'unknown',
     nativeReplay: 'unknown', jsonMode: 'unknown', applicationSchema: 'verified' } as const;
   const endpoint = configuration.baseUrl.replace(/\/$/, '') + configuration.path;
-  if (isWePocketDeviceConnection(configuration) && configuration.dialect === 'standard' && configuration.parameterMode === 'plain')
-    return { capabilities: { ...capabilities, text: 'declared' as const, tools: 'unsupported' as const, images: 'unsupported' as const,
-      strictTools: 'unsupported' as const, strictSchema: 'unsupported' as const, jsonMode: 'unsupported' as const } };
+  if (isOnDeviceChatConnection(configuration)) return {
+    capabilities: { ...capabilities, text: 'declared' as const, images: 'unsupported' as const, tools: 'unsupported' as const,
+      strictTools: 'unsupported' as const, strictSchema: 'unsupported' as const, jsonMode: 'unsupported' as const },
+  };
   if (unsupportedMessagesRoute(configuration)) return {
     capabilities: { ...capabilities, text: 'unsupported' as const, images: 'unsupported' as const, tools: 'unsupported' as const,
       nativeReplay: 'unsupported' as const, strictSchema: 'unsupported' as const, strictTools: 'unsupported' as const, jsonMode: 'unsupported' as const },

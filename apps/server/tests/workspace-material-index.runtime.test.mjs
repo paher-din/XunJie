@@ -74,7 +74,8 @@ test('the first open waits for a local model, reuses embeddings and respects liv
   await assert.rejects(index.search({ ...who, principalId: randomUUID() }, b, { query: '不可见' }));
 });
 
-test('an existing PDF page index upgrades in place and its authorized OCR pages supply embeddings', { timeout: 120000 }, async t => {
+for (const previousIndex of ['workspace-conversation-embeddings', 'workspace-material-embeddings'])
+test(`version 42 ${previousIndex} survives upgrade and authorized OCR pages supply embeddings`, { timeout: 120000 }, async t => {
   const pg = await nativeFixture(), owner = { environmentId: randomUUID(), serviceId: randomUUID() }, password = randomUUID();
   const who = { environmentId: owner.environmentId, spaceId: randomUUID(), principalId: randomUUID(), kind: 'personal', name: '学生' };
   const authority = { resolveBinding: async () => ({ ...owner, version: 1 }) };
@@ -85,9 +86,10 @@ test('an existing PDF page index upgrades in place and its authorized OCR pages 
     const binding = await provisionStorage({ admin: pg.admin, owner, password, migrations });
     return openStorage({ binding, backend, migrations });
   }
-  const previous = learningMigrations.filter(migration => migration.version <= 41);
-  assert.equal(previous.at(-1).name, 'school-submission-inbox-reads');
-  storage = await open(previous);
+  const prefix = learningMigrations.filter(migration => migration.version <= 41);
+  assert.equal(prefix.at(-1).name, 'school-submission-inbox-reads');
+  const { name, sql } = learningMigrations.find(migration => migration.name === previousIndex);
+  storage = await open([...prefix, { version: 42, name, sql }]);
   const oldLearning = createLearningData(storage, authority);
   const { activityId } = await oldLearning.create(who, { requestId: randomUUID(), goal: '沿用扫描件', question: '', references: [] });
   const original = await oldLearning.pdf.upload(who, activityId, { requestId: randomUUID(), documentId: randomUUID(),
@@ -95,7 +97,13 @@ test('an existing PDF page index upgrades in place and its authorized OCR pages 
   const subject = [who.environmentId, who.spaceId, who.principalId, who.kind].join('/');
   const ids = [subject, original.sha256, ENGINE + '/page-index-v1'];
   const inboxMark = [randomUUID(), randomUUID()];
+  const ticket = randomUUID(), priorMaterials = previousIndex === 'workspace-material-embeddings';
   await storage.request({ requestId: randomUUID(), fingerprint: original.sha256 }, async tx => {
+    if (priorMaterials) {
+      await tx.query("INSERT INTO workspace_index_documents VALUES($1,'v1','note',true)", [ticket]);
+      await tx.query("INSERT INTO workspace_index_chunks VALUES($1,'v1','note',0,$2,array_fill(0.5::real, ARRAY[1024]))",
+        [ticket, { method: 'text', text: 'prior note', locator: { line: 1, endLine: 1, start: 0, end: 10 } }]);
+    } else await tx.query('INSERT INTO workspace_history_exits(scope,ticket) VALUES($1,$1::text::uuid)', [ticket]);
     await tx.query('INSERT INTO course_submission_notice_reads(teacher_id,submission_id) VALUES($1,$2)', inboxMark);
     await tx.query('INSERT INTO pdf_index_files(subject,sha,extractor,pages) VALUES($1,$2,$3,2)', ids);
     for (const [page, text] of [[1, ''], [2, 'Fixed evidence: 37 volts']]) {
@@ -108,6 +116,10 @@ test('an existing PDF page index upgrades in place and its authorized OCR pages 
   await participant.closeDispatch(); await participant.closeWrites(); await participant.drain();
   await storage.close(); storage = await open(learningMigrations);
   await storage.participant().resume();
+  const retained = priorMaterials
+    ? await storage.read("SELECT 1 FROM workspace_index_chunks WHERE scope=$1 AND passage->>'text'='prior note' AND cardinality(embedding)=1024", [ticket])
+    : await storage.read('SELECT 1 FROM workspace_history_exits WHERE scope=$1 AND ticket=$1::text::uuid', [ticket]);
+  assert.equal(retained.rows.length, 1);
   assert.equal((await storage.read('SELECT 1 FROM course_submission_notice_reads WHERE teacher_id=$1 AND submission_id=$2', inboxMark)).rows.length, 1);
   const learning = createLearningData(storage, authority);
   let starts = 0;

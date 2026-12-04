@@ -9,6 +9,10 @@
     "dist"
   ],
   "exports": {
+    "./workspace-routing": {
+      "types": "./dist/workspace-routing.d.ts",
+      "import": "./dist/workspace-routing.js"
+    },
     "./teacher-agent": {
       "types": "./dist/teacher-agent.d.ts",
       "import": "./dist/teacher-agent.js"

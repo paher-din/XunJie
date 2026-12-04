@@ -72,6 +72,20 @@ test('单条超长学习结果在分页结束时明确不可完整读取，并�
   assert.equal(result.data.items[0].excerpt, item.excerpt);
 });
 
+test('工作区历史超出反馈上限时只返回可重新授权的来源，不截断课程规则', async () => {
+  const { host, identity, reference } = makeHost(() => null);
+  const source = { ...reference, kind: 'conversation' };
+  host.searchWorkspaceHistory = async () => ({ status: 'ready', items: [{ reference: source, excerpt: '原话',
+    helpPolicy: { version: 1, questions: 'allowed', scope: 'course', note: '\u000b'.repeat(2000) } }] });
+  const result = await runPageTool('search_workspace_history', host, identity, { query: '原话' });
+  const summary = JSON.parse(result.summary);
+  assert.deepEqual(summary.items, [{ reference: source }]);
+  assert.equal(summary.readMore.tool, 'read_learning');
+  assert.deepEqual(summary.readMore.reference, source);
+  assert.equal(summary.status, 'partial');
+  assert.ok(Buffer.byteLength(result.summary) <= 8192);
+});
+
 test('学习分页摘要恰好达到 8192 UTF-8 字节时仍满足字符和字节合同', async () => {
   const { host, identity, reference } = makeHost(() => null);
   const base = pageItem(reference, 0, '');

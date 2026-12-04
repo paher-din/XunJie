@@ -22,7 +22,8 @@ import { until } from '../../packages/product-runtime/test/support/installed-age
 // development WePocketModel 4B SDK/venv, its bridge, python-docx, python-pptx, Pillow and desktop Chrome.
 const { values } = parseArgs({ options: Object.fromEntries(
   ['resources', 'model-dir', 'bridge', 'ocr-archive', 'fixture-python'].map(name => [name, { type: 'string' }])) });
-for (const name of ['resources', 'model-dir', 'bridge', 'ocr-archive']) assert(values[name], 'Missing --' + name);
+for (const name of ['resources', 'model-dir', 'ocr-archive']) assert(values[name], 'Missing --' + name);
+const bridge = values.bridge ? resolve(values.bridge) : fileURLToPath(new URL('wepm_server.py', import.meta.url));
 const chatModel = 'deepseek-v4-pro';
 const apiKey = process.env.DEEPSEEK_API_KEY || (process.env.ANTHROPIC_BASE_URL
   && new URL(process.env.ANTHROPIC_BASE_URL).origin === 'https://api.deepseek.com' && process.env.ANTHROPIC_AUTH_TOKEN);
@@ -104,7 +105,7 @@ try {
   const port = await serve(component);
   const venv = join(modelDir, '.venv', 'Scripts', 'python.exe');
   const { stdout: basePython } = await promisify(execFile)(venv, ['-c', 'import sys;print(sys._base_executable)']);
-  model = spawn(basePython.trim(), ['-B', '-u', '-X', 'utf8', resolve(values.bridge),
+  model = spawn(basePython.trim(), ['-B', '-u', '-X', 'utf8', bridge,
     '--port', '0', '--model', 'wepocketmodel-4b', '--backend', 'cuda', '--weights', join(modelDir, 'weights'),
     '--sdk', join(modelDir, 'runtime', 'inference'), '--parent-pid', String(process.pid)], {
     windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, __PYVENV_LAUNCHER__: venv, XJ_ON_DEVICE_MODEL_TOKEN: token } });

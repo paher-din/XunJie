@@ -35,7 +35,7 @@ import './product-agent.css'
 import './conversation-empty-state.css'
 import type { CitationRecord } from '@xunjie/ui/chat'
 import { parseExperimentReference, type ExperimentReference } from './experiment-reference'
-import { coursePdfCitationSourceSchema, learningReferenceSchema } from '@xunjie/contracts/student-learning'
+import { coursePdfCitationSourceSchema, learningReferenceSchema, workspaceMessageSourceSchema, type WorkspaceMessageSource } from '@xunjie/contracts/student-learning'
 import type { z } from 'zod'
 
 export interface CourseCitationLocation {
@@ -88,7 +88,7 @@ type PostedMessage = Pick<AgentInput, 'sessionId' | 'requestId' | 'text' | 'cont
 type SendFlightState = { requestId: string; source: SendFlightSource }
 
 export function ProductAgent({ identity, spaceKey, namespace, sessionId, session: directorySession, initialRead, studentDirectoryLoading, acceptedFirstMessage, onSession, onWorkspace, onWorkspaceCreated,
-  onSettings, selection, readOnly, viewActive = true, onOpenCourseMaterial, teacher, directoryPending, directoryError, onRetryDirectory, onNewConversation, scrollMemory }: {
+  onSettings, selection, readOnly, viewActive = true, onOpenCourseMaterial, onWorkspaceMessage, teacher, directoryPending, directoryError, onRetryDirectory, onNewConversation, scrollMemory }: {
   identity: SpaceIdentity; spaceKey: string; namespace: string; sessionId?: string; session?: AgentSession
   initialRead?: InitialSessionRead; studentDirectoryLoading?: boolean
   acceptedFirstMessage?: AcceptedFirstMessage
@@ -100,6 +100,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   /** 教师课程页签之间保留阅读位置；换课程时由父级换一个新的 ref。 */
   scrollMemory?: MutableRefObject<ConversationScrollPosition | null>
   onOpenCourseMaterial?: (source: CourseCitationLocation) => Promise<CourseCitationDocument>
+  onWorkspaceMessage?: (source: WorkspaceMessageSource) => Promise<void>
 }) {
   const scope = JSON.stringify([namespace, spaceKey, identity.environmentId, identity.spaceId, identity.principalId, ...(teacher ? [teacher.courseId] : [])])
   const client = useMemo(() => new AgentSessionsClient({ identity, spaceKey, namespace, teacherCourseId: teacher?.courseId }), [scope])
@@ -568,6 +569,14 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     }
     if (source.kind === 'tool-call' && source.source && typeof source.source === 'object' && !Array.isArray(source.source))
       source = source.source as Record<string, unknown>
+    if (source.kind === 'workspace-message') {
+      const fixed = workspaceMessageSourceSchema.safeParse(source)
+      try {
+        if (!fixed.success || !onWorkspaceMessage) throw new Error()
+        await onWorkspaceMessage(fixed.data)
+      } catch { toast.error('暂时无法打开这条原消息。消息可能已更改，或工作区当前不可访问。') }
+      return
+    }
     if (source.kind === 'experiment-reference' && typeof source.activityId === 'string') {
       const fixed = source.source
       if (fixed && typeof fixed === 'object' && !Array.isArray(fixed)) onWorkspace?.(source.activityId, fixed as Record<string, unknown>)

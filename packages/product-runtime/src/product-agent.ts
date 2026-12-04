@@ -19,6 +19,7 @@ import { pluginReferencesSchema } from '@xunjie/contracts/agent-plugins';
 
 /** Concrete scene ports per session: the product host builds real owner tools, not the kernel. */
 export interface ProductAgentScene {
+  selectTurnModel?: AgentScenario['selectTurnModel'];
   student?: LearningToolsHost;
   workspace?: WorkspaceToolOptions;
   /** A dependency host supplies the Step's tool set from the data owner. */
@@ -156,7 +157,8 @@ export function createProductAgent(options: ProductAgentOptions) {
           ...(parts.documents ? { documents: parts.documents } : {}), ...(parts.skills ? { skills: parts.skills } : {}),
           ...(parts.contextExtension ? { contextExtension: parts.contextExtension } : {}),
           ...(parts.project ? { project: parts.project } : {}) });
-        return { ...scene, ...(parts.pluginTools ? { pluginTools: parts.pluginTools.bind(parts) } : {}) };
+        return { ...scene, ...(parts.selectTurnModel ? { selectTurnModel: parts.selectTurnModel } : {}),
+          ...(parts.pluginTools ? { pluginTools: parts.pluginTools.bind(parts) } : {}) };
       })();
       scenes.set(session.sessionId, pending);
       void pending.catch(() => { if (scenes.get(session.sessionId) === pending) scenes.delete(session.sessionId); });
@@ -186,6 +188,10 @@ export function createProductAgent(options: ProductAgentOptions) {
     return pending;
   }
   const dispatcher: AgentScenario = { id: 'product', version: 1,
+    async selectTurnModel(input, selection, signal) {
+      const scene = await sceneFor(input.identity, input.sessionId);
+      return scene.selectTurnModel?.(input, selection, signal);
+    },
     async context(input) {
       const scene = await sceneFor(input.identity, input.sessionId);
       const prepared = await scene.context(input);

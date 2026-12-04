@@ -4,7 +4,7 @@ import type { IndexPassage } from '@xunjie/contracts/workspace-material-index';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { ENGINE } from '../pdf-engine/protocol.js';
 
-export const workspaceIndexMigration: Migration = { version: 42, name: 'workspace-material-embeddings', sql: `
+export const workspaceIndexMigration: Migration = { version: 43, formerVersion: 42, name: 'workspace-material-embeddings', sql: `
   CREATE TABLE workspace_index_documents (
     scope text NOT NULL, model text NOT NULL, source text NOT NULL, complete boolean NOT NULL DEFAULT false,
     PRIMARY KEY(scope,model,source));

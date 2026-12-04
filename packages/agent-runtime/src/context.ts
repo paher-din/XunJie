@@ -7,8 +7,8 @@ import type { AgentStore } from './store.js';
 import type { AgentScenario, ContextMaterial, Facts, HistoryEntry, HistorySource, Json, RuleVersion,
   ScenarioInput, CompactionSource, RequestCapacity } from './ports.js';
 import { conversationHistory, appendHistory, historyDigest } from './history.js';
-import { raceAbort, resolveGateway, type ModelGatewaySource } from './model.js';
-import { AgentError } from './errors.js';
+import { dispatchWhenAvailable, raceAbort, resolveGateway, type ModelGatewaySource } from './model.js';
+import { AgentError, ModelAdmissionError } from './errors.js';
 import { measureAttemptCapacity } from './capacity.js';
 import { citationToolDefinition } from './citations.js';
 
@@ -413,13 +413,10 @@ async function runCompaction(options: BuildContextOptions, input: ScenarioInput,
           responseRef: null, error: capacity.reason });
         return null;
       }
-      if (!await stillAuthorized(source.messages)) {
-        await gateway.checks.cancel(input.identity, attemptId);
-        await store.finishAttempt(input.stepId, attemptId, { state: 'failed',
-          usage: { state: 'final', inputTokens: 0, outputTokens: 0 }, responseRef: null, error: 'context-changed' });
-        return null;
-      }
-      fact = await raceAbort(gateway.checks.dispatch(input.identity, attemptId, { formatVersion: 1, permit }), options.signal);
+      fact = await dispatchWhenAvailable(gateway, input.identity, attemptId, { formatVersion: 1, permit }, options.signal,
+        Math.min(Date.parse(live.budget.deadline), Date.now() + timeoutMs), async () => {
+          if (!await stillAuthorized(source.messages)) throw new AgentError('context-changed');
+        });
     }
     const deadline = Math.min(Date.parse(live.budget.deadline), Date.now() + timeoutMs);
     while (!fact.physicalRequestEnded && fact.state !== 'accepted' && fact.state !== 'unknown' && Date.now() < deadline) {
@@ -477,6 +474,11 @@ async function runCompaction(options: BuildContextOptions, input: ScenarioInput,
     } };
   } catch (error) {
     if (options.signal.aborted || error instanceof AgentError && error.code === 'cancelled') return fail('cancelled');
+    if (error instanceof ModelAdmissionError || error instanceof AgentError && error.code === 'context-changed') {
+      await store.finishAttempt(input.stepId, attemptId, { state: 'failed', usage: { state: 'final', inputTokens: 0, outputTokens: 0 },
+        responseRef: null, error: error.code });
+      return null;
+    }
     if (error instanceof StorageError && ['maintenance', 'stale-generation', 'missing', 'conflict'].includes(error.code)) throw error;
     await store.finishAttempt(input.stepId, attemptId, { state: 'failed', usage: { state: 'unknown' }, responseRef: null, error: error instanceof Error ? error.message.slice(0, 500) : 'compaction-failed' }).catch(() => {});
     return null;

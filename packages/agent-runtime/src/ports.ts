@@ -1,6 +1,6 @@
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import type { AgentExecutionMode, AgentToolResult, AgentTurnBudget, AgentRuntimeSession } from '@xunjie/contracts/agent-runtime';
-import type { ModelImageAttachmentScope, ModelImageRef, ModelMessageImage, ModelTool, ModelToolIntent, ModelToolResult, ModelUsage, ModelConnection } from '@xunjie/contracts/model-connections';
+import type { ModelImageAttachmentScope, ModelImageRef, ModelMessageImage, ModelTool, ModelToolIntent, ModelToolResult, ModelUsage, ModelConnection, ModelSelection, ModelSelectionSource } from '@xunjie/contracts/model-connections';
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type Facts = { [key: string]: Json };
@@ -120,7 +120,7 @@ export interface ScenarioInput {
   /** Latest adopted user input in this Turn, including on a tool-follow-up Step. */
   originInput?: ScenarioInputEntry;
   /** Host-only selection source for a Continue Turn without a newly adopted input. */
-  resumedInput?: Pick<ScenarioInputEntry, 'inputId' | 'context' | 'hostContext'>;
+  resumedInput?: Pick<ScenarioInputEntry, 'inputId' | 'context' | 'hostContext'> & { text?: string };
 }
 export interface ScenarioContext { system: string; facts: Facts; sources: Facts[];
   materials?: readonly ContextMaterial[]; ruleVersions?: readonly RuleVersion[]; }
@@ -139,6 +139,8 @@ export interface CompactionProvider {
 }
 export interface AgentScenario {
   id: string; version: number;
+  /** Host-only choice for a new Turn, from the subject's authorized model options. */
+  selectTurnModel?(input: ScenarioInput, selection: ModelSelection, signal: AbortSignal): Promise<ModelSelectionSource | undefined>;
   context(input: ScenarioInput): Promise<ScenarioContext>;
   tools(input: ScenarioInput): Promise<readonly AgentTool[]>;
   /** Additional tools the concrete scene authorizes for declared plugin contributions. */
