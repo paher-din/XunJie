@@ -36,6 +36,7 @@
     "./teacher-design": "./src/teacher-design/index.ts",
     "./teacher-review": "./src/teacher-review/index.ts",
     "./workspace": "./src/workspace/index.ts",
+    "./workspace/*.css": "./src/workspace/*.css",
     "./workspace/markdown": "./src/workspace/markdown/index.ts",
     "./workspace/markdown-editor": "./src/workspace/markdown/WorkspaceMarkdownEditor.tsx",
     "./workspace/markdown-selection": "./src/workspace/markdown/selection.ts",

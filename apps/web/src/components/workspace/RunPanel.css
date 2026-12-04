@@ -1,2 +1,2 @@
 /* Compatibility entry; canonical styles live in the standalone UI package. */
-@import '../../../../../packages/ui/src/workspace/RunPanel.css';
+@import '@xunjie/ui/workspace/RunPanel.css';

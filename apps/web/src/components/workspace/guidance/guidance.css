@@ -1,2 +1,2 @@
 /* Compatibility: canonical independent component CSS lives in the UI package. */
-@import '../../../../../../packages/ui/src/workspace/guidance/guidance.css';
+@import '@xunjie/ui/workspace/guidance/guidance.css';

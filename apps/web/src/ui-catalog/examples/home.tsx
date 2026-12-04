@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import {
-  ActivityCardMenu, ContinueTaskCard, CourseBreadcrumb, CourseTile, CourseTiles, HomeCourseRegion, HomeIntro,
+  ActivityCardMenu, ContinueTaskCard, CourseBreadcrumb, CourseTile, CourseTiles, CourseTilesSkeleton, HomeCourseRegion, HomeIntro,
   HomeSectionHeading, HomeStatus, HomeTaskCard, LearningCardGrid, LearningTaskCard,
   PreparationEntryCard, TaskToolbar,
 } from '@xunjie/ui/home'
@@ -122,6 +122,9 @@ export const homeEntries: CatalogEntry[] = [
   { id: 'home-status', name: 'HomeStatus', description: '读取、失败重试和空结果状态。', importPath, source: sectionsSource, exampleSource, props: ['kind/message/searchIcon/retry'], dependencies: ['Icon'], states: [
     { id: 'loading', name: '读取中', component: () => <HomeStatus kind="loading" message="示例：正在读取任务…" /> }, { id: 'error', name: '失败／重试', component: ErrorDemo },
     { id: 'empty', name: '空结果', component: () => <HomeStatus kind="empty" searchIcon message="示例：此课程没有匹配的任务" /> },
+  ] },
+  { id: 'course-tiles-skeleton', name: 'CourseTilesSkeleton', description: '课程卡加载骨架，读取期间占位。', importPath, source: cardsSource, exampleSource, props: ['count?, label?'], dependencies: [], states: [
+    { id: 'default', name: '三张骨架', component: () => <CourseTilesSkeleton /> }, { id: 'single', name: '单张骨架', component: () => <CourseTilesSkeleton count={1} /> },
   ] },
   { id: 'home-task-card', name: 'HomeTaskCard', description: '完整任务内容、状态、逾期和可选进度。', importPath, source: sectionsSource, exampleSource, props: ['status/overdue/progress', 'title/goal/footer/action/onOpen'], dependencies: ['LearningTaskCard', 'StatusChip', 'ProgressBar'], states: [
     { id: 'progress', name: '进行中', component: () => <TaskDemo /> }, { id: 'done', name: '已完成', component: () => <TaskDemo mode="done" /> },

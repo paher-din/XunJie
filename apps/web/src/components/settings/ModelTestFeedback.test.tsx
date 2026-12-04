@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { ModelTestFeedback, type ModelTestFeedbackProps } from '../../../../../packages/ui/src/settings/ModelTestFeedback'
+import { ModelTestFeedback, type ModelTestFeedbackProps } from '@xunjie/ui/settings'
 
 let root: Root
 const button = (text: string) => [...document.querySelectorAll('button')].find(item => item.textContent === text)!
