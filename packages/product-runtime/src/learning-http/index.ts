@@ -147,6 +147,7 @@ export function createLearningEntry(options: {
     list(): Promise<{ key: string; identity: SpaceIdentity }[]>;
     account?(): Promise<{ key: string; accountName: string; schoolName: string } | null>;
     start(input: { requestId: string; schoolEndpoint: string }): Promise<unknown>;
+    connect?(input: { requestId: string; schoolEndpoint: string; loginName: string; password: string }): Promise<unknown>;
     complete(requestId: string): Promise<unknown>;
     configureLocal?(input: unknown): Promise<unknown>;
     configureModel?(input: unknown): Promise<unknown>;
@@ -500,6 +501,9 @@ export function createLearningEntry(options: {
               || /^agent\/[0-9a-f-]{36}\/skills\//.test(route) ? 8000000 : 65536) : undefined, expected, new URL(request.url!, endpoint).search);
       } else if (route === 'client/start' && method === 'POST' && options.client) {
         result = await options.client.start(z.object({ requestId: z.uuid(), schoolEndpoint: z.url() }).strict().parse(await readLearningBody(request)));
+      } else if (route === 'client/connect' && method === 'POST' && options.client?.connect) {
+        result = await options.client.connect(z.object({ requestId: z.uuid(), schoolEndpoint: z.url(),
+          loginName: z.string().min(1).max(128), password: z.string().min(1).max(1024) }).strict().parse(await readLearningBody(request)));
       } else if (route === 'client/complete' && method === 'POST' && options.client) {
         result = await options.client.complete(z.object({ requestId: z.uuid() }).strict().parse(await readLearningBody(request)).requestId);
       } else if (route === 'manage/local-binding' && method === 'POST' && options.client?.configureLocal) {

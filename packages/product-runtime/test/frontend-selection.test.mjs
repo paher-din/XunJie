@@ -165,3 +165,27 @@ test('a fresh launch installs from the selected package and a source checkout po
   }
   await rm(directory, { recursive: true, force: true });
 });
+
+test('a headless school host serves runtime and API routes without a web entry', { timeout: 60_000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'xj-headless-'));
+  const root = join(directory, 'environment');
+  const web = await frontendFixture(directory, 'school-web', 'SCHOOL-WEB');
+  const resources = { nodePath: process.execPath, nodeVersion: process.versions.node, webRoot: web };
+  const runtime = openProductRuntime({ root, resources });
+  let host;
+  try {
+    await runtime.install({ profile: 'remote' });
+    host = await createProductRuntimeHost({ root, headless: true });
+    const status = await host.status();
+    assert.equal(status.frontend, undefined);
+    assert.equal((await fetch(status.endpoint)).status, 404);
+    assert.equal((await fetch(new URL('/assets/school-web.js', status.endpoint))).status, 404);
+    const runtimeStatus = await fetch(new URL('/runtime/status', status.endpoint));
+    assert.equal(runtimeStatus.status, 200);
+    assert.equal((await runtimeStatus.json()).state, 'ready');
+  } finally {
+    await host?.stop();
+    await runtime.stop().catch(() => {});
+    await rm(directory, { recursive: true, force: true });
+  }
+});

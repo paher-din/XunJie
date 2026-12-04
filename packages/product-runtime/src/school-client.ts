@@ -1144,6 +1144,40 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       challenge: createHash('sha256').update(connection.verifier).digest('base64url') });
     return view(connection);
   }
+  /** Sign in to the school and approve this device in one request, without a browser window. */
+  async function signInAndApprove(connection: Connection, loginName: string, password: string) {
+    const login = await fetch(new URL('/api/learning/login', connection.schoolEndpoint), {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ loginName, password }),
+    }).catch(() => { throw new StorageError('unavailable'); });
+    if (!login.ok) {
+      const value = await login.json().catch(() => null);
+      const failure = z.object({ error: z.enum(storageErrorCodes) }).safeParse(value);
+      throw new StorageError(failure.success && failure.data.error === 'forbidden' ? 'forbidden' : 'unavailable');
+    }
+    const cookie = login.headers.getSetCookie().map(item => item.split(';', 1)[0]).filter(Boolean).join('; ');
+    if (!cookie) throw new StorageError('unavailable');
+    const approve = await fetch(new URL('/api/learning/connections/approve', connection.schoolEndpoint), {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ requestId: connection.requestId }),
+    }).catch(() => { throw new StorageError('unavailable'); });
+    if (!approve.ok) {
+      const value = await approve.json().catch(() => null);
+      const failure = z.object({ error: z.enum(storageErrorCodes) }).safeParse(value);
+      throw new StorageError(failure.success ? failure.data.error : 'unavailable');
+    }
+  }
+
+  async function connect(value: { requestId: string; schoolEndpoint: string; loginName: string; password: string }) {
+    const input = z.object({ requestId: z.uuid(), schoolEndpoint: z.url(), loginName: z.string().min(1).max(128),
+      password: z.string().min(1).max(1024) }).strict().parse(value);
+    await start({ requestId: input.requestId, schoolEndpoint: input.schoolEndpoint });
+    await signInAndApprove(await read(input.requestId), input.loginName, input.password);
+    return completeConnection(input.requestId);
+  }
+
   async function complete(requestId: string) {
     const release = await acquireLock(root, 'school-account-binding');
     try {
@@ -2127,7 +2161,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     await rememberCleanupDestination(connection);
     return call(connection, `native-channel/${operation}`, input, true);
   }
-  return { list, account, start, complete, configureLocal, configureModel, configureAgent, forward, teacherCatalog, teacherPublished, teacherDesign, nativeChannelCall, workspaceIndexOwner,
+  return { list, account, start, connect, complete, configureLocal, configureModel, configureAgent, forward, teacherCatalog, teacherPublished, teacherDesign, nativeChannelCall, workspaceIndexOwner,
     authorizeModel, authorizeModelDispatch, authorizePermit, inRemoteModelTask: () => !!modelTaskAuthorization.getStore() || !!pairedModelScope.getStore(), schoolModel, pollModelTasks, agentDependency, sessionDependency, sessionDirectory, sessionAgent, sessionSkills, learningSources, openActivity, confirmsCourseUpgrade, openDeviceStudy, authorizeDeviceStudy: async (identity: SpaceIdentity) => { await deviceStudy(identity); }, dependenciesForSession, querySource, identityForAgent, publishExecutionRecord, executionEnvironmentFor
   };
 }

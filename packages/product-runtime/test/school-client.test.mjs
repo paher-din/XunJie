@@ -59,6 +59,53 @@ test('revoking a school connection wins over an already exchanged but delayed co
   }
 });
 
+test('direct school connect signs in and approves this device without a browser window', { timeout: 30000 }, async () => {
+  const requestId = randomUUID();
+  const grant = { connectionId: requestId, token: randomUUID() + randomUUID(),
+    identity: { environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID(), kind: 'school', name: '直连学校' },
+    target: { environmentId: randomUUID(), serviceId: randomUUID(), version: 1 }, capabilities: ['activity:read', 'activity:write'] };
+  let loginBody, approveCookie, exchanged = false;
+  const school = createServer(async (request, response) => {
+    response.setHeader('content-type', 'application/json');
+    if (request.url.endsWith('/connections/start')) { response.end(JSON.stringify({ requestId })); return; }
+    if (request.url.endsWith('/login')) {
+      const chunks = []; for await (const chunk of request) chunks.push(chunk);
+      loginBody = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      response.setHeader('set-cookie', 'xj-school-session=test-token; Path=/; HttpOnly; SameSite=Strict');
+      response.end(JSON.stringify({ identity: grant.identity })); return;
+    }
+    if (request.url.endsWith('/connections/approve')) {
+      approveCookie = request.headers.cookie; response.end(JSON.stringify({ approved: true })); return;
+    }
+    if (request.url.endsWith('/connections/exchange')) { exchanged = true; response.end(JSON.stringify(grant)); return; }
+    response.statusCode = 404; response.end(JSON.stringify({ error: 'missing' }));
+  });
+  await new Promise(resolve => school.listen(0, '127.0.0.1', resolve));
+  const root = await mkdtemp(join(tmpdir(), 'xj-client-connect-'));
+  const runtime = openProductRuntime({ root, resources: { nodePath: process.execPath, nodeVersion: '24.21.0',
+    webRoot: fileURLToPath(new URL('../../../apps/web/dist-runtime', import.meta.url)) } });
+  let host;
+  try {
+    await runtime.install({ profile: 'remote' });
+    host = await createProductRuntimeHost({ root, createApplication: createProductLearningApplication });
+    const api = (path, body) => fetch(new URL('/api/learning/' + path, host.endpoint), {
+      ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }), headers: { 'content-type': 'application/json' },
+    });
+    const response = await api('client/connect', { requestId, schoolEndpoint: `http://127.0.0.1:${school.address().port}`,
+      loginName: 'student-one', password: 'correct horse' });
+    assert.equal(response.status, 200, await response.text());
+    assert.deepEqual(loginBody, { loginName: 'student-one', password: 'correct horse' });
+    assert.equal(approveCookie, 'xj-school-session=test-token');
+    assert.equal(exchanged, true);
+    const context = await (await api('context')).json();
+    assert.equal(context.identities[0]?.identity.principalId, grant.identity.principalId);
+  } finally {
+    await host?.stop();
+    school.closeAllConnections();
+    await new Promise(resolve => school.close(resolve));
+  }
+});
+
 test('installed client forwards the course surface and rejects malformed or foreign responses', { timeout: 30000 }, async () => {
   const requestId = randomUUID();
   const grant = { connectionId: requestId, token: randomUUID() + randomUUID(),

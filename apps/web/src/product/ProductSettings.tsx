@@ -153,10 +153,10 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
                 </div>
               </Section>
               {readOnly && <SettingsStatus tone="neutral" title={`当前${spaceLabel}为只读`} />}
-              <div className="product-settings-school" ref={school} tabIndex={-1} role="region" aria-label="学校连接">
+              <div className="product-settings-school" ref={school} tabIndex={-1} role="region" aria-label="学校登录">
                 {accountFeedback}
                 <fieldset className="product-settings-school-controls" disabled={readOnly} inert={readOnly}>
-                  {schoolControls ?? <SettingsStatus tone="loading" title="正在读取学校连接" />}
+                  {schoolControls ?? <SettingsStatus tone="loading" title="正在读取学校登录" />}
                 </fieldset>
               </div>
             </>}

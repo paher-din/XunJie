@@ -59,7 +59,7 @@ export function useCourseInbox({ identity, spaceKey, namespace, enabled, teacher
     try { localStorage.setItem(storageKey, JSON.stringify(inbox)) } catch { /* The school keeps read state. */ }
   }
   async function request(route: string, body?: unknown) {
-    if (!identity || !spaceKey || !enabled) throw new Error('请重新连接学校后重试。')
+    if (!identity || !spaceKey || !enabled) throw new Error('请重新登录学校后重试。')
     const controller = new AbortController(); controllers.current.add(controller)
     try {
       return await learningSubjectRequest(identity, spaceKey, namespace, route, body, 30000, controller.signal, teacher)

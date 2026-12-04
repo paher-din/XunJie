@@ -179,7 +179,7 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
       const saved = await records.read(journalKey), original = saved?.entries.find(entry => !entry.receipt)
       if (original && current()) await deliver(schoolSubmissionInputSchema.parse(original.input))
     } catch (cause) { if (current()) setError(cause instanceof Error && cause.message.startsWith('活动已关闭') ? cause.message
-      : '提交结果尚未确认。固定内容已留在本机，请恢复连接后核对原提交。') }
+      : '提交结果尚未确认。固定内容已留在本机，请重新登录学校后核对原提交。') }
     finally { running.current = false; if (alive.current) setBusy(false) }
   }
   const listRequest = useRef(0)
@@ -323,7 +323,7 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
     } catch (cause) {
       if (!protecting) prepared.current = null
       if (current()) setError(cause instanceof Error && /^(选中的实验|请至少选择)/.test(cause.message) ? cause.message
-        : protectedInput ? '学校尚未确认接收。固定内容已留在本机，恢复连接后可核对原提交。'
+        : protectedInput ? '学校尚未确认接收。固定内容已留在本机，重新登录后可核对原提交。'
           : protecting ? '这次提交尚未在本机可靠保留，没有发往学校。请保留页面，恢复浏览器存储后重试。'
             : '暂时无法固定所选内容，请重新读取实验结果或检查文件内容后重试。')
     }
@@ -337,7 +337,7 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
       if (fixed.submissionId !== receipt.submissionId || fixed.requestId !== receipt.requestId || fixed.contentDigest !== receipt.contentDigest
         || fixed.contentDigest !== await digest(contentOf(fixed))) throw new Error('提交版本校验未通过。')
       if (current()) setReading(fixed)
-    } catch { if (current()) setError('暂时无法回读这次提交，请恢复连接后重试。') }
+    } catch { if (current()) setError('暂时无法回读这次提交，请重新登录学校后重试。') }
     finally { running.current = false; if (alive.current) setBusy(false) }
   }
   const toggle = (set: typeof setSelectedArtifacts, id: string) => set(values => values.includes(id) ? values.filter(value => value !== id) : [...values, id])

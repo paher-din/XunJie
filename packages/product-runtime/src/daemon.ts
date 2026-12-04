@@ -5,7 +5,7 @@ import { createProductRuntimeHost } from './host.js';
 import { createProductLearningApplication } from './learning-entry.js';
 
 const { values } = parseArgs({ strict: true, allowPositionals: false, options: {
-  'desktop-launch': { type: 'string' }, 'desktop-owner': { type: 'string' }, 'desktop-resources': { type: 'string' }, root: { type: 'string' }, 'web-root': { type: 'string' },
+  'desktop-launch': { type: 'string' }, 'desktop-owner': { type: 'string' }, 'desktop-resources': { type: 'string' }, root: { type: 'string' }, 'web-root': { type: 'string' }, headless: { type: 'boolean' },
 } });
 if (!values.root) throw new Error('Usage: daemon --root <product-environment> [--web-root <built-web-root>]');
 // The temporary IPC channel ties an unpublished launch to the CLI process.
@@ -26,6 +26,7 @@ if (values['desktop-owner']) {
 const started = createProductRuntimeHost({ root: values.root,
   ...(values['desktop-owner'] ? { desktop: { owner: values['desktop-owner'], resources: JSON.parse(values['desktop-resources']!) } } : {}),
   ...(values['web-root'] ? { frontendRoot: values['web-root'] } : {}),
+  ...(values.headless ? { headless: true } : {}),
   createApplication: createProductLearningApplication }).catch(error => {
   console.error((error as Error).message);
   process.exitCode = 1;

@@ -140,6 +140,7 @@
 }
 .fr-form-fields { margin-top: 26px; display: flex; flex-direction: column; }
 .fr-form-fields label { font-size: 13px; font-weight: 500; color: var(--ink-soft); margin-bottom: 8px; }
+.fr-form-fields .fr-input + label { margin-top: 14px; }
 .fr-input.st-input {
   height: 42px;
   border-radius: 9px;

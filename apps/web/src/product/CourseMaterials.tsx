@@ -123,8 +123,8 @@ export function useCourseMaterials({ activity, spaceKey, namespace, authorized, 
       catch (cause) {
         if (!isCurrent()) return interrupted
         const reason = !authorized || (cause instanceof Error && cause.message === 'material-not-synced')
-          ? '这份材料尚未同步到本机。连接学校后可继续打开。'
-          : '暂时无法读取课程材料。请重试或检查学校连接。'
+          ? '这份材料尚未同步到本机。登录学校后可继续打开。'
+          : '暂时无法读取课程材料。请重试或检查学校登录。'
         setReading({ ...entry, state: 'error', reason })
         return { ok: false, reason }
       }

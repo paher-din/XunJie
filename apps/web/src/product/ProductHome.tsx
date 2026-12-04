@@ -118,7 +118,7 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
         onOpen={() => onOpenActivity(recent.activityId, sourceKey!)} onOpenIntent={onActivityIntent} /> : <div className="product-home-continue-empty">
           {currentActivities === null
             ? sourceKey && !error ? <HomeStatus kind="loading" message="最近的学习活动" />
-              : <EmptyState scale="card" headingLevel={3} title="学习活动尚未加载" description="连上学校或打开本机空间后，这里会显示最近一次学习。" />
+              : <EmptyState scale="card" headingLevel={3} title="学习活动尚未加载" description="登录学校或打开本机空间后，这里会显示最近一次学习。" />
             : <EmptyState scale="card" headingLevel={3} title="没有进行中的学习" description="打开任务或学习项目后，最近一次进行中的学习会显示在这里。"
               actions={<button type="button" className="outline" disabled={busy} onClick={onStartConversation}>开始对话</button>} />}
         </div>} />
@@ -132,8 +132,8 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
         <button type="button" className={category === 'school' ? 'active' : ''} aria-pressed={category === 'school'} onClick={() => setCategory('school')}>学校</button>
         <button type="button" className={category === 'personal' ? 'active' : ''} aria-pressed={category === 'personal'} onClick={() => setCategory('personal')}>个人</button>
       </div>}
-      {!sourceKey ? <div className="empty product-home-empty">{category === 'school' ? '尚未绑定学校，绑定后可在这里查看课程。' : '请在本机客户端开始个人学习。'}
-        {category === 'school' && onConnectSchool && <button type="button" className="outline" disabled={busy} onClick={onConnectSchool}>连接学校</button>}</div>
+      {!sourceKey ? <div className="empty product-home-empty">{category === 'school' ? '尚未登录学校，登录后可在这里查看课程。' : '请在本机客户端开始个人学习。'}
+        {category === 'school' && onConnectSchool && <button type="button" className="outline" disabled={busy} onClick={onConnectSchool}>登录学校</button>}</div>
         : error ? <EmptyState tone="danger" role="alert" headingLevel={3} icon={<Icon name="danger-triangle" size={24} />}
           title={category === 'school' ? '学校课程没有加载出来' : '个人学习记录没有加载出来'}
           description={category === 'school' ? '读取课程目录时出错了；重试会再读一次。' : '读取个人学习记录时出错了；重试会再读一次。'}

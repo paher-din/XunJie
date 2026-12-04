@@ -22,6 +22,7 @@ import { courseReleaseDate, courseTaskEntry, courseTaskProgress, type CourseTask
 import { HomeNavigationProvider } from '../lib/homeCourseNavigation'
 import { ProductConversationHistory } from './ProductConversationHistory'
 import { ProductSettings, type ProductSettingsTab } from './ProductSettings'
+
 import { SettingsFailureBoundary } from './SettingsFailureBoundary'
 import { ProductProfile } from './ProductProfile'
 import { SchoolConnectionRow, SchoolSessionRow } from './SchoolConnectionRows'
@@ -57,7 +58,7 @@ import { previewKind, type PreviewFile, type RelativePreviewAsset } from './file
 import { readCoursePreviewAssets } from './file-preview/course-preview-assets'
 import { desktopSchoolAuthorization, openSchoolAuthorization, startSchoolAuthorization, rememberSchoolConnection, restoreSchoolConnection, schoolAuthorizationReturnUrl, returnToSchoolClient,
   type PendingSchoolConnection } from './school-authorization'
-import { FirstRunBoot, FirstRunFlow } from '../first-run/FirstRunFlow'
+import { FirstRunBoot, FirstRunFlow, schoolEntryError, type SchoolConnectInput } from '../first-run/FirstRunFlow'
 import { beginFirstRun, finishFirstRun, readFirstRun, type FirstRunRecord } from '../first-run/first-run'
 
 const loadCoursePresentation = () => import('./CoursePresentation')
@@ -196,7 +197,7 @@ const schoolAuthorizationError = (error: unknown) => {
   const code = (error as { code?: string })?.code
   if (code === 'expired') return new Error('学校认证请求已过期，请返回客户端重新发起认证。')
   if (code === 'forbidden') return new Error('这次认证请求不属于当前学校账号，或已被其他设备处理。请核对账号后重新发起。')
-  if (code === 'missing') return new Error('学校认证请求已失效，请重新发起学校连接。')
+  if (code === 'missing') return new Error('学校认证请求已失效，请重新发起学校登录。')
   return error
 }
 const definitive = new Set(['invalid', 'forbidden', 'missing', 'corrupt', 'identity-conflict'])
@@ -323,9 +324,11 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
   const [password, setPassword] = useState('')
   const schoolAccount = useRef<HTMLInputElement>(null)
   const [schoolEndpoint, setSchoolEndpoint] = useState('')
+  const [schoolConnectOpen, setSchoolConnectOpen] = useState(false)
+  const [schoolConnectError, setSchoolConnectError] = useState<string | null>(null)
   const [pendingConnection, setPendingConnection] = useState<PendingConnection | null>(null)
   const [schoolFormOpen, setSchoolFormOpen] = useState(false)
-  const [disconnectTarget, setDisconnectTarget] = useState<{ key: string; name: string; replace?: boolean } | null>(null)
+  const [disconnectTarget, setDisconnectTarget] = useState<{ key: string; name: string } | null>(null)
   const [disconnectError, setDisconnectError] = useState('')
   const disconnectTrigger = useRef<HTMLButtonElement | null>(null)
   const disconnectSection = useRef<HTMLElement | null>(null)
@@ -356,7 +359,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     const pending = restoreSchoolConnection(context.clientNamespace, returned)
     setPendingConnection(pending)
     if (returned) {
-      if (!pending) toast.error('学校认证请求已过期或不属于此客户端，请重新填写学校链接。')
+      if (!pending) toast.error('学校认证请求已过期或不属于此客户端，请重新填写学校入口。')
       else rememberSchoolConnection(context.clientNamespace, pending)
       params.delete('schoolAuthorization')
       navigate({ pathname: route.pathname, search: params.toString() }, { replace: true })
@@ -963,7 +966,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     const desiredKey = agentOpen && !activityId ? personalKey ?? currentView.current.key
       : knownSpaceKey(context, requestedSpace, activityId, legacyActivity) ?? requestedSpace ?? preferredKey(context, null)
     if ((activityId || params.has('course')) && !context.identities.some(item => item.key === desiredKey)) {
-      setOpened(null); setError('此活动属于未绑定的学校账号，请在设置中绑定原账号后打开。'); return retire
+      setOpened(null); setError('此活动属于未登录的学校账号，请在设置中登录原账号后打开。'); return retire
     }
     requestedActivity.current = activityId
     if (desiredKey !== currentView.current.key) {
@@ -1070,7 +1073,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       if (!pending && !previewAtStart) return
       if (!contextVerified) {
         existing = (await offlineActivities(selected)).find(activity => activity.course?.releaseId === releaseId)
-        if (!existing) throw new Error('这份任务尚未同步到本机。连接学校后可继续打开。')
+        if (!existing) throw new Error('这份任务尚未同步到本机。登录学校后可继续打开。')
         enter(existing)
         return
       }
@@ -1268,7 +1271,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     }
   }
   async function openSchoolNotice(notice: SchoolNotice) {
-    if (!schoolKey || !contextVerified) throw new Error('请重新连接学校后打开任务。')
+    if (!schoolKey || !contextVerified) throw new Error('请重新登录学校后打开任务。')
     await protectActivity()
     setPendingNotice({ scope: homeScope, notice })
     setNotificationsOpen(false)
@@ -1306,7 +1309,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       const load = (sibling: CourseMaterial) => contextVerified
         ? materialCache.blob(identity, course, key, context.clientNamespace, sibling) : materialCache.cachedBlob(sibling)
       const blob = await load(item)
-      if (!blob) throw new Error('这份材料尚未同步到本机。连接学校后可继续打开。')
+      if (!blob) throw new Error('这份材料尚未同步到本机。登录学校后可继续打开。')
       const assets = previewKind(item.title, item.mediaType) === 'html'
         ? await readCoursePreviewAssets(item, course.materials, load) : []
       if (applies()) setTaskPreviewFile({ releaseId: course.releaseId, file: {
@@ -1327,7 +1330,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       saveMaterialFile(material)
       return
     }
-    if (!identity || !context) throw new Error('请重新连接学习空间后下载课程材料。')
+    if (!identity || !context) throw new Error('请重新登录学习空间后下载课程材料。')
     const generation = epoch.current
     const contentGeneration = ++contentReadEpoch.current
     const startedSearch = currentSearch.current
@@ -1340,7 +1343,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       const file = contextVerified
         ? await materialCache.blob(identity, course, key, context.clientNamespace, item)
         : await materialCache.cachedBlob(item)
-      if (!file) throw new Error('这份材料尚未同步到本机。连接学校后可继续下载。')
+      if (!file) throw new Error('这份材料尚未同步到本机。登录学校后可继续下载。')
       if (!current()) return
       const url = URL.createObjectURL(file)
       const downloaded = { ...reading, title: item.title, url }
@@ -1431,10 +1434,6 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       try {
         await disconnectSchool(target.key)
         setDisconnectTarget(null)
-        if (target.replace) {
-          setPendingConnection(null); schoolStartRequest.current = null
-          openSchoolForm(disconnectSection.current)
-        }
       } catch (cause) {
         setDisconnectError(errorText(cause))
       } finally {
@@ -1459,7 +1458,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     const params = new URLSearchParams(location.search)
     params.delete('authorize'); params.delete('returnTo')
     navigate({ pathname: route.pathname, search: params.toString() }, { replace: true })
-    setNotice('学校认证已完成，请返回原客户端完成连接。')
+    setNotice('学校认证已完成，请返回原客户端完成登录。')
     return false
   }
   function startFirstRunSchool(endpoint: string) {
@@ -1472,6 +1471,42 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       if (desktopSchoolAuthorization()?.openSchoolAuthorization) {
         void openSchoolAuthorization(pending.authorizationUrl).catch(cause => toast.error(errorText(schoolAuthorizationError(cause))))
       }
+    })
+  }
+  async function enterFirstRunSchool(next: Context) {
+    rememberPendingConnection(null); setSchoolFormOpen(false); setSchoolEndpoint('')
+    const schoolName = next.account?.schoolName
+    let teacher = false
+    if (next.account?.key) {
+      try { teacher = (await loadTeacherCatalog(next.clientNamespace, next.account.key)).available } catch { /* A failed probe keeps the student guide. */ }
+    }
+    if (teacher) {
+      beginFirstRun('teacher', 'school', schoolName)
+      location.replace('/?teacher=overview')
+      return
+    }
+    beginFirstRun('student', 'school', schoolName)
+    setFirstRun(readFirstRun())
+    setWelcome('onboarding')
+  }
+  function connectFirstRunSchool(input: SchoolConnectInput) {
+    return action(async generation => {
+      const endpointError = schoolEntryError(input.endpoint)
+      if (endpointError) throw new Error(endpointError)
+      if (!input.loginName.trim() || !input.password) throw new Error('请填写学校账号和密码。')
+      let connection: { connectionId?: string }
+      try {
+        connection = await api('client/connect', { requestId: crypto.randomUUID(), schoolEndpoint: input.endpoint.trim(),
+          loginName: input.loginName.trim(), password: input.password }) as { connectionId?: string }
+      } catch (cause) {
+        if ((cause as { code?: string })?.code === 'forbidden') throw new Error('学校账号或密码不正确，或该账号无权登录。')
+        throw cause
+      }
+      if (!connection.connectionId) throw new Error('学校没有返回登录结果，请重试。')
+      try { sessionStorage.removeItem('xj.works-context.v1') } catch { /* Optional hint. */ }
+      if (context) clearOfflineLearning(context.clientNamespace)
+      const next = await refreshContext('school:' + connection.connectionId, generation)
+      if (next) await enterFirstRunSchool(next)
     })
   }
   function completeFirstRunSchool() {
@@ -1489,21 +1524,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
         rememberPendingConnection({ ...pendingConnection, connectionId })
       }
       const next = await refreshContext('school:' + connectionId, generation)
-      if (!next) return
-      rememberPendingConnection(null); setSchoolFormOpen(false); setSchoolEndpoint('')
-      const schoolName = next.account?.schoolName
-      let teacher = false
-      if (next.account?.key) {
-        try { teacher = (await loadTeacherCatalog(next.clientNamespace, next.account.key)).available } catch { /* A failed probe keeps the student guide. */ }
-      }
-      if (teacher) {
-        beginFirstRun('teacher', 'school', schoolName)
-        location.replace('/?teacher=overview')
-        return
-      }
-      beginFirstRun('student', 'school', schoolName)
-      setFirstRun(readFirstRun())
-      setWelcome('onboarding')
+      if (next) await enterFirstRunSchool(next)
     })
   }
   function skipFirstRunSchool() {
@@ -1533,10 +1554,41 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     rememberPendingConnection(next)
   }
   const pendingExpired = !!pendingConnection?.expired && !pendingConnection.connectionId
+  function openSchoolLoginPage() {
+    setSchoolConnectError(null)
+    setSchoolEndpoint(current => {
+      if (current) return current
+      try { return localStorage.getItem('xj.school-endpoint.v1') ?? '' } catch { return '' }
+    })
+    setSchoolConnectOpen(true)
+  }
+  function connectSchool(input: SchoolConnectInput) {
+    return action(async generation => {
+      setSchoolConnectError(null)
+      const endpointError = schoolEntryError(input.endpoint)
+      if (endpointError) throw new Error(endpointError)
+      if (!input.loginName.trim() || !input.password) throw new Error('请填写学校账号和密码。')
+      const requestId = crypto.randomUUID()
+      let connected: { connectionId?: string }
+      try {
+        connected = await api('client/connect', { requestId, schoolEndpoint: input.endpoint.trim(),
+          loginName: input.loginName.trim(), password: input.password }) as { connectionId?: string }
+      } catch (cause) {
+        if ((cause as { code?: string })?.code === 'forbidden') throw new Error('学校账号或密码不正确，或该账号无权登录。')
+        throw cause
+      }
+      if (!connected.connectionId) throw new Error('学校没有返回登录结果，请重试。')
+      const next = await refreshContext('school:' + connected.connectionId, generation)
+      if (!next) return
+      try { localStorage.setItem('xj.school-endpoint.v1', input.endpoint.trim()) } catch { /* Optional hint. */ }
+      setSchoolConnectOpen(false); setSchoolEndpoint(input.endpoint.trim())
+      toast.success('已登录学校。')
+    }, { onError: setSchoolConnectError })
+  }
   const schoolConnectionForm = pendingConnection ? <div className="product-school-pending">
-    <p role={pendingExpired ? 'alert' : 'status'}>{pendingConnection.connectionId ? '学校认证已完成，请重新读取连接。' : pendingExpired
-      ? '学校认证请求已过期。学校链接已经保留，重新发起后不需要再次填写。'
-      : pendingConnection.authenticated ? '学校认证已完成，点击下方按钮完成连接。' : '请在学校页面完成认证，然后返回这里完成连接。'}</p>
+    <p role={pendingExpired ? 'alert' : 'status'}>{pendingConnection.connectionId ? '学校认证已完成，请重新读取登录。' : pendingExpired
+      ? '学校认证请求已过期。学校入口已经保留，重新发起后不需要再次填写。'
+      : pendingConnection.authenticated ? '学校认证已完成，点击下方按钮完成登录。' : '请在学校页面完成认证，然后返回这里完成登录。'}</p>
     <div className="product-school-actions">
       {pendingExpired
         ? <button type="button" className="primary" disabled={busy} aria-busy={busy || undefined}
@@ -1556,9 +1608,9 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
           }
           if (await refreshContext('school:' + connectionId, generation)) {
             rememberPendingConnection(null); setSchoolFormOpen(false); setSchoolEndpoint('')
-            toast.success('学校已连接。')
+            toast.success('已登录学校。')
           }
-        })}>{pendingConnection.connectionId ? '重新读取连接' : '已完成认证，连接学校'}</Button>}
+        })}>{pendingConnection.connectionId ? '重新读取登录' : '已完成认证，登录学校'}</Button>}
       {!pendingConnection.connectionId && !pendingExpired && <a className="outline product-school-auth-link" href={pendingConnection.authorizationUrl} target="_blank" rel="noreferrer" onClick={event => {
         if (!desktopSchoolAuthorization()?.openSchoolAuthorization) return
         event.preventDefault()
@@ -1567,7 +1619,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     </div>
     {!pendingConnection.connectionId && <button type="button" className="product-school-text-action" disabled={busy} onClick={event => {
       rememberPendingConnection(null); openSchoolForm(event.currentTarget.closest<HTMLElement>('.product-school'))
-    }}>重新填写学校链接</button>}
+    }}>重新填写学校入口</button>}
   </div> : schoolFormOpen ? <form className="product-school-form product-school-connect-form" onSubmit={event => { event.preventDefault(); void action(async () => {
     const request = schoolStartRequest.current?.schoolEndpoint === schoolEndpoint
       ? schoolStartRequest.current : { requestId: crypto.randomUUID(), schoolEndpoint }
@@ -1576,9 +1628,9 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     schoolStartRequest.current = null
     rememberPendingConnection(pending)
   }) }}>
-    <label>学校链接<TextInput type="url" autoComplete="url" required placeholder="https://school.example.edu" value={schoolEndpoint} onChange={event => setSchoolEndpoint(event.target.value)} /></label>
+    <label>学校入口<TextInput type="url" autoComplete="url" required placeholder="https://school.example.edu" value={schoolEndpoint} onChange={event => setSchoolEndpoint(event.target.value)} /></label>
     <div className="product-school-actions">
-      <Button type="submit" busy={busy} disabled={busy}>连接</Button>
+      <Button type="submit" busy={busy} disabled={busy}>登录</Button>
       <Button type="button" variant="outline" disabled={busy} onClick={event => {
         const section = event.currentTarget.closest<HTMLElement>('.product-school')
         setError(''); setSchoolFormOpen(false)
@@ -1586,19 +1638,14 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       }}>取消</Button>
     </div>
   </form> : <Button type="button" variant="outline" className="product-school-add" disabled={busy}
-    onClick={event => openSchoolForm(event.currentTarget.closest<HTMLElement>('.product-school'))}>
+    onClick={() => openSchoolLoginPage()}>
       <span className="product-school-add-icon"><Icon name="add" size={22} /></span>
-      <span>添加学校</span>
+      <span>登录学校</span>
     </Button>
-  const schoolControls = context && <section className="product-school" tabIndex={-1} aria-busy={busy || undefined}><h2>学校连接</h2>
+  const schoolControls = context && <section className="product-school" tabIndex={-1} aria-busy={busy || undefined}><h2>学校登录</h2>
       {context.profile !== 'school' && (schoolIdentities.length > 0 ? <div className="product-school-list">
         {schoolIdentities.map(item => <SchoolConnectionRow key={item.key} name={context.account?.schoolName ?? item.identity.name} busy={busy}
-          onRebind={!schoolFormOpen && !pendingConnection ? event => {
-            disconnectTrigger.current = event.currentTarget
-            disconnectSection.current = event.currentTarget.closest<HTMLElement>('.product-school')
-            setDisconnectError(''); setDisconnectTarget({ key: item.key, name: context.account?.schoolName ?? item.identity.name, replace: true })
-          } : undefined}
-          onDisconnect={item.key.startsWith('school:') ? event => {
+          onLogout={item.key.startsWith('school:') ? event => {
             disconnectTrigger.current = event.currentTarget
             disconnectSection.current = event.currentTarget.closest<HTMLElement>('.product-school')
             setDisconnectError(''); setDisconnectTarget({ key: item.key, name: item.identity.name })
@@ -1759,10 +1806,10 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
   const authorizationExpiredTitle = authorizationState === 'missing'
     ? '这个认证请求已失效或不属于此客户端。' : '学校认证请求已过期。'
   const authorizationExpiredHelp = schoolSessionActive === undefined
-    ? '返回客户端重新发起认证。学校链接会保留；当前学校登录状态仍在核对。'
+    ? '返回客户端重新发起认证。学校入口会保留；当前学校登录状态仍在核对。'
     : schoolSessionActive
       ? '当前学校登录仍然有效。返回客户端重新发起认证后，可直接确认，不需要重新输入账号密码。'
-      : '返回客户端重新发起认证。学校链接会保留，但需要重新登录学校账号。'
+      : '返回客户端重新发起认证。学校入口会保留，但需要重新登录学校账号。'
   const authorizationGate = authorize && authorizationState !== 'pending'
     ? <div className="content home-page"><section className="product-connection" aria-labelledby="authorization-status-title">
       <h2 id="authorization-status-title">学校认证</h2>
@@ -1773,7 +1820,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
             <button type="button" className="outline" onClick={() => setAuthorizationAttempt(value => value + 1)}>重新核对</button>
             <button type="button" className="outline" onClick={() => setAuthorizationState('pending')}>继续登录</button></>
           : authorizationState === 'approved'
-            ? <><p role="status">学校认证已完成，请返回客户端完成连接。</p>
+            ? <><p role="status">学校认证已完成，请返回客户端完成登录。</p>
               {authorizationReturnUrl && <a className="outline product-school-auth-link" href={authorizationReturnUrl}>返回客户端</a>}</>
             : <><p role="alert">{authorizationExpiredTitle}</p>
               <p>{authorizationExpiredHelp}</p>
@@ -1785,13 +1832,17 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     if (welcome === 'connect') return <FirstRunFlow stage="connect" role="student" mode="school" busy={busy} error={error}
       pending={pendingConnection ? { authorizationUrl: pendingConnection.authorizationUrl, connectionId: pendingConnection.connectionId,
         authenticated: pendingConnection.authenticated, expired: pendingConnection.expired } : null}
-      onStartSchool={startFirstRunSchool} onCompleteSchool={completeFirstRunSchool}
+      onStartSchool={startFirstRunSchool} onConnectSchool={connectFirstRunSchool} onCompleteSchool={completeFirstRunSchool}
       onReopenSchool={() => { if (pendingConnection) void openSchoolAuthorization(pendingConnection.authorizationUrl).catch(cause => toast.error(errorText(schoolAuthorizationError(cause)))) }}
       onRetrySchool={() => { if (pendingConnection) void action(() => retrySchoolAuthorization(pendingConnection)) }}
       onCancelPending={() => rememberPendingConnection(null)} onSkipSchool={skipFirstRunSchool} />
     return <FirstRunFlow stage="onboarding" role={firstRun?.role ?? 'student'} mode={firstRun?.mode ?? 'local'} schoolName={firstRun?.schoolName}
       onDone={completeFirstRunGuide} onSkip={completeFirstRunGuide} />
   }
+
+  if (schoolConnectOpen) return <FirstRunFlow stage="connect" connectMode="settings" role="student" mode="school"
+    busy={busy} error={schoolConnectError} initialSchoolEndpoint={schoolEndpoint}
+    onSchoolEndpointChange={setSchoolEndpoint} onInputChange={() => setSchoolConnectError(null)} onConnectSchool={connectSchool} onSkipSchool={() => { setSchoolConnectError(null); setSchoolConnectOpen(false) }} />
 
   if (schoolLoginRequired) return authorizationGate ?? <SessionLogin entryRole="student" loginName={loginName} password={password}
     busy={busy} logoutFailed={false} accountRef={schoolAccount}
@@ -1819,7 +1870,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     onRestoreSession={() => void action(async generation => { await refreshContext(undefined, generation) })} />
 
   return <HomeNavigationProvider scope={homeScope}><ProductShell immersive={!modelsOpen && (opened ? !conversationOpen : !!routeActivityId && !agentOpen)} accountName={accountName}
-    onUnbindSchool={menuSchool ? () => {
+    onLogout={menuSchool ? () => {
       disconnectTrigger.current = null
       disconnectSection.current = null
       setDisconnectError('')
@@ -1839,9 +1890,9 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       onArchive={id => changeConversationVisibility(id, false)} onDelete={id => changeConversationVisibility(id, true)}
       onRename={conversationHistory.rename} onPin={conversationHistory.setPinned}
       onRestore={id => conversationHistory.setArchived(id, false)} />}>
-    <DeferredConfirmationDialog open={!!disconnectTarget} title={disconnectTarget?.replace ? '换绑学校？' : '断开学校连接？'}
-      description={<>{disconnectTarget?.replace && '先解绑当前账号，再绑定新的学校账号。'}断开后，将无法在此访问<strong>「{disconnectTarget?.name}」</strong>的学习内容。{disconnectTarget?.key === key && context?.identities.some(item => item.key === 'personal') && '你将返回本地学习空间。'}本机数据会保留，重新绑定原账号后可继续学习。</>}
-      confirmLabel={disconnectTarget?.replace ? '确认解绑并换绑' : '确认断开'} busy={busy} error={disconnectError}
+    <DeferredConfirmationDialog open={!!disconnectTarget} title="退出登录？"
+      description={<>退出后，将无法在此访问<strong>「{disconnectTarget?.name}」</strong>的学习内容。{disconnectTarget?.key === key && context?.identities.some(item => item.key === 'personal') && '你将返回本地学习空间。'}本机数据会保留，重新登录原账号后可继续学习。</>}
+      confirmLabel="确认退出登录" busy={busy} error={disconnectError}
       onClose={() => { setDisconnectTarget(null); setDisconnectError('') }} onConfirm={confirmDisconnect}
       onReturnFocus={() => {
         requestAnimationFrame(() => {
@@ -1856,7 +1907,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
         ? { status: 'error', busy, message: error, onRetry: () => void action(async generation => { await refreshContext(undefined, generation) }) }
         : { status: 'loading' }} readOnly={!!context?.readOnly}
       accountFeedback={error && (schoolFormOpen || pendingConnection) ? <SettingsStatus tone="error"
-        title="学校连接未完成" description={error} /> : undefined}
+        title="学校登录未完成" description={error} /> : undefined}
       initialTab={settingsTab} focusSchool={settingsPage === 'school'} onTabChange={selectSettingsTab}
       schoolName={context?.account?.schoolName} isLocal={!!context && !context.account}
       onReplayGuide={() => { closeModels(); replayFirstRunGuide() }}
@@ -1920,8 +1971,8 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
         </>} />
     </Suspense></div> : modelsOpen ? null : unavailableRoute ? <div className="content home-page"><EmptyState art="connect" artWidth={190}
       title="这个活动属于另一个学校账号"
-      description="活动在原学校账号下；绑定原账号后就能打开，本机内容都还在。"
-      actions={<><Button onClick={() => openSettings('school')}>去绑定学校</Button><Button variant="outline" onClick={goHome}>返回首页</Button></>} /></div> : !context || !identity ? <div className="content home-page product-home">
+      description="活动在原学校账号下；登录原账号后就能打开，本机内容都还在。"
+      actions={<><Button onClick={() => openSettings('school')}>去登录学校</Button><Button variant="outline" onClick={goHome}>返回首页</Button></>} /></div> : !context || !identity ? <div className="content home-page product-home">
       {!context && !error && <p role="status" aria-label="正在连接学习空间" />}
       {!context && error && <EmptyState art="connect" artWidth={190}
         title="还没有连上学习空间"
@@ -1954,7 +2005,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
         onOpenThread={schoolNotifications.openThread} onSend={schoolNotifications.send}
         onOpenNotice={notice => void openSchoolNotice(notice)} />
     </div> : <div className="content home-page">
-      <p>收件箱需要学校连接。绑定学校后，课程通知和师生消息会出现在这里。</p>
+      <p>收件箱需要登录学校。登录后，课程通知和师生消息会出现在这里。</p>
       <Button onClick={goHome}>返回首页</Button>
     </div>
     : <>
@@ -1971,12 +2022,12 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
                     onClick={() => void action(async () => { await authenticateSchoolClient() })}>仍然认证</button>
                 </div></>
               : authorizationState === 'approved'
-                ? <><p role="status">学校认证已完成，请返回客户端完成连接。</p>
+                ? <><p role="status">学校认证已完成，请返回客户端完成登录。</p>
                   {authorizationReturnUrl && <a className="outline product-school-auth-link" href={authorizationReturnUrl}>返回客户端</a>}</>
                 : authorizationState !== 'pending'
                   ? <><p role="alert">{authorizationExpiredTitle}</p><p>{authorizationExpiredHelp}</p>
                     {authorizationReturnUrl && <a className="outline product-school-auth-link" href={authorizationReturnUrl}>返回客户端</a>}</>
-                  : <><p>使用当前学校账号认证，完成后返回客户端连接学校。</p>
+                  : <><p>使用当前学校账号认证，完成后返回客户端登录学校。</p>
                     <button type="button" className="primary" disabled={busy || !schoolSessionActive}
                       onClick={() => void action(async () => { await authenticateSchoolClient() })}>认证并返回客户端</button></>}
         </section>}

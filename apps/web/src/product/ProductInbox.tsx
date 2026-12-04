@@ -221,7 +221,7 @@ export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts,
       </div>
       <div className="inbox-scroll">
         {error && !hasAny && <EmptyState scale="row" tone="danger" icon={<Icon name="danger-triangle" size={16} />} title="收件箱没有读出来"
-          description="连接还在就可以重试；学校连接断开时，先去设置重连。"
+          description="登录状态还在就可以重试；需要重新登录时，先去设置。"
           actions={<Button variant="outline" onClick={onRefresh}>重试</Button>} />}
         {error && hasAny && <p className="inbox-meta" role="status">
           <Icon name="danger-triangle" size={14} />{error}

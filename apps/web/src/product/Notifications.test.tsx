@@ -55,7 +55,7 @@ it('renders typed, dismissible notifications together in one root', async () => 
   await act(async () => {
     toast.success('设置已保存。')
     toast.warning('当前输入尚未保存。')
-    toast.error('学校连接失败。')
+    toast.error('学校登录失败。')
     await settle()
   })
   expect(host.querySelectorAll('[data-sonner-toaster]')).toHaveLength(1)

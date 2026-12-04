@@ -70,7 +70,7 @@ export class AgentSessionsClient {
     const code = failure.success ? failure.data.error : 'unavailable'
     return new AgentSessionRequestError(code, status, ({ incompatible: '对话服务版本不兼容，请更新后继续。', forbidden: this.subject.teacherCourseId ? '当前账号没有这门课程的教师 Agent 访问权限。' : '当前会话的访问资格已失效，请恢复原账号。',
       conflict: '会话或输入已变化，请刷新后再操作。', missing: '原会话或请求暂时无法读取。',
-      unavailable: this.subject.teacherCourseId ? '教师 Agent 暂时不可用，请检查本机服务或学校连接。' : '对话服务暂时不可用，请稍后重试。' } as Record<string, string>)[code] ?? '操作结果尚未确认，原请求已保留，请重试。')
+      unavailable: this.subject.teacherCourseId ? '教师 Agent 暂时不可用，请检查本机服务或学校登录。' : '对话服务暂时不可用，请稍后重试。' } as Record<string, string>)[code] ?? '操作结果尚未确认，原请求已保留，请重试。')
   }
   async request(route = '', body?: unknown): Promise<unknown> {
     const url = this.endpoint(route)

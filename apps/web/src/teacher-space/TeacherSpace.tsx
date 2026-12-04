@@ -431,7 +431,7 @@ export function TeacherSpace() {
       onProfile={() => requestDesignExit(() => {
         preloadPersonalModelSettings(); setSettingsTab('account'); setSettingsOpen(true)
       })}
-      onUnbindSchool={() => requestDesignExit(() => { setUnbindError(''); setUnbindOpen(true) })}
+      onLogout={() => requestDesignExit(() => { setUnbindError(''); setUnbindOpen(true) })}
       navItems={[{ id: 'overview', label: '教学概览', icon: 'home-2', activeIcon: 'home-2' },
         { id: 'inbox', label: '收件箱', icon: 'inbox', activeIcon: 'inbox', badge: courseInbox.unread },
         { id: 'workbench', label: '工作台', icon: 'workbench', activeIcon: 'workbench' }]}
@@ -443,9 +443,9 @@ export function TeacherSpace() {
         onTab={setSettingsTab} onClose={() => setSettingsOpen(false)} identity={agentSubject?.identity} spaceKey={agentSubject?.spaceKey ?? ''}
         selection={selection} cache={settingsCache} onReplayGuide={() => { setSettingsOpen(false); replayTeacherGuide() }} /> : content}
     </ProductShell> : content}
-    {showShell && <ConfirmationDialog open={unbindOpen} title="断开学校连接？"
-      description={<>断开后，将无法在此访问<strong>「{shellSchool}」</strong>的教学内容。本机数据会保留，重新绑定原账号后可继续教学。</>}
-      confirmLabel="确认断开" busy={unbindBusy} error={unbindError}
+    {showShell && <ConfirmationDialog open={unbindOpen} title="退出登录？"
+      description={<>退出后，将无法在此访问<strong>「{shellSchool}」</strong>的教学内容。本机数据会保留，重新登录原账号后可继续教学。</>}
+      confirmLabel="确认退出登录" busy={unbindBusy} error={unbindError}
       onClose={() => { if (!unbindBusy) { setUnbindOpen(false); setUnbindError('') } }}
       onConfirm={() => void unbindSchool()} />}
   </>
@@ -890,7 +890,7 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
       {agentSubject ? <TeacherCourseAgent subject={agentSubject} courseId={course.courseId} selection={selection}
         readOnly={!!readOnly} onSettings={onOpenModelSettings} seed={agentSeed}
         onSeedApplied={() => setAgentSeed(null)} scrollMemory={agentScroll} />
-        : <p role="alert" className="t-loading">无法确认当前学校账号，请重新连接学校。</p>}
+        : <p role="alert" className="t-loading">无法确认当前学校账号，请重新登录学校。</p>}
     </div>}
     {tab === 'review' && <div id="t-panel-review" role="tabpanel" aria-labelledby="t-tab-review">
       {!reviewClient || reviewState === 'error' ? <EmptyState tone="danger" role="alert" icon={<Icon name="danger-triangle" size={24} />}
@@ -909,11 +909,11 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
     {(tab === 'design' || designVisited) && <div hidden={tab !== 'design'} id="t-panel-design" role="tabpanel" aria-labelledby="t-tab-design">
       {agentSubject ? <TaskDesignPane course={course} subject={agentSubject} readOnly={readOnly} openId={designOpenId} onOpen={setDesignOpenId}
         onSaved={() => setLibraryRevision(n => n + 1)} onPublished={onPublished} onDiscuss={seed => { setAgentSeed(seed); setTab('agent') }} />
-        : <p role="alert" className="t-loading">无法确认当前学校账号，请重新连接学校。</p>}
+        : <p role="alert" className="t-loading">无法确认当前学校账号，请重新登录学校。</p>}
     </div>}
     {tab === 'library' && <div id="t-panel-library" role="tabpanel" aria-labelledby="t-tab-library">
       {agentSubject ? <LibraryPane key={JSON.stringify([agentSubject, course.courseId])} course={course} subject={agentSubject} revision={libraryRevision} readOnly={!!readOnly} />
-        : <p role="alert" className="t-loading">无法确认当前学校账号，请重新连接学校。</p>}
+        : <p role="alert" className="t-loading">无法确认当前学校账号，请重新登录学校。</p>}
     </div>}
   </div>
 }
@@ -1562,7 +1562,7 @@ function taskTitleOf(courses: TeacherCourse[], id: string) {
 
 async function revokeSchoolConnection(key: string, namespace: string) {
   const connectionId = key.startsWith('school:') ? key.slice(7) : ''
-  if (!connectionId) throw new Error('当前设备没有可解绑的学校连接。')
+  if (!connectionId) throw new Error('当前设备没有可退出登录的学校账号。')
   const response = await fetch('/api/learning/connections/revoke', { method: 'POST', credentials: 'same-origin', redirect: 'error',
     headers: { 'content-type': 'application/json', 'x-xj-space': key, 'x-xj-namespace': namespace },
     body: JSON.stringify({ connectionId }) })
@@ -1580,7 +1580,7 @@ function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, 
 }) {
   const settingsIdentity = identity
   const settingsKey = spaceKey
-  const [mode, setMode] = useState<'disconnect' | 'replace' | null>(null)
+  const [logoutOpen, setLogoutOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const school = (account.schoolName ?? account.accountName).replace(/学习空间/g, '教学空间')
@@ -1603,36 +1603,34 @@ function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, 
       await revokeSchoolConnection(account.key, context.clientNamespace)
       clearTeacherCache()
       try { sessionStorage.removeItem('xj.works-context.v1') } catch { /* Optional reopening hint only. */ }
-      if (mode === 'replace') location.assign('/?settings=school')
-      else location.replace('/')
+      location.replace('/')
     } catch (reason) { setError(reason instanceof Error ? reason.message : '操作尚未完成，请稍后重试。'); setBusy(false) }
   }
 
-  const closeDialog = () => { if (!busy) { setMode(null); setError('') } }
+  const closeDialog = () => { if (!busy) { setLogoutOpen(false); setError('') } }
 
   return <>
     <ProductSettings accountName={account.accountName} schoolName={school} readOnly={context.readOnly}
       spaceLabel="教学空间" accountState={{ status: 'ready' }} hiddenTabs={['portrait']} initialTab={tab} onTabChange={onTab} onReplayGuide={onReplayGuide}
       schoolControls={<TeacherSchoolConnection school={school} busy={busy}
-        onRebind={() => { setError(''); setMode('replace') }}
-        onDisconnect={() => { setError(''); setMode('disconnect') }} />}
+        onLogout={() => { setError(''); setLogoutOpen(true) }} />}
       modelSettings={settingsIdentity ? <SettingsFailureBoundary key={context.clientNamespace + settingsKey + settingsIdentity.principalId} onBack={onClose}><Suspense
         fallback={<DelayedSkeleton label="正在读取个人设置"><SettingsSkeleton variant={tab === 'models' ? 'models' : 'skills'} /></DelayedSkeleton>}><PersonalModelSettings identity={settingsIdentity}
         spaceKey={settingsKey} namespace={context.clientNamespace} selection={selection} readOnly={context.readOnly} cache={cache} teacher />
       </Suspense></SettingsFailureBoundary> : null} />
-    <ConfirmationDialog open={!!mode} title={mode === 'replace' ? '换绑学校？' : '断开学校连接？'}
-      description={<>{mode === 'replace' && '先解绑当前账号，再绑定新的学校账号。'}断开后，将无法在此访问<strong>「{school}」</strong>的教学内容。本机数据会保留，重新绑定原账号后可继续教学。</>}
-      confirmLabel={mode === 'replace' ? '确认解绑并换绑' : '确认断开'} busy={busy} error={error}
+    <ConfirmationDialog open={logoutOpen} title="退出登录？"
+      description={<>退出后，将无法在此访问<strong>「{school}」</strong>的教学内容。本机数据会保留，重新登录原账号后可继续教学。</>}
+      confirmLabel="确认退出登录" busy={busy} error={error}
       onClose={closeDialog} onConfirm={() => void revoke()} />
   </>
 }
 
-function TeacherSchoolConnection({ school, busy, onRebind, onDisconnect }: {
-  school: string; busy: boolean; onRebind: () => void; onDisconnect: () => void
+function TeacherSchoolConnection({ school, busy, onLogout }: {
+  school: string; busy: boolean; onLogout: () => void
 }) {
   return <section className="product-school" tabIndex={-1} aria-busy={busy || undefined}>
-    <h2>学校连接</h2>
+    <h2>学校登录</h2>
     <div className="product-school-list"><SchoolConnectionRow name={school} busy={busy}
-      onRebind={() => onRebind()} onDisconnect={() => onDisconnect()} /></div>
+      onLogout={() => onLogout()} /></div>
   </section>
 }

@@ -45,6 +45,8 @@ export interface ProductHostOptions {
   };
   /** Built web root selected for this launch; overrides the installation record. */
   frontendRoot?: string;
+  /** API/runtime only: do not inspect or serve any web frontend. */
+  headless?: boolean;
   desktop?: { owner: string; resources: InstalledConfiguration['resources'] };
   participants?: MaintenanceParticipant[];
   recoveryOwners?: readonly RecoveryOwner[];
@@ -134,7 +136,7 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
   if (!config.installed) throw new Error('Product is uninstalled.');
   // Resolve the frontend once, before any service starts. A missing selected
   // web root fails the launch instead of falling back to an older installation.
-  const frontend: RuntimeFrontend = options.frontend
+  const frontend: RuntimeFrontend | undefined = options.headless ? undefined : options.frontend
     ? developmentFrontend(await realpath(options.frontend.root))
     : await inspectProductFrontend(options.frontendRoot ?? config.resources.webRoot);
   const service = environment.services[0]!;
@@ -371,6 +373,7 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
       send(response, 404, { error: 'not_found' });
       return;
     }
+    if (!frontend) { send(response, 404, { error: 'not_found' }); return; }
     const studentEntry = pathname === '/' && !['diagnostics', 'teacher', 'authorize'].some(key => searchParams.has(key));
     const webRoot = frontend.root;
     const localPage = studentEntry ? await localStudentPage(request, searchParams, webRoot) : undefined;

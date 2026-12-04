@@ -41,7 +41,7 @@ export function SchoolNotifications({ notices, ready, error, open, onOpenChange,
       <div className="school-notification-heading"><h2>学校通知</h2>
         {unread.length > 0 && <Button variant="outline" disabled={pending} onClick={() => void perform(() => onRead(unread.map(item => item.noticeId)))}>全部已读</Button>}</div>
       {error && <EmptyState scale="row" tone="danger" role="alert" icon={<Icon name="danger-triangle" size={16} />}
-        title="通知没有读出来" description="连接还在就可以重试；学校连接已断开时，先去设置重连。"
+        title="通知没有读出来" description="登录状态还在就可以重试；需要重新登录时，先去设置。"
         actions={<Button variant="outline" disabled={pending} onClick={onRefresh}>重试</Button>} />}
       {!ready && !error && !notices.length && <p role="status">正在读取通知…</p>}
       {ready && !notices.length && <EmptyState scale="menu" title="没有新通知" description="任务发布、更新和教师反馈会在这里提醒。" />}

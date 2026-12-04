@@ -127,6 +127,7 @@ beforeEach(() => {
     if (route.startsWith('receipts/')) return response(null)
     if (route === 'courses') return response({ courses: [{ courseId, name: '学校课程', tasks: [] }] })
     if (route === 'client/start') { expect(connected).toBe(false); return response({ requestId: crypto.randomUUID(), authorizationUrl: 'https://school.example.edu/authorize' }) }
+    if (route === 'client/connect') { expect(connected).toBe(false); connected = true; currentSchoolKey = 'school:reconnected'; return response({ connectionId: 'reconnected' }) }
     if (route === 'client/complete') { connected = true; currentSchoolKey = 'school:reconnected'; return response({ connectionId: 'reconnected' }) }
     if (route === 'connections/revoke') { connected = false; return response({}) }
     throw new Error('Unexpected route ' + route)
@@ -328,14 +329,14 @@ it('keeps personal learning available when school reads fail and clears late sch
   await clickSelector('[aria-label="设置与帮助"]')
   // The revoke itself must complete while the stale list read remains in flight.
   holdSchool = undefined
-  await vi.waitFor(() => expect(document.querySelector('[aria-label="学校连接"]')?.textContent).toContain('断开连接'))
-  await click('断开连接'); await click('确认断开')
+  await vi.waitFor(() => expect(document.querySelector('[aria-label="学校登录"]')?.textContent).toContain('退出登录'))
+  await click('退出登录'); await click('确认退出登录')
   expect(accountLabel()).toBe('本地学习空间')
   await act(async () => { finishSchool!(); await settle() })
   await click('首页')
   expect(host.textContent).not.toContain('学校课程')
   await click('学校')
-  expect(host.textContent).toContain('尚未绑定学校')
+  expect(host.textContent).toContain('尚未登录学校')
   await click('个人')
   expect(host.textContent).toContain('个人自主学习')
 })
@@ -345,7 +346,7 @@ it('rejects an old school deep link without selecting a different school account
   await mount()
   expect(accountLabel()).toBe('Robert')
   expect(host.querySelector('[data-testid="workspace"]')).toBeNull()
-  expect(host.textContent).toContain('绑定原账号后打开')
+  expect(host.textContent).toContain('登录原账号后打开')
   expect(reads.some(item => item.space === 'school:old')).toBe(false)
   expect(reads.some(item => item.route === 'activities/' + schoolActivity.activityId)).toBe(false)
 })
@@ -375,30 +376,39 @@ it('keeps a single bound school available for legacy context and falls back to l
   legacyContext = false; explicitUnbound = true; connected = false; reads = []
   await remount(); expect(accountLabel()).toBe('本地学习空间')
   expect(reads.some(item => item.space === schoolKey)).toBe(false)
-  await click('学校'); expect(host.textContent).toContain('尚未绑定学校')
+  await click('学校'); expect(host.textContent).toContain('尚未登录学校')
 })
 
-it('unbinds before rebinding, keeps local data, and restores the same account courses after completion', async () => {
+it('logs out from settings and logs in again without losing local drafts', async () => {
   const localDraftKey = `xj.course-activity-request.account-navigation.${school.environmentId}.${school.spaceId}.${school.principalId}`
   const pendingCourse = JSON.stringify({ requestId: crypto.randomUUID(), releaseId: schoolActivity.course!.releaseId })
   localStorage.setItem(localDraftKey, pendingCourse)
   await mount()
   await clickSelector('[aria-label="设置与帮助"]')
-  await click('换绑学校')
-  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('先解绑当前账号')
-  expect(reads.some(item => item.route === 'client/start')).toBe(false)
-  await click('确认解绑并换绑')
+  await click('退出登录')
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('本机数据会保留')
+  await click('确认退出登录')
   expect(accountLabel()).toBe('本地学习空间')
   expect(connected).toBe(false)
   expect(localStorage.getItem(localDraftKey)).toBe(pendingCourse)
+  await click('登录学校')
+  expect(host.querySelector('#fr-school-endpoint')).not.toBeNull()
   await act(async () => {
-    const input = host.querySelector<HTMLInputElement>('input[type="url"]')!
+    const input = host.querySelector<HTMLInputElement>('#fr-school-endpoint')!
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'https://school.example.edu')
     input.dispatchEvent(new Event('input', { bubbles: true })); await settle()
   })
-  await click('连接')
-  expect(accountLabel()).toBe('本地学习空间')
-  await click('已完成认证，连接学校')
+  await act(async () => {
+    const input = host.querySelector<HTMLInputElement>('#fr-school-account')!
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'student-one')
+    input.dispatchEvent(new Event('input', { bubbles: true })); await settle()
+  })
+  await act(async () => {
+    const input = host.querySelector<HTMLInputElement>('#fr-school-password')!
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'correct horse')
+    input.dispatchEvent(new Event('input', { bubbles: true })); await settle()
+  })
+  await click('登录')
   expect(accountLabel()).toBe('Robert')
   expect(localStorage.getItem(localDraftKey)).toBe(pendingCourse)
   await click('首页')
@@ -412,10 +422,10 @@ it('unbinds before rebinding, keeps local data, and restores the same account co
 it('unbinds the school from the account menu after confirmation', async () => {
   await mount()
   await clickSelector('.account-pill')
-  expect([...host.querySelectorAll('.account-menu button')].map(item => item.textContent?.trim())).toContain('解绑学校')
-  await click('解绑学校')
-  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('断开后，将无法在此访问')
-  await click('确认断开')
+  expect([...host.querySelectorAll('.account-menu button')].map(item => item.textContent?.trim())).toContain('退出登录')
+  await click('退出登录')
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('退出后，将无法在此访问')
+  await click('确认退出登录')
   expect(accountLabel()).toBe('本地学习空间')
   expect(connected).toBe(false)
 })

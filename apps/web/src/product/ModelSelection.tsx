@@ -5,7 +5,7 @@ import type { z } from 'zod'
 
 export type Selection = z.infer<typeof modelSelectionSchema>
 export type Choice = Selection['options'][number]
-const errors: Record<string, string> = { forbidden: '当前空间或模型连接已不可用。请检查学校连接或模型配置。', conflict: '选用记录已变化，请刷新模型后重试。',
+const errors: Record<string, string> = { forbidden: '当前空间或模型连接已不可用。请检查学校登录或模型配置。', conflict: '选用记录已变化，请刷新模型后重试。',
   unavailable: '原模型服务暂时不可用，请稍后重新读取。', maintenance: '模型服务正在维护，请稍后重试。' }
 const failure = (error: unknown) => error instanceof Error ? error.message : '选用结果尚未确认，请重新读取。'
 const choiceKey = (choice: Choice) => choice.kind + ':' + choice.connection.connectionId

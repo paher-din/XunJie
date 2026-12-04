@@ -32,7 +32,7 @@
 
 `launch` / `start` 的前端从当前产品包的 `resources.json` 选择（显式 `--resources` 覆盖），把所选 `webRoot` 作为本次启动参数交给宿主，不改写已有安装记录。从源码 checkout 直接执行这两个命令且未指定清单时会提示使用 `dev:product`；已有进程占用同一环境时，只有它确实提供所选前端才复用，版本不符会报错并保留原进程与其中的工作。`installation.json.resources` 仍用于复用既有 Node／PostgreSQL 等数据环境资源；清理时保留安装仍在引用的资源目录。
 
-远端维护使用本机 `~/.config/xunjie-cloud/ssh.conf` 中的 `xunjie-cloud`。学校启停由 `sudo systemctl start|stop|restart|status xunjie-school.service` 管理；成员浏览器直接访问公网 HTTPS。固定 Node 执行同级 `app/cli.js`，带 `--root <学校目录>`，用于产品状态、成员权限和备份等维护操作。该服务只管理现有学校环境。
+远端维护使用本机 `~/.config/xunjie-cloud/ssh.conf` 中的 `xunjie-cloud`。学校启停由 `sudo systemctl start|stop|restart|status xunjie-school.service` 管理；公网只提供 `/api/` 与 `/runtime/`，成员在桌面端登录，浏览器打开首页返回 404。固定 Node 执行同级 `app/cli.js`，带 `--root <学校目录>`，用于产品状态、成员权限和备份等维护操作。该服务只管理现有学校环境。
 
 ## 部署与设备接入
 

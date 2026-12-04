@@ -216,10 +216,10 @@ it('distinguishes account loading, failure and ready states', async () => {
   expect(retry).toHaveBeenCalledOnce()
 
   await render({ accountState: { status: 'ready' }, schoolName: '示例学校',
-    schoolControls: <button type="button">连接学校</button> })
+    schoolControls: <button type="button">登录学校</button> })
   expect(host.textContent).toContain('当前学习空间')
   expect(host.textContent).toContain('示例学校')
-  expect(host.textContent).toContain('连接学校')
+  expect(host.textContent).toContain('登录学校')
 })
 
 it('keeps the account recovery action explainable while a retry is in flight', async () => {
@@ -255,7 +255,7 @@ it('keeps category headings concise and gives the portrait an empty state', asyn
 
 it('lets a non-student surface name its account space', async () => {
   await render({ accountState: { status: 'ready' }, spaceLabel: '教学空间',
-    schoolName: '学校教学空间', schoolControls: <button type="button">学校连接</button> })
+    schoolName: '学校教学空间', schoolControls: <button type="button">学校登录</button> })
   expect(host.textContent).toContain('当前教学空间')
   expect(host.textContent).toContain('学校教学空间')
   expect(host.textContent).not.toContain('当前学习空间')
@@ -263,7 +263,7 @@ it('lets a non-student surface name its account space', async () => {
 
 it('keeps school controls visible but inert in a read-only space', async () => {
   await render({ accountState: { status: 'ready' }, readOnly: true, isLocal: true,
-    schoolControls: <button type="button">连接学校</button> })
+    schoolControls: <button type="button">登录学校</button> })
   expect(host.textContent).toContain('当前学习空间为只读')
   const controls = host.querySelector<HTMLFieldSetElement>('.product-settings-school-controls')!
   expect(controls.disabled).toBe(true)

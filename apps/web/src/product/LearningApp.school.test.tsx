@@ -13,11 +13,11 @@ vi.mock('./school-authorization', async importOriginal => ({
   ...await importOriginal<typeof import('./school-authorization')>(), returnToSchoolClient: vi.fn(() => false),
 }))
 
-vi.mock('../lib/theme', () => ({ useTheme() {} }))
+vi.mock('../lib/theme', () => ({ useTheme: () => ({ preference: 'system', resolved: 'light' }) }))
 vi.mock('../components/ProductShell', () => ({ ProductShell: ({ children, onSettings, onHome }: { children: ReactNode; onSettings(): void; onHome(): void }) =>
   <main><button onClick={onSettings}>打开设置</button><button onClick={onHome}>首页</button>{children}</main> }))
 vi.mock('./ProductHome', async importOriginal => ({ ...await importOriginal<typeof import('./ProductHome')>(),
-  ProductHome: ({ onConnectSchool }: { onConnectSchool(): void }) => <button onClick={onConnectSchool}>连接学校</button> }))
+  ProductHome: ({ onConnectSchool }: { onConnectSchool(): void }) => <button onClick={onConnectSchool}>登录学校</button> }))
 vi.mock('./PersonalModelSettings', () => ({ PersonalModelSettings: () => null }))
 vi.mock('./ModelSelection', () => ({ useModelSelection: () => ({}) }))
 vi.mock('./ProductConversationHistory', () => ({
@@ -34,6 +34,8 @@ vi.mock('./ActivityPage', () => ({ ActivityPage: ({ workspaceRef }: { workspaceR
 let root: Root, host: HTMLDivElement
 let profile: 'local' | 'school', connected: boolean, failStart: boolean, failRefresh: boolean, failRevoke: boolean, connectionRequest: string, completeCalls: number
 let starts: Array<{ requestId: string; schoolEndpoint: string }>
+let connects: Array<{ requestId: string; schoolEndpoint: string; loginName: string; password: string }>
+let failConnect: 'forbidden' | 'unavailable' | ''
 let revoked: Array<{ space: string; connectionId: string }>
 let waitForRevoke: Promise<void> | null
 let activityAvailable: boolean, failLogin: boolean, failApproval: boolean, failApprovalForbidden: boolean, failApprovalExpired: boolean
@@ -57,6 +59,7 @@ const click = async (text: string) => {
   await act(async () => { button(text).click(); await settle() })
   await act(async () => { await settle() })
 }
+const clickSelector = async (selector: string) => act(async () => { host.querySelector<HTMLButtonElement>(selector)!.click(); await settle() })
 const clickDialog = async (text: string) => {
   await act(async () => {
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')
@@ -82,10 +85,11 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} })
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+  Object.defineProperty(document, 'fonts', { value: { ready: Promise.resolve() }, configurable: true })
   vi.spyOn(window, 'open').mockReturnValue(null)
   vi.mocked(returnToSchoolClient).mockReset().mockReturnValue(false)
   memberPermissions.mockReset().mockReturnValue({ canManageCourses: false })
-  profile = 'local'; connected = false; failStart = false; failRefresh = false; failRevoke = false; connectionRequest = ''; completeCalls = 0; starts = []; revoked = []; waitForRevoke = null; activityAvailable = false
+  profile = 'local'; connected = false; connects = []; failConnect = ''; failStart = false; failRefresh = false; failRevoke = false; connectionRequest = ''; completeCalls = 0; starts = []; revoked = []; waitForRevoke = null; activityAvailable = false
   failLogin = false; failApproval = false; failApprovalForbidden = false; failApprovalExpired = false; authorizationStatus = 'pending'; failAuthorizationStatus = false; approvals = []
   localStorage.clear(); sessionStorage.clear()
   localStorage.setItem('xj.first-run.v1', JSON.stringify({ version: 1, status: 'complete', role: 'student', mode: 'local', updatedAt: Date.now() }))
@@ -113,6 +117,15 @@ beforeEach(() => {
       if (failStart) { failStart = false; return response({ error: 'unavailable' }, 503) }
       connectionRequest = (JSON.parse(options.body as string) as { requestId: string }).requestId
       return response({ requestId: connectionRequest, authorizationUrl: 'https://school.example.edu/authorize' })
+    }
+    if (route === 'client/connect') {
+      const input = JSON.parse(options.body as string) as { requestId: string; schoolEndpoint: string; loginName: string; password: string }
+      connects.push(input)
+      if (failConnect === 'forbidden') { failConnect = ''; return response({ error: 'forbidden' }, 403) }
+      if (failConnect === 'unavailable') { failConnect = ''; return response({ error: 'unavailable' }, 503) }
+      connectionRequest = input.requestId
+      connected = true
+      return response({ connectionId: 'connection' })
     }
     if (route === 'client/complete') {
       completeCalls++
@@ -151,39 +164,79 @@ afterEach(async () => {
   host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 
-it('keeps the old school link on the account page and makes connection errors and recovery visible', async () => {
+it('connects a school from settings on one page with the school address, account and password', async () => {
   history.replaceState(null, '', '/?space=personal&settings=school')
-  failStart = true
+  failConnect = 'forbidden'
   await act(async () => { root.render(<LearningApp />); await settle() })
   expect(host.querySelector('[aria-current="page"]')?.textContent).toBe('账户')
-  expect(host.querySelector('nav[aria-label="设置导航"]')?.textContent).not.toContain('学校连接')
-  expect(button('添加学校')).not.toBeNull()
+  expect(button('登录学校')).not.toBeNull()
   expect(host.querySelector('input[type="url"]')).toBeNull()
-  await click('添加学校')
-  await fill('input[type="url"]', 'https://school.example.edu')
-  await click('连接')
-  await vi.waitFor(() => expect(host.querySelector('[data-sonner-toast][data-type="error"]')?.textContent).toContain('暂时无法连接原服务'))
-  await click('连接')
-  expect(toast.getToasts().some(item => 'type' in item && item.type === 'error')).toBe(false)
-  expect(starts).toHaveLength(2)
-  expect(starts[1]).toEqual(starts[0])
-  const authorization = new URL(host.querySelector<HTMLAnchorElement>('.product-school-auth-link')!.href)
-  expect(authorization.origin + authorization.pathname).toBe('https://school.example.edu/authorize')
-  const returned = new URL(authorization.searchParams.get('returnTo')!)
-  expect(returned.origin).toBe(location.origin)
-  expect(returned.searchParams.get('schoolAuthorization')).toBe(connectionRequest)
-  failRefresh = true
-  await click('已完成认证，连接学校')
-  await vi.waitFor(() => expect(host.querySelector('[data-sonner-toast][data-type="error"]')?.textContent).toContain('暂时无法连接原服务'))
-  expect(host.textContent).toContain('学校认证已完成')
-  await click('重新读取连接')
-  expect(completeCalls).toBe(1)
-  expect(new URLSearchParams(location.search).get('space')).toBe('school:connection')
+  await click('登录学校')
+  expect(host.textContent).toContain('登录你的学校')
+  expect(host.textContent).toContain('登录后可在设置中退出登录')
+  expect(host.querySelector('#fr-school-endpoint')).not.toBeNull()
+  expect(host.querySelector('#fr-school-account')).not.toBeNull()
+  expect(host.querySelector('#fr-school-password')).not.toBeNull()
+  await fill('#fr-school-endpoint', 'https://school.example.edu')
+  await fill('#fr-school-account', 'student-one')
+  await fill('#fr-school-password', 'correct horse')
+  await click('登录')
+  await vi.waitFor(() => expect(host.textContent).toContain('学校账号或密码不正确'))
+  expect(connects).toHaveLength(1)
+  expect(connects[0]).toMatchObject({ schoolEndpoint: 'https://school.example.edu', loginName: 'student-one', password: 'correct horse' })
+  expect(host.querySelector('#fr-school-password')).not.toBeNull()
+  failConnect = 'unavailable'
+  await click('登录')
+  await vi.waitFor(() => expect(host.textContent).toContain('暂时无法连接原服务'))
+  await click('登录')
+  expect(connects).toHaveLength(3)
+  expect(connected).toBe(true)
   expect(host.textContent).toContain('示例学校')
-  expect(host.textContent).toContain('已绑定')
-  expect(host.querySelector('.product-school-pending')).toBeNull()
-  expect(host.textContent).not.toContain('切换到个人空间')
-  expect(button('换绑学校')).not.toBeNull()
+  expect(host.querySelector('#fr-school-password')).toBeNull()
+  expect(host.querySelector('.product-school-add')).toBeNull()
+  expect(localStorage.getItem('xj.school-endpoint.v1')).toBe('https://school.example.edu')
+})
+
+it('cancels the school login page without losing the typed school address', async () => {
+  history.replaceState(null, '', '/?space=personal&settings=account')
+  await act(async () => { root.render(<LearningApp />); await settle() })
+  expect(host.querySelector('input[type="url"]')).toBeNull()
+  await click('登录学校')
+  await fill('#fr-school-endpoint', 'https://school.example.edu')
+  await click('返回设置')
+  expect(host.querySelector('#fr-school-endpoint')).toBeNull()
+  expect(connects).toEqual([])
+  await click('登录学校')
+  expect(host.querySelector<HTMLInputElement>('#fr-school-endpoint')?.value).toBe('https://school.example.edu')
+})
+
+it('shows the direct school login page from the home connect entry', async () => {
+  history.replaceState(null, '', '/?space=personal')
+  await act(async () => { root.render(<LearningApp />); await settle() })
+  await click('登录学校')
+  expect(host.textContent).toContain('学校登录')
+  await clickSelector('.product-school-add')
+  expect(host.textContent).toContain('登录你的学校')
+  expect(host.querySelector('#fr-school-account')).not.toBeNull()
+  expect(host.querySelector('#fr-school-password')).not.toBeNull()
+  expect(starts).toEqual([])
+})
+
+it('connects from first run on the same page with the school address, account and password', async () => {
+  localStorage.removeItem('xj.first-run.v1')
+  history.replaceState(null, '', '/')
+  await act(async () => { root.render(<LearningApp />); await settle() })
+  expect(host.querySelector('#fr-school-endpoint')).not.toBeNull()
+  expect(host.querySelector('#fr-school-account')).not.toBeNull()
+  expect(host.querySelector('#fr-school-password')).not.toBeNull()
+  await fill('#fr-school-endpoint', 'https://school.example.edu')
+  await fill('#fr-school-account', 'student-one')
+  await fill('#fr-school-password', 'correct horse')
+  await click('登录')
+  expect(connects).toHaveLength(1)
+  expect(connects[0]).toMatchObject({ schoolEndpoint: 'https://school.example.edu', loginName: 'student-one', password: 'correct horse' })
+  expect(host.querySelector('#fr-school-password')).toBeNull()
+  expect(host.textContent).toContain('跳过引导')
 })
 
 it('uses the shared login page before a school identity exists, then opens the requested account page', async () => {
@@ -199,9 +252,9 @@ it('uses the shared login page before a school identity exists, then opens the r
   await click('登录')
   expect(host.querySelector('.session-card')).toBeNull()
   expect(host.textContent).toContain('已登录此学校')
-  expect(button('退出学校登录')).not.toBeNull()
+  expect(button('退出登录')).not.toBeNull()
   sessionStorage.setItem('xj.teacher-space.v1', '{"stale":true}')
-  await click('退出学校登录')
+  await click('退出登录')
   expect(sessionStorage.getItem('xj.teacher-space.v1')).toBeNull()
 })
 
@@ -260,7 +313,7 @@ it('keeps a school runtime on the student surface instead of loading the local t
   memberPermissions.mockReturnValue({ canManageCourses: true })
   await act(async () => { root.render(<LearningApp />); await settle() })
   expect(memberPermissions).not.toHaveBeenCalled()
-  expect(host.textContent).toContain('连接学校')
+  expect(host.textContent).toContain('返回客户端登录学校')
 })
 
 it('offers login instead of blocking when the request status cannot be checked', async () => {
@@ -348,68 +401,12 @@ it('returns directly to the originating account page after sign-in and authoriza
   expect(returnToSchoolClient).toHaveBeenCalledExactlyOnceWith(returnUrl)
 })
 
-it('restores the pending request on return to the client, then completes it only after the client button is pressed', async () => {
-  history.replaceState(null, '', '/?settings=account')
-  await act(async () => { root.render(<LearningApp />); await settle() })
-  await click('添加学校')
-  await fill('input[type="url"]', 'https://school.example.edu')
-  await click('连接')
-  await act(async () => { root.unmount(); await settle() })
-  root = createRoot(host)
-  history.replaceState(null, '', '/?settings=account&schoolAuthorization=' + connectionRequest)
-  await act(async () => { root.render(<LearningApp />); await settle() })
-  expect(host.textContent).toContain('学校认证已完成，点击下方按钮完成连接')
-  expect(completeCalls).toBe(0)
-  await click('已完成认证，连接学校')
-  expect(completeCalls).toBe(1)
-  expect(host.querySelector('.product-school-list')?.textContent).toContain('示例学校')
-  expect(localStorage.getItem('xj.school-authorization.test')).toBeNull()
-  expect(toast.getToasts().filter(item => 'type' in item && item.type === 'success')).toHaveLength(1)
-})
-
-it('reuses the saved school address to re-authorize an expired request', async () => {
-  history.replaceState(null, '', '/?settings=account')
-  await act(async () => { root.render(<LearningApp />); await settle() })
-  await click('添加学校')
-  await fill('input[type="url"]', 'https://school.example.edu')
-  await click('连接')
-  const saved = JSON.parse(localStorage.getItem('xj.school-authorization.test')!) as { createdAt: number }
-  saved.createdAt = Date.now() - 16 * 60 * 1000
-  localStorage.setItem('xj.school-authorization.test', JSON.stringify(saved))
-  const oldRequestId = connectionRequest
-  await act(async () => { root.unmount(); await settle() })
-  root = createRoot(host)
-  history.replaceState(null, '', '/?settings=account&schoolAuthorization=' + connectionRequest)
-  await act(async () => { root.render(<LearningApp />); await settle() })
-  expect(host.textContent).toContain('学校认证请求已过期')
-  expect(host.textContent).toContain('学校链接已经保留')
-  expect(host.querySelector('input[type="url"]')).toBeNull()
-  await click('重新发起认证')
-  expect(starts).toHaveLength(2)
-  expect(starts[1]!.requestId).not.toBe(oldRequestId)
-  expect(starts[1]!.schoolEndpoint).toBe('https://school.example.edu')
-  expect(host.textContent).toContain('请在学校页面完成认证')
-})
-
 it('does not complete an unknown returned request', async () => {
   history.replaceState(null, '', '/?settings=account&schoolAuthorization=00000000-0000-4000-8000-000000000024')
   await act(async () => { root.render(<LearningApp />); await settle() })
   expect(completeCalls).toBe(0)
   expect(host.querySelector('[data-sonner-toast][data-type="error"]')?.textContent).toContain('不属于此客户端')
-  expect(button('添加学校')).not.toBeNull()
-})
-
-it('returns to an unfinished authorization and lets the user correct the school address', async () => {
-  history.replaceState(null, '', '/?space=personal&settings=account')
-  await act(async () => { root.render(<LearningApp />); await settle() })
-  await click('添加学校')
-  await fill('input[type="url"]', 'https://school.example.edu')
-  await click('连接')
-  await click('首页')
-  await click('连接学校')
-  expect(host.textContent).toContain('请在学校页面完成认证')
-  await click('重新填写学校链接')
-  expect(host.querySelector<HTMLInputElement>('input[type="url"]')?.value).toBe('https://school.example.edu')
+  expect(button('登录学校')).not.toBeNull()
 })
 
 it.each(['personal', 'school:connection'])('manages the one connected school from %s without another switch', async space => {
@@ -422,7 +419,7 @@ it.each(['personal', 'school:connection'])('manages the one connected school fro
   expect(host.textContent).not.toContain('切换到此学校')
   expect(host.querySelector('.product-school-add')).toBeNull()
   expect(host.querySelector('input[type="url"]')).toBeNull()
-  await click('断开连接')
+  await click('退出登录')
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('示例学校')
   expect(document.querySelector('[role="dialog"]')?.textContent?.includes('你将返回本地学习空间')).toBe(space === 'school:connection')
   expect(revoked).toEqual([])
@@ -430,16 +427,16 @@ it.each(['personal', 'school:connection'])('manages the one connected school fro
   expect(revoked).toEqual([])
   expect(host.textContent).toContain('示例学校')
   await nextFrame()
-  expect(document.activeElement).toBe(button('断开连接'))
-  await click('断开连接')
-  await clickDialog('确认断开')
+  expect(document.activeElement).toBe(button('退出登录'))
+  await click('退出登录')
+  await clickDialog('确认退出登录')
   expect(revoked).toEqual([{ space: 'school:connection', connectionId: 'connection' }])
   expect(sessionStorage.getItem('xj.teacher-space.v1')).toBeNull()
   expect(new URLSearchParams(location.search).get('space')).toBe('personal')
-  expect(button('添加学校')).not.toBeNull()
+  expect(button('登录学校')).not.toBeNull()
   expect(host.querySelector('input[type="url"]')).toBeNull()
   await nextFrame()
-  expect(document.activeElement).toBe(button('添加学校'))
+  expect(document.activeElement).toBe(button('登录学校'))
 })
 
 it('keeps the personal activity mounted when disconnecting a school from personal space', async () => {
@@ -450,8 +447,8 @@ it('keeps the personal activity mounted when disconnecting a school from persona
   const original = host.querySelector('#test-personal-activity')
   expect(original).not.toBeNull()
   await click('打开设置')
-  await click('断开连接')
-  await clickDialog('确认断开')
+  await click('退出登录')
+  await clickDialog('确认退出登录')
   expect(host.querySelector('#test-personal-activity')).toBe(original)
   expect(new URLSearchParams(location.search).get('activity')).toBe(activity.activityId)
   await act(async () => { history.back(); await settle() })
@@ -463,16 +460,16 @@ it('keeps the confirmation open when disconnection fails and allows a retry', as
   connected = true; failRevoke = true
   history.replaceState(null, '', '/?space=personal&settings=account')
   await act(async () => { root.render(<LearningApp />); await settle() })
-  await click('断开连接')
-  await clickDialog('确认断开')
+  await click('退出登录')
+  await clickDialog('确认退出登录')
   expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain('暂时无法连接原服务')
   expect(document.querySelector('[data-sonner-toast][data-type="error"]')).toBeNull()
   expect(document.querySelector('[role="dialog"]')).not.toBeNull()
   expect(host.textContent).toContain('示例学校')
-  await clickDialog('确认断开')
+  await clickDialog('确认退出登录')
   expect(revoked).toHaveLength(2)
   expect(document.querySelector('[role="dialog"]')).toBeNull()
-  expect(button('添加学校')).not.toBeNull()
+  expect(button('登录学校')).not.toBeNull()
 })
 
 it('prevents duplicate disconnection while the confirmation is pending', async () => {
@@ -481,28 +478,15 @@ it('prevents duplicate disconnection while the confirmation is pending', async (
   waitForRevoke = new Promise<void>(resolve => { release = resolve })
   history.replaceState(null, '', '/?space=personal&settings=account')
   await act(async () => { root.render(<LearningApp />); await settle() })
-  await click('断开连接')
-  await clickDialog('确认断开')
+  await click('退出登录')
+  await clickDialog('确认退出登录')
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
   expect(dialog.getAttribute('aria-busy')).toBe('true')
   expect([...dialog.querySelectorAll('button')].find(item => item.textContent === '取消')?.disabled).toBe(true)
-  const confirm = [...dialog.querySelectorAll('button')].find(item => item.textContent === '确认断开')!
+  const confirm = [...dialog.querySelectorAll('button')].find(item => item.textContent === '确认退出登录')!
   expect(confirm.getAttribute('aria-disabled')).toBe('true')
   expect(revoked).toHaveLength(1)
   await act(async () => { release(); await settle() })
   expect(document.querySelector('[role="dialog"]')).toBeNull()
-  expect(button('添加学校')).not.toBeNull()
-})
-
-it('opens and cancels the school form without losing the entered link', async () => {
-  history.replaceState(null, '', '/?space=personal&settings=account')
-  await act(async () => { root.render(<LearningApp />); await settle() })
-  expect(host.querySelector('input[type="url"]')).toBeNull()
-  await click('添加学校')
-  await fill('input[type="url"]', 'https://school.example.edu')
-  await click('取消')
-  expect(host.querySelector('input[type="url"]')).toBeNull()
-  expect(starts).toEqual([])
-  await click('添加学校')
-  expect(host.querySelector<HTMLInputElement>('input[type="url"]')?.value).toBe('https://school.example.edu')
+  expect(button('登录学校')).not.toBeNull()
 })

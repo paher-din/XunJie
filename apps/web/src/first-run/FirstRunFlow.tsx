@@ -9,6 +9,12 @@ import { ProductScene, type SceneId } from './scenes'
 import { BrandField } from './BrandField'
 import './first-run.css'
 
+export interface SchoolConnectInput {
+  endpoint: string
+  loginName: string
+  password: string
+}
+
 export interface PendingSchoolView {
   authorizationUrl: string
   connectionId?: string
@@ -27,6 +33,11 @@ export interface FirstRunFlowProps {
   /** Local design review: the flow owns no real connection or storage. */
   preview?: boolean
   onStartSchool?: (endpoint: string) => void | Promise<void>
+  onConnectSchool?: (input: SchoolConnectInput) => void | Promise<void>
+  connectMode?: 'first-run' | 'settings'
+  initialSchoolEndpoint?: string
+  onSchoolEndpointChange?: (endpoint: string) => void
+  onInputChange?: () => void
   onCompleteSchool?: () => void | Promise<void>
   onReopenSchool?: () => void
   onRetrySchool?: () => void | Promise<void>
@@ -70,11 +81,11 @@ const studentSteps = (mode: FirstRunMode): TourStep[] => [
   {
     title: ['提交，', '是一次明确的动作。'],
     body: mode === 'local'
-      ? <>作品持续保存在本机。<br />连接学校后，提交才会交给学校；<br />反馈回到同一个工作区。</>
+      ? <>作品持续保存在本机。<br />登录学校后，提交才会交给学校；<br />反馈回到同一个工作区。</>
       : <>作品持续保存在本机。<br />只有提交时，这一版才会交给学校；<br />反馈回到同一个工作区。</>,
     scene: 'student-submit',
     label: '提交与反馈',
-    caption: mode === 'local' ? '连接学校后，确认提交这一版' : '确认后，只提交这一版',
+    caption: mode === 'local' ? '登录学校后，确认提交这一版' : '确认后，只提交这一版',
     focus: '.fr-submit-confirm',
     icon: 'send',
   },
@@ -110,7 +121,7 @@ const teacherSteps: TourStep[] = [
   },
 ]
 
-function schoolEntryError(value: string) {
+export function schoolEntryError(value: string) {
   const text = value.trim()
   if (!text) return '填写学校提供的登录地址。'
   let url: URL
@@ -119,6 +130,7 @@ function schoolEntryError(value: string) {
   if (url.pathname !== '/' || url.search || url.hash) return '只填学校入口根地址，不要带路径或参数。'
   const loopback = ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname)
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) return '学校入口需要以 https:// 开头。'
+  if (url.origin === location.origin) return '学校入口不能是当前设备。'
   return null
 }
 
@@ -137,19 +149,26 @@ function ThemeButton() {
   </button>
 }
 
-function ConnectView({ role, pending, busy, error, onStartSchool, onCompleteSchool, onReopenSchool, onRetrySchool, onCancelPending, onSkipSchool }: {
+function ConnectView({ role, pending, busy, error, settings, initialSchoolEndpoint, onSchoolEndpointChange, onInputChange, onStartSchool, onConnectSchool, onCompleteSchool, onReopenSchool, onRetrySchool, onCancelPending, onSkipSchool }: {
   role: FirstRunRole
   pending?: PendingSchoolView | null
   busy?: boolean
   error?: string | null
   onStartSchool?: (endpoint: string) => void | Promise<void>
+  onConnectSchool?: (input: SchoolConnectInput) => void | Promise<void>
+  settings?: boolean
+  initialSchoolEndpoint?: string
+  onSchoolEndpointChange?: (endpoint: string) => void
+  onInputChange?: () => void
   onCompleteSchool?: () => void | Promise<void>
   onReopenSchool?: () => void
   onRetrySchool?: () => void | Promise<void>
   onCancelPending?: () => void
   onSkipSchool?: () => void
 }) {
-  const [endpoint, setEndpoint] = useState('')
+  const [endpoint, setEndpoint] = useState(initialSchoolEndpoint ?? '')
+  const [loginName, setLoginName] = useState('')
+  const [password, setPassword] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const focusInput = () => requestAnimationFrame(() => document.getElementById('fr-school-endpoint')?.focus({ preventScroll: true }))
@@ -163,9 +182,11 @@ function ConnectView({ role, pending, busy, error, onStartSchool, onCompleteScho
   const submit = () => {
     if (busy) return
     const invalid = schoolEntryError(endpoint)
-    setFormError(invalid)
-    if (invalid) { focusInput(); return }
-    void onStartSchool?.(endpoint.trim())
+    if (invalid) { setFormError(invalid); focusInput(); return }
+    if (onConnectSchool && (!loginName.trim() || !password)) { setFormError('请填写学校账号和密码。'); return }
+    setFormError(null)
+    if (onConnectSchool) void onConnectSchool({ endpoint: endpoint.trim(), loginName: loginName.trim(), password })
+    else void onStartSchool?.(endpoint.trim())
   }
   const status = pending
     ? pending.expired && !pending.connectionId ? 'expired'
@@ -175,9 +196,9 @@ function ConnectView({ role, pending, busy, error, onStartSchool, onCompleteScho
   const pendingCopy = status === 'expired'
     ? { title: '认证请求已过期。', body: '重新发起后，学校链接会保留，不用再填一次。', action: '重新发起认证' }
     : status === 'approved'
-      ? { title: '学校认证已完成。', body: '完成连接后，课程会同步到这台设备。', action: '完成连接' }
+      ? { title: '学校认证已完成。', body: '完成登录后，课程会同步到这台设备。', action: '完成登录' }
       : status === 'authenticated'
-        ? { title: '已收到学校认证。', body: '完成连接即可进入学习空间。', action: '完成连接' }
+        ? { title: '已收到学校认证。', body: '完成登录即可进入学习空间。', action: '完成登录' }
         : { title: '已打开学校登录页。', body: '在浏览器里完成登录，再回到这里。', action: '我已完成登录' }
   return <div className="fr-connect">
     <section className="fr-plate" aria-labelledby="fr-connect-title">
@@ -186,8 +207,10 @@ function ConnectView({ role, pending, busy, error, onStartSchool, onCompleteScho
           {teacher ? <>把一门课，<br />带成一场项目。</> : <>从一门课，<br />走到一件作品。</>}
         </h1>
         <p>{teacher
-          ? <>连接学校后，课程、审阅与反馈都在这里继续。<br />Agent 在同一处协助你设计。</>
-          : <>连接学校后，课程、任务、作品都在这里继续。<br />也可以先不连接，在本机开始学习。</>}</p>
+          ? <>登录学校后，课程、审阅与反馈都在这里继续。<br />Agent 在同一处协助你设计。</>
+          : settings
+            ? <>登录学校后，课程、任务、作品都在这里继续。<br />也可以稍后返回设置完成登录。</>
+            : <>登录学校后，课程、任务、作品都在这里继续。<br />也可以先不登录，在本机开始学习。</>}</p>
       </div>
       <div className="fr-plate-visual">
         <BrandField role={role} />
@@ -196,7 +219,7 @@ function ConnectView({ role, pending, busy, error, onStartSchool, onCompleteScho
     <div className="fr-form-brand"><XunjieLogo format="horizontal" label="循阶" /></div>
     <section className="fr-form" aria-labelledby="fr-form-title">
       <div className="fr-form-head">
-        <h2 id="fr-form-title">{teacher ? '连接学校，进入教学空间' : '连接你的学校'}</h2>
+        <h2 id="fr-form-title">{teacher ? '登录学校，进入教学空间' : '登录你的学校'}</h2>
       </div>
       {pending ? <div className="fr-pending">
         <div className={`fr-status fr-status--${status}`} role="status" aria-live="polite">
@@ -223,13 +246,24 @@ function ConnectView({ role, pending, busy, error, onStartSchool, onCompleteScho
           <TextInput id="fr-school-endpoint" className="fr-input" type="url" inputMode="url" autoComplete="url"
             placeholder="https://school.example.edu" value={endpoint} disabled={busy}
             aria-invalid={!!message || undefined} aria-describedby={message ? describedBy : undefined}
-            onChange={event => { setEndpoint(event.target.value); if (formError) setFormError(null) }} />
+            onChange={event => { setEndpoint(event.target.value); onSchoolEndpointChange?.(event.target.value); onInputChange?.(); if (formError) setFormError(null) }} />
+          {onConnectSchool && <>
+            <label htmlFor="fr-school-account">账号</label>
+            <TextInput id="fr-school-account" className="fr-input" autoComplete="username" placeholder="学校账号"
+              value={loginName} disabled={busy}
+              onChange={event => { setLoginName(event.target.value); onInputChange?.(); if (formError) setFormError(null) }} />
+            <label htmlFor="fr-school-password">密码</label>
+            <TextInput id="fr-school-password" className="fr-input" type="password" autoComplete="current-password" placeholder="密码"
+              value={password} disabled={busy}
+              onChange={event => { setPassword(event.target.value); onInputChange?.(); if (formError) setFormError(null) }} />
+          </>}
           {message && <span id={describedBy} className="fr-error" role="alert">{message}</span>}
           <Button className="fr-action fr-action--primary" type="submit" busy={busy} disabled={busy}>
-            连接学校<Icon name="arrow-right" size={15} />
+            登录<Icon name="arrow-right" size={15} />
           </Button>
         </form>
-        {!teacher && <>
+        {settings ? <Button className="fr-action fr-action--quiet" type="button" variant="outline" disabled={busy}
+          onClick={() => onSkipSchool?.()}>返回设置</Button> : !teacher && <>
           <div className="fr-or"><span /><em>或</em><span /></div>
           <Button className="fr-action fr-action--quiet" type="button" variant="outline" disabled={busy}
             onClick={() => onSkipSchool?.()}>
@@ -237,9 +271,9 @@ function ConnectView({ role, pending, busy, error, onStartSchool, onCompleteScho
           </Button>
         </>}
       </>}
-      <p className="fr-footnote">{teacher
-        ? '教师账号连接后自动进入教学空间。'
-        : '之后可在设置中连接学校。'}</p>
+      <p className="fr-footnote">{settings ? '登录后可在设置中退出登录。' : teacher
+        ? '教师账号登录后自动进入教学空间。'
+        : '之后可在设置中登录学校。'}</p>
     </section>
   </div>
 }
@@ -410,7 +444,7 @@ export function FirstRunBoot() {
  * First-run surface: the connection door, then the role's guide. It owns layout,
  * focus, keyboard and motion only; authentication and persistence stay with the host.
  */
-export function FirstRunFlow({ stage, role, mode, busy, error, pending, onStartSchool, onCompleteSchool, onReopenSchool,
+export function FirstRunFlow({ stage, role, mode, busy, error, pending, connectMode, initialSchoolEndpoint, onSchoolEndpointChange, onInputChange, onStartSchool, onConnectSchool, onCompleteSchool, onReopenSchool,
   onRetrySchool, onCancelPending, onSkipSchool, onDone, onSkip, initialStep = 0, onStepChange }: FirstRunFlowProps) {
   const [step, setStep] = useState(initialStep)
   const onboarding = stage === 'onboarding'
@@ -426,8 +460,8 @@ export function FirstRunFlow({ stage, role, mode, busy, error, pending, onStartS
     <div className="fr-body" key={stage + role}>
       {onboarding
         ? <TourView role={role} mode={mode} step={step} setStep={setStep} onDone={onDone} onStepChange={onStepChange} />
-        : <ConnectView role={role} pending={pending} busy={busy} error={error}
-          onStartSchool={onStartSchool} onCompleteSchool={onCompleteSchool} onReopenSchool={onReopenSchool}
+        : <ConnectView role={role} pending={pending} busy={busy} error={error} settings={connectMode === 'settings'} initialSchoolEndpoint={initialSchoolEndpoint} onSchoolEndpointChange={onSchoolEndpointChange} onInputChange={onInputChange}
+          onStartSchool={onStartSchool} onConnectSchool={onConnectSchool} onCompleteSchool={onCompleteSchool} onReopenSchool={onReopenSchool}
           onRetrySchool={onRetrySchool} onCancelPending={onCancelPending} onSkipSchool={onSkipSchool} />}
     </div>
     {onboarding && <footer className="fr-foot">
