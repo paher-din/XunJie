@@ -1,6 +1,7 @@
 import { lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import type { AgentConversation } from '@xunjie/contracts/agent-service'
+import { parseCitationText } from '@xunjie/contracts/agent-citations'
 import { AgentMessage, UserMessage, MessageRailHistoryContext, MessageTaskCard, WaitTail } from '@xunjie/ui/chat'
 import { Button } from '@xunjie/ui/foundation'
 import { workspaceCard } from './agent-sessions'
@@ -21,12 +22,13 @@ type SessionProps = {
   onOpenCitation?: (citation: CitationRecord) => void | Promise<void>
   onHistoryReady?: (sessionId: string) => void
   progressiveHistory?: boolean
+  revealMessageId?: string
   pendingMessages?: ReactNode
   /** 该请求的发送接力还在进行：目标消息先隐藏，交给固定层落位。 */
   sendFlightInputId?: string
 }
 
-export function SessionConversation({ controller, readOnly = false, onOpenWorkspace, onWorkspaceCreated, renderTool, renderReplyTools, onOpenCitation, onHistoryReady, pendingMessages, sendFlightInputId, progressiveHistory = true }: SessionProps) {
+export function SessionConversation({ controller, readOnly = false, onOpenWorkspace, onWorkspaceCreated, renderTool, renderReplyTools, onOpenCitation, onHistoryReady, pendingMessages, sendFlightInputId, progressiveHistory = true, revealMessageId }: SessionProps) {
   const { conversation, busy, error } = controller
   const cardsSeen = useRef(new Set<string>())
   const actions = useRef({ controller, onOpenCitation, onOpenWorkspace })
@@ -48,7 +50,7 @@ export function SessionConversation({ controller, readOnly = false, onOpenWorksp
     <SessionMessages key={conversation.sessionId} conversation={conversation} client={controller.client} sessionId={controller.sessionId}
       currentController={currentController} busy={busy} readOnly={readOnly} onOpenWorkspace={openWorkspace} progressiveHistory={progressiveHistory}
       sendFlightInputId={sendFlightInputId}
-      renderTool={renderTool} renderReplyTools={renderReplyTools} onOpenCitation={onOpenCitation ? openCitation : undefined} />
+      renderTool={renderTool} renderReplyTools={renderReplyTools} onOpenCitation={onOpenCitation ? openCitation : undefined} revealMessageId={revealMessageId} />
     {pendingMessages}
     {error && <p role="alert" className="learning-error">{error} <button type="button" onClick={() => void (readOnly ? controller.refresh() : controller.replay())}>{readOnly ? '重新读取' : '核对并重试'}</button></p>}
   </section>
@@ -114,11 +116,13 @@ const HistoryRow = memo(function HistoryRow({ message, render }: { message: Sess
   return render(message)
 })
 
-function ProgressiveHistory({ messages, initial, render, earlierRoles = '', currentController }: {
+function ProgressiveHistory({ messages, initial, render, earlierRoles = '', currentController, revealMessageId }: {
   messages: SessionMessage[]; initial: ReadonlyMap<string, number>; render: (message: SessionMessage) => ReactNode
   earlierRoles?: string; currentController(): AgentSessionController
+  revealMessageId?: string
 }) {
-  const [boundary, setBoundary] = useState(() => Math.max(0, earlierRoles.length + initial.size - RECENT_MESSAGES))
+  const [recentBoundary, setBoundary] = useState(() => Math.max(0, earlierRoles.length + initial.size - RECENT_MESSAGES))
+  const boundary = Math.min(recentBoundary, revealMessageId ? initial.get(revealMessageId) ?? Infinity : Infinity)
   const [failedPage, setFailedPage] = useState<number | 'earlier' | null>(null)
   const fetching = useRef(false)
   const marker = useRef<HTMLSpanElement>(null)
@@ -218,7 +222,8 @@ function ProgressiveHistory({ messages, initial, render, earlierRoles = '', curr
 
 type MessageActions = Pick<AgentSessionController, 'client' | 'sessionId' | 'busy'> & { currentController(): AgentSessionController }
 const SessionMessages = memo(function SessionMessages({ conversation, client, sessionId, currentController, busy, readOnly, onOpenWorkspace,
-  onOpenCitation, renderTool, renderReplyTools, progressiveHistory, sendFlightInputId }: MessageActions & Pick<SessionProps, 'renderTool' | 'renderReplyTools' | 'onOpenCitation' | 'progressiveHistory' | 'sendFlightInputId'> & {
+  onOpenCitation, renderTool, renderReplyTools, progressiveHistory, revealMessageId, sendFlightInputId }: MessageActions &
+    Pick<SessionProps, 'renderTool' | 'renderReplyTools' | 'onOpenCitation' | 'progressiveHistory' | 'revealMessageId' | 'sendFlightInputId'> & {
     conversation: SessionProjection; readOnly: boolean; onOpenWorkspace(id: string): void
   }) {
   const index = useMemo(() => indexConversation(conversation, sendFlightInputId), [conversation, sendFlightInputId])
@@ -276,7 +281,11 @@ const SessionMessages = memo(function SessionMessages({ conversation, client, se
         </> : <>
           {!index.userTurns.has(message.turnId) && index.firstAssistants.get(message.turnId) === message.messageId
             && <SessionTrace index={index} runId={message.turnId} renderTool={renderTool} />}
-          <AgentMessage reveal={!initial.has(message.messageId)} message={{ role: 'agent', text: message.text, at: message.createdAt, phase: message.state }} markdownVariant="astryx" showStopActions={false}>
+          <AgentMessage reveal={!initial.has(message.messageId)} message={{ role: 'agent', text: parseCitationText(message.text, message.state === 'streaming').text, at: message.createdAt, phase: message.state }}
+            inlineCitations={messageCitations.flatMap(item => item.citation.source.kind === 'workspace-message'
+              && typeof item.citation.range?.answerOffset === 'number' && onOpenCitation ? [{
+                offset: item.citation.range.answerOffset, text: item.citation.claim, label: item.citation.label, open: () => void onOpenCitation(item),
+              }] : [])} markdownVariant="astryx" showStopActions={false}>
             {lastAssistant ? cards(message.turnId) : null}
             {renderReplyTools?.(replyTools.get(message.messageId) ?? [])}
             {messageCitations.length ? <MessageCitations citations={messageCitations} onOpen={onOpenCitation} /> : null}
@@ -286,7 +295,7 @@ const SessionMessages = memo(function SessionMessages({ conversation, client, se
   }
   return <>
     {progressiveHistory && (offset !== undefined || initial.size > RECENT_MESSAGES)
-      ? <ProgressiveHistory messages={index.messages} initial={initial} render={renderMessage} earlierRoles={conversation.earlierRoles} currentController={currentController} />
+      ? <ProgressiveHistory messages={index.messages} initial={initial} render={renderMessage} earlierRoles={conversation.earlierRoles} currentController={currentController} revealMessageId={revealMessageId} />
       : index.messages.map(renderMessage)}
     {conversation.turns.filter(run => run.turnId !== index.flightTurnId && !index.userTurns.has(run.turnId) && !index.firstAssistants.has(run.turnId))
       .map(run => <SessionTrace key={run.turnId} index={index} runId={run.turnId} renderTool={renderTool} />)}

@@ -19,6 +19,15 @@ beforeEach(() => {
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
 })
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals() })
+it('reveals a cited message outside the initially rendered history window', async () => {
+  const original = conversation.messages[451]!
+  await render()
+  const selector = '[data-message-id="' + original.messageId + '"]'
+  expect(host.querySelector(selector)).toBeNull()
+  await act(async () => root.render(<SessionConversation revealMessageId={original.messageId}
+    controller={{ conversation, busy: false, error: '' } as unknown as AgentSessionController} />))
+  expect(host.querySelector(selector)?.textContent).toContain('第 452 条说明')
+})
 it('unchanged long session projections keep Markdown parsed once and preserve message DOM during incremental updates', async () => {
   await render(); const count = state.lex.mock.calls.length, first = host.querySelector('[data-message-id]')
   expect(host.querySelectorAll('[data-message-id]')).toHaveLength(40)

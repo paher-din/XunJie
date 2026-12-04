@@ -16,6 +16,7 @@ import { pdfUploadSchema, pdfReadInputSchema, pdfFindInputSchema } from '@xunjie
 import { sessionSkillSelectSchema, teachingSkillReferenceSchema, type SessionSkillsPort } from '@xunjie/contracts/agent-skills';
 
 export interface SessionHttpPort {
+  workspaceHistoryExit?(session: AgentSession): Promise<void>;
   sessions: {
     list(identity: SpaceIdentity): Promise<AgentSession[]>;
     create(identity: SpaceIdentity, input: CreateAgentSession): Promise<AgentSession>;
@@ -138,6 +139,13 @@ export async function routeAgentSessions(host: SessionHttpPort, identity: SpaceI
   if (teacher && (await host.sessions.read(identity, sessionId)).scenario !== 'teacher-assistant')
     throw new StorageError('forbidden');
   if (parts.length === 2 && method === 'GET') return agentSessionSchema.parse(await host.sessions.read(identity, sessionId));
+  if (parts.length === 3 && parts[2] === 'leave' && method === 'POST') {
+    z.object({}).strict().parse(body);
+    const session = await host.sessions.read(identity, sessionId);
+    if (teacher || session.scenario !== 'workspace-assistant' || session.deleted) throw new StorageError('forbidden');
+    await host.workspaceHistoryExit?.(session);
+    return {};
+  }
   if (parts[2] === 'skills') {
     if (!host.skills) throw new StorageError('unavailable');
     const session = await host.sessions.read(identity, sessionId);

@@ -125,6 +125,7 @@ export function createLearningEntry(options: {
   authorizeTeacher?(identity: SpaceIdentity): Promise<unknown>;
   authorizeExperimentInput?(identity: SpaceIdentity, school: SpaceIdentity, loginId: string, input: AgentInput): Promise<void>;
   readCoursePdfCitation?(identity: SpaceIdentity, input: unknown): Promise<unknown>;
+  locateWorkspaceMessage?(identity: SpaceIdentity, sourceId: string, input: unknown): Promise<{ position: number }>;
   bindAgent?(input: unknown): Promise<unknown>;
   bindModelDevice?(input: unknown): Promise<unknown>;
   courseExecutionDesign?(operation: 'compile' | 'prepare' | 'read', input: unknown): Promise<unknown>;
@@ -395,13 +396,20 @@ export function createLearningEntry(options: {
         sendLearning(response, 200, teacherTaskPageFromRows(rows, input.offset, input.limit));
         return true;
       }
-      if (route === 'course-pdf-reading' && method === 'POST') {
-        if (!options.readCoursePdfCitation) throw new StorageError('unavailable');
+      if ((route === 'course-pdf-reading' || route === 'workspace-message-location') && method === 'POST') {
         const identity = typeof remote === 'string' && remote.startsWith('school:')
           ? (await options.client?.list())?.find(item => item.key === remote)?.identity : await current(request);
         if (!identity || request.headers['x-xj-expected-subject'] !==
           [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
-        sendLearning(response, 200, await options.readCoursePdfCitation(identity, await readLearningBody(request)));
+        const body = await readLearningBody(request);
+        if (route === 'workspace-message-location') {
+          if (!options.locateWorkspaceMessage || typeof remote !== 'string' || remote !== 'personal' && !remote.startsWith('school:'))
+            throw new StorageError('forbidden');
+          sendLearning(response, 200, await options.locateWorkspaceMessage(identity, remote === 'personal' ? 'local-personal' : remote, body));
+        } else {
+          if (!options.readCoursePdfCitation) throw new StorageError('unavailable');
+          sendLearning(response, 200, await options.readCoursePdfCitation(identity, body));
+        }
         return true;
       }
       if (/^agent-inspections(?:\/|$)/.test(route)) {

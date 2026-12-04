@@ -16,6 +16,28 @@ function mount(value = text) {
   act(() => root!.render(<Markdown text={value} variant="astryx" />))
   return host
 }
+it('makes only the verified occurrence of a repeated quote keyboard accessible', () => {
+  const host = mount(), quote = '先到的先取。', text = '之前也提过“' + quote + '”\n\n> **“' + quote + '”**', open = vi.fn()
+  act(() => root!.render(<Markdown text={text} variant="astryx" citations={[{ offset: text.lastIndexOf(quote), text: quote, label: '数据结构实验', open }]} />))
+  const links = host.querySelectorAll<HTMLButtonElement>('.message-inline-citation')
+  expect(links).toHaveLength(1)
+  expect(links[0]!.closest('blockquote strong')).not.toBeNull()
+  expect(links[0]!.textContent).toBe(quote)
+  act(() => links[0]!.click())
+  expect(open).toHaveBeenCalledOnce()
+})
+it('activates an already streamed quote when its evidence arrives after a later paragraph', () => {
+  const host = mount(), quote = '“蓝夹子先到，黄夹子后到，我就先拿蓝夹子。”'
+  const body = '你当时那句原话是：\n\n> ' + quote + ' \n\n所以结论一致：**队列 / FIFO**'
+  act(() => root!.render(<Markdown text={body} variant="astryx" live />))
+  act(() => root!.render(<Markdown text={body} variant="astryx" citations={[{ offset: body.indexOf(quote), text: quote, label: '数据结构实验', open: vi.fn() }]} />))
+  expect(host.querySelector('blockquote .message-inline-citation')?.textContent).toBe(quote)
+})
+it('preserves Markdown emphasis inside an actionable source quotation', () => {
+  const host = mount(), quote = '这是 **先进先出**。', body = '> “' + quote + '”'
+  act(() => root!.render(<Markdown text={body} variant="astryx" citations={[{ offset: body.indexOf(quote), text: quote, label: '数据结构实验', open: vi.fn() }]} />))
+  expect(host.querySelector('blockquote button strong')?.textContent).toBe('先进先出')
+})
 it('copies the fixed table Markdown only after clipboard acknowledgement and reports rejection', async () => {
   const writeText = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValueOnce(undefined)
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
