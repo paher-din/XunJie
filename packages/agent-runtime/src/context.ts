@@ -57,7 +57,7 @@ function renderFact(item: { taskId: string; taskVersion: string; name?: string; 
 export async function buildContext(options: BuildContextOptions, input: ScenarioInput, adopted: { inputs: { inputId: string; input: { text: string } }[]; notifications: AgentNotification[] }): Promise<ContextPlan> {
   const { store, scenario } = options;
   const runtime = await store.turnRuntime(input.turnId);
-  const textOnly = runtime?.model.connection.capabilities.tools === 'unsupported';
+  const textOnly = runtime?.model.connection.capabilities?.tools === 'unsupported';
   const prepared = await scenario.context(textOnly ? { ...input, textOnlyModel: true } : input);
   const tools = textOnly ? [] : await scenario.tools(input);
   const toolDefinitions = textOnly ? [] : [...tools.map(tool => tool.definition), citationToolDefinition];
