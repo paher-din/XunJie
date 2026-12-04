@@ -279,8 +279,8 @@ describe('sprout playback: finite completion and reduced motion', () => {
     expect(h.svg.dataset.motionState).toBe('idle')
     expect(h.lift()).toBe(0)
     h.advance(12_050)
-    // The rig holds the authored idle for a short grace, then hands the layer
-    // to the static poster so no SVG attribute is repainted per frame.
+    // The rig holds the authored idle for a short grace, then stops painting so
+    // no SVG attribute is repainted per frame.
     expect(h.svg.dataset.idle).toBe('true')
     expect(h.svg.dataset.running).toBe('false')
     expect(h.pendingFrames()).toBe(0)

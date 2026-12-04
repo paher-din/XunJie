@@ -24,12 +24,6 @@ export interface SproutMascotProps {
 }
 // 资源由组件库持有，经过打包器解析后不依赖旧页面的 public 目录或部署根路径。
 const assets = import.meta.glob<string>('../assets/brand/sprout/**/*.webp', { query: '?url', import: 'default', eager: true })
-// 待机海报是母版或带道具姿态的静态裁切；没有对应海报的姿态继续走骨架。
-const posterUrls: Partial<Record<SproutTool, string>> = {
-  none: assets['../assets/brand/sprout/poster.webp'],
-  glasses: assets['../assets/brand/sprout/poster-glasses.webp'],
-  pencil: assets['../assets/brand/sprout/poster-pencil.webp'],
-}
 function asset(source: string, textureSize: SproutMascotProps['textureSize']) {
   const url = assets[`../assets/brand/sprout/${textureSize === 'compact' ? 'compact/' : ''}${source.replace(/\.png$/, '.webp')}`]
   if (!url) throw new Error(`Missing sprout asset: ${source}`)
@@ -59,7 +53,6 @@ export function SproutMascot({ expression = 'idle', tool = 'none', motion = 'non
   const imageUrl = (source: string) => asset(source, textureSize)
   const prefix = `sprout-${useId().replaceAll(':', '')}`
   const [shownTool, setShownTool] = useState<SproutTool>('none')
-  const posterUrl = posterUrls[shownTool]
   const [accessoryPoses, setAccessoryPoses] = useState<Partial<Record<SproutTool, AccessoryLayer[]>>>({})
   const [ready, setReady] = useState(false)
   // 换装相位：新道具先进场（透明 + 眼镜从下方升起），旧道具反向淡出后再卸载。
@@ -125,65 +118,61 @@ export function SproutMascot({ expression = 'idle', tool = 'none', motion = 'non
     {leavingLayers.map((layer, index) => layer.hand === hand ? prop(layer, index, 'leave') : null)}
   </>
   return (
-    <>
-      <svg ref={svgRef} viewBox="0 0 1000 1200" className={`sprout-mascot ${className}`.trim()}
-      data-motion={motion} data-expression={expression} data-tool={shownTool} data-rig-ready={ready}
-      role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
-      <defs>
-        <mask id={`${prefix}-subject`} maskUnits="userSpaceOnUse" x="0" y="0" width="1254" height="1254"><path d={subject.mask} fill="white" /></mask>
-        <linearGradient id={`${prefix}-division-fade`} x1="0" y1="630" x2="0" y2="1010" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="white" stopOpacity="0" /><stop offset=".1053" stopColor="white" />
-          <stop offset=".8947" stopColor="white" /><stop offset="1" stopColor="white" stopOpacity="0" />
-        </linearGradient>
-        <mask id={`${prefix}-division-band`} maskUnits="userSpaceOnUse" x="0" y="0" width="1254" height="1254"><rect y="630" width="1254" height="380" fill={`url(#${prefix}-division-fade)`} /></mask>
-        <mask id={`${prefix}-plate`} maskUnits="userSpaceOnUse" x="0" y="0" width="1254" height="1254" style={{ maskType: 'alpha' }}>{plate}</mask>
-        <mask id={`${prefix}-torso`} maskUnits="userSpaceOnUse" x="0" y="0" width="1254" height="1254">
-          <path d={subject.mask} fill="white" /><rect width="1254" height="419" fill="black" />
-          {['handLeft', 'handRight', 'footLeft', 'footRight'].map(part => <path key={part} d={PARTS[part as keyof typeof PARTS]} fill="black" />)}
-          <path d={eyes.eyeLeft} fill="black" /><path d={eyes.eyeRight} fill="black" />
-        </mask>
-        {Object.entries(PARTS).map(([part, path]) => <clipPath key={part} id={`${prefix}-${part}`}><path d={path} /></clipPath>)}
-        {Object.entries(eyes).map(([part, path]) => <clipPath key={part} id={`${prefix}-${part}`}><path d={path} /></clipPath>)}
-        <clipPath id={`${prefix}-stem`}><ellipse cx="710" cy="437" rx="25" ry="20" /></clipPath>
-        <clipPath id={`${prefix}-body`}><rect y="419" width="1254" height="728" /></clipPath>
-        <clipPath id={`${prefix}-mouth`}><rect x="619" y="768" width="102" height="59" /></clipPath>
-        {layers.map((layer, index) => <mask key={`in-${index}`} id={`${prefix}-prop-in-${index}`} maskUnits="userSpaceOnUse" x="0" y="0" width={layer.width} height={layer.height}><path d={layer.mask} fill="white" /></mask>)}
-        {leavingLayers.map((layer, index) => <mask key={`out-${index}`} id={`${prefix}-prop-out-${index}`} maskUnits="userSpaceOnUse" x="0" y="0" width={layer.width} height={layer.height}><path d={layer.mask} fill="white" /></mask>)}
-      </defs>
-      <g transform="translate(-148 -45)"><g transform={`rotate(${rig.neutralRotation} ${rig.pivot.join(' ')})`}>
-        <g ref={bind.root} data-part="root" transform={NEUTRAL.root}>
-          {ready ? <>
-            <g ref={bind.torso} data-part="torso" transform={NEUTRAL.torso}>
-              <g mask={`url(#${prefix}-subject)`} clipPath={`url(#${prefix}-body)`}>
-                {plate}<g mask={`url(#${prefix}-plate)`}>{colorDivision}</g>
-              </g>
-              <g mask={`url(#${prefix}-torso)`}>{picture}{colorDivision}</g>
-              {original('mouth')}
-              {/* Reuse the original, unobstructed forehead texture beneath the lids. */}
-              <g clipPath={`url(#${prefix}-eyeLeft)`}><image href={imageUrl(subject.source)} width="1254" height="1254" transform="translate(0 100)" /></g>
-              <g clipPath={`url(#${prefix}-eyeRight)`}><image href={imageUrl(subject.source)} width="1254" height="1254" transform="translate(0 160)" /></g>
-              <g ref={bind.stem} data-part="stem" transform={NEUTRAL.stem}>
-                {original('stem')}
-                <g ref={bind.leafLeft} data-part="leafLeft" transform={NEUTRAL.leafLeft}>{original('leafLeft')}</g>
-                <g ref={bind.leafRight} data-part="leafRight" transform={NEUTRAL.leafRight}>{original('leafRight')}</g>
-              </g>
-              <g ref={bind.face} data-part="face" transform={NEUTRAL.face}>
-                <g ref={bind.eyeLeft} data-part="eyeLeft" transform={NEUTRAL.eyeLeft}>{original('eyeLeft')}</g>
-                <g ref={bind.eyeRight} data-part="eyeRight" transform={NEUTRAL.eyeRight}>{original('eyeRight')}</g>
-                {propsFor('none')}
-              </g>
-              <g ref={bind.handLeft} data-part="handLeft" transform={NEUTRAL.handLeft}>{propsFor('left')}{original('handLeft')}</g>
-              <g ref={bind.handRight} data-part="handRight" transform={NEUTRAL.handRight}>{propsFor('right')}{original('handRight')}</g>
+    <svg ref={svgRef} viewBox="0 0 1000 1200" className={`sprout-mascot ${className}`.trim()}
+    data-motion={motion} data-expression={expression} data-tool={shownTool} data-rig-ready={ready}
+    role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+    <defs>
+      <mask id={`${prefix}-subject`} maskUnits="userSpaceOnUse" x="0" y="0" width="1254" height="1254"><path d={subject.mask} fill="white" /></mask>
+      <linearGradient id={`${prefix}-division-fade`} x1="0" y1="630" x2="0" y2="1010" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stopColor="white" stopOpacity="0" /><stop offset=".1053" stopColor="white" />
+        <stop offset=".8947" stopColor="white" /><stop offset="1" stopColor="white" stopOpacity="0" />
+      </linearGradient>
+      <mask id={`${prefix}-division-band`} maskUnits="userSpaceOnUse" x="0" y="0" width="1254" height="1254"><rect y="630" width="1254" height="380" fill={`url(#${prefix}-division-fade)`} /></mask>
+      <mask id={`${prefix}-plate`} maskUnits="userSpaceOnUse" x="0" y="0" width="1254" height="1254" style={{ maskType: 'alpha' }}>{plate}</mask>
+      <mask id={`${prefix}-torso`} maskUnits="userSpaceOnUse" x="0" y="0" width="1254" height="1254">
+        <path d={subject.mask} fill="white" /><rect width="1254" height="419" fill="black" />
+        {['handLeft', 'handRight', 'footLeft', 'footRight'].map(part => <path key={part} d={PARTS[part as keyof typeof PARTS]} fill="black" />)}
+        <path d={eyes.eyeLeft} fill="black" /><path d={eyes.eyeRight} fill="black" />
+      </mask>
+      {Object.entries(PARTS).map(([part, path]) => <clipPath key={part} id={`${prefix}-${part}`}><path d={path} /></clipPath>)}
+      {Object.entries(eyes).map(([part, path]) => <clipPath key={part} id={`${prefix}-${part}`}><path d={path} /></clipPath>)}
+      <clipPath id={`${prefix}-stem`}><ellipse cx="710" cy="437" rx="25" ry="20" /></clipPath>
+      <clipPath id={`${prefix}-body`}><rect y="419" width="1254" height="728" /></clipPath>
+      <clipPath id={`${prefix}-mouth`}><rect x="619" y="768" width="102" height="59" /></clipPath>
+      {layers.map((layer, index) => <mask key={`in-${index}`} id={`${prefix}-prop-in-${index}`} maskUnits="userSpaceOnUse" x="0" y="0" width={layer.width} height={layer.height}><path d={layer.mask} fill="white" /></mask>)}
+      {leavingLayers.map((layer, index) => <mask key={`out-${index}`} id={`${prefix}-prop-out-${index}`} maskUnits="userSpaceOnUse" x="0" y="0" width={layer.width} height={layer.height}><path d={layer.mask} fill="white" /></mask>)}
+    </defs>
+    <g transform="translate(-148 -45)"><g transform={`rotate(${rig.neutralRotation} ${rig.pivot.join(' ')})`}>
+      <g ref={bind.root} data-part="root" transform={NEUTRAL.root}>
+        {ready ? <>
+          <g ref={bind.torso} data-part="torso" transform={NEUTRAL.torso}>
+            <g mask={`url(#${prefix}-subject)`} clipPath={`url(#${prefix}-body)`}>
+              {plate}<g mask={`url(#${prefix}-plate)`}>{colorDivision}</g>
             </g>
-            <g transform="translate(0 -11)"><g ref={bind.footLeft} data-part="footLeft" transform={NEUTRAL.footLeft}>{original('footLeft')}</g></g>
-            <g transform="translate(0 12)"><g ref={bind.footRight} data-part="footRight" transform={NEUTRAL.footRight}>{original('footRight')}</g></g>
-          </> : <g mask={`url(#${prefix}-subject)`}>{picture}</g>}
-        </g>
-      </g></g>
-      </svg>
-      {posterUrl ? <span className="sprout-poster" data-tool={shownTool} role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true}
-        style={{ backgroundImage: `url(${posterUrl})` }} /> : null}
-    </>
+            <g mask={`url(#${prefix}-torso)`}>{picture}{colorDivision}</g>
+            {original('mouth')}
+            {/* Reuse the original, unobstructed forehead texture beneath the lids. */}
+            <g clipPath={`url(#${prefix}-eyeLeft)`}><image href={imageUrl(subject.source)} width="1254" height="1254" transform="translate(0 100)" /></g>
+            <g clipPath={`url(#${prefix}-eyeRight)`}><image href={imageUrl(subject.source)} width="1254" height="1254" transform="translate(0 160)" /></g>
+            <g ref={bind.stem} data-part="stem" transform={NEUTRAL.stem}>
+              {original('stem')}
+              <g ref={bind.leafLeft} data-part="leafLeft" transform={NEUTRAL.leafLeft}>{original('leafLeft')}</g>
+              <g ref={bind.leafRight} data-part="leafRight" transform={NEUTRAL.leafRight}>{original('leafRight')}</g>
+            </g>
+            <g ref={bind.face} data-part="face" transform={NEUTRAL.face}>
+              <g ref={bind.eyeLeft} data-part="eyeLeft" transform={NEUTRAL.eyeLeft}>{original('eyeLeft')}</g>
+              <g ref={bind.eyeRight} data-part="eyeRight" transform={NEUTRAL.eyeRight}>{original('eyeRight')}</g>
+              {propsFor('none')}
+            </g>
+            <g ref={bind.handLeft} data-part="handLeft" transform={NEUTRAL.handLeft}>{propsFor('left')}{original('handLeft')}</g>
+            <g ref={bind.handRight} data-part="handRight" transform={NEUTRAL.handRight}>{propsFor('right')}{original('handRight')}</g>
+          </g>
+          <g transform="translate(0 -11)"><g ref={bind.footLeft} data-part="footLeft" transform={NEUTRAL.footLeft}>{original('footLeft')}</g></g>
+          <g transform="translate(0 12)"><g ref={bind.footRight} data-part="footRight" transform={NEUTRAL.footRight}>{original('footRight')}</g></g>
+        </> : <g mask={`url(#${prefix}-subject)`}>{picture}</g>}
+      </g>
+    </g></g>
+    </svg>
   )
 }
 

@@ -9,7 +9,7 @@ interface Playback {
 }
 // The rig is a 60 fps SVG repaint (measured ~15% GPU + ~9% renderer on an
 // M-series Mac). Ambient life belongs to the compositor: after a short grace
-// the rig stops in its rest pose and the static poster takes over.
+// the rig holds its rest pose and stops painting until the next gesture.
 const IDLE_GRACE_MS = 800
 /** One clock owns all acting channels, retains idle phase, blends interruptions, and sleeps offscreen. */
 export function useSproutAnimation(playback: Playback) {
@@ -96,7 +96,7 @@ export function useSproutAnimation(playback: Playback) {
       svg!.dataset.animationTime = String(Math.round(seek ?? elapsed))
       svg!.dataset.motionState = effectiveMotion
       // Hold the authored idle briefly so a returning gesture settles instead
-      // of cutting, then hand ambient life to the compositor.
+      // of cutting, then stop the clock and leave the frozen rest pose on screen.
       const atRest = effectiveMotion === 'idle' && transition >= 220 && seek === undefined && !options.paused && !media.matches
       if (atRest) idleSince ??= now
       else idleSince = null
@@ -134,9 +134,8 @@ export function useSproutAnimation(playback: Playback) {
       } else schedule()
     }
     const observer = new IntersectionObserver(entries => { inView = entries.some(entry => entry.isIntersecting); if (!inView) visibility(); else schedule() })
-    // The SVG is display:none while the poster is up; observe its box so a
-    // gesture can wake the rig without waiting for an intersection change.
-    observer.observe(svg.parentElement ?? svg)
+    // 骨架一直留在 DOM 上（待机只是停表），观察它自身即可知道是否离屏。
+    observer.observe(svg)
     const poke = () => {
       lastInteraction = performance.now()
     }
