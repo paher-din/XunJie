@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync } from 'node:fs';
 import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { builtinModules, createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
@@ -169,7 +169,43 @@ async function assertNoWorkspacePath(path) {
   if (variants.some(value => text.includes(value))) throw new Error(`Workspace absolute path leaked into ${basename(path)}.`);
 }
 
-async function bundledLicenses(metafile, app, additionalDirectories = []) {
+export const projectLicenseFiles = ['LICENSE', 'NOTICE', 'LICENSING.md', 'THIRD_PARTY_NOTICES.md', 'TRADEMARKS.md', 'LICENSES/CC-BY-4.0.txt'];
+
+export async function copyProjectLicenses(app) {
+  const target = join(app, 'licenses', 'xunjie');
+  await mkdir(target, { recursive: true });
+  for (const name of projectLicenseFiles) {
+    const source = join(root, name);
+    if (!(await lstat(source)).isFile()) throw new Error(`Missing project license file: ${name}`);
+    await mkdir(dirname(join(target, name)), { recursive: true });
+    await cp(source, join(target, name));
+  }
+  return projectLicenseFiles.map(name => `licenses/xunjie/${name}`);
+}
+
+async function productionPackageDirectories() {
+  const lock = JSON.parse(await readFile(join(root, 'package-lock.json'), 'utf8'));
+  return Object.entries(lock.packages ?? {})
+    .filter(([key, entry]) => key.startsWith('node_modules/') && !entry.dev && !entry.link)
+    .map(([key]) => join(root, key))
+    .filter(directory => existsSync(directory));
+}
+
+async function licenseFiles(directory, prefix = '') {
+  const files = [];
+  for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
+    const name = prefix + entry.name;
+    if (entry.isDirectory()) {
+      if (entry.name === 'node_modules') continue;
+      files.push(...await licenseFiles(join(directory, entry.name), `${name}/`));
+    } else if (/^(?:licen[cs]e|copying|notice)(?:[._-]|$)/i.test(entry.name)) {
+      files.push({ path: join(directory, entry.name), name });
+    }
+  }
+  return files;
+}
+
+async function bundledLicenses(metafile, app, additionalDirectories = [], projectNotices = []) {
   const packages = new Map();
   for (const directory of additionalDirectories) {
     const pkg = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'));
@@ -192,9 +228,11 @@ async function bundledLicenses(metafile, app, additionalDirectories = []) {
     }
   }
   const records = [];
+  if (projectNotices.length) records.push({
+    name: '@xunjie/workspace', version: '0.0.0', license: 'Apache-2.0', notices: projectNotices,
+  });
   for (const [id, { directory, pkg }] of [...packages].sort(([a], [b]) => a.localeCompare(b))) {
-    const notices = (await walk(directory)).filter(file => /^(?:licen[cs]e|copying|notice)(?:[._-]|$)/i.test(basename(file.name)))
-      .map(file => file.name);
+    const notices = (await licenseFiles(directory)).map(file => file.name);
     const target = join(app, 'licenses', id.replaceAll('/', '+'));
     await mkdir(target, { recursive: true });
     for (const name of notices) {
@@ -206,12 +244,20 @@ async function bundledLicenses(metafile, app, additionalDirectories = []) {
       for (const name of (await readdir(directory)).filter(name => /^readme(?:\.|$)/i.test(name))) {
         await cp(join(directory, name), join(target, name));
       }
+      // Apache-2.0 packages sometimes omit their own LICENSE file. The license
+      // text is identical to the repository copy, so ship that canonical text.
+      if (pkg.license === 'Apache-2.0' && existsSync(join(root, 'LICENSE'))) {
+        await cp(join(root, 'LICENSE'), join(target, 'LICENSE'));
+        notices.push('LICENSE');
+      }
     }
     const recordedNotices = notices.map(name => slash(relative(app, join(target, name))));
+    const readmeRetained = notices.length === 0 && recordedNotices.some(name => /readme/i.test(name));
     const nativeCanvas = pkg.name.startsWith('@napi-rs/canvas-');
     if (nativeCanvas) recordedNotices.push('licenses/@napi-rs+canvas@1.1.0/LICENSE',
       ...['NOTICE-PDF.txt', 'NOTICE-canvas-rust-1.1.0.txt', 'NOTICE-canvas-skia-1.1.0.txt'].map(name => `licenses/pdf-native/${name}`));
     records.push({ name: pkg.name, version: pkg.version, license: pkg.license ?? 'NOASSERTION', notices: recordedNotices,
+      ...(notices.length === 0 ? { licenseTextStatus: 'upstream-package-has-no-license-file', readmeRetained } : {}),
       ...(nativeCanvas ? { sbom: slash(relative(app, join(directory, 'sbom.cdx.json'))) } : {}) });
   }
   await json(join(app, 'licenses.json'), records);
@@ -429,8 +475,11 @@ export async function buildApplication(app, platform = `${process.platform}-${pr
   await json(join(app, 'metafile.json'), recordedMetafile);
   await assertNoWorkspacePath(join(app, 'metafile.json'));
   const pdfDirectories = await stagePdfRuntime(app, platform, cache);
-  return { driverVersion: driver.version, dependencies: await bundledLicenses(result.metafile, app, pdfDirectories),
-    pdfRuntime: 'app/pdf-runtime.json' };
+  const productionDirectories = await productionPackageDirectories();
+  const projectLicenses = await copyProjectLicenses(app);
+  return { driverVersion: driver.version,
+    dependencies: await bundledLicenses(result.metafile, app, [...productionDirectories, ...pdfDirectories], projectLicenses),
+    projectLicenses, pdfRuntime: 'app/pdf-runtime.json' };
 }
 
 async function walk(directory, prefix = '') {
@@ -601,7 +650,7 @@ export async function packageProduct(options) {
       ...(windowsPrerequisitePath ? { windowsPrerequisitePath } : {}),
       ...(windowsSessionHelper ? { windowsSessionHelper, windowsSessionHelperSha256: await sha256(join(staging, windowsSessionHelper)) } : {}), webRoot: 'web' };
     await json(join(staging, 'resources.json'), runtimeResources);
-    await json(join(staging, 'package.json'), { name: '@xunjie/product-distribution', private: true, type: 'module' });
+    await json(join(staging, 'package.json'), { name: '@xunjie/product-distribution', private: true, license: 'Apache-2.0', type: 'module' });
     const launchers = entry === 'desktop' ? [] : await writeLaunchers(staging, platform);
     if (windowsPrerequisitePath) entryHashes[windowsPrerequisitePath] = { sha256: await sha256(join(staging, windowsPrerequisitePath)) };
     if (windowsSessionHelper) entryHashes[windowsSessionHelper] = { sha256: runtimeResources.windowsSessionHelperSha256 };
@@ -618,6 +667,7 @@ export async function packageProduct(options) {
       prerequisites: catalog.platforms[platform].prerequisites,
       upstreamSignature: catalog.platforms[platform].upstreamSignature.replace(`PostgreSQL ${catalog.postgres.distributionVersion}`, `PostgreSQL ${postgres.distributionVersion}`),
       resources, application, entryHashes, resourceCatalogSha256: await sha256(catalogPath),
+      projectLicense: 'app/licenses/xunjie/LICENSE',
       ...(windowsPrerequisitePath ? { windowsPrerequisite: { ...catalog.windowsPrerequisite, helperPath: windowsPrerequisitePath,
         helperSha256: entryHashes[windowsPrerequisitePath].sha256, installerBundled: false } } : {}),
       postgresBackupTools: profile === 'full' ? postgres.backupTools : [],

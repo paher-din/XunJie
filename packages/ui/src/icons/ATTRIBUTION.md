@@ -50,7 +50,7 @@
 
 `eye-linear.svg` 为密钥显隐按钮补绘的项目图形，沿用 24px 画布、1.5px 线宽及圆润端点，归属与许可同本节其他项目图形。
 
-`learning-space`、`assistant-mark`、`virtual-board`、`digital-waveform`、`load-board`、`insert-prompt`、`unpin` 是本项目确认的自绘图形；归属学习空间项目，未另行指定公共开源许可。
+`learning-space`、`assistant-mark`、`virtual-board`、`digital-waveform`、`load-board`、`insert-prompt`、`unpin` 是本项目确认的自绘图形；随项目代码按 Apache-2.0 授权，见根目录 [LICENSE](../../../../LICENSE)。品牌 Logo、芽形象和应用图标不在此列，见根目录 [TRADEMARKS.md](../../../../TRADEMARKS.md)。
 
 `analogy` 为个人资料复核时新增的项目自绘图形，用圆形与菱形的对应关系表达类比解释；沿用 24px 画布、1.5px 线宽及圆润端点与转角，归属与许可同上述项目专属图形。
 

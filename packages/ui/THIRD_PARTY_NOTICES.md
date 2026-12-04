@@ -117,7 +117,7 @@ SOFTWARE.
 # Astryx
 
 `src/chat/PromptAdditions.tsx` uses the installed Astryx
-`ChatComposerTokenElement` from `@astryxdesign/core@0.7.13` for inline Skill
+`ChatComposerTokenElement` from `@astryxdesign/core@0.7.14` for inline Skill
 command badges, following the ChatLayout example. Colors and typography use
 XunJie tokens; draft state, command lookup and version pins belong to the caller.
 Documentation: https://astryx.atmeta.com/components/ChatLayout
@@ -128,7 +128,7 @@ scoped CSS adapt its presentation; status, actions and diagnostic text are
 provided by the caller. Astryx's license is distributed with the dependency.
 
 `src/foundation/DestructiveButton.tsx` wraps Astryx `Button` from
-`@astryxdesign/core@0.7.12`; its colors, sizing and focus follow XunJie tokens.
+`@astryxdesign/core@0.7.14`; its colors, sizing and focus follow XunJie tokens.
 
 `src/foundation/useSidebarResize.tsx` and `src/foundation/sidebar-resize.css`
 adapt the pill grip, pointer capture, cancellation and keyboard interactions from

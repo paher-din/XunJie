@@ -1,0 +1,13 @@
+# 授权范围
+
+本目录中的内容按以下方式授权：
+
+| 内容 | 许可证 |
+| --- | --- |
+| `package.mjs`、`package.d.mts`、`*.sv`、`view.html` 及组件代码 | Apache-2.0，见根目录 [LICENSE](../../LICENSE) |
+| `learning.md`（4 位 ALU 公开学习材料） | CC BY 4.0，见 [LICENSES/CC-BY-4.0.txt](../../LICENSES/CC-BY-4.0.txt) |
+| `README.md` 等技术文档 | Apache-2.0 |
+
+使用 `learning.md` 时请署名“循阶（XunJie）项目贡献者”，注明是否修改，并链接 <https://github.com/paher-din/XunJie>。
+
+本目录生成的课程包会引用 `components/alu-icarus-runtime/` 中的 Icarus Verilog 运行时。该运行时按 GPL-2.0-or-later 分发，不因本目录的 Apache-2.0 授权而改变；生成器会把其许可证和对应源码复制到 `dist/alu-experiment/licenses/icarus/`，分发课程包时须一并保留。

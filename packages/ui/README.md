@@ -33,7 +33,7 @@ import { Button } from '@xunjie/ui/foundation'
 
 样式入口按顺序加载 token、字体、现役共享样式和图标样式。它包含全局元素与布局规则，宿主应检查和其他全局样式的加载顺序。浅色／深色由根元素的 `data-theme` 和 [tokens.css](src/styles/tokens.css) 控制。教师页面的专用样式从 `@xunjie/ui/styles/teacher/` 下按场景引入；具体组件另有独立 CSS 时由其模块引入。
 
-图标 SVG、角色图片、Logo 原稿和霞鹜文楷字体随本包提供；字体许可见 [OFL.txt](src/assets/fonts/OFL.txt)，图标来源见 [ATTRIBUTION.md](src/icons/ATTRIBUTION.md)。本包不依赖旧版 Web 的 `public` 目录。
+图标 SVG、角色图片、Logo 原稿和霞鹜文楷字体随本包提供；字体许可见 [OFL.txt](src/assets/fonts/OFL.txt)，图标来源见 [ATTRIBUTION.md](src/icons/ATTRIBUTION.md)。本包的代码按 Apache-2.0 授权；Logo、角色形象和应用图标等品牌资产不随软件许可授权，见根目录 [TRADEMARKS.md](../../TRADEMARKS.md)。本包不依赖旧版 Web 的 `public` 目录。
 
 角色 PNG 原稿及注册文件继续用于品牌校验。`SproutMascot` 默认使用原尺寸、逐像素一致的无损 WebP，供品牌大图预览；产品入口 `MascotSvg` 使用 `compact/` 内宽 256px 的派生贴图，保持同一骨架、遮罩、轮廓和动效，避免 52px 角色下载 1254px 原稿。大尺寸调用可指定 `textureSize="original"`。更新原稿后执行 `node scripts/generate-sprout-webp.mjs`（需要 `cwebp`）再生两种尺寸，原尺寸须核对 RGBA 像素一致，派生尺寸须核对实际显示尺寸下的清晰度。
 

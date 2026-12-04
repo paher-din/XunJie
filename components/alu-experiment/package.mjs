@@ -1,4 +1,4 @@
-import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -124,5 +124,27 @@ if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url))
     runtimeFiles:component.manifest.runtime.resources.map(ref=>({resourceId:ref.resourceId,path:`runtime/${ref.path}`}))},null,2));
   const {resources:_embedded,...courseManifest}=course;
   await writeFile(resolve(out,'course.json'),JSON.stringify(courseManifest,null,2));
+  // The component import protocol only carries component/course JSON and runtimeFiles.
+  // Keep the Icarus license and corresponding source beside the generated package so a
+  // distributor can publish them with the course instead of dropping GPL obligations.
+  const licenseRoot=resolve(out,'licenses','icarus');
+  await mkdir(licenseRoot,{recursive:true});
+  await cp(new URL('../alu-icarus-runtime/COPYING.icarus',import.meta.url),resolve(licenseRoot,'COPYING.icarus'));
+  await cp(new URL('../alu-icarus-runtime/notices',import.meta.url),resolve(licenseRoot,'notices'),{recursive:true});
+  await cp(new URL('../alu-icarus-runtime/source',import.meta.url),resolve(licenseRoot,'source'),{recursive:true});
+  await writeFile(resolve(licenseRoot,'README.md'),[
+    '# Icarus Verilog runtime licenses',
+    '',
+    'The runtime/ files in this package include Icarus Verilog, licensed under',
+    'GPL-2.0-or-later. Keep COPYING.icarus, notices/ and source/ with every',
+    'distribution of those files. The source archive and build scripts in',
+    'source/ correspond to the pinned commit in source/toolchain.lock.json.',
+    '',
+    'The component import protocol uploads component.json, course.json and',
+    'runtimeFiles only. Publish this licenses/ directory alongside the course',
+    'package, or provide an equivalent written offer for the corresponding source.',
+    '',
+    'See the repository THIRD_PARTY_NOTICES.md for the full boundary.'
+  ].join('\n'));
   console.log(JSON.stringify({out,runtimeIdentity:component.manifest.runtime.bundleIdentity,resources:component.runtimeResources.length}));
 }

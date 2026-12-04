@@ -2,6 +2,7 @@
   "name": "@xunjie/xj-dev",
   "version": "0.2.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "XunJie development environments: local full-stack startup with isolated per-worktree data.",
   "engines": { "node": "24.21.0" },

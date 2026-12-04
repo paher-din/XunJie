@@ -2,6 +2,7 @@
   "name": "@xunjie/ui",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "循阶正式界面组件、样式与视觉资源",
   "sideEffects": [

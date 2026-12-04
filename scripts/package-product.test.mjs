@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -181,4 +181,18 @@ test('the current product source graph ships the v3 turn loop and chunk transpor
   assert.equal(migrations[12].name, 'agent-session-transport-v2');
   assert.match(migrations[12].sql, /CREATE TABLE agent_chunk_transfers/);
   assert.match(migrations[12].sql, /CREATE TABLE agent_chunk_parts/);
+});
+
+test('product packaging carries the project license set beside dependency licenses', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'xunjie-product-licenses-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  assert.equal(packaging.projectLicenseFiles.includes('LICENSE'), true);
+  const notices = await packaging.copyProjectLicenses(directory);
+  assert.deepEqual(notices, packaging.projectLicenseFiles.map(name => `licenses/xunjie/${name}`));
+  for (const name of packaging.projectLicenseFiles) {
+    const body = await readFile(join(directory, 'licenses/xunjie', name), 'utf8');
+    assert.ok(body.length > 0, name);
+  }
+  assert.equal(await readFile(join(directory, 'licenses/xunjie/LICENSE'), 'utf8'),
+    await readFile(join(process.cwd(), 'LICENSE'), 'utf8'));
 });

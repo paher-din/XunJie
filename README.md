@@ -6,7 +6,9 @@
 
 教师与 Agent 共同设计项目，学生在动手实践、就地求助与反馈修订中学习。
 
-[产品介绍](https://xunjie-learning-studio.tsts19891213.chatgpt.site/) · [功能概览](#功能概览) · [开始使用](#开始使用)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
+
+[产品介绍](https://xunjie-learning-studio.tsts19891213.chatgpt.site/) · [功能概览](#功能概览) · [开始使用](#开始使用) · [许可](#许可)
 
 </div>
 
@@ -82,7 +84,7 @@ Windows 也可双击 `dist/product-win32-x64/xunjie.cmd`，macOS 可双击 `dist
 <details>
 <summary>开发者文档</summary>
 
-[本轮架构与设计](docs/student-agent-implementation/README.md) · [领域术语](CONTEXT.md) · [协作规范](AGENTS.md) · [UI 设计规范](DESIGN.md) · [正式 UI 组件库](packages/ui/README.md) · [Web 运行说明](apps/web/README.md) · [工程入口与后续接入](docs/student-agent-implementation/engineering-entrypoints.md)
+[本轮架构与设计](docs/student-agent-implementation/README.md) · [领域术语](CONTEXT.md) · [协作规范](AGENTS.md) · [贡献规范](CONTRIBUTING.md) · [UI 设计规范](DESIGN.md) · [正式 UI 组件库](packages/ui/README.md) · [Web 运行说明](apps/web/README.md) · [工程入口与后续接入](docs/student-agent-implementation/engineering-entrypoints.md)
 
 师生共用 `apps/web`（`@xunjie/web`）；后端与既有 runner 位于 `apps/server`（`@xunjie/server`）；真实跨端 wire 契约从 `packages/contracts`（`@xunjie/contracts`）的公开导出消费；Agent 分为[通用内核](packages/agent-runtime/README.md)、[场景与 v2 传输](packages/agents/README.md)、[模型 Gateway](packages/model-gateway/README.md)，学习领域数据见 [learning-space](packages/learning-space/README.md)，可信宿主见 [product-runtime](packages/product-runtime/README.md)。新 PostgreSQL 与所属资源机制见 [packages/storage](packages/storage/README.md)。依赖统一在仓库根执行 `npm ci`，使用根 `package-lock.json`。
 
@@ -106,6 +108,12 @@ Agent 检查并复用本机依赖与既有环境，准备本地全栈，再介�
 
 ## 开发 skills
 
-项目技能位于 [skills/](skills/)，按当前任务需要选用，使用与修改范围遵循 [AGENTS.md](AGENTS.md)。
+项目技能位于 [skills/](skills/)，其中 `xunjie-*` 等原创技能采用 [Apache-2.0](skills/LICENSE)，第三方技能保留各自许可证；使用与修改范围遵循 [AGENTS.md](AGENTS.md)。
 
 </details>
+
+## 许可
+
+项目自主研发的代码、Agent Runtime、工作区、SDK、官方工具包和技术文档采用 [Apache-2.0](LICENSE)。经权利人明确授权公开的原创非代码教学资源采用 [CC BY 4.0](LICENSES/CC-BY-4.0.txt)，当前范围和例外见[授权范围](LICENSING.md)。
+
+品牌名称、Logo 和芽形象不随软件许可授权，见[品牌与标识使用规范](TRADEMARKS.md)；第三方组件、字体、图标和技能保留各自许可证，见[第三方组件与归属声明](THIRD_PARTY_NOTICES.md)。参与贡献前请阅读[贡献规范](CONTRIBUTING.md)。
