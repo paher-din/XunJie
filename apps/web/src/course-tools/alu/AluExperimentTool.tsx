@@ -48,6 +48,22 @@ const executionStatusLabel: Partial<Record<ExecutionVisibility['state'], string>
   queued: '等待执行', running: '执行中', succeeded: '已完成', failed: '未完成', cancelled: '已停止',
 }
 const LOCATION_QUERY_ATTEMPTS = 3
+const PREPARATION_STATUS_DELAY = 300
+
+/**
+ * Hold the preparing line back for the first frames. The line sits above the workbench, and the
+ * board is sized from the workbench height, so a line that appears and disappears during mount
+ * would resize the whole board — the flash users see when switching back to the ALU tab.
+ */
+function useDeferredPreparation(active: boolean) {
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    if (!active) { setShown(false); return }
+    const timer = window.setTimeout(() => setShown(true), PREPARATION_STATUS_DELAY)
+    return () => window.clearTimeout(timer)
+  }, [active])
+  return shown
+}
 
 function useResultVisibility(enabled: boolean, requestId: string | undefined, query: ExecutionRecord['query'] | undefined,
   token: string | undefined, workIds: string, freeObservationScope?: string) {
@@ -157,6 +173,10 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
   const admitting = useSyncExternalStore(admission.subscribe, admission.isBusy)
   const mapping = useMemo(() => parseAluBoardMapping(binding.configuration.boardMapping), [binding.configuration])
   const [ready, setReady] = useState(false)
+  const [preparationSettled, setPreparationSettled] = useState(false)
+  const preparingInFlight = !ready && !preparationSettled && authorized && !workspace.isReadOnly()
+  const showPreparing = useDeferredPreparation(preparingInFlight)
+  const showPreparation = !ready && (showPreparing || preparationSettled || !authorized || workspace.isReadOnly())
   const [preparationNote, setPreparationNote] = useState('正在准备实验环境…')
   const [preparationDetails, setPreparationDetails] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -183,15 +203,23 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
 
   useEffect(() => {
     let active = true
+    setPreparationSettled(false)
+    setPreparationNote('正在准备实验环境…')
+    setPreparationDetails('')
     if (!authorized || workspace.isReadOnly()) return
     const target = { activity, binding, spaceKey, namespace }
     void runtimePreparation.prepare(target, crypto.randomUUID()).then(result => {
       if (!active) return
       const message = preparationMessage(result)
       setReady(result.status === 'ready')
+      setPreparationSettled(true)
       setPreparationNote(message.note)
       setPreparationDetails(message.details)
-    }).catch(error => { if (active) setPreparationNote(`实验准备未完成：${errorText(error)}`) })
+    }).catch(error => {
+      if (!active) return
+      setPreparationSettled(true)
+      setPreparationNote(`实验准备未完成：${errorText(error)}`)
+    })
     return () => { active = false }
   }, [activity, binding, spaceKey, namespace, authorized, workspace, attempt])
 
@@ -802,7 +830,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
         {headUnavailable}
         <button type="button" className="ws-btn solid" disabled={!canAct || busy || admitting}
           onClick={() => void run()}>{busy ? '等待运行…' : '运行并启用作品'}</button>
-        {!ready && canWrite && <button type="button" className="ws-btn ghost" onClick={() => setAttempt(value => value + 1)}>重试准备</button>}
+        {showPreparation && canWrite && <button type="button" className="ws-btn ghost" onClick={() => setAttempt(value => value + 1)}>重试准备</button>}
       </div>
       <p className="alu-hint" hidden={folded}>{enabledRecord
         ? (showModified ? '实验使用上次运行的作品；当前代码有修改，检查也不会验证修改。' : '实验使用上次运行的作品；代码未改动。')
@@ -850,7 +878,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
           </button>
           <Button type="button" variant={enabledUsable && !showModified ? 'outline' : 'primary'} disabled={!canAct || busy || admitting}
             onClick={() => void run()}>{busy ? '等待运行…' : '运行并启用作品'}</Button>
-          {!ready && canWrite && <button type="button" className="ws-btn ghost" onClick={() => setAttempt(value => value + 1)}>重试准备</button>}
+          {showPreparation && canWrite && <button type="button" className="ws-btn ghost" onClick={() => setAttempt(value => value + 1)}>重试准备</button>}
         </div>
       </div>
       {!enabledRecord && <p className="alu-hint alu-toolbar-note">编辑 alu.sv 后，运行并启用作品即可开始实验。</p>}
@@ -891,11 +919,11 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
       <button type="button" className="ws-btn ghost" disabled={!canWrite} onClick={resetState}>重建实验输入状态</button>
     </p>}
     {note && <p role="status" className="alu-notice">{note}</p>}
-    {!ready && <p role="status" className="alu-hint">{workspace.isReadOnly()
+    {showPreparation && <p role="status" className="alu-hint">{workspace.isReadOnly()
       ? '当前环境只读，实验未启用。'
       : !authorized ? '当前身份没有这个活动的实验权限。'
       : preparationNote || '正在确认实验能力…'}</p>}
-    {!ready && preparationDetails && <details><summary><span>准备详情</span><Icon name="alt-arrow-down" size={12} variant="linear" tone="neutral" className="alu-disclosure-chevron" /></summary><pre>{preparationDetails}</pre></details>}
+    {showPreparation && preparationDetails && <details><summary><span>准备详情</span><Icon name="alt-arrow-down" size={12} variant="linear" tone="neutral" className="alu-disclosure-chevron" /></summary><pre>{preparationDetails}</pre></details>}
     {runs.ready && basis && !enabledRecord && <p role="status" className="alu-hint">
       {enabledLookup.retrying || !enabledLookup.problem ? '正在读取启用记录。'
         : enabledLookup.problem === 'missing' ? '未找到上次启用记录。运行并启用作品后可观察输出。' : '暂时无法核对上次启用记录。'}
