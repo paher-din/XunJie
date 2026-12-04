@@ -138,7 +138,7 @@ function CompilerProblemsDemo({ stale = false }: { stale?: boolean }) {
 }
 function WorkspaceStatusDemo({ closed = false, running = false }: { closed?: boolean; running?: boolean }) {
   return <Stage><W.WorkspaceStatusBar closed={closed} attention={closed}
-    workLabel={closed ? '作品保存待核对' : '已保存'} workDescription={closed ? undefined : '作品已保存到本机（v2）'}
+    workLabel={closed ? '作品保存待核对' : undefined}
     executionLabel={running ? '工具运行中 1' : undefined} /></Stage>
 }
 function ConfirmationDemo({ initial = 'ready' }: { initial?: W.ConfirmationPhase }) {
@@ -470,8 +470,8 @@ export const workspaceEntries: CatalogEntry[] = [
       state('readonly', '只读限制', () => <ManagedFilesDemo readOnly />),
       state('empty', '空文件', () => <ManagedFilesDemo empty />),
     ]),
-  entry('WorkspaceStatusBar', 'WorkspaceStatusBar', '在工具标签旁展示作品保存、活动和实际工具运行状态。', ['closed/workLabel/workDescription/executionLabel/attention'],
-    ['Icon'], [state('saved', '作品已保存', WorkspaceStatusDemo), state('running', '工具运行中', () => <WorkspaceStatusDemo running />),
+  entry('WorkspaceStatusBar', 'WorkspaceStatusBar', '在工具标签旁展示作品保存例外态、活动和实际工具运行状态。', ['closed/workLabel/workDescription/executionLabel/attention'],
+    ['Icon'], [state('saved', '自动保存', WorkspaceStatusDemo), state('running', '工具运行中', () => <WorkspaceStatusDemo running />),
       state('closed', '关闭且保存待核对', () => <WorkspaceStatusDemo closed />)]),
   entry('ConfirmationCluster', 'ConfirmationCluster', '确认保存、快照与原请求恢复状态。', ['phase/hasAttempt/workspaceRevision/snapshot', 'canSave/canSnapshot/canRetry', 'onOpen/onSave/onSnapshot/onRetry/onReload'], ['WorkspacePopover'], [state('ready', '未确认改动', () => <ConfirmationDemo />), state('unknown', '原请求未知', () => <ConfirmationDemo initial="unknown" />), state('saving', '保存中／禁用操作', () => <ConfirmationDemo initial="saving" />), state('readonly', '只读', () => <ConfirmationDemo initial="readonly" />), state('idle', '尚无尝试', () => <ConfirmationDemo initial="idle" />)]),
   entry('WorkspacePopover', 'WorkspacePopover', '非模态 body Portal；验证 Escape、Tab 与焦点返回。', ['label/icon/children', 'closeOnAction/attention/accessibleLabel'], ['document.body', 'ResizeObserver', '焦点目标'], [state('interactive', '打开／键盘／动作关闭', PopoverDemo)]),

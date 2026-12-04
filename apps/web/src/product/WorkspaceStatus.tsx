@@ -4,15 +4,15 @@ import { isTerminalExecutionState, type ExecutionQuery } from '@xunjie/contracts
 import type { WorkspaceState } from '../reliable-workspace'
 import { useActivitySession } from './ActivitySession'
 
-function workStatus(state: WorkspaceState, readOnly: boolean) {
+function workStatus(state: WorkspaceState, readOnly: boolean): { label?: string; description?: string } {
   if (readOnly) return { label: '作品只读' }
   if (state.conflict) return { label: '作品存在分歧，请核对' }
   if (state.error) return { label: '作品保存待核对' }
   if (!state.ready || !state.protection) return { label: '正在读取作品' }
-  if (state.protection.unprotected) return { label: '保存中…', description: '正在保存作品到本机' }
   if (state.protection.pendingConfirmation)
     return { label: '版本待确认', description: '草稿已保存到本机，作品版本待确认' }
-  return { label: '已保存', description: `作品已保存到本机（v${state.protection.revision}）` }
+  // 正常保存由本机自动完成，不再常驻顶栏；只在上面的例外态提示。
+  return {}
 }
 
 function executionStatus(queries: ExecutionQuery[], pending: boolean, unavailable: boolean) {

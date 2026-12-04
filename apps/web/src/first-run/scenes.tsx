@@ -279,11 +279,11 @@ function StudentWorkspace({ modal = false }: { modal?: boolean }) {
       </div>
       <div className="ws-topbar-right">
         <div className="ws-topbar-status">
-          <WorkspaceStatusBar closed={false} workLabel="已保存" workDescription="作品已保存到本机（v12）" attention={false} />
+          <WorkspaceStatusBar closed={false} attention={false} />
         </div>
         <div className="ws-head-utilities">
           <button type="button" className="ws-btn solid">提交作品</button>
-          <button type="button" className="ws-btn ghost ws-topbar-ask" title="询问 Agent"><IconText name="chat-round-dots">询问 Agent</IconText></button>
+          <button type="button" className="ws-btn ghost ws-topbar-ask" title="向 Agent 提问"><IconText name="chat-round-dots">提问</IconText></button>
           <button type="button" className="ws-btn ghost" aria-label="活动"><Icon name="menu-dots" size={18} /></button>
         </div>
       </div>

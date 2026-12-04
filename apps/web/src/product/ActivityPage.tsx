@@ -619,8 +619,8 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
             workspace={workspace} execution={execution} artifacts={artifacts.entries} beforeFreeze={() => waitForComposerComposition(scope)}
             isComposing={() => [...artifacts.guards.values()].some(guard => guard.composing)} />
           <button ref={ask} type="button" className="ws-btn ghost ws-topbar-ask" aria-label={references.open ? '问题与引用' : '打开对话'}
-            aria-expanded={references.open} title="询问 Agent" onPointerEnter={() => { void loadDiscussion().catch(() => {}) }}
-            onFocus={() => { void loadDiscussion().catch(() => {}) }} onClick={() => references.setOpen(!references.open)}><IconText name="chat-round-dots">询问 Agent</IconText></button>
+            aria-expanded={references.open} title="向 Agent 提问" onPointerEnter={() => { void loadDiscussion().catch(() => {}) }}
+            onFocus={() => { void loadDiscussion().catch(() => {}) }} onClick={() => references.setOpen(!references.open)}><IconText name="chat-round-dots">提问</IconText></button>
           {latestExperimentReference && onAskHome && <button type="button" className="ws-btn ghost"
             onClick={() => void onAskHome(latestExperimentReference)}><IconText name="chat-round-dots">到主页追问</IconText></button>}
         </div>
