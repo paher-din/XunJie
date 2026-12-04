@@ -1,6 +1,6 @@
 import { StorageError } from '@xunjie/storage';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
-import { INBOX_NOTICE_WINDOW_DAYS, INBOX_SUBMISSION_LIMIT } from '@xunjie/contracts/course-inbox';
+import { INBOX_NOTICE_LIMIT, INBOX_NOTICE_WINDOW_DAYS, INBOX_SUBMISSION_LIMIT, type InboxNotice } from '@xunjie/contracts/course-inbox';
 import type { createCourses } from '@xunjie/learning-space';
 
 export type InboxSide = 'teacher' | 'student';
@@ -12,6 +12,7 @@ export interface InboxDeliveries {
     submissionId: string; courseId: string; taskId: string; releaseId: string; studentId: string;
     receivedAt: string; late: boolean; read: boolean; attempt: number }[]>;
   markSubmissionNoticesRead(identity: SpaceIdentity, submissionIds: string[]): Promise<void>;
+  feedbackNotices(identity: SpaceIdentity, readIds?: string[]): Promise<InboxNotice[]>;
 }
 
 /**
@@ -44,20 +45,32 @@ export function createCourseInbox(options: {
     }) };
   }
 
-  /** A teacher reads submissions; a student reads publication notices. Neither shape can carry the other's events. */
+  async function studentInbox(identity: SpaceIdentity, readIds?: string[]) {
+    const [published, feedback, threads] = await Promise.all([
+      courses.teacherPublications.notices(identity, readIds),
+      learning?.schoolDeliveries.feedbackNotices(identity, readIds) ?? [],
+      courses.inbox.threads(identity, 'student'),
+    ]);
+    const publications = published.notices.map(notice => ({
+      ...notice, at: notice.at instanceof Date ? notice.at.toISOString() : String(notice.at),
+    }));
+    const notices = [...publications, ...feedback].sort((a, b) => b.at.localeCompare(a.at)).slice(0, INBOX_NOTICE_LIMIT);
+    return { role: 'student' as const, notices, threads };
+  }
+
   async function read(identity: SpaceIdentity, side: InboxSide) {
-    const notices = side === 'teacher'
-      ? (await teacherNotices(identity, INBOX_NOTICE_WINDOW_DAYS, INBOX_SUBMISSION_LIMIT)).notices
-      : (await courses.teacherPublications.notices(identity)).notices;
-    const threads = await courses.inbox.threads(identity, side);
+    if (side === 'student') return studentInbox(identity);
+    const [{ notices }, threads] = await Promise.all([
+      teacherNotices(identity, INBOX_NOTICE_WINDOW_DAYS, INBOX_SUBMISSION_LIMIT),
+      courses.inbox.threads(identity, side),
+    ]);
     return { role: side, notices, threads };
   }
 
   async function markNoticesRead(identity: SpaceIdentity, side: InboxSide, noticeIds: string[]) {
-    if (side === 'teacher') {
-      if (!learning) throw new StorageError('unavailable');
-      await learning.schoolDeliveries.markSubmissionNoticesRead(identity, noticeIds);
-    } else await courses.teacherPublications.notices(identity, noticeIds);
+    if (side === 'student') return studentInbox(identity, noticeIds);
+    if (!learning) throw new StorageError('unavailable');
+    await learning.schoolDeliveries.markSubmissionNoticesRead(identity, noticeIds);
     return read(identity, side);
   }
 

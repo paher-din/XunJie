@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { latestTaskOf, loadTeacherCatalog, teacherCohort, type TeacherCourse } from './data'
+import { latestTaskOf, loadTeacherCatalog, loadTeacherCohort, teacherCohort, type TeacherCourse } from './data'
 
 afterEach(() => { vi.unstubAllGlobals() })
 
@@ -8,6 +8,51 @@ const task = (taskId: string, releases = [release('release-' + taskId, '2026-11-
   taskId, title: taskId, summary: '', releases,
 })
 const course = (courseId: string, tasks = [task('task-' + courseId)]): TeacherCourse => ({ courseId, name: courseId, tasks })
+
+function schoolSubject() {
+  return { namespace: crypto.randomUUID(), spaceKey: 'school:bound', identity: {
+    kind: 'school' as const, name: '学校', environmentId: crypto.randomUUID(), spaceId: crypto.randomUUID(), principalId: crypto.randomUUID(),
+  } }
+}
+
+it('reads the roster and review queue when the school lacks the combined course summary', async () => {
+  const subject = schoolSubject(), studentId = crypto.randomUUID(), taskId = crypto.randomUUID(), releaseId = crypto.randomUUID()
+  const courses = [course(crypto.randomUUID())]
+  const actions: string[] = []
+  const review = { text: '保留已发送的评语', revision: 1, state: 'done', revisionRequested: false, reviewedAt: new Date().toISOString() }
+  const receipt = { submissionId: crypto.randomUUID(), studentId, studentName: '学生', taskId, releaseId,
+    submittedAt: review.reviewedAt, late: false, feedback: review, attachments: [
+      { objectId: crypto.randomUUID(), name: '报告.txt', mediaType: 'text/plain', byteLength: 8 },
+    ] }
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    const { command: { action } } = JSON.parse(String(init.body))
+    actions.push(action)
+    if (action === 'courseReview') return Response.json({ error: 'invalid' }, { status: 400 })
+    if (action === 'roster') return Response.json([{ principalId: studentId, name: '学生' }])
+    if (action === 'reviewSubmissions') return Response.json({ submissions: [receipt] })
+    if (action === 'list') return Response.json([])
+    throw new Error('Unexpected action ' + action)
+  })
+  const cohort = await loadTeacherCohort(subject, courses)
+  expect(cohort.courseSizes[courses[0]!.courseId]).toBe(1)
+  expect(cohort.submissions).toMatchObject([{ state: 'done', review, feedback: review.text,
+    submissionId: receipt.submissionId, artifacts: [{ name: '报告.txt', size: '8 B' }] }])
+  await loadTeacherCohort(subject, courses)
+  expect(actions.filter(action => action === 'courseReview')).toHaveLength(1)
+  expect(actions.filter(action => action === 'reviewSubmissions')).toHaveLength(2)
+})
+
+it('keeps a school permission error visible without falling back to other reads', async () => {
+  const actions: string[] = []
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    const { command: { action } } = JSON.parse(String(init.body))
+    actions.push(action)
+    return action === 'list' ? Response.json([]) : Response.json({ error: 'forbidden' }, { status: 403 })
+  })
+  await expect(loadTeacherCohort(schoolSubject(), [course(crypto.randomUUID())])).rejects.toMatchObject({ code: 'forbidden' })
+  expect(actions).not.toContain('roster')
+  expect(actions).not.toContain('reviewSubmissions')
+})
 
 it('picks the newest usable release across tasks and ignores unreleased or invalid dates', () => {
   expect(latestTaskOf(course('empty', [task('draft', [])]))).toBeNull()

@@ -1,5 +1,5 @@
 /** Teacher-space data: real school course catalog plus review attachments. */
-import type { TeacherReviewList, TeacherReviewSource } from '@xunjie/contracts/school-deliveries'
+import { teacherReviewListSchema, type SubmissionFeedback, type TeacherReviewList, type TeacherReviewSource } from '@xunjie/contracts/school-deliveries'
 import { fileSizeLabel, previewKind } from '../product/file-preview/file-kind'
 import { courseReviewSummarySchema, type CourseReviewSummary } from '@xunjie/contracts/teacher-agent'
 import type { SessionSubject } from '../product/agent-sessions'
@@ -35,6 +35,7 @@ export interface SubmissionVersion {
   artifacts?: TeacherSubmission['artifacts']
   releaseId?: string
   late?: boolean
+  review?: SubmissionFeedback
 }
 
 export interface TeacherSubmission {
@@ -52,6 +53,7 @@ export interface TeacherSubmission {
   artifacts: { name: string; kind: string; size: string; objectId?: string; submissionId?: string
     mediaType?: string; source?: TeacherReviewSource; evidenceId?: string }[]
   feedback: string
+  review?: SubmissionFeedback
 }
 
 export interface TeacherDraft {
@@ -185,10 +187,11 @@ export function teacherCohort(courses: { courseId: string; summary: CourseReview
       const history = latest.get(key)?.history ?? []
       const artifacts = receipt.files.map(file => ({ name: file.name, kind: file.kind, size: file.bytes === null ? '' : formatBytes(file.bytes) }))
       const version = history.length + 1
-      history.push({ version, submittedAt: receipt.receivedAt, note: '', artifacts })
+      const previous = history.at(-1)?.review
+      history.push({ version, submittedAt: receipt.receivedAt, note: '', artifacts, review: receipt.feedback })
       latest.set(key, { submissionId: receipt.submissionId, taskId: receipt.taskId, courseId, studentId: receipt.studentId,
-        studentName: name, submittedAt: receipt.receivedAt, state: 'pending', version, history,
-        progress: null, note: '', artifacts, feedback: '' })
+        studentName: name, submittedAt: receipt.receivedAt, state: receipt.feedback?.state ?? (previous?.revisionRequested ? 'revised' : 'pending'), version, history,
+        progress: null, note: '', artifacts, feedback: receipt.feedback?.text ?? '', review: receipt.feedback })
     }
     submissions.push(...latest.values())
     for (const draft of courseDrafts) drafts.push({ draftId: draft.draftId, courseId, updatedAt: draft.updatedAt,
@@ -197,11 +200,33 @@ export function teacherCohort(courses: { courseId: string; summary: CourseReview
   return { students: [...students.values()], submissions, drafts, courseSizes }
 }
 
+const separateReviewReads = new WeakSet<SessionSubject>()
+
+async function readCourseReview(client: TaskDesignClient): Promise<CourseReviewSummary> {
+  if (!separateReviewReads.has(client.subject)) {
+    try {
+      return courseReviewSummarySchema.parse(await client.request({ action: 'courseReview' }))
+    } catch (error) {
+      // Older schools report an unknown read command as invalid.
+      if ((error as { code?: string })?.code !== 'invalid') throw error
+    }
+  }
+  const [roster, queue] = await Promise.all([client.request({ action: 'roster' }), client.request({ action: 'reviewSubmissions' })])
+  const students = courseReviewSummarySchema.shape.students.parse(roster)
+  const { submissions } = teacherReviewListSchema.parse(queue)
+  separateReviewReads.add(client.subject)
+  return { students, receipts: submissions.map(row => ({
+    submissionId: row.submissionId, studentId: row.studentId, taskId: row.taskId, releaseId: row.releaseId,
+    receivedAt: row.submittedAt, feedback: row.feedback,
+    files: row.attachments.map(file => ({ name: file.name, kind: file.mediaType, bytes: file.byteLength ?? null })),
+  })) }
+}
+
 export async function loadTeacherCohort(subject: SessionSubject, courses: TeacherCourse[]) {
   return teacherCohort(await Promise.all(courses.map(async ({ courseId }) => {
     const client = new TaskDesignClient(subject, courseId)
     const [summary, drafts] = await Promise.all([
-      client.request({ action: 'courseReview' }).then(value => courseReviewSummarySchema.parse(value)),
+      readCourseReview(client),
       warmTaskList(subject, courseId),
     ])
     return { courseId, summary, drafts }
@@ -230,10 +255,10 @@ export function teacherReviewQueue(courseId: string, { submissions }: TeacherRev
     }))
     groups.set(key, {
       courseId, taskId: row.taskId, studentId: row.studentId, studentName: row.studentName,
-      submittedAt: row.submittedAt, submissionId: row.submissionId, state: 'pending', version,
+      submittedAt: row.submittedAt, submissionId: row.submissionId, state: row.feedback?.state ?? (previous?.review?.revisionRequested ? 'revised' : 'pending'), version,
       history: [...(previous?.history ?? []), { version, submittedAt: row.submittedAt, note: '', artifacts,
-        releaseId: row.releaseId, late: row.late }],
-      progress: { done: 0, total: 0 }, note: '', artifacts, feedback: '',
+        releaseId: row.releaseId, late: row.late, review: row.feedback }],
+      progress: { done: 0, total: 0 }, note: '', artifacts, feedback: row.feedback?.text ?? '', review: row.feedback,
     })
   }
   return Array.from(groups.values())

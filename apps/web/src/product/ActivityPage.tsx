@@ -100,7 +100,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   const [tool, setTool] = useState<ToolKey>(experimentTool ?? 'design')
   const showsAluPanel = course?.components?.some(({ key, definition: { manifest } }) =>
     manifest.formatVersion === 3 && manifest.runtime.adapterId === 'icarus-alu' && (tool === 'design' || tool === `component:${key}`))
-  const [courseDetailsOpen, setCourseDetailsOpen] = useState(courseWorkspace)
+  const [courseDetailsOpen, setCourseDetailsOpen] = useState(() => courseWorkspace && !window.matchMedia('(width <= 760px)').matches)
   const [boardDetailsOpen, setBoardDetailsOpen] = useState(false)
   const detailsOpen = showsAluPanel ? boardDetailsOpen : courseDetailsOpen
   const setDetailsOpen = showsAluPanel ? setBoardDetailsOpen : setCourseDetailsOpen

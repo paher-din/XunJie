@@ -824,7 +824,7 @@ export async function createProductLearningApplication(context: {
         await verifyTeacherAttachment(session, attachment);
       };
       if (!isBoundTeacher(identity)) {
-        if (command.action === 'courseReview' || command.action === 'reviewSubmissions' || command.action === 'reviewAttachment') {
+        if (command.action === 'courseReview' || command.action === 'reviewSubmissions' || command.action === 'reviewAttachment' || command.action === 'sendFeedback') {
           if (!learning) throw new StorageError('unavailable');
           const [catalog, publications, students] = await Promise.all([courses.listTeacherCourses(identity),
             courses.teacherPublications.publishedReleaseIds(identity, courseId), courses.teacherPublications.roster(identity, courseId)]);
@@ -838,12 +838,14 @@ export async function createProductLearningApplication(context: {
           }
           if (command.action === 'reviewAttachment')
             return learning.schoolDeliveries.reviewAttachment(identity, courseId, releaseIds, studentIds, command);
+          if (command.action === 'sendFeedback')
+            return learning.schoolDeliveries.sendFeedback(identity, courseId, releaseIds, studentIds, command);
           const rows = await learning.schoolDeliveries.reviewSubmissions(identity, courseId, releaseIds, studentIds);
           const names = new Map(students.map(student => [student.principalId, student.name]));
-          return teacherReviewListSchema.parse({ submissions: rows.map(({ receipt, attachments }) => ({
+          return teacherReviewListSchema.parse({ submissions: rows.map(({ receipt, attachments, feedback }) => ({
             submissionId: receipt.submissionId, taskId: receipt.course.taskId, studentId: receipt.scope.principalId,
             studentName: names.get(receipt.scope.principalId) ?? '学生', submittedAt: receipt.receivedAt, attachments,
-            releaseId: receipt.course.releaseId, late: receipt.late === true,
+            releaseId: receipt.course.releaseId, late: receipt.late === true, feedback,
           })) });
         }
         if (command.action === 'submissionReceipts') {

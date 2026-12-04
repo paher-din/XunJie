@@ -17,6 +17,7 @@ export function SchoolNotifications({ notices, ready, error, open, onOpenChange,
   const trigger = useRef<HTMLButtonElement>(null)
   const [pending, setPending] = useState(false)
   const pendingRef = useRef(false)
+  const [openedFeedback, setOpenedFeedback] = useState<string | null>(null)
   const unread = notices.filter(notice => !notice.read)
   useEffect(() => {
     if (!open) return
@@ -43,13 +44,23 @@ export function SchoolNotifications({ notices, ready, error, open, onOpenChange,
         title="通知没有读出来" description="连接还在就可以重试；学校连接已断开时，先去设置重连。"
         actions={<Button variant="outline" disabled={pending} onClick={onRefresh}>重试</Button>} />}
       {!ready && !error && !notices.length && <p role="status">正在读取通知…</p>}
-      {ready && !notices.length && <EmptyState scale="menu" title="没有新通知" description="有新任务发布或任务更新时，会在这里提醒。" />}
+      {ready && !notices.length && <EmptyState scale="menu" title="没有新通知" description="任务发布、更新和教师反馈会在这里提醒。" />}
       <ul>{[...notices].sort((a, b) => b.at.localeCompare(a.at)).map(notice => <li key={notice.noticeId}>
-        <button type="button" className="school-notification-open" disabled={pending} onClick={() => void perform(() => onOpen(notice))}>
-          <span>{notice.title}</span><span className="school-notification-meta">{notice.kind === 'new' ? '新任务' : '任务已更新'} · {notice.read ? '已读' : '未读'}
+        <button type="button" className="school-notification-open" disabled={pending}
+          aria-expanded={notice.kind === 'feedback' ? openedFeedback === notice.noticeId : undefined}
+          onClick={() => void perform(async () => {
+            if (notice.kind !== 'feedback') return onOpen(notice)
+            setOpenedFeedback(current => current === notice.noticeId ? null : notice.noticeId)
+            if (!notice.read) await onRead([notice.noticeId])
+          })}>
+          <span>{notice.title}</span><span className="school-notification-meta">{notice.kind === 'feedback' ? '教师反馈' : notice.kind === 'new' ? '新任务' : '任务已更新'} · {notice.read ? '已读' : '未读'}
             <time dateTime={notice.at}>{new Date(notice.at).toLocaleString('zh-CN')}</time></span>
         </button>
         {!notice.read && <Button variant="outline" disabled={pending} onClick={() => void perform(() => onRead([notice.noticeId]))}>标为已读</Button>}
+        {notice.feedback && openedFeedback === notice.noticeId && <div className="school-notification-feedback" role="region" aria-label="教师反馈">
+          {notice.feedback.revisionRequested ? <strong>请修订后再提交</strong> : notice.feedback.state === 'done' && <strong>已完成审阅</strong>}
+          <p className="preserve-lines">{notice.feedback.text}</p>
+        </div>}
       </li>)}</ul>
     </section>}
   </div>

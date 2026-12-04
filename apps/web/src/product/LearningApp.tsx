@@ -847,6 +847,12 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     return () => window.removeEventListener('xj:submission-accepted', accepted)
   }, [context?.clientNamespace, contextVerified, homeScope, readCache, schoolKey])
   const visibleHome = homeData?.scope === homeScope ? homeData : null
+  const legacyTaskSummary = useMemo(() => {
+    const binding = opened?.course
+    if (!binding || binding.taskContent !== undefined) return
+    const courses = visibleHome?.courses ?? readCourseCatalogCache(homeScope)?.courses
+    return courses?.find(course => course.courseId === binding.courseId)?.tasks.find(task => task.taskId === binding.taskId)?.summary
+  }, [opened?.course, visibleHome?.courses, homeScope])
   useLayoutEffect(() => {
     const preview = document.getElementById('local-home-preview')
     if (!preview) return
@@ -1900,7 +1906,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
                 {openedTaskUpdated && <span className="course-update-label">任务已更新</span>}
               </div>}
             </header>
-            <CourseInstructions content={opened.course} busy={busy}
+            <CourseInstructions content={opened.course} busy={busy} taskSummary={legacyTaskSummary}
               objectiveProgress={opened.purpose ? undefined : {
                 completed: openedObjectives ?? [],
                 onChange: activityAuthorized && !context.readOnly && opened.status === 'open'
@@ -2039,18 +2045,8 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       </div>}
       <SkeletonSwap loading={!!preview.loading && !preview.detail} label="正在读取任务要求" skeleton={<CoursePreviewSkeleton />}>
         {preview.detail ? <>
-          {(schoolActivities?.some(activity => activity.course?.courseId === preview.courseId && activity.course.taskId === preview.task.taskId
-              && activity.course.releaseId !== preview.releaseId) && preview.releaseId === preview.task.releases[0]?.releaseId
-            || schoolNotifications.inbox.notices.some(notice => notice.releaseId === preview.releaseId && notice.kind === 'updated'))
-            && <p className="course-update-label">任务已更新</p>}
           {preview.synced && <p className="detail">材料可离线阅读</p>}
-          <div className="product-course-sections">
-            <CourseInstructions content={preview.detail} busy={busy || !!preview.activityId} />
-            <CourseResources content={preview.detail} busy={busy || !!preview.activityId} readingMaterial={readingMaterial}
-              onOpenMaterial={materialId => void openTaskMaterial(preview.detail!, materialId)}
-              onDownload={item => void downloadMaterial({ releaseId: preview.releaseId }, item)} />
-          </div>
-          <CourseTools capabilities={preview.detail.capabilities} components={preview.detail.components} />
+          <CourseInstructions content={preview.detail} taskSummary={preview.task.summary} busy={busy || !!preview.activityId} />
         </>
           : preview.error ? <div className="course-preview-status" role="alert"><p>{preview.error}</p>
             <Button variant="outline" onClick={() => void viewRelease(preview, preview.releaseId, preview.origin)}>重新读取任务</Button></div>
