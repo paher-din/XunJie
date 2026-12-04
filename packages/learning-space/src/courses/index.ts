@@ -498,6 +498,7 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
         (task.readableHistory ??= []).push(String(row.release_id));
         continue;
       }
+      if (task.releases.length === 0 && typeof row.task_content === 'string') task.summary = row.task_content;
       task.releases.push({ releaseId: row.release_id, contentDigest: row.content_digest, objectives: row.objectives,
         publishedAt: (row.published_at as Date).toISOString(),
         ...(row.deadline_at ? { deadlineAt: row.deadline_at } : {}) });
@@ -510,6 +511,7 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
     await spaces.authorize(identity);
     if (manage && !await spaces.hasMemberPermission?.(identity, 'course.manage')) fail('forbidden');
     const { rows } = await storage.read(`SELECT c.course_id,c.name,t.task_id,t.title,t.summary,
+      CASE WHEN NOT $3::boolean THEN r.content->>'taskContent' END AS task_content,
       r.release_id,r.content_digest,r.content->'objectives' AS objectives,r.content->>'deadlineAt' AS deadline_at,r.published_at,
       ($3::boolean OR ${publicationCatalogVisibility}) AS listed FROM courses c
       LEFT JOIN course_tasks t ON t.course_id=c.course_id

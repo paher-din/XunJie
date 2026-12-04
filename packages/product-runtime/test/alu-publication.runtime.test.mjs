@@ -40,6 +40,9 @@ test('ALU 发布 306 可在已有 v4 的环境导入，旧活动仍绑定原发�
   const oldActivity = await start(old.release.releaseId);
   assert.deepEqual(await courses.components.register(component), definition);
   await courses.registerRelease(publication);
+  const studentCatalog = await courses.listCourses(student);
+  assert.notEqual(publication.task.summary, publication.release.taskContent);
+  assert.equal(studentCatalog.courses[0].tasks[0].summary, publication.release.taskContent);
   const newActivity = await start(publication.release.releaseId);
   const reopened = await learning.open(student, oldActivity.activityId);
   assert.equal(reopened.course.releaseId, old.release.releaseId);

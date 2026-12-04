@@ -1379,6 +1379,10 @@ test('retained ALU v4 runs after a new release and a home citation is revoked by
   const personal = { 'x-xj-space': 'personal', 'x-xj-namespace': namespace, 'x-xj-agent-contract': '3' }
   const activity = await request('course-activities', { requestId: randomUUID(), releaseId: old.release.releaseId }, school)
   await manage('course-import', latest)
+  await page.goto(endpoint)
+  await selectProductSpace(page, '学校空间')
+  await openCourseTasks(page, latest.course.name)
+  await expect(courseTaskCard(page, latest.task.title)).toContainText(latest.release.taskContent!)
   const reopened = await request('activities/' + activity.activityId, undefined, school)
   expect(reopened.course.releaseId).toBe(old.release.releaseId)
   expect(reopened.course.components[0].definition.digest).toBe(definition.digest)
@@ -1503,7 +1507,8 @@ test('retained ALU v4 runs after a new release and a home citation is revoked by
   const getExecution = async (requestId?: string) => (await request('executions/' + activity.activityId + '/history', undefined, school))
     .entries.find((entry: { query: { requestId: string; state: string; output?: { output?: { f: string } } } }) =>
       (!requestId || entry.query.requestId === requestId) && entry.query.state === 'succeeded' && entry.query.output?.output?.f === '1111')
-  await expect.poll(async () => !!await getExecution(), { timeout: 20000 }).toBe(true)
+  await expect.poll(async () => (await getExecution())?.query, { timeout: 20000 })
+    .toMatchObject({ state: 'succeeded', statusKnowledge: 'confirmed' })
   // Reopening the retained result can acknowledge it once the owner's copy has finished syncing.
   const initialRun = await getExecution()
   await expect.poll(() => request('executions/' + activity.activityId + '/' + initialRun.query.requestId + '/visibility', undefined, school),
