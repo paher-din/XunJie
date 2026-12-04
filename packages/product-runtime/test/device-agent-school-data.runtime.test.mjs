@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { randomUUID, createHash } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,13 +10,17 @@ import { question, completed, versionHeaders } from './support/installed-agent-v
 import { openProductRuntime, resolveCredential } from '@xunjie/product-runtime';
 import { openStorage, createFileBackend } from '@xunjie/storage';
 import { learningMigrations } from '@xunjie/learning-space';
+import { replaceCourse } from '../../learning-space/dist/learning-data/course-upgrades.js';
 import { canonicalValue } from '@xunjie/contracts/execution';
 import { manifestResources } from '@xunjie/contracts/components';
 import { accumulatorPackage } from '../../../components/state-accumulator/package.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(canonicalValue(value))).digest('hex');
 
+const windowsSessionHelper = process.env.XUNJIE_NATIVE_SESSION_HELPER;
 const resources = { nodePath: process.execPath, nodeVersion: '24.21.0',
+  ...(windowsSessionHelper ? { windowsSessionHelper, windowsSessionHelperSha256:
+    createHash('sha256').update(await readFile(windowsSessionHelper)).digest('hex') } : {}),
   postgresBin: process.env.XUNJIE_PRODUCT_POSTGRES_BIN, postgresVersion: '18.6',
   webRoot: process.env.XUNJIE_PRODUCT_WEB_ROOT ?? fileURLToPath(new URL('../../../apps/web/dist-runtime', import.meta.url)),
   windowsPrerequisitePath: fileURLToPath(new URL('../../../scripts/windows-prereq-prepare.ps1', import.meta.url)) };
@@ -128,7 +132,8 @@ for (const dataAtDevice of [false, true]) test(`device Agent uses ${dataAtDevice
     assert.equal(generations, 1);
     await device.stop(); await device.start();
     assert.deepEqual((await deviceApi(`agent-sessions/${agentSession.sessionId}/conversation`, undefined, connected)).value, conversation);
-    assert.deepEqual((await deviceApi(`agent-sessions/${agentSession.sessionId}/requests/${input.requestId}`, undefined, connected)).value, { receipt, input });
+    assert.deepEqual((await deviceApi(`agent-sessions/${agentSession.sessionId}/requests/${input.requestId}`, undefined, connected)).value,
+      { receipt: { ...receipt, state: 'adopted' }, input: { ...input, delivery: 'steering' } });
     assert.equal(generations, 1, 'restart and receipt recovery do not generate again');
     if (!dataAtDevice) {
       const published = await accumulatorPackage({ version: 1 });
@@ -205,6 +210,24 @@ for (const dataAtDevice of [false, true]) test(`device Agent uses ${dataAtDevice
         assert.equal(replicated?.session.observations[0]?.state.total, 1);
         assert.equal((await records.read('SELECT request_id FROM execution_commands')).rows.length, 0,
           'school facts never become school executor commands');
+        const nextReleaseId = randomUUID();
+        await schoolApi('manage/course-import', { formatVersion: 1, requestId: randomUUID(), course: { courseId, name: '本机执行课程' },
+          task: { taskId, title: '固定本机位置', summary: '' }, release: { releaseId: nextReleaseId, objectives: ['回看已完成的实验'],
+            requirements: '阅读原实验记录。', materials: [], starterWorks: [], capabilities: [],
+            helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } }, resources: [] }, admin);
+        const next = (await schoolApi('course-activities', { requestId: randomUUID(), releaseId: nextReleaseId }, member)).value;
+        await records.request({ requestId: randomUUID(), fingerprint: nextReleaseId }, async tx => {
+          await tx.query('SELECT id FROM activities WHERE id=$1 FOR UPDATE', [courseActivity.activityId]);
+          await replaceCourse(tx, courseActivity, next.course);
+          return null;
+        });
+        const proof = { previousReleaseId: releaseId, previousDigest: digest(courseActivity.course),
+          currentDigest: digest([courseActivity.target, next.course]) };
+        const confirmation = `activities/${courseActivity.activityId}/course-upgrade`;
+        assert.equal((await schoolApi(confirmation, { ...proof, previousDigest: '0'.repeat(64) }, member)).value, false);
+        assert.equal((await schoolApi(confirmation, proof, member)).value, true);
+        assert.deepEqual((await deviceApi(path+'/'+nativeRequestId, undefined, connected)).value, stopped,
+          'the device reopens the original execution after the school upgrades its activity');
       } finally { await records.close(); }
       assert.equal((await school.status()).deployment.modules.find(item => item.unit === 'tool-execution').enabled, false);
     }
@@ -214,6 +237,6 @@ for (const dataAtDevice of [false, true]) test(`device Agent uses ${dataAtDevice
   } finally {
     await Promise.allSettled([device.stop(), school.stop()]);
     provider.closeAllConnections(); await new Promise(resolve => provider.close(resolve));
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
   }
 });

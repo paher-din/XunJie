@@ -26,7 +26,7 @@ import { spaceIdentitySchema } from '@xunjie/contracts/spaces';
 import { modelSelectionSchema, type OnDeviceModelProbe } from '@xunjie/contracts/model-connections';
 import type { OnDeviceInference } from '../on-device-inference.js';
 import type { OnDeviceInstall } from '../on-device-install.js';
-import { courseCatalogSchema } from '@xunjie/contracts/courses';
+import { courseCatalogSchema, courseUpgradeProofSchema } from '@xunjie/contracts/courses';
 import { schoolAcquisitionInputSchema, schoolSubmissionInputSchema } from '@xunjie/contracts/school-deliveries';
 import { teachingSkillImportSchema, teachingSkillSelectSchema, teachingSkillDisableSchema, teachingSkillTransportBytes,
   teachingSkillReferenceSchema, teachingSkillRemoveSchema, type SkillsLibraryPort } from '@xunjie/contracts/agent-skills';
@@ -1020,6 +1020,9 @@ export function createLearningEntry(options: {
       } else if (/^activities\/[0-9a-f-]{36}\/project$/.test(route) && method === 'GET') {
         if (!options.projects) throw new StorageError('unavailable');
         result = await options.projects.readForActivity(await current(request), z.uuid().parse(route.split('/')[1]));
+      } else if (/^activities\/[0-9a-f-]{36}\/course-upgrade$/.test(route) && method === 'POST') {
+        result = await learning.confirmsCourseUpgrade(await current(request), z.uuid().parse(route.split('/')[1]),
+          courseUpgradeProofSchema.parse(await readLearningBody(request)));
       } else if (route.startsWith('activities/') && method === 'GET') result = await learning.open(await current(request), route.slice(11));
       else if (route === 'activity-status' && method === 'POST') result = await learning.setStatus(await current(request),
         z.object({ requestId: z.uuid(), activityId: z.uuid(), status: z.enum(['open', 'closed']) }).strict().parse(await readLearningBody(request)));

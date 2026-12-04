@@ -359,6 +359,12 @@ export async function createProductLearningApplication(context: {
       },
       activity: (identity, id) => identity.environmentId === environment.environmentId
         ? learning!.open(identity, id) : connectedSchool().openActivity(identity, id),
+      confirmsCourseUpgrade: async (current, previous) => {
+        const proof = { currentDigest: canonicalDigest([current.target, current.course]),
+          previousReleaseId: previous.releaseId, previousDigest: canonicalDigest(previous) };
+        const owner = current.identity.environmentId === environment.environmentId ? learning : connectedSchool();
+        return owner?.confirmsCourseUpgrade(current.identity, current.activityId, proof) ?? false;
+      },
       migratedActivity: async (identity, id) => learning?.studyCopies.sourceActivity(identity, id) ?? null,
       sourceFile: async (identity, id, contentId) => {
         if (identity.environmentId === environment.environmentId) return learning!.works.content(identity, id, contentId);

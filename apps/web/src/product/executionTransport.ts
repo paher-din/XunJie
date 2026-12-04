@@ -56,11 +56,11 @@ export function createExecutionTransport(activity: LearningActivity, spaceKey: s
     },
     displayed: async (requestId, contentId) => z.object({ recorded: z.literal(true) }).parse(
       await request('/' + requestId + '/displayed', { contentId })),
-    accept: async (action: ExecutionAction, acceptance: ExecutionAcceptance) => executionQuerySchema.parse(
+    accept: async (action: ExecutionAction, acceptance: ExecutionAcceptance, completed?: ExecutionQuery) => executionQuerySchema.parse(
       action.execution.initiator.kind === 'agent'
         ? await request('/agent/' + action.requestId + '/accept', { browserId: await teachingBrowserId(),
           acceptance: executionAcceptanceSchema.parse(acceptance) })
-        : await request('', { action, acceptance: executionAcceptanceSchema.parse(acceptance) })),
+        : await request('', { action, acceptance: executionAcceptanceSchema.parse(acceptance), ...(completed ? { completed } : {}) })),
     read: async (requestId: string) => {
       const value = await request('/' + requestId)
       return value === null ? null : executionQuerySchema.parse(value)

@@ -17,7 +17,7 @@ const { verifySemanticReference } = await load('semantic', '../../../packages/le
 const { createWorks, workMigration } = await load('works', '../../../packages/learning-space/dist/learning-data/works.js');
 const { createQuestionDrafts, questionDraftMigration } = await load('drafts', '../../../packages/learning-space/dist/learning-data/drafts.js');
 const { createActionIntents, actionIntentMigration } = await load('intents', '../../../packages/learning-space/dist/learning-data/intents.js');
-const { executionMigration } = await load('executions', '../../../packages/learning-space/dist/learning-data/executions.js');
+const { executionMigration, createExecutions } = await load('executions', '../../../packages/learning-space/dist/learning-data/executions.js');
 const { anyExecutionActionSchema, courseExecutionPlanBasis } = await load('execution', '../../../packages/contracts/dist/execution.js');
 const { executionRecordSessionIdentitySchema } = await load('contracts', '../../../packages/contracts/dist/execution-records.js');
 const { activitySchema } = await load('learning', '../../../packages/contracts/dist/learning-data.js');
@@ -53,7 +53,7 @@ test('school retains original external execution facts and resources without bec
         releaseId: randomUUID(), contentDigest: 'a'.repeat(64), objectives: ['Explain original evidence'], requirements: 'Use the original result', starterWorks: [],
         capabilities: [], components: [binding], materials: [], executionPlan: plan, helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } } });
     const migrations = [{ version: 1, name: 'test-school-activities', sql: `CREATE TABLE activities(id uuid PRIMARY KEY,
-      space_environment_id uuid NOT NULL,space_id uuid NOT NULL,principal_id uuid NOT NULL,body jsonb NOT NULL);` },
+      space_environment_id uuid NOT NULL,space_id uuid NOT NULL,principal_id uuid NOT NULL,body jsonb NOT NULL,course_history jsonb);` },
       workMigration, { ...questionDraftMigration, version: 3 }, { ...actionIntentMigration, version: 4 }, { ...executionRecordMigration, version: 5 },
       ...(legacy ? [{ ...executionMigration, version: 6, sql: executionMigration.sql + '\nALTER TABLE execution_commands ADD COLUMN action_text text;' }] : [])];
     const owned = await provisionStorage({ admin: pg.admin, owner, password: randomUUID(), migrations });
@@ -299,8 +299,27 @@ test('school retains original external execution facts and resources without bec
         contentId: result.result.contentId, origin: 'execution-result', requestId: event.requestId, executionRef: event.executionRef } });
   });
 
+  async function upgrade(f, overrides = {}) {
+    const previous = activitySchema.parse(f.activity).course;
+    f.activity.course = { ...previous, releaseId: randomUUID(), associationId: randomUUID(), ...overrides };
+    await f.mutate(async tx => {
+      await tx.query('UPDATE activities SET body=$2,course_history=$3 WHERE id=$1',
+        [f.activity.activityId, JSON.stringify(f.activity), JSON.stringify({ [previous.releaseId]: previous })]);
+      return null;
+    });
+  }
+  for (const nativeSession of [false, true]) await t.test(
+    `first late v2 ${nativeSession ? 'native' : 'browser'} receipt keeps the removed component and its original plan`, async t => {
+      const f = await fixture(t, { nativeSession }), event = f.commandEvent();
+      await upgrade(f, { components: [], executionPlan: undefined });
+      assert.equal((await f.run(event)).actionText, event.actionText);
+      await f.reopen();
+      assert.equal((await f.records().read(f.identity, f.activity.activityId, event.requestId)).executionRef, event.executionRef);
+      await validateExecutionRecords(f.storage());
+    });
+
   await t.test('format 3 ALU observations cite the synchronized original command, runtime basis and retained result offline', async t => {
-    const f = await fixture(t), course = await aluCoursePackage();
+    const f = await fixture(t, { legacy: true }), course = await aluCoursePackage();
     Object.assign(f.activity.course, course.release, { materials: [] });
     await f.mutate(async tx => { await tx.query('UPDATE activities SET body=$2 WHERE id=$1', [f.activity.activityId, JSON.stringify(f.activity)]); return null; });
     const binding = f.activity.course.components[0], m = binding.definition.manifest, op = m.runtime.operations.find(item => item.operationId === 'run-single');
@@ -320,6 +339,19 @@ test('school retains original external execution facts and resources without bec
         initiator: { kind: 'student', principalId: f.identity.principalId } } });
     event.actionText = JSON.stringify(action); event.inputDigest = hash(event.actionText); event.query.inputDigest = event.inputDigest;
     event.reception.acceptance.receipt.inputDigest = event.inputDigest;
+    await upgrade(f);
+    const browser = createExecutions(f.storage(), { activity: f.authorize, works: f.works() });
+    const offline = { ...action, requestId: randomUUID() }, offlineDigest = hash(JSON.stringify(offline));
+    const acceptance = { receipt: { ...event.reception.acceptance.receipt, requestId: offline.requestId,
+      receiptId: 'browser:' + offline.requestId, inputDigest: offlineDigest }, execution: { executionRef: randomUUID(), acceptedSeq: 1 } };
+    const admission = { action: offline, acceptance };
+    await assert.rejects(browser.accept(f.identity, f.activity.activityId, admission));
+    const completed = { ...event.query, requestId: offline.requestId, inputDigest: offlineDigest, executionRef: acceptance.execution.executionRef,
+      state: 'failed', confirmedSeq: 2, reason: { code: 'worker-terminated', detail: 'Stopped offline' } };
+    await assert.rejects(browser.accept(f.identity, f.activity.activityId,
+      { ...admission, completed: { ...completed, requestId: randomUUID() } }));
+    assert.equal((await browser.accept(f.identity, f.activity.activityId, { ...admission, completed })).requestId, offline.requestId);
+    assert.deepEqual(await browser.report(f.identity, f.activity.activityId, offline.requestId, completed), completed);
     await f.run(event);
     const aluOutput = { f: '0101', cout: '0', observationState: 'complete' }, text = JSON.stringify(aluOutput);
     const result = f.resultEvent(event, { output: aluOutput, text, name: 'observation.json', sha256: hash(text), byteLength: Buffer.byteLength(text) });
@@ -333,6 +365,8 @@ test('school retains original external execution facts and resources without bec
       source: { kind: 'component', formatVersion: 1, ...action.scope, instanceId: action.execution.instance.instanceId,
         componentId: m.componentId, componentVersion: m.version, definitionDigest: binding.definition.digest, bindingKey: binding.key,
         objectId: event.requestId, contentId: result.result.contentId, origin: 'execution-result', requestId: event.requestId, executionRef: event.executionRef } };
+    assert.deepEqual((await f.run(event)).query.output.output, aluOutput);
+    assert.equal((await f.records().history(f.identity, f.activity.activityId)).entries[0].requestId, event.requestId);
     f.sourceOffline(); await f.reopen(); await verifySemanticReference(f.storage(), f.activity, reference);
     await verifySemanticReference(f.storage(), f.activity, reference, true);
     await validateExecutionRecords(f.storage());

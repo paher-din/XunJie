@@ -6,9 +6,10 @@ import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import type { LearningActivity } from '@xunjie/contracts/learning-data';
 import { acceptsState, matchesComponentState, componentInstanceId, componentStateName } from '@xunjie/contracts/components';
 import { advanceExecution, canonicalValue, defaultExecutionLimits, executionAcceptanceSchema, anyExecutionActionSchema as executionActionSchema,
-  executionQuerySchema, executionStopSchema } from '@xunjie/contracts/execution';
+  executionQuerySchema, executionStopSchema, isTerminalExecutionState } from '@xunjie/contracts/execution';
 import type { AnyExecutionAction as ExecutionAction, ExecutionQuery } from '@xunjie/contracts/execution';
 import { executionQueryFromRow, parseExecutionActivity, parseExecutionSource } from './execution-source.js';
+import { courseForStoredExecution, verifyReceiptCourse } from './course-upgrades.js';
 import { readStudyExecution, studyExecutionRequests } from './study-copies.js';
 import { verifyRuntimeBasis, verifyEnabledRuntimeSource, verifyAluCasePriorSource } from './runtime-basis.js';
 import { aluCaseFromAction } from '@xunjie/contracts/alu-learning';
@@ -155,8 +156,8 @@ export function createExecutions(storage: OwnedStorage, options: {
       return native.accept(identity, activityId, value, guard);
     }
     const activity = await authorize(identity, activityId);
-    const input = z.object({ action: executionActionSchema, acceptance: executionAcceptanceSchema }).strict().parse(value);
-    const { action, acceptance } = input;
+    const { action, acceptance, completed } = z.object({ action: executionActionSchema, acceptance: executionAcceptanceSchema,
+      completed: executionQuerySchema.optional() }).strict().parse(value);
     const scope = action.scope;
     if (scope.activityId !== activityId || scope.environmentId !== identity.environmentId
       || scope.spaceId !== identity.spaceId || scope.principalId !== identity.principalId) fail('forbidden');
@@ -165,12 +166,17 @@ export function createExecutions(storage: OwnedStorage, options: {
     const inputDigest = digest(action), receipt = acceptance.receipt;
     if (receipt.requestId !== action.requestId || receipt.inputDigest !== inputDigest || receipt.state !== 'accepted'
       || JSON.stringify(receipt.receiver) !== JSON.stringify(action.receiver)) fail('invalid');
-    verifyBasis(activity, action);
     const existing = await find(activityId, action.requestId);
     if (existing) {
-      if (existing.query.inputDigest !== inputDigest) fail('identity-conflict');
+      if (existing.query.inputDigest !== inputDigest || existing.query.executionRef !== acceptance.execution.executionRef) fail('identity-conflict');
       return existing.query;
     }
+    if (completed) {
+      if (!sameIdentity({ requestId: action.requestId, inputDigest, executionRef: acceptance.execution.executionRef }, completed)
+        || canonicalDigest(completed.scope) !== canonicalDigest(scope) || completed.session || completed.statusKnowledge !== 'confirmed'
+        || !isTerminalExecutionState(completed.state) || completed.confirmedSeq <= acceptance.execution.acceptedSeq) fail('invalid');
+      await verifyReceiptCourse(storage, activity, action, original => verifyBasis(original, action));
+    } else verifyBasis(activity, action);
     verifyState(action);
     if (action.protocolVersion === 3 && action.execution.operation.operationId !== 'run-single') {
       const source = await find(activityId, action.execution.basis.enabledBy!.requestId);
@@ -506,9 +512,10 @@ export async function validateExecutions(storage: OwnedStorage, options: {
     const { rows: [activity] } = await storage.read(
       'SELECT id,body,space_environment_id,space_id,principal_id FROM activities WHERE id=$1', [row.activity_id]);
     const expectedOwner = options.activityOwner ? await options.activityOwner(String(row.activity_id)) : storage.owner;
-    const source = (() => {
+    const source = await (async () => {
       try {
-        const body = parseExecutionActivity(activity, expectedOwner);
+        const current = parseExecutionActivity(activity, expectedOwner);
+        const body = await courseForStoredExecution(storage, current, executionActionSchema.parse(row.body));
         return { ...parseExecutionSource(row, body), body };
       } catch { return corrupt('command source'); }
     })();

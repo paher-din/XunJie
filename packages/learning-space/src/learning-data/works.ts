@@ -84,10 +84,23 @@ export function createWorks(storage: OwnedStorage, authorize: (identity: SpaceId
     return materialize(storage, result.revision, result.files);
   }
   async function sync(identity: SpaceIdentity, activityId: string, value: WorkSync): Promise<WorkView> {
-    const activity = await authorize(identity, activityId);
+    let activity = await authorize(identity, activityId);
     const input = workSyncSchema.parse(value);
     await validateComponentFiles(activitySchema.parse(activity), input.files, storage);
-    await validateAluReflectionFiles(storage, activitySchema.parse(activity), input.files);
+    // An explanation can arrive before the independent executor has published the observation it cites.
+    // Keep the same save pending, outside a transaction, while that original becomes readable.
+    const deadline = Date.now() + 15000;
+    for (let delay = 200; ; delay = Math.min(delay * 2, 1000)) {
+      try {
+        await validateAluReflectionFiles(storage, activitySchema.parse(activity), input.files);
+        break;
+      } catch (error) {
+        if (!(error instanceof StorageError) || error.code !== 'unavailable' || Date.now() + delay > deadline
+          || !input.files.some(file => file.mediaType === ALU_REFLECTION_MEDIA_TYPE)) throw error;
+        await new Promise(resolve => setTimeout(resolve, delay));
+        activity = await authorize(identity, activityId);
+      }
+    }
     const fingerprint = digest({ identity, activityId, input });
     const previous = await storage.receipt(input.requestId, fingerprint);
     if (previous) {

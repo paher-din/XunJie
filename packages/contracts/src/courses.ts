@@ -142,6 +142,10 @@ export const courseActivityBindingSchema = z.object({
   executionPlan: courseExecutionPlanSchema.optional(),
 }).strict();
 export type CourseActivityBinding = z.infer<typeof courseActivityBindingSchema>;
+export const courseUpgradeProofSchema = z.object({
+  currentDigest: courseDigestSchema, previousReleaseId: z.uuid(), previousDigest: courseDigestSchema,
+}).strict();
+export type CourseUpgradeProof = z.infer<typeof courseUpgradeProofSchema>;
 
 export const courseBindingStateSchema = z.object({
   associationId: z.uuid(), state: z.enum(['prepared', 'accepted', 'rejected']),

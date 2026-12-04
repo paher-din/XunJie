@@ -7,6 +7,7 @@ import type { LearningActivity } from '@xunjie/contracts/learning-data';
 import { StorageError, type OwnedStorage } from '@xunjie/storage';
 import { readSyncedExecutionRecord } from './execution-records.js';
 import { readStudyExecution } from './study-copies.js';
+import { courseForStoredExecution } from './course-upgrades.js';
 import type { ExecutionRecord } from '@xunjie/contracts/execution-records';
 
 export interface ExecutionSource {
@@ -98,7 +99,8 @@ export async function readExecutionSource(storage: OwnedStorage, activity: Learn
     const { rows: [row] } = await storage.read('SELECT * FROM execution_commands WHERE request_id=$1', [reference.requestId]);
     const historical = row ? null : await readStudyExecution(storage, saved, reference.requestId);
     if (!row && !historical) throw new StorageError('unavailable');
-    source = parseExecutionSource(row ?? historical!.command, historical?.activity ?? saved);
+    const original = historical?.activity ?? await courseForStoredExecution(storage, saved, anyExecutionActionSchema.parse(row!.body));
+    source = parseExecutionSource(row ?? historical!.command, original);
   }
   if (source.query.requestId !== reference.requestId
     || reference.inputDigest !== undefined && source.query.inputDigest !== reference.inputDigest

@@ -143,6 +143,23 @@ describe('durable result synchronization',()=>{
     await until(async()=>Boolean((await env.receiver.store.synced(env.receiver.scope,action.requestId))?.result))
     expect(events.at(-1)).toBe('succeeded')
   })
+  it('uploads the terminal browser receipt when a course change prevents normal admission', async () => {
+    const scope = crypto.randomUUID(), action = actionOf(crypto.randomUUID())
+    const original = new BrowserExecutionReceiver(action.receiver, scope, 1)
+    await original.accept(action, digestOf(action))
+    await original.finish(action.requestId, { state: 'failed' })
+    const report = vi.fn<ExecutionTransport['report']>(async (_id, query) => query)
+    const accept = vi.fn<ExecutionTransport['accept']>(async (_action, _acceptance, completed) => {
+      if (!completed) throw Object.assign(new Error('Course has changed'), { code: 'identity-conflict' })
+      return completed
+    })
+    const env = setup({ scope, generation: 2, transport: { ...offline, accept, report, read: async () => null } })
+    await env.controller.open()
+    await env.controller.synchronize()
+    const record = await env.read(action.requestId)
+    expect(accept).toHaveBeenCalledWith(action, record!.acceptance, record!.query)
+    expect(report).toHaveBeenCalledWith(action.requestId, record!.query)
+  })
   it('retries the original retained result when the service returns without rerunning the calculation',async()=>{
     let online=false
     const run=vi.fn<RunAlgorithm>(async()=>outcome),requests:string[]=[]

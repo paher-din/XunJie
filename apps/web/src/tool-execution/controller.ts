@@ -344,8 +344,13 @@ export class ExecutionController {
           // Acceptance may already be durable while maintenance refuses another accept. Query
           // that exact original identity so its stop, result and terminal facts can still settle.
           const received = await this.transport.read(requestId)
-          if (!received || received.requestId !== record.requestId || received.inputDigest !== record.inputDigest
-            || received.executionRef !== record.executionRef) throw error
+          if (received) {
+            if (received.requestId !== record.requestId || received.inputDigest !== record.inputDigest
+              || received.executionRef !== record.executionRef) throw error
+          } else if (record.action.execution.initiator.kind === 'student' && record.query.statusKnowledge === 'confirmed'
+            && isTerminalExecutionState(record.query.state) && ['invalid', 'forbidden', 'identity-conflict', 'missing'].includes((error as { code?: string }).code ?? '')) {
+            await this.transport.accept(record.action, record.acceptance, record.query)
+          } else throw error
         }
       }
       const stopIds=new Set(sent?.stopIds??[])

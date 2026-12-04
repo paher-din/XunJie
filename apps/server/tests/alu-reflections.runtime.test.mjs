@@ -131,8 +131,11 @@ test('works waits for the original case command and then retries the same immuta
   await assert.rejects(f.works.sync(f.identity, f.current.activityId, input), { code: 'unavailable' });
   assert.equal(await f.works.receipt(f.identity, f.current.activityId, input.requestId), null);
   assert.deepEqual(await f.works.read(f.identity, f.current.activityId), { revision: 0, files: [] });
+  const saving = f.works.sync(f.identity, f.current.activityId, input);
+  await new Promise(resolve => setTimeout(resolve, 350));
+  assert.equal(await f.works.receipt(f.identity, f.current.activityId, input.requestId), null);
   await f.receive(source);
-  const saved = await f.works.sync(f.identity, f.current.activityId, input);
+  const saved = await saving;
   assert.deepEqual(saved, { revision: 1, files: [file] });
   assert.deepEqual(await f.works.sync(f.identity, f.current.activityId, input), saved);
   await validateWorks(f.storage);

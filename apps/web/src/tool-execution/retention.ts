@@ -22,7 +22,7 @@ export interface ExecutionTransport {
   artifact?(requestId: string): Promise<Omit<ResultRecord, 'scope' | 'at'> | null>
   visibility?(requestId: string): Promise<ExecutionVisibility | null>
   displayed?(requestId: string, contentId: string): Promise<{ recorded: true }>
-  accept(action: AnyExecutionAction, acceptance: ExecutionAcceptance): Promise<ExecutionQuery>
+  accept(action: AnyExecutionAction, acceptance: ExecutionAcceptance, completed?: ExecutionQuery): Promise<ExecutionQuery>
   report(requestId: string, query: ExecutionQuery): Promise<ExecutionQuery>
   stop(requestId: string, stopId: string, reason: string): Promise<ExecutionQuery>
   result(requestId: string, value: { contentId: string; output: unknown; text: string; name: string

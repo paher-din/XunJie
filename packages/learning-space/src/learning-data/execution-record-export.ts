@@ -12,6 +12,9 @@ export const executionExportMigration: Migration = { version: 2, name: 'executio
   CREATE TABLE execution_record_exports(request_id uuid PRIMARY KEY,command jsonb NOT NULL,
     command_sent boolean NOT NULL DEFAULT false,status_digest text,result_digest text);
 ` };
+export const executionExportRevisionMigration: Migration = { version: 5, name: 'execution-publication-revision', sql: `
+  ALTER TABLE execution_record_exports ADD COLUMN source_updated_at timestamptz;
+` };
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(canonicalValue(value))).digest('hex');
 
 export async function validateExecutionRecordExport(storage: OwnedStorage) {
@@ -36,6 +39,7 @@ export function createExecutionRecordExport(storage: OwnedStorage, options: {
   executions: ReturnType<typeof createExecutions>;
   publish(identity: SpaceIdentity, activityId: string, event: ExecutionRecordEvent): Promise<void>;
 }) {
+  let backfillCursor: string | null = null;
   async function remember(requestId: string, column: 'command_sent' | 'status_digest' | 'result_digest', value: boolean | string) {
     await storage.request({ requestId: `execution-export:${requestId}:${column}:${value}`, fingerprint: digest(value) }, async tx => {
       await tx.query(`UPDATE execution_record_exports SET ${column}=$2 WHERE request_id=$1`, [requestId, value]);
@@ -44,15 +48,26 @@ export function createExecutionRecordExport(storage: OwnedStorage, options: {
   }
   async function poll(isOpen: () => boolean) {
     let invalidRecord: StorageError | undefined;
-    const { rows } = await storage.read(`SELECT request_id,activity_id,created_at,'browser' AS kind FROM execution_commands
-      UNION ALL SELECT request_id,activity_id,created_at,'native' AS kind FROM native_sessions ORDER BY created_at,request_id`);
+    const { rows } = await storage.read(`WITH candidates AS (
+      SELECT c.request_id,c.activity_id,c.created_at,c.updated_at::text AS revision,'browser' AS kind,
+        e.source_updated_at IS NULL AND e.result_digest IS NOT NULL AS backfill
+      FROM execution_commands c LEFT JOIN execution_record_exports e USING(request_id)
+      WHERE e.source_updated_at IS DISTINCT FROM c.updated_at
+      UNION ALL SELECT request_id,activity_id,created_at,NULL,'native',false FROM native_sessions
+    ), historical AS (
+      SELECT * FROM candidates WHERE backfill ORDER BY (request_id > $1::uuid) DESC,request_id LIMIT 2
+    ), batch AS (
+      SELECT * FROM candidates WHERE NOT backfill UNION ALL SELECT * FROM historical
+    ) SELECT * FROM batch ORDER BY backfill,CASE WHEN backfill THEN request_id > $1::uuid END DESC,
+      CASE WHEN backfill THEN request_id END,created_at,request_id`, [backfillCursor]);
     for (const row of rows) {
       if (!isOpen()) return;
       const requestId = String(row.request_id), activityId = String(row.activity_id);
+      if (row.backfill) backfillCursor = requestId;
       try {
         const { rows: [context] } = await storage.read('SELECT body FROM activities WHERE id=$1', [activityId]);
         const activity = activitySchema.parse(context?.body);
-        const current = await options.executions.read(activity.identity, activityId, requestId);
+        let current = await options.executions.read(activity.identity, activityId, requestId);
         if (!current) throw new StorageError('corrupt');
         const { rows: [saved] } = await storage.read('SELECT * FROM execution_record_exports WHERE request_id=$1', [requestId]);
         let command: Extract<ExecutionRecordEvent, { kind: 'command' }>;
@@ -83,11 +98,20 @@ export function createExecutionRecordExport(storage: OwnedStorage, options: {
         if (!saved?.command_sent) {
           await options.publish(activity.identity, activityId, command);
           await remember(requestId, 'command_sent', true);
+          if (row.kind === 'browser') {
+            const { rows: [latest] } = await storage.read('SELECT updated_at::text AS revision FROM execution_commands WHERE request_id=$1', [requestId]);
+            if (latest && latest.revision !== row.revision) {
+              row.revision = latest.revision;
+              current = await options.executions.read(activity.identity, activityId, requestId);
+              if (!current) throw new StorageError('corrupt');
+            }
+          }
         }
         const statusDigest = digest(current);
         if (saved?.status_digest !== statusDigest && isOpen()) {
-          await options.publish(activity.identity, activityId, { version: 1, kind: 'status', sourceOwner: command.sourceOwner,
-            installationId: command.installationId, requestId, inputDigest: command.inputDigest, executionRef: command.executionRef, query: current });
+          if (saved?.status_digest || statusDigest !== digest(command.query))
+            await options.publish(activity.identity, activityId, { version: 1, kind: 'status', sourceOwner: command.sourceOwner,
+              installationId: command.installationId, requestId, inputDigest: command.inputDigest, executionRef: command.executionRef, query: current });
           await remember(requestId, 'status_digest', statusDigest);
         }
         if (current.output && !saved?.result_digest && isOpen()) {
@@ -98,6 +122,16 @@ export function createExecutionRecordExport(storage: OwnedStorage, options: {
             result: { ...artifact, contentId: current.output.contentId } });
           await options.publish(activity.identity, activityId, event);
           await remember(requestId, 'result_digest', digest(event));
+        }
+        // Pin the revision read before publication. A concurrent status or stop stays pending.
+        // Missing result bytes take the continue above and are retried even at the same revision.
+        if (row.kind === 'browser' && isOpen()) {
+          const revision = String(row.revision);
+          await storage.request({ requestId: `execution-export:${requestId}:revision:${revision}`, fingerprint: digest(revision) }, async tx => {
+            await tx.query(`UPDATE execution_record_exports e SET source_updated_at=c.updated_at FROM execution_commands c
+              WHERE e.request_id=c.request_id AND e.request_id=$1 AND c.updated_at=$2`, [requestId, revision]);
+            return null;
+          });
         }
       } catch (error) {
         // Retain the original command and unsent facts while its data owner is unavailable or revoked.

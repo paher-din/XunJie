@@ -27,7 +27,7 @@ import { schoolAcquisitionInputSchema, schoolAcquisitionReceiptSchema, schoolSub
 import { studyTransferSchema } from '@xunjie/contracts/study-copies';
 import { courseBindingStateSchema } from '@xunjie/contracts/courses';
 import type { SpaceAuthority, LearningTarget } from '@xunjie/contracts/spaces';
-import type { CourseBindingAuthority } from '@xunjie/contracts/courses';
+import type { CourseBindingAuthority, CourseUpgradeProof } from '@xunjie/contracts/courses';
 import type { createLearningData } from '@xunjie/learning-space';
 import { routeArtifacts } from './learning-http/index.js';
 import { modelDeviceTaskSchema } from '@xunjie/model-gateway/device-tasks';
@@ -666,6 +666,12 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     const connection = await identityConnection(identity);
     const expected = [identity.environmentId, identity.spaceId, identity.principalId].join('.');
     return activitySchema.parse(await forward(connection.requestId, `activities/${z.uuid().parse(activityId)}`, undefined, expected));
+  }
+  async function confirmsCourseUpgrade(identity: SpaceIdentity, activityId: string, proof: CourseUpgradeProof) {
+    const connection = await identityConnection(identity);
+    if (localStudyMode(connection)) return studyLearning(connection).confirmsCourseUpgrade(identity, activityId, proof);
+    if (connection.localBinding) return localLearning(connection).confirmsCourseUpgrade(identity, activityId, proof);
+    return z.boolean().parse(await call(connection, `activities/${z.uuid().parse(activityId)}/course-upgrade`, proof, true));
   }
   function boundCourses(connection: Connection) {
     if (localStudyMode(connection)) return studyCourses(connection);
@@ -2122,6 +2128,6 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     return call(connection, `native-channel/${operation}`, input, true);
   }
   return { list, account, start, complete, configureLocal, configureModel, configureAgent, forward, teacherCatalog, teacherPublished, teacherDesign, nativeChannelCall, workspaceIndexOwner,
-    authorizeModel, authorizeModelDispatch, authorizePermit, inRemoteModelTask: () => !!modelTaskAuthorization.getStore() || !!pairedModelScope.getStore(), schoolModel, pollModelTasks, agentDependency, sessionDependency, sessionDirectory, sessionAgent, sessionSkills, learningSources, openActivity, openDeviceStudy, authorizeDeviceStudy: async (identity: SpaceIdentity) => { await deviceStudy(identity); }, dependenciesForSession, querySource, identityForAgent, publishExecutionRecord, executionEnvironmentFor
+    authorizeModel, authorizeModelDispatch, authorizePermit, inRemoteModelTask: () => !!modelTaskAuthorization.getStore() || !!pairedModelScope.getStore(), schoolModel, pollModelTasks, agentDependency, sessionDependency, sessionDirectory, sessionAgent, sessionSkills, learningSources, openActivity, confirmsCourseUpgrade, openDeviceStudy, authorizeDeviceStudy: async (identity: SpaceIdentity) => { await deviceStudy(identity); }, dependenciesForSession, querySource, identityForAgent, publishExecutionRecord, executionEnvironmentFor
   };
 }

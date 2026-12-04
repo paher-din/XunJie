@@ -15,13 +15,14 @@ import { conversationHistoryMigration, createConversationHistory, validateConver
 import { chunkChannelMigrationSql, createChunkChannel } from '@xunjie/storage/chunk-channel';
 import { z } from 'zod';
 import { StorageError } from '@xunjie/storage';
+import { canonicalDigest } from '@xunjie/storage/identity';
 import type { OwnedStorage, Migration } from '@xunjie/storage';
 import { createActivitySchema, activitySchema, courseActivityResultSchema, courseProgressInputSchema } from '@xunjie/contracts/learning-data';
 import type { CreateActivity, LearningActivity, CourseActivityResult } from '@xunjie/contracts/learning-data';
 import { teachingDependencyCallSchema } from '@xunjie/contracts/teaching-agent';
 import { isTeachingDependencyRead } from './dependency-semantics.js';
 import { createCourseActivitySchema, courseActivityBindingSchema } from '@xunjie/contracts/courses';
-import type { CourseActivityBinding, CourseBindingAuthority } from '@xunjie/contracts/courses';
+import type { CourseActivityBinding, CourseBindingAuthority, CourseUpgradeProof } from '@xunjie/contracts/courses';
 import type { SpaceIdentity, SpaceAuthority } from '@xunjie/contracts/spaces';
 import { createWorks, workMigration, validateWorks } from './works.js';
 import type { PdfIndexNotice } from './pdf-index.js';
@@ -201,6 +202,17 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
   }
   async function open(identity: SpaceIdentity, activityId: string): Promise<LearningActivity> {
     return currentCourse(identity, await readForInspection(identity, activityId));
+  }
+  /** Only the activity owner's official course transition can advance an execution context. */
+  async function confirmsCourseUpgrade(identity: SpaceIdentity, activityId: string, proof: CourseUpgradeProof) {
+    const current = await open(identity, activityId);
+    if (!current.course || current.purpose || current.course.releaseId === proof.previousReleaseId
+      || canonicalDigest([current.target, current.course]) !== proof.currentDigest) return false;
+    const { rows: [row] } = await storage.read(`SELECT course_history->$7::text AS previous FROM activities
+      WHERE id=$1 AND space_environment_id=$2 AND space_id=$3 AND principal_id=$4
+      AND body->'target'=$5::jsonb AND body->'course'=$6::jsonb`, [activityId, ...scope(identity),
+      JSON.stringify(current.target), JSON.stringify(current.course), proof.previousReleaseId]);
+    return !!row?.previous && canonicalDigest(row.previous) === proof.previousDigest;
   }
   /**
    * Host-only fixed activity metadata for a controlled inspection authorization decision. It does
@@ -424,7 +436,7 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
         await courses.verifyComponentReference(identity, { releaseId: activity.course.releaseId,
           key: action.execution.instance.key, definitionDigest: action.execution.instance.definitionDigest });
       } } } : {}) });
-  return { create, createCourse, courseResult, list, listForHome, open, readForInspection, receipt, setStatus, setCourseProgress, artifacts: createTeachingArtifacts(storage, open, assertArtifactAdoption), works, pdf, materials, search, indexedPages, drafts, intents, executions, executionRecords,
+  return { create, createCourse, courseResult, list, listForHome, open, readForInspection, confirmsCourseUpgrade, receipt, setStatus, setCourseProgress, artifacts: createTeachingArtifacts(storage, open, assertArtifactAdoption), works, pdf, materials, search, indexedPages, drafts, intents, executions, executionRecords,
     studyCopies: createStudyCopies(storage, pdfIndex), schoolDeliveries: createSchoolDeliveries(storage, { activity: open }),
     agentPreferences: createAgentPreferences(storage, access),
     conversationArchives: createConversationArchives(storage, access),

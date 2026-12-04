@@ -21,6 +21,7 @@ async function fixture() {
   const commands = new Map(), retained = new Map();
   function receive() {
     const { action } = aluReferenceFixture({ identity, activityId: activity.activityId, binding: course.release.components[0] });
+    action.execution.basis.course.releaseId = activity.course.releaseId;
     const inputDigest = hash(JSON.stringify(action)), executionRef = randomUUID();
     commands.set(action.requestId, { request_id: action.requestId, activity_id: activity.activityId,
       input_digest: inputDigest, execution_ref: executionRef, body: action, action_text: JSON.stringify(action),

@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { StorageError, type Migration, type OwnedStorage } from '@xunjie/storage';
 import { activitySchema, type LearningActivity, type WorkFile } from '@xunjie/contracts/learning-data';
+import type { CourseActivityBinding } from '@xunjie/contracts/courses';
+import { courseHistoryMigration, historicalCourse, replaceCourse, sameTask } from './course-upgrades.js';
 import { learningTargetSchema, type SpaceIdentity } from '@xunjie/contracts/spaces';
 import { canonicalValue } from '@xunjie/contracts/execution';
 import type { NativeSessionHostOptions } from './native-sessions.js';
@@ -9,7 +11,7 @@ import { validateNativeSessions } from './native-sessions.js';
 import { createExecutions, validateExecutions } from './executions.js';
 import { createWorks, validateWorks } from './works.js';
 import { learningMigrations } from './index.js';
-import { createExecutionRecordExport, executionExportMigration, validateExecutionRecordExport } from './execution-record-export.js';
+import { createExecutionRecordExport, executionExportMigration, executionExportRevisionMigration, validateExecutionRecordExport } from './execution-record-export.js';
 import type { ExecutionRecordEvent } from '@xunjie/contracts/execution-records';
 
 // These immutable migrations provide the command/session machinery without the learning-space,
@@ -20,7 +22,8 @@ export const executionOwnerMigrations: readonly Migration[] = [{ version: 1, nam
   + '\nCREATE TABLE execution_activity_authorities(activity_id uuid PRIMARY KEY REFERENCES activities(id),target jsonb NOT NULL);' }, executionExportMigration,
   { version: 3, name: 'local-study-execution-authority', sql: `
     CREATE TABLE execution_activity_target_migrations(activity_id uuid PRIMARY KEY REFERENCES activities(id),
-      source_activity jsonb NOT NULL,target jsonb NOT NULL);` }];
+      source_activity jsonb NOT NULL,target jsonb NOT NULL);` },
+  { ...courseHistoryMigration, version: 4 }, executionExportRevisionMigration];
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(canonicalValue(value))).digest('hex');
 const subject = (identity: SpaceIdentity) => [identity.kind, identity.environmentId, identity.spaceId, identity.principalId];
 const activityScopeDigest = (activity: LearningActivity) => hash([activity.activityId, subject(activity.identity), activity.course]);
@@ -48,7 +51,9 @@ export async function validateExecutionOwner(storage: OwnedStorage) {
   for (const row of moves) {
     const source = activitySchema.parse(row.source_activity), current = activitySchema.parse(row.body);
     const target = learningTargetSchema.parse(row.target);
-    if (source.activityId !== row.activity_id || !validLocalMove(storage, source, current)
+    const atMove = source.course && hash(source.course) !== hash(current.course)
+      ? await historicalCourse(storage, current, binding => hash(binding) === hash(source.course)) : current;
+    if (source.activityId !== row.activity_id || !validLocalMove(storage, source, atMove)
       || hash(target) !== hash(current.target)) throw new StorageError('corrupt');
   }
   await validateWorks(storage);
@@ -60,6 +65,7 @@ export async function validateExecutionOwner(storage: OwnedStorage) {
 /** Owns commands, processes, fixed inputs and results; activity authority remains at its data owner. */
 export function createExecutionOwner(storage: OwnedStorage, options: {
   activity(identity: SpaceIdentity, activityId: string): Promise<LearningActivity>;
+  confirmsCourseUpgrade?(current: LearningActivity, previous: CourseActivityBinding): Promise<boolean>;
   /** Trusted local study provenance, never a caller-supplied replacement target. */
   migratedActivity?(identity: SpaceIdentity, activityId: string): Promise<LearningActivity | null>;
   sourceFile(identity: SpaceIdentity, activityId: string, contentId: string): Promise<Omit<WorkFile, 'name'>>;
@@ -69,16 +75,23 @@ export function createExecutionOwner(storage: OwnedStorage, options: {
 }) {
   async function open(identity: SpaceIdentity, activityId: string) {
     const activity = activitySchema.parse(await options.activity(identity, z.uuid().parse(activityId)));
-    if (hash(subject(activity.identity)) !== hash(subject(identity))) throw new StorageError('forbidden');
+    if (activity.activityId !== activityId || hash(subject(activity.identity)) !== hash(subject(identity))) throw new StorageError('forbidden');
     const { rows: [old] } = await storage.read('SELECT body FROM activities WHERE id=$1', [activityId]);
     let source: LearningActivity | null = null;
+    let previousCourse: CourseActivityBinding | undefined;
     if (old) {
       const saved = activitySchema.parse(old.body);
-      if (activityScopeDigest(saved) !== activityScopeDigest(activity)) throw new StorageError('identity-conflict');
+      if (activityScopeDigest(saved) !== activityScopeDigest(activity)) {
+        if (saved.activityId !== activityId || hash(subject(saved.identity)) !== hash(subject(identity))
+          || saved.purpose || activity.purpose || !saved.course || !activity.course || !sameTask(saved.course, activity.course)
+          || saved.course.releaseId === activity.course.releaseId || !await options.confirmsCourseUpgrade?.(activity, saved.course))
+          throw new StorageError('identity-conflict');
+        previousCourse = saved.course;
+      }
       if (hash(saved.target) !== hash(activity.target)) {
         const original = await options.migratedActivity?.(identity, activityId);
         source = original ? activitySchema.parse(original) : null;
-        if (!source || !validLocalMove(storage, source, activity) || hash(saved.target) !== hash(source.target))
+        if (!source || !validLocalMove(storage, source, { ...saved, target: activity.target }) || hash(saved.target) !== hash(source.target))
           throw new StorageError('identity-conflict');
       }
     }
@@ -86,9 +99,13 @@ export function createExecutionOwner(storage: OwnedStorage, options: {
       const { rows: [existing] } = await tx.query('SELECT body FROM activities WHERE id=$1 FOR UPDATE', [activityId]);
       if (existing) {
         const saved = activitySchema.parse(existing.body);
-        if (activityScopeDigest(saved) !== activityScopeDigest(activity)) throw new StorageError('identity-conflict');
+        if (activityScopeDigest(saved) !== activityScopeDigest(activity)) {
+          if (!previousCourse || !activity.course || activityScopeDigest(saved) !== activityScopeDigest({ ...activity, course: previousCourse }))
+            throw new StorageError('identity-conflict');
+          await replaceCourse(tx, saved, activity.course);
+        }
         if (hash(saved.target) !== hash(activity.target)) {
-          if (!source || !validLocalMove(storage, source, activity) || hash(saved.target) !== hash(source.target))
+          if (!source || !validLocalMove(storage, source, { ...saved, target: activity.target }) || hash(saved.target) !== hash(source.target))
             throw new StorageError('identity-conflict');
           const previous = await tx.query('SELECT 1 FROM execution_activity_target_migrations WHERE activity_id=$1', [activityId]);
           if (previous.rows.length) throw new StorageError('identity-conflict');

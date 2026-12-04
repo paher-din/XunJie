@@ -12,6 +12,7 @@ import { executionRecordEventSchema, executionRecordSchema, executionRecordPageS
   type ExecutionRecord } from '@xunjie/contracts/execution-records';
 import type { createWorks } from './works.js';
 import { verifyPlannedExecution } from './plan.js';
+import { historicalCourse, verifyReceiptCourse } from './course-upgrades.js';
 import { verifyRuntimeBasis, verifyEnabledRuntimeSource, verifyAluCasePriorSource } from './runtime-basis.js';
 import { aluCaseFromAction } from '@xunjie/contracts/alu-learning';
 import { executionReveal, type ExecutionReveal } from './execution-visibility.js';
@@ -176,12 +177,20 @@ function project(row: Record<string, unknown>, activity: LearningActivity): Exec
 /** Reader used by references. Its activity must already come from the school's authorized owner.
  * Old installations without migration 28 continue through the existing execution-source path.
  */
-export async function readSyncedExecutionRecord(storage: OwnedStorage, activity: LearningActivity, requestId: string) {
+function recordCourse(storage: OwnedStorage, activity: LearningActivity, row: Record<string, unknown>) {
+  if (row.course_digest === courseDigest(activity)) return activity;
+  return historicalCourse(storage, activity, binding => hash(binding) === row.course_digest);
+}
+async function readRecordWithCourse(storage: OwnedStorage, activity: LearningActivity, requestId: string) {
   const { rows: [schema] } = await storage.read("SELECT to_regclass(current_schema() || '.execution_records') IS NOT NULL AS present");
   if (schema?.present !== true) return null;
   const { rows: [row] } = await storage.read('SELECT * FROM execution_records WHERE request_id=$1', [z.uuid().parse(requestId)]);
   if (!row) return null;
-  return observations(storage, project(row, activity));
+  const original = await recordCourse(storage, activity, row);
+  return { activity: original, record: await observations(storage, project(row, original)) };
+}
+export async function readSyncedExecutionRecord(storage: OwnedStorage, activity: LearningActivity, requestId: string) {
+  return (await readRecordWithCourse(storage, activity, requestId))?.record ?? null;
 }
 async function observations(storage: OwnedStorage, record: ExecutionRecord) {
   await verifyRetainedBasis(storage, record);
@@ -276,12 +285,14 @@ export function createExecutionRecords(storage: OwnedStorage, options: {
     return { recorded: true as const };
   }
   async function sync(identity: SpaceIdentity, activityId: string, value: unknown, trusted: TrustedExecutionSource): Promise<ExecutionRecord> {
-    const currentActivity = await activity(identity, activityId), event = executionRecordEventSchema.parse(value);
+    const current = await activity(identity, activityId), event = executionRecordEventSchema.parse(value);
     const sourceOwner = storageOwnerSchema.parse(trusted.sourceOwner), installationId = z.uuid().parse(trusted.installationId);
     if (trusted.role !== 'tool-execution' || !same(sourceOwner, event.sourceOwner) || installationId !== event.installationId
       || same(sourceOwner, storage.owner)) fail('forbidden');
     await trusted.assertAuthorized?.();
-    let existing = await readSyncedExecutionRecord(storage, currentActivity, event.requestId);
+    const original = await readRecordWithCourse(storage, current, event.requestId);
+    let existing = original?.record;
+    let recordActivity = original?.activity ?? current;
     if (!existing && event.kind !== 'command') return fail('missing');
     const target = command(event.kind === 'command' ? event.actionText : existing!.actionText).execution.plan.location === 'browser'
       ? 'student-browser' : trusted.nodeClass === 'school-execution-node' ? 'school-runtime' : 'student-runtime';
@@ -291,13 +302,15 @@ export function createExecutionRecords(storage: OwnedStorage, options: {
     if (event.kind === 'command') {
       const action = command(event.actionText);
       if (sha(event.actionText) !== event.inputDigest || action.requestId !== event.requestId) fail('identity-conflict');
-      verifyCommand(currentActivity, action, target);
+      // A trusted owner can deliver an already accepted fact after the course was updated.
+      if (original) verifyCommand(recordActivity, action, target);
+      else recordActivity = await verifyReceiptCourse(storage, current, action, basis => verifyCommand(basis, action, target));
       const candidate: ExecutionRecord = { version: 1, sourceOwner, installationId, target,
         requestId: event.requestId, inputDigest: event.inputDigest, executionRef: event.executionRef,
         actionText: event.actionText, reception: event.reception, initialQuery: event.query, query: event.query,
         observations: event.query.session?.observations ?? [], result: null, createdAt: event.createdAt };
       assertQuery(candidate, event.query);
-      verifyObservations(currentActivity, action, event.query);
+      verifyObservations(recordActivity, action, event.query);
       if (existing && (!same(existing.reception, event.reception) || existing.actionText !== event.actionText
         || !same(existing.initialQuery, event.query) || existing.createdAt !== event.createdAt || existing.target !== target)) fail('identity-conflict');
       if (!existing) {
@@ -305,11 +318,11 @@ export function createExecutionRecords(storage: OwnedStorage, options: {
         for (const file of action.execution.basis.works) await options.works.registerBasis(identity, activityId, file);
         if (action.protocolVersion === 3) {
           const enabled = action.execution.basis.enabledBy;
-          const original = enabled ? await readSyncedExecutionRecord(storage, currentActivity, enabled.requestId) : null;
+          const original = enabled ? await readSyncedExecutionRecord(storage, current, enabled.requestId) : null;
           verifyEnabledRuntimeSource(action, original ? command(original.actionText) : undefined, original?.query);
           if (enabled && !original?.result) fail('unavailable');
           for (const prior of aluCaseFromAction(action)?.draft.priorSources ?? []) {
-            const original = await readSyncedExecutionRecord(storage, currentActivity, prior.requestId);
+            const original = await readSyncedExecutionRecord(storage, current, prior.requestId);
             verifyAluCasePriorSource(action, prior, original ? command(original.actionText) : undefined, original?.query);
           }
         }
@@ -318,7 +331,7 @@ export function createExecutionRecords(storage: OwnedStorage, options: {
     } else if (!existing) return fail('missing');
     const fixed = existing;
     if (event.kind === 'status') {
-      assertQuery(fixed, event.query); verifyObservations(currentActivity, command(fixed.actionText), event.query);
+      assertQuery(fixed, event.query); verifyObservations(recordActivity, command(fixed.actionText), event.query);
     }
     let resultMetadata: ExecutionRecord['result'] = null;
     if (event.kind === 'result') {
@@ -348,11 +361,11 @@ export function createExecutionRecords(storage: OwnedStorage, options: {
         await tx.query(`INSERT INTO execution_records VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NULL,$13)`,
           [event.requestId, activityId, JSON.stringify(sourceOwner), installationId, target, event.actionText, event.inputDigest,
             event.executionRef, JSON.stringify(event.reception), JSON.stringify(event.query), JSON.stringify(event.query),
-            courseDigest(currentActivity), event.createdAt]);
+            courseDigest(recordActivity), event.createdAt]);
         for (const file of command(event.actionText).execution.basis.works)
           await tx.reference(`execution/${event.requestId}/work/${file.contentId}`, file.contentId);
       }
-      const saved = row ? project(row, currentActivity) : fixed;
+      const saved = row ? project(row, recordActivity) : fixed;
       if (!same(saved.sourceOwner, sourceOwner) || saved.installationId !== installationId || saved.inputDigest !== event.inputDigest
         || saved.executionRef !== event.executionRef) fail('identity-conflict');
       if (event.kind === 'command' && (!same(saved.reception, fixed.reception) || saved.actionText !== fixed.actionText
@@ -381,7 +394,8 @@ export function createExecutionRecords(storage: OwnedStorage, options: {
     if (cursor) z.uuid().parse(cursor);
     const { rows } = await storage.read(`SELECT * FROM execution_records WHERE activity_id=$1
       AND ($2::uuid IS NULL OR request_id>$2::uuid) ORDER BY request_id LIMIT 33`, [activityId, cursor ?? null]);
-    return executionRecordPageSchema.parse({ entries: await Promise.all(rows.slice(0, 32).map(row => observations(storage, project(row, current)))),
+    return executionRecordPageSchema.parse({ entries: await Promise.all(rows.slice(0, 32).map(async row =>
+      observations(storage, project(row, await recordCourse(storage, current, row))))),
       nextCursor: rows.length > 32 ? rows[31]!.request_id : null });
   }
   async function artifact(identity: SpaceIdentity, activityId: string, requestId: string) {
@@ -404,7 +418,8 @@ export async function validateExecutionRecords(storage: OwnedStorage) {
     const activity = activitySchema.parse(row.activity_body);
     if (activity.identity.environmentId !== row.space_environment_id || activity.identity.spaceId !== row.space_id
       || activity.identity.principalId !== row.principal_id || !same(activity.target, { ...storage.owner, version: 1 })) fail('corrupt');
-    const record = project(row, activity);
+    const original = await recordCourse(storage, activity, row);
+    const record = project(row, original);
     await verifyRetainedBasis(storage, record);
     // A result may have arrived before its matching status. Validate its actual bytes and
     // pins without inventing a query.output or making the incomplete evidence citeable.
@@ -418,7 +433,7 @@ export async function validateExecutionRecords(storage: OwnedStorage) {
       const query = executionQuerySchema.parse(fact.query);
       if (hash(query) !== fact.fact_digest) fail('corrupt');
       assertQuery(record, query);
-      verifyObservations(activity, command(record.actionText), query);
+      verifyObservations(original, command(record.actionText), query);
     }
     if (!facts.some(fact => fact.fact_digest === hash(record.initialQuery))) fail('corrupt');
     const { rows: observations } = await storage.read('SELECT * FROM execution_record_observations WHERE request_id=$1', [record.requestId]);

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { courseActivityBindingSchema, type CourseActivityBinding } from '@xunjie/contracts/courses';
 import { activitySchema, type LearningActivity } from '@xunjie/contracts/learning-data';
+import type { AnyExecutionAction } from '@xunjie/contracts/execution';
 import { StorageError, type Migration, type OwnedStorage, type OwnedTransaction } from '@xunjie/storage';
 
 export const courseHistoryMigration: Migration = { version: 35, name: 'activity-course-binding-history',
@@ -36,7 +37,7 @@ export async function replaceCourse(tx: OwnedTransaction, activity: LearningActi
 }
 
 export async function historicalCourse(storage: OwnedStorage, activity: LearningActivity,
-  matches: (binding: CourseActivityBinding) => boolean) {
+  matches: (binding: CourseActivityBinding) => boolean, missing = new StorageError('corrupt')) {
   if (activity.course && matches(activity.course)) return activity;
   const { rows } = await storage.read(`SELECT value FROM activities a CROSS JOIN LATERAL jsonb_each(a.course_history)
     WHERE a.id=$1`, [activity.activityId]);
@@ -44,7 +45,34 @@ export async function historicalCourse(storage: OwnedStorage, activity: Learning
     const course = courseActivityBindingSchema.parse(row.value);
     if (sameTask(activity.course, course) && matches(course)) return { ...activity, course, completedObjectives: undefined };
   }
-  throw new StorageError('corrupt');
+  throw missing;
+}
+
+/** An original receipt can arrive after its course changed. Every candidate must pass the normal command checks. */
+export async function verifyReceiptCourse(storage: OwnedStorage, current: LearningActivity, action: AnyExecutionAction,
+  verify: (activity: LearningActivity) => void) {
+  try { verify(current); return current; }
+  catch (error) {
+    if (!(error instanceof StorageError) || !current.course) throw error;
+    const releaseId = action.protocolVersion === 3 ? action.execution.basis.course.releaseId : undefined;
+    if (releaseId === current.course.releaseId) throw error;
+    return historicalCourse(storage, current, course => {
+      if (course.releaseId === current.course!.releaseId || releaseId && course.releaseId !== releaseId) return false;
+      try { verify({ ...current, course, completedObjectives: undefined }); return true; }
+      catch (cause) { if (cause instanceof StorageError) return false; throw cause; }
+    }, error);
+  }
+}
+
+/** Reconstruct the basis of a retained command. New executions use the current course only. */
+export function courseForStoredExecution(storage: OwnedStorage, activity: LearningActivity, action: AnyExecutionAction) {
+  if (action.protocolVersion === 3) {
+    const { releaseId } = action.execution.basis.course;
+    return historicalCourse(storage, activity, binding => binding.releaseId === releaseId);
+  }
+  const instance = action.execution.instance;
+  return historicalCourse(storage, activity, binding => !!binding.components?.some(component =>
+    component.key === instance.key && component.definition.digest === instance.definitionDigest));
 }
 
 /** Only an acknowledged export permits further official binding changes on the school registration. */
