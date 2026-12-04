@@ -1260,9 +1260,12 @@ export function ReviewPane({ course, submissions, client, taskId, initialView, o
       toast.success(review.state === 'done' ? '审阅已完成' : '反馈已发送给学生')
     } catch (cause) {
       if (!mounted.current) return
-      if ((cause as { code?: string }).code === 'conflict') {
+      const code = (cause as { code?: string }).code
+      if (code === 'conflict') {
         draftBases.current.delete(id)
         toast.error('这份反馈已更新。请核对最新反馈后再发送。')
+      } else if (code === 'incompatible') {
+        toast.error('学校未接受当前版本的作业反馈。评语仍在本页，请联系管理员更新学校服务后再发送。')
       } else toast.error('学校暂时未确认反馈。草稿已保留，可以重试。')
     } finally {
       writing.current = false

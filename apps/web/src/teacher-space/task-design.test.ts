@@ -27,6 +27,24 @@ it('reports an unsupported published-design action as a service version mismatch
   expect(designError({ code: 'invalid' })).toBe('内容或发布设置不符合要求，请检查后重试。')
 })
 
+it('identifies a rejected valid feedback command and reuses its request ID after the school is updated', async () => {
+  const requests: string[] = []
+  const review = { text: '计数正确。', state: 'feedback', revisionRequested: false, revision: 1, reviewedAt: new Date().toISOString() }
+  let updated = false
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    requests.push(JSON.parse(String(init.body)).command.requestId)
+    return updated ? Response.json(review) : Response.json({ error: 'invalid' }, { status: 400 })
+  }))
+  const client = new TaskDesignClient(subject, crypto.randomUUID())
+  const command = { action: 'sendFeedback', submissionId: crypto.randomUUID(), expectedRevision: 0,
+    text: review.text, state: review.state, revisionRequested: false }
+  await expect(client.mutate({ ...command, text: '' })).rejects.toMatchObject({ code: 'invalid' })
+  await expect(client.mutate(command)).rejects.toMatchObject({ code: 'incompatible' })
+  updated = true
+  await expect(client.mutate(command)).resolves.toEqual(review)
+  expect(requests[2]).toBe(requests[1])
+})
+
 it('keeps legacy fields and material while making the optional checklist editable', () => {
   const fields = { ...emptyDraftFields(), publicMaterials: [{ title: '讲义', text: '内容' }] }
   const { checklist: _unused, ...legacy } = fields

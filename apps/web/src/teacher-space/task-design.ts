@@ -1,6 +1,6 @@
 import type { TeacherDraftFields } from './task-design-types'
 import { teacherMaterialFileLimit, teacherMaterialChunkBytes } from '@xunjie/contracts/teacher-library'
-import { teacherDesignEditorSignature, teacherDesignFieldsSignature } from '@xunjie/contracts/teacher-agent'
+import { teacherDesignCommandSchema, teacherDesignEditorSignature, teacherDesignFieldsSignature } from '@xunjie/contracts/teacher-agent'
 import type { SessionSubject } from '../product/agent-sessions'
 import { learningSubjectRequest } from '../product/learningTransport'
 
@@ -65,8 +65,14 @@ export class TaskDesignClient {
       return await learningSubjectRequest(identity, spaceKey, namespace, 'teacher-task-design', { courseId: this.courseId, command },
         30000, undefined, true) as T
     } catch (reason) {
-      if ((command as { action?: string }).action === 'releaseDesign' && (reason as { code?: string }).code === 'invalid') {
-        throw Object.assign(new Error('任务发布读取协议不兼容。'), { code: 'incompatible', cause: reason })
+      if ((reason as { code?: string }).code === 'invalid') {
+        const action = (command as { action?: string }).action
+        if (action === 'releaseDesign') {
+          throw Object.assign(new Error('任务发布读取协议不兼容。'), { code: 'incompatible', cause: reason })
+        }
+        if (action === 'sendFeedback' && teacherDesignCommandSchema.safeParse(command).success) {
+          throw Object.assign(new Error('学校未接受当前版本的作业反馈。'), { code: 'incompatible', cause: reason })
+        }
       }
       throw reason
     }
