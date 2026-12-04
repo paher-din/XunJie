@@ -107,11 +107,12 @@ export function CourseResources({ content, busy, onOpenMaterial, onDownload, rea
           : <WorkspaceResourceList>{materials.map(item => {
             const reading = readingMaterial?.releaseId === content.releaseId && readingMaterial.materialId === item.materialId
             const canRead = onOpenMaterial && previewable(item)
-            return <WorkspaceResourceRow key={item.materialId} name={item.title} disabled={busy}
+            const pending = busy || reading
+            return <WorkspaceResourceRow key={item.materialId} name={item.title} disabled={pending}
               detail={reading ? `${fileTypeLabel(item.title, item.mediaType)} · 正在打开` : fileTypeLabel(item.title, item.mediaType)}
               size={fileSizeLabel(item.byteLength)} current={reading}
               onOpen={canRead ? () => onOpenMaterial(item.materialId) : undefined}
-              actions={<button type="button" className="workspace-resource-row-action" disabled={busy}
+              actions={<button type="button" className="workspace-resource-row-action" disabled={pending}
                 aria-label={`下载 ${item.title}`} title={`下载 ${item.title}`}
                 onClick={() => onDownload(item)}><Icon name="download-minimalistic" size={16} /></button>} />
           })}</WorkspaceResourceList>}
