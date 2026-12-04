@@ -59,7 +59,7 @@ export function PromptAddTrigger({ view, allowFiles = true, disabled, listId, on
  * 从输入框顶端长出来的命令面板：「添加」在上、「技能」在下，用分组标题和一条 hairline
  * 与输入区分开。高度由外层覆盖层实测，关闭时内容保留到收起动画结束。
  */
-export function PromptAddPanel({ view, open, skills, plugins, skillStatus, onSkill, onFiles, focusSkills,
+export function PromptAddPanel({ view, open, skills, plugins, skillStatus, onSkill, onFiles, focusSkills, focusFirst,
   listId: suppliedId, activeSkillId, onActiveSkill, isSlash, restoreFocus, rootRef }: {
   view: PanelView
   open: boolean
@@ -69,6 +69,8 @@ export function PromptAddPanel({ view, open, skills, plugins, skillStatus, onSki
   onSkill: (id: string) => void
   onFiles: () => void
   focusSkills?: boolean
+  /** 从加号/技能按钮打开时为真；输入 `@` 或 `/` 唤起时焦点留在正文。 */
+  focusFirst?: boolean
   listId?: string
   activeSkillId?: string
   onActiveSkill?: (id: string) => void
@@ -92,17 +94,21 @@ export function PromptAddPanel({ view, open, skills, plugins, skillStatus, onSki
     document.getElementById(`${listId}-${active}`)?.scrollIntoView?.({ block: 'nearest' })
   }, [open, view, active, listId])
 
-  // 加号 / @ 打开时默认落在第一项，并把焦点送进去；斜杠唤起时焦点留在正文，方向键由输入框接管。
+  // 加号打开时默认落在第一项，并把焦点送进去；斜杠唤起时焦点留在正文，方向键由输入框接管。
+  // 输入 `@` 唤起时同样留在正文：面板只是提示，用户还要接着把问题写完。
   // 面板刚挂载时行还是 0 高度，focus 不一定派发 focus 事件，所以高亮状态单独设一次。
   // 「添加」在上后第一项是附件，用 FILE_ITEM 哨兵让高亮和焦点指向同一行；allowFiles=false 时回落到首个技能。
   useEffect(() => {
     if (!open) return
-    if (!(view === 'add' || view === 'skills' && focusSkills)) return
+    if (!(focusFirst || view === 'skills' && focusSkills)) return
     const first = scroller.current?.querySelector<HTMLButtonElement>('.prompt-panel-item:not(:disabled)')
     if (!first) { if (view === 'add') setLocalActive(''); return }
     setLocalActive(first.dataset.kind === 'file' ? FILE_ITEM : first.dataset.skill ?? '')
     first.focus({ preventScroll: true })
-  }, [open, view, focusSkills, firstEnabledId])
+  }, [open, view, focusFirst, focusSkills, firstEnabledId])
+
+  /** 面板已经接管焦点时才跟着鼠标走；正文还在输入时，悬停只换高亮底色。 */
+  const ownsFocus = () => !!scroller.current && scroller.current.contains(document.activeElement)
 
   const skillRow = (skill: PromptAdditionsProps['skills'][number], plugin = false) => <button key={skill.id} id={`${listId}-${skill.id}`} type="button"
     className="prompt-panel-item" data-kind="skill" data-active={active === skill.id} data-skill={skill.id}
@@ -113,7 +119,7 @@ export function PromptAddPanel({ view, open, skills, plugins, skillStatus, onSki
     onFocus={() => highlight(skill.id)} onPointerEnter={event => {
       if (skill.disabled) return
       highlight(skill.id)
-      if (open && view === 'add') event.currentTarget.focus({ preventScroll: true })
+      if (open && view === 'add' && ownsFocus()) event.currentTarget.focus({ preventScroll: true })
     }}
     onClick={() => { onSkill(skill.id); restoreFocus() }}>
     <span className="prompt-panel-icon"><Icon name={plugin ? 'emoji-puzzle-piece' : 'skill'} size={18} /></span>
@@ -136,7 +142,7 @@ export function PromptAddPanel({ view, open, skills, plugins, skillStatus, onSki
               aria-label="附件" aria-describedby={`${listId}-files-desc`}
               onFocus={highlightFile} onPointerEnter={event => {
                 highlightFile()
-                if (open && view === 'add') event.currentTarget.focus({ preventScroll: true })
+                if (open && view === 'add' && ownsFocus()) event.currentTarget.focus({ preventScroll: true })
               }}
               onClick={() => onFiles()}>
               <span className="prompt-panel-icon"><Icon name="paperclip" size={18} /></span>

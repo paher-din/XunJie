@@ -75,6 +75,8 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   /** 面板内容在收起动画结束前继续挂载；open 只控制覆盖层的滑出/滑回。 */
   const [panelView, setPanelView] = useState<Exclude<PromptAdditionsProps['view'], null> | null>(null)
   const [panelExpanded, setPanelExpanded] = useState(false)
+  /** 只有从加号/技能按钮打开时才把焦点交给面板；输入 `@` 或 `/` 唤起时正文继续接收输入。 */
+  const [panelFocus, setPanelFocus] = useState(false)
   const panelMounted = useRef(false)
   const slotRef = useRef<HTMLDivElement>(null)
   const additionsView = additions?.view ?? null
@@ -199,6 +201,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
       return
     }
     setPanelExpanded(false)
+    setPanelFocus(false)
     if (!panelMounted.current) return
     const timer = window.setTimeout(() => {
       panelMounted.current = false
@@ -642,7 +645,8 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
       {panelView && additions && (
         <div ref={slotRef} className="prompt-panel-slot" data-open={panelExpanded}>
           <PromptAddPanel rootRef={panelRef} view={panelView} open={panelExpanded}
-            skills={additions.skills} plugins={additions.plugins} skillStatus={additions.skillStatus} focusSkills={additions.focusSkills}
+            skills={additions.skills} plugins={additions.plugins} skillStatus={additions.skillStatus}
+            focusFirst={panelFocus} focusSkills={additions.focusSkills}
             listId={additions.listId} activeSkillId={additions.activeSkillId} onActiveSkill={additions.onActiveSkill}
             isSlash={additions.isSlash} onSkill={additions.onSkill}
             onFiles={() => {
@@ -754,7 +758,12 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
       <div className="prompt-toolbar">
         {additions ? <PromptAddTrigger view={additions.view} allowFiles={additions.allowFiles} disabled={additions.disabled}
           listId={additions.listId} triggerRef={triggerRef}
-          onClick={() => additions.onView(!additions.allowFiles ? additions.view ? null : 'skills' : additions.view ? null : 'add')} /> : showAttachments && <button
+          onClick={() => {
+            const next = additions.view ? null : additions.allowFiles ? 'add' : 'skills'
+            // 从按钮打开才把焦点送进面板；主机因正文输入 `@` / `/` 换视图时不抢焦点。
+            setPanelFocus(!!next)
+            additions.onView(next)
+          }} /> : showAttachments && <button
           type="button"
           className="prompt-attach"
           aria-label="添加附件"

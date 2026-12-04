@@ -176,6 +176,43 @@ it('文件引用与技能共用行内 token：带文件类型图标、占位一�
   expect(node.querySelector('.prompt-inline-token')).toBeNull()
 })
 
+it('输入 @ 唤起添加面板时正文保留焦点，@ 之后可以继续打字', () => {
+  props.value = ''; props.autoFocus = true
+  props.additions = { view: null, allowFiles: true, skills: [{ id: 'teach', label: 'teach', description: '教学技能' }],
+    onView: vi.fn(), onSkill: vi.fn() }
+  render()
+  const field = node.querySelector('textarea')!
+  expect(document.activeElement).toBe(field)
+  props.value = '@'; props.additions = { ...props.additions, view: 'add' }; render()
+  expect(node.querySelector('.prompt-panel')).not.toBeNull()
+  expect(document.activeElement).toBe(field)
+})
+
+it('输入 @ 唤起面板后，鼠标划过选项也不抢正文焦点', () => {
+  props.value = '@abc'; props.autoFocus = true
+  props.additions = { view: 'add', allowFiles: true, skills: [{ id: 'teach', label: 'teach', description: '教学技能' }],
+    onView: vi.fn(), onSkill: vi.fn() }
+  render()
+  const field = node.querySelector('textarea')!
+  expect(document.activeElement).toBe(field)
+  const row = node.querySelector('.prompt-panel-item[data-skill="teach"]')!
+  act(() => row.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })))
+  expect(document.activeElement).toBe(field)
+})
+
+it('点击加号打开添加面板时焦点落在第一项', () => {
+  const onView = vi.fn((view: 'add' | 'skills' | null) => {
+    props.additions = { ...props.additions!, view }
+    render()
+  })
+  props.additions = { view: null, allowFiles: true, skills: [{ id: 'teach', label: 'teach', description: '教学技能' }],
+    onView, onSkill: vi.fn() }
+  render()
+  act(() => button('添加').click())
+  expect(onView).toHaveBeenCalledWith('add')
+  expect(document.activeElement).toBe(button('附件'))
+})
+
 it('添加面板的附件入口标记为引用，并回到正文让用户接着描述文件', () => {
   props.additions = { view: 'add', allowFiles: true, skills: [], onView: vi.fn(), onSkill: vi.fn() }
   render()
