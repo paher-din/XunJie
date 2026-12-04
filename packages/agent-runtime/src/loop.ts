@@ -49,20 +49,10 @@ export async function runTurn(deps: LoopDependencies, turnId: string): Promise<v
   const { store } = deps;
   deps.armTurn(turnId, (await store.budgetOf(turnId)).budget.deadline);
   try {
-    const sessionId = await turnSession(store, turnId);
-    const session = await store.session(sessionId);
-    const execute = async () => {
-      try {
-        await ensureTurnRuntime(store, { scenario: { id: deps.scenario.id, version: deps.scenario.version },
-          gateway: deps.gateway }, session.identity, sessionId, turnId);
-      } catch (error) {
-        // A legacy/import-only Turn may legitimately have nothing to generate. Context history
-        // still needs to be assembled; the actual model call fails explicitly with no selection.
-        if (!(error instanceof AgentError) || error.code !== 'model-not-selected') throw error;
-      }
-      await runTurnLoop(deps, turnId);
-    };
+    const execute = () => runTurnLoop(deps, turnId);
     if (deps.traceTurn) {
+      const sessionId = await turnSession(store, turnId);
+      const session = await store.session(sessionId);
       const turn = await store.turn(sessionId, turnId);
       await deps.traceTurn({ turnId, sessionId, identity: session.identity, trigger: turn.trigger,
         scenario: { id: deps.scenario.id, version: deps.scenario.version } }, execute);
@@ -155,8 +145,15 @@ async function runStep(deps: LoopDependencies, turn: AgentTurn, step: AgentStep,
     ...(origin ? { originInput: { inputId: origin.inputId, requestId: origin.input.requestId,
       text: origin.input.text, context: origin.input.context as Facts,
       ...(origin.hostContext ? { hostContext: origin.hostContext } : {}) } } : {}),
-    ...(resumed ? { resumedInput: { inputId: resumed.inputId, context: resumed.input.context, hostContext: resumed.hostContext } } : {}),
+    ...(resumed ? { resumedInput: { inputId: resumed.inputId, text: resumed.input.text, context: resumed.input.context, hostContext: resumed.hostContext } } : {}),
     sessionState: { ...persisted, workspaceInputs: asJson(workspaceInputs) } };
+  if (step.stepNo === 1) {
+    try { await ensureTurnRuntime(store, { scenario, gateway: deps.gateway }, scenarioInput, signal); }
+    catch (error) {
+      // Imported Turns may only need to assemble history. Generation enforces a missing selection.
+      if (!(error instanceof AgentError) || error.code !== 'model-not-selected') throw error;
+    }
+  }
   const { budget, usage, counts } = await store.budgetOf(turn.turnId);
   let plan = await buildContext({ store, gateway: deps.gateway, scenario, taskFacts: deps.taskFacts, budget, spent: usage, signal }, scenarioInput, { inputs, notifications });
   // The tool definition is stable for the whole Turn. Adding or removing it between Steps

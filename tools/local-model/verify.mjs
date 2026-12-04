@@ -345,7 +345,7 @@ try {
   report.diagnostics.provider = { status: provider.status, modelCount: provider.modelCount, elapsedMs: provider.elapsedMs };
   assert.equal(provider.status, 'passed');
   if (args['workspace-routing']) {
-    report.workspaceRouting = await verifyWorkspaceRouting({ registerModel, selectModel, localSource, createActivity, measureDecision,
+    report.workspaceRouting = await verifyWorkspaceRouting({ registerModel, selectModel, readSelection: () => api('models/selection'), localSource, createActivity, measureDecision,
       ask: async (activity, id, question, check) => chromeQuestion(await prepareQuestion(id, question, activity), id, check, 'workspace-routing') });
     for (const sample of cases.decisions) await measureDecision(sample);
     assert(report.workspaceRouting.passed, 'Workspace conversations did not pass automatic local/cloud routing');

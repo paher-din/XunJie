@@ -761,6 +761,7 @@ test('主模型暂时失败再成功：同一 Step 多 Attempt，工具只执行
 test('一个 Turn 的 Step 与工具后继续沿用开始时固定的模型；下一 Turn 才切换', async () => {
   const first = { ...connection, routeId: randomUUID() };
   const second = { ...connection, routeId: randomUUID() };
+  const routed = [];
   let h;
   const switchTool = { ...echoTool(),
     async execute(call) {
@@ -771,7 +772,8 @@ test('一个 Turn 的 Step 与工具后继续沿用开始时固定的模型；�
     { text: '调用工具', toolIntents: [{ callId: 'c1', name: 'echo', arguments: { value: 'one' } }] },
     { text: '同一模型收尾', toolIntents: [] },
     { text: '新 Turn 使用新模型', toolIntents: [] },
-  ], [switchTool]);
+  ], [switchTool], {}, undefined, { ...scenario([switchTool]),
+    async selectTurnModel(input) { routed.push({ turnId: input.turnId, questions: input.inputs.map(entry => entry.text) }); } });
   try {
     h.gateway.setConnection(first);
     const firstReceipt = await h.runtime.submit(h.identity, input(h.session.sessionId, '第一轮'));
@@ -788,6 +790,7 @@ test('一个 Turn 的 Step 与工具后继续沿用开始时固定的模型；�
       JSON.stringify(secondSnapshot.turns));
     assert.deepEqual(h.gateway.segmentConnections.map(item => item.routeId), [first.routeId, second.routeId],
       JSON.stringify(h.gateway.segmentConnections.map(item => item.routeId)));
+    assert.deepEqual(routed, [{ turnId: firstReceipt.turnId, questions: ['第一轮'] }, { turnId: secondReceipt.turnId, questions: ['第二轮'] }]);
   } finally { await h.close(); }
 });
 

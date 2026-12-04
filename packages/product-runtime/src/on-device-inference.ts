@@ -21,11 +21,12 @@ export function createOnDeviceInference(env = process.env) {
   if (!port && !token) return undefined;
   if (!port || !/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535 || !token || !/^[A-Za-z0-9_-]{24,128}$/.test(token))
     throw new Error('Invalid local model service configuration');
+  const baseUrl = `http://127.0.0.1:${port}/v1/xunjie`;
 
   async function call<S extends z.ZodType>(operation: 'status' | 'decide' | 'embed', schema: S, input?: object, signal?: AbortSignal): Promise<z.infer<S>> {
     let response: Response;
     try {
-      response = await fetch(`http://127.0.0.1:${port}/v1/xunjie/${operation}`, {
+      response = await fetch(`${baseUrl}/${operation}`, {
         method: input ? 'POST' : 'GET', redirect: 'error',
         headers: { authorization: `Bearer ${token}`, ...(input ? { 'content-type': 'application/json' } : {}) },
         ...(input ? { body: JSON.stringify(input) } : {}),
@@ -42,8 +43,9 @@ export function createOnDeviceInference(env = process.env) {
   }
 
   return {
+    baseUrl,
     status: () => call('status', onDeviceModelStatusSchema),
-    decide: (input: unknown) => call('decide', decisionSchema, decisionInput.parse(input)),
+    decide: (input: unknown, signal?: AbortSignal) => call('decide', decisionSchema, decisionInput.parse(input), signal),
     embed: (input: unknown, signal?: AbortSignal) => call('embed', embeddingSchema, embeddingInput.parse(input), signal),
   };
 }

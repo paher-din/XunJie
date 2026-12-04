@@ -48,13 +48,14 @@ async function openCloudFixture() {
     close: () => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())) };
 }
 
-export async function verifyWorkspaceRouting({ registerModel, selectModel, localSource, createActivity, measureDecision, ask }) {
+export async function verifyWorkspaceRouting({ registerModel, selectModel, readSelection, localSource, createActivity, measureDecision, ask }) {
   const fixture = await openCloudFixture();
   const turns = [], direct = [];
   try {
     const cloudSource = await registerModel(fixture.connection);
     for (const [selected, source] of [['local', localSource], ['cloud', cloudSource]]) {
       await selectModel(source);
+      const saved = await readSelection();
       const activity = await createActivity(`routing-${selected}`);
       for (const sample of samples) {
         const before = fixture.requests;
@@ -66,13 +67,20 @@ export async function verifyWorkspaceRouting({ registerModel, selectModel, local
         else if (localCalls) actual = 'local';
         else if (cloudCalls) actual = 'cloud';
         const delivered = row.state === 'completed' && row.visibleAnswerCorrect && row.activityId === activity.activityId;
-        const decided = row.decisionRequests.some(request => request.stop === 'completed');
+        const decided = row.decisionRequests.length === 1 && row.decisionRequests[0].stop === 'completed';
+        const current = await readSelection();
+        const selectionUnchanged = current.selected?.connection.connectionId === source.connectionId && current.version === saved.version;
         turns.push({ id: row.id, sessionId: row.sessionId, turnId: row.turnId, selected, expected: sample.expected, actual, localCalls, cloudCalls,
-          decisionCalls: row.decisionRequests.length, state: row.state, passed: delivered && decided && actual === sample.expected });
+          decisionCalls: row.decisionRequests.length, state: row.state, selectionUnchanged,
+          passed: delivered && decided && selectionUnchanged && localCalls + cloudCalls === 1 && actual === sample.expected });
       }
     }
     // Run controls after the browser turns so a direct /decide call cannot count as automatic routing.
     for (const sample of samples) direct.push(await measureDecision({ id: sample.id, expected: sample.expected, state: sample.question, prompt: 'raw' }));
-    return { turns, direct, passed: turns.every(turn => turn.passed) && direct.every(row => row.predicted === row.expected) };
+    const sessions = ['local', 'cloud'].map(selected => new Set(turns.filter(turn => turn.selected === selected).map(turn => turn.sessionId)));
+    const consecutiveTurns = sessions.every(group => group.size === 1 && !group.has(undefined))
+      && new Set(turns.map(turn => turn.sessionId)).size === 2 && new Set(turns.map(turn => turn.turnId)).size === turns.length;
+    return { turns, direct, consecutiveTurns,
+      passed: consecutiveTurns && turns.every(turn => turn.passed) && direct.every(row => row.predicted === row.expected) };
   } finally { await fixture.close(); }
 }

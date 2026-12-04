@@ -127,6 +127,13 @@ export const modelConnectionSchema = modelConfigurationSchema.safeExtend({ versi
     toolImageStrategy: z.enum(['paired-text-adjacent-user-image', 'native-function-output-image', 'native-tool-result-image', 'not-applicable']), limitations: z.array(z.string()) }).strict().optional() });
 export type ModelConfiguration = z.infer<typeof modelConfigurationSchema>;
 export type ModelConnection = z.infer<typeof modelConnectionSchema>;
+/** The bundled model bridge has a reserved loopback route and two supported model IDs. */
+export function isOnDeviceChatConnection(connection: ModelConfiguration) {
+  return connection.protocol === 'chat-completions' && connection.dialect === 'standard'
+    && connection.parameterMode === 'plain' && connection.reasoningEffort === undefined
+    && /^http:\/\/127\.0\.0\.1:\d+\/v1\/xunjie\/?$/.test(connection.baseUrl)
+    && connection.path === '/chat/completions' && onDeviceModelIdSchema.safeParse(connection.modelId).success;
+}
 export function modelAllowsImages(connection: Pick<ModelConnection, 'imageInput' | 'capabilities'>): boolean {
   return connection.imageInput ?? connection.capabilities.images === 'verified';
 }
@@ -198,6 +205,8 @@ export const modelSelectionSourceSchema = z.discriminatedUnion('kind', [
     .refine(value => !!value.owner || !!value.grantId, 'Personal source requires an owner'),
 ]);
 export const selectModelSchema = z.object({ requestId: z.uuid(), expectedVersion: z.number().int().nonnegative(), source: modelSelectionSourceSchema }).strict();
+export type ModelSelection = z.infer<typeof modelSelectionSchema>;
+export type ModelSelectionSource = z.infer<typeof modelSelectionSourceSchema>;
 export const modelGrantInputSchema = z.object({ requestId: z.uuid(), grantId: z.uuid(), connectionId: z.uuid(), owner: z.enum(['self', 'device']) }).strict();
 export const modelGrantSchema = z.object({ grantId: z.uuid(), connectionId: z.uuid(), owner: spaceIdentitySchema,
   recipient: spaceIdentitySchema, version: z.number().int().positive(), active: z.boolean() }).strict();

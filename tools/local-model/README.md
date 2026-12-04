@@ -35,6 +35,8 @@ node tools/local-model/verify-install.mjs --resources dist/product-win32-x64-wep
 
 循阶本机运行时设置相同的 `XJ_ON_DEVICE_MODEL_PORT` 和 `XJ_ON_DEVICE_MODEL_TOKEN` 后，个人空间可调用 `/api/learning/models/on-device/status`、`decide` 和 `embed`。这些接口要求本机命名空间和当前个人身份。分流返回两项概率，嵌入返回 1,024 维归一化向量，调用方决定后续动作。
 
+个人工作区同时有可用的本机 WePM 和已授权的云端连接时，Agent 在每轮首次生成前分类并固定本轮连接。默认选用云端时，该连接处理派云的提问。默认选用本机时，Agent 使用唯一满足本轮能力要求的云端连接。候选不明确或分类服务暂不可用时沿用默认选择。
+
 ## 实测
 
 先用仓库要求的 Node 依次运行 `node scripts/build.mjs product-runtime` 和 `node scripts/build.mjs web:runtime`。用 `node tools/local-model/verify.mjs` 运行验收，参数如下。
@@ -46,6 +48,6 @@ node tools/local-model/verify-install.mjs --resources dist/product-win32-x64-wep
 | `--out` | 逐次数据的 JSON 文件路径。 |
 | `--app` | 跨机验收时可指定同一份源码构建的产品运行时入口。 |
 | `--cold-only` | 单独复测 Chrome 在模型加载期间发送的首问及连接状态。 |
-| `--workspace-routing` | 在独立个人空间分别选用真实本机模型和回环模拟的云端连接，用 Chrome 各发一道回执查读题和一道 FIFO 推演题。`workspaceRouting.turns` 记录每轮实际生成目的地和 `decide` 次数，`direct` 记录随后对同题单独调用分流接口的结果。未触发分流或派发与预期不符时，验收器返回非零。 |
+| `--workspace-routing` | 在独立个人空间分别选用真实本机模型和回环模拟的云端连接，每种默认选择在同一 Chrome 工作区会话连续发一道回执查读题和一道 FIFO 推演题。要求每轮只调用一次 `decide`、只向预期模型生成一次，回复可见，默认模型及选择版本保持原值。`workspaceRouting.turns` 记录逐轮结果，`direct` 记录随后对同题单独分类的结果。 |
 
-验收器为每组创建独立环境，使用桌面 Chrome 打开循阶工作区，在需要时通过 Agent 会话 API 运行合成画像请求。记录服务启动、模型首 token、首个可见正文、总耗时、实测 token 数、停止原因和内存。分流复用原 V2 题目及 0.30 阈值，嵌入复用同活动候选及标注。画像先检查完整 JSON 和来源，再核对协助与待复验信息。正式画像写回、自动派云和工作区自动检索需要业务接线后另测。
+验收器为每组创建独立环境，使用桌面 Chrome 打开循阶工作区，在需要时通过 Agent 会话 API 运行合成画像请求。记录服务启动、模型首 token、首个可见正文、总耗时、实测 token 数、停止原因和内存。分流复用原 V2 题目及 0.30 阈值，嵌入复用同活动候选及标注。画像先检查完整 JSON 和来源，再核对协助与待复验信息。正式画像写回和工作区自动检索需要业务接线后另测。
