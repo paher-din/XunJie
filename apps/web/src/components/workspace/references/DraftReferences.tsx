@@ -22,12 +22,14 @@ function displayReferences(references: readonly QuestionReferenceInput[], worksp
 }
 export interface DraftReferencesProviderProps { workspaceKey: string; draft: ReliableQuestionDraft; actions: ReliableActions; children: ReactNode
   images?: { activityId: string; subject: string; upload(source: AgentImageSource): Promise<ModelMessageImage> }
-  delivery?: ActionInput['delivery']; deliveryReady?: boolean; onCreated?: () => void; skillCatalog?: Omit<DraftSkillsController, 'selected' | 'choose'>; viewActive?: boolean }
+  delivery?: ActionInput['delivery']; deliveryReady?: boolean; onCreated?: () => void; skillCatalog?: Omit<DraftSkillsController, 'selected' | 'choose'>; viewActive?: boolean
+  /** 会话仍在建立：输入可以写，发送暂不可用，但不该显示“尚未接入”的失败提示。 */
+  connecting?: boolean }
 /** Production host consumes the common workspace; availability comes only from registered receivers. */
 export function DraftReferencesProvider(props: DraftReferencesProviderProps) {
   return <DraftReferencesSession key={props.workspaceKey} {...props} />
 }
-function DraftReferencesSession({ workspaceKey, draft, actions, children, delivery, deliveryReady = true, onCreated, skillCatalog, images, viewActive = true }: DraftReferencesProviderProps) {
+function DraftReferencesSession({ workspaceKey, draft, actions, children, delivery, deliveryReady = true, onCreated, skillCatalog, images, viewActive = true, connecting = false }: DraftReferencesProviderProps) {
   const state = useSyncExternalStore(draft.subscribe, draft.snapshot)
   const actionState = useSyncExternalStore(actions.subscribe, actions.snapshot)
   const receiver = actionState.receivers.find(item => item.kind === 'question')
@@ -199,7 +201,7 @@ function DraftReferencesSession({ workspaceKey, draft, actions, children, delive
       draft.selectSkills(skills)
     } } } : {}),
     pending, select, clearSelection, ask, remove, locate, register, submit, busy,
-    notice, sendAvailable: !!receiver && actionState.ready && actionState.active, draftReady: state.ready, readOnly: draft.isReadOnly(),
+    notice, sendAvailable: !!receiver && actionState.ready && actionState.active, connecting, draftReady: state.ready, readOnly: draft.isReadOnly(),
     draftError: state.error, ...(conflict ? { draftConflict: conflict } : {}), draftConflictReady: state.conflictReady,
     resolveDraftConflict: resolveConflict }
   return <ReferencesContext.Provider value={value}>{children}</ReferencesContext.Provider>

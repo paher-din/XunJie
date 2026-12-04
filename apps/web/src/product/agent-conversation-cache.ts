@@ -84,4 +84,6 @@ export class AgentConversationCache {
   }
 }
 
-export const teacherConversationCache = new AgentConversationCache()
+/** 教师课程与工作区对话共用同一套缓存；key 已包含完整 scope，不会串会话。 */
+export const agentConversationCache = new AgentConversationCache()
+export const teacherConversationCache = agentConversationCache

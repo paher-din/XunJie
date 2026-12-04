@@ -14,6 +14,8 @@ import { ProductComposerDock } from './ProductPromptInput'
 import { useClosingQuestion } from './useClosingQuestion'
 import { SessionQuestionBox } from './SessionQuestion'
 import { useConversationScroll } from './conversation-scroll'
+import { ConversationSkeleton } from './ConversationSkeleton'
+import { SkeletonSwap } from '../components/SkeletonGate'
 
 export default function ActivityDiscussion({ activity, spaceKey, namespace, authorized, readOnly, open, ask,
   selection, onModels, requestedMessage, focusQuestionId, onFocusHandled, artifacts, locateTool, openCitation, openArtifact }: {
@@ -50,6 +52,7 @@ export default function ActivityDiscussion({ activity, spaceKey, namespace, auth
   const pendingQuestion = agent?.conversation?.questions.find(question => question.state === 'pending')
   const closingQuestion = useClosingQuestion(pendingQuestion)
   const conversationActive = !!agent?.active
+  const conversationPending = !!agent && !agent?.conversation && !agentSessionError && !artifacts.entries.length
   const conversationScroll = useConversationScroll(open && viewActive)
   const located = useRef<WorkspaceMessageLocation | null>(null)
   const projection = agent?.conversation, fixed = requestedMessage?.source
@@ -87,8 +90,12 @@ export default function ActivityDiscussion({ activity, spaceKey, namespace, auth
     <ChatViewport scrollerRef={conversationScroll.scroller} onScroll={conversationScroll.onScroll} onJump={conversationScroll.onJump} readingHistory={!conversationScroll.atBottom}
       busy={conversationActive} phase={conversationActive ? 'streaming' : undefined} padSuggestions={false} queued={false}>
       {requestedMessage && projection && !earlier && !original && <p role="alert" className="learning-error">这条原消息在当前工作区已不可用。</p>}
-      <ActivityConversation activity={activity} onLocateTool={locateTool} onOpenCitation={openCitation} revealMessageId={original ? original.messageId : undefined}
-        visible={open} artifacts={artifacts} onOpenArtifact={openArtifact} />
+      <SkeletonSwap loading={conversationPending} label="正在准备工作区对话"
+        skeleton={<ConversationSkeleton label="正在准备任务对话" />}
+        onReveal={requestedMessage ? undefined : conversationScroll.backToBottom}>
+        <ActivityConversation activity={activity} onLocateTool={locateTool} onOpenCitation={openCitation} revealMessageId={original ? original.messageId : undefined}
+          visible={open} artifacts={artifacts} onOpenArtifact={openArtifact} />
+      </SkeletonSwap>
       {agentSessionError && <p role="alert" className="learning-error product-discussion-error">
         {agentSessionError}<Button type="button" variant="outline" onClick={retryAgentSession}>重新打开对话</Button>
       </p>}

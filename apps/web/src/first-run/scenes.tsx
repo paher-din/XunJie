@@ -11,6 +11,7 @@ import { ProductHome } from '../product/ProductHome'
 import { ProductShell } from '../components/ProductShell'
 import { HomeNavigationProvider } from '../lib/homeCourseNavigation'
 import { courseChecklist, type CourseInstructionsContent } from '../product/course-content'
+import { ProductSidePanel } from '../product/ProductSidePanel'
 // 演示场景按需加载教师空间：它的课程 Agent 会带进整条对话栈，不能落在主入口包里。
 const Overview = lazy(() => import('../teacher-space/TeacherSpace').then(module => ({ default: module.Overview })))
 const ReviewPane = lazy(() => import('../teacher-space/TeacherSpace').then(module => ({ default: module.ReviewPane })))
@@ -183,23 +184,20 @@ function CodeEditor() {
 
 const model: PromptModelOption = { id: 'deepseek-flash', name: 'DeepSeek Flash', note: '日常问答', icon: 'chat-round-dots' }
 
-function WorkspaceDetails({ open }: { open: boolean }) {
-  return <aside id="activity-details" className="product-task-details" aria-label="目标与要求"
-    aria-hidden={open ? undefined : true} inert={open ? undefined : true}>
-    <div className="product-task-details-body">
-      <header className="product-task-details-heading">
-        <h2>设计并验证 4 位 ALU</h2>
-        <p className="product-task-details-course">数字逻辑与部件设计</p>
-        <div className="product-task-details-meta">
-          <span className="product-task-details-deadline">
-            <Icon name="clock-circle" size={13} variant="linear" tone="neutral" />
-            截止 12月20日 23:59
-          </span>
-        </div>
-      </header>
-      <CourseInstructions completed={[0, 1]} />
-    </div>
-  </aside>
+function WorkspaceDetails() {
+  return <div className="product-task-details-body">
+    <header className="product-task-details-heading">
+      <h2>设计并验证 4 位 ALU</h2>
+      <p className="product-task-details-course">数字逻辑与部件设计</p>
+      <div className="product-task-details-meta">
+        <span className="product-task-details-deadline">
+          <Icon name="clock-circle" size={13} variant="linear" tone="neutral" />
+          截止 12月20日 23:59
+        </span>
+      </div>
+    </header>
+    <CourseInstructions completed={[0, 1]} />
+  </div>
 }
 
 function WorkspaceCodePane() {
@@ -228,7 +226,8 @@ function WorkspaceDiscussion() {
     { id: 'alu', name: 'alu_4bit.v', size: 4280, kind: 'code' },
     { id: 'notes', name: '实验记录.md', size: 6180, kind: 'document' },
   ])
-  return <aside className="product-discussion" aria-label="问题与引用" data-open="true">
+  return <ProductSidePanel side="right" mode="pinned" pinned open id="activity-discussion" label="问题与引用" className="product-discussion"
+    onPin={() => {}} onPeek={() => {}} onPeekClose={() => {}} onPeekCancel={() => {}} onPeekDismiss={() => {}}>
     <div className="chat-viewport">
       <div className="chat-wrap">
         <div className="session-conversation">
@@ -250,7 +249,7 @@ function WorkspaceDiscussion() {
           sendLabel="发送消息" />
       </div>
     </div>
-  </aside>
+  </ProductSidePanel>
 }
 
 function StudentWorkspace({ modal = false }: { modal?: boolean }) {
@@ -285,9 +284,11 @@ function StudentWorkspace({ modal = false }: { modal?: boolean }) {
       </div>
     </header>
     <div className="ws-body">
-      <div className="product-task-details-shell" data-open={detailsOpen ? 'true' : 'false'}>
-        <WorkspaceDetails open={detailsOpen} />
-      </div>
+      <ProductSidePanel side="left" mode={detailsOpen ? 'pinned' : 'closed'} pinned={detailsOpen} open={detailsOpen}
+        id="activity-details" label="目标与要求" onPin={() => setDetailsOpen(value => !value)}
+        onPeek={() => setDetailsOpen(true)} onPeekClose={() => {}} onPeekCancel={() => {}} onPeekDismiss={() => {}}>
+        <WorkspaceDetails />
+      </ProductSidePanel>
       <WorkspaceCodePane />
       <WorkspaceDiscussion />
     </div>

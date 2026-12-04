@@ -24,12 +24,15 @@ type SessionProps = {
   progressiveHistory?: boolean
   revealMessageId?: string
   pendingMessages?: ReactNode
+  /** 先用缓存/线索打开时，会话路径尚未校准，不把暂态失败当成可见错误。 */
+  showError?: boolean
   /** 该请求的发送接力还在进行：目标消息先隐藏，交给固定层落位。 */
   sendFlightInputId?: string
 }
 
-export function SessionConversation({ controller, readOnly = false, onOpenWorkspace, onWorkspaceCreated, renderTool, renderReplyTools, onOpenCitation, onHistoryReady, pendingMessages, sendFlightInputId, progressiveHistory = true, revealMessageId }: SessionProps) {
+export function SessionConversation({ controller, readOnly = false, onOpenWorkspace, onWorkspaceCreated, renderTool, renderReplyTools, onOpenCitation, onHistoryReady, pendingMessages, sendFlightInputId, progressiveHistory = true, revealMessageId, showError = true }: SessionProps) {
   const { conversation, busy, error } = controller
+  const visibleError = showError ? error : ''
   const cardsSeen = useRef(new Set<string>())
   const actions = useRef({ controller, onOpenCitation, onOpenWorkspace })
   useLayoutEffect(() => { actions.current = { controller, onOpenCitation, onOpenWorkspace } })
@@ -44,7 +47,7 @@ export function SessionConversation({ controller, readOnly = false, onOpenWorksp
     if (created.length) { for (const item of created) cardsSeen.current.add(item.toolCallId); onWorkspaceCreated?.() }
   }, [conversation?.workspaces, onWorkspaceCreated])
   if (!conversation) return <section aria-label="与 Agent 的对话" className="session-conversation">{pendingMessages}
-    {error ? <p role="alert">{error}<Button variant="outline" onClick={() => void controller.refresh()}>重新读取</Button></p>
+    {visibleError ? <p role="alert">{visibleError}<Button variant="outline" onClick={() => void controller.refresh()}>重新读取</Button></p>
       : !pendingMessages && <p role="status" aria-label="正在读取对话" />}</section>
   return <section aria-label="与 Agent 的对话" className={'session-conversation' + (progressiveHistory && (conversation.earlierRoles !== undefined || conversation.messages.length > RECENT_MESSAGES) ? ' progressive-history' : '')}>
     <SessionMessages key={conversation.sessionId} conversation={conversation} client={controller.client} sessionId={controller.sessionId}
@@ -52,7 +55,7 @@ export function SessionConversation({ controller, readOnly = false, onOpenWorksp
       sendFlightInputId={sendFlightInputId}
       renderTool={renderTool} renderReplyTools={renderReplyTools} onOpenCitation={onOpenCitation ? openCitation : undefined} revealMessageId={revealMessageId} />
     {pendingMessages}
-    {error && <p role="alert" className="learning-error">{error} <button type="button" onClick={() => void (readOnly ? controller.refresh() : controller.replay())}>{readOnly ? '重新读取' : '核对并重试'}</button></p>}
+    {visibleError && <p role="alert" className="learning-error">{visibleError} <button type="button" onClick={() => void (readOnly ? controller.refresh() : controller.replay())}>{readOnly ? '重新读取' : '核对并重试'}</button></p>}
   </section>
 }
 

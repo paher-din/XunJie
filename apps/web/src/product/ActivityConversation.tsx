@@ -75,7 +75,7 @@ export function ActivityConversation(props: { activity: LearningActivity; visibl
     && !workspace.isReadOnly() && props.activity.status === 'open'
   return <div>
     {empty && <AgentEmptyState title="围绕当前作业提问" description="可以问课程要求、学习资料或你的作品。" />}
-    {agent ? <SessionConversation controller={agent} revealMessageId={props.revealMessageId} readOnly={workspace.isReadOnly() || props.activity.status !== 'open'} renderTool={tool => {
+    {agent ? <SessionConversation controller={agent} revealMessageId={props.revealMessageId} showError={!!agentSession} readOnly={workspace.isReadOnly() || props.activity.status !== 'open'} renderTool={tool => {
       if (presentation.generatingPage(tool.name)) return toolFailed(tool)
         ? <p role="alert" className="learning-error">这次页面未能完成，原内容和输入仍保留。{toolDetail(tool)}</p> : null
       const record = presentation.records.get(tool.toolCallId)
@@ -87,7 +87,7 @@ export function ActivityConversation(props: { activity: LearningActivity; visibl
     {presentation.previews.map(preview => <ArtifactPreview key={preview.key} preview={preview} />)}
     {props.artifacts?.entries.map(entry => <ArtifactCard key={entry.artifact.artifactId} entry={entry} controller={props.artifacts!}
       onOpen={props.onOpenArtifact ? () => props.onOpenArtifact!(entry.artifact.artifactId) : undefined} />)}
-    {details?.scope === scope && details.error && <p role="alert" className="learning-error">{details.error} <button type="button" onClick={() => void readEvents()}>重新读取</button></p>}
+    {!!agentSession && details?.scope === scope && details.error && <p role="alert" className="learning-error">{details.error} <button type="button" onClick={() => void readEvents()}>重新读取</button></p>}
     {props.artifacts?.error && <p role="alert" className="learning-error">{props.artifacts.error}</p>}
   </div>
 }

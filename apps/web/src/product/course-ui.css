@@ -336,7 +336,8 @@
   z-index: 3;
   width: 12px;
 }
-.product-workspace.discussion-open .product-task-details-trigger { display: none; }
+/* 右侧对话沿用同一只触发条，只是贴在右缘。 */
+.product-task-details-trigger[data-side='right'] { left: auto; right: 0; }
 .product-task-details {
   --font-serif: 'LXGW WenKai', 'Kaiti SC', 'STKaiti', serif;
   box-sizing: border-box;
@@ -371,6 +372,14 @@
   transition:
     transform var(--details-out) cubic-bezier(0.4, 0, 0.2, 1),
     visibility 0s linear var(--details-out);
+}
+/* 右侧面板从右缘滑出，其余宽度、圆角、阴影与左侧共用。 */
+.product-task-details-shell[data-side='right'] .product-task-details {
+  left: auto;
+  right: var(--details-gutter);
+}
+.product-task-details-shell[data-side='right'][data-mode='closed'] .product-task-details {
+  transform: translate3d(calc(100% + var(--details-gutter) * 2), 0, 0);
 }
 .product-task-details-pin {
   position: absolute;

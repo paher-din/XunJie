@@ -21,6 +21,8 @@ import { NativeSessionController } from '../tool-execution/session-controller'
 import { SessionRequests } from '../tool-execution/session-requests'
 import { AgentSessionsClient, createSessionActionReceiver } from './agent-sessions'
 import { useAgentSession, sessionError } from './useAgentSession'
+import { agentConversationCache } from './agent-conversation-cache'
+import { readWorkspaceSessionHint, rememberWorkspaceSession } from './workspace-session-cache'
 import { sessionSkillStateSchema } from '@xunjie/contracts/agent-skills'
 import type { AgentSession } from '@xunjie/contracts/agent-sessions'
 import { useAgentInteraction } from './AgentInteraction'
@@ -38,12 +40,20 @@ export function ActivityReferences({ activity, spaceKey, namespace, authorized, 
   const [agentSession, setAgentSession] = useState<AgentSession>()
   const skills = useSkillCatalog(activity.identity, spaceKey, namespace, agentSession?.sessionId, !!agentSession, readCache)
   const [agentSessionError, setAgentSessionError] = useState(''), [attempt, setAttempt] = useState(0)
-  const agent = useAgentSession(agentClient, agentSession?.sessionId, authorized && !readOnly, viewActive)
+  // 刷新/返回时先用上次的 sessionId 读对话缓存，再等 workspace 校准；期间不触发发送或核销。
+  const sessionHint = useMemo(() => readWorkspaceSessionHint(agentClient.scope, activity.activityId),
+    [agentClient.scope, activity.activityId])
+  const agent = useAgentSession(agentClient, agentSession?.sessionId ?? sessionHint?.sessionId,
+    authorized && !readOnly && !!agentSession, viewActive, undefined, agentConversationCache)
   useEffect(() => {
     let active = true
     setAgentSession(undefined); setAgentSessionError('')
     if (authorized) void (readOnly ? agentClient.list().then(items => items.find(item => item.workspace?.activityId === activity.activityId))
-      : agentClient.workspace(activity.activityId, activity.target)).then(value => { if (active) setAgentSession(value) }).catch(cause => { if (active) setAgentSessionError(sessionError(cause)) })
+      : agentClient.workspace(activity.activityId, activity.target)).then(value => {
+        if (!active) return
+        setAgentSession(value)
+        if (value) rememberWorkspaceSession(agentClient.scope, activity.activityId, value)
+      }).catch(cause => { if (active) setAgentSessionError(sessionError(cause)) })
     return () => { active = false }
   }, [agentClient, authorized, readOnly, attempt])
   const inputInteraction = useAgentInteraction(activity.identity, spaceKey, namespace, authorized && !readOnly)
@@ -129,6 +139,7 @@ export function ActivityReferences({ activity, spaceKey, namespace, authorized, 
   }, [draft, workspace, actions, execution, authorized])
   return <ActivitySessionContext.Provider value={{ workspace, draft, actions, execution, sessions, interactions, inputInteraction, agent, agentSession, agentSessionError, retryAgentSession: () => setAttempt(value => value + 1), readCache, viewActive }}>
     <DraftReferencesProvider workspaceKey={scope} draft={draft} actions={actions} delivery={inputInteraction.delivery}
+      connecting={authorized && !readOnly && !agentSession && !agentSessionError}
       images={authorized && !readOnly ? { activityId: activity.activityId, subject: agentClient.scope,
         upload: source => uploadAgentImage(agentClient.scope, { kind: 'workspace', activityId: activity.activityId }, source,
           body => learningRequest(activity, spaceKey, namespace, 'models/images', body)) } : undefined}

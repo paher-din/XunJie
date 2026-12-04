@@ -8,6 +8,7 @@ import { submissionReference, referenceKey, snapshotReference, type ReferenceSel
   type ReferenceSubmission, type WorkspaceReference } from './model'
 import './references.css'
 import { composerView, rememberComposerCaret, rememberComposerView, beginComposerComposition, endComposerComposition } from './composer-view'
+import { useDelayedFlag } from '../../../lib/useDelayedFlag'
 
 export interface ReferencesController {
   viewActive?: boolean
@@ -34,6 +35,8 @@ export interface ReferencesController {
   notice: string
   /** False when the real business receiver is not connected yet; drafts still persist. */
   sendAvailable: boolean
+  /** 会话仍在建立，与“尚未接入”的失败态分开，避免加载中误报。 */
+  connecting?: boolean
   draftReady: boolean
   readOnly?: boolean
   draftError: string
@@ -266,12 +269,14 @@ export function WorkspaceReferenceComposer({ closeFocusRef, sendBlocked = false,
   blockedHint?: string; blockedLabel?: string; submitLabel?: string; modelPicker?: ReactNode; supportsImages?: boolean
   renderInput?: (props: ComposerInputProps) => ReactNode
 } = {}) {
-  const { open, setOpen, question, setQuestion, submit, busy, notice, sendAvailable, draftReady, draftError,
+  const { open, setOpen, question, setQuestion, submit, busy, notice, sendAvailable, connecting, draftReady, draftError,
     draftConflict, draftConflictReady, resolveDraftConflict, readOnly, skills, workspaceKey, viewActive = true,
     addImages, addingImages, references } = useWorkspaceReferences()
   const needsImageModel = !supportsImages && references.some(ref => ref.source?.kind === 'image')
   const textOnlySelection = !supportsImages && references.some(ref => ref.source?.kind === 'pdf' && ref.kind === 'semantic' && !!ref.range.target?.region)
   const canSend = sendAvailable && !sendBlocked && !addingImages && !needsImageModel && !busy
+  // 会话刚建立到接收器注册之间可能有一两帧；<300ms 不把“尚未接入”当成失败态闪出来。
+  const unavailable = useDelayedFlag(!sendAvailable && !connecting && !readOnly, 300, 0)
   const input = useRef<HTMLTextAreaElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const composing = useRef(false)
@@ -326,12 +331,12 @@ export function WorkspaceReferenceComposer({ closeFocusRef, sendBlocked = false,
     },
   }
   const sendLabel = sendBlocked ? blockedLabel ?? '等待当前回答' : sendAvailable
-    ? busy ? '发送中…' : submitLabel ?? '发送问题' : '发送问题（尚未接入）'
+    ? busy ? '发送中…' : submitLabel ?? '发送问题' : connecting || !unavailable ? '发送问题' : '发送问题（尚未接入）'
   const sendHint = addingImages ? '正在添加图片…' : needsImageModel ? IMAGE_MODEL_HINT
     : sendBlocked ? blockedHint ?? '当前回答结束后再发送；问题会先保存在草稿中。'
     : readOnly ? '还原校验环境中的问题与引用只读，接管后可继续编辑。'
       : textOnlySelection ? '选区图需要支持图片输入的模型。当前可发送引用文字。'
-        : sendAvailable ? '' : '真实 Agent 尚未接入；问题与引用会自动保存在原工作区，暂不能发送。'
+        : sendAvailable || connecting || !unavailable ? '' : '真实 Agent 尚未接入；问题与引用会自动保存在原工作区，暂不能发送。'
   return <section className={renderInput ? 'wr-inline-composer' : 'wr-composer'} aria-label="Agent 问题草稿" data-reference-ui onFocusCapture={event => {
     if (event.target !== input.current) rememberComposerView(workspaceKey, { focused: false })
   }}>

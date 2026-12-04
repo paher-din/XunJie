@@ -18,6 +18,9 @@ import { useActivitySession } from './ActivitySession'
 import { SelectionToolbar, useWorkspaceReferences } from '../components/workspace/references'
 import { ActivityWorkspace, type ActivityWorkspaceHandle } from './ActivityWorkspace'
 import { WorkspaceStatus } from './WorkspaceStatus'
+import { ProductSidePanel, rememberSidePanelMode, storedSidePanelMode } from './ProductSidePanel'
+import { ConversationSkeleton } from './ConversationSkeleton'
+import { DelayedSkeleton } from '../components/SkeletonGate'
 import type { ComponentResultLocation } from './RuntimeTool'
 import { learningRequest, workspaceScope } from './learningTransport'
 import type { ModelSelectionController } from './ModelSelection'
@@ -43,6 +46,7 @@ const DETAILS_HINT_DELAY = 450
 const DETAILS_HINT_READ = 900
 /** 目标面板落定后的停靠状态按任务记住；临时滑出不算最终状态。 */
 const DETAILS_MODE_KEY = 'xj.workspace-details-mode.v1:'
+const DISCUSSION_MODE_KEY = 'xj.workspace-discussion-mode.v1:'
 const PEEK_CLOSE_DELAY = 220
 
 function detailsHintSeen() {
@@ -50,15 +54,6 @@ function detailsHintSeen() {
 }
 function rememberDetailsHint() {
   try { localStorage.setItem(DETAILS_HINT_KEY, 'seen') } catch { /* 隐私模式可能拒绝写入；此时提示会再次出现。 */ }
-}
-function storedDetailsMode(taskKey: string): 'pinned' | 'closed' | null {
-  try {
-    const value = localStorage.getItem(DETAILS_MODE_KEY + taskKey)
-    return value === 'pinned' || value === 'closed' ? value : null
-  } catch { return null }
-}
-function rememberDetailsMode(taskKey: string, mode: 'pinned' | 'closed') {
-  try { localStorage.setItem(DETAILS_MODE_KEY + taskKey, mode) } catch { /* 隐私模式可能拒绝写入；本次会话仍按当前状态。 */ }
 }
 function defaultDetailsMode(): 'pinned' | 'closed' {
   return window.matchMedia('(width <= 760px)').matches ? 'closed' : 'pinned'
@@ -123,7 +118,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     ? `component:${requestedBinding}` as const : undefined
   const [tool, setTool] = useState<ToolKey>(experimentTool ?? 'design')
   const taskKey = namespace + ':' + activity.activityId
-  const [detailsPinned, setDetailsPinned] = useState(() => (storedDetailsMode(taskKey) ?? defaultDetailsMode()) === 'pinned')
+  const [detailsPinned, setDetailsPinned] = useState(() => (storedSidePanelMode(DETAILS_MODE_KEY + taskKey) ?? defaultDetailsMode()) === 'pinned')
   const [detailsPeeking, setDetailsPeeking] = useState(false)
   const detailsMode = detailsPinned ? 'pinned' : detailsPeeking ? 'peek' : 'closed'
   const detailsOpen = detailsMode !== 'closed'
@@ -136,19 +131,19 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   const pinDetails = () => {
     setDetailsPinned(true)
     setDetailsPeeking(false)
-    rememberDetailsMode(taskKey, 'pinned')
+    rememberSidePanelMode(DETAILS_MODE_KEY + taskKey, 'pinned')
   }
   const closeDetails = () => {
     setDetailsPinned(false)
     setDetailsPeeking(false)
-    rememberDetailsMode(taskKey, 'closed')
+    rememberSidePanelMode(DETAILS_MODE_KEY + taskKey, 'closed')
   }
   const togglePin = () => {
     if (!detailsPinned) { pinDetails(); return }
     // 取消固定后先留在滑出态，指针离开再收回，避免按钮下方整块面板瞬间消失。
     setDetailsPinned(false)
     setDetailsPeeking(true)
-    rememberDetailsMode(taskKey, 'closed')
+    rememberSidePanelMode(DETAILS_MODE_KEY + taskKey, 'closed')
   }
   const openPeek = () => {
     if (detailsPinned) return
@@ -165,7 +160,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   }
   useEffect(() => () => { if (peekTimer.current !== null) window.clearTimeout(peekTimer.current) }, [])
   useEffect(() => {
-    setDetailsPinned((storedDetailsMode(taskKey) ?? defaultDetailsMode()) === 'pinned')
+    setDetailsPinned((storedSidePanelMode(DETAILS_MODE_KEY + taskKey) ?? defaultDetailsMode()) === 'pinned')
     setDetailsPeeking(false)
   }, [taskKey])
   const [detailsHintNear, setDetailsHintNear] = useState(false)
@@ -195,13 +190,78 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   }, [detailsOpen])
   const [tabsSlot, setTabsSlot] = useState<HTMLDivElement | null>(null)
   const references = useWorkspaceReferences()
+  const referencesRef = useRef(references)
+  referencesRef.current = references
+  const [discussionPinned, setDiscussionPinned] = useState(() => storedSidePanelMode(DISCUSSION_MODE_KEY + taskKey) === 'pinned')
+  const discussionMode = references.open ? (discussionPinned ? 'pinned' : 'peek') : 'closed'
+  const discussionOpen = discussionMode !== 'closed'
+  const discussionTimer = useRef<number | null>(null)
+  const cancelDiscussionPeekClose = useCallback(() => {
+    if (discussionTimer.current === null) return
+    window.clearTimeout(discussionTimer.current)
+    discussionTimer.current = null
+  }, [])
+  const pinDiscussion = useCallback(() => {
+    cancelDiscussionPeekClose()
+    setDiscussionPinned(true)
+    referencesRef.current.setOpen(true)
+    rememberSidePanelMode(DISCUSSION_MODE_KEY + taskKey, 'pinned')
+  }, [cancelDiscussionPeekClose, taskKey])
+  const closeDiscussion = useCallback(() => {
+    cancelDiscussionPeekClose()
+    setDiscussionPinned(false)
+    referencesRef.current.setOpen(false)
+    rememberSidePanelMode(DISCUSSION_MODE_KEY + taskKey, 'closed')
+  }, [cancelDiscussionPeekClose, taskKey])
+  /** 让位给资料或目标面板时的临时关闭；不覆盖用户对这张卡的固定偏好。 */
+  const dismissDiscussion = useCallback(() => {
+    cancelDiscussionPeekClose()
+    setDiscussionPinned(false)
+    referencesRef.current.setOpen(false)
+  }, [cancelDiscussionPeekClose])
+  const toggleDiscussionPin = useCallback(() => {
+    if (!discussionPinned) { pinDiscussion(); return }
+    // 取消固定后先留在滑出态，指针离开再收回，和左侧面板一致。
+    setDiscussionPinned(false)
+    rememberSidePanelMode(DISCUSSION_MODE_KEY + taskKey, 'closed')
+  }, [discussionPinned, pinDiscussion, taskKey])
+  const openDiscussionPeek = useCallback(() => {
+    if (discussionPinned) return
+    cancelDiscussionPeekClose()
+    referencesRef.current.setOpen(true)
+  }, [cancelDiscussionPeekClose, discussionPinned])
+  const scheduleDiscussionPeekClose = useCallback(() => {
+    if (discussionPinned) return
+    cancelDiscussionPeekClose()
+    discussionTimer.current = window.setTimeout(() => {
+      discussionTimer.current = null
+      referencesRef.current.setOpen(false)
+    }, PEEK_CLOSE_DELAY)
+  }, [cancelDiscussionPeekClose, discussionPinned])
+  const closeDiscussionPeek = useCallback(() => {
+    if (discussionPinned) return
+    referencesRef.current.setOpen(false)
+  }, [discussionPinned])
+  useEffect(() => () => { if (discussionTimer.current !== null) window.clearTimeout(discussionTimer.current) }, [])
+  useEffect(() => {
+    const pinned = storedSidePanelMode(DISCUSSION_MODE_KEY + taskKey) === 'pinned'
+    setDiscussionPinned(pinned)
+    if (pinned) referencesRef.current.setOpen(true)
+    else if (!requestedMessage && referencesRef.current.open) referencesRef.current.setOpen(false)
+  }, [taskKey])
+  // 窄屏只留一张固定卡：对话固定时目标卡让位，并把标题按钮同步成收起态。
+  useEffect(() => {
+    if (discussionMode !== 'pinned' || !window.matchMedia('(width < 1024px)').matches) return
+    setDetailsPeeking(false)
+    setDetailsPinned(false)
+  }, [discussionMode])
   const openedMessage = useRef<WorkspaceMessageLocation | undefined>(undefined)
   useEffect(() => {
-    if (requestedMessage && openedMessage.current !== requestedMessage) references.setOpen(true)
+    if (requestedMessage && openedMessage.current !== requestedMessage) referencesRef.current.setOpen(true)
     openedMessage.current = requestedMessage
-  }, [requestedMessage, references.setOpen])
+  }, [requestedMessage])
   const [discussionVisited, setDiscussionVisited] = useState(false)
-  useEffect(() => { if (references.open) setDiscussionVisited(true) }, [references.open])
+  useEffect(() => { if (discussionOpen) setDiscussionVisited(true) }, [discussionOpen])
   const ask = useRef<HTMLButtonElement>(null)
   const { workspace, draft, actions, execution, sessions, agent } = useActivitySession()
   const executionState = useSyncExternalStore(execution.subscribe, execution.snapshot)
@@ -240,9 +300,9 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   }, [namespace, activity.activityId, resourceTitle])
   const showResource = useCallback(() => {
     if (window.matchMedia('(width < 1024px)').matches) { setDetailsPinned(false); setDetailsPeeking(false) }
-    if (window.matchMedia('(width <= 760px)').matches) references.setOpen(false)
+    if (window.matchMedia('(width <= 760px)').matches) dismissDiscussion()
     setTool(PDF_TOOL)
-  }, [references.setOpen])
+  }, [dismissDiscussion])
   const revealPdf = useCallback(async (origin: PdfOrigin) => {
     await workspace.leave()
     if (origin === 'course') {
@@ -270,7 +330,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     setDetailsPeeking(false)
     setCoursePdfOpen(false)
     setResourceSection('course'); showResource()
-    if (window.matchMedia('(width < 1024px)').matches) references.setOpen(false)
+    if (window.matchMedia('(width < 1024px)').matches) dismissDiscussion()
   }
   const courseMaterials = useCourseMaterials({ activity, spaceKey, namespace, authorized, reveal: revealCourse })
   const openCourseMaterial = (materialId: string) => {
@@ -401,7 +461,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     if (fixed?.kind === 'course-field') {
       if (fixed.releaseId !== activity.course?.releaseId) return { ok: false, reason: '材料版本已变化，固定副本仍保留。' }
       pinDetails()
-      if (window.matchMedia('(width < 1024px)').matches) references.setOpen(false)
+      if (window.matchMedia('(width < 1024px)').matches) dismissDiscussion()
       return focusLocation(root.current, '[data-course-requirements]')
     }
     return { ok: false, reason: '原来源当前无法定位，固定依据和结果仍保留。' }
@@ -583,9 +643,9 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   }, [titleRef, title, titleTruncated])
 
   const detailsLabel = course ? '目标与要求' : '学习目标'
-  const detailsCovered = () => references.open && window.matchMedia('(width < 1024px)').matches
+  const detailsCovered = () => discussionOpen && window.matchMedia('(width < 1024px)').matches
   const openDetails = () => {
-    if (detailsCovered()) references.setOpen(false)
+    if (detailsCovered()) dismissDiscussion()
     pinDetails()
   }
   const toggleDetails = () => {
@@ -599,7 +659,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     {project.project ? <PersonalProjectPlan project={project.project} /> : details}
     {project.error && <p role="alert">项目清单暂时无法读取。<button type="button" onClick={() => void project.retry()}>重试</button></p>}
   </>
-  return <div ref={root} className={'ws ws-organized product-workspace' + (references.open ? ' discussion-open' : '')}>
+  return <div ref={root} className={'ws ws-organized product-workspace' + (discussionOpen ? ' discussion-open' : '') + (discussionMode === 'pinned' ? ' discussion-pinned' : '')}>
     <header className="ws-topbar ui-tabs">
       <div className="ui-tabs-leading">
         <button type="button" className="ui-tabs-back" aria-label="返回活动列表" onClick={onBack}>
@@ -634,9 +694,10 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
           <ActivitySubmission activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized}
             workspace={workspace} execution={execution} artifacts={artifacts.entries} beforeFreeze={() => waitForComposerComposition(scope)}
             isComposing={() => [...artifacts.guards.values()].some(guard => guard.composing)} />
-          <button ref={ask} type="button" className="ws-btn ghost ws-topbar-ask" aria-label={references.open ? '问题与引用' : '打开对话'}
-            aria-expanded={references.open} title="向 Agent 提问" onPointerEnter={() => { void loadDiscussion().catch(() => {}) }}
-            onFocus={() => { void loadDiscussion().catch(() => {}) }} onClick={() => references.setOpen(!references.open)}><IconText name="chat-round-dots">提问</IconText></button>
+          <button ref={ask} type="button" className="ws-btn ghost ws-topbar-ask" aria-label={discussionPinned ? '收起对话' : discussionOpen ? '固定对话' : '打开对话'}
+            aria-expanded={discussionOpen} aria-controls="activity-discussion" data-open={discussionOpen ? 'true' : undefined}
+            title={discussionPinned ? '收起对话' : discussionOpen ? '固定对话' : '向 Agent 提问'} onPointerEnter={() => { void loadDiscussion().catch(() => {}) }}
+            onFocus={() => { void loadDiscussion().catch(() => {}) }} onClick={() => { if (discussionOpen && discussionPinned) closeDiscussion(); else pinDiscussion() }}><IconText name="chat-round-dots">提问</IconText></button>
           {latestExperimentReference && onAskHome && <button type="button" className="ws-btn ghost"
             onClick={() => void onAskHome(latestExperimentReference)}><IconText name="chat-round-dots">到主页追问</IconText></button>}
         </div>
@@ -644,34 +705,18 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     </header>
     {readOnly && <div role="status" className="product-workspace-notice">这是还原校验副本，作品与学习对话只读，不会启动 Agent 或实验；请由维护者完成接管后继续。</div>}
     <div className="ws-body">
-      {detailsMode !== 'pinned' && <div className="product-task-details-trigger" aria-hidden="true"
-        onPointerEnter={event => { if (event.pointerType === 'mouse') openPeek() }}
-        onPointerLeave={schedulePeekClose} />}
-      <div className="product-task-details-shell" data-mode={detailsMode}
+      <ProductSidePanel side="left" mode={detailsMode} pinned={detailsPinned} open={detailsOpen}
+        id="activity-details" label={detailsLabel}
+        onPin={togglePin} onPeek={openPeek} onPeekClose={schedulePeekClose} onPeekCancel={cancelPeekClose}
+        onPeekDismiss={() => setDetailsPeeking(false)} onEscape={() => detailsToggle.current?.focus()}
         onPointerEnter={event => {
-          cancelPeekClose()
           if (event.pointerType === 'mouse' && !detailsHintLearned.current) setDetailsHintNear(true)
         }}
-        onPointerLeave={() => { setDetailsHintNear(false); schedulePeekClose() }}
-        onFocusCapture={cancelPeekClose}
-        onBlurCapture={() => { if (detailsPeeking) schedulePeekClose() }}
-        onKeyDown={event => {
-          if (event.key !== 'Escape' || !detailsPeeking) return
-          event.stopPropagation()
-          setDetailsPeeking(false)
-          detailsToggle.current?.focus()
-        }}>
-        <aside id="activity-details" className="product-task-details" aria-label={detailsLabel}
-          aria-hidden={detailsOpen ? undefined : true} inert={detailsOpen ? undefined : true}>
-          <button type="button" className="product-task-details-pin" aria-label={detailsPinned ? '取消固定面板' : '固定面板'}
-            aria-pressed={detailsPinned} data-tip={detailsPinned ? '取消固定' : '固定面板'} onClick={togglePin}>
-            <Icon name="pin" size={16} variant="linear" />
-          </button>
-          <div className="product-task-details-body">
-            {detailsContent}
-          </div>
-        </aside>
-      </div>
+        onPointerLeave={() => setDetailsHintNear(false)}>
+        <div className="product-task-details-body">
+          {detailsContent}
+        </div>
+      </ProductSidePanel>
       {layoutReady && <CenterToolArea ref={center} taskId={namespace + ':' + activity.activityId} tools={tools} toolBodies={toolBodies}
         {...(experimentTool ? { initialTool: experimentTool } : {})}
         genCards={artifacts.entries.flatMap(entry => entry.revision ? [{ cardId: entry.artifact.artifactId, title: entry.artifact.title,
@@ -689,14 +734,19 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
         }).catch(() => toast.error('当前输入尚未保护，请保留页面后继续。')) }} onToast={message => toast(message)} tabsSlot={tabsSlot}
         designBody={<>{(activity.course?.components ?? []).filter(binding => binding.definition.manifest.formatVersion === 3).map(binding => courseTool(binding, true))}
           <ActivityWorkspace activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized} location={workLocation} /></>} />}
-      <aside className="product-discussion" aria-label="问题与引用" inert={!references.open} data-composer-host
-        data-open={references.open ? 'true' : undefined}>
-        {(references.open || discussionVisited) && <Suspense fallback={<p role="status">正在打开对话…</p>}>
+      <ProductSidePanel side="right" mode={discussionMode} pinned={discussionPinned} open={discussionOpen}
+        id="activity-discussion" label="问题与引用" className="product-discussion" composerHost
+        onPin={toggleDiscussionPin} onPeek={openDiscussionPeek} onPeekClose={scheduleDiscussionPeekClose}
+        onPeekCancel={cancelDiscussionPeekClose} onPeekDismiss={closeDiscussionPeek}
+        onEscape={() => ask.current?.focus()}>
+        {(discussionOpen || discussionVisited) && <Suspense fallback={<DelayedSkeleton label="正在准备工作区对话" delay={300}>
+          <div className="product-discussion-skeleton"><ConversationSkeleton label="正在准备任务对话" /></div>
+        </DelayedSkeleton>}>
           <ActivityDiscussion activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized} readOnly={readOnly}
-            open={references.open} ask={ask} selection={selection} onModels={onModels} requestedMessage={requestedMessage} focusQuestionId={focusQuestionId} onFocusHandled={setFocusQuestionId}
+            open={discussionOpen} ask={ask} selection={selection} onModels={onModels} requestedMessage={requestedMessage} focusQuestionId={focusQuestionId} onFocusHandled={setFocusQuestionId}
             artifacts={artifacts} locateTool={locateTool} openCitation={openCitation} openArtifact={openArtifact} />
         </Suspense>}
-      </aside>
+      </ProductSidePanel>
     </div>
     <SelectionToolbar />
     <Dialog.Root open={!!fixedWork} onOpenChange={open => { if (!open) setFixedWork(null) }}>
@@ -710,8 +760,8 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
-    {!references.open && pendingQuestion && <GuidancePresentation item={{ id: pendingQuestion.questionId, content: { kind: 'text', text: waitText }, target: () => ask.current,
-      actions: [{ id: 'respond', label: '回应 Agent', primary: true }] }} onAction={() => { references.setOpen(true); setFocusQuestionId(pendingQuestion.questionId) }} />}
+    {!discussionOpen && pendingQuestion && <GuidancePresentation item={{ id: pendingQuestion.questionId, content: { kind: 'text', text: waitText }, target: () => ask.current,
+      actions: [{ id: 'respond', label: '回应 Agent', primary: true }] }} onAction={() => { pinDiscussion(); setFocusQuestionId(pendingQuestion.questionId) }} />}
 
 
   </div>
