@@ -54,7 +54,6 @@ export function CourseTile({ id, title, summary, tone, onOpen, onOpenIntent, act
 
 export interface TaskCardOrigin {
   panel: DOMRect
-  title: DOMRect
   trigger: HTMLButtonElement
   /** The click came from the keyboard; the dialog should fade rather than fly. */
   keyboard: boolean
@@ -71,16 +70,14 @@ export interface LearningTaskCardProps {
 export function LearningTaskCard({ title, goal, badge, children, footer, action, onOpen, accessibleLabel, activityId,
   opensDialog, disabled, menu, onPrefetch }: LearningTaskCardProps) {
   const cardRef = useRef<HTMLButtonElement>(null)
-  const titleRef = useRef<HTMLHeadingElement>(null)
   const open = (keyboard: boolean) => {
     const trigger = cardRef.current
-    const heading = titleRef.current
-    onOpen(trigger && heading ? { panel: trigger.getBoundingClientRect(), title: heading.getBoundingClientRect(), trigger, keyboard } : undefined)
+    onOpen(trigger ? { panel: trigger.getBoundingClientRect(), trigger, keyboard } : undefined)
   }
   const card = <button ref={cardRef} type="button" aria-label={accessibleLabel} aria-haspopup={opensDialog ? 'dialog' : undefined}
     disabled={disabled} data-activity-id={activityId} className={`task-card${children ? '' : ' task-card-without-progress'}`}
     onClick={event => open(event.detail === 0)} onFocus={onPrefetch} onPointerEnter={onPrefetch}>
-    {badge && <div>{badge}</div>}<h3 ref={titleRef}>{title}</h3>{goal && <p>{goal}</p>}{children}
+    {badge && <div>{badge}</div>}<h3>{title}</h3>{goal && <p>{goal}</p>}{children}
     <div className="card-foot"><span>{footer}</span><span className="action"><IconText name="arrow-right" position="end">{action}</IconText></span></div>
   </button>
   return menu ? <div className="task-card-shell">{card}<div className="task-card-menu">{menu}</div></div> : card
