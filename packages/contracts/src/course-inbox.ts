@@ -1,7 +1,9 @@
 import { z } from 'zod';
+import { submissionFeedbackSchema } from './school-deliveries.js';
 
-/** One row in the inbox feed. A release notice and a submission notice share the shape; only the role sees one kind. */
-export const inboxNoticeKindSchema = z.enum(['new', 'updated', 'submitted']);
+export const INBOX_NOTICE_LIMIT = 300;
+/** Students receive releases and feedback. Teachers receive submissions. */
+export const inboxNoticeKindSchema = z.enum(['new', 'updated', 'submitted', 'feedback']);
 export const inboxNoticeSchema = z.object({
   noticeId: z.uuid(),
   kind: inboxNoticeKindSchema,
@@ -11,6 +13,7 @@ export const inboxNoticeSchema = z.object({
   taskId: z.uuid(),
   releaseId: z.uuid(),
   submissionId: z.uuid().optional(),
+  feedback: submissionFeedbackSchema.optional(),
   studentId: z.uuid().optional(),
   studentName: z.string().min(1).max(200).optional(),
   /** The submission's ordinal for the same student and release. 1 is the first delivery. */
@@ -53,7 +56,7 @@ export type InboxContact = z.infer<typeof inboxContactSchema>;
 
 export const courseInboxSchema = z.object({
   role: z.enum(['student', 'teacher']),
-  notices: z.array(inboxNoticeSchema).max(300),
+  notices: z.array(inboxNoticeSchema).max(INBOX_NOTICE_LIMIT),
   threads: z.array(inboxThreadSchema).max(500),
 }).strict();
 export type CourseInbox = z.infer<typeof courseInboxSchema>;
@@ -78,7 +81,7 @@ export type InboxSendResult = z.infer<typeof inboxSendResultSchema>;
  * (course, other person, me), so a client cannot pick the wrong one.
  */
 export const inboxCommandSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('readNotices'), noticeIds: z.array(z.uuid()).min(1).max(200) }).strict(),
+  z.object({ action: z.literal('readNotices'), noticeIds: z.array(z.uuid()).min(1).max(INBOX_NOTICE_LIMIT) }).strict(),
   z.object({ action: z.literal('openThread'), threadId: z.uuid() }).strict(),
   z.object({ action: z.literal('send'), requestId: z.uuid(), courseId: z.uuid(), personId: z.uuid(),
     body: z.string().trim().min(1).max(4000) }).strict(),

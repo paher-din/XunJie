@@ -72,7 +72,8 @@ export function useCourseInbox({ identity, spaceKey, namespace, enabled, teacher
       const first = notices[0]!
       const title = notices.length === 1
         ? teacher ? `「${first.studentName ?? '学生'}」提交了${first.attempt && first.attempt > 1 ? '新版本' : '作业'}`
-          : `「${first.title}」${first.kind === 'updated' ? '已更新' : '已发布'}`
+          : first.kind === 'feedback' ? `「${first.title}」收到教师反馈`
+            : `「${first.title}」${first.kind === 'updated' ? '已更新' : '已发布'}`
         : teacher ? `收到 ${notices.length} 份新提交` : `收到 ${notices.length} 条课程通知`
       toastIds.current.add(toast.info(title, { action: { label: '查看收件箱', onClick: onShow } }))
     }
@@ -114,7 +115,11 @@ export function useCourseInbox({ identity, spaceKey, namespace, enabled, teacher
   async function markNoticesRead(noticeIds: string[]) {
     if (!noticeIds.length) return
     try {
-      publish(courseInboxSchema.parse(await request('course-inbox', { action: 'readNotices', noticeIds })))
+      const inbox = courseInboxSchema.parse(await request('course-inbox', { action: 'readNotices', noticeIds }))
+      if (applies()) {
+        readRevision.current++
+        publish(inbox)
+      }
     } catch {
       // A read mark that fails is retried with the next poll; it must not replace the list with an error.
       throw new Error('未能保存已读状态，请重试。')

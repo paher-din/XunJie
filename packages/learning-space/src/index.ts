@@ -5,7 +5,7 @@ export * from './courses/index.js';
 export { createDownloadedCourses } from './courses/downloaded.js';
 export * from './learning-data/index.js';
 export { studyCopyMigration, createStudyCopies, validateStudyCopies } from './learning-data/study-copies.js';
-export { schoolDeliveryMigration, createSchoolDeliveries, validateSchoolDeliveries } from './learning-data/school-deliveries.js';
+export { schoolDeliveryMigration, submissionFeedbackMigration, createSchoolDeliveries, validateSchoolDeliveries } from './learning-data/school-deliveries.js';
 export { createExecutionOwner, executionOwnerMigrations, validateExecutionOwner } from './learning-data/execution-owner.js';
 export { collectLearningSources, validateLearningSources, learningSourceOwner } from './learning-data/source-closure.js';
 export { createNativeChannel, nativeChannelNodeSchema, nativeChannelMigration, nativeChannelTargetMigration, nativeChannelObservationMigration, validateNativeChannel } from './learning-data/native-channel.js';

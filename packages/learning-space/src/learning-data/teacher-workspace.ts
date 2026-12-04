@@ -1884,7 +1884,7 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
     await authorizeCourse(identity, courseId);
     const input: TeacherDesignCommand = teacherDesignCommandSchema.parse(value);
     if (input.action === 'roster' || input.action === 'submissionReceipts' || input.action === 'courseReview'
-      || input.action === 'reviewSubmissions' || input.action === 'reviewAttachment')
+      || input.action === 'reviewSubmissions' || input.action === 'reviewAttachment' || input.action === 'sendFeedback')
       return deps.delegate(identity, courseId, input);
     if (input.action === 'release') {
       const release = await readCachedRelease(identity, courseId, input.releaseId);

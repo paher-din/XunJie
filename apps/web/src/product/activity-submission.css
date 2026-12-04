@@ -31,6 +31,10 @@
 .activity-submission-records { list-style: none; padding: 0; margin: 0; }
 .activity-submission-records li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 8px; border-bottom: 1px solid var(--line); font-size: 13px; }
 .activity-submission-records time { display: block; }
+.activity-submission-records li { flex-wrap: wrap; }
+.activity-submission-feedback { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
+.activity-submission-feedback h4 { margin: 0; font-size: inherit; }
+.activity-submission-feedback p { margin: 4px 0 0; }
 .activity-submission-preview { display: block; width: 100%; height: 280px; border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; background: var(--canvas); }
 .activity-submission-state { margin: 12px 0 0; font-size: 13px; }
 .activity-submission-state dt { color: var(--ink-soft); font-weight: 500; }

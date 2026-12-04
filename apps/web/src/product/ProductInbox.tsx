@@ -24,6 +24,7 @@ function noticeLine(notice: InboxNotice, role: 'student' | 'teacher') {
   if (role === 'teacher')
     return [notice.studentName ?? '学生', notice.courseName, notice.attempt && notice.attempt > 1 ? `第 ${notice.attempt} 次提交` : '首次提交']
       .filter(Boolean).join(' · ')
+  if (notice.kind === 'feedback') return [notice.courseName, '教师反馈'].join(' · ')
   return [notice.courseName, notice.kind === 'updated' ? '任务已更新' : '新任务发布'].join(' · ')
 }
 
@@ -140,6 +141,11 @@ export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts,
           {selectedNotice.late && <span className="inbox-flag">逾期提交</span>}</p>
         {selectedNotice.studentName && <p className="inbox-body">学生 <strong>{selectedNotice.studentName}</strong> 提交了「{selectedNotice.title}」。
           {selectedNotice.attempt && selectedNotice.attempt > 1 ? `这是第 ${selectedNotice.attempt} 次提交。` : ''}</p>}
+        {selectedNotice.feedback && <section aria-label="教师反馈">
+          {selectedNotice.feedback.revisionRequested ? <strong>请修订后再提交</strong>
+            : selectedNotice.feedback.state === 'done' && <strong>已完成审阅</strong>}
+          <p className="inbox-body preserve-lines">{selectedNotice.feedback.text}</p>
+        </section>}
         <div className="inbox-actions">
           <Button onClick={() => onOpenNotice(selectedNotice)}>{role === 'teacher' ? '去批阅' : '打开任务'}</Button>
           {!selectedNotice.read && <Button variant="outline" onClick={() => void markRead(selectedNotice)}>标为已读</Button>}

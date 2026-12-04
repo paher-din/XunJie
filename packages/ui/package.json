@@ -11,6 +11,7 @@
     ".": "./src/index.ts",
     "./foundation": "./src/foundation/index.ts",
     "./foundation/confirmation": "./src/foundation/ConfirmationDialog.tsx",
+    "./foundation/confirmation.css": "./src/foundation/confirmation-dialog.css",
     "./foundation/select-field": "./src/foundation/SelectField.tsx",
     "./feedback": "./src/feedback/index.tsx",
     "./theme": "./src/foundation/theme.ts",

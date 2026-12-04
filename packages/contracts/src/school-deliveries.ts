@@ -50,7 +50,16 @@ export const schoolSubmissionReceiptSchema = z.object({
 export type SchoolSubmissionReceipt = z.infer<typeof schoolSubmissionReceiptSchema>;
 export const schoolSubmissionSchema = schoolSubmissionReceiptSchema.extend(submissionFields);
 export type SchoolSubmission = z.infer<typeof schoolSubmissionSchema>;
-export const schoolSubmissionListSchema = z.object({ submissions: z.array(schoolSubmissionReceiptSchema) }).strict();
+export const submissionFeedbackFields = {
+  text: z.string().trim().min(1).max(8000), state: z.enum(['feedback', 'done']), revisionRequested: z.boolean(),
+};
+export const submissionFeedbackSchema = z.strictObject({ ...submissionFeedbackFields,
+  revision: z.number().int().positive(), reviewedAt: z.iso.datetime(),
+});
+export type SubmissionFeedback = z.infer<typeof submissionFeedbackSchema>;
+const submissionRecordSchema = schoolSubmissionReceiptSchema.extend({ feedback: submissionFeedbackSchema.optional() });
+export type SubmissionRecord = z.infer<typeof submissionRecordSchema>;
+export const schoolSubmissionListSchema = z.object({ submissions: z.array(submissionRecordSchema) }).strict();
 export type SchoolSubmissionList = z.infer<typeof schoolSubmissionListSchema>;
 /** Teacher review needs the fixed originals; this read-only shape is never accepted as a submission. */
 export const schoolSubmissionReviewSchema = schoolSubmissionReceiptSchema.extend({
@@ -74,5 +83,6 @@ export const teacherReviewFileSchema = z.object({
 export const teacherReviewListSchema = z.object({ submissions: z.array(z.object({
   submissionId: z.uuid(), taskId: z.uuid(), studentId: z.uuid(), studentName: z.string(),
   releaseId: z.uuid(), late: z.boolean(), submittedAt: z.iso.datetime(), attachments: z.array(teacherReviewAttachmentSchema),
+  feedback: submissionFeedbackSchema.optional(),
 }).strict()) }).strict();
 export type TeacherReviewList = z.infer<typeof teacherReviewListSchema>;
