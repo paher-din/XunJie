@@ -55,7 +55,7 @@ export async function loadCommand(skills, identity, sessionId, ref, extra = {}) 
 }
 
 // Exercise the production library HTTP boundary, including forwarding through that same public HTTP API.
-export async function learningHttp(t, { identity, data = {}, spaces, skills, target = {} }) {
+export async function learningHttp(t, { identity, data = {}, spaces, skills, target = {}, connections = [] }) {
   let current = identity, entry;
   const calls = [], server = createServer((req, res) => { void entry(req, res); });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -65,7 +65,7 @@ export async function learningHttp(t, { identity, data = {}, spaces, skills, tar
   entry = createLearningEntry({ environment: { environmentId: identity.environmentId, profile: 'local', clientNamespace: 'test', services: [{ endpoint }] },
     target, spaces: { bindMember: async () => {}, ...spaces, personal: async () => current }, learning: data, administratorToken: 'unused',
     ...(skills ? { skills: async () => skills } : {}),
-    client: { async forward(_connection, route, body, expected, search = '') {
+    client: { async list() { return connections }, async forward(_connection, route, body, expected, search = '') {
       calls.push(route);
       const response = await fetch(endpoint + '/api/learning/' + route + (search ? '?' + String(search).replace(/^\?/, '') : ''), {
         headers: { ...headers, ...(expected ? { 'x-xj-expected-subject': expected } : {}) },

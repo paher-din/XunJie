@@ -13,8 +13,8 @@ export interface EmptyStateProps {
   /** 线稿宽度（px）。页面级默认 190；双栏页面用 140。 */
   artWidth?: number
   icon?: ReactNode
-  /** danger 只用于读取失败，不用于空结果。 */
-  tone?: 'neutral' | 'danger'
+  /** danger 只用于行内失败；alert 是页面级失败，图形取安静的两色警示，不铺危险色。 */
+  tone?: 'neutral' | 'danger' | 'alert'
   title: ReactNode
   description?: ReactNode
   actions?: ReactNode
@@ -30,6 +30,7 @@ export function EmptyState({
 }: EmptyStateProps) {
   const classes = ['xj-empty', `xj-empty--${scale}`]
   if (tone === 'danger') classes.push('is-danger')
+  if (tone === 'alert') classes.push('is-alert')
   if (className) classes.push(className)
   const Title = TITLE_TAG[headingLevel ?? (scale === 'page' ? 2 : scale === 'card' ? 3 : 4)]
 

@@ -32,16 +32,21 @@ const mount = async (activityId?: string) => act(async () => {
 })
 
 it('allows retrying a failed catalog read and restores the skills', async () => {
-  let failed = false
+  let failed = false, release!: () => void
   vi.stubGlobal('fetch', vi.fn(async () => {
     if (!failed) { failed = true; throw new TypeError('network unavailable') }
-    return response({ skills: [skill], selections: [] })
+    return new Promise<Response>(resolve => { release = () => resolve(response({ skills: [skill], selections: [] })) })
   }))
   await mount()
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain('暂时无法加载技能')
-  await click('刷新列表')
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('技能列表没有加载出来')
+  await click('重试')
+  expect(host.querySelector('.personal-skills-failure')).not.toBeNull()
+  expect(host.querySelector('.settings-skeleton-skill')).toBeNull()
+  expect(button('重试').disabled).toBe(true)
+  expect(button('重试').getAttribute('aria-busy')).toBe('true')
+  await act(async () => { release(); await settle() })
   expect(host.textContent).toContain(skill.name)
-  expect(Array.from(host.querySelectorAll('button')).some(item => item.textContent === '刷新列表')).toBe(false)
+  expect(Array.from(host.querySelectorAll('button')).some(item => item.textContent === '重试')).toBe(false)
 })
 
 it.each(activityScopes)('uses the switch as a global enable control without range configuration (activity=%s)', async activityId => {

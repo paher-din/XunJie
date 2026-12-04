@@ -25,7 +25,7 @@ test('skill packages accept extension frontmatter and preserve original bytes th
   assert.notEqual(changed.digest, parsed.digest, 'Extension fields remain part of the original fixed package');
 });
 const storageFixture = ownerStorage;
-const settingsServer = (t, skills, identity) => learningHttp(t, { identity, skills });
+const settingsServer = (t, skills, identity, connections = []) => learningHttp(t, { identity, skills, connections });
 
 test('skill format failures reach the settings client with a specific reason', async t => {
   const api = await settingsServer(t, { async import(_identity, input) { return parseTeachingSkillPackage(input); } }, identity());
@@ -48,7 +48,8 @@ test('settings document and removal cross library HTTP with ownership, tombstone
   const sessions = sessionDirectory(f.storage, authorize, activity), session = await openSession(sessions, owner);
   const library = createSkills(f.storage, { authorize, assertWritable() {}, activity, session: sessions.read,
     personalOwners: async who => [owner, samePerson, linkedSchool].some(item => ownerKey(item) === ownerKey(who)) ? [owner, linkedSchool] : [who] });
-  const api = await settingsServer(t, library, owner);
+  const connectionId = randomUUID();
+  const api = await settingsServer(t, library, owner, [{ key: 'school:' + connectionId, identity: linkedSchool }]);
   const ok = async (route, input) => { const result = await api.raw(route, input); assert.equal(result.status, 200, JSON.stringify(result)); return result.body; };
   const original = packageInput();
   original.files[0].content = original.files[0].content.replace('\n---\n', '\nwhen_to_use: student question\ndispatch_intent: explain\n---\n');
@@ -70,9 +71,11 @@ test('settings document and removal cross library HTTP with ownership, tombstone
   assert.deepEqual(await ok('skills/document', ref), document, 'The same person may read across spaces');
   api.as(linkedSchool);
   assert.deepEqual(await ok('skills/document', ref), document, 'A trusted device association keeps the same personal library');
-  const schoolHeaders = { 'x-xj-space': 'school:' + randomUUID() };
+  const schoolHeaders = { 'x-xj-space': 'school:' + connectionId,
+    'x-xj-expected-subject': [linkedSchool.environmentId, linkedSchool.spaceId, linkedSchool.principalId].join('.') };
   assert.deepEqual(await api.raw('skills/document', ref, schoolHeaders), { status: 200, body: document },
-    'School forwarding maps document reads to the remote operation without an activity');
+    'A connected school space reads the device library locally');
+  assert.equal(api.calls.includes('skills/document'), false, 'Skill routes never enter the school protocol');
   await ok('skills/disable', { requestId: randomUUID(), skillId: ref.skillId, disabled: true });
   assert.deepEqual(await ok('skills/document', ref), document, 'Disabled packages remain readable');
   await ok('skills/disable', { requestId: randomUUID(), skillId: ref.skillId, disabled: false });
@@ -109,8 +112,8 @@ test('settings document and removal cross library HTTP with ownership, tombstone
     { status: 200, body: { skillId: again.skillId } }, 'School forwarding maps removal to the same personal owner');
   api.as(owner);
   assert.deepEqual((await ok('skills')).skills, [], 'Removal through an associated identity affects the same device library');
-  assert.ok(api.calls.includes('skills/document'));
-  assert.ok(api.calls.includes('skills/remove'));
+  assert.equal(api.calls.includes('skills/document'), false, 'Skill reads stay on the device');
+  assert.equal(api.calls.includes('skills/remove'), false, 'Skill writes stay on the device');
 });
 
 test('reimporting identical skill files across associated spaces returns the current disabled entry', { timeout: 60000 }, async t => {

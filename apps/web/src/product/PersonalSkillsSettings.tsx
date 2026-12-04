@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type InputHTMLAttributes } from 're
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { teachingSkillDisableSchema, teachingSkillCatalogEntrySchema, teachingSkillDocumentSchema, teachingSkillRemoveSchema, teachingSkillImportSchema, teachingSkillLimits } from '@xunjie/contracts/agent-skills'
 import { Section, SettingsActionMenu, SettingsStatus, SkillListItem, SkillDocumentDialog, SkillImportFeedback } from '@xunjie/ui/settings'
-import { EmptyState } from '@xunjie/ui/empty'
+import { EmptyState, FailureArt } from '@xunjie/ui/empty'
 import { ConfirmationDialog } from '@xunjie/ui/foundation'
 import { Icon } from '@xunjie/ui/icons'
 import { toast, useToastFeedback } from '@xunjie/ui/feedback'
@@ -316,12 +316,16 @@ function SkillsSettingsBody({ identity, spaceKey, namespace, readOnly = false, a
   return <Section title="技能">
     <div ref={rootElement} className="personal-skills" aria-busy={catalog.loading || busy || undefined}>
       {readOnly && <SettingsStatus tone="neutral" title="当前学习空间为只读" />}
-      {catalog.loading && !catalog.data && <DelayedSkeleton label="正在读取技能"><SettingsSkeleton variant="skills" label="正在读取技能" showTitle={false} /></DelayedSkeleton>}
-      {catalog.error && !catalog.data && <SettingsStatus tone="error" title="技能暂时无法读取"
-        description={catalog.error}
-        action={<button className="outline" type="button" disabled={catalog.loading}
+      {catalog.loading && !catalog.data && !catalog.error && <DelayedSkeleton label="正在读取技能"><SettingsSkeleton variant="skills" label="正在读取技能" showTitle={false} /></DelayedSkeleton>}
+      {catalog.error && !catalog.data && <EmptyState tone="alert" role="alert" headingLevel={4} className="personal-skills-failure xj-empty-in"
+        icon={<FailureArt size={48} />}
+        title="技能列表没有加载出来"
+        description="读取技能时出错了；已导入的技能都还在，重试会再读一次。"
+        actions={<button className="outline xj-empty-retry" type="button" disabled={catalog.loading}
           aria-busy={catalog.loading || undefined} onClick={() => { setNeedsReload(false); void catalog.reload() }}>
-          {catalog.loading ? '正在刷新…' : '刷新列表'}
+          <Icon name="restart" variant="linear" tone="neutral" size={16} data-motion={catalog.loading ? 'essential' : undefined}
+            className={catalog.loading ? 'xj-empty-retry-spin' : undefined} />
+          重试
         </button>} />}
       {catalog.data && (catalog.error || needsReload) && <SettingsStatus tone="error" title="技能列表可能不是最新"
         description={catalog.error || undefined}

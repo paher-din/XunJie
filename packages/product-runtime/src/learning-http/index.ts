@@ -353,6 +353,34 @@ export function createLearningEntry(options: {
         sendLearning(response, 200, result);
         return true;
       }
+      // The personal skill library lives on this device, including in a connected school's space;
+      // the school protocol has no skill routes, so forwarding one can only end in `incompatible`.
+      if (route === 'skills' || route.startsWith('skills/')) {
+        const identity = boundTeacher ?? (typeof remote === 'string' && remote.startsWith('school:')
+          ? (await options.client?.list())?.find(item => item.key === remote)?.identity : await current(request));
+        if (!identity) throw new StorageError('forbidden');
+        if (request.headers['x-xj-expected-subject'] && request.headers['x-xj-expected-subject'] !==
+          [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
+        const skills = await options.skills?.(identity);
+        if (!skills) throw new StorageError('unavailable');
+        if (route === 'skills' && method === 'GET') result = await skills.list(identity);
+        else if (route === 'skills/github-package' && method === 'POST') {
+          const { url, latest } = z.object({ url: z.string().trim().min(1).max(2000), latest: z.boolean().default(false) }).strict().parse(await readLearningBody(request));
+          result = await fetchGithubSkill(url, { latest });
+        }
+        else if (route === 'skills/import' && method === 'POST') result = await skills.import(identity, teachingSkillImportSchema.parse(await readLearningBody(request, teachingSkillTransportBytes)));
+        else if (route === 'skills/select' && method === 'POST') {
+          const input = teachingSkillSelectSchema.parse(await readLearningBody(request));
+          if (input.range.kind === 'session') throw new StorageError('invalid');
+          result = await skills.select(identity, { ...input, range: input.range });
+        }
+        else if (route === 'skills/disable' && method === 'POST') result = await skills.disable(identity, teachingSkillDisableSchema.parse(await readLearningBody(request)));
+        else if (route === 'skills/document' && method === 'POST') result = await skills.document(identity, teachingSkillReferenceSchema.parse(await readLearningBody(request)));
+        else if (route === 'skills/remove' && method === 'POST') result = await skills.remove(identity, teachingSkillRemoveSchema.parse(await readLearningBody(request)));
+        else throw new StorageError('missing');
+        sendLearning(response, 200, result);
+        return true;
+      }
       if (route === 'teacher-task-design' && method === 'POST' && teacher) {
         if (!options.teacherDesign || readOnly) throw new StorageError('unavailable');
         const input = z.object({ courseId: z.uuid(), command: z.unknown() }).strict().parse(await readLearningBody(request, 12 * 1024 * 1024));
@@ -488,16 +516,12 @@ export function createLearningEntry(options: {
       if (!boundTeacher && typeof remote === 'string' && remote.startsWith('school:') && options.client) {
         const expected = request.headers['x-xj-expected-subject'];
         if (expected !== undefined && typeof expected !== 'string') throw new StorageError('forbidden');
-        if (route === 'skills/github-package' && method === 'POST') {
-          await options.client.forward(remote.slice(7), 'skills', undefined, expected);
-          const { url, latest } = z.object({ url: z.string().trim().min(1).max(2000), latest: z.boolean().default(false) }).strict().parse(await readLearningBody(request));
-          result = await fetchGithubSkill(url, { latest });
-        } else result = await options.client.forward(remote.slice(7), route, method === 'POST' ? await readLearningBody(request,
-          route === 'skills/import' || /^agent\/[0-9a-f-]{36}\/skills\/import$/.test(route) ? teachingSkillTransportBytes
+        result = await options.client.forward(remote.slice(7), route, method === 'POST' ? await readLearningBody(request,
+          /^agent\/[0-9a-f-]{36}\/skills\/import$/.test(route) ? teachingSkillTransportBytes
             : route.startsWith('submissions/') ? 32*1024*1024
             : route.startsWith('artifacts/') ? 2000000 : route.startsWith('pdf/') ? 29*1024*1024 : route.startsWith('materials/') ? 3*1024*1024 : route === 'models/images' ? 360000 : /^executions\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/result$/.test(route) ? 32*1024*1024
             : route.startsWith('intents/') || route.startsWith('executions/') ? 16000000
-            : route.startsWith('workspaces/') || route.startsWith('drafts/') || route.startsWith('skills/')
+            : route.startsWith('workspaces/') || route.startsWith('drafts/')
               || /^agent\/[0-9a-f-]{36}\/skills\//.test(route) ? 8000000 : 65536) : undefined, expected, new URL(request.url!, endpoint).search);
       } else if (route === 'client/start' && method === 'POST' && options.client) {
         result = await options.client.start(z.object({ requestId: z.uuid(), schoolEndpoint: z.url() }).strict().parse(await readLearningBody(request)));
@@ -850,27 +874,6 @@ export function createLearningEntry(options: {
         const expected = request.headers['x-xj-expected-subject'];
         if (expected !== undefined && expected !== [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
         result = await routeArtifacts(learning.artifacts, identity, route, method, method === 'POST' ? await readLearningBody(request, 2000000) : undefined);
-      } else if (route === 'skills' || route.startsWith('skills/')) {
-        const identity = boundTeacher ?? await current(request);
-        if (request.headers['x-xj-expected-subject'] && request.headers['x-xj-expected-subject'] !==
-          [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
-        const skills = await options.skills?.(identity);
-        if (!skills) throw new StorageError('unavailable');
-        if (route === 'skills' && method === 'GET') result = await skills.list(identity);
-        else if (route === 'skills/github-package' && method === 'POST') {
-          const { url, latest } = z.object({ url: z.string().trim().min(1).max(2000), latest: z.boolean().default(false) }).strict().parse(await readLearningBody(request));
-          result = await fetchGithubSkill(url, { latest });
-        }
-        else if (route === 'skills/import' && method === 'POST') result = await skills.import(identity, teachingSkillImportSchema.parse(await readLearningBody(request, teachingSkillTransportBytes)));
-        else if (route === 'skills/select' && method === 'POST') {
-          const input = teachingSkillSelectSchema.parse(await readLearningBody(request));
-          if (input.range.kind === 'session') throw new StorageError('invalid');
-          result = await skills.select(identity, { ...input, range: input.range });
-        }
-        else if (route === 'skills/disable' && method === 'POST') result = await skills.disable(identity, teachingSkillDisableSchema.parse(await readLearningBody(request)));
-        else if (route === 'skills/document' && method === 'POST') result = await skills.document(identity, teachingSkillReferenceSchema.parse(await readLearningBody(request)));
-        else if (route === 'skills/remove' && method === 'POST') result = await skills.remove(identity, teachingSkillRemoveSchema.parse(await readLearningBody(request)));
-        else throw new StorageError('missing');
       } else if (route === 'agent-settings' || route.startsWith('agent-settings/')) {
         const identity = await current(request);
         if (request.headers['x-xj-expected-subject'] && request.headers['x-xj-expected-subject'] !==

@@ -9,7 +9,10 @@ import { teachingSkillLimits } from '@xunjie/contracts/agent-skills';
 
 test('GitHub package reads use the current identity and stay local for paired school spaces', async t => {
   const identity = { environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID(), kind: 'personal', name: '学生' };
+  const schoolIdentity = { ...identity, spaceId: randomUUID(), principalId: randomUUID(), kind: 'school', name: '学校学生' };
   const expected = [identity.environmentId, identity.spaceId, identity.principalId].join('.');
+  const schoolExpected = [schoolIdentity.environmentId, schoolIdentity.spaceId, schoolIdentity.principalId].join('.');
+  const school = `school:${randomUUID()}`;
   const content = '---\nname: example\ndescription: 示例\n---\n正文';
   const bytes = Buffer.from(content), blob = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
   const commit = 'a'.repeat(40), tree = 'b'.repeat(40), calls = [];
@@ -34,8 +37,10 @@ test('GitHub package reads use the current identity and stay local for paired sc
   t.after(() => new Promise(resolve => server.close(resolve)));
   const endpoint = `http://127.0.0.1:${server.address().port}`;
   entry = createLearningEntry({ environment: { environmentId: identity.environmentId, profile: 'local', clientNamespace: 'test', services: [{ endpoint }] },
-    target: {}, spaces: { personal: async () => identity, bindMember: async () => {} }, learning: {}, skills: async actor => { assert.deepEqual(actor, identity); return {}; }, administratorToken: 'unused',
-    client: { forward: async (...args) => { calls.push(args); if (args[3] !== expected) throw new StorageError('forbidden'); return { skills: [] }; } } });
+    target: {}, spaces: { personal: async () => identity, bindMember: async () => {} },
+    skills: async actor => { assert.ok([identity, schoolIdentity].some(item => item.principalId === actor.principalId)); return {}; }, administratorToken: 'unused',
+    client: { list: async () => [{ key: school, identity: schoolIdentity }],
+      forward: async (...args) => { calls.push(args); if (args[3] !== expected) throw new StorageError('forbidden'); return { skills: [] }; } } });
   const post = (space, subject, url, options = {}) => new Promise((resolve, reject) => {
     const req = request(endpoint + '/api/learning/skills/github-package', { method: 'POST', headers: {
       'content-type': 'application/json', 'x-xj-space': space, 'x-xj-namespace': 'test', 'x-xj-expected-subject': subject,
@@ -45,20 +50,21 @@ test('GitHub package reads use the current identity and stay local for paired sc
     });
     req.on('error', reject); req.end(JSON.stringify({ url, ...options }));
   });
-  const url = 'https://github.com/example/skills', school = `school:${randomUUID()}`;
+  const url = 'https://github.com/example/skills';
   const personal = await post('personal', expected, url);
   assert.equal(personal.status, 200);
   assert.deepEqual(personal.body.files, [{ path: 'SKILL.md', encoding: 'utf8', content }]);
   assert.equal(personal.body.packageVersion, commit);
-  const paired = await post(school, expected, url);
+  const paired = await post(school, schoolExpected, url);
   assert.equal(paired.status, 200);
   assert.deepEqual(paired.body, personal.body);
-  assert.equal(calls[0][1], 'skills');
+  assert.equal(calls.length, 0, 'GitHub reads in a school space stay on the device');
   const savedSource = url + '/tree/' + 'c'.repeat(40);
   for (const space of ['personal', school]) {
-    assert.deepEqual(await post(space, expected, savedSource, { latest: true }), personal,
+    const subject = space === school ? schoolExpected : expected;
+    assert.deepEqual(await post(space, subject, savedSource, { latest: true }), personal,
       'Both entry points resolve a saved commit source against the latest default branch');
-    assert.equal((await post(space, expected, savedSource, { latest: 'true' })).status, 400);
+    assert.equal((await post(space, subject, savedSource, { latest: 'true' })).status, 400);
   }
   assert.equal((await post(school, 'wrong-subject', url)).status, 403);
   const invalid = await post('personal', expected, 'https://example.com/not-github');
@@ -67,6 +73,7 @@ test('GitHub package reads use the current identity and stay local for paired sc
 
 test('larger local and GitHub envelopes reach the direct and paired-school library ports', async t => {
   const identity = { environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID(), kind: 'personal', name: '学生' };
+  const schoolIdentity = { ...identity, spaceId: randomUUID(), principalId: randomUUID(), kind: 'school', name: '学校学生' };
   const school = `school:${randomUUID()}`, received = [];
   const input = { requestId: randomUUID(), source: 'larger-package', packageVersion: '1.0', files: [
     { path: 'SKILL.md', encoding: 'utf8', content: '---\nname: larger-package\ndescription: Larger package\n---\n' + 'x'.repeat(300000) },
@@ -86,8 +93,9 @@ test('larger local and GitHub envelopes reach the direct and paired-school libra
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const endpoint = `http://127.0.0.1:${server.address().port}`;
   entry = createLearningEntry({ environment: { environmentId: identity.environmentId, profile: 'local', clientNamespace: 'test', services: [{ endpoint }] },
-    target: {}, spaces: { personal: async () => identity, bindMember: async () => {} }, learning: {}, skills: async actor => { assert.deepEqual(actor, identity); return { import: async (_identity, value) => consume(value) }; }, administratorToken: 'unused',
-    client: { forward: async (_id, _route, value) => consume(value) } });
+    target: {}, spaces: { personal: async () => identity, bindMember: async () => {} }, learning: {},
+    skills: async actor => { assert.ok([identity, schoolIdentity].some(item => item.principalId === actor.principalId)); return { import: async (_identity, value) => consume(value) }; }, administratorToken: 'unused',
+    client: { list: async () => [{ key: school, identity: schoolIdentity }], forward: async (_id, _route, value) => consume(value) } });
   for (const space of ['personal', school]) for (const route of ['skills/import']) {
     const result = await new Promise((resolve, reject) => {
       const req = request(endpoint + '/api/learning/' + route, { method: 'POST', headers: {

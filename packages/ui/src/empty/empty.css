@@ -27,6 +27,27 @@
 
 .xj-empty-tile { display: grid; width: 48px; height: 48px; margin-bottom: 8px; place-items: center; border-radius: 12px; background: var(--chip-bg); color: var(--muted); }
 .xj-empty.is-danger .xj-empty-tile { color: var(--danger); }
+/* 页面级失败不铺底、不用危险红：图形自身是 38% 的体 + 满色的标记。 */
+.xj-empty.is-alert .xj-empty-tile { background: transparent; color: color-mix(in srgb, var(--muted) 55%, var(--art-line)); }
+.xj-failure-art { display: block; }
+
+.xj-empty-retry { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 84px; }
+.xj-empty-retry-spin { animation: xj-empty-retry-spin 900ms linear infinite; transform-origin: center; }
+@keyframes xj-empty-retry-spin { to { transform: rotate(360deg); } }
+
+@keyframes xj-empty-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes xj-empty-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.xj-empty-in { animation: xj-empty-in 350ms var(--ease-s) both; }
+@media (prefers-reduced-motion: reduce) {
+  .xj-empty-in { animation-name: xj-empty-fade; }
+  .xj-empty-retry-spin { animation: xj-empty-retry-spin 1.6s linear infinite; }
+}
 
 .xj-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 17px; }
 

@@ -1,4 +1,6 @@
 .personal-skills { display: grid; gap: 16px; }
+/* 失败态接替同尺寸骨架：218px 是工具栏 + 三行技能的总高，组中心略高于中线。 */
+.personal-skills > .personal-skills-failure { min-height: 218px; justify-content: center; padding: 0 0 24px; }
 .skill-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .skill-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .skill-search-field { position: relative; flex: 1 1 160px; min-width: 120px; }
