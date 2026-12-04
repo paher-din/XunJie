@@ -95,19 +95,20 @@ export function productionInventory(root = repository) {
   const seen = new Set()
   for (const [key, entry] of Object.entries(lock.packages ?? {})) {
     if (!key.startsWith('node_modules/') || entry.dev || entry.link) continue
-    const manifestPath = join(root, key, 'package.json')
-    const manifest = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')) : {}
-    const name = typeof manifest.name === 'string' ? manifest.name : key.slice('node_modules/'.length)
+    // The inventory must not depend on which optional platform packages this
+    // machine installed. The lockfile carries name, version and license for
+    // every production package, so read it and nothing from node_modules.
+    const name = key.slice('node_modules/'.length)
     if (name.startsWith('@xunjie/')) continue
-    const version = entry.version ?? manifest.version ?? ''
+    const version = entry.version ?? ''
     const identity = `${name}@${version}`
     if (seen.has(identity)) continue
     seen.add(identity)
     rows.push({
       name,
       version,
-      license: entry.license ?? manifest.license ?? manifest.licenses ?? 'UNKNOWN',
-      source: normalizeRepository(manifest.repository, name, version),
+      license: entry.license ?? 'UNKNOWN',
+      source: normalizeRepository(undefined, name, version),
     })
   }
   return rows.sort((left, right) => left.name.localeCompare(right.name)

@@ -60,6 +60,9 @@ export function extractClaims(source) {
   for (const [, raw] of source.matchAll(PATH_CLAIM)) {
     const path = raw.replace(/[.,;:]+$/, '');
     if (/[*{}<>]|^\.{2}|\/\.{2}/.test(path)) continue;
+    // Build output does not exist in a clean checkout, so prose cannot falsify
+    // it there. The producer that writes the file is checked by the build.
+    if (/(?:^|\/)dist\//.test(path)) continue;
     paths.set(path, (paths.get(path) ?? 0) + 1);
   }
   const scripts = new Map();
