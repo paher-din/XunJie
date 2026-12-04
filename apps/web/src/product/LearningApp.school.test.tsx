@@ -174,6 +174,8 @@ it('connects a school from settings on one page with the school address, account
   await click('登录学校')
   expect(host.textContent).toContain('登录你的学校')
   expect(host.textContent).toContain('登录后可在设置中退出登录')
+  expect(host.querySelector('.fr-plate')).not.toBeNull()
+  expect(host.querySelector('.fr-form')).not.toBeNull()
   expect(host.querySelector('#fr-school-endpoint')).not.toBeNull()
   expect(host.querySelector('#fr-school-account')).not.toBeNull()
   expect(host.querySelector('#fr-school-password')).not.toBeNull()
@@ -235,8 +237,21 @@ it('connects from first run on the same page with the school address, account an
   await click('登录')
   expect(connects).toHaveLength(1)
   expect(connects[0]).toMatchObject({ schoolEndpoint: 'https://school.example.edu', loginName: 'student-one', password: 'correct horse' })
+  expect(localStorage.getItem('xj.school-endpoint.v1')).toBe('https://school.example.edu')
   expect(host.querySelector('#fr-school-password')).toBeNull()
   expect(host.textContent).toContain('跳过引导')
+})
+
+it('does not revive a legacy browser authorization on the direct login page', async () => {
+  localStorage.removeItem('xj.first-run.v1')
+  localStorage.setItem('xj.school-authorization.test', JSON.stringify({ requestId: crypto.randomUUID(),
+    authorizationUrl: 'https://school.example.edu/authorize', createdAt: Date.now() }))
+  history.replaceState(null, '', '/')
+  await act(async () => { root.render(<LearningApp />); await settle() })
+  expect(host.querySelector('#fr-school-account')).not.toBeNull()
+  expect(host.querySelector('#fr-school-password')).not.toBeNull()
+  expect(host.textContent).not.toContain('请在学校页面完成认证')
+  expect(localStorage.getItem('xj.school-authorization.test')).toBeNull()
 })
 
 it('uses the shared login page before a school identity exists, then opens the requested account page', async () => {

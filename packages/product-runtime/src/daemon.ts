@@ -7,7 +7,7 @@ import { createProductLearningApplication } from './learning-entry.js';
 const { values } = parseArgs({ strict: true, allowPositionals: false, options: {
   'desktop-launch': { type: 'string' }, 'desktop-owner': { type: 'string' }, 'desktop-resources': { type: 'string' }, root: { type: 'string' }, 'web-root': { type: 'string' }, headless: { type: 'boolean' },
 } });
-if (!values.root) throw new Error('Usage: daemon --root <product-environment> [--web-root <built-web-root>]');
+if (!values.root) throw new Error('Usage: daemon --root <product-environment> [--web-root <built-web-root>] [--headless]');
 // The temporary IPC channel ties an unpublished launch to the CLI process.
 // After the installation binding commits, the daemon lives independently.
 if (values['desktop-owner']) {

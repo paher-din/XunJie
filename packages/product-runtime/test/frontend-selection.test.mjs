@@ -175,10 +175,13 @@ test('a headless school host serves runtime and API routes without a web entry',
   let host;
   try {
     await runtime.install({ profile: 'remote' });
-    host = await createProductRuntimeHost({ root, headless: true });
+    let frontendHandled = false;
+    host = await createProductRuntimeHost({ root, headless: true,
+      frontend: { root: web, handle: async () => { frontendHandled = true; return true }, close: async () => {} } });
     const status = await host.status();
     assert.equal(status.frontend, undefined);
     assert.equal((await fetch(status.endpoint)).status, 404);
+    assert.equal(frontendHandled, false);
     assert.equal((await fetch(new URL('/assets/school-web.js', status.endpoint))).status, 404);
     const runtimeStatus = await fetch(new URL('/runtime/status', status.endpoint));
     assert.equal(runtimeStatus.status, 200);

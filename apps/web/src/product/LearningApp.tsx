@@ -356,14 +356,16 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     if (!context || context.profile === 'school') return
     const params = new URLSearchParams(location.search)
     const returned = params.get('schoolAuthorization')
-    const pending = restoreSchoolConnection(context.clientNamespace, returned)
+    // The browser authorization page is gone. Do not let a stored request from
+    // the old flow block the direct login form on the next launch.
+    const pending = returned ? restoreSchoolConnection(context.clientNamespace, returned) : null
     setPendingConnection(pending)
     if (returned) {
       if (!pending) toast.error('学校认证请求已过期或不属于此客户端，请重新填写学校入口。')
       else rememberSchoolConnection(context.clientNamespace, pending)
       params.delete('schoolAuthorization')
       navigate({ pathname: route.pathname, search: params.toString() }, { replace: true })
-    }
+    } else rememberSchoolConnection(context.clientNamespace, null)
   }, [context?.clientNamespace, context?.profile])
   useEffect(() => {
     if (!context || context.profile === 'school') return
@@ -1503,6 +1505,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
         throw cause
       }
       if (!connection.connectionId) throw new Error('学校没有返回登录结果，请重试。')
+      try { localStorage.setItem('xj.school-endpoint.v1', input.endpoint.trim()) } catch { /* Optional hint. */ }
       try { sessionStorage.removeItem('xj.works-context.v1') } catch { /* Optional hint. */ }
       if (context) clearOfflineLearning(context.clientNamespace)
       const next = await refreshContext('school:' + connection.connectionId, generation)
@@ -1581,6 +1584,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       const next = await refreshContext('school:' + connected.connectionId, generation)
       if (!next) return
       try { localStorage.setItem('xj.school-endpoint.v1', input.endpoint.trim()) } catch { /* Optional hint. */ }
+      rememberPendingConnection(null); setSchoolFormOpen(false)
       setSchoolConnectOpen(false); setSchoolEndpoint(input.endpoint.trim())
       toast.success('已登录学校。')
     }, { onError: setSchoolConnectError })

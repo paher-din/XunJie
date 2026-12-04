@@ -366,6 +366,7 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
       if (await target.handle(request, response)) return;
     }
     if (!['GET', 'HEAD'].includes(request.method ?? '') || pathname.startsWith('/runtime/')) { send(response, 404, { error: 'not_found' }); return; }
+    if (!frontend) { send(response, 404, { error: 'not_found' }); return; }
     if (!pathname.startsWith('/api/') && options.frontend) {
       // A source preview owns every non-API GET. Falling through to a packaged
       // web root here is how a stale installation used to serve old assets.
@@ -373,7 +374,6 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
       send(response, 404, { error: 'not_found' });
       return;
     }
-    if (!frontend) { send(response, 404, { error: 'not_found' }); return; }
     const studentEntry = pathname === '/' && !['diagnostics', 'teacher', 'authorize'].some(key => searchParams.has(key));
     const webRoot = frontend.root;
     const localPage = studentEntry ? await localStudentPage(request, searchParams, webRoot) : undefined;
