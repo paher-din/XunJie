@@ -3,26 +3,26 @@ version: alpha
 name: 循阶
 description: 学生端与教师端共用的引导式项目制教学产品设计系统——纯白中性基底 + Apple 系统蓝强调 + 亮底深字的语义色，配收敛后的字号、圆角、间距、分层与动效规范；深色模式是同一角色集的炭灰对应值。frontmatter 的 colors 记浅色定稿值，深色值见正文「深色模式」一节。
 colors:
-  canvas: "#ffffff"
+  paper: "#ffffff"
   teacher-canvas: "#fbfaf7"
   raised: "#ffffff"
   sunken: "#f7f8fa"
-  sidebar: "#f9f9f8"
+  shell-bg: "#f9f9f8"
   line: "#e8e8e6"
   line-strong: "#e0e0de"
   ink: "#1f2328"
   ink-soft: "#42474d"
   muted: "#656d76"
   faint: "#9ca0a6"
-  hover: "#f4f4f2"
-  chip: "#f1f1ef"
+  hover-bg: "#f4f4f2"
+  chip-bg: "#f1f1ef"
   chip-active: "#e5e5e9"
   primary: "#1f2328"
   primary-hover: "#3a3e47"
   danger: "#d5443e"
   danger-deep: "#c1352d"
   inverse: "#1a1d23"
-  on-solid: "#ffffff"
+  on-primary: "#ffffff"
   accent: "#007aff"
   accent-deep: "#0059d0"
   focus-ring: "#7ab3ff"
@@ -34,21 +34,6 @@ colors:
   status-pending-fg: "#854d0e"
   status-overdue-bg: "#ffe4e6"
   status-overdue-fg: "#9f1239"
-  label-purple-bg: "#f3e8ff"
-  label-purple-fg: "#6b21a8"
-  label-purple-solid: "#e9d5ff"
-  label-pink-bg: "#fce7f3"
-  label-pink-fg: "#9d174d"
-  label-pink-solid: "#fbcfe8"
-  label-teal-bg: "#ccfbf1"
-  label-teal-fg: "#115e59"
-  label-teal-solid: "#99f6e4"
-  label-orange-bg: "#ffedd5"
-  label-orange-fg: "#9a3412"
-  label-orange-solid: "#fed7aa"
-  label-gray-bg: "#f3f4f6"
-  label-gray-fg: "#1f2937"
-  label-gray-solid: "#e5e7eb"
   chart-blue-0: "#d9ebff"
   chart-blue-1: "#a6ccff"
   chart-blue-2: "#409cff"
@@ -175,9 +160,25 @@ spacing:
   control-height-48: "48px"
   control-height-52: "52px"
   control-height-56: "56px"
+reservedColors:
+  label-purple-bg: "#f3e8ff"
+  label-purple-fg: "#6b21a8"
+  label-purple-solid: "#e9d5ff"
+  label-pink-bg: "#fce7f3"
+  label-pink-fg: "#9d174d"
+  label-pink-solid: "#fbcfe8"
+  label-teal-bg: "#ccfbf1"
+  label-teal-fg: "#115e59"
+  label-teal-solid: "#99f6e4"
+  label-orange-bg: "#ffedd5"
+  label-orange-fg: "#9a3412"
+  label-orange-solid: "#fed7aa"
+  label-gray-bg: "#f3f4f6"
+  label-gray-fg: "#1f2937"
+  label-gray-solid: "#e5e7eb"
 components:
   panel:
-    backgroundColor: "{colors.canvas}"
+    backgroundColor: "{colors.paper}"
     textColor: "{colors.ink}"
     rounded: "{rounded.radius-16}"
     padding: "16px"
@@ -212,13 +213,13 @@ components:
     rounded: "{rounded.radius-6}"
     padding: "4px 8px"
   label-tag:
-    backgroundColor: "{colors.label-purple-bg}"
-    textColor: "{colors.label-purple-fg}"
+    backgroundColor: "{reservedColors.label-purple-bg}"
+    textColor: "{reservedColors.label-purple-fg}"
     rounded: "{rounded.radius-6}"
     padding: "4px 10px"
   button-primary:
     backgroundColor: "{colors.primary}"
-    textColor: "{colors.on-solid}"
+    textColor: "{colors.on-primary}"
     rounded: "{rounded.radius-8}"
     padding: "0 16px"
     height: "32px"
@@ -245,12 +246,12 @@ components:
     rounded: "{rounded.radius-8}"
     padding: "8px 12px"
   ask-bubble:
-    backgroundColor: "{colors.canvas}"
+    backgroundColor: "{colors.paper}"
     textColor: "{colors.ink}"
     rounded: "12px"
     padding: "0 10px"
   ask-bubble-open:
-    backgroundColor: "{colors.canvas}"
+    backgroundColor: "{colors.paper}"
     textColor: "{colors.ink}"
     rounded: "27px"
     padding: "0 10px 0 16px"
@@ -261,16 +262,16 @@ components:
     padding: "14px 14px 10px"
   overlay-tip:
     backgroundColor: "{colors.inverse}"
-    textColor: "{colors.on-solid}"
+    textColor: "{colors.on-primary}"
     rounded: "{rounded.radius-8}"
     padding: "6px 10px"
   overlay-menu:
-    backgroundColor: "{colors.canvas}"
+    backgroundColor: "{colors.paper}"
     textColor: "{colors.ink}"
     rounded: "{rounded.radius-12}"
     padding: "6px"
   overlay-panel:
-    backgroundColor: "{colors.canvas}"
+    backgroundColor: "{colors.paper}"
     textColor: "{colors.ink}"
     rounded: "{rounded.radius-16}"
     padding: "14px 18px"
@@ -281,7 +282,7 @@ components:
     padding: "10px 18px"
   mosaic:
     backgroundColor: "{colors.inverse}"
-    textColor: "{colors.on-solid}"
+    textColor: "{colors.on-primary}"
     rounded: "{rounded.radius-16}"
     padding: "4px"
 ---
@@ -294,7 +295,7 @@ components:
 
 ## Overview
 
-学习空间是「循阶」学生端与教师端共用的产品界面设计系统，覆盖学生端首页、课程任务、Agent 对话页、任务工作区四个已确认页面；教师端复用同一外壳、导航与内容区节奏。系统从零逐因素定稿（①配色 → ⑩ IP 与插画，2026-10-01 至 2026-10-10 全部结项），每个因素都做过变体 library 原型评审，结论汇于本文档。本文档是 token 的权威来源；可执行实现现由正式组件库的 [tokens.css](packages/ui/src/styles/tokens.css)、[app.css](packages/ui/src/styles/app.css)、[图标样式](packages/ui/src/icons/icons.css) 与 [看板组件](packages/ui/src/dashboard/widgets.tsx) 持有，原 Web 路径为兼容入口。2026-10-11 落地清单与逐值复核见 [来源设计记录](https://github.com/wubq511/XunJie_Design/blob/a9bb1dd016489d3e60e0b45933e440296c1194d8/docs/prototypes/design-system/README.md) 与本文 Source Analysis。
+学习空间是「循阶」学生端与教师端共用的产品界面设计系统，覆盖学生端首页、课程任务、Agent 对话页、任务工作区四个已确认页面；教师端复用同一外壳、导航与内容区节奏。系统从零逐因素定稿（①配色 → ⑩ IP 与插画，2026-10-01 至 2026-10-10 全部结项），每个因素都做过变体 library 原型评审，结论汇于本文档。本文档是设计决策与规范的来源；token 的现役名字与取值以正式组件库的 [tokens.css](packages/ui/src/styles/tokens.css) 为准，两者的一致性由门禁强制，其余可执行实现由 [app.css](packages/ui/src/styles/app.css)、[图标样式](packages/ui/src/icons/icons.css) 与 [看板组件](packages/ui/src/dashboard/widgets.tsx) 持有，原 Web 路径为兼容入口。2026-10-11 落地清单与逐值复核见 [来源设计记录](https://github.com/wubq511/XunJie_Design/blob/a9bb1dd016489d3e60e0b45933e440296c1194d8/docs/prototypes/design-system/README.md) 与本文 Source Analysis。
 
 系统性格由三处咬合决定：
 
