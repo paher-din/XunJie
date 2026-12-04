@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import {
   WorkspaceChatInput, WorkspaceChatPaneView, WorkspaceDockedChat, WorkspaceFloatingChat, WorkspaceHeader,
   WorkspaceMissingTask, WorkspacePinnedCardsColumn, WorkspacePinnedGeneratedCard, WorkspacePinnedLearningCard,
-  WorkspaceResourceLibrary, WorkspaceResourceList, WorkspaceResourceMenu, WorkspaceResourceRow, WorkspaceTaskIntro, WorkspaceToast, WorkspaceToolkitPending,
+  WorkspaceResourceEmpty, WorkspaceResourceLibrary, WorkspaceResourceList, WorkspaceResourceMenu, WorkspaceResourceRow, WorkspaceResourceSkeleton, WorkspaceTaskIntro, WorkspaceToast, WorkspaceToolkitPending,
 } from '@xunjie/ui/workspace'
 import { Button } from '@xunjie/ui/foundation'
 import { GenCard, type ChatMessageData, type GenCardData, type GenHostFactory } from '@xunjie/ui/chat'
@@ -191,6 +191,26 @@ function ResourceLibraryDemo({ empty = false }: { empty?: boolean }) {
 }
 function ResourceLibraryEmpty() { return <ResourceLibraryDemo empty /> }
 
+function ResourceEmptyDemo({ search = false }: { search?: boolean }) {
+  return <WorkspaceResourceLibrary title={search ? '匹配的资料' : '个人笔记'}
+    description={search ? '按关键词「矩阵」筛选当前活动的资料。' : '随当前活动保存，支持 .txt / .md，单份最多 2 MiB。'}
+    actions={<Button type="button" variant="outline">添加笔记</Button>}>
+    <WorkspaceResourceEmpty icon={search ? 'folder-search' : 'file-text'}
+      title={search ? '没有匹配「矩阵」的笔记' : '还没有个人笔记'}
+      description={search ? '换个关键词，或清除搜索。' : '添加第一份笔记，或从课程材料里带一份进来。'} />
+  </WorkspaceResourceLibrary>
+}
+function ResourceEmptyNone() { return <ResourceEmptyDemo /> }
+function ResourceEmptySearch() { return <ResourceEmptyDemo search /> }
+
+function ResourceSkeletonDemo({ rows = 2 }: { rows?: number }) {
+  return <WorkspaceResourceLibrary title="个人笔记" description="随当前活动保存，支持 .txt / .md，单份最多 2 MiB。" busy>
+    <WorkspaceResourceSkeleton label="正在读取个人笔记列表" rows={rows} />
+  </WorkspaceResourceLibrary>
+}
+function ResourceSkeletonTwo() { return <ResourceSkeletonDemo /> }
+function ResourceSkeletonThree() { return <ResourceSkeletonDemo rows={3} /> }
+
 export const workspacePageEntries: CatalogEntry[] = [
   { id: 'workspace-header', name: 'WorkspaceHeader', description: '工作区返回、工具标签槽、进度和运行槽。', importPath: workspacePageViews, source, exampleSource, props: ['progress, onBack, tabsRef?, runRef?'], dependencies: ['工具和运行内容由宿主通过 Portal 插入'], states: [{ id: 'progress', name: '进行中', component: HeaderInProgress }, { id: 'done', name: '已完成', component: HeaderDone }] },
   { id: 'workspace-task-intro', name: 'WorkspaceTaskIntro', description: '任务介绍卡及可收进工作区入口的任务预览。', importPath: workspacePageViews, source, exampleSource, props: ['status, name, course, deadline, goal, percent, done, currentProgress', 'actionLabel, flying, onStart, children, dialog'], dependencies: ['显示时机、正文和收纳目标由宿主提供'], states: [{ id: 'progress', name: '进行中', component: IntroInProgress }, { id: 'done', name: '已完成', component: IntroDone }, { id: 'course-dialog', name: '课程预览与收纳', component: IntroCourseDialog }] },
@@ -208,4 +228,6 @@ export const workspacePageEntries: CatalogEntry[] = [
   { id: 'workspace-resource-list', name: 'WorkspaceResourceList', description: '共用文件行间距和列表语义。', importPath: workspacePageViews, source: resourceSource, exampleSource, props: ['label?, children'], dependencies: ['文件行由宿主传入'], states: [{ id: 'list', name: '资料列表', component: ResourceLibraryDemo }] },
   { id: 'workspace-resource-row', name: 'WorkspaceResourceRow', description: '统一文件名、详情和可选行内操作。', importPath: workspacePageViews, source: resourceSource, exampleSource, props: ['name, detail?, actions?, current?, disabled?, onOpen?'], dependencies: ['打开与管理操作由宿主提供'], states: [{ id: 'rows', name: '打开与行内操作', component: ResourceLibraryDemo }] },
   { id: 'workspace-resource-menu', name: 'WorkspaceResourceMenu', description: '文件行的更多操作菜单。', importPath: workspacePageViews, source: resourceSource, exampleSource, props: ['name, disabled?, items'], dependencies: ['菜单命令由宿主提供'], states: [{ id: 'actions', name: '更多操作', component: ResourceLibraryDemo }] },
+  { id: 'workspace-resource-empty', name: 'WorkspaceResourceEmpty', description: '空资料态：与文件行同高的一行说明，不让整块空白把页面压空。', importPath: workspacePageViews, source: resourceSource, exampleSource, props: ['icon?, title, description?'], dependencies: ['图标取自 @xunjie/ui/icons', '空态原因与后续动作由宿主决定'], states: [{ id: 'none', name: '还没有资料', component: ResourceEmptyNone }, { id: 'search', name: '搜索无匹配', component: ResourceEmptySearch }] },
+  { id: 'workspace-resource-skeleton', name: 'WorkspaceResourceSkeleton', description: '读取中的占位行：形状与真实行一致，换成列表时不跳版。', importPath: workspacePageViews, source: resourceSource, exampleSource, props: ['label, rows?'], dependencies: ['读取状态与无障碍标签由宿主提供'], states: [{ id: 'two', name: '两行占位', component: ResourceSkeletonTwo }, { id: 'three', name: '三行占位', component: ResourceSkeletonThree }] },
 ]
