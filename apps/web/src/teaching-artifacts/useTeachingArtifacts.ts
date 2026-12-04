@@ -184,28 +184,13 @@ export function useTeachingArtifacts(activity: LearningActivity, spaceKey: strin
     const epoch = generation.current
     try { await refresh() } catch { if (epoch === generation.current) setError('学习页面暂时无法读取，原页面与输入仍保留。') }
   }, scope, 1500, viewActive)
-  const shelf = async (entry: ArtifactEntry) => {
-    if (workspace.isReadOnly()) return
-    await workspace.leave()
-    const key = JSON.stringify([workspace.key, 'artifact-shelf', entry.artifact.artifactId])
-    let fixed = (await agentControlStore.read(key))?.pending
-    if (!fixed) {
-      const requestId = crypto.randomUUID()
-      fixed = { requestId, route: 'shelf', queryRoute: 'receipts/' + requestId,
-        input: { requestId, artifactId: entry.artifact.artifactId, shelved: !entry.artifact.shelved } }
-      await protectAgentOperation(key, scope, fixed)
-    }
-    const confirmed = await receipt(fixed)
-    await confirmAgentOperation(key, fixed, confirmed)
-    await refresh(false)
-  }
   const retry = async (entry: ArtifactEntry) => {
     if (workspace.isReadOnly()) return
     await workspace.leave()
     retries.current.add(entry.artifact.latestCandidateId)
     await refresh()
   }
-  return { entries, error, opened, setOpened, centerIds, setCenterIds, guards: guards.current, shelf, readOnly: workspace.isReadOnly(),
+  return { entries, error, opened, setOpened, centerIds, setCenterIds, guards: guards.current, readOnly: workspace.isReadOnly(),
     retry, refresh: () => refresh(false), activity, spaceKey, namespace, authorized }
 }
 export type TeachingArtifactsController = ReturnType<typeof useTeachingArtifacts>

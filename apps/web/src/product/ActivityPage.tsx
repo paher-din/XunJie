@@ -15,7 +15,6 @@ import type { CitationRecord } from '@xunjie/ui/chat'
 import { WorkspaceMaterialSearch } from './WorkspaceMaterialSearch'
 import { materialSearchMatchSchema, type MaterialSearchMatch } from '@xunjie/contracts/personal-materials'
 import { useActivitySession } from './ActivitySession'
-import { WorkspacePopover } from '../components/workspace/WorkspacePopover'
 import { SelectionToolbar, useWorkspaceReferences } from '../components/workspace/references'
 import { ActivityWorkspace, type ActivityWorkspaceHandle } from './ActivityWorkspace'
 import { WorkspaceStatus } from './WorkspaceStatus'
@@ -87,18 +86,18 @@ const ActivityDiscussion = lazy(loadDiscussion)
 const CourseComponentTool = lazy(() => import('./CourseComponentTool'))
 
 /** The existing workspace container consumes the reliable session; it owns only layout and focus. */
-export function ActivityPage({ activity, spaceKey, namespace, authorized, courseMaterialsAvailable = true, nativeAvailable, materialSearchAvailable, workspaceRef, busy, onBack, onStatus, onRefresh,
-  onModels, onAskHome, details, courseResources, account, requestedArtifactId, requestedExperiment, requestedMessage, selection }: {
+export function ActivityPage({ activity, spaceKey, namespace, authorized, courseMaterialsAvailable = true, nativeAvailable, materialSearchAvailable, workspaceRef, onBack,
+  onModels, onAskHome, details, courseResources, requestedArtifactId, requestedExperiment, requestedMessage, selection }: {
   activity: LearningActivity; spaceKey: string; namespace: string; authorized: boolean; nativeAvailable: boolean
   courseMaterialsAvailable?: boolean; materialSearchAvailable?: boolean
-  workspaceRef: RefObject<ActivityWorkspaceHandle | null>; busy: boolean
-  onBack: () => void; onStatus: () => void; onRefresh: () => void
+  workspaceRef: RefObject<ActivityWorkspaceHandle | null>
+  onBack: () => void
   onModels?: () => void; selection: ModelSelectionController
   onAskHome?: (reference: ExperimentReference) => void | Promise<void>
   requestedArtifactId?: string | null
   requestedExperiment?: { requestId: string; bindingKey: string } | undefined
   requestedMessage?: WorkspaceMessageLocation | undefined
-  details: ReactNode; account: ReactNode
+  details: ReactNode
   courseResources?: (openCourseMaterial: (materialId: string) => void, query: string) => ReactNode
 }) {
   const project = usePersonalProject(activity, spaceKey, namespace, authorized)
@@ -511,12 +510,6 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     return () => observer.disconnect()
   }, [titleRef, title, titleTruncated])
 
-  const shelvedEntries = artifacts.entries.filter(entry => entry.artifact.shelved)
-  const artifactShelf = shelvedEntries.length > 0 && <div className="teaching-artifact-shelf" role="region" aria-label="收纳的学习页面">
-    {shelvedEntries.map(entry => <button key={entry.artifact.artifactId} type="button" className="ws-btn ghost"
-      disabled={!entry.revision} onClick={() => void openArtifact(entry.artifact.artifactId)
-        .catch(() => toast.error('当前输入尚未保护，请保留页面后继续。'))}>{entry.artifact.title}</button>)}
-  </div>
   const detailsLabel = course ? '目标与要求' : '学习目标'
   const detailsCovered = () => references.open && window.matchMedia('(width < 1024px)').matches
   const openDetails = () => {
@@ -574,13 +567,6 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
             onFocus={() => { void loadDiscussion().catch(() => {}) }} onClick={() => references.setOpen(!references.open)}><IconText name="chat-round-dots">询问 Agent</IconText></button>
           {latestExperimentReference && onAskHome && <button type="button" className="ws-btn ghost"
             onClick={() => void onAskHome(latestExperimentReference)}><IconText name="chat-round-dots">到主页追问</IconText></button>}
-          <WorkspacePopover label="活动" icon="menu-dots">
-            <p>{activity.status === 'closed' ? '活动已关闭，可随时重新开始。' : '继续围绕这个目标学习。'}</p>
-            <button type="button" className="ws-btn ghost" disabled={busy || readOnly} onClick={onStatus}>{activity.status === 'closed' ? '重新开始活动' : '关闭活动'}</button>
-            <button type="button" className="ws-btn ghost" disabled={busy} onClick={onRefresh}>刷新列表</button>
-            {artifactShelf}
-            {account}
-          </WorkspacePopover>
         </div>
       </div>
     </header>

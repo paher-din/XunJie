@@ -34,8 +34,6 @@ export function ArtifactCard({ entry, controller, onOpen, center = false, onClos
   return <article className={center ? 'teaching-artifact-center' : 'teaching-artifact-card'} data-artifact-id={entry.artifact.artifactId}
     data-revision-id={active?.revisionId}>
     <header><h4>{entry.artifact.title}</h4><div className="teaching-artifact-actions">
-      {!controller.readOnly && <button type="button" className="ws-btn ghost" disabled={busy || !active || controller.activity.status !== 'open'} onClick={() => void act(() => controller.shelf(entry))}>
-        {entry.artifact.shelved ? '取消收纳' : '收纳'}</button>}
       {!center && onOpen && <button type="button" className="ws-btn ghost" disabled={busy || !active} onClick={() => void act(onOpen)}>在工具区打开</button>}
       {center && onClose && <button type="button" className="ws-btn ghost" disabled={busy} onClick={() => void act(onClose)}>关闭页面</button>}
     </div></header>

@@ -1976,9 +1976,8 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
         requestedArtifactId={requestedArtifactId}
         requestedMessage={activityAuthorized && citedMessage?.source.activityId === opened.activityId ? citedMessage : undefined}
         nativeAvailable={context.profile === 'local'}
-        workspaceRef={workspace} busy={busy} onBack={returnFromWorkspace} onStatus={() => void action(() => changeStatus(opened))}
-        onRefresh={() => void action(async generation => { await refreshContext(undefined, generation) })} onModels={openModels}
-        onAskHome={askHomeFromExperiment} account={schoolControls}
+        workspaceRef={workspace} onBack={returnFromWorkspace} onModels={openModels}
+        onAskHome={askHomeFromExperiment}
         requestedExperiment={requestedExperimentId && requestedExperimentKey ? { requestId: requestedExperimentId, bindingKey: requestedExperimentKey } : undefined}
         courseResources={opened.course ? (openCourseMaterial, query) => <>
           <CourseResources content={opened.course!} busy={busy} readingMaterial={readingMaterial} showMaterialsHeading={false} query={query}

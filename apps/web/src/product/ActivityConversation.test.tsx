@@ -46,8 +46,8 @@ async function fixture() {
       stateShape: payload.stateShape, initialState: {}, requiredCapabilities: [], entry: { resourceId, sha256: 'a'.repeat(64), byteLength: 30, mediaType: 'text/html' } } } } })
   const entry = { artifact: teachingArtifactSchema.parse({ artifactId, activityId: activity.activityId, title: payload.title, display: 'page', activeRevisionId: revisionId,
     latestRevisionId: revisionId, latestCandidateId: id(), shelved: false, relatedArtifactId: null, createdAt: now() }), revision, issue: '原页面需要重新核对。' }
-  const shelf = vi.fn(async () => { entry.artifact.shelved = !entry.artifact.shelved }), retry = vi.fn(async () => {}), open = vi.fn(async () => {})
-  const artifacts = { entries: [entry], error: '', opened: artifactId, centerIds: [artifactId], readOnly: false, activity, shelf, retry } as unknown as TeachingArtifactsController
+  const retry = vi.fn(async () => {}), open = vi.fn(async () => {})
+  const artifacts = { entries: [entry], error: '', opened: artifactId, centerIds: [artifactId], readOnly: false, activity, retry } as unknown as TeachingArtifactsController
   const events: { seq: number; [key: string]: unknown }[] = [], locate = vi.fn(async (_record: TeachingToolRecordView) => ({ ok: true as const }))
   vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url.includes('/events?') ? events.filter(event => event.seq > Number(new URL(url, 'http://localhost').searchParams.get('after'))) : conversation))))
   let latestAgent: ReturnType<typeof useAgentSession>
@@ -63,7 +63,7 @@ async function fixture() {
     await act(async () => { root.render(<View />); await settle() })
     await act(() => vi.dynamicImportSettled())
   }
-  return { render, activity, artifacts, entry, shelf, retry, open, locate, conversation, events, sessionId, turnId, refresh: async () => act(async () => { await latestAgent.refresh(); await settle() }) }
+  return { render, activity, artifacts, entry, retry, open, locate, conversation, events, sessionId, turnId, refresh: async () => act(async () => { await latestAgent.refresh(); await settle() }) }
 }
 const click = async (label: string) => act(async () => {
   const button = [...host.querySelectorAll('button')].find(button => button.textContent === label)
@@ -80,13 +80,11 @@ const openTool = async (commandId: string) => {
     await act(async () => { trigger!.click(); await settle() })
   }
 }
-it('keeps an unshelved generated page accessible through its original card, tool-area open, retry and shelf actions', async () => {
+it('keeps a generated page accessible through its original card, tool-area open and retry actions', async () => {
   const f = await fixture(); await f.render()
   expect(host.querySelector('[data-artifact-id="' + f.entry.artifact.artifactId + '"]')?.textContent).toContain('互动解释页')
   await click('在工具区打开'); expect(f.open).toHaveBeenCalledExactlyOnceWith(f.entry.artifact.artifactId)
   await click('重试页面'); expect(f.retry).toHaveBeenCalledExactlyOnceWith(f.entry)
-  await click('收纳'); expect(f.shelf).toHaveBeenCalledExactlyOnceWith(f.entry)
-  await f.render(); expect(host.textContent).toContain('取消收纳')
 })
 
 it('uses v3 progress for inert page previews and locates the original material from the real tool result', async () => {
