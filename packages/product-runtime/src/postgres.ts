@@ -86,10 +86,12 @@ export async function storeCredential(root: string, ref: string, value: string):
 
 export async function verifyPostgresTools(resources: RuntimeResources): Promise<void> {
   if (!resources.postgresVersion || !/^\d+\.\d+$/.test(resources.postgresVersion)) throw new Error('A pinned PostgreSQL version is required.');
-  for (const tool of ['postgres', 'initdb', 'pg_ctl', 'pg_controldata', 'psql', 'pg_dump', 'pg_dumpall', 'pg_restore', 'pg_upgrade']) {
+  // Every launch re-checks the pinned toolchain. Running the probes serially costs
+  // seconds on Windows, where each process start is expensive; they are independent.
+  await Promise.all(['postgres', 'initdb', 'pg_ctl', 'pg_controldata', 'psql', 'pg_dump', 'pg_dumpall', 'pg_restore', 'pg_upgrade'].map(async tool => {
     const version = await runPg(resources, tool, ['--version']);
     if (/\(PostgreSQL\) (\d+\.\d+)(?:\s|$)/.exec(version)?.[1] !== resources.postgresVersion) throw new Error(`Unexpected ${tool} version.`);
-  }
+  }));
 }
 export async function prepareDatabase(root: string, resources: RuntimeResources): Promise<void> {
   await verifyPostgresTools(resources);

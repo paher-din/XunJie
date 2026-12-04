@@ -171,6 +171,26 @@ export function createMaintenanceCoordinator(options: {
         await save('open');
       });
     },
+    /**
+     * Reopen after a stop this host recorded itself. The stop path already closed
+     * writes, drained dispatch and shut the database down in order, so the full
+     * closure scan that guards an unknown prior state would only re-prove the
+     * state a clean stop left behind, at the cost of seconds on every launch.
+     */
+    resumeAfterRecordedStop() {
+      if (phase === 'open') return Promise.reject(new Error('Enter maintenance before resuming'));
+      return exclusive(async () => {
+        error = undefined;
+        requireParticipants();
+        if (!gatesClosed || !drained) await quiesce();
+        await options.beforeResume?.();
+        await save('resuming');
+        gatesClosed = false;
+        drained = false;
+        await all([...participants.values()].map((participant) => () => participant.resume()));
+        await save('open');
+      });
+    },
     status,
   };
 }

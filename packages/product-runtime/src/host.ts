@@ -620,8 +620,11 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
     if (isolated || previousMaintenance && previousMaintenance.phase !== 'open' && previousMaintenance.reason !== 'stop') {
       await maintenance.enter(isolated ? 'isolated-restore' : 'interrupted-maintenance');
     } else if (previousMaintenance?.reason === 'stop' && previousMaintenance.phase !== 'open' && suppliedOwners.length) {
+      // This host's own clean stop drained every writer before it closed the
+      // database. Re-scanning every source closure here costs seconds on each
+      // launch; an interrupted or failed predecessor still takes the validating path.
       await maintenance.enter('restart');
-      await maintenance.resume();
+      await maintenance.resumeAfterRecordedStop();
     }
     if (maintenance.status().phase === 'open') await application?.lifecycle?.resume();
     // start() must not observe readiness before a previous stop/restart gate reopens.

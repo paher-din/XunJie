@@ -21,6 +21,14 @@ let quitConfirmed = false
 let startupError = false
 let pageBusy = false
 let desktopRuntime
+let idleTimer
+let idleSince = 0
+let idleChecking = false
+let windowDismissed = false
+
+// Closing the window on Windows keeps the local runtime warm for quick reopen;
+// an idle window releases the service after ten minutes.
+const idleStopMs = Number(process.env.XUNJIE_DESKTOP_IDLE_MS) || 10 * 60 * 1000
 
 function environmentRoot() {
   const base = process.platform === 'win32' ? process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')
@@ -85,28 +93,54 @@ function isProductPdf(url) {
   } catch { return false }
 }
 
+function brandAsset(name) {
+  return app.isPackaged ? join(packagedSource, 'web', 'brand', 'xunjie-logo', name)
+    : join(repository, 'apps', 'web', 'public', 'brand', 'xunjie-logo', name)
+}
+
+let splashDocument
+// The window must exist before the local runtime is ready, so the first paint is
+// this document rather than an empty desktop. It is inline and reads one asset.
+function splashPage() {
+  if (splashDocument !== undefined) return splashDocument
+  let mark = ''
+  try { mark = readFileSync(brandAsset('mark-color.svg'), 'utf8') } catch { /* The mark is optional; the bar still runs. */ }
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+html,body{height:100%;margin:0;background:#fff;color:#1f2033;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+body{display:flex;align-items:center;justify-content:center}
+.stage{display:flex;flex-direction:column;align-items:center;gap:24px}
+.mark{width:76px;height:76px}
+.mark svg{width:100%;height:100%;display:block}
+.bar{width:132px;height:2px;border-radius:2px;background:#ecedf5;overflow:hidden}
+.bar i{display:block;width:38%;height:100%;border-radius:2px;background:linear-gradient(90deg,#999fe8,#a5d7c7);animation:run 1.15s ease-in-out infinite}
+@keyframes run{0%{transform:translateX(-110%)}100%{transform:translateX(360%)}}
+@media (prefers-reduced-motion:reduce){.bar i{animation:none;width:100%;opacity:.5}}
+</style></head><body><div class="stage"><div class="mark">${mark}</div><div class="bar"><i></i></div></div></body></html>`
+  splashDocument = `data:text/html;charset=utf-8,${encodeURIComponent(html)}`
+  return splashDocument
+}
+
 function showRoot() {
   if (quitting) return
-  if (!rootWindow && runtimeOrigin) { createRoot(); return }
-  if (!rootWindow) return
+  windowDismissed = false
+  cancelIdleStop()
+  if (!rootWindow) { createRoot(); return }
   if (rootWindow.isMinimized()) rootWindow.restore()
   rootWindow.show()
   rootWindow.focus()
   tray?.destroy()
   tray = undefined
+  if (runtimeOrigin) loadProduct()
 }
 
 function showTray() {
   if (isMac || tray) return
-  const logo = app.isPackaged ? join(packagedSource, 'web', 'brand', 'xunjie-logo', 'favicon-32.png')
-    : join(repository, 'apps', 'web', 'public', 'brand', 'xunjie-logo', 'favicon-32.png')
-  const image = nativeImage.createFromPath(logo)
+  const image = nativeImage.createFromPath(brandAsset('favicon-32.png'))
   if (image.isEmpty()) return
   tray = new Tray(image)
   tray.setToolTip('循阶')
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '打开循阶', click: showRoot },
-    { label: '退出循阶', click: () => app.quit() },
   ]))
   tray.on('click', showRoot)
 }
@@ -129,6 +163,37 @@ async function hasActiveWork() {
     catch { return true }
   }
   return pageBusy
+}
+
+function cancelIdleStop() {
+  if (idleTimer) { clearInterval(idleTimer); idleTimer = undefined }
+}
+
+function scheduleIdleStop() {
+  if (isMac || idleTimer) return
+  idleSince = Date.now()
+  const every = Math.min(30_000, Math.max(1_000, Math.floor(idleStopMs / 2)))
+  idleTimer = setInterval(() => {
+    if (quitting || idleChecking) return
+    if (launch || startupError || rootWindow?.isVisible()) { idleSince = Date.now(); return }
+    idleChecking = true
+    void (async () => {
+      if (await hasActiveWork()) { idleSince = Date.now(); return }
+      if (Date.now() - idleSince < idleStopMs) return
+      if (await pageHasUnsavedWork()) { idleSince = Date.now(); return }
+      quitting = true
+      try {
+        await desktopRuntime?.stop()
+        quitConfirmed = true
+        app.quit()
+      } catch {
+        // A failed shutdown keeps the tray alive and retries after another idle period.
+        quitting = false
+        idleSince = Date.now()
+      }
+    })().finally(() => { idleChecking = false })
+  }, every)
+  idleTimer.unref?.()
 }
 
 function openExternalPage(url) {
@@ -161,10 +226,25 @@ function openSchoolAuthorization(event, address) {
   } })
 }
 
+function loadProduct() {
+  if (!rootWindow || rootWindow.isDestroyed() || !runtimeOrigin) return
+  const window = rootWindow
+  if (isRuntimeEntry(window.webContents.getURL())) return
+  void window.loadURL(runtimeOrigin).catch(error => {
+    if (quitting) return
+    void showStartupError(error)
+    if (!window.isDestroyed()) {
+      rootWindow = undefined
+      window.destroy()
+    }
+  })
+}
+
 function createRoot() {
+  // The splash opens the window at once; a direct product load can wait for its first paint.
   const window = new BrowserWindow({
     width: 1440, height: 920, minWidth: 960, minHeight: 560,
-    show: false, title: '循阶', backgroundColor: '#ffffff',
+    show: runtimeOrigin === undefined, title: '循阶', backgroundColor: '#ffffff',
     webPreferences: {
       ...productWebPreferences(),
       // A hidden work window continues to run its existing renderer-owned experiments.
@@ -183,19 +263,29 @@ function createRoot() {
     closing = true
     void hasActiveWork().then(async active => {
       if (window.isDestroyed() || quitting) return
-      if (active || await pageHasUnsavedWork() || pageBusy) {
-        if (window.isDestroyed() || quitting) return
-        showTray()
-        if (isMac || tray) window.hide()
+      const background = active || await pageHasUnsavedWork() || pageBusy
+      if (window.isDestroyed() || quitting) return
+      if (isMac && !background) {
+        windowDismissed = true
+        closeConfirmed = true
+        window.close()
         return
       }
-      closeConfirmed = true
-      window.close()
+      showTray()
+      if (isMac) { windowDismissed = true; window.hide(); return }
+      if (!tray) return
+      windowDismissed = true
+      window.hide()
+      scheduleIdleStop()
     }).finally(() => { closing = false })
   })
   window.webContents.on('will-prevent-unload', event => {
     if (quitConfirmed) event.preventDefault()
-    else { showTray(); if (isMac || tray) window.hide() }
+    else {
+      showTray()
+      if (isMac || tray) { windowDismissed = true; window.hide() }
+      if (!isMac && tray) scheduleIdleStop()
+    }
   })
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (isProductPdf(url)) {
@@ -214,14 +304,8 @@ function createRoot() {
   window.webContents.on('will-redirect', (event, target) => {
     if (!isRuntimeEntry(target)) event.preventDefault()
   })
-  void window.loadURL(runtimeOrigin).catch(error => {
-    if (quitting) return
-    void showStartupError(error)
-    if (!window.isDestroyed()) {
-      rootWindow = undefined
-      window.destroy()
-    }
-  })
+  if (runtimeOrigin) loadProduct()
+  else void window.loadURL(splashPage()).catch(() => {})
 }
 
 async function showStartupError(error) {
@@ -252,10 +336,18 @@ async function showStartupError(error) {
 
 function start() {
   if (launch || quitting) return
+  // Put the window on screen before the local runtime is ready; loadProduct()
+  // replaces the splash as soon as the runtime answers.
+  if (!rootWindow) createRoot()
   launch = (async () => {
     try {
       runtimeOrigin = await (desktopRuntime ? desktopRuntime.start() : developmentRuntime())
-      if (!quitting) showRoot()
+      // A window closed during startup stays closed; the product loads into it
+      // silently so the next open is instant.
+      if (!quitting) {
+        if (windowDismissed) loadProduct()
+        else showRoot()
+      }
     } catch (error) {
       if (!quitting) setImmediate(() => { if (!quitting) void showStartupError(error) })
     } finally { launch = undefined }
@@ -334,7 +426,6 @@ else {
       { role: 'editMenu', label: '编辑' },
       { role: 'viewMenu', label: '查看', submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'togglefullscreen' }] },
       { role: 'windowMenu', label: '窗口' },
-      ...(!isMac ? [{ label: '循阶', submenu: [{ label: '退出循阶', accelerator: 'Ctrl+Q', click: () => app.quit() }] }] : []),
     ]))
     start()
   })
