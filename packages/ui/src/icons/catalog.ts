@@ -3152,7 +3152,7 @@ export const iconCatalog = {
     "notes": "取自 Kubai line lock-keyhole；24px 画布、1.5px 圆润线条，路径未改。"
   },
   "inbox-release": {
-    "label": "新任务发布",
+    "label": "任务发布",
     "tone": "blue",
     "variant": "duotone",
     "usages": [
@@ -3174,7 +3174,7 @@ export const iconCatalog = {
     "notes": "取自 Kubai duotone clipboard-plus；16px 双色网格，主副色改为 currentColor、副色 32% 透明度，补 hover 动效 class，路径未改。"
   },
   "inbox-updated": {
-    "label": "任务已更新",
+    "label": "任务更新",
     "tone": "amber",
     "variant": "duotone",
     "usages": [
@@ -3193,7 +3193,7 @@ export const iconCatalog = {
     "license": "MIT",
     "sourceUrl": "https://github.com/kubai087/kubai-icons",
     "modified": true,
-    "notes": "取自 Kubai duotone history；16px 双色网格，主副色改为 currentColor、副色 32% 透明度，补 hover 动效 class，路径未改。"
+    "notes": "取自 Kubai duotone rotate-cw；16px 双色网格，主副色改为 currentColor、副色 32% 透明度，补 hover 动效 class，路径未改。"
   },
   "inbox-feedback": {
     "label": "教师反馈",
@@ -3237,7 +3237,7 @@ export const iconCatalog = {
     "license": "MIT",
     "sourceUrl": "https://github.com/kubai087/kubai-icons",
     "modified": true,
-    "notes": "取自 Kubai duotone inbox-arrow-down；16px 双色网格，主副色改为 currentColor、副色 32% 透明度，补 hover 动效 class，路径未改。"
+    "notes": "取自 Kubai duotone clipboard-check；16px 双色网格，主副色改为 currentColor、副色 32% 透明度，补 hover 动效 class，路径未改。"
   },
   "inbox-tray": {
     "label": "空收件箱",

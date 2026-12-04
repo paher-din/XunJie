@@ -89,7 +89,7 @@
 }
 
 /* ── 清单的色调 ────────────────────────────────────────────────────────
-   类型色只落在 32px 图标托与头像上，同行仍以墨色为主。
+   类型先由文字说清，色只落在 32px 图标托、20px 类型标记与头像上。
    浅底从 `--paper` 混出来，深色主题不用另写一套。 */
 .inbox-workspace [data-tone='blue'] {
   --tone: var(--icon-blue);
@@ -114,6 +114,9 @@
 .inbox-workspace [data-tone] {
   --tone-soft: color-mix(in srgb, var(--tone) 9%, var(--paper));
   --tone-line: color-mix(in srgb, var(--tone) 17%, var(--paper));
+  /* 类型标记比图标托再亮一档；12px 文字需要比图标更深的墨，色相留住、明度压到正文附近。 */
+  --tone-chip: color-mix(in srgb, var(--tone) 12%, var(--paper));
+  --tone-ink: color-mix(in srgb, var(--tone) 58%, var(--ink));
 }
 
 /* ── 两栏 ─────────────────────────────────────────────────────────────── */
@@ -427,18 +430,7 @@
   background: var(--chip-bg);
 }
 
-/* 选中不靠整行变蓝，只留一枚 2px 书签。 */
-.inbox-row.is-on::before {
-  content: '';
-  position: absolute;
-  top: 10px;
-  bottom: 10px;
-  left: 0;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--accent);
-}
-
+/* 选中由整行底色与图标托表达，不再加左侧书签。 */
 .inbox-row:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
@@ -454,13 +446,7 @@
   background: var(--tone-soft);
   box-shadow: inset 0 0 0 1px var(--tone-line);
   color: var(--tone);
-  transition:
-    transform 150ms var(--ease-s),
-    background-color 150ms var(--ease-s);
-}
-
-.inbox-row:hover .inbox-tile {
-  transform: translateY(-1px);
+  transition: background-color 150ms var(--ease-s);
 }
 
 .inbox-row.is-on .inbox-tile {
@@ -530,6 +516,32 @@
   line-height: 1.5;
 }
 
+/* 类型标记：不是只换颜色，四字标签本身就是扫描入口。 */
+.inbox-kind {
+  display: inline-flex;
+  height: 20px;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px 0 6px;
+  border-radius: 6px;
+  background: var(--tone-chip);
+  color: var(--tone-ink);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.inbox-kind-dot {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
 /* 对话行只留一行预览：课程名和摘要是同一口气，不折成第二行把行高撑开。 */
 .inbox-row--thread .inbox-row-meta {
   display: block;
@@ -540,6 +552,7 @@
 
 .inbox-row-line {
   min-width: 0;
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -826,15 +839,15 @@
 .inbox-type {
   display: inline-flex;
   width: fit-content;
-  min-height: 24px;
+  min-height: 26px;
   align-items: center;
   gap: 5px;
-  padding: 0 8px 0 6px;
+  padding: 0 9px 0 7px;
   border-radius: 6px;
-  background: var(--tone-soft);
-  color: var(--tone);
-  font-size: 11px;
-  font-weight: 500;
+  background: var(--tone-chip);
+  color: var(--tone-ink);
+  font-size: 12px;
+  font-weight: 600;
   line-height: 1.5;
 }
 
@@ -842,6 +855,7 @@
   display: grid;
   flex: none;
   place-items: center;
+  color: var(--tone);
 }
 
 .inbox-notice h1,
@@ -1407,74 +1421,11 @@
   font-size: 13px;
 }
 
-/* ── 悬停时的图标微动效：保留 Kubai 的 draw 语义，压进 500ms 上限 ──── */
-.inbox-row:hover .inbox-tile .ui-icon g[data-l='2'] {
-  transform-box: view-box;
-}
-
-.inbox-row:hover .inbox-tile .ui-icon[data-icon='inbox-updated'] g[data-l='2'] {
-  transform-origin: 8px 8px;
-  animation: inbox-clock-turn 500ms var(--ease-s);
-}
-
-.inbox-row:hover .inbox-tile .ui-icon[data-icon='inbox-feedback'] g[data-l='2'] {
-  transform-origin: 6.22px 12.78px;
-  animation: inbox-pen-write 500ms var(--ease-s);
-}
-
-.inbox-row:hover .inbox-tile .ui-icon[data-icon='inbox-submitted'] g[data-l='2'] {
-  transform-origin: 8px 3.25px;
-  animation: inbox-arrow-drop 350ms var(--ease-s);
-}
-
-.inbox-row:hover .inbox-tile .ui-icon[data-icon='inbox-release'] g[data-l='2'] {
-  transform-origin: 8px 9.5px;
-  animation: inbox-task-add 350ms var(--ease-s);
-}
-
+/* ── 写消息的笔保留独立悬停；通知类型图标不再做位移动效 ───────────── */
 .inbox-compose:hover .ui-icon[data-icon='pen'] {
   transform-box: view-box;
   transform-origin: 4px 20px;
   animation: inbox-pen-tilt 500ms var(--ease-s);
-}
-
-@keyframes inbox-clock-turn {
-  to {
-    transform: rotate(-360deg);
-  }
-}
-
-@keyframes inbox-pen-write {
-  0% {
-    transform: rotate(0);
-  }
-  35% {
-    transform: rotate(6deg);
-  }
-  62% {
-    transform: rotate(-3deg);
-  }
-  100% {
-    transform: rotate(0);
-  }
-}
-
-@keyframes inbox-arrow-drop {
-  0% {
-    transform: scaleY(0.25);
-  }
-  68% {
-    transform: scaleY(1.06);
-  }
-  100% {
-    transform: scaleY(1);
-  }
-}
-
-@keyframes inbox-task-add {
-  to {
-    transform: rotate(90deg);
-  }
 }
 
 @keyframes inbox-pen-tilt {
@@ -1793,7 +1744,6 @@
     opacity: 1;
   }
 
-  .inbox-row:hover .inbox-tile .ui-icon g[data-l],
   .inbox-compose:hover .ui-icon {
     animation: none;
   }

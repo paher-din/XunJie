@@ -11,10 +11,26 @@ type Filter = 'all' | 'notices' | 'threads'
 type Tone = InboxTone
 
 const NOTICE_VISUAL: Record<InboxNotice['kind'], { icon: IconName; tone: Tone; label: string }> = {
-  new: { icon: 'inbox-release', tone: 'blue', label: '新任务发布' },
-  updated: { icon: 'inbox-updated', tone: 'amber', label: '任务已更新' },
+  new: { icon: 'inbox-release', tone: 'blue', label: '任务发布' },
+  updated: { icon: 'inbox-updated', tone: 'amber', label: '任务更新' },
   feedback: { icon: 'inbox-feedback', tone: 'green', label: '教师反馈' },
   submitted: { icon: 'inbox-submitted', tone: 'violet', label: '学生提交' },
+}
+
+/** 搜索框接受类型全名，也接受日常短词；短词只在整段查询命中时作为类型筛选。 */
+const NOTICE_SEARCH_ALIASES: Record<InboxNotice['kind'], string[]> = {
+  new: ['发布', '新任务', '已发布'],
+  updated: ['更新', '已更新'],
+  feedback: ['反馈', '已反馈', '老师反馈'],
+  submitted: ['提交', '已提交', '作业'],
+}
+
+function noticeKindForQuery(value: string): InboxNotice['kind'] | null {
+  const needle = value.trim().toLowerCase()
+  if (!needle) return null
+  return (Object.keys(NOTICE_VISUAL) as InboxNotice['kind'][]).find(kind =>
+    [NOTICE_VISUAL[kind].label, ...NOTICE_SEARCH_ALIASES[kind]].some(alias => alias.toLowerCase() === needle)
+  ) ?? null
 }
 
 const pad = (value: number) => String(value).padStart(2, '0')
@@ -46,16 +62,19 @@ const moment = (value: string) => {
   return `${date} ${timeOfDay(value)}`
 }
 
+function noticeTitle(notice: InboxNotice, role: 'student' | 'teacher') {
+  // 教师收到提交时，学生是这条通知的主语；任务名留在详情标题里，不在这里重复。
+  if (role === 'teacher' && notice.kind === 'submitted') return notice.studentName || notice.title
+  return notice.title
+}
+
 function noticeLine(notice: InboxNotice, role: 'student' | 'teacher') {
-  if (role === 'teacher') {
-    const student = notice.studentName ?? '学生'
-    // 教师清单里，提交类通知的课程名会在详情里出现；行内优先把“第几次”说完整。
-    if (notice.kind === 'submitted')
-      return [student, notice.attempt && notice.attempt > 1 ? `第 ${notice.attempt} 次` : '首次'].join(' · ')
-    return [student, notice.courseName].filter(Boolean).join(' · ')
-  }
-  if (notice.kind === 'feedback') return [notice.courseName, '教师反馈'].join(' · ')
-  return [notice.courseName, notice.kind === 'updated' ? '任务已更新' : '新任务发布'].join(' · ')
+  // 类型由同一行的文字标记承担，这里只留来源与次数，避免第二行同时说两遍类型。
+  if (role === 'teacher' && notice.kind !== 'submitted')
+    return [notice.studentName || '学生', notice.courseName].filter(Boolean).join(' · ')
+  if (role === 'teacher')
+    return [notice.attempt && notice.attempt > 1 ? `第 ${notice.attempt} 次` : '首次', notice.courseName].filter(Boolean).join(' · ')
+  return notice.courseName
 }
 
 function feedbackStatus(feedback: NonNullable<InboxNotice['feedback']>) {
@@ -164,18 +183,25 @@ export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts,
   const [sentThread, setSentThread] = useState<InboxThread | null>(null)
   const threadLoad = useRef('')
 
+  const kindQuery = noticeKindForQuery(query)
   const notices = useMemo(() => {
     const needle = query.trim().toLowerCase()
     return [...inbox.notices]
       .sort((a, b) => b.at.localeCompare(a.at))
-      .filter(notice => !needle || [notice.title, notice.courseName, notice.studentName ?? ''].some(value => value.toLowerCase().includes(needle)))
-  }, [inbox.notices, query])
+      .filter(notice => {
+        if (!needle) return true
+        if (kindQuery) return notice.kind === kindQuery
+        return [notice.title, notice.courseName, notice.studentName ?? '', NOTICE_VISUAL[notice.kind].label, ...NOTICE_SEARCH_ALIASES[notice.kind]]
+          .some(value => value.toLowerCase().includes(needle))
+      })
+  }, [inbox.notices, query, kindQuery])
   const threads = useMemo(() => {
+    if (kindQuery) return []
     const needle = query.trim().toLowerCase()
     return [...inbox.threads]
       .sort((a, b) => b.lastAt.localeCompare(a.lastAt))
       .filter(thread => !needle || [thread.personName, thread.courseName, thread.preview].some(value => value.toLowerCase().includes(needle)))
-  }, [inbox.threads, query])
+  }, [inbox.threads, query, kindQuery])
   const unreadNotices = inbox.notices.filter(notice => !notice.read).length
   const unread = unreadNotices + inbox.threads.reduce((sum, thread) => sum + thread.unread, 0)
   const selectedThread = selection?.kind === 'thread'
@@ -293,7 +319,9 @@ export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts,
   const emptyFilterTitle = searched ? `没有匹配「${searched}」的结果`
     : filter === 'notices' ? '还没有通知' : '还没有消息'
   const emptyFilterNote = searched
-    ? (filter === 'all' ? '试试更短的关键词，或清除搜索看全部。' : '换个关键词试试，也可以查看全部内容。')
+    ? (kindQuery
+      ? (filter === 'threads' ? '类型筛选只作用于通知，切到「通知」查看。' : '当前收件箱没有这类通知，换个类型或清除搜索看全部。')
+      : (filter === 'all' ? '试试更短的关键词，或清除搜索看全部。' : '换个关键词试试，也可以查看全部内容。'))
     : filter === 'notices'
       ? (role === 'teacher' ? '学生提交作业、课程更新时会出现在这里。' : '课程发布、任务更新和教师反馈会出现在这里。')
       : (role === 'teacher' ? '学生给你写消息时会出现在这里。' : '老师给你写的消息会出现在这里。')
@@ -458,7 +486,7 @@ export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts,
           ]} />
         <div className="inbox-search" role="search">
           <Icon name="minimalistic-magnifier" size={15} />
-          <input value={query} aria-label="搜索收件箱" placeholder={role === 'teacher' ? '搜索学生、课程或标题' : '搜索课程、老师或标题'}
+          <input value={query} aria-label="搜索收件箱，支持按通知类型筛选" placeholder={role === 'teacher' ? '搜索学生、课程、类型或标题' : '搜索课程、老师、类型或标题'}
             onChange={event => setQuery(event.target.value)}
             onKeyDown={event => { if (event.key === 'Escape' && query) { event.preventDefault(); setQuery('') } }} />
           {query && <button type="button" className="inbox-search-clear" aria-label="清除搜索" onClick={() => setQuery('')}>
@@ -508,10 +536,11 @@ export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts,
               const notice = entry.notice
               const visual = NOTICE_VISUAL[notice.kind]
               const on = selection?.kind === 'notice' && selection.id === notice.noticeId
+              const title = noticeTitle(notice, role)
               return <li key={notice.noticeId}>
                 <button type="button" className={'inbox-row' + (notice.read ? '' : ' is-unread') + (on ? ' is-on' : '')}
                   aria-current={on ? 'true' : undefined}
-                  aria-label={`${notice.title}，${noticeLine(notice, role)}，${moment(notice.at)}${notice.read ? '' : '，未读'}`}
+                  aria-label={`${visual.label}，${title}，${noticeLine(notice, role)}，${moment(notice.at)}${notice.read ? '' : '，未读'}`}
                   onClick={() => openNotice(notice)}>
                   <span className="inbox-tile" data-tone={visual.tone} aria-hidden="true">
                     <Icon name={visual.icon} size={21} tone="neutral" />
@@ -519,10 +548,14 @@ export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts,
                   </span>
                   <span className="inbox-row-copy">
                     <span className="inbox-row-top">
-                      <span className="inbox-row-title">{notice.title}</span>
+                      <span className="inbox-row-title">{title}</span>
                       <time dateTime={notice.at}>{timeOfDay(notice.at)}</time>
                     </span>
                     <span className="inbox-row-meta">
+                      <span className="inbox-kind" data-tone={visual.tone}>
+                        <span className="inbox-kind-dot" aria-hidden="true" />
+                        {visual.label}
+                      </span>
                       <span className="inbox-row-line">{noticeLine(notice, role)}</span>
                       {notice.late && <span className="inbox-late">逾期</span>}
                     </span>

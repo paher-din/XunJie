@@ -34,8 +34,7 @@
 - `badge-info-linear.svg` 取自 Kubai line `badge-info`；路径未改，仅将描边与填充改为 currentColor，用于设置页「关于」入口。
 - `sprout-linear.svg` 取自 Kubai line `sprout`；路径未改，仅将描边改为 currentColor，用于设置页「Agent 个性化」入口。
 - `guide-compass-linear.svg` 取自 Kubai line `compass`；仅补动画 class，图形路径未改。悬停时指针绕中心阻尼摆动后归北，动画参考 Kubai `fx` 的 wiggle（MIT），用于设置页「使用引导」入口。
-- `inbox-release-duotone.svg`、`inbox-updated-duotone.svg`、`inbox-feedback-duotone.svg`、`inbox-submitted-duotone.svg`、`inbox-tray-duotone.svg` 分别取自 Kubai duotone `clipboard-plus`、`history`、`notebook-pen`、`inbox-arrow-down`、`inbox`；保留 16px 双调两层结构，仅将原双色映射为 `currentColor` 加 32% 副色，并补 `data-l` 图层供收件箱悬停微动效。
-- `inbox-release-duotone.svg`、`inbox-updated-duotone.svg`、`inbox-feedback-duotone.svg`、`inbox-submitted-duotone.svg`、`inbox-tray-duotone.svg` 依次取自 Kubai duotone `clipboard-plus`、`history`、`notebook-pen`、`inbox-arrow-down`、`inbox`；沿用 16px 双色网格。主副色改为 `currentColor`、副色 32% 透明度，保留 `data-l` 图层并补 hover 动效 class，用于收件箱通知类型与空态；图形路径未改。
+- `inbox-release-duotone.svg`、`inbox-updated-duotone.svg`、`inbox-feedback-duotone.svg`、`inbox-submitted-duotone.svg`、`inbox-tray-duotone.svg` 依次取自 Kubai duotone `clipboard-plus`、`rotate-cw`、`notebook-pen`、`clipboard-check`、`inbox`；沿用 16px 双色网格。主副色改为 `currentColor`、副色 32% 透明度，保留 `data-l` 图层并补 hover 动效 class，用于收件箱通知类型与空态；图形路径未改。
 
 ## OpenMoji
 
