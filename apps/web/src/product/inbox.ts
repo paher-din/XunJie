@@ -4,11 +4,15 @@ import {
   type CourseInbox, type InboxContact, type InboxMessage, type InboxNotice, type InboxThread,
 } from '@xunjie/contracts/course-inbox'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
-import { toast } from '@xunjie/ui/feedback'
 import { learningSubjectRequest } from './learningTransport'
 import { useViewPolling } from './useViewPolling'
 
 export type { InboxContact, InboxMessage, InboxNotice, InboxThread }
+
+/** One poll's worth of news; the notification layer decides how many cards that becomes. */
+export type InboxEvent =
+  | { kind: 'notice'; notice: InboxNotice }
+  | { kind: 'message'; thread: InboxThread }
 
 const cacheSchema = courseInboxSchema
 const EMPTY: CourseInbox = { role: 'student', notices: [], threads: [] }
@@ -26,9 +30,10 @@ function unreadOf(inbox: CourseInbox | null) {
  * One poll feeds the bell, the sidebar badge and the inbox page, so the three can never disagree
  * about what is unread. The teacher variant reads submissions instead of publication notices.
  */
-export function useCourseInbox({ identity, spaceKey, namespace, enabled, teacher = false, refreshCatalog, onShow }: {
+export function useCourseInbox({ identity, spaceKey, namespace, enabled, teacher = false, refreshCatalog, onAnnounce }: {
   identity?: SpaceIdentity; spaceKey?: string; namespace: string; enabled: boolean; teacher?: boolean
-  refreshCatalog?: () => Promise<unknown>; onShow: () => void
+  refreshCatalog?: () => Promise<unknown>
+  onAnnounce: (events: InboxEvent[]) => void
 }) {
   const scope = JSON.stringify([namespace, identity?.environmentId, identity?.spaceId, identity?.principalId, teacher ? 'teacher' : 'student'])
   const storageKey = 'xj.course-inbox.' + scope
@@ -37,18 +42,16 @@ export function useCourseInbox({ identity, spaceKey, namespace, enabled, teacher
   const current = useRef({ scope, enabled }); current.current = { scope, enabled }
   const readRevision = useRef(0)
   const controllers = useRef(new Set<AbortController>())
-  const toastIds = useRef(new Set<string | number>())
   useEffect(() => {
     setState({ scope, inbox: stored(storageKey) ?? EMPTY, ready: false, error: '' })
     return () => {
       controllers.current.forEach(controller => controller.abort()); controllers.current.clear()
-      toastIds.current.forEach(id => toast.dismiss(id)); toastIds.current.clear()
     }
   }, [scope, enabled])
   const applies = () => current.current.scope === scope && current.current.enabled
   function keep(seenKey: string, keys: string[]) {
     let seen: string[] = []
-    try { seen = JSON.parse(localStorage.getItem(seenKey) ?? '[]') } catch { /* Toast history is optional. */ }
+    try { seen = JSON.parse(localStorage.getItem(seenKey) ?? '[]') } catch { /* Announcement history is optional. */ }
     if (!Array.isArray(seen)) seen = []
     try { localStorage.setItem(seenKey, JSON.stringify([...new Set([...seen.filter(key => typeof key === 'string'), ...keys])].slice(-2000))) } catch { /* Optional. */ }
     return new Set(seen)
@@ -65,28 +68,20 @@ export function useCourseInbox({ identity, spaceKey, namespace, enabled, teacher
       return await learningSubjectRequest(identity, spaceKey, namespace, route, body, 30000, controller.signal, teacher)
     } finally { controllers.current.delete(controller) }
   }
+  /** Only news the person did not cause; seen keys keep a poll from announcing the same thing twice. */
   function announce(inbox: CourseInbox) {
     const noticeSeen = keep(storageKey + '.notices-seen', inbox.notices.map(notice => notice.noticeId))
     const notices = inbox.notices.filter(notice => !notice.read && !noticeSeen.has(notice.noticeId))
-    if (notices.length) {
-      const first = notices[0]!
-      const title = notices.length === 1
-        ? teacher ? `「${first.studentName ?? '学生'}」提交了${first.attempt && first.attempt > 1 ? '新版本' : '作业'}`
-          : first.kind === 'feedback' ? `「${first.title}」收到教师反馈`
-            : `「${first.title}」${first.kind === 'updated' ? '已更新' : '已发布'}`
-        : teacher ? `收到 ${notices.length} 份新提交` : `收到 ${notices.length} 条课程通知`
-      toastIds.current.add(toast.info(title, { action: { label: '查看收件箱', onClick: onShow } }))
-    }
     const messageKey = (thread: InboxThread) => `${thread.threadId}|${thread.lastAt}`
     const unread = inbox.threads.filter(thread => thread.unread > 0)
     const messageSeen = keep(storageKey + '.messages-seen', unread.map(messageKey))
     const messages = unread.filter(thread => !messageSeen.has(messageKey(thread)))
-    if (messages.length) {
-      const first = messages[0]!
-      toastIds.current.add(toast.info(messages.length === 1
-        ? `「${first.personName}」给你发来消息` : `收到 ${messages.length} 条新消息`,
-      { action: { label: '查看收件箱', onClick: onShow } }))
-    }
+    const events: InboxEvent[] = [
+      ...messages.map(thread => ({ kind: 'message' as const, thread })),
+      ...notices.map(notice => ({ kind: 'notice' as const, notice })),
+    ].sort((a, b) => (b.kind === 'message' ? b.thread.lastAt : b.notice.at)
+      .localeCompare(a.kind === 'message' ? a.thread.lastAt : a.notice.at))
+    if (events.length) onAnnounce(events)
   }
   async function refresh() {
     const revision = readRevision.current

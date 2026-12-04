@@ -63,6 +63,7 @@ it('renders typed, dismissible notifications together in one root', async () => 
   expect(host.querySelector('[data-type="success"]')?.textContent).toContain('设置已保存。')
   expect(host.querySelector('[data-type="warning"]')?.textContent).toContain('当前输入尚未保存。')
   const error = host.querySelector('[data-type="error"]')!
-  await act(async () => { error.querySelector<HTMLButtonElement>('[aria-label="关闭通知"]')!.click(); await settle() })
+  const frontClose = error.querySelector<HTMLButtonElement>('[aria-label="关闭提示"]')!
+  await act(async () => { frontClose.click(); await settle() })
   await act(async () => { await vi.waitFor(() => expect(error.getAttribute('data-removed')).toBe('true')) })
 })

@@ -1,38 +1,136 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Button, FilterRail, SelectField } from '@xunjie/ui/foundation'
-import { Icon } from '@xunjie/ui/icons'
-import { EmptyArt, EmptyState } from '@xunjie/ui/empty'
-import { toast } from '@xunjie/ui/feedback'
+import { Icon, type IconName } from '@xunjie/ui/icons'
+import { EmptyArt } from '@xunjie/ui/empty'
 import type { CourseInbox, InboxContact, InboxMessage, InboxNotice, InboxThread, InboxThreadView } from '@xunjie/contracts/course-inbox'
+import { personMark, personTone, type InboxTone } from './inbox-people'
 import './inbox.css'
 
 type Selection = { kind: 'notice'; id: string } | { kind: 'thread'; id: string } | { kind: 'compose' } | null
 type Filter = 'all' | 'notices' | 'threads'
+type Tone = InboxTone
 
-const stamp = (value: string) => {
-  const at = new Date(value)
-  const now = new Date()
-  const sameDay = at.toDateString() === now.toDateString()
-  return sameDay ? at.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-    : at.getFullYear() === now.getFullYear() ? at.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
-      : at.toLocaleDateString('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric' })
+const NOTICE_VISUAL: Record<InboxNotice['kind'], { icon: IconName; tone: Tone; label: string }> = {
+  new: { icon: 'inbox-release', tone: 'blue', label: '新任务发布' },
+  updated: { icon: 'inbox-updated', tone: 'amber', label: '任务已更新' },
+  feedback: { icon: 'inbox-feedback', tone: 'green', label: '教师反馈' },
+  submitted: { icon: 'inbox-submitted', tone: 'violet', label: '学生提交' },
 }
 
-const moment = (value: string) => new Date(value).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+const pad = (value: number) => String(value).padStart(2, '0')
+const timeOfDay = (value: string) => {
+  const at = new Date(value)
+  return `${pad(at.getHours())}:${pad(at.getMinutes())}`
+}
+const dayKey = (value: string) => {
+  const at = new Date(value)
+  return `${at.getFullYear()}-${at.getMonth()}-${at.getDate()}`
+}
+const dayLabel = (value: string) => {
+  const at = new Date(value)
+  const now = new Date()
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const day = new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime()
+  const diff = Math.round((today - day) / 86_400_000)
+  if (diff === 0) return '今天'
+  if (diff === 1) return '昨天'
+  return at.getFullYear() === now.getFullYear()
+    ? `${at.getMonth() + 1}月${at.getDate()}日`
+    : `${at.getFullYear()}年${at.getMonth() + 1}月${at.getDate()}日`
+}
+const moment = (value: string) => {
+  const at = new Date(value)
+  const date = at.getFullYear() === new Date().getFullYear()
+    ? `${at.getMonth() + 1}月${at.getDate()}日`
+    : `${at.getFullYear()}年${at.getMonth() + 1}月${at.getDate()}日`
+  return `${date} ${timeOfDay(value)}`
+}
 
 function noticeLine(notice: InboxNotice, role: 'student' | 'teacher') {
-  if (role === 'teacher')
-    return [notice.studentName ?? '学生', notice.courseName, notice.attempt && notice.attempt > 1 ? `第 ${notice.attempt} 次提交` : '首次提交']
-      .filter(Boolean).join(' · ')
+  if (role === 'teacher') {
+    const student = notice.studentName ?? '学生'
+    // 教师清单里，提交类通知的课程名会在详情里出现；行内优先把“第几次”说完整。
+    if (notice.kind === 'submitted')
+      return [student, notice.attempt && notice.attempt > 1 ? `第 ${notice.attempt} 次` : '首次'].join(' · ')
+    return [student, notice.courseName].filter(Boolean).join(' · ')
+  }
   if (notice.kind === 'feedback') return [notice.courseName, '教师反馈'].join(' · ')
   return [notice.courseName, notice.kind === 'updated' ? '任务已更新' : '新任务发布'].join(' · ')
 }
 
+function feedbackStatus(feedback: NonNullable<InboxNotice['feedback']>) {
+  if (feedback.revisionRequested) return '请修订后再提交'
+  return feedback.state === 'done' ? '已完成审阅' : ''
+}
+
+type Entry =
+  | { kind: 'notice'; at: string; notice: InboxNotice }
+  | { kind: 'thread'; at: string; thread: InboxThread }
+
+function NoticeDetail({ notice, role, marking, onOpen, onRead }: {
+  notice: InboxNotice
+  role: 'student' | 'teacher'
+  marking: boolean
+  onOpen: () => void
+  onRead: () => void
+}) {
+  const visual = NOTICE_VISUAL[notice.kind]
+  const status = notice.feedback ? feedbackStatus(notice.feedback) : ''
+  return <article className="inbox-notice">
+    <header className="inbox-notice-head">
+      <span className="inbox-type" data-tone={visual.tone}>
+        <span className="inbox-type-icon" aria-hidden="true"><Icon name={visual.icon} size={16} tone="neutral" /></span>
+        <span>{visual.label}</span>
+      </span>
+      <h1>{notice.title}</h1>
+      <p className="inbox-meta">
+        <span>{notice.courseName}</span>
+        <span className="inbox-meta-dot" aria-hidden="true" />
+        <time dateTime={notice.at}>{moment(notice.at)}</time>
+        {notice.late && <span className="inbox-flag">逾期提交</span>}
+      </p>
+    </header>
+
+    {notice.studentName && <p className="inbox-body">
+      学生 <strong>{notice.studentName}</strong> 提交了「{notice.title}」。
+      {notice.attempt && notice.attempt > 1 ? `这是第 ${notice.attempt} 次提交。` : ''}
+    </p>}
+
+    {!notice.studentName && !notice.feedback && <p className="inbox-body">
+      {notice.kind === 'new'
+        ? `「${notice.courseName}」发布了新的任务，打开后可以查看要求与材料。`
+        : '任务内容有更新，打开后可以查看最新的要求与材料。'}
+    </p>}
+
+    {notice.feedback && <section className={'inbox-feedback' + (notice.feedback.revisionRequested ? ' is-revision' : '')} aria-label="教师反馈">
+      <header>
+        <span className="inbox-feedback-mark" aria-hidden="true"><Icon name="feedback-message" size={14} /></span>
+        <span>教师反馈</span>
+        {status && <small>{status}</small>}
+      </header>
+      <p className="preserve-lines">{notice.feedback.text}</p>
+    </section>}
+
+    <div className="inbox-actions">
+      <Button onClick={onOpen}>{role === 'teacher' ? '去批阅' : '打开任务'}</Button>
+      {!notice.read && <Button variant="outline" busy={marking} onClick={onRead}>标为已读</Button>}
+    </div>
+  </article>
+}
+
+function ThreadLoading() {
+  return <div className="inbox-thread-loading" role="status" aria-label="正在读取对话">
+    <span className="inbox-thread-loading-line is-short" />
+    <span className="inbox-thread-loading-line is-long" />
+    <span className="inbox-thread-loading-line is-mine" />
+  </div>
+}
+
 /**
- * One inbox for both sides of a course. The list is the right rail so the reading pane keeps the
+ * One inbox for both sides of a course. The list is the left tray so the reading pane keeps the
  * width; a notice opens the task, a conversation opens here and is marked read by opening it.
  */
-export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts, onReadNotices, onOpenThread, onSend, onOpenNotice }: {
+export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts, onReadNotices, onOpenThread, onSend, onOpenNotice, focus }: {
   role: 'student' | 'teacher'
   inbox: CourseInbox
   ready: boolean
@@ -43,6 +141,8 @@ export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts,
   onOpenThread: (id: string) => Promise<InboxThreadView>
   onSend: (input: { courseId: string; personId: string; body: string }) => Promise<{ thread: InboxThread }>
   onOpenNotice: (notice: InboxNotice) => void
+  /** Opening a notification card lands on its conversation, not just the list. */
+  focus?: { threadId: string; nonce: number } | null
 }) {
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
@@ -53,7 +153,15 @@ export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts,
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [opening, setOpening] = useState('')
+  const [threadError, setThreadError] = useState('')
+  const [threadReload, setThreadReload] = useState(0)
   const [noticeError, setNoticeError] = useState('')
+  const [composeError, setComposeError] = useState('')
+  const [sendError, setSendError] = useState('')
+  const [railError, setRailError] = useState('')
+  const [marking, setMarking] = useState('')
+  const [markingAll, setMarkingAll] = useState(false)
+  const [sentThread, setSentThread] = useState<InboxThread | null>(null)
   const threadLoad = useRef('')
 
   const notices = useMemo(() => {
@@ -68,66 +176,115 @@ export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts,
       .sort((a, b) => b.lastAt.localeCompare(a.lastAt))
       .filter(thread => !needle || [thread.personName, thread.courseName, thread.preview].some(value => value.toLowerCase().includes(needle)))
   }, [inbox.threads, query])
-  const unread = inbox.notices.filter(notice => !notice.read).length + inbox.threads.reduce((sum, thread) => sum + thread.unread, 0)
-  const selectedThread = selection?.kind === 'thread' ? inbox.threads.find(thread => thread.threadId === selection.id) ?? null : null
+  const unreadNotices = inbox.notices.filter(notice => !notice.read).length
+  const unread = unreadNotices + inbox.threads.reduce((sum, thread) => sum + thread.unread, 0)
+  const selectedThread = selection?.kind === 'thread'
+    ? inbox.threads.find(thread => thread.threadId === selection.id) ?? (sentThread?.threadId === selection.id ? sentThread : null)
+    : null
   const selectedNotice = selection?.kind === 'notice' ? inbox.notices.find(notice => notice.noticeId === selection.id) ?? null : null
+  const recipient = compose?.options.find(option => `${option.courseId}|${option.personId}` === contactKey)
+
+  const entries = useMemo(() => {
+    const list: Entry[] = []
+    if (filter !== 'threads') list.push(...notices.map(notice => ({ kind: 'notice' as const, at: notice.at, notice })))
+    if (filter !== 'notices') list.push(...threads.map(thread => ({ kind: 'thread' as const, at: thread.lastAt, thread })))
+    return list.sort((a, b) => b.at.localeCompare(a.at))
+  }, [filter, notices, threads])
+  const groups = useMemo(() => {
+    const result: { key: string; label: string; entries: Entry[] }[] = []
+    for (const entry of entries) {
+      const key = dayKey(entry.at)
+      const last = result[result.length - 1]
+      if (last?.key === key) last.entries.push(entry)
+      else result.push({ key, label: dayLabel(entry.at), entries: [entry] })
+    }
+    return result
+  }, [entries])
+
+  const selectionKey = selection
+    ? selection.kind === 'compose' ? 'compose' : `${selection.kind}:${selection.id}`
+    : 'blank'
 
   /** The caller hands over a new function on every render; reading it through a ref keeps one fetch per open. */
   const openThreadRef = useRef(onOpenThread)
   openThreadRef.current = onOpenThread
   useEffect(() => {
-    if (selection?.kind !== 'thread') { threadLoad.current = ''; setMessages([]); return }
-    threadLoad.current = selection.id
-    setOpening(selection.id)
-    void openThreadRef.current(selection.id).then(view => {
-      if (threadLoad.current === selection.id) setMessages(view.messages)
+    if (focus?.threadId) setSelection({ kind: 'thread', id: focus.threadId })
+  }, [focus?.threadId, focus?.nonce])
+  useEffect(() => {
+    if (selection?.kind !== 'thread') {
+      threadLoad.current = ''
+      setMessages([])
+      setThreadError('')
+      return
+    }
+    const id = selection.id
+    threadLoad.current = id
+    setOpening(id)
+    setThreadError('')
+    setMessages([])
+    void openThreadRef.current(id).then(view => {
+      if (threadLoad.current === id) setMessages(view.messages)
     }).catch((cause: unknown) => {
-      if (threadLoad.current === selection.id) toast.error(cause instanceof Error ? cause.message : '对话没有读出来，请重试。')
-    }).finally(() => { if (threadLoad.current === selection.id) setOpening('') })
-  }, [selection])
+      if (threadLoad.current === id) setThreadError(cause instanceof Error ? cause.message : '对话没有读出来，请重试。')
+    }).finally(() => { if (threadLoad.current === id) setOpening('') })
+  }, [selection, threadReload])
 
   async function startCompose() {
     setSelection({ kind: 'compose' }); setContactKey(''); setDraft(''); setCompose(null)
+    setComposeError(''); setSendError(''); setRailError('')
     try {
       const options = await contacts()
       setCompose({ options })
       setContactKey(options[0] ? `${options[0].courseId}|${options[0].personId}` : '')
     } catch (cause) {
       setCompose({ options: [] })
-      toast.error(cause instanceof Error ? cause.message : '联系人没有读出来，请重试。')
+      setComposeError(cause instanceof Error ? cause.message : '联系人没有读出来，请重试。')
     }
   }
   async function submit() {
     if (busy || !draft.trim()) return
     const [courseId, personId] = contactKey.split('|')
     if (!courseId || !personId) return
-    setBusy(true)
+    setBusy(true); setSendError('')
     try {
       const result = await onSend({ courseId, personId, body: draft.trim() })
+      setSentThread(result.thread)
       setDraft(''); setSelection({ kind: 'thread', id: result.thread.threadId })
     } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : '消息没有发出去，请重试。')
+      setSendError(cause instanceof Error ? cause.message : '消息没有发出去，请重试。')
     } finally { setBusy(false) }
   }
   async function markRead(notice: InboxNotice) {
-    setNoticeError('')
+    setNoticeError(''); setMarking(notice.noticeId)
     try { await onReadNotices([notice.noticeId]) } catch (cause) {
       setNoticeError(cause instanceof Error ? cause.message : '未能保存已读状态，请重试。')
-    }
+    } finally { setMarking('') }
   }
   async function markAllRead() {
     const ids = inbox.notices.filter(notice => !notice.read).map(notice => notice.noticeId)
-    if (ids.length) await onReadNotices(ids).catch(() => toast.error('未能保存已读状态，请重试。'))
+    if (!ids.length) return
+    setMarkingAll(true); setRailError('')
+    await onReadNotices(ids).catch(() => setRailError('未能保存已读状态，请重试。')).finally(() => setMarkingAll(false))
   }
   /** Selecting shows the notice on the left; opening the task is a separate, explicit step. */
   function openNotice(notice: InboxNotice) {
     setSelection({ kind: 'notice', id: notice.noticeId })
     if (!notice.read) void markRead(notice)
   }
+  function moveRowFocus(event: KeyboardEvent<HTMLDivElement>) {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+    const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('.inbox-row'))
+    const index = rows.indexOf(document.activeElement as HTMLButtonElement)
+    if (index < 0) return
+    event.preventDefault()
+    const target = event.key === 'Home' ? 0
+      : event.key === 'End' ? rows.length - 1
+        : event.key === 'ArrowDown' ? Math.min(rows.length - 1, index + 1) : Math.max(0, index - 1)
+    rows[target]?.focus()
+  }
 
-  const showNotices = filter !== 'threads' && notices.length > 0
-  const showThreads = filter !== 'notices' && threads.length > 0
-  const nothing = (filter === 'notices' ? !notices.length : filter === 'threads' ? !threads.length : !notices.length && !threads.length)
+  const nothing = entries.length === 0
   /** Cached rows stay usable while a refresh fails, so the failure only takes over an empty list. */
   const hasAny = inbox.notices.length > 0 || inbox.threads.length > 0
   const emptyAll = ready && !hasAny && !error
@@ -142,159 +299,260 @@ export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts,
       : (role === 'teacher' ? '学生给你写消息时会出现在这里。' : '老师给你写的消息会出现在这里。')
   const clearFilter = () => { setQuery(''); setFilter('all') }
 
-  return <div className={'inbox-workspace' + (emptyAll ? ' is-empty' : '') + (emptyFilter ? ' is-noresult' : '')}>
-    <section className="inbox-detail" aria-label={role === 'teacher' ? '收件箱详情' : '收件箱详情'}>
-      {noticeError && <p className="inbox-alert" role="alert">{noticeError}</p>}
-      {selectedNotice ? <article className="inbox-notice">
-        <p className="inbox-kicker">{noticeLine(selectedNotice, role)}</p>
-        <h1>{selectedNotice.title}</h1>
-        <p className="inbox-meta"><span>{selectedNotice.courseName}</span><time dateTime={selectedNotice.at}>{moment(selectedNotice.at)}</time>
-          {selectedNotice.late && <span className="inbox-flag">逾期提交</span>}</p>
-        {selectedNotice.studentName && <p className="inbox-body">学生 <strong>{selectedNotice.studentName}</strong> 提交了「{selectedNotice.title}」。
-          {selectedNotice.attempt && selectedNotice.attempt > 1 ? `这是第 ${selectedNotice.attempt} 次提交。` : ''}</p>}
-        {selectedNotice.feedback && <section aria-label="教师反馈">
-          {selectedNotice.feedback.revisionRequested ? <strong>请修订后再提交</strong>
-            : selectedNotice.feedback.state === 'done' && <strong>已完成审阅</strong>}
-          <p className="inbox-body preserve-lines">{selectedNotice.feedback.text}</p>
-        </section>}
-        <div className="inbox-actions">
-          <Button onClick={() => onOpenNotice(selectedNotice)}>{role === 'teacher' ? '去批阅' : '打开任务'}</Button>
-          {!selectedNotice.read && <Button variant="outline" onClick={() => void markRead(selectedNotice)}>标为已读</Button>}
-        </div>
-      </article> : selectedThread ? <div className="inbox-thread">
-        <header className="inbox-thread-head">
-          <h1>{selectedThread.personName}</h1>
-          <p>{selectedThread.courseName}</p>
-        </header>
-        <ol className="inbox-messages" aria-live="polite">
-          {opening === selectedThread.threadId && !messages.length && <li className="inbox-message is-pending">正在读取对话…</li>}
-          {messages.map(message => <li key={message.messageId}
-            className={'inbox-message' + (message.authorRole === role ? ' is-mine' : '')}>
-            <p>{message.body}</p>
-            <time dateTime={message.createdAt}>{moment(message.createdAt)}</time>
-          </li>)}
-        </ol>
-        <form className="inbox-composer" onSubmit={event => { event.preventDefault(); void submit() }}>
-          <textarea value={draft} rows={3} placeholder={`给${selectedThread.personName}写消息`}
-            onChange={event => setDraft(event.target.value)}
-            onKeyDown={event => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit() }
-            }} />
-          <div className="inbox-composer-foot">
-            <span>Enter 发送，Shift + Enter 换行</span>
-            <Button type="submit" busy={busy} disabled={!draft.trim()}>发送</Button>
-          </div>
-        </form>
-      </div> : selection?.kind === 'compose' ? <div className="inbox-thread">
-        <header className="inbox-thread-head"><h1>写消息</h1>
-          <p>{role === 'teacher' ? '选择一门课的学生' : '选择课程与老师'}</p></header>
-        {!compose && <p className="inbox-meta" role="status">正在读取联系人…</p>}
-        {compose && !compose.options.length && <EmptyState scale="menu" title="还没有可联系的人"
-          description={role === 'teacher' ? '课程名单里出现学生后，就能在这里发起对话。' : '加入课程并领取任务后，就能给任课老师写消息。'} />}
-        {compose && compose.options.length > 0 && <>
-          <div className="inbox-field">
-            <SelectField label={role === 'teacher' ? '学生' : '老师'} value={contactKey} options={compose.options.map(option => ({
-              value: `${option.courseId}|${option.personId}`,
-              label: option.personName,
-              description: option.courseName,
-            }))} onChange={setContactKey} />
-          </div>
-          <form className="inbox-composer" onSubmit={event => { event.preventDefault(); void submit() }}>
-            <textarea value={draft} rows={6} placeholder="写点什么…" onChange={event => setDraft(event.target.value)} />
-            <div className="inbox-composer-foot">
-              <span>{compose.options.length} 个联系人</span>
-              <Button type="submit" busy={busy} disabled={!draft.trim() || !contactKey}>发送</Button>
+  const failed = Boolean(error) && !hasAny
+  // 写信是独立阅读态：即使收件箱为空、搜索无结果或读失败，也不能把阅读区藏掉。
+  const composing = selection?.kind === 'compose'
+  const emptyLayout = emptyAll && !composing
+  const noResultLayout = emptyFilter && !composing
+  const failedLayout = failed && !composing
+
+  return <div className={'inbox-workspace' + (emptyLayout ? ' is-empty' : '') + (noResultLayout ? ' is-noresult' : '') + (failedLayout ? ' is-error' : '')}>
+    <section className="inbox-detail" aria-label="收件箱详情">
+      {noticeError && <p className="inbox-alert" role="alert">
+        <Icon name="danger-triangle" size={14} tone="neutral" />{noticeError}
+        <button type="button" className="inbox-link" onClick={() => setNoticeError('')}>知道了</button>
+      </p>}
+      <div className={'inbox-detail-body' + (selectedThread ? ' is-thread' : '') + (selection?.kind === 'compose' ? ' is-compose' : '')} key={selectionKey}>
+        {selectedNotice ? <NoticeDetail notice={selectedNotice} role={role} marking={marking === selectedNotice.noticeId}
+          onOpen={() => onOpenNotice(selectedNotice)} onRead={() => void markRead(selectedNotice)} />
+          : selectedThread ? <div className="inbox-thread">
+            <header className="inbox-thread-head">
+              <span className="inbox-avatar inbox-avatar--lg" data-tone={personTone(selectedThread.personId)} aria-hidden="true">
+                {personMark(selectedThread.personName)}
+              </span>
+              <div>
+                <h1>{selectedThread.personName}</h1>
+                <p>{selectedThread.courseName}</p>
+              </div>
+            </header>
+            <ol className="inbox-messages" aria-live="polite" aria-busy={opening === selectedThread.threadId}>
+              {opening === selectedThread.threadId && !messages.length && <li className="inbox-message-state"><ThreadLoading /></li>}
+              {!opening && threadError && !messages.length && <li className="inbox-message-state">
+                <div className="inbox-thread-error" role="alert">
+                  <Icon name="danger-triangle" size={15} tone="neutral" />
+                  <span>{threadError}</span>
+                  <button type="button" className="inbox-link" onClick={() => setThreadReload(value => value + 1)}>重试</button>
+                </div>
+              </li>}
+              {messages.map((message, index) => {
+                const mine = message.authorRole === role
+                const previous = messages[index - 1]
+                const newDay = !previous || dayKey(previous.createdAt) !== dayKey(message.createdAt)
+                return <Fragment key={message.messageId}>
+                  {newDay && <li className="inbox-message-day"><time dateTime={message.createdAt}>{dayLabel(message.createdAt)}</time></li>}
+                  <li className={'inbox-message' + (mine ? ' is-mine' : '') + (previous && previous.authorRole === message.authorRole && !newDay ? ' is-continued' : '')}>
+                    <p>{message.body}</p>
+                    <time dateTime={message.createdAt}>{timeOfDay(message.createdAt)}</time>
+                  </li>
+                </Fragment>
+              })}
+            </ol>
+            {sendError && <p className="inbox-alert" role="alert">
+              <Icon name="danger-triangle" size={14} tone="neutral" />{sendError}
+              <button type="button" className="inbox-link" onClick={() => void submit()}>重试</button>
+            </p>}
+            <form className="inbox-composer" onSubmit={event => { event.preventDefault(); void submit() }}>
+              <textarea value={draft} rows={2} placeholder={`给${selectedThread.personName}写消息`}
+                onChange={event => setDraft(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit() }
+                }} />
+              <div className="inbox-composer-foot">
+                <span>Enter 发送 · Shift + Enter 换行</span>
+                <Button type="submit" busy={busy} disabled={!draft.trim()}><Icon name="send" size={13} tone="neutral" />发送</Button>
+              </div>
+            </form>
+          </div> : selection?.kind === 'compose' ? <div className="inbox-compose-pane">
+            <header className="inbox-thread-head">
+              <div>
+                <h1>写消息</h1>
+                <p>{role === 'teacher' ? '选择学生，写下要说的事。' : '选择老师，写下要说的事。'}</p>
+              </div>
+              <button type="button" className="inbox-compose-cancel" onClick={() => setSelection(null)}>取消</button>
+            </header>
+            {composeError && <p className="inbox-alert" role="alert">
+              <Icon name="danger-triangle" size={14} tone="neutral" />{composeError}
+              <button type="button" className="inbox-link" onClick={() => void startCompose()}>重试</button>
+            </p>}
+            {!compose && !composeError && <div className="inbox-compose-loading" role="status"><span className="inbox-spinner" aria-hidden="true" />正在读取联系人…</div>}
+            {compose && !compose.options.length && !composeError && <div className="inbox-compose-empty">
+              <span className="inbox-blank-mark" data-tone="blue" aria-hidden="true"><Icon name="inbox-tray" size={28} tone="neutral" /></span>
+              <h2>还没有可联系的人</h2>
+              <p>{role === 'teacher' ? '课程名单里出现学生后，就能在这里发起对话。' : '加入课程并领取任务后，就能给任课老师写消息。'}</p>
+              <Button variant="outline" onClick={() => setSelection(null)}>返回收件箱</Button>
+            </div>}
+            {compose && compose.options.length > 0 && <>
+              <div className="inbox-field">
+                <label className="inbox-field-label" htmlFor="inbox-recipient">收件人</label>
+                <SelectField id="inbox-recipient" label="收件人" value={contactKey} options={compose.options.map(option => ({
+                  value: `${option.courseId}|${option.personId}`,
+                  label: option.personName,
+                  description: option.courseName,
+                }))} onChange={setContactKey} />
+                {recipient && <p className="inbox-field-note">{recipient.courseName}</p>}
+              </div>
+              {sendError && <p className="inbox-alert" role="alert">
+                <Icon name="danger-triangle" size={14} tone="neutral" />{sendError}
+                <button type="button" className="inbox-link" onClick={() => void submit()}>重试</button>
+              </p>}
+              <form className="inbox-composer inbox-composer--compose" onSubmit={event => { event.preventDefault(); void submit() }}>
+                <textarea value={draft} rows={6} placeholder="写下要说的事…" onChange={event => setDraft(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit() }
+                  }} />
+                <div className="inbox-composer-foot">
+                  <span>Enter 发送 · Shift + Enter 换行</span>
+                  <Button type="submit" busy={busy} disabled={!draft.trim() || !contactKey}><Icon name="send" size={13} tone="neutral" />发送</Button>
+                </div>
+              </form>
+            </>}
+          </div> : !ready && !hasAny && !error ? <div className="inbox-blank">
+            <span className="inbox-loading" role="status"><span className="inbox-spinner" aria-hidden="true" />正在读取收件箱…</span>
+          </div> : failed ? <div className="inbox-blank">
+            <div className="inbox-blank-state">
+              <span className="inbox-error-mark" aria-hidden="true"><Icon name="danger-triangle" size={22} tone="neutral" /></span>
+              <h2>收件箱没有读出来</h2>
+              <p>{error || '连接超时，请稍后重试。'}</p>
+              <Button variant="outline" onClick={onRefresh}>重试</Button>
             </div>
-          </form>
-        </>}
-      </div> : !ready && !hasAny && !error ? <div className="inbox-blank" role="status">
-        <span className="inbox-blank-loading">正在读取收件箱…</span>
-      </div> : error && !hasAny ? null : emptyAll ? <div className="inbox-blank">
-        <div className="inbox-blank-state">
-          <EmptyArt name="inbox" width={140} className="inbox-blank-art" />
-          <h2>收件箱还是空的</h2>
-          <p>{role === 'teacher'
-            ? '学生提交作业或给你写消息时，会出现在这里。'
-            : '课程有新发布、任务更新，或老师给你写消息时，会出现在这里。'}</p>
-        </div>
-      </div> : <div className="inbox-blank">
-        <div className="inbox-blank-hint">
-          <span className="inbox-blank-hint-icon" aria-hidden="true"><Icon name="chat-square-line" size={24} /></span>
-          <b>选一条通知或一段对话</b>
-          <small>打开任意一条，内容会显示在这里。</small>
-        </div>
-      </div>}
+          </div> : emptyAll ? <div className="inbox-blank">
+            <div className="inbox-blank-state">
+              <EmptyArt name="inbox" width={132} className="inbox-blank-art" />
+              <h2>收件箱还是空的</h2>
+              <p>{role === 'teacher'
+                ? '学生提交作业或给你写消息时，会出现在这里。'
+                : '课程有新发布、任务更新，或老师给你写消息时，会出现在这里。'}</p>
+              <Button variant="outline" onClick={() => void startCompose()}>写消息</Button>
+            </div>
+          </div> : <div className="inbox-blank">
+            <div className="inbox-blank-hint">
+              <span className="inbox-blank-mark" data-tone="blue" aria-hidden="true"><Icon name={emptyFilter ? 'minimalistic-magnifier' : 'inbox-tray'} size={emptyFilter ? 26 : 28} tone="neutral" /></span>
+              <h2>{emptyFilter ? '这一栏暂时空着' : '选一条通知或一段对话'}</h2>
+              <p>{emptyFilter ? '换个筛选条件，或清除搜索后再看。' : '打开任意一条，内容会显示在这里。'}</p>
+            </div>
+          </div>}
+      </div>
     </section>
 
     <aside className="inbox-rail" aria-label="收件箱清单">
       <div className="inbox-rail-head">
-        <h2>收件箱</h2>
+        <div className="inbox-rail-title">
+          <h2>收件箱</h2>
+          {unread > 0 && <span className="inbox-unread" aria-label={`${unread} 条未读`}>{unread > 99 ? '99+' : unread}</span>}
+        </div>
         <div className="inbox-rail-end">
-          {unread > 0 && <span className="inbox-count" aria-label={`${unread} 条未读`}>{unread}</span>}
-          <Button variant="outline" onClick={() => void startCompose()}>写消息</Button>
+          {unreadNotices > 0 && <button type="button" className="inbox-mark" disabled={markingAll} onClick={() => void markAllRead()}>
+            {markingAll ? '标记中…' : '通知已读'}
+          </button>}
+          <Button variant="outline" className="inbox-compose" onClick={() => void startCompose()}>
+            <Icon name="pen" size={13} />写消息
+          </Button>
         </div>
       </div>
       <div className="inbox-tools">
         <FilterRail className="inbox-filters" ariaLabel="筛选收件箱" value={filter} onChange={setFilter}
-          items={[{ id: 'all', label: '全部' }, { id: 'notices', label: '通知' }, { id: 'threads', label: '消息' }] as const} />
-        <label className="inbox-search">
-          <Icon name="minimalistic-magnifier" size={16} />
-          <input value={query} onChange={event => setQuery(event.target.value)} placeholder={role === 'teacher' ? '搜索学生、课程' : '搜索课程、老师'} />
-        </label>
+          items={[
+            { id: 'all', label: '全部', count: ready ? notices.length + threads.length : undefined },
+            { id: 'notices', label: '通知', count: ready ? notices.length : undefined },
+            { id: 'threads', label: '消息', count: ready ? threads.length : undefined },
+          ]} />
+        <div className="inbox-search" role="search">
+          <Icon name="minimalistic-magnifier" size={15} />
+          <input value={query} aria-label="搜索收件箱" placeholder={role === 'teacher' ? '搜索学生、课程或标题' : '搜索课程、老师或标题'}
+            onChange={event => setQuery(event.target.value)}
+            onKeyDown={event => { if (event.key === 'Escape' && query) { event.preventDefault(); setQuery('') } }} />
+          {query && <button type="button" className="inbox-search-clear" aria-label="清除搜索" onClick={() => setQuery('')}>
+            <Icon name="close" size={11} />
+          </button>}
+        </div>
       </div>
-      <div className={'inbox-scroll' + (emptyFilter ? ' is-blank' : '')}>
-        {error && !hasAny && <EmptyState scale="row" tone="danger" icon={<Icon name="danger-triangle" size={16} />} title="收件箱没有读出来"
-          description="登录状态还在就可以重试；需要重新登录时，先去设置。"
-          actions={<Button variant="outline" onClick={onRefresh}>重试</Button>} />}
-        {error && hasAny && <p className="inbox-meta" role="status">
-          <Icon name="danger-triangle" size={14} />{error}
+      {railError && <p className="inbox-alert inbox-alert--rail" role="alert">
+        <Icon name="danger-triangle" size={14} tone="neutral" />{railError}
+        <button type="button" className="inbox-link" onClick={() => void markAllRead()}>重试</button>
+      </p>}
+      <div className={'inbox-scroll' + (emptyFilter || emptyAll || failed ? ' is-blank' : '')} onKeyDown={moveRowFocus}>
+        {error && !hasAny && <div className="inbox-error-block">
+          <span className="inbox-error-mark" aria-hidden="true"><Icon name="danger-triangle" size={20} tone="neutral" /></span>
+          <b>收件箱没有读出来</b>
+          <small>登录状态还在就可以重试；需要重新登录时，先去设置。</small>
+          <Button variant="outline" onClick={onRefresh}>重试</Button>
+        </div>}
+        {error && hasAny && <div className="inbox-error-inline" role="status">
+          <Icon name="danger-triangle" size={14} tone="neutral" />
+          <span>{error}</span>
           <button type="button" className="inbox-link" onClick={onRefresh}>重试</button>
-        </p>}
-        {!ready && !error && !inbox.notices.length && !inbox.threads.length && <p className="inbox-rail-blank" role="status">正在读取收件箱…</p>}
-        {emptyAll && <p className="inbox-rail-blank">
-          <EmptyArt name="inbox" width={104} className="inbox-rail-blank-art" /><b>还没有消息</b>
-          <small>{role === 'teacher' ? '学生提交作业或给你写消息时，会出现在这里。' : '课程有新发布、任务更新，或老师给你写消息时，会出现在这里。'}</small></p>}
+        </div>}
+        {!ready && !error && !hasAny && <div className="inbox-skeleton" role="status" aria-label="正在读取收件箱">
+          {Array.from({ length: 8 }, (_, index) => <div className="inbox-skeleton-row" key={index} style={{ animationDelay: `${index * 40}ms` }}>
+            <span className="inbox-skeleton-tile" />
+            <span className="inbox-skeleton-copy"><i /><i /></span>
+          </div>)}
+        </div>}
+        {emptyAll && <div className="inbox-rail-empty">
+          <span className="inbox-rail-empty-mark" data-tone="blue" aria-hidden="true"><Icon name="inbox-tray" size={24} tone="neutral" /></span>
+          <b>收件箱是空的</b>
+          <small>课程发布、任务更新和师生消息会出现在这里。</small>
+        </div>}
         {emptyFilter && <div className="inbox-noresult" role="status">
-          <span className="inbox-noresult-icon" aria-hidden="true">
-            <Icon name={searched ? 'minimalistic-magnifier' : 'inbox'} size={24} />
+          <span className="inbox-noresult-icon" data-tone="blue" aria-hidden="true">
+            <Icon name={searched ? 'minimalistic-magnifier' : 'inbox-tray'} size={22} />
           </span>
           <b>{emptyFilterTitle}</b>
           <small>{emptyFilterNote}</small>
           <Button variant="outline" onClick={clearFilter}>{searched && filter === 'all' ? '清除搜索' : '查看全部'}</Button>
         </div>}
-        {showNotices && <>
-          <div className="inbox-group">
-            <h3>通知</h3>
-            {inbox.notices.some(notice => !notice.read) && <button type="button" className="inbox-link" onClick={() => void markAllRead()}>全部已读</button>}
-          </div>
+        {groups.map(group => <section className="inbox-daygroup" key={group.key}>
+          <h3 className="inbox-day"><span>{group.label}</span><i aria-hidden="true" /></h3>
           <ul className="inbox-list">
-            {notices.map(notice => <li key={notice.noticeId}>
-              <button type="button" className={'inbox-row' + (notice.read ? '' : ' is-unread')
-                + (selection?.kind === 'notice' && selection.id === notice.noticeId ? ' is-on' : '')}
-              onClick={() => openNotice(notice)}>
-                <span className="inbox-row-top"><span className="inbox-row-title">{notice.title}</span>
-                  <time dateTime={notice.at}>{stamp(notice.at)}</time></span>
-                <span className="inbox-row-meta">{noticeLine(notice, role)}</span>
-                {!notice.read && <span className="inbox-dot" aria-hidden="true" />}
-              </button>
-            </li>)}
+            {group.entries.map(entry => entry.kind === 'notice' ? (() => {
+              const notice = entry.notice
+              const visual = NOTICE_VISUAL[notice.kind]
+              const on = selection?.kind === 'notice' && selection.id === notice.noticeId
+              return <li key={notice.noticeId}>
+                <button type="button" className={'inbox-row' + (notice.read ? '' : ' is-unread') + (on ? ' is-on' : '')}
+                  aria-current={on ? 'true' : undefined}
+                  aria-label={`${notice.title}，${noticeLine(notice, role)}，${moment(notice.at)}${notice.read ? '' : '，未读'}`}
+                  onClick={() => openNotice(notice)}>
+                  <span className="inbox-tile" data-tone={visual.tone} aria-hidden="true">
+                    <Icon name={visual.icon} size={21} tone="neutral" />
+                    {!notice.read && <i className="inbox-dot" />}
+                  </span>
+                  <span className="inbox-row-copy">
+                    <span className="inbox-row-top">
+                      <span className="inbox-row-title">{notice.title}</span>
+                      <time dateTime={notice.at}>{timeOfDay(notice.at)}</time>
+                    </span>
+                    <span className="inbox-row-meta">
+                      <span className="inbox-row-line">{noticeLine(notice, role)}</span>
+                      {notice.late && <span className="inbox-late">逾期</span>}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            })() : (() => {
+              const thread = entry.thread
+              const on = selection?.kind === 'thread' && selection.id === thread.threadId
+              return <li key={thread.threadId}>
+                <button type="button" className={'inbox-row inbox-row--thread' + (thread.unread ? ' is-unread' : '') + (on ? ' is-on' : '')}
+                  aria-current={on ? 'true' : undefined}
+                  aria-label={`${thread.personName}，${thread.courseName}，${thread.preview}，${moment(thread.lastAt)}${thread.unread ? `，${thread.unread} 条未读` : ''}`}
+                  onClick={() => setSelection({ kind: 'thread', id: thread.threadId })}>
+                  <span className="inbox-avatar" data-tone={personTone(thread.personId)} aria-hidden="true">
+                    {personMark(thread.personName)}
+                    {thread.unread > 0 && <span className="inbox-avatar-badge">{thread.unread > 9 ? '9+' : thread.unread}</span>}
+                  </span>
+                  <span className="inbox-row-copy">
+                    <span className="inbox-row-top">
+                      <span className="inbox-row-title">{thread.personName}</span>
+                      <time dateTime={thread.lastAt}>{timeOfDay(thread.lastAt)}</time>
+                    </span>
+                    <span className="inbox-row-meta">{thread.courseName} · {thread.preview}</span>
+                  </span>
+                </button>
+              </li>
+            })())}
           </ul>
-        </>}
-        {showThreads && <>
-          <div className="inbox-group"><h3>消息</h3></div>
-          <ul className="inbox-list">
-            {threads.map(thread => <li key={thread.threadId}>
-              <button type="button" className={'inbox-row' + (thread.unread ? ' is-unread' : '')
-                + (selection?.kind === 'thread' && selection.id === thread.threadId ? ' is-on' : '')}
-              onClick={() => setSelection({ kind: 'thread', id: thread.threadId })}>
-                <span className="inbox-row-top"><span className="inbox-row-title">{thread.personName}</span>
-                  <time dateTime={thread.lastAt}>{stamp(thread.lastAt)}</time></span>
-                <span className="inbox-row-meta">{thread.courseName} · {thread.preview}</span>
-                {thread.unread > 0 && <span className="inbox-dot" aria-hidden="true" />}
-              </button>
-            </li>)}
-          </ul>
-        </>}
+        </section>)}
         {filter === 'notices' && role === 'teacher' && notices.length > 0 &&
           <p className="inbox-foot">仅显示近 30 天的提交，更早在课程工作台查看。</p>}
       </div>

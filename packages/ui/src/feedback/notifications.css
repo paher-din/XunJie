@@ -1,0 +1,349 @@
+/*
+ * 通知浮层：右上角、同一位置常驻，直到被打开、处理或关闭。
+ * 不是 toast——没有计时器；指针离开时收成一叠，指针或焦点进入时展开成清单。
+ * 位置与宽度固定，内部全部由 token 取色，深浅两套主题不另写值。
+ */
+.xj-notif-layer {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  z-index: 95; /* 在页面浮层（80–90）之上、对话框（100）之下：模态打开时通知先让位 */
+  width: min(348px, calc(100vw - 32px));
+  pointer-events: none;
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+
+.xj-notif-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.xj-notif-stack {
+  position: relative;
+  pointer-events: auto;
+  transition: height 350ms var(--ease-s);
+}
+
+.xj-notif-slot {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  border: 1px solid transparent;
+  border-radius: 16px;
+  transform: translate3d(0, var(--y), 0) scale(var(--s));
+  transform-origin: top center;
+  transition:
+    transform 350ms var(--ease-s),
+    height 350ms var(--ease-s),
+    opacity 240ms var(--ease-s);
+  will-change: transform;
+}
+
+/* 叠起来的后排只留一条边：整块面由槽位自己画，内容藏起来，边线才不会被裁掉。 */
+.xj-notif-slot[data-back] {
+  overflow: hidden;
+  border-color: var(--line);
+  background: var(--raised);
+  box-shadow: var(--panel-shadow);
+}
+
+.xj-notif-slot[data-back] > .xj-notif-card {
+  visibility: hidden;
+}
+
+.xj-notif-slot[data-enter] > .xj-notif-card {
+  animation: xj-notif-in 500ms var(--ease-s) both;
+}
+
+.xj-notif-slot[data-leaving] > .xj-notif-card {
+  animation: none;
+  opacity: 0;
+  filter: blur(3px);
+  pointer-events: none;
+  transform: translate3d(24px, 0, 0);
+  transition:
+    opacity 220ms ease-in,
+    transform 220ms ease-in,
+    filter 220ms ease-in;
+}
+
+.xj-notif-card {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  column-gap: 10px;
+  padding: 12px 12px 10px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: linear-gradient(180deg, var(--raised), color-mix(in srgb, var(--sunken) 55%, var(--raised)));
+  box-shadow: var(--shadow-notify);
+  transition:
+    border-color 150ms var(--ease-s),
+    box-shadow 240ms var(--ease-s);
+}
+
+.xj-notif-stack[data-open] .xj-notif-card {
+  box-shadow: var(--panel-shadow);
+}
+
+.xj-notif-card:hover {
+  border-color: var(--line-strong);
+}
+
+.xj-notif-card[data-tone='blue'] { --tone: var(--icon-blue); }
+.xj-notif-card[data-tone='green'] { --tone: var(--icon-green); }
+.xj-notif-card[data-tone='amber'] { --tone: var(--icon-amber); }
+.xj-notif-card[data-tone='violet'] { --tone: var(--icon-violet); }
+.xj-notif-card[data-tone='rose'] { --tone: var(--icon-rose); }
+
+.xj-notif-mark {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tone) 9%, var(--paper));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 17%, var(--paper));
+  color: var(--tone);
+  font: 600 12px/1 var(--font-sans);
+  letter-spacing: 0.01em;
+  user-select: none;
+}
+
+.xj-notif-mark[data-avatar] {
+  border-radius: 50%;
+  font-size: 11px;
+  letter-spacing: 0;
+}
+
+.xj-notif-copy {
+  min-width: 0;
+}
+
+.xj-notif-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.xj-notif-title {
+  display: -webkit-box;
+  flex: 1;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin: 0;
+  color: var(--ink);
+  font: 600 13px/20px var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+/* 时间与关闭共用同一格：指针进来时时间淡出、关闭淡入，标题行不因此跳动。 */
+.xj-notif-stamp {
+  position: relative;
+  flex: none;
+  width: 52px;
+  height: 20px;
+  margin: -2px -4px 0 0;
+}
+
+.xj-notif-time {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font: 400 11px/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  transition: opacity 150ms var(--ease-s);
+}
+
+.xj-notif-close {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 150ms var(--ease-s),
+    background-color 150ms var(--ease-s),
+    color 150ms var(--ease-s);
+}
+
+.xj-notif-card:hover .xj-notif-time,
+.xj-notif-card:focus-within .xj-notif-time {
+  opacity: 0;
+}
+
+.xj-notif-card:hover .xj-notif-close,
+.xj-notif-card:focus-within .xj-notif-close {
+  opacity: 1;
+}
+
+.xj-notif-close:hover {
+  background: var(--chip-bg);
+  color: var(--ink);
+}
+
+.xj-notif-body {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin: 4px 0 0;
+  color: var(--muted);
+  font: 400 13px/1.5 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.xj-notif-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.xj-notif-action {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font: 500 13px/1 var(--font-sans);
+  transition:
+    background-color 150ms var(--ease-s),
+    color 150ms var(--ease-s);
+}
+
+.xj-notif-action[data-primary] {
+  color: var(--accent-deep);
+}
+
+.xj-notif-action:hover {
+  background: var(--hover-bg);
+  color: var(--ink);
+}
+
+.xj-notif-action[data-primary]:hover {
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+
+/* 清单底部是一条独立工具条：名单浮在任意页面上，页脚不能只剩两行裸字。 */
+.xj-notif-centre {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  height: 34px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised);
+  box-shadow: var(--panel-shadow);
+}
+
+.xj-notif-centre button {
+  display: inline-flex;
+  height: 24px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font: 500 11px/1 var(--font-sans);
+  transition:
+    background-color 150ms var(--ease-s),
+    color 150ms var(--ease-s);
+}
+
+.xj-notif-centre button:hover {
+  background: var(--hover-bg);
+  color: var(--ink);
+}
+
+.xj-notif-action:focus-visible,
+.xj-notif-close:focus-visible,
+.xj-notif-centre button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@keyframes xj-notif-in {
+  0% {
+    opacity: 0;
+    filter: blur(6px);
+    transform: translate3d(0, -28px, 0) scale(0.97);
+  }
+
+  55% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 1;
+    filter: blur(0);
+    transform: none;
+  }
+}
+
+/* 触控没有悬停：一进来就是摊开的清单，关闭常驻。 */
+@media (hover: none) {
+  .xj-notif-time { opacity: 0; }
+  .xj-notif-close { opacity: 1; }
+}
+
+@media (max-width: 640px) {
+  .xj-notif-layer {
+    top: 12px;
+    right: 12px;
+    left: 12px;
+    width: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xj-notif-stack,
+  .xj-notif-slot {
+    transition: none;
+  }
+
+  .xj-notif-slot[data-enter] > .xj-notif-card {
+    animation: xj-notif-fade 150ms linear both;
+  }
+
+  .xj-notif-slot[data-leaving] > .xj-notif-card {
+    filter: none;
+    transform: none;
+    transition: opacity 120ms linear;
+  }
+
+  @keyframes xj-notif-fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+}

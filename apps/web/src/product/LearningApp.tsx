@@ -39,12 +39,14 @@ import { loadTeacherCatalog } from '../teacher-space/data'
 import { learningSubjectRequest, workspaceScope } from './learningTransport'
 import { courseChecklist } from './course-content'
 import type { InboxNotice } from '@xunjie/contracts/course-inbox'
-import { useCourseInbox } from './inbox'
+import { useCourseInbox, type InboxEvent } from './inbox'
+import { buildInboxNotifications, dismissInboxEvents, inboxEventId, type InboxNotificationHandlers } from './inbox-notifications'
 import { useViewPolling } from './useViewPolling'
 import { InboxGate } from './InboxGate'
 import { InboxWorkspace } from './ProductInbox'
 import { readCourseCatalogCache, writeCourseCatalogCache } from './course-catalog-cache'
 import { EmptyState } from '@xunjie/ui/empty'
+import { NotificationStack } from '@xunjie/ui/feedback'
 import { clearOfflineContext, clearOfflineLearning, listStoredActivities, offlineReleaseSynced, readStoredActivity, readOfflineContext,
   setOfflineReleaseSynced, writeValidatedOfflineActivity, writeOfflineContext, type OfflineProductContext } from './offline-learning-storage'
 import { useAgentSessionHistory } from './useAgentSession'
@@ -272,6 +274,8 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
   const actionEpoch = useRef(0)
   const approvedSearch = useRef<string | null>(null)
   const [profileOpen, setProfileOpen] = useState(false)
+  const [notificationEvents, setNotificationEvents] = useState<InboxEvent[]>([])
+  const [inboxFocus, setInboxFocus] = useState<{ threadId: string; nonce: number } | null>(null)
   const [historyQuery, setHistoryQuery] = useState('')
   const [archiveOpen, setArchiveOpen] = useState(false)
   const selectedCourseId = new URLSearchParams(route.search).get('course')
@@ -870,7 +874,10 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
   }, [context, contextVerified, error, homeVisible, visibleHome])
   const schoolNotifications = useCourseInbox({ identity: schoolIdentity, spaceKey: schoolKey,
     namespace: context?.clientNamespace ?? '', enabled: !!contextVerified && !context?.readOnly && !authorize,
-    onShow: () => { changePage('inbox') },
+    onAnnounce: events => setNotificationEvents(previous => {
+      const known = new Set(previous.map(inboxEventId))
+      return [...events.filter(event => !known.has(inboxEventId(event))), ...previous].slice(0, 4)
+    }),
     refreshCatalog: async () => {
       if (!schoolKey || !schoolIdentity || !context) return
       const scope = homeScope
@@ -1290,6 +1297,37 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     void viewRelease({ courseId: course.courseId, courseName: course.name, task, releaseId: release.releaseId })
     if (!pendingNotice.notice.read) void schoolNotifications.markNoticesRead([pendingNotice.notice.noticeId]).catch(() => {})
   }, [pendingNotice, homeScope, key, schoolKey, selectedCourseId, visibleHome?.courses])
+  /**
+   * The stack is an attention route: opening a card is a visit, not a copy of the record.
+   * Cleared when the inbox itself is opened, so the corner never repeats what is already on screen.
+   */
+  const notificationHandlers = useRef<InboxNotificationHandlers>({ openNotice: () => {}, openThread: () => {}, openInbox: () => {} })
+  notificationHandlers.current = {
+    openNotice: notice => { void openSchoolNotice(notice) },
+    openThread: thread => {
+      setInboxFocus({ threadId: thread.threadId, nonce: Date.now() })
+      changePage('inbox')
+    },
+    openInbox: () => changePage('inbox'),
+  }
+  const notificationItems = useMemo(() => buildInboxNotifications(notificationEvents, 'student', {
+    openNotice: notice => notificationHandlers.current.openNotice(notice),
+    openThread: thread => notificationHandlers.current.openThread(thread),
+    openInbox: () => notificationHandlers.current.openInbox(),
+  }), [notificationEvents])
+  const inboxWasOpen = useRef(inboxOpen)
+  useEffect(() => {
+    if (inboxOpen && !inboxWasOpen.current) setNotificationEvents([])
+    if (!inboxOpen && inboxWasOpen.current) setInboxFocus(null)
+    inboxWasOpen.current = inboxOpen
+  }, [inboxOpen])
+  const titleBase = useRef(document.title)
+  useEffect(() => {
+    document.title = schoolNotifications.unread > 0 ? `(${schoolNotifications.unread}) ${titleBase.current}` : titleBase.current
+  }, [schoolNotifications.unread])
+  function dismissNotification(id: string) {
+    setNotificationEvents(previous => dismissInboxEvents(previous, id))
+  }
   function closeTaskPreview() {
     ++contentReadEpoch.current
     courseStartAbort.current?.abort()
@@ -2006,7 +2044,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
         error={schoolNotifications.error} onRefresh={() => void schoolNotifications.refresh()}
         contacts={schoolNotifications.contacts} onReadNotices={schoolNotifications.markNoticesRead}
         onOpenThread={schoolNotifications.openThread} onSend={schoolNotifications.send}
-        onOpenNotice={notice => void openSchoolNotice(notice)} />
+        onOpenNotice={notice => void openSchoolNotice(notice)} focus={inboxFocus} />
     </div> : <InboxGate onConnectSchool={() => openSettings('school')} onHome={goHome} />
     : <>
       {(context.readOnly || authorize || courseRecovery && !preview) && <div className="content product-home-alerts">
@@ -2105,5 +2143,8 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       <FilePreviewDialog file={taskPreviewFile.file} relativeAssets={taskPreviewFile.assets} returnFocus={taskPreviewFile.opener} open
         onOpenChange={open => { if (!open) setTaskPreviewFile(null) }} />
     </Suspense>}
-  </ProductShell></HomeNavigationProvider>
+  </ProductShell>
+    <NotificationStack items={notificationItems} onDismiss={dismissNotification}
+      onClear={() => setNotificationEvents([])} onOpenCentre={() => changePage('inbox')} />
+  </HomeNavigationProvider>
 }

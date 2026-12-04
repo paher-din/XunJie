@@ -2457,6 +2457,72 @@ export const iconCatalog = {
     "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
     "modified": false
   },
+  "badge-info": {
+    "label": "关于",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "设置页：关于",
+        "group": "设置页",
+        "scope": "新增",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "badge-info-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": true,
+    "notes": "2026-12-04 设置页「关于」入口改用 Kubai line badge-info：信息徽章比通用 info-circle 更有造型；路径未改，仅将描边与填充改为 currentColor。"
+  },
+  "sprout": {
+    "label": "Agent 个性化",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "设置页：Agent 个性化",
+        "group": "设置页",
+        "scope": "新增",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "sprout-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": true,
+    "notes": "2026-12-04 设置页「Agent 个性化」入口改用 Kubai line sprout：嫩芽表示成长与培养；路径未改，仅将描边改为 currentColor。"
+  },
+  "guide-compass": {
+    "label": "使用引导",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "设置页：使用引导入口",
+        "group": "设置页",
+        "scope": "新增",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "guide-compass-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": true,
+    "notes": "2026-12-04 设置页「使用引导」入口改用 Kubai line compass：指南针表示方向与导览；沿用 24px 画布与 1.5px 圆润线条，仅补动画 class，路径未改。悬停时指针绕中心阻尼摆动后归北。"
+  },
   "cpu": {
     "label": "组合逻辑译码器",
     "tone": "neutral",
@@ -3085,8 +3151,118 @@ export const iconCatalog = {
     "modified": false,
     "notes": "取自 Kubai line lock-keyhole；24px 画布、1.5px 圆润线条，路径未改。"
   },
+  "inbox-release": {
+    "label": "新任务发布",
+    "tone": "blue",
+    "variant": "duotone",
+    "usages": [
+      {
+        "label": "收件箱通知类型",
+        "group": "收件箱",
+        "scope": "新增",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "duotone": "inbox-release-duotone.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": true,
+    "notes": "取自 Kubai duotone clipboard-plus；16px 双色网格，主副色改为 currentColor、副色 32% 透明度，补 hover 动效 class，路径未改。"
+  },
+  "inbox-updated": {
+    "label": "任务已更新",
+    "tone": "amber",
+    "variant": "duotone",
+    "usages": [
+      {
+        "label": "收件箱通知类型",
+        "group": "收件箱",
+        "scope": "新增",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "duotone": "inbox-updated-duotone.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": true,
+    "notes": "取自 Kubai duotone history；16px 双色网格，主副色改为 currentColor、副色 32% 透明度，补 hover 动效 class，路径未改。"
+  },
+  "inbox-feedback": {
+    "label": "教师反馈",
+    "tone": "green",
+    "variant": "duotone",
+    "usages": [
+      {
+        "label": "收件箱通知类型",
+        "group": "收件箱",
+        "scope": "新增",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "duotone": "inbox-feedback-duotone.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": true,
+    "notes": "取自 Kubai duotone notebook-pen；16px 双色网格，主副色改为 currentColor、副色 32% 透明度，补 hover 动效 class，路径未改。"
+  },
+  "inbox-submitted": {
+    "label": "学生提交",
+    "tone": "violet",
+    "variant": "duotone",
+    "usages": [
+      {
+        "label": "收件箱通知类型",
+        "group": "收件箱",
+        "scope": "新增",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "duotone": "inbox-submitted-duotone.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": true,
+    "notes": "取自 Kubai duotone inbox-arrow-down；16px 双色网格，主副色改为 currentColor、副色 32% 透明度，补 hover 动效 class，路径未改。"
+  },
+  "inbox-tray": {
+    "label": "空收件箱",
+    "tone": "blue",
+    "variant": "duotone",
+    "usages": [
+      {
+        "label": "收件箱空态",
+        "group": "收件箱",
+        "scope": "新增",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "duotone": "inbox-tray-duotone.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": true,
+    "notes": "取自 Kubai duotone inbox；16px 双色网格，主副色改为 currentColor、副色 32% 透明度，补 hover 动效 class，路径未改。"
+  },
 } as const
 
 export type IconName = keyof typeof iconCatalog
 export type IconTone = 'neutral' | 'blue' | 'green' | 'orange' | 'red' | 'violet' | 'rose' | 'teal' | 'amber' | 'emoji'
-export type IconVariant = 'linear' | 'bold' | 'line-duotone' | 'bold-duotone' | 'native'
+export type IconVariant = 'linear' | 'bold' | 'line-duotone' | 'bold-duotone' | 'duotone' | 'native'

@@ -1,62 +1,115 @@
+/*
+ * Toast：只回答「刚刚这一步做成了没有」。
+ * 一条、顶部居中、到点自己走；不承载提醒、消息和必须处理的失败。
+ * 需要留下、需要动作的消息走右上角 NotificationStack。
+ */
 .xj-toaster {
   font-family: var(--font-sans);
 }
 
 .xj-toaster [data-sonner-toast][data-styled='true'] {
-  padding: 10px 18px;
+  min-height: 40px;
+  padding: 9px 8px 9px 10px;
   gap: 10px;
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: linear-gradient(180deg, var(--raised), color-mix(in srgb, var(--sunken) 55%, var(--raised)));
+  color: var(--ink);
   font-size: 13px;
-  line-height: 1.5;
-  box-shadow: var(--shadow-tip);
+  line-height: 20px;
+  box-shadow: var(--shadow-float);
   transition-duration: 240ms;
   transition-timing-function: cubic-bezier(0.3, 1, 0.35, 1);
 }
 
-.xj-toaster [data-sonner-toast] [data-title] {
+.xj-toaster [data-sonner-toast][data-styled='true'] [data-title] {
   font-weight: 500;
+  line-height: 20px;
   overflow-wrap: anywhere;
 }
 
-.xj-toaster [data-sonner-toast] [data-description] {
+.xj-toaster [data-sonner-toast][data-styled='true'] [data-description] {
+  margin-top: 2px;
   color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
-.xj-toaster [data-sonner-toast][data-type='error'] > [data-icon] {
-  color: var(--danger);
+/* 图标直接着色：状态符号本身就是完整形状，再加一层托会变成套圈。 */
+.xj-toaster [data-sonner-toast][data-styled='true'] [data-icon] {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  place-items: center;
+  color: var(--ink-soft);
 }
 
-.xj-toaster [data-sonner-toast][data-type='success'] > [data-icon] {
-  color: var(--icon-green);
-}
+.xj-toaster [data-sonner-toast][data-type='success'] [data-icon] { color: var(--icon-green); }
+.xj-toaster [data-sonner-toast][data-type='error'] [data-icon] { color: var(--danger-deep); }
+.xj-toaster [data-sonner-toast][data-type='warning'] [data-icon] { color: var(--icon-amber); }
+.xj-toaster [data-sonner-toast][data-type='info'] [data-icon] { color: var(--accent-deep); }
 
 .xj-toaster [data-sonner-toast][data-styled='true'] [data-close-button] {
-  box-sizing: border-box;
+  position: static;
+  order: 3;
+  margin-left: 2px;
   display: grid;
-  place-items: center;
+  width: 24px;
+  height: 24px;
   padding: 0;
-  background: var(--raised);
-  color: var(--ink-soft);
-  border-color: var(--line);
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0;
+  transform: none;
+  transition:
+    opacity 150ms cubic-bezier(0.3, 1, 0.35, 1),
+    background-color 150ms cubic-bezier(0.3, 1, 0.35, 1),
+    color 150ms cubic-bezier(0.3, 1, 0.35, 1);
 }
 
 .xj-toaster [data-sonner-toast] [data-close-button] > svg {
   display: block;
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   margin: 0;
 }
 
+.xj-toaster [data-sonner-toast]:hover [data-close-button],
+.xj-toaster [data-sonner-toast] [data-close-button]:focus-visible {
+  opacity: 1;
+}
+
+.xj-toaster [data-sonner-toast][data-styled='true'] [data-close-button]:hover,
 .xj-toaster [data-sonner-toast][data-styled='true']:hover [data-close-button]:hover {
-  background: var(--hover-bg);
+  background: var(--chip-bg);
   color: var(--ink);
-  border-color: var(--line-strong);
+  border-color: transparent;
+}
+
+.xj-toaster [data-sonner-toast] [data-button] {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent-deep);
+  font-size: 13px;
+  font-weight: 500;
+  transition: background-color 150ms cubic-bezier(0.3, 1, 0.35, 1);
+}
+
+.xj-toaster [data-sonner-toast] [data-button]:hover {
+  background: var(--accent-soft);
 }
 
 .xj-toaster [data-sonner-toast] button:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+  box-shadow: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

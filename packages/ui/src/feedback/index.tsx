@@ -5,17 +5,19 @@ import './sonner.css'
 
 export { toast }
 export type ToastKind = 'error' | 'success' | 'info' | 'warning'
+export { NotificationStack } from './notifications'
+export type { NotificationAction, NotificationItem, NotificationStackProps, NotificationTone } from './notifications'
 
 /** Mount once at the application root; colors follow the host's theme tokens. */
 export function Toaster(props: ToasterProps) {
-  return <Sonner position="top-center" offset={24} mobileOffset={16} visibleToasts={3} closeButton
-    duration={5000} gap={8} className="xj-toaster" containerAriaLabel="通知" customAriaLabel="通知"
+  return <Sonner position="top-center" offset={16} mobileOffset={12} visibleToasts={1} closeButton
+    duration={5000} gap={8} className="xj-toaster" containerAriaLabel="操作提示" customAriaLabel="操作提示"
     icons={{ success: <Icon name="check-circle" tone="neutral" size={18} />, info: <Icon name="info-circle" tone="neutral" size={18} />,
       warning: <Icon name="danger-triangle" tone="neutral" size={18} />, error: <Icon name="danger-triangle" tone="neutral" size={18} /> }}
     style={{ '--normal-bg': 'var(--raised)', '--normal-text': 'var(--ink)',
       '--normal-border': 'var(--line)', '--normal-bg-hover': 'var(--hover-bg)',
-      '--normal-border-hover': 'var(--line-strong)', '--border-radius': '8px' } as CSSProperties}
-    toastOptions={{ closeButtonAriaLabel: '关闭通知' }} {...props} />
+      '--normal-border-hover': 'var(--line-strong)', '--border-radius': '16px' } as CSSProperties}
+    toastOptions={{ closeButtonAriaLabel: '关闭提示' }} {...props} />
 }
 
 /** Bridge existing operation state without repeating feedback on polling or re-renders. */

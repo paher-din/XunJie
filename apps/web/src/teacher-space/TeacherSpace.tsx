@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, 
 import { CourseTiles, HomeSectionHeading } from '@xunjie/ui/home'
 import { EmptyState } from '@xunjie/ui/empty'
 import { Button, ConfirmationDialog, SectionTabs, SelectField, type SectionTabItem } from '@xunjie/ui/foundation'
-import { toast } from '@xunjie/ui/feedback'
+import { NotificationStack, toast } from '@xunjie/ui/feedback'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { LibraryPane } from './LibraryPane'
 import { ProductShell } from '../components/ProductShell'
@@ -34,7 +34,9 @@ import { FilePreviewDialog } from '../product/file-preview/FilePreviewDialog'
 import { previewKind, type PreviewFile, type RelativePreviewAsset } from '../product/file-preview/file-kind'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
 import { TaskDesignClient } from './task-design'
-import { useCourseInbox } from '../product/inbox'
+import { useCourseInbox, type InboxEvent } from '../product/inbox'
+import { buildInboxNotifications, dismissInboxEvents, inboxEventId, type InboxNotificationHandlers } from '../product/inbox-notifications'
+import type { InboxNotice } from '@xunjie/contracts/course-inbox'
 import { InboxWorkspace } from '../product/ProductInbox'
 import './teacher-space.css'
 import {
@@ -296,11 +298,22 @@ export function TeacherSpace() {
   const agentSubject = useMemo<SessionSubject | undefined>(() => schoolIdentity && context
     ? { identity: schoolIdentity.identity, spaceKey: schoolIdentity.key, namespace: context.clientNamespace }
     : undefined, [schoolIdentity, context?.clientNamespace])
+  const [notificationEvents, setNotificationEvents] = useState<InboxEvent[]>([])
+  const [inboxFocus, setInboxFocus] = useState<{ threadId: string; nonce: number } | null>(null)
+  const viewWasInbox = useRef(view === 'inbox')
+  useEffect(() => {
+    if (view === 'inbox' && !viewWasInbox.current) setNotificationEvents([])
+    if (view !== 'inbox' && viewWasInbox.current) setInboxFocus(null)
+    viewWasInbox.current = view === 'inbox'
+  }, [view])
   // 收件箱的轮询同时喂侧栏徽标和页面，两者不会对不上。
   const courseInbox = useCourseInbox({
     identity: agentSubject?.identity, spaceKey: agentSubject?.spaceKey, namespace: context?.clientNamespace ?? '',
     enabled: Boolean(agentSubject), teacher: true,
-    onShow: () => requestDesignExit(() => { setSettingsOpen(false); setView('inbox'); setCourseId(null); setCourseTaskId(null) }),
+    onAnnounce: events => setNotificationEvents(previous => {
+      const known = new Set(previous.map(inboxEventId))
+      return [...events.filter(event => !known.has(inboxEventId(event))), ...previous].slice(0, 4)
+    }),
   })
   const [cohortState, setCohortState] = useState<{ subject: SessionSubject; catalog: TeacherCatalog; data?: typeof emptyCohort; error?: string }>()
   const [reviewRefresh, setReviewRefresh] = useState(0)
@@ -358,13 +371,31 @@ export function TeacherSpace() {
   const entrySkeleton = <TeacherEntrySkeleton route={entryRoute}
     label={!context || (context.account && catalog?.available !== false) ? '正在打开教学空间' : '正在返回学生端'}
     content={showEntrySkeleton ? <TeacherContentSkeleton route={entryRoute} /> : null} />
+  function openInbox() {
+    requestDesignExit(() => { setSettingsOpen(false); setView('inbox'); setCourseId(null); setCourseTaskId(null) })
+  }
+  function openInboxNotice(notice: InboxNotice) {
+    if (!notice.courseId) return
+    requestDesignExit(() => {
+      setCourseId(notice.courseId); setCourseTab('review'); setCourseTaskId(notice.taskId ?? null); setView('workbench')
+    })
+  }
+  const notificationHandlers = useRef<InboxNotificationHandlers>({ openNotice: () => {}, openThread: () => {}, openInbox: () => {} })
+  notificationHandlers.current = {
+    openNotice: openInboxNotice,
+    openThread: thread => { setInboxFocus({ threadId: thread.threadId, nonce: Date.now() }); openInbox() },
+    openInbox,
+  }
+  const notificationItems = useMemo(() => buildInboxNotifications(notificationEvents, 'teacher', {
+    openNotice: notice => notificationHandlers.current.openNotice(notice),
+    openThread: thread => notificationHandlers.current.openThread(thread),
+    openInbox: () => notificationHandlers.current.openInbox(),
+  }), [notificationEvents])
   const inboxContent = <div className="content content--inbox-workspace">
     <InboxWorkspace role="teacher" inbox={courseInbox.inbox} ready={courseInbox.ready} error={courseInbox.error}
       onRefresh={courseInbox.refresh} contacts={courseInbox.contacts} onReadNotices={courseInbox.markNoticesRead}
       onOpenThread={courseInbox.openThread} onSend={courseInbox.send}
-      onOpenNotice={notice => { if (notice.courseId) requestDesignExit(() => {
-        setCourseId(notice.courseId); setCourseTab('review'); setCourseTaskId(notice.taskId ?? null); setView('workbench')
-      }) }} />
+      onOpenNotice={openInboxNotice} focus={inboxFocus} />
   </div>
   const content = entryLoading
     ? entrySkeleton
@@ -443,6 +474,8 @@ export function TeacherSpace() {
         onTab={setSettingsTab} onClose={() => setSettingsOpen(false)} identity={agentSubject?.identity} spaceKey={agentSubject?.spaceKey ?? ''}
         selection={selection} cache={settingsCache} onReplayGuide={() => { setSettingsOpen(false); replayTeacherGuide() }} /> : content}
     </ProductShell> : content}
+    {showShell && <NotificationStack items={notificationItems} onDismiss={id => setNotificationEvents(previous => dismissInboxEvents(previous, id))}
+      onClear={() => setNotificationEvents([])} onOpenCentre={openInbox} />}
     {showShell && <ConfirmationDialog open={unbindOpen} title="退出登录？"
       description={<>退出后，将无法在此访问<strong>「{shellSchool}」</strong>的教学内容。本机数据会保留，重新登录原账号后可继续教学。</>}
       confirmLabel="确认退出登录" busy={unbindBusy} error={unbindError}
