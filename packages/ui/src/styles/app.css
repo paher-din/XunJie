@@ -3559,7 +3559,9 @@ h3 {
 /* 悬停和键盘高亮只保留同一档底色；也不要吃全局 button:hover 的 brightness，
    否则同一块蓝色在指针进出时会一深一浅。 */
 .prompt-panel-item:not(:disabled):hover { background: var(--accent-soft); filter: none; }
-.prompt-panel-item:focus-visible { outline: none; }
+/* 宿主容器可能给所有 button 套外置焦点环（如 .ws-organized）；面板项的焦点反馈只由
+   data-active 底色承担，这里加上面板祖先提高优先级，仍保持无外框。 */
+.prompt-panel .prompt-panel-item:focus-visible { outline: none; }
 .prompt-panel-item:disabled { opacity: 0.55; cursor: default; }
 .prompt-panel-icon { display: grid; place-items: center; width: 20px; height: 20px; color: var(--muted); }
 .prompt-panel-copy { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
