@@ -388,12 +388,16 @@ export class ReliableWorkspace extends ReliableStateCoordinator {
       if (known) confirmed = workViewSchema.parse(known)
       else { attempted = pending; confirmed = workViewSchema.parse(await this.transport.sync(pending)) }
       if (confirmed.revision !== pending.baseRevision + 1 || !sameFiles(confirmed.files, pending.files)) throw Object.assign(new Error('服务回执与原请求不符。'), { code: 'corrupt' })
-      // Acknowledgement can only settle the exact durable pending request; memory and subsequent edits are untouched.
-      await this.store.change(this.key, saved => {
+      // Only the original pending request can be settled by this acknowledgement.
+      const settled = await this.store.change(this.key, saved => {
         if (!saved || saved.pending?.requestId !== pending.requestId) return saved ?? current
         return { ...saved, remoteRevision: confirmed.revision, confirmedFiles: confirmed.files,
           pending: sameFiles(saved.files, pending.files) ? null : pendingFor(saved.files, confirmed.revision) }
       })
+      if (this.record.localRevision === settled.localRevision && this.record.pending?.requestId === pending.requestId) {
+        this.record = settled
+        this.notify()
+      }
     } catch (error) {
       const rawCode = (error as { code?: unknown }).code
       const code = typeof rawCode === 'string' ? rawCode : undefined

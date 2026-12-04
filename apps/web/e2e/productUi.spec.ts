@@ -245,8 +245,9 @@ test('default product entry uses shared UI and stable file identities through re
   await page.keyboard.insertText('第一份原文')
   await expect.poll(async () => (await readWorks(page, id)).files[0]?.value).toBe('第一份原文')
   await expect(status.getByText('已保存', { exact: true })).toBeVisible()
-  await expect(status.getByTitle(/作品已保存到本机/)).toBeVisible()
-  const first = (await readWorks(page, id)).files[0]
+  const saved = await readWorks(page, id)
+  await expect(status.getByRole('status', { name: `作品已保存到本机（v${saved.revision}）`, exact: true })).toHaveText('已保存')
+  const first = saved.files[0]
   await page.getByRole('button', { name: '关闭 中文.txt 的标签', exact: true }).click()
   await expect(page.getByRole('button', { name: '中文.txt', exact: true })).toHaveCount(0)
   const menu = await openWorkspacePopover(page, '文件')
