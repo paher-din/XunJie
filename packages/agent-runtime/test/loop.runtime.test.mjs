@@ -208,6 +208,51 @@ test('已选模型停用或缺少凭据时保留问题并返回模型不可用�
   } finally { await h.close(); }
 });
 
+test('同一学生等待模型名额时沿用原 Attempt 和许可，只发送一次正文', async () => {
+  const h = await harness([{ text: '等待后得到的回答' }], []);
+  try {
+    const admitted = h.gateway.checks.dispatch;
+    const tickets = [];
+    h.gateway.checks.dispatch = async (identity, id, authority) => {
+      tickets.push({ id, authority });
+      if (tickets.length === 1) return { ...await h.gateway.checks.read(identity, id),
+        state: 'accepted', dispatched: false, physicalRequestEnded: true, reason: 'learning-principal-concurrency' };
+      return admitted(identity, id, authority);
+    };
+    const receipt = await h.runtime.submit(h.identity, input(h.session.sessionId, '前台提问'));
+    await h.settle();
+    const snapshot = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
+    assert.equal(snapshot.turns.find(turn => turn.turnId === receipt.turnId)?.state, 'completed');
+    assert.equal(tickets.length, 2);
+    assert.deepEqual(tickets[0], tickets[1]);
+    assert.equal(h.gateway.receives.length, 1);
+    assert.equal(h.gateway.calls.dispatched.length, 1);
+  } finally { await h.close(); }
+});
+
+test('学生在等待名额时停止，撤销原请求且不进入供应商', async () => {
+  const h = await harness([], []);
+  try {
+    const firstWait = Promise.withResolvers();
+    const cancelled = new Set();
+    const cancel = h.gateway.checks.cancel;
+    h.gateway.checks.cancel = async (identity, id) => { cancelled.add(id); return cancel(identity, id); };
+    h.gateway.checks.dispatch = async (identity, id) => {
+      firstWait.resolve(id);
+      return { ...await h.gateway.checks.read(identity, id), state: 'accepted',
+        dispatched: false, physicalRequestEnded: true, reason: 'learning-fair-queue' };
+    };
+    const receipt = await h.runtime.submit(h.identity, input(h.session.sessionId, '停止排队'));
+    const id = await firstWait.promise;
+    await h.runtime.stop(h.identity, h.session.sessionId, receipt.turnId, randomUUID());
+    await h.settle();
+    const snapshot = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
+    assert.equal(snapshot.turns.find(turn => turn.turnId === receipt.turnId)?.state, 'stopped');
+    assert.deepEqual([...cancelled], [id]);
+    assert.equal(h.gateway.calls.dispatched.length, 0);
+  } finally { await h.close(); }
+});
+
 test('撤权切断旧原生段，移除旧工具正文并拒绝原调用 ID 的出处', async () => {
   let revoked = false;
   const source = { kind: 'work', objectId: randomUUID(), contentId: randomUUID() };
@@ -716,6 +761,7 @@ test('主模型暂时失败再成功：同一 Step 多 Attempt，工具只执行
 test('一个 Turn 的 Step 与工具后继续沿用开始时固定的模型；下一 Turn 才切换', async () => {
   const first = { ...connection, routeId: randomUUID() };
   const second = { ...connection, routeId: randomUUID() };
+  const routed = [];
   let h;
   const switchTool = { ...echoTool(),
     async execute(call) {
@@ -726,7 +772,8 @@ test('一个 Turn 的 Step 与工具后继续沿用开始时固定的模型；�
     { text: '调用工具', toolIntents: [{ callId: 'c1', name: 'echo', arguments: { value: 'one' } }] },
     { text: '同一模型收尾', toolIntents: [] },
     { text: '新 Turn 使用新模型', toolIntents: [] },
-  ], [switchTool]);
+  ], [switchTool], {}, undefined, { ...scenario([switchTool]),
+    async selectTurnModel(input) { routed.push({ turnId: input.turnId, questions: input.inputs.map(entry => entry.text) }); } });
   try {
     h.gateway.setConnection(first);
     const firstReceipt = await h.runtime.submit(h.identity, input(h.session.sessionId, '第一轮'));
@@ -743,6 +790,7 @@ test('一个 Turn 的 Step 与工具后继续沿用开始时固定的模型；�
       JSON.stringify(secondSnapshot.turns));
     assert.deepEqual(h.gateway.segmentConnections.map(item => item.routeId), [first.routeId, second.routeId],
       JSON.stringify(h.gateway.segmentConnections.map(item => item.routeId)));
+    assert.deepEqual(routed, [{ turnId: firstReceipt.turnId, questions: ['第一轮'] }, { turnId: secondReceipt.turnId, questions: ['第二轮'] }]);
   } finally { await h.close(); }
 });
 

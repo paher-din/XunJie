@@ -12,6 +12,10 @@ import type { OwnedStorage, StorageBinding, DatabaseConnection } from '@xunjie/s
 import { createSpaces, spaceMigrations, createLearningData, learningMigrations, validateLearningData, createCourses, spaceCourseMigrations, linuxSessionEntry, productNativeAdapters, createNativeChannel, collectExecutionBoundary, validateExecutionBoundary, collectLearningSources, validateLearningSources, createTeacherWorkspace } from '@xunjie/learning-space';
 import { createCourseInbox } from './course-inbox.js';
 import { createLearningEntry } from './learning-http/index.js';
+import { probeOnDeviceModel } from './on-device-model.js';
+import { openOnDeviceInstall, type OnDeviceInstall } from './on-device-install.js';
+import { selectWorkspaceTurnModel } from './workspace-model-routing.js';
+import { createOnDeviceInference } from './on-device-inference.js';
 import { createDevicePdfIndex, pdfIndexCacheTables, type PdfIndexNotice } from '@xunjie/learning-space/learning-data/pdf-index';
 import { createLearningAuthority } from './learning-http/authority.js';
 import type { RuntimeEnvironment } from '@xunjie/contracts/product-runtime';
@@ -83,7 +87,7 @@ import { createAgentDependencyChannel, createAgentDependencyClient, type AgentSe
 import { workFileSchema } from '@xunjie/contracts/learning-data';
 import type { AgentSession } from '@xunjie/contracts/agent-sessions';
 import { agentDependenciesCapability, isAgentDependencyRead, type AgentDependencyCall } from '@xunjie/contracts/agent-dependencies';
-import { createWorkspaceTools, workspaceToolNames, type WorkspaceToolOptions } from '@xunjie/agents/workspace-assistant/index';
+import { createWorkspaceTools, resolveWorkspace, workspaceToolNames, type WorkspaceToolOptions } from '@xunjie/agents/workspace-assistant/index';
 import { createLearningTools, learningToolNames, type LearningToolsHost } from '@xunjie/agents/student-assistant/tools/learning-tools';
 import { createUserQuestions } from '@xunjie/agents/capabilities/user-questions/index';
 import { createDocumentTools, attachedSearchDocuments } from '@xunjie/agents/capabilities/documents/index';
@@ -157,6 +161,7 @@ export async function createProductLearningApplication(context: {
   let sessionAgent: ReturnType<typeof createProductAgent> | undefined;
   let sessionInspection: ReturnType<typeof createProductAgent>['inspect'] | undefined;
   let standaloneAgent: ReturnType<typeof createStandaloneAgentApplication> | undefined;
+  let localInstall: OnDeviceInstall | undefined;
   try {
     async function owner(unit: 'space-course' | 'learning-data' | 'model-connection' | 'teaching-agent' | 'tool-execution', migrations: typeof spaceMigrations) {
       let descriptor = environment.services.find(item => item.unit === unit);
@@ -1152,6 +1157,9 @@ export async function createProductLearningApplication(context: {
         ...(models ? { models } : {}) });
       if (enabled.has('teaching-agent')) sessionAgent = standaloneAgent.agent;
     }
+    const externalInference = environment.profile === 'local' && models ? createOnDeviceInference() : undefined;
+    if (environment.profile === 'local' && models && !externalInference && process.platform === 'win32' && process.arch === 'x64')
+      localInstall = await openOnDeviceInstall(root, configuration.resources.localModelCatalog ?? process.env.XJ_ON_DEVICE_MODEL_CATALOG, models);
     if (agent && models && directory && sessionMaterials && personalProjects && projectMaterials && enabled.has('teaching-agent')) {
       const gatewayForSession = async (identity: SpaceIdentity, sessionId: string) => {
         const session = await directory.read(identity, sessionId);
@@ -1259,7 +1267,12 @@ export async function createProductLearningApplication(context: {
             return { student: await studentToolsHost(), documentsForInput, materialSearchOwner: sessionMaterials, ...(skills ? { skills } : {}),
               contextExtension, experimentMaterials };
           }
-          return { workspace: await workspaceOptions(session), documents, ...(skills ? { skills } : {}),
+          const workspace = await workspaceOptions(session);
+          return { workspace, documents, ...(skills ? { skills } : {}),
+            ...(session.identity.kind === 'personal' && session.identity.environmentId === environment.environmentId && (externalInference || localInstall) ? {
+              selectTurnModel: (input, selection, signal) => selectWorkspaceTurnModel(input, selection, signal,
+                () => externalInference ?? localInstall!.inference(session.identity), () => resolveWorkspace(workspace, input)),
+            } : {}),
             contextExtension };
         },
         taskOwner: createLearningSpaceTaskOwner({ storage: executionModule?.storage ?? data!.storage,
@@ -1603,6 +1616,7 @@ export async function createProductLearningApplication(context: {
         await workspaceHistory?.pause();
         await deviceIndex?.close();
         await deviceOcr?.close();
+        await localInstall?.close();
         if (standaloneAgent) await standaloneAgent.lifecycle.close(); else await sessionAgent?.close();
         await lifecycle?.close();
       },
@@ -1653,6 +1667,8 @@ export async function createProductLearningApplication(context: {
       handle: withLearningRequestScope(createLearningEntry({ environment, spaces, ...(learning ? { learning, readCoursePdfCitation } : {}), courses,
         ...(environment.profile === 'local' && directory ? { locateWorkspaceMessage } : {}),
         ...(deviceOcr ? { deviceOcr: { installer: deviceOcr, openActivity: workspaceOpen, index: deviceIndex! } } : {}),
+        ...(environment.profile === 'local' ? { probeOnDeviceModel: localInstall?.probe ?? (() => probeOnDeviceModel(root)),
+          ...(externalInference ? { onDeviceInference: externalInference } : {}), ...(localInstall ? { onDeviceInstall: localInstall } : {}) } : {}),
         ...(sessionHttp ? { async agentSessions(_identity: SpaceIdentity, teacher?: boolean) {
           if (!teacher) return sessionHttp;
           if (!localDirectory || !sessionAgent) throw new StorageError('unavailable');
@@ -1756,6 +1772,7 @@ export async function createProductLearningApplication(context: {
             detail: 'restricted-entry-not-measured' }];
       } } : {}) };
   } catch (error) {
+    await localInstall?.close();
     if (standaloneAgent) await standaloneAgent.lifecycle.close(); else await sessionAgent?.close();
     await lifecycle?.close(); await Promise.allSettled(opened.map(storage => storage.close())); throw error;
   }

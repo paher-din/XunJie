@@ -7,6 +7,9 @@ export class AgentError extends Error {
 }
 export const agentErrorCode = (error: unknown): string | null => error instanceof AgentError ? error.code : null;
 
+/** The gateway still held an unsent learning attempt when admission ended. */
+export class ModelAdmissionError extends AgentError {}
+
 export class ContextCapacityError extends AgentError {
   constructor(readonly bytes: number, readonly sent: boolean, reason: string, readonly capacity?: RequestCapacity) {
     super(sent ? 'context-capacity-exceeded' : 'context-capacity-preflight', reason);

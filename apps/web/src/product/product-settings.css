@@ -34,9 +34,46 @@
 .product-settings .st-nav-item.active { background: transparent; }
 .product-settings .st-body-in { width: 100%; max-width: 856px; box-sizing: border-box; padding: 40px 48px 64px; }
 .product-settings-heading { margin-bottom: 28px; animation: settings-arrive 240ms cubic-bezier(0.3, 1, 0.35, 1); }
+.product-settings-heading.has-subtabs { margin-bottom: 12px; }
 .product-settings-heading h1 { margin: 0; font-family: 'LXGW WenKai', 'Kaiti SC', 'STKaiti', serif; font-size: 28px; font-weight: 600; line-height: 1.5; text-wrap: balance; }
-.product-settings-pane[hidden] { display: none; }
-.product-settings-pane > .st-status { margin-bottom: 24px; }
+.product-settings-subtabs {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin: 0 0 24px;
+  border-bottom: 1px solid var(--line);
+}
+.product-settings-subtab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 2px 10px;
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+  transition: color 150ms var(--ease-s), border-color 150ms var(--ease-s);
+}
+.product-settings-subtab:hover {
+  filter: none;
+  color: var(--ink);
+}
+.product-settings-subtab.active {
+  border-bottom-color: var(--ink);
+  color: var(--ink);
+  font-weight: 600;
+}
+.product-settings-pane[hidden],
+.product-settings-subpanel[hidden] { display: none; }
+.product-settings-pane > .st-status,
+.product-settings-cloud-panel > .st-status { margin-bottom: 24px; }
 .product-settings .st-body-in > .product-settings-pane:not([hidden]):not(.product-settings-model) {
   animation: settings-pane-in 240ms var(--ease-s) both;
 }
@@ -129,8 +166,8 @@
 .product-settings summary:hover { color: var(--ink); }
 .product-settings details[open] > summary { margin-bottom: 12px; }
 .product-settings details p { line-height: 1.7; }
-.product-settings-model > .product-model-settings { width: 100%; max-width: none; margin: 0; padding: 0; }
-.product-settings-model > .product-model-settings > .st-body-in { width: auto; max-width: none; margin: 0; padding: 0; }
+.product-settings-model .product-model-settings { width: 100%; max-width: none; margin: 0; padding: 0; }
+.product-settings-model .product-model-settings > .st-body-in { width: auto; max-width: none; margin: 0; padding: 0; }
 .product-settings-model[data-settings-section='agent'] .product-personal-model,
 .product-settings-model[data-settings-section='models'] .product-personal-agent { display: none; }
 .product-settings .st-card { box-shadow: none; min-height: 88px; padding: 16px; border-radius: 12px; }
@@ -183,7 +220,7 @@
     .st-model-test-feedback, .product-school-add, .product-school-list, .product-school-session,
     .product-school-connect-form, .product-school-pending, [role='alert']),
   .product-settings :is(.st-skill-item, .st-provider, .st-provider-model-row) { animation: none; }
-  .product-settings .st-nav nav::before, .product-settings .st-nav-item, .product-profile .pc-x,
+  .product-settings .st-nav nav::before, .product-settings .st-nav-item, .product-settings-subtab, .product-profile .pc-x,
   .product-school .product-school-add, .product-settings .product-provider-add { transition: none; }
 }
 
