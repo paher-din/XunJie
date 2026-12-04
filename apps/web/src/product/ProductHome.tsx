@@ -1,6 +1,7 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import type { Course } from '@xunjie/contracts/courses'
+import type { InboxNotice } from '@xunjie/contracts/course-inbox'
 import { DASHBOARD_WIDGETS, DashboardSection, defaultDashboardLayout, type DashboardData, type DashboardLayout, type DashboardTask } from '@xunjie/ui/dashboard'
 import { demoDashboard, demoTasks } from '../bridge/mockData'
 import { ContinueTaskCard, CourseBreadcrumb, CourseTiles, CourseTilesSkeleton, HomeCourseRegion, HomeIntro, HomeSectionHeading, HomeStatus, type TaskCardOrigin } from '@xunjie/ui/home'
@@ -8,15 +9,13 @@ import { EmptyState } from '@xunjie/ui/empty'
 import { Icon } from '@xunjie/ui/icons'
 import { useHomeCourseNavigation } from '../lib/homeCourseNavigation'
 import { schoolActivityEntries, type CourseTaskSelection } from './course-tasks'
-import type { SchoolNotice } from './SchoolNotifications'
 import './product-home.css'
 
 const SchoolCourseTasks = lazy(() => import('./SchoolCourseTasks').then(module => ({ default: module.SchoolCourseTasks })))
 export const localLearningAccountName = '本地学习空间'
 
 export interface ProductHomeProps {
-  notifications?: ReactNode
-  schoolNotices?: SchoolNotice[]
+  schoolNotices?: InboxNotice[]
   projectTitles?: Record<string, string>
   accountName: string
   personalActivities: LearningActivity[] | null
@@ -70,7 +69,7 @@ function readLayout(key: string): DashboardLayout {
 export function ProductHome({ projectTitles = {}, accountName, personalActivities: personalData, schoolActivities: schoolData, courses, selectedCourseId = null,
   personalKey, schoolKey, initialCategory = schoolKey ? 'school' : 'personal', dashboardKey, includeLayoutTemplates,
   busy, onOpenActivity, onActivityIntent, onActivityStatus, onOpenCourse, onOpenTask, onOpenTaskIntent, onStartConversation, onRefresh,
-  personalError, courseError, courseSnapshotAt, onConnectSchool, notifications, schoolNotices, demoStatistics = false,
+  personalError, courseError, courseSnapshotAt, onConnectSchool, schoolNotices, demoStatistics = false,
   dashboardData, dashboardTasks, dashboardLayout, dashboardPeriodLabel, dashboardPeriodTitle }: ProductHomeProps) {
   const [categoryFilter, setCategory] = useState(initialCategory)
   const category = selectedCourseId ? 'school' : categoryFilter
@@ -104,7 +103,7 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
   const assignedTaskCount = courses?.reduce((total, course) => total + course.tasks.length, 0)
 
   return <div className="content home-page product-home">
-    <HomeIntro title={<>{greeting}，{accountName}</>} date={<span className="product-home-date">{notifications}<span>{now.getMonth() + 1} 月 {now.getDate()} 日</span></span>} />
+    <HomeIntro title={<>{greeting}，{accountName}</>} date={<span className="product-home-date"><span>{now.getMonth() + 1} 月 {now.getDate()} 日</span></span>} />
     <DashboardSection data={dashboardData ?? (demoStatistics ? demoDashboard : {})}
       tasks={dashboardTasks !== undefined ? dashboardTasks : demoStatistics ? demoTasks : null}
       taskCount={demoStatistics ? assignedTaskCount : undefined} now={now} layout={layout} onLayoutChange={changeLayout} includeLayoutTemplates={includeLayoutTemplates}

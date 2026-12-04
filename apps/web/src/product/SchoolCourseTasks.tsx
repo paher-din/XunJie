@@ -9,10 +9,10 @@ import { Icon } from '@xunjie/ui/icons'
 import { formatDeadline } from '../lib/tasks'
 import { courseTaskEntry, courseTaskProgress, taskFilters, type CourseTaskSelection } from './course-tasks'
 import { courseChecklist } from './course-content'
-import type { SchoolNotice } from './SchoolNotifications'
+import type { InboxNotice } from '@xunjie/contracts/course-inbox'
 
 export function SchoolCourseTasks({ course, activities, busy, onOpen, onOpenActivity, onOpenTaskIntent, onStatus, notices = [] }: {
-  notices?: SchoolNotice[]
+  notices?: InboxNotice[]
   course: Course
   activities: LearningActivity[] | null
   busy: boolean

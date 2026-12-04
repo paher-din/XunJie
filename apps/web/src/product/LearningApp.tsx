@@ -38,7 +38,7 @@ import { studentEntryReads } from './student-entry-reads'
 import { loadTeacherCatalog } from '../teacher-space/data'
 import { learningSubjectRequest, workspaceScope } from './learningTransport'
 import { courseChecklist } from './course-content'
-import { SchoolNotifications, type SchoolNotice } from './SchoolNotifications'
+import type { InboxNotice } from '@xunjie/contracts/course-inbox'
 import { useCourseInbox } from './inbox'
 import { useViewPolling } from './useViewPolling'
 import { InboxGate } from './InboxGate'
@@ -480,8 +480,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
   const schoolKey = context?.account?.key
   const roleCheckedContext = useRef<Context | null>(null)
   const schoolIdentity = context?.identities.find(item => item.key === schoolKey)?.identity
-  const [notificationsOpen, setNotificationsOpen] = useState(false)
-  const [pendingNotice, setPendingNotice] = useState<{ scope: string; notice: SchoolNotice } | null>(null)
+  const [pendingNotice, setPendingNotice] = useState<{ scope: string; notice: InboxNotice } | null>(null)
   useEffect(() => {
     if (welcome !== 'done' || !context?.account?.key || authorize || context.profile === 'school' || studentPreview || context === roleCheckedContext.current) return
     let alive = true
@@ -1273,11 +1272,10 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
         : { ...preview, loading: false, error: errorText(cause) })
     }
   }
-  async function openSchoolNotice(notice: SchoolNotice) {
+  async function openSchoolNotice(notice: InboxNotice) {
     if (!schoolKey || !contextVerified) throw new Error('请重新登录学校后打开任务。')
     await protectActivity()
     setPendingNotice({ scope: homeScope, notice })
-    setNotificationsOpen(false)
     selectCourse(notice.courseId)
   }
   useEffect(() => {
@@ -2039,9 +2037,6 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       </div>}
       {homeDocumentSlot ?? <ProductHome projectTitles={visibleHome?.projectTitles ?? legacyTitles} accountName={accountName} personalActivities={visibleHome?.personal ?? null} schoolActivities={visibleHome?.school ?? null}
         schoolNotices={schoolNotifications.inbox.notices}
-        notifications={schoolKey && <SchoolNotifications notices={schoolNotifications.inbox.notices} ready={schoolNotifications.ready}
-          error={schoolNotifications.error} open={notificationsOpen} onOpenChange={setNotificationsOpen}
-          onRefresh={() => void schoolNotifications.refresh()} onRead={schoolNotifications.markNoticesRead} onOpen={openSchoolNotice} />}
         courses={visibleHome?.courses ?? null} selectedCourseId={selectedCourseId} personalKey={personalKey} schoolKey={schoolKey}
         courseSnapshotAt={visibleHome?.courseSnapshot ? visibleHome.courseSyncedAt : undefined}
         initialCategory={schoolKey ? 'school' : 'personal'} dashboardKey={(context.clientNamespace + ':home-dashboard')}
