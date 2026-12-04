@@ -1171,7 +1171,8 @@ test('course content and shared navigation keep usable widths, theme and keyboar
   await submission.getByRole('button', { name: '返回作品', exact: true }).click()
   await page.getByRole('button', { name: '返回活动列表', exact: true }).click()
   await expect(task).toContainText('继续任务')
-  await expect(task).toContainText('任务已更新')
+  // 预览过这一版后，更新提醒已经销账，不再常驻在卡片上。
+  await expect(task).not.toContainText('任务已更新')
   await expect(task.getByText('已提交', { exact: true })).toHaveCount(0)
   await expect(task.getByText('已逾期', { exact: true })).toHaveCount(0)
   await expect(task.locator('.progresslabel')).toHaveText(/任务进度.*1\/2 项\s*50%/)

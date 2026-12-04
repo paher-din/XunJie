@@ -465,6 +465,9 @@
 }
 .product-task-details .course-content-main {
   gap: 0;
+}
+/* 分隔线只隔标题与正文；顶部没有标题时不留一条悬空的线。 */
+.product-task-details .course-content-main:not(:first-child) {
   border-top: 1px solid var(--line);
 }
 .product-task-details .course-content-section { padding-top: 20px; }

@@ -50,9 +50,17 @@ it('filters independent school and personal lists without changing route or requ
     const taskCard = host.querySelector<HTMLButtonElement>('.course-region button[aria-haspopup="dialog"]')!
     expect(taskCard.textContent).toContain('继续任务')
     await act(async () => taskCard.click())
-    expect(taskCard.textContent).toContain('任务已更新')
+    // 作品停留在旧版不等于有未读更新：没有未读通知就不提示。
+    expect(taskCard.textContent).not.toContain('任务已更新')
     expect(onOpenTask).toHaveBeenCalledTimes(1)
     expect(onOpenTask.mock.calls[0]![0]).toEqual({ courseId: 'course-1', courseName: '真实课程', task, releaseId: 'release-2' })
+    const notice = { noticeId: '00000000-0000-4000-8000-000000000001', kind: 'updated' as const,
+      title: '课程任务', courseId: 'course-1', courseName: '真实课程', taskId: 'task-1', releaseId: 'release-2',
+      at: '2026-01-04T00:00:00.000Z', read: false }
+    await render({ ...props, selectedCourseId: 'course-1', schoolNotices: [notice] })
+    expect(host.querySelector<HTMLButtonElement>('.course-region button[aria-haspopup="dialog"]')!.textContent).toContain('任务已更新')
+    await render({ ...props, selectedCourseId: 'course-1', schoolNotices: [{ ...notice, read: true }] })
+    expect(host.querySelector<HTMLButtonElement>('.course-region button[aria-haspopup="dialog"]')!.textContent).not.toContain('任务已更新')
     await render(props)
     expect(host.querySelector('[aria-label="我的学习活动"]')).toBeNull()
     await click('个人')

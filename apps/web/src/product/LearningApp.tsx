@@ -126,6 +126,8 @@ type ActivityList = { activities: LearningActivity[]; projectTitles?: Record<str
 type HomeData = { scope: string; projectTitles?: Record<string, string>; personal: LearningActivity[] | null; school: LearningActivity[] | null; courses: Course[] | null;
   personalError: string; courseError: string; courseSyncedAt?: string; courseSnapshot?: boolean }
 type CourseTaskPreview = CourseTaskSelection & { search: string; detail?: CourseRelease; error?: string; activityId?: string; synced?: boolean
+  /** 打开浮窗时这一版还带着未读的「任务已更新」，浮窗据此保留提示，不随已读回执立即消失。 */
+  updated?: boolean
   /** Where the card was when the dialog opened; absent on keyboard, deep links or refresh. */
   origin?: TaskCardOrigin
   /** A release read is in flight. Existing detail stays visible while revalidating. */
@@ -1239,7 +1241,9 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     const generation = epoch.current
     const contentGeneration = ++contentReadEpoch.current
     const preview: CourseTaskPreview = { courseId: selection.courseId, courseName: selection.courseName, task: selection.task,
-      releaseId, search: currentSearch.current, origin }
+      releaseId, search: currentSearch.current, origin,
+      updated: schoolNotifications.inbox.notices.some(notice =>
+        notice.releaseId === releaseId && notice.kind === 'updated' && !notice.read) }
     const path = 'releases/' + releaseId
     const applies = () => generation === epoch.current && contentGeneration === contentReadEpoch.current && preview.search === currentSearch.current
     const cached = readCache.peek<CourseRelease>(key, path)
@@ -1320,8 +1324,10 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     if (!inboxOpen && inboxWasOpen.current) setInboxFocus(null)
     inboxWasOpen.current = inboxOpen
   }, [inboxOpen])
-  const titleBase = useRef(document.title)
+  // 首次渲染不读 document：这条路由也会在构建期做服务端渲染。
+  const titleBase = useRef<string | null>(null)
   useEffect(() => {
+    titleBase.current ??= document.title
     document.title = schoolNotifications.unread > 0 ? `(${schoolNotifications.unread}) ${titleBase.current}` : titleBase.current
   }, [schoolNotifications.unread])
   function dismissNotification(id: string) {
@@ -1722,20 +1728,23 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
   const schoolActivities = visibleHome?.school ?? (schoolKey ? readCache.peek<ActivityList>(schoolKey, 'activities')?.activities : null)
   const previewActivities = schoolActivities ?? null
   const previewEntry = preview && courseTaskEntry(previewActivities, preview.courseId, preview.task.taskId, [preview.releaseId])
-  const taskActivity = preview && courseTaskEntry(previewActivities, preview.courseId, preview.task.taskId,
-    preview.task.releases.map(release => release.releaseId)).activity
   const previewRelease = preview?.task.releases.find(release => release.releaseId === preview.releaseId)
   const previewProgress = previewRelease && previewEntry?.status
     ? courseTaskProgress(courseChecklist(preview?.detail ?? previewRelease).length, previewEntry.activity?.completedObjectives) : undefined
   const previewChecklist = preview?.detail ? courseChecklist(preview.detail) : []
   const previewChecklistDone = previewChecklist.length === 0 ? 0 : [...new Set(previewEntry?.activity?.completedObjectives ?? [])]
     .filter(index => Number.isInteger(index) && index >= 0 && index < previewChecklist.length).length
-  const previewUpdated = !!preview && (
-    (taskActivity && taskActivity.course?.releaseId !== preview.releaseId)
-    || schoolNotifications.inbox.notices.some(notice => notice.releaseId === preview.releaseId && notice.kind === 'updated'))
+  const previewUpdated = !!preview?.updated
+  // 「任务已更新」是一次性提示：这一版的内容已经摆到眼前，就把对应通知标记已读，
+  // 卡片与收件箱随之销账，不再让提示常驻。
+  const viewedReleaseId = preview?.detail?.releaseId ?? opened?.course?.releaseId
+  useEffect(() => {
+    if (!viewedReleaseId || !contextVerified || context?.readOnly) return
+    const ids = schoolNotifications.inbox.notices.filter(notice =>
+      notice.releaseId === viewedReleaseId && notice.kind === 'updated' && !notice.read).map(notice => notice.noticeId)
+    if (ids.length) void schoolNotifications.markNoticesRead(ids).catch(() => {})
+  }, [viewedReleaseId, schoolNotifications.inbox.notices, contextVerified, context?.readOnly])
   const openedObjectives = opened && (recordedProgress?.activity === opened ? recordedProgress.completed : opened.completedObjectives)
-  const openedTaskUpdated = !!opened?.course && schoolNotifications.inbox.notices.some(notice =>
-    notice.courseId === opened.course!.courseId && notice.taskId === opened.course!.taskId && notice.kind === 'updated')
   const changePage = (page: 'home' | 'inbox' | 'agent', options?: { experiment?: ExperimentReference; question?: string }) => void action(async generation => {
     const startedSearch = currentSearch.current
     await protectActivity()
@@ -1985,17 +1994,14 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
         </> : undefined}
         details={requirements => <>
           {opened.course ? <>
-            <header className="product-task-details-heading">
-              <h2>{opened.course.taskTitle}</h2>
-              <p className="product-task-details-course">{opened.course.courseName}</p>
-              {(opened.course.deadlineAt || openedTaskUpdated) && <div className="product-task-details-meta">
-                {opened.course.deadlineAt && <span className="product-task-details-deadline">
+            {opened.course.deadlineAt && <header className="product-task-details-heading">
+              <div className="product-task-details-meta">
+                <span className="product-task-details-deadline">
                   <Icon name="clock-circle" size={13} variant="linear" tone="neutral" />
                   截止 {formatDeadline(opened.course.deadlineAt)}
-                </span>}
-                {openedTaskUpdated && <span className="course-update-label">任务已更新</span>}
-              </div>}
-            </header>
+                </span>
+              </div>
+            </header>}
             <CourseInstructions content={opened.course} busy={busy} taskSummary={legacyTaskSummary}
               objectiveProgress={opened.purpose ? undefined : {
                 completed: openedObjectives ?? [],

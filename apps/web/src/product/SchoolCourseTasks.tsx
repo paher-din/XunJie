@@ -87,8 +87,9 @@ export function SchoolCourseTasks({ course, activities, busy, onOpen, onOpenActi
       : <LearningCardGrid>{tasks.map(({ task, entry, release, submitted, due, status }) => {
         const activity = entry.activity
         const previousRelease = !!activity?.course && release?.releaseId !== activity.course.releaseId
-        const updated = previousRelease || notices.some(notice => notice.courseId === course.courseId && notice.taskId === task.taskId
-          && notice.releaseId === release?.releaseId && notice.kind === 'updated')
+        // 只提示还没读过的这一版；读过后不再常驻。
+        const updated = notices.some(notice => notice.courseId === course.courseId && notice.taskId === task.taskId
+          && notice.releaseId === release?.releaseId && notice.kind === 'updated' && !notice.read)
         const progressContent = activity?.course?.releaseId === release?.releaseId ? activity.course : release
         const selection = release ? { courseId: course.courseId, courseName: course.name, task, releaseId: release.releaseId } : null
         return <HomeTaskCard key={task.taskId} title={task.title} goal={task.summary || release?.objectives[0]} status={release ? status : undefined}
