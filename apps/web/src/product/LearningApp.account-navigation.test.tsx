@@ -405,7 +405,7 @@ it('logs out from settings and logs in again without losing local drafts', async
   })
   await act(async () => {
     const input = host.querySelector<HTMLInputElement>('#fr-school-password')!
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'correct horse')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'synthetic-passphrase')
     input.dispatchEvent(new Event('input', { bubbles: true })); await settle()
   })
   await click('登录')

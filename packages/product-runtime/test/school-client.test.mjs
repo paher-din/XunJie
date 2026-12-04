@@ -92,9 +92,9 @@ test('direct school connect signs in and approves this device without a browser 
       ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }), headers: { 'content-type': 'application/json' },
     });
     const response = await api('client/connect', { requestId, schoolEndpoint: `http://127.0.0.1:${school.address().port}`,
-      loginName: 'student-one', password: 'correct horse' });
+      loginName: 'student-one', password: 'synthetic-passphrase' });
     assert.equal(response.status, 200, await response.text());
-    assert.deepEqual(loginBody, { loginName: 'student-one', password: 'correct horse' });
+    assert.deepEqual(loginBody, { loginName: 'student-one', password: 'synthetic-passphrase' });
     assert.equal(approveCookie, 'xj-school-session=test-token');
     assert.equal(exchanged, true);
     const context = await (await api('context')).json();
