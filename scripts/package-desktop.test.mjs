@@ -9,9 +9,10 @@ import { sha256 } from './package-product.mjs';
 test('desktop payload validation catches browser entry, missing hashes and changed application bytes', async t => {
   const product = await mkdtemp(join(tmpdir(), 'xunjie-desktop-payload-'));
   t.after(() => rm(product, { recursive: true, force: true }));
-  for (const name of ['app', 'web', 'resources/node', 'resources/postgres/bin']) await mkdir(join(product, name), { recursive: true });
+  for (const name of ['app', 'dist-home', 'web', 'resources/node', 'resources/postgres/bin']) await mkdir(join(product, name), { recursive: true });
   await writeFile(join(product, 'resources/node/node.exe'), 'node');
-  const files = { 'app/cli.js': 'cli', 'web/index.html': '<html></html>', 'package.json': '{}',
+  const files = { 'app/cli.js': 'cli', 'dist-home/personal-home.cjs': 'module.exports = {}',
+    'web/index.html': '<html></html>', 'package.json': '{}',
     'resources.json': JSON.stringify({ nodePath: 'resources/node/node.exe', postgresBin: 'resources/postgres/bin' }) };
   const entryHashes = {};
   for (const [name, bytes] of Object.entries(files)) {
