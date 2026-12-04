@@ -21,7 +21,7 @@ export const teacherTargetSchema = z.discriminatedUnion('kind', [
 export const teacherAttachmentSchema = sessionMessageMaterialSchema;
 export type TeacherAttachment = z.infer<typeof teacherAttachmentSchema>;
 export const teacherChatInputContextSchema = z.object({
-  teacherTarget: teacherReleaseTargetSchema.optional(),
+  teacherTarget: teacherTargetSchema.optional(),
   /** 一条消息可以调用多个 Skill，顺序就是教师在输入框里插入的顺序。 */
   teacherSkills: teachingSkillReferencesSchema.optional(),
   /** 只有旧消息还带单数形式，读取时并入 teacherSkills；新消息不再写入。 */
@@ -228,6 +228,7 @@ export const teacherDesignCommandSchema = z.discriminatedUnion('action', [
     ...teacherPublicationSettingsSchema.partial().shape }),
   z.object({ action: z.literal('confirm'), ...request, previewId: z.uuid() }).strict(),
   z.object({ action: z.literal('result'), ...request }).strict(),
+  z.object({ action: z.literal('draftSaveResult'), ...request }).strict(),
   z.object({ action: z.literal('publication'), ...request }).strict(),
   z.strictObject({ action: z.literal('publicationForDraft'), draftId: z.uuid() }),
   z.strictObject({ action: z.literal('readDraftMaterial'), draftId: z.uuid(), assetId: z.uuid(),

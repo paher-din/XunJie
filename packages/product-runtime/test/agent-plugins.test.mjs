@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
@@ -20,6 +21,37 @@ const bundle = (overrides = {}) => ({ files: [
 ] });
 const teacher = { kind: 'school', environmentId: 'env', spaceId: 'space', principalId: 'teacher' };
 const reference = { pluginId: manifest.id, version: manifest.version };
+
+test('the shipped task design plugin declares post-save observation and scopes its write tool', async () => {
+  const root = new URL('../../../plugins/teacher-task-design/', import.meta.url);
+  const names = ['plugin.json', 'skills/project-lesson-design/SKILL.md', 'skills/project-lesson-design/references/alu-task-example.md'];
+  const files = await Promise.all(names.map(async path => ({ path, text: await readFile(new URL(path, root), 'utf8') })));
+  const item = validatePluginPackage({ files });
+  assert.deepEqual(item.manifest.hooks, [{ event: 'PostToolUse', tool: 'save_task_design', handlerId: 'record-tool-outcome' }]);
+  assert.deepEqual(item.manifest.scenarios, ['teacher-assistant']);
+  assert.throws(() => validatePluginPackage(bundle({ tools: ['save_task_design'], hooks: [] })));
+  const withoutHook = files.map(file => file.path === 'plugin.json'
+    ? { ...file, text: JSON.stringify({ ...item.manifest, hooks: [] }) } : file);
+  assert.throws(() => validatePluginPackage({ files: withoutHook }));
+  const selected = [{ ref: { pluginId: item.manifest.id, version: item.manifest.version }, item: { ...item, enabled: true } }];
+  const inputId = randomUUID(), turnId = randomUUID();
+  const execution = { assertActive: async () => {} };
+  const candidates = async () => [{ definition: { name: 'save_task_design' }, async execute() { return 'saved'; } }];
+  const toolsFor = async history => (await assemblePluginTools(
+    item.manifest.tools.filter(name => name !== 'save_task_design').map(name => ({ definition: { name } })),
+    selected, { identity: teacher, turnId, originInput: { inputId }, sessionState: { history } },
+    { canRead: async () => true }, candidates)).tools;
+  const execute = (tools, name, input = {}) => tools.find(tool => tool.definition.name === name).execute({ input }, execution);
+  const initial = await toolsFor([]);
+  assert.equal((await execute(initial, 'save_task_design')).data.reason, 'skill-required');
+  const args = { pluginId: item.manifest.id, skill: 'project-lesson-design' };
+  const short = await execute(initial, 'plugin_skill_read', { ...args, length: 10 });
+  const complete = await execute(initial, 'plugin_skill_read', args);
+  const read = result => ({ turnId, kind: 'tool-result', toolName: 'plugin_skill_read', toolOutcome: 'success', text: result.summary });
+  assert.equal((await execute(await toolsFor([read(short)]), 'save_task_design')).data.reason, 'skill-required');
+  assert.equal((await execute(await toolsFor([{ ...read(complete), turnId: randomUUID() }]), 'save_task_design')).data.reason, 'skill-required');
+  assert.equal(await execute(await toolsFor([read(complete)]), 'save_task_design'), 'saved');
+});
 
 test('plugin install pins exact content and isolates versions, principals and scenes', async t => {
   const root = await mkdtemp(join(tmpdir(), 'xj-plugins-'));

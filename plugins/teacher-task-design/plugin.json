@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "teacher-task-design",
+  "version": "1.0.0",
+  "name": "任务设计",
+  "description": "在任教课程中创建或更新任务草稿，并准备正式发布预览。",
+  "scenarios": ["teacher-assistant"],
+  "skills": ["project-lesson-design"],
+  "tools": ["read_course_task", "read_design_material", "save_task_design", "preview_course_release", "read_course_release_result"],
+  "hooks": [{ "event": "PostToolUse", "tool": "save_task_design", "handlerId": "record-tool-outcome" }]
+}

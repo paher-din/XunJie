@@ -6,6 +6,9 @@ import { sessionInputProtection } from '../reliable-workspace/input-protection'
 import { ActivitySessionContext } from './ActivitySession'
 
 export type TeacherDraftTarget = NonNullable<z.input<typeof teacherChatInputContextSchema>['teacherTarget']> & { title: string }
+export function teacherTargetKey(target?: NonNullable<z.input<typeof teacherChatInputContextSchema>['teacherTarget']>) {
+  return target?.kind === 'draft' ? `${target.draftId}:${target.revision}` : target?.releaseId
+}
 export interface SessionDraftValue {
   text: string; editing: boolean; expectedVersion: number; optionId?: string; teacherTarget?: TeacherDraftTarget
 }
@@ -85,16 +88,16 @@ export async function migrateComposerDraft(scope: string, sessionId: string, val
   await sessionInputProtection.protectInput(key)
   const record = await sessionDraftStore.change(key, saved => saved ?? { key, scope, value })
   return record.scope === scope && record.value.text === value.text &&
-    record.value.teacherTarget?.releaseId === value.teacherTarget?.releaseId
+    teacherTargetKey(record.value.teacherTarget) === teacherTargetKey(value.teacherTarget)
 }
 
-export async function clearStoredComposerDraft(scope: string, sessionId: string | undefined, text: string, releaseId?: string) {
+export async function clearStoredComposerDraft(scope: string, sessionId: string | undefined, text: string, targetKey?: string) {
   const key = sessionDraftKey(scope, sessionId, 'composer')
   await sessionInputProtection.protectInput(key)
   const existing = await sessionDraftStore.read(key)
   if (!existing) return
   await sessionDraftStore.change(key, (saved = existing) => {
-    if (saved.scope !== scope || saved.value.text !== text || saved.value.teacherTarget?.releaseId !== releaseId)
+    if (saved.scope !== scope || saved.value.text !== text || teacherTargetKey(saved.value.teacherTarget) !== targetKey)
       return saved
     const { teacherTarget: _target, ...value } = saved.value
     return { ...saved, value: { ...value, text: '', editing: false } }

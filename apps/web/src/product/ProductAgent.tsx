@@ -21,7 +21,7 @@ import { SkeletonSwap } from '../components/SkeletonGate'
 import { toolResultData } from './workspace-conversation'
 import { readSessionMaterial, type SessionMaterialUpload } from './session-materials'
 import { useSessionAttachments } from './useSessionAttachments'
-import { clearStoredComposerDraft, migrateComposerDraft, useSessionDraft, type TeacherDraftTarget } from './session-drafts'
+import { clearStoredComposerDraft, migrateComposerDraft, teacherTargetKey, useSessionDraft, type TeacherDraftTarget } from './session-drafts'
 import { IMAGE_MODEL_HINT } from '../reliable-workspace/agent-images'
 import { ProductPromptInput, ProductComposerDock } from './ProductPromptInput'
 import { useDraftPlugins } from './plugins'
@@ -36,7 +36,7 @@ import './conversation-empty-state.css'
 import type { CitationRecord } from '@xunjie/ui/chat'
 import { parseExperimentReference, type ExperimentReference } from './experiment-reference'
 import { coursePdfCitationSourceSchema, learningReferenceSchema, workspaceMessageSourceSchema, type WorkspaceMessageSource } from '@xunjie/contracts/student-learning'
-import type { z } from 'zod'
+import { z } from 'zod'
 
 export interface CourseCitationLocation {
   releaseId: string; materialId: string; materialSha256: string
@@ -70,9 +70,8 @@ function CoursePdfOriginal({ pdf, page }: { pdf: Blob; page: number }) {
   return url ? <a href={url + '#page=' + page} target="_blank" rel="noopener noreferrer">打开 PDF 第 {page} 页</a> : null
 }
 
-function inputReleaseId(context: AgentInput['context']) {
-  const target = teacherCourseChatInputContextSchema.safeParse(context).data?.teacherTarget
-  return target?.kind === 'release' ? target.releaseId : undefined
+function inputTargetKey(context: AgentInput['context']) {
+  return teacherTargetKey(teacherCourseChatInputContextSchema.safeParse(context).data?.teacherTarget)
 }
 
 function teacherExcerpt(value: unknown) {
@@ -83,6 +82,10 @@ export interface TeacherAgentSeed {
   text: string
   target?: TeacherDraftTarget
 }
+const teacherDesignLinkSchema = z.object({ draftId: z.uuid(), taskId: z.uuid().optional(), courseId: z.uuid(),
+  previewId: z.uuid().optional(), requestId: z.uuid().optional(), revision: z.number().int().positive().optional(),
+  status: z.string().optional() })
+export type TeacherDesignLink = z.infer<typeof teacherDesignLinkSchema>
 
 type PostedMessage = Pick<AgentInput, 'sessionId' | 'requestId' | 'text' | 'context'> & { at: string; first: boolean; inputId?: string; state?: UserMessageSendState }
 type SendFlightState = { requestId: string; source: SendFlightSource }
@@ -95,7 +98,8 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   onSession(session: AgentSession, firstMessage?: AcceptedFirstMessage): void
   onWorkspace?(activityId: string, source?: Record<string, unknown>): void; onWorkspaceCreated?(): void
   onSettings(): void; selection: ModelSelectionController; readOnly: boolean; viewActive?: boolean
-  teacher?: { courseId: string; seed: TeacherAgentSeed | null; onSeedApplied(): void }
+  teacher?: { courseId: string; seed: TeacherAgentSeed | null; onSeedApplied(): void; onOpenDesign?(link: TeacherDesignLink): void
+    onDesignSaved?(link: TeacherDesignLink, toolCallId: string): void }
   directoryPending?: boolean; directoryError?: string; onRetryDirectory?(): void; onNewConversation?(): void
   /** 教师课程页签之间保留阅读位置；换课程时由父级换一个新的 ref。 */
   scrollMemory?: MutableRefObject<ConversationScrollPosition | null>
@@ -173,7 +177,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const clearDeliveredDraft = async (input: AgentInput, inputId: string) => {
     clearSentAttachments(input.sessionId, input.context)
     if (!alive.current || route.current !== viewKey) {
-      await clearStoredComposerDraft(client.scope, input.sessionId, input.text, inputReleaseId(input.context))
+      await clearStoredComposerDraft(client.scope, input.sessionId, input.text, inputTargetKey(input.context))
       return
     }
     settlePosted(input.requestId, inputId)
@@ -182,8 +186,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     if (current.text !== input.text) return
     if (teacher) {
       const context = teacherCourseChatInputContextSchema.safeParse(input.context)
-      if (!context.success || current.teacherTarget?.releaseId !== (context.data.teacherTarget?.kind === 'release'
-        ? context.data.teacherTarget.releaseId : undefined)) return
+      if (!context.success || teacherTargetKey(current.teacherTarget) !== teacherTargetKey(context.data.teacherTarget)) return
       const sent = teacherSkillSelections(context.data)
       // 这条消息已经带走了当时选中的 Skills：草稿里还留着同一组才清空，之后又加了技能就保留。
       if (sent.length && skills.selected.length && skills.selected.every(item =>
@@ -210,6 +213,15 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   }, [sessionId])
   const controls = sessionComposerActions(controller, !writable)
   const pendingQuestion = controller.conversation?.questions.find(question => question.state === 'pending')
+  useEffect(() => {
+    if (!teacher?.onDesignSaved) return
+    for (const tool of controller.conversation?.tools ?? []) {
+      if (tool.name !== 'save_task_design' && tool.name !== 'read_course_task') continue
+      const saved = teacherDesignLinkSchema.safeParse(toolResultData(tool))
+      if (saved.success && saved.data.status === 'saved' && saved.data.courseId === teacher.courseId)
+        teacher.onDesignSaved(saved.data, tool.toolCallId)
+    }
+  }, [controller.conversation?.tools, teacher])
   const closingQuestion = useClosingQuestion(pendingQuestion)
   const appliedSeed = useRef<TeacherAgentSeed | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -386,10 +398,10 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     showPosted(original.input, true)
     try {
       const value = await outbox.deliverStart(original, async () => {
-        const originalRelease = inputReleaseId(original.input.context)
+        const originalTarget = inputTargetKey(original.input.context)
         if (!alive.current || route.current !== viewKey)
-          await clearStoredComposerDraft(client.scope, undefined, original.input.text, originalRelease)
-        else if (composer.latest().teacherTarget?.releaseId === originalRelease)
+          await clearStoredComposerDraft(client.scope, undefined, original.input.text, originalTarget)
+        else if (teacherTargetKey(composer.latest().teacherTarget) === originalTarget)
           await composer.clearIfMatches(original.input.text)
       })
       settlePosted(original.input.requestId, value.receipt.inputId)
@@ -413,9 +425,9 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         }
         const nextDraft = composer.latest()
         const retained = nextDraft.text && (nextDraft.text !== original.input.text ||
-          nextDraft.teacherTarget?.releaseId !== inputReleaseId(original.input.context))
+          teacherTargetKey(nextDraft.teacherTarget) !== inputTargetKey(original.input.context))
           ? migrateComposerDraft(client.scope, value.session.sessionId, nextDraft).then(async migrated => {
-            if (migrated) await clearStoredComposerDraft(client.scope, undefined, nextDraft.text, nextDraft.teacherTarget?.releaseId)
+            if (migrated) await clearStoredComposerDraft(client.scope, undefined, nextDraft.text, teacherTargetKey(nextDraft.teacherTarget))
           }) : Promise.resolve()
         onSession(value.session, message)
         await retained
@@ -452,7 +464,9 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       const attachmentNames = attachments.attachmentNames.slice(0, 64)
       const display = attachmentNames.length ? { attachmentNames } : {}
       const context = teacher ? teacherCourseChatInputContextSchema.parse({
-        ...(target ? { teacherTarget: { kind: target.kind, taskId: target.taskId, releaseId: target.releaseId } } : {}),
+        ...(target ? { teacherTarget: target.kind === 'draft'
+          ? { kind: target.kind, draftId: target.draftId, revision: target.revision }
+          : { kind: target.kind, taskId: target.taskId, releaseId: target.releaseId } } : {}),
         ...(selectedSkills.length ? { teacherSkills: selectedSkills } : {}),
         ...(pluginRefs.length ? { pluginRefs } : {}),
         ...(materials.length ? { materials: materials.map(item => teacherAttachmentSchema.parse(item)) } : {}),
@@ -716,12 +730,22 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       <SkeletonSwap loading={showSkeleton} label="正在读取对话" delay={150} minVisible={300} skeleton={<ConversationSkeleton />} onReveal={landConversation}>
         <SessionConversation controller={controller} readOnly={!writable} onOpenWorkspace={onWorkspace} onHistoryReady={setRenderedSession} progressiveHistory={!teacher}
           onWorkspaceCreated={onWorkspaceCreated} onOpenCitation={openCitation}
-          renderReplyTools={teacher ? tools => tools
-            .filter(tool => tool.name === 'read_course_task')
-            .map(tool => <TeacherTaskResults key={viewKey + ':' + tool.toolCallId} result={toolResultData(tool)}
+          renderReplyTools={teacher ? tools => tools.map(tool => {
+            const result = toolResultData(tool)
+            const key = viewKey + ':' + tool.toolCallId
+            if (tool.name === 'read_course_task' && result?.status !== 'saved') return <TeacherTaskResults key={key} result={result}
               readPage={(input, signal) => readTeacherTaskPage(client.subject, teacher.courseId, input, signal)}
               readTask={(task, signal) => readTeacherTask(client.subject, teacher.courseId, task, signal)}
-              onExpand={pauseFollowing} />) : undefined}
+              onExpand={pauseFollowing} />
+            if (!teacher.onOpenDesign || !['save_task_design', 'preview_course_release', 'read_course_task'].includes(tool.name)) return null
+            const link = teacherDesignLinkSchema.safeParse(result)
+            if (!link.success || link.data.courseId !== teacher.courseId) return null
+            const preview = tool.name === 'preview_course_release'
+            if (preview && (!link.data.previewId || !link.data.requestId)) return null
+            return <Button key={key} variant="outline" onClick={() => teacher.onOpenDesign?.(link.data)}>
+              {preview ? '打开发布窗口' : '打开任务草稿'}
+            </Button>
+          }) : undefined}
           pendingMessages={pendingMessages.length ? pendingMessages : undefined} sendFlightInputId={sendFlightInputId} />
       </SkeletonSwap>
       {courseReading && <section className="product-conversation-inner session-material-reading" aria-label={courseReading.name}>
@@ -755,7 +779,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       {!busy && attachments.hasUnreadablePdf &&
         <p role="alert">部分 PDF 无法读取，请移除对应附件并重新选择可打开的文件。</p>}
       {needsImageModel && <p role="status">{IMAGE_MODEL_HINT}</p>}
-      {!hideComposerDraft && teacher && composer.value.teacherTarget && <p role="status">本条消息参考发布任务「{composer.value.teacherTarget.title}」。
+      {!hideComposerDraft && teacher && composer.value.teacherTarget && <p role="status">本条消息参考{composer.value.teacherTarget.kind === 'draft' ? '任务草稿' : '发布任务'}「{composer.value.teacherTarget.title}」。
         <button type="button" className="product-agent-settings-link" disabled={busy || !!pending} onClick={() => void composer.change({ ...composer.value, teacherTarget: undefined }).catch(() => {})}>移除任务引用</button></p>}
       {teacher && selection.selection && !selection.selection.selected && <p role="status">当前教师模型不可用。
         <button type="button" className="product-agent-settings-link" onClick={onSettings}>管理模型</button></p>}

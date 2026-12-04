@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { createHash, randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -17,6 +17,8 @@ const firstCourse = id(), secondCourse = id(), forbiddenCourse = id()
 const taskId = id(), releaseId = id(), materialId = id()
 const providerCalls: string[][] = []
 const toolInvocations = new Set<string>()
+let taskDesignContinuation: 'create' | 'update' | undefined
+let taskDesignTarget: { draftId: string; revision: number } | undefined
 let readingTools = false
 const roots: { root: string; runtime: ReturnType<typeof openProductRuntime> }[] = []
 let provider: Server, device: string, school: string
@@ -75,7 +77,29 @@ test.beforeAll(async () => {
       send({}, 'tool_calls')
     }
     response.writeHead(200, { 'content-type': 'text/event-stream' })
-    if (turnText.includes('插件单轮验证')) {
+    if (turnText.includes('验收任务设计插件') || taskDesignContinuation) {
+      const update = taskDesignContinuation === 'update' || turnText.includes('更新')
+      const suffix = update ? 'update' : 'create'
+      const next: [string, object, string][] = [
+        ['plugin_skill_read', { pluginId: 'teacher-task-design', skill: 'project-lesson-design' }, 'task-skill-' + suffix],
+        ['save_task_design', update ? { mode: 'update_draft', ...taskDesignTarget, changes: { summary: '由 Agent 保存的新版任务内容。' } }
+          : { mode: 'create', changes: { title: '插件验收：进位观察', summary: '观察四位加法的进位。', requirements: '提交预测和观察记录。',
+            checklist: [{ text: '先预测再验证' }] } }, 'task-save-' + suffix],
+        ...(update && taskDesignTarget ? [['preview_course_release', { draftId: taskDesignTarget.draftId,
+          revision: taskDesignTarget.revision + 1, scope: 'course' }, 'task-preview'] as [string, object, string]] : []),
+      ]
+      const ready = next.find(([name, , key]) => tools.includes(name) && !toolInvocations.has(key))
+      if (ready) {
+        taskDesignContinuation = suffix
+        toolInvocations.add(ready[2])
+        callTool(...ready)
+      }
+      else {
+        taskDesignContinuation = undefined
+        send({ role: 'assistant', content: tools.includes('save_task_design') ? '任务操作已完成。' : '本条未装配任务写入工具。' })
+        send({}, 'stop')
+      }
+    } else if (turnText.includes('插件单轮验证')) {
       send({ role: 'assistant', content: tools.includes('plugin_skill_read') ? '本轮已装配插件技能。' : '本轮没有装配插件技能。' })
       send({}, 'stop')
     } else if (turnText.includes('停止验证')) {
@@ -177,6 +201,59 @@ test.beforeAll(async () => {
     { path: 'references/lesson.md', encoding: 'utf8', content: '先列出目标、实践和评价证据。' },
   ] }, teacherHeaders)).body
   skill = { skillId: imported.skillId, version: imported.version }
+})
+
+test('任务设计插件创建和更新正式草稿，并在原窗口确认发布', async ({ page }) => {
+  await page.goto(device)
+  await page.getByRole('button', { name: '设置与帮助', exact: true }).click()
+  await page.getByRole('button', { name: 'Agent 个性化', exact: true }).click()
+  const settings = page.locator('.st-section').filter({ has: page.getByRole('heading', { name: '插件', exact: true }) })
+  await settings.getByLabel('选择插件目录').setInputFiles(resolve('../../plugins/teacher-task-design'))
+  await page.getByRole('dialog', { name: '任务设计' }).getByRole('button', { name: '确认安装' }).click()
+  await expect(settings.getByRole('switch', { name: '启用 任务设计' })).toBeChecked()
+  await page.getByRole('button', { name: '工作台', exact: true }).click()
+  await page.getByRole('button', { name: /数字逻辑/ }).click()
+  await page.getByRole('button', { name: '切换模型', exact: true }).click()
+  await page.getByRole('menuitemradio', { name: /teacher-local-model/ }).click()
+  await send(page, '验收任务设计插件，先确认普通聊天')
+  await expect(page.getByText('本条未装配任务写入工具。', { exact: true })).toBeVisible()
+  const addPlugin = async () => {
+    await page.getByRole('button', { name: '添加', exact: true }).click()
+    await page.getByRole('menuitemcheckbox', { name: '任务设计', exact: true }).click()
+  }
+  await addPlugin()
+  await composer(page).pressSequentially('验收任务设计插件，新建并保存')
+  await expect(page.locator('.prompt-inline-token[data-kind="plugin"]')).toContainText('任务设计')
+  await send(page)
+  await page.getByRole('button', { name: '打开任务草稿', exact: true }).click({ timeout: 30_000 })
+  await expect(page.getByLabel('任务标题', { exact: false })).toHaveValue('插件验收：进位观察')
+  const drafts = (await api(device, 'teacher-task-design', { courseId: firstCourse, command: { action: 'list' } }, teacherHeaders)).body
+  const saved = drafts.find((item: { fields: { title: string } }) => item.fields.title === '插件验收：进位观察')
+  expect(saved.fields.checklist[0].text).toBe('先预测再验证')
+  taskDesignTarget = { draftId: saved.draftId, revision: saved.revision }
+  const { body: oldPreview } = await api(device, 'teacher-task-design', { courseId: firstCourse,
+    command: { action: 'preview', ...taskDesignTarget, scope: 'course', requestId: id() } }, teacherHeaders)
+  await page.getByRole('button', { name: '和 Agent 讨论', exact: true }).click()
+  await expect(page.getByText(/本条消息参考任务草稿/)).toBeVisible()
+  await expect(page.locator('.prompt-inline-token[data-kind="plugin"]')).toHaveCount(0)
+  await addPlugin()
+  await composer(page).pressSequentially('验收任务设计插件，更新任务并预览')
+  await expect(page.locator('.prompt-inline-token[data-kind="plugin"]')).toContainText('任务设计')
+  await send(page)
+  await expect(page.getByRole('button', { name: '打开发布窗口', exact: true })).toBeVisible({ timeout: 30_000 })
+  await page.getByRole('tab', { name: '任务设计', exact: true }).click()
+  await expect(page.getByLabel('任务内容', { exact: false })).toHaveValue('由 Agent 保存的新版任务内容。')
+  await page.getByRole('tab', { name: '数字逻辑 · 教师 Agent' }).click()
+  await page.getByRole('button', { name: '打开发布窗口', exact: true }).click({ timeout: 30_000 })
+  const publication = page.getByRole('dialog', { name: '发布任务', exact: true })
+  await expect(publication.getByText('由 Agent 保存的新版任务内容。', { exact: true })).toBeVisible()
+  await api(device, 'teacher-task-design', { courseId: firstCourse,
+    command: { action: 'confirm', requestId: oldPreview.requestId, previewId: oldPreview.previewId } }, teacherHeaders, 409)
+  await publication.getByRole('button', { name: '确认发布', exact: true }).click()
+  await expect(page.getByText('任务已发布', { exact: true })).toBeVisible()
+  await expect.poll(async () => (await readFile(join(roots[1]!.root, 'logs/runtime.log'), 'utf8')).split('\n')
+    .filter(line => line.includes('"pluginId":"teacher-task-design"') && line.includes('"event":"PostToolUse"')
+      && line.includes('"tool":"save_task_design"') && line.includes('"status":"success"')).length).toBe(2)
 })
 
 test.afterAll(async () => {

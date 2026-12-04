@@ -17,12 +17,12 @@ import { beginFirstRun, finishFirstRun, readFirstRun, type FirstRunRecord } from
 import { ProductSettings, type ProductSettingsTab } from '../product/ProductSettings'
 import { SchoolConnectionRow } from '../product/SchoolConnectionRows'
 import { SettingsFailureBoundary } from '../product/SettingsFailureBoundary'
-import type { TeacherAgentSeed } from '../product/ProductAgent'
+import type { TeacherAgentSeed, TeacherDesignLink } from '../product/ProductAgent'
 import type { ConversationScrollPosition } from '../product/conversation-scroll'
 import type { SessionSubject } from '../product/agent-sessions'
 import { TeacherCourseAgent } from './TeacherCourseAgent'
 import { TaskDesignPane } from './TaskDesignPane'
-import { warmTaskList } from './task-design-cache'
+import { invalidateTaskDesign, warmTaskList } from './task-design-cache'
 import { warmLibraryList } from './library-cache'
 import { StudentNote, studentNoteQuote } from './StudentNote'
 import { readTeacherEntryRoute, TeacherContentSkeleton, TeacherEntrySkeleton } from './TeacherEntrySkeleton'
@@ -809,6 +809,9 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
   }, [courseMenu])
   const [taskScope, setTaskScope] = useState<string | null>(initialTaskId ?? null)
   const [designOpenId, setDesignOpenId] = useState<string | null>(initialTab === 'design' ? initialTaskId ?? null : null)
+  const [designAgentOpen, setDesignAgentOpen] = useState({ sequence: 0, preview: undefined as TeacherDesignLink | undefined })
+  const designSavesSeen = useRef(new Set<string>())
+  const [designReadRevision, setDesignReadRevision] = useState(0)
   const [submissions, setSubmissions] = useState<TeacherSubmission[]>([])
   const [reviewState, setReviewState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [reviewAttempt, setReviewAttempt] = useState(0)
@@ -922,6 +925,21 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
     {tab === 'agent' && <div id="t-panel-agent" role="tabpanel" aria-labelledby="t-tab-agent" className="t-agent-panel">
       {agentSubject ? <TeacherCourseAgent subject={agentSubject} courseId={course.courseId} selection={selection}
         readOnly={!!readOnly} onSettings={onOpenModelSettings} seed={agentSeed}
+        onDesignSaved={(link, toolCallId) => {
+          if (link.courseId !== course.courseId || designSavesSeen.current.has(toolCallId)) return
+          designSavesSeen.current.add(toolCallId)
+          invalidateTaskDesign(agentSubject, course.courseId, link.draftId, link.taskId)
+          setDesignReadRevision(value => value + 1)
+          setLibraryRevision(value => value + 1)
+        }}
+        onOpenDesign={link => requestDesignExit(() => {
+          if (link.courseId !== course.courseId) return
+          const id = link.taskId && course.tasks.some(task => task.taskId === link.taskId) ? link.taskId : link.draftId
+          invalidateTaskDesign(agentSubject, course.courseId, id)
+          setDesignOpenId(id)
+          setDesignAgentOpen(current => ({ sequence: current.sequence + 1, preview: link.previewId ? link : undefined }))
+          setTab('design')
+        })}
         onSeedApplied={() => setAgentSeed(null)} scrollMemory={agentScroll} />
         : <p role="alert" className="t-loading">无法确认当前学校账号，请重新登录学校。</p>}
     </div>}
@@ -940,7 +958,11 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
         : showReviewLoading ? <div className="t-loading" role="status">正在读取课程提交</div> : null}
     </div>}
     {(tab === 'design' || designVisited) && <div hidden={tab !== 'design'} id="t-panel-design" role="tabpanel" aria-labelledby="t-tab-design">
-      {agentSubject ? <TaskDesignPane course={course} subject={agentSubject} readOnly={readOnly} openId={designOpenId} onOpen={setDesignOpenId}
+      {agentSubject ? <TaskDesignPane key={designAgentOpen.sequence} course={course} subject={agentSubject} readOnly={readOnly}
+        openId={designOpenId} agentPreview={designAgentOpen.preview} refreshRevision={designReadRevision} onOpen={id => {
+          setDesignOpenId(id)
+          setDesignAgentOpen(current => ({ ...current, preview: undefined }))
+        }}
         onSaved={() => setLibraryRevision(n => n + 1)} onPublished={onPublished} onDiscuss={seed => { setAgentSeed(seed); setTab('agent') }} />
         : <p role="alert" className="t-loading">无法确认当前学校账号，请重新登录学校。</p>}
     </div>}

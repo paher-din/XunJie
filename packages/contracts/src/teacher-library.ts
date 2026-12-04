@@ -91,6 +91,7 @@ export const teacherLibraryCommandSchema = z.discriminatedUnion('action', [
     targetTaskId: z.uuid().nullable().optional() }),
   z.strictObject({ action: z.literal('delete'), ...request, ...itemVersion }),
   z.strictObject({ action: z.literal('select'), ...request, ...itemVersion, targetTaskId: z.uuid() }),
+  z.strictObject({ action: z.literal('selectForNewDraft'), ...request, ...itemVersion }),
 ]);
 export type TeacherLibraryCommand = z.infer<typeof teacherLibraryCommandSchema>;
 

@@ -67,6 +67,7 @@ async function fixture(t) {
       return preview;
     }
     if (command.action === 'confirm') {
+      await state.onConfirm?.();
       const releaseId = randomUUID();
       releases.set(command.requestId, { kind: 'course-release', requestId: command.requestId, courseId,
         taskId: randomUUID(), releaseId, contentDigest: '0'.repeat(64),
@@ -128,6 +129,36 @@ async function fixture(t) {
     setCatalogCourse: value => { visibleCourse = value; },
   };
 }
+
+test('teacher workspace preserves a save made while publication waits for the school', async t => {
+  const { workspace, state } = await fixture(t);
+  const execute = command => workspace().execute(identity, courseId, command);
+  const fields = { title: '原版本', summary: '原任务内容', requirements: '原任务要求',
+    checklist: [], objectives: [], publicMaterials: [], assessment: '',
+    helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } };
+  const draft = await execute({ action: 'create', requestId: randomUUID(), fields });
+  const preview = await execute({ action: 'preview', requestId: randomUUID(), draftId: draft.draftId,
+    revision: draft.revision, scope: 'course' });
+  const command = { action: 'confirm', requestId: preview.requestId, previewId: preview.previewId };
+  const savedRequestId = randomUUID();
+  state.onConfirm = async () => {
+    state.onConfirm = undefined;
+    await execute({ action: 'save', requestId: savedRequestId, draftId: draft.draftId,
+      revision: draft.revision, fields: { ...fields, title: '发布期间保存的新版' } });
+  };
+  await assert.rejects(execute(command), { code: 'unavailable' });
+  const result = await execute(command);
+  const latest = await execute({ action: 'read', draftId: draft.draftId });
+  assert.equal(latest.fields.title, '发布期间保存的新版');
+  assert.equal(latest.taskId, result.taskId);
+  assert.equal(latest.baseReleaseId, result.releaseId);
+  assert.equal(latest.revision, 3);
+  const receipt = await execute({ action: 'draftSaveResult', requestId: savedRequestId });
+  assert.equal(receipt.revision, 2);
+  assert.equal(receipt.fields.title, latest.fields.title);
+  assert.equal(await workspace().execute({ ...identity, principalId: randomUUID() }, courseId,
+    { action: 'draftSaveResult', requestId: savedRequestId }), null);
+});
 
 test('teacher library persists text, duplicate confirmation, numbering, moves and verified reads', async t => {
   const { workspace } = await fixture(t);

@@ -15,6 +15,12 @@ const LIST = 'list'
 const scopeOf = (subject: SessionSubject, courseId: string) => JSON.stringify([subject.namespace, subject.spaceKey,
   subject.identity.environmentId, subject.identity.spaceId, subject.identity.principalId, courseId])
 const designPath = (openId: string) => 'design:' + openId
+export function invalidateTaskDesign(subject: SessionSubject, courseId: string, draftId: string, taskId?: string) {
+  const scope = scopeOf(subject, courseId)
+  cache.drop(scope, LIST)
+  cache.drop(scope, designPath(draftId))
+  if (taskId && taskId !== draftId) cache.drop(scope, designPath(taskId))
+}
 
 export const peekTaskList = (subject: SessionSubject, courseId: string) =>
   cache.peek<TaskDraft[]>(scopeOf(subject, courseId), LIST)

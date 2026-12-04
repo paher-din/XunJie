@@ -5,7 +5,7 @@ import { MODEL_MESSAGE_IMAGE_LIMIT, modelMessageImagesSchema, type ModelMessageI
 import type { AgentSessionsClient } from './agent-sessions'
 import { useViewPolling } from './useViewPolling'
 import { sessionError } from './useAgentSession'
-import { clearStoredComposerDraft, migrateComposerDraft, type useSessionDraft } from './session-drafts'
+import { clearStoredComposerDraft, migrateComposerDraft, teacherTargetKey, type useSessionDraft } from './session-drafts'
 import { sessionDraftSkillsKey, type useSessionDraftSkills } from './session-draft-skills'
 import { learningSubjectRequest } from './learningTransport'
 import { isAgentImage, uploadAgentImage, useAgentImagePreviews, type AgentImageSource } from '../reliable-workspace/agent-images'
@@ -229,9 +229,9 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
         if (migrated) {
           const skillsKey = sessionDraftSkillsKey(identity, spaceKey, namespace, id)
           if (localStorage.getItem(skillsKey) === null) localStorage.setItem(skillsKey, JSON.stringify(skills.selected))
-          if (alive.current && route.current === viewKey && composer.latest().teacherTarget?.releaseId === firstDraft.teacherTarget?.releaseId)
+          if (alive.current && route.current === viewKey && teacherTargetKey(composer.latest().teacherTarget) === teacherTargetKey(firstDraft.teacherTarget))
             await composer.clearIfMatches(firstDraft.text)
-          else await clearStoredComposerDraft(client.scope, undefined, firstDraft.text, firstDraft.teacherTarget?.releaseId)
+          else await clearStoredComposerDraft(client.scope, undefined, firstDraft.text, teacherTargetKey(firstDraft.teacherTarget))
         }
         if (alive.current && route.current === viewKey) {
           setLocalFiles(current => current.map(item => item.sessionId === undefined ? { ...item, sessionId: id } : item))
