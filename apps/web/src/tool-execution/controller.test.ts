@@ -84,6 +84,39 @@ const until = async (check: () => unknown | Promise<unknown>) => {
   await vi.waitFor(async () => { expect(await check()).toBeTruthy() }, { timeout: 1500, interval: 10 })
 }
 describe('durable result synchronization',()=>{
+  it('replays old receipts one at a time while a new calculation can finish', async () => {
+    const scope = crypto.randomUUID(), history = Array.from({ length: 6 }, () => actionOf(crypto.randomUUID()))
+    const seed = new BrowserExecutionReceiver(history[0]!.receiver, scope, 1)
+    for (const action of history) {
+      await seed.accept(action, digestOf(action))
+      await seed.finish(action.requestId, { state: 'failed' })
+    }
+    const gate = deferred<void>(), replayed = new Set<string>()
+    let active = 0, peak = 0
+    const env: ReturnType<typeof setup> = setup({ scope, generation: 2, transport: { ...offline,
+      accept: async action => {
+        if (history.some(old => old.requestId === action.requestId)) {
+          peak = Math.max(peak, ++active)
+          await gate.promise
+          active--
+          replayed.add(action.requestId)
+        }
+        return (await env.read(action.requestId))!.query
+      },
+      report: async (_id, query) => query, result: async id => (await env.read(id))!.query,
+    } })
+    await env.controller.open()
+    const replay = env.controller.synchronize()
+    try {
+      await until(() => active > 0)
+      const live = actionOf(crypto.randomUUID())
+      await env.controller.submit(live)
+      await until(async () => (await env.read(live.requestId))?.query.state === 'succeeded')
+      expect(peak).toBe(1)
+    } finally { gate.resolve() }
+    await replay
+    expect(replayed.size).toBe(history.length)
+  })
   it('queries the original identity after lost acceptance and settles its stop while new acceptance is closed', async () => {
     const runner = liveRunner(), stops: string[] = [], reports: string[] = []
     const run = vi.fn(runner.run)

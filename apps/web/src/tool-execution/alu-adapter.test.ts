@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { executionActionV3Schema, type ExecutionActionV3 } from '@xunjie/contracts/execution'
 import { AdapterRegistry } from './adapter'
 import { ExecutionController } from './controller'
+import { acquireSlot } from './runner'
 import { expectedAlu, indexInputs, type AluRow } from './adapters/alu-check'
 import { createAluAdapter } from './adapters/alu'
 import { BrowserExecutionReceiver } from './receiver'
@@ -179,6 +180,22 @@ afterEach(async () => {
 })
 
 describe('ALU budget and retained product logs', () => {
+  it('keeps a manual run queued while an earlier observation is within its 40-second budget', async () => {
+    const env = durableRun()
+    const next = { ...env.selected, execution: { ...env.selected.execution,
+      limits: { ...env.selected.execution.limits, jobTimeoutMs: 40000 } } }
+    const held = await acquireSlot(1, 0)
+    let now = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      await env.controller.submit(next)
+      await until(() => env.controller.counts().queued === 1)
+      now += 16000
+      await new Promise(resolve => setTimeout(resolve, 180))
+      expect((await env.controller.query(next.requestId))?.state).toBe('queued')
+    } finally { held.release() }
+    expect((await terminal(env)).state).toBe('succeeded')
+  })
   it.each(['loader', 'compile'] as const)('%s deadline is a failed budget result and remains queryable after reopen', async stage => {
     if (stage === 'compile') mock.compileDelayMs = 1200
     const env = durableRun(stage === 'loader' ? async () => {

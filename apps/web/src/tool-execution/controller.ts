@@ -2,11 +2,12 @@ import { isTerminalExecutionState, type AnyExecutionAction, type ExecutionQuery 
 import type { AdapterRegistry } from './adapter'
 import { ExecutionError } from './errors'
 import { stopDecision, type ExecutionRecord } from './ledger'
-import { retainResult, mergeServiceFact, reconcileOnOpen, type ExecutionTransport } from './retention'
+import { retainResult, mergeServiceFact, reconcileOnOpen, type ExecutionTransport, type ExecutionVisibility } from './retention'
 import type { BrowserExecutionReceiver } from './receiver'
 import type { ResultRecord } from './store'
 import { acquireSlot } from './runner'
 import { trackDesktopWork } from './desktop-work'
+import { aluCaseFromAction } from '@xunjie/contracts/alu-learning'
 
 export interface ExecutionControllerState { ready: boolean; records: ExecutionRecord[]; error: string }
 
@@ -22,10 +23,15 @@ export class ExecutionController {
   private waiting = 0
   private started = 0
   private syncing = new Set<string>()
+  private historySyncQueue = new Set<string>()
+  private historySync?: Promise<void>
+  private visibilityReads = new Map<string, Promise<ExecutionVisibility | null>>()
+  private displayWrites = new Map<string, Promise<{ recorded: true } | null>>()
   private disposed = false
   private stopTimer: ReturnType<typeof setTimeout> | undefined
   private syncRetryTimer:ReturnType<typeof setTimeout>|undefined
   private syncRetries=new Set<string>()
+  private retryDelayMs = 1000
   private unsubscribeAccept: () => void
   state: ExecutionControllerState = { ready: false, records: [], error: '' }
   constructor(readonly scope: string, readonly receiver: BrowserExecutionReceiver, private actions: {
@@ -101,6 +107,7 @@ export class ExecutionController {
     }
     if (this.readOnly) { await this.refresh(); return }
     const records = await this.receiver.store.list(this.scope)
+    const pendingHistory: string[] = []
     for (const record of records) {
       const decided = reconcileOnOpen(record)
       if (decided.resume) continue
@@ -108,8 +115,9 @@ export class ExecutionController {
         await this.receiver.store.record(this.scope, record.requestId, () => decided.query,
           { startedAt: record.startedAt ?? null })
       }
-      if (record.acceptance.execution) void this.syncPending(record.requestId)
+      if (record.acceptance.execution) pendingHistory.push(record.requestId)
     }
+    void this.syncHistory(pendingHistory)
     await this.refresh()
     for (const record of records) {
       if (!reconcileOnOpen(record).resume) continue
@@ -159,13 +167,51 @@ export class ExecutionController {
     } catch { return this.canAccess() ? record.query : null /* An unreachable service never rewrites a confirmed fact. */ }
   }
   async visibility(requestId: string) {
-    if (!this.canAccess()) return null
-    const result = await this.transport.visibility?.(requestId)
-    return this.canAccess() ? result ?? null : null
+    if (this.disposed || !this.canAccess() || !this.transport.visibility) return null
+    let read = this.visibilityReads.get(requestId)
+    if (!read) {
+      read = this.transport.visibility(requestId).finally(() => this.visibilityReads.delete(requestId))
+      this.visibilityReads.set(requestId, read)
+    }
+    const result = await read
+    return !this.disposed && this.canAccess() ? result : null
   }
   async markDisplayed(requestId: string, contentId: string) {
-    if (!this.canAccess() || this.readOnly) return null
-    return await this.transport.displayed?.(requestId, contentId) ?? null
+    if (this.disposed || !this.canAccess() || this.readOnly || !this.transport.displayed) return null
+    const key = requestId + '/' + contentId
+    let write = this.displayWrites.get(key)
+    if (!write) {
+      write = this.confirmDisplay(requestId, contentId).finally(() => this.displayWrites.delete(key))
+      this.displayWrites.set(key, write)
+    }
+    return write
+  }
+  private async confirmDisplay(requestId: string, contentId: string) {
+    // A real on-screen observation belongs to this activity even if its tab is closed while syncing.
+    const local = await this.receiver.store.read(this.scope, requestId)
+    if (local && local.query.output?.contentId !== contentId) return null
+    for (let delay = 250; !this.disposed && this.canAccess(); delay = Math.min(delay * 2, 4000)) {
+      try {
+        if (local) {
+          const sent = await this.receiver.store.synced(this.scope, requestId)
+          if (!sent?.result || sent.factSeq !== local.query.confirmedSeq) {
+            await new Promise(resolve => setTimeout(resolve, delay))
+            continue
+          }
+        }
+        const permission = await this.visibility(requestId)
+        if (this.disposed || !this.canAccess()) return null
+        if (permission?.statusKnowledge === 'confirmed' && isTerminalExecutionState(permission.state)) {
+          if (!permission.reveal || permission.state !== 'succeeded') return null
+          return await this.transport.displayed!(requestId, contentId)
+        }
+        if (!this.transport.visibility) return null
+      } catch (error) {
+        if (!['missing', 'unavailable'].includes((error as { code?: string }).code ?? '')) return null
+      }
+      await new Promise(resolve => setTimeout(resolve, delay))
+    }
+    return null
   }
   async artifact(requestId: string): Promise<ResultRecord | null> {
     if (!this.canAccess()) return null
@@ -244,7 +290,10 @@ export class ExecutionController {
     const releaseDesktopWork = trackDesktopWork(abort)
     this.watchStops()
     try {
-      const slot = await acquireSlot(limits.concurrentJobs, 15000)
+      // Waiting for an admitted job is separate from the new job's own execution deadline.
+      const jobMs = 'jobTimeoutMs' in limits ? limits.jobTimeoutMs : limits.timeMs
+      const waitMs = limits.queuedJobs ? Math.max(15000, jobMs * limits.queuedJobs) : 0
+      const slot = await acquireSlot(limits.concurrentJobs, waitMs, abort.signal)
       try {
         const latest = await this.receiver.store.read(this.scope, requestId)
         if (latest && isTerminalExecutionState(latest.query.state)) return
@@ -316,16 +365,40 @@ export class ExecutionController {
   async synchronize() {
     if(this.disposed || this.readOnly || !this.canAccess())return
     const records=await this.receiver.store.list(this.scope)
-    await Promise.all(records.filter(record=>record.acceptance.execution).map(record=>this.syncPending(record.requestId)))
+    await this.syncHistory(records.filter(record=>record.acceptance.execution).map(record=>record.requestId))
+  }
+  /** Leave connections available for live commands and Worker modules while replaying old receipts. */
+  private syncHistory(requestIds: Iterable<string>) {
+    if (this.disposed || this.readOnly || !this.canAccess()) return
+    for (const id of requestIds) this.historySyncQueue.add(id)
+    if (!this.historySync && this.historySyncQueue.size) this.historySync = this.flushHistory()
+    return this.historySync
+  }
+  private async flushHistory() {
+    try {
+      for (const id of this.historySyncQueue) {
+        this.historySyncQueue.delete(id)
+        if (this.disposed || !this.canAccess()) break
+        await this.syncPending(id)
+      }
+    } finally {
+      this.historySync = undefined
+      this.scheduleSyncRetry()
+    }
   }
   private retrySync(requestId:string) {
     if(this.disposed || this.readOnly)return
     this.syncRetries.add(requestId)
-    if(this.syncRetryTimer!==undefined || !this.canAccess())return
+    this.scheduleSyncRetry()
+  }
+  private scheduleSyncRetry() {
+    if (!this.syncRetries.size) { this.retryDelayMs = 1000; return }
+    if (this.disposed || this.historySync || this.syncRetryTimer !== undefined || !this.canAccess()) return
     this.syncRetryTimer=setTimeout(()=>{
       this.syncRetryTimer=undefined
-      for(const id of this.syncRetries)void this.syncPending(id)
-    },1000)
+      this.retryDelayMs = Math.min(30000, this.retryDelayMs * 2)
+      void this.syncHistory(this.syncRetries)
+    }, this.retryDelayMs)
   }
   /** Deliver the original facts for recovery and Agent polling. */
   async syncPending(requestId: string) {
@@ -333,12 +406,26 @@ export class ExecutionController {
     if (this.syncing.has(requestId)) return
     this.syncing.add(requestId)
     try {
-      const record = await this.receiver.store.read(this.scope, requestId)
+      let record = await this.receiver.store.read(this.scope, requestId)
       if (!record?.acceptance.execution) return
       // Only what the service has not confirmed yet: a lost reply resumes this run's own resource
       // instead of re-sending a command the service already holds.
       const sent = await this.receiver.store.synced(this.scope, requestId).catch(() => undefined)
       if (!sent?.command) {
+        if (record.action.protocolVersion === 3) {
+          const sources = [record.action.execution.basis.enabledBy, ...(aluCaseFromAction(record.action)?.draft.priorSources ?? [])]
+          for (const source of sources) {
+            if (!source || source.requestId === requestId) continue
+            const original = await this.receiver.store.read(this.scope, source.requestId)
+            if (!original || original.inputDigest !== source.inputDigest || original.executionRef !== source.executionRef) continue
+            const known = await this.receiver.store.synced(this.scope, source.requestId)
+            if (!known?.result || known.factSeq !== original.query.confirmedSeq) {
+              this.retrySync(source.requestId)
+              this.retrySync(requestId)
+              return
+            }
+          }
+        }
         try { await this.transport.accept(record.action, record.acceptance) }
         catch (error) {
           // Acceptance may already be durable while maintenance refuses another accept. Query
@@ -352,6 +439,8 @@ export class ExecutionController {
             await this.transport.accept(record.action, record.acceptance, record.query)
           } else throw error
         }
+        // A short calculation often completes while its command is being accepted.
+        record = await this.receiver.store.read(this.scope, requestId) ?? record
       }
       const stopIds=new Set(sent?.stopIds??[])
       for(const stop of (await this.receiver.store.stops(this.scope)).filter(stop=>stop.requestId===requestId)) {
@@ -372,7 +461,8 @@ export class ExecutionController {
       await this.receiver.store.sync({ scope: this.scope, requestId, command: true,
         factSeq: record.query.confirmedSeq, result: sent?.result === true || artifact !== null, at: Date.now(),...(stopIds.size?{stopIds:[...stopIds]}:{}) })
       const latest=await this.receiver.store.read(this.scope,requestId)
-      if(latest && (latest.query.confirmedSeq!==record.query.confirmedSeq || latest.query.stopRequested!==record.query.stopRequested))this.retrySync(requestId)
+      if(latest && (latest.query.confirmedSeq!==record.query.confirmedSeq || latest.query.stopRequested!==record.query.stopRequested))
+        queueMicrotask(() => { void this.syncPending(requestId) })
       else this.syncRetries.delete(requestId)
       this.notify()
     } catch { this.retrySync(requestId) /* Same durable identity; never rerun computation. */ }
@@ -380,6 +470,7 @@ export class ExecutionController {
   }
   async drain() { for (const abort of this.runs.values()) abort.abort(new ExecutionError('worker-terminated', '页面正在离开。')) }
   dispose() { this.disposed = true; this.unsubscribeAccept()
+    this.historySyncQueue.clear()
     if(this.syncRetryTimer!==undefined)clearTimeout(this.syncRetryTimer)
     this.syncRetryTimer=undefined;this.syncRetries.clear()
     if (this.stopTimer !== undefined) { clearTimeout(this.stopTimer); this.stopTimer = undefined }

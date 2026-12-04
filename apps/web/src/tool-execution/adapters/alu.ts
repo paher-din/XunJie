@@ -18,7 +18,14 @@ function checkParameters(value:unknown) {
 }
 const textSize=(text:string)=>new TextEncoder().encode(text).length
 const roundIndex=(round:CheckRoundResult)=>round.round
-const logsOf=(result:{diagnostics?:string[];output?:string[]})=>[...(result.diagnostics??[]),...(result.output??[])]
+function logsOf(result: { diagnostics?: string[]; output?: string[]; code?: string; message?: string; stage?: string }) {
+  const lines = [...(result.diagnostics ?? []), ...(result.output ?? [])]
+  if (lines.length) return lines
+  if (result.code === 'wall-time') return [result.stage === 'starting'
+    ? '实验执行线程启动超时，请重新运行。' : `实验执行超时（阶段 ${result.stage}）。`]
+  if (result.message) return [result.message]
+  return result.code ? [`实验执行失败（${result.code}）。`] : []
+}
 function failureLog(lines:string[], limit:number) {
   const text=lines.join('\n'), bytes=new TextEncoder().encode(text)
   if(bytes.length<=limit) return text
@@ -91,7 +98,7 @@ async function compileAction(action:ExecutionActionV3, context:AdapterContext, l
     {signal,timeoutMs:limits.compileTimeoutMs})
   if(compiled.status!=='completed') throw new ExecutionError(statusError(compiled.status,expired()),
     [compileFailureHeading,...logsOf(compiled)].join('\n'),[
-      {name:'failure.json',mediaType:'application/json',text:JSON.stringify({stage:compiled.stage,operation:action.execution.operation.operationId})},
+      {name:'failure.json',mediaType:'application/json',text:JSON.stringify({stage:compiled.stage,code:compiled.code,operation:action.execution.operation.operationId})},
       {name:'diagnostics.txt',mediaType:'text/plain',text:failureLog(logsOf(compiled),limits.textBytes)}])
   return {runtime,compiled,resources,scaffold:{path:scaffoldRef.path,content:scaffoldContent,sha256:scaffoldRef.sha256},
     diagnostics:compiled.diagnostics}
@@ -186,7 +193,7 @@ async function runSingle(action:ExecutionActionV3, context:AdapterContext, load:
     const result=await runtime.simulate({artifact:compiled.artifact,plusargs:Object.entries(inputs).map(([key,value])=>`+${key}=${value}`),
       expectedIndices:[0]},{signal,timeoutMs:limits.simulateTimeoutMs})
     if(result.status!=='completed') throw new ExecutionError(statusError(result.status,expired()),
-      ['仿真未完成',...logsOf(result)].join('\n'),[
+      [result.stage === 'starting' && result.code === 'wall-time' ? '仿真启动超时' : '仿真未完成', ...logsOf(result)].join('\n'),[
         {name:'failure.json',mediaType:'application/json',text:JSON.stringify({stage:result.stage,code:result.code,inputs,operation:action.execution.operation.operationId})},
         {name:'diagnostics.txt',mediaType:'text/plain',text:failureLog([...diagnostics,...logsOf(result)],limits.textBytes)}])
     // An explicit run may enable a four-state observation, but a missing/incomplete sample cannot.

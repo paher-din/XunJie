@@ -1398,7 +1398,8 @@ test('retained ALU v4 runs after a new release and a home citation is revoked by
     return { title: { x: toggle?.x, y: toggle?.y }, run: { x: run?.x, y: run?.y } }
   }
   await expect(panelRun).toBeVisible()
-  await expect(page.getByRole('button', { name: '展开目标与要求', exact: true })).toBeVisible()
+  const taskDetails = page.getByRole('button', { name: old.task.title, exact: true })
+  await expect(taskDetails).toHaveAttribute('aria-controls', 'activity-details')
   const expandedPosition = await headerPosition()
   await foldToggle.click()
   await expect(inputA).toBeHidden()
@@ -1467,12 +1468,6 @@ test('retained ALU v4 runs after a new release and a home citation is revoked by
   await experiment.getByRole('button', { name: '自由观察', exact: true }).click()
   const run = experiment.getByRole('button', { name: '运行并启用作品', exact: true })
   await expect(run).toBeEnabled({ timeout: 60000 })
-  const displayReceipts: { status: number; code?: string }[] = []
-  page.on('response', async response => {
-    if (!response.url().endsWith('/displayed')) return
-    const body = await response.json()
-    displayReceipts.push({ status: response.status(), ...(body.error ? { code: body.error } : {}) })
-  })
   await run.click()
   const readout = page.locator('.alu-readout-value').last()
   await expect(readout).toContainText('F=1111', { timeout: 65000 })
@@ -1514,11 +1509,48 @@ test('retained ALU v4 runs after a new release and a home citation is revoked by
   await expect.poll(() => request('executions/' + activity.activityId + '/' + initialRun.query.requestId + '/visibility', undefined, school),
     { timeout: 20000 }).toMatchObject({ reveal: true, state: 'succeeded', statusKnowledge: 'confirmed' })
   await page.getByRole('tab', { name: 'ALU 实验', exact: true }).click()
-  await readout.scrollIntoViewIfNeeded()
-  await expect.poll(() => displayReceipts, { timeout: 10000 }).toContainEqual({ status: 200 })
+  const restoredReading = experiment.getByRole('region', { name: '当前读数', exact: true })
+  await expect(restoredReading).toHaveAttribute('data-readout-request-id', initialRun.query.requestId)
+  const restoredValue = restoredReading.getByText('F=1111', { exact: true })
+  await restoredValue.scrollIntoViewIfNeeded()
+  await expect(restoredValue).toBeInViewport()
+  await expect.poll(() => request('executions/' + activity.activityId + '/' + initialRun.query.requestId + '/visibility', undefined, school),
+    { timeout: 15000 }).toMatchObject({ previouslyShown: true })
   const history = await request('executions/' + activity.activityId + '/history', undefined, school)
   expect(history.entries.map((entry: { query: { state: string } }) => entry.query.state).sort()).toEqual(['failed', 'succeeded'])
-  await expect(page.getByRole('button', { name: '展开目标与要求', exact: true })).toBeVisible()
+  // Hold one simulator before its first progress report. The retry must run with the student's unchanged inputs.
+  await page.evaluate(() => {
+    const NativeWorker = window.Worker
+    let held = false
+    window.Worker = class extends NativeWorker {
+      override postMessage(message: { task?: { kind?: string } }, options?: StructuredSerializeOptions | Transferable[]) {
+        if (!held && message?.task?.kind === 'simulate') {
+          held = true
+          window.Worker = NativeWorker
+          return
+        }
+        if (Array.isArray(options)) super.postMessage(message, options)
+        else super.postMessage(message, options)
+      }
+    }
+  })
+  const inputB = experiment.getByRole('textbox', { name: /^B（/ })
+  await inputB.fill('8')
+  await expect(restoredReading).toContainText('仿真启动超时', { timeout: 30000 })
+  await expect(inputB).toHaveValue('8')
+  const failedObservation = await restoredReading.getAttribute('data-readout-request-id')
+  expect(failedObservation).toBeTruthy()
+  await experiment.getByRole('button', { name: '重试本次观察', exact: true }).click()
+  await expect(restoredValue).toBeVisible({ timeout: 30000 })
+  await expect(inputB).toHaveValue('8')
+  const retriedObservation = await restoredReading.getAttribute('data-readout-request-id')
+  expect(retriedObservation).toBeTruthy()
+  expect(retriedObservation).not.toBe(failedObservation)
+  await expect.poll(() => getExecution(retriedObservation!), { timeout: 25000 }).toMatchObject({
+    action: { execution: { operation: { operationId: 'observe-enabled' }, parameters: { B: 8 } } },
+    query: { state: 'succeeded', statusKnowledge: 'confirmed' },
+  })
+  await expect(taskDetails).toBeVisible()
   const pcb = experiment.locator('.alu-board')
   const lowPin = pcb.locator('[data-pin="0"]'), highPin = pcb.locator('[data-pin="15"]')
   await pcb.locator('.alu-board-plate').evaluate((plate: HTMLImageElement) => plate.decode())

@@ -43,10 +43,11 @@ export interface SlotRelease { release(): void }
  * Without Web Locks the same maximum still holds inside this page; only cross-tab admission
  * is impossible, which is stated rather than silently ignored.
  */
-export async function acquireSlot(max: number, waitMs: number): Promise<SlotRelease> {
-  if (!navigator.locks) return pageSlot(max, waitMs)
+export async function acquireSlot(max: number, waitMs: number, signal?: AbortSignal): Promise<SlotRelease> {
+  if (!navigator.locks) return pageSlot(max, waitMs, signal)
   const deadline = Date.now() + waitMs
   for (;;) {
+    signal?.throwIfAborted()
     for (let index = 0; index < max; index++) {
       const slot = await trySlot(`xunjie-execution-slot:${index}`)
       if (slot) return slot
@@ -57,12 +58,14 @@ export async function acquireSlot(max: number, waitMs: number): Promise<SlotRele
 }
 
 const heldInPage = new Set<symbol>()
-async function pageSlot(max: number, waitMs: number): Promise<SlotRelease> {
+async function pageSlot(max: number, waitMs: number, signal?: AbortSignal): Promise<SlotRelease> {
   const deadline = Date.now() + waitMs
   while (heldInPage.size >= max) {
+    signal?.throwIfAborted()
     if (Date.now() >= deadline) throw new AlgorithmError('budget-exceeded', '已达到本浏览器允许的并行计算数量，请稍后再运行。')
     await new Promise(resolve => setTimeout(resolve, 100))
   }
+  signal?.throwIfAborted()
   const token = Symbol('execution-slot')
   heldInPage.add(token)
   return { release: () => { heldInPage.delete(token) } }
