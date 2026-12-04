@@ -12,10 +12,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright';
 import { profileDraftPrompt } from './profile-draft.mjs';
+import { verifyWorkspaceRouting } from './workspace-routing.mjs';
 
 const keys = ['python', 'model', 'backend', 'weights', 'sdk', 'dll', 'context', 'max-input', 'resources', 'web', 'app', 'out'];
 const { values: args } = parseArgs({ options: { ...Object.fromEntries(keys.map(key => [key, { type: 'string' }])),
-  'cold-only': { type: 'boolean' } } });
+  'cold-only': { type: 'boolean' }, 'workspace-routing': { type: 'boolean' } } });
+assert(!(args['cold-only'] && args['workspace-routing']), 'Choose one verification mode');
 for (const key of ['python', 'model', 'backend', 'weights', 'sdk', 'resources', 'web', 'out']) assert(args[key], `Missing --${key}`);
 const { openProductRuntime, createProductRuntimeHost, createProductLearningApplication } =
   await import(args.app ? pathToFileURL(resolve(args.app)) : '@xunjie/product-runtime');
@@ -64,6 +66,21 @@ async function api(route, body, overrides = {}) {
   return value;
 }
 
+async function registerModel({ name, baseUrl, modelId, contextWindow, credential }) {
+  const connectionId = randomUUID(), grantId = randomUUID();
+  await api('models/connections', { requestId: randomUUID(), connectionId, expectedVersion: 0, name,
+    protocol: 'chat-completions', baseUrl, path: '/chat/completions', modelId, dialect: 'standard',
+    parameterMode: 'plain', enabled: true, contextWindow, maxOutputTokens: 384, compactionHeadroomTokens: 256,
+    imageInput: false, credential: { action: 'replace', value: credential } });
+  await api('models/grants', { requestId: randomUUID(), connectionId, grantId, owner: 'self' });
+  return { kind: 'personal', connectionId, grantId };
+}
+
+async function selectModel(source) {
+  const selection = await api('models/selection');
+  await api('models/selection', { requestId: randomUUID(), expectedVersion: selection.version, source });
+}
+
 function launchModel() {
   const script = fileURLToPath(new URL('wepm_server.py', import.meta.url));
   const modelArgs = ['-B', '-u', '-X', 'utf8', script, '--port', String(port)];
@@ -84,12 +101,21 @@ function launchModel() {
   });
 }
 
-async function prepareQuestion(id, text) {
-  const goal = `本机模型验收 ${id}`;
-  const activity = await api('activities', { requestId: randomUUID(), goal, question: '', references: [] });
+function createActivity(id) {
+  return api('activities', { requestId: randomUUID(), goal: `本机模型验收 ${id}`, question: '', references: [] });
+}
+
+async function prepareQuestion(id, text, activity) {
+  activity ??= await createActivity(id);
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
   await page.goto(`${host.endpoint}/?activity=${activity.activityId}&space=personal`);
-  await page.locator('#activity-title').waitFor({ timeout: 20_000 });
+  const title = page.locator('#activity-title').filter({ hasText: activity.goal });
+  const local = page.getByRole('button', { name: '先在本机学习', exact: true });
+  const skip = page.locator('.first-run[data-stage="onboarding"]').getByRole('button', { name: '跳过引导' });
+  await local.or(skip).or(title).first().waitFor({ timeout: 20_000 });
+  if (await local.isVisible()) { await local.click(); await skip.waitFor(); }
+  if (await skip.isVisible()) await skip.click();
+  await title.waitFor({ timeout: 20_000 });
   const open = page.getByRole('button', { name: '打开对话', exact: true });
   if (await open.isVisible()) await open.click();
   await page.locator('.product-discussion').getByRole('textbox', { name: '你的问题', exact: true }).fill(text);
@@ -122,9 +148,11 @@ async function chromeQuestion(page, id, check, mode, modelEventsToIgnore = []) {
         if (clicked?.getAttribute('aria-label') !== '发送消息') return;
         document.removeEventListener('click', startObservation, true);
         const started = performance.now();
+        const previousTurns = new Set(Array.from(document.querySelectorAll('.product-discussion [data-turn-id]'), node => node.dataset.turnId));
         window.localModelClick = { firstVisibleMs: null };
         const observe = () => {
-          const body = document.querySelector('.product-discussion .chat-message.agent .turn-body');
+          const body = Array.from(document.querySelectorAll('.product-discussion .chat-message.agent .turn-body'))
+            .find(node => !previousTurns.has(node.closest('[data-turn-id]')?.dataset.turnId));
           if (body?.getClientRects().length && body.innerText.trim()) {
             window.localModelClick.firstVisibleMs = performance.now() - started;
           } else if (performance.now() - started < 175_000) requestAnimationFrame(observe);
@@ -148,10 +176,20 @@ async function chromeQuestion(page, id, check, mode, modelEventsToIgnore = []) {
     if (result.text) await page.waitForFunction(() => typeof window.localModelClick?.firstVisibleMs === 'number',
       undefined, { timeout: 4000 }).catch(() => {});
     row.firstVisibleMs = await page.evaluate(() => window.localModelClick?.firstVisibleMs ?? null);
+    if (mode === 'workspace-routing') {
+      const session = await api(`agent-sessions/${sessionId}`);
+      assert.equal(session.scenario, 'workspace-assistant');
+      Object.assign(row, { sessionId, turnId, activityId: session.workspace.activityId });
+      const answer = page.locator(`.product-discussion [data-turn-id="${turnId}"] .chat-message.agent .turn-body`).last();
+      row.visibleAnswerCorrect = row.correctness && await until(async () =>
+        check(await answer.innerText({ timeout: 300 }).catch(() => '')), 'rendered workspace reply', 8000).catch(() => false);
+    }
   } catch (error) {
     row.error = String(error.message).split('\n')[0];
   } finally {
     row.modelRequests = generationSince(fromEvent).filter(e => !modelEventsToIgnore.includes(e.requestId)).map(e => e.requestId);
+    if (mode === 'workspace-routing') row.decisionRequests = report.events.slice(fromEvent)
+      .filter(e => e.event === 'request' && e.kind === 'decide').map(({ requestId, stop }) => ({ requestId, stop }));
     await page.close();
   }
   report.browser.push(row);
@@ -195,15 +233,19 @@ async function profileBatch(id, records, startSignal) {
   return row;
 }
 
+async function measureDecision({ id, state, expected, prompt }) {
+  const start = performance.now();
+  const value = await api('models/on-device/decide', { state, instructions: cases.instructions[prompt], criteria: cases.criteria });
+  assert.equal(value.modelId, args.model);
+  const predicted = value.scores.cloud >= cases.threshold ? 'cloud' : 'local';
+  const decision = { id, expected, predicted, cloudScore: value.scores.cloud, inputTokens: value.inputTokens,
+    modelMs: value.modelMs, totalMs: performance.now() - start };
+  report.decisions.push(decision);
+  return decision;
+}
+
 async function testHeads() {
-  for (const { id, state, expected, prompt } of cases.decisions) {
-    const start = performance.now();
-    const value = await api('models/on-device/decide', { state, instructions: cases.instructions[prompt], criteria: cases.criteria });
-    assert.equal(value.modelId, args.model);
-    const predicted = value.scores.cloud >= cases.threshold ? 'cloud' : 'local';
-    report.decisions.push({ id, expected, predicted, cloudScore: value.scores.cloud, inputTokens: value.inputTokens,
-      modelMs: value.modelMs, totalMs: performance.now() - start });
-  }
+  for (const sample of cases.decisions) await measureDecision(sample);
   async function embed(id, kind, text) {
     const start = performance.now();
     const { modelId, vector, modelMs, inputTokens } = await api('models/on-device/embed', { text });
@@ -278,15 +320,9 @@ try {
   const { environmentId, spaceId, principalId } = context.identities.find(value => value.key === 'personal').identity;
   headers = { 'x-xj-space': 'personal', 'x-xj-namespace': context.clientNamespace, 'x-xj-agent-contract': '3',
     'x-xj-expected-subject': [environmentId, spaceId, principalId].join('.') };
-  const connectionId = randomUUID(), grantId = randomUUID();
   const contextWindow = Number(args.context ?? (args.backend === 'cuda' && args.model.endsWith('4b') ? 4096 : 8192));
-  await api('models/connections', { requestId: randomUUID(), connectionId, expectedVersion: 0, name: 'WePocketModel 本机验收',
-    protocol: 'chat-completions', baseUrl, path: '/chat/completions', modelId: args.model, dialect: 'standard',
-    parameterMode: 'plain', enabled: true, contextWindow, maxOutputTokens: 384, compactionHeadroomTokens: 256,
-    imageInput: false, credential: { action: 'replace', value: token } });
-  await api('models/grants', { requestId: randomUUID(), connectionId, grantId, owner: 'self' });
-  const selection = await api('models/selection');
-  await api('models/selection', { requestId: randomUUID(), expectedVersion: selection.version, source: { kind: 'personal', connectionId, grantId } });
+  const localSource = await registerModel({ name: 'WePocketModel 本机验收', baseUrl, modelId: args.model, contextWindow, credential: token });
+  await selectModel(localSource);
   const productStatus = await (await fetch(`${host.endpoint}/runtime/status`)).json();
   report.diagnostics.product = { state: productStatus.state, modules: productStatus.deployment?.configuration?.modules,
     services: productStatus.environment?.services?.map(item => item.unit) };
@@ -308,7 +344,12 @@ try {
   const provider = await api('models/providers/test-connection', { baseUrl, protocol: 'chat-completions', credential: { action: 'replace', value: token } });
   report.diagnostics.provider = { status: provider.status, modelCount: provider.modelCount, elapsedMs: provider.elapsedMs };
   assert.equal(provider.status, 'passed');
-  if (!args['cold-only']) await testScenarios(contextWindow);
+  if (args['workspace-routing']) {
+    report.workspaceRouting = await verifyWorkspaceRouting({ registerModel, selectModel, localSource, createActivity, measureDecision,
+      ask: async (activity, id, question, check) => chromeQuestion(await prepareQuestion(id, question, activity), id, check, 'workspace-routing') });
+    for (const sample of cases.decisions) await measureDecision(sample);
+    assert(report.workspaceRouting.passed, 'Workspace conversations did not pass automatic local/cloud routing');
+  } else if (!args['cold-only']) await testScenarios(contextWindow);
 } catch (error) {
   report.error = error.stack ?? String(error);
   console.error(report.error);
