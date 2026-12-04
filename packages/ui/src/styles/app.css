@@ -38,6 +38,12 @@ button {
 button:hover {
   filter: brightness(0.96);
 }
+/* 已是当前项的分段按钮（滑轨上的白色滑块、已选分段）不跟着压暗：brightness 会把白面
+   和它的投影一起弄脏，悬停时读起来像"选中项变灰"。悬停反馈只留给未选中项（文字转深）。 */
+button[aria-pressed='true']:hover,
+button[aria-checked='true']:hover {
+  filter: none;
+}
 button:focus-visible,
 input:focus-visible {
   outline: 3px solid var(--focus-ring);

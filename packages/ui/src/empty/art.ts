@@ -4,7 +4,7 @@ const C = Math.cos(Math.PI / 6)
 const TAU = Math.PI * 2
 const n = (v: number) => Math.round(v * 1000) / 1000
 
-export type ArtKey = 'tasks' | 'library' | 'review' | 'courses' | 'connect' | 'locked'
+export type ArtKey = 'tasks' | 'library' | 'review' | 'inbox' | 'courses' | 'connect' | 'locked'
 export interface ArtShape { d: string; cls: string; fillRule?: 'evenodd'; strokeWidth?: number }
 export interface Art { viewBox: string; transform: string; shapes: ArtShape[] }
 type Point = [number, number, number?]
@@ -203,6 +203,21 @@ const builders: Record<ArtKey, () => Art> = {
     s.line([1.35, -0.55, z + 0.102], [1.59, -0.55, z + 0.102], 'detail')
     s.box(x + w - wall, y + wall, 0.12, wall, d - wall, 0.58)
     s.box(x + wall, y + d - wall, 0.12, w - wall * 2, wall, 0.22)
+    return s.finish()
+  },
+
+  // 收件箱：空托盘。前口留一道取件缺口，底板上什么都没有——空本身就是这句话。
+  inbox() {
+    const s = new Scene()
+    const x = -2.45, y = -2.05, w = 4.9, d = 4.1, wall = 0.2
+    s.box(x, y, 0, w, d, 0.14, { top: 'side' })
+    s.box(x, y, 0.14, w, wall, 1.1)
+    s.box(x, y + wall, 0.14, wall, d - wall, 0.72)
+    s.box(x + w - wall, y + wall, 0.14, wall, d - wall, 0.72)
+    const notch = 1.44, seg = (w - wall * 2 - notch) / 2
+    s.box(x + wall, y + d - wall, 0.14, seg, wall, 0.5)
+    s.box(x + wall + seg + notch, y + d - wall, 0.14, seg, wall, 0.5)
+    s.line([x + wall + seg, y + d - wall, 0.141], [x + wall + seg + notch, y + d - wall, 0.141], 'detail')
     return s.finish()
   },
 

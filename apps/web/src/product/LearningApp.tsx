@@ -41,6 +41,7 @@ import { courseChecklist } from './course-content'
 import { SchoolNotifications, type SchoolNotice } from './SchoolNotifications'
 import { useCourseInbox } from './inbox'
 import { useViewPolling } from './useViewPolling'
+import { InboxGate } from './InboxGate'
 import { InboxWorkspace } from './ProductInbox'
 import { readCourseCatalogCache, writeCourseCatalogCache } from './course-catalog-cache'
 import { EmptyState } from '@xunjie/ui/empty'
@@ -2008,10 +2009,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
         contacts={schoolNotifications.contacts} onReadNotices={schoolNotifications.markNoticesRead}
         onOpenThread={schoolNotifications.openThread} onSend={schoolNotifications.send}
         onOpenNotice={notice => void openSchoolNotice(notice)} />
-    </div> : <div className="content home-page">
-      <p>收件箱需要登录学校。登录后，课程通知和师生消息会出现在这里。</p>
-      <Button onClick={goHome}>返回首页</Button>
-    </div>
+    </div> : <InboxGate onConnectSchool={() => openSettings('school')} onHome={goHome} />
     : <>
       {(context.readOnly || authorize || courseRecovery && !preview) && <div className="content product-home-alerts">
         {context.readOnly && <p role="status" className="product-workspace-notice">这是还原校验副本，作品与学习对话只读，不会启动 Agent 或实验；请由维护者完成接管后继续。</p>}

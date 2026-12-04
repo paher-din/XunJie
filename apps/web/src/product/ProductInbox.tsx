@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Button, SelectField } from '@xunjie/ui/foundation'
+import { Button, FilterRail, SelectField } from '@xunjie/ui/foundation'
 import { Icon } from '@xunjie/ui/icons'
-import { EmptyState } from '@xunjie/ui/empty'
+import { EmptyArt, EmptyState } from '@xunjie/ui/empty'
 import { toast } from '@xunjie/ui/feedback'
 import type { CourseInbox, InboxContact, InboxMessage, InboxNotice, InboxThread, InboxThreadView } from '@xunjie/contracts/course-inbox'
 import './inbox.css'
@@ -130,8 +130,19 @@ export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts,
   const nothing = (filter === 'notices' ? !notices.length : filter === 'threads' ? !threads.length : !notices.length && !threads.length)
   /** Cached rows stay usable while a refresh fails, so the failure only takes over an empty list. */
   const hasAny = inbox.notices.length > 0 || inbox.threads.length > 0
+  const emptyAll = ready && !hasAny && !error
+  const emptyFilter = ready && hasAny && nothing && !error
+  const searched = query.trim()
+  const emptyFilterTitle = searched ? `没有匹配「${searched}」的结果`
+    : filter === 'notices' ? '还没有通知' : '还没有消息'
+  const emptyFilterNote = searched
+    ? (filter === 'all' ? '试试更短的关键词，或清除搜索看全部。' : '换个关键词试试，也可以查看全部内容。')
+    : filter === 'notices'
+      ? (role === 'teacher' ? '学生提交作业、课程更新时会出现在这里。' : '课程发布、任务更新和教师反馈会出现在这里。')
+      : (role === 'teacher' ? '学生给你写消息时会出现在这里。' : '老师给你写的消息会出现在这里。')
+  const clearFilter = () => { setQuery(''); setFilter('all') }
 
-  return <div className="inbox-workspace">
+  return <div className={'inbox-workspace' + (emptyAll ? ' is-empty' : '') + (emptyFilter ? ' is-noresult' : '')}>
     <section className="inbox-detail" aria-label={role === 'teacher' ? '收件箱详情' : '收件箱详情'}>
       {noticeError && <p className="inbox-alert" role="alert">{noticeError}</p>}
       {selectedNotice ? <article className="inbox-notice">
@@ -196,8 +207,23 @@ export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts,
             </div>
           </form>
         </>}
-      </div> : <EmptyState scale="menu" title={ready || hasAny ? '选一条通知或一段对话' : '正在读取收件箱…'}
-        description={ready || hasAny ? '课程发布、学生提交与师生消息都会汇到这里。' : undefined} />}
+      </div> : !ready && !hasAny && !error ? <div className="inbox-blank" role="status">
+        <span className="inbox-blank-loading">正在读取收件箱…</span>
+      </div> : error && !hasAny ? null : emptyAll ? <div className="inbox-blank">
+        <div className="inbox-blank-state">
+          <EmptyArt name="inbox" width={140} className="inbox-blank-art" />
+          <h2>收件箱还是空的</h2>
+          <p>{role === 'teacher'
+            ? '学生提交作业或给你写消息时，会出现在这里。'
+            : '课程有新发布、任务更新，或老师给你写消息时，会出现在这里。'}</p>
+        </div>
+      </div> : <div className="inbox-blank">
+        <div className="inbox-blank-hint">
+          <span className="inbox-blank-hint-icon" aria-hidden="true"><Icon name="chat-square-line" size={24} /></span>
+          <b>选一条通知或一段对话</b>
+          <small>打开任意一条，内容会显示在这里。</small>
+        </div>
+      </div>}
     </section>
 
     <aside className="inbox-rail" aria-label="收件箱清单">
@@ -209,17 +235,14 @@ export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts,
         </div>
       </div>
       <div className="inbox-tools">
-        <div className="inbox-filters" role="tablist" aria-label="筛选">
-          {(['all', 'notices', 'threads'] as const).map(value => <button key={value} type="button" role="tab"
-            aria-selected={filter === value} className={'inbox-filter' + (filter === value ? ' is-on' : '')}
-            onClick={() => setFilter(value)}>{value === 'all' ? '全部' : value === 'notices' ? '通知' : '消息'}</button>)}
-        </div>
+        <FilterRail className="inbox-filters" ariaLabel="筛选收件箱" value={filter} onChange={setFilter}
+          items={[{ id: 'all', label: '全部' }, { id: 'notices', label: '通知' }, { id: 'threads', label: '消息' }] as const} />
         <label className="inbox-search">
           <Icon name="minimalistic-magnifier" size={16} />
           <input value={query} onChange={event => setQuery(event.target.value)} placeholder={role === 'teacher' ? '搜索学生、课程' : '搜索课程、老师'} />
         </label>
       </div>
-      <div className="inbox-scroll">
+      <div className={'inbox-scroll' + (emptyFilter ? ' is-blank' : '')}>
         {error && !hasAny && <EmptyState scale="row" tone="danger" icon={<Icon name="danger-triangle" size={16} />} title="收件箱没有读出来"
           description="登录状态还在就可以重试；需要重新登录时，先去设置。"
           actions={<Button variant="outline" onClick={onRefresh}>重试</Button>} />}
@@ -227,9 +250,18 @@ export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts,
           <Icon name="danger-triangle" size={14} />{error}
           <button type="button" className="inbox-link" onClick={onRefresh}>重试</button>
         </p>}
-        {!ready && !error && !inbox.notices.length && !inbox.threads.length && <p className="inbox-meta" role="status">正在读取收件箱…</p>}
-        {ready && nothing && !error && <EmptyState scale="menu" title="收件箱是空的"
-          description={role === 'teacher' ? '学生提交作业或给你写消息时，会出现在这里。' : '课程有新发布、更新，或老师给你写消息时，会出现在这里。'} />}
+        {!ready && !error && !inbox.notices.length && !inbox.threads.length && <p className="inbox-rail-blank" role="status">正在读取收件箱…</p>}
+        {emptyAll && <p className="inbox-rail-blank">
+          <EmptyArt name="inbox" width={104} className="inbox-rail-blank-art" /><b>还没有消息</b>
+          <small>{role === 'teacher' ? '学生提交作业或给你写消息时，会出现在这里。' : '课程有新发布、任务更新，或老师给你写消息时，会出现在这里。'}</small></p>}
+        {emptyFilter && <div className="inbox-noresult" role="status">
+          <span className="inbox-noresult-icon" aria-hidden="true">
+            <Icon name={searched ? 'minimalistic-magnifier' : 'inbox'} size={24} />
+          </span>
+          <b>{emptyFilterTitle}</b>
+          <small>{emptyFilterNote}</small>
+          <Button variant="outline" onClick={clearFilter}>{searched && filter === 'all' ? '清除搜索' : '查看全部'}</Button>
+        </div>}
         {showNotices && <>
           <div className="inbox-group">
             <h3>通知</h3>
