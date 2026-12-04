@@ -26,6 +26,8 @@
   .material-download { opacity: 1; pointer-events: auto; }
   .material-size { opacity: 0; }
 }
+/* 搜索时工具是噪音：只保留资料命中。 */
+.workspace-resources[data-searching] .capability-note { display: none; }
 .ws-task-dialog .capability-note, .workspace-resource-library .capability-note { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
 .workspace-resource-library .capability-note { margin-top: 12px; }
 .capability-note summary { cursor: pointer; color: var(--ink-soft); }
@@ -38,6 +40,53 @@
 .course-tool-technical dl > div { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 8px; align-items: baseline; }
 .course-tool-technical :is(dt, dd) { margin: 0; }
 .course-tool-technical code { font-size: inherit; overflow-wrap: anywhere; }
+
+/* 资料页把课程工具收成页脚注：不占一张卡，展开后才出现工具清单。 */
+.workspace-resource-shelves .capability-note {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.workspace-resource-shelves .capability-note summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  min-height: 28px;
+  padding: 0 6px 0 2px;
+  border-radius: 6px;
+  list-style: none;
+  cursor: pointer;
+  color: var(--muted);
+}
+.workspace-resource-shelves .capability-note summary::-webkit-details-marker { display: none; }
+.workspace-resource-shelves .capability-note summary:hover { color: var(--ink); }
+.workspace-resource-shelves .capability-note summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.capability-note-chevron {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  color: var(--faint);
+  transition: transform 150ms var(--ease-s);
+}
+.workspace-resource-shelves .capability-note[open] .capability-note-chevron { transform: rotate(90deg); }
+.capability-note-title { color: var(--ink-soft); font-size: 13px; font-weight: 500; }
+.capability-note-count { margin-inline-start: 2px; color: var(--muted); font-size: 12px; }
+.workspace-resource-shelves .capability-note .course-tool-list {
+  margin: 8px 0 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+}
+.workspace-resource-shelves .capability-note .course-tool-description { max-width: 68ch; }
+.ws-task-dialog .capability-note-chevron,
+.ws-task-dialog .capability-note-count { display: none; }
 
 /* ---------- 任务预览浮窗：主列按阅读节奏分节，清单改成编号步骤 ---------- */
 
@@ -220,6 +269,23 @@
   margin-top: 14px;
 }
 
+/* 浮窗侧栏窄：资料行收紧，名称优先，尺寸让位给标题。 */
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-row {
+  gap: 8px;
+  min-height: 56px;
+  padding: 8px 10px;
+}
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-row-icon { width: 16px; }
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-row-icon .ui-icon { width: 16px; height: 16px; }
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-row-name { font-size: 13px; }
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-row-detail { font-size: 11px; }
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-row-size { display: none; }
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-library-heading h2 { font-size: 15px; }
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-library-description { font-size: 11px; }
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-library-body { margin-block-start: 10px; }
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-list,
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-empty { border-radius: 10px; }
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-empty { min-height: 60px; padding: 10px 12px; }
 .ws-intro-card.ws-task-dialog .ws-task-dialog-aside .course-tool-name { font-size: 13px; }
 
 .ws-intro-card.ws-task-dialog .ws-task-dialog-aside .course-tool-description {

@@ -3,6 +3,7 @@ import type { CourseActivityBinding, CourseMaterial } from '@xunjie/contracts/co
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { questionReferenceSourceId, type QuestionReferenceSource } from '@xunjie/contracts/question-drafts'
 import { Button } from '@xunjie/ui/foundation'
+import { Icon } from '@xunjie/ui/icons'
 import { WorkspaceResourceLibrary } from '@xunjie/ui/workspace'
 import { cacheableMaterial, materialCache } from '../component-preparation/materials'
 import { locateDomRange, locateTextRange, useTextReferenceSource, useWorkspaceReferences, type LocateResult } from '../components/workspace/references'
@@ -11,7 +12,7 @@ import { workspaceScope } from './learningTransport'
 import { materialLinks } from './material-links'
 import { FilePreview } from './file-preview/FilePreview'
 import { highlightCode, type CodeLine } from './file-preview/code-highlight'
-import { previewable, previewKind, type RelativePreviewAsset } from './file-preview/file-kind'
+import { fileSizeLabel, fileTypeLabel, previewable, previewKind, type RelativePreviewAsset } from './file-preview/file-kind'
 import { readCoursePreviewAssets } from './file-preview/course-preview-assets'
 import { downloadPreviewFile } from './file-preview/native-open-client'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
@@ -265,8 +266,13 @@ export function CourseMaterialReader({ reader, library, title, description }: {
   if (!reading) return <WorkspaceResourceLibrary title={title} description={description}>{library}</WorkspaceResourceLibrary>
   return <section className="course-reader" aria-label="课程材料阅读">
     <header className="course-reader-header">
-      <h2>{reading.material.title}</h2>
-      <Button type="button" variant="outline" onClick={reader.close}>返回材料列表</Button>
+      <button type="button" className="course-reader-back" onClick={reader.close}>
+        <Icon name="alt-arrow-left" size={14} />返回资料
+      </button>
+      <div className="course-reader-heading">
+        <h2>{reading.material.title}</h2>
+        <p>{fileTypeLabel(reading.material.title, reading.material.mediaType)} · {fileSizeLabel(reading.material.byteLength)}</p>
+      </div>
     </header>
     <div className="course-reader-scroll" ref={reader.scroll}>
       {reading.state === 'loading' ? <CourseMaterialPending />

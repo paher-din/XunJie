@@ -2,7 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import { toast } from '@xunjie/ui/feedback'
 import { FilterRail, SearchField, useOverflowingLabel } from '@xunjie/ui/foundation'
-import { GuidancePresentation } from '@xunjie/ui/workspace'
+import { GuidancePresentation, WorkspaceResourceEmpty, WorkspaceResourceLibrary } from '@xunjie/ui/workspace'
 import type { WorkspaceMessageLocation } from '@xunjie/contracts/student-learning'
 import { workFileSchema, type LearningActivity } from '@xunjie/contracts/learning-data'
 import { Icon, IconText } from '@xunjie/ui/icons'
@@ -212,8 +212,8 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   const resourceTitle = course ? '课程材料' : activity.references.length ? '学习链接' : null
   const [coursePdfOpen, setCoursePdfOpen] = useState(false)
   const [selectedResource, setResourceSection] = useState<'course' | 'pdf' | 'notes'>(resourceTitle ? 'course' : 'pdf')
-  const [resourceQuery, setResourceQuery] = useState('')
   const resourceSection = !resourceTitle && selectedResource === 'course' ? 'pdf' : selectedResource
+  const [resourceQuery, setResourceQuery] = useState('')
   const center = useRef<CenterToolAreaHandle>(null)
   const artifactTabs = useRef<string[]>([])
   const artifacts = useTeachingArtifacts(activity, spaceKey, namespace, authorized)
@@ -458,37 +458,50 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
         nativeAvailable={nativeAvailable} compact={compact} location={!compact && componentLocation?.key === binding.key ? componentLocation : undefined} />
     </Suspense>
   const toolBodies = Object.fromEntries((activity.course?.components ?? []).map(binding => [`component:${binding.key}`, courseTool(binding)]))
-  const pdfContent = pdf.document && !pdf.document.courseSource
-    ? <PdfMaterials pdf={pdf} active={tool === PDF_TOOL && resourceSection === 'pdf'} onBackToList={pdf.closeDocument} />
-    : <PersonalPdfLibrary pdf={pdf} query={resourceQuery} />
-  const resourceTerm = resourceQuery.trim().toLocaleLowerCase()
-  const studyLinks = activity.references.filter(item => !resourceTerm
-    || `${item.label} ${item.url}`.toLocaleLowerCase().includes(resourceTerm))
-  const resourceReading = resourceSection === 'course'
-    ? !!courseMaterials.reading || !!(coursePdfOpen && pdf.document?.courseSource)
-    : resourceSection === 'pdf' ? !!pdf.document && !pdf.document.courseSource
-      : !!personal.reading || personal.editing
-  let courseContent: ReactNode = null
-  if (resourceTitle) {
-    courseContent = !courseMaterialsAvailable
-      ? <p className="detail" role="status">原发布版本已不对当前账号开放。</p>
-      : coursePdfOpen && pdf.document?.courseSource
-      ? <PdfMaterials pdf={pdf} active={tool === PDF_TOOL && resourceSection === 'course'} onBackToList={() => {
+  const resourceTerm = resourceQuery.trim()
+  const normalizedTerm = resourceTerm.toLocaleLowerCase()
+  const matchesTerm = (name: string) => !normalizedTerm || name.toLocaleLowerCase().includes(normalizedTerm)
+  const studyLinks = activity.references.filter(item => matchesTerm(`${item.label} ${item.url}`))
+  const personalPdfs = pdf.documents.filter(doc => !doc.courseSource && !doc.removedAt)
+  const personalNotes = personal.materials.filter(material => !material.removedAt)
+  const courseReading = !!courseMaterials.reading || !!(coursePdfOpen && pdf.document?.courseSource)
+  const pdfReading = !!pdf.document && !pdf.document.courseSource
+  const notesReading = !!personal.reading || personal.editing
+  const resourceReading = resourceSection === 'course' ? courseReading
+    : resourceSection === 'pdf' ? pdfReading : notesReading
+  const searching = normalizedTerm.length > 0
+
+  const courseShelf = resourceTitle ? (!courseMaterialsAvailable
+    ? <WorkspaceResourceLibrary title={resourceTitle} description="仅保留你已经打开过的资料">
+      <WorkspaceResourceEmpty icon="lock-keyhole" title="原发布版本已不对当前账号开放"
+        description="你仍可以阅读自己的 PDF 与笔记，或向教师确认材料权限。" />
+    </WorkspaceResourceLibrary>
+    : course ? <>
+      {courseResources?.(openCourseMaterial, resourceQuery)}
+      <PendingCoursePdfs pdf={pdf} materials={course.materials} />
+    </> : <WorkspaceResourceLibrary title={resourceTitle} description={`${studyLinks.length} 条`}>
+      {studyLinks.length > 0
+        ? <ul className="workspace-study-links">
+          {studyLinks.map((item, index) => <li key={index}><a href={item.url} target="_blank" rel="noreferrer">
+            <Icon name="link" size={16} /><span>{item.label}</span></a></li>)}
+        </ul>
+        : <WorkspaceResourceEmpty icon="link" title={`没有匹配「${resourceTerm}」的学习链接`}
+          description="换个关键词，或清空搜索。" />}
+    </WorkspaceResourceLibrary>) : null
+
+  const resourceReader = courseReading
+    ? coursePdfOpen && pdf.document?.courseSource
+      ? <PdfMaterials pdf={pdf} active={tool === PDF_TOOL} onBackToList={() => {
         pdf.closeDocument()
         courseMaterials.close()
         setCoursePdfOpen(false)
       }} />
-      : <CourseMaterialReader reader={courseMaterials} title={resourceTitle}
-        description={course ? `${course.materials.length} 份随课程发布的材料` : `${activity.references.length} 条学习链接`}
-        library={course ? <>
-          {courseResources?.(openCourseMaterial, resourceQuery)}
-          <PendingCoursePdfs pdf={pdf} materials={course.materials} />
-        </> : studyLinks.length > 0 ? <ul className="workspace-study-links">
-          {studyLinks.map((item, index) => <li key={index}><a href={item.url} target="_blank" rel="noreferrer">{item.label}</a></li>)}
-        </ul> : <p className="detail">没有匹配的学习链接。</p>} />
-  }
-  toolBodies[PDF_TOOL] = <section className="workspace-resources" aria-label="学习资料">
-    <div className="workspace-resource-toolbar">
+      : <CourseMaterialReader reader={courseMaterials} title={resourceTitle ?? '课程材料'} description="" library={null} />
+    : pdfReading ? <PdfMaterials pdf={pdf} active={tool === PDF_TOOL} onBackToList={pdf.closeDocument} />
+      : <PersonalMaterials personal={personal} query="" />
+
+  toolBodies[PDF_TOOL] = <section className="workspace-resources" data-searching={searching || undefined} aria-label="学习资料">
+    <div className="workspace-resource-toolbar" hidden={resourceReading}>
       <FilterRail ariaLabel="资料分类"
         items={[
           ...(resourceTitle ? [{ id: 'course' as const, label: resourceTitle }] : []),
@@ -501,18 +514,21 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
           setResourceSection(next)
           setResourceQuery('')
         }} />
-      {!resourceReading && <SearchField value={resourceQuery} onChange={setResourceQuery}
-        ariaLabel="搜索学习资料" placeholder="搜索学习资料…" />}
+      <SearchField value={resourceQuery} onChange={setResourceQuery}
+        ariaLabel="搜索学习资料" placeholder="搜索学习资料…" />
     </div>
-    {authorized && materialSearchAvailable && activity.purpose !== 'preview' && <WorkspaceMaterialSearch
-      key={workspaceScope(namespace, activity) + JSON.stringify([courseMaterialsAvailable, pdf.documents.filter(d => !d.courseSource && !d.removedAt).map(d => d.documentId),
-        personal.materials.filter(m => !m.removedAt).map(m => [m.materialId, m.currentVersion])])}
+    {!resourceReading && authorized && materialSearchAvailable && activity.purpose !== 'preview' && <WorkspaceMaterialSearch
+      key={workspaceScope(namespace, activity) + JSON.stringify([courseMaterialsAvailable, personalPdfs.map(d => d.documentId),
+        personalNotes.map(m => [m.materialId, m.currentVersion])])}
       activity={activity} spaceKey={spaceKey} namespace={namespace} onOpen={openMaterialMatch} />}
-    {courseContent && <div className="workspace-resource-content" hidden={resourceSection !== 'course'}>{courseContent}</div>}
-    <div className="workspace-resource-content" hidden={resourceSection !== 'pdf'}>{pdfContent}</div>
-    <div className="workspace-resource-content" hidden={resourceSection !== 'notes'}>
-      <PersonalMaterials personal={personal} query={resourceQuery} />
-    </div>
+    {resourceReading ? <div className="workspace-resource-reader">{resourceReader}</div>
+      : <div className="workspace-resource-scroll" key={resourceSection}>
+        <div className="workspace-resource-shelves">
+          {resourceSection === 'course' ? courseShelf
+            : resourceSection === 'pdf' ? <PersonalPdfLibrary pdf={pdf} query={resourceQuery} />
+              : <PersonalMaterials personal={personal} query={resourceQuery} />}
+        </div>
+      </div>}
   </section>
   for (const entry of artifacts.entries.filter(item => item.revision)) toolBodies[`gen:${entry.artifact.artifactId}`] =
     <ArtifactCard center entry={entry} controller={artifacts} onClose={async () => {

@@ -1,19 +1,22 @@
 import type { ReactNode } from 'react'
 import type { CourseMaterial, CourseRelease } from '@xunjie/contracts/courses'
-import { Button } from '@xunjie/ui/foundation'
-import { IconText } from '@xunjie/ui/icons'
-import { WorkspaceResourceList, WorkspaceResourceRow } from '@xunjie/ui/workspace'
-import { previewable } from './file-preview/file-kind'
+import { Icon } from '@xunjie/ui/icons'
+import {
+  WorkspaceResourceEmpty, WorkspaceResourceLibrary, WorkspaceResourceList, WorkspaceResourceRow,
+} from '@xunjie/ui/workspace'
+import { fileSizeLabel, fileTypeLabel, previewable } from './file-preview/file-kind'
 import { courseChecklist, type CourseInstructionsContent } from './course-content'
 
 export { WorkspaceTaskIntro } from '@xunjie/ui/workspace'
 export type MaterialLocation = { releaseId: string; materialId: string }
 
-const formatBytes = (value: number) => value < 1024 ? `${value} B` : value < 1024 * 1024 ? `${(value / 1024).toFixed(1)} KB` : `${(value / 1024 / 1024).toFixed(1)} MB`
-
 export function CourseTools({ capabilities, components }: Pick<CourseRelease, 'capabilities' | 'components'>) {
   if (capabilities.length === 0) return null
-  return <details className="capability-note"><summary>课程工具详情</summary>
+  return <details className="capability-note"><summary>
+    <span className="capability-note-chevron" aria-hidden="true"><Icon name="alt-arrow-right" size={14} /></span>
+    <span className="capability-note-title">课程工具</span>
+    <span className="capability-note-count">{capabilities.length} 项</span>
+  </summary>
     <ul className="course-tool-list">{capabilities.map((item, index) => {
       const bindings = item.kind === 'component' ? (components ?? []).filter(binding =>
         binding.definition.manifest.componentId === item.objectId && binding.definition.manifest.version === item.version) : []
@@ -89,31 +92,34 @@ export function CourseResources({ content, busy, onOpenMaterial, onDownload, rea
 }) {
   const term = query.trim().toLocaleLowerCase()
   const materials = term ? content.materials.filter(item => item.title.toLocaleLowerCase().includes(term)) : content.materials
-  return <div className="course-content-resources">
-    <section className="course-content-section" aria-label={showMaterialsHeading ? undefined : '学习材料'}>
-      {showMaterialsHeading && <h3>学习材料</h3>}
-      {content.materials.length === 0 ? <p className="detail">这个版本没有开放材料。</p>
-        : materials.length === 0 ? <p className="detail">没有匹配的材料。</p>
-        : <WorkspaceResourceList>{materials.map(item => {
-          const reading = readingMaterial?.releaseId === content.releaseId && readingMaterial.materialId === item.materialId
-          const canRead = onOpenMaterial && previewable(item)
-          return <WorkspaceResourceRow key={item.materialId} name={item.title} disabled={busy}
-            onOpen={canRead ? () => onOpenMaterial(item.materialId) : undefined}
-            actions={<div className="material-action" data-reading={reading} aria-live="polite">
-              <span className="detail material-size">{formatBytes(item.byteLength)}</span>
-              <span className="material-download">
-                <Button className="material-download-trigger" type="button" variant="outline" disabled={busy}
-                  aria-label={`下载 ${item.title}`} aria-disabled={reading || undefined} aria-busy={reading || undefined}
-                  onClick={() => { if (!reading) onDownload(item) }}>
-                  {reading ? '读取中…' : <IconText name="download-minimalistic">下载</IconText>}
-                </Button>
-              </span>
-            </div>} />
-        })}</WorkspaceResourceList>}
-    </section>
-    {content.starterWorks.length > 0 && <section className="course-content-section"><h3>起始作品</h3>
-      <ul className="course-points">{content.starterWorks.map(work => <li key={work.workId}>
-        <strong>{work.title}</strong>{work.description ? ` · ${work.description}` : ''}</li>)}</ul>
-    </section>}
-  </div>
+  const totalBytes = content.materials.reduce((total, item) => total + item.byteLength, 0)
+  const description = term
+    ? `${materials.length} 个匹配 · 共 ${content.materials.length} 份`
+    : content.materials.length > 0
+      ? `${content.materials.length} 份 · 共 ${fileSizeLabel(totalBytes)} · 随课程发布`
+      : '随课程发布'
+  return <>
+    <WorkspaceResourceLibrary title={showMaterialsHeading ? '学习材料' : '课程材料'} description={description} busy={busy}>
+      {content.materials.length === 0
+        ? <WorkspaceResourceEmpty icon="file-text" title="这个版本没有开放材料" />
+        : materials.length === 0
+          ? <WorkspaceResourceEmpty icon="folder-search" title="没有匹配的材料" description="换个关键词，或清除搜索。" />
+          : <WorkspaceResourceList>{materials.map(item => {
+            const reading = readingMaterial?.releaseId === content.releaseId && readingMaterial.materialId === item.materialId
+            const canRead = onOpenMaterial && previewable(item)
+            return <WorkspaceResourceRow key={item.materialId} name={item.title} disabled={busy}
+              detail={reading ? `${fileTypeLabel(item.title, item.mediaType)} · 正在打开` : fileTypeLabel(item.title, item.mediaType)}
+              size={fileSizeLabel(item.byteLength)} current={reading}
+              onOpen={canRead ? () => onOpenMaterial(item.materialId) : undefined}
+              actions={<button type="button" className="workspace-resource-row-action" disabled={busy}
+                aria-label={`下载 ${item.title}`} title={`下载 ${item.title}`}
+                onClick={() => onDownload(item)}><Icon name="download-minimalistic" size={16} /></button>} />
+          })}</WorkspaceResourceList>}
+    </WorkspaceResourceLibrary>
+    {!term && content.starterWorks.length > 0 && <WorkspaceResourceLibrary title="起始作品"
+      description={`${content.starterWorks.length} 份 · 任务的起点文件`}>
+      <WorkspaceResourceList>{content.starterWorks.map(work => <WorkspaceResourceRow key={work.workId}
+        name={work.title} detail={work.description || '起始文件'} />)}</WorkspaceResourceList>
+    </WorkspaceResourceLibrary>}
+  </>
 }

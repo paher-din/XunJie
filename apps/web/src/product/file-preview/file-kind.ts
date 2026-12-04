@@ -110,3 +110,33 @@ export function fileNameForDownload(name: string, mediaType: string) {
           : normalized.startsWith('text/') ? '.txt' : ''
   return name + extension
 }
+
+const TYPE_LABELS: Record<string, string> = {
+  md: 'Markdown', markdown: 'Markdown', txt: '纯文本', log: '日志',
+  sv: 'SystemVerilog', svh: 'SystemVerilog', v: 'Verilog', vh: 'Verilog', vhd: 'VHDL', vhdl: 'VHDL',
+  pdf: 'PDF', ipynb: 'Notebook',
+  html: '网页', htm: '网页', css: '样式表', json: 'JSON', xml: 'XML', yaml: 'YAML', yml: 'YAML',
+  png: '图片', jpg: '图片', jpeg: '图片', gif: '图片', svg: '矢量图', webp: '图片', avif: '图片',
+  zip: '压缩包', rar: '压缩包', '7z': '压缩包', tar: '压缩包', gz: '压缩包',
+  doc: 'Word 文档', docx: 'Word 文档', ppt: '演示文稿', pptx: '演示文稿',
+  xls: '表格', xlsx: '表格', csv: 'CSV', tsv: 'TSV',
+  mp4: '视频', mov: '视频', webm: '视频', mp3: '音频', wav: '音频', m4a: '音频',
+  ts: '源码', tsx: '源码', js: '源码', jsx: '源码', py: '源码', c: '源码', cc: '源码',
+  cpp: '源码', h: '源码', hpp: '源码', java: '源码', go: '源码', rs: '源码', sh: '脚本',
+}
+
+/** 文件类型的人类可读短名，用于列表里的第二行；未知类型退回媒体类型大类。 */
+export function fileTypeLabel(name: string, mediaType: string) {
+  const extension = extensionOf(name)
+  if (Object.hasOwn(TYPE_LABELS, extension)) return TYPE_LABELS[extension]!
+  const normalized = normalizedMediaType(mediaType)
+  if (normalized === 'application/pdf') return 'PDF'
+  if (normalized.startsWith('image/')) return '图片'
+  if (normalized.startsWith('video/')) return '视频'
+  if (normalized.startsWith('audio/')) return '音频'
+  if (normalized.startsWith('text/')) return '纯文本'
+  if (normalized.includes('word')) return 'Word 文档'
+  if (normalized.includes('presentation') || normalized.includes('powerpoint')) return '演示文稿'
+  if (normalized.includes('sheet') || normalized.includes('excel')) return '表格'
+  return '文件'
+}

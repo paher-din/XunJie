@@ -3,7 +3,7 @@ import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { toast, useToastFeedback } from '@xunjie/ui/feedback'
 import { Button } from '@xunjie/ui/foundation'
 import { Icon } from '@xunjie/ui/icons'
-import { WorkspaceResourceLibrary, WorkspaceResourceList, WorkspaceResourceMenu, WorkspaceResourceRow } from '@xunjie/ui/workspace'
+import { WorkspaceResourceEmpty, WorkspaceResourceLibrary, WorkspaceResourceList, WorkspaceResourceMenu, WorkspaceResourceRow, WorkspaceResourceSkeleton } from '@xunjie/ui/workspace'
 import { PERSONAL_MATERIAL_LIMITS, personalMaterialReferenceSourceSchema, personalMaterialSchema,
   personalMaterialVersionContentSchema, type PersonalMaterial, type PersonalMaterialMediaType,
   type PersonalMaterialReferenceSource, type PersonalMaterialVersionContent } from '@xunjie/contracts/personal-materials'
@@ -371,7 +371,10 @@ function PersonalMaterialEntries({ personal, query = '' }: { personal: PersonalM
     const saved = await personal.save({ name: name.trim(), mediaType, text })
     if (saved) updateForm({ open: false, name: '', text: '', mediaType: 'text/plain' })
   }
-  return <WorkspaceResourceLibrary title="个人笔记" description="随当前活动保存，支持 .txt / .md，单份最多 2 MiB。" busy={personal.busy} actions={<>
+  const personalCount = personal.materials.filter(material => !material.removedAt).length
+  return <WorkspaceResourceLibrary title="个人笔记" surface="personal"
+    description={term ? `${visible.length} 个匹配 · 共 ${personalCount} 份` : `${personalCount} 份 · 支持 .txt / .md · 单份不超过 2 MiB`}
+    busy={personal.busy} actions={<>
     <Button type="button" variant="outline" className="workspace-resource-icon-action" aria-label="刷新个人笔记列表" title="刷新个人笔记列表"
       disabled={personal.busy || personal.loading} onClick={() => void personal.refresh()}><Icon name="refresh" /></Button>
     <Button type="button" variant="outline" disabled={!personal.writable || personal.busy}
@@ -397,24 +400,27 @@ function PersonalMaterialEntries({ personal, query = '' }: { personal: PersonalM
           onClick={() => { updateForm({ open: false }); setLocalError('') }}>取消</Button>
       </div>
     </div>}
-    {visible.length > 0 ? <WorkspaceResourceList label="个人笔记列表">
-      {visible.map(material => <WorkspaceResourceRow key={material.materialId} name={material.name}
-        detail={`第 ${material.currentVersion} 版 · ${MEDIA_LABEL[material.mediaType]}`}
-        disabled={personal.busy} onOpen={() => void personal.open(material)}
-        actions={personal.writable && <WorkspaceResourceMenu name={material.name} disabled={personal.busy} items={[
-          { label: '更新', onSelect: () => void personal.beginUpdate(material) },
-          { label: '移除', onSelect: () => void personal.remove(material) },
-        ]} />} />)}
-    </WorkspaceResourceList> : !personal.loading && !personal.busy && !personal.loadError && !pending.length
-      && <p className="detail">{term ? `没有匹配「${query.trim()}」的个人笔记。` : '还没有个人笔记。添加后可在阅读区选择正文引用到问题。'}</p>}
+    {personal.loading && visible.length === 0
+      ? <WorkspaceResourceSkeleton label="正在读取个人笔记列表" />
+      : visible.length > 0 ? <WorkspaceResourceList label="个人笔记列表">
+        {visible.map(material => <WorkspaceResourceRow key={material.materialId} name={material.name}
+          detail={`第 ${material.currentVersion} 版 · ${MEDIA_LABEL[material.mediaType]}`}
+          disabled={personal.busy} onOpen={() => void personal.open(material)}
+          actions={personal.writable && <WorkspaceResourceMenu name={material.name} disabled={personal.busy} items={[
+            { label: '更新', onSelect: () => void personal.beginUpdate(material) },
+            { label: '移除', onSelect: () => void personal.remove(material) },
+          ]} />} />)}
+      </WorkspaceResourceList>
+        : !personal.busy && !personal.loadError && !pending.length && !adding && <WorkspaceResourceEmpty icon="file-text"
+          title={term ? `没有匹配「${query.trim()}」的个人笔记` : '还没有个人笔记'}
+          description={term ? '换个关键词，或清除搜索。' : '添加后可在阅读区选择正文，并把原文引用到问题里。'} />}
     {pending.map(request => <div className="personal-material-pending" key={request.key}>
       <span>「{request.name}」· {requestLabel(request)}尚未确认</span>
       <button type="button" className="ws-btn ghost" disabled={!personal.writable || personal.busy}
         onClick={() => void personal.receive(request)}>核对并继续原请求</button>
     </div>)}
-    {personal.loading && <p className="detail" role="status" aria-label="正在读取个人笔记列表" />}
-    {personal.busy && <p className="detail" role="status" aria-label="正在保存或读取个人笔记" />}
-    {personal.loadError && <p className="detail">{personal.loadError}</p>}
+    {personal.busy && <p className="workspace-resource-status" role="status">正在保存或读取个人笔记…</p>}
+    {personal.loadError && <p className="workspace-resource-error" role="alert">{personal.loadError}</p>}
   </WorkspaceResourceLibrary>
 }
 
@@ -442,10 +448,12 @@ export function PersonalMaterials({ personal, query = '' }: { personal: Personal
   if (!reading) return <PersonalMaterialEntries personal={personal} query={query} />
   return <section className="personal-materials" aria-label="个人笔记阅读区" aria-busy={personal.busy}>
     <header className="personal-material-toolbar">
-      <button type="button" className="ws-btn ghost" disabled={personal.busy || editing}
-        onClick={personal.clearReading}>返回笔记列表</button>
-      <strong>{reading.version.name}</strong>
-      <span className="personal-material-version">第 {reading.version.version} 版</span>
+      <button type="button" className="personal-material-back" disabled={personal.busy || editing}
+        onClick={personal.clearReading}><Icon name="alt-arrow-left" size={14} />返回资料</button>
+      <div className="personal-material-heading">
+        <strong>{reading.version.name}</strong>
+        <span className="personal-material-version">第 {reading.version.version} 版 · {MEDIA_LABEL[reading.material.mediaType]}</span>
+      </div>
       {reading.version.version !== reading.material.currentVersion
         && <span className="personal-material-muted">当前材料已到第 {reading.material.currentVersion} 版</span>}
       <div className="personal-material-toolbar-actions">

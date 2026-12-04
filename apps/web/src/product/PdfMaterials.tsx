@@ -4,10 +4,11 @@ import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { useToastFeedback } from '@xunjie/ui/feedback'
 import { Button } from '@xunjie/ui/foundation'
 import { Icon, type IconName } from '@xunjie/ui/icons'
-import { WorkspaceResourceLibrary, WorkspaceResourceList, WorkspaceResourceMenu, WorkspaceResourceRow } from '@xunjie/ui/workspace'
+import { WorkspaceResourceEmpty, WorkspaceResourceLibrary, WorkspaceResourceList, WorkspaceResourceMenu, WorkspaceResourceRow, WorkspaceResourceSkeleton } from '@xunjie/ui/workspace'
 import { PDF_LIMITS, pdfDocumentSchema, pdfReadingSchema, pdfReferenceCopy, pdfReferenceSourceSchema,
   type PdfDocument, type PdfPage, type PdfReading, type PdfRegion } from '@xunjie/contracts/pdf-materials'
 import { questionReferenceSourceId } from '@xunjie/contracts/question-drafts'
+import { fileSizeLabel } from './file-preview/file-kind'
 import { useWorkspaceReferences } from '../components/workspace/references'
 import { acknowledgePdfRequest, listPdfRequests, retainCoursePdf, retainPdfUpload, type PdfMaterialRequest } from '../reliable-workspace/pdf-materials'
 import { learningRequest, workspaceScope } from './learningTransport'
@@ -536,29 +537,36 @@ export function PersonalPdfLibrary({ pdf, query = '' }: { pdf: PdfMaterialsContr
   const input = useRef<HTMLInputElement>(null)
   const term = query.trim().toLocaleLowerCase()
   const pending = pdf.requests.filter(item => item.kind === 'upload').filter(item => !item.document)
-  const personalDocuments = pdf.documents.filter(doc => !doc.courseSource && !doc.removedAt
-    && (!term || doc.name.toLocaleLowerCase().includes(term)))
-  return <WorkspaceResourceLibrary title="个人 PDF" description="随当前活动保存，单份最多 20 MiB。" busy={pdf.busy} actions={<>
-    <Button type="button" variant="outline" className="workspace-resource-icon-action" aria-label="刷新 PDF 列表" title="刷新 PDF 列表"
-      disabled={pdf.busy || pdf.loading} onClick={() => void pdf.refresh()}><Icon name="refresh" /></Button>
-    <Button type="button" variant="outline" disabled={!pdf.writable || pdf.busy} onClick={() => input.current?.click()}>添加 PDF</Button>
-  </>}>
+  const personal = pdf.documents.filter(doc => !doc.courseSource && !doc.removedAt)
+  const personalDocuments = personal.filter(doc => !term || doc.name.toLocaleLowerCase().includes(term))
+  const empty = personalDocuments.length === 0 && !pdf.loading && !pdf.loadError && pending.length === 0
+  return <WorkspaceResourceLibrary title="个人 PDF" surface="personal"
+    description={term ? `${personalDocuments.length} 个匹配 · 共 ${personal.length} 份` : `${personal.length} 份 · 单份不超过 20 MiB`} busy={pdf.busy}
+    actions={<>
+      <Button type="button" variant="outline" className="workspace-resource-icon-action" aria-label="刷新 PDF 列表" title="刷新 PDF 列表"
+        disabled={pdf.busy || pdf.loading} onClick={() => void pdf.refresh()}><Icon name="refresh" /></Button>
+      <Button type="button" variant="outline" disabled={!pdf.writable || pdf.busy} onClick={() => input.current?.click()}>添加 PDF</Button>
+    </>}>
     <input ref={input} type="file" accept="application/pdf,.pdf" hidden onChange={event => {
       const file = event.target.files?.[0]; event.target.value = ''; if (file) void pdf.upload(file)
     }} />
-    {personalDocuments.length > 0 ? <WorkspaceResourceList label="PDF 列表">{personalDocuments.map(doc =>
-      <WorkspaceResourceRow key={doc.documentId} name={doc.name}
-        detail={doc.state === 'ready' ? `${doc.pageCount} 页` : documentStates[doc.state]}
-        current={doc.documentId === pdf.lastOpenedPersonalId}
-        disabled={pdf.busy || !pdf.writable} onOpen={() => void pdf.openDocument(doc)}
-        actions={pdf.writable && <WorkspaceResourceMenu name={doc.name} disabled={pdf.busy}
-          items={[{ label: '移除', onSelect: () => void pdf.remove(doc) }]} />} />
-    )}</WorkspaceResourceList> : !pdf.loading && !pdf.busy && !pdf.loadError && !pending.length
-      && <p className="detail">{term ? `没有匹配「${query.trim()}」的 PDF。` : '还没有添加 PDF。添加后可在这里翻页、框选和引用。'}</p>}
+    {pdf.loading && personalDocuments.length === 0
+      ? <WorkspaceResourceSkeleton label="正在读取 PDF 列表" />
+      : personalDocuments.length > 0 ? <WorkspaceResourceList label="PDF 列表">{personalDocuments.map(doc => {
+        const current = doc.documentId === pdf.lastOpenedPersonalId
+        return <WorkspaceResourceRow key={doc.documentId} name={doc.name}
+          detail={doc.state === 'ready' ? `${doc.pageCount} 页${current ? ' · 最近打开' : ''}` : documentStates[doc.state]}
+          size={fileSizeLabel(doc.byteLength)} current={current}
+          disabled={pdf.busy || !pdf.writable} onOpen={() => void pdf.openDocument(doc)}
+          actions={pdf.writable && <WorkspaceResourceMenu name={doc.name} disabled={pdf.busy}
+            items={[{ label: '移除', onSelect: () => void pdf.remove(doc) }]} />} />
+      })}</WorkspaceResourceList>
+        : empty && <WorkspaceResourceEmpty icon="file-pdf"
+          title={term ? `没有匹配「${query.trim()}」的 PDF` : '还没有添加 PDF'}
+          description={term ? '换个关键词，或清除搜索。' : '添加后可在这里翻页、框选，并把原文引用到问题里。'} />}
     {pending.map(item => <PendingPdf key={item.key} pdf={pdf} request={item} title={item.input.name} />)}
-    {pdf.loading && <p className="detail" role="status">正在读取 PDF 列表…</p>}
-    {pdf.busy && <p className="detail" role="status">正在保存或读取 PDF…</p>}
-    {pdf.loadError && <p className="detail">{pdf.loadError}</p>}
+    {pdf.busy && <p className="workspace-resource-status" role="status">正在保存或读取 PDF…</p>}
+    {pdf.loadError && <p className="workspace-resource-error" role="alert">{pdf.loadError}</p>}
   </WorkspaceResourceLibrary>
 }
 

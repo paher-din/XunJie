@@ -11,17 +11,39 @@
   flex: none;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  padding: 12px var(--workspace-resource-gutter, 24px);
+  gap: 8px 12px;
+  min-height: 64px;
+  padding: 10px var(--workspace-resource-gutter, 24px);
   border-bottom: 1px solid var(--line);
 }
-.course-reader-header h2 {
+.course-reader-back {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 10px 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 13px/1 var(--font-sans);
+  cursor: pointer;
+}
+.course-reader-back:hover { background: var(--hover-bg); color: var(--ink); }
+.course-reader-back:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.course-reader-heading { display: grid; flex: 1; min-width: 0; gap: 2px; }
+.course-reader-heading h2 {
   min-width: 0;
   margin: 0;
+  overflow: hidden;
   font-size: 17px;
-  overflow-wrap: anywhere;
+  font-weight: 600;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
+.course-reader-heading p { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .course-reader-scroll {
   flex: 1;
   min-height: 0;

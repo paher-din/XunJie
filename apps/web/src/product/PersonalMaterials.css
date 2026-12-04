@@ -1,24 +1,143 @@
-.personal-materials { display: flex; flex: 1; flex-direction: column; height: 100%; min-width: 0; min-height: 0; overflow: auto; padding: 16px 24px 12px; container-type: inline-size; color: var(--ink); background: var(--paper); font-size: 13px; }
-.personal-material-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
-.personal-material-toolbar > strong { flex: 1; min-width: 100px; overflow-wrap: anywhere; font-size: 15px; font-weight: 600; }
-.personal-material-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-inline-start: auto; }
+/* 个人笔记：阅读态是一页文档，工具栏与正文各占一层，正文按 74ch 排版。 */
+.personal-materials {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13px;
+}
+.personal-material-toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: 64px;
+  padding: 10px var(--workspace-resource-gutter, 24px);
+  border-bottom: 1px solid var(--line);
+}
+.personal-material-back {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 10px 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 13px/1 var(--font-sans);
+  cursor: pointer;
+}
+.personal-material-back:hover:not(:disabled) { background: var(--hover-bg); color: var(--ink); }
+.personal-material-back:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.personal-material-back:disabled { opacity: .5; cursor: default; }
+.personal-material-heading { display: grid; flex: 1; min-width: 0; gap: 2px; }
+.personal-material-heading strong {
+  overflow: hidden;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.personal-material-version { color: var(--muted); font-size: 12px; }
+.personal-material-toolbar-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; margin-inline-start: auto; }
+.personal-material-muted { margin: 0; color: var(--muted); font-size: 12px; }
 .personal-materials .ws-btn { flex: none; white-space: normal; }
-.personal-material-muted { margin: 8px 0; color: var(--muted); font-size: 12px; }
-.personal-material-version { border: 1px solid var(--accent-line); border-radius: 6px; padding: 1px 8px; color: var(--accent-deep); background: var(--accent-soft); font-size: 12px; }
-.personal-material-reading { display: flex; flex: 1; flex-direction: column; box-sizing: border-box; width: 100%; max-width: 960px; min-height: 180px; margin-inline: auto; padding: 16px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); box-shadow: var(--panel-shadow); }
-.personal-material-reading .wr-text-source { flex: 1; min-height: 0; overflow: auto; padding: 4px; }
-.personal-material-reading .wr-text-source:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.personal-material-markdown .course-reader-markdown { font-size: 15px; line-height: 1.7; white-space: normal; }
+.personal-material-reading {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 28px var(--workspace-resource-gutter, 24px) 64px;
+}
+.personal-material-reading > .wr-text-source {
+  max-width: 74ch;
+  margin: 0 auto;
+}
+.personal-material-reading > .wr-text-source:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.personal-material-reading > div[data-testid='markdown-editor'],
+.personal-material-reading > .wr-markdown-editor { max-width: 900px; margin-inline: auto; }
+.personal-material-markdown .course-reader-markdown { font-size: 15px; line-height: 1.75; white-space: normal; }
 .personal-material-markdown .course-reader-markdown p { white-space: pre-line; }
-.personal-material-form { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
-.personal-material-form label { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
-.personal-material-form input, .personal-material-form textarea { box-sizing: border-box; width: 100%; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 6px; color: var(--ink); background: var(--paper); font: inherit; }
-.personal-material-form textarea { min-height: 120px; resize: vertical; white-space: pre-wrap; }
-.personal-material-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }
-.personal-material-pending { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.personal-material-error { color: var(--danger-deep); overflow-wrap: anywhere; font-size: 13px; }
-.personal-material-notice { color: var(--muted); overflow-wrap: anywhere; font-size: 12px; }
-@media (max-width: 640px) { .personal-materials { padding: 12px; } .personal-material-reading { padding: 12px; } }
+.personal-material-form {
+  display: grid;
+  gap: 14px;
+  max-width: 720px;
+  margin-block-end: 12px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--sunken);
+}
+.personal-material-form label { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
+.personal-material-form input,
+.personal-material-form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  outline: none;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  transition: border-color 150ms var(--ease-s), box-shadow 150ms var(--ease-s);
+}
+.personal-material-form input:not([type='file']):focus-visible,
+.personal-material-form textarea:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--focus-glow); }
+.personal-material-form input[type='file']:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.personal-material-form textarea { min-height: 132px; resize: vertical; line-height: 1.6; white-space: pre-wrap; }
+.personal-material-form input[type='file'] { padding: 4px; color: var(--muted); font-size: 12px; }
+.personal-material-form input[type='file']::file-selector-button {
+  height: 28px;
+  margin-inline-end: 10px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 500 12px/1 var(--font-sans);
+  cursor: pointer;
+}
+.personal-material-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.personal-material-pending {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-block-start: 8px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.personal-material-error { color: var(--danger-deep); font-size: 13px; overflow-wrap: anywhere; }
+.personal-material-notice {
+  flex: none;
+  margin: 0;
+  padding: 8px var(--workspace-resource-gutter, 24px);
+  border-bottom: 1px solid var(--line);
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .personal-material-toolbar { padding: 10px 16px; }
+  .personal-material-reading { padding: 20px 16px 48px; }
+}
 
 @container (max-width: 560px) {
   .personal-material-toolbar-actions { flex-basis: 100%; justify-content: flex-end; }

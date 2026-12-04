@@ -206,22 +206,35 @@
 .product-workspace .ws-center { min-width: 280px; position: relative; overflow: hidden; }
 .product-workspace .ws-body { position: relative; overflow: hidden; }
 .product-workspace .ws-toolpane { padding: 0; display: flex; min-height: 0; }
-.workspace-resources { --workspace-resource-gutter: clamp(16px, 3%, 24px); display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: var(--paper); }
-/* 学习资料是单列清单：内容列与工具面板同宽，只用同一道边距，不再叠居中窄栏。 */
+.workspace-resources {
+  --workspace-resource-gutter: clamp(16px, 3%, 24px);
+  display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0;
+  background: var(--paper);
+}
+/* 分类滑轨在左、全库搜索在右，沿用资料库既有工具条。 */
 .workspace-resource-toolbar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
   padding-block: 12px; padding-inline: var(--workspace-resource-gutter);
   border-bottom: 1px solid var(--line);
 }
+.workspace-resource-toolbar[hidden] { display: none; }
 .workspace-resource-toolbar .ui-filter-rail { min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .workspace-resource-toolbar .ui-filter-rail::-webkit-scrollbar { display: none; }
 .workspace-resource-toolbar .ui-search { margin-inline-start: auto; }
+/* 所有分类共享一条滚动轴与同一道边距，滚动时不出现内层滚动条。 */
+.workspace-resource-scroll {
+  flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 24px var(--workspace-resource-gutter) 48px;
+}
+.workspace-resource-shelves { display: grid; gap: 36px; align-content: start; min-width: 0; }
+.workspace-resource-reader { flex: 1; display: flex; min-width: 0; min-height: 0; }
+.workspace-resource-reader > * { flex: 1; min-width: 0; min-height: 0; }
 @media (max-width: 720px) {
   .workspace-resource-toolbar { padding-block: 10px; }
   .workspace-resource-toolbar .ui-search { width: 100%; }
+  .workspace-resource-scroll { padding: 18px 16px 40px; }
 }
-.workspace-resource-content { flex: 1; display: flex; min-width: 0; min-height: 0; }
-.workspace-resource-content[hidden] { display: none; }
 .workspace-material-search { display: grid; gap: 6px; min-width: 0; flex: none; padding: 8px var(--workspace-resource-gutter, clamp(16px, 3%, 24px)); }
 .workspace-material-search form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .workspace-material-search label { display: flex; align-items: center; gap: 8px; flex: 1 1 13rem; height: 34px; padding-inline: 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); background: var(--paper); }
@@ -235,8 +248,18 @@
 .workspace-material-results li button:hover, .workspace-material-results li button:focus-visible { background: var(--hover-bg); }
 .workspace-material-results li strong { margin-inline-end: 8px; }
 .workspace-material-results li small { display: block; margin-block-start: 2px; font-size: 13px; }
-.workspace-study-links { margin: 0; padding-inline-start: 20px; line-height: 1.9; }
-.workspace-study-links a { color: var(--accent-deep); text-underline-offset: 2px; }
+.workspace-study-links {
+  margin: 0; padding: 0; list-style: none; overflow: hidden;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--paper);
+}
+.workspace-study-links li + li { border-top: 1px solid var(--line); }
+.workspace-study-links a {
+  display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px 16px;
+  color: var(--ink); font-size: 14px; font-weight: 500; text-decoration: none;
+}
+.workspace-study-links a:hover { background: var(--hover-bg); }
+.workspace-study-links a .ui-icon { flex: none; color: var(--muted); }
+.workspace-study-links a span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .learning-workspace { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 276px; overflow: auto; }
 .learning-workspace > .learning-error { margin: 16px; flex: none; }
 .learning-workspace .cw-filestrip { flex: none; margin: 0; gap: 4px; padding: 4px 8px; }
