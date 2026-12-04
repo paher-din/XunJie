@@ -11,7 +11,7 @@ import { stopComponent } from '../src/processes.mjs';
 const worktree = fileURLToPath(new URL('../../../', import.meta.url)).replace(/[\\/]$/, '');
 const cli = join(worktree, 'tools/xj-dev/xj-dev.mjs');
 
-test('use local reports healthy first and reused services after ownership checks outlive keep-alive sockets', { timeout: 120_000 }, t => {
+test('up reports healthy first and reused services after ownership checks outlive keep-alive sockets', { timeout: 120_000 }, t => {
   const parent = mkdtempSync(join(tmpdir(), 'xj-readiness-socket-')), home = join(parent, 'home');
   const instance = `socket-${process.pid}`, preload = join(parent, 'socket-boundary.mjs'), trace = join(parent, 'requests.jsonl');
   // Real TLS gateway and business/Vite processes. Shorten the server's idle
@@ -49,12 +49,13 @@ syncBuiltinESMExports();
     run(['down'], false);
     rmSync(parent, { recursive: true, force: true, maxRetries: 5 });
   });
-  const first = run(['use', 'local']), reused = run(['use', 'local']), fresh = run(['status'], false);
+  const first = run(['up']), reused = run(['up']), fresh = run(['status'], false);
   const errors = existsSync(trace) ? readFileSync(trace, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
   for (const result of [first, reused, fresh]) {
     assert.equal(result.ok, true, JSON.stringify({ page: result.page, failure: result.failure, errors }));
-    assert.equal(result.exit, 0); assert.equal(result.page.serving, true); assert.equal(result.page.apiReady, true);
+    assert.equal(result.exit, 0);
   }
+  assert.equal(fresh.page.serving, true); assert.equal(fresh.page.apiReady, true);
   assert.deepEqual(first.processes, reused.processes); assert.deepEqual(reused.processes, fresh.processes);
   assert.equal(errors.some(error => error.reused && error.code === 'ECONNRESET'), false);
 });

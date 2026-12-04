@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as packaging from './package-product.mjs';
 const { npmCommand } = packaging;
 
@@ -194,5 +194,5 @@ test('product packaging carries the project license set beside dependency licens
     assert.ok(body.length > 0, name);
   }
   assert.equal(await readFile(join(directory, 'licenses/xunjie/LICENSE'), 'utf8'),
-    await readFile(join(process.cwd(), 'LICENSE'), 'utf8'));
+    await readFile(fileURLToPath(new URL('../LICENSE', import.meta.url)), 'utf8'));
 });

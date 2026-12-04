@@ -252,7 +252,7 @@ it('renders bold and LaTeX in the editable document and appends its source as a 
   await setInput(editor.contentDOM.querySelector<HTMLTextAreaElement>('td textarea')!, '补齐内容')
   await click('保存新版本')
   await waitFor(() => {
-    expect(host.querySelector('.personal-material-version')?.textContent).toBe('第 2 版')
+    expect(host.querySelector('.personal-material-version')?.textContent).toBe('第 2 版 · Markdown')
     expect(host.querySelector('.personal-material-reading .wr-text-source strong')?.textContent).toBe('第二版内容')
   })
   expect(updates).toHaveLength(1)
@@ -294,9 +294,9 @@ it('locates an older fixed-version reference after the material gets a new versi
   await click('编辑笔记')
   await replaceDraft(await noteEditor(), '第二版正文内容')
   await click('保存新版本')
-  await waitFor(() => expect(host.querySelector('.personal-material-version')?.textContent).toBe('第 2 版'))
+  await waitFor(() => expect(host.querySelector('.personal-material-version')?.textContent).toBe('第 2 版 · 纯文本'))
   await click('probe-reference-locate')
-  await waitFor(() => { expect(host.querySelector('.personal-material-version')?.textContent).toBe('第 1 版')
+  await waitFor(() => { expect(host.querySelector('.personal-material-version')?.textContent).toBe('第 1 版 · 纯文本')
     expect(document.getSelection()?.toString()).toBe('第一版') })
 })
 

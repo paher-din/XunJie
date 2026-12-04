@@ -62,7 +62,7 @@ const fill = async (selector: string, value: string) => act(async () => {
   input.dispatchEvent(new Event('input', { bubbles: true }))
 })
 
-async function submitSchool(schoolEndpoint = 'https://school.example.edu', account = 'student-one', password = 'correct horse') {
+async function submitSchool(schoolEndpoint = 'https://school.example.edu', account = 'student-one', password = 'synthetic-passphrase') {
   await act(async () => { root.render(<LearningApp />); await settle() })
   const add = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === '登录学校')!
   await act(async () => { add.click(); await settle() })
@@ -98,7 +98,7 @@ it('rejects this product origin as a school even when the URL has no query', asy
 it('connects on the same page without opening a window', async () => {
   await submitSchool()
   expect(window.open).not.toHaveBeenCalled()
-  expect(connects).toEqual([{ requestId: expect.any(String), schoolEndpoint: 'https://school.example.edu', loginName: 'student-one', password: 'correct horse' }])
+  expect(connects).toEqual([{ requestId: expect.any(String), schoolEndpoint: 'https://school.example.edu', loginName: 'student-one', password: 'synthetic-passphrase' }])
   expect(host.querySelector('#fr-school-password')).toBeNull()
 })
 
