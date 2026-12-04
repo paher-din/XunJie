@@ -45,9 +45,16 @@ button[aria-checked='true']:hover {
   filter: none;
 }
 button:focus-visible,
-input:focus-visible {
+input:where([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color'], [type='submit'], [type='button'], [type='reset'], [type='image']):focus-visible {
   outline: 3px solid var(--focus-ring);
   outline-offset: 3px;
+}
+/* 文本字段的焦点必须落在控件自身。泛型输入收进边框内侧画 2px accent，
+   不再向控件外浮一圈（蓝环、白缝、灰边会读成第二张框）。
+   白底字段要柔光时由 .st-input 或组件自己叠 --focus-glow，口径见 DESIGN.md「焦点」。 */
+:where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']):not([type='submit']):not([type='button']):not([type='reset']):not([type='image']), textarea, select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 /* ---------- 滚动条：细、半透明、轨道透明 ---------- */

@@ -135,7 +135,7 @@
 .product-settings p { text-wrap: pretty; }
 .product-settings button { max-width: 100%; }
 .product-settings .outline, .product-settings .primary { min-height: 36px; padding: 8px 12px; font-size: 13px; white-space: normal; }
-.product-settings :is(button, input, select, summary):where(:not(.st-input)):focus-visible, .product-profile :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+.product-settings :is(button, input[type='checkbox'], input[type='radio'], summary):where(:not(.st-input)):focus-visible, .product-profile :is(button, a, summary, input[type='checkbox'], input[type='radio']):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 .product-settings button:disabled { cursor: not-allowed; }
 .product-settings-identity { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0; }
 .product-settings-current { display: flex; align-items: center; gap: 16px; min-width: 0; }
@@ -191,7 +191,7 @@
 .product-school-actions a.primary { box-sizing: border-box; min-height: 36px; height: auto; padding: 8px 12px; color: var(--on-primary); text-align: center; text-decoration: none; white-space: normal; }
 .product-school-text-action { margin-top: 16px; color: var(--ink-soft); font-size: 13px; text-decoration: underline; text-underline-offset: 4px; }
 .product-school-session { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 13px; }
-.product-school :is(button, input, summary, a):where(:not(.st-input)):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+.product-school :is(button, input[type='checkbox'], input[type='radio'], summary, a):where(:not(.st-input)):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 .product-settings details { font-size: 13px; color: var(--muted); }
 .product-settings summary { cursor: pointer; min-height: 36px; padding: 8px 0; color: var(--ink-soft); }
 .product-settings summary:hover { color: var(--ink); }

@@ -114,12 +114,12 @@ test('unit/server/tools interleave; only connections and unknown npm runners run
   mkdirSync(join(root, 'packages/contracts'), { recursive: true });
   const prepare = verificationPlan(root, parseOptions(['--group', 'prepare']));
   assert.deepEqual(prepare.flat().map(task => task.name),
-    ['typecheck', 'build', 'check:contracts:browser', 'check:docs', 'check:agent-text', 'check:design-tokens', 'check:ui-catalog', 'check:secrets', 'check:css-hex']);
+    ['typecheck', 'build', 'check:contracts:browser', 'check:docs', 'check:agent-text', 'check:design-tokens', 'check:ui-catalog', 'check:secrets', 'check:css-hex', 'check:input-focus']);
   const build = verificationPlan(root, parseOptions(['--group', 'build']));
   assert.deepEqual(build.flat().map(task => [task.group, task.name]), [['build', 'build']]);
   const staticChecks = verificationPlan(root, parseOptions(['--group', 'static']));
   assert.deepEqual(staticChecks.flat().map(task => task.name),
-    ['typecheck', 'check:contracts:browser', 'check:docs', 'check:agent-text', 'check:design-tokens', 'check:ui-catalog', 'check:secrets', 'check:css-hex']);
+    ['typecheck', 'check:contracts:browser', 'check:docs', 'check:agent-text', 'check:design-tokens', 'check:ui-catalog', 'check:secrets', 'check:css-hex', 'check:input-focus']);
   assert(staticChecks.flat().every(task => task.group === 'static' && task.exclusive === false));
   const plan = verificationPlan(root, parseOptions(['--group', 'tests']));
   assert.deepEqual(plan[0].map(task => task.args), [['scripts/build.mjs', 'test']]);

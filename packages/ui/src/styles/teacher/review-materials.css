@@ -35,8 +35,8 @@
 .t-rm-search input::placeholder { color: var(--muted); }
 .t-rm-search button { flex: 0 0 20px; height: 20px; display: grid; place-items: center; background: var(--chip-bg); border: 0; border-radius: 50%; color: var(--muted); cursor: pointer; padding: 0; }
 .t-rm-filter-label { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
-.t-rm-filter-label select { height: 32px; border: 1px solid var(--line-strong); color: var(--ink-soft); background: var(--paper); border-radius: 8px; padding: 0 24px 0 10px; font: 400 13px/1.5 var(--font-sans); }
-.t-rm-filter-label select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.t-rm-filter-label select { height: 32px; border: 1px solid var(--line-strong); color: var(--ink-soft); background: var(--paper); border-radius: 8px; padding: 0 24px 0 10px; font: 400 13px/1.5 var(--font-sans); transition: border-color 150ms var(--ease-s), box-shadow 150ms var(--ease-s); }
+.t-rm-filter-label select:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--focus-glow); }
 .t-rm-learner-table { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; box-shadow: var(--panel-shadow); }
 .t-rm-learner-table-head, .t-rm-learner-row { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.6fr) minmax(64px,.6fr) minmax(110px,1fr) 16px; column-gap: 20px; align-items: center; padding: 18px 20px; }
 .t-rm-learner-table-head { padding-top: 12px; padding-bottom: 12px; background: var(--sunken); color: var(--muted); font-size: 12px; }

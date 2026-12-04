@@ -272,7 +272,9 @@
   background: var(--paper);
   color: var(--ink);
   font: inherit;
+  transition: border-color 150ms var(--ease-s), box-shadow 150ms var(--ease-s);
 }
+.file-sheet-picker select:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--focus-glow); }
 .file-sheet-range { margin-inline-start: auto; }
 .file-sheet-table-wrap {
   flex: 1;
@@ -345,7 +347,7 @@
   max-height: 100%;
   object-fit: contain;
 }
-.file-preview :is(button, select, iframe, pre, [tabindex]):focus-visible {
+.file-preview :is(button, iframe, pre, [tabindex]):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

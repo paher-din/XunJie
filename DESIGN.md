@@ -533,6 +533,16 @@ Agent 输入框中的个人 Skill 按会话和单次消息显式选择，不作�
 | 图标 | Solar Linear 单色为主（24×24 画布、1.5px 线宽、圆润端点与转角、`currentColor`），当前导航用 Bold；内容类型可小面积语义色；附件统一折角文件轮廓。`IconText` 未指定尺寸时按相邻字号 1.15em 缩放并限制在 14–18px，独立取用默认 16px |
 | 火焰（连续学习） | OpenMoji 资产贴纸原色，**无光晕**：`.db-flame` 的 `drop-shadow` 已删（落实「不使用额外闪烁或发光效果」） |
 
+### 文本字段焦点（2026-12-05）
+
+文本输入框（文本类 `input`、`textarea`、`select`）的焦点只画在控件自身，不再向外浮一圈：
+
+- 白底有边框字段（`.st-input`、`.ui-select-trigger`、PDF 页码与查找、参考文献、Agent 输入、任务运行表单、个人材料等）：`outline: none`，聚焦转 `border-color: var(--accent)` + `box-shadow: var(--focus-glow)`，错误态用 `--danger-deep` + `--danger-glow`；边框与柔光走 150ms S 曲线，尺寸不变。品牌页的紫调字段保留 `#8a91cd`，改用内嵌描边。
+- 无边框字段（`.ui-search`、`.inbox-search`、`.t-search`、`.t-rm-search` 等）：内部 `input` 保持 `outline: none`，焦点交给容器 `:focus-within` 的下划线或描边，不再给 input 单独套框。
+- 没有专门焦点样式的文本字段，由 `app.css` 的全局兜底画内嵌 2px accent：`outline: 2px solid var(--accent); outline-offset: -2px`。复选框、单选框、range、file 等非文本控件仍用按钮式的 3px 外环。
+
+失败样例：输入框上写 `outline: 2px solid var(--focus-ring); outline-offset: 3px`，会得到「蓝环 + 白缝 + 灰边」的第二张框。文本字段不得使用任何 `outline-offset >= 0` 的外置环；`node scripts/check-input-focus.mjs`（并入 `npm run verify` 的 prepare 阶段）会扫全仓 CSS 拦下这种写法。
+
 ### 作业审阅提交清单排序（2026-11-27）
 
 左栏清单按处理状态分段，而不是单一时间流：**待审阅 → 待复核 → 已反馈 → 已完成**。待审阅先于待复核：新提交先进入初审，再处理学生已回应的复核；队列段（待审阅、待复核）组内按提交时间从早到晚，先到先审；归档段（已反馈、已完成）组内按提交时间从晚到早。同一提交时间依次按版本降序、姓名、提交 ID 决出次序，重排不抖动。
@@ -605,6 +615,7 @@ Agent 输入框中的个人 Skill 按会话和单次消息显式选择，不作�
 
 **Don't**
 
+- 不要给文本输入框画外置焦点环：`outline-offset >= 0` 的轮廓会在字段外多出一张「蓝环 + 白缝 + 灰边」的框；按「文本字段焦点」用内嵌环或边框 + 柔光，门禁 `check:input-focus` 会拦截。
 - 不要把 `accent` 浅色主题下约 4.02:1 的白字组合用于普通大小文本；需要小字时使用经核对的深字浅底或 `primary` 近黑底。
 - 不要把系统或他人产生、需要停留的消息塞进 toast——它 5 秒就走，用户会错过；这类消息走通知浮层与收件箱。
 - 不要给 badge / tag / chip / pill / status 族加回 `999px`——它只留在豁免四类。

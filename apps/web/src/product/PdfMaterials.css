@@ -76,6 +76,7 @@
   color: var(--ink);
   background: var(--raised);
   font: inherit;
+  transition: border-color 150ms var(--ease-s), box-shadow 150ms var(--ease-s);
 }
 .pdf-page-controls input {
   width: 44px;
@@ -327,7 +328,12 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.pdf-page-controls input:focus-visible, .pdf-find-popover input:focus-visible, .pdf-thumbnails-toggle:focus-visible {
+.pdf-page-controls input:focus-visible, .pdf-find-popover input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-glow);
+}
+.pdf-thumbnails-toggle:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }

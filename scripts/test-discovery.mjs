@@ -211,6 +211,7 @@ export function verificationPlan(root, options) {
     { name: 'check:ui-catalog', args: ['scripts/check-ui-catalog.mjs'] },
     { name: 'check:secrets', args: ['scripts/check-secrets.mjs'] },
     { name: 'check:css-hex', args: ['scripts/check-css-hex.mjs'] },
+    { name: 'check:input-focus', args: ['scripts/check-input-focus.mjs'] },
   ].map(task => ({ ...task, command: process.execPath, cwd: root, group: 'prepare', exclusive: true }));
   if (selected === 'full' || selected === 'prepare') {
     phases.push(prepareTasks);

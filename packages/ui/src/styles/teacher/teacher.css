@@ -8,7 +8,7 @@
 .teacher-shell h3 { font-size: 17px; line-height: 1.5; }
 .teacher-shell p { margin: 0; }
 .teacher-shell button, .t-dialog button, .td-dialog button, .t-rm-dialog button { transition: background 150ms var(--ease-s), color 150ms var(--ease-s), border-color 150ms var(--ease-s); }
-.teacher-shell :where(button, a, select, summary):focus-visible, :is(.t-dialog, .td-dialog, .t-rm-dialog) :where(button, a, select, summary, input[type='checkbox']):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+.teacher-shell :where(button, a, summary):focus-visible, :is(.t-dialog, .td-dialog, .t-rm-dialog) :where(button, a, summary, input[type='checkbox']):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 .teacher-shell :where(h1, h2, h3, p), :is(.t-dialog, .td-dialog, .t-rm-dialog) :where(h2, h3, p) { overflow-wrap: anywhere; }
 .teacher-shell :where(button, a) > .ui-icon, :is(.t-dialog, .td-dialog, .t-rm-dialog) :where(button, a) > .ui-icon { flex-shrink: 0; }
 .teacher-shell, .t-dialog, .td-dialog, .t-rm-dialog { scrollbar-color: var(--scroll-thumb) transparent; scrollbar-width: thin; }
@@ -51,7 +51,8 @@
 .t-breadcrumb strong { color: var(--ink-soft); font-weight: 400; white-space: nowrap; }
 .t-slash { opacity: .5; }
 .t-topbar-actions { display: flex; gap: 12px; align-items: center; }
-.t-course-select select, .t-settings-row select { background: var(--paper); border: 1px solid var(--line-strong); color: var(--ink-soft); border-radius: 8px; height: 32px; padding: 0 28px 0 10px; font: 12px var(--font-sans); max-width: 240px; }
+.t-course-select select, .t-settings-row select { background: var(--paper); border: 1px solid var(--line-strong); color: var(--ink-soft); border-radius: 8px; height: 32px; padding: 0 28px 0 10px; font: 12px var(--font-sans); max-width: 240px; transition: border-color 150ms var(--ease-s), box-shadow 150ms var(--ease-s); }
+.t-course-select select:focus-visible, .t-settings-row select:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--focus-glow); }
 .t-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; flex-shrink: 0; border-radius: 8px; color: var(--muted); }
 .t-icon-button:hover { background: var(--hover-bg); color: var(--ink); }
 .t-preview-note { display: flex; gap: 12px; align-items: center; justify-content: space-between; background: var(--sunken); border-bottom: 1px solid var(--line); padding: 8px 32px; color: var(--muted); font-size: 11px; }

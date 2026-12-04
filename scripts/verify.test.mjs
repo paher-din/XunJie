@@ -77,6 +77,7 @@ ${stageScript}`);
     ['scripts/check-ui-catalog.mjs', 'check:ui-catalog'],
     ['scripts/check-secrets.mjs', 'check:secrets'],
     ['scripts/check-css-hex.mjs', 'check:css-hex'],
+    ['scripts/check-input-focus.mjs', 'check:input-focus'],
     ['node_modules/vitest/vitest.mjs', 'web'],
   ]) write(path, `process.env.FIXTURE_STAGE=${JSON.stringify(stage)};\n${stageScript}`);
   for (const path of ['packages/contracts', 'packages/storage', 'packages/product-runtime', 'apps/server', 'apps/web', 'tools', 'scripts']) mkdirSync(join(root, path), { recursive: true });
@@ -150,9 +151,9 @@ test('raw stdout/stderr reach logs before exit; no arguments prepare and run eve
   assert(summary.stages.flatMap(stage => stage.tasks).every(task => task.durationMs >= 0 && task.exitCode === 0));
   assert.match(f.output(), /PASSED tools .*exit 0/);
   assert.match(readFileSync(summary.logFile, 'utf8'), /raw stderr: tools-other/);
-  assert.deepEqual(f.events().slice(0, 10).map(event => event.stage),
-    ['typecheck', 'all', 'check:contracts:browser', 'check:docs', 'check:agent-text', 'check:design-tokens', 'check:ui-catalog', 'check:secrets', 'check:css-hex', 'test']);
-  assert.deepEqual(f.events().slice(10).map(event => event.stage).sort(), ['checks', 'storage', 'product-runtime', 'server-a', 'server-b', 'web', 'web', 'web', 'web', 'tools-integration', 'tools-other'].sort());
+  assert.deepEqual(f.events().slice(0, 11).map(event => event.stage),
+    ['typecheck', 'all', 'check:contracts:browser', 'check:docs', 'check:agent-text', 'check:design-tokens', 'check:ui-catalog', 'check:secrets', 'check:css-hex', 'check:input-focus', 'test']);
+  assert.deepEqual(f.events().slice(11).map(event => event.stage).sort(), ['checks', 'storage', 'product-runtime', 'server-a', 'server-b', 'web', 'web', 'web', 'web', 'tools-integration', 'tools-other'].sort());
   assert.deepEqual(f.events().filter(event => event.stage === 'web').map(event => event.args.at(-1)).sort(),
     ['--shard=1/4', '--shard=2/4', '--shard=3/4', '--shard=4/4']);
 });

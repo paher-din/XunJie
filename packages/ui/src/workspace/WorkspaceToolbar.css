@@ -33,7 +33,7 @@
 .ws-organized .ts-badge { background: none; border: 0; padding: 0; color: var(--muted); }
 .ws-organized .ts-badge b { font-weight: 400; }
 .ws-organized .ts-badge .ws-disclosure { color: var(--muted); }
-.ws-organized :is(button, select):where(:not(.st-input)):focus-visible, .ws-control-popover :is(button, select):where(:not(.st-input)):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ws-organized button:where(:not(.st-input)):focus-visible, .ws-control-popover button:where(:not(.st-input)):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 1000px) {
   .ws-organized .ws-head, .ws-commandbar { padding-inline: 12px; }
   .ws-execution-controls { margin-left: 0; }

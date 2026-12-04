@@ -18,7 +18,8 @@
 .br-controls select { min-width:215px; padding:8px 10px; color:#4d5060; border:1px solid #e2e4ed; border-radius:8px; background:#fff; font:inherit; }
 .br-control-actions { display:flex; gap:10px; margin:18px 0; }
 .br-control-actions button { border:1px solid #e2e4ed; padding:9px 13px; border-radius:9px; background:#fff; color:#5f6478; font-size:12px; cursor:pointer; }
-.brand-review button:focus-visible,.brand-review select:focus-visible,.brand-review a:focus-visible { outline:2px solid #8a91cd; outline-offset:3px; }
+.brand-review button:focus-visible,.brand-review a:focus-visible { outline:2px solid #8a91cd; outline-offset:3px; }
+.brand-review select:focus-visible { outline:2px solid #8a91cd; outline-offset:-2px; }
 .brand-review .br-small { font-size:11px; margin-bottom:0; }
 .br-section-heading { display:flex; justify-content:space-between; align-items:end; gap:28px; margin-bottom:25px; }
 .br-section-heading > p { font-size:12px; padding-bottom:8px; }

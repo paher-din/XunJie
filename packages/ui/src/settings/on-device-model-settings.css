@@ -209,7 +209,9 @@
 .st-model-folder-navigation input {
   flex: 1; height: 34px; padding: 0 8px; background: var(--paper); color: var(--ink);
   border: 1px solid var(--line-strong); border-radius: 6px; font: inherit; font-size: 13px;
+  transition: border-color 150ms var(--ease-s), box-shadow 150ms var(--ease-s);
 }
+.st-model-folder-navigation input:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--focus-glow); }
 .st-model-folder-list {
   max-height: 152px; overflow: auto; display: grid; align-content: start;
   background: var(--paper); border: 1px solid var(--line); border-radius: 6px;

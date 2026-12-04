@@ -242,10 +242,12 @@
 .alu-case-fields input { width: 100%; min-width: 0; height: 32px; }
 .alu-cases input:not([type='checkbox']), .alu-cases .ui-select-trigger, .alu-case-results .ui-select-trigger,
 .alu-cases textarea, .alu-case-results textarea { border: 1px solid var(--line-strong); border-radius: 8px;
-  padding: 6px 10px; background: var(--paper); color: var(--ink); font: inherit; font-size: 13px; box-sizing: border-box; }
+  padding: 6px 10px; background: var(--paper); color: var(--ink); font: inherit; font-size: 13px; box-sizing: border-box;
+  transition: border-color 0.15s cubic-bezier(0.3, 1, 0.35, 1), box-shadow 0.15s cubic-bezier(0.3, 1, 0.35, 1); }
 .alu-cases textarea, .alu-case-results textarea { width: 100%; resize: vertical; min-height: 64px; }
-.alu-cases input:focus-visible, .alu-cases .ui-select-trigger:focus-visible, .alu-case-results .ui-select-trigger:focus-visible,
-.alu-cases textarea:focus-visible, .alu-case-results textarea:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.alu-cases input:not([type='checkbox']):focus, .alu-cases .ui-select-trigger:focus-visible, .alu-case-results .ui-select-trigger:focus-visible,
+.alu-cases textarea:focus, .alu-case-results textarea:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus-glow); }
+.alu-cases .ui-select-trigger[data-popup-open], .alu-case-results .ui-select-trigger[data-popup-open] { border-color: var(--accent); box-shadow: var(--focus-glow); }
 .alu-tool .alu-cases .execution-actions { align-items: center; }
 .alu-case-card table { width: 100%; margin: 0; }
 .alu-cases .alu-case-help { display: flex; align-items: center; justify-self: start; gap: 8px; }
@@ -428,9 +430,11 @@
 .alu-numeric-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
 .alu-numeric-field { display: grid; gap: 4px; min-width: 0; color: var(--ink-soft); font-size: 12px; }
 .alu-numeric-field input { width: 100%; min-width: 0; height: 32px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--line-strong);
-  border-radius: 8px; background: var(--paper); color: var(--ink); font: inherit; font-size: 14px; font-variant-numeric: tabular-nums; }
-.alu-numeric-field input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+  border-radius: 8px; background: var(--paper); color: var(--ink); font: inherit; font-size: 14px; font-variant-numeric: tabular-nums;
+  transition: border-color 0.15s cubic-bezier(0.3, 1, 0.35, 1), box-shadow 0.15s cubic-bezier(0.3, 1, 0.35, 1); }
+.alu-numeric-field input:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus-glow); }
 .alu-numeric-field input[aria-invalid='true'] { border-color: var(--danger-deep); }
+.alu-numeric-field input[aria-invalid='true']:focus { border-color: var(--danger-deep); box-shadow: var(--danger-glow); }
 .alu-numeric-hint { color: var(--muted); font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .alu-field-error { color: var(--danger-deep); font-size: 11px; line-height: 1.5; }
 
@@ -582,4 +586,12 @@
 
 @media (prefers-reduced-motion: reduce) {
   .alu-tool *, .alu-tool *::before, .alu-tool *::after { transition: none !important; animation: none !important; }
+}
+
+@media (forced-colors: active) {
+  .alu-numeric-field input:focus-visible, .alu-cases input:not([type='checkbox']):focus-visible,
+  .alu-cases textarea:focus-visible, .alu-case-results textarea:focus-visible,
+  .alu-cases .ui-select-trigger:focus-visible, .alu-case-results .ui-select-trigger:focus-visible {
+    outline: 2px solid Highlight; outline-offset: 2px;
+  }
 }
