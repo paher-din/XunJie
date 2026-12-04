@@ -34,6 +34,11 @@ test('workspace quotes only open the exact message seen by the answer, including
   const nested = project('> “' + excerpt.replace('“', '‘').replace('”', '’') + '” [citation:' + first.messageId + ']', [first]);
   assert.equal(nested.text, '> “' + excerpt + '” ');
   assert.equal(nested.citations[0].citation.claim, excerpt);
+  const block = `你的原话是：\n\n> "${excerpt.replace('“', "'").replace('”', "'")}"\n\n[citation:${first.messageId}]`;
+  const displayed = project(block);
+  assert.equal(displayed.text, `你的原话是：\n\n> "${excerpt}"\n\n`);
+  assert.deepEqual(displayed.citations.map(({ citation }) => [citation.source.messageId, citation.claim, citation.range.answerOffset]),
+    [[first.messageId, excerpt, displayed.text.indexOf(excerpt)]]);
   for (let i = prose.length + 1; i <= raw.length; i++) assert.equal(parseCitationText(raw.slice(0, i), true).text, prose);
   assert.equal(parseCitationText('见[课程主页](https://example.test)和 A[3]。').text, '见[课程主页](https://example.test)和 A[3]。');
 });

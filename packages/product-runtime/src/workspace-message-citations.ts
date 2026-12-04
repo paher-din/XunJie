@@ -14,7 +14,8 @@ type Hit = z.infer<typeof hitSchema>;
 type Answer = AgentConversation['messages'][number];
 // Chinese nested quotations often change glyphs when another pair of quotes surrounds them.
 // This comparison preserves UTF-16 offsets. The displayed claim always comes from the original.
-const punctuation = (text: string) => text.replace(/[“”‘’「」『』]/gu, '"');
+const singleQuoted = /(?<![\p{Script=Latin}\p{N}])'([^\r\n]{1,400}?)'(?![\p{Script=Latin}\p{N}])/gu;
+const punctuation = (text: string) => text.replace(singleQuoted, '"$1"').replace(/[“”‘’「」『』]/gu, '"');
 
 /** Only search results visible in this exact model attempt can supply a clickable source. */
 export function workspaceMessageCitations(answer: Answer, raw: string, materials: unknown[],
@@ -59,7 +60,7 @@ export function workspaceMessageCitations(answer: Answer, raw: string, materials
   }
   // Keep delimiters out of the claim. Separate patterns also find quotes inside quotes.
   for (const pattern of [/“([^”\n]{1,400})”/gu, /‘([^’\n]{1,400})’/gu, /「([^」\n]{1,400})」/gu, /『([^』\n]{1,400})』/gu,
-    /"([^"\n]{1,400})"/gu, /(?:^|\n)\s*>\s*([^\n]+)/gu]) {
+    /"([^"\n]{1,400})"/gu, singleQuoted, /(?:^|\n)\s*>\s*([^\n]+)/gu]) {
     for (const match of text.matchAll(pattern)) {
       const quote = match[1]!.trim(), start = match.index + match[0].indexOf(quote);
       span(start, start + quote.length);
