@@ -17,8 +17,6 @@ export type LibraryPreviewView = {
   fileName: string
   file: PreviewFile | null
   assets: RelativePreviewAsset[]
-  /** 文本资料的正文，直接来自列表行，不再发 read 请求。 */
-  text: string
   /** 链接资料的原始 URL，只在预览里展示，不在这里加载第三方页面。 */
   url: string
   status: 'loading' | 'ready' | 'error'
@@ -171,15 +169,6 @@ function PreviewBody({ view, menuContainer, onDownload, onRetry, onClose }: {
   const kind = previewKind(view.fileName, view.item.mediaType)
   const showSkeleton = useDelayedFlag(view.status === 'loading', 300, 500)
   const showProgress = useDelayedFlag(view.status === 'loading', 3000, 0)
-  if (view.kind === 'text') {
-    return <div className="t-peek-content">
-      <div className="t-peek-readable">
-        {view.text.trim()
-          ? <div className="t-peek-text" role="document" tabIndex={0}>{view.text}</div>
-          : <p className="t-peek-text-empty">这份文本资料没有正文。</p>}
-      </div>
-    </div>
-  }
   if (view.kind === 'link') {
     const url = view.url.trim()
     const href = externalHref(url)

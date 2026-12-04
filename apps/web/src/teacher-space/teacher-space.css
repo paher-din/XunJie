@@ -1731,42 +1731,11 @@ small.t-pulse-counts {
   margin-left: auto;
 }
 
-/* ---------- 资料库阅读内容（A 复用的正文与骨架） ---------- */
+/* 文本资料的正文由 FilePreview 排版，这里只留与骨架共用的转场容器。 */
 .t-peek-content {
   width: 100%;
   height: 100%;
   animation: t-peek-content-in 240ms var(--ease-s) both;
-}
-
-/* 文本资料的行内正文：不另起页框，不经过 FilePreview 的二次加载。 */
-.t-peek-readable {
-  width: 100%;
-  height: 100%;
-  overflow: auto;
-  background: var(--paper);
-}
-.t-peek-text {
-  box-sizing: border-box;
-  max-width: 72ch;
-  min-height: 100%;
-  margin: 0 auto;
-  padding: 34px 32px 64px;
-  color: var(--ink-soft);
-  font-size: 14px;
-  line-height: 1.85;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-.t-peek-text:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
-}
-.t-peek-text-empty {
-  margin: 0;
-  padding: 48px 32px;
-  color: var(--muted);
-  font-size: 13px;
-  text-align: center;
 }
 
 /* 链接资料只在栏内呈现地址和出口，不 iframe 加载第三方页面。 */

@@ -323,13 +323,20 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
       title: item.title,
       meta: peekMetaOf(item),
       fileName: item.kind === 'link' ? item.title : materialFileName(item.title, item.mediaType),
-      text: item.kind === 'text' ? item.text ?? '' : '',
       url: item.kind === 'link' ? item.url ?? '' : '',
       stage: 'reading',
     }
-    // 文本和链接的正文已经在列表行里，直接换态；不读 blob、不锁列表、不出骨架。
-    if (item.kind !== 'file') {
+    // 链接只有地址，直接换态；不读 blob、不锁列表、不出骨架。
+    if (item.kind === 'link') {
       setPeek({ ...base, file: null, assets: [], status: 'ready', error: '', progress: null })
+      return
+    }
+    // 文本资料的内联正文就在列表行里，本地拼成文件即可；已发布到任务的文本只有服务端字节，
+    // 和文件走同一条分片读取。两条路都交给 FilePreview，同一份 .md 不因来源不同换一套排版。
+    const inlineText = item.kind === 'text' ? item.text ?? '' : ''
+    if (inlineText) {
+      setPeek({ ...base, file: { blob: new Blob([inlineText], { type: item.mediaType || 'text/plain' }),
+        name: base.fileName, mediaType: item.mediaType }, assets: [], status: 'ready', error: '', progress: null })
       return
     }
     const cached = peekLibraryFile(subject, course.courseId, item)
