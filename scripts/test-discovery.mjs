@@ -206,6 +206,7 @@ export function verificationPlan(root, options) {
     { name: 'build', args: ['scripts/build.mjs', 'all'] },
     { name: 'check:contracts:browser', args: ['scripts/check-contracts-browser.mjs'] },
     { name: 'check:docs', args: ['scripts/check-doc-links.mjs'] },
+    { name: 'check:licenses', args: ['scripts/check-licenses.mjs'] },
     { name: 'check:agent-text', args: ['scripts/check-agent-text.mjs'] },
     { name: 'check:design-tokens', args: ['scripts/check-design-tokens.mjs'] },
     { name: 'check:ui-catalog', args: ['scripts/check-ui-catalog.mjs'] },

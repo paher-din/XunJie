@@ -73,6 +73,7 @@ ${stageScript}`);
   write('scripts/build.mjs', stageScript);
   for (const [path, stage] of [
     ['scripts/check-contracts-browser.mjs', 'check:contracts:browser'], ['scripts/check-doc-links.mjs', 'check:docs'],
+    ['scripts/check-licenses.mjs', 'check:licenses'],
     ['scripts/check-agent-text.mjs', 'check:agent-text'], ['scripts/check-design-tokens.mjs', 'check:design-tokens'],
     ['scripts/check-ui-catalog.mjs', 'check:ui-catalog'],
     ['scripts/check-secrets.mjs', 'check:secrets'],
@@ -151,9 +152,9 @@ test('raw stdout/stderr reach logs before exit; no arguments prepare and run eve
   assert(summary.stages.flatMap(stage => stage.tasks).every(task => task.durationMs >= 0 && task.exitCode === 0));
   assert.match(f.output(), /PASSED tools .*exit 0/);
   assert.match(readFileSync(summary.logFile, 'utf8'), /raw stderr: tools-other/);
-  assert.deepEqual(f.events().slice(0, 11).map(event => event.stage),
-    ['typecheck', 'all', 'check:contracts:browser', 'check:docs', 'check:agent-text', 'check:design-tokens', 'check:ui-catalog', 'check:secrets', 'check:css-hex', 'check:input-focus', 'test']);
-  assert.deepEqual(f.events().slice(11).map(event => event.stage).sort(), ['checks', 'storage', 'product-runtime', 'server-a', 'server-b', 'web', 'web', 'web', 'web', 'tools-integration', 'tools-other'].sort());
+  assert.deepEqual(f.events().slice(0, 12).map(event => event.stage),
+    ['typecheck', 'all', 'check:contracts:browser', 'check:docs', 'check:licenses', 'check:agent-text', 'check:design-tokens', 'check:ui-catalog', 'check:secrets', 'check:css-hex', 'check:input-focus', 'test']);
+  assert.deepEqual(f.events().slice(12).map(event => event.stage).sort(), ['checks', 'storage', 'product-runtime', 'server-a', 'server-b', 'web', 'web', 'web', 'web', 'tools-integration', 'tools-other'].sort());
   assert.deepEqual(f.events().filter(event => event.stage === 'web').map(event => event.args.at(-1)).sort(),
     ['--shard=1/4', '--shard=2/4', '--shard=3/4', '--shard=4/4']);
 });
