@@ -206,22 +206,23 @@
 .product-workspace .ws-center { min-width: 280px; position: relative; overflow: hidden; }
 .product-workspace .ws-body { position: relative; overflow: hidden; }
 .product-workspace .ws-toolpane { padding: 0; display: flex; min-height: 0; }
-.workspace-resources { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: var(--paper); }
+.workspace-resources { --workspace-resource-gutter: clamp(16px, 3%, 24px); display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: var(--paper); }
+/* 学习资料是单列清单：内容列与工具面板同宽，只用同一道边距，不再叠居中窄栏。 */
 .workspace-resource-toolbar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
-  padding-block: 12px; padding-inline: max(24px, calc((100% - 760px) / 2));
+  padding-block: 12px; padding-inline: var(--workspace-resource-gutter);
   border-bottom: 1px solid var(--line);
 }
 .workspace-resource-toolbar .ui-filter-rail { min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .workspace-resource-toolbar .ui-filter-rail::-webkit-scrollbar { display: none; }
 .workspace-resource-toolbar .ui-search { margin-inline-start: auto; }
 @media (max-width: 720px) {
-  .workspace-resource-toolbar { padding-block: 10px; padding-inline: 16px; }
+  .workspace-resource-toolbar { padding-block: 10px; }
   .workspace-resource-toolbar .ui-search { width: 100%; }
 }
 .workspace-resource-content { flex: 1; display: flex; min-width: 0; min-height: 0; }
 .workspace-resource-content[hidden] { display: none; }
-.workspace-material-search { display: grid; gap: 6px; min-width: 0; flex: none; padding: 8px clamp(12px, 3%, 24px); }
+.workspace-material-search { display: grid; gap: 6px; min-width: 0; flex: none; padding: 8px var(--workspace-resource-gutter, clamp(16px, 3%, 24px)); }
 .workspace-material-search form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .workspace-material-search label { display: flex; align-items: center; gap: 8px; flex: 1 1 13rem; height: 34px; padding-inline: 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); background: var(--paper); }
 .workspace-material-search label:focus-within { outline: 2px solid var(--accent-deep); outline-offset: 1px; }
@@ -257,6 +258,9 @@
   transform: translateX(100%); visibility: hidden;
   transition: transform 240ms var(--ease-s), visibility 0s linear 240ms;
   will-change: transform;
+  /* 与主页 Agent 对话共用悬浮输入坞；侧栏更窄，两侧与底部收进 12px。 */
+  --composer-float-gutter: 12px;
+  --composer-float-bottom: 12px;
 }
 .product-discussion[data-open='true'] {
   transform: none; visibility: visible;
@@ -391,21 +395,15 @@
 /* Prepend compensation needs the actual height of each mounted batch before the next paint. */
 .session-conversation.progressive-history .chat-message { content-visibility: visible; }
 .chat-wrap[data-reading-history]:has(.session-conversation.progressive-history) { overflow-anchor: auto; }
-.product-discussion .chat-wrap { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px 42px 32px; overscroll-behavior: contain; scrollbar-color: var(--scroll-thumb) transparent; }
+.product-discussion .chat-wrap { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px calc(30px + var(--product-composer-height, 0px)) 32px; overscroll-behavior: contain; scrollbar-color: var(--scroll-thumb) transparent; }
 .product-discussion .chat-empty { margin: clamp(24px, 8dvh, 72px) 0 24px; }
 .product-discussion .chat-empty h1 { margin: 10px 0 4px; font: 600 17px/1.5 var(--font-sans); }
 .product-discussion .chat-empty p { margin: 0; font-size: 13px; }
 .product-discussion-error { display: grid; justify-items: start; gap: 8px; }
 .product-discussion > .product-discussion-input { flex: none; padding: 12px; background: var(--paper); border-top: 1px solid var(--line); overflow: visible; }
 .product-discussion-input .chat-composer { padding: 0; }
+.product-discussion .composer-float .session-question-box,
 .product-discussion-input .session-question-box { max-height: min(55dvh, 620px); }
-.product-discussion .prompt-input { padding: 10px 10px 8px; border-color: var(--line-strong); box-shadow: var(--panel-shadow); }
-.product-discussion .prompt-input:has(> .prompt-editor > textarea:focus):not(:has(> .prompt-panel-slot)) { border-color: var(--accent); }
-/* 命令面板展开时焦点在选项上，不是正文聚焦：保持输入框的静止边框，不要整块蓝框。 */
-.product-discussion .prompt-input:has(> .prompt-panel-slot[data-open='true']):not(:has(> .prompt-editor > textarea:focus)) {
-  border-color: var(--line-strong);
-  box-shadow: var(--panel-shadow);
-}
 .product-discussion .prompt-input textarea::placeholder { color: var(--muted); }
 .product-discussion .wr-inline-composer { min-width: 0; }
 .product-discussion .wr-inline-composer .wr-references ol { max-height: 120px; }
@@ -429,7 +427,6 @@
 .product-discussion .prompt-model { position: static; }
 .product-discussion .prompt-model > .prompt-model-menu { left: 0; right: 0; min-width: 0; }
 
-.product-discussion .prompt-input textarea { min-height: 44px; }
 .product-discussion-input { position: relative; }
 
 /* Reverse the chevron while keeping the sidebar on the left. */

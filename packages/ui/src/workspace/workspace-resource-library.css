@@ -4,12 +4,13 @@
   min-height: 0;
   overflow: auto;
   scrollbar-gutter: stable both-edges;
-  padding: 20px clamp(12px, 3%, 24px) 24px;
+  padding: 20px var(--workspace-resource-gutter, clamp(16px, 3%, 24px)) 24px;
   background: var(--paper);
   color: var(--ink);
   font: 13px/1.5 var(--font-sans);
 }
-.workspace-resource-library-inner { max-width: 760px; margin-inline: auto; overflow-wrap: anywhere; }
+/* 清单与内容框同宽；阅读态的行宽上限由正文列（约 74ch）自己负责。 */
+.workspace-resource-library-inner { overflow-wrap: anywhere; }
 .workspace-resource-library-heading {
   display: flex;
   flex-wrap: wrap;
