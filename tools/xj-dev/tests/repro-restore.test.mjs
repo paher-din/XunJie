@@ -152,7 +152,7 @@ test('public missing-dependency recovery prepares the local environment and pres
   const receiver = join(root, 'cold-local'), target = join(root, 'recovered-local'), home = join(root, 'home-local');
   coldCheckout(receiver, true);
   const local = environmentPaths(home, environmentId(receiver));
-  mkdirSync(local.personalModels, { recursive: true }); mkdirSync(local.browserProfile, { recursive: true });
+  mkdirSync(local.personalModels, { recursive: true, mode: 0o700 }); mkdirSync(local.browserProfile, { recursive: true, mode: 0o700 });
   const data = join(local.personalModels, 'scene'), draft = join(local.browserProfile, 'draft');
   writeFileSync(data, 'synthetic local scene'); writeFileSync(draft, 'synthetic unsaved local draft');
   t.after(async () => {
