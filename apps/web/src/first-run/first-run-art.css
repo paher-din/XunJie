@@ -207,6 +207,9 @@
   box-shadow: none;
 }
 .first-run[data-stage='connect'] .fr-action--quiet.fr-action:hover:not(:disabled) { border-color: #c6c0d2; background: #faf9fc; color: #2b2932; }
+/* Settings mode drops the "或" divider, so the back action follows the form directly
+   and the quiet button's zero margin would butt it against the primary's shadow. */
+.first-run[data-stage='connect'] .fr-form-fields + .fr-action--quiet.fr-action { margin-top: 12px; }
 .first-run[data-stage='connect'] .fr-footnote {
   margin-top: 20px;
   color: var(--muted);

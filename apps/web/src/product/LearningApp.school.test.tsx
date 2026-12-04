@@ -173,7 +173,7 @@ it('connects a school from settings on one page with the school address, account
   expect(host.querySelector('input[type="url"]')).toBeNull()
   await click('登录学校')
   expect(host.textContent).toContain('登录你的学校')
-  expect(host.textContent).toContain('登录后可在设置中退出登录')
+  expect(button('返回设置')).not.toBeNull()
   expect(host.querySelector('.fr-plate')).not.toBeNull()
   expect(host.querySelector('.fr-form')).not.toBeNull()
   expect(host.querySelector('#fr-school-endpoint')).not.toBeNull()

@@ -271,9 +271,9 @@ function ConnectView({ role, pending, busy, error, settings, initialSchoolEndpoi
           </Button>
         </>}
       </>}
-      <p className="fr-footnote">{settings ? '登录后可在设置中退出登录。' : teacher
+      {!settings && <p className="fr-footnote">{teacher
         ? '教师账号登录后自动进入教学空间。'
-        : '之后可在设置中登录学校。'}</p>
+        : '之后可在设置中登录学校。'}</p>}
     </section>
   </div>
 }
