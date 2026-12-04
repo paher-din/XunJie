@@ -6997,11 +6997,15 @@ small.t-pulse-counts {
   margin: 0;
   overflow: hidden;
   color: var(--ink);
+  font-family: var(--font-sans);
   font-size: 14px;
   font-weight: 600;
   line-height: 1.4;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.t-library-preview.is-title-ghosting .t-library-preview-heading h2 {
+  opacity: 0;
 }
 .t-library-preview-heading p {
   margin: 0;

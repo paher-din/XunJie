@@ -243,6 +243,7 @@ export function LibraryPreviewDialog({ view, origin, closing, index, count, onPr
   const ghost = useRef<HTMLDivElement | null>(null)
   const [switching, setSwitching] = useState(false)
   const [armed, setArmed] = useState(false)
+  const [titleHandoff, setTitleHandoff] = useState(false)
   const previousKey = useRef(view.key)
 
   // 换行只换内容：标题 150ms、正文 240ms；弹窗壳和位置不动，不重播 350ms morph。
@@ -267,6 +268,7 @@ export function LibraryPreviewDialog({ view, origin, closing, index, count, onPr
         if (tries++ < 3) frame = schedule(run)
         return
       }
+      setTitleHandoff(false)
       if (reducedMotion() || !origin || typeof panel.animate !== 'function') {
         setArmed(true)
         return
@@ -284,12 +286,15 @@ export function LibraryPreviewDialog({ view, origin, closing, index, count, onPr
       ], { duration: OPEN_DURATION, easing: EASE, fill: 'both' })
       opening.current = anim
       ghost.current = titleGhost(rowTitle, titleRef.current ?? rowTitle, view.title, OPEN_DURATION)
+      // 标题交接期间只留幽灵这一个可见标题，真实标题等幽灵落位后再出现。
+      if (ghost.current) setTitleHandoff(true)
       setArmed(true)
       openTimer.current = window.setTimeout(() => {
         panel.style.clipPath = ''
         opening.current = null
         ghost.current?.remove()
         ghost.current = null
+        setTitleHandoff(false)
       }, OPEN_DURATION + 20)
     }
     frame = schedule(run)
@@ -316,6 +321,7 @@ export function LibraryPreviewDialog({ view, origin, closing, index, count, onPr
     opening.current = null
     ghost.current?.remove()
     ghost.current = null
+    setTitleHandoff(false)
     if (reducedMotion() || !origin || typeof panel.animate !== 'function') return
     const rowTitle = origin.querySelector<HTMLElement>('.t-library-row-main strong')
     if (openingActive) {
@@ -356,7 +362,8 @@ export function LibraryPreviewDialog({ view, origin, closing, index, count, onPr
 
   const download = () => { if (view.file) downloadPreviewFile(view.file) }
   const rootClass = 'file-preview-dialog t-library-preview'
-    + (armed ? '' : ' is-arming') + (switching ? ' is-switching' : '') + (closing ? ' is-closing' : '')
+    + (armed ? '' : ' is-arming') + (titleHandoff ? ' is-title-ghosting' : '')
+    + (switching ? ' is-switching' : '') + (closing ? ' is-closing' : '')
 
   return <Dialog.Root open onOpenChange={next => { if (!next) onClose() }}>
     <Dialog.Portal>
