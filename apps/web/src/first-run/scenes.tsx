@@ -183,14 +183,9 @@ function CodeEditor() {
 
 const model: PromptModelOption = { id: 'deepseek-flash', name: 'DeepSeek Flash', note: '日常问答', icon: 'chat-round-dots' }
 
-function WorkspaceDetails({ open, onClose }: { open: boolean; onClose: () => void }) {
+function WorkspaceDetails({ open }: { open: boolean }) {
   return <aside id="activity-details" className="product-task-details" aria-label="目标与要求"
-    data-collapsible={open ? 'true' : undefined}
     aria-hidden={open ? undefined : true} inert={open ? undefined : true}>
-    {open && <button type="button" className="product-task-details-collapse" aria-label="收起目标与要求"
-      data-tip="收起目标与要求" onClick={onClose}>
-      <Icon name="panel-left-close" size={16} variant="linear" tone="neutral" />
-    </button>}
     <div className="product-task-details-body">
       <header className="product-task-details-heading">
         <h2>设计并验证 4 位 ALU</h2>
@@ -295,7 +290,7 @@ function StudentWorkspace({ modal = false }: { modal?: boolean }) {
     </header>
     <div className="ws-body">
       <div className="product-task-details-shell" data-open={detailsOpen ? 'true' : 'false'}>
-        <WorkspaceDetails open={detailsOpen} onClose={() => setDetailsOpen(false)} />
+        <WorkspaceDetails open={detailsOpen} />
       </div>
       <WorkspaceCodePane />
       <WorkspaceDiscussion />

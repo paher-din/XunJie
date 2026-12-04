@@ -282,71 +282,6 @@
   opacity: 0;
   transform: translateX(-20px);
 }
-.product-task-details-collapse {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 3;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: var(--paper);
-  box-shadow: 0 0 0 6px var(--paper);
-  color: var(--muted);
-  cursor: pointer;
-  transition:
-    background-color 150ms cubic-bezier(0.3, 1, 0.35, 1),
-    color 150ms cubic-bezier(0.3, 1, 0.35, 1),
-    transform 150ms cubic-bezier(0.3, 1, 0.35, 1);
-}
-.product-task-details-collapse:hover {
-  background: var(--hover-bg);
-  color: var(--ink);
-  filter: none;
-}
-.product-task-details-collapse:active {
-  transform: scale(0.95);
-}
-.product-task-details-collapse:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-.product-task-details-collapse::after {
-  content: attr(data-tip);
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  z-index: 10;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: var(--inverse);
-  color: var(--on-inverse);
-  font-size: 11px;
-  line-height: 1;
-  white-space: nowrap;
-  box-shadow: var(--shadow-tip);
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-4px) scale(0.96);
-  transform-origin: top right;
-  transition:
-    opacity 150ms cubic-bezier(0.3, 1, 0.35, 1),
-    transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.product-task-details-collapse:hover::after {
-  opacity: 1;
-  transform: translateY(0) scale(1);
-  transition-delay: 240ms;
-}
-.product-task-details-collapse:focus-visible::after {
-  opacity: 1;
-  transform: translateY(0) scale(1);
-  transition-delay: 0ms;
-}
 .product-task-details-body {
   flex: 1;
   min-height: 0;
@@ -387,8 +322,6 @@
     scrollbar-color: color-mix(in srgb, var(--muted) 32%, transparent) transparent;
   }
 }
-.product-task-details[data-collapsible='true'] .product-task-details-heading { padding-inline-end: 24px; }
-.product-task-details[data-collapsible='true'] .product-task-details-body > :first-child:not(.product-task-details-heading) { margin-top: 24px; }
 .product-task-details-heading { margin-bottom: 24px; overflow-wrap: anywhere; }
 .product-task-details-heading h2 {
   margin: 0 0 8px;
@@ -636,8 +569,6 @@
 @media (prefers-reduced-motion: reduce) {
   .product-task-details-shell,
   .product-task-details,
-  .product-task-details-collapse,
-  .product-task-details-collapse::after,
   .product-task-details .course-checklist-track span,
   .product-task-details .course-objectives.is-interactive label,
   .product-task-details .course-check,

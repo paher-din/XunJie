@@ -39,13 +39,14 @@
 .product-workspace .ws-topbar-task {
   flex: 0 1 auto;
   min-width: 164px;
-  max-width: 320px;
+  max-width: 180px;
   padding: 0 10px;
   gap: 8px;
   border: 0;
   background: none;
   color: var(--ink);
-  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
   text-align: left;
   cursor: pointer;
   user-select: none;
@@ -57,15 +58,78 @@
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
-.product-workspace .ws-topbar-task-name {
+.product-workspace .ws-topbar-task-viewport {
   flex: 1 1 auto;
   min-width: 0;
-  margin: 0;
   overflow: hidden;
+}
+/* 标题被宽度截断时保留右缘柔化；悬停或聚焦后标题向左滑出全名。 */
+.product-workspace .ws-topbar-task-viewport[data-truncated] {
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent);
+}
+.product-workspace .ws-topbar-task-name {
+  display: block;
+  width: max-content;
+  margin: 0;
   font: inherit;
-  font-weight: 600;
-  text-overflow: ellipsis;
   white-space: nowrap;
+  transform: translateX(0);
+  transition: transform 220ms var(--ease-b);
+  will-change: transform;
+}
+.product-workspace .ws-topbar-task-viewport[data-scrolling] .ws-topbar-task-name {
+  transition-timing-function: linear;
+  transition-delay: 140ms;
+}
+/* 首次靠近目标面板：只在标题下方教一次「标题即开关」，不占面板内容。 */
+.product-workspace .ws-topbar-task-hint {
+  position: absolute;
+  top: calc(100% + 9px);
+  left: 4px;
+  z-index: 32;
+  width: max-content;
+  max-width: min(260px, calc(100vw - 32px));
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--inverse);
+  color: var(--on-inverse);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  text-align: left;
+  text-wrap: pretty;
+  white-space: normal;
+  box-shadow: var(--shadow-tip);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-4px) scale(0.96);
+  transform-origin: 24px top;
+  transition:
+    opacity 150ms var(--ease-s),
+    transform 240ms var(--ease-b);
+}
+.product-workspace .ws-topbar-task-hint::before {
+  content: '';
+  position: absolute;
+  top: -3.5px;
+  left: 20px;
+  width: 8px;
+  height: 8px;
+  background: var(--inverse);
+  transform: rotate(45deg);
+}
+.product-workspace .ws-topbar-task-hint[data-show] {
+  opacity: 1;
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .product-workspace .ws-topbar-task-name {
+    transition: none !important;
+  }
+  .product-workspace .ws-topbar-task-hint {
+    transition: none;
+  }
 }
 /* 任务名与第一个工具页签之间保留教师端的短竖线；选中页签的白面会自然盖住它。 */
 .product-workspace .ws-topbar:has(.ws-head-tabs .ui-tabs) .ws-topbar-task::after {
@@ -108,7 +172,7 @@
   .product-workspace .ws-topbar-status { display: none; }
 }
 @media (max-width: 1000px) {
-  .product-workspace .ws-topbar-task { min-width: 0; max-width: 220px; }
+  .product-workspace .ws-topbar-task { min-width: 0; max-width: 170px; }
   .product-workspace .ws-topbar .ws-head-tabs .ui-tabs { --ui-tab-width: 108px; }
 }
 @media (max-width: 900px) {
@@ -122,7 +186,7 @@
   .product-workspace .ws-topbar .ws-head-tabs .ui-tab-label { font-size: 13px; }
 }
 @media (max-width: 760px) {
-  .product-workspace .ws-topbar-task { max-width: 180px; }
+  .product-workspace .ws-topbar-task { max-width: 150px; }
   .product-workspace .ws-topbar .ws-head-tabs .ui-tabs { --ui-tab-width: 86px; }
 }
 @media (max-width: 700px) {

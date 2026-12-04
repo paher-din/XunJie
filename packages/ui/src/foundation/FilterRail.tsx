@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
+import { useOverflowingLabel } from './useOverflowingLabel'
 import './filter-rail.css'
 
 /** 一段筛选：按钮只负责切换，右侧计数、悬停全名与页面专属宽度由调用方给出。 */
@@ -27,19 +28,7 @@ function FilterRailItemView<T extends string>({ item, selected, onSelect }: {
   selected: boolean
   onSelect: () => void
 }) {
-  const labelRef = useRef<HTMLSpanElement>(null)
-  const [truncated, setTruncated] = useState(false)
-  useLayoutEffect(() => {
-    if (!item.tooltip) return
-    const label = labelRef.current
-    if (!label) return
-    const measure = () => setTruncated(label.scrollWidth > label.clientWidth + 1)
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
-    observer.observe(label)
-    return () => observer.disconnect()
-  }, [item.tooltip, item.label])
+  const [labelRef, truncated] = useOverflowingLabel<HTMLSpanElement>(item.label, !!item.tooltip)
   return <button type="button" aria-pressed={selected}
     className={`ui-filter-rail-item${item.className ? ` ${item.className}` : ''}`}
     data-tooltip={item.tooltip && truncated ? item.tooltip : undefined} onClick={onSelect}>

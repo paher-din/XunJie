@@ -130,7 +130,7 @@ for (const mode of ['download', 'import'] as const) test('desktop student prepar
     await expect(second.getByText('已就绪，可离线识别', { exact: true })).toBeVisible()
     await second.close()
     if (mode === 'import') {
-      await page.getByRole('button', { name: '收起目标与要求', exact: true }).click()
+      await page.locator('.ws-topbar-task').click()
       await page.getByRole('tab', { name: '学习资料', exact: true }).click()
       await page.getByRole('group', { name: '资料分类' }).getByRole('button', { name: '个人 PDF', exact: true }).click()
       await page.getByRole('region', { name: '个人 PDF', exact: true }).locator('input[type=file]').setInputFiles({ name: '我的实验.pdf', mimeType: 'application/pdf', buffer: pdfBytes! })

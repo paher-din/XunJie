@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import { toast } from '@xunjie/ui/feedback'
-import { Button, FilterRail, SearchField } from '@xunjie/ui/foundation'
+import { Button, FilterRail, SearchField, useOverflowingLabel } from '@xunjie/ui/foundation'
 import { GuidancePresentation } from '@xunjie/ui/workspace'
 import type { WorkspaceMessageLocation } from '@xunjie/contracts/student-learning'
 import { workFileSchema, type LearningActivity } from '@xunjie/contracts/learning-data'
@@ -38,6 +38,17 @@ import { toolResultData } from './workspace-conversation'
 const PDF_TOOL = 'component:__pdf-materials__' as const
 const PERSONAL_TOOL = 'component:__personal-materials__' as const
 const COURSE_READER_TOOL = 'component:__course-materials__' as const
+/** 首次靠近目标面板时说明标题就是收起开关；本地记住，只教一次。 */
+const DETAILS_HINT_KEY = 'xj.workspace-details-hint.v1'
+const DETAILS_HINT_DELAY = 450
+const DETAILS_HINT_READ = 900
+
+function detailsHintSeen() {
+  try { return localStorage.getItem(DETAILS_HINT_KEY) === 'seen' } catch { return false }
+}
+function rememberDetailsHint() {
+  try { localStorage.setItem(DETAILS_HINT_KEY, 'seen') } catch { /* 隐私模式可能拒绝写入；此时提示会再次出现。 */ }
+}
 
 function includeCenterTab(taskId: string, key: ToolKey) {
   try {
@@ -105,14 +116,30 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   const detailsOpen = showsAluPanel ? boardDetailsOpen : courseDetailsOpen
   const setDetailsOpen = showsAluPanel ? setBoardDetailsOpen : setCourseDetailsOpen
   useEffect(() => { if (project.project) setCourseDetailsOpen(true) }, [project.project])
-  const detailsToggle = useRef<HTMLButtonElement>(null)
-  const detailsCollapse = useRef<HTMLButtonElement>(null)
-  const returnDetailsFocus = useRef(false)
-  useLayoutEffect(() => {
-    if (!returnDetailsFocus.current) return
-    returnDetailsFocus.current = false
-    const target = detailsOpen ? detailsCollapse.current : detailsToggle.current
-    target?.focus({ preventScroll: true })
+  const [detailsHintNear, setDetailsHintNear] = useState(false)
+  const [detailsHintVisible, setDetailsHintVisible] = useState(false)
+  const detailsHintLearned = useRef<boolean | null>(null)
+  if (detailsHintLearned.current === null) detailsHintLearned.current = detailsHintSeen()
+  const learnDetailsHint = () => {
+    if (detailsHintLearned.current) return
+    detailsHintLearned.current = true
+    rememberDetailsHint()
+  }
+  useEffect(() => {
+    if (!detailsOpen || !detailsHintNear || detailsHintLearned.current) {
+      setDetailsHintVisible(false)
+      return
+    }
+    const timer = window.setTimeout(() => setDetailsHintVisible(true), DETAILS_HINT_DELAY)
+    return () => window.clearTimeout(timer)
+  }, [detailsOpen, detailsHintNear])
+  useEffect(() => {
+    if (!detailsHintVisible) return
+    const timer = window.setTimeout(learnDetailsHint, DETAILS_HINT_READ)
+    return () => window.clearTimeout(timer)
+  }, [detailsHintVisible])
+  useEffect(() => {
+    if (!detailsOpen) setDetailsHintNear(false)
   }, [detailsOpen])
   const [tabsSlot, setTabsSlot] = useState<HTMLDivElement | null>(null)
   const references = useWorkspaceReferences()
@@ -438,6 +465,52 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
       await workspace.leave(); artifacts.setOpened(null); center.current?.closeGenTab(entry.artifact.artifactId); setTool('design')
     }} />
   const title = activity.course?.taskTitle || project.project?.content.title || activity.goal || activity.question || '资料学习'
+  const [titleRef, titleTruncated] = useOverflowingLabel<HTMLSpanElement>(title)
+  const [titleHover, setTitleHover] = useState(false)
+  const [titleFocus, setTitleFocus] = useState(false)
+  const [titleShift, setTitleShift] = useState(0)
+  const titleRevealed = titleHover || titleFocus
+  const titleScrolling = titleRevealed && titleTruncated && titleShift > 0
+  const titleScrollDuration = Math.min(2600, Math.max(600, titleShift * 15))
+  useEffect(() => {
+    const node = titleRef.current
+    if (!node) return
+    const measure = () => {
+      const overflow = node.scrollWidth - node.clientWidth
+      if (overflow <= 1) {
+        setTitleShift(0)
+        return
+      }
+      // 滑到末端时尽量停在词首，避免静态停在半个字母或半个汉字上。
+      let shift = overflow + 18
+      const textNode = node.firstElementChild?.firstChild
+      if (textNode?.nodeType === Node.TEXT_NODE && typeof Intl.Segmenter === 'function') {
+        try {
+          const segmenter = new Intl.Segmenter('zh', { granularity: 'word' })
+          const range = document.createRange()
+          for (const part of segmenter.segment(textNode.textContent || '')) {
+            if (!part.isWordLike || part.index === 0) continue
+            range.setStart(textNode, 0)
+            range.setEnd(textNode, part.index)
+            const width = range.getBoundingClientRect().width
+            const extra = width - overflow
+            if (extra >= 18 && extra <= 120) {
+              shift = width
+              break
+            }
+            if (width > overflow + 120) break
+          }
+        } catch { /* 分段不可用时保持末端对齐，不影响标题滑出。 */ }
+      }
+      setTitleShift(shift)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    if (node.firstElementChild) observer.observe(node.firstElementChild)
+    return () => observer.disconnect()
+  }, [titleRef, title, titleTruncated])
+
   const shelvedEntries = artifacts.entries.filter(entry => entry.artifact.shelved)
   const artifactShelf = shelvedEntries.length > 0 && <div className="teaching-artifact-shelf" role="region" aria-label="收纳的学习页面">
     {shelvedEntries.map(entry => <button key={entry.artifact.artifactId} type="button" className="ws-btn ghost"
@@ -451,6 +524,9 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     setDetailsOpen(true)
   }
   const toggleDetails = () => {
+    learnDetailsHint()
+    setDetailsHintNear(false)
+    setDetailsHintVisible(false)
     if (detailsOpen) setDetailsOpen(false)
     else openDetails()
   }
@@ -465,11 +541,24 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
           <Icon name="alt-arrow-left" size={16} />
         </button>
       </div>
-      <button ref={detailsToggle} type="button" className="ws-topbar-task ui-tab" data-open={detailsOpen ? 'true' : undefined}
-        title={title} aria-labelledby="activity-title" aria-expanded={detailsOpen} aria-controls="activity-details"
+      <button type="button" className="ws-topbar-task ui-tab" data-open={detailsOpen ? 'true' : undefined}
+        aria-labelledby="activity-title" aria-expanded={detailsOpen} aria-controls="activity-details"
+        onPointerEnter={event => { if (event.pointerType === 'mouse') setTitleHover(true) }}
+        onPointerLeave={() => setTitleHover(false)}
+        onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setTitleFocus(true) }}
+        onBlur={() => setTitleFocus(false)}
         onClick={toggleDetails}>
         <span className="ui-tab-icon" aria-hidden="true"><Icon name="clipboard-check" size={16} tone="neutral" variant="linear" /></span>
-        <span id="activity-title" role="heading" aria-level={1} className="ws-topbar-task-name">{title}</span>
+        <span ref={titleRef} className="ws-topbar-task-viewport" data-truncated={titleTruncated || undefined}
+          data-scrolling={titleScrolling || undefined}>
+          <span id="activity-title" role="heading" aria-level={1} className="ws-topbar-task-name"
+            style={titleScrolling ? { transform: `translateX(-${titleShift}px)`, transitionDuration: `${titleScrollDuration}ms` } : undefined}>
+            {title}
+          </span>
+        </span>
+        <span className="ws-topbar-task-hint" data-show={detailsHintVisible || undefined} aria-hidden="true">
+          点击上方标题，收起或展开面板
+        </span>
       </button>
       <div className="ws-head-tabs" ref={setTabsSlot} />
       <div className="ws-topbar-right">
@@ -497,25 +586,11 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     </header>
     {readOnly && <div role="status" className="product-workspace-notice">这是还原校验副本，作品与学习对话只读，不会启动 Agent 或实验；请由维护者完成接管后继续。</div>}
     <div className="ws-body">
-      <div className="product-task-details-shell" data-open={detailsOpen ? 'true' : 'false'}>
+      <div className="product-task-details-shell" data-open={detailsOpen ? 'true' : 'false'}
+        onPointerEnter={event => { if (event.pointerType === 'mouse' && !detailsHintLearned.current) setDetailsHintNear(true) }}
+        onPointerLeave={() => setDetailsHintNear(false)}>
         <aside id="activity-details" className="product-task-details" aria-label={detailsLabel}
-          data-collapsible={!courseWorkspace && detailsOpen ? 'true' : undefined}
           aria-hidden={detailsOpen ? undefined : true} inert={detailsOpen ? undefined : true}>
-          {!courseWorkspace && detailsOpen && (
-            <button
-              ref={detailsCollapse}
-              type="button"
-              className="product-task-details-collapse"
-              aria-label={`收起${detailsLabel}`}
-              data-tip={`收起${detailsLabel}`}
-              onClick={() => {
-                returnDetailsFocus.current = true
-                setDetailsOpen(false)
-              }}
-            >
-              <Icon name="panel-left-close" size={16} variant="linear" tone="neutral" />
-            </button>
-          )}
           <div className="product-task-details-body">
             {detailsContent}
           </div>
