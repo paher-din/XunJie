@@ -6,8 +6,8 @@ import {
   PrivacySettingsView, ProviderDialogView, ProviderIdentityFields, ProviderSettingsDialog, RadarChart,
   RadioCard, Row, Section, Seg, SettingsAgentLink, SettingsLayout, SettingsEmptyState, SettingsStatus, Slider, TextInput, Toggle,
   SettingsSelect, SettingsActionMenu, SkillListItem, SkillDocumentDialog, SkillImportFeedback, ModelIdInput, ModelProviderLogo, ModelChoiceCard,
-  ModelTestFeedback, ModelTestButton,
-  type AgentSettingsDisplay, type LegacyModelDialogsProps, type PortraitDisplay, type ProviderModel, type ProviderSettingsData,
+  ModelTestFeedback, ModelTestButton, OnDeviceModelSettings,
+  type AgentSettingsDisplay, type LegacyModelDialogsProps, type OnDeviceModelInstallState, type PortraitDisplay, type ProviderModel, type ProviderSettingsData,
 } from '@xunjie/ui/settings'
 import { Icon } from '@xunjie/ui/icons'
 import type { CatalogEntry } from '../types'
@@ -23,6 +23,70 @@ function Frame({ children }: { children: ReactNode }) {
   return <div className="student-settings" style={{ width: 'min(100%, 840px)', padding: 24 }}><p style={{ fontSize: 12, color: 'var(--muted)' }}>以下均为本地合成示例</p><div className="st-body-in">{children}</div></div>
 }
 function SectionDemo() { return <Frame><Section title="示例分区" desc="分区说明"><div className="st-panel">示例内容</div></Section></Frame> }
+function OnDeviceModelDemo() {
+  const [open, setOpen] = useState(false)
+  const [install, setInstall] = useState<OnDeviceModelInstallState>({ status: 'idle' })
+  const [location, setLocation] = useState('C:\\循阶')
+  const drives = ['C:\\', 'D:\\']
+  const free = (path: string) => path.startsWith('D:') ? '80.00 GB' : '32.00 GB'
+  return <Frame><OnDeviceModelSettings state={open ? { status: 'detected',
+    location, device: { cpu: 'Intel Core Ultra 9 285H', graphics: ['Intel Arc 140T'], memory: '32.0 GiB', freeMemory: '14.2 GiB', freeDisk: free(location), checkedAt: '09:42:08' },
+    recommendation: { model: 'Gemma 4 E2B-it', backend: 'CPU · 12 线程', download: '3.13 GB', space: '4.27 GB' },
+  } : { status: 'closed' }} install={install} onConfigure={() => setOpen(true)}
+    onBrowseFolder={async (path = location) => {
+      const root = path.slice(0, 3)
+      if (!drives.includes(root)) throw Error('Unavailable sample drive')
+      return { path, parent: path === root ? null : path.slice(0, Math.max(3, path.lastIndexOf('\\'))),
+        drives, folders: path === root ? ['循阶', '课程模型'] : [], exists: path === root || /\\(循阶|课程模型)$/.test(path),
+        more: false, free: free(path) }
+    }}
+    onChooseFolder={async path => { if (!drives.includes(path.slice(0, 3))) return false; setLocation(path); return true }}
+    onInstall={() => setInstall({ status: 'downloading', percent: 37, downloaded: '1.16 GB', total: '3.13 GB' })}
+    onPauseInstall={() => setInstall({ status: 'paused', percent: 37, downloaded: '1.16 GB', total: '3.13 GB' })}
+    onResumeInstall={() => setInstall({ status: 'downloading', percent: 37, downloaded: '1.16 GB', total: '3.13 GB' })}
+    onCancelInstall={() => setInstall({ status: 'idle' })} /></Frame>
+}
+function OnDeviceModelMultiGpuDemo() {
+  const [install, setInstall] = useState<OnDeviceModelInstallState>({ status: 'idle' })
+  return <Frame><OnDeviceModelSettings state={{ status: 'detected',
+    device: {
+      cpu: 'Intel(R) Core(TM) Ultra 9 275HX',
+      graphics: ['GameViewer Virtual Display Adapter', 'Parsec Virtual Display Adapter', 'Intel(R) Graphics', 'NVIDIA GeForce RTX 5070 Ti Laptop GPU'],
+      memory: '15.4 GiB',
+      freeMemory: '2.3 GiB',
+      freeDisk: '129.37 GB',
+      checkedAt: '20:25:43',
+    },
+    recommendation: { model: 'Qwen3.5-9B', backend: 'Vulkan · NVIDIA 独显', download: '5.72 GB', space: '6.90 GB' },
+  }} install={install} onConfigure={() => {}}
+    onInstall={() => setInstall({ status: 'downloading', percent: 0, downloaded: '0.00 GB', total: '5.72 GB', stage: '等待接入后端下载服务' })}
+    onPauseInstall={() => setInstall({ status: 'paused', percent: 0, downloaded: '0.00 GB', total: '5.72 GB' })}
+    onResumeInstall={() => setInstall({ status: 'downloading', percent: 0, downloaded: '0.00 GB', total: '5.72 GB', stage: '等待接入后端下载服务' })}
+    onCancelInstall={() => setInstall({ status: 'idle' })} /></Frame>
+}
+function OnDeviceModelInstallDemo({ status }: { status: 'downloading' | 'paused' | 'installed' }) {
+  const install: OnDeviceModelInstallState = status === 'downloading'
+    ? { status: 'downloading', percent: 37, downloaded: '2.12 GB', total: '5.72 GB' }
+    : status === 'paused'
+      ? { status: 'paused', percent: 37, downloaded: '2.12 GB', total: '5.72 GB' }
+      : { status: 'installed', detail: 'Vulkan · NVIDIA 独显' }
+  return <Frame><OnDeviceModelSettings state={{ status: 'detected',
+    device: { cpu: 'Intel(R) Core(TM) Ultra 9 275HX', graphics: ['NVIDIA GeForce RTX 5070 Ti Laptop GPU'], memory: '15.4 GiB', freeMemory: '2.3 GiB', freeDisk: '129.37 GB', checkedAt: '20:25:43' },
+    recommendation: { model: 'Qwen3.5-9B', backend: 'Vulkan · NVIDIA 独显', download: '5.72 GB', space: '6.90 GB' },
+  }} install={install} onConfigure={() => {}} onInstall={() => {}} onPauseInstall={() => {}} onResumeInstall={() => {}} onCancelInstall={() => {}} /></Frame>
+}
+function OnDeviceModelShortfallDemo() {
+  return <Frame><OnDeviceModelSettings state={{ status: 'detected',
+    device: { cpu: 'Intel(R) Core(TM) Ultra 9 275HX', graphics: ['NVIDIA GeForce RTX 5070 Ti Laptop GPU'], memory: '15.4 GiB', freeMemory: '2.3 GiB', freeDisk: '2.00 GB' },
+    recommendation: { model: 'Qwen3.5-9B', backend: 'Vulkan · NVIDIA 独显', download: '5.72 GB', space: '6.90 GB', shortfall: '4.90 GB' },
+  }} onConfigure={() => {}} onInstall={() => {}} /></Frame>
+}
+function OnDeviceModelEmptyRecommendationDemo() {
+  return <Frame><OnDeviceModelSettings state={{ status: 'detected',
+    device: { cpu: 'Intel(R) Core(TM) i5-1240P', graphics: [], memory: '16.0 GiB', freeMemory: '6.4 GiB', freeDisk: '48.00 GB' },
+    recommendation: null,
+  }} onConfigure={() => {}} /></Frame>
+}
 function RowDemo() { return <Frame><div className="st-panel"><Row label="示例设置" hint="说明文字"><span>当前值</span></Row><Row label="纵向布局" stack><TextInput aria-label="纵向字段" defaultValue="示例" /></Row></div></Frame> }
 function ToggleDemo() { const [value, setValue] = useState(true); return <Frame><Toggle checked={value} onChange={setValue} label="示例开关" /></Frame> }
 function SkillListDemo() {
@@ -299,6 +363,20 @@ function LegacyModelPopulated() { return <LegacyModelDemo /> }
 function LegacyModelEmpty() { return <LegacyModelDemo empty /> }
 
 export const settingsEntries: CatalogEntry[] = [
+  { id: 'on-device-model-settings', name: 'OnDeviceModelSettings', description: '本机模型配置入口、设备检测、单项推荐与一键安装进度。', importPath: settings,
+    source: 'packages/ui/src/settings/OnDeviceModelSettings.tsx', exampleSource, props: ['state', 'install?', 'onConfigure()', 'onInstall?()', 'onBrowseFolder?()', 'onChooseFolder?()', 'onPauseInstall?()', 'onResumeInstall?()', 'onCancelInstall?()', 'showHeading?'],
+    dependencies: ['Section、SettingsStatus、Button、SelectField、ProgressBar'], states: [
+      { id: 'configuration', name: '展开配置与选择下载位置', component: OnDeviceModelDemo, height: 720 },
+      { id: 'detected-multi-gpu', name: '多显示适配器与推荐', component: OnDeviceModelMultiGpuDemo, height: 540 },
+      { id: 'downloading', name: '下载中', component: () => <OnDeviceModelInstallDemo status="downloading" />, height: 520 },
+      { id: 'paused', name: '已暂停下载', component: () => <OnDeviceModelInstallDemo status="paused" />, height: 520 },
+      { id: 'installed', name: '已安装到本地', component: () => <OnDeviceModelInstallDemo status="installed" />, height: 500 },
+      { id: 'shortfall', name: '空间不足', component: OnDeviceModelShortfallDemo, height: 540 },
+      { id: 'empty-recommendation', name: '暂无匹配推荐', component: OnDeviceModelEmptyRecommendationDemo, height: 420 },
+      { id: 'unsupported', name: '暂不支持的设备（Mac 等）', component: () => <Frame><OnDeviceModelSettings state={{ status: 'unsupported', message: 'Mac 端暂不支持配置本机模型，目前仅支持 Windows x64 电脑。请切换至「云端模型」管理云端连接。' }} onConfigure={() => {}} /></Frame> },
+      { id: 'loading', name: '检测中', component: () => <Frame><OnDeviceModelSettings state={{ status: 'loading' }} onConfigure={() => {}} /></Frame> },
+      { id: 'error', name: '检测失败', component: () => <Frame><OnDeviceModelSettings state={{ status: 'error' }} onConfigure={() => {}} /></Frame> },
+    ] },
   { id: 'model-test-button', name: 'ModelTestButton', description: '带语义图标的连接／模型测试，原按钮可直接停止测试。', importPath: settings,
     source: 'packages/ui/src/settings/ModelTestButton.tsx', exampleSource, props: ['kind: connection | model', 'running?, restart?, disabled?, compact?, iconOnly?, onTest, onStop?'],
     dependencies: ['循阶 Button、Base UI Tooltip 和 Solar Linear 图标；本地状态示例'], states: [

@@ -19,6 +19,7 @@ export interface RuntimeResources {
   windowsSessionHelper?: string;
   windowsSessionHelperSha256?: string;
   webRoot: string;
+  localModelCatalog?: string;
 }
 export type DatabaseConfiguration = { mode: 'managed' } | { mode: 'none' } | {
   mode: 'external'; host: string; port: number; database: string; user: string; credentialRef: string;

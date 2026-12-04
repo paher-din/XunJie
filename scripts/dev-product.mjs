@@ -1,5 +1,5 @@
 import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
-import { rmSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -7,6 +7,8 @@ import { ensureBuild } from './build.mjs';
 import { createProductDevFrontend } from './product-dev-frontend.mjs';
 
 const repository = dirname(dirname(fileURLToPath(import.meta.url)));
+const modelCatalog = join(repository, '.local-models/distribution/catalog.json');
+if (!process.env.XJ_ON_DEVICE_MODEL_CATALOG && existsSync(modelCatalog)) process.env.XJ_ON_DEVICE_MODEL_CATALOG = modelCatalog;
 const args = process.argv.slice(2);
 if (args.includes('--help')) {
   console.log('Usage: node scripts/dev-product.mjs [--root <existing product environment>]');

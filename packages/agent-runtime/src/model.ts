@@ -1,19 +1,20 @@
 import { StorageError } from '@xunjie/storage';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import { modelAllowsImages, modelLearningInputSchema, modelSegmentInputSchema, settleModelToolsSchema, MODEL_MESSAGE_IMAGE_LIMIT,
-  type ModelAttempt, type ModelToolResult } from '@xunjie/contracts/model-connections';
+  type ModelAttempt, type ModelSessionAuthority, type ModelToolResult } from '@xunjie/contracts/model-connections';
 import type { LearningModelPort } from '@xunjie/model-gateway/service';
 import type { AgentStore } from './store.js';
 import type { GenerateInput, GeneratedResponse, ModelPort, Json } from './ports.js';
 import { portableHistory, toolFeedback } from './history.js';
-import { AgentError, ContextCapacityError, ContextPressureError } from './errors.js';
+import { AgentError, ContextCapacityError, ContextPressureError, ModelAdmissionError } from './errors.js';
 import { measureAttemptCapacity } from './capacity.js';
 import { resolveMessageImages } from './message-images.js';
 
-const delay = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
-  const timer = setTimeout(resolve, ms);
-  signal.addEventListener('abort', () => { clearTimeout(timer); reject(new AgentError('cancelled')); }, { once: true });
-});
+async function delay(ms: number, signal: AbortSignal) {
+  try { await sleep(ms, undefined, { signal }); }
+  catch (error) { if (signal.aborted) throw new AgentError('cancelled'); throw error; }
+}
 /** Stop waiting on an in-flight Gateway RPC as soon as the Turn signal aborts. */
 export function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) { void promise.catch(() => {}); return Promise.reject(new AgentError('cancelled')); }
@@ -23,6 +24,36 @@ export function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<
   return Promise.race([promise, aborted]).finally(() => signal.removeEventListener('abort', onAbort));
 }
 export interface ModelAdapterOptions { maxAttempts?: number | undefined; retryBackoffMs?: readonly number[] | undefined; pollMs?: number | undefined; }
+const capacityWaits = new Set(['learning-session-concurrency', 'learning-principal-concurrency', 'learning-fee-source-concurrency',
+  'learning-physical-capacity', 'learning-fair-queue']);
+
+/** The same queued attempt owns its place and permit until dispatch or cancellation. */
+export async function dispatchWhenAvailable(gateway: LearningModelPort, identity: GenerateInput['identity'], attemptId: string,
+  authority: ModelSessionAuthority, signal: AbortSignal, deadline: number, verify: () => Promise<void> | void) {
+  let waitMs = 250;
+  for (;;) {
+    if (signal.aborted) throw new AgentError('cancelled');
+    try {
+      await verify();
+      if (signal.aborted) throw new AgentError('cancelled');
+      if (Date.now() >= deadline) throw new ModelAdmissionError('learning-admission-timeout');
+    } catch (error) {
+      if (!(error instanceof AgentError && error.code === 'cancelled')) await gateway.checks.cancel(identity, attemptId);
+      throw error;
+    }
+    const fact = await raceAbort(gateway.checks.dispatch(identity, attemptId, authority), signal);
+    if (fact.state !== 'accepted') return fact;
+    if (!capacityWaits.has(fact.reason)) {
+      if (fact.reason === 'learning-fee-budget' || fact.reason === 'learning-request-exceeds-budget') {
+        await gateway.checks.cancel(identity, attemptId);
+        throw new ModelAdmissionError(fact.reason);
+      }
+      return fact;
+    }
+    await delay(Math.max(0, Math.min(waitMs, deadline - Date.now())), signal);
+    waitMs = Math.min(1000, waitMs * 2);
+  }
+}
 const retryable = (code: string) => ['unavailable', 'rate-limited', 'timeout', 'model-transport', 'dispatch-unconfirmed', 'upstream-http'].includes(code);
 
 /** A host serving one identity passes one port; a host serving many resolves per session (dependencies). */
@@ -206,8 +237,8 @@ export function createModelAdapter(source: ModelGatewaySource, store: AgentStore
           // Recheck after the durable source binding and immediately before the
           // irreversible gateway dispatch. The earlier check covers assembly,
           // while this check closes the intervening persistence window.
-          await input.verifyContext?.({ rebuilt });
-          fact = await raceAbort(gateway.checks.dispatch(input.identity, attemptId, { formatVersion: 1, permit }), input.signal);
+          fact = await dispatchWhenAvailable(gateway, input.identity, attemptId, { formatVersion: 1, permit }, input.signal,
+            Math.min(Date.parse(input.budget.deadline), Date.now() + timeoutMs), () => input.verifyContext?.({ rebuilt }));
         }
         const deadline = Math.min(Date.parse(input.budget.deadline), Date.now() + timeoutMs);
         let progressRevision = 0;
@@ -226,6 +257,11 @@ export function createModelAdapter(source: ModelGatewaySource, store: AgentStore
         }
       } catch (error) {
         if (error instanceof AgentError && (error.code === 'context-capacity-preflight' || error.code === 'context-pressure')) throw error;
+        if (error instanceof ModelAdmissionError) {
+          await store.finishAttempt(input.stepId, attemptId, { state: 'failed',
+            usage: { state: 'final', inputTokens: 0, outputTokens: 0 }, responseRef: null, error: error.code });
+          throw error;
+        }
         if (error instanceof AgentError && error.code === 'context-changed') {
           await gateway.checks.cancel(input.identity, attemptId);
           await store.finishAttempt(input.stepId, attemptId, { state: 'failed',

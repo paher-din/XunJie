@@ -41,7 +41,8 @@ export function useModelSelection(identity: SpaceIdentity | undefined, spaceKey:
   useEffect(() => {
     if (!enabled) return
     void reload(); const focus = () => void reload(); window.addEventListener('focus', focus)
-    return () => { ++epoch.current; window.removeEventListener('focus', focus) }
+    window.addEventListener('xj:model-selection-changed', focus)
+    return () => { ++epoch.current; window.removeEventListener('focus', focus); window.removeEventListener('xj:model-selection-changed', focus) }
   }, [reload, enabled])
   async function act<T>(operation: () => Promise<T>): Promise<T | undefined> {
     if (!scope || current.current !== scope || state.scope !== scope || state.busy || state.stale || !state.selection) return

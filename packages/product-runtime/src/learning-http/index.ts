@@ -23,7 +23,9 @@ import { parseSchoolDeviceSetupInput } from '../school-device-setup.js';
 import type { RuntimeEnvironment } from '@xunjie/contracts/product-runtime';
 import type { LearningTarget, SpaceIdentity } from '@xunjie/contracts/spaces';
 import { spaceIdentitySchema } from '@xunjie/contracts/spaces';
-import { modelSelectionSchema } from '@xunjie/contracts/model-connections';
+import { modelSelectionSchema, type OnDeviceModelProbe } from '@xunjie/contracts/model-connections';
+import type { OnDeviceInference } from '../on-device-inference.js';
+import type { OnDeviceInstall } from '../on-device-install.js';
 import { courseCatalogSchema } from '@xunjie/contracts/courses';
 import { schoolAcquisitionInputSchema, schoolSubmissionInputSchema } from '@xunjie/contracts/school-deliveries';
 import { teachingSkillImportSchema, teachingSkillSelectSchema, teachingSkillDisableSchema, teachingSkillTransportBytes,
@@ -102,6 +104,9 @@ export function createLearningEntry(options: {
   courses?: ReturnType<typeof createCourses>;
   nativeChannel?: ReturnType<typeof createNativeChannel>;
   models?: Awaited<ReturnType<typeof createModelGateway>>;
+  probeOnDeviceModel?: () => Promise<OnDeviceModelProbe>;
+  onDeviceInference?: OnDeviceInference;
+  onDeviceInstall?: OnDeviceInstall;
   teacherCourseQuery?(identity: SpaceIdentity, courseId: string, query: string | undefined, offset: number, limit: number): Promise<readonly TeacherTaskSummary[]>;
   teacherDesign?(identity: SpaceIdentity, courseId: string, command: unknown): Promise<unknown>;
   teacherLibrary?(identity: SpaceIdentity, courseId: string, command: unknown): Promise<unknown>;
@@ -290,6 +295,26 @@ export function createLearningEntry(options: {
           if (teacherIdentity.kind !== 'school' || !spaces || !await spaces.hasMemberPermission(teacherIdentity, 'course.manage'))
             throw new StorageError('forbidden');
         }
+      }
+      if (route.startsWith('models/on-device/')) {
+        if (environment.profile !== 'local') throw new StorageError('missing');
+        if (readOnly || remote !== 'personal' || request.headers['x-xj-namespace'] !== environment.clientNamespace) throw new StorageError('forbidden');
+        const identity = await current(request);
+        if (request.headers['x-xj-expected-subject'] !== [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
+        const operation = route.slice('models/on-device/'.length);
+        if (method === 'GET' && operation === 'probe' && options.probeOnDeviceModel) result = await options.probeOnDeviceModel();
+        else if (method === 'POST' && operation === 'folders' && options.onDeviceInstall)
+          result = await options.onDeviceInstall.browse(identity, await readLearningBody(request, 8192));
+        else if (operation === 'install' && options.onDeviceInstall && method === 'GET') result = await options.onDeviceInstall.snapshot(identity);
+        else if (operation === 'install' && options.onDeviceInstall && method === 'POST')
+          result = await options.onDeviceInstall.command(identity, await readLearningBody(request, 8192));
+        else if (method === 'GET' && operation === 'status' && (options.onDeviceInference || options.onDeviceInstall))
+          result = await (options.onDeviceInference ?? options.onDeviceInstall!.inference(identity)).status();
+        else if (method === 'POST' && (operation === 'decide' || operation === 'embed') && (options.onDeviceInference || options.onDeviceInstall))
+          result = await (options.onDeviceInference ?? options.onDeviceInstall!.inference(identity))[operation](await readLearningBody(request, 65536));
+        else throw new StorageError('missing');
+        sendLearning(response, 200, result);
+        return true;
       }
       if (/^plugins(?:\/(?:preview|install|enable))?$/.test(route)) {
         const plugins = options.plugins;

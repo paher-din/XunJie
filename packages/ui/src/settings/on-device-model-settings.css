@@ -1,0 +1,602 @@
+.st-on-device {
+  container-type: inline-size;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: clip;
+  background: var(--paper);
+}
+
+.st-on-device:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.st-on-device h3 {
+  font-family: var(--font-sans);
+}
+
+.st-on-device-body {
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+}
+
+.st-on-device-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 14px;
+}
+
+.st-on-device-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+
+.st-on-device-icon.is-error {
+  background: var(--status-overdue-bg);
+  color: var(--status-overdue-fg);
+}
+
+.st-on-device-icon.is-unsupported {
+  background: var(--sunken);
+  color: var(--muted);
+}
+
+.st-on-device-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.st-on-device-copy h3 {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.st-on-device-copy p {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  margin: 2px 0 0;
+}
+
+.st-on-device-loading-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.st-on-device-loading-title::before {
+  content: '';
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--accent-deep);
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: st-on-device-spin 800ms linear infinite;
+}
+
+@keyframes st-on-device-spin {
+  to { transform: rotate(360deg); }
+}
+
+.st-on-device-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.st-on-device button.st-on-device-primary,
+.st-on-device button.st-on-device-install-btn,
+.st-on-device button.st-on-device-redetect {
+  flex: none;
+  height: 32px;
+  min-height: 32px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+  transition:
+    background-color 150ms var(--ease-s),
+    border-color 150ms var(--ease-s),
+    color 150ms var(--ease-s);
+}
+
+.st-on-device button.st-on-device-primary {
+  padding: 0 16px;
+}
+
+.st-on-device button.st-on-device-install-btn {
+  padding: 0 14px;
+  gap: 6px;
+}
+
+.st-on-device button.st-on-device-primary:hover:not(:disabled),
+.st-on-device button.st-on-device-install-btn:hover:not(:disabled) {
+  filter: none;
+  background: var(--primary-hover);
+}
+
+.st-on-device button.st-on-device-install-btn:disabled,
+.st-on-device button.st-on-device-redetect:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  filter: none;
+}
+
+.st-on-device button.st-on-device-redetect {
+  padding: 0 12px;
+  gap: 6px;
+}
+
+.st-on-device button.st-on-device-redetect:hover:not(:disabled) {
+  filter: none;
+  background: var(--hover-bg);
+  color: var(--ink);
+}
+
+.st-on-device button.st-on-device-redetect:active:not(:disabled) {
+  background: var(--chip-active);
+  color: var(--ink);
+}
+
+.st-on-device-model-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.st-on-device-model-name h3 {
+  color: var(--ink);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.4px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.st-on-device-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.st-on-device-badge.is-installed {
+  background: var(--status-done-bg);
+  color: var(--status-done-fg);
+}
+
+.st-on-device-body .st-status {
+  border-radius: 8px;
+}
+
+.st-model-location { display: grid; gap: 12px; }
+.st-model-location-row, .st-model-folder-navigation, .st-model-folder-footer {
+  display: flex; align-items: center; gap: 8px;
+}
+.st-model-location-row { justify-content: space-between; gap: 16px; }
+.st-model-location-row > div, .st-model-folder-navigation input { min-width: 0; }
+.st-model-location-row span, .st-model-folder-picker label { color: var(--muted); font-size: 13px; }
+.st-model-location-row p { margin: 3px 0 0; color: var(--ink); font-size: 13px; overflow-wrap: anywhere; }
+.st-model-location-row button, .st-model-folder-picker button { flex-shrink: 0; }
+.st-model-folder-picker {
+  display: grid; gap: 8px; padding: 12px;
+  background: var(--sunken); border: 1px solid var(--line); border-radius: 8px;
+}
+.st-model-folder-navigation .ui-select-trigger { width: 72px; flex: none; }
+.st-model-folder-navigation input {
+  flex: 1; height: 34px; padding: 0 8px; background: var(--paper); color: var(--ink);
+  border: 1px solid var(--line-strong); border-radius: 6px; font: inherit; font-size: 13px;
+}
+.st-model-folder-list {
+  max-height: 152px; overflow: auto; display: grid; align-content: start;
+  background: var(--paper); border: 1px solid var(--line); border-radius: 6px;
+}
+.st-model-folder-list button {
+  display: flex; align-items: center; gap: 8px; text-align: start; background: transparent;
+  border: 0; padding: 6px 10px; color: var(--ink); font: inherit; font-size: 13px; overflow-wrap: anywhere;
+}
+.st-model-folder-list button:hover { background: var(--hover-bg); }
+.st-model-folder-list small { padding: 8px 10px; color: var(--muted); }
+.st-model-folder-footer { justify-content: flex-end; flex-wrap: wrap; }
+.st-model-folder-footer span { margin-inline-end: auto; color: var(--muted); font-size: 12px; }
+.st-model-folder-picker p[role="alert"] { margin: 0; color: var(--danger-deep); font-size: 13px; }
+
+.st-on-device-metrics {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.9fr) minmax(0, 1.35fr);
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--sunken);
+  overflow: hidden;
+}
+
+.st-on-device-metrics > div {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+  padding: 12px 16px;
+}
+
+.st-on-device-metrics > div + div {
+  border-left: 1px solid var(--line);
+}
+
+.st-on-device-metrics dt {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.st-on-device-metrics dd {
+  margin: 2px 0 0;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.st-on-device-metrics dd.st-on-device-space-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 0;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.st-on-device-metrics dd.st-on-device-space-meta.is-short {
+  color: var(--danger-deep);
+  font-weight: 500;
+}
+
+.st-on-device-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--dot-ok);
+}
+
+.st-on-device-install {
+  display: grid;
+  gap: 8px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--sunken);
+}
+
+.st-on-device-install-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.st-on-device-install-stage {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.st-on-device-install-meta {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.st-on-device-install .progress {
+  margin: 0;
+  height: 6px;
+}
+
+.st-on-device-install-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.st-on-device button.st-on-device-install-action {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.st-on-device button.st-on-device-install-action:hover:not(:disabled) {
+  filter: none;
+}
+
+.st-on-device button.st-on-device-install-action.outline:hover:not(:disabled) {
+  background: var(--hover-bg);
+  color: var(--ink);
+}
+
+.st-on-device button.st-on-device-install-action.primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+.st-on-device button.st-on-device-install-cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  transition:
+    background-color 150ms var(--ease-s),
+    color 150ms var(--ease-s);
+}
+
+.st-on-device button.st-on-device-install-cancel:hover:not(:disabled) {
+  filter: none;
+  background: var(--hover-bg);
+  color: var(--ink);
+}
+
+.st-on-device button.st-on-device-install-cancel:active:not(:disabled) {
+  background: var(--chip-active);
+  color: var(--ink);
+}
+
+.st-on-device-installed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.st-on-device-installed > .ui-icon {
+  flex: none;
+  color: var(--dot-ok);
+}
+
+.st-on-device details.st-on-device-details {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  color: var(--ink);
+}
+
+.st-on-device details.st-on-device-details > summary.st-on-device-details-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  min-height: 32px;
+  margin: 0 -8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  cursor: pointer;
+  list-style: none;
+  transition:
+    background-color 150ms var(--ease-s),
+    color 150ms var(--ease-s);
+}
+
+.st-on-device details.st-on-device-details > summary.st-on-device-details-summary::-webkit-details-marker {
+  display: none;
+}
+
+.st-on-device details.st-on-device-details > summary.st-on-device-details-summary:hover {
+  background: var(--hover-bg);
+  color: var(--ink);
+}
+
+.st-on-device details.st-on-device-details > summary.st-on-device-details-summary:active {
+  background: var(--chip-active);
+  color: var(--ink);
+}
+
+.st-on-device details.st-on-device-details > summary.st-on-device-details-summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.st-on-device details.st-on-device-details[open] > summary.st-on-device-details-summary {
+  margin-bottom: 0;
+}
+
+.st-on-device-details-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: inherit;
+}
+
+.st-on-device-details-label > .ui-icon {
+  flex: none;
+  color: var(--muted);
+  transition: transform 150ms var(--ease-s);
+}
+
+.st-on-device details.st-on-device-details[open] .st-on-device-details-label > .ui-icon {
+  transform: rotate(90deg);
+}
+
+.st-on-device-details-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.st-on-device-sep {
+  color: var(--faint);
+}
+
+.st-on-device-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.9fr);
+  gap: 14px 20px;
+  margin: 0;
+  padding: 12px 0 2px;
+}
+
+.st-on-device .st-on-device-facts dt {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.st-on-device .st-on-device-facts dd {
+  margin: 4px 0 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.st-on-device-empty-fact {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.st-on-device-graphics {
+  grid-column: 1 / -1;
+}
+
+.st-on-device-graphics ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+.st-on-device-graphics li {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--sunken);
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 520px) {
+  .st-on-device-body {
+    padding: 16px;
+  }
+
+  .st-on-device-head {
+    flex-wrap: wrap;
+  }
+
+  .st-on-device-copy {
+    flex-basis: calc(100% - 56px);
+  }
+
+  .st-on-device-actions {
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    padding-inline-start: 54px;
+  }
+
+  .st-on-device-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .st-on-device-metrics > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .st-on-device-metrics > div + div {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .st-on-device-metrics > :nth-child(3) {
+    border-left: 1px solid var(--line);
+  }
+
+  .st-on-device-facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .st-on-device-details-meta {
+    flex-basis: 100%;
+    padding-inline-start: 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .st-on-device-loading-title::before {
+    animation: none;
+  }
+
+  .st-on-device button.st-on-device-primary,
+  .st-on-device button.st-on-device-install-btn,
+  .st-on-device button.st-on-device-redetect,
+  .st-on-device button.st-on-device-install-action,
+  .st-on-device button.st-on-device-install-cancel,
+  .st-on-device details.st-on-device-details > summary.st-on-device-details-summary,
+  .st-on-device-details-label > .ui-icon {
+    transition: none;
+  }
+}

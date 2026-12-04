@@ -314,7 +314,7 @@ export function createModelSelections(storage: OwnedStorage, owner: {
     const result = await resolve(identity, saved?.source);
     if (!result) throw new StorageError('unavailable'); return result;
   }
-  async function pin(identity: SpaceIdentity, pinId: string, expectedVersion: number) {
+  async function pin(identity: SpaceIdentity, pinId: string, expectedVersion: number, turnSource?: Source) {
     owner.assertWritable(); await owner.authorize(identity);
     const scope = modelScopeOf(identity);
     const { rows: [prior] } = await storage.read('SELECT * FROM model_selection_pins WHERE id=$1 AND scope=$2', [pinId, scope]);
@@ -325,7 +325,8 @@ export function createModelSelections(storage: OwnedStorage, owner: {
     const selected = await current(identity);
     if ((selected?.version ?? 0) !== expectedVersion) throw new StorageError('conflict');
     if (selected?.device) throw new StorageError('unavailable');
-    const source = selected?.source ?? { kind: 'school' as const, connectionId: (await snapshot(identity, expectedVersion)).choice.connection.connectionId };
+    // A trusted local scenario may route this Turn without writing the subject's saved selection.
+    const source = turnSource ?? selected?.source ?? { kind: 'school' as const, connectionId: (await snapshot(identity, expectedVersion)).choice.connection.connectionId };
     return pinSource(identity, pinId, expectedVersion, source);
   }
   /** The authenticated paired adapter supplies a fixed Root source, never the device's current pointer. */

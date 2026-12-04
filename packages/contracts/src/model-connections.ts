@@ -20,6 +20,54 @@ const reasoningLevelsSchema = z.array(z.enum(['none', 'enabled', 'minimal', 'low
 
 /** Model owner wire. SDK objects, credentials, signatures and encrypted reasoning stay private. */
 export const modelProtocolSchema = z.enum(['chat-completions', 'responses', 'messages']);
+export const onDeviceModelIdSchema = z.enum(['wepocketmodel-2b', 'wepocketmodel-4b']);
+export const onDeviceModelStatusSchema = z.object({
+  modelId: onDeviceModelIdSchema, ready: z.boolean(), backend: z.enum(['cuda', 'gguf']),
+  contextWindow: z.number().int().positive(), maxInputTokens: z.number().int().positive(),
+  maxOutputTokens: z.number().int().positive(), loadMs: z.number().nonnegative().nullable(),
+});
+export const onDeviceModelProbeSchema = z.discriminatedUnion('status', [
+  z.object({
+    status: z.literal('unsupported'),
+    platform: z.enum(['darwin', 'linux', 'win32', 'other']).optional(),
+  }).strict(),
+  z.object({
+    status: z.literal('detected'),
+    cpu: z.string().min(1).max(200),
+    graphics: z.array(z.string().min(1).max(200)).max(16),
+    memoryBytes: z.number().int().positive(),
+    freeMemoryBytes: z.number().int().nonnegative(),
+    freeDiskBytes: z.number().int().nonnegative(),
+    recommendation: z.object({ model: z.string().min(1), backend: z.string().min(1), reason: z.string().min(1),
+      downloadBytes: z.number().int().positive(), requiredDiskBytes: z.number().int().positive() }).strict().nullable(),
+  }).strict(),
+]);
+export type OnDeviceModelProbe = z.infer<typeof onDeviceModelProbeSchema>;
+const modelFolderPath = z.string().min(1).max(1024);
+export const onDeviceLocationSchema = z.object({ path: modelFolderPath, freeBytes: z.number().int().nonnegative().nullable() }).strict();
+export const onDeviceFolderRequestSchema = z.object({ path: modelFolderPath.optional() }).strict();
+export const onDeviceFoldersSchema = z.object({
+  path: modelFolderPath, parent: modelFolderPath.nullable(), drives: z.array(modelFolderPath),
+  folders: z.array(z.string()), more: z.boolean(), exists: z.boolean(), freeBytes: z.number().int().nonnegative(),
+}).strict();
+export const onDeviceInstallStateSchema = z.object({
+  phase: z.enum(['idle', 'downloading', 'paused', 'verifying', 'starting', 'ready', 'failed']),
+  downloadedBytes: z.number().int().nonnegative(), totalBytes: z.number().int().nonnegative(),
+  error: z.string().optional(), selected: z.boolean().optional(), location: onDeviceLocationSchema.optional(),
+}).strict();
+export type OnDeviceInstallState = z.infer<typeof onDeviceInstallStateSchema>;
+export const onDeviceInstallCommandSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('location'), path: modelFolderPath }).strict(),
+  z.object({ action: z.literal('start'), path: modelFolderPath.optional() }).strict(),
+  z.object({ action: z.enum(['pause', 'resume', 'cancel', 'select']) }).strict(),
+]);
+export const onDeviceModelPackSchema = z.object({
+  backend: z.enum(['cuda', 'gguf']), sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  bytes: z.number().int().positive(), unpackedBytes: z.number().int().positive(),
+  url: z.url({ protocol: /^https$/ }).optional(),
+}).strict();
+export const onDeviceModelCatalogSchema = z.object({ version: z.literal(1), profiles: z.array(onDeviceModelPackSchema).min(1).max(2)
+  .refine(items => new Set(items.map(item => item.backend)).size === items.length) }).strict();
 const modelBaseUrlSchema = z.url().max(2000).regex(/^(?:https:\/\/[^\/?#@]+|http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?)(?:\/[^?#]*)?$/);
 /** Deterministic input errors only; reachability and provider support require a connection check. */
 export function modelBaseUrlError(baseUrl: string, protocol: z.infer<typeof modelProtocolSchema>): string | undefined {
@@ -79,6 +127,13 @@ export const modelConnectionSchema = modelConfigurationSchema.safeExtend({ versi
     toolImageStrategy: z.enum(['paired-text-adjacent-user-image', 'native-function-output-image', 'native-tool-result-image', 'not-applicable']), limitations: z.array(z.string()) }).strict().optional() });
 export type ModelConfiguration = z.infer<typeof modelConfigurationSchema>;
 export type ModelConnection = z.infer<typeof modelConnectionSchema>;
+/** The bundled model bridge has a reserved loopback route and two supported model IDs. */
+export function isOnDeviceChatConnection(connection: ModelConfiguration) {
+  return connection.protocol === 'chat-completions' && connection.dialect === 'standard'
+    && connection.parameterMode === 'plain' && connection.reasoningEffort === undefined
+    && /^http:\/\/127\.0\.0\.1:\d+\/v1\/xunjie\/?$/.test(connection.baseUrl)
+    && connection.path === '/chat/completions' && onDeviceModelIdSchema.safeParse(connection.modelId).success;
+}
 export function modelAllowsImages(connection: Pick<ModelConnection, 'imageInput' | 'capabilities'>): boolean {
   return connection.imageInput ?? connection.capabilities.images === 'verified';
 }
@@ -150,6 +205,8 @@ export const modelSelectionSourceSchema = z.discriminatedUnion('kind', [
     .refine(value => !!value.owner || !!value.grantId, 'Personal source requires an owner'),
 ]);
 export const selectModelSchema = z.object({ requestId: z.uuid(), expectedVersion: z.number().int().nonnegative(), source: modelSelectionSourceSchema }).strict();
+export type ModelSelection = z.infer<typeof modelSelectionSchema>;
+export type ModelSelectionSource = z.infer<typeof modelSelectionSourceSchema>;
 export const modelGrantInputSchema = z.object({ requestId: z.uuid(), grantId: z.uuid(), connectionId: z.uuid(), owner: z.enum(['self', 'device']) }).strict();
 export const modelGrantSchema = z.object({ grantId: z.uuid(), connectionId: z.uuid(), owner: spaceIdentitySchema,
   recipient: spaceIdentitySchema, version: z.number().int().positive(), active: z.boolean() }).strict();
