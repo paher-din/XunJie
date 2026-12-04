@@ -57,9 +57,9 @@ export async function validateDesktopProduct(product, platform) {
     throw new Error('Expected a full desktop product distribution for the selected platform.');
   }
   const names = (await readdir(product)).sort();
-  const expected = ['app', 'distribution.json', 'package.json', 'resources', 'resources.json', 'web'];
+  const expected = ['app', 'dist-home', 'distribution.json', 'package.json', 'resources', 'resources.json', 'web'];
   if (JSON.stringify(names) !== JSON.stringify(expected)) throw new Error('Unexpected desktop payload entry or browser launcher.');
-  for (const required of ['app/cli.js', 'web/index.html', 'resources.json', 'package.json']) {
+  for (const required of ['app/cli.js', 'dist-home/personal-home.cjs', 'web/index.html', 'resources.json', 'package.json']) {
     if (!manifest.entryHashes[required]?.sha256) throw new Error(`Missing payload hash: ${required}`);
   }
   const entries = Object.entries(manifest.entryHashes);
