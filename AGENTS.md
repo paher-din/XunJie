@@ -11,7 +11,7 @@
 ## 执行与协作
 - 开始前检查 Git 状态、相关差异和目录规范
 - 保留无关改动，不覆盖、回退、暂存或提交他人的工作
-- 涉及开发环境启动、本地/云端切换、成员接入、数据基线或复现交接时，先读 [xunjie-development](skills/xunjie-development/SKILL.md)，据当前工具状态选择操作
+- 涉及开发环境启动、数据基线或复现交接时，先读 [xunjie-development](skills/xunjie-development/SKILL.md)，据当前工具状态选择操作
   
 ## UI
 - **UI 设计必须遵循根目录 [DESIGN.md](DESIGN.md)。** 修改页面、组件、布局、配色、字体、间距或动效前，读取其中相关规范并复用现有设计 token。

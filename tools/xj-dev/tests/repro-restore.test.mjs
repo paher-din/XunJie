@@ -148,17 +148,13 @@ test('a real captured scene restores from a cold checkout only after explicit de
   assert.deepEqual(readFileSync(join(receiver, 'README.md')), original);
 });
 
-for (const mode of ['cloud', 'cloud-api']) test(`public missing-dependency recovery prepares local from selected ${mode} and preserves its scene`, { timeout: 90000 }, async t => {
-  const receiver = join(root, `cold-${mode}`), target = join(root, `recovered-${mode}`), home = join(root, `home-${mode}`);
+test('public missing-dependency recovery prepares the local environment and preserves its scene', { timeout: 90000 }, async t => {
+  const receiver = join(root, 'cold-local'), target = join(root, 'recovered-local'), home = join(root, 'home-local');
   coldCheckout(receiver, true);
-  const local = environmentPaths(home, environmentId(receiver)), remote = environmentPaths(home, environmentId(receiver, mode));
-  mkdirSync(local.root, { recursive: true }); mkdirSync(remote.data, { recursive: true }); mkdirSync(remote.browserProfile, { recursive: true });
-  const selectionFile = join(local.root, 'selection.json');
-  const selection = { mode, targets: { [mode]: { id: environmentId(receiver, mode), root: remote.root,
-    connectionFile: join(root, 'unavailable-cloud.json') } } };
-  writeFileSync(selectionFile, JSON.stringify(selection));
-  const data = join(remote.data, 'shared-scene'), draft = join(remote.browserProfile, 'draft');
-  writeFileSync(data, 'synthetic cloud scene'); writeFileSync(draft, 'synthetic unsaved cloud draft');
+  const local = environmentPaths(home, environmentId(receiver));
+  mkdirSync(local.personalModels, { recursive: true }); mkdirSync(local.browserProfile, { recursive: true });
+  const data = join(local.personalModels, 'scene'), draft = join(local.browserProfile, 'draft');
+  writeFileSync(data, 'synthetic local scene'); writeFileSync(draft, 'synthetic unsaved local draft');
   t.after(async () => {
     await launchCli(home, ['down'], {}, receiver).result;
     if (existsSync(target)) git(receiver, ['worktree', 'remove', '--force', target]);
@@ -166,32 +162,30 @@ for (const mode of ['cloud', 'cloud-api']) test(`public missing-dependency recov
   const restoreArgs = ['repro', 'restore', file, '--target', target];
   const missing = await launchCli(home, restoreArgs, {}, receiver).result;
   assert.equal(missing.envelope.failure.code, 'DEPENDENCIES_NOT_READY');
-  assert.deepEqual(JSON.parse(readFileSync(selectionFile)), selection, 'restore must not silently change the selected mode');
   assert.equal(existsSync(target), false); assert.equal(existsSync(join(receiver, 'node_modules')), false);
   // Execute the actual commands advertised by the failure, including their
   // worktree. Only npm's network/install subprocess is controlled; the public
-  // mode routing, the workspace dependency request, native driver and services are real.
-  const commands = [...missing.envelope.failure.recovery.matchAll(/node "([^"]+)" ([a-z]+(?: [a-z]+)?) --worktree "([^"]+)"/g)];
+  // local startup, workspace dependency request, native driver and services are real.
+  const commands = [...missing.envelope.failure.recovery.matchAll(/node "([^"]+)" ([a-z]+) --worktree "([^"]+)"/g)];
   assert.equal(commands.length, 2);
-  const trace = join(root, `installs-${mode}`);
+  const trace = join(root, 'installs-local');
   for (const [, script, command, worktreeArgument] of commands) {
     assert.equal(script, join(receiver, 'tools/xj-dev/xj-dev.mjs')); assert.equal(worktreeArgument, receiver);
     const prepared = await launchCli(home, command.split(' '), { XJ_REVIEW_INSTALL_FROM: worktree, XJ_REVIEW_INSTALL_TRACE: trace }, receiver).result;
     assert.equal(prepared.status, 0, JSON.stringify(prepared.envelope.failure));
-    if (command === 'doctor') assert.deepEqual(JSON.parse(readFileSync(selectionFile)), selection);
+    if (command === 'doctor') assert.equal(readFileSync(data, 'utf8'), 'synthetic local scene');
     else {
-      assert.equal(prepared.envelope.mode, 'local');
+      assert.equal(prepared.envelope.environment.mode, 'local');
       assert.equal(Object.values(prepared.envelope.processes).every(process => process.running), true);
     }
   }
   assert.deepEqual(readFileSync(trace, 'utf8').trim().split('\n'), ['workspace']);
-  assert.deepEqual(JSON.parse(readFileSync(selectionFile)), { ...selection, mode: 'local' });
   const restored = await launchCli(home, restoreArgs, {}, receiver).result;
   assert.equal(restored.status, 0, JSON.stringify(restored.envelope.failure));
   assert.equal(restored.envelope.verification.restored, true);
   assert.equal(restored.envelope.verification.reproduction, 'unverified');
-  assert.equal(readFileSync(data, 'utf8'), 'synthetic cloud scene');
-  assert.equal(readFileSync(draft, 'utf8'), 'synthetic unsaved cloud draft');
+  assert.equal(readFileSync(data, 'utf8'), 'synthetic local scene');
+  assert.equal(readFileSync(draft, 'utf8'), 'synthetic unsaved local draft');
 });
 async function ready(file) {
   const deadline = Date.now() + 30000;

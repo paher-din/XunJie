@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": { "node": "24.21.0" },
-  "workspaces": ["apps/*", "packages/*", "tools/xj-dev", "tools/xj-dev-access"],
+  "workspaces": ["apps/*", "packages/*", "tools/xj-dev"],
   "scripts": {
     "preinstall": "node apps/server/tools/check-runtime.mjs",
     "build": "node scripts/build.mjs all",

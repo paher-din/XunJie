@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -9,10 +8,10 @@ import { acquireLock, writeJsonAtomic } from './state.mjs';
 
 const RECEIPT = 'deletion.json';
 const FORMAT = 'xj-dev/environment-deletion-v1';
-const components = { gateway: 'gateway.mjs', vite: 'vite.js', backend: 'backend-host.mjs', connection: 'connection-host.mjs', 'node-connection': 'connection-host.mjs' };
-const retained = new Set(['lock', 'selection.lock', 'selection.json', 'enrollment.json', 'repro', RECEIPT]);
+const components = { gateway: 'gateway.mjs', vite: 'vite.js', backend: 'backend-host.mjs' };
+const retained = new Set(['lock', 'selection.lock', 'repro', RECEIPT]);
 const directories = new Set(['data', 'personal-agent', 'logs', 'pids', 'tls', 'browser-profile', 'vite-cache', 'secrets', 'repro', 'lock', 'selection.lock']);
-const files = new Set(['environment.json', 'backend-config.json', 'gateway-config.json', 'page-connection-config.json', 'node-connection-config.json', 'page-connection-status.json', 'node-connection-status.json', 'selection.json', 'enrollment.json', 'repro-receipt.json', RECEIPT]);
+const files = new Set(['environment.json', 'backend-config.json', 'gateway-config.json', 'selection.json', 'enrollment.json', 'repro-receipt.json', RECEIPT]);
 for (const name of Object.keys(components)) files.add(`.stop-${name}`);
 for (const name of [...files]) if (name.endsWith('.json')) files.add(name + '.tmp');
 const children = {
@@ -77,26 +76,12 @@ function windowsOwner(root) {
   try { execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { env: { ...process.env, XJ_DELETE_ROOT: root }, stdio: 'ignore', timeout: 15000 }); }
   catch { refuse('ENVIRONMENT_UNSAFE', '无法确认 Windows 环境目录属于当前用户。'); }
 }
-function identity(context, selection) {
-  const mode = selection?.mode ?? 'local';
-  let id = context.id;
-  if (mode !== 'local') {
-    const entry = selection?.targets?.[mode];
-    if (!['cloud', 'cloud-api'].includes(mode) || !entry || entry.mode !== mode || !/^[a-f0-9]{12}$/.test(entry.id)) refuse('ENVIRONMENT_UNREGISTERED', '所选模式没有有效的持久环境登记。');
-    id = entry.id;
-    if (entry.root !== environmentPaths(context.home, id).root) refuse('ENVIRONMENT_UNREGISTERED', '模式登记路径不属于当前工具目录。');
-  }
-  return { ...context, id, mode, env: environmentPaths(context.home, id) };
-}
 function registration(target) {
   const state = json(target.env.stateFile), receipt = json(join(target.env.root, RECEIPT));
   const value = state?.value ?? receipt?.value?.registration;
   const instance = target.instance ?? '';
   if (!value || value.version !== 1 || value.envId !== target.id || value.worktree !== target.worktree) refuse('ENVIRONMENT_UNREGISTERED', '持久登记与当前环境身份不符，未执行删除。');
-  if (target.mode === 'local' ? value.instance !== instance || value.mode && value.mode !== 'local'
-    : value.mode !== target.mode || createHash('sha256').update(`${environmentId(target.worktree, instance)}:${target.mode}:${value.target}`).digest('hex').slice(0, 12) !== target.id) {
-    refuse('ENVIRONMENT_UNREGISTERED', '持久工作树、实例或模式身份不符。');
-  }
+  if (value.instance !== instance || (value.mode && value.mode !== 'local')) refuse('ENVIRONMENT_UNREGISTERED', '持久工作树、实例或旧模式身份不符。');
   if (!state && (receipt?.value?.schema !== FORMAT || !['deleting', 'deleted'].includes(receipt.value.status))) refuse('ENVIRONMENT_UNREGISTERED', '环境缺少有效的删除登记。');
   return { state, receipt, value };
 }
@@ -108,7 +93,7 @@ function processRecords(target) {
     const value = record.value;
     if (!Number.isSafeInteger(value?.pid) || value.pid <= 0 || value.envId !== target.id || value.component !== name || value.scriptMarker !== marker
       || Object.hasOwn(value, 'file') || !Number.isFinite(value.startedAtMs)
-      || Boolean(value.cooperativeStop) !== ['connection', 'node-connection'].includes(name)) refuse('ENVIRONMENT_FOREIGN_PROCESS', '进程登记不属于当前环境，未停止任何进程。');
+      || Boolean(value.cooperativeStop)) refuse('ENVIRONMENT_FOREIGN_PROCESS', '进程登记不属于当前环境，未停止任何进程。');
     const status = componentRunning(target.env, name);
     const command = status.commandLine?.replaceAll('\\', '/');
     const expected = name === 'vite' ? target.repo.viteBin : join(target.worktree, 'tools/xj-dev/src', marker);
@@ -125,20 +110,18 @@ export async function deleteEnvironment(context) {
   if (context.worktree !== realpathSync(context.worktree) || context.id !== environmentId(context.worktree, context.instance ?? '')
     || context.env.root !== environmentPaths(context.home, context.id).root) refuse('ENVIRONMENT_UNREGISTERED', '调用环境身份不是规范工作树与实例的派生结果。');
   safeRoot(context.home, context.env.root);
-  const selection = json(join(context.env.root, 'selection.json'));
-  const target = identity(context, selection?.value), original = safeRoot(context.home, target.env.root);
-  const result = (status, stopped = []) => ({ environment: { id: target.id, worktree: target.worktree, instance: target.instance, mode: target.mode, root: target.env.root },
+  const target = context, original = safeRoot(context.home, target.env.root);
+  const result = (status, stopped = []) => ({ environment: { id: target.id, worktree: target.worktree, instance: target.instance, mode: 'local', root: target.env.root },
     deletion: { result: status, dataDeleted: status === 'deleted', guardRetained: Boolean(original), retained: [...retained].filter(name => stat(join(target.env.root, name))) }, stopped,
-    next: ['xj-dev up --json 重建所选环境；本地模式重新建立固定兼容基线。'] });
+    next: ['xj-dev up --json 重建当前环境；重建时重新建立固定兼容基线。'] });
   if (!original) return result('not-present');
   audit(target.env.root); windowsOwner(target.env.root);
   const before = registration(target), locks = [];
   try {
-    locks.push(acquireLock({ root: context.env.root, lockFile: join(context.env.root, 'selection.lock') }));
     locks.push(acquireLock(target.env));
     const sameScene = () => {
       const current = safeRoot(context.home, target.env.root);
-      if (!current || current.dev !== original.dev || current.ino !== original.ino || json(join(context.env.root, 'selection.json'))?.text !== selection?.text
+      if (!current || current.dev !== original.dev || current.ino !== original.ino
         || json(target.env.stateFile)?.text !== before.state?.text) refuse('ENVIRONMENT_CHANGED', '等待锁或停止进程期间，环境登记已变化；保留当前现场。');
       audit(target.env.root);
     };

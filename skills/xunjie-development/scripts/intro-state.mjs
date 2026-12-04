@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -20,7 +20,7 @@ async function main() {
   const source = resolve(dirname(fileURLToPath(import.meta.url)), '../../../tools/xj-dev/src');
   const modules = existsSync(join(source, 'paths.mjs')) ? source : join(worktree, 'tools/xj-dev/src');
   const { toolHome } = await import(pathToFileURL(join(modules, 'paths.mjs')));
-  const { ensurePrivateDirectory, privateJson, writePrivateJson } = await import(pathToFileURL(join(modules, 'enrollment-protocol.mjs')));
+  const { writeJsonAtomic } = await import(pathToFileURL(join(modules, 'state.mjs')));
   const home = toolHome();
   // Reject a home inside any checkout before creating user state.
   let ancestor = home;
@@ -36,7 +36,7 @@ async function main() {
     if (folder.isSymbolicLink() || !folder.isDirectory()) throw new Error('INTRO_DIRECTORY_INVALID');
     // lstat also catches a dangling symlink, which existsSync would miss.
     lstatSync(file);
-    receipt = privateJson(file);
+    receipt = JSON.parse(readFileSync(file, 'utf8'));
     if (Object.keys(receipt).sort().join(',') !== 'schema,shownAt' || receipt.schema !== SCHEMA
       || typeof receipt.shownAt !== 'string' || !Number.isFinite(Date.parse(receipt.shownAt))) {
       throw new Error('INTRO_RECEIPT_INVALID');
@@ -45,9 +45,9 @@ async function main() {
     if (error.code !== 'ENOENT') throw error;
   }
   if (action === 'mark-shown' && !receipt) {
-    ensurePrivateDirectory(directory);
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
     receipt = { schema: SCHEMA, shownAt: new Date().toISOString() };
-    writePrivateJson(file, receipt);
+    writeJsonAtomic(file, receipt);
   }
   return { ok: true, introShown: Boolean(receipt), ...(receipt ? { shownAt: receipt.shownAt } : {}),
     markerFile: file, readiness: 'not-checked' };

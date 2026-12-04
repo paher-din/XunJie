@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { createServer as createHttpServer, request as httpRequest } from 'node:http';
+import { request as httpRequest } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
-import { request as httpsRequest } from 'node:https';
 import { connect as netConnect } from 'node:net';
 import { parseKeyValueArgs } from './args.mjs';
 
@@ -9,7 +8,7 @@ const config = JSON.parse(readFileSync(parseKeyValueArgs(process.argv.slice(2)).
 
 function routeTarget(url) {
   const path = url.split('?', 1)[0];
-  if (config.mode === 'cloud' || path.startsWith('/api/') || path === '/health/live' || path === '/health/ready') return config.backendPort;
+  if (path.startsWith('/api/') || path === '/health/live' || path === '/health/ready') return config.backendPort;
   return config.vitePort;
 }
 
@@ -32,31 +31,14 @@ const server = createHttpsServer({ key: readFileSync(config.keyFile), cert: read
     return;
   }
   const port = routeTarget(request.url || '/');
-  const remote = Boolean(config.cloud && port === config.backendPort);
-  if (remote) {
-    let connection;
-    try { connection = JSON.parse(readFileSync(config.connectionStatusFile, 'utf8')); } catch {}
-    if (connection?.state !== 'ready' || Date.now() - Date.parse(connection.checkedAt) > 45000) {
-      response.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-      response.end(JSON.stringify({ error: { code: connection?.failure?.code ?? 'CLOUD_UNREACHABLE' } }));
-      return;
-    }
-  }
   const headers = proxyHeaders(request.headers, port);
   if (config.cookieName) {
     headers.cookie = (request.headers.cookie ?? '').split(';').map(x => x.trim())
       .filter(x => x.startsWith(config.cookieName + '='))
       .map(x => '__Host-xunjie=' + x.slice(config.cookieName.length + 1)).join('; ');
   }
-  if (remote) {
-    headers.host = new URL(config.cloud.browserOrigin).host;
-    if (headers.origin) headers.origin = config.cloud.browserOrigin;
-    // Cookies are scoped to a target and mode even when ports share one host.
-    // Only this gateway's cookie is translated into the cloud session cookie.
-  }
-  const upstream = (remote ? httpsRequest : httpRequest)({
+  const upstream = httpRequest({
     host: '127.0.0.1', port, method: request.method, path: request.url,
-    ...(remote ? { servername: new URL(config.cloud.browserOrigin).hostname, ca: readFileSync(config.cloud.caFile) } : {}),
     headers,
   }, upstreamResponse => {
     const headers = {};
@@ -64,10 +46,6 @@ const server = createHttpsServer({ key: readFileSync(config.keyFile), cert: read
       if (!HOP_BY_HOP.has(name.toLowerCase())) headers[name] = value;
     }
     if (config.cookieName && headers['set-cookie']) headers['set-cookie'] = headers['set-cookie'].map(cookie => cookie.replace(/^__Host-xunjie=/, config.cookieName + '='));
-    if (remote) {
-      if (typeof headers.location === 'string' && headers.location.startsWith(config.cloud.browserOrigin + '/')) headers.location = origin + headers.location.slice(config.cloud.browserOrigin.length);
-      headers['cache-control'] = 'no-store';
-    }
     response.writeHead(upstreamResponse.statusCode || 502, headers);
     upstreamResponse.pipe(response);
   });
@@ -86,7 +64,7 @@ const server = createHttpsServer({ key: readFileSync(config.keyFile), cert: read
 
 server.on('upgrade', (request, socket, head) => {
   const url = request.url || '/';
-  if (config.mode === 'cloud' || request.headers.origin !== `https://127.0.0.1:${config.port}`) { socket.destroy(); return; }
+  if (request.headers.origin !== `https://127.0.0.1:${config.port}`) { socket.destroy(); return; }
   if (url.split('?', 1)[0].startsWith('/api/')) {
     socket.destroy();
     return;

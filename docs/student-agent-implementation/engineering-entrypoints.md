@@ -10,7 +10,7 @@
 | [apps/server](../../apps/server/package.json)，`@xunjie/server` | 可组合后端与既有课程 runner。[启动入口](../../apps/server/server/main.ts)读取[宿主配置](../../apps/server/server/app/config.ts)；普通无业务配置启动只有基础健康服务。旧 runner 仍在 [runner/](../../apps/server/runner)，其搬迁不代表 WP03 执行改造完成。 |
 | [packages/contracts](../../packages/contracts/package.json)，`@xunjie/contracts` | 编译后的浏览器安全 wire 导出；当前根导出汇合 `./http` 与 `./editor-diagnostics`，分别提供响应/错误和编辑诊断数据及纯校验。Web 与后端从公开 package exports 消费。 |
 | [apps/local-runtime](../../apps/local-runtime/README.md)、[packages/product-runtime](../../packages/product-runtime/package.json) | 产品安装、进程、环境、部署连接与维护接入；`@xunjie/contracts/product-runtime` 提供对应 wire。实际资源、验证与后续项目见运行交接。 |
-| [tools/xj-dev](../../tools/xj-dev/README.md) | 成员开发、三模式连接、独立基线与复现。当前内部工厂/测试夹具依赖仅用于开发；后续产品运行 package 不继承它们，产品底座接入与新对象复现归 WP13。 |
+| [tools/xj-dev](../../tools/xj-dev/README.md) | 本地开发、独立基线与复现。当前内部工厂/测试夹具依赖仅用于开发；后续产品运行 package 不继承它们，产品底座接入与新对象复现归 WP13。 |
 
 本轮 Agent 源码职责从 [通用内核](../../packages/agent-runtime/README.md)、[场景/能力与 v2 transport](../../packages/agents/README.md)、[模型 Gateway](../../packages/model-gateway/README.md)、[学习数据 owner](../../packages/learning-space/README.md) 和 [可信产品宿主](../../packages/product-runtime/README.md)读取。运行依赖为 contracts → storage → runtime/model/learning → agents → product-runtime/server；浏览器消费 contracts 与正式 UI。部署保留 teaching-agent/model-connection 标识，旧开发数据处理见[显式重置](../deployment.md#旧开发-agent-数据的显式重置)。
 
@@ -57,11 +57,11 @@ npm run verify -- --group tools --shard 1/4
 npm run verify -- --group tests --jobs 4
 ```
 
-不传分组仍运行完整门禁，`tests` 包含全部本地测试；构建准备完成后，unit/server/tools 测试交错排队，共用 1–4 个 worker，各组先启动耗时较长的文件。server 使用上述权重，其他任务使用[本地实测权重](../../scripts/test-task-weights.json)，未知文件仍自动发现并执行。未显式指定分片时，Vitest 按 worker 数拆成独立分片，每片只占一个 worker。权重只影响启动顺序，不缓存或筛掉测试。恢复工作树使用独立输出，contracts 在 staging 中实际编译，字节一致时保留现有 dist，因此六个生命周期文件可与其他独立测试并行。有界协议时序测试 `packages/product-runtime/test/connections.test.ts` 及未知 workspace 的 npm 测试回退仍在最后阶段逐个独占执行；协议时序断言和期限保持不变。单文件内部仍串行；分片不改变 local/external 分类。`cloud-release` 的手动入口同样先运行完整验证；`publish=false` 只装配并上传产物证据，不创建 Release 或清理旧发布。
+不传分组仍运行完整门禁，`tests` 包含全部本地测试；构建准备完成后，unit/server/tools 测试交错排队，共用 1–4 个 worker，各组先启动耗时较长的文件。server 使用上述权重，其他任务使用[本地实测权重](../../scripts/test-task-weights.json)，未知文件仍自动发现并执行。未显式指定分片时，Vitest 按 worker 数拆成独立分片，每片只占一个 worker。权重只影响启动顺序，不缓存或筛掉测试。恢复工作树使用独立输出，contracts 在 staging 中实际编译，字节一致时保留现有 dist，因此六个生命周期文件可与其他独立测试并行。有界协议时序测试 `packages/product-runtime/test/connections.test.ts` 及未知 workspace 的 npm 测试回退仍在最后阶段逐个独占执行；协议时序断言和期限保持不变。单文件内部仍串行；分片不改变 local/external 分类。
 
 根类型检查、构建和测试按 workspace 依赖准备公共包与产物，同一输入复用已核对的构建；产品运行和存储测试仍从公开 package 消费。保留 Web 的 TypeScript 5.9 与 server 的 TypeScript 7，各 workspace 使用自己的编译器和配置。页面开发使用 `npm run dev:prep -w @xunjie/web`（合成数据）或 `npm run dev -w @xunjie/web`；正式产品界面改 `npm run dev:product`（当前 checkout 前端 + 同源真实 API），`dev:prep` 仅作浏览器回归夹具；构建后 `npm start -w @xunjie/server` 启动后端，真实课程仍需相应宿主配置。
 
-[scripts/build-server.mjs](../../scripts/build-server.mjs)先清空 `apps/server/dist`，再按[生产配置](../../apps/server/tsconfig.build.json)编译，并检查实际输出；发现测试、fixtures、support 或验收宿主等测试专用文件即失败。仅在 tsconfig 中排除文件不足以阻止 import 把它们带回产物。发布清单与依赖仍须核对，现行云端打包入口是 [build-runtime-artifact.mjs](../../tools/i0-cloud/build-runtime-artifact.mjs)。
+[scripts/build-server.mjs](../../scripts/build-server.mjs)先清空 `apps/server/dist`，再按[生产配置](../../apps/server/tsconfig.build.json)编译，并检查实际输出；发现测试、fixtures、support 或验收宿主等测试专用文件即失败。仅在 tsconfig 中排除文件不足以阻止 import 把它们带回产物。发布清单与依赖仍须核对。
 
 根 `npm test` 运行验证脚本回归、已知 Node 测试目录及 `packages`、`apps` 下声明了测试脚本的其他 workspace，以及全部本地工具测试（含 Python 部署测试）；新增 workspace 无需再加入一份手写工程列表。后端、契约、工具与验证脚本共用 [scripts/test.mjs](../../scripts/test.mjs)：
 
@@ -92,7 +92,6 @@ npm run test:external:tools -- --list
 | 分组 | 文件与环境 |
 | --- | --- |
 | 后端外部组：`npm run test:external` | `**/*.runtime.test.{ts,mjs}`、`runner/node.rpc.test.ts`、`server/tutoring/test/real-provider-failures.test.ts`；需要对应 Linux VM、容器镜像/工具链或真实模型配置，具体标志见下表。 |
-| 工具外部组：`npm run test:external:tools` | `tools/xj-dev-access/ssh-policy.test.py`；在已有 `/usr/sbin/sshd` 和主机密钥的 Linux 环境以 root 运行。只在临时配置中验证 sshd parser，不重载宿主 SSH。 |
 
 混合文件仍由本地组发现，真实模型或 VM 子案例按原有条件运行或显示原生 skip 结果；本地组通过不代表这些子案例已验收。外部组不会自动配置环境，也不替代各文件原有条件：
 

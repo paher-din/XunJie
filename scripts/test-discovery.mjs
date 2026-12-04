@@ -63,12 +63,11 @@ export function parseOptions(args, mode = 'verify') {
 
 export function isExternalTest(path) {
   return /\.runtime\.test\.(?:ts|mjs)$/.test(path)
-    || ['runner/node.rpc.test.ts', 'server/tutoring/test/real-provider-failures.test.ts',
-      'xj-dev-access/ssh-policy.test.py'].includes(path);
+    || ['runner/node.rpc.test.ts', 'server/tutoring/test/real-provider-failures.test.ts'].includes(path);
 }
 
 const toolsShards = [
-  ['repro-e2e', 'repro-restore'], ['env-removal', 'integration'], ['local-status', 'gateway-certificate-lifecycle'],
+  ['repro-e2e', 'repro-restore'], ['env-removal', 'integration'], ['local-status', 'certificates'],
 ].map(names => names.map(name => `xj-dev/tests/${name}.test.mjs`));
 export const sensitiveTools = new Set(toolsShards.flat());
 
@@ -207,6 +206,10 @@ export function verificationPlan(root, options) {
     { name: 'build', args: ['scripts/build.mjs', 'all'] },
     { name: 'check:contracts:browser', args: ['scripts/check-contracts-browser.mjs'] },
     { name: 'check:docs', args: ['scripts/check-doc-links.mjs'] },
+    { name: 'check:agent-text', args: ['scripts/check-agent-text.mjs'] },
+    { name: 'check:design-tokens', args: ['scripts/check-design-tokens.mjs'] },
+    { name: 'check:ui-catalog', args: ['scripts/check-ui-catalog.mjs'] },
+    { name: 'check:secrets', args: ['scripts/check-secrets.mjs'] },
   ].map(task => ({ ...task, command: process.execPath, cwd: root, group: 'prepare', exclusive: true }));
   if (selected === 'full' || selected === 'prepare') {
     phases.push(prepareTasks);

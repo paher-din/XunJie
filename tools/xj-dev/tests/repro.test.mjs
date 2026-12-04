@@ -78,14 +78,6 @@ test('canonical restore paths preserve the first character below POSIX and Windo
   assert.equal(canonicalRestoreTarget('/var/scene', '/private/var', 'darwin'), '/private/var/scene');
 });
 
-test('capture refuses to present a retained local database as the currently selected cloud scene', async t => {
-  const root = scratch(t), contextFile = join(root, 'context.json'), out = join(root, 'scene.zip');
-  writeFileSync(join(root, 'selection.json'), JSON.stringify({ mode: 'cloud-api' }));
-  writeFileSync(contextFile, JSON.stringify({ formatVersion: 'xj-repro-context/1', scenario: { title: 'scene', start: 'before-trigger', steps: ['manual'], expected: 'expected', observed: 'observed' } }));
-  await assert.rejects(() => captureRepro({ env: { root } }, { contextFile, out }), { code: 'LOCAL_DATA_REQUIRED' });
-  assert.equal(existsSync(out), false);
-});
-
 test('real repository default roots can produce a portable bundle (including existing synthetic fixtures)', t => {
   const root = scratch(t);
   const code = collectCode(worktree, root);

@@ -23,7 +23,7 @@ git clone --single-branch --branch main https://github.com/paher-din/XunJie.git 
 
 ## 在源码目录继续
 
-核对取得的真实根、remote、分支与 Git 状态，确认 `AGENTS.md`、`skills/xunjie-development/SKILL.md`、`skills/xunjie-development/scripts/intro-state.mjs`、`tools/xj-dev/xj-dev.mjs` 及其按需文档存在。工具接口再以实际 `--help` 和源码检查；若当前远端尚缺 stdin 邀请、团队基线或本次需要的接口，逐项报告缺口，不把 clone 成功算作接入成功，也不从安装副本向仓库静默补文件。
+核对取得的真实根、remote、分支与 Git 状态，确认 `AGENTS.md`、`skills/xunjie-development/SKILL.md`、`skills/xunjie-development/scripts/intro-state.mjs`、`tools/xj-dev/xj-dev.mjs` 及其按需文档存在。工具接口再以实际 `--help` 和源码检查；若当前远端尚缺本次需要的接口，逐项报告缺口，不把 clone 成功算作接入成功，也不从安装副本向仓库静默补文件。
 
 此后在明确的源码根读取 `AGENTS.md` 和仓库内 Skill，再按首次/续做分支进入所需 reference；所有仓库文档链接与工具命令以该源码根为准，使用显式工作目录或 `--worktree`，不沿用户级 Skill 安装路径解算仓库文件。宿主发现入口只在需要时按仓库的安装说明核对，不假定复制完整 Skill 后自动具备项目源码。
 

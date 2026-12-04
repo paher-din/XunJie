@@ -275,7 +275,7 @@ export async function upLocal(context, log = () => {}) {
       const stopped = await stopComponent(context.env, 'gateway');
       if (['stop-failed', 'skipped-foreign'].includes(stopped.result)) {
         throw new CliError('certificates', 'GATEWAY_RESTART_REQUIRED', '无法安全重启持有旧证书的 gateway。',
-          { recovery: '在同一工作树、instance 与模式执行 down 后 up；保留原 CA 和环境数据，不接管外来进程。' });
+          { recovery: '在同一工作树与 instance 执行 down 后 up；保留原 CA 和环境数据，不接管外来进程。' });
       }
       statuses.gateway = componentRunning(context.env, 'gateway');
     }
@@ -334,7 +334,7 @@ export async function upLocal(context, log = () => {}) {
       const api = await probe(`https://127.0.0.1:${ports.gateway}/health/ready`, gatewayCa);
       if (/CERT|TLS|SELF_SIGNED|UNABLE_TO_VERIFY/.test(api.code ?? '')) {
         throw new CliError('certificates', 'GATEWAY_TLS_INVALID', '运行中的 gateway 未通过本环境 CA 的 HTTPS 校验。',
-          { recovery: '在同一工作树、instance 与模式执行 down 后 up，重新加载已修复证书；保留原 CA 和环境数据。' });
+          { recovery: '在同一工作树与 instance 执行 down 后 up，重新加载已修复证书；保留原 CA 和环境数据。' });
       }
       const page = await probe(`https://127.0.0.1:${ports.gateway}/`, gatewayCa);
       return { ok: api.ok && api.status === 200 && page.ok && page.status === 200, status: api.status };
@@ -442,5 +442,5 @@ export async function downLocal(context) {
   }
 }
 
-export { modeUp as up, modeStatus as status, modeDown as down, useMode, nodeCommand } from './modes.mjs';
+export { upLocal as up, statusLocal as status, downLocal as down };
 export { deleteEnvironment } from './env-removal.mjs';

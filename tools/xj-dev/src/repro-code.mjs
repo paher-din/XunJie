@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { dirname, join, resolve, sep } from 'node:path';
 import { digest, jsonBytes, reproError, safeEntry } from './repro-archive.mjs';
 
-export const CODE_ROOTS = ['apps/web/', 'apps/server/', 'packages/', 'scripts/', 'tools/xj-dev/', 'tools/xj-dev-access/package.json',
+export const CODE_ROOTS = ['apps/web/', 'apps/server/', 'packages/', 'scripts/', 'tools/xj-dev/',
   'package.json', 'package-lock.json', 'tsconfig.json', 'README.md', 'AGENTS.md', 'CONTEXT.md', 'DESIGN.md', '.gitignore'];
 export const LOCKFILES = ['package-lock.json'];
 export const LOCK_DIGEST_ALGORITHM = 'sha256:utf8-lf/v1';

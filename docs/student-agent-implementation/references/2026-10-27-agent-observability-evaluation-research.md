@@ -76,7 +76,7 @@ Langfuse 官方兼容矩阵明确：JS/TS SDK v6 要求 server ≥ v4.59.0；旧
 
 Cloud 的 unit 统计 trace、observation（span、event、generation）和 score 等数据点，不能把 50k units 理解为 50k 次 Agent 对话；例如假设一次运行产生 20 个计费数据点，50k 只相当于约 2,500 次运行，这只是算例，尚未测得 XunJie 实际每次用量。30 天 data access 是可查看的历史窗口，不等同于到期删除。[官方计费说明](https://github.com/langfuse/langfuse-docs/blob/main/md-override/pricing.md)。OSS 不使用这套 Cloud 月度配额，容量受自有算力、存储及维护条件约束。
 
-项目[2026-10-23 服务器核查](../../references/2026-10-23-development-server-assessment.md)记录共享服务器为 2 vCPU/2 GiB，并承担现有应用；这不是本轮实时资源检查，也不足以承诺承载官方建议 4 cores/16 GiB 的 Langfuse 栈。负责人明确没有这类大服务器，但团队开发电脑性能较好，因此不增设共享观测服务器；本机两平台均已临时试用，按综合结果推荐 Phoenix 与选定包共享。本轮没有扩容、采购或永久部署平台。免费版选择不能等同于基础设施和模型推理零成本，亦不需要为排除付费版本而另建采集平台。
+项目服务器为 2 vCPU/2 GiB，并承担现有应用；这不是本轮实时资源检查，也不足以承载官方建议 4 cores/16 GiB 的 Langfuse 栈。负责人明确没有这类大服务器，但团队开发电脑性能较好，因此不增设共享观测服务器；本机两平台均已临时试用，按综合结果推荐 Phoenix 与选定包共享。本轮没有扩容、采购或永久部署平台。免费版选择不能等同于基础设施和模型推理零成本，亦不需要为排除付费版本而另建采集平台。
 
 ## 接入自有持久 RunDriver 的建议
 

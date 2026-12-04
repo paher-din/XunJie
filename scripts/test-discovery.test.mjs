@@ -20,9 +20,9 @@ test('recursive discovery preserves the entire legacy local/external partition',
     'nested/evidence/generated.test.ts', 'docs/archive/stale.test.mjs']) write(`apps/server/${path}`);
   assert.deepEqual(discoverTests(root, 'server'), local.sort().map(path => 'apps/server/' + path));
   assert.deepEqual(discoverTests(root, 'server', { external: true }), external.sort().map(path => 'apps/server/' + path));
-  write('tools/xj-dev-access/ssh-policy.test.py');
+  write('tools/runner/native.runtime.test.mjs');
   write('tools/local.test.mjs');
-  assert.deepEqual(discoverTests(root, 'tools', { external: true }), ['tools/xj-dev-access/ssh-policy.test.py']);
+  assert.deepEqual(discoverTests(root, 'tools', { external: true }), ['tools/runner/native.runtime.test.mjs']);
   assert.deepEqual(discoverTests(root, 'tools'), ['tools/local.test.mjs']);
 });
 
@@ -56,11 +56,11 @@ test('server measured heavy files lead separate LPT shards; unknown files have a
 });
 
 test('tools shards keep each approved lifecycle pair and automatically collect every other file', () => {
-  const rest = ['new/sub/new.test.mjs', 'xj-dev/tests/new-lifecycle.test.mjs', 'i0-cloud/backup-retained.test.mjs'];
+  const rest = ['new/sub/new.test.mjs', 'xj-dev/tests/new-lifecycle.test.mjs', 'other/scheduler.test.mjs'];
   const shards = Array.from({ length: 4 }, (_, i) => shardTests([...rest, ...sensitiveTools].reverse(), 'tools', { index: i + 1, count: 4 }));
   assert.deepEqual(shards[0], ['xj-dev/tests/repro-e2e.test.mjs', 'xj-dev/tests/repro-restore.test.mjs']);
   assert.deepEqual(shards[1], ['xj-dev/tests/env-removal.test.mjs', 'xj-dev/tests/integration.test.mjs']);
-  assert.deepEqual(shards[2], ['xj-dev/tests/gateway-certificate-lifecycle.test.mjs', 'xj-dev/tests/local-status.test.mjs']);
+  assert.deepEqual(shards[2], ['xj-dev/tests/certificates.test.mjs', 'xj-dev/tests/local-status.test.mjs']);
   assert.deepEqual(shards[3], rest.sort());
   assert.equal(new Set(shards.flat()).size, rest.length + sensitiveTools.size);
   assert.throws(() => shardTests(rest, 'tools', { index: 1, count: 2 }), /i\/4/);
@@ -75,7 +75,7 @@ test('current checkout discovery equals the original recursive test sets, includ
       exclude: ['**/node_modules/**', '**/dist/**', '**/evidence/**', '**/docs/archive/**'] })
       .map(path => path.replaceAll('\\', '/')).sort();
     const legacyExternal = path => /\.runtime\.test\.(?:ts|mjs)$/.test(path)
-      || ['runner/node.rpc.test.ts', 'server/tutoring/test/real-provider-failures.test.ts', 'xj-dev-access/ssh-policy.test.py'].includes(path);
+      || ['runner/node.rpc.test.ts', 'server/tutoring/test/real-provider-failures.test.ts'].includes(path);
     for (const external of [false, true]) {
       const expected = discovered.filter(path => legacyExternal(path) === external).map(path => directory + '/' + path);
       if (!expected.length && target !== 'contracts' && (external || !discovered.some(legacyExternal))) assert.throws(() => discoverTests(root, target, { external }), /No .* tests discovered/);
@@ -84,8 +84,8 @@ test('current checkout discovery equals the original recursive test sets, includ
   }
 });
 
-test('test task commands use exact cwd, a single worker, and Python for external ssh policy', () => {
-  const tasks = targetTasks('/fixture', 'tools', ['tools/xj-dev/tests/integration.test.mjs', 'tools/other.test.mjs', 'tools/xj-dev-access/ssh-policy.test.py']);
+test('test task commands use exact cwd, a single worker, and Python for .py tests', () => {
+  const tasks = targetTasks('/fixture', 'tools', ['tools/xj-dev/tests/integration.test.mjs', 'tools/other.test.mjs', 'tools/i0-hdl/check.test.py']);
   assert.deepEqual(tasks.map(task => task.exclusive), [false, false, false]);
   assert(tasks.every(task => task.cwd === join('/fixture', 'tools')));
   assert.deepEqual(tasks[0].args.slice(0, 2), ['--test', '--test-concurrency=1']);
@@ -113,11 +113,13 @@ test('unit/server/tools interleave; only connections and unknown npm runners run
   write('packages/new-package/package.json', JSON.stringify({ scripts: { test: 'custom-runner' } }));
   mkdirSync(join(root, 'packages/contracts'), { recursive: true });
   const prepare = verificationPlan(root, parseOptions(['--group', 'prepare']));
-  assert.deepEqual(prepare.flat().map(task => task.name), ['typecheck', 'build', 'check:contracts:browser', 'check:docs']);
+  assert.deepEqual(prepare.flat().map(task => task.name),
+    ['typecheck', 'build', 'check:contracts:browser', 'check:docs', 'check:agent-text', 'check:design-tokens', 'check:ui-catalog', 'check:secrets']);
   const build = verificationPlan(root, parseOptions(['--group', 'build']));
   assert.deepEqual(build.flat().map(task => [task.group, task.name]), [['build', 'build']]);
   const staticChecks = verificationPlan(root, parseOptions(['--group', 'static']));
-  assert.deepEqual(staticChecks.flat().map(task => task.name), ['typecheck', 'check:contracts:browser', 'check:docs']);
+  assert.deepEqual(staticChecks.flat().map(task => task.name),
+    ['typecheck', 'check:contracts:browser', 'check:docs', 'check:agent-text', 'check:design-tokens', 'check:ui-catalog', 'check:secrets']);
   assert(staticChecks.flat().every(task => task.group === 'static' && task.exclusive === false));
   const plan = verificationPlan(root, parseOptions(['--group', 'tests']));
   assert.deepEqual(plan[0].map(task => task.args), [['scripts/build.mjs', 'test']]);

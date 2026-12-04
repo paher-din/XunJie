@@ -84,32 +84,28 @@ test('delete rejects root and nested directory links without changing either des
   unlinkSync(join(env.personalModels, 'linked'));
 });
 
-test('forged selected-mode IDs and paths cannot redirect delete into another environment', t => {
-  const f = fixture(t), instance = 'mode-' + randomUUID(), env = f.paths(instance);
+test('a stray selection pointer cannot redirect delete into another environment', t => {
+  const f = fixture(t), instance = 'stray-' + randomUUID(), env = f.paths(instance);
   const other = f.paths('other'); mkdirSync(env.root, { recursive: true }); mkdirSync(other.root, { recursive: true });
   mkdirSync(other.personalModels); writeFileSync(join(other.personalModels, 'keep.txt'), 'keep');
-  const entry = { id: environmentId(worktree, 'other'), root: other.root, mode: 'cloud' };
-  writeFileSync(other.stateFile, JSON.stringify({ version: 1, envId: entry.id, worktree, mode: 'cloud', target: 'foreign' }));
-  writeFileSync(join(env.root, 'selection.json'), JSON.stringify({ mode: 'cloud', targets: { cloud: entry } }));
+  const entry = { id: environmentId(worktree, 'other'), root: other.root };
+  writeFileSync(other.stateFile, JSON.stringify({ version: 1, envId: entry.id, worktree }));
+  writeFileSync(join(env.root, 'selection.json'), JSON.stringify({ mode: 'local', targets: { previous: entry } }));
   assert.equal(f.run('delete', instance).failure.code, 'ENVIRONMENT_UNREGISTERED');
   assert.equal(readFileSync(join(other.personalModels, 'keep.txt'), 'utf8'), 'keep');
   assert.equal(existsSync(other.lockFile), false);
 });
 
-test('a valid selected remote-mode registration deletes only that derived environment and retains the local namespace', t => {
-  const f = fixture(t), instance = 'remote-' + randomUUID(), base = f.paths(instance), target = 'approved-target';
-  const id = createHash('sha256').update(`${environmentId(worktree, instance)}:cloud:${target}`).digest('hex').slice(0, 12);
-  const remote = environmentPaths(f.home, id);
-  mkdirSync(base.personalModels, { recursive: true }); writeFileSync(join(base.personalModels, 'keep.txt'), 'local work');
-  mkdirSync(remote.data, { recursive: true }); writeFileSync(remote.baselineFile, '{}');
-  writeFileSync(remote.stateFile, JSON.stringify({ version: 1, envId: id, worktree, mode: 'cloud', target }));
-  const selection = { mode: 'cloud', targets: { cloud: { id, root: remote.root, mode: 'cloud' } } };
-  writeFileSync(join(base.root, 'selection.json'), JSON.stringify(selection));
+test('a registered local environment deletes only its own payload and keeps its mutex', t => {
+  const f = fixture(t), instance = 'local-' + randomUUID(), env = f.paths(instance);
+  const other = f.paths('keep-' + randomUUID());
+  mkdirSync(env.data, { recursive: true }); writeFileSync(env.database, '{}');
+  mkdirSync(other.data, { recursive: true }); writeFileSync(join(other.data, 'keep.txt'), 'local work');
+  writeFileSync(env.stateFile, JSON.stringify({ version: 1, envId: environmentId(worktree, instance), worktree, instance }));
   const removed = f.run('delete', instance);
-  assert.equal(removed.deletion.result, 'deleted'); assert.equal(removed.environment.id, id);
-  assert.equal(existsSync(remote.data), false); assert.equal(existsSync(remote.lockFile), true);
-  assert.equal(readFileSync(join(base.personalModels, 'keep.txt'), 'utf8'), 'local work');
-  assert.deepEqual(json(join(base.root, 'selection.json')), selection);
+  assert.equal(removed.deletion.result, 'deleted');
+  assert.equal(existsSync(env.data), false); assert.equal(existsSync(join(env.root, 'lock', 'mutex.sqlite')), true);
+  assert.equal(readFileSync(join(other.data, 'keep.txt'), 'utf8'), 'local work');
   assert.equal(f.run('delete', instance).deletion.result, 'already-deleted');
 });
 
@@ -175,11 +171,10 @@ test('real CLI down/delete/rebuild isolate two environments and keep original mu
   const lock = join(A.lockFile, 'mutex.sqlite'), inode = lstatSync(lock).ino;
   const oldCredentials = hash(A.baselineCredentials), bCredentials = hash(B.baselineCredentials);
   const keep = join(A.personalModels, 'work.txt'); mkdirSync(A.personalModels, { recursive: true }); writeFileSync(keep, 'personal work');
-  const globals = ['enrollment/device.json', 'enrollment/invitation.json', 'enrollment/account.json', 'oss/cache.zip', 'packages/scene.zip', 'runtime/keep.txt'];
+  const globals = ['packages/scene.zip', 'runtime/keep.txt', 'baselines/keep.txt'];
   for (const path of globals) { const file = join(f.home, path); mkdirSync(resolve(file, '..'), { recursive: true }); writeFileSync(file, 'test-only sentinel'); }
   const ca = hash(join(f.home, 'ca/ca-key.pem'));
   mkdirSync(join(A.root, 'repro')); writeFileSync(join(A.root, 'repro/scene.zip'), 'test-only package sentinel');
-  writeFileSync(join(A.root, 'enrollment.json'), JSON.stringify({ accountFile: join(f.home, 'enrollment/account.json') }));
 
   await t.test('down preserves the original baseline, private data and restart identity', () => {
     assert.equal(f.run('down', a).ok, true);
@@ -234,8 +229,7 @@ test('real CLI down/delete/rebuild isolate two environments and keep original mu
     assert.equal(hash(join(f.home, 'ca/ca-key.pem')), ca);
     for (const path of globals) assert.equal(readFileSync(join(f.home, path), 'utf8'), 'test-only sentinel');
     assert.equal(readFileSync(join(A.root, 'repro/scene.zip'), 'utf8'), 'test-only package sentinel');
-    assert.equal(existsSync(join(A.root, 'enrollment.json')), true);
-    assert.deepEqual(readdirSync(A.root).sort(), ['deletion.json', 'enrollment.json', 'lock', 'repro', 'selection.lock']);
+    assert.deepEqual(readdirSync(A.root).sort(), ['deletion.json', 'lock', 'repro']);
   });
   await t.test('fresh up recreates the fixed baseline and uses the very same SQLite mutex', () => {
     const rebuilt = f.run('up', a); assert.equal(rebuilt.ok, true, JSON.stringify(rebuilt.failure));

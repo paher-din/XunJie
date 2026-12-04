@@ -28,11 +28,3 @@ concurrency:
 jobs:
   verify:
     uses: ./.github/workflows/verify.yml
-  release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: verify
-    permissions:
-      contents: write
-    uses: ./.github/workflows/cloud-release.yml
-    with:
-      build-artifact: ${{ needs.verify.outputs.build-artifact }}
