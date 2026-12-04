@@ -240,8 +240,8 @@
 }
 
 .product-task-details-shell {
-  --details-w: 360px;
-  --details-gutter: 12px;
+  --details-w: 320px;
+  --details-gutter: 8px;
   --details-out: 340ms;
   box-sizing: border-box;
   position: relative;
@@ -374,7 +374,7 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 24px 24px 32px;
+  padding: 20px;
   color: var(--ink-soft);
   font-size: 13px;
   line-height: 1.9;
@@ -410,8 +410,10 @@
   }
 }
 .product-task-details-heading { margin-bottom: 24px; padding-inline-end: 32px; overflow-wrap: anywhere; }
-/* 非标题型首块让过右上角固定按钮，避免正文从按钮下方起排。 */
-.product-task-details-body > :first-child:not(.product-task-details-heading) { margin-top: 24px; }
+/* 顶部没有标题时，正文从面板内边距直接起排，不再额外让位。 */
+.product-task-details-body > :first-child:not(.product-task-details-heading) { margin-top: 0; }
+/* 只有截止时间的标题行与正文共用同一个上边距。 */
+.product-task-details-heading > .product-task-details-meta:first-child { margin-top: 0; }
 .product-task-details-heading h2 {
   margin: 0 0 8px;
   color: var(--ink);
@@ -466,14 +468,8 @@
 .product-task-details .course-content-main {
   gap: 0;
 }
-/* 分隔线只隔标题与正文；顶部没有标题时不留一条悬空的线。 */
-.product-task-details .course-content-main:not(:first-child) {
-  border-top: 1px solid var(--line);
-}
-.product-task-details .course-content-section { padding-top: 20px; }
 .product-task-details .course-content-section + .course-content-section {
   margin-top: 20px;
-  border-top: 1px solid var(--line);
 }
 .product-task-details .course-content-section > h3,
 .product-task-details .course-section-head > h3 {
@@ -651,11 +647,11 @@
 }
 @media (max-width: 1200px) {
   .product-task-details-shell { --details-w: 300px; }
-  .product-task-details-body { padding: 20px 20px 28px; }
+  .product-task-details-body { padding: 20px; }
 }
 @media (max-width: 760px) {
   .product-task-details-shell { --details-w: 240px; }
-  .product-task-details-body { padding: 18px 16px 24px; }
+  .product-task-details-body { padding: 16px; }
   .product-task-details-heading h2 { font-size: 17px; }
 }
 @media (prefers-reduced-motion: reduce) {
