@@ -10,7 +10,7 @@ export const modelProviderMigration: Migration = { version: 20, name: 'model-pro
   CREATE TABLE model_providers(scope text NOT NULL,id uuid NOT NULL,body jsonb NOT NULL,PRIMARY KEY(scope,id));
 ` };
 const groupSchema = z.object({ version: z.number().int().positive(), connectionIds: z.array(z.uuid()).max(64),
-  deleted: z.literal(true).optional(),
+  deleted: z.literal(true).optional(), uninstallFiles: z.literal(true).optional(),
   name: z.string().trim().min(1).max(120).optional(), enabled: z.boolean().optional(),
   addedOrder: z.number().int().positive().optional(), disabledOrder: z.number().int().positive().optional(),
   credentialConnection: z.object({ connectionId: z.uuid(), version: z.number().int().positive() }).strict().optional(),
@@ -19,9 +19,15 @@ const groupSchema = z.object({ version: z.number().int().positive(), connectionI
 type Stored = { configuration: ModelConfiguration; version: number; routeId: string; credentialRef: string | null; retired?: true };
 const paths = { 'chat-completions': '/chat/completions', responses: '/responses', messages: '/v1/messages' } as const;
 
+export interface InstalledModelFiles {
+  ownsProvider(scope: string, providerId: string): boolean;
+  reconcileRemoval(scope: string, providerId: string): Promise<void>;
+}
+
 export function createModelProviders(storage: OwnedStorage, owner: {
   authorize(identity: SpaceIdentity): Promise<void>;
   assertWritable(): void;
+  installedFiles?: InstalledModelFiles;
   scopePattern?(): string | null;
   writableScope?(identity: SpaceIdentity, providerId: string): Promise<string>;
   assertScope?(tx: OwnedTransaction, scope: string, providerId: string): Promise<void>;
@@ -37,6 +43,11 @@ export function createModelProviders(storage: OwnedStorage, owner: {
       || anchor.configuration.connectionId !== group.credentialConnection.connectionId || anchor.version !== group.credentialConnection.version
       || anchor.configuration.enabled || anchor.configuration.modelEnabled !== false) throw new StorageError('corrupt');
     return owner.project(anchor);
+  }
+  function presentProvider(scope: string, value: unknown): ModelProvider {
+    const provider = modelProviderSchema.parse(value);
+    if (owner.installedFiles?.ownsProvider(scope, provider.providerId)) provider.installedOnDevice = true;
+    return provider;
   }
   async function list(identity: SpaceIdentity): Promise<ModelProvider[]> {
     await owner.authorize(identity);
@@ -73,13 +84,13 @@ export function createModelProviders(storage: OwnedStorage, owner: {
       }
       if (!children.length) {
         const anchor = emptyAnchor(providerId, group!, record?.anchor);
-        return modelProviderSchema.parse({ providerId, version: group!.version, name: group!.name, protocol: group!.protocol,
+        return presentProvider(providerScopes.get(providerId)!, { providerId, version: group!.version, name: group!.name, protocol: group!.protocol,
           baseUrl: group!.baseUrl, presetId: group!.presetId, variantId: group!.variantId, enabled: group!.enabled,
           hasCredential: anchor.hasCredential, credentialConnection: group!.credentialConnection, models: [] });
       }
       if (group?.credentialConnection) throw new StorageError('corrupt');
       const first = children[0]!;
-      return modelProviderSchema.parse({ providerId, version: group?.version ?? 0, name: group?.name ?? first.name, protocol: group?.protocol ?? first.protocol,
+      return presentProvider(providerScopes.get(providerId)!, { providerId, version: group?.version ?? 0, name: group?.name ?? first.name, protocol: group?.protocol ?? first.protocol,
         baseUrl: group?.baseUrl ?? first.baseUrl, ...(group?.presetId ? { presetId: group.presetId } : {}),
         ...(group?.variantId ? { variantId: group.variantId } : {}),
         enabled: group?.enabled ?? first.providerEnabled ?? true, hasCredential: children.every(model => model.hasCredential), models: children });
@@ -98,7 +109,7 @@ export function createModelProviders(storage: OwnedStorage, owner: {
     const scope = await owner.writableScope?.(identity, input.providerId) ?? modelScopeOf(identity);
     const fingerprint = createHash('sha256').update(JSON.stringify([scope, input])).digest('hex');
     const prior = await storage.receipt(input.requestId, fingerprint);
-    if (prior) return modelProviderSchema.parse(prior.result);
+    if (prior) return presentProvider(scope, prior.result);
     const preparedProfiles = await owner.prepare(input, identity);
     const receipt = await storage.request({ requestId: input.requestId, fingerprint }, async tx => {
       owner.assertWritable();
@@ -214,7 +225,7 @@ export function createModelProviders(storage: OwnedStorage, owner: {
         baseUrl: input.baseUrl, ...origin, enabled: input.enabled, hasCredential: models.length ? models.every(model => model.hasCredential) : anchorHasCredential,
         ...(!models.length ? { credentialConnection } : {}), models });
     });
-    return modelProviderSchema.parse(receipt.result);
+    return presentProvider(scope, receipt.result);
   }
 
   async function remove(identity: SpaceIdentity, providerId: string, value: unknown) {
@@ -242,11 +253,22 @@ export function createModelProviders(storage: OwnedStorage, owner: {
         expectedVersion: head.version, providerId, providerEnabled: false, modelEnabled: false, enabled: false,
         credential: { action: 'clear' } }, true);
       // A persistent tombstone fences stale saves, including legacy version-zero upgrades.
+      const uninstallFiles = owner.installedFiles?.ownsProvider(scope, providerId);
       await tx.query(`INSERT INTO model_providers VALUES($1,$2,$3) ON CONFLICT(scope,id) DO UPDATE SET body=EXCLUDED.body`,
-        [scope, providerId, { version: input.expectedVersion + 1, connectionIds: [], deleted: true }]);
+        [scope, providerId, { version: input.expectedVersion + 1, connectionIds: [], deleted: true, ...(uninstallFiles ? { uninstallFiles: true } : {}) }]);
       return { providerId };
     });
+    if (owner.installedFiles?.ownsProvider(scope, providerId)) await owner.installedFiles.reconcileRemoval(scope, providerId);
     return deleteModelProviderResultSchema.parse(receipt.result);
+  }
+
+  // An older configuration-only deletion did not authorize disk cleanup.
+  async function installationRemoval(identity: SpaceIdentity, providerId: string) {
+    await owner.authorize(identity);
+    const { rows: [deleted] } = await storage.read(`SELECT body @> '{"uninstallFiles":true}' AS uninstall FROM model_providers WHERE scope=$1 AND id=$2
+      AND body @> '{"deleted":true}'`, [modelScopeOf(identity), providerId]);
+    if (!deleted) return null;
+    return deleted.uninstall === true ? 'requested' : 'retained';
   }
 
   async function validate() {
@@ -259,7 +281,8 @@ export function createModelProviders(storage: OwnedStorage, owner: {
     for (const row of rows) {
       const group = groupSchema.parse(row.body);
       if (group.deleted) {
-        z.object({ version: z.number().int().positive(), connectionIds: z.tuple([]), deleted: z.literal(true) }).strict().parse(row.body);
+        z.object({ version: z.number().int().positive(), connectionIds: z.tuple([]), deleted: z.literal(true),
+          uninstallFiles: z.literal(true).optional() }).strict().parse(row.body);
         const { rows: heads } = await storage.read(`SELECT body FROM model_connections WHERE scope=$1
           AND coalesce((body->'configuration'->>'providerId')::uuid,id)=$2`, [row.scope, row.id]);
         if (heads.some(head => !(head.body as Stored).retired || (head.body as Stored).credentialRef)) throw new StorageError('corrupt');
@@ -289,5 +312,5 @@ export function createModelProviders(storage: OwnedStorage, owner: {
       }
     }
   }
-  return { list, save, remove, validate };
+  return { list, save, remove, installationRemoval, validate };
 }

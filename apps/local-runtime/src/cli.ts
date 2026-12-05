@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { openProductRuntime, resolveCredential, restoreProductRecovery, upgradeProductRecovery,
   sealRecoverySet, verifyRecoverySet, recoverySetMemberDirectory,
+  configureStartupTrace,
   DesktopOwnerConflict, validateDesktopOwner, ProductInstallationRequiredError, ProductPrerequisitePreparationError } from '@xunjie/product-runtime';
 import type { BackupPolicy } from '@xunjie/product-runtime';
 
@@ -20,8 +21,8 @@ type Connection = Parameters<Runtime['connect']>[0];
 const commands: Record<string, readonly string[]> = {
   prepare: ['config', 'profile', 'resources'],
   install: ['config', 'profile', 'resources'],
-  launch: ['config', 'profile', 'resources', 'no-open', 'desktop-owner'],
-  start: ['resources'],
+  launch: ['config', 'profile', 'resources', 'no-open', 'desktop-owner', 'startup-attempt'],
+  start: ['resources', 'startup-attempt'],
   status: ['resources'],
   stop: ['resources', 'desktop-owner'],
   'active-work': ['desktop-owner'],
@@ -175,7 +176,7 @@ async function main(): Promise<void> {
         'grant-id': { type: 'string' }, 'service-id': { type: 'string' }, json: { type: 'boolean' },
         help: { type: 'boolean' },
         'dry-run': { type: 'boolean' },
-        'no-open': { type: 'boolean' }, 'desktop-owner': { type: 'string' },
+        'no-open': { type: 'boolean' }, 'desktop-owner': { type: 'string' }, 'startup-attempt': { type: 'string' },
       },
     });
   } catch {
@@ -218,6 +219,10 @@ async function main(): Promise<void> {
     : ['install', 'prepare', 'restore', 'upgrade'].includes(command) ? bundled : undefined;
   const launchResources = ['launch', 'start'].includes(command) ? resources ?? bundled : undefined;
   const root = resolve(typeof values.root === 'string' ? values.root : defaultRoot());
+  // One attempt identity crosses the window, this CLI and the daemon. A caller
+  // that omits it keeps the ordinary launch path and writes no trace.
+  const startupAttempt = typeof values['startup-attempt'] === 'string' ? validateDesktopOwner(required('startup-attempt')) : undefined;
+  configureStartupTrace({ root, attempt: startupAttempt });
   const openRuntime = (selected = resources): Runtime => openProductRuntime({
     root,
     ...(selected ? { resources: selected } : {}),
@@ -417,7 +422,8 @@ async function main(): Promise<void> {
           && (await jsonFile(join(root, 'installation.json'), '安装记录')).installed !== false;
         if (!installed) await runtime.install(await installOptions());
         const status = await runtime.start({ frontendRoot: launchResources.webRoot, desktopOwner,
-          resourceManifest: typeof values.resources === 'string' ? resolve(values.resources) : bundledManifest });
+          resourceManifest: typeof values.resources === 'string' ? resolve(values.resources) : bundledManifest,
+          ...(startupAttempt ? { attempt: startupAttempt } : {}) });
         output(status);
         if (!values['no-open'] && status.endpoint) await openBrowser(status.endpoint);
         break;
@@ -437,7 +443,8 @@ async function main(): Promise<void> {
         runtime = openRuntime(launchResources);
         await run(() => runtime.install(options));
       }
-      const status = await run(() => runtime.start({ frontendRoot: launchResources.webRoot }));
+      const status = await run(() => runtime.start({ frontendRoot: launchResources.webRoot,
+        ...(startupAttempt ? { attempt: startupAttempt } : {}) }));
       output(status);
       if (!['ready', 'degraded'].includes(status.state) || !status.endpoint) {
         throw new Error('运行环境尚无可打开的就绪 endpoint；运行状态已输出');
@@ -447,7 +454,8 @@ async function main(): Promise<void> {
     }
     case 'start': {
       if (!launchResources) throw new Error('从源码直接启动不会复用安装记录里的旧前端。开发正式界面请运行 npm run dev:product；从产品包启动请使用包内启动器，或用 --resources 指定包内 resources.json。');
-      output(await run(() => runtime.start({ frontendRoot: launchResources.webRoot })));
+      output(await run(() => runtime.start({ frontendRoot: launchResources.webRoot,
+        ...(startupAttempt ? { attempt: startupAttempt } : {}) })));
       break;
     }
     case 'school-member':

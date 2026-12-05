@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import pg from 'pg';
 import { isSupportedPostgresVersion, supportedPostgresVersions } from '@xunjie/storage';
 import { atomicJson, exists, readJson } from './io.js';
+import { traceStartup } from './startup-trace.js';
 
 const exec = promisify(execFile);
 export interface RuntimeResources {
@@ -93,8 +94,16 @@ export async function verifyPostgresTools(resources: RuntimeResources): Promise<
     if (/\(PostgreSQL\) (\d+\.\d+)(?:\s|$)/.exec(version)?.[1] !== resources.postgresVersion) throw new Error(`Unexpected ${tool} version.`);
   }));
 }
+export async function verifyPostgresTool(resources: RuntimeResources, tool: string): Promise<void> {
+  const version = await runPg(resources, tool, ['--version']);
+  if (/\(PostgreSQL\) (\d+\.\d+)(?:\s|$)/.exec(version)?.[1] !== resources.postgresVersion) throw new Error(`Unexpected ${tool} version.`);
+}
+
 export async function prepareDatabase(root: string, resources: RuntimeResources): Promise<void> {
-  await verifyPostgresTools(resources);
+  // 建库只需要 initdb 本身。整套工具在打包验收时校验一遍，维护命令各自执行前
+  // 再校验；首启逐个数探版本只会在 Windows 上多花几秒，而清单摘要已经绑定了
+  // 这些二进制的字节，建库身份随后由 pg_controldata 复核。
+
   if (!resources.postgresVersion) throw new Error('A pinned PostgreSQL version is required.');
   if (await exists(join(root, 'database.json'))) return;
   const journal = join(root, 'preparing-database.json');
@@ -122,8 +131,17 @@ export async function prepareDatabase(root: string, resources: RuntimeResources)
       await rm(temporary, { recursive: true, force: true });
       await rm(passwordFile, { force: true });
       await writeFile(passwordFile, await resolveCredential(root, preparation.database.binding.credentialRef), { mode: 0o600, flag: 'wx' });
-      await runPg(resources, 'initdb', ['-D', temporary, '-U', 'xunjie', '--auth=scram-sha-256',
-        '--encoding=UTF8', '--locale=C', '--locale-provider=libc', `--pwfile=${passwordFile}`]);
+      try {
+        // 建库在 staging 目录完成，成功后原子改名为 pgdata 才算数；中途崩溃只会丢
+        // 弃 staging 重来，所以创建阶段不必逐条 fsync。这样首启少等约 3 秒。
+        // 单机学习空间不会写满 16 MB 的 WAL 段，1 MB 段让初始化少写几十个文件。
+        await runPg(resources, 'initdb', ['-D', temporary, '-U', 'xunjie', '--auth=scram-sha-256',
+          '--encoding=UTF8', '--locale=C', '--locale-provider=libc', '--wal-segsize=1', '--no-sync', `--pwfile=${passwordFile}`]);
+        traceStartup('initdb', 'ok');
+      } catch (error) {
+        traceStartup('initdb', 'failed', { detail: (error as NodeJS.ErrnoException).code === undefined ? 'failed' : String((error as NodeJS.ErrnoException).code) });
+        throw error;
+      }
       const control = await runPg(resources, 'pg_controldata', ['-D', temporary]);
       const systemIdentifier = /Database system identifier:\s+(\d+)/.exec(control)?.[1];
       if (!systemIdentifier) throw new Error('Cannot identify the initialized PostgreSQL cluster.');
@@ -200,6 +218,7 @@ export async function startDatabase(root: string, resources: RuntimeResources, c
       '-o', `-h 127.0.0.1 -p ${binding.port} -c timezone=UTC -c unix_socket_directories=${process.platform === 'win32' ? '' : "''"}`]);
   }
   await inspectDatabase(root, config);
+  if (!options.stoppedOnly) traceStartup('postgres-connectable', 'ok');
 }
 
 export async function stopDatabase(root: string, resources: RuntimeResources, config: DatabaseConfiguration): Promise<void> {

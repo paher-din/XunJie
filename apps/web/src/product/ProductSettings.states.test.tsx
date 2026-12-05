@@ -66,14 +66,14 @@ it('keeps local models behind the top model switcher and refreshes the install d
     cloudTab.focus()
     cloudTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
   })
-  expect(document.activeElement?.textContent).toBe('本机模型')
+  expect(document.activeElement?.textContent).toBe('本地模型')
   expect(cloudPanel.hidden).toBe(true)
   expect(cloudPanel.hasAttribute('inert')).toBe(true)
   expect(localPanel.hidden).toBe(false)
   expect(localPanel.hasAttribute('inert')).toBe(false)
   expect(localPanel.querySelector('.st-section-title')).toBeNull()
 
-  await click('配置本机模型')
+  await click('配置本地模型')
   expect(host.textContent).not.toContain('隐藏的推荐说明')
   expect([...host.querySelectorAll('button')].some(item => item.textContent === '收起')).toBe(false)
   const details = host.querySelector<HTMLDetailsElement>('details.st-on-device-details')!
@@ -108,7 +108,7 @@ it('keeps local models behind the top model switcher and refreshes the install d
   await click('云端模型')
   expect(cloudPanel.hidden).toBe(false)
   expect(localPanel.hidden).toBe(true)
-  await click('本机模型')
+  await click('本地模型')
   expect(localPanel.hidden).toBe(false)
   expect(host.textContent).toContain('充足')
 })
@@ -143,8 +143,8 @@ it('uses the selected disk capacity and starts only after confirming the folder 
   })
   await render({ initialTab: 'models', localModelSettings: <LocalModelSettings namespace="sample"
     identity={{ kind: 'personal', name: '测试', environmentId: crypto.randomUUID(), spaceId: crypto.randomUUID(), principalId: crypto.randomUUID() }} /> })
-  await click('本机模型')
-  await click('配置本机模型')
+  await click('本地模型')
+  await click('配置本地模型')
   expect(host.textContent).toContain('还差 6.00 GB')
   await click('更改位置')
   await click('课件')
@@ -174,8 +174,8 @@ it('shows the connected local runtime and its actual limits when a hardware reco
       recommendation: { model: 'Other candidate', backend: 'CPU', reason: '样机', downloadBytes: 3000000000, requiredDiskBytes: 4000000000 } }))
   await render({ initialTab: 'models', localModelSettings: <LocalModelSettings namespace="sample"
     identity={{ kind: 'personal', name: '示例', environmentId: crypto.randomUUID(), spaceId: crypto.randomUUID(), principalId: crypto.randomUUID() }} /> })
-  await click('本机模型')
-  await click('配置本机模型')
+  await click('本地模型')
+  await click('配置本地模型')
   expect(host.textContent).toContain('WePocketModel 1.0 4B')
   expect(host.textContent).toContain('正在运行')
   expect(host.textContent).toContain('4,096 token')
@@ -183,24 +183,25 @@ it('shows the connected local runtime and its actual limits when a hardware reco
   expect(host.textContent).not.toContain('下载并配置')
 })
 
-it('shows an explicit unsupported notice when clicking configure on macOS without requesting install or status', async () => {
+it('checks the install state without probing hardware until configure is clicked on macOS', async () => {
   const requestedUrls: string[] = []
   vi.stubGlobal('fetch', async (url: string) => {
     requestedUrls.push(url)
+    if (url.endsWith('/install')) return new Response(null, { status: 404 })
     return Response.json({ status: 'unsupported', platform: 'darwin' })
   })
   const infoSpy = vi.spyOn(toast, 'info')
   await render({ initialTab: 'models', localModelSettings: <LocalModelSettings namespace="sample"
     identity={{ kind: 'personal', name: '示例', environmentId: crypto.randomUUID(), spaceId: crypto.randomUUID(), principalId: crypto.randomUUID() }} /> })
-  await click('本机模型')
-  await click('配置本机模型')
-  expect(requestedUrls).toEqual(['/api/learning/models/on-device/probe'])
+  await click('本地模型')
+  await click('配置本地模型')
+  expect(requestedUrls).toEqual(['/api/learning/models/on-device/install', '/api/learning/models/on-device/probe'])
   const status = host.querySelector('.product-settings-local-panel .st-on-device [role="status"]')
-  expect(status?.textContent).toContain('暂不支持本机模型')
-  expect(status?.textContent).toContain('Mac 端暂不支持配置本机模型')
+  expect(status?.textContent).toContain('暂不支持本地模型')
+  expect(status?.textContent).toContain('Mac 端暂不支持配置本地模型')
   expect(infoSpy).toHaveBeenCalledTimes(1)
-  expect(infoSpy).toHaveBeenCalledWith('Mac 端暂不支持配置本机模型', { id: 'on-device-model-unsupported' })
-  expect([...host.querySelectorAll('button')].some(item => item.textContent === '下载并配置' || item.textContent === '配置本机模型')).toBe(false)
+  expect(infoSpy).toHaveBeenCalledWith('Mac 端暂不支持配置本地模型', { id: 'on-device-model-unsupported' })
+  expect([...host.querySelectorAll('button')].some(item => item.textContent === '下载并配置' || item.textContent === '配置本地模型')).toBe(false)
 })
 
 it('distinguishes account loading, failure and ready states', async () => {
@@ -269,4 +270,62 @@ it('keeps school controls visible but inert in a read-only space', async () => {
   expect(controls.disabled).toBe(true)
   expect(controls.hasAttribute('inert')).toBe(true)
   expect(host.querySelector<HTMLButtonElement>('.product-settings-school-controls button')?.matches(':disabled')).toBe(true)
+})
+
+it('hides the entire setup for a ready install, exposes a failed install retry, and returns setup after uninstall', async () => {
+  let phase = 'ready'
+  const actions: string[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url.endsWith('/status')) return new Response(null, { status: 404 })
+    if (url.endsWith('/probe')) return Response.json({ status: 'detected', cpu: 'CPU', graphics: [], memoryBytes: 100,
+      freeMemoryBytes: 50, freeDiskBytes: 100, recommendation: null })
+    if (init.method === 'POST') { actions.push(JSON.parse(String(init.body)).action); phase = 'ready' }
+    return Response.json({ phase, downloadedBytes: 10, totalBytes: 10, ...(phase === 'failed' ? { error: '模型启动失败' } : {}) })
+  })
+  await act(async () => root.render(<LocalModelSettings namespace="visibility" identity={{ kind: 'personal', name: '示例',
+    environmentId: crypto.randomUUID(), spaceId: crypto.randomUUID(), principalId: crypto.randomUUID() }} />))
+  expect(host.querySelector('.st-on-device')).toBeNull()
+  const refresh = () => act(async () => { window.dispatchEvent(new Event('xj:local-model-install-changed')) })
+  phase = 'failed'
+  await refresh()
+  expect(host.textContent).toContain('模型启动失败')
+  await click('重试下载')
+  expect(actions).toEqual(['start'])
+  expect(host.querySelector('.st-on-device')).toBeNull()
+  phase = 'idle'
+  await refresh()
+  expect(host.textContent).toContain('配置本地模型')
+})
+
+it('asks before clearing retained model files and offers a retry if their disk was unavailable', async () => {
+  const connectionId = crypto.randomUUID(), commands: unknown[] = []
+  let phase = 'retained'
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url.endsWith('/probe')) return Response.json({ status: 'detected', cpu: 'CPU', graphics: [], memoryBytes: 100, freeMemoryBytes: 50,
+      freeDiskBytes: 100, recommendation: null })
+    if (url.endsWith('/status')) return new Response(null, { status: 503 })
+    if (init.method === 'POST') {
+      const input = JSON.parse(String(init.body))
+      commands.push(input)
+      if (input.action === 'remove-retained-files') { phase = 'removing'; return new Response(null, { status: 503 }) }
+      phase = 'idle'
+    }
+    return Response.json({ phase, totalBytes: 10, downloadedBytes: 10, ...(phase === 'retained' ? { retainedConnectionId: connectionId }
+      : phase === 'removing' ? { error: '请连接原安装磁盘。' } : {}) })
+  })
+  await act(async () => root.render(<LocalModelSettings namespace="cleanup" identity={{ kind: 'personal', name: '示例',
+    environmentId: crypto.randomUUID(), spaceId: crypto.randomUUID(), principalId: crypto.randomUUID() }} />))
+  const confirm = (label: string) => act(async () => {
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('历史对话会保留')
+    const button = [...dialog.querySelectorAll('button')].find(item => item.textContent === label)!
+    button.click()
+  })
+  await click('删除模型文件'); await confirm('取消')
+  expect(commands).toEqual([])
+  await click('删除模型文件'); await confirm('删除')
+  expect(host.textContent).toContain('请连接原安装磁盘')
+  await click('重试删除')
+  expect(commands).toEqual([{ action: 'remove-retained-files', connectionId }, { action: 'retry-removal' }])
+  expect(host.textContent).not.toContain('重试删除')
 })

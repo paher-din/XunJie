@@ -31,7 +31,7 @@ export { createPairedLearningModels } from './paired-learning.js';
 export type { PairedModelOrigin, PairedLearningOptions, ModelDeviceBinding } from './paired-learning.js';
 import { createModelDeviceTasks, modelDeviceTaskMigration } from './device-tasks.js';
 import { modelTargetFetch, validateModelTarget, type ModelTargetClass } from './network-policy.js';
-import { createModelProviders, modelProviderMigration } from './providers.js';
+import { createModelProviders, modelProviderMigration, type InstalledModelFiles } from './providers.js';
 import { createModelProfiles, modelPresetCatalogues } from './profiles.js';
 import { cataloguePersistence, createCatalogueCache, modelCatalogueMigration } from './catalogue-cache.js';
 import { createModelDirectory, type DirectorySource } from './directory.js';
@@ -89,6 +89,7 @@ export interface ModelGatewayOptions {
   supplierFetch?: typeof fetch;
   catalogueNow?: () => number;
   onConnectionSaved?(): void;
+  installedFiles?: InstalledModelFiles;
   /** Recheck live remote authorization immediately before the SDK opens its request. */
   authorizeDispatch?(identity: SpaceIdentity): Promise<void>;
   /** Live check for a running original attempt; MUST bypass any task admission cache. */
@@ -265,6 +266,7 @@ export async function createModelGateway(storage: OwnedStorage, options: ModelGa
     },
   });
   const providers = createModelProviders(storage, { authorize: options.authorize, project: projection, readCredential,
+    ...(options.installedFiles ? { installedFiles: options.installedFiles } : {}),
     scopePattern: configurationScopePattern, writableScope: (identity, id) => writableScope(identity, id, 'provider'),
     assertScope: (tx, scope, id) => assertDeviceScope(tx, scope, id, 'provider'),
     prepare: async (input, identity) => {

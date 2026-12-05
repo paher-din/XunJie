@@ -21,6 +21,8 @@ export type OnDeviceModelInstallState =
   | { status: 'paused'; percent: number; downloaded: string; total: string }
   | { status: 'verifying'; stage?: string }
   | { status: 'installed'; detail?: string }
+  | { status: 'removing'; message?: string | undefined }
+  | { status: 'retained' }
   | { status: 'error'; message: string }
 
 /** The caller supplies the device snapshot and owns the detection and install lifecycles. */
@@ -32,6 +34,8 @@ export function OnDeviceModelSettings({
   onPauseInstall,
   onResumeInstall,
   onCancelInstall,
+  onRetryRemoval,
+  onRemoveRetainedFiles,
   onSelect,
   onBrowseFolder,
   onChooseFolder,
@@ -45,6 +49,8 @@ export function OnDeviceModelSettings({
   onPauseInstall?(): void
   onResumeInstall?(): void
   onCancelInstall?(): void
+  onRetryRemoval?(): void
+  onRemoveRetainedFiles?(): void
   onSelect?(): void
   onBrowseFolder?: BrowseModelFolder
   onChooseFolder?(path: string): Promise<boolean>
@@ -56,7 +62,7 @@ export function OnDeviceModelSettings({
   const [editingLocation, setEditingLocation] = useState(false)
   const refocusAfterCheck = useRef(false)
   const currentInstall: OnDeviceModelInstallState = install ?? { status: 'idle' }
-  const installBusy = currentInstall.status === 'downloading' || currentInstall.status === 'verifying'
+  const installBusy = currentInstall.status === 'downloading' || currentInstall.status === 'verifying' || currentInstall.status === 'removing' && !currentInstall.message
 
   useEffect(() => {
     if (!refocusAfterCheck.current) return
@@ -115,8 +121,8 @@ export function OnDeviceModelSettings({
             )}
             {state.status === 'unsupported' && (
               <>
-                <h3>暂不支持本机模型</h3>
-                <p>{state.message ?? '当前设备暂不支持配置本机模型，目前仅支持 Windows x64 电脑。请切换至「云端模型」管理云端连接。'}</p>
+                <h3>暂不支持本地模型</h3>
+                <p>{state.message ?? '当前设备暂不支持配置本地模型，目前仅支持 Windows x64 电脑。请切换至「云端模型」管理云端连接。'}</p>
               </>
             )}
             {state.status === 'detected' && (state.activeModel ? (
@@ -153,7 +159,7 @@ export function OnDeviceModelSettings({
                 aria-expanded={false}
                 onClick={configure}
               >
-                配置本机模型
+                配置本地模型
               </Button>
             )}
             {(state.status === 'error' || state.status === 'detected') && (
@@ -183,6 +189,25 @@ export function OnDeviceModelSettings({
           </div>
         </div>
 
+        {currentInstall.status === 'retained' && <SettingsStatus title="仍有已下载的模型文件"
+          description="此模型的连接配置已删除。可以清理剩余文件，释放磁盘空间。"
+          action={onRemoveRetainedFiles && <Button type="button" variant="outline" onClick={onRemoveRetainedFiles}>删除模型文件</Button>} />}
+        {currentInstall.status === 'removing' && <SettingsStatus tone={currentInstall.message ? 'error' : 'loading'}
+          title={currentInstall.message ? '模型文件删除未完成' : '正在删除模型文件'} description={currentInstall.message}
+          action={currentInstall.message && onRetryRemoval && <Button type="button" variant="outline" onClick={onRetryRemoval}>重试删除</Button>} />}
+
+        {currentInstall.status === 'error' && (
+          <SettingsStatus
+            tone="error"
+            title="配置未完成"
+            description={currentInstall.message}
+            action={onInstall && (
+              <Button type="button" variant="outline" className="st-on-device-redetect" onClick={onInstall}>
+                <Icon name="refresh" size={14} />重试下载
+              </Button>
+            )}
+          />
+        )}
         {state.status === 'detected' && (
           <>
             {state.location && (state.activeModel || state.recommendation) && <div className="st-model-location">
@@ -253,7 +278,7 @@ export function OnDeviceModelSettings({
                     </div>
                     <div
                       role="progressbar"
-                      aria-label="本机模型下载进度"
+                      aria-label="本地模型下载进度"
                       aria-valuemin={0}
                       aria-valuemax={100}
                       aria-valuenow={currentInstall.status === 'verifying' ? undefined : Math.round(currentInstall.percent)}
@@ -287,19 +312,6 @@ export function OnDeviceModelSettings({
                     <Icon name="check-circle" size={15} tone="neutral" />
                     <span>已安装到本地{currentInstall.detail ? ` · ${currentInstall.detail}` : ''}</span>
                   </div>
-                )}
-
-                {currentInstall.status === 'error' && (
-                  <SettingsStatus
-                    tone="error"
-                    title="配置未完成"
-                    description={currentInstall.message}
-                    action={onInstall && (
-                      <Button type="button" variant="outline" className="st-on-device-redetect" onClick={onInstall}>
-                        <Icon name="refresh" size={14} />重试下载
-                      </Button>
-                    )}
-                  />
                 )}
               </>
             )}
@@ -340,5 +352,5 @@ export function OnDeviceModelSettings({
     </div>
   )
 
-  return showHeading ? <Section title="本机模型">{card}</Section> : <div className="st-section">{card}</div>
+  return showHeading ? <Section title="本地模型">{card}</Section> : <div className="st-section">{card}</div>
 }

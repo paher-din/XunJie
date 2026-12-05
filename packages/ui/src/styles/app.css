@@ -7750,6 +7750,11 @@ h3 {
   position: relative;
   margin-bottom: 12px;
 }
+.st-section-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 .st-section-status {
   position: absolute;
   top: 0;
@@ -8157,6 +8162,10 @@ button.outline.danger {
   place-items: center;
   width: 14px;
   height: 14px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
   border-radius: 999px;
   color: var(--faint);
   cursor: help;

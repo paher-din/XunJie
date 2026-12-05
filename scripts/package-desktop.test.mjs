@@ -3,8 +3,8 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { desktopConfiguration, validateDesktopProduct } from './package-desktop.mjs';
-import { sha256 } from './package-product.mjs';
+import { desktopConfiguration, installPayloadScript, validateDesktopProduct } from './package-desktop.mjs';
+import { modelCatalogPath, sha256 } from './package-product.mjs';
 
 test('desktop payload validation catches browser entry, missing hashes and changed application bytes', async t => {
   const product = await mkdtemp(join(tmpdir(), 'xunjie-desktop-payload-'));
@@ -22,6 +22,27 @@ test('desktop payload validation catches browser entry, missing hashes and chang
   const manifest = { platform: 'win32-x64', profile: 'full', entry: 'desktop', entryHashes };
   const save = () => writeFile(join(product, 'distribution.json'), JSON.stringify(manifest));
   await save();
+  await assert.rejects(validateDesktopProduct(product, 'win32-x64'), /model catalog/);
+  const resources = { ...JSON.parse(files['resources.json']), localModelCatalog: modelCatalogPath };
+  await writeFile(join(product, 'resources.json'), JSON.stringify(resources));
+  entryHashes['resources.json'] = { sha256: await sha256(join(product, 'resources.json')) };
+  await mkdir(join(product, 'resources/local-models'));
+  const profiles = ['gguf', 'cuda'].map(backend => ({ backend, bytes: 1, unpackedBytes: 2,
+    sha256: (backend === 'gguf' ? '1' : '2').repeat(64), url: 'https://models.example/' + backend }));
+  async function saveCatalog(profiles) {
+    await writeFile(join(product, modelCatalogPath), JSON.stringify({ version: 1, profiles }));
+    entryHashes[modelCatalogPath] = { sha256: await sha256(join(product, modelCatalogPath)) };
+    await save();
+  }
+  await saveCatalog(profiles.slice(1));
+  await assert.rejects(validateDesktopProduct(product, 'win32-x64'), /GGUF and CUDA/);
+  const { url, ...cpu } = profiles[0];
+  await saveCatalog([{ ...cpu, bytes: 2, parts: [
+    { kind: 'runtime', sha256: '3'.repeat(64), bytes: 1 },
+    { kind: 'weight', name: 'language-Q4_K_M.gguf', sha256: '4'.repeat(64), bytes: 1, url },
+  ] }, profiles[1]]);
+  await assert.rejects(validateDesktopProduct(product, 'win32-x64'), /unverified model runtime/);
+  await saveCatalog(profiles);
   await validateDesktopProduct(product, 'win32-x64');
   await assert.rejects(validateDesktopProduct(product, 'darwin-arm64'), /selected platform/);
   await writeFile(join(product, 'xunjie.cmd'), 'launcher');
@@ -50,4 +71,14 @@ test('installer configuration keeps the runtime outside ASAR and preserves user 
   assert.equal(config.mac.minimumSystemVersion, '15.0');
   assert.deepEqual(config.mac.target, [{ target: 'dmg', arch: ['arm64'] }]);
   assert.deepEqual(config.win.target, [{ target: 'nsis', arch: ['x64'] }]);
+});
+
+test('the Windows installer renames its payload into the digest-named release store', () => {
+  const digest = 'a'.repeat(64);
+  const script = installPayloadScript(digest);
+  assert.match(script, new RegExp(`!define XJ_RELEASE_DIGEST "${digest}"`));
+  assert.match(script, /!macro customInstall/);
+  assert.match(script, /Rename "\$INSTDIR\\resources\\xunjie" "\$0\\\$\{XJ_RELEASE_DIGEST\}\.incoming"/);
+  assert.match(script, /StrCpy \$0 "\$LOCALAPPDATA\\XunJie\\environments\\desktop-resources\\default"/);
+  assert.doesNotMatch(script, /\\\$\{(?:If|FileExists|EndIf)\}/, 'LogicLib directives must not be escaped');
 });

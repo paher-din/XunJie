@@ -363,7 +363,7 @@ function LegacyModelPopulated() { return <LegacyModelDemo /> }
 function LegacyModelEmpty() { return <LegacyModelDemo empty /> }
 
 export const settingsEntries: CatalogEntry[] = [
-  { id: 'on-device-model-settings', name: 'OnDeviceModelSettings', description: '本机模型配置入口、设备检测、单项推荐与一键安装进度。', importPath: settings,
+  { id: 'on-device-model-settings', name: 'OnDeviceModelSettings', description: '本地模型配置入口、设备检测、单项推荐与一键安装进度。', importPath: settings,
     source: 'packages/ui/src/settings/OnDeviceModelSettings.tsx', exampleSource, props: ['state', 'install?', 'onConfigure()', 'onInstall?()', 'onBrowseFolder?()', 'onChooseFolder?()', 'onPauseInstall?()', 'onResumeInstall?()', 'onCancelInstall?()', 'showHeading?'],
     dependencies: ['Section、SettingsStatus、Button、SelectField、ProgressBar'], states: [
       { id: 'configuration', name: '展开配置与选择下载位置', component: OnDeviceModelDemo, height: 720 },
@@ -373,7 +373,7 @@ export const settingsEntries: CatalogEntry[] = [
       { id: 'installed', name: '已安装到本地', component: () => <OnDeviceModelInstallDemo status="installed" />, height: 500 },
       { id: 'shortfall', name: '空间不足', component: OnDeviceModelShortfallDemo, height: 540 },
       { id: 'empty-recommendation', name: '暂无匹配推荐', component: OnDeviceModelEmptyRecommendationDemo, height: 420 },
-      { id: 'unsupported', name: '暂不支持的设备（Mac 等）', component: () => <Frame><OnDeviceModelSettings state={{ status: 'unsupported', message: 'Mac 端暂不支持配置本机模型，目前仅支持 Windows x64 电脑。请切换至「云端模型」管理云端连接。' }} onConfigure={() => {}} /></Frame> },
+      { id: 'unsupported', name: '暂不支持的设备（Mac 等）', component: () => <Frame><OnDeviceModelSettings state={{ status: 'unsupported', message: 'Mac 端暂不支持配置本地模型，目前仅支持 Windows x64 电脑。请切换至「云端模型」管理云端连接。' }} onConfigure={() => {}} /></Frame> },
       { id: 'loading', name: '检测中', component: () => <Frame><OnDeviceModelSettings state={{ status: 'loading' }} onConfigure={() => {}} /></Frame> },
       { id: 'error', name: '检测失败', component: () => <Frame><OnDeviceModelSettings state={{ status: 'error' }} onConfigure={() => {}} /></Frame> },
     ] },

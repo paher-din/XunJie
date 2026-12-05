@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AccountAvatar } from '@xunjie/ui/foundation'
 import { XunjieLogo } from '@xunjie/ui/brand'
 import { Icon, IconText, type IconName } from '@xunjie/ui/icons'
@@ -16,6 +16,9 @@ type UpdateCheckState =
   | { state: 'current' }
   | { state: 'available'; latestVersion: string; pageUrl: string }
   | { state: 'error' }
+/** The personal settings controller renders saved device connections into this pane. */
+export const LocalModelProvidersPanel = createContext<HTMLDivElement | null>(null)
+export const LocalModelPresence = createContext<{ present: boolean; report(present: boolean): void } | null>(null)
 export type ProductSettingsAccountState = {
   status: 'loading' | 'ready' | 'error'
   message?: string
@@ -35,6 +38,7 @@ export interface ProductSettingsProps {
   accountFeedback?: ReactNode
   modelSettings: ReactNode
   localModelSettings?: ReactNode
+  ocrSettings?: ReactNode
   /** Initial selection only; use "models" when opening from a learning activity. */
   initialTab?: ProductSettingsTab
   /** Tabs that do not apply to this surface, e.g. the student portrait in the teacher space. */
@@ -54,11 +58,11 @@ const tabs: ReadonlyArray<{ id: ProductSettingsTab; label: string; icon: IconNam
 ]
 const modelSubTabs: ReadonlyArray<{ id: ProductModelSubTab; label: string }> = [
   { id: 'cloud', label: '云端模型' },
-  { id: 'local', label: '本机模型' },
+  { id: 'local', label: '本地模型' },
 ]
 /** Business operations and identity changes remain owned by the caller. */
 export function ProductSettings({ accountName, schoolName, isLocal = false, readOnly = false, spaceLabel = '学习空间', accountState = { status: 'ready' },
-  schoolControls, accountFeedback, modelSettings, localModelSettings, initialTab = 'account', focusSchool = false, hiddenTabs, onTabChange, onReplayGuide }: ProductSettingsProps) {
+  schoolControls, accountFeedback, modelSettings, localModelSettings, ocrSettings, initialTab = 'account', focusSchool = false, hiddenTabs, onTabChange, onReplayGuide }: ProductSettingsProps) {
   const visibleTabs = tabs.filter(tab => !hiddenTabs?.includes(tab.id))
   const visibleKey = hiddenTabs?.join('|') ?? ''
   const initialVisible = visibleTabs.some(tab => tab.id === initialTab) ? initialTab : 'account'
@@ -73,7 +77,9 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
   const checkButton = useRef<HTMLButtonElement>(null)
   const downloadLink = useRef<HTMLAnchorElement>(null)
   const returnFocusToAction = useRef(false)
-  const hasLocalModels = Boolean(localModelSettings)
+  const [localProvidersPanel, setLocalProvidersPanel] = useState<HTMLDivElement | null>(null)
+  const [localModelPresent, setLocalModelPresent] = useState(false)
+  const hasLocalModels = Boolean(localModelSettings || ocrSettings)
   const activeModelTab: ProductModelSubTab = hasLocalModels ? modelTab : 'cloud'
   const showModelSubTabs = active === 'models' && hasLocalModels
   const id = useId()
@@ -212,6 +218,7 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
           hidden={active !== 'agent' && active !== 'models'} inert={active !== 'agent' && active !== 'models'}
           data-settings-section={active === 'models' && activeModelTab === 'local' ? 'models-local' : active}
           className="product-settings-pane product-settings-model">
+          <LocalModelPresence.Provider value={{ present: localModelPresent, report: setLocalModelPresent }}>
           <div
             id={hasLocalModels ? `${id}-model-cloud-panel` : undefined}
             role={showModelSubTabs ? 'tabpanel' : undefined}
@@ -229,7 +236,9 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
                       aria-busy={accountState.busy || undefined} onClick={accountState.onRetry}>
                       {accountState.busy ? '正在重新读取…' : '重新读取账号'}
                     </button>} />
-                  : modelSettings ?? <SettingsStatus tone="neutral" title="个人设置暂不可用" />}
+                  : <LocalModelProvidersPanel.Provider value={localProvidersPanel}>
+                    {modelSettings ?? <SettingsStatus tone="neutral" title="个人设置暂不可用" />}
+                  </LocalModelProvidersPanel.Provider>}
               </SkeletonSwap>
             )}
           </div>
@@ -242,9 +251,12 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
               inert={active !== 'models' || activeModelTab !== 'local'}
               className="product-settings-subpanel product-settings-local-panel"
             >
+              <div ref={setLocalProvidersPanel} />
               {(localVisited || active === 'models' && activeModelTab === 'local') && localModelSettings}
+              {active === 'models' && activeModelTab === 'local' && ocrSettings}
             </div>
           )}
+          </LocalModelPresence.Provider>
         </section>
         <section id={`${id}-about`} aria-labelledby={`${id}-about-nav`} hidden={active !== 'about'} inert={active !== 'about'} className="product-settings-pane">
           <div className="st-brand"><XunjieLogo format="stacked" className="st-brand-logo" label="循阶" /></div>

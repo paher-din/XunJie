@@ -23,7 +23,7 @@
 ```mermaid
 flowchart LR
   UI[本机应用] --> Agent[本机 Agent]
-  Agent --> Model[本机模型连接]
+  Agent --> Model[本地模型连接]
   Model --> Provider[模型供应商]
   UI --> Execution[本机执行]
   Agent --> Execution
@@ -70,7 +70,7 @@ flowchart LR
 {"formatVersion":1,"modules":["space-course","learning-data","teaching-agent","model-connection","tool-execution"],"dependencies":{}}
 ```
 
-默认本机 `learning-data` 同时保存个人活动与已受领学校课程的学习副本，学校账号与课程登记仍归学校。旧的显式 `learning-binding`／客户端 `localBinding`、`modelBinding` 混合组合继续保留，不复制学校账号库，也不将这些绑定要求作为默认接入步骤。学校执行部署需要同时启用 `space-course`、`learning-data`、`tool-execution`。独立 Agent 保留 `profile=agent` 与显式 `dependencies.learning-data={kind:"connection",connectionId}`；它的远端依赖不能误当作本机模型直连。
+默认本机 `learning-data` 同时保存个人活动与已受领学校课程的学习副本，学校账号与课程登记仍归学校。旧的显式 `learning-binding`／客户端 `localBinding`、`modelBinding` 混合组合继续保留，不复制学校账号库，也不将这些绑定要求作为默认接入步骤。学校执行部署需要同时启用 `space-course`、`learning-data`、`tool-execution`。独立 Agent 保留 `profile=agent` 与显式 `dependencies.learning-data={kind:"connection",connectionId}`；它的远端依赖不能误当作本地模型直连。
 
 ```sh
 xunjie configure-deployment --root <环境目录> --file <部署文件> --dry-run
@@ -105,7 +105,7 @@ xunjie status --root <环境目录>
 3. 在本机分别 `connect --file ...` 登记两条单向连接。target 使用学校给出的服务描述和可达地址；本机地址无需向学校公开。
 4. 在学校调用 `agent-binding --file ...`，输入包含 `requestId, identity, connectionId, target, installationId, delivery:"client", grantId, executionGrantId, deviceModules`。`connectionId` 是已批准学校成员连接，`target` 是本机 Agent 服务，两个 grant 对应上一步，`deviceModules` 来自实际本机安装。
 5. 在本机调用 `client-agent-binding --file ...`，输入 `{connectionId, dependencyConnectionId, executionConnectionId, target}`。两条 connectionId 分别指向 Agent 读写学校数据、执行端上传证据的连接；target 采用本机 Agent 的 `{environmentId,serviceId,version:1}`。
-6. 在本机设置中为当前空间确认模型选择；选择与原调用固定路由分别保存。本机模型配置／密钥与学校学习数据分别保存；这不会启用学校统一模型，也不为新选择创建旧式模型 grant。
+6. 在本机设置中为当前空间确认模型选择；选择与原调用固定路由分别保存。本地模型配置／密钥与学校学习数据分别保存；这不会启用学校统一模型，也不为新选择创建旧式模型 grant。
 
 学校调用 Agent 需要其实际发布的 `agent.sessions.v2` 授权；Agent 调用学校依赖需要 `agent.dependencies.v2`。服务描述的 `version:1` 是安装服务格式，不是 RPC version。旧教学 capability 不可替换这两条 v2 授权。
 
