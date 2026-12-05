@@ -309,6 +309,10 @@ frontmatter 记录浅色主题的规范值；深色主题按文末「深色模�
 
 **中性基底**：画布 `canvas #ffffff`、侧栏 `sidebar #f9f9f8`、hairline `line #e8e8e6`。文字四级 `ink #1f2328` / `ink-soft #42474d` / `muted #656d76` / `faint #9ca0a6`；面两级 `hover #f4f4f2`（悬停）与 `chip #f1f1ef`（次级填充）。控件描边比 hairline 深半档：`line-strong #e0e0de`，属①角色表刻意保留，**不要**当残值清成 hairline。主按钮用近黑 `primary #1f2328`，不用强调蓝做大面积底。
 
+**悬停与选中同面**：可选中项（导航、页签、列表行、文件树、步骤条）的悬停底必须等于它的选中底——中性一律取 `chip`，并写 `filter: none` 摘掉全局 `button:hover` 的 `brightness(0.96)`。`hover` 与 `chip` 差三个色阶不构成层次，只读成脏：鼠标扫过的行像"半选中"，选中行像"半悬停"。选中若要区分，就换族——`accent-soft`（强调选中）、`chip-on`（滑轨上的白滑块）、`ink`（深底当前步）——不再在两级灰之间取第三种。守这条的是 `scripts/check-selection-hover.mjs`，随 `npm run verify` 的 prepare 组执行。
+
+**例外：列表行走强调选中**：收件箱与作业审阅的提交清单用 `accent-soft` 底 + `accent-line` 描边标当前行（`.inbox-row.is-on`、`.t-submission-row.on`），悬停保持中性 `hover` 底 + `line` 描边。两者不同族，不属于「同面」规则管的近色差；当前行内的头像同时转 `paper` 底 + `accent-deep` 字。
+
 **四级字的用法口径（2026-10-11 补记）**：`faint #9ca0a6` 在白底只有 2.63:1，**只留给纯装饰墨色**（分隔点、隐藏态图标、开发板刻度这类不承载信息的位置）；任何「说了话」的辅助文字——行内 hint、说明小字、等宽取值、空态说明、时间戳——一律用 `muted`（白底 5.2:1、`chip` 底 4.6:1，达标 AA）。`ink-soft` 只给正文级信息（等宽取值、次级正文）。链接蓝若落在 12–13px 小字上，用 `accent-deep #0059d0`（6.3:1）而不是 `accent #007aff`（4.0:1）；危险语义小字同理走 `danger-deep #c1352d`，`--danger` 只留给图形与大面积底色。
 
 **强调色**：`accent #007aff`（Apple 系统蓝）。已知受限：白字对比仅 4.02:1，低于 AA 的 4.5:1，处置约束见 Do's and Don'ts。它同时是图表数据蓝的第 3 档——全站只有一个蓝系。

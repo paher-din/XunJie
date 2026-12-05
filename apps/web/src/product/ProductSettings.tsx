@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AccountAvatar } from '@xunjie/ui/foundation'
 import { XunjieLogo } from '@xunjie/ui/brand'
 import { Icon, IconText, type IconName } from '@xunjie/ui/icons'
@@ -76,7 +76,6 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
   const hasLocalModels = Boolean(localModelSettings)
   const activeModelTab: ProductModelSubTab = hasLocalModels ? modelTab : 'cloud'
   const showModelSubTabs = active === 'models' && hasLocalModels
-  const activeTabIndex = Math.max(0, visibleTabs.findIndex(tab => tab.id === active))
   const id = useId()
   const updateStatusId = `${id}-update-status`
   const body = useRef<HTMLDivElement>(null)
@@ -84,7 +83,8 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
   useEffect(() => { setActive(initialVisible) }, [initialTab, visibleKey])
   useEffect(() => { if (active === 'agent' || active === 'models') setPersonalVisited(true) }, [active])
   useEffect(() => { if (active === 'models' && activeModelTab === 'local') setLocalVisited(true) }, [active, activeModelTab])
-  useEffect(() => {
+  /** 切页签只是换内容：先把滚动位置归零，再让新页签绘制第一帧。 */
+  useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = 0
   }, [active, activeModelTab])
   useEffect(() => {
@@ -124,7 +124,7 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
   return <div className="settings student-settings product-settings">
     <aside className="st-nav">
       <p className="st-title">设置</p>
-      <nav aria-label="设置导航" style={{ '--product-settings-tab-index': activeTabIndex } as CSSProperties}>
+      <nav aria-label="设置导航">
         {visibleTabs.map(tab => <button key={tab.id} type="button" id={`${id}-${tab.id}-nav`}
           className={active === tab.id ? 'st-nav-item active' : 'st-nav-item'}
           aria-current={active === tab.id ? 'page' : undefined}
@@ -142,7 +142,7 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
     </aside>
     <div className="st-body" ref={body}>
       <div className="st-body-in">
-        <header className={showModelSubTabs ? 'product-settings-heading has-subtabs' : 'product-settings-heading'} key={active}>
+        <header className={showModelSubTabs ? 'product-settings-heading has-subtabs' : 'product-settings-heading'}>
           <h1>{visibleTabs.find(tab => tab.id === active)?.label ?? visibleTabs[0]?.label}</h1>
         </header>
         {showModelSubTabs && (

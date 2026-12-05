@@ -129,7 +129,8 @@
 .t-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; border-bottom: 1px solid var(--line); margin-bottom: 24px; padding-bottom: 12px; flex-wrap: wrap; }
 .t-tabs { display: flex; align-items: center; gap: 8px; }
 .t-tabs>button { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 6px 12px; font-size: 12px; color: var(--muted); border-radius: 6px; }
-.t-tabs>button:hover { color: var(--ink); background: var(--hover-bg); }
+/* 悬停取选中底色（chip），并摘掉全局按钮压暗，两者像素一致。 */
+.t-tabs>button:hover { color: var(--ink); background: var(--chip-bg); filter: none; }
 .t-tabs>button.active { background: var(--chip-bg); color: var(--ink); font-weight: 500; }
 .t-tabs>button>small { font: 11px var(--font-mono); color: var(--muted); }
 .t-search { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line-strong); color: var(--muted); padding: 6px 8px; min-width: 220px; }

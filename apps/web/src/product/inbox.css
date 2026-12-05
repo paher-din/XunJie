@@ -138,7 +138,6 @@
   display: flex;
   min-height: 100%;
   flex-direction: column;
-  animation: inbox-detail-in 240ms var(--ease-s) both;
 }
 
 .inbox-rail {
@@ -398,20 +397,32 @@
   gap: 0;
   min-height: 52px;
   padding: 9px 10px;
+  border: 1px solid transparent;
   border-radius: 8px;
   text-align: left;
-  transition: background-color 150ms var(--ease-s);
+  transition:
+    background-color 150ms var(--ease-s),
+    border-color 150ms var(--ease-s);
 }
 
+/* 悬停只给中性面与 hairline，和选中态不同族，两者不再抢同一块灰。 */
 .inbox-row:hover {
   --row-surface: var(--hover-bg);
+  border-color: var(--line);
   background: var(--hover-bg);
   filter: none;
 }
 
+/* 当前项沿用作业审阅提交清单的选中态：accent 描边 + 强调浅底。 */
 .inbox-row.is-on {
-  --row-surface: var(--chip-bg);
-  background: var(--chip-bg);
+  --row-surface: var(--accent-soft);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.inbox-row.is-on .inbox-avatar {
+  background: var(--paper);
+  color: var(--accent-deep);
 }
 
 /* 通知行回到文字本身；类型由深色文字承担，不再用图标托和彩色底片。 */
@@ -437,6 +448,11 @@
   flex: none;
   border-radius: 50%;
   background: var(--accent);
+}
+
+/* 已读后只隐藏、不退出排版：行内可用宽度保持原样。 */
+.inbox-unread-dot.is-hidden {
+  visibility: hidden;
 }
 
 .inbox-row-copy {
@@ -1589,6 +1605,7 @@
 }
 
 .inbox-field-note {
+  min-height: 18px;
   margin: 0;
   color: var(--muted);
   font-size: 12px;
@@ -1702,15 +1719,6 @@
   }
 }
 
-.inbox-compose-loading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 24px;
-  color: var(--muted);
-  font-size: 13px;
-}
-
 .inbox-compose-empty {
   display: grid;
   flex: 1;
@@ -1741,16 +1749,6 @@
 
 .inbox-compose-empty .outline {
   margin-top: 4px;
-}
-
-.inbox-spinner {
-  width: 14px;
-  height: 14px;
-  flex: none;
-  border: 2px solid var(--line-strong);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: inbox-spin 800ms linear infinite;
 }
 
 /* ── 阅读区空态 ───────────────────────────────────────────────────────── */
@@ -1842,14 +1840,6 @@
   text-wrap: balance;
 }
 
-.inbox-loading {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-size: 13px;
-}
-
 /* ── 写消息的笔保留独立悬停；通知类型图标不再做位移动效 ───────────── */
 .inbox-compose:hover .ui-icon[data-icon='pen'] {
   transform-box: view-box;
@@ -1863,22 +1853,9 @@
   }
 }
 
-@keyframes inbox-detail-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-}
-
 @keyframes inbox-fade-in {
   to {
     opacity: 1;
-  }
-}
-
-@keyframes inbox-spin {
-  to {
-    transform: rotate(360deg);
   }
 }
 
@@ -1912,6 +1889,8 @@
     overflow-y: auto;
     padding: 24px 0 48px 24px;
     overscroll-behavior: contain;
+    /* 长通知与短通知来回切时，滚动条占位不参与宽度变化。 */
+    scrollbar-gutter: stable;
   }
 
   /* 空态没有正文行宽要守，按可见阅读区居中，而不是再让左内距把它推右。 */
@@ -2165,7 +2144,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .inbox-detail-body,
   .inbox-skeleton-row,
   .inbox-thread-loading-line {
     animation: none;
@@ -2174,9 +2152,5 @@
 
   .inbox-compose:hover .ui-icon {
     animation: none;
-  }
-
-  .inbox-spinner {
-    animation-duration: 1.6s;
   }
 }

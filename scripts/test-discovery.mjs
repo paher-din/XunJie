@@ -214,6 +214,7 @@ export function verificationPlan(root, options) {
     { name: 'check:css-hex', args: ['scripts/check-css-hex.mjs'] },
     { name: 'check:input-focus', args: ['scripts/check-input-focus.mjs'] },
     { name: 'check:resource-shelves', args: ['scripts/check-resource-shelves.mjs'] },
+    { name: 'check:selection-hover', args: ['scripts/check-selection-hover.mjs'] },
     { name: 'check:e2e-surface', args: ['scripts/check-e2e-surface.mjs'] },
   ].map(task => ({ ...task, command: process.execPath, cwd: root, group: 'prepare', exclusive: true }));
   if (selected === 'full' || selected === 'prepare') {

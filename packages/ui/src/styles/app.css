@@ -39,9 +39,17 @@ button:hover {
   filter: brightness(0.96);
 }
 /* 已是当前项的分段按钮（滑轨上的白色滑块、已选分段）不跟着压暗：brightness 会把白面
-   和它的投影一起弄脏，悬停时读起来像"选中项变灰"。悬停反馈只留给未选中项（文字转深）。 */
+   和它的投影一起弄脏，悬停时读起来像"选中项变灰"。悬停反馈只留给未选中项（文字转深）。
+   选中标记不止 aria-pressed：页签用 .active、会话用 .is-on、导航用 aria-current，
+   这里一次收全，任何「已选中」的按钮悬停都不再叠全局压暗。 */
 button[aria-pressed='true']:hover,
-button[aria-checked='true']:hover {
+button[aria-checked='true']:hover,
+button[aria-selected='true']:hover,
+button[aria-current]:hover,
+button.active:hover,
+button.is-active:hover,
+button.is-selected:hover,
+button.is-on:hover {
   filter: none;
 }
 button:focus-visible,
@@ -7668,8 +7676,10 @@ h3 {
   color: var(--ink-soft);
   transition: background 0.15s cubic-bezier(0.3, 1, 0.35, 1), color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
 }
+/* 悬停底色直接取选中底色：两种灰差 3 个色阶时读起来是脏，不是层次。 */
 .st-nav-item:hover {
-  background: var(--hover-bg);
+  background: var(--chip-bg);
+  filter: none;
 }
 .st-nav-item.active {
   background: var(--chip-bg);
@@ -10356,8 +10366,10 @@ button.st-check.checked:hover {
   color: var(--ink-soft);
   text-align: left;
 }
+/* 悬停即选中底色；文件菜单行是按钮，压暗会把它推得比选中态更深。 */
 .cw-filemenu-row:hover {
-  background: var(--hover-bg);
+  background: var(--chip-bg);
+  filter: none;
 }
 .cw-filemenu-row.active {
   background: var(--chip-bg);
@@ -10445,8 +10457,10 @@ button.st-check.checked:hover {
   border-radius: 8px;
   transition: background 0.15s cubic-bezier(0.3, 1, 0.35, 1);
 }
+/* 与 .cw-filetab.active 同色：页签的悬停应当预览选中，而不是给出第三种灰。 */
 .cw-filetab:hover {
-  background: var(--hover-bg);
+  background: var(--chip-bg);
+  filter: none;
 }
 .cw-filetab.active {
   background: var(--chip-bg);
@@ -10905,8 +10919,11 @@ button.st-check.checked:hover {
   color: var(--ink-soft);
   text-align: left;
 }
+/* 选中面在行容器上（.cw-filemenu-row.active），悬停面在行内按钮上；两处同色，
+   否则悬停活动行的「打开」会盖出一层更浅的灰。 */
 .cw-filemenu-open:hover {
-  background: var(--hover-bg);
+  background: var(--chip-bg);
+  filter: none;
 }
 .cw-filemenu-row.active .cw-filemenu-open {
   color: var(--ink);
