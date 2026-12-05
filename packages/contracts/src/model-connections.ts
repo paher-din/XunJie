@@ -128,10 +128,13 @@ export const modelConnectionSchema = modelConfigurationSchema.safeExtend({ versi
 export type ModelConfiguration = z.infer<typeof modelConfigurationSchema>;
 export type ModelConnection = z.infer<typeof modelConnectionSchema>;
 /** The bundled model bridge has a reserved loopback route and two supported model IDs. */
+export function isOnDeviceModelBaseUrl(baseUrl: string) {
+  return /^http:\/\/127\.0\.0\.1:\d+\/v1\/xunjie\/?$/.test(baseUrl);
+}
 export function isOnDeviceChatConnection(connection: ModelConfiguration) {
   return connection.protocol === 'chat-completions' && connection.dialect === 'standard'
     && connection.parameterMode === 'plain' && connection.reasoningEffort === undefined
-    && /^http:\/\/127\.0\.0\.1:\d+\/v1\/xunjie\/?$/.test(connection.baseUrl)
+    && isOnDeviceModelBaseUrl(connection.baseUrl)
     && connection.path === '/chat/completions' && onDeviceModelIdSchema.safeParse(connection.modelId).success;
 }
 export function modelAllowsImages(connection: Pick<ModelConnection, 'imageInput' | 'capabilities'>): boolean {

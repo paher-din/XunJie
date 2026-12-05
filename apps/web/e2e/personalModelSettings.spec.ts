@@ -1,5 +1,6 @@
 import { evidenceDirectory, evidencePath } from './evidence'
 import { test, expect, type Page } from '@playwright/test'
+import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { mkdtemp, mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -10,11 +11,13 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { useReturningStudent } from './support/product-ui'
 
 const postgresBin = process.env.XUNJIE_PRODUCT_POSTGRES_BIN
 const reviewScreenshots = evidenceDirectory('pr177')
 test.skip(!postgresBin, 'Requires native PostgreSQL 18.6')
 test.use({ trace: 'off' })
+test.beforeEach(async ({ context }) => useReturningStudent(context))
 let runtime: Pick<ReturnType<typeof openProductRuntime>, 'install' | 'start' | 'stop'>, endpoint: string, baseUrl: string
 let runtimeRoot: string
 let calls = 0
@@ -414,4 +417,39 @@ test('one provider holds multiple models, switches independently, and sends the 
     await dialog.getByRole('button', { name: '关闭', exact: true }).click()
     await page.reload(); await expect(first).toBeChecked(); await expect(second).not.toBeChecked()
   } finally { await isolated.stop(); await rm(root, { recursive: true, force: true }) }
+})
+
+test('keeps the installed model card and its actions in the local model panel', async ({ page }) => {
+  const modelId = 'wepocketmodel-4b'
+  for (const [name, url] of [['WePocketModel 4B · 本机', baseUrl + '/xunjie'], ['同型号的远程服务', 'https://models.example.invalid/v1']]) {
+    const saved = await page.request.post(endpoint + '/api/learning/models/connections', {
+      headers: { 'x-xj-space': 'personal' },
+      data: { requestId: randomUUID(), connectionId: randomUUID(), expectedVersion: 0, name, modelId,
+        protocol: 'chat-completions', baseUrl: url, path: '/chat/completions', dialect: 'standard', parameterMode: 'plain',
+        enabled: true, credential: { action: 'replace', value: randomUUID() } },
+    })
+    expect(saved.status()).toBe(200)
+  }
+  await page.goto(endpoint + '/?settings=models')
+  const cloud = page.getByRole('tabpanel', { name: '云端模型' })
+  await expect(cloud.getByRole('heading', { name: '同型号的远程服务' })).toBeVisible()
+  await expect(cloud.getByRole('heading', { name: 'WePocketModel 4B · 本机' })).toHaveCount(0)
+
+  await page.getByRole('tab', { name: '本机模型' }).click()
+  const local = page.getByRole('tabpanel', { name: '本机模型' })
+  const card = local.locator('.st-provider').filter({ hasText: 'WePocketModel 4B · 本机' })
+  await expect(local.getByRole('heading', { name: '同型号的远程服务' })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: '模型测试', exact: true })).toBeEnabled()
+  await card.getByRole('button', { name: '编辑', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: '连接名称' })).toHaveValue('WePocketModel 4B · 本机')
+  await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click()
+  const modelSwitch = card.getByRole('switch', { name: '启用模型 ' + modelId })
+  await modelSwitch.click()
+  await expect(modelSwitch).not.toBeChecked()
+  await page.reload()
+  await page.getByRole('tab', { name: '本机模型' }).click()
+  await expect(modelSwitch).not.toBeChecked()
+  await expect(local.getByRole('button', { name: '配置本机模型' })).toBeVisible()
+  await modelSwitch.click()
+  await expect(modelSwitch).toBeChecked()
 })

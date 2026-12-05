@@ -80,7 +80,7 @@ export function LocalModelSettings({ identity, namespace, showHeading = false }:
       ])
       if (run.signal.aborted) return
       setJob(installation)
-      if (installation?.phase === 'ready' && installation.selected) window.dispatchEvent(new Event('xj:model-selection-changed'))
+      if (installation?.phase === 'ready') window.dispatchEvent(new Event('xj:model-selection-changed'))
       const model = active ? null : result.recommendation
       const location = installation?.location
       const freeBytes = location ? location.freeBytes : result.freeDiskBytes

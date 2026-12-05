@@ -8,11 +8,12 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { openProductRuntime, createProductRuntimeHost, createProductLearningApplication, resolveCredential } from '@xunjie/product-runtime'
 import { indexedStudyPdf } from '../../server/tests/fixtures/pdf-edge-cases.mjs'
-import { selectProductSpace } from './support/product-ui'
+import { selectProductSpace, useReturningStudent } from './support/product-ui'
 
 const archive = process.env.XUNJIE_E2E_OCR_ARCHIVE
 const postgresBin = process.env.XUNJIE_PRODUCT_POSTGRES_BIN
 test.skip(process.platform !== 'win32' || !archive || !postgresBin, 'Requires the Windows candidate and native PostgreSQL')
+test.beforeEach(async ({ context }) => useReturningStudent(context))
 
 for (const mode of ['download', 'import'] as const) test('desktop student prepares OCR by ' + mode, async ({ page, context }) => {
   test.setTimeout(240000)
@@ -103,7 +104,11 @@ for (const mode of ['download', 'import'] as const) test('desktop student prepar
     if (mode === 'download') await expect.poll(() => requests).toBe(1)
     else await expect.poll(() => requests).toBeGreaterThanOrEqual(1)
     await second.goto(endpoint + '/?settings=models')
+    await expect(second.getByRole('tab', { name: '云端模型' })).toHaveAttribute('aria-selected', 'true')
+    await expect(second.getByRole('heading', { name: '扫描资料文字识别' })).toBeHidden()
+    await second.getByRole('tab', { name: '本机模型' }).click()
     await expect(second.getByRole('heading', { name: '扫描资料文字识别' })).toBeVisible()
+    await expect(second.getByRole('tabpanel', { name: '本机模型' }).locator('.product-ocr-status')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     if (mode === 'download') {
       await expect(second.getByText('正在接收组件', { exact: true })).toBeVisible()
       releaseDownload()
@@ -127,6 +132,7 @@ for (const mode of ['download', 'import'] as const) test('desktop student prepar
     await page.reload()
     await expect(page.locator('#activity-title')).toHaveText(goal)
     await second.reload()
+    await second.getByRole('tab', { name: '本机模型' }).click()
     await expect(second.getByText('已就绪，可离线识别', { exact: true })).toBeVisible()
     await second.close()
     if (mode === 'import') {
@@ -135,21 +141,20 @@ for (const mode of ['download', 'import'] as const) test('desktop student prepar
       await page.getByRole('group', { name: '资料分类' }).getByRole('button', { name: '个人 PDF', exact: true }).click()
       await page.getByRole('region', { name: '个人 PDF', exact: true }).locator('input[type=file]').setInputFiles({ name: '我的实验.pdf', mimeType: 'application/pdf', buffer: pdfBytes! })
       await expect(page.getByLabel('实际 PDF 页码')).toHaveValue('1', { timeout: 30000 })
-      await page.getByRole('searchbox', { name: '搜索全部资料' }).fill('进位标志')
       const courseHit = page.getByRole('button', { name: /实验讲义.pdf.*第 2 页.*OCR 识别/ })
       const personalHit = page.getByRole('button', { name: /我的实验.pdf.*第 3 页.*OCR 识别/ })
-      await expect(async () => {
-        await page.getByRole('button', { name: '搜索', exact: true }).click()
-        await expect(courseHit).toBeVisible({ timeout: 3000 })
-        await expect(personalHit).toBeVisible({ timeout: 3000 })
-        await expect(page.getByRole('region', { name: '资料搜索结果' })).toContainText('4 条匹配')
-      }).toPass({ timeout: 60000 })
       for (const [hit, expected] of [[courseHit, '2'], [personalHit, '3']] as const) {
+        await page.getByRole('region', { name: 'PDF 阅读区' }).getByRole('button', { name: /^返回(?: PDF |材料)列表$/ }).click()
+        await page.getByRole('searchbox', { name: '搜索全部资料' }).fill('进位标志')
+        await expect(async () => {
+          await page.getByRole('button', { name: '搜索', exact: true }).click()
+          await expect(hit).toBeVisible({ timeout: 3000 })
+          await expect(page.getByRole('region', { name: '资料搜索结果' })).toContainText('4 条匹配')
+        }).toPass({ timeout: 60000 })
         await hit.click()
         await expect(page.getByRole('region', { name: '资料搜索结果' })).toBeHidden()
         await expect(page.getByLabel('实际 PDF 页码')).toHaveValue(expected)
         await expect(page.locator(`[data-pdf-page="${expected}"]`).filter({ visible: true }).first()).toBeInViewport()
-        await page.getByRole('button', { name: '查看结果', exact: true }).click()
       }
     }
   } finally {

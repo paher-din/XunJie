@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { ModelAttempt, ModelConnection, ModelProvider, ModelCheckPolicy } from '@xunjie/contracts/model-connections'
+import { isOnDeviceModelBaseUrl, type ModelAttempt, type ModelConnection, type ModelProvider, type ModelCheckPolicy } from '@xunjie/contracts/model-connections'
 import { ModelProviderCard, ModelProviderModelRow, ModelProviderLogo, SettingsEmptyState, SettingsStatus, Toggle, reasoningEffortLabels, ModelTestButton } from '@xunjie/ui/settings'
 import { Icon } from '@xunjie/ui/icons'
 import { useToastFeedback } from '@xunjie/ui/feedback'
@@ -13,9 +13,10 @@ type SchoolModel = { kind: 'school'; connection: ModelConnection; policy: ModelC
 type ModelTestState = { disabled: boolean; reason: string }
 
 /** Formal model settings presentation. No legacy Session, settings store or model transport. */
-export function ModelTab({ providers, order, schoolModels = [], onSchoolCheck, attempts, loading, error, recoveryError, onRetry, readOnly = false,
+export function ModelTab({ providers: allProviders, group = 'all', order, schoolModels: assignedModels = [], onSchoolCheck, attempts, loading, error, recoveryError, onRetry, readOnly = false,
   toggleState, onToggle, onNew, onEdit, onAddModel, onCheck, tests = {}, onStopTest, onConnectionTest, onRemove, active = true }: {
   providers: ModelProvider[]; attempts: ModelAttempt[]; loading: boolean; error: string
+  group?: 'all' | 'cloud' | 'local'
   order?: ModelSettingsOrder
   recoveryError?: string
   onRetry?(): void | Promise<void>
@@ -31,6 +32,9 @@ export function ModelTab({ providers, order, schoolModels = [], onSchoolCheck, a
   useToastFeedback(error)
   const [expandedProviders, setExpandedProviders] = useState<Record<string, boolean>>({})
   const [retrying, setRetrying] = useState(false)
+  const local = group === 'local'
+  const providers = group === 'all' ? allProviders : allProviders.filter(provider => isOnDeviceModelBaseUrl(provider.baseUrl) === local)
+  const schoolModels = local ? [] : assignedModels
   const positions = order ?? captureModelSettingsOrder(providers)
   const hasConfiguration = providers.length > 0 || schoolModels.length > 0
   const retry = async () => {
@@ -49,6 +53,7 @@ export function ModelTab({ providers, order, schoolModels = [], onSchoolCheck, a
       return { disabled: true, reason: '' }
     return { disabled: false, reason: '' }
   }
+  if (local && !hasConfiguration && !loading && !recoveryError) return null
   return <>
     <div className="st-section" aria-busy={loading || retrying || undefined}>
       <div className="product-model-settings-stack">
@@ -62,13 +67,13 @@ export function ModelTab({ providers, order, schoolModels = [], onSchoolCheck, a
           {loading || retrying ? '正在重新读取…' : '重新读取配置'}
         </button>} />}
       {!loading && !recoveryError && !hasConfiguration ? <SettingsEmptyState icon={<Icon name="model" size={24} />}
-        title="还没有可用模型">
+        title={group === 'cloud' ? '还没有云端模型' : '还没有可用模型'}>
         <button type="button" className="primary product-provider-add-empty" disabled={readOnly} onClick={onNew}>添加供应商</button>
       </SettingsEmptyState> : hasConfiguration ? <>
-        <button type="button" className="product-provider-add" disabled={readOnly || loading} onClick={onNew}>
+        {!local && <button type="button" className="product-provider-add" disabled={readOnly || loading} onClick={onNew}>
           <span className="product-provider-add-icon"><Icon name="add" size={22} /></span>
           <span>添加供应商</span>
-        </button>
+        </button>}
       {schoolModels.length > 0 && <ModelProviderCard name="学校" compact headingLevel={2} actions={null}>
         <div className="st-configured-models" aria-label="学校的模型">
           {schoolModels.map(choice => {

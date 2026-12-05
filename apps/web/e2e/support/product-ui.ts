@@ -1,4 +1,10 @@
-import { expect, type Page } from '@playwright/test'
+import { expect, type BrowserContext, type Page } from '@playwright/test'
+
+export async function useReturningStudent(context: BrowserContext) {
+  await context.addInitScript(() => {
+    localStorage.setItem('xj.first-run.v1', JSON.stringify({ version: 1, status: 'complete', role: 'student', mode: 'local', updatedAt: Date.now() }))
+  })
+}
 
 /** Present the authenticated embedded school account without replacing its course APIs. */
 export async function useEmbeddedSchoolFixture(page: Page, endpoint: string, loginName: string, password: string) {
