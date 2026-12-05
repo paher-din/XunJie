@@ -10580,6 +10580,20 @@ button.st-check.checked:hover {
   font-size: 13px;
   color: var(--muted);
 }
+/* 编辑器分块本身也要等：用同构代码行盖住空白，别先写一句「正在加载」。 */
+.cw-editor-loading.is-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 22px clamp(18px, 2.4vw, 28px);
+}
+.cw-editor-loading.is-skeleton > span {
+  display: block;
+  flex: none;
+  height: 9px;
+  border-radius: 3px;
+  background: var(--chip-bg);
+}
 .cw-editor-failed {
   flex: 1;
   padding: 26px;

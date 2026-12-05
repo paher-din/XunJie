@@ -9,6 +9,7 @@ import { PDF_LIMITS, pdfDocumentSchema, pdfReadingSchema, pdfReferenceCopy, pdfR
   type PdfDocument, type PdfPage, type PdfReading, type PdfRegion } from '@xunjie/contracts/pdf-materials'
 import { questionReferenceSourceId } from '@xunjie/contracts/question-drafts'
 import { fileSizeLabel } from './file-preview/file-kind'
+import { useDelayedFlag } from '../lib/useDelayedFlag'
 import { useWorkspaceReferences } from '../components/workspace/references'
 import { acknowledgePdfRequest, listPdfRequests, retainCoursePdf, retainPdfUpload, type PdfMaterialRequest } from '../reliable-workspace/pdf-materials'
 import { learningRequest, workspaceScope } from './learningTransport'
@@ -539,13 +540,16 @@ export function PersonalPdfLibrary({ pdf, query = '' }: { pdf: PdfMaterialsContr
   const personal = pdf.documents.filter(doc => !doc.courseSource && !doc.removedAt)
   const personalDocuments = personal.filter(doc => !term || doc.name.toLocaleLowerCase().includes(term))
   const empty = personalDocuments.length === 0 && !pdf.loading && !pdf.loadError && pending.length === 0
+  // 列表多半在 300ms 内读完：先不铺骨架，真的慢了才出现，并且至少留满 500ms。
+  const showListSkeleton = useDelayedFlag(pdf.loading && personalDocuments.length === 0)
   return <WorkspaceResourceLibrary title="个人 PDF" surface="personal" busy={pdf.busy}>
     <input ref={input} type="file" accept="application/pdf,.pdf" hidden onChange={event => {
       const file = event.target.files?.[0]; event.target.value = ''; if (file) void pdf.upload(file)
     }} />
-    {pdf.loading && personalDocuments.length === 0
+    {showListSkeleton
       ? <WorkspaceResourceSkeleton label="正在读取 PDF 列表" />
-      : personalDocuments.length > 0 ? <WorkspaceResourceList label="PDF 列表">
+      : pdf.loading && personalDocuments.length === 0 ? null
+        : personalDocuments.length > 0 ? <WorkspaceResourceList label="PDF 列表">
         {!term && <WorkspaceResourceAdd label="添加 PDF" disabled={!pdf.writable || pdf.busy}
           onClick={() => input.current?.click()} />}
         {personalDocuments.map(doc => {

@@ -156,3 +156,14 @@ it('keeps a visited tool mounted when another tab takes over', () => {
   expect(input.closest('.ws-toolpane')?.hasAttribute('hidden')).toBe(false)
   expect(host.querySelectorAll('.ws-toolpane:not([hidden])')).toHaveLength(1)
 })
+
+it('warms a tool body when its tab is focused, without waiting for the click', () => {
+  const prefetch = vi.fn()
+  render(<CenterToolArea layout={addTool(defaultLayout(['design']), 'component:demo')} onLayoutChange={vi.fn()}
+    tool="design" onToolChange={vi.fn()} onToast={vi.fn()}
+    tools={[{ key: 'design', label: '作品', icon: 'code-square' },
+      { key: 'component:demo', label: '实验', icon: 'clipboard-text', prefetch }]} />)
+  const tab = Array.from(host.querySelectorAll('[role="tab"]')).find(node => node.textContent?.includes('实验')) as HTMLElement
+  act(() => tab.focus())
+  expect(prefetch).toHaveBeenCalledTimes(1)
+})

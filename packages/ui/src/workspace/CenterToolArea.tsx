@@ -272,6 +272,8 @@ export interface ToolSpec {
   icon: IconName
   /** 选中页签时图标拿出的语义色，默认沿用资料库的青。 */
   tone?: SectionTabTone
+  /** 页签被悬停或聚焦时静默预取该工具的正文分块；失败不影响打开。 */
+  prefetch?: () => void
 }
 
 export const DIGITAL_LOGIC_TOOLS: ToolSpec[] = [
@@ -364,7 +366,13 @@ export function ToolTabs({
       title: meta.name,
       tone: meta.gen ? 'green' : spec?.tone ?? 'teal',
       icon: <Icon name={meta.icon} size={16} tone="neutral" variant="linear" />,
-      buttonProps: { draggable: true, onDragStart: () => onDragStart(k), onDragEnd },
+      buttonProps: {
+        draggable: true,
+        onDragStart: () => onDragStart(k),
+        onDragEnd,
+        onPointerEnter: () => spec?.prefetch?.(),
+        onFocus: () => spec?.prefetch?.(),
+      },
       accessory: meta.gen
         ? <button type="button" className="ui-tab-close" title="关闭标签（卡还在会话与收纳里）"
           aria-label={`关闭${meta.name}标签`} onClick={() => onClose(k)}>×</button>

@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import { toast } from '@xunjie/ui/feedback'
 import { FilterRail, SearchField, useOverflowingLabel } from '@xunjie/ui/foundation'
 import { GuidancePresentation, WorkspaceResourceEmpty, WorkspaceResourceLibrary } from '@xunjie/ui/workspace'
@@ -21,6 +21,7 @@ import { WorkspaceStatus } from './WorkspaceStatus'
 import { ProductSidePanel, rememberSidePanelMode, storedSidePanelMode } from './ProductSidePanel'
 import { ConversationSkeleton } from './ConversationSkeleton'
 import { DelayedSkeleton } from '../components/SkeletonGate'
+import { CourseToolSkeleton } from './WorkspaceSkeletons'
 import type { ComponentResultLocation } from './RuntimeTool'
 import { learningRequest, workspaceScope } from './learningTransport'
 import type { ModelSelectionController } from './ModelSelection'
@@ -93,7 +94,16 @@ async function focusLocation(root: HTMLDivElement | null, selector: string) {
 }
 const loadDiscussion = () => import('./ActivityDiscussion')
 const ActivityDiscussion = lazy(loadDiscussion)
-const CourseComponentTool = lazy(() => import('./CourseComponentTool'))
+/** 顶栏与紧凑实验面板都会先用到它：页签悬停与空闲时预热，点击后不必再等分块下载。 */
+const loadComponentTool = async () => {
+  const started = performance.now()
+  const module = await import('./CourseComponentTool')
+  // 超过 300ms 时骨架已经出现，让它至少停留 500ms，避免骨架闪一下就被内容顶掉。
+  const elapsed = performance.now() - started
+  if (elapsed > 300 && elapsed < 800) await new Promise<void>(resolve => setTimeout(resolve, 800 - elapsed))
+  return module
+}
+const CourseComponentTool = lazy(loadComponentTool)
 
 /** The existing workspace container consumes the reliable session; it owns only layout and focus. */
 export function ActivityPage({ activity, spaceKey, namespace, authorized, courseMaterialsAvailable = true, nativeAvailable, materialSearchAvailable, workspaceRef, onBack,
@@ -293,7 +303,8 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     setComponentLocation({ key: requestedBinding, requestId: requestedRun, token: requestedRun })
     setTool(experimentTool)
   }, [authorized, experimentTool, requestedRun, requestedBinding])
-  useEffect(() => {
+  // 先把保存的页签布局补齐再挂中心区：放在绘制前，首帧就有页签与内容框，不会先空一帧。
+  useLayoutEffect(() => {
     const taskId = namespace + ':' + activity.activityId
     includeCenterTab(taskId, PDF_TOOL)
     setLayoutReady(true)
@@ -509,11 +520,26 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   }
   const tools: ToolSpec[] = [{ key: 'design', label: '作品', icon: 'code-square', tone: 'blue' },
     { key: PDF_TOOL, label: '学习资料', icon: 'file-text', tone: 'teal' },
-    ...(activity.course?.components ?? []).map(binding => ({ key: `component:${binding.key}` as const, label: binding.configuration.title, icon: 'clipboard-text' as const, tone: 'amber' as const }))]
+    ...(activity.course?.components ?? []).map(binding => ({ key: `component:${binding.key}` as const, label: binding.configuration.title, icon: 'clipboard-text' as const, tone: 'amber' as const,
+      prefetch: () => { void loadComponentTool().catch(() => {}) } }))]
+  // 空闲时预热学科工具分块：真实鼠标从悬停到点击通常超过 200ms，够它先到。
+  const componentCount = activity.course?.components?.length ?? 0
+  useEffect(() => {
+    if (!componentCount) return
+    const warm = () => { void loadComponentTool().catch(() => {}) }
+    if (typeof window.requestIdleCallback === 'function') {
+      const idle = window.requestIdleCallback(warm, { timeout: 2000 })
+      return () => window.cancelIdleCallback(idle)
+    }
+    const timer = window.setTimeout(warm, 600)
+    return () => window.clearTimeout(timer)
+  }, [activity.activityId, componentCount])
   // A component may declare a restricted run or a native stateful session; both keep their
   // record, query and stop in this area instead of inside the opaque view.
   const courseTool = (binding: ComponentBinding, compact = false) =>
-    <Suspense key={binding.key} fallback={<p role="status">正在打开实验工具…</p>}>
+    <Suspense key={binding.key} fallback={<DelayedSkeleton label="正在打开实验工具" delay={300}>
+      <CourseToolSkeleton compact={compact} />
+    </DelayedSkeleton>}>
       <CourseComponentTool activity={activity} binding={binding} spaceKey={spaceKey} namespace={namespace} authorized={authorized}
         nativeAvailable={nativeAvailable} compact={compact} location={!compact && componentLocation?.key === binding.key ? componentLocation : undefined} />
     </Suspense>

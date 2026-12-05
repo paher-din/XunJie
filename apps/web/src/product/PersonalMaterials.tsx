@@ -12,6 +12,7 @@ import { locateDomRange, locateTextRange, useTextReferenceSource, useWorkspaceRe
 import { acknowledgePersonalMaterialRequest, listPersonalMaterialRequests, retainPersonalMaterialRemove,
   retainPersonalMaterialSave, retainPersonalMaterialUpdate, type PersonalMaterialRequest } from '../reliable-workspace/personal-materials'
 import { learningRequest, workspaceScope } from './learningTransport'
+import { useDelayedFlag } from '../lib/useDelayedFlag'
 import { renderedMarkdownRange, selectedMarkdownOffsets } from '@xunjie/ui/workspace/markdown-selection'
 import type { WorkspaceMarkdownEditorHandle } from '@xunjie/ui/workspace/markdown-editor'
 import './PersonalMaterials.css'
@@ -349,6 +350,8 @@ function PersonalMaterialEntries({ personal, query = '' }: { personal: PersonalM
   const term = query.trim().toLocaleLowerCase()
   const visible = personal.materials.filter(material => !material.removedAt
     && (!term || material.name.toLocaleLowerCase().includes(term)))
+  // 列表多半在 300ms 内读完：先不铺骨架，真的慢了才出现，并且至少留满 500ms。
+  const showListSkeleton = useDelayedFlag(personal.loading && visible.length === 0)
   const pending = personal.requests.filter(request => !request.material)
   const choose = async (file: File) => {
     setLocalError('')
@@ -389,9 +392,10 @@ function PersonalMaterialEntries({ personal, query = '' }: { personal: PersonalM
           onClick={() => { updateForm({ open: false }); setLocalError('') }}>取消</Button>
       </div>
     </div>}
-    {personal.loading && visible.length === 0
+    {showListSkeleton
       ? <WorkspaceResourceSkeleton label="正在读取个人笔记列表" />
-      : visible.length > 0 ? <WorkspaceResourceList label="个人笔记列表">
+      : personal.loading && visible.length === 0 ? null
+        : visible.length > 0 ? <WorkspaceResourceList label="个人笔记列表">
         {!adding && !term && <WorkspaceResourceAdd label="添加笔记" disabled={!personal.writable || personal.busy}
           onClick={() => { updateForm({ open: true }); setLocalError('') }} />}
         {visible.map(material => <WorkspaceResourceRow key={material.materialId} name={material.name}
