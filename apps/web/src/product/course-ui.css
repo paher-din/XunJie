@@ -338,6 +338,37 @@
 }
 /* 右侧对话沿用同一只触发条，只是贴在右缘。 */
 .product-task-details-trigger[data-side='right'] { left: auto; right: 0; }
+/* 右侧对话沿用导航侧栏的拖拽调宽，但只保留看不见的命中带，不显示短竖条手柄。 */
+.product-details-resize {
+  position: absolute;
+  z-index: 6;
+  inset-block: 0;
+  left: 0;
+  width: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  appearance: none;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.product-details-resize:focus-visible { outline: none; }
+.product-details-resize:focus-visible::after {
+  content: '';
+  position: absolute;
+  inset-block: 24px;
+  left: 0;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.product-task-details-shell[data-details-resizing] { transition: none; }
+html.xj-details-resizing, html.xj-details-resizing * { cursor: col-resize !important; user-select: none !important; }
+@media (max-width: 760px) {
+  .product-details-resize { display: none; }
+}
 .product-task-details {
   --font-serif: 'LXGW WenKai', 'Kaiti SC', 'STKaiti', serif;
   box-sizing: border-box;

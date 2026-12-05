@@ -735,7 +735,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
         designBody={<>{(activity.course?.components ?? []).filter(binding => binding.definition.manifest.formatVersion === 3).map(binding => courseTool(binding, true))}
           <ActivityWorkspace activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized} location={workLocation} /></>} />}
       <ProductSidePanel side="right" mode={discussionMode} pinned={discussionPinned} open={discussionOpen}
-        id="activity-discussion" label="问题与引用" className="product-discussion" composerHost
+        id="activity-discussion" label="问题与引用" className="product-discussion" composerHost resizable
         onPin={toggleDiscussionPin} onPeek={openDiscussionPeek} onPeekClose={scheduleDiscussionPeekClose}
         onPeekCancel={cancelDiscussionPeekClose} onPeekDismiss={closeDiscussionPeek}
         onEscape={() => ask.current?.focus()}>
