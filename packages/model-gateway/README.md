@@ -60,7 +60,7 @@ HTTP 装配见 [product-runtime](../product-runtime/README.md#session-v2-与-htt
 
 学校维护者使用 `xunjie school-model --root <学校环境> --file <私有 JSON>`，其输入为 `schoolModelInputSchema`：正常连接保存字段、`requestId/expectedVersion/credential`，以及 `policy: { checksAllowed, maxChecksPerHour, maxOutputTokens, timeoutMs }`。首次版本为 0；更新用返回版本；`enabled:false` 停用，`credential.action:"clear"` 显式清除。凭据放私有文件，命令只输出脱敏配置；管理凭据由产品在本机解析，学生不能调用管理写入。没有“管理员允许个人模型”开关。
 
-Agent 对话的模型选择器通过 `models/selection` 读取学校服务、本人及本机持有的选项。已配置的个人供应商直接以 `{kind:"personal",connectionId,owner:"self"|"device"}` 提交选择版本 CAS，无须创建模型使用授权；学校服务作为供应商展示，选择仍使用 `{kind:"school",connectionId}`。`owner:device` 只由可信宿主或已配对设备证明本机持有者。旧 `{kind:"personal",connectionId,grantId}` 的存储、调用及撤销继续兼容。学校网页的个人连接由该网页所在持有方保管，跨组件的本机模型由安装客户端持有。不存在以账号同名、请求中的主体 ID 或连接 ID 借用密钥的入口。
+Agent 对话的模型选择器通过 `models/selection` 读取学校服务、本人及本机持有的选项。已配置的个人供应商直接以 `{kind:"personal",connectionId,owner:"self"|"device"}` 提交选择版本 CAS，无须创建模型使用授权；学校服务作为供应商展示，选择仍使用 `{kind:"school",connectionId}`。`owner:device` 只由可信宿主或已配对设备证明本机持有者。旧 `{kind:"personal",connectionId,grantId}` 的存储、调用及撤销继续兼容。学校网页的个人连接由该网页所在持有方保管，跨组件的本地模型由安装客户端持有。不存在以账号同名、请求中的主体 ID 或连接 ID 借用密钥的入口。
 
 安装客户端沿 WP02 的真实学校连接授权实时核验身份及目标；学校服务在学校生成，个人服务在本机生成。客户端 owner 持久绑定每个 attempt/segment/image ID 的原持有方和输入摘要，重复接收和后续查询/取消不会因当前选择改变而转发到另一方。断连/撤销后不能继续外发；完整独立部署、跨机和代际接管归 #168。`x-xj-expected-subject/namespace` 只作视图隔离，不能建立身份。
 

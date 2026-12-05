@@ -316,7 +316,7 @@ test('教师任务设计保持一项任务一行并可回看只读发布历史',
   await expect(reader.getByRole('button', { name: /保存草稿|更新|发布任务/ })).toHaveCount(0)
 })
 
-test('教师工作台使用未登录时配置的本机模型和本机技能', async ({ page }) => {
+test('教师工作台使用未登录时配置的本地模型和本机技能', async ({ page }) => {
   await api(device, 'agent-sessions?courseId=' + firstCourse, undefined, { ...teacherHeaders, 'x-xj-agent-contract': '3' })
   await page.goto(device)
   await page.getByRole('button', { name: '工作台', exact: true }).click()

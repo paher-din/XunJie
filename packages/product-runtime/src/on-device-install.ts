@@ -227,7 +227,7 @@ export async function openOnDeviceInstall(root: string, catalogFile: string | un
         await stopChild();
         if (!signal.aborted) {
           const message = error instanceof Error && /^[\u4e00-\u9fff]/u.test(error.message) ? error.message
-            : job.phase === 'starting' ? '本机模型启动或连接失败，请检查可用内存并重试。' : '模型安装未完成，请检查安装介质、网络和可用空间后重试。';
+            : job.phase === 'starting' ? '本地模型启动或连接失败，请检查可用内存并重试。' : '模型安装未完成，请检查安装介质、网络和可用空间后重试。';
           await phase('failed', message);
         }
       }

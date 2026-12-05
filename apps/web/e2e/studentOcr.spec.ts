@@ -106,9 +106,9 @@ for (const mode of ['download', 'import'] as const) test('desktop student prepar
     await second.goto(endpoint + '/?settings=models')
     await expect(second.getByRole('tab', { name: '云端模型' })).toHaveAttribute('aria-selected', 'true')
     await expect(second.getByRole('heading', { name: '扫描资料文字识别' })).toBeHidden()
-    await second.getByRole('tab', { name: '本机模型' }).click()
+    await second.getByRole('tab', { name: '本地模型' }).click()
     await expect(second.getByRole('heading', { name: '扫描资料文字识别' })).toBeVisible()
-    await expect(second.getByRole('tabpanel', { name: '本机模型' }).locator('.product-ocr-status')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await expect(second.getByRole('tabpanel', { name: '本地模型' }).locator('.product-ocr-status')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     if (mode === 'download') {
       await expect(second.getByText('正在接收组件', { exact: true })).toBeVisible()
       releaseDownload()
@@ -132,7 +132,7 @@ for (const mode of ['download', 'import'] as const) test('desktop student prepar
     await page.reload()
     await expect(page.locator('#activity-title')).toHaveText(goal)
     await second.reload()
-    await second.getByRole('tab', { name: '本机模型' }).click()
+    await second.getByRole('tab', { name: '本地模型' }).click()
     await expect(second.getByText('已就绪，可离线识别', { exact: true })).toBeVisible()
     await second.close()
     if (mode === 'import') {

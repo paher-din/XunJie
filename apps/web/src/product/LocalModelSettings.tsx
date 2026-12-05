@@ -66,11 +66,11 @@ export function LocalModelSettings({ identity, namespace, showHeading = false }:
         setJob(null)
         const isMac = result.platform === 'darwin' || (!result.platform && /\bMac(?:intosh| OS X)\b/i.test(navigator.userAgent))
         const unsupportedMessage = isMac
-          ? 'Mac 端暂不支持配置本机模型，目前仅支持 Windows x64 电脑。请切换至「云端模型」管理云端连接。'
-          : '当前设备暂不支持配置本机模型，目前仅支持 Windows x64 电脑。请切换至「云端模型」管理云端连接。'
+          ? 'Mac 端暂不支持配置本地模型，目前仅支持 Windows x64 电脑。请切换至「云端模型」管理云端连接。'
+          : '当前设备暂不支持配置本地模型，目前仅支持 Windows x64 电脑。请切换至「云端模型」管理云端连接。'
         setState({ status: 'unsupported', message: unsupportedMessage })
         if (notifyUnsupported) {
-          toast.info(isMac ? 'Mac 端暂不支持配置本机模型' : '当前设备暂不支持配置本机模型', { id: 'on-device-model-unsupported' })
+          toast.info(isMac ? 'Mac 端暂不支持配置本地模型' : '当前设备暂不支持配置本地模型', { id: 'on-device-model-unsupported' })
         }
         return
       }

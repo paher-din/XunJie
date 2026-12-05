@@ -2101,7 +2101,7 @@ test('个人 Agent 保留已停用模型的提问并显示连接不可用', asyn
   try {
     const address = fixture.address()
     if (!address || typeof address === 'string') throw new Error('Missing test model port')
-    const connection = { connectionId: randomUUID(), name: '课堂本机模型', protocol: 'chat-completions',
+    const connection = { connectionId: randomUUID(), name: '课堂本地模型', protocol: 'chat-completions',
       baseUrl: 'http://127.0.0.1:' + address.port + '/v1', path: '/chat/completions', modelId: 'retained-4b',
       dialect: 'standard', parameterMode: 'plain', contextWindow: 4096, maxOutputTokens: 384 }
     const saved = await post('models/connections', { ...connection, requestId: randomUUID(), expectedVersion: 0,
