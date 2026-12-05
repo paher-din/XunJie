@@ -7658,9 +7658,6 @@ h3 {
   align-items: center;
   gap: 6px;
 }
-.st-section-heading .st-help {
-  color: var(--muted);
-}
 .st-section-status {
   position: absolute;
   top: 0;

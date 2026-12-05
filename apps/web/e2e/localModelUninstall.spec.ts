@@ -45,6 +45,7 @@ async function checkOcrSetup(page: Page) {
   expect(Math.abs((copy!.y + copy!.height / 2) - (actions!.y + actions!.height / 2))).toBeLessThanOrEqual(1)
 
   const help = panel.getByRole('button', { name: '扫描资料文字识别用途说明' })
+  await expect(help.locator('svg')).toHaveAttribute('data-icon', 'question-circle')
   const tooltip = page.getByRole('tooltip')
   await help.hover()
   await expect(tooltip).toContainText('按关键词搜索学习资料')

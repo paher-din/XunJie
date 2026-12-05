@@ -9,7 +9,7 @@ export function Section({ title, tip, desc, status, children }: { title: string;
       <header className="st-section-head">
         <div className="st-section-heading">
           <h2 className="st-section-title">{title}</h2>
-          {tip && <HelpTip tip={tip} label={title + '用途说明'} icon="exclamation-circle" />}
+          {tip && <HelpTip tip={tip} label={title + '用途说明'} />}
         </div>
         {desc && <p className="st-section-desc">{desc}</p>}
         {status && <div className="st-section-status">{status}</div>}
@@ -117,8 +117,8 @@ const TIP_ABOVE_MIN = 120
  * ? 说明气泡：portal 到 body 后按视口坐标定位。
  * 弹窗正文是 overflow 滚动容器，纯 CSS 的 ::after 气泡会被容器裁切（水平越界即被切掉）。
  */
-export function HelpTip({ tip, label = '查看说明', icon = 'question-circle' }: {
-  tip: string; label?: string; icon?: 'question-circle' | 'exclamation-circle'
+export function HelpTip({ tip, label = '查看说明' }: {
+  tip: string; label?: string
 }) {
   const anchorRef = useRef<HTMLButtonElement>(null)
   const tipId = useId()
@@ -162,7 +162,7 @@ export function HelpTip({ tip, label = '查看说明', icon = 'question-circle' 
         onFocus={show}
         onBlur={() => setPos(null)}
       >
-        <Icon name={icon} size={14} />
+        <Icon name="question-circle" size={14} />
       </button>
       {pos && createPortal(
         <div
