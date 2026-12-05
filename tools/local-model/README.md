@@ -19,11 +19,13 @@ node scripts/package-product.mjs --platform win32-x64 --profile full --local-mod
 
 以上两个模型构建依次写入同一个 `catalog.json`。若在不同机器构建，将各自清单中的一条记录合并到 `version: 1` 的 `profiles` 数组，并将两份以完整 SHA-256 命名的 zip 放在清单旁。产品打包时再次校验大小和摘要。可分发完整产品目录，从 `xunjie.cmd` 启动。安装到个人环境时，宿主先校验 SHA-256，再解包和启动回环服务，验证模型就绪后登记并选用。首次安装期间手动选用其他模型时保留该选择，可稍后点击「使用此模型」。
 
-制作供学生在线下载模型的 Windows 桌面安装器时，先将上述离线介质转换为桌面发布清单。转换器核对原包及腾讯魔搭固定版本的权重摘要。安装器随附 Python、循阶桥接和运行库文件。学生点击「下载并配置」后，CPU 版从魔搭下载 Q4_K_M 和多模态权重。CUDA 版从魔搭下载 BF16 权重，并从南京大学镜像下载固定的 PyTorch cu128 轮子。每个文件独立续传并校验 SHA-256。
+制作供学生在线下载模型的 Windows 桌面安装器时，先将上述离线介质转换为桌面发布清单。转换器核对原包及腾讯魔搭固定版本的权重摘要。若仅随安装器打包清单 `catalog.json` 并由国内 HTTPS 源（如魔搭公开仓库）按需托管 GGUF / CUDA 运行库压缩包，可追加 `--runtime-url-base`；对已转换好的 `.local-models/distribution/catalog.json` 可直接用 `--catalog` 生成仅含在线链接的清单。学生点击「下载并配置」后，本地模型与权限重同样按文件独立续传并校验 SHA-256：CPU 版从魔搭下载运行库、Q4_K_M 与多模态权重，CUDA 版从魔搭下载运行库与 BF16 权重，并从南京大学镜像下载固定的 PyTorch cu128 轮子。
 
 ```powershell
-python tools/local-model/prepare-downloads.py --media $media --out .local-models/distribution
-npm run package:desktop -- --platform win32-x64 --local-models .local-models/distribution
+# 生成本地打包介质后直接附加魔搭运行库地址，或复用已有 distribution/catalog.json
+python tools/local-model/prepare-downloads.py --media $media --out .local-models/distribution --runtime-url-base https://modelscope.cn/models/<owner>/<repo>/resolve/<rev>
+python tools/local-model/prepare-downloads.py --catalog .local-models/distribution/catalog.json --out .local-models/online --runtime-url-base https://modelscope.cn/models/<owner>/<repo>/resolve/<rev>
+npm run package:desktop -- --platform win32-x64 --local-models .local-models/online
 ```
 
 发布前可在装有桌面 Chrome 的样机运行下列命令。验收器在独立的空白个人环境中点击设置，从实际制品传输到活动回答，检查取消、暂停、应用重启、续传、自动选用和会话恢复。模型制品需要的峰值安装盘空间约为 CUDA 26.26 GB、CPU 8.07 GB，完整离线介质本身另占空间。

@@ -3,7 +3,7 @@ import { z } from 'zod';
 const modelFile = { sha256: z.string().regex(/^[a-f0-9]{64}$/), bytes: z.number().int().positive() };
 const modelDownloadUrl = z.url({ protocol: /^https$/ });
 const modelPart = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('runtime'), ...modelFile }).strict(),
+  z.object({ kind: z.literal('runtime'), ...modelFile, url: modelDownloadUrl.optional() }).strict(),
   z.object({ kind: z.literal('pytorch'), ...modelFile, url: modelDownloadUrl }).strict(),
   z.object({ kind: z.literal('weight'), ...modelFile, url: modelDownloadUrl,
     name: z.string().regex(/^[A-Za-z0-9_-]+\.(?:gguf|safetensors)$/) }).strict(),

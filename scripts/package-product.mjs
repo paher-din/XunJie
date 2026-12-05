@@ -46,9 +46,9 @@ export async function readReleaseModelCatalog(file, desktop) {
   return manifest;
 }
 
-// Desktop installers carry the runtime and release pins. Browser distributions can also carry full offline ZIPs.
+// Desktop installers carry release pins and any unhosted runtime. Browser distributions can also carry full offline ZIPs.
 export function modelMediaFiles(pack, desktop) {
-  if (pack.parts) return pack.parts.filter(part => part.kind === 'runtime');
+  if (pack.parts) return pack.parts.filter(part => part.kind === 'runtime' && !(desktop && part.url));
   return desktop && pack.url ? [] : [pack];
 }
 

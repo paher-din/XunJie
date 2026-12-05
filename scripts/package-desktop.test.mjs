@@ -42,6 +42,18 @@ test('desktop payload validation catches browser entry, missing hashes and chang
     { kind: 'weight', name: 'language-Q4_K_M.gguf', sha256: '4'.repeat(64), bytes: 1, url },
   ] }, profiles[1]]);
   await assert.rejects(validateDesktopProduct(product, 'win32-x64'), /unverified model runtime/);
+  await saveCatalog([
+    { ...cpu, bytes: 2, parts: [
+      { kind: 'runtime', url: 'https://models.example/gguf-runtime.zip', sha256: '3'.repeat(64), bytes: 1 },
+      { kind: 'weight', name: 'language-Q4_K_M.gguf', sha256: '4'.repeat(64), bytes: 1, url },
+    ] },
+    { backend: 'cuda', sha256: '2'.repeat(64), bytes: 3, unpackedBytes: 6, parts: [
+      { kind: 'runtime', url: 'https://models.example/cuda-runtime.zip', sha256: '5'.repeat(64), bytes: 1 },
+      { kind: 'weight', name: 'model-00001-of-00005.safetensors', sha256: '6'.repeat(64), bytes: 1, url: 'https://models.example/cuda-w' },
+      { kind: 'pytorch', sha256: '7'.repeat(64), bytes: 1, url: 'https://models.example/torch.whl' },
+    ] },
+  ]);
+  await validateDesktopProduct(product, 'win32-x64');
   await saveCatalog(profiles);
   await validateDesktopProduct(product, 'win32-x64');
   await assert.rejects(validateDesktopProduct(product, 'darwin-arm64'), /selected platform/);
