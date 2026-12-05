@@ -434,7 +434,7 @@ Agent 输入框中的个人 Skill 按会话和单次消息显式选择，不作�
 | --- | --- | --- |
 | 首页 | 问候 → 看板 → 课程与任务；看板内部再走半拍（标题行 → 两块卡 160/200/240ms） | 70ms |
 | Agent 对话 | 对话流 → 输入框；消息内块的入场由各自的 `.turn-linein` / `.chat-message` 照旧，回访时整段不重播 | 70ms |
-| 设置 | 左列 8px 横向滑入 → 内容；内容里每个 `.st-section` 再各排一拍（标签切换即重排——`.st-body-in` 挂 `key`，切换必须重新发生，整页刷新与标签切换才都有入场） | 50ms |
+| 设置 | 左列 8px 横向滑入 → 内容；内容里的 `.st-section` 只在首次进入时按 50ms 排一次，页签切换不再重排（切换不是新页面） | 50ms |
 | 任务工作区 | 指挥栏自上 −6px 落位 → 工作区主体；首次进入的任务信息卡延到 240ms，避免两个页面同时进场 | 70ms |
 | 首页看板 · 热力图 | 格子步长沿用 JS 内联（`i*20 + j*9ms`），比卡片落位早一拍起步、收在折线描画（1s 白名单长动画）之后 | 20/9ms |
 
@@ -443,6 +443,17 @@ Agent 输入框中的个人 Skill 按会话和单次消息显式选择，不作�
 当前源码另外声明了页面级时长 token `--enter-page: 500ms`；旧版 `.page-enter` 实际使用 240ms，并未引用该 token。这里同时记录两者，不将源码现状误写成另一项设计决议。
 
 容器只声明 `overflow: hidden`，可见性基准必须是 1——`backwards` 填充只借属性值播动画、播完即还权，容器不能靠填充保持可见（首版曾把 `opacity: 0` 写成属性，数据晚到一帧整页就永久空白，实屏抓到后已改）。
+
+### 内容切换不重挂（2026-12-06）
+
+**切换不是进入**：在同一个外壳里换消息、通知、提交、页签、工具、课程时，右侧或旁边那块面板是「同一块面板换了内容」，不是新页面。它不重挂、不播入场、不重读数据，滚动位置和已经写了一半的输入留在原位。重挂的代价不是一闪，而是丢掉草稿、阅读位置和编辑器光标——然后把它们当成「加载」重新给一遍。
+
+- 主从切换（收件箱清单 → 阅读区、审阅清单 → 提交详情、设置导航 → 内容、课程工作区四个页签、学生工作区工具页签）一律保活：第一次打开后常驻，切走只 `hidden`。`hidden` 由基础样式 `[hidden] { display: none !important }` 强隐，组件自己的 `display: flex` 盖不回来；只写普通 `[hidden]` 规则会被同权重的后置规则压掉，几个面板会一起摊开。
+- 切换后要从顶部读，就把 `scrollTop = 0` 放进 `useLayoutEffect`，按「对象 id」触发；放在 `useEffect` 里用户会先看到旧内容跳到顶部。同一份材料/文件内的引用定位不归零，由 `locate` 自己滚动。
+- 真正需要按对象重置的表单，`key` 只挂在对象本身（`DraftDesigner key={openId}`、`ActivityRoute key={activityId}`、换学校/换空间的外壳），不挂在内容区外框上；用 `key` 驱动切换等于把「切换」实现成「重新进入」。
+- 保留的例外：页面级 `.page-enter`（首次进入路径才播）、筛选切换时待处理列表的 160ms 渐入、发送反馈时的 `.is-send-entering`、对话框内容的 `.t-peek-content-in` 与生成卡弹层。这些是「新对象出现」，不是「同一块面板换内容」。
+
+守这条的是 `scripts/check-switch-stability.mjs`（随 `npm run verify` 的 prepare 组）：`role="tabpanel"` 必须声明 `hidden`；基础样式必须存在 `[hidden] { display: none !important }`；`useEffect` 内不得出现 `scrollTop = 0` / `scrollTo(0, 0)`（确有批次保证的边上写 `switch-stability-allow` 说明）；面板选择器不得挂 `animation`。`packages/ui/src/workspace/core-tools.test.tsx` 另有行为用例，确认切走的工具页仍是原 DOM 节点、草稿没丢。
 
 
 ## Elevation & Depth

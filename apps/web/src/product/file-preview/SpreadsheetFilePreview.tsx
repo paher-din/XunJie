@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@xunjie/ui/foundation'
 import { Icon } from '@xunjie/ui/icons'
 import { useDelayedFlag } from '../../lib/useDelayedFlag'
@@ -20,6 +20,7 @@ const PAGE_ROWS = 100
 export function SpreadsheetFilePreview({ file }: { file: PreviewFile }) {
   const worker = useRef<Worker | null>(null)
   const request = useRef(0)
+  const tableWrap = useRef<HTMLDivElement>(null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [error, setError] = useState('')
   const [names, setNames] = useState<string[]>([])
@@ -50,8 +51,6 @@ export function SpreadsheetFilePreview({ file }: { file: PreviewFile }) {
       setPage(0)
       setStatus('ready')
       setSwitching(false)
-      const wrap = document.querySelector('.file-sheet-table-wrap')
-      if (wrap) wrap.scrollTop = 0
     })
     void file.blob.arrayBuffer().then(buffer => {
       if (!live) return
@@ -77,8 +76,14 @@ export function SpreadsheetFilePreview({ file }: { file: PreviewFile }) {
     worker.current.postMessage({ type: 'sheet', requestId: request.current, name })
   }
 
+  // 换工作表后从第一行读：在绘制前归零，旧表不会先停在上一张表的滚动位置。
+  useLayoutEffect(() => {
+    const wrap = tableWrap.current
+    if (wrap) wrap.scrollTop = 0
+  }, [sheet])
+
   const scrollToTop = () => {
-    const wrap = document.querySelector('.file-sheet-table-wrap')
+    const wrap = tableWrap.current
     if (wrap) wrap.scrollTop = 0
   }
 
@@ -112,7 +117,7 @@ export function SpreadsheetFilePreview({ file }: { file: PreviewFile }) {
         </Button>
       </div>
     </div>
-    <div className="file-sheet-table-wrap" tabIndex={0} aria-label={`${sheet} 单元格内容`}>
+    <div ref={tableWrap} className="file-sheet-table-wrap" tabIndex={0} aria-label={`${sheet} 单元格内容`}>
       <table className="file-sheet-table">
         <tbody>{visibleRows.map((row, rowIndex) => <tr key={page * PAGE_ROWS + rowIndex}>
           <th scope="row">{page * PAGE_ROWS + rowIndex + 1}</th>

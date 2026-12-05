@@ -342,7 +342,7 @@ export function MaterialAddPanel({ id: draftId, title: heading, disabled, initia
                         {errors.url && <span className="t-material-error" id={`t-material-error-url-${draftId}`}>{errors.url}</span>}
                       </label>
                     </div>
-                    {kind === 'reference' && <div role="tabpanel" id={`t-material-panel-reference-${draftId}`} aria-labelledby={`t-material-tab-reference-${draftId}`}>
+                    <div role="tabpanel" id={`t-material-panel-reference-${draftId}`} aria-labelledby={`t-material-tab-reference-${draftId}`} hidden={kind !== 'reference'}>
                       <div className="t-field"><span className="t-field-heading">资料归属</span>
                         <SelectField label="资料归属" value={scope} disabled={busy} options={[
                           { value: 'all', label: '全部' }, { value: 'general', label: '课程通用材料' },
@@ -364,7 +364,7 @@ export function MaterialAddPanel({ id: draftId, title: heading, disabled, initia
                         </span>}
                         {!sourceError && !catalog && <span role="status" aria-label="正在读取课程资料" />}
                       </div>
-                    </div>}
+                    </div>
                   </div>
                 </div>
               </div>

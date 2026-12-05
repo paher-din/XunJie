@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { CourseActivityBinding, CourseMaterial } from '@xunjie/contracts/courses'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { questionReferenceSourceId, type QuestionReferenceSource } from '@xunjie/contracts/question-drafts'
@@ -87,7 +87,6 @@ export function useCourseMaterials({ activity, spaceKey, namespace, authorized, 
     try { await reveal(isCurrent) }
     catch { return { ok: false, reason: '当前输入尚未保护，请保留页面后继续。' } }
     if (!isCurrent()) return interrupted
-    if (scroll.current) scroll.current.scrollTop = 0
 
     const entry = { scope, material, source }
     let file: Blob
@@ -263,6 +262,12 @@ export function CourseMaterialReader({ reader, library, title }: {
   reader: ReturnType<typeof useCourseMaterials>; library: ReactNode; title: string
 }) {
   const { reading } = reader
+  // 换材料时在绘制前归零：旧正文不会先跳到顶部再被换掉。同一份材料里的引用定位不归零，
+  // 由 locate 自己把目标段落滚进视野。
+  useLayoutEffect(() => {
+    const node = reader.scroll.current
+    if (node) node.scrollTop = 0
+  }, [reader.scroll, reading?.material.materialId])
   if (!reading) return <WorkspaceResourceLibrary title={title}>{library}</WorkspaceResourceLibrary>
   return <section className="course-reader" aria-label="任务材料阅读">
     <header className="course-reader-header">

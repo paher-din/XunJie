@@ -403,6 +403,23 @@ export const CenterToolArea = forwardRef(function CenterToolArea({
   const toolKeys = tools.map((t) => t.key)
   const [dragTool, setDragTool] = useState<ToolKey | null>(null)
   const [dropHint, setDropHint] = useState<string | null>(null)
+  // 页签切走只 hidden，不卸载：编辑器光标与撤销、PDF 阅读位置、生成卡都不在后来的页签切换里重来。
+  // 每个窗格各记一份，因为分屏后两个窗格各自有独立页签。
+  const [visited, setVisited] = useState<Record<string, string[]>>({})
+  useEffect(() => {
+    setVisited(current => {
+      let changed = false
+      const next = { ...current }
+      for (const pane of panes(layout)) {
+        const list = next[pane.id]
+        if (!list?.includes(pane.active)) {
+          next[pane.id] = [...(list ?? []), pane.active]
+          changed = true
+        }
+      }
+      return changed ? next : current
+    })
+  }, [layout])
 
   // 引导脚本切换工具时，激活对应窗格里的标签
   useEffect(() => {
@@ -500,7 +517,9 @@ export const CenterToolArea = forwardRef(function CenterToolArea({
       <div className="ws-pane">
         {single && tabsSlot ? createPortal(tabs, tabsSlot) : tabs}
         <div className="ws-pane-body">
-          <div className="ws-toolpane">{renderContent(p.active)}</div>
+          {p.tabs.filter(k => k === p.active || visited[p.id]?.includes(k)).map(k => (
+            <div key={k} className="ws-toolpane" hidden={k !== p.active}>{renderContent(k)}</div>
+          ))}
           {dragTool && (
             <div className="ws-drop">
               {(['left', 'right', 'top', 'bottom'] as const).map((zone) => (

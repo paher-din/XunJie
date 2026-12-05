@@ -25,6 +25,11 @@ body {
   font: 15px/1.5 var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
+/* hidden 就是隐藏。组件常给自己的容器设 display:flex，同权重的后置规则会把
+   UA 的 [hidden] 盖回来，保活的页签就会全部摊在屏幕上。这一条兜住所有页面。 */
+[hidden] {
+  display: none !important;
+}
 button,
 input {
   font: inherit;
