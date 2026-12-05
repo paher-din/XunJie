@@ -125,7 +125,11 @@ try {
     assert.equal(journal.storage.parent, chosen);
     const files = join(chosen, 'XunJie-Model-' + journal.connectionId);
     installedPath = join(files, journal.pack.sha256);
-    assert.equal((await stat(installedPath + '.part')).size, paused.downloadedBytes);
+    const partial = installedPath + '.part';
+    const saved = journal.pack.parts
+      ? (await Promise.all((await readdir(partial)).map(name => stat(join(partial, name))))).reduce((sum, file) => sum + file.size, 0)
+      : (await stat(partial)).size;
+    assert.equal(saved, paused.downloadedBytes);
     assert.deepEqual((await readdir(workspaceFiles)).sort(), ['install.json', 'location.json']);
     proof.partialInChosenFolder = true;
   }

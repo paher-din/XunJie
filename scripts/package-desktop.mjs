@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { packageProduct, sha256 } from './package-product.mjs';
+import { modelCatalogPath, modelMediaFiles, packageProduct, readReleaseModelCatalog, sha256 } from './package-product.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const targets = ['darwin-arm64', 'win32-x64'];
@@ -76,6 +76,16 @@ export async function validateDesktopProduct(product, platform) {
     if (!valid) throw new Error(`Payload hash mismatch: ${name}`);
   }
   const resources = JSON.parse(await readFile(join(product, 'resources.json'), 'utf8'));
+  if (platform === 'win32-x64') {
+    if (resources.localModelCatalog !== modelCatalogPath || !manifest.entryHashes[modelCatalogPath]?.sha256)
+      throw new Error('Missing Windows desktop model catalog or its release hash.');
+    const catalog = await readReleaseModelCatalog(join(product, modelCatalogPath), true);
+    for (const pack of catalog.profiles.flatMap(profile => modelMediaFiles(profile, true))) {
+      const name = `resources/local-models/${pack.sha256}.zip`;
+      if (manifest.entryHashes[name]?.sha256 !== pack.sha256 || (await lstat(join(product, name))).size !== pack.bytes)
+        throw new Error('Missing or unverified model runtime: ' + name);
+    }
+  }
   for (const path of [resources.nodePath, resources.postgresBin]) {
     if (typeof path !== 'string' || !await exists(join(product, path))) throw new Error('Desktop payload is missing its native runtime.');
   }
@@ -86,6 +96,8 @@ export async function packageDesktop(options = {}) {
   const platform = options.platform ?? `${process.platform}-${process.arch}`;
   if (!targets.includes(platform)) throw new Error(`Desktop target must be ${targets.join(' or ')}.`);
   if (platform === 'darwin-arm64' && process.platform !== 'darwin') throw new Error('Build the DMG on macOS.');
+  if (options['local-models'] && (platform !== 'win32-x64' || options.product))
+    throw new Error('--local-models selects media when building a Windows payload from source. --product uses the catalog inside that payload.');
   const version = options.version;
   if (version && !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Use a numeric release version, such as 0.1.1.');
   const catalog = JSON.parse(await readFile(join(root, 'scripts/product-resources.json'), 'utf8'));
@@ -109,7 +121,7 @@ export async function packageDesktop(options = {}) {
       await cp(source, product, { recursive: true, dereference: false, verbatimSymlinks: true });
     } else {
       await packageProduct({ platform, out: product, cache: options.cache ?? join(homedir(), '.cache/xunjie-product-runtime'),
-        profile: 'full', entry: 'desktop' });
+        profile: 'full', entry: 'desktop', 'local-models': options['local-models'] });
     }
     await validateDesktopProduct(product, platform);
     const app = join(staging, 'host');
@@ -144,10 +156,10 @@ export async function packageDesktop(options = {}) {
 async function main() {
   const { values } = parseArgs({ strict: true, options: {
     platform: { type: 'string' }, out: { type: 'string' }, cache: { type: 'string' },
-    product: { type: 'string' }, version: { type: 'string' }, help: { type: 'boolean', short: 'h' },
+    product: { type: 'string' }, 'local-models': { type: 'string' }, version: { type: 'string' }, help: { type: 'boolean', short: 'h' },
   } });
   if (values.help) {
-    console.log('Usage: npm run package:desktop -- [--platform darwin-arm64|win32-x64] [--out DIR] [--cache DIR] [--product DIR] [--version X.Y.Z]\nBuilds the full product UI and runtime, then an unsigned DMG or per-user NSIS installer.\n--product reuses a verified full desktop payload assembled by packageProduct({ entry: "desktop" }).\nUse pinned Node 24.21.0. DMG requires macOS. Windows builds require gcc on Windows or x86_64-w64-mingw32-gcc on macOS. Output must be new.');
+    console.log('Usage: npm run package:desktop -- [--platform darwin-arm64|win32-x64] [--out DIR] [--cache DIR] [--product DIR | --local-models DIR] [--version X.Y.Z]\nBuilds the full product UI and runtime, then an unsigned DMG or per-user NSIS installer.\n--product reuses a verified full desktop payload. Windows requires a catalog with both downloadable model profiles. --local-models defaults to .local-models/distribution.\nUse pinned Node 24.21.0. DMG requires macOS. Windows builds require gcc on Windows or x86_64-w64-mingw32-gcc on macOS. Output must be new.');
     return;
   }
   await packageDesktop(values);

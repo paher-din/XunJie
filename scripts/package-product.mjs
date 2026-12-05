@@ -14,6 +14,7 @@ import { parseArgs } from 'node:util';
 import { downloadArchive, validateArchive } from '../packages/product-runtime/src/ocr-component/transfer.ts';
 import { assembleArchive } from '../packages/product-runtime/src/ocr-component/assembly.ts';
 import { winX64OcrRelease, windowsOcrDownloadUrl } from '../packages/product-runtime/src/ocr-component/windows.ts';
+import { onDeviceModelCatalogSchema } from '../packages/contracts/src/on-device-model-pack.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const catalogPath = join(root, 'scripts/product-resources.json');
@@ -33,6 +34,23 @@ export async function sha256(path) {
 }
 
 async function json(path, value) { await writeFile(path, `${JSON.stringify(value, null, 2)}\n`); }
+
+export const modelCatalogPath = 'resources/local-models/catalog.json';
+
+export async function readReleaseModelCatalog(file, desktop) {
+  const manifest = onDeviceModelCatalogSchema.parse(JSON.parse(await readFile(file, 'utf8')));
+  if (desktop && (!['gguf', 'cuda'].every(backend => manifest.profiles.some(pack => pack.backend === backend))
+    || manifest.profiles.some(pack => !pack.url && !pack.parts))) {
+    throw new Error('Windows desktop requires downloadable GGUF and CUDA profiles. Prepare offline media with tools/local-model/prepare-downloads.py.');
+  }
+  return manifest;
+}
+
+// Desktop installers carry the runtime and release pins. Browser distributions can also carry full offline ZIPs.
+export function modelMediaFiles(pack, desktop) {
+  if (pack.parts) return pack.parts.filter(part => part.kind === 'runtime');
+  return desktop && pack.url ? [] : [pack];
+}
 
 async function run(command, args, options = {}) {
   await new Promise((done, reject) => {
@@ -551,6 +569,13 @@ export async function packageProduct(options) {
   const out = resolve(options.out ?? join(root, `dist/product-${platform}${postgresVersion === catalog.postgres.version ? '' : `-pg${postgresVersion}`}`));
   // Never delete arbitrary output paths, another agent's package, or a previous candidate.
   if (await exists(out)) throw new Error(`Output already exists; choose a new --out: ${out}`);
+  const windowsFull = platform === 'win32-x64' && profile === 'full';
+  const desktopModels = windowsFull && entry === 'desktop';
+  const media = resolve(options['local-models'] ?? join(root, '.local-models/distribution'));
+  const modelManifest = join(media, 'catalog.json');
+  if (desktopModels && !await exists(modelManifest)) {
+    throw new Error('Missing Windows model catalog. Supply --local-models DIR or prepare .local-models/distribution.');
+  }
   const ocrComponent = platform === 'win32-x64' ? await verifyPublishedOcr() : undefined;
   await mkdir(dirname(out), { recursive: true });
   const staging = await mkdtemp(join(dirname(out), '.product-'));
@@ -627,21 +652,19 @@ export async function packageProduct(options) {
     }
     const entryHashes = {};
     let localModelCatalog;
-    const media = resolve(options['local-models'] ?? join(root, '.local-models/distribution'));
-    if (platform === 'win32-x64' && profile === 'full' && (options['local-models'] || await exists(join(media, 'catalog.json')))) {
-      const { onDeviceModelCatalogSchema } = await import('@xunjie/contracts/model-connections');
-      const manifest = onDeviceModelCatalogSchema.parse(JSON.parse(await readFile(join(media, 'catalog.json'), 'utf8')));
-      localModelCatalog = 'resources/local-models/catalog.json';
+    if (windowsFull && (desktopModels || options['local-models'] || await exists(modelManifest))) {
+      const manifest = await readReleaseModelCatalog(modelManifest, desktopModels);
+      localModelCatalog = modelCatalogPath;
       await mkdir(dirname(join(staging, localModelCatalog)), { recursive: true });
       await json(join(staging, localModelCatalog), manifest);
       entryHashes[localModelCatalog] = { sha256: await sha256(join(staging, localModelCatalog)) };
-      for (const pack of manifest.profiles) {
+      for (const pack of manifest.profiles.flatMap(profile => modelMediaFiles(profile, desktopModels))) {
         const source = join(media, pack.sha256 + '.zip');
         if (pack.url && !await exists(source)) continue;
         const name = 'resources/local-models/' + pack.sha256 + '.zip';
         await cp(source, join(staging, name));
         if ((await stat(join(staging, name))).size !== pack.bytes || await sha256(join(staging, name)) !== pack.sha256)
-          throw new Error('Invalid local model package: ' + pack.backend);
+          throw new Error('Invalid local model package: ' + pack.sha256);
         entryHashes[name] = { sha256: pack.sha256 };
       }
     }
