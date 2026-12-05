@@ -61,13 +61,7 @@ export const onDeviceInstallCommandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('start'), path: modelFolderPath.optional() }).strict(),
   z.object({ action: z.enum(['pause', 'resume', 'cancel', 'select']) }).strict(),
 ]);
-export const onDeviceModelPackSchema = z.object({
-  backend: z.enum(['cuda', 'gguf']), sha256: z.string().regex(/^[a-f0-9]{64}$/),
-  bytes: z.number().int().positive(), unpackedBytes: z.number().int().positive(),
-  url: z.url({ protocol: /^https$/ }).optional(),
-}).strict();
-export const onDeviceModelCatalogSchema = z.object({ version: z.literal(1), profiles: z.array(onDeviceModelPackSchema).min(1).max(2)
-  .refine(items => new Set(items.map(item => item.backend)).size === items.length) }).strict();
+export { onDeviceModelPackSchema, onDeviceModelCatalogSchema } from './on-device-model-pack.js';
 const modelBaseUrlSchema = z.url().max(2000).regex(/^(?:https:\/\/[^\/?#@]+|http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?)(?:\/[^?#]*)?$/);
 /** Deterministic input errors only; reachability and provider support require a connection check. */
 export function modelBaseUrlError(baseUrl: string, protocol: z.infer<typeof modelProtocolSchema>): string | undefined {

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import type { OcrInstallStatus } from '@xunjie/contracts/ocr-component';
+import { fetchAsset, InvalidAssetSource } from '../asset-download.ts';
 
 export class InstallFailure extends Error {
   readonly reason: NonNullable<OcrInstallStatus['reason']> | 'network';
@@ -44,27 +45,9 @@ export async function writeArchive(source: AsyncIterable<Uint8Array> | Iterable<
   return size;
 }
 
-function trustedTransport(value: string) {
-  const url = new URL(value);
-  if (url.username || url.password || url.hash || !(url.protocol === 'https:' ||
-    url.protocol === 'http:' && ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname)))
-    throw new InstallFailure('source');
-  return url;
-}
-
 async function requestAsset(source: string, range: string | undefined, signal: AbortSignal) {
-  let url = trustedTransport(source);
-  for (let hop = 0; hop <= 5; hop++) {
-    let response: Response;
-    try {
-      response = await fetch(url, { redirect: 'manual', signal,
-        headers: { 'accept-encoding': 'identity', ...(range ? { Range: range } : {}) } });
-    } catch { throw new InstallFailure('network'); }
-    if (![301, 302, 303, 307, 308].includes(response.status) || !response.headers.has('location')) return response;
-    await response.body?.cancel().catch(() => {});
-    url = trustedTransport(new URL(response.headers.get('location')!, url).href);
-  }
-  throw new InstallFailure('source');
+  try { return await fetchAsset(source, range, signal, true); }
+  catch (error) { throw new InstallFailure(error instanceof InvalidAssetSource ? 'source' : 'network'); }
 }
 
 /** Fetch exactly one release-pinned byte range and bound allocations even on malformed responses. */
