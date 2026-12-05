@@ -688,7 +688,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
       <div className="ws-head-tabs" ref={setTabsSlot} />
       <div className="ws-topbar-right">
         <div className="ws-topbar-status">
-          <WorkspaceStatus closed={activity.status === 'closed'} hasTools={!!course?.components?.length} />
+          <WorkspaceStatus hasTools={!!course?.components?.length} />
         </div>
         <div className="ws-head-utilities">
           <ActivitySubmission activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized}

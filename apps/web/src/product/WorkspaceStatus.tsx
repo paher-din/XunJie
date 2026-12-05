@@ -27,13 +27,13 @@ function executionStatus(queries: ExecutionQuery[], pending: boolean, unavailabl
   return labels.join(' · ') || undefined
 }
 
-export function WorkspaceStatus({ closed, hasTools }: { closed: boolean; hasTools: boolean }) {
+export function WorkspaceStatus({ hasTools }: { hasTools: boolean }) {
   const { workspace, execution, sessions } = useActivitySession()
   const work = useSyncExternalStore(workspace.subscribe, workspace.snapshot)
   const runs = useSyncExternalStore(execution.subscribe, execution.snapshot)
   const native = useSyncExternalStore(sessions.subscribe, sessions.snapshot)
   const save = workStatus(work, workspace.isReadOnly())
-  return <WorkspaceStatusBar closed={closed} workLabel={save.label} workDescription={save.description}
+  return <WorkspaceStatusBar workLabel={save.label} workDescription={save.description}
     attention={!!work.error || !!work.conflict}
     executionLabel={hasTools ? executionStatus([...runs.records.map(record => record.query), ...native.queries],
       native.pending.length > 0, !!runs.error || !!native.error) : undefined} />

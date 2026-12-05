@@ -258,12 +258,12 @@ test('default product entry uses shared UI and stable file identities through re
   const id = await openPersonalActivityFromHome(page)
   await expect(page.locator('.shell.immersive')).toBeVisible()
   const status = page.locator('.ws-topbar').getByRole('region', { name: '工作区状态' })
-  await expect(status.getByRole('status', { name: '活动进行中', exact: true })).toHaveText('进行中')
+  await expect(status).toHaveCount(0)
   await newFile(page, '中文.txt')
   await page.keyboard.insertText('第一份原文')
   await expect.poll(async () => (await readWorks(page, id)).files[0]?.value).toBe('第一份原文')
-  // 正常保存由本机自动完成，顶栏不再常驻「已保存」；这里确认作品确实落盘且没有残留保存入口。
-  await expect(status.getByText('已保存', { exact: true })).toHaveCount(0)
+  // 正常保存由本机自动完成，顶栏不常驻任何状态；这里确认作品确实落盘且没有残留保存入口。
+  await expect(page.locator('.ws-topbar').getByText('已保存', { exact: true })).toHaveCount(0)
   const first = (await readWorks(page, id)).files[0]
   await page.getByRole('button', { name: '关闭 中文.txt 的标签', exact: true }).click()
   await expect(page.getByRole('button', { name: '中文.txt', exact: true })).toHaveCount(0)
