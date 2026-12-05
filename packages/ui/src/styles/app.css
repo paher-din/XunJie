@@ -5736,14 +5736,13 @@ h3 {
   min-width: 0;
   min-height: 0;
 }
-/* 窗格内容区：左 padding 让出胶囊通道，内容不与 SideDock 重叠（顶栏/标签栏不动） */
+/* 窗格内容区：横向留白由各工具自己给出，窗格不再预留胶囊通道 */
 .ws-pane-body {
   flex: 1;
   min-height: 0;
   position: relative;
   display: flex;
   flex-direction: column;
-  padding-left: 60px;
 }
 .ws-pane .ui-tab-button[draggable='true'] {
   cursor: grab;

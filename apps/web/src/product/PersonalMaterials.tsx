@@ -370,9 +370,7 @@ function PersonalMaterialEntries({ personal, query = '' }: { personal: PersonalM
     const saved = await personal.save({ name: name.trim(), mediaType, text })
     if (saved) updateForm({ open: false, name: '', text: '', mediaType: 'text/plain' })
   }
-  const personalCount = personal.materials.filter(material => !material.removedAt).length
   return <WorkspaceResourceLibrary title="个人笔记" surface="personal"
-    description={term ? `${visible.length} 个匹配 · 共 ${personalCount} 份` : `${personalCount} 份 · 支持 .txt / .md`}
     busy={personal.busy} actions={<>
     <Button type="button" variant="outline" className="workspace-resource-icon-action" aria-label="刷新个人笔记列表" title="刷新个人笔记列表"
       disabled={personal.busy || personal.loading} onClick={() => void personal.refresh()}><Icon name="refresh" /></Button>

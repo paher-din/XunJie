@@ -2,16 +2,15 @@ import type { ReactNode } from 'react'
 import { fileIconName, Icon, type IconName } from '../icons'
 import './workspace-resource-library.css'
 
-/** 资料页的区块：标题、事实性说明与操作在同一行，内容落在下方同一张行卡里。 */
-export function WorkspaceResourceLibrary({ title, description, actions, busy, surface = 'default', children }: {
-  title: string; description?: ReactNode; actions?: ReactNode; busy?: boolean
+/** 资料页的区块：标题与操作在同一行，内容落在下方同一张行卡里。 */
+export function WorkspaceResourceLibrary({ title, actions, busy, surface = 'default', children }: {
+  title: string; actions?: ReactNode; busy?: boolean
   surface?: 'default' | 'personal'; children: ReactNode
 }) {
   return <section className="workspace-resource-library" data-surface={surface} aria-label={title} aria-busy={busy}>
     <header className="workspace-resource-library-heading">
       <div className="workspace-resource-library-intro">
         <h2>{title}</h2>
-        {description != null && <p className="workspace-resource-library-description">{description}</p>}
       </div>
       {actions && <div className="workspace-resource-library-actions">{actions}</div>}
     </header>

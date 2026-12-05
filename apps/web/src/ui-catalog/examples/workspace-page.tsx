@@ -176,7 +176,7 @@ function ToastError() { return <WorkspaceToast role="alert">示例操作未完�
 
 function ResourceLibraryDemo({ empty = false }: { empty?: boolean }) {
   const [notice, setNotice] = useState('')
-  return <WorkspaceResourceLibrary title="个人笔记" description="随当前活动保存，支持 .txt / .md。"
+  return <WorkspaceResourceLibrary title="个人笔记"
     actions={<Button type="button" variant="outline" onClick={() => setNotice('已触发示例添加')}>添加笔记</Button>}>
     {empty ? <p className="detail">还没有个人笔记。</p> : <WorkspaceResourceList label="示例资料列表">
       <WorkspaceResourceRow name="课前阅读.pdf" detail="3 页" current onOpen={() => setNotice('已打开示例 PDF')} />
@@ -193,7 +193,6 @@ function ResourceLibraryEmpty() { return <ResourceLibraryDemo empty /> }
 
 function ResourceEmptyDemo({ search = false }: { search?: boolean }) {
   return <WorkspaceResourceLibrary title={search ? '匹配的资料' : '个人笔记'}
-    description={search ? '按关键词「矩阵」筛选当前活动的资料。' : '随当前活动保存，支持 .txt / .md。'}
     actions={<Button type="button" variant="outline">添加笔记</Button>}>
     <WorkspaceResourceEmpty icon={search ? 'folder-search' : 'file-text'}
       title={search ? '没有匹配「矩阵」的笔记' : '还没有个人笔记'}
@@ -204,7 +203,7 @@ function ResourceEmptyNone() { return <ResourceEmptyDemo /> }
 function ResourceEmptySearch() { return <ResourceEmptyDemo search /> }
 
 function ResourceSkeletonDemo({ rows = 2 }: { rows?: number }) {
-  return <WorkspaceResourceLibrary title="个人笔记" description="随当前活动保存，支持 .txt / .md。" busy>
+  return <WorkspaceResourceLibrary title="个人笔记" busy>
     <WorkspaceResourceSkeleton label="正在读取个人笔记列表" rows={rows} />
   </WorkspaceResourceLibrary>
 }

@@ -215,7 +215,6 @@
 .workspace-resource-toolbar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
   padding-block: 12px; padding-inline: var(--workspace-resource-gutter);
-  border-bottom: 1px solid var(--line);
 }
 .workspace-resource-toolbar[hidden] { display: none; }
 .workspace-resource-toolbar .ui-filter-rail { min-width: 0; overflow-x: auto; scrollbar-width: none; }
@@ -225,7 +224,7 @@
 .workspace-resource-scroll {
   flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  padding: 24px var(--workspace-resource-gutter) 48px;
+  padding: 12px var(--workspace-resource-gutter) 48px;
 }
 .workspace-resource-shelves { display: grid; gap: 36px; align-content: start; min-width: 0; }
 .workspace-resource-reader { flex: 1; display: flex; min-width: 0; min-height: 0; }

@@ -539,8 +539,7 @@ export function PersonalPdfLibrary({ pdf, query = '' }: { pdf: PdfMaterialsContr
   const personal = pdf.documents.filter(doc => !doc.courseSource && !doc.removedAt)
   const personalDocuments = personal.filter(doc => !term || doc.name.toLocaleLowerCase().includes(term))
   const empty = personalDocuments.length === 0 && !pdf.loading && !pdf.loadError && pending.length === 0
-  return <WorkspaceResourceLibrary title="个人 PDF" surface="personal"
-    description={term ? `${personalDocuments.length} 个匹配 · 共 ${personal.length} 份` : `${personal.length} 份`} busy={pdf.busy}
+  return <WorkspaceResourceLibrary title="个人 PDF" surface="personal" busy={pdf.busy}
     actions={<>
       <Button type="button" variant="outline" className="workspace-resource-icon-action" aria-label="刷新 PDF 列表" title="刷新 PDF 列表"
         disabled={pdf.busy || pdf.loading} onClick={() => void pdf.refresh()}><Icon name="refresh" /></Button>

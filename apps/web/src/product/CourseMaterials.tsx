@@ -253,18 +253,18 @@ function HighlightedCourseText({ text, name, mediaType }: { text: string; name: 
 function CourseMaterialPending() {
   const visible = useDelayedFlag(true)
   return <div className="file-preview-loading" aria-busy="true">
-    {visible && <div className="file-preview-skeleton" role="status" aria-label="正在准备课程材料">
+    {visible && <div className="file-preview-skeleton" role="status" aria-label="正在准备任务材料">
       {Array.from({ length: 9 }, (_, index) => <span key={index} className={index % 4 === 3 ? 'short' : undefined} />)}
     </div>}
   </div>
 }
 
-export function CourseMaterialReader({ reader, library, title, description }: {
-  reader: ReturnType<typeof useCourseMaterials>; library: ReactNode; title: string; description: string
+export function CourseMaterialReader({ reader, library, title }: {
+  reader: ReturnType<typeof useCourseMaterials>; library: ReactNode; title: string
 }) {
   const { reading } = reader
-  if (!reading) return <WorkspaceResourceLibrary title={title} description={description}>{library}</WorkspaceResourceLibrary>
-  return <section className="course-reader" aria-label="课程材料阅读">
+  if (!reading) return <WorkspaceResourceLibrary title={title}>{library}</WorkspaceResourceLibrary>
+  return <section className="course-reader" aria-label="任务材料阅读">
     <header className="course-reader-header">
       <button type="button" className="course-reader-back" onClick={reader.close}>
         <Icon name="alt-arrow-left" size={14} />返回资料

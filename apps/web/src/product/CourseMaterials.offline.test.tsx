@@ -25,7 +25,7 @@ function Harness({ activity, namespace, materialId }: {
     reveal: async () => {},
   })
   useEffect(() => { void reader.open(materialId) }, [])
-  return <CourseMaterialReader reader={reader} library={<div />} title="课程材料" description="本机材料" />
+  return <CourseMaterialReader reader={reader} library={<div />} title="课程材料" />
 }
 
 it('opens a verified course original while the school is offline', async () => {

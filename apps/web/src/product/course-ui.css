@@ -280,9 +280,10 @@
 .ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-row-name { font-size: 13px; }
 .ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-row-detail { font-size: 11px; }
 .ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-row-size { display: none; }
-.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-library-heading h2 { font-size: 15px; }
-.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-library-description { font-size: 11px; }
-.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-library-body { margin-block-start: 10px; }
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-library {
+  --library-heading-size: 15px;
+  --library-body-gap: 10px;
+}
 .ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-list,
 .ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-empty { border-radius: 10px; }
 .ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-empty { min-height: 60px; padding: 10px 12px; }

@@ -269,7 +269,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     && record.query.statusKnowledge === 'confirmed' && record.query.state === 'succeeded' && !!record.query.output)
   const latestExperimentReference = latestExperiment ? experimentReference(activity, latestExperiment) : null
   const root = useRef<HTMLDivElement>(null)
-  const resourceTitle = course ? '课程材料' : activity.references.length ? '学习链接' : null
+  const resourceTitle = course ? '任务材料' : activity.references.length ? '学习链接' : null
   const [coursePdfOpen, setCoursePdfOpen] = useState(false)
   const [selectedResource, setResourceSection] = useState<'course' | 'pdf' | 'notes'>(resourceTitle ? 'course' : 'pdf')
   const resourceSection = !resourceTitle && selectedResource === 'course' ? 'pdf' : selectedResource
@@ -532,14 +532,14 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   const searching = normalizedTerm.length > 0
 
   const courseShelf = resourceTitle ? (!courseMaterialsAvailable
-    ? <WorkspaceResourceLibrary title={resourceTitle} description="仅保留你已经打开过的资料">
+    ? <WorkspaceResourceLibrary title={resourceTitle}>
       <WorkspaceResourceEmpty icon="lock-keyhole" title="原发布版本已不对当前账号开放"
         description="你仍可以阅读自己的 PDF 与笔记，或向教师确认材料权限。" />
     </WorkspaceResourceLibrary>
     : course ? <>
       {courseResources?.(openCourseMaterial, resourceQuery)}
       <PendingCoursePdfs pdf={pdf} materials={course.materials} />
-    </> : <WorkspaceResourceLibrary title={resourceTitle} description={`${studyLinks.length} 条`}>
+    </> : <WorkspaceResourceLibrary title={resourceTitle}>
       {studyLinks.length > 0
         ? <ul className="workspace-study-links">
           {studyLinks.map((item, index) => <li key={index}><a href={item.url} target="_blank" rel="noreferrer">
@@ -556,7 +556,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
         courseMaterials.close()
         setCoursePdfOpen(false)
       }} />
-      : <CourseMaterialReader reader={courseMaterials} title={resourceTitle ?? '课程材料'} description="" library={null} />
+      : <CourseMaterialReader reader={courseMaterials} title={resourceTitle ?? '任务材料'} library={null} />
     : pdfReading ? <PdfMaterials pdf={pdf} active={tool === PDF_TOOL} onBackToList={pdf.closeDocument} />
       : <PersonalMaterials personal={personal} query="" part="reader" />
 

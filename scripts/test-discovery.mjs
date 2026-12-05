@@ -213,6 +213,7 @@ export function verificationPlan(root, options) {
     { name: 'check:secrets', args: ['scripts/check-secrets.mjs'] },
     { name: 'check:css-hex', args: ['scripts/check-css-hex.mjs'] },
     { name: 'check:input-focus', args: ['scripts/check-input-focus.mjs'] },
+    { name: 'check:resource-shelves', args: ['scripts/check-resource-shelves.mjs'] },
     { name: 'check:e2e-surface', args: ['scripts/check-e2e-surface.mjs'] },
   ].map(task => ({ ...task, command: process.execPath, cwd: root, group: 'prepare', exclusive: true }));
   if (selected === 'full' || selected === 'prepare') {

@@ -1010,12 +1010,12 @@ test('course content and shared navigation keep usable widths, theme and keyboar
   await expect(firstObjective).toBeChecked()
   const resourceTab = page.getByRole('tab', { name: '学习资料', exact: true })
   const resourceNav = page.getByRole('group', { name: '资料分类' })
-  const courseMaterialsTab = resourceNav.getByRole('button', { name: '课程材料', exact: true })
-  const library = page.getByRole('region', { name: '课程材料', exact: true })
+  const courseMaterialsTab = resourceNav.getByRole('button', { name: '任务材料', exact: true })
+  const library = page.getByRole('region', { name: '任务材料', exact: true })
   await resourceTab.click()
   await expect(courseMaterialsTab).toHaveAttribute('aria-pressed', 'true')
   await library.getByRole('button', { name: '课程材料', exact: true }).click()
-  const reader = page.getByRole('region', { name: '课程材料阅读', exact: true })
+  const reader = page.getByRole('region', { name: '任务材料阅读', exact: true })
   await expect(reader).toContainText(bytes.toString())
   await expect(details).toHaveCount(0)
   await reader.getByRole('button', { name: '返回资料', exact: true }).click()
@@ -1034,7 +1034,7 @@ test('course content and shared navigation keep usable widths, theme and keyboar
   }, { times: 1 })
   await library.getByRole('button', { name: pdfName, exact: true }).click()
   const retryLabel = '核对并继续原请求'
-  // 待核对行挂在资料页的列表容器里，不在「课程材料」这一区块内部。
+  // 待核对行挂在资料页的列表容器里，不在「任务材料」这一区块内部。
   const courseRetry = page.locator('.workspace-resource-shelves').getByRole('button', { name: retryLabel, exact: true })
   await expect(courseRetry).toBeEnabled()
   expect(documentLookups).toHaveLength(0)
