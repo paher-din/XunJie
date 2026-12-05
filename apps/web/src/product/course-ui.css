@@ -280,9 +280,10 @@
 .ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-row-name { font-size: 13px; }
 .ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-row-detail { font-size: 11px; }
 .ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-row-size { display: none; }
-.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-library-heading h2 { font-size: 15px; }
-.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-library-description { font-size: 11px; }
-.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-library-body { margin-block-start: 10px; }
+.ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-library {
+  --library-heading-size: 15px;
+  --library-body-gap: 10px;
+}
 .ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-list,
 .ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-empty { border-radius: 10px; }
 .ws-intro-card.ws-task-dialog .ws-task-dialog-aside .workspace-resource-empty { min-height: 60px; padding: 10px 12px; }
@@ -338,6 +339,49 @@
 }
 /* 右侧对话沿用同一只触发条，只是贴在右缘。 */
 .product-task-details-trigger[data-side='right'] { left: auto; right: 0; }
+/* 右侧对话沿用导航侧栏的拖拽调宽；短竖条浮在面板左框外的留白里，指针靠近才出现。 */
+.product-details-resize {
+  position: absolute;
+  z-index: 6;
+  inset-block: 0;
+  left: calc(var(--details-gutter) - 8px);
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 16px;
+  padding: 0 0 0 2.5px;
+  border: 0;
+  border-radius: 0;
+  appearance: none;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.product-details-resize-pill {
+  flex: none;
+  width: 3px;
+  height: 32px;
+  border-radius: 4px;
+  background: var(--muted);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms cubic-bezier(0.3, 1, 0.35, 1), background-color 150ms cubic-bezier(0.3, 1, 0.35, 1);
+}
+.product-details-resize:hover .product-details-resize-pill { opacity: 1; }
+.product-details-resize:focus-visible { outline: none; }
+.product-details-resize:focus-visible .product-details-resize-pill {
+  opacity: 1;
+  background: var(--accent);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 0;
+}
+.product-task-details-shell[data-details-resizing] { transition: none; }
+.product-task-details-shell[data-details-resizing] .product-details-resize-pill { opacity: 1; background: var(--accent); }
+html.xj-details-resizing, html.xj-details-resizing * { cursor: col-resize !important; user-select: none !important; }
+@media (max-width: 760px) {
+  .product-details-resize { display: none; }
+}
 .product-task-details {
   --font-serif: 'LXGW WenKai', 'Kaiti SC', 'STKaiti', serif;
   box-sizing: border-box;
@@ -738,7 +782,8 @@
   .product-task-details .course-objectives.is-interactive label,
   .product-task-details .course-check,
   .product-task-details .course-check::after,
-  .product-task-details .course-check-text {
+  .product-task-details .course-check-text,
+  .product-details-resize-pill {
     animation: none;
     transition: none;
   }

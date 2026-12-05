@@ -44,12 +44,17 @@ export interface AttachmentTileProps {
   /** 已移除、退场中：瓦片固定在移除瞬间的视口矩形上播完动效（leaving 期间 CSS 给它 position: fixed） */
   leavingRect?: TileRect
   onRemove?: (rect: TileRect) => void
+  /** 点击瓦片本体时回到来源；移除键单独位于上层，不会触发这里。 */
+  onActivate?: () => void
+  activateLabel?: string
 }
 
 export function AttachmentTile({
   attachment,
   leavingRect,
   onRemove,
+  onActivate,
+  activateLabel,
 }: AttachmentTileProps) {
   const tileRef = useRef<HTMLDivElement>(null)
   const [imageFailed, setImageFailed] = useState(false)
@@ -100,6 +105,8 @@ export function AttachmentTile({
           <span className="pt-name">{attachment.name}</span>
         </div>
       )}
+      {onActivate && <button type="button" className="pt-activate" aria-label={activateLabel ?? `打开 ${attachment.name}`}
+        onClick={onActivate} />}
       {(uploading || failed) && (
         <span className="pt-progress" role="progressbar" aria-label={failed ? `${attachment.name} 上传失败` : `${attachment.name} 上传进度`}
           aria-valuemin={0} aria-valuemax={100} {...(uploading && progress !== undefined ? { 'aria-valuenow': Math.round(progress) } : {})}>

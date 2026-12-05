@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { toast } from '@xunjie/ui/feedback'
 import { CompilerProblemsPanel, FileStripView, type CodeEditorLocation, type EditorDiagnostic } from '@xunjie/ui/workspace'
 import type { WorkFile, LearningActivity } from '@xunjie/contracts/learning-data'
@@ -6,10 +6,12 @@ import { workFileSchema } from '@xunjie/contracts/learning-data'
 import { ALU_REFLECTION_MEDIA_TYPE, isAluCodeWork } from '@xunjie/contracts/alu-learning'
 import { componentStateMediaType } from '@xunjie/contracts/components'
 import { CodeReferenceSource } from '../components/workspace/references'
+import { SkeletonSwap } from '../components/SkeletonGate'
 import { workspaceScope } from './learningTransport'
 import { materialCache } from '../component-preparation/materials'
 import { useActivitySession } from './ActivitySession'
 import { isCompileFailure, parseCompilerLog } from '../tool-execution/compiler-log'
+import { ActivityWorkspaceSkeleton } from './WorkspaceSkeletons'
 
 export interface ActivityWorkspaceHandle { leave(): Promise<void> }
 export function ActivityWorkspace({ activity, namespace, spaceKey, authorized, location }: { activity: LearningActivity; spaceKey: string; namespace: string; authorized: boolean; location?: { objectId: string } }) {
@@ -20,9 +22,22 @@ export function ActivityWorkspace({ activity, namespace, spaceKey, authorized, l
     const state = useSyncExternalStore(workspace.subscribe, workspace.snapshot)
     const editorNamespace = useMemo(() => scope + ':' + crypto.randomUUID(), [scope, workspace])
     const [starterError, setStarterError] = useState('')
+    /** 起始作品还没落到本机时，别先给「创建第一份作品」的空态：那会在内容到达时跳成文件条。 */
+    const [startersSettled, setStartersSettled] = useState(false)
+    const startingCount = activity.course?.starterWorks.length ?? 0
+    useEffect(() => { setStartersSettled(false) }, [activity.activityId])
+    // 同一个活动只尝试一次：之后删空文件也不会把起始作品又塞回来。
+    const starterAttempt = useRef('')
     useEffect(()=>{
+      const attempt = namespace + ':' + spaceKey + ':' + activity.activityId + ':' + String(authorized)
+      if (starterAttempt.current === attempt || !state.ready) return
+      starterAttempt.current = attempt
+      setStartersSettled(false)
+      if(!authorized || readOnly || !startingCount || workspace.snapshot().files.length) {
+        setStartersSettled(true)
+        return
+      }
       let live=true
-      if(!state.ready || !authorized || readOnly || !activity.course?.starterWorks.length)return
       void (async()=>{
         const files:WorkFile[]=[]
         for(const starter of activity.course!.starterWorks) {
@@ -42,8 +57,9 @@ export function ActivityWorkspace({ activity, namespace, spaceKey, authorized, l
           setStarterError('')
         }
       })().catch(error=>{if(live)setStarterError(error instanceof Error?error.message:'无法读取起始作品。')})
+        .finally(()=>{if(live)setStartersSettled(true)})
       return()=>{live=false}
-    },[activity,spaceKey,namespace,state.ready,authorized,readOnly,workspace])
+    },[activity,spaceKey,namespace,state.ready,authorized,readOnly,workspace,startingCount])
     const [selected, setSelected] = useState<string | null>(null)
     const [closedTabs, setClosedTabs] = useState<string[]>([])
     useEffect(() => {
@@ -56,6 +72,8 @@ export function ActivityWorkspace({ activity, namespace, spaceKey, authorized, l
     const visibleFiles = state.files.filter(f => f.mediaType !== ALU_REFLECTION_MEDIA_TYPE
       && !(f.mediaType === componentStateMediaType && /^components\/artifact-[0-9a-f-]{36}\.json$/.test(f.name)))
     const openFiles = visibleFiles.filter(f => !closedTabs.includes(f.objectId))
+    const startersPending = state.ready && !startersSettled && startingCount > 0 && authorized && !readOnly
+    const workspaceLoading = !state.ready || (startersPending && state.files.length === 0)
     const file = openFiles.find(f => f.objectId === selected) ?? openFiles[0]
     const latestRun = runs.records.find(({ action }) => action.protocolVersion === 3 && action.execution.initiator.kind === 'student'
       && ['run-single', 'check-all'].includes(action.execution.operation.operationId))
@@ -112,12 +130,13 @@ export function ActivityWorkspace({ activity, namespace, spaceKey, authorized, l
       const anchor = document.createElement('a'); anchor.href = url; anchor.download = '循阶作品备份.json'; anchor.click()
       setTimeout(() => URL.revokeObjectURL(url), 1000)
     }
-    return <section className="learning-workspace" aria-label="当前作品" tabIndex={-1} data-compile-failure={failed ? '' : undefined}
+    return <section className="learning-workspace" aria-label="当前作品" aria-busy={workspaceLoading || undefined} tabIndex={-1} data-compile-failure={failed ? '' : undefined}
       data-work-object-id={file?.objectId} data-work-content-id={file?.contentId}>
       {(starterError || state.error) && <div role="alert" className="learning-error"><p>{starterError || state.error}</p>
         <button type="button" className="ws-btn ghost" onClick={download}>导出当前作品</button>
         <label>可复制的当前原文<textarea readOnly value={file?.value ?? ''} /></label></div>}
-      {!state.ready ? <p role="status" aria-label="正在读取作品" /> : <>
+      <SkeletonSwap loading={workspaceLoading} skeleton={<ActivityWorkspaceSkeleton />} label="正在读取作品">
+        <>
         {state.conflict && <div role="alert" className="learning-error"><h3>作品存在分歧</h3>
           <p>双方内容均保留。请比较后选择，或在下方合并当前文件。</p>
           <div className="work-comparison"><div><h4>本页内容</h4>{state.conflict.local.map(f => <details key={f.objectId} open><summary>{f.name}</summary><pre>{f.value}</pre></details>)}</div>
@@ -154,6 +173,7 @@ export function ActivityWorkspace({ activity, namespace, spaceKey, authorized, l
             setJump({ workspaceKey: editorWorkspaceKey, fileId: source.objectId, originalText: source.value,
               range: issue.range ?? { startLine: issue.line, endLine: issue.line, startColumn: 1, endColumn: 1 } })
           }} />}
-      </>}
+        </>
+      </SkeletonSwap>
     </section>
   }

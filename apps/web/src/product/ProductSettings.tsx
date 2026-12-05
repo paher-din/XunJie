@@ -1,14 +1,21 @@
-import { createContext, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AccountAvatar } from '@xunjie/ui/foundation'
 import { XunjieLogo } from '@xunjie/ui/brand'
 import { Icon, IconText, type IconName } from '@xunjie/ui/icons'
 import { Section, SettingsEmptyState, SettingsStatus } from '@xunjie/ui/settings'
 import { SettingsSkeleton } from '../components/settings/SettingsSkeleton'
 import { SkeletonSwap } from '../components/SkeletonGate'
+import { checkAppUpdate, desktopAppAvailable, readAppVersion } from './app-update'
 import './product-settings.css'
 
 export type ProductSettingsTab = 'account' | 'portrait' | 'agent' | 'models' | 'about'
 type ProductModelSubTab = 'cloud' | 'local'
+type UpdateCheckState =
+  | { state: 'idle' }
+  | { state: 'checking' }
+  | { state: 'current' }
+  | { state: 'available'; latestVersion: string; pageUrl: string }
+  | { state: 'error' }
 /** The personal settings controller renders saved device connections into this pane. */
 export const LocalModelProvidersPanel = createContext<HTMLDivElement | null>(null)
 export const LocalModelPresence = createContext<{ present: boolean; report(present: boolean): void } | null>(null)
@@ -63,21 +70,51 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
   const [personalVisited, setPersonalVisited] = useState(initialVisible === 'agent' || initialVisible === 'models')
   const [modelTab, setModelTab] = useState<ProductModelSubTab>('cloud')
   const [localVisited, setLocalVisited] = useState(false)
+  /** 桌面桥存在时版本区从第一帧就占位，等读取结果只换文字，不让下方内容下移。 */
+  const [updateSupported] = useState(desktopAppAvailable)
+  const [appVersion, setAppVersion] = useState<string | null | undefined>(undefined)
+  const [update, setUpdate] = useState<UpdateCheckState>({ state: 'idle' })
+  const checkButton = useRef<HTMLButtonElement>(null)
+  const downloadLink = useRef<HTMLAnchorElement>(null)
+  const returnFocusToAction = useRef(false)
   const [localProvidersPanel, setLocalProvidersPanel] = useState<HTMLDivElement | null>(null)
   const [localModelPresent, setLocalModelPresent] = useState(false)
   const hasLocalModels = Boolean(localModelSettings || ocrSettings)
   const activeModelTab: ProductModelSubTab = hasLocalModels ? modelTab : 'cloud'
   const showModelSubTabs = active === 'models' && hasLocalModels
-  const activeTabIndex = Math.max(0, visibleTabs.findIndex(tab => tab.id === active))
   const id = useId()
+  const updateStatusId = `${id}-update-status`
   const body = useRef<HTMLDivElement>(null)
   const school = useRef<HTMLDivElement>(null)
   useEffect(() => { setActive(initialVisible) }, [initialTab, visibleKey])
   useEffect(() => { if (active === 'agent' || active === 'models') setPersonalVisited(true) }, [active])
   useEffect(() => { if (active === 'models' && activeModelTab === 'local') setLocalVisited(true) }, [active, activeModelTab])
-  useEffect(() => {
+  /** 切页签只是换内容：先把滚动位置归零，再让新页签绘制第一帧。 */
+  useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = 0
   }, [active, activeModelTab])
+  useEffect(() => {
+    let live = true
+    void readAppVersion().then(version => { if (live) setAppVersion(version) })
+    return () => { live = false }
+  }, [])
+  const runUpdateCheck = async () => {
+    if (update.state === 'checking') return
+    returnFocusToAction.current = document.activeElement === checkButton.current
+    setUpdate({ state: 'checking' })
+    try {
+      const result = await checkAppUpdate()
+      setUpdate(result.status === 'available'
+        ? { state: 'available', latestVersion: result.latestVersion, pageUrl: result.pageUrl }
+        : { state: 'current' })
+    } catch { setUpdate({ state: 'error' }) }
+  }
+  useEffect(() => {
+    if (update.state !== 'available' || !returnFocusToAction.current) return
+    returnFocusToAction.current = false
+    // 按钮在结果出现时被链接替换，焦点回到 body；仅当用户没有把焦点移走时才接力。
+    if (document.activeElement === document.body) downloadLink.current?.focus({ preventScroll: true })
+  }, [update.state])
   const select = (tab: ProductSettingsTab) => { setActive(tab); onTabChange?.(tab) }
   const revealSchool = () => {
     school.current?.focus({ preventScroll: true })
@@ -93,7 +130,7 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
   return <div className="settings student-settings product-settings">
     <aside className="st-nav">
       <p className="st-title">设置</p>
-      <nav aria-label="设置导航" style={{ '--product-settings-tab-index': activeTabIndex } as CSSProperties}>
+      <nav aria-label="设置导航">
         {visibleTabs.map(tab => <button key={tab.id} type="button" id={`${id}-${tab.id}-nav`}
           className={active === tab.id ? 'st-nav-item active' : 'st-nav-item'}
           aria-current={active === tab.id ? 'page' : undefined}
@@ -111,7 +148,7 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
     </aside>
     <div className="st-body" ref={body}>
       <div className="st-body-in">
-        <header className={showModelSubTabs ? 'product-settings-heading has-subtabs' : 'product-settings-heading'} key={active}>
+        <header className={showModelSubTabs ? 'product-settings-heading has-subtabs' : 'product-settings-heading'}>
           <h1>{visibleTabs.find(tab => tab.id === active)?.label ?? visibleTabs[0]?.label}</h1>
         </header>
         {showModelSubTabs && (
@@ -223,6 +260,46 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
         </section>
         <section id={`${id}-about`} aria-labelledby={`${id}-about-nav`} hidden={active !== 'about'} inert={active !== 'about'} className="product-settings-pane">
           <div className="st-brand"><XunjieLogo format="stacked" className="st-brand-logo" label="循阶" /></div>
+          {updateSupported && <Section title="版本">
+            <dl className="product-settings-facts">
+              <div className="product-settings-version-row">
+                <dt>当前版本</dt>
+                <dd>
+                  <div className="product-settings-version-line">
+                    <div className="product-settings-version-fact">
+                      {appVersion === undefined
+                        ? <span className="product-settings-version-pending">读取中…</span>
+                        : <span className="st-mono product-settings-version">{appVersion ? `v${appVersion}` : '—'}</span>}
+                      <div id={updateStatusId} className="product-settings-update-status" role="status" aria-live="polite">
+                        {update.state === 'current' && <span key="current" className="product-settings-update-status-text is-current">
+                          <Icon name="check-circle" size={12} />已是最新版本
+                        </span>}
+                        {update.state === 'available' && <span key="available" className="product-settings-update-status-text is-available">
+                          有新版本可用
+                        </span>}
+                        {update.state === 'error' && <span key="error" className="product-settings-update-status-text is-error">
+                          <Icon name="danger-triangle" size={12} />检查更新失败
+                        </span>}
+                      </div>
+                    </div>
+                    {update.state === 'available'
+                      ? <a ref={downloadLink} className="primary product-settings-update-action" href={update.pageUrl} target="_blank" rel="noreferrer"
+                        aria-label={`下载 v${update.latestVersion}`} aria-describedby={updateStatusId}>
+                        <span className="product-settings-update-icon"><Icon name="download-minimalistic" size={14} /></span>
+                        <span className="product-settings-update-label">下载<span className={`product-settings-update-version${update.latestVersion.length > 12 ? ' is-long' : ''}`}> v{update.latestVersion}</span></span>
+                      </a>
+                      : <button ref={checkButton} type="button" className="outline product-settings-update-action"
+                        aria-disabled={update.state === 'checking' || undefined} aria-busy={update.state === 'checking' || undefined}
+                        aria-describedby={updateStatusId} onClick={() => void runUpdateCheck()}>
+                        {update.state === 'checking'
+                          ? <><span className="product-settings-update-icon"><span className="st-spinner" data-motion="essential" aria-hidden="true" /></span>正在检查…</>
+                          : <><span className="product-settings-update-icon"><Icon name="refresh" size={13} /></span>{update.state === 'error' ? '重新检查' : '检查更新'}</>}
+                      </button>}
+                  </div>
+                </dd>
+              </div>
+            </dl>
+          </Section>}
           <Section title="数据与隐私">
             <h3 className="product-settings-subheading">对话整理</h3>
             <dl className="product-settings-facts">

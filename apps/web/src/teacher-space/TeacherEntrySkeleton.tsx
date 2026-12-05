@@ -69,8 +69,8 @@ function InboxContentSkeleton() {
       <section className="inbox-detail" />
       <aside className="inbox-rail">
         <div className="inbox-rail-head">
-          <span className="teacher-entry-line teacher-entry-line-title" style={{ width: 46 }} />
           <span className="teacher-entry-line" style={{ width: 72 }} />
+          <span className="teacher-entry-line teacher-entry-line-title" style={{ width: 46 }} />
         </div>
         <div className="inbox-list">
           {[0, 1, 2, 3, 4].map(row => <div className="inbox-row" key={row}>

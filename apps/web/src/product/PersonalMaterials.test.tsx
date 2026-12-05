@@ -19,7 +19,7 @@ import { learningRequest } from './learningTransport'
 
 const request = vi.mocked(learningRequest)
 let root: Root, host: HTMLDivElement
-const noteRows = () => host.querySelectorAll('ul[aria-label="个人笔记列表"] > li')
+const noteRows = () => host.querySelectorAll('ul[aria-label="个人笔记列表"] > li.workspace-resource-row')
 const settle = async () => { await new Promise(resolve => setTimeout(resolve, 0)); await new Promise(resolve => setTimeout(resolve, 0)) }
 const waitFor = async (check: () => void) => {
   for (let attempt = 0; attempt < 200; attempt++) {
@@ -119,6 +119,26 @@ afterEach(async () => {
   host.remove(); vi.unstubAllGlobals()
 })
 
+it('coalesces the initial list read with the shelf entry refresh', async () => {
+  const activity = makeActivity()
+  let finish!: (value: PersonalMaterial[]) => void
+  const listCalls: string[] = []
+  request.mockImplementation(async (_activity, _spaceKey, _namespace, route) => {
+    if (route === `materials/${activity.activityId}`) {
+      listCalls.push(route)
+      if (listCalls.length === 1) return await new Promise<PersonalMaterial[]>(resolve => { finish = resolve })
+      return []
+    }
+    return []
+  })
+  await mount(activity)
+  await waitFor(() => expect(listCalls).toHaveLength(1))
+  await act(async () => { finish([]); await settle() })
+  expect(listCalls).toHaveLength(1)
+  await act(async () => { window.dispatchEvent(new Event('focus')); await settle() })
+  await waitFor(() => expect(listCalls).toHaveLength(2))
+})
+
 it.each([
   { text: '第一版正文', selector: '.wr-text-source', displayed: '第一版正文' },
   { text: '~~已完成~~', selector: '.wr-text-source del', displayed: '已完成' },
@@ -161,6 +181,8 @@ it('retains an add request and verifies the original requestId after an unknown 
     throw new Error('unexpected route ' + route)
   })
   await mount(activity)
+  // 添加入口在列表读出后才出现，空态就是那枚入口。
+  await waitFor(() => expect(button('添加笔记')).toBeTruthy())
   await click('添加笔记')
   await setInput(host.querySelector<HTMLInputElement>('[aria-label="个人笔记名称"]')!, '我的笔记')
   await setInput(host.querySelector<HTMLTextAreaElement>('[aria-label="个人笔记正文"]')!, '第一条正文')

@@ -33,7 +33,7 @@ export function PromptModelPicker({ model, models, onChange, disabled = false, o
   return <div className="prompt-model">
     <Menu.Root open={open} triggerId={triggerId} modal={false} disabled={disabled}
       onOpenChange={next => { setLocalOpen(next); onOpenChange?.(next) }}>
-      <Menu.Trigger id={triggerId} className={open ? 'prompt-model-btn open' : 'prompt-model-btn'} aria-label="切换模型">
+      <Menu.Trigger id={triggerId} title={model.name} className={open ? 'prompt-model-btn open' : 'prompt-model-btn'} aria-label="切换模型">
         <span className="prompt-model-swap">{mark(model, 'prompt-model-icon', 14)}
           <span className="prompt-model-label">{model.name}</span></span>
         <Icon name="alt-arrow-down" size={12} className="caret" />

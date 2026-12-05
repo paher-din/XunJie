@@ -4,7 +4,6 @@ import { StorageError, type OwnedStorage } from '@xunjie/storage';
 import type { MaterialScope } from '@xunjie/contracts/session-materials';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { extractIndexPage, inspectIndexPdf } from '../pdf-engine/index.js';
-import { LIMITS } from '../pdf-engine/protocol.js';
 import { materialScopeId, type MaterialScopeOptions } from './session-materials.js';
 import { createPdfIndexStore, pdfIndexSubject, type IndexScope, type PageTask, type IndexedOutput } from './pdf-index-store.js';
 
@@ -117,7 +116,7 @@ export function createDevicePdfIndex(storage: OwnedStorage, options: Options) {
       };
       let output: IndexedOutput;
       if (task.stage === 'inspect') {
-        const info = Number(task.bytes) > LIMITS.bytes ? { state: 'limit' as const } : await inspectIndexPdf(await bytes(), signal);
+        const info = await inspectIndexPdf(await bytes(), signal);
         if (info.state === 'busy') return false;
         output = info.state === 'ready' ? { stage: 'inspect', pages: info.pageCount } : { stage: 'inspect', pages: 0, reason: info.state };
       } else {

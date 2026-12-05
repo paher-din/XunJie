@@ -1,7 +1,6 @@
 import { activitySchema } from '@xunjie/contracts/learning-data';
 import { actionInputSchema } from '@xunjie/contracts/action-intents';
 import { verifySemanticReference } from './semantic-references.js';
-import { pdfOriginalResource, verifyPdfReference } from './pdf-materials.js';
 import { personalMaterialResourceId, verifyPersonalMaterialReference } from './personal-materials.js';
 import { validateComponentFiles } from './component-state.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -147,8 +146,10 @@ export function createQuestionDrafts(storage: OwnedStorage, options: {
         if (source.activityId !== activity.activityId) return fail('invalid');
         continue;
       }
-      if (source.kind === 'pdf') {
-        await verifyPdfReference(storage, activity.activityId, reference);
+      if (source.kind === 'pdf-region' || source.kind === 'pdf-text') {
+        if (source.activityId !== activity.activityId) return fail('invalid');
+        const { rows: [document] } = await storage.read('SELECT activity_id FROM pdf_documents WHERE document_id=$1', [source.documentId]);
+        if (document && document.activity_id !== activity.activityId) return fail('identity-conflict');
         continue;
       }
       if (source.kind === 'personal-material') {
@@ -243,10 +244,6 @@ export function createQuestionDrafts(storage: OwnedStorage, options: {
         // only links work content it actually stores.
         if (reference.source.kind === 'work' || reference.source.kind === 'component')
           await tx.reference(`question-reference/${draftId}/${revisionId}/${reference.referenceId}`, reference.source.contentId);
-        if (reference.source.kind === 'pdf') {
-          await tx.reference(`question-reference/${draftId}/${revisionId}/${reference.referenceId}`, reference.source.readingId);
-          await tx.reference(`question-reference/${draftId}/${revisionId}/${reference.referenceId}/original`, await pdfOriginalResource(tx.query, reference.source.documentId));
-        }
         if (reference.source.kind === 'personal-material') {
           await tx.reference(`question-reference/${draftId}/${revisionId}/${reference.referenceId}`,
             personalMaterialResourceId(reference.source.materialId, reference.source.version));
@@ -307,25 +304,13 @@ export async function validateQuestionDrafts(storage: OwnedStorage) {
 
 /** All revisions retain their own resource pins, including copies no longer in the current draft. */
 async function validateSemanticRevision(storage: OwnedStorage, activityId: string, draft: QuestionDraftView) {
-  const references = draft.references.filter(reference => reference.source.kind === 'component' || reference.source.kind === 'pdf'
+  const references = draft.references.filter(reference => reference.source.kind === 'component'
     || reference.source.kind === 'personal-material');
   if (!references.length) return;
   const { rows: [row] } = await storage.read('SELECT body FROM activities WHERE id=$1', [activityId]);
   if (!row) return fail('corrupt');
   const activity = activitySchema.parse(row.body);
   for (const reference of references) {
-    if (reference.source.kind === 'pdf') {
-      const source = reference.source;
-      await verifyPdfReference(storage, activityId, reference);
-      if (reference.copyDigest !== copyDigest(reference.copy)) return fail('corrupt');
-      const originalId = await pdfOriginalResource(storage.read, source.documentId);
-      const { rows: pins } = await storage.read('SELECT reference_id,resource_id FROM _storage_references WHERE reference_id=$1 OR reference_id=$2',
-        [`question-reference/${draft.draftId}/${draft.revisionId}/${reference.referenceId}`,
-          `question-reference/${draft.draftId}/${draft.revisionId}/${reference.referenceId}/original`]);
-      if (pins.length !== 2 || !pins.some(pin => pin.resource_id === source.readingId)
-        || !pins.some(pin => pin.resource_id === originalId)) return fail('corrupt');
-      continue;
-    }
     if (reference.source.kind === 'personal-material') {
       await verifyPersonalMaterialReference(storage, activityId, reference);
       if (reference.copyDigest !== copyDigest(reference.copy)) return fail('corrupt');

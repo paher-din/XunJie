@@ -3,7 +3,7 @@ import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { toast, useToastFeedback } from '@xunjie/ui/feedback'
 import { Button } from '@xunjie/ui/foundation'
 import { Icon } from '@xunjie/ui/icons'
-import { WorkspaceResourceEmpty, WorkspaceResourceLibrary, WorkspaceResourceList, WorkspaceResourceMenu, WorkspaceResourceRow, WorkspaceResourceSkeleton } from '@xunjie/ui/workspace'
+import { WorkspaceResourceAdd, WorkspaceResourceAddEmpty, WorkspaceResourceEmpty, WorkspaceResourceLibrary, WorkspaceResourceList, WorkspaceResourceMenu, WorkspaceResourceRow, WorkspaceResourceSkeleton } from '@xunjie/ui/workspace'
 import { PERSONAL_MATERIAL_LIMITS, personalMaterialReferenceSourceSchema, personalMaterialSchema,
   personalMaterialVersionContentSchema, type PersonalMaterial, type PersonalMaterialMediaType,
   type PersonalMaterialReferenceSource, type PersonalMaterialVersionContent } from '@xunjie/contracts/personal-materials'
@@ -12,6 +12,8 @@ import { locateDomRange, locateTextRange, useTextReferenceSource, useWorkspaceRe
 import { acknowledgePersonalMaterialRequest, listPersonalMaterialRequests, retainPersonalMaterialRemove,
   retainPersonalMaterialSave, retainPersonalMaterialUpdate, type PersonalMaterialRequest } from '../reliable-workspace/personal-materials'
 import { learningRequest, workspaceScope } from './learningTransport'
+import { useResumeRefresh } from './useViewPolling'
+import { useDelayedFlag } from '../lib/useDelayedFlag'
 import { renderedMarkdownRange, selectedMarkdownOffsets } from '@xunjie/ui/workspace/markdown-selection'
 import type { WorkspaceMarkdownEditorHandle } from '@xunjie/ui/workspace/markdown-editor'
 import './PersonalMaterials.css'
@@ -112,9 +114,10 @@ export function usePersonalMaterials({ activity, spaceKey, namespace, authorized
     })
     return material
   }
-  const refresh = useCallback(async () => {
+  const loudLoads = useRef(0), loadedOnce = useRef(false), syncingList = useRef(false), initializing = useRef(true)
+  const loadList = useCallback(async (quiet: boolean) => {
     const epoch = ++listEpoch.current
-    setLoading(true)
+    if (!quiet) { loudLoads.current += 1; setLoading(true) }
     try {
       const local = await listPersonalMaterialRequests(scope)
       if (alive.current && epoch === listEpoch.current) {
@@ -126,13 +129,34 @@ export function usePersonalMaterials({ activity, spaceKey, namespace, authorized
       if (!Array.isArray(value)) throw new Error('个人笔记列表不完整，请重新读取。')
       const list = value.map(item => personalMaterialSchema.parse(item))
       if (list.some(item => item.activityId !== activity.activityId)) throw new Error('个人笔记列表不属于当前活动。')
-      if (alive.current && epoch === listEpoch.current) { setMaterials(list); setError(''); setLoadError('') }
+      if (alive.current && epoch === listEpoch.current) {
+        setMaterials(mergeMaterials(list, local)); setError(''); setLoadError(''); loadedOnce.current = true
+      }
     } catch (error) {
-      if (alive.current && epoch === listEpoch.current) { const message = failureText(error); setError(message); setLoadError(message) }
+      if (!alive.current || epoch !== listEpoch.current) return
+      const message = failureText(error)
+      // A failed background read keeps the last verified list; only a list that never loaded explains itself.
+      if (!quiet) { setError(message); setLoadError(message) }
+      else if (!loadedOnce.current) setLoadError(message)
+    } finally {
+      if (!quiet && alive.current) {
+        loudLoads.current = Math.max(0, loudLoads.current - 1)
+        if (!loudLoads.current) { setLoading(false); initializing.current = false }
+      }
     }
-    finally { if (alive.current && epoch === listEpoch.current) setLoading(false) }
   }, [scope, api, activity.activityId])
+  const refresh = useCallback(() => loadList(false), [loadList])
+  /** Background reconciliation; never runs over a save, update or unconfirmed request. */
+  const sync = useCallback(async () => {
+    if (!alive.current || initializing.current || operation.current || loudLoads.current || syncingList.current) return
+    syncingList.current = true
+    try { await loadList(true) } finally { syncingList.current = false }
+  }, [loadList])
   useEffect(() => {
+    loadedOnce.current = false
+    loudLoads.current = 0
+    syncingList.current = false
+    initializing.current = true
     setMaterials([]); setRequests([]); setReading(null); setEditing(false); setError(''); setLoadError(''); setNotice('')
     setBusy(false); setLoading(false)
   }, [scope])
@@ -333,7 +357,7 @@ export function usePersonalMaterials({ activity, spaceKey, namespace, authorized
 
   return { materials, requests, reading, editing, busy, loading, error, loadError, notice,
     writable: authorized && !references.readOnly, canQuote: references.draftReady && !!reading && !reading.material.removedAt,
-    refresh, save, update, remove, open, beginUpdate, beginEditing, cancelEditing, clearReading, receive: reconcileRequest, locate,
+    sync, save, update, remove, open, beginUpdate, beginEditing, cancelEditing, clearReading, receive: reconcileRequest, locate,
     addForm, setAddForm }
 }
 export type PersonalMaterialsController = ReturnType<typeof usePersonalMaterials>
@@ -341,6 +365,7 @@ export type PersonalMaterialsController = ReturnType<typeof usePersonalMaterials
 function PersonalMaterialEntries({ personal, query = '' }: { personal: PersonalMaterialsController; query?: string }) {
   const { open: adding, name, text, mediaType } = personal.addForm
   const updateForm = (patch: Partial<typeof personal.addForm>) => personal.setAddForm(previous => ({ ...previous, ...patch }))
+  useResumeRefresh(personal.sync)
   const localErrorToast = useRef<string | number | undefined>(undefined)
   const setLocalError = (message: string) => {
     if (message) localErrorToast.current = toast.error(message, { id: localErrorToast.current, duration: 8000 })
@@ -349,6 +374,8 @@ function PersonalMaterialEntries({ personal, query = '' }: { personal: PersonalM
   const term = query.trim().toLocaleLowerCase()
   const visible = personal.materials.filter(material => !material.removedAt
     && (!term || material.name.toLocaleLowerCase().includes(term)))
+  // 列表多半在 300ms 内读完：先不铺骨架，真的慢了才出现，并且至少留满 500ms。
+  const showListSkeleton = useDelayedFlag(personal.loading && visible.length === 0)
   const pending = personal.requests.filter(request => !request.material)
   const choose = async (file: File) => {
     setLocalError('')
@@ -356,7 +383,6 @@ function PersonalMaterialEntries({ personal, query = '' }: { personal: PersonalM
     if (!/\.(txt|md|markdown)$/i.test(file.name) && !['text/plain', 'text/markdown'].includes(file.type)) {
       setLocalError('仅支持 .txt 或 .md 文本文件。'); return
     }
-    if (file.size > PERSONAL_MATERIAL_LIMITS.inputBytes) { setLocalError('个人笔记超过 2 MiB，请缩减后再添加。'); return }
     try {
       const content = await file.text()
       if (!content.trim()) { setLocalError('所选文件没有可保存的文本内容。'); return }
@@ -371,17 +397,7 @@ function PersonalMaterialEntries({ personal, query = '' }: { personal: PersonalM
     const saved = await personal.save({ name: name.trim(), mediaType, text })
     if (saved) updateForm({ open: false, name: '', text: '', mediaType: 'text/plain' })
   }
-  const personalCount = personal.materials.filter(material => !material.removedAt).length
-  return <WorkspaceResourceLibrary title="个人笔记" surface="personal"
-    description={term ? `${visible.length} 个匹配 · 共 ${personalCount} 份` : `${personalCount} 份 · 支持 .txt / .md · 单份不超过 2 MiB`}
-    busy={personal.busy} actions={<>
-    <Button type="button" variant="outline" className="workspace-resource-icon-action" aria-label="刷新个人笔记列表" title="刷新个人笔记列表"
-      disabled={personal.busy || personal.loading} onClick={() => void personal.refresh()}><Icon name="refresh" /></Button>
-    <Button type="button" variant="outline" disabled={!personal.writable || personal.busy}
-      aria-expanded={adding} onClick={() => { updateForm({ open: !adding }); setLocalError('') }}>
-      {adding ? '收起添加' : '添加笔记'}
-    </Button>
-  </>}>
+  return <WorkspaceResourceLibrary title="个人笔记" surface="personal" busy={personal.busy}>
     {adding && <div className="personal-material-form">
       <label>名称<input aria-label="个人笔记名称" value={name} maxLength={PERSONAL_MATERIAL_LIMITS.nameLength}
         disabled={personal.busy} onChange={event => updateForm({ name: event.target.value })} placeholder="例如：课堂笔记" /></label>
@@ -400,9 +416,12 @@ function PersonalMaterialEntries({ personal, query = '' }: { personal: PersonalM
           onClick={() => { updateForm({ open: false }); setLocalError('') }}>取消</Button>
       </div>
     </div>}
-    {personal.loading && visible.length === 0
+    {showListSkeleton
       ? <WorkspaceResourceSkeleton label="正在读取个人笔记列表" />
-      : visible.length > 0 ? <WorkspaceResourceList label="个人笔记列表">
+      : personal.loading && visible.length === 0 ? null
+        : visible.length > 0 ? <WorkspaceResourceList label="个人笔记列表">
+        {!adding && !term && <WorkspaceResourceAdd label="添加笔记" disabled={!personal.writable || personal.busy}
+          onClick={() => { updateForm({ open: true }); setLocalError('') }} />}
         {visible.map(material => <WorkspaceResourceRow key={material.materialId} name={material.name}
           detail={`第 ${material.currentVersion} 版 · ${MEDIA_LABEL[material.mediaType]}`}
           disabled={personal.busy} onOpen={() => void personal.open(material)}
@@ -411,9 +430,10 @@ function PersonalMaterialEntries({ personal, query = '' }: { personal: PersonalM
             { label: '移除', onSelect: () => void personal.remove(material) },
           ]} />} />)}
       </WorkspaceResourceList>
-        : !personal.busy && !personal.loadError && !pending.length && !adding && <WorkspaceResourceEmpty icon="file-text"
-          title={term ? `没有匹配「${query.trim()}」的个人笔记` : '还没有个人笔记'}
-          description={term ? '换个关键词，或清除搜索。' : '添加后可在阅读区选择正文，并把原文引用到问题里。'} />}
+        : term ? <WorkspaceResourceEmpty icon="file-text"
+          title={`没有匹配「${query.trim()}」的个人笔记`} description="换个关键词，或清除搜索。" />
+        : !personal.busy && !personal.loadError && !pending.length && !adding && <WorkspaceResourceAddEmpty label="添加笔记"
+          disabled={!personal.writable || personal.busy} onClick={() => { updateForm({ open: true }); setLocalError('') }} />}
     {pending.map(request => <div className="personal-material-pending" key={request.key}>
       <span>「{request.name}」· {requestLabel(request)}尚未确认</span>
       <button type="button" className="ws-btn ghost" disabled={!personal.writable || personal.busy}

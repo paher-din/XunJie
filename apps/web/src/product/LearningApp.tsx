@@ -322,6 +322,9 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
   const [courseStartError, setCourseStartError] = useState('')
   const courseStartAbort = useRef<AbortController | null>(null)
   const taskFileRequest = useRef<object>(null)
+  // 首页发送后多留一拍悬浮气泡，让它把正文交出去再退场；对话页首条消息由同一次交接接住。
+  const [homeHandoff, setHomeHandoff] = useState(false)
+  const homeHandoffTimer = useRef<number | undefined>(undefined)
   const [material, setMaterial] = useState<MaterialDownload | null>(null)
   const [readingMaterial, setReadingMaterial] = useState<MaterialLocation | null>(null)
   const [error, setError] = useState('')
@@ -356,6 +359,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     return () => {
       for (const timer of coursePrefetches.current.values()) window.clearTimeout(timer)
       coursePrefetches.current.clear()
+      window.clearTimeout(homeHandoffTimer.current)
     }
   }, [])
   useEffect(() => {
@@ -2103,11 +2107,17 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
         onStartConversation={openAgent} onConnectSchool={() => openSettings('school')}
         demoStatistics={import.meta.env.DEV || new URLSearchParams(route.search).has('demo')}
         onRefresh={() => void action(async generation => { await refreshContext(undefined, generation) })} />}
-      {homeVisible && !authorize && contextVerified && !context.readOnly && personalKey && <ProductHomeAssistant onOpen={prepareAgent} onSend={question => {
-        prepareAgent()
-        changePage('agent', { question })
-      }} />}
     </>}
+    {(homeVisible || homeHandoff) && !authorize && contextVerified && !context?.readOnly && personalKey && <ProductHomeAssistant sending={homeHandoff} onOpen={prepareAgent} onSend={question => {
+      prepareAgent()
+      // 发送这一拍先让气泡留在原地交接正文；对话页挂上后再撤，撤之前它只负责退场。
+      if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        setHomeHandoff(true)
+        window.clearTimeout(homeHandoffTimer.current)
+        homeHandoffTimer.current = window.setTimeout(() => setHomeHandoff(false), 520)
+      }
+      changePage('agent', { question })
+    }} />}
     {preview && <WorkspaceTaskIntro status={previewEntry?.status} name={preview.detail?.taskTitle ?? preview.task.title} course={preview.courseName}
       deadline={previewRelease?.deadlineAt ? `截止 ${formatDeadline(previewRelease.deadlineAt)}` : '无截止时间'}
       percent={previewProgress?.percent} done={previewProgress?.done}

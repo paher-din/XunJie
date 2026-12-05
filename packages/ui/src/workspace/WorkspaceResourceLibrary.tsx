@@ -2,16 +2,15 @@ import type { ReactNode } from 'react'
 import { fileIconName, Icon, type IconName } from '../icons'
 import './workspace-resource-library.css'
 
-/** 资料页的区块：标题、事实性说明与操作在同一行，内容落在下方同一张行卡里。 */
-export function WorkspaceResourceLibrary({ title, description, actions, busy, surface = 'default', children }: {
-  title: string; description?: ReactNode; actions?: ReactNode; busy?: boolean
+/** 资料页的区块：标题与操作在同一行，内容落在下方同一张行卡里。 */
+export function WorkspaceResourceLibrary({ title, actions, busy, surface = 'default', children }: {
+  title: string; actions?: ReactNode; busy?: boolean
   surface?: 'default' | 'personal'; children: ReactNode
 }) {
   return <section className="workspace-resource-library" data-surface={surface} aria-label={title} aria-busy={busy}>
     <header className="workspace-resource-library-heading">
       <div className="workspace-resource-library-intro">
         <h2>{title}</h2>
-        {description != null && <p className="workspace-resource-library-description">{description}</p>}
       </div>
       {actions && <div className="workspace-resource-library-actions">{actions}</div>}
     </header>
@@ -49,6 +48,30 @@ export function WorkspaceResourceRow({ name, detail, size, actions, current, dis
     {actions && <div className="workspace-resource-row-actions">{actions}</div>}
     {onOpen && <span className="workspace-resource-row-go" aria-hidden="true"><Icon name="alt-arrow-right" size={14} /></span>}
   </li>
+}
+
+/** 添加入口：卡片第一行，虚线加号方块与下方行共用左缘（与教师端学习材料同一形制）。 */
+export function WorkspaceResourceAdd({ label, onClick, disabled, expanded }: {
+  label: string; onClick(): void; disabled?: boolean; expanded?: boolean
+}) {
+  return <li className="workspace-resource-add">
+    <button type="button" className="workspace-resource-add-button" aria-label={label}
+      aria-expanded={expanded} disabled={disabled} onClick={onClick}>
+      <span className="workspace-resource-add-tile" aria-hidden="true"><Icon name="add" size={14} /></span>
+      <span className="workspace-resource-add-label">{label}</span>
+    </button>
+  </li>
+}
+
+/** 空资料的添加入口：同一枚加号放大成整块入口，不再另写说明。 */
+export function WorkspaceResourceAddEmpty({ label, onClick, disabled }: {
+  label: string; onClick(): void; disabled?: boolean
+}) {
+  return <button type="button" className="workspace-resource-add-empty" aria-label={label}
+    disabled={disabled} onClick={onClick}>
+    <span className="workspace-resource-add-empty-tile" aria-hidden="true"><Icon name="add" size={14} /></span>
+    <span className="workspace-resource-add-empty-label">{label}</span>
+  </button>
 }
 
 /** 空资料：与行同高的一行说明，避免整块空白把页面压空。 */

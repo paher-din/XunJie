@@ -104,7 +104,7 @@ git -C <XunJie_Design> archive a9bb1dd016489d3e60e0b45933e440296c1194d8 app \
 | Solar 图标 | `packages/ui/src/icons/svg/*-linear.svg` 等 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | 作者 480 Design；文件图标保留 Solar 页壳轮廓，内部标志项目自绘，同许可 |
 | OpenMoji 图标 | `packages/ui/src/icons/svg/emoji-*-native.svg` | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) | 作者 HfG Schwäbisch Gmünd 与 OpenMoji contributors；原路径保留 |
 | 霞鹜文楷 | `public/fonts/lxgw-wenkai-regular.woff2` | [SIL OFL 1.1](https://openfontlicense.org/) | 许可正文随资产存于 `public/fonts/OFL.txt` |
-| 项目自绘图形 | `learning-space`、`assistant-mark`、`virtual-board`、`digital-waveform`、`load-board`、`insert-prompt`、`unpin`、`analogy`、`sun`、文件图标内部标志 | [Apache-2.0](../../LICENSE) | 随项目代码授权；品牌 Logo、芽形象和应用图标除外，见 [TRADEMARKS.md](../../TRADEMARKS.md) |
+| 项目自绘图形 | `learning-space`、`virtual-board`、`digital-waveform`、`load-board`、`insert-prompt`、`unpin`、`analogy`、`sun`、文件图标内部标志 | [Apache-2.0](../../LICENSE) | 随项目代码授权；品牌 Logo、芽形象和应用图标除外，见 [TRADEMARKS.md](../../TRADEMARKS.md) |
 
 逐项来源、作者与改动说明以 [`packages/ui/src/icons/ATTRIBUTION.md`](../../packages/ui/src/icons/ATTRIBUTION.md) 与 [`packages/ui/src/icons/provenance.json`](../../packages/ui/src/icons/provenance.json) 为准，本表不重复维护。
 

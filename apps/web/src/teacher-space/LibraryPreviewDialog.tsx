@@ -1,11 +1,12 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@xunjie/ui/foundation'
-import { fileIconName, Icon } from '@xunjie/ui/icons'
+import { Icon } from '@xunjie/ui/icons'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
 import { FilePreview } from '../product/file-preview/FilePreview'
 import { downloadPreviewFile } from '../product/file-preview/native-open-client'
 import { fileSizeLabel, previewKind, type FilePreviewKind, type PreviewFile, type RelativePreviewAsset } from '../product/file-preview/file-kind'
+import { libraryGlyph } from './material-display'
 import type { TeacherLibraryItem } from './teacher-library'
 
 export type LibraryPreviewView = {
@@ -159,12 +160,12 @@ function externalHref(url: string) {
   }
 }
 
-function PreviewBody({ view, menuContainer, onDownload, onRetry, onClose }: {
+function PreviewBody({ view, onDownload, onRetry, onClose, onTextCopyReady }: {
   view: LibraryPreviewView
-  menuContainer: RefObject<HTMLDivElement | null>
   onDownload(): void
   onRetry(): void
   onClose(): void
+  onTextCopyReady?: (copy: (() => Promise<boolean>) | null) => void
 }) {
   const kind = previewKind(view.fileName, view.item.mediaType)
   const showSkeleton = useDelayedFlag(view.status === 'loading', 300, 500)
@@ -210,7 +211,7 @@ function PreviewBody({ view, menuContainer, onDownload, onRetry, onClose }: {
   }
   return <div className="t-peek-content">
     <FilePreview key={`${view.item.itemId}:${view.item.version}`} file={view.file} relativeAssets={view.assets}
-      onDownload={onDownload} menuContainer={menuContainer} />
+      showTextCopy={false} onTextCopyReady={onTextCopyReady} onDownload={onDownload} />
   </div>
 }
 
@@ -233,7 +234,29 @@ export function LibraryPreviewDialog({ view, origin, closing, index, count, onPr
   const [switching, setSwitching] = useState(false)
   const [armed, setArmed] = useState(false)
   const [titleHandoff, setTitleHandoff] = useState(false)
+  const [textCopy, setTextCopy] = useState<(() => Promise<boolean>) | null>(null)
+  const [copied, setCopied] = useState(false)
+  const copyTimer = useRef(0)
   const previousKey = useRef(view.key)
+
+  const registerTextCopy = useCallback((copy: (() => Promise<boolean>) | null) => {
+    setTextCopy(() => copy)
+    if (!copy) setCopied(false)
+  }, [])
+
+  const copyText = useCallback(async () => {
+    if (!textCopy) return
+    const ok = await textCopy()
+    setCopied(ok)
+    window.clearTimeout(copyTimer.current)
+    if (ok) copyTimer.current = window.setTimeout(() => setCopied(false), 1500)
+  }, [textCopy])
+
+  useEffect(() => {
+    setCopied(false)
+  }, [view.key])
+
+  useEffect(() => () => window.clearTimeout(copyTimer.current), [])
 
   // 换行只换内容：标题 150ms、正文 240ms；弹窗壳和位置不动，不重播 350ms morph。
   useEffect(() => {
@@ -350,6 +373,8 @@ export function LibraryPreviewDialog({ view, origin, closing, index, count, onPr
   }, [closing]) // 只响应退场；title/node 取退场当帧
 
   const download = () => { if (view.file) downloadPreviewFile(view.file) }
+  const canCopyText = (view.kind === 'file' || view.kind === 'text')
+    && previewKind(view.fileName, view.item.mediaType) === 'text'
   const rootClass = 'file-preview-dialog t-library-preview'
     + (armed ? '' : ' is-arming') + (titleHandoff ? ' is-title-ghosting' : '')
     + (switching ? ' is-switching' : '') + (closing ? ' is-closing' : '')
@@ -363,7 +388,7 @@ export function LibraryPreviewDialog({ view, origin, closing, index, count, onPr
         onEscapeKeyDown={event => { event.preventDefault(); onClose() }}>
         <header className="t-library-preview-head">
           <span className="t-library-preview-icon" aria-hidden="true">
-            <Icon name={view.kind === 'link' ? 'link' : fileIconName(view.item.title, view.item.mediaType)} size={20} />
+            <Icon name={libraryGlyph(view.kind, view.item.title, view.item.mediaType)} size={20} />
           </span>
           <div className="t-library-preview-heading">
             <div key={view.key} className="t-library-preview-heading-inner">
@@ -372,16 +397,21 @@ export function LibraryPreviewDialog({ view, origin, closing, index, count, onPr
             </div>
           </div>
           <div className="t-library-preview-actions">
+            {canCopyText && <button type="button" className="t-library-preview-iconbtn" disabled={!textCopy}
+              aria-label={copied ? '已复制全文' : '复制全文'} title={copied ? '已复制全文' : '复制全文'}
+              onClick={() => void copyText()}>
+              <Icon name={copied ? 'check' : 'copy'} size={16} className={copied ? 'copied' : ''} />
+            </button>}
+            {view.kind === 'file' && <button type="button" className="t-library-preview-iconbtn" disabled={!view.file}
+              aria-label="下载原件" title="下载原件" onClick={download}>
+              <Icon name="download-minimalistic" size={16} />
+            </button>}
             <button type="button" className="t-library-preview-step" disabled={index <= 0} aria-label="上一个资料" onClick={onPrev}>
               <Icon name="alt-arrow-left" size={16} />
             </button>
             <button type="button" className="t-library-preview-step" disabled={index < 0 || index >= count - 1} aria-label="下一个资料" onClick={onNext}>
               <Icon name="alt-arrow-right" size={16} />
             </button>
-            {view.kind === 'file' && <button type="button" className="t-library-preview-iconbtn" disabled={!view.file}
-              aria-label="下载原件" title="下载原件" onClick={download}>
-              <Icon name="download-minimalistic" size={16} />
-            </button>}
             <button type="button" className="pc-x" aria-label="关闭资料预览" onClick={onClose}>
               <Icon name="close" size={18} />
             </button>
@@ -389,7 +419,8 @@ export function LibraryPreviewDialog({ view, origin, closing, index, count, onPr
         </header>
         <div className="t-library-preview-body" aria-busy={view.status === 'loading' || undefined}>
           <div key={view.key} className="t-library-preview-body-inner">
-            <PreviewBody view={view} menuContainer={root} onDownload={download} onRetry={onRetry} onClose={onClose} />
+            <PreviewBody view={view} onDownload={download} onRetry={onRetry} onClose={onClose}
+              onTextCopyReady={registerTextCopy} />
           </div>
           <span className="t-sr-only" role="status" aria-live="polite">
             {view.status === 'loading' ? `正在读取${view.title}` : view.status === 'ready' ? `已打开${view.title}` : ''}

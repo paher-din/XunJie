@@ -31,6 +31,7 @@ import { sessionSkillStateSchema } from '@xunjie/contracts/agent-skills'
 import { useConversationScroll, type ConversationScrollPosition } from './conversation-scroll'
 import { useAgentInteraction } from './AgentInteraction'
 import { useClosingQuestion } from './useClosingQuestion'
+import { takeHomeSend } from './home-send'
 import './product-agent.css'
 import './conversation-empty-state.css'
 import type { CitationRecord } from '@xunjie/ui/chat'
@@ -141,7 +142,9 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const composer = useSessionDraft(client.scope, sessionId, 'composer', { text: '', editing: true, expectedVersion: 1 }, draftKey)
   const text = composer.value.text
   const [working, setBusy] = useState(false), [error, setError] = useState('')
-  const [sending, setSending] = useState(false)
+  // 带着首页首问进场时，completeStart 会在挂载后立刻跑；第一帧就按“发送中”算，
+  // 否则「原问题已保留」的待核对提示会闪一下，再被真正的发送状态盖掉。
+  const [sending, setSending] = useState(() => !sessionId && !!outbox.start())
   const busy = working || sending
   const attachments = useSessionAttachments({ client, sessionId, scope, viewActive, writable, busy, setBusy, setError, composer, skills, onSession })
   const { uploads, images, uploadsPending, attaching, clearSentAttachments } = attachments
@@ -214,9 +217,15 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     ...controller.conversation?.messages.map(message => message.inputId) ?? [],
     ...controller.conversation?.inputs.filter(input => input.state === 'deferred').map(input => input.inputId) ?? [],
   ]), [controller.conversation?.messages, controller.conversation?.inputs])
-  const [sendFlight, setSendFlight] = useState<SendFlightState | null>(null)
+  const [pending, setPending] = useState(() => sessionId ? null : outbox.start())
+  // 首页发送留下的正文快照：首帧就把它变成首条消息的接力层，
+  // 目标气泡从第一帧起隐藏，避免“先在对话页出现，再倒回去飞”。
+  const [homeArrival] = useState(() => pending ? takeHomeSend(pending.input.text) : null)
+  const [sendFlight, setSendFlight] = useState<SendFlightState | null>(() =>
+    homeArrival && pending ? { requestId: pending.input.requestId, source: homeArrival } : null)
   const [sendFlightInputId, setSendFlightInputId] = useState<string>()
-  const sendFlightRef = useRef<SendFlightState | null>(null)
+  // 首页接力在首帧就有值，ref 必须和 state 同源，否则回执到达时会被当成“没有接力”直接落位。
+  const sendFlightRef = useRef<SendFlightState | null>(sendFlight)
   const deferredSettles = useRef(new Map<string, string>())
   const holdSentState = (requestId: string) => {
     const previous = sendStateTimers.current.get(requestId)
@@ -294,7 +303,6 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const [reading, setReading] = useState<{ name: string; text: string; images: string[]; record?: SessionMaterialUpload; page: number; pageCount: number } | null>(null)
   const [courseReading, setCourseReading] = useState<CourseCitationDocument | null>(null)
   const courseRead = useRef(0)
-  const [pending, setPending] = useState(() => sessionId ? null : outbox.start())
   const [completedFirstMessage, setCompletedFirstMessage] = useState<AcceptedFirstMessage>()
   const viewKey = scope + ':' + sessionId
   const route = useRef(viewKey); route.current = viewKey
@@ -306,7 +314,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   useEffect(() => {
     courseRead.current++
     setReading(null); setCourseReading(null)
-    setMetadata(null); setBusy(false); setSending(false); setError('')
+    setMetadata(null); setBusy(false); setSending(!sessionId && !!outbox.start()); setError('')
     setPending(sessionId ? null : outbox.start()); setCompletedFirstMessage(undefined)
     // 首条消息被接受时 sessionId 会在接力途中从 undefined 变成真实会话；
     // 这里不能顺手清空接力，否则目标消息刚落位就被旧 effect 抹掉。接力有自己的完成/失败清理。
@@ -689,7 +697,8 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     if (showSkeleton) return
     landConversation()
   }, [showSkeleton, landConversation])
-  return <div className="agent-layout product-conversation product-agent" ref={layoutRef} data-composer-host>
+  return <div className="agent-layout product-conversation product-agent" ref={layoutRef} data-composer-host
+    data-home-arrival={homeArrival ? '' : undefined}>
     {!teacher && (sessionId || ownMetadata || firstMessage) && <header className="product-conversation-head" aria-busy={!ownMetadata && !firstMessage || undefined}>
       <h1>{ownMetadata || firstMessage ? ownMetadata?.title ?? firstMessage?.title ?? '新对话' : ''}</h1>
       {ownMetadata?.archived && <span>已归档</span>}

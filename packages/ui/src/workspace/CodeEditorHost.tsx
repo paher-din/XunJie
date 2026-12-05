@@ -471,9 +471,11 @@ export const CodeEditorHost = forwardRef<CodeEditorHandle, CodeEditorHostProps>(
   return (
     <div className="cw-editor-wrap">
       {status === 'loading' && (
-        <p className="cw-editor-loading" role="status">
-          正在加载代码编辑器…
-        </p>
+        <div className="cw-editor-loading is-skeleton" role="status" aria-label="正在加载代码编辑器">
+          {[58, 41, 66, 33, 52, 72, 45, 63, 37, 56, 29, 47].map((width, index) => (
+            <span key={index} style={{ width: `${width}%` }} aria-hidden="true" />
+          ))}
+        </div>
       )}
       <div className="cw-editor" ref={hostRef} aria-label="代码编辑器" />
     </div>

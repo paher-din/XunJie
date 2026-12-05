@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { CenterToolArea, type CenterToolAreaHandle } from './CenterToolArea'
-import { defaultLayout, panes, type LayoutNode } from './wsLayout'
+import { addTool, defaultLayout, panes, type LayoutNode } from './wsLayout'
 import { FileStrip, type FileStripProps } from './FileStrip'
 import { CodeWorkspace, ProtectionChip, type CodeWorkspaceDisplay } from './CodeWorkspace'
 import { HdlBoardPane, HdlTracePane, hdlInputChange, hdlTracePositions } from './HdlToolArea'
@@ -131,4 +131,39 @@ it('preserves raw BOM/mixed-EOL history and exact four-state sampled timestamps 
   expect(board).toContain('不会显示默认零输出')
   const trace = renderToStaticMarkup(<HdlTracePane session={null} result={null} pending />)
   expect(trace).toContain('等候结果不代表零信号')
+})
+
+it('keeps a visited tool mounted when another tab takes over', () => {
+  function Harness() {
+    const [layout, setLayout] = useState(() => addTool(defaultLayout(['design']), 'component:demo'))
+    return <CenterToolArea layout={layout} onLayoutChange={setLayout} tool="design"
+      onToolChange={vi.fn()} onToast={vi.fn()}
+      tools={[{ key: 'design', label: '作品', icon: 'code-square' }, { key: 'component:demo', label: '资料', icon: 'file-text' }]}
+      designBody={<input aria-label="作品草稿" defaultValue="" />}
+      toolBodies={{ 'component:demo': <p>资料正文</p> }} />
+  }
+  render(<Harness />)
+  const input = host.querySelector('input[aria-label="作品草稿"]') as HTMLInputElement
+  input.value = '未保存的草稿'
+  const tab = (label: string) => Array.from(host.querySelectorAll('[role="tab"]')).find(node => node.textContent?.includes(label))!
+  click(tab('资料'))
+  expect(host.textContent).toContain('资料正文')
+  // 切走的作品页留在 DOM 里，只是 hidden：同一个 input 节点，草稿没丢。
+  const hiddenPane = host.querySelector('.ws-toolpane[hidden]')
+  expect(hiddenPane?.querySelector('input')).toBe(input)
+  expect(input.value).toBe('未保存的草稿')
+  click(tab('作品'))
+  expect(input.closest('.ws-toolpane')?.hasAttribute('hidden')).toBe(false)
+  expect(host.querySelectorAll('.ws-toolpane:not([hidden])')).toHaveLength(1)
+})
+
+it('warms a tool body when its tab is focused, without waiting for the click', () => {
+  const prefetch = vi.fn()
+  render(<CenterToolArea layout={addTool(defaultLayout(['design']), 'component:demo')} onLayoutChange={vi.fn()}
+    tool="design" onToolChange={vi.fn()} onToast={vi.fn()}
+    tools={[{ key: 'design', label: '作品', icon: 'code-square' },
+      { key: 'component:demo', label: '实验', icon: 'clipboard-text', prefetch }]} />)
+  const tab = Array.from(host.querySelectorAll('[role="tab"]')).find(node => node.textContent?.includes('实验')) as HTMLElement
+  act(() => tab.focus())
+  expect(prefetch).toHaveBeenCalledTimes(1)
 })

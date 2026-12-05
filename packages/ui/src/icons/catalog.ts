@@ -1038,34 +1038,6 @@ export const iconCatalog = {
     "sourceUrl": "https://openmoji.org/",
     "modified": false
   },
-  "assistant-mark": {
-    "label": "学习助手小尺寸标识",
-    "tone": "neutral",
-    "variant": "linear",
-    "usages": [
-      {
-        "label": "学习助手小尺寸标识",
-        "group": "Agent 对话与输入",
-        "scope": "现有",
-        "reviewId": "I042"
-      },
-      {
-        "label": "学生画像维护来源",
-        "group": "个人资料弹层",
-        "scope": "现有",
-        "reviewId": ""
-      }
-    ],
-    "files": {
-      "linear": "assistant-mark-linear.svg"
-    },
-    "source": "项目自绘",
-    "author": "学习空间项目",
-    "license": "Project",
-    "sourceUrl": "",
-    "modified": false,
-    "notes": "2026-10-11 重绘：替换 IP 定稿前的占位小猫图形，取已确认双叶芽 IP（app/public/brand/sprout/master.png）头顶的芽作为标识——短茎双叶，左叶平、右叶大而挺；24px 画布、1.5px 圆润线条。"
-  },
   "arrow-up": {
     "label": "发送消息",
     "tone": "neutral",
@@ -2480,26 +2452,39 @@ export const iconCatalog = {
     "notes": "2026-12-04 设置页「关于」入口改用 Kubai line badge-info：信息徽章比通用 info-circle 更有造型；路径未改，仅将描边与填充改为 currentColor。"
   },
   "sprout": {
-    "label": "Agent 个性化",
+    "label": "Agent",
     "tone": "neutral",
     "variant": "linear",
     "usages": [
       {
+        "label": "Agent 对话",
+        "group": "全局导航与账号",
+        "scope": "现有",
+        "reviewId": ""
+      },
+      {
         "label": "设置页：Agent 个性化",
         "group": "设置页",
-        "scope": "新增",
+        "scope": "现有",
+        "reviewId": ""
+      },
+      {
+        "label": "对话来源、输入框与学习助手标识",
+        "group": "Agent 对话与输入",
+        "scope": "现有",
         "reviewId": ""
       }
     ],
     "files": {
-      "linear": "sprout-linear.svg"
+      "linear": "sprout-linear.svg",
+      "bold": "sprout-bold.svg"
     },
     "source": "Kubai Icons",
     "author": "Kubai087 与 Kubai Icons contributors",
     "license": "MIT",
     "sourceUrl": "https://github.com/kubai087/kubai-icons",
     "modified": true,
-    "notes": "2026-12-04 设置页「Agent 个性化」入口改用 Kubai line sprout：嫩芽表示成长与培养；路径未改，仅将描边改为 currentColor。"
+    "notes": "2026-12-06 统一 Agent 身份标识：导航「Agent 对话」、设置页「Agent 个性化」、对话来源、输入框、学习助手与学生画像入口都用这枚 Kubai line sprout，并删除项目自绘 assistant-mark。linear 路径与 1.5px 描边未改，仅将描边改为 currentColor，并把 viewBox 收紧到 1.5 1.5 21 21，让小尺寸与 Solar 图标视觉等大；bold 取同两片叶的闭合轮廓填实、茎改为 2.6px 圆头条（项目补绘），用于导航选中态的黑色填充。"
   },
   "guide-compass": {
     "label": "使用引导",

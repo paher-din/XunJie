@@ -4,12 +4,11 @@ import { z } from 'zod';
 import { StorageError, type Migration, type OwnedStorage } from '@xunjie/storage';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import type { CourseBindingAuthority } from '@xunjie/contracts/courses';
-import { PDF_LIMITS, pdfReadingSchema, pdfReadInputSchema, pdfUploadSchema, pdfRemoveInputSchema,
-  pdfReferenceCopy, pdfReferenceTargetSchema, pdfCourseInputSchema, pdfFindInputSchema, pdfSearchResultSchema, type PdfDocument, type PdfReading } from '@xunjie/contracts/pdf-materials';
+import { pdfReadingSchema, pdfReadInputSchema, pdfUploadSchema, pdfRemoveInputSchema,
+  pdfCourseInputSchema, pdfFindInputSchema, pdfSearchResultSchema, type PdfDocument, type PdfReading } from '@xunjie/contracts/pdf-materials';
 import { scopedPdfDocumentSchema, scopedPdfReadingSchema, scopedPdfSearchResultSchema,
   type ScopedPdfDocument, type ScopedPdfReading, type ScopedPdfSearchResult } from '@xunjie/contracts/pdf-materials';
 import type { MaterialScopeInput } from '@xunjie/contracts/session-materials';
-import type { QuestionReferenceInput } from '@xunjie/contracts/question-drafts';
 import type { PdfIndexNotice } from './pdf-index.js';
 import { inspectPdf, renderPdf } from '../pdf-engine/index.js';
 import { createMaterialScopeAccess, materialHasScope, materialPlacement, materialResourceScope, materialScopeColumn,
@@ -112,7 +111,7 @@ export function createPdfMaterials(storage: OwnedStorage, host: WorkspaceMateria
   async function receive(identity: SpaceIdentity, value: MaterialScopeInput, input: z.infer<typeof pdfUploadSchema>, courseSource?: PdfDocument['courseSource']) {
     const { scope } = await access.open(identity, value);
     const bytes = Buffer.from(input.dataBase64, 'base64');
-    if (!bytes.length || bytes.length > PDF_LIMITS.inputBytes || bytes.toString('base64') !== input.dataBase64) throw new StorageError('invalid');
+    if (!bytes.length || bytes.toString('base64') !== input.dataBase64) throw new StorageError('invalid');
     const sha256 = hash(bytes), fingerprint = digest({ ...materialScopeKey(scope), ...input, dataBase64: sha256, ...(courseSource ? { courseSource } : {}) });
     const prior = await storage.receipt('pdf-upload:' + input.requestId, fingerprint);
     if (!prior) {
@@ -246,30 +245,6 @@ export function createPdfMaterials(storage: OwnedStorage, host: WorkspaceMateria
   }
   return { upload: (identity: SpaceIdentity, scope: MaterialScopeInput, value: unknown) => receive(identity, scope, pdfUploadSchema.parse(value)),
     importCourse, list, document, original, read, reading, find, remove };
-}
-
-/** A pure owner read, also used by isolated restore; it cannot create or render a page. */
-export async function verifyPdfReference(storage: OwnedStorage, activityId: string, reference: QuestionReferenceInput) {
-  const source = reference.source, range = reference.range;
-  if (source.kind !== 'pdf' || source.activityId !== activityId || range.kind !== 'semantic'
-    || range.typeId !== 'pdf-pages' || range.version !== 1) throw new StorageError('invalid');
-  const target = pdfReferenceTargetSchema.parse(range.target);
-  const { rows: [row] } = await storage.read(`SELECT r.body,coalesce(d.resource_id,d.document_id) AS original FROM pdf_readings r
-    JOIN pdf_documents d ON d.document_id=r.document_id AND d.activity_id=r.activity_id
-    WHERE r.reading_id=$1 AND r.activity_id=$2 AND r.document_id=$3`,
-    [source.readingId, activityId, source.documentId]);
-  if (!row?.body) throw new StorageError('missing');
-  const reading = pdfReadingSchema.parse(row.body);
-  let copy: string;
-  try { copy = pdfReferenceCopy(reading); }
-  catch { throw new StorageError('invalid'); }
-  if (source.documentSha256 !== reading.documentSha256 || reference.copy !== copy
-    || digest(target.pages) !== digest(reading.requestedPages) || digest(target.region) !== digest(reading.region)) throw new StorageError('invalid');
-  const bytes = await storage.readResource(reading.readingId);
-  if (JSON.stringify(pdfReadingSchema.parse(JSON.parse(Buffer.from(bytes).toString('utf8')))) !== JSON.stringify(reading)) throw new StorageError('corrupt');
-  const original = await storage.readResource(String(row.original));
-  if (hash(original) !== source.documentSha256) throw new StorageError('corrupt');
-  return reading;
 }
 
 /** Restore is a pure read of originals and used derivatives; conversion never repairs missing evidence. */

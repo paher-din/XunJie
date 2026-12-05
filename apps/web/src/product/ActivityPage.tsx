@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import { toast } from '@xunjie/ui/feedback'
 import { FilterRail, SearchField, useOverflowingLabel } from '@xunjie/ui/foundation'
 import { GuidancePresentation, WorkspaceResourceEmpty, WorkspaceResourceLibrary } from '@xunjie/ui/workspace'
@@ -21,7 +21,9 @@ import { WorkspaceStatus } from './WorkspaceStatus'
 import { ProductSidePanel, rememberSidePanelMode, storedSidePanelMode } from './ProductSidePanel'
 import { ConversationSkeleton } from './ConversationSkeleton'
 import { DelayedSkeleton } from '../components/SkeletonGate'
+import { CourseToolSkeleton } from './WorkspaceSkeletons'
 import type { ComponentResultLocation } from './RuntimeTool'
+import { modelAllowsImages } from '@xunjie/contracts/model-connections'
 import { learningRequest, workspaceScope } from './learningTransport'
 import type { ModelSelectionController } from './ModelSelection'
 import { waitForComposerComposition } from '../components/workspace/references/composer-view'
@@ -93,7 +95,16 @@ async function focusLocation(root: HTMLDivElement | null, selector: string) {
 }
 const loadDiscussion = () => import('./ActivityDiscussion')
 const ActivityDiscussion = lazy(loadDiscussion)
-const CourseComponentTool = lazy(() => import('./CourseComponentTool'))
+/** 顶栏与紧凑实验面板都会先用到它：页签悬停与空闲时预热，点击后不必再等分块下载。 */
+const loadComponentTool = async () => {
+  const started = performance.now()
+  const module = await import('./CourseComponentTool')
+  // 超过 300ms 时骨架已经出现，让它至少停留 500ms，避免骨架闪一下就被内容顶掉。
+  const elapsed = performance.now() - started
+  if (elapsed > 300 && elapsed < 800) await new Promise<void>(resolve => setTimeout(resolve, 800 - elapsed))
+  return module
+}
+const CourseComponentTool = lazy(loadComponentTool)
 
 /** The existing workspace container consumes the reliable session; it owns only layout and focus. */
 export function ActivityPage({ activity, spaceKey, namespace, authorized, courseMaterialsAvailable = true, nativeAvailable, materialSearchAvailable, workspaceRef, onBack,
@@ -269,7 +280,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     && record.query.statusKnowledge === 'confirmed' && record.query.state === 'succeeded' && !!record.query.output)
   const latestExperimentReference = latestExperiment ? experimentReference(activity, latestExperiment) : null
   const root = useRef<HTMLDivElement>(null)
-  const resourceTitle = course ? '课程材料' : activity.references.length ? '学习链接' : null
+  const resourceTitle = course ? '任务材料' : activity.references.length ? '学习链接' : null
   const [coursePdfOpen, setCoursePdfOpen] = useState(false)
   const [selectedResource, setResourceSection] = useState<'course' | 'pdf' | 'notes'>(resourceTitle ? 'course' : 'pdf')
   const resourceSection = !resourceTitle && selectedResource === 'course' ? 'pdf' : selectedResource
@@ -293,7 +304,8 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     setComponentLocation({ key: requestedBinding, requestId: requestedRun, token: requestedRun })
     setTool(experimentTool)
   }, [authorized, experimentTool, requestedRun, requestedBinding])
-  useEffect(() => {
+  // 先把保存的页签布局补齐再挂中心区：放在绘制前，首帧就有页签与内容框，不会先空一帧。
+  useLayoutEffect(() => {
     const taskId = namespace + ':' + activity.activityId
     includeCenterTab(taskId, PDF_TOOL)
     setLayoutReady(true)
@@ -366,9 +378,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     if (source.kind === 'course-material' && !courseMaterialsAvailable)
       return { ok: false as const, reason: '原发布版本已不对当前账号开放。' }
     const range = locator.start !== undefined && locator.end !== undefined ? { start: locator.start, end: locator.end } : undefined
-    if (source.kind === 'pdf' && source.readingId && source.documentId)
-      return pdf.locate({ kind: 'pdf', activityId: activity.activityId, documentId: source.documentId,
-        documentSha256: source.sha256 ?? source.version, readingId: source.readingId }, locator.page)
+    if (source.kind === 'pdf' && source.documentId && locator.page) return pdf.openSearchPage(source, locator.page)
     if (locator.page && (source.kind === 'pdf' || source.kind === 'course-material')) return pdf.openSearchPage(source, locator.page)
     if (source.kind === 'course-material' && source.materialId && source.releaseId === activity.course?.releaseId
       && activity.course?.materials.some(item => item.materialId === source.materialId && item.sha256 === source.sha256))
@@ -390,7 +400,6 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     // A read_pdf result can be a new reading of the PDF from its original reference basis.
     const fixed = resultReference.success ? resultReference.data.source : resultSource.success ? resultSource.data
       : reference.success ? reference.data.source : source.success ? source.data : null
-    if (fixed?.kind === 'pdf') return pdf.locate(fixed)
     if (fixed?.kind === 'personal-material') {
       const read = record.name === 'read_personal_material' ? record.result as { start?: number; end?: number } | null : null
       const range = reference.success ? reference.data.range : null
@@ -509,11 +518,26 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   }
   const tools: ToolSpec[] = [{ key: 'design', label: '作品', icon: 'code-square', tone: 'blue' },
     { key: PDF_TOOL, label: '学习资料', icon: 'file-text', tone: 'teal' },
-    ...(activity.course?.components ?? []).map(binding => ({ key: `component:${binding.key}` as const, label: binding.configuration.title, icon: 'clipboard-text' as const, tone: 'amber' as const }))]
+    ...(activity.course?.components ?? []).map(binding => ({ key: `component:${binding.key}` as const, label: binding.configuration.title, icon: 'clipboard-text' as const, tone: 'amber' as const,
+      prefetch: () => { void loadComponentTool().catch(() => {}) } }))]
+  // 空闲时预热学科工具分块：真实鼠标从悬停到点击通常超过 200ms，够它先到。
+  const componentCount = activity.course?.components?.length ?? 0
+  useEffect(() => {
+    if (!componentCount) return
+    const warm = () => { void loadComponentTool().catch(() => {}) }
+    if (typeof window.requestIdleCallback === 'function') {
+      const idle = window.requestIdleCallback(warm, { timeout: 2000 })
+      return () => window.cancelIdleCallback(idle)
+    }
+    const timer = window.setTimeout(warm, 600)
+    return () => window.clearTimeout(timer)
+  }, [activity.activityId, componentCount])
   // A component may declare a restricted run or a native stateful session; both keep their
   // record, query and stop in this area instead of inside the opaque view.
   const courseTool = (binding: ComponentBinding, compact = false) =>
-    <Suspense key={binding.key} fallback={<p role="status">正在打开实验工具…</p>}>
+    <Suspense key={binding.key} fallback={<DelayedSkeleton label="正在打开实验工具" delay={300}>
+      <CourseToolSkeleton compact={compact} />
+    </DelayedSkeleton>}>
       <CourseComponentTool activity={activity} binding={binding} spaceKey={spaceKey} namespace={namespace} authorized={authorized}
         nativeAvailable={nativeAvailable} compact={compact} location={!compact && componentLocation?.key === binding.key ? componentLocation : undefined} />
     </Suspense>
@@ -532,14 +556,14 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   const searching = normalizedTerm.length > 0
 
   const courseShelf = resourceTitle ? (!courseMaterialsAvailable
-    ? <WorkspaceResourceLibrary title={resourceTitle} description="仅保留你已经打开过的资料">
+    ? <WorkspaceResourceLibrary title={resourceTitle}>
       <WorkspaceResourceEmpty icon="lock-keyhole" title="原发布版本已不对当前账号开放"
         description="你仍可以阅读自己的 PDF 与笔记，或向教师确认材料权限。" />
     </WorkspaceResourceLibrary>
     : course ? <>
       {courseResources?.(openCourseMaterial, resourceQuery)}
       <PendingCoursePdfs pdf={pdf} materials={course.materials} />
-    </> : <WorkspaceResourceLibrary title={resourceTitle} description={`${studyLinks.length} 条`}>
+    </> : <WorkspaceResourceLibrary title={resourceTitle}>
       {studyLinks.length > 0
         ? <ul className="workspace-study-links">
           {studyLinks.map((item, index) => <li key={index}><a href={item.url} target="_blank" rel="noreferrer">
@@ -549,15 +573,17 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
           description="换个关键词，或清空搜索。" />}
     </WorkspaceResourceLibrary>) : null
 
+  // A missing model is not a model that cannot read images: keep PDF crops available until the composer blocks sending.
+  const supportsImages = !selection.selection?.selected || modelAllowsImages(selection.selection.selected.connection)
   const resourceReader = courseReading
     ? coursePdfOpen && pdf.document?.courseSource
-      ? <PdfMaterials pdf={pdf} active={tool === PDF_TOOL} onBackToList={() => {
+      ? <PdfMaterials pdf={pdf} active={tool === PDF_TOOL} supportsImages={supportsImages} onBackToList={() => {
         pdf.closeDocument()
         courseMaterials.close()
         setCoursePdfOpen(false)
       }} />
-      : <CourseMaterialReader reader={courseMaterials} title={resourceTitle ?? '课程材料'} description="" library={null} />
-    : pdfReading ? <PdfMaterials pdf={pdf} active={tool === PDF_TOOL} onBackToList={pdf.closeDocument} />
+      : <CourseMaterialReader reader={courseMaterials} title={resourceTitle ?? '任务材料'} library={null} />
+    : pdfReading ? <PdfMaterials pdf={pdf} active={tool === PDF_TOOL} supportsImages={supportsImages} onBackToList={pdf.closeDocument} />
       : <PersonalMaterials personal={personal} query="" part="reader" />
 
   toolBodies[PDF_TOOL] = <section className="workspace-resources" data-searching={searching || undefined} aria-label="学习资料">
@@ -688,7 +714,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
       <div className="ws-head-tabs" ref={setTabsSlot} />
       <div className="ws-topbar-right">
         <div className="ws-topbar-status">
-          <WorkspaceStatus closed={activity.status === 'closed'} hasTools={!!course?.components?.length} />
+          <WorkspaceStatus hasTools={!!course?.components?.length} />
         </div>
         <div className="ws-head-utilities">
           <ActivitySubmission activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized}
@@ -697,9 +723,9 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
           <button ref={ask} type="button" className="ws-btn ghost ws-topbar-ask" aria-label={discussionPinned ? '收起对话' : discussionOpen ? '固定对话' : '打开对话'}
             aria-expanded={discussionOpen} aria-controls="activity-discussion" data-open={discussionOpen ? 'true' : undefined}
             title={discussionPinned ? '收起对话' : discussionOpen ? '固定对话' : '向 Agent 提问'} onPointerEnter={() => { void loadDiscussion().catch(() => {}) }}
-            onFocus={() => { void loadDiscussion().catch(() => {}) }} onClick={() => { if (discussionOpen && discussionPinned) closeDiscussion(); else pinDiscussion() }}><IconText name="chat-round-dots">提问</IconText></button>
+            onFocus={() => { void loadDiscussion().catch(() => {}) }} onClick={() => { if (discussionOpen && discussionPinned) closeDiscussion(); else pinDiscussion() }}><IconText name="sprout">提问</IconText></button>
           {latestExperimentReference && onAskHome && <button type="button" className="ws-btn ghost"
-            onClick={() => void onAskHome(latestExperimentReference)}><IconText name="chat-round-dots">到主页追问</IconText></button>}
+            onClick={() => void onAskHome(latestExperimentReference)}><IconText name="sprout">到主页追问</IconText></button>}
         </div>
       </div>
     </header>
@@ -735,7 +761,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
         designBody={<>{(activity.course?.components ?? []).filter(binding => binding.definition.manifest.formatVersion === 3).map(binding => courseTool(binding, true))}
           <ActivityWorkspace activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized} location={workLocation} /></>} />}
       <ProductSidePanel side="right" mode={discussionMode} pinned={discussionPinned} open={discussionOpen}
-        id="activity-discussion" label="问题与引用" className="product-discussion" composerHost
+        id="activity-discussion" label="问题与引用" className="product-discussion" composerHost resizable
         onPin={toggleDiscussionPin} onPeek={openDiscussionPeek} onPeekClose={scheduleDiscussionPeekClose}
         onPeekCancel={cancelDiscussionPeekClose} onPeekDismiss={closeDiscussionPeek}
         onEscape={() => ask.current?.focus()}>

@@ -397,7 +397,7 @@ export function createAgentDependencyService(options: AgentDependencyServiceOpti
           case 'pdf.document': return pdf.document(call.identity, scope, id());
           case 'pdf.reading': return pdf.reading(call.identity, scope, id());
           case 'pdf.original': {
-            const [documentId, offset = 0] = z.tuple([z.uuid(), z.number().int().min(0).max(20 * 1024 * 1024).optional()]).parse(args);
+            const [documentId, offset = 0] = z.tuple([z.uuid(), z.number().int().min(0).optional()]).parse(args);
             const original = await pdf.original(call.identity, scope, documentId), bytes = Buffer.from(original.bytes);
             if (offset >= bytes.length) throw new StorageError('invalid');
             const end = Math.min(bytes.length, offset + 4 * 1024 * 1024);

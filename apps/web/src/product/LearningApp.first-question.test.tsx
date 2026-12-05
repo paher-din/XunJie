@@ -112,6 +112,8 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => { root.unmount(); toast.dismiss() }); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 it('a slow sidebar directory leaves the selected student conversation writable after its own metadata arrives', async () => {
   await mount(); await sendWhenReady('继续学习递归')
+  // 首问 start 是异步请求，不能只靠固定 tick 猜它已完成。
+  await waitFor(() => expect(sessions.size).toBe(1))
   const sessionId = [...sessions.keys()][0]!
   const fetchLive = globalThis.fetch
   let release!: () => void

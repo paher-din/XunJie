@@ -2,9 +2,9 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState 
 import { Button } from '@xunjie/ui/foundation'
 import { Icon } from '@xunjie/ui/icons'
 import type { RenderTask } from 'pdfjs-dist'
-import type { usePdfReaderText } from './PdfReaderText'
+import type { OpenPdfDocument } from './usePdfDocument'
 
-type OpenDocument = ReturnType<typeof usePdfReaderText>
+type OpenDocument = OpenPdfDocument
 
 const THUMB_WIDTH = 56
 const THUMB_HEIGHT = 72

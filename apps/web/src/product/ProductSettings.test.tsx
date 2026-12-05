@@ -111,3 +111,62 @@ it('opens the guide from its own navigation action without switching panes', asy
   expect(onReplayGuide).toHaveBeenCalledOnce()
   expect(host.querySelector('[aria-current="page"]')?.textContent).toBe('关于')
 })
+
+const stubDesktopBridge = (bridge: Record<string, unknown>) => {
+  Object.assign(window, { xunjieDesktop: bridge })
+  return () => { delete (window as { xunjieDesktop?: unknown }).xunjieDesktop }
+}
+
+it('shows the desktop version and turns a newer release into a download link', async () => {
+  const restore = stubDesktopBridge({
+    appInfo: vi.fn(async () => ({ version: '0.1.0' })),
+    checkUpdate: vi.fn(async () => ({ status: 'available', currentVersion: '0.1.0', latestVersion: '0.1.1',
+      pageUrl: 'https://github.com/paher-din/XunJie/releases/tag/v0.1.1' })),
+  })
+  try {
+    await renderSettings({ initialTab: 'about' })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(host.textContent).toContain('v0.1.0')
+    await click('检查更新')
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    const link = host.querySelector<HTMLAnchorElement>('a[href="https://github.com/paher-din/XunJie/releases/tag/v0.1.1"]')
+    expect(link?.textContent).toContain('下载 v0.1.1')
+    expect(link?.target).toBe('_blank')
+    expect(host.textContent).toContain('有新版本可用')
+  } finally { restore() }
+})
+
+it('keeps the version section in place while the desktop version is still loading', async () => {
+  let resolveInfo: (value: { version: string }) => void = () => {}
+  const restore = stubDesktopBridge({
+    appInfo: () => new Promise(resolve => { resolveInfo = resolve }),
+    checkUpdate: vi.fn(),
+  })
+  try {
+    await renderSettings({ initialTab: 'about' })
+    expect(host.querySelector('.product-settings-version-row')).not.toBeNull()
+    expect(host.textContent).toContain('当前版本')
+    expect(host.textContent).toContain('读取中…')
+    await act(async () => {
+      resolveInfo({ version: '0.1.0' })
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(host.textContent).toContain('v0.1.0')
+  } finally { restore() }
+})
+
+it('reports that the desktop app is already current', async () => {
+  const restore = stubDesktopBridge({
+    appInfo: vi.fn(async () => ({ version: '0.1.1' })),
+    checkUpdate: vi.fn(async () => ({ status: 'current', currentVersion: '0.1.1', latestVersion: '0.1.1',
+      pageUrl: 'https://github.com/paher-din/XunJie/releases/tag/v0.1.1' })),
+  })
+  try {
+    await renderSettings({ initialTab: 'about' })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    await click('检查更新')
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(host.textContent).toContain('已是最新版本')
+    expect(host.querySelector('a.outline')).toBeNull()
+  } finally { restore() }
+})

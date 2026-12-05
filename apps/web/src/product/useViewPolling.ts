@@ -34,3 +34,37 @@ export function useViewPolling(read: () => Promise<unknown>, scope: string, inte
     }
   }, [scope, enabled, wake, interval])
 }
+
+/** 资料区自身的重新核对：进入、窗口重新获得焦点、页签重新可见时读一次。
+ *  个人资料归本机运行时所有，联网状态不构成新鲜度信号，所以不监听 online、也不定时轮询。 */
+export function useResumeRefresh(read: () => Promise<unknown>) {
+  const current = useRef(read)
+  current.current = read
+  const running = useRef<Promise<unknown> | null>(null)
+  const scheduled = useRef(false)
+  useEffect(() => {
+    let live = true
+    const start = () => {
+      scheduled.current = false
+      if (!live || document.hidden || running.current) return
+      const pending = (async () => {
+        try { await current.current() } catch {}
+      })()
+      running.current = pending
+      void pending.finally(() => { if (running.current === pending) running.current = null })
+    }
+    const run = () => {
+      if (!live || document.hidden || running.current || scheduled.current) return
+      scheduled.current = true
+      queueMicrotask(start)
+    }
+    run()
+    window.addEventListener('focus', run)
+    document.addEventListener('visibilitychange', run)
+    return () => {
+      live = false; scheduled.current = false
+      window.removeEventListener('focus', run)
+      document.removeEventListener('visibilitychange', run)
+    }
+  }, [])
+}

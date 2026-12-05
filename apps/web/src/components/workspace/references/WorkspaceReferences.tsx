@@ -4,17 +4,24 @@ import { useToastFeedback } from '@xunjie/ui/feedback'
 import { AGENT_IMAGE_ACCEPT, IMAGE_MODEL_HINT, isAgentImage, useAgentImagePreviews, type AgentImageSource } from '../../../reliable-workspace/agent-images'
 import { QUESTION_TEXT_MAX_LENGTH } from '@xunjie/contracts/question-drafts'
 import type { QuestionSkill } from '@xunjie/contracts/question-drafts'
-import { submissionReference, referenceKey, snapshotReference, type ReferenceSelection, type ReferenceSource,
-  type ReferenceSubmission, type WorkspaceReference } from './model'
+import { submissionReference, referenceKey, snapshotReference, latestReferenceSource, trackReferenceSource,
+  type ReferenceSelection, type ReferenceSource, type ReferenceSubmission, type WorkspaceReference } from './model'
 import './references.css'
 import { composerView, rememberComposerCaret, rememberComposerView, beginComposerComposition, endComposerComposition } from './composer-view'
 import { useDelayedFlag } from '../../../lib/useDelayedFlag'
 
+export interface PdfCropInput { activityId: string; documentId: string; page: number; image: AgentImageSource; copy: string }
+export interface PdfTextInput { activityId: string; documentId: string; page: number; sourceName: string; copy: string }
 export interface ReferencesController {
   viewActive?: boolean
   skills?: DraftSkillsController
   addImages?(files: readonly AgentImageSource[]): Promise<void>
   addingImages?: boolean
+  /** Render-and-upload one PDF crop, then add it to the exact draft that requested it. */
+  addPdfCrop?(input: PdfCropInput): Promise<boolean>
+  addingPdfCrop?: boolean
+  /** A native-text quote needs no upload; add it to the draft synchronously. */
+  addPdfText?(input: PdfTextInput): boolean
   imageSubject?: string
   workspaceKey: string
   open: boolean
@@ -78,7 +85,7 @@ function ReferencesSession({ workspaceKey, onSubmit, children }: WorkspaceRefere
   const state = useRef({ open, question, references, pending })
   state.current = { open, question, references, pending }
   const revision = useRef(0), sequence = useRef(0), inFlight = useRef(false), alive = useRef(true)
-  const sources = useRef(new Map<string, ReferenceSource>())
+  const sources = useRef(new Map<string, ReferenceSource[]>())
   const locateSequence = useRef(0)
   const gestures = useRef(new WeakSet<object>())
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
@@ -111,13 +118,12 @@ function ReferencesSession({ workspaceKey, onSubmit, children }: WorkspaceRefere
     }
   }, [])
   const register = useCallback((source: ReferenceSource) => {
-    if (sources.current.has(source.sourceId)) throw new Error(`Duplicate reference source: ${source.sourceId}`)
     revision.current++
-    sources.current.set(source.sourceId, source)
+    const release = trackReferenceSource(sources.current, source)
     return () => {
-      if (sources.current.get(source.sourceId) === source) {
+      release()
+      if (!sources.current.has(source.sourceId)) {
         revision.current++
-        sources.current.delete(source.sourceId)
         clearSelection(source.sourceId)
       }
     }
@@ -132,7 +138,7 @@ function ReferencesSession({ workspaceKey, onSubmit, children }: WorkspaceRefere
   const ask = () => {
     const selected = state.current.pending
     if (!selected) return
-    const source = sources.current.get(selected.snapshot.sourceId)
+    const source = latestReferenceSource(sources.current, selected.snapshot.sourceId)
     // Selection snapshots already exist before toolbar focus. Do not recapture the DOM here.
     if (!source) { setNotice('来源当前不可用，请重新选择。'); return }
     add(selected)
@@ -153,7 +159,7 @@ function ReferencesSession({ workspaceKey, onSubmit, children }: WorkspaceRefere
     const sequence = ++locateSequence.current
     if (reference.workspaceKey !== workspaceKey) { setNotice('引用属于其他工作区，当前无法定位。'); return }
     try {
-      const result = await sources.current.get(reference.sourceId)?.locate(reference)
+      const result = await latestReferenceSource(sources.current, reference.sourceId)?.locate(reference)
       if (sequence !== locateSequence.current) return
       setNotice(result?.ok ? '已定位引用来源。' : result?.reason ?? '来源当前不可用；引用副本仍然保留。')
     } catch { if (sequence === locateSequence.current) setNotice('来源当前不可用；引用副本仍然保留。') }
@@ -191,12 +197,17 @@ function ReferencesSession({ workspaceKey, onSubmit, children }: WorkspaceRefere
 
 export function WorkspaceReferenceList() {
   const { references, remove, locate, readOnly, imageSubject = '', busy } = useWorkspaceReferences()
-  const images = references.flatMap(reference => reference.source?.kind === 'image' ? [{ id: reference.id, image: reference.source.image }] : [])
+  const images = references.flatMap(reference => reference.source?.kind === 'image'
+    ? [{ id: reference.id, image: reference.source.image, reference, locatable: false }]
+    : reference.source?.kind === 'pdf-region'
+      ? [{ id: reference.id, image: reference.source.image, reference, locatable: true }] : [])
   const previews = useAgentImagePreviews(imageSubject, images.map(item => item.image))
-  const sources = references.filter(reference => reference.source?.kind !== 'image')
+  const sources = references.filter(reference => reference.source?.kind !== 'image' && reference.source?.kind !== 'pdf-region')
   return <section className="wr-references" aria-label="上下文引用">
-    {images.length > 0 && <div className="prompt-attachments-row" aria-label="图片附件">{images.map(({ id, image }) =>
+    {images.length > 0 && <div className="prompt-attachments-row" aria-label="图片附件">{images.map(({ id, image, reference, locatable }) =>
       <AttachmentTile key={id} attachment={{ id, kind: 'image', name: image.name, size: 0, src: previews[image.imageId] }}
+        onActivate={locatable ? () => { void locate(reference) } : undefined}
+        activateLabel={`定位引用 ${references.indexOf(reference) + 1}：${reference.sourceName}`}
         onRemove={readOnly || busy ? undefined : () => remove(id)} />)}</div>}
     {!references.length && <p className="wr-hint">选择材料或代码，可将片段加入问题。</p>}
     {sources.length > 0 && <ol>{sources.map((ref, index) => <li key={ref.id}>
@@ -272,8 +283,7 @@ export function WorkspaceReferenceComposer({ closeFocusRef, sendBlocked = false,
   const { open, setOpen, question, setQuestion, submit, busy, notice, sendAvailable, connecting, draftReady, draftError,
     draftConflict, draftConflictReady, resolveDraftConflict, readOnly, skills, workspaceKey, viewActive = true,
     addImages, addingImages, references } = useWorkspaceReferences()
-  const needsImageModel = !supportsImages && references.some(ref => ref.source?.kind === 'image')
-  const textOnlySelection = !supportsImages && references.some(ref => ref.source?.kind === 'pdf' && ref.kind === 'semantic' && !!ref.range.target?.region)
+  const needsImageModel = !supportsImages && references.some(ref => ref.source?.kind === 'image' || ref.source?.kind === 'pdf-region')
   const canSend = sendAvailable && !sendBlocked && !addingImages && !needsImageModel && !busy
   // 会话刚建立到接收器注册之间可能有一两帧；<300ms 不把“尚未接入”当成失败态闪出来。
   const unavailable = useDelayedFlag(!sendAvailable && !connecting && !readOnly, 300, 0)
@@ -306,7 +316,8 @@ export function WorkspaceReferenceComposer({ closeFocusRef, sendBlocked = false,
       endComposerComposition(workspaceKey)
     }
   }, [open, workspaceKey, draftReady])
-  if (!open) return <button className="wr-button" type="button" onClick={() => setOpen(true)}>打开对话</button>
+  // 收起的入口按钮只服务独立对话；内嵌在侧面板里的输入随面板一起滑出，不换成按钮。
+  if (!open && !renderInput) return <button className="wr-button" type="button" onClick={() => setOpen(true)}>打开对话</button>
   const onQuestionChange = (value: string) => {
     setQuestion(value)
     if (input.current) rememberComposerCaret(workspaceKey, input.current)
@@ -335,8 +346,7 @@ export function WorkspaceReferenceComposer({ closeFocusRef, sendBlocked = false,
   const sendHint = addingImages ? '正在添加图片…' : needsImageModel ? IMAGE_MODEL_HINT
     : sendBlocked ? blockedHint ?? '当前回答结束后再发送；问题会先保存在草稿中。'
     : readOnly ? '还原校验环境中的问题与引用只读，接管后可继续编辑。'
-      : textOnlySelection ? '选区图需要支持图片输入的模型。当前可发送引用文字。'
-        : sendAvailable || connecting || !unavailable ? '' : '真实 Agent 尚未接入；问题与引用会自动保存在原工作区，暂不能发送。'
+      : sendAvailable || connecting || !unavailable ? '' : '真实 Agent 尚未接入；问题与引用会自动保存在原工作区，暂不能发送。'
   return <section className={renderInput ? 'wr-inline-composer' : 'wr-composer'} aria-label="Agent 问题草稿" data-reference-ui onFocusCapture={event => {
     if (event.target !== input.current) rememberComposerView(workspaceKey, { focused: false })
   }}>

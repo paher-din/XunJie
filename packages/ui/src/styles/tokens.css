@@ -194,7 +194,10 @@
   --danger-glow: 0 0 0 3px rgba(213, 68, 62, 0.12);
 
   /* ── 尺寸与字体 ─────────────────────────── */
-  --panel-radius: 12px;
+  --panel-radius: 12px; /* 卡片与浮层 */
+  --overlay-radius: 16px; /* 大浮层与提示面板 */
+  --control-radius: 8px; /* 输入框内控件、瓦片与菜单项 */
+  --tag-radius: 6px; /* 行内标签（DESIGN.md 的 tag 档） */
   --panel-border: var(--line);
   --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif;
   font-variant-numeric: tabular-nums;

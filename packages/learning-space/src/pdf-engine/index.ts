@@ -12,7 +12,6 @@ let tail: Promise<void> = Promise.resolve();
 type Failure = { state: 'limit' | 'timeout' | 'failed'; detail: string };
 async function execute(bytes: Uint8Array, request: { mode: string; pages?: number[]; region?: Region | null; page?: number; imagePath?: string; forceOcr?: boolean }, signal?: AbortSignal): Promise<unknown | Failure> {
   if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) return { state: 'failed', detail: 'PDF input is empty.' };
-  if (bytes.byteLength > LIMITS.bytes) return { state: 'limit', detail: 'PDF exceeds 20 MiB.' };
   if (pending >= 3) return { state: 'limit', detail: 'PDF queue is full (one active, two waiting).' };
   const input = Uint8Array.from(bytes); // Fix bytes before waiting or transferring ownership.
   const deadline = Date.now() + LIMITS.milliseconds;
@@ -31,7 +30,7 @@ async function execute(bytes: Uint8Array, request: { mode: string; pages?: numbe
       for (const key of ['SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR', 'LANG']) {
         if (process.env[key]) env[key] = process.env[key];
       }
-      const child = spawn(process.execPath, ['--max-old-space-size=256', '--disallow-code-generation-from-strings', fileURLToPath(worker), JSON.stringify(request)],
+      const child = spawn(process.execPath, ['--disallow-code-generation-from-strings', fileURLToPath(worker), JSON.stringify(request)],
         { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, cwd: tmpdir(), env });
       const chunks: Buffer[] = [];
       const completed: PdfPage[] = [];

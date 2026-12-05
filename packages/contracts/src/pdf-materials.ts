@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { sessionMaterialScopeSchema } from './session-materials.js';
 
-export const PDF_LIMITS = { inputBytes: 20 * 1024 * 1024, pages: 200, pagesPerRead: 2,
+export const PDF_LIMITS = { pages: 200, pagesPerRead: 2,
   imageBytes: 262144, imageDimension: 2048, timeoutMs: 30000 } as const;
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 /** Top-left origin on the rotated, visible CropBox, normalized to [0,1]. */
@@ -10,7 +10,7 @@ export const pdfRegionSchema = z.object({ x: z.number().min(0).max(1), y: z.numb
   .refine(r => r.x + r.width <= 1 && r.y + r.height <= 1);
 export type PdfRegion = z.infer<typeof pdfRegionSchema>;
 export const pdfUploadSchema = z.object({ requestId: z.uuid(), documentId: z.uuid(),
-  name: z.string().min(1).max(240), dataBase64: z.string().min(1).max(Math.ceil(PDF_LIMITS.inputBytes / 3) * 4) }).strict();
+  name: z.string().min(1).max(240), dataBase64: z.string().min(1) }).strict();
 export const pdfCourseInputSchema = z.object({ requestId: z.uuid(), documentId: z.uuid(), materialId: z.uuid() }).strict();
 export const pdfRemoveInputSchema = z.object({ requestId: z.uuid() }).strict();
 export const pdfDocumentSchema = z.object({ documentId: z.uuid(), activityId: z.uuid(), requestId: z.uuid(),

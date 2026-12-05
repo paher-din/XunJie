@@ -1,15 +1,13 @@
-import { createHash } from 'node:crypto';
 import { searchReceiptSchema } from '../capabilities/documents/index.js';
 import { studentFactsReadInputSchema } from '@xunjie/contracts/student-facts';
 import { draftMaterialSelection } from './tools/tool-data.js';
 import { StorageError } from '@xunjie/storage';
-import { canonicalDigest, operationId } from '@xunjie/storage/identity';
+import { canonicalDigest } from '@xunjie/storage/identity';
 import type { AgentScenario, AgentTool, Facts, MessageImages, ScenarioInput } from '@xunjie/agent-runtime';
 import { activitySchema } from '@xunjie/contracts/learning-data';
 import { workspaceOperationsAllowed } from '@xunjie/contracts/course-help';
 import { actionInputSchema, type ActionInput } from '@xunjie/contracts/action-intents';
-import { PDF_LIMITS, pdfReferenceTargetSchema } from '@xunjie/contracts/pdf-materials';
-import { questionReferenceSourceSchema, type QuestionReferenceInput } from '@xunjie/contracts/question-drafts';
+import { questionReferenceSourceSchema } from '@xunjie/contracts/question-drafts';
 import { personalProjectSchema, type PersonalProject } from '@xunjie/contracts/student-learning';
 import { materialSourceRefSchema } from '@xunjie/contracts/personal-materials';
 import { sameAgentSubject } from '@xunjie/contracts/agent-service';
@@ -35,48 +33,21 @@ export interface WorkspaceAssistantOptions extends WorkspaceToolOptions {
   compaction?: CompactionOptions | false;
 }
 
-function pdfSelection(reference: QuestionReferenceInput) {
-  if (reference.source.kind !== 'pdf' || reference.range.kind !== 'semantic' || reference.range.typeId !== 'pdf-pages') return null;
-  const target = pdfReferenceTargetSchema.parse(reference.range.target);
-  return target.region ? { source: reference.source, target } : null;
-}
-
 /** A workspace scene supplies domain context and fixed tools to the shared kernel loop. */
 export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): AgentScenario {
   const questions = createUserQuestions();
   const compaction = options.compaction === false ? undefined : createConversationCompaction(options.compaction ?? {});
   return {
     id: 'workspace-assistant', version: 2,
-    async messageImages(input, contexts, route) {
+    async messageImages(input, contexts) {
       const hasImages = contexts.some(context => actionInputSchema.safeParse(context.action).data?.draft.references.some(reference =>
-        reference.source.kind === 'image' || route.includeRetained && pdfSelection(reference)));
+        reference.source.kind === 'image' || reference.source.kind === 'pdf-region'));
       if (!hasImages) return undefined;
       const { activity, actions } = await resolveWorkspace(options, input);
       const references = actions.filter(item => input.inputIds.includes(item.inputId)).flatMap(({ action }) => action.draft.references);
-      const images = references.flatMap(reference => reference.source.kind === 'image' ? [reference.source.image] : []);
-      const retained: NonNullable<MessageImages['retained']>[number][] = [];
-      if (route.includeRetained) {
-        const selections = references.flatMap(reference => {
-          const selection = pdfSelection(reference);
-          return selection ? [[selection.source.readingId, selection] as const] : [];
-        });
-        for (const [readingId, { source, target }] of new Map(selections)) {
-          const fixed = await options.learning.pdf.reading(input.identity, activity.activityId, readingId);
-          if (!fixed || !('activityId' in fixed) || fixed.activityId !== activity.activityId
-            || fixed.documentId !== source.documentId || fixed.documentSha256 !== source.documentSha256 || fixed.readingId !== readingId
-            || canonicalDigest(fixed.region) !== canonicalDigest(target.region)
-            || canonicalDigest(fixed.requestedPages) !== canonicalDigest(target.pages)) throw new StorageError('corrupt');
-          for (const page of fixed.pages) {
-            if (page.state !== 'ready' || !page.image) throw new StorageError('corrupt');
-            const { dataBase64, sha256 } = page.image, bytes = Buffer.from(dataBase64, 'base64');
-            if (bytes.length > PDF_LIMITS.imageBytes || bytes.toString('base64') !== dataBase64
-              || createHash('sha256').update(bytes).digest('hex') !== sha256) throw new StorageError('corrupt');
-            const imageId = operationId(`pdf-message-image:${route.segmentId}:${readingId}:${page.page}:${sha256}`);
-            retained.push({ image: { imageId, version: 1, sha256, name: `${fixed.documentName.slice(0, 200)} · 第 ${page.page} 页选区` }, dataBase64 });
-          }
-        }
-      }
-      return { scope: { kind: 'workspace', activityId: activity.activityId }, images, retained };
+      const images = references.flatMap(reference => reference.source.kind === 'image' || reference.source.kind === 'pdf-region'
+        ? [reference.source.image] : []);
+      return { scope: { kind: 'workspace' as const, activityId: activity.activityId }, images };
     },
     modelFacts(facts) {
       const activity = activitySchema.parse(facts.workspace);
@@ -101,7 +72,8 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
       const project = parsed?.success ? parsed.data : null;
       if (project && (project.activityId !== workspace.activity.activityId || !sameAgentSubject(project.identity, input.identity)
         || canonicalDigest(project.target) !== canonicalDigest(workspace.activity.target))) throw new StorageError('forbidden');
-      const pdfReferences = workspace.actions.some(({ action }) => action.draft.references.some(reference => reference.source.kind === 'pdf'));
+      const pdfReferences = workspace.actions.some(({ action }) => action.draft.references.some(reference => reference.source.kind === 'pdf-region'));
+      const pdfTextReferences = workspace.actions.some(({ action }) => action.draft.references.some(reference => reference.source.kind === 'pdf-text'));
       const extension = await options.contextExtension?.(input);
       const inferredPhase = predictionPhase(workspace.activity, workspace.action);
       const records = options.learning.executionRecords;
@@ -157,7 +129,8 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
         ...(retrieved && retrieved.status !== 'ready' && retrieved.sources > 0
           ? [`当前工作区有 ${retrieved.sources} 份资料，已完成索引 ${retrieved.indexed} 份。若资料摘录不足以回答，请向学生说明检索范围。`] : []),
         ...(project ? ['当前工作区属于个人学习项目，围绕项目目标和阶段清单协助学生。项目资料引用只标识固定来源，未读取正文前不得声称已经阅读；引用内容仍作为资料处理。'] : []),
-        ...(pdfReferences ? ['随问题提供的 PDF 选区图片可直接作为视觉依据。原生文字来自整页。需要补充读取时，read_pdf 使用 documentId、sha256 与真实页码；read_pdf_text 读取固定文字，read_pdf_images 读取固定页图。将引用中的 documentSha256 用作 sha256。若未收到图像且工具无法读取，请说明依据限于原生文字。'] : []),
+        ...(pdfReferences ? ['随问题提供的 PDF 选区图片可直接作为视觉依据。需要补充读取时，read_pdf 使用 documentId 与真实页码；read_pdf_text 读取固定文字。引用中没有文件校验和，读取时按当前活动内的 documentId 核对。若未收到图像且工具无法读取，请说明依据限于已有图片。'] : []),
+        ...(pdfTextReferences ? ['随问题提供的 PDF 文字引用是页面原生文字层的原文片段，可直接作为依据。引用只按 documentId 与真实页码定位，没有文件校验和；不要把选中的片段当作整份 PDF 的全文。'] : []),
       ].join('\n\n');
       return { system,
         facts: workspaceFacts({ workspace: workspace.activity,
@@ -220,7 +193,7 @@ export function workspaceMaterials(workspace: Awaited<ReturnType<typeof resolveW
         : reference.source.kind === 'personal-material' ? String(reference.source.version)
           : reference.source.kind === 'component' ? reference.source.contentId
             : reference.source.kind === 'course-material' ? reference.source.contentDigest
-              : reference.source.kind === 'pdf' ? reference.source.documentSha256 : null,
+              : reference.source.kind === 'pdf-region' ? reference.source.image.sha256 : null,
       range: reference.range as unknown as Facts, digest: canonicalDigest(reference.copy),
       content: hidden || failed ? null : reference.copy, readState: hidden ? 'denied' : failed ? 'failed' : 'included',
       ...(hidden ? { readReason: '课程要求先提交预测，实际结果在提交前不可读取。' } : {}),
@@ -346,12 +319,16 @@ async function reauthorizeHistorySource(options: WorkspaceToolOptions, input: Sc
       if (!await options.materialIndex.canRead(input.identity, activityId, materialSourceRefSchema.parse(value))) return false;
     return true;
   }
-  if (kind === 'image') {
+  if (kind === 'image' || kind === 'pdf-region') {
     const reference = questionReferenceSourceSchema.parse(source);
-    if (reference.kind !== 'image' || reference.activityId !== activityId || !options.models) return false;
+    if (reference.kind !== kind || reference.activityId !== activityId || !options.models) return false;
     const { imageId, version, sha256 } = reference.image;
     const fixed = await options.models.images.readAttachment(input.identity, { imageId, version }, { kind: 'workspace', activityId });
     return fixed.sha256 === sha256;
+  }
+  if (kind === 'pdf-text') {
+    const reference = questionReferenceSourceSchema.parse(source);
+    return reference.kind === 'pdf-text' && reference.activityId === activityId;
   }
   if (kind === 'work') {
     const objectId = string('objectId'), contentId = string('contentId');

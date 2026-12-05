@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { useViewPolling } from './useViewPolling'
+import { useResumeRefresh, useViewPolling } from './useViewPolling'
 
 let root: Root, host: HTMLDivElement, hidden: boolean
 const originalHidden = Object.getOwnPropertyDescriptor(document, 'hidden')
@@ -26,6 +26,53 @@ afterEach(async () => {
   host.remove(); vi.useRealTimers(); vi.unstubAllGlobals()
   if (originalHidden) Object.defineProperty(document, 'hidden', originalHidden)
   else Reflect.deleteProperty(document, 'hidden')
+})
+
+function ResumeProbe({ read }: { read(): Promise<unknown> }) {
+  useResumeRefresh(read)
+  return null
+}
+
+it('reads on entry, focus and tab return, never on a timer or an online event', async () => {
+  const read = vi.fn(async () => {})
+  await act(async () => { root.render(<ResumeProbe read={read} />) })
+  expect(read).toHaveBeenCalledOnce()
+  await advance(60000)
+  expect(read).toHaveBeenCalledOnce()
+  await act(async () => window.dispatchEvent(new Event('online')))
+  expect(read).toHaveBeenCalledOnce()
+  await act(async () => window.dispatchEvent(new Event('focus')))
+  expect(read).toHaveBeenCalledTimes(2)
+  hidden = true
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')))
+  expect(read).toHaveBeenCalledTimes(2)
+  hidden = false
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')))
+  expect(read).toHaveBeenCalledTimes(3)
+})
+
+it('coalesces focus and visibility change in the same tick into one read', async () => {
+  const read = vi.fn(async () => {})
+  await act(async () => { root.render(<ResumeProbe read={read} />) })
+  expect(read).toHaveBeenCalledOnce()
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'))
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  expect(read).toHaveBeenCalledTimes(2)
+})
+
+it('does not start a second read while one is still in flight', async () => {
+  let finish!: () => void
+  const read = vi.fn(() => new Promise<void>(resolve => { finish = resolve }))
+  await act(async () => { root.render(<ResumeProbe read={read} />) })
+  expect(read).toHaveBeenCalledOnce()
+  await act(async () => window.dispatchEvent(new Event('focus')))
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')))
+  expect(read).toHaveBeenCalledOnce()
+  await act(async () => { finish() })
+  await act(async () => window.dispatchEvent(new Event('focus')))
+  expect(read).toHaveBeenCalledTimes(2)
 })
 
 it('keeps one request in flight even when a response takes longer than multiple polling intervals', async () => {

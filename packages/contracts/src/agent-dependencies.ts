@@ -8,7 +8,7 @@ import { pdfReadingSchema, pdfSearchResultSchema } from './pdf-materials.js';
 import { personalMaterialReadResultSchema, personalMaterialVersionContentSchema, materialSearchResultSchema, fixedPdfDocumentSchema, indexedPdfResultSchema,
   scopedPersonalMaterialReferenceSourceSchema } from './personal-materials.js';
 import { scopedPersonalMaterialSchema, scopedPersonalMaterialVersionContentSchema } from './personal-materials.js';
-import { scopedPdfDocumentSchema, scopedPdfReadingSchema, scopedPdfSearchResultSchema, scopedPdfReferenceSourceSchema, PDF_LIMITS } from './pdf-materials.js';
+import { scopedPdfDocumentSchema, scopedPdfReadingSchema, scopedPdfSearchResultSchema, scopedPdfReferenceSourceSchema } from './pdf-materials.js';
 import { materialScopeSchema } from './session-materials.js';
 import { teachingArtifactSchema, teachingArtifactRevisionSchema, teachingArtifactReceiptSchema } from './teaching-artifacts.js';
 import { executionQuerySchema, executionArtifactSchema, executionControlReceiptSchema, agentBrowserCommandSchema, executionStateSchema } from './execution.js';
@@ -54,8 +54,8 @@ export const agentDependencyMaterialResultSchemas = {
   'personal.original': scopedPersonalMaterialVersionContentSchema, 'personal.versionContent': scopedPersonalMaterialVersionContentSchema,
   'personal.readRange': personalMaterialReadResultSchema, 'pdf.list': scopedPdfDocumentSchema.array(), 'pdf.document': scopedPdfDocumentSchema,
   'pdf.original': z.object({ document: scopedPdfDocumentSchema, dataBase64: z.string().max(Math.ceil(4 * 1024 * 1024 / 3) * 4),
-    offset: z.number().int().min(0).max(PDF_LIMITS.inputBytes), total: z.number().int().positive().max(PDF_LIMITS.inputBytes),
-    nextOffset: z.number().int().positive().max(PDF_LIMITS.inputBytes).nullable() }).strict(),
+    offset: z.number().int().min(0), total: z.number().int().positive(),
+    nextOffset: z.number().int().positive().nullable() }).strict(),
   'pdf.reading': scopedPdfReadingSchema.nullable(), 'pdf.read': scopedPdfReadingSchema, 'pdf.find': scopedPdfSearchResultSchema,
   search: materialSearchResultSchema,
 };

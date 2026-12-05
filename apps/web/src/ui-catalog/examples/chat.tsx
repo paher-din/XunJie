@@ -99,16 +99,16 @@ function InputDemo({ mode = 'ready', embedded = false, value: controlled, onValu
   const [addView, setAddView] = useState<'add' | 'skills' | null>(null), [skill, setSkill] = useState(selectedSkill)
   const models = [{ id: 'sample-one', name: '示例模型一', note: '纯内存选项', icon: 'model' as const }, { id: 'sample-two', name: '示例模型二', note: '不会发起模型请求', icon: 'model' as const }]
   const text = controlled ?? draft, change = onValueChange ?? setDraft
-  const content = <><PromptInput value={text} onChange={value => { change(value); if (mode === 'add' && value === '/') setAddView('skills') }}
+  const content = <><PromptInput value={text} onChange={value => { change(value); if (value === '/') setAddView('skills') }}
     onSend={() => { setNotice(`示例接纳：${text.trim() || '仅附件'} · ${attachments.length} 个附件`); change(''); setAttachments([]); setSkill(false) }}
     canSend={!blocked && !error && (!!text.trim() || attachments.length > 0)} submitting={blocked} busy={busy} onStop={() => { setBusy(false); setNotice('已停止本地示例') }}
     attachments={attachments} onAddFiles={files => setAttachments(previous => [...previous, ...files.map(file => ({ id: `selected-${++nextId.current}`, name: file.name, size: file.size,
       kind: file.type.startsWith('image/') ? 'image' as const : 'document' as const, src: file.type.startsWith('image/') ? image : undefined }))])}
     onRemoveAttachment={id => setAttachments(previous => previous.filter(attachment => attachment.id !== id))} attachmentTitle="添加本地示例附件（不会上传）"
-    additions={mode === 'add' ? { view: addView, onView: setAddView, focusSkills: text !== '/',
+    additions={{ view: addView, onView: setAddView, allowFiles: true, disabled: blocked || error, focusSkills: addView === 'skills',
       skills: [{ id: 'sample-skill', label: '分析思路', description: '先核对已有依据，再组织下一步。', selected: skill }],
-      onSkill: () => { setSkill(!skill); if (text === '/') change(''); setAddView(null) } } : undefined}
-    contextItems={mode === 'add' && skill ? [{ id: 'sample-skill', kind: 'skill', label: '分析思路', remove: () => setSkill(false) }] : undefined}
+      onSkill: () => { setSkill(!skill); if (text === '/') change(''); setAddView(null) } }}
+    contextItems={skill ? [{ id: 'sample-skill', kind: 'skill', label: '分析思路', remove: () => setSkill(false) }] : undefined}
     model={models.find(model => model.id === modelId)!} models={models} onModelChange={setModel} modelDisabled={blocked}
     effort={effort} efforts={['低', '高', '最高']} onEffortChange={(_id, next) => setEffort(next)} effortDisabled={blocked}
     status={error ? { role: 'alert', text: '示例：模型选择未确认' } : blocked ? { role: 'status', text: '示例：输入暂时禁用' } : undefined}

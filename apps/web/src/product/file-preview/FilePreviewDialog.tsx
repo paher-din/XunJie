@@ -13,13 +13,12 @@ export function FilePreviewDialog({ file, relativeAssets, returnFocus, open, onO
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
-  const dialog = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLElement | null>(null)
   if (!file) return null
   return <Dialog.Root open={open} onOpenChange={onOpenChange}>
     <Dialog.Portal>
       <Dialog.Overlay className="overlay pc-overlay" />
-      <Dialog.Content ref={dialog} className="file-preview-dialog" aria-describedby={undefined}
+      <Dialog.Content className="file-preview-dialog" aria-describedby={undefined}
         onOpenAutoFocus={() => {
           opener.current = returnFocus ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
         }}
@@ -28,13 +27,6 @@ export function FilePreviewDialog({ file, relativeAssets, returnFocus, open, onO
             event.preventDefault()
             opener.current.focus({ preventScroll: true })
           }
-        }}
-        onEscapeKeyDown={event => {
-          const menuTrigger = dialog.current?.querySelector<HTMLButtonElement>('.file-open-more[aria-expanded="true"]')
-          if (!menuTrigger) return
-          event.preventDefault()
-          menuTrigger.click()
-          menuTrigger.focus({ preventScroll: true })
         }}>
         <header className="file-preview-dialog-head">
           <Dialog.Title>{file.name}</Dialog.Title>
@@ -50,7 +42,7 @@ export function FilePreviewDialog({ file, relativeAssets, returnFocus, open, onO
           </div>
         </header>
         <div className="file-preview-dialog-body">
-          <FilePreview file={file} relativeAssets={relativeAssets} menuContainer={dialog} />
+          <FilePreview file={file} relativeAssets={relativeAssets} />
         </div>
       </Dialog.Content>
     </Dialog.Portal>

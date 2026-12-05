@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { aluReferenceAdapters, aluReferenceCopy, normalizeAluReferenceTarget } from './alu-references.js';
 import { teachingSkillReferencesSchema } from './agent-skills.js';
-import { pdfReferenceSourceSchema, pdfReferenceTargetSchema, pdfReferenceCopy } from './pdf-materials.js';
 import { personalMaterialReferenceSourceSchema } from './personal-materials.js';
 import { MODEL_MESSAGE_IMAGE_LIMIT, modelMessageImageSchema } from './model-connections.js';
 import { teachingArtifactReferenceAdapters, normalizeTeachingArtifactReferenceTarget, teachingArtifactReferenceCopy } from './teaching-artifacts-reference.js';
@@ -36,15 +35,28 @@ export const componentReferenceSourceSchema = z.object({ kind: z.literal('compon
   origin: z.enum(['state', 'execution-result']), requestId: z.uuid().nullable(), executionRef: z.uuid().nullable(),
 }).strict().refine(value => value.origin === 'state' ? value.requestId === null && value.executionRef === null
   : value.requestId !== null && value.executionRef !== null);
+/** A cropped PDF page image is the evidence; the page is the locator, not a text range. */
+export const pdfRegionSourceSchema = z.object({ kind: z.literal('pdf-region'), activityId: z.uuid(),
+  documentId: z.uuid(), page: z.number().int().positive(), image: modelMessageImageSchema }).strict();
+export type PdfRegionSource = z.infer<typeof pdfRegionSourceSchema>;
+/** Native PDF text is evidence by its quote; the page is only the locator. */
+export const PDF_TEXT_MAX_LENGTH = 4000;
+export const pdfTextSourceSchema = z.object({ kind: z.literal('pdf-text'), activityId: z.uuid(),
+  documentId: z.uuid(), page: z.number().int().positive(), text: z.string().min(1).max(PDF_TEXT_MAX_LENGTH) }).strict();
+export type PdfTextSource = z.infer<typeof pdfTextSourceSchema>;
+export function pdfRegionCopy(documentName: string, page: number): string {
+  return `${z.string().min(1).max(240).parse(documentName)} · 第 ${z.number().int().positive().parse(page)} 页`;
+}
 /** Stable source object plus immutable content identity. Display names and paths are never identity. */
 export const questionReferenceSourceSchema = z.discriminatedUnion('kind',
-  [workSourceSchema, courseMaterialSourceSchema, courseFieldSourceSchema, componentReferenceSourceSchema, pdfReferenceSourceSchema,
+  [workSourceSchema, courseMaterialSourceSchema, courseFieldSourceSchema, componentReferenceSourceSchema, pdfRegionSourceSchema, pdfTextSourceSchema,
     personalMaterialReferenceSourceSchema, z.object({ kind: z.literal('image'), activityId: z.uuid(), image: modelMessageImageSchema }).strict()]);
 export type QuestionReferenceSource = z.infer<typeof questionReferenceSourceSchema>;
 
 export function questionReferenceSourceId(source: QuestionReferenceSource): string {
   switch (source.kind) {
-    case 'pdf': return `pdf:${source.activityId}:${source.documentId}`;
+    case 'pdf-region': return `pdf-region:${source.activityId}:${source.documentId}:${source.page}:${source.image.imageId}`;
+    case 'pdf-text': return `pdf-text:${source.activityId}:${source.documentId}:${source.page}`;
     case 'image': return `image:${source.activityId}:${source.image.imageId}`;
     case 'personal-material': return `personal-material:${source.activityId}:${source.materialId}:${source.version}`;
     case 'component': return `component:${source.activityId}:${source.instanceId}:${source.objectId}`;
@@ -66,7 +78,13 @@ export const questionReferenceInputSchema = z.object({ referenceId: z.uuid(),
   .refine(value => value.range.kind !== 'semantic' || value.range.end === value.copy.length, 'Semantic copy length must match its envelope')
   .refine(({ source, range, copy, sourceName }) => source.kind !== 'image' ||
     range.kind === 'text' && range.start === 0 && range.end === source.image.name.length
-    && copy === source.image.name && sourceName === source.image.name, 'Image reference must match its attachment');
+    && copy === source.image.name && sourceName === source.image.name, 'Image reference must match its attachment')
+  .refine(({ source, range, copy, sourceName }) => source.kind !== 'pdf-region' ||
+    range.kind === 'text' && range.start === 0 && range.end === copy.length && copy === sourceName,
+    'PDF region reference must match its label')
+  .refine(({ source, range, copy }) => source.kind !== 'pdf-text' ||
+    range.kind === 'text' && range.start === 0 && range.end === copy.length && copy === source.text,
+    'PDF text reference must match its quote');
 export type QuestionReferenceInput = z.infer<typeof questionReferenceInputSchema>;
 /** Received references carry the digest the owner checked against the fixed source content. */
 export const questionReferenceSchema = questionReferenceInputSchema.safeExtend({ copyDigest: courseDigestSchema }).strict();
@@ -78,7 +96,7 @@ export const questionTextSchema = z.string().max(QUESTION_TEXT_MAX_LENGTH);
 export const questionReferencesSchema = z.array(questionReferenceInputSchema).max(64)
   .refine(references => new Set(references.map(item => item.referenceId)).size === references.length
     && new Set(references.map(item => questionReferenceKey(item))).size === references.length
-    && references.filter(item => item.source.kind === 'image').length <= MODEL_MESSAGE_IMAGE_LIMIT
+    && references.filter(item => item.source.kind === 'image' || item.source.kind === 'pdf-region').length <= MODEL_MESSAGE_IMAGE_LIMIT
     && references.reduce((sum, item) => sum + item.copy.length, 0) <= 1000000);
 
 /** Explicit version pins travel with the original question, never a mutable catalog alias. */
@@ -113,12 +131,10 @@ const arraySemanticAdapters = {
   'annotation-objects': { version: 1, origin: 'state', target: annotationTarget },
   'aggregation-groups': { version: 1, origin: 'execution-result', target: aggregationTarget },
 } as const;
-export const semanticAdapters = { ...arraySemanticAdapters, ...aluReferenceAdapters, ...teachingArtifactReferenceAdapters,
-  'pdf-pages': { version: 1, origin: 'pdf', target: pdfReferenceTargetSchema } } as const;
+export const semanticAdapters = { ...arraySemanticAdapters, ...aluReferenceAdapters, ...teachingArtifactReferenceAdapters } as const;
 export function normalizeSemanticRange(range: z.infer<typeof semanticRangeSchema>): { typeId: string; version: number; target: Record<string, unknown> } {
   const adapter = semanticAdapters[range.typeId as keyof typeof semanticAdapters];
   if (!adapter || range.version !== adapter.version) throw new Error('unsupported-version');
-  if (range.typeId === 'pdf-pages') return { typeId: range.typeId, version: 1, target: pdfReferenceTargetSchema.parse(range.target) };
   if (Object.hasOwn(teachingArtifactReferenceAdapters, range.typeId))
     return { typeId: range.typeId, version: range.version, target: normalizeTeachingArtifactReferenceTarget(range.typeId, range.target) };
   if (Object.hasOwn(aluReferenceAdapters, range.typeId))
@@ -129,7 +145,6 @@ export function normalizeSemanticRange(range: z.infer<typeof semanticRangeSchema
 }
 export function semanticReferenceCopy(range: z.infer<typeof semanticRangeSchema>, content: unknown): string {
   const { target } = normalizeSemanticRange(range);
-  if (range.typeId === 'pdf-pages') return pdfReferenceCopy(content);
   if (Object.hasOwn(teachingArtifactReferenceAdapters, range.typeId)) return teachingArtifactReferenceCopy(range.typeId, target, content);
   if (Object.hasOwn(aluReferenceAdapters, range.typeId)) return aluReferenceCopy(range.typeId, target, content);
   if (range.typeId === 'annotation-objects') {
