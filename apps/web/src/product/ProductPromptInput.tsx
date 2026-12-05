@@ -428,7 +428,7 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
       void files.add(selected)
     }} onRemoveAttachment={files.remove}
     attachmentTitle={input.pasteImages ? '添加图片、UTF-8 文本、代码文件或 PDF' : '添加 UTF-8 文本、代码文件或 PDF'}
-    canSend={input.canSend && !files.busy && !selection.busy && !skills?.loading && !skills?.error && menu !== 'slash'}
+    canSend={input.canSend && !files.busy && !skills?.loading && !skills?.error && menu !== 'slash'}
     onSelectionChange={start => { plainCaret.current = start }}
     onChange={value => {
       input.onChange(value)
