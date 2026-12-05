@@ -113,31 +113,26 @@ function ProviderCard({ provider, order, expanded, onExpand, readOnly, loading, 
   onStopTest?(connectionId: string): void
   testState(connection: ModelConnection, options?: { allowed?: boolean; credentialVisible?: boolean }): ModelTestState
 }) {
+  const onDevice = isOnDeviceModelBaseUrl(provider.baseUrl)
   const inactive = !provider.enabled
   const saving = toggleState[provider.providerId] === 'saving'
-  const busy = readOnly || loading || toggleState[provider.providerId] === 'unknown'
+  const toggleUnknown = toggleState[provider.providerId] === 'unknown'
+  const busy = readOnly || loading || toggleUnknown
   const models = inIdOrder(provider.models, order.map(model => model.id), model => model.connectionId)
   const visible = expanded ? models : models.slice(0, 4)
-  const providerNote = !inactive && !provider.hasCredential ? '尚未保存 API Key；连接测试和模型测试暂不可用。' : ''
-  const saved = provider.models.find(model => model.hasCredential) ?? provider.credentialConnection
-  const supplier = useSupplierChecks({ presetId: provider.presetId ?? 'custom',
-    ...(provider.variantId ? { variantId: provider.variantId } : {}), baseUrl: provider.baseUrl, protocol: provider.protocol,
-    credential: { action: 'keep' }, ...(saved ? { savedCredential: { connectionId: saved.connectionId, version: saved.version } } : {}) },
-  onConnectionTest, undefined, { notificationLabel: provider.name, active })
-  const connectionRunning = supplier.connection?.status === 'running'
   return <ModelProviderCard name={provider.name} compact headingLevel={2} inactive={inactive} busy={busy || saving}
         logo={provider.presetId ? <ModelProviderLogo providerId={provider.presetId} /> : undefined}
-        actions={<SavedProviderActions provider={provider} disabled={busy} onEdit={() => onEdit(provider)}
-          onRemove={onRemove} onToggle={() => onToggle(provider)}
-          connectionTest={onConnectionTest ? { running: connectionRunning, disabled: busy || !provider.hasCredential,
-            onTest: () => void supplier.runConnection(), onStop: supplier.stopConnection } : undefined} />}
-        footer={<>
-          {toggleState[provider.providerId] === 'unknown' && <span className="st-provider-save-state" role="alert">开关结果未确认</span>}
-          <button type="button" className="st-provider-text-action" disabled={busy} onClick={() => onAddModel(provider)}><Icon name="add" size={14} />添加模型</button>
+        actions={<SavedProviderActions provider={provider} onDevice={onDevice} disabled={busy} onEdit={() => onEdit(provider)}
+          onRemove={onRemove} onToggle={() => onToggle(provider)} onConnectionTest={onConnectionTest} active={active} />}
+        footer={(!onDevice || models.length > 4 || toggleUnknown) && <>
+          {toggleUnknown && <span className="st-provider-save-state" role="alert">开关结果未确认</span>}
+          {!onDevice && <button type="button" className="st-provider-text-action" disabled={busy} onClick={() => onAddModel(provider)}><Icon name="add" size={14} />添加模型</button>}
           {models.length > 4 && <button type="button" className="st-provider-text-action" aria-expanded={expanded} onClick={() => onExpand(!expanded)}>{expanded ? '收起' : `全部（${models.length}）`}</button>}
-          {toggleState[provider.providerId] === 'unknown' && <button type="button" className="st-provider-text-action" onClick={() => onToggle(provider)}>核对开关提交</button>}
+          {toggleUnknown && <button type="button" className="st-provider-text-action" onClick={() => onToggle(provider)}>核对开关提交</button>}
         </>}>
-        {providerNote && <p className="detail st-provider-note" role="status">{providerNote}</p>}
+        {!inactive && !provider.hasCredential && <p className="detail st-provider-note" role="status">
+          {onDevice ? '本机模型缺少连接凭据，暂时无法测试模型。' : '尚未保存 API Key；连接测试和模型测试暂不可用。'}
+        </p>}
         {visible.length > 0 && <div className="st-configured-models" aria-label={`${provider.name}的模型`}>
         {visible.map(connection => {
           const state = inactive ? { disabled: true, reason: '' } : testState(connection, { credentialVisible: provider.hasCredential })
@@ -161,21 +156,33 @@ function connectionRouteProblem(connection: ModelConnection) {
     ? '该目标路线不支持所选协议' : '当前协议、地址或型号组合不可用，请核对配置'
 }
 
-function SavedProviderActions({ provider, disabled, onEdit, onRemove, onToggle, connectionTest }: {
-  provider: ModelProvider; disabled: boolean; onEdit(): void; onToggle(): void
+function SavedProviderActions({ provider, onDevice, disabled, onEdit, onRemove, onToggle, onConnectionTest, active }: {
+  provider: ModelProvider; onDevice: boolean; disabled: boolean; onEdit(): void; onToggle(): void
   onRemove?: ((provider: ModelProvider, trigger: HTMLButtonElement) => void) | undefined
-  connectionTest?: { running: boolean; disabled: boolean; onTest(): void; onStop(): void } | undefined
+  onConnectionTest?: TestSupplierConnection; active: boolean
 }) {
+  const deleteLabel = onDevice ? '删除本机模型配置' : '删除供应商'
   return <>
-    <div className="st-provider-manage-actions">
-      <button type="button" className="st-provider-text-action" disabled={disabled} onClick={onEdit}>编辑</button>
+    {(!onDevice || onRemove) && <div className="st-provider-manage-actions">
+      {!onDevice && <button type="button" className="st-provider-text-action" disabled={disabled} onClick={onEdit}>编辑</button>}
       {onRemove && <button type="button" className="st-provider-text-action st-provider-delete" disabled={disabled}
-        aria-label={`删除供应商 ${provider.name}`} title="删除供应商" onClick={event => onRemove(provider, event.currentTarget)}>
+        aria-label={`${deleteLabel} ${provider.name}`} title={deleteLabel} onClick={event => onRemove(provider, event.currentTarget)}>
         <Icon name="trash-bin-trash" size={16} tone="neutral" />
       </button>}
-    </div>
-    {connectionTest && <ModelTestButton kind="connection" iconOnly running={connectionTest.running}
-      disabled={connectionTest.disabled} onTest={connectionTest.onTest} onStop={connectionTest.onStop} />}
+    </div>}
+    {!onDevice && onConnectionTest && <ProviderConnectionTest provider={provider} test={onConnectionTest} active={active} disabled={disabled || !provider.hasCredential} />}
     <Toggle checked={provider.enabled} label={`启用供应商 ${provider.name}`} disabled={disabled} onChange={onToggle} />
   </>
+}
+
+function ProviderConnectionTest({ provider, test, active, disabled }: {
+  provider: ModelProvider; test: TestSupplierConnection; active: boolean; disabled: boolean
+}) {
+  const saved = provider.models.find(model => model.hasCredential) ?? provider.credentialConnection
+  const supplier = useSupplierChecks({ presetId: provider.presetId ?? 'custom',
+    ...(provider.variantId ? { variantId: provider.variantId } : {}), baseUrl: provider.baseUrl, protocol: provider.protocol,
+    credential: { action: 'keep' }, ...(saved ? { savedCredential: { connectionId: saved.connectionId, version: saved.version } } : {}) },
+  test, undefined, { notificationLabel: provider.name, active })
+  return <ModelTestButton kind="connection" iconOnly running={supplier.connection?.status === 'running'}
+    disabled={disabled} onTest={() => void supplier.runConnection()} onStop={supplier.stopConnection} />
 }

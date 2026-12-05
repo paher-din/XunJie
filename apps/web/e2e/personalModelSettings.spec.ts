@@ -419,7 +419,7 @@ test('one provider holds multiple models, switches independently, and sends the 
   } finally { await isolated.stop(); await rm(root, { recursive: true, force: true }) }
 })
 
-test('keeps the installed model card and its actions in the local model panel', async ({ page }) => {
+test('manages and removes the installed model connection from the local model panel', async ({ page }) => {
   const modelId = 'wepocketmodel-4b'
   for (const [name, url] of [['WePocketModel 4B · 本机', baseUrl + '/xunjie'], ['同型号的远程服务', 'https://models.example.invalid/v1']]) {
     const saved = await page.request.post(endpoint + '/api/learning/models/connections', {
@@ -432,24 +432,42 @@ test('keeps the installed model card and its actions in the local model panel', 
   }
   await page.goto(endpoint + '/?settings=models')
   const cloud = page.getByRole('tabpanel', { name: '云端模型' })
-  await expect(cloud.getByRole('heading', { name: '同型号的远程服务' })).toBeVisible()
+  const remoteCard = cloud.locator('.st-provider').filter({ hasText: '同型号的远程服务' })
+  await expect(remoteCard.getByRole('button', { name: '编辑', exact: true })).toBeEnabled()
+  await expect(remoteCard.getByRole('button', { name: '连接测试', exact: true })).toBeEnabled()
   await expect(cloud.getByRole('heading', { name: 'WePocketModel 4B · 本机' })).toHaveCount(0)
 
-  await page.getByRole('tab', { name: '本机模型' }).click()
+  const localTab = page.getByRole('tab', { name: '本机模型' })
+  await localTab.click()
   const local = page.getByRole('tabpanel', { name: '本机模型' })
   const card = local.locator('.st-provider').filter({ hasText: 'WePocketModel 4B · 本机' })
   await expect(local.getByRole('heading', { name: '同型号的远程服务' })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: '编辑', exact: true })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: '连接测试', exact: true })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: '添加模型', exact: true })).toHaveCount(0)
   await expect(card.getByRole('button', { name: '模型测试', exact: true })).toBeEnabled()
-  await card.getByRole('button', { name: '编辑', exact: true }).click()
-  await expect(page.getByRole('textbox', { name: '连接名称' })).toHaveValue('WePocketModel 4B · 本机')
-  await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click()
   const modelSwitch = card.getByRole('switch', { name: '启用模型 ' + modelId })
   await modelSwitch.click()
   await expect(modelSwitch).not.toBeChecked()
   await page.reload()
-  await page.getByRole('tab', { name: '本机模型' }).click()
+  await localTab.click()
   await expect(modelSwitch).not.toBeChecked()
-  await expect(local.getByRole('button', { name: '配置本机模型' })).toBeVisible()
+  const configure = local.getByRole('button', { name: '配置本机模型' })
+  await expect(configure).toBeVisible()
   await modelSwitch.click()
   await expect(modelSwitch).toBeChecked()
+  const remove = card.getByRole('button', { name: '删除本机模型配置 WePocketModel 4B · 本机', exact: true })
+  await remove.click()
+  const confirmation = page.getByRole('dialog', { name: '删除「WePocketModel 4B · 本机」？' })
+  await expect(confirmation).toHaveAccessibleDescription('将移除这个供应商的全部模型连接。已下载的模型文件和历史对话会保留。')
+  await confirmation.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(remove).toBeFocused()
+  await remove.click()
+  await confirmation.getByRole('button', { name: '删除', exact: true }).click()
+  await expect(card).toHaveCount(0)
+  await page.reload()
+  await expect(remoteCard).toBeVisible()
+  await localTab.click()
+  await expect(card).toHaveCount(0)
+  await expect(configure).toBeVisible()
 })

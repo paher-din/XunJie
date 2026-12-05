@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
-import { modelAttemptSchema, modelProviderSchema, modelProfilesSchema, modelCredentialValueSchema, modelDirectorySchema,
+import { isOnDeviceModelBaseUrl, modelAttemptSchema, modelProviderSchema, modelProfilesSchema, modelCredentialValueSchema, modelDirectorySchema,
   modelConnectionTestResultSchema, deleteModelProviderResultSchema, modelDiagnosticSchema, resolveModelCapacity, type ModelAttempt, type ModelProvider, type ModelCheckInput, type SaveModelProvider } from '@xunjie/contracts/model-connections'
 import { ModelTab } from '../components/settings/ModelTab'
 import { ModelProviderDialog } from '../components/settings/ModelProviderDialog'
@@ -342,8 +342,10 @@ function PersonalModelSettingsBody({ identity, spaceKey, namespace, selection, a
       onConnectionTest={testConnection}
       onCheck={check} onCancel={cancel} />}
     <ConfirmationDialog open={!!removing} title={`删除「${removing?.provider.name ?? ''}」？`}
-      description={deleting ? '正在移除这个供应商及其模型配置，完成前请保留此窗口。历史对话会保留。'
-        : '将移除这个供应商及其模型配置，历史对话保留。'}
+      description={removing && isOnDeviceModelBaseUrl(removing.provider.baseUrl)
+        ? '将移除这个供应商的全部模型连接。已下载的模型文件和历史对话会保留。'
+        : deleting ? '正在移除这个供应商及其模型配置，完成前请保留此窗口。历史对话会保留。'
+          : '将移除这个供应商及其模型配置，历史对话保留。'}
       confirmLabel="删除" busy={deleting} error={deleteError}
       onClose={() => { if (!deleting) { setRemoving(null); setDeleteError('') } }} onConfirm={() => void remove()}
       onReturnFocus={() => {
