@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, session, shell } = require('electron')
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, net, session, shell } = require('electron')
 const { createExternalReader } = require('./external-reader.cjs')
 const { register: registerNativeFiles } = require('./native-files.cjs')
 const { existsSync, readFileSync, realpathSync } = require('node:fs')
@@ -227,6 +227,74 @@ function openSchoolAuthorization(event, address) {
   } })
 }
 
+function compareVersions(left, right) {
+  const parse = value => String(value).replace(/^v/i, '').split('-')[0].split('.').map(part => Number.parseInt(part, 10) || 0)
+  const a = parse(left)
+  const b = parse(right)
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    const delta = (a[index] ?? 0) - (b[index] ?? 0)
+    if (delta) return Math.sign(delta)
+  }
+  return 0
+}
+
+// The About page asks the main process instead of fetching GitHub itself, so the
+// check keeps the app's network stack (proxy, certificates) and needs no CORS.
+// `/releases/latest` redirects to the newest release tag; the redirect target
+// avoids the API's hourly rate limit, and net.request reports it directly
+// because net.fetch returns an empty final URL in the main process.
+function latestReleasePage() {
+  return new Promise((resolve, reject) => {
+    const request = net.request('https://github.com/paher-din/XunJie/releases/latest')
+    const timer = setTimeout(() => { request.abort(); reject(new Error('连接 GitHub 发布页超时。')) }, 15000)
+    const settle = (error, url) => {
+      clearTimeout(timer)
+      if (error) reject(error)
+      else resolve(url)
+    }
+    request.on('redirect', (_status, _method, redirectUrl) => {
+      request.abort()
+      let target
+      try { target = new URL(redirectUrl) } catch { settle(new Error('GitHub 发布页没有跳转到可用的版本页。')); return }
+      if (target.protocol !== 'https:' || target.origin !== 'https://github.com'
+        || !target.pathname.startsWith('/paher-din/XunJie/releases/')) {
+        settle(new Error('GitHub 发布页没有跳转到可用的版本页。'))
+        return
+      }
+      settle(null, target.href)
+    })
+    request.on('response', response => {
+      request.abort()
+      if (response.statusCode === 404) settle(null, 'https://github.com/paher-din/XunJie/releases')
+      else settle(new Error(`GitHub 发布页返回 ${response.statusCode}。`))
+    })
+    request.on('error', error => settle(error))
+    request.end()
+  })
+}
+
+async function checkForAppUpdate() {
+  const currentVersion = app.getVersion()
+  const pageUrl = await latestReleasePage()
+  const tag = /^\/paher-din\/XunJie\/releases\/tag\/([^/]+)$/.exec(new URL(pageUrl).pathname)
+  const latestVersion = tag ? decodeURIComponent(tag[1]).replace(/^v/i, '') : currentVersion
+  return {
+    status: compareVersions(latestVersion, currentVersion) > 0 ? 'available' : 'current',
+    currentVersion, latestVersion, pageUrl,
+  }
+}
+
+function registerAppInfo() {
+  ipcMain.handle('xunjie:app-info', event => {
+    if (!isProductFrame(event)) throw new Error('此窗口无法读取应用信息。')
+    return { version: app.getVersion() }
+  })
+  ipcMain.handle('xunjie:app-update-check', event => {
+    if (!isProductFrame(event)) throw new Error('此窗口无法检查更新。')
+    return checkForAppUpdate()
+  })
+}
+
 function loadProduct() {
   if (!rootWindow || rootWindow.isDestroyed() || !runtimeOrigin) return
   const window = rootWindow
@@ -406,6 +474,7 @@ else {
     }
     registerNativeFiles(isProductFrame)
     ipcMain.handle('xunjie:open-school-authorization', openSchoolAuthorization)
+    registerAppInfo()
     const productSession = session.fromPartition(productPartition)
     productSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
     productSession.setPermissionCheckHandler(() => false)

@@ -5,10 +5,17 @@ import { Icon, IconText, type IconName } from '@xunjie/ui/icons'
 import { Section, SettingsEmptyState, SettingsStatus } from '@xunjie/ui/settings'
 import { SettingsSkeleton } from '../components/settings/SettingsSkeleton'
 import { SkeletonSwap } from '../components/SkeletonGate'
+import { checkAppUpdate, readAppVersion } from './app-update'
 import './product-settings.css'
 
 export type ProductSettingsTab = 'account' | 'portrait' | 'agent' | 'models' | 'about'
 type ProductModelSubTab = 'cloud' | 'local'
+type UpdateCheckState =
+  | { state: 'idle' }
+  | { state: 'checking' }
+  | { state: 'current' }
+  | { state: 'available'; latestVersion: string; pageUrl: string }
+  | { state: 'error' }
 export type ProductSettingsAccountState = {
   status: 'loading' | 'ready' | 'error'
   message?: string
@@ -59,6 +66,8 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
   const [personalVisited, setPersonalVisited] = useState(initialVisible === 'agent' || initialVisible === 'models')
   const [modelTab, setModelTab] = useState<ProductModelSubTab>('cloud')
   const [localVisited, setLocalVisited] = useState(false)
+  const [appVersion, setAppVersion] = useState<string | null>(null)
+  const [update, setUpdate] = useState<UpdateCheckState>({ state: 'idle' })
   const hasLocalModels = Boolean(localModelSettings)
   const activeModelTab: ProductModelSubTab = hasLocalModels ? modelTab : 'cloud'
   const showModelSubTabs = active === 'models' && hasLocalModels
@@ -72,6 +81,20 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
   useEffect(() => {
     if (body.current) body.current.scrollTop = 0
   }, [active, activeModelTab])
+  useEffect(() => {
+    let live = true
+    void readAppVersion().then(version => { if (live) setAppVersion(version) })
+    return () => { live = false }
+  }, [])
+  const runUpdateCheck = async () => {
+    setUpdate({ state: 'checking' })
+    try {
+      const result = await checkAppUpdate()
+      setUpdate(result.status === 'available'
+        ? { state: 'available', latestVersion: result.latestVersion, pageUrl: result.pageUrl }
+        : { state: 'current' })
+    } catch { setUpdate({ state: 'error' }) }
+  }
   const select = (tab: ProductSettingsTab) => { setActive(tab); onTabChange?.(tab) }
   const revealSchool = () => {
     school.current?.focus({ preventScroll: true })
@@ -211,6 +234,35 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
         </section>
         <section id={`${id}-about`} aria-labelledby={`${id}-about-nav`} hidden={active !== 'about'} inert={active !== 'about'} className="product-settings-pane">
           <div className="st-brand"><XunjieLogo format="stacked" className="st-brand-logo" label="循阶" /></div>
+          {appVersion && <Section title="版本">
+            <dl className="product-settings-facts">
+              <div>
+                <dt>当前版本</dt>
+                <dd><span className="st-mono">v{appVersion}</span></dd>
+              </div>
+              <div>
+                <dt>检查更新</dt>
+                <dd className="product-settings-update">
+                  {update.state === 'available'
+                    ? <a className="outline" href={update.pageUrl} target="_blank" rel="noreferrer">
+                      <Icon name="download-minimalistic" size={14} />下载 v{update.latestVersion}
+                    </a>
+                    : <button type="button" className="outline" disabled={update.state === 'checking'}
+                      aria-busy={update.state === 'checking' || undefined} onClick={() => void runUpdateCheck()}>
+                      {update.state === 'checking'
+                        ? <><span className="st-spinner" data-motion="essential" aria-hidden="true" />正在检查…</>
+                        : <><Icon name="refresh" size={13} />{update.state === 'error' ? '重新检查' : '检查更新'}</>}
+                    </button>}
+                  {update.state === 'current' && <span className="st-test-result inline ok" role="status">
+                    <Icon name="check-circle" size={13} />已是最新版本
+                  </span>}
+                  {update.state === 'error' && <span className="product-settings-update-error" role="status">
+                    检查更新失败，请稍后重试。
+                  </span>}
+                </dd>
+              </div>
+            </dl>
+          </Section>}
           <Section title="数据与隐私">
             <h3 className="product-settings-subheading">对话整理</h3>
             <dl className="product-settings-facts">

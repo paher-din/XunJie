@@ -153,6 +153,9 @@
 .product-settings-repository .icon-text-label { overflow-wrap: anywhere; }
 .product-settings-repository:hover .icon-text-label { text-decoration: underline; text-underline-offset: 4px; }
 .product-settings-repository:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+.product-settings-update { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.product-settings-update a.outline { text-decoration: none; }
+.product-settings-update-error { color: var(--danger); font-size: 12px; }
 .product-settings-school { scroll-margin-top: 24px; border-radius: 8px; }
 .product-settings-school:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 .product-settings-school-controls { min-width: 0; margin: 0; padding: 0; border: 0; }
