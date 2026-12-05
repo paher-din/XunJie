@@ -29,7 +29,7 @@ import type { OnDeviceInstall } from '../on-device-install.js';
 import { courseCatalogSchema, courseUpgradeProofSchema } from '@xunjie/contracts/courses';
 import { schoolAcquisitionInputSchema, schoolSubmissionInputSchema } from '@xunjie/contracts/school-deliveries';
 import { teachingSkillImportSchema, teachingSkillSelectSchema, teachingSkillDisableSchema, teachingSkillTransportBytes,
-  teachingSkillReferenceSchema, teachingSkillRemoveSchema, type SkillsLibraryPort } from '@xunjie/contracts/agent-skills';
+  teachingSkillReferenceSchema, teachingSkillRemoveSchema, builtinTaskDesignSkill, skillAutoUseSchema, type SkillsLibraryPort } from '@xunjie/contracts/agent-skills';
 import type { createSpaces } from '@xunjie/learning-space/spaces';
 import type { createLearningData } from '@xunjie/learning-space/learning-data';
 import type { createCourses } from '@xunjie/learning-space/courses';
@@ -290,8 +290,8 @@ export function createLearningEntry(options: {
       if (teacher) {
         const sessionRoute = route === 'agent-sessions/start' || /^agent-sessions\/[0-9a-f-]{36}\/(?:materials|pdf)(?:\/|$)/.test(route) || /^agent-sessions(?:\/[0-9a-f-]{36}(?:\/(?:skills|conversation|inputs(?:\/[0-9a-f-]{36}\/control)?|requests\/[0-9a-f-]{36}|runs\/[0-9a-f-]{36}\/(?:stop|continue)))?)?$/.test(route);
         const modelRoute = /^models\/(?:teacher-selection|images|connections(?:\/[0-9a-f-]{36}\/credential)?|providers(?:\/(?:test-connection|[0-9a-f-]{36}\/delete))?|profiles|directory|checks(?:\/[0-9a-f-]{36}(?:\/(?:dispatch|cancel))?)?|results\/[0-9a-f-]{36})$/.test(route);
-        const skillRoute = /^skills(?:\/(?:import|document|disable|remove|github-package))?$/.test(route);
-        if (!sessionRoute && !modelRoute && !skillRoute && !/^plugins(?:\/(?:preview|install|enable))?$/.test(route)
+        const skillRoute = /^skills(?:\/(?:import|document|disable|remove|github-package|auto-use))?$/.test(route);
+        if (!sessionRoute && !modelRoute && !skillRoute && !/^plugins(?:\/(?:preview|install|enable|auto-use))?$/.test(route)
           && !['teacher-task-design', 'teacher-library', 'teacher-course-query', 'course-inbox', 'course-inbox/contacts'].includes(route)
           || !['GET', 'POST'].includes(method ?? ''))
           throw new StorageError('missing');
@@ -332,7 +332,7 @@ export function createLearningEntry(options: {
         sendLearning(response, 200, result);
         return true;
       }
-      if (/^plugins(?:\/(?:preview|install|enable))?$/.test(route)) {
+      if (/^plugins(?:\/(?:preview|install|enable|auto-use))?$/.test(route)) {
         const plugins = options.plugins;
         if (!plugins) throw new StorageError('unavailable');
         const identity = boundTeacher ?? (typeof remote === 'string' && remote.startsWith('school:')
@@ -349,6 +349,9 @@ export function createLearningEntry(options: {
         } else if (method === 'POST' && !readOnly && route === 'plugins/enable') {
           const { enabled, ...ref } = pluginReferenceSchema.extend({ enabled: z.boolean() }).parse(await readLearningBody(request));
           result = await plugins.enable(identity, ref, enabled);
+        } else if (method === 'POST' && !readOnly && route === 'plugins/auto-use') {
+          const { autoUse, ...ref } = pluginReferenceSchema.extend({ autoUse: z.boolean() }).parse(await readLearningBody(request));
+          result = await plugins.setAutoUse(identity, ref, autoUse);
         } else throw new StorageError('forbidden');
         sendLearning(response, 200, result);
         return true;
@@ -363,7 +366,16 @@ export function createLearningEntry(options: {
           [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
         const skills = await options.skills?.(identity);
         if (!skills) throw new StorageError('unavailable');
-        if (route === 'skills' && method === 'GET') result = await skills.list(identity);
+        if (route === 'skills/auto-use' && teacher && options.plugins) {
+          if (method === 'GET') result = await options.plugins.skillAutomation(identity);
+          else if (method === 'POST' && !readOnly) {
+            const input = skillAutoUseSchema.parse(await readLearningBody(request));
+            if (input.skillId !== builtinTaskDesignSkill &&
+              !(await skills.list(identity)).skills.some(skill => skill.skillId === input.skillId && skill.origin === 'personal'))
+              throw new StorageError('missing');
+            result = await options.plugins.setSkillAutomation(identity, input);
+          } else throw new StorageError('forbidden');
+        } else if (route === 'skills' && method === 'GET') result = await skills.list(identity);
         else if (route === 'skills/github-package' && method === 'POST') {
           const { url, latest } = z.object({ url: z.string().trim().min(1).max(2000), latest: z.boolean().default(false) }).strict().parse(await readLearningBody(request));
           result = await fetchGithubSkill(url, { latest });

@@ -22,6 +22,10 @@ export const teachingSkillFileSchema = z.object({ path: teachingSkillPathSchema,
 }).strict();
 export const teachingSkillReferenceSchema = z.object({ skillId: z.uuid(), version: z.number().int().positive() }).strict();
 export type TeachingSkillReference = z.infer<typeof teachingSkillReferenceSchema>;
+export const builtinTaskDesignSkill = 'builtin-task-design';
+export const skillAutoUseKeySchema = z.union([z.uuid(), z.literal(builtinTaskDesignSkill)]);
+export const skillAutoUseSchema = z.strictObject({ skillId: skillAutoUseKeySchema, autoUse: z.boolean() });
+export const skillAutoUseCatalogSchema = z.record(skillAutoUseKeySchema, z.boolean());
 export const teachingSkillDocumentSchema = teachingSkillReferenceSchema.extend({ content: z.string() }).strict();
 export type TeachingSkillDocument = z.infer<typeof teachingSkillDocumentSchema>;
 export const teachingSkillReferencesSchema = z.array(teachingSkillReferenceSchema).max(teachingSkillLimits.selections)

@@ -10,6 +10,8 @@
 .st-skill-description { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; font-weight: 400; line-height: 1.7; }
 .st-skill-copy:hover .st-skill-name { color: var(--accent-deep); }
 .st-skill-actions { display: flex; align-items: center; flex: none; gap: 12px; }
+.st-skill-item-settings { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+.st-skill-extra-settings { grid-column: 2 / -1; }
 .st-skill-more { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; color: var(--muted); background: transparent; cursor: pointer; transition: color 150ms, background-color 150ms; }
 .st-skill-more:hover, .st-skill-more[data-popup-open] { background: var(--hover-bg); color: var(--ink); }
 .st-skill-menu-positioner { z-index: 80; }

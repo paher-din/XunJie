@@ -468,6 +468,7 @@ export async function buildApplication(app, platform = `${process.platform}-${pr
   const driver = JSON.parse(await readFile(require.resolve('pg/package.json'), 'utf8'));
   if (driver.version !== '8.16.3') throw new Error(`Expected pg 8.16.3; found ${driver.version}. Run npm ci first.`);
   const result = await bundleApplication(app, { platform });
+  await cp(join(root, 'plugins/teacher-task-design'), join(app, 'builtin-plugins/teacher-task-design'), { recursive: true });
   for (const name of ['cli.js', 'daemon.js', 'product-runtime.js', 'pdf-engine-worker.js']) await assertNoWorkspacePath(join(app, name));
   const recordedMetafile = { ...result.metafile, outputs: Object.fromEntries(
     Object.entries(result.metafile.outputs).map(([path, details]) => [`app/${slash(relative(app, resolve(root, path)))}`, details]),

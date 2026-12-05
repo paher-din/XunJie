@@ -113,8 +113,9 @@ export function ProductComposerDock({ children, atBottom = true, onBackToBottom 
 const effortLabels = { auto: '默认', none: '关闭', enabled: '开启', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '更高', max: '最高' } as const satisfies Record<ModelReasoningEffort, string>
 
 import type { DraftPlugins } from './plugins'
+import { teacherTargetKey, type TeacherDraftTarget } from './session-drafts'
 
-export function ProductPromptInput({ selection, readOnly, onModelSettings, onModelSelected, applyingModel, modelLocked = false, contextUsage, files, skills, plugins, allowFiles = true, ...input }:
+export function ProductPromptInput({ selection, readOnly, onModelSettings, onModelSelected, applyingModel, modelLocked = false, contextUsage, files, skills, plugins, tasks, task, onTask, allowFiles = true, ...input }:
   Pick<PromptInputProps, 'value' | 'onChange' | 'onSend' | 'canSend' | 'autoFocus' | 'submitting' | 'sending' | 'flight' | 'inputRef' | 'textareaProps' | 'sendLabel'
     | 'busy' | 'onStop' | 'onResume' | 'resumeLabel' | 'actionDisabled' | 'pasteImages'> & {
   selection: ModelSelectionController; readOnly: boolean; onModelSettings?: () => void
@@ -122,6 +123,7 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
   /** A Turn fixes its model; the next Turn adopts any later picker change. */
   modelLocked?: boolean
   files: PromptFiles; skills?: DraftSkillsController; plugins?: DraftPlugins; allowFiles?: boolean
+  tasks?: TeacherDraftTarget[]; task?: TeacherDraftTarget; onTask?(task: TeacherDraftTarget | undefined, text: string): void
 }) {
   const picker = useAgentModelPicker(selection)
   const [menu, setMenu] = useState<'add' | 'skills' | 'slash' | null>(null)
@@ -150,7 +152,9 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
   const visibleSkills = (skills?.options ?? []).filter(option => !option.disabled && `${option.name} ${option.description}`.toLocaleLowerCase().includes(query))
   const enabledSkills = visibleSkills.filter(option => !option.fixed && !option.unavailable && !disabled && !skills?.loading && !skills?.error)
   const visiblePlugins = (plugins?.options ?? []).filter(({ manifest }) => `${manifest.name} ${manifest.description}`.toLocaleLowerCase().includes(query))
-  const activeIds = [...enabledSkills.map(option => option.skillId), ...(!disabled && menu === 'slash' ? visiblePlugins.map(({ manifest }) => 'plugin-' + manifest.id) : [])]
+  const taskId = (item: TeacherDraftTarget) => 'task-' + teacherTargetKey(item)
+  const activeIds = menu === 'add' ? (tasks ?? []).map(taskId)
+    : [...enabledSkills.map(option => option.skillId), ...(!disabled && menu === 'slash' ? visiblePlugins.map(({ manifest }) => 'plugin-' + manifest.id) : [])]
   const active = activeIds.includes(activeSkill) ? activeSkill : activeIds[0]
   const updateCommand = (value: string, caret: number) => {
     const next = !disabled && !composing.current ? skillCommandAt(value, caret) : null
@@ -160,6 +164,17 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
   }
   const selectedSkills = skills?.selected ?? []
   const pickSkill = (id: string) => {
+    if (id.startsWith('task-')) {
+      const match = tasks?.find(item => taskId(item) === id)
+      if (!match || disabled || !onTask) return
+      const at = atAnchor.current
+      const text = at?.state === 'active' && at.char
+        ? input.value.slice(0, at.offset) + input.value.slice(at.offset + 1) : input.value
+      atAnchor.current = null
+      onTask(match, text)
+      setMenu(null)
+      return
+    }
     if (id.startsWith('plugin-')) {
       const plugin = visiblePlugins.find(({ manifest }) => id === 'plugin-' + manifest.id)?.manifest
       const slash = command.current
@@ -388,6 +403,8 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
   const skillStatus = skills?.loading ? '正在读取技能…' : skills?.error || (!visibleSkills.length
     ? query ? '没有匹配的技能' : '还没有可用技能，可在设置中导入。' : undefined)
   const contextItems: NonNullable<PromptInputProps['contextItems']> = [
+    ...(task ? [{ id: taskId(task), label: task.title, kind: 'task' as const, icon: 'task-design' as const,
+      remove: () => onTask?.(undefined, input.value) }] : []),
     ...plugins?.selected.map(ref => ({
       id: 'plugin-' + ref.pluginId, label: plugins.options.find(({ manifest }) => manifest.id === ref.pluginId)?.manifest.name ?? ref.pluginId,
       kind: 'plugin' as const, icon: 'emoji-puzzle-piece' as const,
@@ -427,7 +444,7 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
       if (options?.reference && atAnchor.current?.state === 'active' && atAnchor.current.char) queueFileReferences(selected)
       void files.add(selected)
     }} onRemoveAttachment={files.remove}
-    attachmentTitle={input.pasteImages ? '添加图片、UTF-8 文本、代码文件或 PDF' : '添加 UTF-8 文本、代码文件或 PDF'}
+    attachmentTitle={input.pasteImages ? '添加图片、文本、代码文件或课件' : '添加文本、代码文件或课件'}
     canSend={input.canSend && !files.busy && !selection.busy && !skills?.loading && !skills?.error && menu !== 'slash'}
     onSelectionChange={start => { plainCaret.current = start }}
     onChange={value => {
@@ -476,7 +493,7 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
           }, 600)
           return
         }
-        if (menu !== 'slash') return
+        if (menu !== 'slash' && (menu !== 'add' || !atAnchor.current?.char || !tasks?.length)) return
         if (event.key === 'Escape') { event.preventDefault(); command.current = null; setMenu(null) }
         if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
           event.preventDefault()
@@ -494,6 +511,9 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
         id: 'plugin-' + manifest.id, label: manifest.name, description: manifest.description,
         selected: plugins.selected.some(item => item.pluginId === manifest.id), disabled,
       })) : undefined,
+      tasks: menu === 'add' ? tasks?.map(item => ({ id: taskId(item), label: item.title, disabled,
+        description: item.kind === 'draft' ? `草稿 · 修订 ${item.revision}` : '已发布 · 固定版本',
+        selected: !!task && taskId(task) === taskId(item) })) : undefined,
       skillStatus, listId: skillListId, activeSkillId: active, onActiveSkill: setActiveSkill, isSlash: menu === 'slash',
       onView: view => {
         command.current = null

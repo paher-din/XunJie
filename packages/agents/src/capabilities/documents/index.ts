@@ -70,7 +70,8 @@ const pdfReference = z.object({ documentId: z.uuid(), sha256, readingId: z.uuid(
 const schemas = {
   list_materials: z.object({ offset: z.number().int().min(0).max(1000000).default(0), limit: z.number().int().min(1).max(24).default(8) }).strict(),
   read_personal_material: z.object({ materialId: z.uuid(), version: z.number().int().min(1).max(64), sha256,
-    start: z.number().int().min(0).max(100000000), length: z.number().int().min(1).max(6000) }).strict(),
+    start: z.number().int().min(0).max(100000000), length: z.number().int().min(1).max(6000),
+    page: z.number().int().min(1).max(2048).optional() }).strict(),
   read_pdf: z.object({ documentId: z.uuid(), sha256,
     pages: z.array(z.number().int().min(1).max(100000)).min(1).max(2).refine(pages => new Set(pages).size === pages.length),
     region: pdfRegionSchema.nullable().default(null) }).strict(),
@@ -84,8 +85,8 @@ const schemas = {
 };
 type Name = keyof typeof schemas;
 const descriptions: Record<Name, string> = {
-  list_materials: '分页列出当前会话或真实工作区获准的文本和 PDF 资料，保留固定版本和摘要。每项 reference 可直接用于 create_personal_project 的 materialRefs。',
-  read_personal_material: '按目录中的固定版本、SHA256 和 UTF-16 范围读取文本。nextStart 继续读取同一版本。',
+  list_materials: '分页列出当前会话或工作区获准的文本、PDF 和 PowerPoint 资料，保留固定版本和摘要。',
+  read_personal_material: '按固定版本和 SHA256 读取文本。PPTX 用 page 指定页码，从第 1 页起。nextStart 续读同页，pageCount 给出总页数。旧版 PPT 仅保留原件。',
   read_pdf: '读取固定 PDF 的最多两页，保留一次不可变 reading。仅返回原生文字；扫描页没有文字时如实返回。',
   read_pdf_text: '按 readingId、页码和 UTF-16 范围继续读取已保留的 PDF 原生文字，不重新渲染。',
   search_materials: '搜索固定文本、课程 PDF 和已授权 PDF 页。结果标明原生文字或 OCR、摘录、实际页码和覆盖。pdfReferences 只查固定 reading 的获准页，选区不查整页。仅可用 pdfDocuments 显式选择本轮附带的完整 PDF，省略或空列表均不扩大范围。',
@@ -318,12 +319,15 @@ export function createDocumentTools(options: DocumentToolOptions): AgentTool[] {
     }
     const args = schemas.read_personal_material.parse(call.input);
     await textOriginal(ctx, args);
-    const read = await materials.personal.readRange(ctx.identity, scope, args.materialId, args.version, { start: args.start, length: args.length });
+    const read = await materials.personal.readRange(ctx.identity, scope, args.materialId, args.version,
+      { start: args.start, length: args.length, ...(args.page ? { page: args.page } : {}) });
     if (read.materialId !== args.materialId || read.version !== args.version || read.sha256 !== args.sha256) throw new StorageError('corrupt');
     let text = read.text;
     for (;;) {
       const end = read.start + text.length;
       const result = { ...read, text, end, nextStart: end < read.total ? end : null,
+        ...(read.readMethod === 'presentation-original-only' ? { readState: 'original-only' }
+          : read.page && !read.total ? { readState: 'no-extractable-text' } : {}),
         reference: reference(ctx, 'personal-material', args.materialId, String(args.version), args.sha256, source),
         source: { kind: 'personal-material', ...placement(scope), materialId: args.materialId, version: args.version, sha256: args.sha256 } };
       if (fits(result)) return completed(JSON.stringify(result), json(result));

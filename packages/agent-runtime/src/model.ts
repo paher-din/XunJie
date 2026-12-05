@@ -1,4 +1,5 @@
 import { StorageError } from '@xunjie/storage';
+import { ZodError } from 'zod';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import { modelAllowsImages, modelLearningInputSchema, modelSegmentInputSchema, settleModelToolsSchema, MODEL_MESSAGE_IMAGE_LIMIT,
@@ -152,7 +153,16 @@ export function createModelAdapter(source: ModelGatewaySource, store: AgentStore
     if (!connection.maxOutputTokens) throw new AgentError('max-output-missing');
     const prefixDigest = canonicalDigest({ system: input.system, tools: input.tools,
       route: connection.routeId, version: connection.version, segmentEpoch: input.segmentEpoch });
-    let ensured = await ensureSegment(input, prefixDigest, gateway, 0);
+    const prepareSegment = (round: number) => ensureSegment(input, prefixDigest, gateway, round).catch((error: unknown) => {
+      if (error instanceof AgentError) throw error;
+      console.warn(JSON.stringify({ kind: 'agent-model-segment-prepare-failed',
+        sessionId: input.sessionId, turnId: input.turnId, stepId: input.stepId,
+        reason: error instanceof StorageError ? error.code : error instanceof ZodError ? 'invalid-segment-input' : 'unexpected',
+        toolCount: input.tools.length, toolBytes: Buffer.byteLength(JSON.stringify(input.tools)),
+      }));
+      throw new AgentError('model-segment-prepare-failed');
+    });
+    let ensured = await prepareSegment(0);
     let segment = ensured.segment;
     segmentPorts.set(segment.segmentId, gateway);
 
@@ -172,7 +182,7 @@ export function createModelAdapter(source: ModelGatewaySource, store: AgentStore
       // The first attempt already resolved the segment before entering this loop; re-resolving it
       // would lose the `fresh` flag that decides whether fixed material must be inlined again.
       if (attemptNo > 1) {
-        ensured = await ensureSegment(input, prefixDigest, gateway, attemptNo);
+        ensured = await prepareSegment(attemptNo);
         segment = ensured.segment;
         segmentPorts.set(segment.segmentId, gateway);
       }

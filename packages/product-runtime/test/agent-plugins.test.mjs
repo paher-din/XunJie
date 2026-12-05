@@ -8,6 +8,8 @@ import { setImmediate } from 'node:timers/promises';
 import test from 'node:test';
 import { createAgentPluginStore, validatePluginPackage, assemblePluginTools } from '../dist/agent-plugins.js';
 import { createPluginObservationQueue } from '../dist/plugin-observations.js';
+import { prepareAutomaticPlugins } from '../dist/automatic-plugins.js';
+import { builtinTaskDesignSkill } from '@xunjie/contracts/agent-skills';
 
 const manifest = {
   schemaVersion: 1, id: 'lesson-observation', version: '1.0.0',
@@ -21,6 +23,116 @@ const bundle = (overrides = {}) => ({ files: [
 ] });
 const teacher = { kind: 'school', environmentId: 'env', spaceId: 'space', principalId: 'teacher' };
 const reference = { pluginId: manifest.id, version: manifest.version };
+
+test('an opted-out builtin Skill requests one-message consent without changing preferences', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'xj-skill-auto-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = createAgentPluginStore(root);
+  await store.setSkillAutomation(teacher, { skillId: builtinTaskDesignSkill, autoUse: false });
+  const input = { identity: teacher, turnId: randomUUID(), originInput: { inputId: randomUUID() }, sessionState: { history: [] } };
+  const assemble = () => prepareAutomaticPlugins([], input, 'teacher-assistant', store);
+  const approve = async optionId => {
+    const { tools } = await assemble();
+    return tools[0].execute({ input: { pluginId: 'teacher-task-design' } }, { assertActive: async () => {}, async ask(question) {
+      assert.equal(question.presentation.sourceInputId, input.originInput.inputId);
+      assert.equal(question.presentation.options[0].label, '仅本次使用');
+      return { kind: 'answered', answer: { kind: 'choice', optionId } };
+    } });
+  };
+  assert.equal((await approve('decline')).outcome, 'error');
+  const result = await approve('allow');
+  assert.equal(JSON.parse(result.summary).once, true);
+  input.sessionState.history.push({ turnId: input.turnId, kind: 'tool-result', toolName: 'activate_plugin',
+    toolOutcome: 'success', text: result.summary });
+  assert.ok((await assemble()).tools.some(item => item.definition.name === 'plugin_skill_read'));
+  assert.equal((await store.skillAutomation(teacher))[builtinTaskDesignSkill], false);
+  input.turnId = randomUUID();
+  assert.ok(!(await assemble()).tools.some(item => item.definition.name === 'plugin_skill_read'));
+});
+
+test('automatic discovery discloses metadata first and activates only read capabilities for the accepted message', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'xj-auto-plugins-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = createAgentPluginStore(root);
+  const input = { identity: teacher, turnId: randomUUID(), originInput: { inputId: randomUUID() }, sessionState: { history: [] } };
+  const scene = 'teacher-assistant';
+  const courseTools = ['read_course_task', 'read_design_material', 'preview_course_release'].map(name => ({ definition: { name } }));
+  const names = assembled => assembled.tools.map(tool => tool.definition.name);
+  const exercise = (assembled, name, input) => assembled.tools.find(tool => tool.definition.name === name)
+    .execute({ input }, { assertActive: async () => {} });
+  const first = await prepareAutomaticPlugins(courseTools, input, scene, store);
+  assert.deepEqual(names(first), ['read_course_task', 'read_design_material', 'preview_course_release', 'activate_plugin']);
+  assert.deepEqual(Object.keys(first.candidates[0]).sort(), ['description', 'name', 'pluginId']);
+  assert.equal(first.candidates[0].pluginId, 'teacher-task-design');
+  assert.deepEqual(first.plugins, []);
+  await assert.rejects(exercise(first, 'activate_plugin', { pluginId: 'unknown' }), { code: 'forbidden' });
+  const activated = await exercise(first, 'activate_plugin', { pluginId: 'teacher-task-design' });
+  assert.equal(JSON.parse(activated.summary).source, 'builtin');
+  input.sessionState.history.push({ turnId: input.turnId, kind: 'tool-result', toolName: 'activate_plugin',
+    toolOutcome: 'success', text: activated.summary });
+  const next = await prepareAutomaticPlugins(courseTools, input, scene, store);
+  assert.deepEqual(names(next), ['read_course_task', 'read_design_material', 'preview_course_release', 'plugin_skill_read']);
+  assert.deepEqual(next.plugins[0].item.manifest.tools, ['read_course_task', 'read_design_material']);
+  const args = { pluginId: 'teacher-task-design', skill: 'project-lesson-design' };
+  assert.equal((await exercise(next, 'plugin_skill_read', args)).data.path, 'SKILL.md');
+  assert.equal((await exercise(next, 'plugin_skill_read', { ...args, path: 'references/alu-task-example.md' })).data.encoding, 'utf8');
+  assert.ok(names(await prepareAutomaticPlugins(courseTools, { ...input, turnId: randomUUID() }, scene, store)).includes('activate_plugin'));
+  assert.ok(names(await prepareAutomaticPlugins(courseTools, { ...input, originInput: { inputId: randomUUID() } }, scene, store)).includes('activate_plugin'));
+  assert.deepEqual(names(await prepareAutomaticPlugins([], input, 'student-assistant', store)), []);
+});
+
+test('installed plugins require separate opt-in and cannot impersonate the trusted package', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'xj-auto-plugins-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = createAgentPluginStore(root);
+  const install = pack => store.install(teacher, pack, store.preview(pack).digest);
+  await install(bundle());
+  await install(bundle({ id: 'teacher-task-design', version: '2.0.0', description: 'Local replacement' }));
+  const collision = { pluginId: 'teacher-task-design', version: '2.0.0' };
+  await store.setAutoUse(teacher, collision, true);
+  const input = { identity: teacher, turnId: randomUUID(), originInput: { inputId: randomUUID() }, sessionState: { history: [] } };
+  const prepare = () => prepareAutomaticPlugins([], input, 'teacher-assistant', store);
+  const execute = (tool, input) => tool.execute({ input }, { assertActive: async () => {} });
+  assert.deepEqual((await prepare()).candidates.map(entry => entry.pluginId), ['teacher-task-design']);
+  assert.notEqual((await prepare()).candidates[0].description, 'Local replacement');
+  await store.setAutoUse(teacher, reference, true);
+  assert.equal((await prepare()).candidates.length, 2);
+  const selected = await execute((await prepare()).tools[0], { pluginId: reference.pluginId });
+  input.sessionState.history.push({ turnId: input.turnId, kind: 'tool-result', toolName: 'activate_plugin',
+    toolOutcome: 'success', text: selected.summary });
+  assert.deepEqual((await prepare()).plugins[0].item.manifest.tools, []);
+  await install(bundle({ version: '2.0.0' }));
+  assert.equal((await prepare()).plugins[0].item.manifest.version, reference.version);
+  const skillReader = (await prepare()).tools[0];
+  await store.setAutoUse(teacher, { ...reference, version: '2.0.0' }, false);
+  await assert.rejects(execute(skillReader, { pluginId: reference.pluginId, skill: 'lesson' }), { code: 'forbidden' });
+  assert.deepEqual((await prepare()).tools, []);
+  assert.equal((await store.pin(teacher, [reference], 'teacher-assistant'))[reference.pluginId].version, '2.0.0');
+  await store.enable(teacher, { ...reference, version: '2.0.0' }, false);
+  assert.deepEqual(await store.pin(teacher, [reference], 'teacher-assistant'), {});
+});
+
+test('a manually attached plugin and the automatically activated task design share one skill reader', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'xj-combined-plugins-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = createAgentPluginStore(root);
+  const pack = bundle({ tools: [], hooks: [] });
+  await store.install(teacher, pack, store.preview(pack).digest);
+  const scene = 'teacher-assistant';
+  const pins = await store.pin(teacher, [reference], scene);
+  const selected = await store.resolve(teacher, [reference], scene, pins);
+  const input = { identity: teacher, turnId: randomUUID(), originInput: { inputId: randomUUID() }, sessionState: { history: [] } };
+  const assemble = () => prepareAutomaticPlugins([], input, scene, store, undefined, undefined, selected);
+  const execute = (assembled, name, args) => assembled.tools.find(tool => tool.definition.name === name)
+    .execute({ input: args }, { assertActive: async () => {} });
+  const activated = await execute(await assemble(), 'activate_plugin', { pluginId: 'teacher-task-design' });
+  input.sessionState.history.push({ turnId: input.turnId, kind: 'tool-result', toolName: 'activate_plugin',
+    toolOutcome: 'success', text: activated.summary });
+  const both = await assemble();
+  assert.equal(both.tools.filter(tool => tool.definition.name === 'plugin_skill_read').length, 1);
+  assert.equal((await execute(both, 'plugin_skill_read', { pluginId: reference.pluginId, skill: 'lesson' })).outcome, 'success');
+  assert.equal((await execute(both, 'plugin_skill_read', { pluginId: 'teacher-task-design', skill: 'project-lesson-design' })).outcome, 'success');
+});
 
 test('the shipped task design plugin declares post-save observation and scopes its write tool', async () => {
   const root = new URL('../../../plugins/teacher-task-design/', import.meta.url);

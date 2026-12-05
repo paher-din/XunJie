@@ -66,7 +66,7 @@ function browserTurn(turn: AgentTurn): AgentTurn {
 function browserTurnReason(reason: string) {
   return ['budget-exhausted', 'budget_exhausted', 'input-budget-exhausted', 'output-budget-exhausted',
     'context-capacity-exceeded', 'context-capacity-preflight', 'deadline-exceeded', 'cancelled',
-    'model-unavailable', 'teacher-model-unavailable'].includes(reason)
+    'model-unavailable', 'teacher-model-unavailable', 'model-segment-prepare-failed', 'image-source-unavailable'].includes(reason)
     ? reason : '';
 }
 
@@ -251,6 +251,11 @@ async function routeSessionMaterials(owner: SessionMaterials, identity: SpaceIde
     if (parts.length === 3 && parts[2] === 'remove' && method === 'POST') return owner.personal.remove(identity, scope, id, personalMaterialRemoveSchema.parse(body));
     if (parts.length === 4 && parts[2] === 'versions' && method === 'GET')
       return owner.personal.versionContent(identity, scope, id, z.coerce.number().int().positive().parse(parts[3]));
+    if (parts.length === 5 && parts[2] === 'versions' && parts[4] === 'original' && method === 'GET' && owner.personal.originalBytes) {
+      const original = await owner.personal.originalBytes(identity, scope, id, z.coerce.number().int().positive().parse(parts[3]));
+      if (original.material.removedAt) throw new StorageError('missing');
+      return { version: original.version, dataBase64: Buffer.from(original.bytes).toString('base64') };
+    }
     if (parts.length === 5 && parts[2] === 'versions' && parts[4] === 'read' && method === 'POST')
       return owner.personal.readRange(identity, scope, id, z.coerce.number().int().positive().parse(parts[3]), personalMaterialReadSchema.parse(body));
   } else {

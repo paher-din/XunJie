@@ -195,6 +195,32 @@ test('messages steer Skill facts, tools and history without rewriting the Turn r
   assert.deepEqual(await scene.authorizeHistory(again, [stale]), []);
 });
 
+test('teacher continue restores the fixed draft, PDF reference and selected Skill', async () => {
+  const skill = { skillId: randomUUID(), version: 1 };
+  const sessionId = randomUUID(), inputId = randomUUID(), turnId = randomUUID();
+  const teacherTarget = { kind: 'draft', draftId: randomUUID(), revision: 2 };
+  const sha256 = 'a'.repeat(64);
+  const pdf = { kind: 'pdf', scope: { kind: 'session', sessionId }, objectId: randomUUID(),
+    requestId: randomUUID(), version: sha256, sha256 };
+  const scene = createTeacherAssistant({ course: {}, documents: attachments => {
+    assert.deepEqual(attachments, [pdf]);
+    return [{ definition: { name: 'read_pdf' } }];
+  }, skills: {
+    owner: { environmentId: randomUUID(), serviceId: randomUUID(), version: 1 },
+    scope: skills => ({ resolveSession: async () => ({ catalog: skills.map(item => ({
+      ...item, name: '项目式备课', description: '', selected: true,
+    })) }) }),
+  } });
+  const input = { sessionId, turnId, resumedInput: { inputId, context: { teacherTarget, materials: [pdf], teacherSkills: [skill] } } };
+  const context = await scene.context(input);
+  assert.deepEqual(context.facts.teacherTarget, teacherTarget);
+  assert.deepEqual(context.facts.teacherSkills.skills, [skill]);
+  assert.ok(context.materials.some(item => item.inputId === inputId && item.source.objectId === pdf.objectId));
+  const tools = (await scene.tools(input)).map(tool => tool.definition.name);
+  assert.ok(tools.includes('read_pdf'));
+  assert.ok(tools.includes('skill_load'));
+});
+
 test('teacher gateway reads and pins the independent selection without touching student selection', async () => {
   const identity = { kind: 'school' }, connectionId = randomUUID(), pinId = randomUUID();
   const choice = { connection: { connectionId } };

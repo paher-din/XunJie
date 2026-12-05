@@ -365,7 +365,11 @@ function SessionTrace({ index, runId, inputId, renderTool }: Pick<SessionProps, 
     ? '本次回答已达到预算上限，原问题和内容已保留。'
     : ['context-capacity-exceeded', 'context-capacity-preflight'].includes(run.reason)
       ? '当前模型容纳不了这次回答所需的上下文。可以缩小引用范围，或换用上下文更大的模型。'
-      : '这次回答未能完成，原问题和内容已保留，可以稍后继续。' : ''
+    : run.reason === 'model-segment-prepare-failed'
+      ? '这次未能准备好模型请求。原问题和附件已保留，可以点击继续。'
+      : run.reason === 'image-source-unavailable'
+        ? '本条消息的图片暂时无法读取，请核对附件后再试。'
+        : '这次回答未能完成，原问题和内容已保留，可以稍后继续。' : ''
   if (waitingForReply) return <div className="turn-status workspace-waiting"><WaitTail /></div>
   if (!thinking.length && !tools.length) return failure ? <p role="status" className="learning-error">{failure}</p> : null
   return <><Suspense fallback={<div role="status">正在读取执行记录…</div>}>

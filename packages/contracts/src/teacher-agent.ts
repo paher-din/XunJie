@@ -41,6 +41,10 @@ export const teacherCourseChatInputContextSchema = teacherChatInputContextSchema
   materials: z.array(teacherAttachmentSchema).max(64).optional(),
   attachmentNames: sessionMessageAttachmentNamesSchema.optional(),
   messageImages: modelMessageImagesSchema.optional(),
+  teacherFields: z.array(z.strictObject({
+    field: z.enum(['title', 'summary', 'requirements', 'checklist']),
+    text: z.string().max(17000),
+  })).max(4).optional(),
 });
 
 export const teacherCourseFileLimit = 50 * 1024 * 1024;
@@ -95,6 +99,16 @@ export const teacherDraftSchema = teacherDraftReferenceSchema.extend({
   taskId: z.uuid().optional(), baseReleaseId: z.uuid().optional(),
 });
 export type TeacherDraftFields = z.infer<typeof teacherDraftFieldsSchema>;
+export const teacherDesignPrefillSchema = z.strictObject({
+  status: z.literal('prefilled'), prefillId: z.uuid(), courseId: z.uuid(),
+  target: teacherTargetSchema.optional(), before: teacherDraftFieldsSchema, fields: teacherDraftFieldsSchema,
+  conflicts: z.array(z.string()).max(12).optional(),
+  attachments: z.array(z.strictObject({ name: z.string().min(1).max(240), reference: teacherAttachmentSchema })).max(20).optional(),
+});
+export type TeacherDesignPrefill = z.infer<typeof teacherDesignPrefillSchema>;
+export const teacherSessionMaterialImportSchema = teacherDraftReferenceSchema.extend({
+  action: z.literal('importSessionMaterial'), requestId: z.uuid(), attachment: teacherAttachmentSchema,
+});
 
 const materialSignatureShape = (item: TeacherDraftFields['publicMaterials'][number], text: (value: string) => string) => {
   if ('text' in item) return { kind: 'text', title: text(item.title), text: item.text,

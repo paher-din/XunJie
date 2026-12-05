@@ -18,3 +18,19 @@ it('migrates only into an empty composer and clears only the acknowledged source
   await clearStoredComposerDraft(scope, undefined, value.text, value.teacherTarget.releaseId)
   expect((await sessionDraftStore.read(source))?.value.text).toBe('')
 })
+
+it('keeps unacknowledged plugin references and new text when a previous request is delivered', async () => {
+  const scope = crypto.randomUUID(), sessionId = crypto.randomUUID()
+  const sent = { pluginId: 'lesson', version: '1.0.0' }
+  const added = { pluginId: 'other-lesson', version: '1.0.0' }
+  const draft = { text: '新输入', editing: true, expectedVersion: 1, pluginRefs: [sent, added] }
+  const source = sessionDraftKey(scope, undefined, 'composer')
+  const destination = sessionDraftKey(scope, sessionId, 'composer')
+  await sessionDraftStore.change(source, () => ({ key: source, scope, value: draft }))
+  expect(await migrateComposerDraft(scope, sessionId, draft)).toBe(true)
+  expect(await migrateComposerDraft(scope, sessionId, { ...draft, pluginRefs: [sent] })).toBe(false)
+  await clearStoredComposerDraft(scope, sessionId, '已发送的文字', undefined, [sent])
+  expect((await sessionDraftStore.read(destination))?.value).toEqual({ ...draft, pluginRefs: [added] })
+  await clearStoredComposerDraft(scope, sessionId, draft.text)
+  expect((await sessionDraftStore.read(destination))?.value).toMatchObject({ text: '', pluginRefs: [added] })
+})

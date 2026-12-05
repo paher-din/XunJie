@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Section, SettingsActionMenu, SettingsStatus, SkillDocumentDialog, SkillListItem } from '@xunjie/ui/settings'
+import { Row, Section, SettingsActionMenu, SettingsStatus, SkillDocumentDialog, SkillListItem, Toggle } from '@xunjie/ui/settings'
 import { EmptyState } from '@xunjie/ui/empty'
 import { Icon } from '@xunjie/ui/icons'
 import type { PluginCatalogEntry, PluginPackage } from '@xunjie/contracts/agent-plugins'
@@ -91,7 +91,12 @@ export function PersonalPluginSettings({ active, readOnly, ...scope }: PluginSco
             setOpened({ key: catalog.key, entry })
           }} onCheckedChange={next => void run(manifest.id, async () => {
             await pluginRequest(scope, 'plugins/enable', { pluginId: manifest.id, version: manifest.version, enabled: next })
-          })} />
+          })} extraSettings={<Row label="允许 Agent 自动使用">
+            <Toggle label={`允许 Agent 自动使用 ${manifest.name}`} checked={!!entry.autoUse}
+              disabled={disabled || !enabled} onChange={autoUse => void run(manifest.id, async () => {
+                await pluginRequest(scope, 'plugins/auto-use', { pluginId: manifest.id, version: manifest.version, autoUse })
+              })} />
+          </Row>} />
       })}</div>}
       <SkillDocumentDialog itemLabel="插件" open={!!detail} name={detail?.manifest.name ?? ''}
         content={detail ? pluginDetails(detail) : null} loading={false}

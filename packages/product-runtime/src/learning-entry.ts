@@ -1,4 +1,6 @@
-import { courseReviewSummarySchema, teacherDesignCommandSchema, teacherDesignProposalSchema, type TeacherAttachment } from '@xunjie/contracts/teacher-agent';
+import { courseReviewSummarySchema, teacherDesignCommandSchema, teacherDesignPrefillSchema, teacherDesignProposalSchema, teacherDraftFileSchema,
+  teacherDraftSchema, teacherSessionMaterialImportSchema, type TeacherAttachment } from '@xunjie/contracts/teacher-agent';
+import { teacherMaterialChunkBytes } from '@xunjie/contracts/teacher-library';
 import { teacherReviewListSchema } from '@xunjie/contracts/school-deliveries';
 import { courseCatalogSchema } from '@xunjie/contracts/courses';
 import { createSkillDescriptionTranslator } from '@xunjie/model-gateway/skill-description';
@@ -898,6 +900,36 @@ export async function createProductLearningApplication(context: {
         : await courses.listTeacherCourses(identity));
     }
     async function teacherDesign(identity: SpaceIdentity, courseId: string, value: unknown) {
+      if ((value as { action?: unknown } | null)?.action === 'importSessionMaterial') {
+        const input = teacherSessionMaterialImportSchema.parse(value);
+        if (!directory || !sessionMaterials?.personal.originalBytes) throw new StorageError('unavailable');
+        const session = await directory.read(identity, input.attachment.scope.sessionId);
+        if (session.scenario !== 'teacher-assistant' || session.courseId !== courseId) throw new StorageError('forbidden');
+        await verifyTeacherAttachment(session, input.attachment);
+        const draft = teacherDraftSchema.parse(await teacherDesign(identity, courseId, { action: 'read', draftId: input.draftId }));
+        if (draft.revision !== input.revision) throw new StorageError('conflict');
+        const source = input.attachment;
+        const file = source.kind === 'pdf'
+          ? await sessionMaterials.pdf.original(identity, source.scope, source.objectId).then(({ document, bytes }) =>
+            ({ title: document.name, mediaType: 'application/pdf', sha256: document.sha256, bytes }))
+          : await sessionMaterials.personal.originalBytes(identity, source.scope, source.objectId, Number(source.version))
+            .then(({ version, bytes }) => ({ title: version.name, mediaType: version.mediaType, sha256: version.sha256, bytes }));
+        if (file.sha256 !== source.sha256) throw new StorageError('conflict');
+        const uploadId = operationId('teacher-chat-material:' + canonicalDigest([input.draftId, source]));
+        const resultSchema = z.object({ offset: z.number().int(), material: teacherDraftFileSchema.optional() });
+        for (let offset = 0; offset < file.bytes.length; offset += teacherMaterialChunkBytes) {
+          const end = Math.min(offset + teacherMaterialChunkBytes, file.bytes.length);
+          const complete = end === file.bytes.length;
+          const reply = resultSchema.parse(await teacherDesign(identity, courseId, {
+            action: 'uploadChunk', requestId: operationId('teacher-chat-material-part:' + uploadId + ':' + offset),
+            uploadId, draftId: input.draftId, title: file.title, mediaType: file.mediaType, offset, complete,
+            contentBase64: Buffer.from(file.bytes.subarray(offset, end)).toString('base64'),
+          }));
+          if (reply.offset !== end) throw new StorageError('conflict');
+          if (complete && reply.material?.sha256 === file.sha256) return reply.material;
+        }
+        throw new StorageError('corrupt');
+      }
       return teacherWorkspace ? teacherWorkspace.execute(identity, courseId, value) : delegateTeacherDesign(identity, courseId, value);
     }
     async function teacherLibrary(identity: SpaceIdentity, courseId: string, value: unknown) {
@@ -1216,10 +1248,25 @@ export async function createProductLearningApplication(context: {
             createDocumentTools({ materials: sessionMaterials, models: gateway, attachments,
             scope: { kind: 'session', sessionId: session.sessionId },
             source: { sourceId: 'local-personal', owner: { ...data!.storage.owner, version: 1 } } });
-          return createTeacherAssistant({ course, documents, canSaveAttachmentEvidence: !isBoundTeacher(session.identity),
+          return createTeacherAssistant({ course, courseId: session.courseId, documents, canSaveAttachmentEvidence: !isBoundTeacher(session.identity),
             design: command => teacherDesign(session.identity, session.courseId!, command),
             library: command => teacherLibrary(session.identity, session.courseId!, command),
+            async readPrefill(id) {
+              await directory.read(session.identity, session.sessionId);
+              const { rows: [row] } = await agent.storage.read(`SELECT c.result->'data' AS data FROM agent_tool_calls c
+                JOIN agent_steps s ON s.step_id=c.step_id JOIN agent_turns t ON t.turn_id=s.turn_id
+                WHERE t.session_id=$1 AND c.tool_call_id=$2 AND c.name='prefill_task_design' AND c.state='closed'`,
+              [session.sessionId, id]);
+              const result = teacherDesignPrefillSchema.safeParse(row?.data).data;
+              return result?.courseId === session.courseId ? result : undefined;
+            },
             ...(sessionSkills ? { skills: { owner: { ...data!.storage.owner, version: 1 },
+              async automatic(identity) {
+                const preferences = await plugins.skillAutomation(identity);
+                if (!Object.keys(preferences).some(key => key !== 'builtin-task-design' && preferences[key])) return [];
+                return (await sessionSkills.list(identity)).skills.filter(item =>
+                  item.origin === 'personal' && !item.disabled && preferences[item.skillId]);
+              },
               scope: selections => ({
                 resolveSession: (identity, sessionId, names) => sessionSkills.resolveSession(identity, sessionId, names, selections),
                 loadSession: (identity, sessionId, value, guard) =>

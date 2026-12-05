@@ -31,6 +31,7 @@ export const pluginPackageSchema = z.strictObject({
 }).refine(value => value.files.reduce((total, file) => total + file.text.length, 0) <= pluginPackageLimit);
 export const pluginCatalogEntrySchema = z.strictObject({
   manifest: pluginManifestSchema, digest: z.string().regex(/^[0-9a-f]{64}$/), enabled: z.boolean(),
+  autoUse: z.boolean().optional(),
 });
 export const pluginCatalogSchema = z.array(pluginCatalogEntrySchema);
 export type PluginReference = z.infer<typeof pluginReferenceSchema>;

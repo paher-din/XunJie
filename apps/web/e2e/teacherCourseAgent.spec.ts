@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { strToU8, zipSync } from 'fflate'
 import { openProductRuntime, resolveCredential } from '@xunjie/product-runtime'
 import { evidenceDirectory, evidencePath } from './evidence'
 
@@ -16,10 +17,14 @@ const id = randomUUID
 const firstCourse = id(), secondCourse = id(), forbiddenCourse = id()
 const taskId = id(), releaseId = id(), materialId = id()
 const providerCalls: string[][] = []
+const discoveryRequests: { tools: string[]; messages: string }[] = []
 const toolInvocations = new Set<string>()
 let taskDesignContinuation: 'create' | 'update' | undefined
 let taskDesignTarget: { draftId: string; revision: number } | undefined
 let readingTools = false
+let discoveryInProgress = false
+let prefillInProgress = false
+let prefillAttachmentId: string | undefined
 const roots: { root: string; runtime: ReturnType<typeof openProductRuntime> }[] = []
 let provider: Server, device: string, school: string
 let teacherHeaders: Record<string, string>, modelConfig: Record<string, unknown>, schoolAdmin: Record<string, string>
@@ -53,10 +58,24 @@ async function startRuntime(profile: 'local' | 'school') {
     throw error
   }
   roots.push({ root, runtime })
-  return { root, endpoint: (await runtime.start()).endpoint! }
+  try {
+    return { root, endpoint: (await runtime.start()).endpoint! }
+  } catch (error) {
+    const dir = evidenceDirectory()
+    if (dir) {
+      const log = await readFile(join(root, 'logs/runtime.log'))
+        .catch(() => undefined)
+      if (log) {
+        await mkdir(dir, { recursive: true })
+        await writeFile(evidencePath(`teacher-course-${profile}-startup.log`), log)
+      }
+    }
+    throw error
+  }
 }
 
 test.beforeAll(async () => {
+  test.setTimeout(150_000)
   // Replace only the external provider. The product runtime, persistence, conversation projection and tools are real.
   provider = createServer(async (request, response) => {
     const chunks: Buffer[] = []
@@ -77,7 +96,37 @@ test.beforeAll(async () => {
       send({}, 'tool_calls')
     }
     response.writeHead(200, { 'content-type': 'text/event-stream' })
-    if (turnText.includes('验收任务设计插件') || taskDesignContinuation) {
+    if (turnText.includes('验收自动预填') || prefillInProgress) {
+      const next: [string, object, string][] = [
+        ['activate_plugin', { pluginId: 'teacher-task-design' }, 'prefill-activate'],
+        ['plugin_skill_read', { pluginId: 'teacher-task-design', skill: 'project-lesson-design' }, 'prefill-skill'],
+        ['prefill_task_design', { mode: 'create', changes: {
+          title: '验收任务：先预测再验证', summary: '观察四位加法的进位。', requirements: '交预测与观察记录。',
+          ...(prefillAttachmentId ? { addAttachmentIds: [prefillAttachmentId] } : {}),
+        } }, 'prefill-task'],
+      ]
+      const ready = next.find(([name, , key]) => tools.includes(name) && !toolInvocations.has(key))
+      prefillInProgress = !!ready
+      if (ready) { toolInvocations.add(ready[2]); callTool(...ready) }
+      else { send({ role: 'assistant', content: '任务已填写，尚未保存。' }); send({}, 'stop') }
+    } else if (turnText.includes('验收自动插件披露') || discoveryInProgress) {
+      discoveryRequests.push({ tools, messages: allText })
+      const next: [string, object, string][] = [
+        ['activate_plugin', { pluginId: 'teacher-task-design' }, 'automatic-activate'],
+        ['plugin_skill_read', { pluginId: 'teacher-task-design', skill: 'project-lesson-design' }, 'automatic-skill'],
+        ['plugin_skill_read', { pluginId: 'teacher-task-design', skill: 'project-lesson-design',
+          path: 'references/alu-task-example.md' }, 'automatic-reference'],
+      ]
+      const ready = next.find(([name, , key]) => tools.includes(name) && !toolInvocations.has(key))
+      discoveryInProgress = !!ready
+      if (ready) {
+        toolInvocations.add(ready[2])
+        callTool(...ready)
+      } else {
+        send({ role: 'assistant', content: '自动发现验收结束。' })
+        send({}, 'stop')
+      }
+    } else if (turnText.includes('验收任务设计插件') || taskDesignContinuation) {
       const update = taskDesignContinuation === 'update' || turnText.includes('更新')
       const suffix = update ? 'update' : 'create'
       const next: [string, object, string][] = [
@@ -203,6 +252,109 @@ test.beforeAll(async () => {
   skill = { skillId: imported.skillId, version: imported.version }
 })
 
+async function useFixtureTeacherModel(page: Page) {
+  if ((await api(device, 'models/teacher-selection', undefined, teacherHeaders)).body.selected) return
+  await page.getByRole('button', { name: '切换模型', exact: true }).click()
+  await page.getByRole('menuitemradio', { name: /teacher-local-model/ }).click({ timeout: 20_000 })
+}
+
+test('内置插件在模型首步仅披露摘要并按需装配只读能力', async ({ page }) => {
+  await page.goto(device)
+  await page.getByRole('button', { name: '工作台', exact: true }).click()
+  await page.getByRole('button', { name: /数字逻辑/ }).click()
+  await useFixtureTeacherModel(page)
+  await send(page, '验收自动插件披露，请参考项目式备课方法给建议')
+  await expect(page.getByText('自动发现验收结束。', { exact: true })).toBeVisible({ timeout: 30_000 })
+  expect(discoveryRequests.map(item => item.tools.includes('plugin_skill_read'))).toEqual([false, true, true, true])
+  expect(discoveryRequests[0]?.tools).toContain('activate_plugin')
+  expect(discoveryRequests[0]?.messages).toContain('teacher-task-design')
+  expect(discoveryRequests[0]?.messages).not.toContain('alu-task-example.md')
+  expect(discoveryRequests.every(({ tools }) => !tools.includes('save_task_design'))).toBe(true)
+  expect(discoveryRequests.at(-1)?.messages).toContain('alu-task-example.md')
+  await send(page, '插件单轮验证')
+  await expect(page.getByText('本轮没有装配插件技能。', { exact: true })).toBeVisible()
+})
+
+test('自动预填留在原对话，打开表单后由教师保存正式草稿', async ({ page }) => {
+  const command = { courseId: firstCourse, command: { action: 'list' } }
+  const before = (await api(device, 'teacher-task-design', command, teacherHeaders)).body
+  await page.goto(device)
+  await page.getByRole('button', { name: '工作台', exact: true }).click()
+  await page.getByRole('button', { name: /数字逻辑/ }).click()
+  await useFixtureTeacherModel(page)
+  await send(page, '先验证本课的普通对话')
+  await expect(page.getByText('确认代号琥珀。', { exact: true })).toBeVisible({ timeout: 30_000 })
+  const main = 'http://schemas.openxmlformats.org/presentationml/2006/main'
+  const relations = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  const drawing = 'http://schemas.openxmlformats.org/drawingml/2006/main'
+  const pptx = zipSync({
+    'ppt/presentation.xml': strToU8(`<p:presentation xmlns:p="${main}" xmlns:r="${relations}"><p:sldIdLst><p:sldId r:id="r1"/></p:sldIdLst></p:presentation>`),
+    'ppt/_rels/presentation.xml.rels': strToU8(`<Relationships><Relationship Id="r1" Type="${relations}/slide" Target="slides/slide1.xml"/></Relationships>`),
+    'ppt/slides/slide1.xml': strToU8(`<p:sld xmlns:p="${main}" xmlns:a="${drawing}"><a:p><a:r><a:t>先预测再验证</a:t></a:r></a:p></p:sld>`),
+  })
+  const materialsRoute = /\/agent-sessions\/[^/]+\/materials$/
+  let originalRequestId: string | undefined
+  await page.route(materialsRoute, async route => {
+    const request = route.request()
+    if (request.method() !== 'POST' || request.postDataJSON().name !== '课堂讲义.pptx') return route.continue()
+    if (originalRequestId) {
+      expect(request.postDataJSON().requestId).toBe(originalRequestId)
+      return route.continue()
+    }
+    originalRequestId = request.postDataJSON().requestId
+    await route.fulfill({ status: 503, json: { error: 'unavailable' } })
+  })
+  const picker = page.locator('.product-agent input[type=file]')
+  const attach = (name: string) => picker.setInputFiles({
+    name, mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', buffer: Buffer.from(pptx),
+  })
+  await composer(page).fill('带两份附件的输入')
+  await attach('课堂讲义.pptx')
+  const retry = page.getByRole('button', { name: '重试上传 课堂讲义.pptx', exact: true })
+  const failed = page.getByRole('progressbar', { name: '课堂讲义.pptx 上传失败' })
+  await expect(failed).toBeVisible()
+  await expect(page.getByRole('button', { name: '发送消息', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '添加', exact: true })).toBeEnabled()
+  await page.reload()
+  await expect(retry).toBeEnabled()
+  await attach('补充课件.pptx')
+  const remove = page.getByRole('button', { name: '移除附件 补充课件.pptx' })
+  await expect(remove).toBeEnabled()
+  await remove.click()
+  await expect(failed).toBeVisible()
+  const uploaded = page.waitForResponse(response => materialsRoute.test(response.url()) &&
+    response.request().method() === 'POST', { timeout: 25_000 })
+  await retry.click()
+  const uploadResponse = await uploaded
+  const fixed = await uploadResponse.json()
+  expect(uploadResponse.ok(), String(fixed.error ?? '')).toBe(true)
+  await expect(failed).toHaveCount(0)
+  prefillAttachmentId = fixed.materialId
+  const material = await api(device, `agent-sessions/${fixed.scope.sessionId}/materials/${fixed.materialId}/versions/1/read`,
+    { page: 1, start: 0, length: 100 }, { ...teacherHeaders, 'x-xj-agent-contract': '3' })
+  expect(material.body).toMatchObject({ text: '先预测再验证\n', page: 1 })
+  if (evidenceDirectory()) await page.screenshot({ path: evidencePath('teacher-prefill-before.png') })
+  await send(page, '验收自动预填，帮我新建一个先预测再验证的任务，把这份课件加入学生可见资料')
+  const open = page.getByRole('button', { name: '打开任务设计', exact: true })
+  await expect(open).toBeVisible({ timeout: 30_000 })
+  await expect(composer(page)).toBeVisible()
+  if (evidenceDirectory()) await page.screenshot({ path: evidencePath('teacher-prefill-result.png') })
+  expect((await api(device, 'teacher-task-design', command, teacherHeaders)).body).toEqual(before)
+  await open.click()
+  await expect(page.getByRole('region', { name: '任务标题的 Agent 建议' })).toContainText('验收任务：先预测再验证')
+  await expect(page.getByRole('list', { name: '待保存的会话附件' })).toContainText('课堂讲义.pptx')
+  if (evidenceDirectory()) await page.screenshot({ path: evidencePath('teacher-prefill-form.png') })
+  await page.getByRole('button', { name: '全部接受', exact: true }).click()
+  await page.reload()
+  await expect(page.getByRole('region', { name: '任务标题的 Agent 建议' })).toContainText('已接受')
+  await page.getByRole('button', { name: '保存草稿', exact: true }).click()
+  await expect(page.getByText('草稿已保存', { exact: true })).toBeVisible()
+  expect((await api(device, 'teacher-task-design', command, teacherHeaders)).body).toEqual(expect.arrayContaining([
+    expect.objectContaining({ fields: expect.objectContaining({ title: '验收任务：先预测再验证',
+      publicMaterials: expect.arrayContaining([expect.objectContaining({ title: '课堂讲义.pptx', sha256: fixed.versions[0].sha256 })]) }) }),
+  ]))
+})
+
 test('任务设计插件创建和更新正式草稿，并在原窗口确认发布', async ({ page }) => {
   await page.goto(device)
   await page.getByRole('button', { name: '设置与帮助', exact: true }).click()
@@ -211,10 +363,15 @@ test('任务设计插件创建和更新正式草稿，并在原窗口确认发�
   await settings.getByLabel('选择插件目录').setInputFiles(resolve('../../plugins/teacher-task-design'))
   await page.getByRole('dialog', { name: '任务设计' }).getByRole('button', { name: '确认安装' }).click()
   await expect(settings.getByRole('switch', { name: '启用 任务设计' })).toBeChecked()
+  const automatic = settings.getByRole('switch', { name: '允许 Agent 自动使用 任务设计' })
+  await expect(automatic).not.toBeChecked()
+  await automatic.click()
+  await expect(automatic).toBeChecked()
+  await automatic.click()
+  await expect(automatic).not.toBeChecked()
   await page.getByRole('button', { name: '工作台', exact: true }).click()
   await page.getByRole('button', { name: /数字逻辑/ }).click()
-  await page.getByRole('button', { name: '切换模型', exact: true }).click()
-  await page.getByRole('menuitemradio', { name: /teacher-local-model/ }).click()
+  await useFixtureTeacherModel(page)
   await send(page, '验收任务设计插件，先确认普通聊天')
   await expect(page.getByText('本条未装配任务写入工具。', { exact: true })).toBeVisible()
   const addPlugin = async () => {
@@ -226,7 +383,7 @@ test('任务设计插件创建和更新正式草稿，并在原窗口确认发�
   await expect(page.locator('.prompt-inline-token[data-kind="plugin"]')).toContainText('任务设计')
   await send(page)
   await page.getByRole('button', { name: '打开任务草稿', exact: true }).click({ timeout: 30_000 })
-  await expect(page.getByLabel('任务标题', { exact: false })).toHaveValue('插件验收：进位观察')
+  await expect(page.getByRole('textbox', { name: /任务标题/ })).toHaveValue('插件验收：进位观察')
   const drafts = (await api(device, 'teacher-task-design', { courseId: firstCourse, command: { action: 'list' } }, teacherHeaders)).body
   const saved = drafts.find((item: { fields: { title: string } }) => item.fields.title === '插件验收：进位观察')
   expect(saved.fields.checklist[0].text).toBe('先预测再验证')
@@ -234,15 +391,21 @@ test('任务设计插件创建和更新正式草稿，并在原窗口确认发�
   const { body: oldPreview } = await api(device, 'teacher-task-design', { courseId: firstCourse,
     command: { action: 'preview', ...taskDesignTarget, scope: 'course', requestId: id() } }, teacherHeaders)
   await page.getByRole('button', { name: '和 Agent 讨论', exact: true }).click()
-  await expect(page.getByText(/本条消息参考任务草稿/)).toBeVisible()
+  await expect(page.getByText(/当前任务「插件验收/)).toBeVisible()
+  await expect(page.getByRole('tab', { name: '任务设计', exact: true })).toHaveAttribute('aria-selected', 'true')
+  if (evidenceDirectory()) await page.screenshot({ path: evidencePath('teacher-assistant-rail.png') })
+  await composer(page).fill('同一任务的待发输入')
+  await page.getByRole('button', { name: '在工作区展开', exact: true }).click()
+  await expect(composer(page)).toHaveValue('同一任务的待发输入')
+  await composer(page).fill('')
   await expect(page.locator('.prompt-inline-token[data-kind="plugin"]')).toHaveCount(0)
   await addPlugin()
-  await composer(page).pressSequentially('验收任务设计插件，更新任务并预览')
+  await composer(page).pressSequentially('验收任务设计插件，更新任务并保存，然后预览')
   await expect(page.locator('.prompt-inline-token[data-kind="plugin"]')).toContainText('任务设计')
   await send(page)
   await expect(page.getByRole('button', { name: '打开发布窗口', exact: true })).toBeVisible({ timeout: 30_000 })
   await page.getByRole('tab', { name: '任务设计', exact: true }).click()
-  await expect(page.getByLabel('任务内容', { exact: false })).toHaveValue('由 Agent 保存的新版任务内容。')
+  await expect(page.getByRole('textbox', { name: /任务内容/ })).toHaveValue('由 Agent 保存的新版任务内容。')
   await page.getByRole('tab', { name: '数字逻辑 · 教师 Agent' }).click()
   await page.getByRole('button', { name: '打开发布窗口', exact: true }).click({ timeout: 30_000 })
   const publication = page.getByRole('dialog', { name: '发布任务', exact: true })
@@ -254,6 +417,13 @@ test('任务设计插件创建和更新正式草稿，并在原窗口确认发�
   await expect.poll(async () => (await readFile(join(roots[1]!.root, 'logs/runtime.log'), 'utf8')).split('\n')
     .filter(line => line.includes('"pluginId":"teacher-task-design"') && line.includes('"event":"PostToolUse"')
       && line.includes('"tool":"save_task_design"') && line.includes('"status":"success"')).length).toBe(2)
+})
+
+test.afterEach(async ({}, info) => {
+  if (info.status === info.expectedStatus || !roots[1]) return
+  const log = await readFile(join(roots[1].root, 'logs/runtime.log'), 'utf8').catch(() => '')
+  const diagnosis = log.split('\n').filter(line => line.includes('agent-model-segment-prepare-failed')).slice(-5)
+  if (diagnosis.length) console.warn(diagnosis.join('\n'))
 })
 
 test.afterAll(async () => {
@@ -675,7 +845,7 @@ test('教师通过独立插件栏选用一次，并在消息中保留版本', as
   await page.getByRole('button', { name: '设置与帮助', exact: true }).click()
   await page.getByRole('button', { name: 'Agent 个性化', exact: true }).click()
   const settings = page.locator('.st-section').filter({ has: page.getByRole('heading', { name: '插件', exact: true }) })
-  await expect(settings.getByText('还没有插件', { exact: true })).toBeVisible()
+  await expect(settings.getByRole('switch', { name: `启用 ${manifest.name}`, exact: true })).toHaveCount(0)
   if (evidenceDirectory()) await settings.screenshot({ path: evidencePath('plugin-settings-before-install.png') })
   await settings.getByLabel('选择插件目录').setInputFiles(directory)
   const preview = page.getByRole('dialog', { name: manifest.name })
@@ -703,8 +873,20 @@ test('教师通过独立插件栏选用一次，并在消息中保留版本', as
   if (evidenceDirectory()) await page.screenshot({ path: evidencePath('plugin-picker.png') })
   await menu.getByRole('option', { name: manifest.name }).click()
   await composer(page).pressSequentially('插件单轮验证')
-  await composer(page).press('Enter')
-  await expect(page.getByText('本轮已装配插件技能。', { exact: true })).toBeVisible()
+  await page.locator('.product-agent input[type=file]').setInputFiles({
+    name: '插件草稿联调.txt', mimeType: 'text/plain', buffer: Buffer.from('练习资料'),
+  })
+  await expect(page.locator('.prompt-inline-token[data-kind="plugin"]')).toContainText(manifest.name)
+  await expect(page.getByRole('button', { name: '发送消息', exact: true })).toBeEnabled()
+  await page.reload()
+  await expect(page.locator('.prompt-inline-token[data-kind="plugin"]')).toContainText(manifest.name)
+  const submitted = page.waitForRequest(request => /\/agent-sessions\/[^/]+\/inputs$/.test(request.url()) && request.method() === 'POST')
+  await send(page)
+  expect((await submitted).postDataJSON()).toMatchObject({
+    text: '插件单轮验证', context: { pluginRefs: [{ pluginId: manifest.id, version: '1.0.0' }] },
+  })
+  await expect(page.getByText('本轮已装配插件技能。', { exact: true })).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator('.prompt-inline-token[data-kind="plugin"]')).toHaveCount(0)
   await expect(page.getByLabel('本条消息引用的插件')).toContainText('alu-round · 1.0.0')
   if (evidenceDirectory()) await page.screenshot({ path: evidencePath('plugin-message.png') })
   const updated = { files: [

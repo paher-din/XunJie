@@ -11,6 +11,7 @@ import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import type { AgentTool, ScenarioInput } from '@xunjie/agent-runtime';
 import { parseTeachingSkillPackage } from '@xunjie/learning-space/skill-packages';
 import { createPluginObservationQueue } from './plugin-observations.js';
+import { builtinTaskDesignSkill, skillAutoUseSchema, skillAutoUseKeySchema } from '@xunjie/contracts/agent-skills';
 
 // Business keys are resolved only from tools granted by the concrete scene.
 const pluginInfoTool = 'read_plugin_info';
@@ -20,8 +21,10 @@ const contributionKeys = new Set([
 ]);
 const installedSchema = z.object({
   manifest: pluginManifestSchema, digest: z.string(), enabled: z.boolean(), package: pluginPackageSchema,
+  autoUse: z.boolean().optional(),
 });
 type Installed = z.infer<typeof installedSchema>;
+export type InstalledPlugin = Installed;
 const digestSchema = z.string().regex(/^[0-9a-f]{64}$/);
 const pinnedPluginsSchema = z.record(z.string(), z.union([digestSchema,
   z.strictObject({ digest: digestSchema, version: pluginVersionSchema })]));
@@ -65,8 +68,8 @@ export function validatePluginPackage(value: unknown): Omit<Installed, 'enabled'
   return { manifest, digest: canonicalDigest(files), package: { files } };
 }
 
-function catalogEntry({ manifest, digest, enabled }: Installed): PluginCatalogEntry {
-  return { manifest, digest, enabled };
+function catalogEntry({ manifest, digest, enabled, autoUse }: Installed): PluginCatalogEntry {
+  return { manifest, digest, enabled, ...(autoUse !== undefined ? { autoUse } : {}) };
 }
 
 export function createAgentPluginStore(root: string) {
@@ -95,6 +98,30 @@ export function createAgentPluginStore(root: string) {
     finally { if (pending.get(path) === next) pending.delete(path); }
   }
   return {
+    async skillAutomation(identity: SpaceIdentity): Promise<Record<string, boolean>> {
+      const folder = join(scope(identity), 'skill-automation');
+      const names = await readdir(folder).catch(error => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+        throw error;
+      });
+      const pairs = await Promise.all(names.flatMap(name => {
+        const key = skillAutoUseKeySchema.safeParse(name).data;
+        if (!key) return [];
+        return [readFile(join(folder, key), 'utf8').then(value => [key, value === 'true'] as const)];
+      }));
+      return { [builtinTaskDesignSkill]: true, ...Object.fromEntries(pairs) };
+    },
+    async setSkillAutomation(identity: SpaceIdentity, value: unknown) {
+      const { skillId, autoUse } = skillAutoUseSchema.parse(value);
+      const folder = join(scope(identity), 'skill-automation');
+      await mkdir(folder, { recursive: true, mode: 0o700 });
+      const temp = join(folder, randomUUID() + '.tmp');
+      try {
+        await writeFile(temp, String(autoUse), { flag: 'wx', mode: 0o600 });
+        await rename(temp, join(folder, skillId));
+      } finally { await rm(temp, { force: true }).catch(() => {}); }
+      return { skillId, autoUse };
+    },
     preview(value: PluginPackage) { return catalogEntry({ ...validatePluginPackage(value), enabled: true }); },
     async list(identity: SpaceIdentity) {
       const entries = await readdir(scope(identity)).catch(error => {
@@ -124,7 +151,7 @@ export function createAgentPluginStore(root: string) {
             await rename(temporary, versionPath);
           } finally { await rm(temporary, { force: true }).catch(() => {}); }
         }
-        return { ...item, enabled: true };
+        return { ...item, enabled: previous?.enabled ?? true, autoUse: previous?.autoUse ?? false };
       });
     },
     async enable(identity: SpaceIdentity, reference: PluginReference, enabled: boolean) {
@@ -132,6 +159,20 @@ export function createAgentPluginStore(root: string) {
         if (!previous || previous.manifest.version !== reference.version) throw new StorageError('missing');
         return { ...previous, enabled };
       });
+    },
+    async setAutoUse(identity: SpaceIdentity, reference: PluginReference, autoUse: boolean) {
+      return update(file(identity, reference.pluginId), previous => {
+        if (!previous || previous.manifest.version !== reference.version) throw new StorageError('missing');
+        return { ...previous, autoUse };
+      });
+    },
+    async automatic(identity: SpaceIdentity, ref: PluginReference, scenario: string, digest: string, allowPinned: boolean) {
+      const current = await read(file(identity, ref.pluginId));
+      if (!current?.enabled || !current.autoUse || !current.manifest.scenarios.some(name => name === scenario)) return;
+      const item = current.manifest.version === ref.version ? current
+        : allowPinned ? await read(join(scope(identity), `${ref.pluginId}@${ref.version}.json`)) : undefined;
+      return item?.digest === digest && item.manifest.id === ref.pluginId && item.manifest.version === ref.version &&
+        item.manifest.scenarios.some(name => name === scenario) ? item : undefined;
     },
     async pin(identity: SpaceIdentity, refs: unknown, scenario: string) {
       const parsed = pluginReferencesSchema.parse(refs ?? []);
@@ -209,7 +250,7 @@ function hasReadTaskDesignSkill(input: ScenarioInput, item: Installed) {
 }
 
 export async function assemblePluginTools(sceneTools: readonly AgentTool[], plugins: TurnPlugins, input: ScenarioInput,
-  store: AgentPluginStore, candidates?: (keys: ReadonlySet<string>) => Promise<readonly AgentTool[]>) {
+  store: Pick<AgentPluginStore, 'canRead'>, candidates?: (keys: ReadonlySet<string>) => Promise<readonly AgentTool[]>) {
   const requestedKeys = new Set(plugins.flatMap(({ item }) => item?.manifest.tools ?? []));
   const available = new Map(sceneTools.map(tool => [tool.definition.name, tool]));
   const resolve = new Map(available);
@@ -232,9 +273,10 @@ export async function assemblePluginTools(sceneTools: readonly AgentTool[], plug
       await context.assertActive();
       const granted = await Promise.all(owners.map(item => store.canRead(input.identity, item)));
       if (!granted.some(Boolean)) throw new StorageError('forbidden');
-      if (key === 'save_task_design' && !owners.some((item, index) => granted[index] && hasReadTaskDesignSkill(input, item))) {
+      if ((key === 'save_task_design' || key === 'prefill_task_design') &&
+        !owners.some((item, index) => granted[index] && hasReadTaskDesignSkill(input, item))) {
         const data = { reason: 'skill-required' };
-        return { kind: 'completed', outcome: 'error', summary: '先用 plugin_skill_read 读完本条消息选用的项目式备课 Skill，再保存草稿。', data };
+        return { kind: 'completed', outcome: 'error', summary: '先用 plugin_skill_read 读完本条消息选用的项目式备课 Skill，再继续任务设计。', data };
       }
       return tool.execute(call, context);
     } });

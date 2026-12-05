@@ -60,6 +60,8 @@ export interface PersonalMaterialPort {
   remove(identity: SpaceIdentity, scope: MaterialScopeInput, materialId: string, input: PersonalMaterialRemove): Promise<ScopedPersonalMaterial>;
   receipt(identity: SpaceIdentity, scope: MaterialScopeInput, requestId: string): Promise<ScopedPersonalMaterial | null>;
   original(identity: SpaceIdentity, scope: MaterialScopeInput, materialId: string, version: number): Promise<ScopedPersonalMaterialVersionContent>;
+  originalBytes?(identity: SpaceIdentity, scope: MaterialScopeInput, materialId: string, version: number):
+    Promise<{ material: ScopedPersonalMaterial; version: import('./personal-materials.js').PersonalMaterialVersion; bytes: Uint8Array }>;
   versionContent(identity: SpaceIdentity, scope: MaterialScopeInput, materialId: string, version: number): Promise<ScopedPersonalMaterialVersionContent>;
   readRange(identity: SpaceIdentity, scope: MaterialScopeInput, materialId: string, version: number,
     input: z.infer<typeof personalMaterialReadSchema>): Promise<PersonalMaterialReadResult>;
