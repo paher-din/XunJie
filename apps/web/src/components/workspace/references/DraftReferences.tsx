@@ -6,7 +6,7 @@ import type { ReliableQuestionDraft } from '../../../reliable-workspace/draft'
 import type { ReliableActions } from '../../../reliable-workspace/actions'
 import { isExecutionAction } from '@xunjie/contracts/execution'
 import type { ActionInput } from '@xunjie/contracts/action-intents'
-import { snapshotReference, type ReferenceSelection, type ReferenceSource, type WorkspaceReference } from './model'
+import { latestReferenceSource, snapshotReference, trackReferenceSource, type ReferenceSelection, type ReferenceSource, type WorkspaceReference } from './model'
 import { ReferencesContext, type ReferencesController, type DraftSkillsController, type PdfCropInput, type PdfTextInput } from './WorkspaceReferences'
 import { composerView, rememberComposerView } from './composer-view'
 import { MODEL_MESSAGE_IMAGE_LIMIT, type ModelMessageImage } from '@xunjie/contracts/model-connections'
@@ -42,7 +42,7 @@ function DraftReferencesSession({ workspaceKey, draft, actions, children, delive
   const [open, setOpenState] = useState(() => composerView(workspaceKey).open)
   const [pending, setPending] = useState<ReferenceSelection | null>(null)
   const [notice, setNotice] = useState('')
-  const sources = useRef(new Map<string, ReferenceSource>())
+  const sources = useRef(new Map<string, ReferenceSource[]>())
   const locateSequence = useRef(0)
   useEffect(() => () => { locateSequence.current++ }, [viewActive])
   const gestures = useRef(new WeakSet<object>())
@@ -85,13 +85,10 @@ function DraftReferencesSession({ workspaceKey, draft, actions, children, delive
     }
   }, [])
   const register = useCallback((source: ReferenceSource) => {
-    if (sources.current.has(source.sourceId)) throw new Error(`Duplicate reference source: ${source.sourceId}`)
-    sources.current.set(source.sourceId, source)
+    const release = trackReferenceSource(sources.current, source)
     return () => {
-      if (sources.current.get(source.sourceId) === source) {
-        sources.current.delete(source.sourceId)
-        clearSelection(source.sourceId)
-      }
+      release()
+      if (!sources.current.has(source.sourceId)) clearSelection(source.sourceId)
     }
   }, [clearSelection])
   const setOpen = (value: boolean) => {
@@ -127,7 +124,7 @@ function DraftReferencesSession({ workspaceKey, draft, actions, children, delive
   const ask = () => {
     const selected = view.current.pending
     if (!selected) return
-    if (!sources.current.get(selected.snapshot.sourceId)) { setNotice('来源当前不可用，请重新选择。'); return }
+    if (!latestReferenceSource(sources.current, selected.snapshot.sourceId)) { setNotice('来源当前不可用，请重新选择。'); return }
     if (!add(selected)) return
     setOpen(true)
     setNotice('')
@@ -194,7 +191,7 @@ function DraftReferencesSession({ workspaceKey, draft, actions, children, delive
       toast.warning(message, { id: `reference-locate-${reference.id}` })
     }
     try {
-      const result = await sources.current.get(reference.sourceId)?.locate(reference)
+      const result = await latestReferenceSource(sources.current, reference.sourceId)?.locate(reference)
       if (sequence !== locateSequence.current) return
       if (result?.ok) setNotice('已定位引用来源。')
       else showFailure(result?.reason ?? fallback)

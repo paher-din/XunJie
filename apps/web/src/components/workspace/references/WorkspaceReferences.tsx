@@ -4,8 +4,8 @@ import { useToastFeedback } from '@xunjie/ui/feedback'
 import { AGENT_IMAGE_ACCEPT, IMAGE_MODEL_HINT, isAgentImage, useAgentImagePreviews, type AgentImageSource } from '../../../reliable-workspace/agent-images'
 import { QUESTION_TEXT_MAX_LENGTH } from '@xunjie/contracts/question-drafts'
 import type { QuestionSkill } from '@xunjie/contracts/question-drafts'
-import { submissionReference, referenceKey, snapshotReference, type ReferenceSelection, type ReferenceSource,
-  type ReferenceSubmission, type WorkspaceReference } from './model'
+import { submissionReference, referenceKey, snapshotReference, latestReferenceSource, trackReferenceSource,
+  type ReferenceSelection, type ReferenceSource, type ReferenceSubmission, type WorkspaceReference } from './model'
 import './references.css'
 import { composerView, rememberComposerCaret, rememberComposerView, beginComposerComposition, endComposerComposition } from './composer-view'
 import { useDelayedFlag } from '../../../lib/useDelayedFlag'
@@ -85,7 +85,7 @@ function ReferencesSession({ workspaceKey, onSubmit, children }: WorkspaceRefere
   const state = useRef({ open, question, references, pending })
   state.current = { open, question, references, pending }
   const revision = useRef(0), sequence = useRef(0), inFlight = useRef(false), alive = useRef(true)
-  const sources = useRef(new Map<string, ReferenceSource>())
+  const sources = useRef(new Map<string, ReferenceSource[]>())
   const locateSequence = useRef(0)
   const gestures = useRef(new WeakSet<object>())
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
@@ -118,13 +118,12 @@ function ReferencesSession({ workspaceKey, onSubmit, children }: WorkspaceRefere
     }
   }, [])
   const register = useCallback((source: ReferenceSource) => {
-    if (sources.current.has(source.sourceId)) throw new Error(`Duplicate reference source: ${source.sourceId}`)
     revision.current++
-    sources.current.set(source.sourceId, source)
+    const release = trackReferenceSource(sources.current, source)
     return () => {
-      if (sources.current.get(source.sourceId) === source) {
+      release()
+      if (!sources.current.has(source.sourceId)) {
         revision.current++
-        sources.current.delete(source.sourceId)
         clearSelection(source.sourceId)
       }
     }
@@ -139,7 +138,7 @@ function ReferencesSession({ workspaceKey, onSubmit, children }: WorkspaceRefere
   const ask = () => {
     const selected = state.current.pending
     if (!selected) return
-    const source = sources.current.get(selected.snapshot.sourceId)
+    const source = latestReferenceSource(sources.current, selected.snapshot.sourceId)
     // Selection snapshots already exist before toolbar focus. Do not recapture the DOM here.
     if (!source) { setNotice('来源当前不可用，请重新选择。'); return }
     add(selected)
@@ -160,7 +159,7 @@ function ReferencesSession({ workspaceKey, onSubmit, children }: WorkspaceRefere
     const sequence = ++locateSequence.current
     if (reference.workspaceKey !== workspaceKey) { setNotice('引用属于其他工作区，当前无法定位。'); return }
     try {
-      const result = await sources.current.get(reference.sourceId)?.locate(reference)
+      const result = await latestReferenceSource(sources.current, reference.sourceId)?.locate(reference)
       if (sequence !== locateSequence.current) return
       setNotice(result?.ok ? '已定位引用来源。' : result?.reason ?? '来源当前不可用；引用副本仍然保留。')
     } catch { if (sequence === locateSequence.current) setNotice('来源当前不可用；引用副本仍然保留。') }
