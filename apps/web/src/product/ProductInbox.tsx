@@ -575,17 +575,14 @@ export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts,
 
     <aside className="inbox-rail" aria-label="收件箱清单">
       <div className="inbox-rail-head">
-        <div className="inbox-rail-title">
-          <h2>收件箱</h2>
-          {unread > 0 && <span className="inbox-unread" aria-label={`${unread} 条未读`}>{unread > 99 ? '99+' : unread}</span>}
-        </div>
+        <Button variant="outline" className="inbox-compose" onClick={() => void startCompose()}>
+          <Icon name="pen" size={13} />写消息
+        </Button>
         <div className="inbox-rail-end">
+          {unread > 0 && <span className="inbox-unread" aria-label={`${unread} 条未读`}>{unread > 99 ? '99+' : unread}</span>}
           {unreadNotices > 0 && <button type="button" className="inbox-mark" disabled={markingAll} onClick={() => void markAllRead()}>
             {markingAll ? '标记中…' : '通知已读'}
           </button>}
-          <Button variant="outline" className="inbox-compose" onClick={() => void startCompose()}>
-            <Icon name="pen" size={13} />写消息
-          </Button>
         </div>
       </div>
       <div className="inbox-tools">
