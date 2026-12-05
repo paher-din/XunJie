@@ -2085,13 +2085,15 @@ test('a late older course result cannot clear the newer unknown request', async 
     await openCourseTasks(page, '课程历史 A')
     await courseTaskCard(page, courses[0].title).click()
     await page.getByRole('dialog').getByRole('button', { name: '开始任务', exact: true }).click(); await sentA
-    await expect(page.getByRole('dialog').getByRole('button', { name: /进入中|正在进入学习工作区/ })).toBeDisabled()
+    await expect(page.getByRole('dialog').locator('button[aria-busy="true"]')).toBeDisabled()
     await expect(page.getByRole('button', { name: '核对并继续原请求', exact: true })).toHaveCount(0)
     await page.goBack()
     await openCourseTasks(page, '课程历史 B')
-    await page.getByRole('button', { name: '放弃这次请求', exact: true }).click()
     await courseTaskCard(page, courses[1].title).click()
     await page.getByRole('dialog').getByRole('button', { name: '开始任务', exact: true }).click(); await sentB
+    const retained = await page.evaluate(() => Object.entries(localStorage)
+      .filter(([key]) => key.startsWith('xj.course-activity-request.')).map(([, value]) => JSON.parse(value).requestId))
+    expect(retained).toEqual(expect.arrayContaining(posted.map(input => input.requestId)))
     releaseA(); await finishedA
     releaseB(); await finishedB
     await expect(page.getByRole('dialog').getByRole('alert')).toContainText(/暂时无法连接/)
