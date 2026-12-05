@@ -46,7 +46,7 @@
 .product-model-feedback { color: var(--muted); font-size: 12px; line-height: 1.5; }
 .product-model-feedback[role='alert'] { color: var(--danger-deep); }
 .product-model-feedback button { margin-left: 8px; color: var(--accent-deep); text-decoration: underline; text-underline-offset: 3px; }
-.wr-composer .product-model-picker .prompt-model-btn { padding: 8px; border: 0; background: transparent; color: var(--muted); }
+.wr-composer .product-model-picker .prompt-model-btn { padding: 0 8px; border: 0; background: transparent; color: var(--muted); }
 .wr-composer .product-model-picker .prompt-model-btn:is(:hover, .open) { background: var(--chip-bg); color: var(--ink-soft); }
 .wr-send:has(.product-model-picker) > .wr-hint { margin-left: auto; }
 

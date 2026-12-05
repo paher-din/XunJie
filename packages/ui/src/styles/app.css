@@ -2718,7 +2718,7 @@ h3 {
   align-items: center;
   line-height: 0;
   padding: 6px;
-  border-radius: 8px;
+  border-radius: var(--control-radius);
 }
 .ctx-ring:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ctx-tip {
@@ -2728,7 +2728,7 @@ h3 {
   padding: 14px 16px 16px;
   background: var(--raised);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--overlay-radius);
   box-shadow: var(--shadow-menu);
   pointer-events: none;
   animation: menu-pop 0.15s cubic-bezier(0.3, 1, 0.35, 1);
@@ -3417,7 +3417,7 @@ h3 {
   position: relative;
   background: var(--raised);
   border: 1px solid var(--panel-border);
-  border-radius: 12px;
+  border-radius: var(--panel-radius);
   box-shadow: var(--shadow-tray);
   padding: 0;
   container-type: inline-size;
@@ -3561,7 +3561,7 @@ h3 {
   height: 100%;
   border: 1px solid var(--panel-border);
   border-bottom: 0;
-  border-radius: 12px 12px 0 0;
+  border-radius: var(--panel-radius) var(--panel-radius) 0 0;
   background: var(--raised);
   box-shadow: var(--panel-shadow);
   overflow: hidden;
@@ -3604,7 +3604,7 @@ h3 {
   width: 100%;
   min-height: 40px;
   padding: 8px 14px;
-  border-radius: 8px;
+  border-radius: var(--control-radius);
   color: var(--ink-soft);
   text-align: left;
   cursor: pointer;
@@ -3649,6 +3649,9 @@ h3 {
 }
 .prompt-editor { position: relative; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; min-width: 0; padding: 18px 14px 0; }
 .prompt-editor > textarea { flex: 1 1 160px; min-width: min(160px, 100%); width: auto; max-width: 100%; padding: 0; }
+/* 24px 行内标签高于 15px/1.5 的 22.5px 行盒；带标签时把行高提到 1.7（25.5px），
+   相邻两行各留 1.5px，圆角不再互相压住。只在出现 token 时生效，空输入框高度不变。 */
+.prompt-editor:has(.prompt-inline-token) > textarea { line-height: 1.7; }
 /* 技能/附件是行内 token：textarea 里只放看不见的占位，标签绝对定位叠在占位上，
    所以它前后正文仍是一条正常文本流，换行后的下一行从容器左缘开始。 */
 .prompt-inline-mirror {
@@ -3675,7 +3678,7 @@ h3 {
   height: 24px;
   max-width: 100%;
   padding: 0;
-  border-radius: 6px;
+  border-radius: var(--tag-radius);
   background: var(--chip-bg);
   color: var(--ink-soft);
   font-size: 13px;
@@ -3694,7 +3697,7 @@ h3 {
   to { opacity: 1; }
 }
 .prompt-inline-token [data-astryx-token] { min-width: 0; max-width: 100%; height: 24px; }
-.prompt-inline-token .astryx-badge { max-width: 100%; color: var(--accent-deep); background: var(--accent-soft); font: 500 13px/1.5 var(--font-sans); }
+.prompt-inline-token .astryx-badge { max-width: 100%; border-radius: var(--tag-radius); color: var(--accent-deep); background: var(--accent-soft); font: 500 13px/1.5 var(--font-sans); }
 .prompt-inline-token > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* 量高镜像：绝对定位、零高、不可见，不参与页面布局，只读 scrollHeight。
@@ -3716,6 +3719,7 @@ h3 {
   transition: none;
 }
 .prompt-attach {
+  flex: none;
   width: 32px;
   height: 32px;
   border-radius: 50%;
@@ -3746,6 +3750,7 @@ h3 {
   transform: rotate(45deg);
 }
 .prompt-send {
+  flex: none;
   width: 32px;
   height: 32px;
   border-radius: 50%;
@@ -3823,9 +3828,10 @@ h3 {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 8px 8px;
+  height: 32px;
+  padding: 0 8px;
   max-width: 100%;
-  border-radius: 8px;
+  border-radius: var(--control-radius);
   font-size: 13px;
   color: var(--muted);
   white-space: nowrap;
@@ -3852,6 +3858,11 @@ h3 {
   min-width: 0;
 }
 .prompt-model-label { overflow: hidden; text-overflow: ellipsis; }
+/* 窄输入框里模型名只留两三个字没有信息量：退成品牌标记 + 箭头，
+   名字留在悬停提示和菜单里；固定圆形按钮不参与压缩，任何宽度都保持正圆。 */
+@container (max-width: 290px) {
+  .prompt-model-label { display: none; }
+}
 .prompt-model-icon {
   width: 14px;
   height: 14px;
@@ -3913,7 +3924,7 @@ h3 {
   overflow-y: auto;
   background: var(--raised);
   border: 1px solid var(--panel-border);
-  border-radius: 12px;
+  border-radius: var(--panel-radius);
   box-shadow: var(--shadow-menu);
   padding: 6px;
   z-index: 30;
@@ -3990,7 +4001,7 @@ h3 {
   gap: 10px;
   width: 100%;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--control-radius);
   text-align: left;
   cursor: pointer;
   transition: background-color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
@@ -4062,7 +4073,7 @@ h3 {
   gap: 8px;
   width: 100%;
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--control-radius);
   font-size: 12px;
   color: var(--ink-soft);
   white-space: nowrap;
@@ -4122,7 +4133,7 @@ h3 {
   height: 56px;
   flex: none;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--control-radius);
   background: var(--raised);
   animation: prompt-tile-in 0.24s cubic-bezier(0.3, 1, 0.35, 1) both;
   box-shadow: var(--panel-shadow);
@@ -4163,7 +4174,7 @@ h3 {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: 12px;
+  border-radius: inherit;
   transition:
     opacity 0.35s cubic-bezier(0.3, 1, 0.35, 1),
     filter 0.35s cubic-bezier(0.3, 1, 0.35, 1);
@@ -4271,8 +4282,8 @@ h3 {
   position: absolute;
   top: 3px;
   left: 35px;
-  /* 16px 才与瓦片外框 12px 圆角同心：绝对定位从内边距框（1px 边框内侧）起算，
-     1+35+8=44、1+3+8=12，正好落在角弧圆心 (44,12) 上 */
+  /* 16px 圆形移除键保持四边 3px 内缩（1+35+8=44、1+3+8=12）；
+     它是悬浮控件，不跟瓦片 8px 圆角做同心，贴角会压到边框 */
   width: 16px;
   height: 16px;
   /* 清掉 UA 默认 padding（1px 6px），否则 16px 按钮的内容区只剩 4px，
@@ -4304,6 +4315,19 @@ h3 {
 .prompt-tile:not(.uploading) .pt-dismiss {
   opacity: 1;
   filter: blur(0);
+}
+/* 连续圆角：输入框、浮层和瓦片统一用同一档超椭圆；圆形按钮与进度胶囊保持正圆。
+   Safari / Firefox 不认识 corner-shape，整个块跳过，仍用上面的 border-radius。 */
+@supports (corner-shape: superellipse(1.25)) {
+  :where(.prompt-input, .prompt-input *,
+    .prompt-model-menu, .prompt-model-menu *,
+    .ctx-tip, .ctx-tip *) {
+    corner-shape: superellipse(1.25);
+  }
+  :where(.prompt-attach, .prompt-send, .pt-dismiss,
+    .ctx-tip-bar, .ctx-tip-bar span) {
+    corner-shape: round;
+  }
 }
 .chat-empty {
   text-align: center;
