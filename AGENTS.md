@@ -4,6 +4,7 @@
 - 改正式界面优先 `npm run dev:product`；组件实屏为 `npm run dev -w @xunjie/web` 的 `/ui-catalog.html`，旧版准备夹具与 `/task/:id` 路由已移除
 - 统一检查 `npm run typecheck`、`npm test`、`npm run build`；完整门禁 `npm run verify`（`-- --list` 查阶段，`-- --group <prepare|unit|server|tools|tests>` 跑单组）
 - 浏览器验收 `npm run test:e2e -w @xunjie/web`；后端 `npm run build`、`npm start -w @xunjie/server`
+- 产品可见改动（`apps/web/src`、`packages/ui/src`、`packages/product-runtime`、`packages/learning-space`、`packages/contracts/src`、`apps/web/e2e`）推送前由 `.githooks/pre-push` 自动跑产品验收；`npm ci` 会把 `core.hooksPath` 指向 `.githooks`。缺 PostgreSQL 时闸门失败而不是跳过；只有 `git push --no-verify` 能绕过，绕过时在提交说明里写原因
 
 ## 执行与协作
 - 开始前检查 Git 状态与相关差异
