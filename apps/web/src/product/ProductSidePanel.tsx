@@ -1,8 +1,13 @@
-import { useRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useEffect, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { Icon } from '@xunjie/ui/icons'
 import { useSidePanelResize } from './useSidePanelResize'
 
 export type SidePanelMode = 'pinned' | 'peek' | 'closed'
+
+/** 触发条贴着主卡内缘，窗口最外 1px 边框属于主卡而不是工作区；
+ *  指针从窗口外直接贴边进入时也不会跨过触发条边界，pointerenter 可能一次都不派发。
+ *  这里按指针到工作区外缘的距离补一层同宽的命中带。 */
+const EDGE_HIT = 12
 
 /** 左右侧面板共用的停靠状态；只记最终态，临时滑出不算。 */
 export function storedSidePanelMode(storageKey: string): 'pinned' | 'closed' | null {
@@ -46,6 +51,43 @@ export function ProductSidePanel({ side, mode, open, pinned, id, label, classNam
   const shell = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLElement>(null)
   const resize = useSidePanelResize(shell, panel, side === 'right' && !!resizable && mode === 'pinned')
+  const modeRef = useRef(mode)
+  modeRef.current = mode
+  const peek = useRef({ onPeek, onPeekClose, onPeekCancel })
+  peek.current = { onPeek, onPeekClose, onPeekCancel }
+  useEffect(() => {
+    const body = shell.current?.parentElement
+    if (!body) return
+    let hot = false
+    const track = (event: PointerEvent) => {
+      if (event.pointerType !== 'mouse') return
+      if (modeRef.current === 'pinned') { hot = false; return }
+      const target = event.target
+      if (target instanceof Element && target.closest('[role="dialog"], .ws-intro-veil, .ws-task-dialog-veil')) return
+      const rect = body.getBoundingClientRect()
+      const distance = side === 'left' ? event.clientX - rect.left : rect.right - event.clientX
+      if (distance > EDGE_HIT || distance < -EDGE_HIT) {
+        if (!hot) return
+        hot = false
+        if (!(target instanceof Node && shell.current?.contains(target))) peek.current.onPeekClose()
+        return
+      }
+      if (hot) { peek.current.onPeekCancel(); return }
+      hot = true
+      peek.current.onPeek()
+    }
+    const leaveWindow = (event: PointerEvent) => {
+      if (event.relatedTarget || modeRef.current === 'pinned') return
+      hot = false
+      peek.current.onPeekClose()
+    }
+    window.addEventListener('pointermove', track, { passive: true })
+    document.addEventListener('pointerout', leaveWindow)
+    return () => {
+      window.removeEventListener('pointermove', track)
+      document.removeEventListener('pointerout', leaveWindow)
+    }
+  }, [side])
   return <>
     {mode !== 'pinned' && <div className="product-task-details-trigger" data-side={side} aria-hidden="true"
       onPointerEnter={event => { if (event.pointerType === 'mouse') onPeek() }}
