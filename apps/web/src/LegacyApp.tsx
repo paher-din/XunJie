@@ -5,7 +5,6 @@ import AppShell from './components/AppShell'
 import SessionEntry from './components/SessionEntry'
 import HomePage from './pages/HomePage'
 import SettingsPage from './pages/SettingsPage'
-import TaskRoute from './pages/TaskRoute'
 import './styles/tokens.css'
 import './styles/fonts.css'
 import './styles/app.css'
@@ -46,7 +45,6 @@ const router = createHashRouter([
       ] : []),
       { path: 'settings', element: <Navigate to="/settings/account" replace /> },
       { path: 'settings/:tab', element: <SettingsPage /> },
-      { path: 'task/:taskId', element: <TaskRoute /> },
     ],
   },
 ])

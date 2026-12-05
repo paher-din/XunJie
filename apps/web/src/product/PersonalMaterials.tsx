@@ -434,7 +434,11 @@ function PersonalMarkdown({ reading, source }: { reading: PersonalMaterialVersio
   </div>
 }
 
-export function PersonalMaterials({ personal, query = '' }: { personal: PersonalMaterialsController; query?: string }) {
+export function PersonalMaterials({ personal, query = '', part = 'all' }: {
+  personal: PersonalMaterialsController; query?: string
+  /** 资料页会把列表与阅读区挂成两处共享同一控制器；只有真正承载阅读区的一处负责离开时清空。 */
+  part?: 'all' | 'shelf' | 'reader'
+}) {
   const { reading, editing } = personal
   const [text, setText] = useState('')
   const noteEditor = useRef<WorkspaceMarkdownEditorHandle>(null)
@@ -445,8 +449,10 @@ export function PersonalMaterials({ personal, query = '' }: { personal: Personal
     if (!editing && wasEditing.current) editButton.current?.focus({ preventScroll: true })
     wasEditing.current = editing
   }, [editing])
-  useEffect(() => () => { personal.clearReading() }, [personal.clearReading])
-  if (!reading) return <PersonalMaterialEntries personal={personal} query={query} />
+  useEffect(() => part === 'shelf' ? undefined : () => { personal.clearReading() }, [part, personal.clearReading])
+  if (!reading || part === 'shelf') {
+    return part === 'reader' ? null : <PersonalMaterialEntries personal={personal} query={query} />
+  }
   return <section className="personal-materials" aria-label="个人笔记阅读区" aria-busy={personal.busy}>
     <header className="personal-material-toolbar">
       <button type="button" className="personal-material-back" disabled={personal.busy || editing}

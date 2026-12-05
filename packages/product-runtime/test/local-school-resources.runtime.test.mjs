@@ -129,7 +129,7 @@ for (const acquisition of ['new', 'migration']) test(`${acquisition}: downloaded
     const connection = await bind(first), connected = connection.headers;
     const courseRequest = { requestId: randomUUID(), releaseId };
     const activity = existingActivity
-      ? (await deviceApi('activities', undefined, connected)).value.find(item => item.activityId === existingActivity.activityId)
+      ? (await deviceApi('activities/' + existingActivity.activityId, undefined, connected)).value
       : (await deviceApi('course-activities', courseRequest, connected)).value;
     assert.ok(activity, 'the requested school course must be available on this device');
     assert.equal(activity.identity.principalId, first.identity.principalId);

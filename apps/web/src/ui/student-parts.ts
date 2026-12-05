@@ -5,7 +5,6 @@
 export { RealHomePage, PreparationHomePage, CourseTiles as LegacyCourseTiles,
   TaskCards as LegacyTaskCards, TaskCard as LegacyTaskCard } from '../pages/HomePage'
 export { AssignedTaskEntryCard, TaskEntryCard } from '../pages/AgentPage'
-export { PrepBadge } from '../pages/PrepWorkspacePage'
 export { ConvSentinel, PaneSwap } from '../components/AppShell'
 export { LoginForm } from '../components/SessionEntry'
 export { ConfirmAction } from '../components/settings/PrivacyTab'

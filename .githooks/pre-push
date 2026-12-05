@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# 产品可见改动在推送前必须在真实运行时上跑一遍浏览器验收。
+# 远程 CI 不跑浏览器验收，这道闸门是产品改动与验收之间唯一的自动反馈环。
+# 跳过它只有一条路：git push --no-verify；请在提交说明里写清为什么可以跳过。
+set -eo pipefail
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+required_node=$(sed -n 's/.*"node": "\([^"]*\)".*/\1/p' package.json | head -1)
+if ! command -v node >/dev/null 2>&1 || [ "$(node -v 2>/dev/null)" != "v${required_node}" ]; then
+  echo "[pre-push] 需要 Node ${required_node}，当前是 $(command -v node >/dev/null 2>&1 && node -v || echo '未安装')。"
+  echo "[pre-push] 把该版本的可执行目录放到 PATH 前面再推送。"
+  exit 1
+fi
+
+# 远端 sha 常常是刚被别人合进来的提交，本地还没有它的对象；先取一次，
+# 取不到再退回 merge-base，宁可多跑一遍验收，也不要拿着未知基线放过产品改动。
+git fetch --quiet origin main 2>/dev/null || true
+
+product_paths='^(apps/web/src/|apps/web/e2e/|packages/ui/src/|packages/product-runtime/|packages/learning-space/|packages/contracts/src/)'
+changed=''
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+  [ "${local_sha}" = "0000000000000000000000000000000000000000" ] && continue
+  local_commit=$(git rev-parse --verify --quiet "${local_sha}^{commit}") || continue
+  if [ "${remote_sha}" = "0000000000000000000000000000000000000000" ] \
+    || ! git cat-file -e "${remote_sha}^{commit}" 2>/dev/null; then
+    base=$(git merge-base "${local_commit}" origin/main 2>/dev/null || git rev-list --max-parents=0 "${local_commit}" | tail -1)
+  else
+    base=${remote_sha}
+  fi
+  changed="${changed}$(git diff --name-only "${base}..${local_commit}")
+"
+done
+
+if ! printf '%s' "${changed}" | grep -Eq "${product_paths}"; then
+  echo "[pre-push] 没有产品可见改动，跳过浏览器验收。"
+  exit 0
+fi
+
+echo "[pre-push] 检测到产品可见改动，运行产品验收（构建加 25 条用例，约 2 分钟）。"
+export XUNJIE_E2E_REQUIRE=1
+export XUNJIE_E2E_BROWSER_CHANNEL="${XUNJIE_E2E_BROWSER_CHANNEL:-chrome}"
+npm run test:e2e -w @xunjie/web
+echo "[pre-push] 产品验收通过，继续推送。"

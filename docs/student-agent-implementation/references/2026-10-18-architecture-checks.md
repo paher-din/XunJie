@@ -6,12 +6,12 @@
 
 | 当前事实 | 对本轮设计的影响 | 源码入口 |
 | --- | --- | --- |
-| 工作区按 `hdl_board` 分流，注入不同运行和面板逻辑。 | 课程配置需要取代主页面课程分支；现有组件可以按能力重新封装。 | [PrepWorkspacePage.tsx](../../../apps/web/src/pages/PrepWorkspacePage.tsx#L74) |
-| 编辑后的防抖主要保护本机草稿；服务端保存与冻结由独立操作触发。 | 实时同步需要新的确认、补传和提问前协调契约，不能把当前本机保护视为已实现实时状态。 | [本机保护](../../../apps/web/src/components/workspace/useProjectWorkspace.ts#L336)、[保存与冻结](../../../apps/web/src/pages/PrepWorkspacePage.tsx#L636) |
-| 代码求助先要求已确认文件、快照，再捕获代码引用。 | 通用划选引用与取消手动保存前提需要同时改造。 | [onCodeHelp](../../../apps/web/src/pages/PrepWorkspacePage.tsx#L234) |
+| 工作区按 `hdl_board` 分流，注入不同运行和面板逻辑。 | 课程配置需要取代主页面课程分支；现有组件可以按能力重新封装。 | PrepWorkspacePage.tsx（旧页面/旧用例，已移除） |
+| 编辑后的防抖主要保护本机草稿；服务端保存与冻结由独立操作触发。 | 实时同步需要新的确认、补传和提问前协调契约，不能把当前本机保护视为已实现实时状态。 | [本机保护](../../../apps/web/src/components/workspace/useProjectWorkspace.ts#L336)、保存与冻结（旧页面/旧用例，已移除） |
+| 代码求助先要求已确认文件、快照，再捕获代码引用。 | 通用划选引用与取消手动保存前提需要同时改造。 | onCodeHelp（旧页面/旧用例，已移除） |
 | C 运行已绑定快照、输入、摘要与运行身份。 | 实际执行依据应保留为内部能力，由系统自动生成，不要求学生管理。 | [运行命令](../../../apps/server/server/workspace/commands.ts#L171) |
 | 学生辅导一次生成有限动作，明确禁止修改文件和运行代码；动作 schema 也固定这些行为为 false。 | 真正的工具型 Agent 需要重建执行与教学策略边界，不能只改提示词。 | [辅导策略](../../../apps/server/server/tutoring/core.ts#L89)、[动作定义](../../../apps/server/server/records/teaching.ts#L50) |
-| 演示 IP 使用 `COUNTER_GUIDE` 预置步骤。 | 已有视觉载体可复用，连续教学驱动仍需实现。 | [演示脚本](../../../apps/web/src/pages/WorkspacePage.tsx#L29) |
+| 演示 IP 使用 `COUNTER_GUIDE` 预置步骤。 | 已有视觉载体可复用，连续教学驱动仍需实现。 | 演示脚本（旧页面/旧用例，已移除） |
 | 通用个人模型传输固定请求 `/chat/completions`。 | 三协议路线、能力声明与原生续接不是现成能力。 | [兼容传输](../../../apps/server/server/tutoring/openai-compatible.ts#L140) |
 | 生成沙箱已有初始化和状态回传；真实聊天的卡片持久化、小测等入口仍不可用。 | 可复用 iframe 生命周期与桥接经验，统一工作区对象持久化和教学事件链仍待补齐。 | [沙箱消息](../../../apps/web/src/bridge/genSandbox.ts#L40)、[真实 API](../../../apps/web/src/bridge/agentApi.ts#L158) |
 | 现有数据库事务接口要求同步、不可嵌套，直接操作 SQLite。 | 增加 PostgreSQL 不是换连接字符串；双数据库会增加实际适配与验收工作。 | [事务接口](../../../apps/server/server/db/transaction.ts#L93) |

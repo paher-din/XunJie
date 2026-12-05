@@ -1,9 +1,11 @@
 循阶（XunJie）是面向高校课后教学的 AI 项目学习空间，教师与 Agent 共同设计项目，学生在动手实践、就地求助与反馈修订中学习。
 
 ## 常用命令
-- 改正式界面优先 `npm run dev:product`；旧版 UI 测试夹具（浏览器回归，非正式入口）`npm run dev:prep -w @xunjie/web`，组件实屏为 `/ui-catalog.html`
+- 改正式界面优先 `npm run dev:product`；组件实屏为 `npm run dev -w @xunjie/web` 的 `/ui-catalog.html`，旧版准备夹具与 `/task/:id` 路由已移除
 - 统一检查 `npm run typecheck`、`npm test`、`npm run build`；完整门禁 `npm run verify`（`-- --list` 查阶段，`-- --group <prepare|unit|server|tools|tests>` 跑单组）
 - 浏览器验收 `npm run test:e2e -w @xunjie/web`；后端 `npm run build`、`npm start -w @xunjie/server`
+- 产品可见改动（`apps/web/src`、`packages/ui/src`、`packages/product-runtime`、`packages/learning-space`、`packages/contracts/src`、`apps/web/e2e`）推送前由 `.githooks/pre-push` 自动跑产品验收；`npm ci` 会把 `core.hooksPath` 指向 `.githooks`。缺 PostgreSQL 时闸门失败而不是跳过；只有 `git push --no-verify` 能绕过，绕过时在提交说明里写原因
+- 常规 CI 不跑 E2E；`.github/workflows/nightly-e2e.yml` 每天 05:00（北京时间）在 macOS runner 上用桌面 Chrome 与原生 PostgreSQL 跑一遍产品验收，失败结果在运行页的 `nightly-e2e-results` 附件里
 
 ## 执行与协作
 - 开始前检查 Git 状态与相关差异

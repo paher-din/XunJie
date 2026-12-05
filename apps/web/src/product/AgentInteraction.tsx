@@ -87,6 +87,18 @@ export function useAgentInteraction(identity: SpaceIdentity, spaceKey: string, n
     window.addEventListener('focus', focus)
     return () => { alive.current = false; broadcast?.close(); channel.current = null; window.removeEventListener('focus', focus) }
   }, [scope, key, reload, deliver, writable, enabled])
+  // A failed first read used to stay until focus or a click. Reread it while it is the only thing on screen, as the model page already does.
+  useEffect(() => {
+    if (!enabled || settings || !error) return
+    let pending = false
+    const retry = () => {
+      if (document.hidden || pending) return
+      pending = true
+      void reload({ silent: true }).finally(() => { pending = false })
+    }
+    const timer = setInterval(retry, 1000)
+    return () => clearInterval(timer)
+  }, [enabled, settings, error, reload])
   const save = async (mode: Mode) => {
     if (!settings || !writable || saving.current) return
     const requestId = crypto.randomUUID()

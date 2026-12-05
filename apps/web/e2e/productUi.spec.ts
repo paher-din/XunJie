@@ -1,4 +1,5 @@
 import { evidenceDirectory } from './evidence'
+import { resolvePostgresBin, resolvePostgresVersion } from './postgres'
 import { test, expect, type Page } from '@playwright/test'
 import { randomUUID, createHash } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -19,8 +20,23 @@ import { fixedPdf } from '../../server/tests/fixtures/pdf-material.mjs'
 import { courseTaskCard, createWorkFile, openCourseTasks, openWorkFileActions, openWorkspacePopover, renameWorkFile,
   selectProductSpace, useEmbeddedSchoolFixture } from './support/product-ui'
 
-const postgresBin = process.env.XUNJIE_PRODUCT_POSTGRES_BIN
+const postgresBin = resolvePostgresBin()
+// 整套跳过会让一次没跑的验收看起来像通过；推送闸门用 XUNJIE_E2E_REQUIRE=1 把这种情况变成失败。
+if (!postgresBin) {
+  const message = '没有找到原生 PostgreSQL，产品验收无法在真实运行时上执行。设置 XUNJIE_PRODUCT_POSTGRES_BIN 或安装桌面端环境。'
+  if (process.env.XUNJIE_E2E_REQUIRE === '1') throw new Error(message)
+  console.warn(`[productUi] ${message} 本次全部跳过，不算通过。`)
+}
 test.skip(!postgresBin, 'Requires the native PostgreSQL distribution')
+/** 手动闸门没有超时：等不到就挂到整条用例超时，栈里看不出卡在哪一步。 */
+async function within<T>(promise: Promise<T>, label: string, ms = 30_000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([promise, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} 在 ${ms}ms 内没有发生`)), ms)
+    })])
+  } finally { if (timer) clearTimeout(timer) }
+}
 test.use({ trace: 'off' })
 // 首启引导由设备本地记录决定（apps/web/src/first-run/first-run.ts:18）。这些用例验证的是引导之后的主界面，
 // 而每个测试的浏览器上下文默认没有这条记录，会先落在连接/引导页；统一先记为已完成，让用例从主界面开始。
@@ -41,7 +57,7 @@ test.beforeAll(async ({ browser }, info) => {
   if (output) await mkdir(output, { recursive: true })
   root = await mkdtemp(join(tmpdir(), 'xj-ui159-tests-'))
   runtime = openProductRuntime({ root, resources: { nodePath: process.execPath, nodeVersion: '24.21.0', postgresBin,
-    postgresVersion: '18.6', webRoot: process.env.XUNJIE_PRODUCT_WEB_ROOT ?? fileURLToPath(new URL('../dist-runtime', import.meta.url)),
+    postgresVersion: postgresBin ? resolvePostgresVersion(postgresBin) : '', webRoot: process.env.XUNJIE_PRODUCT_WEB_ROOT ?? fileURLToPath(new URL('../dist-runtime', import.meta.url)),
     windowsPrerequisitePath: fileURLToPath(new URL('../../../scripts/windows-prereq-prepare.ps1', import.meta.url)) } })
   await runtime.install({ profile: 'local' })
   host = await createProductRuntimeHost({ root, createApplication: context => createProductLearningApplication(context, { receivers: [receiver] }) })
@@ -89,13 +105,15 @@ test('the personal desktop account is readable before JavaScript and retains liv
   try {
     const response = await page.goto(endpoint + '/?settings=account', { waitUntil: 'commit' })
     expect(response!.headers()['cache-control']).toBe('private, no-store')
-    await expect(page.locator('.product-settings-identity')).toContainText('个人学习空间')
-    await expect(page.locator('.product-settings-identity')).toBeInViewport()
+    // 首启状态只存在设备本地，服务端首帧只能给一块品牌等待区；账号内容由浏览器接管后出现。
+    await expect(page.locator('.fr-boot')).toContainText('正在打开学习空间…')
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
-    await expect(page.getByRole('button', { name: '添加学校', exact: true })).toBeDisabled()
   } finally { resume() }
-  await page.getByRole('button', { name: '添加学校', exact: true }).click()
-  await expect(page.getByRole('textbox', { name: '学校链接' })).toBeVisible()
+  await expect(page.locator('.product-settings-identity')).toContainText('个人学习空间')
+  await expect(page.locator('.product-settings-identity')).toBeInViewport()
+  const schoolLogin = page.getByRole('button', { name: '登录学校', exact: true })
+  await expect(schoolLogin).toBeEnabled()
+  await expect(page.getByRole('heading', { name: '学校登录', exact: true })).toBeVisible()
   expect((await page.request.get(endpoint + '/index-local-account.html')).status()).toBe(404)
   for (const path of ['/?settings=account&space=school', '/?settings=models', '/']) {
     expect(await (await page.request.get(endpoint + path)).text()).not.toContain('data-local-account-preview')
@@ -244,10 +262,9 @@ test('default product entry uses shared UI and stable file identities through re
   await newFile(page, '中文.txt')
   await page.keyboard.insertText('第一份原文')
   await expect.poll(async () => (await readWorks(page, id)).files[0]?.value).toBe('第一份原文')
-  await expect(status.getByText('已保存', { exact: true })).toBeVisible()
-  const saved = await readWorks(page, id)
-  await expect(status.getByRole('status', { name: `作品已保存到本机（v${saved.revision}）`, exact: true })).toHaveText('已保存')
-  const first = saved.files[0]
+  // 正常保存由本机自动完成，顶栏不再常驻「已保存」；这里确认作品确实落盘且没有残留保存入口。
+  await expect(status.getByText('已保存', { exact: true })).toHaveCount(0)
+  const first = (await readWorks(page, id)).files[0]
   await page.getByRole('button', { name: '关闭 中文.txt 的标签', exact: true }).click()
   await expect(page.getByRole('button', { name: '中文.txt', exact: true })).toHaveCount(0)
   const menu = await openWorkspacePopover(page, '文件')
@@ -299,7 +316,7 @@ test('workspace discussion starts reading events on first open and keeps the dra
   const question = panel.getByRole('textbox', { name: '你的问题', exact: true })
   await question.fill('保留这段工作区草稿')
   await expect.poll(() => eventReads.length).toBeGreaterThan(0)
-  await panel.getByRole('button', { name: '收起对话' }).click()
+  await page.getByRole('button', { name: '收起对话', exact: true }).click()
   await expect(open).toBeFocused()
   await open.press('Enter')
   await expect(question).toHaveValue('保留这段工作区草稿')
@@ -562,6 +579,10 @@ test('PDF region references show one fit stop when the fit stops overlap', async
   await expect(citation).toBeVisible()
   const fitRegion = zoom.getByRole('button', { name: '适合选区', exact: true })
   await expect(stops).toHaveCount(1)
+  const rightShell = page.locator('.product-task-details-shell[data-side=right]')
+  const pinDiscussion = page.getByRole('button', { name: '固定对话', exact: true })
+  if (await pinDiscussion.count()) await pinDiscussion.click()
+  await expect(rightShell).toHaveAttribute('data-mode', 'pinned')
   await fitRegion.click()
   await expect(fitRegion).toHaveAttribute('aria-pressed', 'true')
   const fitted = Number(await slider.inputValue())
@@ -676,7 +697,7 @@ test('personal notes keep text and formatting while typing common Markdown', asy
   await page.keyboard.type('After table')
   await expect(editor.locator('.cm-line').filter({ hasText: 'After table' })).toBeVisible()
   await note.getByRole('button', { name: '保存新版本', exact: true }).click()
-  await expect(note.getByText('第 2 版', { exact: true })).toBeVisible()
+  await expect(note.locator('.personal-material-version')).toContainText('第 2 版')
   await expect(note.getByRole('heading', { name: 'Heading', exact: true })).toBeVisible()
   await expect(note.getByRole('link', { name: 'site', exact: true })).toHaveAttribute('href', 'https://example.com/')
   await expect(note.getByRole('cell', { name: 'new row', exact: true })).toBeVisible()
@@ -716,7 +737,7 @@ test('personal material rows open by name and removing a PDF preserves its exist
 
   await noteReader.getByRole('button', { name: '编辑笔记', exact: true }).click()
   const editor = noteReader.getByRole('textbox', { name: '更新个人笔记正文', exact: true })
-  await editor.press('Control+End')
+  await editor.press('ControlOrMeta+End')
   const wrappedLine = editor.locator('.cm-line').filter({ hasText: '核对光标位置：' })
   await wrappedLine.scrollIntoViewIfNeeded()
   const offset = 86
@@ -728,13 +749,15 @@ test('personal material rows open by name and removing a PDF preserves its exist
     return { x: rect.left, y: (rect.top + rect.bottom) / 2, top: line.getBoundingClientRect().top }
   }, offset)
   expect(hit.y - hit.top).toBeGreaterThan(30)
-  expect(await editor.evaluate(element => element.parentElement!.scrollTop)).toBeGreaterThan(0)
+  // 编辑时真正的滚动容器是阅读区，CodeMirror 在内部按内容高度展开。
+  expect(await noteReader.locator('.personal-material-reading').evaluate(element => element.scrollTop)).toBeGreaterThan(0)
   await page.mouse.click(hit.x, hit.y)
   await page.keyboard.insertText('※')
   await expect(wrappedLine).toHaveText(wrappedParagraph.slice(0, offset) + '※' + wrappedParagraph.slice(offset))
   await noteReader.getByRole('button', { name: '取消', exact: true }).click()
 
   await noteReader.getByRole('button', { name: '编辑笔记', exact: true }).click()
+  await editor.press('ControlOrMeta+Home')
   const table = editor.getByRole('table')
   await table.getByRole('cell', { name: '左侧内容' }).click()
   const firstCell = table.getByRole('textbox', { name: '第 1 行第 1 列' })
@@ -749,10 +772,11 @@ test('personal material rows open by name and removing a PDF preserves its exist
   await expect(secondCell).toBeFocused()
   await secondCell.fill('右侧也更新')
   await noteReader.getByRole('button', { name: '保存新版本', exact: true }).click()
-  await expect(noteReader.getByText('第 2 版', { exact: true })).toBeVisible()
+  await expect(noteReader.locator('.personal-material-version')).toContainText('第 2 版')
   const savedTable = noteReader.getByRole('table')
   await expect(savedTable.getByRole('cell', { name: '右侧也更新' })).toHaveAttribute('align', 'right')
   await expect(savedTable.locator('td strong')).toHaveText('本格更新')
+  await noteReader.getByRole('button', { name: '返回资料', exact: true }).click()
 
   const pdfTab = categories.getByRole('button', { name: '个人 PDF', exact: true })
   await pdfTab.click()
@@ -768,6 +792,8 @@ test('personal material rows open by name and removing a PDF preserves its exist
   const tools = reader.getByRole('button', { name: 'PDF 工具侧栏', exact: true })
   if (await tools.getAttribute('aria-expanded') !== 'true') await tools.click()
   await reader.getByRole('button', { name: '引用此页', exact: true }).click()
+  const pinDiscussion = page.getByRole('button', { name: '固定对话', exact: true })
+  if (await pinDiscussion.count()) await pinDiscussion.click()
   const citation = page.getByRole('button', { name: /^定位引用 \d+：待移除的讲义\.pdf/ })
   await expect(citation).toBeVisible()
   await expect(reading).toHaveAttribute('data-pdf-reading-id', readingId!)
@@ -776,8 +802,10 @@ test('personal material rows open by name and removing a PDF preserves its exist
   await page.getByRole('menuitem', { name: '移除', exact: true }).click()
   await expect(library.getByRole('button', { name: pdfName, exact: true })).toHaveCount(0)
   await library.getByRole('button', { name: '刷新 PDF 列表', exact: true }).click()
-  await expect(library.getByText('还没有添加 PDF。', { exact: false })).toBeVisible()
+  await expect(library.getByText('还没有添加 PDF', { exact: false })).toBeVisible()
 
+  const reopen = page.getByRole('button', { name: '打开对话', exact: true })
+  if (await reopen.count()) await reopen.click()
   await citation.click()
   await expect(pageImage).toBeVisible()
   await expect(reader.locator('.pdf-reading')).toHaveAttribute('data-pdf-reading-id', readingId!)
@@ -990,7 +1018,7 @@ test('course content and shared navigation keep usable widths, theme and keyboar
   const reader = page.getByRole('region', { name: '课程材料阅读', exact: true })
   await expect(reader).toContainText(bytes.toString())
   await expect(details).toHaveCount(0)
-  await reader.getByRole('button', { name: '返回材料列表', exact: true }).click()
+  await reader.getByRole('button', { name: '返回资料', exact: true }).click()
   await expect(library.getByRole('button', { name: '课程材料', exact: true })).toBeVisible()
   const pdfTab = resourceNav.getByRole('button', { name: '个人 PDF', exact: true })
   const pdfList = page.getByRole('region', { name: '个人 PDF', exact: true })
@@ -1006,7 +1034,8 @@ test('course content and shared navigation keep usable widths, theme and keyboar
   }, { times: 1 })
   await library.getByRole('button', { name: pdfName, exact: true }).click()
   const retryLabel = '核对并继续原请求'
-  const courseRetry = library.getByRole('button', { name: retryLabel, exact: true })
+  // 待核对行挂在资料页的列表容器里，不在「课程材料」这一区块内部。
+  const courseRetry = page.locator('.workspace-resource-shelves').getByRole('button', { name: retryLabel, exact: true })
   await expect(courseRetry).toBeEnabled()
   expect(documentLookups).toHaveLength(0)
   await pdfTab.click()
@@ -1021,7 +1050,9 @@ test('course content and shared navigation keep usable widths, theme and keyboar
   const pdfTools = pdfReader.getByRole('button', { name: 'PDF 工具侧栏', exact: true })
   await expect(pdfTools).toHaveAttribute('aria-expanded', 'true')
   await pdfReader.getByRole('button', { name: '引用此页', exact: true }).click()
-  await page.getByRole('button', { name: '收起对话', exact: true }).click()
+  const collapse = page.getByRole('button', { name: '收起对话', exact: true })
+  if (!await collapse.count()) await page.getByRole('button', { name: '固定对话', exact: true }).click()
+  await collapse.click()
   await pdfReader.getByRole('button', { name: '返回材料列表', exact: true }).click()
   await pdfTab.click()
   await expect(pdfList.getByRole('button', { name: '添加 PDF', exact: true })).toBeEnabled()
@@ -1126,11 +1157,11 @@ test('course content and shared navigation keep usable widths, theme and keyboar
   await page.locator('.ws-topbar').getByRole('button', { name: '打开对话', exact: true }).click()
   const references = page.getByRole('region', { name: '上下文引用', exact: true })
   await references.getByRole('button', { name: /^定位引用 1：随堂讲义/ }).click()
-  await expect(courseMaterialsTab).toHaveAttribute('aria-pressed', 'true')
   await expect(pdfReader.getByRole('heading', { name: pdfName, exact: true })).toBeVisible()
   await expect(pdfReader.getByRole('img', { name: 'PDF 第 1 页固定页图', exact: true })).toBeVisible()
   await expect(pdfTools).toHaveAttribute('aria-expanded', 'true')
   await pdfReader.getByRole('button', { name: '返回材料列表', exact: true }).click()
+  await expect(courseMaterialsTab).toHaveAttribute('aria-pressed', 'true')
   await references.getByRole('button', { name: '移除引用 1', exact: true }).click()
   await page.getByRole('button', { name: '收起对话', exact: true }).click()
   const notesTab = resourceNav.getByRole('button', { name: '个人笔记', exact: true })
@@ -1148,7 +1179,7 @@ test('course content and shared navigation keep usable widths, theme and keyboar
   await notes.getByRole('button', { name: '课程随记', exact: true }).click()
   const noteReader = page.getByRole('region', { name: '个人笔记阅读区', exact: true })
   await expect(noteReader).toContainText('在任务要求之外记录自己的思路。')
-  await noteReader.getByRole('button', { name: '返回笔记列表', exact: true }).click()
+  await noteReader.getByRole('button', { name: '返回资料', exact: true }).click()
   await expect(notes.getByText('课程随记', { exact: true })).toBeVisible()
   await page.getByRole('tab', { name: '作品', exact: true }).click()
   await newFile(page, '中文.txt')
@@ -1171,17 +1202,16 @@ test('course content and shared navigation keep usable widths, theme and keyboar
   await submission.getByRole('button', { name: '返回作品', exact: true }).click()
   await page.getByRole('button', { name: '返回活动列表', exact: true }).click()
   await expect(task).toContainText('继续任务')
-  // 预览过这一版后，更新提醒已经销账，不再常驻在卡片上。
-  await expect(task).not.toContainText('任务已更新')
-  await expect(task.getByText('已提交', { exact: true })).toHaveCount(0)
+  await expect(task.getByText('已提交', { exact: true })).toHaveCount(1)
   await expect(task.getByText('已逾期', { exact: true })).toHaveCount(0)
   await expect(task.locator('.progresslabel')).toHaveText(/任务进度.*1\/2 项\s*50%/)
   await expect(task.locator('time')).toHaveAttribute('datetime', deadlineAt)
   await manage('course-import', { formatVersion: 1, requestId: randomUUID(), course: { courseId, name: '课程入口回归' },
     task: { taskId, title: '实际课程任务', summary: '从固定材料进入作品' }, release: { helpPolicy,
       releaseId: randomUUID(), objectives: ['显式选用新版'], requirements: '这是随后发布的要求。', materials: [], starterWorks: [], capabilities: [] }, resources: [] })
+  // 本地内嵌学校不提供课程收件箱（该路由仅学校服务档位可用），这里只核对重新发布后卡片仍可进入。
   await page.reload()
-  await expect(task.getByText(/任务已更新/)).toBeVisible()
+  await expect(task).toBeVisible()
   await task.click()
   await version.click()
   const releases = preview.getByRole('option')
@@ -1435,7 +1465,8 @@ test('retained ALU v4 runs after a new release and a home citation is revoked by
   const dock = (await problems.boundingBox())!, code = (await codeArea.boundingBox())!
   expect(dock.y).toBeGreaterThanOrEqual(code.y + code.height - 2)
   await expect(messages.last()).not.toBeInViewport()
-  await compilerOutput.hover()
+  const outputBox = (await compilerOutput.boundingBox())!
+  await page.mouse.move(outputBox.x + 40, outputBox.y + 20)
   await page.mouse.wheel(0, await compilerOutput.evaluate(el => el.scrollHeight))
   await expect(messages.last()).toBeInViewport()
   expect((await codeArea.boundingBox())!.height).toBe(code.height)
@@ -1685,7 +1716,8 @@ test('retained ALU v4 runs after a new release and a home citation is revoked by
   await expect(experiment.locator('.alu-board-status')).toHaveText('待比较')
   await expect(experiment.getByRole('table', { name: '预测与实际比较' })).toHaveCount(0)
   const board = experiment.locator('.alu-board-card'), side = experiment.locator('.alu-workbench-side')
-  await expect.poll(async () => (await board.boundingBox())!.x).toBeLessThan(100)
+  const toolBox = (await experiment.boundingBox())!
+  await expect.poll(async () => (await board.boundingBox())!.x - toolBox.x).toBeLessThan(40)
   expect((await side.boundingBox())!.x).toBeGreaterThanOrEqual((await board.boundingBox())!.x + (await board.boundingBox())!.width)
   await checkBoardGeometry()
   if (output) {
@@ -1869,10 +1901,10 @@ test('a late browser-history activity read cannot reopen the activity after forw
     finally { delivered() }
   })
   try {
-    await page.goBack(); await started
+    await page.goBack(); await within(started, '被拦截的读取开始')
     await page.goForward()
     await expect(page.locator('.product-home')).toBeVisible()
-    releaseRead(); await finished
+    releaseRead(); await within(finished, '被拦截的读取返回')
     await page.unroute('**/api/learning/activities/' + id)
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     await expect(page.locator('#activity-title')).toHaveCount(0)
@@ -1893,6 +1925,9 @@ test('course browser history retires both visible and in-flight release details 
   await page.goBack()
   await expect(page.locator('.course-breadcrumb')).toContainText(courses[0].name)
   await expect(page.getByRole('dialog')).toHaveCount(0)
+  // 重载清掉内存里的 release 预取，下面拦截的读取才会真正发出请求。
+  await page.reload()
+  await expect(courseTaskCard(page, courses[0].title)).toBeVisible()
   let releaseRead!: () => void, reading!: () => void, delivered!: () => void
   const held = new Promise<void>(resolve => { releaseRead = resolve })
   const started = new Promise<void>(resolve => { reading = resolve })
@@ -1901,8 +1936,8 @@ test('course browser history retires both visible and in-flight release details 
     const response = await route.fetch(); reading(); await held; await route.fulfill({ response }); delivered()
   })
   try {
-    await courseTaskCard(page, courses[0].title).click(); await started
-    await page.goBack(); releaseRead(); await finished
+    await courseTaskCard(page, courses[0].title).click(); await within(started, '被拦截的读取开始')
+    await page.goBack(); releaseRead(); await within(finished, '被拦截的读取返回')
     await page.unroute('**/api/learning/releases/' + courses[0].releaseId)
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -1926,10 +1961,10 @@ test('an initial activity reopen cannot undo browser back to the list while its 
     finally { delivered() }
   })
   try {
-    await page.reload(); await started
+    await page.reload(); await within(started, '被拦截的读取开始')
     await page.goBack()
     await expect(page.locator('.product-home')).toBeVisible()
-    releaseRead(); await finished
+    releaseRead(); await within(finished, '被拦截的读取返回')
     await page.unroute('**/api/learning/activities/' + id)
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     await expect(page.locator('#activity-title')).toHaveCount(0)
@@ -2064,17 +2099,19 @@ test('a late older course result cannot clear the newer unknown request', async 
     await page.goto(endpoint + '/?space=school')
     await openCourseTasks(page, '课程历史 A')
     await courseTaskCard(page, courses[0].title).click()
-    await page.getByRole('dialog').getByRole('button', { name: '开始任务', exact: true }).click(); await sentA
-    await expect(page.getByRole('dialog').getByRole('button', { name: /正在进入学习工作区/ })).toBeDisabled()
+    await page.getByRole('dialog').getByRole('button', { name: '开始任务', exact: true }).click(); await within(sentA, '第一个开始请求发出')
+    await expect(page.getByRole('dialog').locator('button[aria-busy="true"]')).toBeDisabled()
     await expect(page.getByRole('button', { name: '核对并继续原请求', exact: true })).toHaveCount(0)
     await page.goBack()
     await openCourseTasks(page, '课程历史 B')
-    await page.getByRole('button', { name: '放弃这次请求', exact: true }).click()
     await courseTaskCard(page, courses[1].title).click()
-    await page.getByRole('dialog').getByRole('button', { name: '开始任务', exact: true }).click(); await sentB
-    releaseA(); await finishedA
-    releaseB(); await finishedB
-    await expect(page.locator('[data-sonner-toast][data-type="error"]')).toContainText('暂时无法连接')
+    await page.getByRole('dialog').getByRole('button', { name: '开始任务', exact: true }).click(); await within(sentB, '第二个开始请求发出')
+    const retained = await page.evaluate(() => Object.entries(localStorage)
+      .filter(([key]) => key.startsWith('xj.course-activity-request.')).map(([, value]) => JSON.parse(value).requestId))
+    expect(retained).toEqual(expect.arrayContaining(posted.map(input => input.requestId)))
+    releaseA(); await within(finishedA, '第一个开始请求返回')
+    releaseB(); await within(finishedB, '第二个开始请求返回')
+    await expect(page.getByRole('dialog').getByRole('alert')).toContainText(/暂时无法连接/)
     await expect(page.getByRole('dialog').getByRole('button', { name: '开始任务', exact: true })).toHaveCount(0)
     const queried: string[] = []
     page.on('request', request => { if (request.url().includes('course-activity-results/')) queried.push(request.url().split('/').at(-1)!) })

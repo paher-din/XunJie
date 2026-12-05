@@ -281,7 +281,7 @@ Command Code 上述型号的 Messages 当时不在模型目录支持列表中，
 
 编写时核对代码基线 `2d12519`：WP02 正式产品已经使用统一外壳与可靠工作区，模型设置仍属于旧消费者。当前接入位置见 [Web 正式入口说明](../../../apps/web/README.md#正式产品入口与后续-wp)；[既有产品 UI 迁接议题](https://github.com/paher-din/XunJie/issues/159)的当前交付不能被理解为模型配置已迁接。
 
-测试先例：[宿主模型接线](../../../apps/server/server/app/personal-models.test.ts)、[原传输与 SSE 行为](../../../apps/server/server/tutoring/test/openai-compatible.test.ts)、[实际模型消费者](../../../apps/server/tests/model-consumer.test.ts)、[模型设置交互](../../../apps/web/e2e/teacher-model-settings.spec.ts)。这些只提供复用/改造依据，不是新三协议实现的通过证据。
+测试先例：[宿主模型接线](../../../apps/server/server/app/personal-models.test.ts)、[原传输与 SSE 行为](../../../apps/server/server/tutoring/test/openai-compatible.test.ts)、[实际模型消费者](../../../apps/server/tests/model-consumer.test.ts)、模型设置交互（旧页面/旧用例，已移除）。这些只提供复用/改造依据，不是新三协议实现的通过证据。
 
 2026-11-02 补核的官方协议资料：[OpenAI Responses 流事件](https://developers.openai.com/api/reference/resources/responses/streaming-events)区分参数完成与响应完成/失败；[Chat Completions 流事件](https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events)说明中断可能缺少最终 usage。第三方实际限制仍按 [DeepSeek Responses](https://api-docs.deepseek.com/guides/responses_api/)、[DeepSeek Messages](https://api-docs.deepseek.com/guides/anthropic_api/)、[Command Code Provider](https://commandcode.ai/docs/provider)与路线实测共同核对；本次仅查文档，未调用目标模型。官方协议文档不替代第三方能力证据。
 

@@ -146,7 +146,7 @@ const result = await school.modelTask({ operation: 'read', identity, binding, ta
 
 #165 新增迁移仅追加到既有版本；授权、选择、图片/变换来源、工具结果、观察、段和客户端持有方绑定都进入同一模型 owner。资源 pin 随接收/结果/段事务提交，旧段或设置更新不释放仍引用的原件。维护验证检查已有结果与图片内容；真实备份→隔离还原→接管后可读原引用并继续原生工具配对。旧 schema 必须走 WP01 正式升级，正常启动不偷偷迁移。
 
-主测试 [model-gateway.runtime.test.mjs](../../apps/server/tests/model-gateway.runtime.test.mjs) 经生产 API、真实身份/PostgreSQL/资源和 SDK→合成 HTTP/SSE；需要 `XUNJIE_PRODUCT_POSTGRES_BIN`。桌面 Chrome 用例见 [personalModelSettings.spec.ts](../../apps/web/e2e/personalModelSettings.spec.ts)，可指定 `XUNJIE_PRODUCT_WEB_ROOT` 验普通 Web，或 `XUNJIE_PRODUCT_TEST_PACKAGE` 启动完整独立包。实施范围见 [#164 方案](../../docs/student-agent-implementation/specs/wp06-personal-model-checks.md)。
+主测试 [model-gateway.runtime.test.mjs](../../apps/server/tests/model-gateway.runtime.test.mjs) 经生产 API、真实身份/PostgreSQL/资源和 SDK→合成 HTTP/SSE；需要 `XUNJIE_PRODUCT_POSTGRES_BIN`。桌面 Chrome 用例见 personalModelSettings.spec.ts（旧页面/旧用例，已移除），可指定 `XUNJIE_PRODUCT_WEB_ROOT` 验普通 Web，或 `XUNJIE_PRODUCT_TEST_PACKAGE` 启动完整独立包。实施范围见 [#164 方案](../../docs/student-agent-implementation/specs/wp06-personal-model-checks.md)。
 
 
 ## Responses（#166）
@@ -169,7 +169,7 @@ system 为顶层字段，thinking 模式明确编码；DeepSeek 忽略 budget_to
 
 `ModelAttempt.upstream` 只保存可确认 HTTP 状态、有限 request-id、retry-after 秒数或绝对日期，不投影其他 headers/body；含凭据的请求 ID 丢弃，等待提示不授权自动重试。该事实同结果一次提交并纳入 owner 9 的 JSON 约束/版本；旧 owner 8 环境通过 WP01 正式 schema upgrade，正常启动不偷偷迁移。
 
-主测试 [model-messages.runtime.test.mjs](../../apps/server/tests/model-messages.runtime.test.mjs)、[桌面 Chrome 用例](../../apps/web/e2e/messagesModelSettings.spec.ts)和[真实端点探针](../../scripts/probe-model-messages.mjs)均消费生产入口。探针按 `--case native|schemas|controls|check|cancel` 分组，显式提供获准私有配置与脱敏输出，单组最多 6 次，输出只含状态、哈希、保真比较和用量。完整行为、反例与验证限制见 #167 交付。
+主测试 [model-messages.runtime.test.mjs](../../apps/server/tests/model-messages.runtime.test.mjs)、桌面 Chrome 用例（旧页面/旧用例，已移除）和[真实端点探针](../../scripts/probe-model-messages.mjs)均消费生产入口。探针按 `--case native|schemas|controls|check|cancel` 分组，显式提供获准私有配置与脱敏输出，单组最多 6 次，输出只含状态、哈希、保真比较和用量。完整行为、反例与验证限制见 #167 交付。
 
 ## PR #177 审查修复
 

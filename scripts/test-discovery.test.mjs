@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { globSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, globSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { defaultJobs, discoverTests, discoverTestWorkspaces, parseOptions, scheduleTestPhases, sensitiveTools, serverTestWeight, shardTests, targetDirectories, targetTasks, verificationPlan } from './test-discovery.mjs';
 
@@ -101,6 +102,14 @@ test('CLI defaults and compatibility include external, list, jobs and shards wit
   assert.throws(() => parseOptions(['tools', '--shard', '1/3'], 'test'), /Usage/);
 });
 
+test('every prepare task points at a script that exists in the repository', () => {
+  const repository = dirname(dirname(fileURLToPath(import.meta.url)));
+  const tasks = verificationPlan(repository, parseOptions(['--group', 'prepare'])).flat();
+  for (const task of tasks) {
+    assert(existsSync(join(repository, task.args[0])), `${task.name} 指向的 ${task.args[0]} 不存在`);
+  }
+});
+
 test('unit/server/tools interleave; only connections and unknown npm runners run exclusively last', t => {
   const { root, write } = fixture(t);
   write('package.json', JSON.stringify({ workspaces: ['apps/*', 'packages/*'] }));
@@ -112,14 +121,16 @@ test('unit/server/tools interleave; only connections and unknown npm runners run
   for (const path of sensitiveTools) write('tools/' + path);
   write('packages/new-package/package.json', JSON.stringify({ scripts: { test: 'custom-runner' } }));
   mkdirSync(join(root, 'packages/contracts'), { recursive: true });
-  const prepare = verificationPlan(root, parseOptions(['--group', 'prepare']));
-  assert.deepEqual(prepare.flat().map(task => task.name),
-    ['typecheck', 'build', 'check:contracts:browser', 'check:docs', 'check:licenses', 'check:agent-text', 'check:design-tokens', 'check:ui-catalog', 'check:secrets', 'check:css-hex', 'check:input-focus']);
+  const prepare = verificationPlan(root, parseOptions(['--group', 'prepare'])).flat();
+  // 清单本身不再逐条抄进断言：多份副本正是新增检查时漏改的地方。
+  // 这里只保证「每个检查项都有脚本」，脚本存在性由下一条用真实仓库校验。
+  assert(prepare.length > 2);
+  assert.deepEqual(prepare.slice(0, 2).map(task => task.name), ['typecheck', 'build']);
+  assert(prepare.slice(2).every(task => task.name.startsWith('check:') && task.args.length === 1));
   const build = verificationPlan(root, parseOptions(['--group', 'build']));
   assert.deepEqual(build.flat().map(task => [task.group, task.name]), [['build', 'build']]);
   const staticChecks = verificationPlan(root, parseOptions(['--group', 'static']));
-  assert.deepEqual(staticChecks.flat().map(task => task.name),
-    ['typecheck', 'check:contracts:browser', 'check:docs', 'check:licenses', 'check:agent-text', 'check:design-tokens', 'check:ui-catalog', 'check:secrets', 'check:css-hex', 'check:input-focus']);
+  assert.deepEqual(staticChecks.flat().map(task => task.name), prepare.filter(task => task.name !== 'build').map(task => task.name));
   assert(staticChecks.flat().every(task => task.group === 'static' && task.exclusive === false));
   const plan = verificationPlan(root, parseOptions(['--group', 'tests']));
   assert.deepEqual(plan[0].map(task => task.args), [['scripts/build.mjs', 'test']]);

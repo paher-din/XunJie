@@ -51,7 +51,7 @@ web
 - [最初的产品构想](<docs/基于个性化学生画像的引导式项目制教学测验 Agent 系统.md>)：教育问题、目标用户和长期愿景；它不等于所有构想已经实现。
 - [领域术语](CONTEXT.md) 与[学生端 Agent 实施入口](docs/student-agent-implementation/README.md)：已确认概念、设计决议、各工作包和交付证据。
 - [工作包总览](docs/student-agent-implementation/student-agent-implementation-overview.md)：查看当前实施范围与后续画像、教师等工作的边界；具体状态以对应交付记录和实际代码为准。
-- 旧版学生界面仅作为浏览器回归与组件实屏的测试夹具，通过 `npm run dev:prep -w @xunjie/web` 查看，使用隔离的合成演示数据，不是正式产品入口；其入口和页面源码见 [LegacyApp](apps/web/src/LegacyApp.tsx) 和 [HomePage](apps/web/src/pages/HomePage.tsx)。演示文案、进度和画像不作为真实学生数据或教学成效。
+- 旧版学生界面的准备夹具与 `/task/:id` 路由已移除；仍保留的旧执行、设置与教师消费方见 [LegacyApp](apps/web/src/LegacyApp.tsx)，不作为正式产品入口。组件实屏通过 `npm run dev -w @xunjie/web` 的 `/ui-catalog.html` 查看，使用隔离的合成演示数据。
 - 品牌资源见 [xunjie-logo](apps/web/public/brand/xunjie-logo/) 和 [SproutMascot](apps/web/src/brand/SproutMascot.tsx)。
 
 ## Product Principles

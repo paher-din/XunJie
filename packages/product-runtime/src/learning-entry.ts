@@ -1680,18 +1680,19 @@ export async function createProductLearningApplication(context: {
       },
       lifecycle: {
       async pause() {
-        await Promise.all([workspaceHistory?.pause(), materialIndex?.pause()]);
+        await Promise.all([workspaceHistory?.pause(), materialIndex?.pause(), schoolClient?.pauseDownloads()]);
         if (standaloneAgent) await standaloneAgent.lifecycle.pause(); else sessionAgent?.closeDispatch();
         await lifecycle?.pause();
       },
       async resume() {
         await lifecycle?.resume();
+        schoolClient?.resumeDownloads();
         workspaceHistory?.resume();
         materialIndex?.resume();
         if (standaloneAgent) await standaloneAgent.lifecycle.resume(); else await sessionAgent?.resume();
       },
       async close() {
-        await Promise.all([workspaceHistory?.pause(), materialIndex?.close()]);
+        await Promise.all([workspaceHistory?.pause(), materialIndex?.close(), schoolClient?.pauseDownloads()]);
         await deviceIndex?.close();
         await deviceOcr?.close();
         await localInstall?.close();
@@ -1717,6 +1718,7 @@ export async function createProductLearningApplication(context: {
       } } : {}),
       async poll(isOpen: () => boolean) {
         if (isOpen()) workspaceHistory?.poll();
+        if (isOpen()) await schoolClient?.pollStudyDownloads();
         if (independentExecution && isOpen()) await independentExecution.poll(isOpen);
         // The host poll drives the only task observer; there is no unattended bridge timer.
         if (sessionAgent && isOpen()) await sessionAgent.observe();

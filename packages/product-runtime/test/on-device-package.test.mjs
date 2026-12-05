@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { readModelPacks, receiveModelPack, unpackModel } from '../dist/on-device-package.js';
+import { discardModelDownload, readModelPacks, receivedModelBytes, receiveModelPack, unpackModel } from '../dist/on-device-package.js';
 import { openOnDeviceInstall } from '../dist/on-device-install.js';
 import { createModelStorage, inspectModelFolder, ownedModelDirectory, verifyModelStorage } from '../dist/on-device-location.js';
 import { probeOnDeviceModel, unsupportedOnDevicePlatform } from '../dist/on-device-model.js';
@@ -38,6 +38,34 @@ test('discards a damaged package before extracting executable files', async t =>
   await assert.rejects(unpackModel(pack, install, signal), /校验失败/);
   await assert.rejects(stat(partial), { code: 'ENOENT' });
   await assert.rejects(stat(join(install, pack.sha256)), { code: 'ENOENT' });
+});
+
+test('resumes the selected online weight across an HTTPS redirect and keeps the bundled runtime', async t => {
+  const { pack, catalog, install, media, payload, signal } = await fixture(t);
+  await writeFile(media, payload);
+  const weight = Buffer.from('pinned model weights');
+  const sha256 = createHash('sha256').update(weight).digest('hex');
+  const recipe = { ...pack, sha256: '3'.repeat(64), bytes: payload.length + weight.length, parts: [
+    { kind: 'runtime', sha256: pack.sha256, bytes: payload.length },
+    { kind: 'weight', name: 'language-Q4_K_M.gguf', url: 'https://models.example/revision/weight', sha256, bytes: weight.length },
+  ] };
+  const partial = join(install, recipe.sha256 + '.part');
+  await mkdir(partial);
+  await writeFile(join(partial, sha256), weight.subarray(0, 3));
+  const requested = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    requested.push(String(url));
+    assert.equal(options.headers.Range, 'bytes=3-');
+    if (requested.length === 1) return new Response(null, { status: 302, headers: { location: 'https://cdn.example/weights' } });
+    return new Response(weight.subarray(3), { status: 206, headers: { 'content-range': `bytes 3-${weight.length - 1}/${weight.length}` } });
+  });
+  await receiveModelPack(recipe, catalog, install, signal);
+  assert.equal(await receivedModelBytes(recipe, install), recipe.bytes);
+  assert.deepEqual(await readFile(join(partial, sha256)), weight);
+  assert.deepEqual(await readFile(join(partial, pack.sha256)), payload);
+  assert.deepEqual(requested, [recipe.parts[1].url, 'https://cdn.example/weights']);
+  await discardModelDownload(recipe, install);
+  assert.equal(await receivedModelBytes(recipe, install), 0);
 });
 
 test('retains a partial when the media is missing or an HTTPS range is invalid', async t => {

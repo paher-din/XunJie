@@ -218,7 +218,7 @@
 
 负责人于 2026-10-30 明确要求系统自动实时保存，不需要用户手动操作，也不需要界面上的保存状态和按钮。这一要求取代工作区早期决议中的常态保存状态显示；可靠性确认仍保留在系统内部，异常反馈不构成日常保存流程。
 
-可复用实现的证据入口包括[已有选区引用规范](workspace-selection-references.md)、[保存与恢复浏览器先例](../../../apps/web/e2e/saveRecoveryService.spec.ts)、[服务端工作区集成先例](../../../apps/server/server/workspace/integration.test.ts)、[访问控制先例](../../../apps/server/tests/access.test.ts)、[WP01 存储接口](../../../packages/storage/README.md)和[产品维护接口](../../../packages/product-runtime/README.md)。这些是接入和验证方法依据，不代表 WP02 已实现。
+可复用实现的证据入口包括[已有选区引用规范](workspace-selection-references.md)、保存与恢复浏览器先例（旧页面/旧用例，已移除）、[服务端工作区集成先例](../../../apps/server/server/workspace/integration.test.ts)、[访问控制先例](../../../apps/server/tests/access.test.ts)、[WP01 存储接口](../../../packages/storage/README.md)和[产品维护接口](../../../packages/product-runtime/README.md)。这些是接入和验证方法依据，不代表 WP02 已实现。
 
 本规范的测试边界及六张子票的拆分已于 2026-10-30 由负责人确认，依照[Issue tracker 约定](../../agents/issue-tracker.md)使用 `ready-for-agent` 标签发布。实施子票如下，实时状态与依赖以规范母票的 GitHub 原生关系为准：
 

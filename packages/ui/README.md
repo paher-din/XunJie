@@ -69,7 +69,7 @@ import { Button } from '@xunjie/ui/foundation'
 
 ## 实屏目录与检查
 
-从仓库根目录启动 `npm run dev:prep -w @xunjie/web`，访问 `http://127.0.0.1:5601/ui-catalog.html`。目录使用正式包的真实组件和隔离示例数据；每个示例的稳定入口与覆盖情况以目录注册表为准。目录用于开发验收，不是学生或教师的产品入口。
+从仓库根目录启动 `npm run dev -w @xunjie/web`，访问 `http://127.0.0.1:5180/ui-catalog.html`。目录使用正式包的真实组件和隔离示例数据；每个示例的稳定入口与覆盖情况以目录注册表为准。目录用于开发验收，不是学生或教师的产品入口。
 
 在仓库根目录运行：
 

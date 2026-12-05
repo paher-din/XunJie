@@ -558,7 +558,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
       }} />
       : <CourseMaterialReader reader={courseMaterials} title={resourceTitle ?? '课程材料'} description="" library={null} />
     : pdfReading ? <PdfMaterials pdf={pdf} active={tool === PDF_TOOL} onBackToList={pdf.closeDocument} />
-      : <PersonalMaterials personal={personal} query="" />
+      : <PersonalMaterials personal={personal} query="" part="reader" />
 
   toolBodies[PDF_TOOL] = <section className="workspace-resources" data-searching={searching || undefined} aria-label="学习资料">
     <div className="workspace-resource-toolbar" hidden={resourceReading}>
@@ -586,7 +586,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
         <div className="workspace-resource-shelves">
           {resourceSection === 'course' ? courseShelf
             : resourceSection === 'pdf' ? <PersonalPdfLibrary pdf={pdf} query={resourceQuery} />
-              : <PersonalMaterials personal={personal} query={resourceQuery} />}
+              : <PersonalMaterials personal={personal} query={resourceQuery} part="shelf" />}
         </div>
       </div>}
   </section>
