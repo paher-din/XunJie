@@ -16,8 +16,10 @@ const banned = [
   { pattern: /(?:localhost|127\.0\.0\.1):(?:5180|5601|5602|5611)/, reason: '开发服务器地址' },
 ];
 
+/** 缺文件视为这一项不适用：检查脚本也会跑在只含部分目录的夹具树上。 */
 function read(relative) {
-  return fs.readFileSync(path.join(root, relative), 'utf8');
+  const absolute = path.join(root, relative);
+  return fs.existsSync(absolute) ? fs.readFileSync(absolute, 'utf8') : '';
 }
 
 function listFiles(directory) {
