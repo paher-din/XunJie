@@ -4,19 +4,16 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PDF_LIMITS, pdfReferenceCopy } from '@xunjie/contracts/pdf-materials';
-import { pdfReadingRuntime } from './fixtures/pdf-runtime.mjs';
+import { pdfRegionCopy } from '@xunjie/contracts/question-drafts';
+import { pdfReadingRuntime, pdfRegionReference } from './fixtures/pdf-runtime.mjs';
 import { fixedPdf } from './fixtures/pdf-material.mjs';
 import { damagedPdf, encryptedPdf, fixturePassword, replacementPdf, rotatedCropPdf, rotatedRegion, scannedPdf } from './fixtures/pdf-edge-cases.mjs';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const uploadInput = (name, bytes) => ({ requestId: randomUUID(), documentId: randomUUID(), name, dataBase64: bytes.toString('base64') });
-function referenceFor(reading) {
-  const copy = pdfReferenceCopy(reading);
-  return { referenceId: randomUUID(), source: { kind: 'pdf', activityId: reading.activityId,
-    documentId: reading.documentId, documentSha256: reading.documentSha256, readingId: reading.readingId },
-    range: { kind: 'semantic', formatVersion: 1, typeId: 'pdf-pages', version: 1,
-      target: { pages: reading.requestedPages, region: reading.region, coordinates: reading.coordinates }, start: 0, end: copy.length },
-    copy, sourceName: reading.documentName };
+async function referenceFor(api, reading) {
+  const page = reading.pages[0];
+  return pdfRegionReference(api, reading.activityId, { name: reading.documentName, documentId: reading.documentId }, page, page.page);
 }
 async function pixels(image, points) {
   assert.ok(image, 'A successful page must include its actual PNG');
@@ -101,9 +98,9 @@ test('formal HTTP PDF edge cases preserve originals, fixed evidence and activity
       assert.equal(page.textOrigin, 'native'); assert.equal(page.ocr, 'not-performed');
       assert.match(page.detail, /整页原生文字层/); assert.match(page.detail, /未按所选区域过滤/); assert.match(page.detail, /细节可能不足/);
       assert.deepEqual(await f.api(route + '/read', input), cropped, 'replaying the same read must retain exact pixels and identity');
-      const saved = await saveReference(f, f.activity.activityId, referenceFor(cropped));
-      assert.deepEqual(saved.references[0].range.target.region, rotatedRegion);
-      assert.equal(saved.references[0].copy, pdfReferenceCopy(cropped));
+      const saved = await saveReference(f, f.activity.activityId, await referenceFor(f.api, cropped));
+      assert.equal(saved.references[0].source.page, 1);
+      assert.equal(saved.references[0].copy, pdfRegionCopy(cropped.documentName, 1));
       assert.deepEqual(await f.api(`${route}/reads/${cropped.readingId}`), cropped);
       t.diagnostic('rotation=90; CropBox=[40,30,240,130]; full=1024x2048; region=1536x2048; sampled pixels=red; native text remains whole-page');
     });
@@ -118,10 +115,10 @@ test('formal HTTP PDF edge cases preserve originals, fixed evidence and activity
       assert.equal(page.state, 'ready'); assert.equal(page.text, ''); assert.equal(page.textOrigin, 'native'); assert.equal(page.ocr, 'not-performed');
       assert.deepEqual(await pixels(page.image, [[2 / 96, 2 / 64], [14 / 96, 14 / 64], [76 / 96, 18 / 64]]),
         [[255, 255, 255, 255], [0, 0, 0, 255], [255, 0, 0, 255]], 'the scan must contain actual fixed raster content, not a blank PDF');
-      const reference = referenceFor(reading);
-      assert.match(reference.copy, /无原生文字层；未执行 OCR/);
+      const reference = await referenceFor(f.api, reading);
+      assert.equal(reference.copy, pdfRegionCopy(document.name, 1));
       const saved = await saveReference(f, f.activity.activityId, reference);
-      assert.equal(saved.references[0].copy, reference.copy); assert.equal(saved.references[0].source.readingId, reading.readingId);
+      assert.equal(saved.references[0].copy, reference.copy); assert.equal(saved.references[0].source.page, 1);
       assert.deepEqual(await f.api(`${route}/reads/${reading.readingId}`), reading);
       t.diagnostic(`scan=ready; native text length=0; OCR=not-performed; visible white/black/red pixels; image sha256=${page.image.sha256}`);
     });
@@ -145,7 +142,7 @@ test('formal HTTP PDF edge cases preserve originals, fixed evidence and activity
       t.diagnostic('same name: distinct document/request/digest; original 37 volts and replacement 91 amps both retained after host restart');
     });
 
-    await t.test('one successful page survives an adjacent out-of-range page; an incomplete reference is rejected as invalid', async () => {
+    await t.test('one successful page remains readable beside an adjacent out-of-range page; only its image can be cited', async () => {
       const input = { requestId: randomUUID(), documentId: f.document.documentId, pages: [2, 3], region: null };
       const reading = await f.api(route + '/read', input);
       assert.deepEqual(reading.requestedPages, [2, 3]); assert.deepEqual(reading.pages.map(page => page.state), ['ready', 'out-of-range']);
@@ -157,14 +154,11 @@ test('formal HTTP PDF edge cases preserve originals, fixed evidence and activity
       assert.throws(() => pdfReferenceCopy(reading), /PDF pages unavailable/);
       assert.deepEqual(await f.api(`${route}/reads/${reading.readingId}`), reading);
       assert.deepEqual(await f.api(route + '/read', input), reading);
-      const before = await f.api(`drafts/${f.activity.activityId}`), copy = 'Cannot cite an incomplete two-page reading.';
-      const reference = { ...f.reference, referenceId: randomUUID(), source: { ...f.reference.source, readingId: reading.readingId }, copy,
-        range: { ...f.reference.range, end: copy.length, target: { ...f.reference.range.target, pages: [2, 3] } } };
-      const response = await f.request(`drafts/${f.activity.activityId}`, { requestId: randomUUID(), draftId: before.draftId,
-        baseRevision: before.revision, question: 'Partial PDF reference', references: [reference], bases: [] });
-      t.diagnostic(`partial states=ready,out-of-range; incomplete reference HTTP=${response.status} ${JSON.stringify(response.value)}`);
-      rejected(response, 400, 'invalid');
-      assert.deepEqual(await f.api(`drafts/${f.activity.activityId}`), before);
+      const saved = await saveReference(f, f.activity.activityId, await pdfRegionReference(f.api, f.activity.activityId, f.document, success, 2));
+      assert.equal(saved.references[0].source.page, 2);
+      assert.equal(saved.references[0].copy, pdfRegionCopy(f.document.name, 2));
+      t.diagnostic(`partial states=ready,out-of-range; the successful page image is citable; the incomplete reading remains internal`);
+      assert.deepEqual(await f.api(`drafts/${f.activity.activityId}`), saved);
     });
 
     await t.test('a PDF above the retired 20 MiB cap is accepted with its exact original', async () => {
@@ -194,7 +188,7 @@ test('formal HTTP PDF edge cases preserve originals, fixed evidence and activity
         question: 'Foreign PDF', references: [f.reference], bases: [] };
       rejected(await f.request(`drafts/${activity.activityId}`, input), 400, 'invalid');
       const forged = { ...f.reference, source: { ...f.reference.source, activityId: activity.activityId } };
-      rejected(await f.request(`drafts/${activity.activityId}`, { ...input, requestId: randomUUID(), references: [forged] }), 404, 'missing');
+      rejected(await f.request(`drafts/${activity.activityId}`, { ...input, requestId: randomUUID(), references: [forged] }), 409, 'identity-conflict');
       assert.deepEqual(await f.api(`drafts/${activity.activityId}`), draft);
       const subject = [activity.identity.environmentId, activity.identity.spaceId, randomUUID()].join('.');
       rejected(await f.request(`${route}/reads/${f.reading.readingId}`, undefined, { 'x-xj-expected-subject': subject }), 403, 'forbidden');

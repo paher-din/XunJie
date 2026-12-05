@@ -49,7 +49,7 @@ export function ActivityPromptComposer({ activity, spaceKey, namespace, authoriz
     sending.current = (async () => {
       try {
         const writable = () => mounted.current && canSendFiles.current
-        const attachments = await resolveComposerAttachments(activity, spaceKey, namespace, staged, writable)
+        const attachments = await resolveComposerAttachments(activity, spaceKey, namespace, staged, writable, references.imageSubject)
         if (!writable()) return
         const saved = draft.snapshot(), keys = new Set(saved.references.map(questionReferenceKey))
         draft.change(saved.question, [...saved.references, ...attachments.filter(item => !keys.has(questionReferenceKey(item)))])

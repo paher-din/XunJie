@@ -70,7 +70,7 @@ export async function selectWorkspaceTurnModel(input: ScenarioInput, selection: 
     && entry.turnId !== input.turnId && !currentIds.has(entry.id) && entry.text.trim());
   const visibleInputs = new Set([...currentIds, ...history.filter(entry => entry.role === 'user' && (!entry.kind || entry.kind === 'message')).map(entry => entry.id)]);
   const needsImages = actions.some(item => visibleInputs.has(item.inputId) && item.action.draft.references.some(ref => ref.source.kind === 'image'
-    || ref.source.kind === 'pdf' && ref.range.kind === 'semantic' && ref.range.typeId === 'pdf-pages' && !!ref.range.target.region))
+    || ref.source.kind === 'pdf-region'))
     || history.some(entry => entry.images?.length);
   const needsTools = currentActions.some(item => item.draft.skills?.length || item.pluginRefs?.length)
     || entries.some(entry => Array.isArray(entry.context.pluginRefs) && entry.context.pluginRefs.length)

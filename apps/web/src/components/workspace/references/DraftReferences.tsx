@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { toast } from '@xunjie/ui/feedback'
-import { questionReferenceKey, questionReferenceSourceId } from '@xunjie/contracts/question-drafts'
+import { PDF_TEXT_MAX_LENGTH, questionReferenceInputSchema, questionReferenceKey, questionReferenceSourceId } from '@xunjie/contracts/question-drafts'
 import type { QuestionReferenceInput } from '@xunjie/contracts/question-drafts'
 import type { ReliableQuestionDraft } from '../../../reliable-workspace/draft'
 import type { ReliableActions } from '../../../reliable-workspace/actions'
 import { isExecutionAction } from '@xunjie/contracts/execution'
 import type { ActionInput } from '@xunjie/contracts/action-intents'
 import { snapshotReference, type ReferenceSelection, type ReferenceSource, type WorkspaceReference } from './model'
-import { ReferencesContext, type ReferencesController, type DraftSkillsController } from './WorkspaceReferences'
+import { ReferencesContext, type ReferencesController, type DraftSkillsController, type PdfCropInput, type PdfTextInput } from './WorkspaceReferences'
 import { composerView, rememberComposerView } from './composer-view'
 import { MODEL_MESSAGE_IMAGE_LIMIT, type ModelMessageImage } from '@xunjie/contracts/model-connections'
 import type { AgentImageSource } from '../../../reliable-workspace/agent-images'
@@ -35,6 +35,7 @@ function DraftReferencesSession({ workspaceKey, draft, actions, children, delive
   const receiver = actionState.receivers.find(item => item.kind === 'question')
   const [busy, setBusy] = useState(false)
   const [addingImages, setAddingImages] = useState(false)
+  const [addingPdfCrop, setAddingPdfCrop] = useState(false)
   const uploading = useRef(false)
   const creating = useRef(false)
   const actionIds = useRef(new Map<string, string>())
@@ -102,7 +103,8 @@ function DraftReferencesSession({ workspaceKey, draft, actions, children, delive
   }
   const addImages = async (files: readonly AgentImageSource[]) => {
     if (!images || !files.length || uploading.current || creating.current || !draft.snapshot().ready || draft.isReadOnly()) return
-    if (inputs().filter(reference => reference.source.kind === 'image').length + files.length > MODEL_MESSAGE_IMAGE_LIMIT
+    if (inputs().filter(reference => reference.source.kind === 'image' || reference.source.kind === 'pdf-region').length
+      + files.length > MODEL_MESSAGE_IMAGE_LIMIT
       || inputs().length + files.length > 64) {
       toast.warning(`每条消息最多附带 ${MODEL_MESSAGE_IMAGE_LIMIT} 张图片，请先移除部分附件或引用。`); return
     }
@@ -129,6 +131,54 @@ function DraftReferencesSession({ workspaceKey, draft, actions, children, delive
     if (!add(selected)) return
     setOpen(true)
     setNotice('')
+  }
+  const addPdfText = (input: PdfTextInput) => {
+    if (!draft.snapshot().ready || draft.isReadOnly()) return false
+    const copy = input.copy.trim()
+    if (!copy || copy.length > PDF_TEXT_MAX_LENGTH) return false
+    const current = inputs()
+    if (current.length >= 64) { toast.warning('引用已满，请先移除部分引用。'); return false }
+    const reference: QuestionReferenceInput = { referenceId: crypto.randomUUID(),
+      source: { kind: 'pdf-text', activityId: input.activityId, documentId: input.documentId,
+        page: input.page, text: copy },
+      sourceName: input.sourceName, copy, range: { kind: 'text', start: 0, end: copy.length } }
+    const parsed = questionReferenceInputSchema.safeParse(reference)
+    if (!parsed.success) { toast.error('文字引用不符合当前草稿格式。'); return false }
+    const key = questionReferenceKey(parsed.data)
+    if (current.some(item => questionReferenceKey(item) === key)) { setOpen(true); setNotice(''); return true }
+    draft.change(draft.snapshot().question, [...current, parsed.data])
+    setOpen(true); setNotice('')
+    return true
+  }
+  const addPdfCrop = async (input: PdfCropInput) => {
+    if (!images || uploading.current || creating.current || !draft.snapshot().ready || draft.isReadOnly()
+      || input.activityId !== images.activityId) return false
+    if (inputs().filter(reference => reference.source.kind === 'image' || reference.source.kind === 'pdf-region').length
+      >= MODEL_MESSAGE_IMAGE_LIMIT || inputs().length >= 64) {
+      toast.warning(`每条消息最多附带 ${MODEL_MESSAGE_IMAGE_LIMIT} 张图片，请先移除部分附件或引用。`); return false
+    }
+    uploading.current = true; setAddingPdfCrop(true); setNotice('')
+    try {
+      const image = await images.upload(input.image)
+      if (!draft.snapshot().ready || draft.isReadOnly()) return false
+      const current = inputs()
+      const reference: QuestionReferenceInput = { referenceId: crypto.randomUUID(),
+        source: { kind: 'pdf-region', activityId: input.activityId, documentId: input.documentId,
+          page: input.page, image },
+        sourceName: input.copy, copy: input.copy, range: { kind: 'text', start: 0, end: input.copy.length } }
+      const parsed = questionReferenceInputSchema.safeParse(reference)
+      if (!parsed.success) throw new Error('选区引用不符合当前草稿格式。')
+      const key = questionReferenceKey(parsed.data)
+      if (current.some(item => questionReferenceKey(item) === key)) { setOpen(true); return true }
+      if (current.filter(item => item.source.kind === 'image' || item.source.kind === 'pdf-region').length
+        >= MODEL_MESSAGE_IMAGE_LIMIT || current.length >= 64) throw new Error('引用已满，请先移除部分图片或引用。')
+      draft.change(draft.snapshot().question, [...current, parsed.data])
+      setOpen(true)
+      return true
+    } catch (error) {
+      toast.error(error instanceof Error && !('code' in error) ? error.message : '选区引用添加失败，请重试。')
+      return false
+    } finally { uploading.current = false; setAddingPdfCrop(false) }
   }
   const remove = (id: string) => {
     draft.change(draft.snapshot().question, inputs().filter(reference => reference.referenceId !== id))
@@ -194,7 +244,8 @@ function DraftReferencesSession({ workspaceKey, draft, actions, children, delive
     other: { question: state.conflict.other.question, references: displayReferences(state.conflict.other.references, workspaceKey), skills: state.conflict.other.skills },
   } : undefined
   const value: ReferencesController = { workspaceKey, open, setOpen, question: state.question, setQuestion, references: refs, viewActive,
-    ...(images ? { addImages, addingImages, imageSubject: images.subject } : {}),
+    ...(images ? { addImages, addingImages, addPdfCrop, addingPdfCrop, imageSubject: images.subject } : {}),
+    addPdfText,
     ...(skillCatalog ? { skills: { ...skillCatalog, selected: state.skills ?? skillCatalog.defaults ?? [], explicit: state.skills !== undefined, choose: skills => {
       const current = draft.snapshot()
       if (!current.ready || draft.isReadOnly() || skillCatalog.loading || skillCatalog.error || skillCatalog.isCurrent?.() === false) return

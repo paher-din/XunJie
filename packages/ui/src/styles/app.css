@@ -4277,8 +4277,25 @@ h3 {
   color: var(--danger);
   font-size: 11px;
 }
+.pt-activate {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.pt-activate:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .pt-dismiss {
   position: absolute;
+  z-index: 2;
   top: 3px;
   left: 35px;
   /* 16px 圆形移除键保持四边 3px 内缩（1+35+8=44、1+3+8=12）；

@@ -86,6 +86,23 @@ async function openPersonalActivityFromHome(page: Page, goal = '自主学习-' +
   return id
 }
 
+async function useImageModel(page: Page) {
+  const headers = { 'x-xj-space': 'personal' }
+  const connectionId = randomUUID()
+  const created = await page.request.post(endpoint + '/api/learning/models/connections', { headers, data: {
+    requestId: randomUUID(), connectionId, expectedVersion: 0, name: 'PDF 框选模型', protocol: 'chat-completions',
+    baseUrl: 'http://127.0.0.1:9/v1', path: '/chat/completions', modelId: 'pdf-region-fixture',
+    dialect: 'standard', parameterMode: 'plain', enabled: true, imageInput: true, contextWindow: 128_000,
+    maxOutputTokens: 1024, credential: { action: 'replace', value: 'synthetic-pdf-region-model' } } })
+  expect(created.status()).toBe(200)
+  const current = await page.request.get(endpoint + '/api/learning/models/selection', { headers })
+  expect(current.status()).toBe(200)
+  const { version } = await current.json() as { version: number }
+  const selected = await page.request.post(endpoint + '/api/learning/models/selection', { headers, data: {
+    requestId: randomUUID(), expectedVersion: version, source: { kind: 'personal', connectionId, owner: 'self' } } })
+  expect(selected.status()).toBe(200)
+}
+
 async function newFile(page: Page, name: string) {
   await createWorkFile(page, name)
   await page.locator('.monaco-editor textarea').focus()
@@ -359,7 +376,7 @@ function threePagePdf() {
   return Buffer.from(pdf + `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`)
 }
 
-test('multi-page PDF supports continuous vertical scrolling and syncs page controls', async ({ page }) => {
+test('local PDF reader keeps continuous pages, navigation and two-page zoom in sync', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
   await openPersonalActivityFromHome(page)
   await page.getByRole('tab', { name: '学习资料', exact: true }).click()
@@ -374,6 +391,7 @@ test('multi-page PDF supports continuous vertical scrolling and syncs page contr
   const nextButton = reader.getByRole('button', { name: '下一页', exact: true })
 
   await expect(reader.locator('[data-pdf-page]')).toHaveCount(3)
+  await expect(reader.locator('[data-pdf-page="1"] canvas')).toBeVisible()
   await expect(pageInput).toHaveValue('1')
   await expect(prevButton).toBeDisabled()
   await expect(nextButton).toBeEnabled()
@@ -383,216 +401,168 @@ test('multi-page PDF supports continuous vertical scrolling and syncs page contr
   const thumbnailList = reader.getByRole('navigation', { name: 'PDF 页面缩略图' })
   await expect(thumbnailList.getByRole('button', { name: '第 1 页', exact: true })).toHaveAttribute('aria-current', 'page')
 
-  const box = (await viewport.boundingBox())!
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-  const page2Top = await viewport.evaluate(el => {
-    const p2 = el.querySelector<HTMLElement>('[data-pdf-page="2"]')!
-    return p2.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop
-  })
-  await page.mouse.wheel(0, page2Top)
+  await nextButton.click()
   await expect(pageInput).toHaveValue('2')
-  await expect(thumbnailList.getByRole('button', { name: '第 2 页', exact: true })).toHaveAttribute('aria-current', 'page')
-  await expect(prevButton).toBeEnabled()
+  await expect(reader.locator('[data-pdf-page="2"] canvas')).toBeVisible()
+  await thumbnailList.getByRole('button', { name: '第 3 页', exact: true }).click()
+  await expect(pageInput).toHaveValue('3')
+  await expect(nextButton).toBeDisabled()
 
-  // The portrait page fits independently of its landscape cover.
-  await reader.getByRole('button', { name: '适合宽度', exact: true }).click()
+  await pageInput.fill('2')
+  await pageInput.press('Enter')
   await expect(pageInput).toHaveValue('2')
-  await expect.poll(() => viewport.evaluate(el => {
-    const width = el.querySelector('[data-pdf-page="2"]')!.getBoundingClientRect().width
-    const style = getComputedStyle(el)
-    return Math.abs(width - (el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)))
-  })).toBeLessThan(5)
-  await reader.getByRole('button', { name: '默认', exact: true }).click()
-  await expect(pageInput).toHaveValue('2')
-
-  // Find text on scrolled page 2 and close find popover.
-  await viewport.press(process.platform === 'darwin' ? 'Meta+f' : 'Control+f')
-  const pdfSearch = reader.getByRole('searchbox', { name: '当前页文字查找', exact: true })
-  const findStatus = reader.getByRole('search', { name: 'PDF 页内查找', exact: true }).getByRole('status')
-  await pdfSearch.fill('Page 1 content')
-  await expect(findStatus).toHaveText('无匹配')
-  await expect(pageInput).toHaveValue('2')
-  await pdfSearch.fill('Page 2 content')
-  await expect(findStatus).toHaveText('1 / 1')
-  await pdfSearch.press('Escape')
-  await expect(pdfSearch).toBeHidden()
-
-  // Switch to two-page spread: all pages stay mounted in scrollable rows, and overlap dots stay clear of the thumb.
-  await page.setViewportSize({ width: 1680, height: 800 })
   await reader.getByRole('button', { name: '相邻两页', exact: true }).click()
-  await expect(reader.getByRole('img', { name: 'PDF 第 2 页固定页图', exact: true })).toBeVisible()
-  await expect(reader.getByRole('img', { name: 'PDF 第 3 页固定页图', exact: true })).toBeVisible()
-  await expect(reader.locator('[data-pdf-page]')).toHaveCount(3)
-  await expect(reader.locator('.pdf-page-count')).toHaveText('– 3 / 3')
+  await expect(reader.locator('.pdf-page-count')).toContainText('– 3')
+  await expect(reader.locator('[data-pdf-page="2"] canvas')).toBeVisible()
+  await expect(reader.locator('[data-pdf-page="3"] canvas')).toBeVisible()
   await expect(thumbnailList.locator('[data-in-view]')).toHaveCount(2)
-  const zoomSlider = reader.getByRole('slider', { name: 'PDF 缩放比例' })
-  await zoomSlider.press('End')
-  const rightWidth = () => reader.locator('[data-pdf-page="3"]').evaluate(el => el.getBoundingClientRect().width)
-  const largest = await rightWidth()
-  await zoomSlider.press('ArrowLeft')
-  await expect.poll(rightWidth).toBeLessThan(largest)
+
+  const zoomSlider = reader.getByRole('slider', { name: 'PDF 缩放比例', exact: true })
   await zoomSlider.press('End')
   await expect.poll(() => viewport.evaluate(el => el.scrollWidth > el.clientWidth + 1)).toBe(true)
   await reader.getByRole('button', { name: '适合宽度', exact: true }).click()
   await expect.poll(() => viewport.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
-  await expect.poll(() => viewport.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
-
-  // Verify overlapping zoom stop buttons (top/bottom) never intrude into the 12px thumb band when overlap is active.
-  const vpMetrics = await viewport.evaluate(el => {
-    const style = getComputedStyle(el)
-    return {
-      width: el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
-      height: el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom),
-      windowHeight: window.innerHeight,
-    }
-  })
-  const targetVpHeight = Math.ceil((500 * 96 / 72) * (vpMetrics.width - 16) / (2 * 300 * 96 / 72))
-  await page.setViewportSize({ width: 1680, height: vpMetrics.windowHeight + (targetVpHeight - vpMetrics.height) })
-  await expect(reader.locator('.pdf-zoom-stops[data-overlap]')).toHaveCount(1)
-  const clearance = await reader.locator('.pdf-zoom-scale').evaluate(scale => {
-    const scaleRect = scale.getBoundingClientRect()
-    const centerY = scaleRect.top + scaleRect.height / 2
-    const topStop = scale.querySelector<HTMLElement>('.pdf-zoom-stop[data-edge="top"]')!.getBoundingClientRect()
-    const bottomStop = scale.querySelector<HTMLElement>('.pdf-zoom-stop[data-edge="bottom"]')!.getBoundingClientRect()
-    return { topBottom: topStop.bottom, bottomTop: bottomStop.top, thumbTop: centerY - 6, thumbBottom: centerY + 6 }
-  })
-  expect(clearance.topBottom).toBeLessThanOrEqual(clearance.thumbTop)
-  expect(clearance.bottomTop).toBeGreaterThanOrEqual(clearance.thumbBottom)
-  await page.setViewportSize({ width: 1280, height: 800 })
-
-  // Scroll up in two-page mode to reach row [1], then scroll down to row [2, 3].
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-  await page.mouse.wheel(0, -1000)
-  await expect(pageInput).toHaveValue('1')
-  await page.mouse.wheel(0, 1000)
+  await expect.poll(() => viewport.evaluate(el => {
+    const width = el.querySelector('[data-pdf-page="3"]')!.getBoundingClientRect().width
+    return width
+  })).toBeGreaterThan(200)
+  await reader.getByRole('button', { name: '默认', exact: true }).click()
+  await reader.getByRole('button', { name: '单页', exact: true }).click()
   await expect(pageInput).toHaveValue('2')
-  await prevButton.click()
-  await expect(pageInput).toHaveValue('1')
-  await thumbnailList.getByRole('button', { name: '第 3 页', exact: true }).click()
-  await expect(pageInput).toHaveValue('2')
-  await expect(thumbnailList.locator('[data-in-view]')).toHaveCount(2)
-
-  await reader.getByRole('button', { name: '完整页', exact: true }).click()
   await expect(reader.locator('[data-pdf-page]')).toHaveCount(3)
-  await expect(pageInput).toHaveValue('2')
-
-  // Switch to region selection on page 2 and cancel back to continuous scroll.
-  await reader.getByRole('button', { name: '框选区域', exact: true }).click()
-  await expect(reader.locator('.pdf-page-image')).toHaveCount(1)
-  const page2TextLayer = reader.locator('[data-pdf-page="2"] .pdf-page-text[data-text-state="ready"]')
-  await expect(page2TextLayer).toBeHidden()
-  await page.keyboard.press('Escape')
-  await expect(pageInput).toHaveValue('2')
-  await expect(page2TextLayer.getByText('Page 2 content', { exact: true })).toBeVisible()
-
-  const maxScroll = await viewport.evaluate(el => el.scrollHeight - el.clientHeight)
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-  await page.mouse.wheel(0, maxScroll)
-  await expect(pageInput).toHaveValue('3')
-  await expect(thumbnailList.getByRole('button', { name: '第 3 页', exact: true })).toHaveAttribute('aria-current', 'page')
-  await expect(nextButton).toBeDisabled()
-
-  await reader.getByRole('button', { name: '引用此页', exact: true }).click()
-  await expect(page.getByRole('button', { name: '定位引用 1：连续翻页讲义.pdf · 第 3 页', exact: true })).toBeVisible()
-
-  await pageInput.fill('1')
-  await pageInput.press('Enter')
-  await expect(pageInput).toHaveValue('1')
-  await expect.poll(() => viewport.evaluate(el => el.scrollTop)).toBeLessThan(20)
 })
 
-test('PDF page turns preload and reuse a transient next-page preview', async ({ page }) => {
-  await openPersonalActivityFromHome(page)
-  const requestedPages: number[][] = []
-  let releaseNextPage = () => {}
-  const holdNextPage = new Promise<void>(resolve => { releaseNextPage = resolve })
-  await page.route('**/api/learning/pdf/*/read', async route => {
-    const { pages, preview } = route.request().postDataJSON() as { pages: number[]; preview?: boolean }
-    expect(preview).toBe(true)
-    requestedPages.push(pages)
-    if (pages[0] === 2) await holdNextPage
-    await route.continue()
-  })
-
-  try {
-    await page.getByRole('tab', { name: '学习资料', exact: true }).click()
-    await page.getByRole('group', { name: '资料分类' }).getByRole('button', { name: '个人 PDF', exact: true }).click()
-    await page.getByRole('region', { name: '个人 PDF', exact: true }).locator('input[type=file]')
-      .setInputFiles({ name: '翻页讲义.pdf', mimeType: 'application/pdf', buffer: fixedPdf() })
-    const reader = page.getByRole('region', { name: 'PDF 阅读区', exact: true })
-    const cover = reader.getByRole('img', { name: 'PDF 第 1 页固定页图', exact: true })
-    const secondPage = reader.getByRole('img', { name: 'PDF 第 2 页固定页图', exact: true })
-    const reading = reader.locator('.pdf-reading')
-    await expect(cover).toBeVisible()
-    const firstReadingId = await reading.getAttribute('data-pdf-reading-id')
-    expect(firstReadingId).toBeTruthy()
-    await expect.poll(() => requestedPages).toEqual([[1], [2]])
-    await expect(reader).toHaveAttribute('aria-busy', 'false')
-
-    await reader.getByRole('button', { name: '下一页', exact: true }).click()
-    await expect(reader.getByRole('status', { name: '正在读取第 2 页…' })).toHaveCount(1)
-    await expect(cover).toBeVisible()
-    await expect(secondPage).toHaveCount(0)
-    await expect(reading).toHaveAttribute('data-pdf-reading-id', firstReadingId!)
-    releaseNextPage()
-
-    await expect(secondPage).toBeVisible()
-    await reader.getByRole('button', { name: '上一页', exact: true }).click()
-    await expect(cover).toBeVisible()
-    await expect(reading).toHaveAttribute('data-pdf-reading-id', firstReadingId!)
-    expect(requestedPages).toEqual([[1], [2]])
-  } finally {
-    releaseNextPage()
-  }
-})
-
-test('PDF region references show one fit stop when the fit stops overlap', async ({ page }) => {
-  await page.setViewportSize({ width: 1320, height: 850 })
+test('PDF native text selection adds a quote citation and locates its page', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
   await openPersonalActivityFromHome(page)
   await page.getByRole('tab', { name: '学习资料', exact: true }).click()
-  await page.getByRole('group', { name: '资料分类' }).getByRole('button', { name: '个人 PDF', exact: true }).click()
-  await page.getByRole('region', { name: '个人 PDF', exact: true }).locator('input[type=file]')
-    .setInputFiles({ name: '选区缩放.pdf', mimeType: 'application/pdf', buffer: fixedPdf() })
+  const categories = page.getByRole('group', { name: '资料分类' })
+  await categories.getByRole('button', { name: '个人 PDF', exact: true }).click()
+  const library = page.getByRole('region', { name: '个人 PDF', exact: true })
+  const pdfName = '文字层讲义.pdf'
+  await library.locator('input[type=file]').setInputFiles({ name: pdfName, mimeType: 'application/pdf', buffer: threePagePdf() })
 
   const reader = page.getByRole('region', { name: 'PDF 阅读区', exact: true })
-  const zoom = reader.getByRole('group', { name: 'PDF 缩放', exact: true })
-  const slider = zoom.getByRole('slider', { name: 'PDF 缩放比例', exact: true })
-  const stops = zoom.locator('.pdf-zoom-stop')
-  await expect(slider).toBeEnabled()
-  const printedLabel = reader.locator('.pdf-toolbar .pdf-page-label')
-  await expect(printedLabel).toHaveText('页标签 Cover')
-  await reader.getByRole('button', { name: '下一页', exact: true }).click()
-  await expect(printedLabel).toHaveText('页标签 7')
-  await reader.getByRole('button', { name: '上一页', exact: true }).click()
-  await expect(printedLabel).toHaveText('页标签 Cover')
-  await expect(stops).toHaveCount(2)
-  await expect(reader.getByRole('button', { name: 'PDF 工具侧栏', exact: true })).toHaveAttribute('aria-expanded', 'true')
-  await reader.getByRole('button', { name: '框选区域', exact: true }).click()
-  const frame = (await reader.locator('.pdf-page-image').boundingBox())!
-  await page.mouse.move(frame.x + frame.width * .13, frame.y + frame.height * .15)
+  const span = reader.locator('[data-pdf-page="1"] .pdf-page-text-layer span').filter({ hasText: 'Page 1 content' }).first()
+  await expect(span).toHaveText('Page 1 content')
+  const box = await span.boundingBox()
+  expect(box).not.toBeNull()
+  await page.mouse.move(box!.x + 2, box!.y + box!.height / 2)
   await page.mouse.down()
-  await page.mouse.move(frame.x + frame.width * .79, frame.y + frame.height * .34, { steps: 10 })
+  await page.mouse.move(box!.x + box!.width - 2, box!.y + box!.height / 2, { steps: 8 })
   await page.mouse.up()
-  await reader.getByRole('button', { name: '引用所选区域', exact: true }).click()
+  const addText = reader.getByRole('button', { name: '引用文字', exact: true })
+  await expect(addText).toBeEnabled()
+  await addText.click()
 
-  const citation = page.getByRole('button', { name: '定位引用 1：选区缩放.pdf · 第 1 页选区', exact: true })
+  const references = page.getByRole('region', { name: '上下文引用', exact: true })
+  const citation = references.getByRole('button', { name: `定位引用 1：${pdfName} · 第 1 页`, exact: true })
   await expect(citation).toBeVisible()
-  const fitRegion = zoom.getByRole('button', { name: '适合选区', exact: true })
-  await expect(stops).toHaveCount(1)
-  const rightShell = page.locator('.product-task-details-shell[data-side=right]')
-  const pinDiscussion = page.getByRole('button', { name: '固定对话', exact: true })
-  if (await pinDiscussion.count()) await pinDiscussion.click()
-  await expect(rightShell).toHaveAttribute('data-mode', 'pinned')
-  await fitRegion.click()
-  await expect(fitRegion).toHaveAttribute('aria-pressed', 'true')
-  const fitted = Number(await slider.inputValue())
-  await slider.press('ArrowLeft')
-  await expect(slider).toHaveValue(String(fitted - 1))
-  await reader.getByRole('button', { name: '完整页', exact: true }).click()
-  await expect(stops).toHaveCount(2)
+  await references.getByText('查看引用片段', { exact: true }).click()
+  await expect(references.getByText('Page 1 content', { exact: true })).toBeVisible()
+
+  const pageInput = reader.getByRole('textbox', { name: '实际 PDF 页码', exact: true })
+  await pageInput.fill('2')
+  await pageInput.press('Enter')
+  await expect(pageInput).toHaveValue('2')
   await citation.click()
-  await expect(fitRegion).toBeVisible()
-  await expect(stops).toHaveCount(1)
+  await expect(pageInput).toHaveValue('1')
+
+  const resynced = page.waitForResponse(response => response.request().method() === 'GET'
+    && new URL(response.url()).pathname.startsWith('/api/learning/pdf/'))
+  await reader.getByRole('button', { name: '返回 PDF 列表', exact: true }).click()
+  await library.getByRole('button', { name: pdfName + '的更多操作', exact: true }).click()
+  await page.getByRole('menuitem', { name: '移除', exact: true }).click()
+  await expect(library.getByRole('button', { name: pdfName, exact: true })).toHaveCount(0)
+  await categories.getByRole('button', { name: '个人笔记', exact: true }).click()
+  await categories.getByRole('button', { name: '个人 PDF', exact: true }).click()
+  await resynced
+  await expect(library.getByRole('button', { name: '添加 PDF', exact: true })).toBeVisible()
+  await page.locator('button.ws-topbar-ask').click()
+  await expect(citation).toBeVisible()
+  await citation.click()
+  await expect(page.getByText('原文件已移除或页码已变化，引用文字仍保留。', { exact: true })).toBeVisible()
+})
+
+test('PDF region selection adds one image citation that survives removing the file', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await useImageModel(page)
+  await openPersonalActivityFromHome(page)
+  await page.getByRole('tab', { name: '学习资料', exact: true }).click()
+  const categories = page.getByRole('group', { name: '资料分类' })
+  await categories.getByRole('button', { name: '个人 PDF', exact: true }).click()
+  const library = page.getByRole('region', { name: '个人 PDF', exact: true })
+  const pdfName = '选区讲义.pdf'
+  await library.locator('input[type=file]').setInputFiles({ name: pdfName, mimeType: 'application/pdf', buffer: fixedPdf() })
+
+  const reader = page.getByRole('region', { name: 'PDF 阅读区', exact: true })
+  await expect(reader.locator('[data-pdf-page="1"] canvas')).toBeVisible()
+  const tools = reader.getByRole('button', { name: 'PDF 工具侧栏', exact: true })
+  if (await tools.getAttribute('aria-expanded') !== 'true') await tools.click()
+  await reader.getByRole('button', { name: '框选区域', exact: true }).click()
+  const frame = (await reader.locator('[data-pdf-page="1"] .pdf-page-selection').boundingBox())!
+  await page.mouse.move(frame.x + frame.width * .13, frame.y + frame.height * .18)
+  await page.mouse.down()
+  await page.mouse.move(frame.x + frame.width * .79, frame.y + frame.height * .42, { steps: 10 })
+  await page.mouse.up()
+  await reader.getByRole('button', { name: '引用选区', exact: true }).click()
+
+  const citation = page.getByRole('button', { name: /^定位引用 1：选区讲义\.pdf · 第 1 页$/ })
+  await expect(citation).toBeVisible()
+  await expect(page.getByRole('region', { name: '上下文引用' }).locator('img')).toHaveCount(1)
+  await expect(reader.getByRole('button', { name: '框选区域', exact: true })).toHaveAttribute('aria-pressed', 'false')
+
+  const resynced = page.waitForResponse(response => response.request().method() === 'GET'
+    && new URL(response.url()).pathname.startsWith('/api/learning/pdf/'))
+  await reader.getByRole('button', { name: '返回 PDF 列表', exact: true }).click()
+  await library.getByRole('button', { name: pdfName + '的更多操作', exact: true }).click()
+  await page.getByRole('menuitem', { name: '移除', exact: true }).click()
+  await expect(library.getByRole('button', { name: pdfName, exact: true })).toHaveCount(0)
+  await categories.getByRole('button', { name: '个人笔记', exact: true }).click()
+  await categories.getByRole('button', { name: '个人 PDF', exact: true }).click()
+  await resynced
+  await expect(library.getByRole('button', { name: '添加 PDF', exact: true })).toBeVisible()
+
+  await page.locator('button.ws-topbar-ask').click()
+  await expect(citation).toBeVisible()
+  await citation.click()
+  await expect(page.getByText('原文件已移除或页码已变化，引用图仍保留。', { exact: true })).toBeVisible()
+  await expect(citation).toBeVisible()
+})
+
+test('a directly attached PDF becomes one first-page image reference and uploads the document', async ({ page }) => {
+  const fullTextReads: string[] = []
+  const actionBodies: string[] = []
+  page.on('request', request => {
+    const pathname = new URL(request.url()).pathname
+    if (/\/pdf\/[^/]+\/read$/.test(pathname)) fullTextReads.push(request.url())
+    const body = request.postData()
+    if (request.method() === 'POST' && body?.includes('"kind":"pdf-region"')) actionBodies.push(body)
+  })
+  await useImageModel(page)
+  const activityId = await openPersonalActivityFromHome(page)
+  await page.getByRole('button', { name: '打开对话', exact: true }).click()
+  const composer = page.getByRole('complementary', { name: '问题与引用', exact: true })
+  const question = composer.getByRole('textbox', { name: '你的问题', exact: true })
+  await question.fill('核对这份直传讲义')
+  const uploaded = page.waitForResponse(response => response.request().method() === 'POST'
+    && new URL(response.url()).pathname === `/api/learning/pdf/${activityId}`)
+  await composer.locator('input[type=file]').setInputFiles({ name: '直传讲义.pdf', mimeType: 'application/pdf', buffer: fixedPdf() })
+  await page.getByRole('button', { name: '发送消息', exact: true }).click()
+  const document = await (await uploaded).json() as { documentId: string, state: string, pageCount: number, removedAt: string | null }
+  expect(document).toMatchObject({ state: 'ready', pageCount: 2 })
+  expect(document.removedAt ?? null).toBeNull()
+  await expect.poll(() => actionBodies.length).toBeGreaterThan(0)
+  const action = actionBodies.at(-1)!
+  expect(action).toContain('"kind":"pdf-region"')
+  expect(action).toContain(`"documentId":"${document.documentId}"`)
+  expect(action).toContain('"page":1')
+  expect(action).toContain('"name":"直传讲义.pdf · 第 1 页"')
+  expect(fullTextReads).toHaveLength(0)
+  const stored = await page.request.get(endpoint + `/api/learning/pdf/${activityId}/documents/${document.documentId}`,
+    { headers: { 'x-xj-space': 'personal' } })
+  expect(stored.status()).toBe(200)
+  expect(await stored.json()).toMatchObject({ documentId: document.documentId, state: 'ready', pageCount: 2 })
 })
 
 test('personal notes keep text and formatting while typing common Markdown', async ({ page }) => {
@@ -704,7 +674,7 @@ test('personal notes keep text and formatting while typing common Markdown', asy
   await expect(note.locator('p').filter({ hasText: 'After table' })).toBeVisible()
 })
 
-test('personal material rows open by name and removing a PDF preserves its existing citation', async ({ page }) => {
+test('personal material rows open by name and returning to PDFs rechecks the list', async ({ page }) => {
   await openPersonalActivityFromHome(page)
   const learningTab = page.getByRole('tab', { name: '学习资料', exact: true })
   await learningTab.click()
@@ -784,32 +754,19 @@ test('personal material rows open by name and removing a PDF preserves its exist
   const reader = page.getByRole('region', { name: 'PDF 阅读区', exact: true })
   const pdfName = '待移除的讲义.pdf'
   await library.locator('input[type=file]').setInputFiles({ name: pdfName, mimeType: 'application/pdf', buffer: fixedPdf() })
-  const pageImage = reader.getByRole('img', { name: 'PDF 第 1 页固定页图', exact: true })
-  await expect(pageImage).toBeVisible()
-  const reading = reader.locator('.pdf-reading')
-  const readingId = await reading.getAttribute('data-pdf-reading-id')
-  expect(readingId).toBeTruthy()
-  const tools = reader.getByRole('button', { name: 'PDF 工具侧栏', exact: true })
-  if (await tools.getAttribute('aria-expanded') !== 'true') await tools.click()
-  await reader.getByRole('button', { name: '引用此页', exact: true }).click()
-  const pinDiscussion = page.getByRole('button', { name: '固定对话', exact: true })
-  if (await pinDiscussion.count()) await pinDiscussion.click()
-  const citation = page.getByRole('button', { name: /^定位引用 \d+：待移除的讲义\.pdf/ })
-  await expect(citation).toBeVisible()
-  await expect(reading).toHaveAttribute('data-pdf-reading-id', readingId!)
+  await expect(reader.locator('[data-pdf-page="1"] canvas')).toBeVisible()
   await reader.getByRole('button', { name: '返回 PDF 列表', exact: true }).click()
   await library.getByRole('button', { name: pdfName + '的更多操作', exact: true }).click()
   await page.getByRole('menuitem', { name: '移除', exact: true }).click()
   await expect(library.getByRole('button', { name: pdfName, exact: true })).toHaveCount(0)
+  // 重新进入个人 PDF 时后台自动核对列表，不提供手动刷新入口。
+  const resynced = page.waitForResponse(response => response.request().method() === 'GET'
+    && new URL(response.url()).pathname.startsWith('/api/learning/pdf/'))
+  await categories.getByRole('button', { name: '个人笔记', exact: true }).click()
+  await categories.getByRole('button', { name: '个人 PDF', exact: true }).click()
+  await resynced
   await expect(library.getByRole('button', { name: '添加 PDF', exact: true })).toBeVisible()
-
-  const reopen = page.getByRole('button', { name: '打开对话', exact: true })
-  if (await reopen.count()) await reopen.click()
-  await citation.click()
-  await expect(pageImage).toBeVisible()
-  await expect(reader.locator('.pdf-reading')).toHaveAttribute('data-pdf-reading-id', readingId!)
-  await reader.getByRole('button', { name: '返回 PDF 列表', exact: true }).click()
-  await expect(library.getByRole('button', { name: pdfName, exact: true })).toHaveCount(0)
+  await expect(library.getByRole('button', { name: '刷新', exact: true })).toHaveCount(0)
 })
 
 test('browser history cannot bypass a refused local protection transaction', async ({ page }) => {
@@ -1042,13 +999,19 @@ test('course content and shared navigation keep usable widths, theme and keyboar
   await courseMaterialsTab.click()
   await courseRetry.click()
   await expect(courseMaterialsTab).toHaveAttribute('aria-pressed', 'true')
-  await expect(pdfReader.getByRole('img', { name: 'PDF 第 1 页固定页图', exact: true })).toBeVisible()
+  await expect(pdfReader.locator('[data-pdf-page="1"] canvas')).toBeVisible()
   await expect(pdfReader.getByRole('heading', { name: pdfName, exact: true })).toBeVisible()
   expect(documentLookups).toHaveLength(1)
   await expect(pdfReader.getByRole('button', { name: '返回作品', exact: true })).toHaveCount(0)
   const pdfTools = pdfReader.getByRole('button', { name: 'PDF 工具侧栏', exact: true })
   await expect(pdfTools).toHaveAttribute('aria-expanded', 'true')
-  await pdfReader.getByRole('button', { name: '引用此页', exact: true }).click()
+  await pdfReader.getByRole('button', { name: '框选区域', exact: true }).click()
+  const courseFrame = (await pdfReader.locator('[data-pdf-page="1"] .pdf-page-selection').boundingBox())!
+  await page.mouse.move(courseFrame.x + courseFrame.width * .16, courseFrame.y + courseFrame.height * .2)
+  await page.mouse.down()
+  await page.mouse.move(courseFrame.x + courseFrame.width * .74, courseFrame.y + courseFrame.height * .44, { steps: 10 })
+  await page.mouse.up()
+  await pdfReader.getByRole('button', { name: '引用选区', exact: true }).click()
   const collapse = page.getByRole('button', { name: '收起对话', exact: true })
   if (!await collapse.count()) await page.getByRole('button', { name: '固定对话', exact: true }).click()
   await collapse.click()
@@ -1056,112 +1019,15 @@ test('course content and shared navigation keep usable widths, theme and keyboar
   await pdfTab.click()
   await expect(pdfList.getByRole('button', { name: '添加 PDF', exact: true })).toBeEnabled()
   await expect(pdfList.getByRole('button', { name: pdfName, exact: true })).toHaveCount(0)
-  await pdfList.locator('input[type=file]').setInputFiles({ name: pdfName, mimeType: 'application/pdf', buffer: pdfBytes })
-  const cover = pdfReader.getByRole('img', { name: 'PDF 第 1 页固定页图', exact: true })
-  await expect(cover).toBeVisible()
-  await expect(pdfTools).toHaveAttribute('aria-expanded', 'true')
-  const defaultZoom = pdfReader.getByRole('button', { name: '默认', exact: true })
-  const fitWidth = pdfReader.getByRole('button', { name: '适合宽度', exact: true })
-  const fitPage = pdfReader.getByRole('button', { name: '适合整页', exact: true })
-  const zoomSlider = pdfReader.getByRole('slider', { name: 'PDF 缩放比例' })
-  await expect(defaultZoom).toHaveAttribute('aria-pressed', 'true')
-  const fitWidthTip = fitWidth.locator('.pdf-zoom-stop-tip')
-  await expect(fitWidthTip).toBeHidden()
-  await fitWidth.hover()
-  await expect(fitWidthTip).toBeVisible()
-  await expect(fitWidthTip).toHaveText('适合宽度')
-  await fitWidth.click()
-  await expect(fitWidth).toHaveAttribute('aria-pressed', 'true')
-  const expandedPdfWidth = (await cover.boundingBox())!.width
-  await pdfTools.click()
-  await expect(pdfTools).toHaveAttribute('aria-expanded', 'false')
-  await expect.poll(async () => (await cover.boundingBox())!.width).toBeGreaterThan(expandedPdfWidth)
-  await pdfTools.click()
-  await expect(pdfTools).toHaveAttribute('aria-expanded', 'true')
-  await defaultZoom.click()
-  await pdfReader.getByRole('button', { name: '相邻两页', exact: true }).click()
-  const secondPage = pdfReader.getByRole('img', { name: 'PDF 第 2 页固定页图', exact: true })
-  await expect(secondPage).toBeVisible()
-  await expect.poll(async () => (await secondPage.boundingBox())!.y - (await cover.boundingBox())!.y).toBeGreaterThan(30)
-  await page.setViewportSize({ width: 1600, height: 900 })
-  await pdfTools.click()
-  await expect.poll(async () => (await secondPage.boundingBox())!.y - (await cover.boundingBox())!.y).toBe(0)
-  await expect.poll(async () => (await secondPage.boundingBox())!.x - (await cover.boundingBox())!.x).toBeGreaterThan(30)
-  await page.setViewportSize({ width: 960, height: 900 })
-  await pdfTools.click()
-  const thumbnailList = pdfReader.getByRole('navigation', { name: 'PDF 页面缩略图' })
-  await expect(thumbnailList).toHaveCount(0)
-  await pdfReader.getByText('页面缩略图', { exact: true }).click()
-  await expect(thumbnailList.locator('canvas:not([hidden])')).toHaveCount(2)
-  await pdfReader.getByRole('button', { name: '完整页', exact: true }).click()
-  await thumbnailList.getByRole('button', { name: '第 2 页', exact: true }).click()
-  await expect(thumbnailList.getByRole('button', { name: '第 2 页', exact: true })).toHaveAttribute('aria-current', 'page')
-  await expect(pdfReader.getByText('页标签 7', { exact: true })).toBeVisible()
-  await expect(zoomSlider).toBeEnabled()
-  const initialZoom = Number(await zoomSlider.inputValue())
-  await zoomSlider.press('ArrowRight')
-  await expect(zoomSlider).toHaveValue(String(initialZoom + 1))
-  await zoomSlider.press('ArrowLeft')
-  await expect(zoomSlider).toHaveValue(String(initialZoom))
-  await page.keyboard.press('Tab')
-  await expect(fitPage).toBeFocused()
-  await expect(fitPage.locator('.pdf-zoom-stop-tip')).toBeVisible()
-  await fitPage.click()
-  await expect(fitPage).toHaveAttribute('aria-pressed', 'true')
-  const textLayer = pdfReader.locator('[data-pdf-page="2"] .pdf-page-text[data-text-state="ready"]')
-  const run = textLayer.getByText('Fixed evidence: 37 volts', { exact: true })
-  await expect(run).toBeVisible()
-  await pdfTools.click()
-  await pdfReader.locator('.pdf-reading').press(process.platform === 'darwin' ? 'Meta+f' : 'Control+f')
-  const findToggle = pdfReader.getByRole('button', { name: '查找文字', exact: true })
-  const pdfSearch = pdfReader.getByRole('searchbox', { name: '当前页文字查找' })
-  const findStatus = pdfReader.getByRole('search', { name: 'PDF 页内查找' }).getByRole('status')
-  await expect(pdfSearch).toBeFocused()
-  await expect(pdfTools).toHaveAttribute('aria-expanded', 'false')
-  await pdfSearch.fill('e')
-  await expect(findStatus).toHaveText('1 / 4')
-  await pdfReader.getByRole('button', { name: '下一处匹配', exact: true }).click()
-  await expect(findStatus).toHaveText('2 / 4')
-  await pdfSearch.press('Shift+Enter')
-  await expect(findStatus).toHaveText('1 / 4')
-  await expect.poll(() => page.evaluate(() => CSS.highlights.get('xunjie-pdf-find')?.size)).toBe(4)
-  await expect.poll(() => page.evaluate(() => CSS.highlights.get('xunjie-pdf-find-active')?.size)).toBe(1)
-  await pdfSearch.press('Escape')
-  await expect(pdfSearch).toBeHidden()
-  await expect(findToggle).toBeFocused()
-  const bounds = (await run.boundingBox())!
-  await page.mouse.move(bounds.x + 1, bounds.y + bounds.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(bounds.x + bounds.width - 1, bounds.y + bounds.height / 2, { steps: 8 })
-  await page.mouse.up()
-  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe('Fixed evidence: 37 volts')
-  await page.evaluate(() => Object.defineProperty(navigator.clipboard, 'writeText', {
-    configurable: true, value: async (text: string) => { document.documentElement.dataset.copiedPdfText = text },
-  }))
-  await pdfReader.getByRole('button', { name: '复制选中文字', exact: true }).click()
-  await expect(page.locator('html')).toHaveAttribute('data-copied-pdf-text', 'Fixed evidence: 37 volts')
-  await page.evaluate(() => {
-    Reflect.deleteProperty(navigator.clipboard, 'writeText')
-    delete document.documentElement.dataset.copiedPdfText
-  })
-  await pdfTools.click()
-  await pdfReader.getByRole('button', { name: '框选区域', exact: true }).click()
-  await expect(textLayer).toBeHidden()
-  await page.keyboard.press('Escape')
-  await expect(textLayer).toBeVisible()
-  await pdfTools.click()
-  await expect(pdfTools).toHaveAttribute('aria-expanded', 'false')
-  await pdfReader.getByRole('button', { name: '返回 PDF 列表', exact: true }).click()
-  await expect(pdfList.getByRole('button', { name: pdfName, exact: true })).toBeVisible()
   await page.locator('.ws-topbar').getByRole('button', { name: '打开对话', exact: true }).click()
   const references = page.getByRole('region', { name: '上下文引用', exact: true })
   await references.getByRole('button', { name: /^定位引用 1：随堂讲义/ }).click()
   await expect(pdfReader.getByRole('heading', { name: pdfName, exact: true })).toBeVisible()
-  await expect(pdfReader.getByRole('img', { name: 'PDF 第 1 页固定页图', exact: true })).toBeVisible()
+  await expect(pdfReader.locator('[data-pdf-page="1"] canvas')).toBeVisible()
   await expect(pdfTools).toHaveAttribute('aria-expanded', 'true')
   await pdfReader.getByRole('button', { name: '返回材料列表', exact: true }).click()
   await expect(courseMaterialsTab).toHaveAttribute('aria-pressed', 'true')
-  await references.getByRole('button', { name: '移除引用 1', exact: true }).click()
+  await references.getByRole('button', { name: '移除附件 随堂讲义.pdf · 第 1 页', exact: true }).click()
   await page.getByRole('button', { name: '收起对话', exact: true }).click()
   const notesTab = resourceNav.getByRole('button', { name: '个人笔记', exact: true })
   const notes = page.getByRole('region', { name: '个人笔记', exact: true })

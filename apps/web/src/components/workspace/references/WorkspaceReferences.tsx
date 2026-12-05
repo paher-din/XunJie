@@ -10,11 +10,18 @@ import './references.css'
 import { composerView, rememberComposerCaret, rememberComposerView, beginComposerComposition, endComposerComposition } from './composer-view'
 import { useDelayedFlag } from '../../../lib/useDelayedFlag'
 
+export interface PdfCropInput { activityId: string; documentId: string; page: number; image: AgentImageSource; copy: string }
+export interface PdfTextInput { activityId: string; documentId: string; page: number; sourceName: string; copy: string }
 export interface ReferencesController {
   viewActive?: boolean
   skills?: DraftSkillsController
   addImages?(files: readonly AgentImageSource[]): Promise<void>
   addingImages?: boolean
+  /** Render-and-upload one PDF crop, then add it to the exact draft that requested it. */
+  addPdfCrop?(input: PdfCropInput): Promise<boolean>
+  addingPdfCrop?: boolean
+  /** A native-text quote needs no upload; add it to the draft synchronously. */
+  addPdfText?(input: PdfTextInput): boolean
   imageSubject?: string
   workspaceKey: string
   open: boolean
@@ -191,12 +198,17 @@ function ReferencesSession({ workspaceKey, onSubmit, children }: WorkspaceRefere
 
 export function WorkspaceReferenceList() {
   const { references, remove, locate, readOnly, imageSubject = '', busy } = useWorkspaceReferences()
-  const images = references.flatMap(reference => reference.source?.kind === 'image' ? [{ id: reference.id, image: reference.source.image }] : [])
+  const images = references.flatMap(reference => reference.source?.kind === 'image'
+    ? [{ id: reference.id, image: reference.source.image, reference, locatable: false }]
+    : reference.source?.kind === 'pdf-region'
+      ? [{ id: reference.id, image: reference.source.image, reference, locatable: true }] : [])
   const previews = useAgentImagePreviews(imageSubject, images.map(item => item.image))
-  const sources = references.filter(reference => reference.source?.kind !== 'image')
+  const sources = references.filter(reference => reference.source?.kind !== 'image' && reference.source?.kind !== 'pdf-region')
   return <section className="wr-references" aria-label="上下文引用">
-    {images.length > 0 && <div className="prompt-attachments-row" aria-label="图片附件">{images.map(({ id, image }) =>
+    {images.length > 0 && <div className="prompt-attachments-row" aria-label="图片附件">{images.map(({ id, image, reference, locatable }) =>
       <AttachmentTile key={id} attachment={{ id, kind: 'image', name: image.name, size: 0, src: previews[image.imageId] }}
+        onActivate={locatable ? () => { void locate(reference) } : undefined}
+        activateLabel={`定位引用 ${references.indexOf(reference) + 1}：${reference.sourceName}`}
         onRemove={readOnly || busy ? undefined : () => remove(id)} />)}</div>}
     {!references.length && <p className="wr-hint">选择材料或代码，可将片段加入问题。</p>}
     {sources.length > 0 && <ol>{sources.map((ref, index) => <li key={ref.id}>
@@ -272,8 +284,7 @@ export function WorkspaceReferenceComposer({ closeFocusRef, sendBlocked = false,
   const { open, setOpen, question, setQuestion, submit, busy, notice, sendAvailable, connecting, draftReady, draftError,
     draftConflict, draftConflictReady, resolveDraftConflict, readOnly, skills, workspaceKey, viewActive = true,
     addImages, addingImages, references } = useWorkspaceReferences()
-  const needsImageModel = !supportsImages && references.some(ref => ref.source?.kind === 'image')
-  const textOnlySelection = !supportsImages && references.some(ref => ref.source?.kind === 'pdf' && ref.kind === 'semantic' && !!ref.range.target?.region)
+  const needsImageModel = !supportsImages && references.some(ref => ref.source?.kind === 'image' || ref.source?.kind === 'pdf-region')
   const canSend = sendAvailable && !sendBlocked && !addingImages && !needsImageModel && !busy
   // 会话刚建立到接收器注册之间可能有一两帧；<300ms 不把“尚未接入”当成失败态闪出来。
   const unavailable = useDelayedFlag(!sendAvailable && !connecting && !readOnly, 300, 0)
@@ -336,8 +347,7 @@ export function WorkspaceReferenceComposer({ closeFocusRef, sendBlocked = false,
   const sendHint = addingImages ? '正在添加图片…' : needsImageModel ? IMAGE_MODEL_HINT
     : sendBlocked ? blockedHint ?? '当前回答结束后再发送；问题会先保存在草稿中。'
     : readOnly ? '还原校验环境中的问题与引用只读，接管后可继续编辑。'
-      : textOnlySelection ? '选区图需要支持图片输入的模型。当前可发送引用文字。'
-        : sendAvailable || connecting || !unavailable ? '' : '真实 Agent 尚未接入；问题与引用会自动保存在原工作区，暂不能发送。'
+      : sendAvailable || connecting || !unavailable ? '' : '真实 Agent 尚未接入；问题与引用会自动保存在原工作区，暂不能发送。'
   return <section className={renderInput ? 'wr-inline-composer' : 'wr-composer'} aria-label="Agent 问题草稿" data-reference-ui onFocusCapture={event => {
     if (event.target !== input.current) rememberComposerView(workspaceKey, { focused: false })
   }}>

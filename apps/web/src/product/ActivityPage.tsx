@@ -23,6 +23,7 @@ import { ConversationSkeleton } from './ConversationSkeleton'
 import { DelayedSkeleton } from '../components/SkeletonGate'
 import { CourseToolSkeleton } from './WorkspaceSkeletons'
 import type { ComponentResultLocation } from './RuntimeTool'
+import { modelAllowsImages } from '@xunjie/contracts/model-connections'
 import { learningRequest, workspaceScope } from './learningTransport'
 import type { ModelSelectionController } from './ModelSelection'
 import { waitForComposerComposition } from '../components/workspace/references/composer-view'
@@ -377,9 +378,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     if (source.kind === 'course-material' && !courseMaterialsAvailable)
       return { ok: false as const, reason: '原发布版本已不对当前账号开放。' }
     const range = locator.start !== undefined && locator.end !== undefined ? { start: locator.start, end: locator.end } : undefined
-    if (source.kind === 'pdf' && source.readingId && source.documentId)
-      return pdf.locate({ kind: 'pdf', activityId: activity.activityId, documentId: source.documentId,
-        documentSha256: source.sha256 ?? source.version, readingId: source.readingId }, locator.page)
+    if (source.kind === 'pdf' && source.documentId && locator.page) return pdf.openSearchPage(source, locator.page)
     if (locator.page && (source.kind === 'pdf' || source.kind === 'course-material')) return pdf.openSearchPage(source, locator.page)
     if (source.kind === 'course-material' && source.materialId && source.releaseId === activity.course?.releaseId
       && activity.course?.materials.some(item => item.materialId === source.materialId && item.sha256 === source.sha256))
@@ -401,7 +400,6 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     // A read_pdf result can be a new reading of the PDF from its original reference basis.
     const fixed = resultReference.success ? resultReference.data.source : resultSource.success ? resultSource.data
       : reference.success ? reference.data.source : source.success ? source.data : null
-    if (fixed?.kind === 'pdf') return pdf.locate(fixed)
     if (fixed?.kind === 'personal-material') {
       const read = record.name === 'read_personal_material' ? record.result as { start?: number; end?: number } | null : null
       const range = reference.success ? reference.data.range : null
@@ -575,15 +573,17 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
           description="换个关键词，或清空搜索。" />}
     </WorkspaceResourceLibrary>) : null
 
+  // A missing model is not a model that cannot read images: keep PDF crops available until the composer blocks sending.
+  const supportsImages = !selection.selection?.selected || modelAllowsImages(selection.selection.selected.connection)
   const resourceReader = courseReading
     ? coursePdfOpen && pdf.document?.courseSource
-      ? <PdfMaterials pdf={pdf} active={tool === PDF_TOOL} onBackToList={() => {
+      ? <PdfMaterials pdf={pdf} active={tool === PDF_TOOL} supportsImages={supportsImages} onBackToList={() => {
         pdf.closeDocument()
         courseMaterials.close()
         setCoursePdfOpen(false)
       }} />
       : <CourseMaterialReader reader={courseMaterials} title={resourceTitle ?? '任务材料'} library={null} />
-    : pdfReading ? <PdfMaterials pdf={pdf} active={tool === PDF_TOOL} onBackToList={pdf.closeDocument} />
+    : pdfReading ? <PdfMaterials pdf={pdf} active={tool === PDF_TOOL} supportsImages={supportsImages} onBackToList={pdf.closeDocument} />
       : <PersonalMaterials personal={personal} query="" part="reader" />
 
   toolBodies[PDF_TOOL] = <section className="workspace-resources" data-searching={searching || undefined} aria-label="学习资料">

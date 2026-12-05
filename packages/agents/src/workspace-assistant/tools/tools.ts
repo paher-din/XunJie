@@ -149,16 +149,15 @@ export function createTeachingTools(options: {
         ...(file?.mediaType === 'image/png' ? { imageRoute: await imageRoute(scope, options.models) } : {}) };
     } else if (name === 'read_pdf_text') {
       const input = pdfTextInputSchema.parse(args);
-      const reference = scope.input.draft.references.find(item => item.referenceId === input.referenceId && item.source.kind === 'pdf');
-      if (!reference || reference.source.kind !== 'pdf') fail('forbidden');
+      const reference = scope.input.draft.references.find(item => item.referenceId === input.referenceId && item.source.kind === 'pdf-region');
+      if (!reference || reference.source.kind !== 'pdf-region') fail('forbidden');
       await learning().drafts.verifyReferences(scope.identity, scope.activity.activityId, { references: [reference], bases: [] });
       const reading = await learning().pdf.reading(scope.identity, scope.activity.activityId, input.readingId);
-      if (!reading || reading.documentId !== reference.source.documentId
-        || reading.documentSha256 !== reference.source.documentSha256) fail('forbidden');
+      if (!reading || reading.documentId !== reference.source.documentId) fail('forbidden');
       detail = { reference, input };
     } else if (name === 'read_pdf' || name === 'find_pdf') {
-      const reference = scope.input.draft.references.find(item => item.referenceId === args.referenceId && item.source.kind === 'pdf');
-      if (!reference || reference.source.kind !== 'pdf') fail('forbidden');
+      const reference = scope.input.draft.references.find(item => item.referenceId === args.referenceId && item.source.kind === 'pdf-region');
+      if (!reference || reference.source.kind !== 'pdf-region') fail('forbidden');
       await learning().drafts.verifyReferences(scope.identity, scope.activity.activityId, { references: [reference], bases: [] });
       const input = name === 'find_pdf' ? pdfFindInputSchema.parse({ requestId: commandId, documentId: reference.source.documentId,
         pages: args.pages, query: args.query }) : pdfReadInputSchema.parse({ requestId: commandId, documentId: reference.source.documentId,
@@ -167,7 +166,7 @@ export function createTeachingTools(options: {
     } else if (name === 'read_reference') {
       const reference = scope.input.draft.references.find(item => item.referenceId === args.referenceId);
       if (!reference) fail('forbidden');
-      detail = { reference, ...(reference.source.kind === 'pdf' ? { imageRoute: await imageRoute(scope, options.models) } : {}) };
+      detail = { reference };
     } else if (name === 'read_personal_material') {
       const materialId = z.uuid().parse(args.materialId), version = z.number().int().positive().max(64).parse(args.version);
       const input = personalMaterialReadSchema.parse({ start: args.start, length: args.length });
@@ -374,11 +373,10 @@ export function createTeachingTools(options: {
     }
     if (command.name === 'read_pdf_text') {
       const input = pdfTextInputSchema.parse(command.basis.input);
-      const reference = scope.input.draft.references.find(item => item.referenceId === input.referenceId && item.source.kind === 'pdf');
-      if (!reference || reference.source.kind !== 'pdf') fail('forbidden');
+      const reference = scope.input.draft.references.find(item => item.referenceId === input.referenceId && item.source.kind === 'pdf-region');
+      if (!reference || reference.source.kind !== 'pdf-region') fail('forbidden');
       const reading = await learning().pdf.reading(scope.identity, id, input.readingId);
-      if (!reading || reading.documentId !== reference.source.documentId
-        || reading.documentSha256 !== reference.source.documentSha256) fail('forbidden');
+      if (!reading || reading.documentId !== reference.source.documentId) fail('forbidden');
       return pdfTextOutcome(reading, input);
     }
     if (command.name === 'find_pdf') {
@@ -440,11 +438,6 @@ export function createTeachingTools(options: {
       const reference = scope.input.draft.references.find(item => item.referenceId === a.referenceId)!;
       await learning().drafts.verifyReferences(scope.identity, id, { references: [reference], bases: scope.input.draft.bases
         .filter(file => 'contentId' in reference.source && file.contentId === reference.source.contentId) });
-      if (reference.source.kind === 'pdf') {
-        const reading = await learning().pdf.reading(scope.identity, id, reference.source.readingId);
-        if (!reading) fail('missing');
-        return pdfReadingOutcome(scope, options.models, command, reading, reference);
-      }
       return outcome(command, 'completed', { reference }, reference.sourceName);
     }
     if (command.name === 'read_personal_material') {

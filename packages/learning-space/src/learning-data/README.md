@@ -12,7 +12,7 @@
 
 迁移 30 `school-acquisitions-and-submissions` 提供 `schoolDeliveries.acquire/acquisitionReceipt/submit/receipt/list/read`。领取回执只绑定活动与固定发布；提交固定 `works`、`artifacts` 及可选 `evidence`，持久校验资源与 pin 后返回学校收件回执。同一 `requestId`、相同输入幂等，不同输入拒绝；未知结果先查询原回执。原提交可按 `submissionId` 回读，本机继续编辑不改旧提交。HTTP 使用 `activity-receipts/<activityId>[/<requestId>]`、`submissions/<activityId>`、`submissions/<activityId>/receipts/<requestId>` 与 `submissions/<activityId>/<submissionId>`，沿用主体与课程授权；选定实验依据属于学生交付，不生成学校执行命令或“已验证实验”结论。
 
-#218 PDF 在迁移 23 增加本活动的原件与不可变页/区域读取记录。#219 个人资料与检索 在迁移 24 增加个人 UTF-8 笔记的不可变版本与固定引用；`search` 在每次查询时按授权范围重读课程材料、个人原件、固定 PDF 原生文字和 Skill 附件，不维护可过期索引。`pdf` 接口复用当前空间、主体及课程资格核验；`pdf-pages` 引用进入同一 `drafts/intents`，原件与已用文字/页图随资源 pin 保留。恢复直接校验保存字节，不重新转换。个人资料不会写入课程发布或教师投影。
+#218 PDF 在迁移 23 增加本活动的原件与不可变页/区域读取记录。#219 个人资料与检索 在迁移 24 增加个人 UTF-8 笔记的不可变版本与固定引用；`search` 在每次查询时按授权范围重读课程材料、个人原件、固定 PDF 原生文字和 Skill 附件，不维护可过期索引。`pdf` 接口复用当前空间、主体及课程资格核验；`pdf-region` 与 `pdf-text` 引用进入同一 `drafts/intents`，页图作为附件图片保存，文字片段写入问题正文，内部阅读记录仍供 Agent 续读。恢复直接校验保存字节，不重新转换。个人资料不会写入课程发布或教师投影。
 
 本模块拥有无课程活动及其请求身份和回执；通过 `SpaceAuthority.resolveBinding` 取得当前成员与实际目标，不访问空间 owner 的数据库。wire 从 `@xunjie/contracts/learning-data` 消费，生产入口见 [learning-http](../../../product-runtime/README.md#session-v2-与-http-边界)。
 

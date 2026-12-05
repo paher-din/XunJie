@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { openProductRuntime, createProductRuntimeHost, createProductLearningApplication } from '@xunjie/product-runtime';
-import { pdfReferenceCopy } from '@xunjie/contracts/pdf-materials';
+import { modelMessageImageSchema } from '@xunjie/contracts/model-connections';
+import { pdfRegionCopy } from '@xunjie/contracts/question-drafts';
 import { fixedPdf } from './pdf-material.mjs';
 
 export function modelReply(protocol, call, text = '只根据已经读取的固定 PDF 第 2 页解释，未读取其他页。') {
@@ -40,19 +41,25 @@ export function modelReply(protocol, call, text = '只根据已经读取的固�
   { headers: { 'content-type': 'text/event-stream' } });
 }
 
+export async function pdfRegionReference(api, activityId, document, page, pageNumber) {
+  if (!page.image) throw new Error('PDF page image is unavailable');
+  const copy = pdfRegionCopy(document.name, pageNumber);
+  const value = await api('models/images', { requestId: randomUUID(), imageId: randomUUID(),
+    mediaType: 'image/png', dataBase64: page.image.dataBase64, attachmentScope: { kind: 'workspace', activityId } });
+  const uploaded = modelMessageImageSchema.parse({ imageId: value.imageId, version: value.version, sha256: value.sha256, name: copy });
+  return { referenceId: randomUUID(), source: { kind: 'pdf-region', activityId, documentId: document.documentId,
+    page: pageNumber, image: uploaded },
+  range: { kind: 'text', start: 0, end: copy.length }, copy, sourceName: copy };
+}
+
 async function seedPdfReading(api, pdfBytes) {
   const activity = await api('activities', { requestId: randomUUID(), goal: 'PDF 固定依据', question: '', references: [] });
   const pdfRoute = `pdf/${activity.activityId}`;
   const document = await api(pdfRoute, { requestId: randomUUID(), documentId: randomUUID(), name: 'lesson.pdf', dataBase64: pdfBytes.toString('base64') });
   const reading = await api(pdfRoute + '/read', { requestId: randomUUID(), documentId: document.documentId, pages: [2], region: null });
-  const copy = pdfReferenceCopy(reading);
-  const reference = { referenceId: randomUUID(), source: { kind: 'pdf', activityId: activity.activityId,
-    documentId: document.documentId, documentSha256: document.sha256, readingId: reading.readingId },
-    range: { kind: 'semantic', formatVersion: 1, typeId: 'pdf-pages', version: 1,
-      target: { pages: [2], region: null, coordinates: reading.coordinates }, start: 0, end: copy.length }, copy, sourceName: document.name };
+  const reference = await pdfRegionReference(api, activity.activityId, document, reading.pages[0], 2);
   return { activity, document, reading, reference };
 }
-
 /** Seed fixed PDF evidence through the HTTP reader without provisioning an Agent. */
 export async function pdfReadingRuntime() {
   const fixture = await pdfRuntime();
@@ -115,27 +122,43 @@ export async function pdfRuntime(answer, protocol = 'chat-completions', pdfBytes
     await api('models/grants', { requestId: randomUUID(), grantId, connectionId, owner: 'self' });
     await api('models/selection', { requestId: randomUUID(), expectedVersion: 0, source: { kind: 'personal', connectionId, grantId } });
     const { activity, document, reading, reference } = await seedPdfReading(api, pdfBytes);
-    const receiver = (await api(`agent/${activity.activityId}/capabilities`)).receiver;
+    const sessionHeaders = { 'x-xj-agent-contract': '3' };
+    const sessionApi = async (route, body) => {
+      const response = await request(route, body, sessionHeaders);
+      assert.equal(response.status, 200, route + ': ' + JSON.stringify(response.value)); return response.value;
+    };
+    const session = await sessionApi('agent-sessions/workspace', { activityId: activity.activityId, target: activity.target });
+    const receiver = { receiverId: 'teaching-agent:' + session.owner.target.serviceId, kind: 'question', location: 'local' };
     const input = { requestId: randomUUID(), scope: { environmentId: activity.identity.environmentId, spaceId: activity.identity.spaceId,
       principalId: activity.identity.principalId, activityId: activity.activityId }, receiver,
       draft: { token: randomUUID(), question: '先读取固定第2页的页图，再解释电路。', references: [reference], bases: [] }, works: [], evidence: [] };
-    return { root, resources, runtime, api, request, payloads, activity, document, reading, reference, input, connectionId, grantId,
+    const project = snapshot => ({ tools: snapshot.toolCalls.map(call => ({ commandId: call.toolCallId, toolCallId: call.toolCallId,
+      name: call.name, state: call.state, input: call.input,
+      outcome: call.result?.kind === 'completed' ? (call.result.outcome === 'success' ? 'completed' : 'error')
+        : call.result?.kind === 'accepted' ? 'accepted' : call.result?.kind === 'not_started' ? 'not-dispatched'
+        : call.result?.kind === 'interrupted' ? 'interrupted' : call.result?.kind === 'outcome_unknown' ? 'outcome-unknown' : 'pending',
+      result: call.result?.kind === 'completed' ? (call.result.data ?? { summary: call.result.summary }) : call.result })),
+      runs: snapshot.turns.map(turn => ({ runId: turn.turnId, state: turn.state, reason: turn.reason })),
+      inputs: snapshot.inputs.map(item => ({ ...item, action: item.input.context?.action })) });
+    const snapshot = async turnId => project(await sessionApi(`agent-sessions/${session.sessionId}/snapshots/${turnId}`));
+    return { root, resources, runtime, api, request, payloads, activity, document, reading, reference, input, connectionId, grantId, session,
       get endpoint() { return host.endpoint; },
       async send(value = input) {
-        await api(`intents/${activity.activityId}`, value);
-        const receipt = await api(`intents/${activity.activityId}/${value.requestId}/dispatch`, {});
-        assert.equal(receipt.state, 'accepted'); return JSON.parse(receipt.receipt.detail).runId;
+        const receipt = await sessionApi(`agent-sessions/${session.sessionId}/inputs`, { requestId: value.requestId,
+          sessionId: session.sessionId, text: value.draft.question, delivery: 'steering', context: { action: value } });
+        return receipt.turnId;
       },
-      async completed(runId) {
+      async completed(turnId) {
         for (let n = 0; n < 250; n++) {
-          const value = await api(`agent/${activity.activityId}/conversation`), run = value.runs.find(run => run.runId === runId);
-          if (run?.state === 'completed') return value;
-          assert.ok(!['failed', 'paused', 'stopped'].includes(run?.state), JSON.stringify({run, sent:payloads.length, transportErrors}));
+          const value = await sessionApi(`agent-sessions/${session.sessionId}/snapshots/${turnId}`);
+          const run = value.turns.find(run => run.turnId === turnId);
+          if (run?.state === 'completed') return project(value);
+          assert.ok(!['failed', 'stopped', 'interrupted'].includes(run?.state), JSON.stringify({run, sent:payloads.length, transportErrors}));
           await new Promise(resolve => setTimeout(resolve, 80));
         }
         throw new Error('PDF Agent did not complete');
       },
-      restart, close };
+      snapshot, restart, close };
   } catch (error) {
     await host?.stop(); await runtime.stop(); globalThis.fetch = originalFetch;
     dns.lookup = originalLookup; syncBuiltinESMExports();

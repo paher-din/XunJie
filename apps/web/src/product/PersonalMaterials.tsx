@@ -12,6 +12,7 @@ import { locateDomRange, locateTextRange, useTextReferenceSource, useWorkspaceRe
 import { acknowledgePersonalMaterialRequest, listPersonalMaterialRequests, retainPersonalMaterialRemove,
   retainPersonalMaterialSave, retainPersonalMaterialUpdate, type PersonalMaterialRequest } from '../reliable-workspace/personal-materials'
 import { learningRequest, workspaceScope } from './learningTransport'
+import { useResumeRefresh } from './useViewPolling'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
 import { renderedMarkdownRange, selectedMarkdownOffsets } from '@xunjie/ui/workspace/markdown-selection'
 import type { WorkspaceMarkdownEditorHandle } from '@xunjie/ui/workspace/markdown-editor'
@@ -113,9 +114,10 @@ export function usePersonalMaterials({ activity, spaceKey, namespace, authorized
     })
     return material
   }
-  const refresh = useCallback(async () => {
+  const loudLoads = useRef(0), loadedOnce = useRef(false), syncingList = useRef(false), initializing = useRef(true)
+  const loadList = useCallback(async (quiet: boolean) => {
     const epoch = ++listEpoch.current
-    setLoading(true)
+    if (!quiet) { loudLoads.current += 1; setLoading(true) }
     try {
       const local = await listPersonalMaterialRequests(scope)
       if (alive.current && epoch === listEpoch.current) {
@@ -127,13 +129,34 @@ export function usePersonalMaterials({ activity, spaceKey, namespace, authorized
       if (!Array.isArray(value)) throw new Error('个人笔记列表不完整，请重新读取。')
       const list = value.map(item => personalMaterialSchema.parse(item))
       if (list.some(item => item.activityId !== activity.activityId)) throw new Error('个人笔记列表不属于当前活动。')
-      if (alive.current && epoch === listEpoch.current) { setMaterials(list); setError(''); setLoadError('') }
+      if (alive.current && epoch === listEpoch.current) {
+        setMaterials(mergeMaterials(list, local)); setError(''); setLoadError(''); loadedOnce.current = true
+      }
     } catch (error) {
-      if (alive.current && epoch === listEpoch.current) { const message = failureText(error); setError(message); setLoadError(message) }
+      if (!alive.current || epoch !== listEpoch.current) return
+      const message = failureText(error)
+      // A failed background read keeps the last verified list; only a list that never loaded explains itself.
+      if (!quiet) { setError(message); setLoadError(message) }
+      else if (!loadedOnce.current) setLoadError(message)
+    } finally {
+      if (!quiet && alive.current) {
+        loudLoads.current = Math.max(0, loudLoads.current - 1)
+        if (!loudLoads.current) { setLoading(false); initializing.current = false }
+      }
     }
-    finally { if (alive.current && epoch === listEpoch.current) setLoading(false) }
   }, [scope, api, activity.activityId])
+  const refresh = useCallback(() => loadList(false), [loadList])
+  /** Background reconciliation; never runs over a save, update or unconfirmed request. */
+  const sync = useCallback(async () => {
+    if (!alive.current || initializing.current || operation.current || loudLoads.current || syncingList.current) return
+    syncingList.current = true
+    try { await loadList(true) } finally { syncingList.current = false }
+  }, [loadList])
   useEffect(() => {
+    loadedOnce.current = false
+    loudLoads.current = 0
+    syncingList.current = false
+    initializing.current = true
     setMaterials([]); setRequests([]); setReading(null); setEditing(false); setError(''); setLoadError(''); setNotice('')
     setBusy(false); setLoading(false)
   }, [scope])
@@ -334,7 +357,7 @@ export function usePersonalMaterials({ activity, spaceKey, namespace, authorized
 
   return { materials, requests, reading, editing, busy, loading, error, loadError, notice,
     writable: authorized && !references.readOnly, canQuote: references.draftReady && !!reading && !reading.material.removedAt,
-    refresh, save, update, remove, open, beginUpdate, beginEditing, cancelEditing, clearReading, receive: reconcileRequest, locate,
+    sync, save, update, remove, open, beginUpdate, beginEditing, cancelEditing, clearReading, receive: reconcileRequest, locate,
     addForm, setAddForm }
 }
 export type PersonalMaterialsController = ReturnType<typeof usePersonalMaterials>
@@ -342,6 +365,7 @@ export type PersonalMaterialsController = ReturnType<typeof usePersonalMaterials
 function PersonalMaterialEntries({ personal, query = '' }: { personal: PersonalMaterialsController; query?: string }) {
   const { open: adding, name, text, mediaType } = personal.addForm
   const updateForm = (patch: Partial<typeof personal.addForm>) => personal.setAddForm(previous => ({ ...previous, ...patch }))
+  useResumeRefresh(personal.sync)
   const localErrorToast = useRef<string | number | undefined>(undefined)
   const setLocalError = (message: string) => {
     if (message) localErrorToast.current = toast.error(message, { id: localErrorToast.current, duration: 8000 })

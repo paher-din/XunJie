@@ -62,8 +62,8 @@ export function teachingDefinitions(scope: TeachingToolScope): ModelTool[] {
       objectSchema({ materialId: uuid, version: { type: 'integer', minimum: 1, maximum: 64 },
         start: { type: 'integer', minimum: 0, maximum: 100000000 },
         length: { type: 'integer', minimum: 1, maximum: 6000 } })));
-  if (scope.input.draft.references.some(reference => reference.source.kind === 'pdf')) definitions.push(
-    tool('read_pdf_text', 'Continue native text from an already retained PDF readingId returned by read_pdf, read_reference or find_pdf. Uses actual page index and UTF-16 start/length; nextStart continues the same saved text without rendering. No OCR or image reading.',
+  if (scope.input.draft.references.some(reference => reference.source.kind === 'pdf-region')) definitions.push(
+    tool('read_pdf_text', 'Continue native text from a readingId returned by read_pdf or find_pdf. A pdf-region reference alone contains only an image and has no readingId. Uses actual page index and UTF-16 start/length; nextStart continues the same saved text without rendering. No OCR or image reading.',
       objectSchema({ referenceId: uuid, readingId: uuid, page: { type: 'integer', minimum: 1, maximum: 100000 },
         start: { type: 'integer', minimum: 0, maximum: 1000000 }, length: { type: 'integer', minimum: 1, maximum: 2400 } })),
     tool('find_pdf', 'Case-sensitive native-text search on one or two explicit actual PDF pages. No OCR or visual reading; empty scanned text is not evidence of no visual match. Offsets are UTF-16 code units.',

@@ -126,7 +126,7 @@ function toolScope(ctx: ToolContext, workspace: { activity: LearningActivity; ac
 }
 const workspaceTools = new Set(['read_work', 'read_reference', 'read_material', 'search_materials',
   'read_student_facts', 'read_result', 'execution_query', 'execution_stop', 'course_operation',
-  'read_teaching_artifact', 'generate_teaching_artifact']);
+  'read_teaching_artifact', 'generate_teaching_artifact', 'read_pdf', 'read_pdf_text', 'find_pdf']);
 /** Stable names of the fixed workspace tool family; hosts use it for Skill allowed-tools consistency. */
 export const workspaceToolNames: readonly string[] = [...workspaceTools, 'search_workspace_index'];
 
