@@ -29,7 +29,7 @@ export function SidebarNavigation({ onHome, onInbox = false, onAgent, inboxUnrea
       {inboxUnread > 0 && <span className="nav-badge" aria-label={`${inboxUnread} 条未读`}>{inboxUnread > 99 ? '99+' : inboxUnread}</span>}
     </button>}
     <div className="sideitem"><button className={onAgent ? 'sidebtn active' : 'sidebtn'} onClick={openAgent} aria-expanded={onAgent} onPointerEnter={prepareAgent} onFocus={prepareAgent}>
-      <span className="navicon"><Icon name="chat-round-dots" size={20} variant={onAgent ? 'bold' : 'linear'} /></span>Agent 对话
+      <span className="navicon"><Icon name="sprout" size={20} variant={onAgent ? 'bold' : 'linear'} /></span>Agent 对话
     </button></div>
     <div className={onAgent ? 'agent-sub open' : 'agent-sub'} inert={!onAgent} aria-hidden={!onAgent ? true : undefined}>
       <div className="agent-sub-inner">{history}</div>
@@ -127,7 +127,7 @@ export function SidebarRailNavigation({ onHome, onInbox = false, onAgent, inboxU
     <button className={'railbtn r-agent' + (onAgent ? ' active' : '')} onClick={event => openAgent(event.currentTarget)}
       onPointerEnter={prepareAgent} onFocus={prepareAgent}
       title="Agent 对话" aria-label="Agent 对话" aria-expanded={onAgent ? panel !== null : undefined}>
-      <Icon name="chat-round-dots" size={20} variant={onAgent ? 'bold' : 'linear'} />
+      <Icon name="sprout" size={20} variant={onAgent ? 'bold' : 'linear'} />
     </button>
     <button className={'railbtn r-new' + (onAgent ? '' : ' off')} onClick={newConversation} title="新对话" aria-label="新对话"
       aria-hidden={onAgent ? undefined : true} tabIndex={onAgent ? undefined : -1}><Icon name="pen-new-square" size={14} /></button>

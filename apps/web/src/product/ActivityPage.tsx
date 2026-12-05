@@ -723,9 +723,9 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
           <button ref={ask} type="button" className="ws-btn ghost ws-topbar-ask" aria-label={discussionPinned ? '收起对话' : discussionOpen ? '固定对话' : '打开对话'}
             aria-expanded={discussionOpen} aria-controls="activity-discussion" data-open={discussionOpen ? 'true' : undefined}
             title={discussionPinned ? '收起对话' : discussionOpen ? '固定对话' : '向 Agent 提问'} onPointerEnter={() => { void loadDiscussion().catch(() => {}) }}
-            onFocus={() => { void loadDiscussion().catch(() => {}) }} onClick={() => { if (discussionOpen && discussionPinned) closeDiscussion(); else pinDiscussion() }}><IconText name="chat-round-dots">提问</IconText></button>
+            onFocus={() => { void loadDiscussion().catch(() => {}) }} onClick={() => { if (discussionOpen && discussionPinned) closeDiscussion(); else pinDiscussion() }}><IconText name="sprout">提问</IconText></button>
           {latestExperimentReference && onAskHome && <button type="button" className="ws-btn ghost"
-            onClick={() => void onAskHome(latestExperimentReference)}><IconText name="chat-round-dots">到主页追问</IconText></button>}
+            onClick={() => void onAskHome(latestExperimentReference)}><IconText name="sprout">到主页追问</IconText></button>}
         </div>
       </div>
     </header>

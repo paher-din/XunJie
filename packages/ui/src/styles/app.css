@@ -459,7 +459,6 @@ h3 {
 .sidebtn.active {
   background: var(--chip-bg);
   color: var(--ink);
-  font-weight: 600;
 }
 .navicon {
   width: 18px;

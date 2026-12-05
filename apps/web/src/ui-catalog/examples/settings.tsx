@@ -129,7 +129,7 @@ function RadarDemo() { return <Frame><RadarChart dims={['理解', '实践', '表
 function AgentLinkDemo() { const [clicked, setClicked] = useState(false); return <Frame><SettingsAgentLink href="#example" onClick={event => { event.preventDefault(); setClicked(true) }} /><output>{clicked && '已触发本地示例'}</output></Frame> }
 function LayoutDemo() {
   const [active, setActive] = useState('account')
-  return <SettingsLayout tabs={[{ id: 'account', label: '账户', icon: 'user-rounded' }, { id: 'agent', label: 'Agent', icon: 'assistant-mark' }]}
+  return <SettingsLayout tabs={[{ id: 'account', label: '账户', icon: 'user-rounded' }, { id: 'agent', label: 'Agent', icon: 'sprout' }]}
     active={active} onSelect={setActive} version="示例" toast={null}><Section title={active === 'account' ? '账户示例' : 'Agent 示例'}><p>内容由调用方提供。</p></Section></SettingsLayout>
 }
 function SettingsStatusDemo() {

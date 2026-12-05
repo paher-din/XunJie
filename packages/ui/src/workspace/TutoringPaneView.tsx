@@ -26,7 +26,7 @@ export function TutoringPaneView({ preparation, expanded, atBottom, hasMessages,
   objectRef, objectLabel, objectError, hdlSelection, unavailable, draft, canSend,
   onToggleExpanded, onClose, onJumpLatest, onReadHistory, onRetry, onRead, onStop, onClearObject, onDraft, onSend }: TutoringPaneViewProps) {
   return <div className={`ws-chatpop tutor-chatpop${expanded?' expanded':''}`} data-testid="tutoring-pane" role="region" aria-label="工作区对话">
-    <div className="ws-chatpop-head"><IconText name="assistant-mark">学习助手 · 当前尝试</IconText>
+    <div className="ws-chatpop-head"><IconText name="sprout">学习助手 · 当前尝试</IconText>
       <div className="tutor-window-actions"><button type="button" aria-pressed={expanded} onClick={onToggleExpanded}>{expanded?'还原窗口':'展开阅读'}</button>
       <button type="button" onClick={onClose}><IconText name="close" position="end">收起辅导</IconText></button></div></div>
     <div className="ws-chatpane">

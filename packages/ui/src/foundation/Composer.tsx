@@ -77,7 +77,7 @@ export function Composer({ open, value, onChange, onSend, onOpen, onClose, sendi
           }}
         >
           <span className="ask-symbol">
-            <Icon name="assistant-mark" size={20} />
+            <Icon name="sprout" size={20} />
           </span>
           <input
             ref={inputRef}
