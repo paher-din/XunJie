@@ -801,8 +801,7 @@ test('personal material rows open by name and removing a PDF preserves its exist
   await library.getByRole('button', { name: pdfName + '的更多操作', exact: true }).click()
   await page.getByRole('menuitem', { name: '移除', exact: true }).click()
   await expect(library.getByRole('button', { name: pdfName, exact: true })).toHaveCount(0)
-  await library.getByRole('button', { name: '刷新 PDF 列表', exact: true }).click()
-  await expect(library.getByText('还没有添加 PDF', { exact: false })).toBeVisible()
+  await expect(library.getByRole('button', { name: '添加 PDF', exact: true })).toBeVisible()
 
   const reopen = page.getByRole('button', { name: '打开对话', exact: true })
   if (await reopen.count()) await reopen.click()

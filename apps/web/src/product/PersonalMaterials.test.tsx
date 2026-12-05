@@ -19,7 +19,7 @@ import { learningRequest } from './learningTransport'
 
 const request = vi.mocked(learningRequest)
 let root: Root, host: HTMLDivElement
-const noteRows = () => host.querySelectorAll('ul[aria-label="个人笔记列表"] > li')
+const noteRows = () => host.querySelectorAll('ul[aria-label="个人笔记列表"] > li.workspace-resource-row')
 const settle = async () => { await new Promise(resolve => setTimeout(resolve, 0)); await new Promise(resolve => setTimeout(resolve, 0)) }
 const waitFor = async (check: () => void) => {
   for (let attempt = 0; attempt < 200; attempt++) {
@@ -161,6 +161,8 @@ it('retains an add request and verifies the original requestId after an unknown 
     throw new Error('unexpected route ' + route)
   })
   await mount(activity)
+  // 添加入口在列表读出后才出现，空态就是那枚入口。
+  await waitFor(() => expect(button('添加笔记')).toBeTruthy())
   await click('添加笔记')
   await setInput(host.querySelector<HTMLInputElement>('[aria-label="个人笔记名称"]')!, '我的笔记')
   await setInput(host.querySelector<HTMLTextAreaElement>('[aria-label="个人笔记正文"]')!, '第一条正文')

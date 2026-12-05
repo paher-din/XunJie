@@ -3,7 +3,7 @@ import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { toast, useToastFeedback } from '@xunjie/ui/feedback'
 import { Button } from '@xunjie/ui/foundation'
 import { Icon } from '@xunjie/ui/icons'
-import { WorkspaceResourceEmpty, WorkspaceResourceLibrary, WorkspaceResourceList, WorkspaceResourceMenu, WorkspaceResourceRow, WorkspaceResourceSkeleton } from '@xunjie/ui/workspace'
+import { WorkspaceResourceAdd, WorkspaceResourceAddEmpty, WorkspaceResourceEmpty, WorkspaceResourceLibrary, WorkspaceResourceList, WorkspaceResourceMenu, WorkspaceResourceRow, WorkspaceResourceSkeleton } from '@xunjie/ui/workspace'
 import { PERSONAL_MATERIAL_LIMITS, personalMaterialReferenceSourceSchema, personalMaterialSchema,
   personalMaterialVersionContentSchema, type PersonalMaterial, type PersonalMaterialMediaType,
   type PersonalMaterialReferenceSource, type PersonalMaterialVersionContent } from '@xunjie/contracts/personal-materials'
@@ -370,15 +370,7 @@ function PersonalMaterialEntries({ personal, query = '' }: { personal: PersonalM
     const saved = await personal.save({ name: name.trim(), mediaType, text })
     if (saved) updateForm({ open: false, name: '', text: '', mediaType: 'text/plain' })
   }
-  return <WorkspaceResourceLibrary title="个人笔记" surface="personal"
-    busy={personal.busy} actions={<>
-    <Button type="button" variant="outline" className="workspace-resource-icon-action" aria-label="刷新个人笔记列表" title="刷新个人笔记列表"
-      disabled={personal.busy || personal.loading} onClick={() => void personal.refresh()}><Icon name="refresh" /></Button>
-    <Button type="button" variant="outline" disabled={!personal.writable || personal.busy}
-      aria-expanded={adding} onClick={() => { updateForm({ open: !adding }); setLocalError('') }}>
-      {adding ? '收起添加' : '添加笔记'}
-    </Button>
-  </>}>
+  return <WorkspaceResourceLibrary title="个人笔记" surface="personal" busy={personal.busy}>
     {adding && <div className="personal-material-form">
       <label>名称<input aria-label="个人笔记名称" value={name} maxLength={PERSONAL_MATERIAL_LIMITS.nameLength}
         disabled={personal.busy} onChange={event => updateForm({ name: event.target.value })} placeholder="例如：课堂笔记" /></label>
@@ -400,6 +392,8 @@ function PersonalMaterialEntries({ personal, query = '' }: { personal: PersonalM
     {personal.loading && visible.length === 0
       ? <WorkspaceResourceSkeleton label="正在读取个人笔记列表" />
       : visible.length > 0 ? <WorkspaceResourceList label="个人笔记列表">
+        {!adding && !term && <WorkspaceResourceAdd label="添加笔记" disabled={!personal.writable || personal.busy}
+          onClick={() => { updateForm({ open: true }); setLocalError('') }} />}
         {visible.map(material => <WorkspaceResourceRow key={material.materialId} name={material.name}
           detail={`第 ${material.currentVersion} 版 · ${MEDIA_LABEL[material.mediaType]}`}
           disabled={personal.busy} onOpen={() => void personal.open(material)}
@@ -408,9 +402,10 @@ function PersonalMaterialEntries({ personal, query = '' }: { personal: PersonalM
             { label: '移除', onSelect: () => void personal.remove(material) },
           ]} />} />)}
       </WorkspaceResourceList>
-        : !personal.busy && !personal.loadError && !pending.length && !adding && <WorkspaceResourceEmpty icon="file-text"
-          title={term ? `没有匹配「${query.trim()}」的个人笔记` : '还没有个人笔记'}
-          description={term ? '换个关键词，或清除搜索。' : '添加后可在阅读区选择正文，并把原文引用到问题里。'} />}
+        : term ? <WorkspaceResourceEmpty icon="file-text"
+          title={`没有匹配「${query.trim()}」的个人笔记`} description="换个关键词，或清除搜索。" />
+        : !personal.busy && !personal.loadError && !pending.length && !adding && <WorkspaceResourceAddEmpty label="添加笔记"
+          disabled={!personal.writable || personal.busy} onClick={() => { updateForm({ open: true }); setLocalError('') }} />}
     {pending.map(request => <div className="personal-material-pending" key={request.key}>
       <span>「{request.name}」· {requestLabel(request)}尚未确认</span>
       <button type="button" className="ws-btn ghost" disabled={!personal.writable || personal.busy}

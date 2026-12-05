@@ -14,8 +14,7 @@
 .workspace-resource-library-heading {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px 20px;
+  gap: 8px 12px;
 }
 .workspace-resource-library-intro { min-width: 0; }
 .workspace-resource-library-heading h2 {
@@ -32,7 +31,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin-inline-start: auto;
   /* 操作控件在标题行里居中：只向上下溢出两者高度差的一半，
      行高仍按标题算，标题顶与没有操作的分区同线。 */
   margin-block: calc((var(--library-heading-line) - var(--library-action-size)) / 2);
@@ -64,16 +62,49 @@
   background: var(--paper);
   overflow: hidden;
 }
-/* 个人资料用下沉表面区分「我的」与课程内容，避免整页卡片同一张面孔。 */
-.workspace-resource-library[data-surface='personal'] .workspace-resource-list,
-.workspace-resource-library[data-surface='personal'] .workspace-resource-empty {
-  border-color: transparent;
-  background: var(--sunken);
-}
-.workspace-resource-library[data-surface='personal'] .workspace-resource-empty-icon {
-  background: var(--paper);
-}
 .workspace-resource-list { display: grid; margin: 0; padding: 0; list-style: none; }
+/* 添加入口：虚线加号一枚，悬停只点亮方块与文字，不铺满行底色。 */
+.workspace-resource-add { display: flex; }
+.workspace-resource-add-button {
+  display: flex; flex: 1; align-items: center; gap: 12px; min-height: 64px; padding: 10px 14px 10px 16px;
+  color: var(--muted); text-align: start;
+  transition: color 150ms var(--ease-s);
+}
+.workspace-resource-add-button:hover:not(:disabled) { color: var(--ink); filter: none; }
+.workspace-resource-add-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.workspace-resource-add-button:disabled { color: var(--faint); cursor: default; }
+.workspace-resource-add-tile {
+  display: grid; flex: none; place-items: center; width: 20px; height: 20px;
+  border: 1px dashed var(--line-strong); border-radius: 5px; color: var(--muted);
+  transition: border-color 150ms var(--ease-s), color 150ms var(--ease-s);
+}
+.workspace-resource-add-button:hover:not(:disabled) .workspace-resource-add-tile,
+.workspace-resource-add-button:focus-visible .workspace-resource-add-tile {
+  border-style: solid; border-color: var(--accent); color: var(--accent-deep);
+}
+.workspace-resource-add-button:disabled .workspace-resource-add-tile { border-color: var(--line); color: var(--faint); }
+.workspace-resource-add-label { font-size: 13px; font-weight: 500; }
+.workspace-resource-add + .workspace-resource-row { border-top: 1px solid var(--line); }
+/* 空资料：同一枚入口裸放在正文起点，左缘与标题对齐，不另加说明文字。 */
+.workspace-resource-add-empty {
+  display: flex; align-items: center; gap: 12px; min-height: 32px; padding: 0;
+  border: 0; background: transparent; color: var(--muted); text-align: start;
+  transition: color 150ms var(--ease-s);
+}
+.workspace-resource-add-empty:hover:not(:disabled) { color: var(--ink); filter: none; }
+.workspace-resource-add-empty:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 6px; }
+.workspace-resource-add-empty:disabled { color: var(--faint); cursor: default; }
+.workspace-resource-add-empty-tile {
+  display: grid; flex: none; place-items: center; width: 20px; height: 20px;
+  border: 1px dashed var(--line-strong); border-radius: 5px; color: var(--muted);
+  transition: border-color 150ms var(--ease-s), color 150ms var(--ease-s);
+}
+.workspace-resource-add-empty:hover:not(:disabled) .workspace-resource-add-empty-tile,
+.workspace-resource-add-empty:focus-visible .workspace-resource-add-empty-tile {
+  border-style: solid; border-color: var(--accent); color: var(--accent-deep);
+}
+.workspace-resource-add-empty:disabled .workspace-resource-add-empty-tile { border-color: var(--line); color: var(--faint); }
+.workspace-resource-add-empty-label { font-size: 13px; font-weight: 500; }
 .workspace-resource-row {
   position: relative;
   display: flex;
@@ -88,8 +119,6 @@
 .workspace-resource-row + .workspace-resource-row { border-top: 1px solid var(--line); }
 .workspace-resource-row:hover { background: var(--hover-bg); }
 .workspace-resource-row[data-open='true'] { cursor: pointer; }
-.workspace-resource-row[data-current='true'] { background: var(--accent-soft); }
-.workspace-resource-row[data-current='true']:hover { background: var(--accent-soft-hover); }
 .workspace-resource-row-main {
   display: flex;
   flex: 1 1 auto;
@@ -259,6 +288,7 @@ button.workspace-resource-row-main:focus-visible::after {
 
 @media (max-width: 720px) {
   .workspace-resource-row { min-height: 60px; padding-inline: 14px; }
+  .workspace-resource-add-button { min-height: 60px; padding-inline: 14px; }
   .workspace-resource-row-size { display: none; }
   .workspace-resource-row[data-open='true'] .workspace-resource-row-actions { opacity: 1; }
 }
