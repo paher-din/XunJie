@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { StorageError } from '@xunjie/storage';
 import { spaceIdentitySchema, learningTargetSchema, schoolAccountSchema, memberPermissionsSchema } from '@xunjie/contracts/spaces';
 import { activitySchema, courseActivityResultSchema, conversationArchiveStateSchema, conversationHistoryStateSchema, conversationHistoryUpdateSchema,
-  conversationArchiveSetSchema, conversationArchiveImportSchema } from '@xunjie/contracts/learning-data';
+  conversationArchiveSetSchema, conversationArchiveImportSchema, type LearningActivity } from '@xunjie/contracts/learning-data';
 import { courseCatalogSchema, courseMaterialContentSchema, courseMaterialPartSchema, courseReleaseSchema } from '@xunjie/contracts/courses';
 import { courseCatalogTag } from './learning-http/course-catalog.js';
 import { manifestResources, componentAlgorithmBundleSchema, componentBundleSchema, componentDependencyContentSchema,
@@ -42,8 +42,9 @@ import { modelSelectionSchema, selectModelSchema, modelGrantInputSchema, modelGr
 import { storageErrorCodes } from '@xunjie/contracts/storage';
 import type { RuntimeEnvironment } from '@xunjie/contracts/product-runtime';
 import { acquireLock, atomicJson, exists, readJson } from './io.js';
-import { boundedJsonResponse, runtimeResourcePathPattern, runtimeResourceResponseBytes,executionArtifactRoute,executionArtifactResponseBytes,
-  runtimeResourceRoute } from './resource-response.js';
+import { boundedJsonResponse, runtimeResourcePathPattern, courseFileResponseLimit, withDownloadDeadline,
+  executionArtifactRoute, executionArtifactResponseBytes } from './resource-response.js';
+import { createStudyDownloads } from './study-downloads.js';
 import { createOutboundConnection, RuntimeConnectionError } from './connections.js';
 import { mergeOptionalSchoolChecks } from './optional-school-checks.js';
 import type { InstalledConfiguration } from './runtime.js';
@@ -71,6 +72,7 @@ import type { createStudyCopies } from '@xunjie/learning-space';
 const connectionProfileSchema = z.object({ version: z.literal(1), localStudy: z.boolean(), connectionId: z.uuid(),
   identity: spaceIdentitySchema, target: learningTargetSchema, account: schoolAccountSchema }).strict();
 const schoolRegistrationsReadyKey = 'school-registrations-ready';
+type PendingStudyImport = { digest: string; activityIds: string[] };
 const grantSchema = z.object({ token: z.string().min(40).max(200), identity: spaceIdentitySchema,
   target: learningTargetSchema, connectionId: z.uuid(), capabilities: z.tuple([z.literal('activity:read'), z.literal('activity:write')]),
   account: schoolAccountSchema.optional(), localStudy: z.object({ version: z.literal(1) }).strict().optional(),
@@ -139,6 +141,9 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
   const path = (id: string) => join(root, 'credentials', ref(id));
   const cleanupPath = (id: string) => join(root, 'native-channel', z.uuid().parse(id), 'endpoint.json');
   const studyInitializations = new Map<string, Promise<void>>();
+  const downloads = createStudyDownloads();
+  const downloadScope = new AsyncLocalStorage<AbortSignal>();
+  let nextDownloadScan = 0;
   const dispatchAuthorization = new AsyncLocalStorage<AgentDispatchPermit>();
   function confirmedProfile(connection: Connection) {
     const parsed = connectionProfileSchema.safeParse(connection.grant?.profile);
@@ -240,11 +245,11 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       throw error;
     }
   }
-  async function downloadActivity(connection: Connection, activity: import('@xunjie/contracts/learning-data').LearningActivity) {
+  async function downloadActivity(connection: Connection, activity: LearningActivity) {
     const fixed = activity.course;
     if (!fixed) return;
     const release = courseReleaseSchema.parse(await cacheSchoolRead(connection, `releases/${fixed.releaseId}`));
-    if (release.contentDigest !== fixed.contentDigest || release.courseId !== fixed.courseId || release.taskId !== fixed.taskId)
+    if (release.releaseId !== fixed.releaseId || release.contentDigest !== fixed.contentDigest || release.courseId !== fixed.courseId || release.taskId !== fixed.taskId)
       throw new StorageError('corrupt');
     const courses = studyCourses(connection, false);
     for (const material of fixed.materials) {
@@ -283,7 +288,51 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     }
   }
 
-  async function acknowledgeCourseDownload(connection: Connection, activity: import('@xunjie/contracts/learning-data').LearningActivity,
+  function scheduleStudy(connection: Connection, key: string, work: () => Promise<void>, background = false) {
+    return downloads.schedule(connection.requestId + '/' + key, signal => downloadScope.run(signal, async () => {
+      signal.throwIfAborted();
+      await assertStudyIdentity(connection);
+      await work();
+    }), background);
+  }
+  function prefetch(operation: Promise<void>) {
+    // The host poll can retry a disconnected school without holding the foreground open or spinning on a bad file.
+    void operation.catch(error => {
+      if (error instanceof StorageError && error.code === 'unavailable')
+        nextDownloadScan = Math.min(nextDownloadScan, Date.now() + 30_000);
+    });
+  }
+  async function pollStudyDownloads() {
+    if (!local?.studyCopies || Date.now() < nextDownloadScan) return;
+    nextDownloadScan = Infinity;
+    for (const member of await list({ rememberCleanup: false })) {
+      const connection = await read(member.key.slice('school:'.length));
+      if (!localStudyMode(connection) || !await local.studyCopies.hasIdentity(member.identity) && !await hasSchoolRegistrations(connection)) continue;
+      prefetch(scheduleStudy(connection, 'resume', async () => {
+        await studyForward(connection, 'activities');
+        await finishStudyCleanup(await read(connection.requestId));
+      }));
+    }
+  }
+  function ensureRelease(connection: Connection, activity: LearningActivity, background = false): Promise<void> {
+    const fixed = activity.course;
+    if (!sameAgentSubject(connection.grant!.identity, activity.identity)) return Promise.reject(new StorageError('forbidden'));
+    if (!fixed) return Promise.resolve();
+    const key = 'study-release/' + fixed.releaseId;
+    // Different registrations of the same published task can share its verified originals.
+    const fingerprint = createHash('sha256').update(JSON.stringify(canonicalValue([
+      fixed.courseId, fixed.taskId, fixed.contentDigest, fixed.materials, fixed.components ?? [],
+    ]))).digest('hex');
+    return scheduleStudy(connection, key + '/' + fingerprint, async () => {
+      const copies = local!.studyCopies!;
+      if (await copies.cached(activity.identity, key) === fingerprint) return;
+      await downloadActivity(connection, activity);
+      downloadScope.getStore()!.throwIfAborted();
+      await copies.cache(activity.identity, key, fingerprint);
+    }, background);
+  }
+
+  async function acknowledgeCourseDownload(connection: Connection, activity: LearningActivity,
     basis: string) {
     const fixed = activity.course;
     if (!fixed || activity.purpose) return;
@@ -297,14 +346,54 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     const receipt = schoolAcquisitionReceiptSchema.parse(await call(connection, `activity-receipts/${activity.activityId}`, input, true));
     await copies.cache(identity, key, { input, receipt });
   }
+  function syncRegistration(connection: Connection, activity: LearningActivity, previous: LearningActivity | null, background = false) {
+    if (previous && previous.course?.releaseId === activity.course?.releaseId) {
+      if (previous.course?.contentDigest !== activity.course?.contentDigest) return Promise.reject(new StorageError('corrupt'));
+      return ensureRelease(connection, activity, background);
+    }
+    return scheduleStudy(connection, 'registration/' + activity.activityId + '/' + activity.course?.releaseId, async () => {
+      await ensureRelease(connection, activity);
+      if (previous?.course && activity.course) await acknowledgeCourseDownload(connection, activity, activity.course.releaseId);
+      await local!.studyCopies!.importActivities(connection.grant!.identity, [activity]);
+    }, background);
+  }
   async function finishStudyCleanup(connection: Connection) {
     if (!connection.localStudy?.cleanupPending || !connection.localStudy.exportDigest) return;
-    await call(connection, 'study-transfer/ack', { digest: connection.localStudy.exportDigest }, true);
+    const digest = connection.localStudy.exportDigest;
+    await scheduleStudy(connection, 'cleanup/' + digest, async () => {
+      if (!(await read(connection.requestId)).localStudy?.cleanupPending) return;
+      await call(connection, 'study-transfer/ack', { digest }, true);
+      await update(connection.requestId, async () => {
+        const current = await read(connection.requestId);
+        if (!current.localStudy || current.localStudy.exportDigest !== digest) throw new StorageError('identity-conflict');
+        current.localStudy.cleanupPending = false;
+        await atomicJson(path(connection.requestId), current);
+      });
+    });
+  }
+  async function recordStudyImport(connection: Connection, digest: string) {
     await update(connection.requestId, async () => {
       const current = await read(connection.requestId);
-      if (!current.localStudy || current.localStudy.exportDigest !== connection.localStudy!.exportDigest) throw new StorageError('identity-conflict');
-      current.localStudy.cleanupPending = false;
-      await atomicJson(path(connection.requestId), current);
+      if (!current.grant || !sameAgentSubject(current.grant.identity, connection.grant!.identity)) throw new StorageError('forbidden');
+      if (current.localStudy?.imported && current.localStudy.exportDigest === digest) return;
+      current.localStudy = { version: 1, imported: true, exportDigest: digest, cleanupPending: true };
+      current.setupPending = false;
+      await atomicJson(path(current.requestId), current);
+    });
+  }
+  function finishStudyImport(connection: Connection, pending: PendingStudyImport) {
+    return scheduleStudy(connection, 'import/' + pending.digest, async () => {
+      const identity = connection.grant!.identity, copies = local!.studyCopies!;
+      const originals = await Promise.all(pending.activityIds.map(id => copies.sourceActivity(identity, id)));
+      if (originals.some(activity => !activity)) throw new StorageError('corrupt');
+      await Promise.all(originals.map(activity => ensureRelease(connection, activity!, true)));
+      await studyLearning(connection).validate();
+      downloadScope.getStore()!.throwIfAborted();
+      // Only the completed, validated export permits cleanup of the student's old work at school.
+      await copies.cache(identity, 'study-copy-ready', { digest: pending.digest });
+      await recordStudyImport(connection, pending.digest);
+      await copies.uncache(identity, 'study-copy-pending');
+      await finishStudyCleanup(await read(connection.requestId));
     });
   }
   async function ensureStudy(connection: Connection) {
@@ -314,18 +403,19 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     if (connection.localStudy?.imported && await local!.studyCopies!.hasIdentity(connection.grant!.identity)) return;
     const operation = (async () => {
       const latest = await read(connection.requestId);
-      if (latest.localStudy?.imported && await local!.studyCopies!.hasIdentity(latest.grant!.identity)) return;
+      const copies = local!.studyCopies!, identity = latest.grant!.identity;
+      if (latest.localStudy?.imported && await copies.hasIdentity(identity)) return;
       if (await hasSchoolRegistrations(latest)) return;
-      const ready = await local!.studyCopies!.cached<{ digest: string }>(latest.grant!.identity, 'study-copy-ready');
-      if (ready && await local!.studyCopies!.hasIdentity(latest.grant!.identity)) {
-        await update(latest.requestId, async () => {
-          const current = await read(latest.requestId);
-          current.localStudy = { version: 1, imported: true, exportDigest: ready.digest, cleanupPending: true };
-          current.setupPending = false;
-          await atomicJson(path(latest.requestId), current);
-        });
+      const ready = await copies.cached<{ digest: string }>(identity, 'study-copy-ready');
+      if (ready && await copies.hasIdentity(identity)) {
+        await recordStudyImport(latest, ready.digest);
         try { await finishStudyCleanup(await read(latest.requestId)); }
         catch (error) { if (!(error instanceof StorageError) || error.code !== 'unavailable') throw error; }
+        return;
+      }
+      const pending = await copies.cached<PendingStudyImport>(identity, 'study-copy-pending');
+      if (pending) {
+        prefetch(finishStudyImport(latest, pending));
         return;
       }
       let transfer;
@@ -336,29 +426,14 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
         // The one-time export returns conflict after it is acknowledged. A new device
         // can download the retained registrations under its own grant without acknowledging an export.
         const activities = z.array(activitySchema).parse(await call(latest, 'activities', undefined, true));
-        const identity = latest.grant!.identity, copies = local!.studyCopies!;
         await copies.importActivities(identity, activities);
-        for (const activity of activities) await downloadActivity(latest, activity);
-        await studyLearning(latest).validate();
         await copies.cache(identity, schoolRegistrationsReadyKey, true);
+        for (const activity of activities) prefetch(ensureRelease(latest, activity, true));
         return;
       }
-      const imported = await local!.studyCopies!.importScope(latest.grant!.identity, transfer);
-      const importedLearning = studyLearning(latest);
-      const activities = await importedLearning.list(latest.grant!.identity);
-      for (const activity of activities) await downloadActivity(latest, activity);
-      await importedLearning.validate();
-      await local!.studyCopies!.cache(latest.grant!.identity, 'study-copy-ready', { digest: imported.digest });
-      await update(latest.requestId, async () => {
-        const current = await read(latest.requestId);
-        if (subject(current.grant!.identity) !== subject(latest.grant!.identity)) throw new StorageError('forbidden');
-        current.localStudy = { version: 1, imported: true, exportDigest: imported.digest, cleanupPending: true };
-        current.setupPending = false;
-        await atomicJson(path(latest.requestId), current);
-      });
-      // The imported originals are durable before the school is allowed to remove its redundant copy.
-      try { await finishStudyCleanup(await read(latest.requestId)); }
-      catch (error) { if (!(error instanceof StorageError) || error.code !== 'unavailable') throw error; }
+      const imported = await copies.importScope(identity, transfer);
+      await copies.cache(identity, 'study-copy-pending', imported);
+      prefetch(finishStudyImport(latest, imported));
     })();
     studyInitializations.set(connection.requestId, operation);
     try { await operation; } finally { studyInitializations.delete(connection.requestId); }
@@ -410,18 +485,24 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
   }
   async function call(connection: Pick<Connection, 'schoolEndpoint' | 'grant'>, route: string, body?: unknown, authorized = false,
     ifNoneMatch?: string) {
-    let response: Response;
-    try {
-      response = await fetch(new URL('/api/learning/' + route, connection.schoolEndpoint), {
-        method: body === undefined ? 'GET' : 'POST', redirect: 'error', signal: AbortSignal.timeout(
-          /^study-transfer(?:\/ack)?$/.test(route) ? 120000
-            : route.startsWith('pdf/') ? 45000 : 10000),
+    const fileLimit = body === undefined ? courseFileResponseLimit(route) : 0;
+    async function send(signal: AbortSignal, progress?: (chunkBytes: number) => void) {
+      const scope = downloadScope.getStore();
+      const response = await fetch(new URL('/api/learning/' + route, connection.schoolEndpoint), {
+        method: body === undefined ? 'GET' : 'POST', redirect: 'error', signal: scope ? AbortSignal.any([scope, signal]) : signal,
         headers: { 'content-type': 'application/json', ...(/^(?:agent-sessions(?:[/?]|$)|agent-sources$)/.test(route) ? { 'x-xj-agent-contract': '3' } : {}),
           ...(authorized ? { authorization: `Bearer ${connection.grant!.token}` } : {}),
           ...(ifNoneMatch ? { 'if-none-match': ifNoneMatch } : {}) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
-    } catch { throw new StorageError('unavailable'); }
+      }).catch(() => { throw new StorageError('unavailable'); });
+      if (response.ok && fileLimit) return boundedJsonResponse(response, fileLimit, progress);
+      return readSchoolResponse(response, route, ifNoneMatch);
+    }
+    if (fileLimit) return withDownloadDeadline(send);
+    const timeoutMs = /^study-transfer(?:\/ack)?$/.test(route) ? 120_000 : route.startsWith('pdf/') ? 45_000 : 10_000;
+    return send(AbortSignal.timeout(timeoutMs));
+  }
+  async function readSchoolResponse(response: Response, route: string, ifNoneMatch?: string) {
     if (ifNoneMatch && response.status === 304) return null;
     if (!response.ok) {
       const value = await response.json().catch(() => null);
@@ -433,9 +514,6 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
         : 'unavailable';
       throw new StorageError(code);
     }
-    // A runtime resource is read under its own bound. Every other route keeps the reader it already had, so
-    // this ceiling cannot be borrowed by an operation that was never sized for a toolchain file.
-    if (runtimeResourceRoute.test(route)) return boundedJsonResponse(response, runtimeResourceResponseBytes);
     if(executionArtifactRoute.test(route))return boundedJsonResponse(response,executionArtifactResponseBytes);
     if (route === 'manage/teacher-course-read' || route === 'manage/teacher-task-design')
       return boundedJsonResponse(response, 16*1024*1024);
@@ -1696,22 +1774,33 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     }
     if (route === 'activities') {
       if (body !== undefined) throw new StorageError('forbidden');
-      try {
-        const remote = z.array(activitySchema).parse(await call(connection, route, undefined, true));
-        const localActivities = await learning.list(identity);
-        if (remote.some(activity => !sameAgentSubject(identity, activity.identity))) throw new StorageError('forbidden');
-        await copies.observePdfAccess(identity, localActivities.filter(a => a.course).map(a => a.activityId), remote.map(a => a.activityId));
-        for (const activity of remote) {
-          const previous = localActivities.find(item => item.activityId === activity.activityId);
-          if (previous?.course?.releaseId === activity.course?.releaseId && previous) continue;
-          await downloadActivity(connection, activity);
-          if (previous?.course && activity.course) await acknowledgeCourseDownload(connection, activity, activity.course.releaseId);
-          await copies.importActivities(identity, [activity]);
-        }
-      } catch (error) {
+      const requested = new URLSearchParams(search).get('releaseId');
+      const selected = requested === null ? null : z.uuid().parse(requested);
+      const localActivities = await learning.list(identity);
+      const remote = await call(connection, route, undefined, true).then(value => z.array(activitySchema).parse(value)).catch(error => {
         if (!(error instanceof StorageError) || error.code !== 'unavailable') throw error;
+        return null;
+      });
+      if (!remote) {
+        for (const activity of localActivities) prefetch(ensureRelease(connection, activity, true));
+        return localActivities;
       }
-      return learning.list(identity);
+      if (remote.some(activity => !sameAgentSubject(identity, activity.identity))) throw new StorageError('forbidden');
+      await copies.observePdfAccess(identity, localActivities.filter(a => a.course).map(a => a.activityId), remote.map(a => a.activityId));
+      const existing = new Map(localActivities.map(activity => [activity.activityId, activity]));
+      const added = remote.filter(activity => !existing.has(activity.activityId));
+      if (added.length) await copies.importActivities(identity, added);
+      // The list keeps the usable version of an existing workspace until its upgrade is durable.
+      // A lookup for that new release must adopt the upgrade before deciding to register a second workspace.
+      const upgrades = [];
+      for (const activity of remote) {
+        const previous = existing.get(activity.activityId);
+        if (selected && activity.course?.releaseId === selected && previous?.course && previous.course.releaseId !== selected)
+          upgrades.push(syncRegistration(connection, activity, previous));
+        else prefetch(syncRegistration(connection, activity, previous ?? activity, true));
+      }
+      await Promise.all(upgrades);
+      return added.length || upgrades.length ? learning.list(identity) : localActivities;
     }
     if (/^activities\/[0-9a-f-]{36}$/.test(route)) {
       const current = await learning.open(identity, route.slice('activities/'.length)).catch(error => {
@@ -1729,10 +1818,8 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
         if (error.code !== 'unavailable') await copies.observePdfAccess(identity, [current.activityId], []);
         return current;
       });
-      if (current?.course?.releaseId === activity.course?.releaseId && current) return current;
-      await downloadActivity(connection, activity);
-      if (current?.course && activity.course) await acknowledgeCourseDownload(connection, activity, activity.course.releaseId);
-      await copies.importActivities(identity, [activity]);
+      await syncRegistration(connection, activity, current);
+      if (current && current.course?.releaseId === activity.course?.releaseId) return current;
       return learning.open(identity, activity.activityId);
     }
     if (route === 'course-activities' || route.startsWith('course-activity-results/')) {
@@ -1744,12 +1831,19 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
         const result = courseActivityResultSchema.parse(known);
         if (result.state === 'accepted') return route === 'course-activities' ? result.activity : result;
       }
-      await finishStudyCleanup(connection);
+      // A school with a frozen legacy export cannot create new registrations until it has the verified import receipt.
+      if (route === 'course-activities') {
+        if (!connection.localStudy?.imported) {
+          const pending = await copies.cached<PendingStudyImport>(identity, 'study-copy-pending');
+          if (pending) await finishStudyImport(connection, pending);
+        }
+        await finishStudyCleanup(await read(connection.requestId));
+      }
       const value = await call(connection, route, body, true);
       const result = route === 'course-activities' ? { requestId, state: 'accepted' as const,
         activity: activitySchema.parse(value), error: null } : courseActivityResultSchema.nullable().parse(value);
       if (!result?.activity) return result;
-      await downloadActivity(connection, result.activity);
+      await ensureRelease(connection, result.activity);
       await copies.importActivities(identity, [result.activity]);
       const activity = await learning.open(identity, result.activity.activityId);
       if (!activity.course) throw new StorageError('corrupt');
@@ -2016,11 +2110,13 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       // The school may already have revoked this grant (or the membership).
       if (route !== 'connections/revoke' || !(error instanceof StorageError) || error.code !== 'forbidden') throw error;
       await update(connectionId, () => rm(path(connectionId), { force: true }));
+      await downloads.cancel(connectionId + '/');
       await local?.forgetPdfIndex?.(connection.grant.identity);
       return { revoked: true };
     }
     if (route === 'connections/revoke') {
       await update(connectionId, () => rm(path(connectionId), { force: true }));
+      await downloads.cancel(connectionId + '/');
       await local?.forgetPdfIndex?.(connection.grant.identity);
       return value;
     }
@@ -2162,6 +2258,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     return call(connection, `native-channel/${operation}`, input, true);
   }
   return { list, account, start, connect, complete, configureLocal, configureModel, configureAgent, forward, teacherCatalog, teacherPublished, teacherDesign, nativeChannelCall, workspaceIndexOwner,
+    pollStudyDownloads, pauseDownloads: downloads.pause, resumeDownloads() { downloads.resume(); nextDownloadScan = 0; },
     authorizeModel, authorizeModelDispatch, authorizePermit, inRemoteModelTask: () => !!modelTaskAuthorization.getStore() || !!pairedModelScope.getStore(), schoolModel, pollModelTasks, agentDependency, sessionDependency, sessionDirectory, sessionAgent, sessionSkills, learningSources, openActivity, confirmsCourseUpgrade, openDeviceStudy, authorizeDeviceStudy: async (identity: SpaceIdentity) => { await deviceStudy(identity); }, dependenciesForSession, querySource, identityForAgent, publishExecutionRecord, executionEnvironmentFor
   };
 }

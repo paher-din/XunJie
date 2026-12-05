@@ -6,6 +6,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import { openProductRuntime, createProductRuntimeHost, createProductLearningApplication } from '@xunjie/product-runtime';
 import { preparedAnnotationPackage } from '../../../components/material-annotation/package.mjs';
 import { aggregationPackage } from '../../../components/table-aggregation/package.mjs';
@@ -179,8 +180,15 @@ test('installed client forwards the course surface and rejects malformed or fore
     else if (url.endsWith('/api/learning/releases/' + releaseId + '/components/table/algorithm')) {
       response.end(JSON.stringify(algorithmBundle));
     } else if (url.endsWith('/components/annotation/dependencies/mark-js')) response.end(JSON.stringify(dependencyContent));
-    // A runtime resource is the one release payload sized for a toolchain file; it must survive forwarding.
-    else if (url.endsWith('/components/alu/resources/ivl.wasm')) response.end(JSON.stringify(runtimeResource));
+    else if (url.endsWith('/components/alu/resources/ivl.wasm')) {
+      const payload = JSON.stringify(runtimeResource);
+      const chunkSize = Math.ceil(payload.length / 3);
+      response.write(payload.slice(0, chunkSize));
+      await delay(5_250);
+      response.write(payload.slice(chunkSize, 2 * chunkSize));
+      await delay(5_250);
+      response.end(payload.slice(2 * chunkSize));
+    }
     // A malformed one is refused, not handed on as if it were bytes.
     else if (url.endsWith('/components/alu/resources/malformed.wasm')) response.end(JSON.stringify({ resourceId: randomUUID() }));
     // The same bytes on a route the manifest does not address are refused before any response is read.
@@ -293,7 +301,9 @@ test('installed client forwards the course surface and rejects malformed or fore
     assert.equal((await api(`releases/${releaseId}/components/table/algorithm/extra`, undefined, remote)).status, 403);
     assert.deepEqual((await api(`releases/${releaseId}/components/annotation/dependencies/mark-js`, undefined, remote)).value, dependencyContent);
     // Every declared role is fetchable, toolchain included: those bytes belong to the release, not the product.
-    assert.deepEqual((await api(`releases/${releaseId}/components/alu/resources/ivl.wasm`, undefined, remote)).value, runtimeResource);
+    const downloaded = await api(`releases/${releaseId}/components/alu/resources/ivl.wasm`, undefined, remote);
+    assert.equal(downloaded.status, 200, 'a progressing toolchain download can exceed the ordinary request timeout');
+    assert.deepEqual(downloaded.value, runtimeResource);
     assert.equal((await api(`releases/${releaseId}/components/alu/resources/malformed.wasm`, undefined, remote)).status, 503,
       'a resource response that does not match its schema is an upstream failure');
     assert.equal((await api(`releases/${releaseId}/components/alu/resources/ivl.wasm/extra`, undefined, remote)).status, 503,
