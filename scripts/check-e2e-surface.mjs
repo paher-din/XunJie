@@ -47,6 +47,18 @@ for (const file of listFiles('apps/web/e2e')) {
   }
 }
 
+// 产品验收只养在夜间任务里：常规 CI 每次提交都跑一遍会让反馈变慢，也挡不住真正的漂移。
+const nightlyWorkflow = '.github/workflows/nightly-e2e.yml';
+for (const file of listFiles('.github/workflows')) {
+  if (!/\.ya?ml$/.test(file)) continue;
+  if (!/test:e2e|playwright\s+test/.test(read(file))) continue;
+  if (file === nightlyWorkflow) continue;
+  failures.push(`${file}: 浏览器验收只允许在 ${nightlyWorkflow} 里跑，常规 CI 不跑 E2E`);
+}
+if (/^\s{2}(?:push|pull_request):/m.test(read(nightlyWorkflow))) {
+  failures.push(`${nightlyWorkflow}: 夜间任务不得被 push / pull_request 触发，否则等于给常规 CI 加负担`);
+}
+
 if (failures.length) {
   console.error('check:e2e-surface 失败：');
   for (const failure of failures) console.error(`  ${failure}`);

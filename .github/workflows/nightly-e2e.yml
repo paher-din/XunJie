@@ -1,0 +1,68 @@
+name: nightly-e2e
+
+# 产品验收每天凌晨跑一次，补本机推送闸门覆盖不到的漂移：依赖或浏览器升级、
+# 有人用 --no-verify 推的改动、新克隆没装钩子。常规 CI 不跑 E2E。
+on:
+  schedule:
+    - cron: '0 21 * * *' # 05:00 Asia/Shanghai
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-e2e
+  cancel-in-progress: false
+
+jobs:
+  product-ui:
+    # 验收口径是本机验证过的那一套：桌面 Chrome + 原生 PostgreSQL。
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --include=dev --prefer-offline --no-audit --no-fund
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .cache/xunjie-build
+            packages/*/dist
+            apps/*/dist
+            apps/web/dist-runtime
+            packages/product-runtime/dist-home
+          key: build-v1-${{ runner.os }}-${{ runner.arch }}-node24.21.0-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: build-v1-${{ runner.os }}-${{ runner.arch }}-node24.21.0-${{ hashFiles('package-lock.json') }}-
+      - name: Build product runtime and web assets
+        run: npm run build
+      - name: Prepare pinned PostgreSQL
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFile, readFile } from 'node:fs/promises';
+          import { join } from 'node:path';
+          import { cachedArchive, unpackArchive } from './scripts/package-product.mjs';
+          const catalog = JSON.parse(await readFile('scripts/product-resources.json', 'utf8'));
+          const platform = `${process.platform}-${process.arch}`;
+          const resource = catalog.postgres.platforms[platform];
+          if (!resource) throw new Error(`Unsupported PostgreSQL platform: ${platform}`);
+          const destination = join(process.env.RUNNER_TEMP, 'e2e-postgres');
+          const archive = await cachedArchive(join(process.env.RUNNER_TEMP, 'postgres-cache'), resource);
+          await unpackArchive(archive, resource, destination);
+          await appendFile(process.env.GITHUB_ENV, `XUNJIE_PRODUCT_POSTGRES_BIN=${join(destination, 'bin')}\n`);
+          NODE
+      - name: Run product UI acceptance
+        env:
+          # 缺 PostgreSQL 或少了浏览器时必须失败，不能整套跳过当成通过。
+          XUNJIE_E2E_REQUIRE: '1'
+          XUNJIE_E2E_BROWSER_CHANNEL: chrome
+        run: npm run test:e2e -w @xunjie/web -- --output=test-results
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: nightly-e2e-results
+          path: apps/web/test-results/
+          retention-days: 7

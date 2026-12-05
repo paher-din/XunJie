@@ -13,12 +13,17 @@ if ! command -v node >/dev/null 2>&1 || [ "$(node -v 2>/dev/null)" != "v${requir
   exit 1
 fi
 
+# 远端 sha 常常是刚被别人合进来的提交，本地还没有它的对象；先取一次，
+# 取不到再退回 merge-base，宁可多跑一遍验收，也不要拿着未知基线放过产品改动。
+git fetch --quiet origin main 2>/dev/null || true
+
 product_paths='^(apps/web/src/|apps/web/e2e/|packages/ui/src/|packages/product-runtime/|packages/learning-space/|packages/contracts/src/)'
 changed=''
 while read -r _local_ref local_sha _remote_ref remote_sha; do
   [ "${local_sha}" = "0000000000000000000000000000000000000000" ] && continue
   local_commit=$(git rev-parse --verify --quiet "${local_sha}^{commit}") || continue
-  if [ "${remote_sha}" = "0000000000000000000000000000000000000000" ]; then
+  if [ "${remote_sha}" = "0000000000000000000000000000000000000000" ] \
+    || ! git cat-file -e "${remote_sha}^{commit}" 2>/dev/null; then
     base=$(git merge-base "${local_commit}" origin/main 2>/dev/null || git rev-list --max-parents=0 "${local_commit}" | tail -1)
   else
     base=${remote_sha}
