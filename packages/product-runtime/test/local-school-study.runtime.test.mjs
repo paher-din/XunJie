@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { completed, question, versionHeaders } from './support/installed-agent-v2.mjs';
 import { openProductRuntime, resolveCredential, restoreProductRecovery } from '@xunjie/product-runtime';
 import { openStorage, createFileBackend } from '@xunjie/storage';
@@ -22,6 +22,29 @@ test('school delivery leaves drafts, Agent inputs and unfinished works on the de
   const schoolRoot = join(directory, 'school'), deviceRoot = join(directory, 'device');
   const school = openProductRuntime({ root: schoolRoot, resources }), device = openProductRuntime({ root: deviceRoot, resources });
   const secondDevice = openProductRuntime({ root: join(directory, 'second-device'), resources });
+  const slowCourse = randomUUID(), slowRelease = randomUUID(), materialId = randomUUID();
+  const materialPath = `/api/learning/releases/${slowRelease}/materials/${materialId}`;
+  const holdDownload = () => ({ started: Promise.withResolvers(), resume: Promise.withResolvers() });
+  let gate = holdDownload(), schoolEndpoint, materialRequests = 0;
+  const cleanup = Promise.withResolvers();
+  const schoolLink = createServer(async (req, res) => {
+    if (req.url === materialPath) {
+      materialRequests++;
+      gate.started.resolve();
+      if (await gate.resume.promise === false) {
+        res.writeHead(503, { 'content-type': 'application/json' });
+        res.end('{"error":"unavailable"}');
+        return;
+      }
+    }
+    const upstream = httpRequest(new URL(req.url, schoolEndpoint), { method: req.method, headers: req.headers }, reply => {
+      res.writeHead(reply.statusCode, reply.headers);
+      reply.pipe(res);
+      if (req.url === '/api/learning/study-transfer/ack' && reply.statusCode === 200) reply.on('end', cleanup.resolve);
+    });
+    upstream.on('error', () => { res.writeHead(503); res.end('{"error":"unavailable"}'); });
+    req.pipe(upstream);
+  });
   let generations = 0, ledger;
   const provider = createServer(async (request, response) => {
     for await (const _ of request) { /* Synthetic local provider, no student input logs. */ }
@@ -31,6 +54,8 @@ test('school delivery leaves drafts, Agent inputs and unfinished works on the de
       + '\n\ndata: ' + JSON.stringify({ choices: [], usage: { prompt_tokens: 8, completion_tokens: 4, total_tokens: 12 } }) + '\n\ndata: [DONE]\n\n');
   });
   await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve));
+  await new Promise(resolve => schoolLink.listen(0, '127.0.0.1', resolve));
+  const link = 'http://127.0.0.1:' + schoolLink.address().port;
   const request = async (endpoint, route, body, headers = {}, expected = 200) => {
     const response = await fetch(endpoint + '/api/learning/' + route, { headers: { 'content-type': 'application/json', ...versionHeaders(route), ...headers },
       ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }) });
@@ -64,6 +89,16 @@ test('school delivery leaves drafts, Agent inputs and unfinished works on the de
         helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } }, resources: [] }, admin);
     await schoolApi('manage/course-access', { requestId: randomUUID(), courseId, principalId: identity.principalId, active: true }, admin);
     const original = (await schoolApi('course-activities', { requestId: randomUUID(), releaseId }, member)).value;
+    schoolEndpoint = schoolState.endpoint;
+    const bytes = Buffer.from('background-only reading');
+    const material = { materialId, title: '后台材料', path: 'slow.txt', mediaType: 'text/plain', access: 'student',
+      sha256: createHash('sha256').update(bytes).digest('hex'), byteLength: bytes.length };
+    await schoolApi('manage/course-import', { formatVersion: 1, requestId: randomUUID(), course: { courseId: slowCourse, name: '后台课程' },
+      task: { taskId: randomUUID(), title: '后台任务', summary: '' }, release: { releaseId: slowRelease, objectives: ['离线阅读'],
+        requirements: '阅读', materials: [material], starterWorks: [], capabilities: [], helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } },
+      resources: [{ path: material.path, contentBase64: bytes.toString('base64') }] }, admin);
+    await schoolApi('manage/course-access', { requestId: randomUUID(), courseId: slowCourse, principalId: identity.principalId, active: true }, admin);
+    const slow = (await schoolApi('course-activities', { requestId: randomUUID(), releaseId: slowRelease }, member)).value;
     const file = { objectId: randomUUID(), contentId: randomUUID(), name: 'solution.txt', kind: 'text', encoding: 'utf8',
       mediaType: 'text/plain', value: '\ufeff原学校过程作品\r\n中文🙂' };
     await schoolApi('workspaces/' + original.activityId, { requestId: randomUUID(), baseRevision: 0, files: [file] }, member);
@@ -71,7 +106,7 @@ test('school delivery leaves drafts, Agent inputs and unfinished works on the de
     await schoolApi('drafts/' + original.activityId, { requestId: randomUUID(), draftId: oldDraft.draftId, baseRevision: 0,
       question: '原学校未发送草稿', references: [], bases: [] }, member);
     const connectionId = randomUUID();
-    await deviceApi('client/start', { requestId: connectionId, schoolEndpoint: schoolState.endpoint });
+    await deviceApi('client/start', { requestId: connectionId, schoolEndpoint: link });
     await schoolApi('connections/approve', { requestId: connectionId }, member);
     await deviceApi('client/complete', { requestId: connectionId });
     let connected = { 'x-xj-space': 'school:' + connectionId };
@@ -82,12 +117,19 @@ test('school delivery leaves drafts, Agent inputs and unfinished works on the de
     assert.equal(activities.some(activity => activity.activityId === otherActivity.activityId), false);
     assert.equal(copied.identity.principalId, identity.principalId);
     assert.notEqual(copied.target.environmentId, original.target.environmentId);
+    await gate.started.promise;
+    assert.equal((await deviceApi('activities/' + copied.activityId, undefined, connected)).value.activityId, copied.activityId,
+      'the selected workspace opens during a different course download');
     assert.deepEqual((await deviceApi('workspaces/' + copied.activityId, undefined, connected)).value.files, [file]);
     assert.equal((await deviceApi('drafts/' + copied.activityId, undefined, connected)).value.question, '原学校未发送草稿');
     const data = schoolState.environment.services.find(item => item.unit === 'learning-data');
     const binding = JSON.parse(await resolveCredential(schoolRoot, 'storage-' + data.serviceId));
     ledger = await openStorage({ binding, migrations: learningMigrations,
       backend: createFileBackend({ id: 'learning-data', root: join(schoolRoot, 'learning-resources', 'learning-data') }) });
+    assert.ok((await ledger.read('SELECT * FROM question_drafts WHERE principal_id=$1', [identity.principalId])).rows.length,
+      'the school keeps the original draft until the whole migration is durable');
+    gate.resume.resolve();
+    await cleanup.promise;
     assert.equal((await ledger.read('SELECT * FROM question_drafts WHERE principal_id=$1', [identity.principalId])).rows.length, 0);
     assert.equal((await schoolApi('drafts/' + otherActivity.activityId, undefined, otherMember)).value.question, '另一成员的草稿必须保持原样');
     assert.equal((await ledger.read('SELECT * FROM work_heads')).rows.length, 0);
@@ -103,9 +145,10 @@ test('school delivery leaves drafts, Agent inputs and unfinished works on the de
     await schoolApi('study-transfer', undefined, member, 409);
     await secondDevice.install({ profile: 'local' });
     const secondState = await secondDevice.start();
-    const secondApi = (route, body, headers) => request(secondState.endpoint, route, body, headers);
+    const secondApi = (route, body, headers, expected) => request(secondState.endpoint, route, body, headers, expected);
     const secondConnection = randomUUID();
-    await secondApi('client/start', { requestId: secondConnection, schoolEndpoint: schoolState.endpoint });
+    gate = holdDownload();
+    await secondApi('client/start', { requestId: secondConnection, schoolEndpoint: link });
     await schoolApi('connections/approve', { requestId: secondConnection }, member);
     await secondApi('client/complete', { requestId: secondConnection });
     const secondHeaders = { 'x-xj-space': 'school:' + secondConnection };
@@ -115,6 +158,22 @@ test('school delivery leaves drafts, Agent inputs and unfinished works on the de
     const secondCopy = secondActivities.find(activity => activity.activityId === copied.activityId);
     assert.equal(secondCopy?.target.environmentId, secondState.environment.environmentId);
     assert.equal(secondCopy.course.releaseId, copied.course.releaseId);
+    await gate.started.promise;
+    const openingSlow = secondApi('activities/' + slow.activityId, undefined, secondHeaders, 503);
+    assert.ok((await secondApi('activities?releaseId=' + releaseId, undefined, secondHeaders)).value
+      .some(activity => activity.activityId === copied.activityId));
+    assert.equal((await secondApi('activities/' + copied.activityId, undefined, secondHeaders)).value.activityId, copied.activityId);
+    const fresh = await secondApi('course-activities', { requestId: randomUUID(), releaseId }, secondHeaders);
+    assert.equal(fresh.value.course.releaseId, releaseId, 'new acquisition also bypasses an unrelated download');
+    gate.resume.resolve(false);
+    assert.equal((await openingSlow).value.error, 'unavailable', 'a partial workspace cannot be opened');
+    assert.equal(materialRequests, 2, 'opening a release already downloading uses the same transfer on each device');
+    gate = holdDownload();
+    const retry = secondApi('activities/' + slow.activityId, undefined, secondHeaders);
+    await gate.started.promise;
+    gate.resume.resolve();
+    assert.equal((await retry).value.course.releaseId, slowRelease);
+    assert.equal(materialRequests, 3);
     assert.deepEqual((await secondApi('workspaces/' + copied.activityId, undefined, secondHeaders)).value.files, []);
     assert.equal((await secondApi('drafts/' + copied.activityId, undefined, secondHeaders)).value.question, '');
     const secondFile = { ...file, objectId: randomUUID(), contentId: randomUUID(), value: '第二个本机环境的作品' };
@@ -208,9 +267,11 @@ test('school delivery leaves drafts, Agent inputs and unfinished works on the de
       }
     }
   } finally {
+    gate.resume.resolve();
     if (ledger) await ledger.close();
     await Promise.allSettled([secondDevice.stop(), device.stop(), school.stop()]);
     provider.closeAllConnections(); await new Promise(resolve => provider.close(resolve));
+    schoolLink.closeAllConnections(); await new Promise(resolve => schoolLink.close(resolve));
     await rm(directory, { recursive: true, force: true });
   }
 });
