@@ -2759,6 +2759,11 @@ small.t-pulse-counts {
   border-radius: 12px;
   background: transparent;
 }
+/* 目标进度只在这次提交有进度时出现。没有它时行内只剩三格：按三等分铺满，
+   不然第四轨道留成一条空带，附件也被挤在一格宽里、右边空一大块。 */
+.t-facts:not(:has(.t-fact--progress)) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 .t-review-cover .t-facts {
   border: 0;
   border-radius: 0;
@@ -2780,6 +2785,13 @@ small.t-pulse-counts {
 @container (max-width: 560px) {
   .t-facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* 三格收成两列时最后一行只剩附件，让它横跨整行，右下角不留空格子。 */
+  .t-facts:not(:has(.t-fact--progress)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .t-facts:not(:has(.t-fact--progress)) .t-fact-action {
+    grid-column: 1 / -1;
   }
   .t-facts .t-fact:nth-child(3) {
     box-shadow: inset 0 1px 0 var(--line);
@@ -6540,8 +6552,11 @@ small.t-pulse-counts {
 /* 桌面审阅工作台：标签栏下切成左详情、右提交清单两块通高面板，左右各自滚动。
    右栏贴主卡右缘；宽屏时侧栏从主卡内容顶边开始，分隔线一直落到卡片底部。 */
 @media (min-width: 821px) {
+  /* 主卡这一屏不滚。hidden 只是不给滚轮和滚动条，scrollIntoView 仍能把它滚起来：
+     详情里点附件箭头时整页被顶上去 51px（正好标签条高），标签条贴着主卡顶不动，
+     抬头就藏到它后面，滚轮也只喂详情、再也退不回来。clip 直接不给滚动量。 */
   .product-shell .main:has(.content--review-workspace) {
-    overflow: hidden;
+    overflow: clip;
     padding-bottom: 0;
   }
   .product-shell .content.content--review-workspace {
@@ -6549,7 +6564,7 @@ small.t-pulse-counts {
     flex-direction: column;
     height: 100%;
     min-height: 0;
-    overflow: hidden;
+    overflow: clip;
     padding: 0 0 0 24px;
   }
   .content--review-workspace .t-tabbar {

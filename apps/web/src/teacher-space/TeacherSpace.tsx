@@ -1464,7 +1464,7 @@ export function ReviewPane({ course, submissions, client, taskId, initialView, o
             </span>
             <span className="t-fact-note">共 {versionTotal} 次{reviewEntry?.late ? ' · 逾期提交' : ''}</span>
           </div>
-          {progress && progress.total > 0 && <div className="t-fact">
+          {progress && progress.total > 0 && <div className="t-fact t-fact--progress">
             <span className="t-fact-label">目标进度</span>
             <span className="t-fact-icon t-fact-icon--progress" aria-hidden="true"><Icon name="target" size={18} /></span>
             <span className="t-fact-value">{progress.done}<span className="t-fact-sub"> / {progress.total}</span></span>
