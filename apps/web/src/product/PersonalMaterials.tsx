@@ -356,7 +356,6 @@ function PersonalMaterialEntries({ personal, query = '' }: { personal: PersonalM
     if (!/\.(txt|md|markdown)$/i.test(file.name) && !['text/plain', 'text/markdown'].includes(file.type)) {
       setLocalError('仅支持 .txt 或 .md 文本文件。'); return
     }
-    if (file.size > PERSONAL_MATERIAL_LIMITS.inputBytes) { setLocalError('个人笔记超过 2 MiB，请缩减后再添加。'); return }
     try {
       const content = await file.text()
       if (!content.trim()) { setLocalError('所选文件没有可保存的文本内容。'); return }
@@ -373,7 +372,7 @@ function PersonalMaterialEntries({ personal, query = '' }: { personal: PersonalM
   }
   const personalCount = personal.materials.filter(material => !material.removedAt).length
   return <WorkspaceResourceLibrary title="个人笔记" surface="personal"
-    description={term ? `${visible.length} 个匹配 · 共 ${personalCount} 份` : `${personalCount} 份 · 支持 .txt / .md · 单份不超过 2 MiB`}
+    description={term ? `${visible.length} 个匹配 · 共 ${personalCount} 份` : `${personalCount} 份 · 支持 .txt / .md`}
     busy={personal.busy} actions={<>
     <Button type="button" variant="outline" className="workspace-resource-icon-action" aria-label="刷新个人笔记列表" title="刷新个人笔记列表"
       disabled={personal.busy || personal.loading} onClick={() => void personal.refresh()}><Icon name="refresh" /></Button>

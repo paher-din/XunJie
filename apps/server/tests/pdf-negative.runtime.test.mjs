@@ -167,17 +167,15 @@ test('formal HTTP PDF edge cases preserve originals, fixed evidence and activity
       assert.deepEqual(await f.api(`drafts/${f.activity.activityId}`), before);
     });
 
-    await t.test('20 MiB plus one byte is rejected before a document or original is retained', async () => {
-      const bytes = Buffer.alloc(PDF_LIMITS.inputBytes + 1, 0x20); replacementPdf().copy(bytes);
-      const input = uploadInput('too-large.pdf', bytes), before = await f.api(route);
-      assert.equal(bytes.length, 20 * 1024 * 1024 + 1);
-      // This exact boundary has the same base64 length as 20 MiB: the owner must check decoded bytes.
-      assert.equal(input.dataBase64.length, Math.ceil(PDF_LIMITS.inputBytes / 3) * 4);
-      rejected(await f.request(route, input), 400, 'invalid');
-      assert.deepEqual(await f.api(route), before);
-      rejected(await f.request(`${route}/documents/${input.documentId}`), 404, 'missing');
-      rejected(await f.request(`${route}/originals/${input.documentId}`), 404, 'missing');
-      t.diagnostic('20 MiB+1 decoded bytes (same base64-length bucket as limit): HTTP=400 invalid; no document/original visible');
+    await t.test('a PDF above the retired 20 MiB cap is accepted with its exact original', async () => {
+      const bytes = Buffer.alloc(30 * 1024 * 1024 + 1, 0x20); replacementPdf().copy(bytes);
+      const input = uploadInput('large.pdf', bytes);
+      const document = await f.api(route, input);
+      assert.equal(document.byteLength, bytes.length);
+      assert.equal(document.sha256, sha256(bytes));
+      const original = await f.api(`${route}/originals/${document.documentId}`);
+      assert.deepEqual(Buffer.from(original.dataBase64, 'base64'), bytes);
+      t.diagnostic(`30 MiB+1 bytes accepted; state=${document.state}; original retained`);
     });
 
     await t.test('document, reading, original, upload identity and draft reference cannot cross activities or an expected subject', async () => {

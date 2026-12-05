@@ -96,7 +96,6 @@ export function usePdfMaterials({ activity, spaceKey, namespace, authorized, rev
     const original = pdfDocumentSchema.parse(value?.document)
     if (original.activityId !== expected.activityId || original.documentId !== expected.documentId
       || original.sha256 !== expected.sha256 || original.byteLength !== expected.byteLength
-      || original.byteLength > PDF_LIMITS.inputBytes
       || typeof value.dataBase64 !== 'string' || value.dataBase64.length !== Math.ceil(expected.byteLength / 3) * 4)
       throw new Error('PDF 原件与固定页图的来源不一致。')
     const bytes = Uint8Array.from(atob(value.dataBase64), char => char.charCodeAt(0))
@@ -541,7 +540,7 @@ export function PersonalPdfLibrary({ pdf, query = '' }: { pdf: PdfMaterialsContr
   const personalDocuments = personal.filter(doc => !term || doc.name.toLocaleLowerCase().includes(term))
   const empty = personalDocuments.length === 0 && !pdf.loading && !pdf.loadError && pending.length === 0
   return <WorkspaceResourceLibrary title="个人 PDF" surface="personal"
-    description={term ? `${personalDocuments.length} 个匹配 · 共 ${personal.length} 份` : `${personal.length} 份 · 单份不超过 20 MiB`} busy={pdf.busy}
+    description={term ? `${personalDocuments.length} 个匹配 · 共 ${personal.length} 份` : `${personal.length} 份`} busy={pdf.busy}
     actions={<>
       <Button type="button" variant="outline" className="workspace-resource-icon-action" aria-label="刷新 PDF 列表" title="刷新 PDF 列表"
         disabled={pdf.busy || pdf.loading} onClick={() => void pdf.refresh()}><Icon name="refresh" /></Button>

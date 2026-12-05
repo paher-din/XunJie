@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import type { QuestionReferenceInput } from '@xunjie/contracts/question-drafts'
 import { PERSONAL_MATERIAL_LIMITS, personalMaterialSchema, personalMaterialVersionContentSchema } from '@xunjie/contracts/personal-materials'
-import { PDF_LIMITS, pdfDocumentSchema, pdfReadingSchema, pdfReferenceCopy } from '@xunjie/contracts/pdf-materials'
+import { pdfDocumentSchema, pdfReadingSchema, pdfReferenceCopy } from '@xunjie/contracts/pdf-materials'
 import { learningRequest } from './learningTransport'
 
 const limit = 8
@@ -48,9 +48,8 @@ export function useComposerAttachments(scope: string) {
       const cache = await caches.open(cacheName)
       for (const file of files) {
         const kind = /\.pdf$/i.test(file.name) || file.type === 'application/pdf' ? 'pdf' : /\.(md|markdown)$/i.test(file.name) ? 'markdown' : 'text'
-        const maxBytes = kind === 'pdf' ? PDF_LIMITS.inputBytes : PERSONAL_MATERIAL_LIMITS.inputBytes
-        if (!file.size || file.size > maxBytes || !file.name.trim() || file.name.trim().length > 240)
-          throw new Error(`「${file.name}」为空、文件名过长或超过 ${maxBytes / 1048576} MiB。`)
+        if (!file.size || !file.name.trim() || file.name.trim().length > 240)
+          throw new Error(`「${file.name}」为空或文件名过长。`)
         const bytes = await file.arrayBuffer()
         if (kind !== 'pdf') {
           let value: string

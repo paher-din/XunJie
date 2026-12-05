@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { StorageError, type Migration, type OwnedStorage } from '@xunjie/storage';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import type { CourseBindingAuthority } from '@xunjie/contracts/courses';
-import { PDF_LIMITS, pdfReadingSchema, pdfReadInputSchema, pdfUploadSchema, pdfRemoveInputSchema,
+import { pdfReadingSchema, pdfReadInputSchema, pdfUploadSchema, pdfRemoveInputSchema,
   pdfReferenceCopy, pdfReferenceTargetSchema, pdfCourseInputSchema, pdfFindInputSchema, pdfSearchResultSchema, type PdfDocument, type PdfReading } from '@xunjie/contracts/pdf-materials';
 import { scopedPdfDocumentSchema, scopedPdfReadingSchema, scopedPdfSearchResultSchema,
   type ScopedPdfDocument, type ScopedPdfReading, type ScopedPdfSearchResult } from '@xunjie/contracts/pdf-materials';
@@ -112,7 +112,7 @@ export function createPdfMaterials(storage: OwnedStorage, host: WorkspaceMateria
   async function receive(identity: SpaceIdentity, value: MaterialScopeInput, input: z.infer<typeof pdfUploadSchema>, courseSource?: PdfDocument['courseSource']) {
     const { scope } = await access.open(identity, value);
     const bytes = Buffer.from(input.dataBase64, 'base64');
-    if (!bytes.length || bytes.length > PDF_LIMITS.inputBytes || bytes.toString('base64') !== input.dataBase64) throw new StorageError('invalid');
+    if (!bytes.length || bytes.toString('base64') !== input.dataBase64) throw new StorageError('invalid');
     const sha256 = hash(bytes), fingerprint = digest({ ...materialScopeKey(scope), ...input, dataBase64: sha256, ...(courseSource ? { courseSource } : {}) });
     const prior = await storage.receipt('pdf-upload:' + input.requestId, fingerprint);
     if (!prior) {

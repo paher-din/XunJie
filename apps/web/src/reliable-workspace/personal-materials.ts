@@ -39,9 +39,7 @@ async function sha256Of(bytes: Uint8Array<ArrayBuffer>) {
 }
 function validatedText(text: string) {
   if (!text.trim()) throw new Error('个人笔记正文不能为空。')
-  const bytes = encoder.encode(text)
-  if (bytes.length > PERSONAL_MATERIAL_LIMITS.inputBytes) throw new Error('个人笔记超过 2 MiB，请缩减后再添加。')
-  return bytes
+  return encoder.encode(text)
 }
 function validatedName(name: string) {
   const value = name.trim()

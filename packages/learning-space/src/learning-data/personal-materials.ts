@@ -107,7 +107,7 @@ export function createPersonalMaterials(storage: OwnedStorage, host: WorkspaceMa
     const input = personalMaterialSaveSchema.parse(value);
     const { scope } = await access.open(identity, scopeInput);
     const bytes = Buffer.from(input.dataBase64, 'base64');
-    if (!bytes.length || bytes.length > PERSONAL_MATERIAL_LIMITS.inputBytes || bytes.toString('base64') !== input.dataBase64) return fail('invalid');
+    if (!bytes.length || bytes.toString('base64') !== input.dataBase64) return fail('invalid');
     const text = decodeUtf8(bytes), sha256 = hash(bytes);
     const fingerprint = digest({ ...materialScopeKey(scope), ...input, dataBase64: sha256, text: hash(text) });
     const prior = await storage.receipt('personal-material-save:' + input.requestId, fingerprint);
@@ -141,7 +141,7 @@ export function createPersonalMaterials(storage: OwnedStorage, host: WorkspaceMa
     let bytes: Buffer | null = null, text: string | null = null, sha256 = latest.sha256;
     if (input.dataBase64 !== undefined) {
       bytes = Buffer.from(input.dataBase64, 'base64');
-      if (!bytes.length || bytes.length > PERSONAL_MATERIAL_LIMITS.inputBytes || bytes.toString('base64') !== input.dataBase64)
+      if (!bytes.length || bytes.toString('base64') !== input.dataBase64)
         return fail('invalid');
       text = decodeUtf8(bytes); sha256 = hash(bytes);
     }

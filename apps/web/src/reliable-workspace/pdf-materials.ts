@@ -1,4 +1,4 @@
-import { PDF_LIMITS, pdfDocumentSchema, type PdfDocument } from '@xunjie/contracts/pdf-materials'
+import { pdfDocumentSchema, type PdfDocument } from '@xunjie/contracts/pdf-materials'
 import { openWorkspaceDatabase } from './draft-store'
 import { ReliableRecordStore } from './record-store'
 
@@ -12,7 +12,6 @@ export const pdfMaterialKey = (scope: string, documentId: string) => JSON.string
 /** Original bytes and immutable request identities commit before any network request. */
 export async function retainPdfUpload(scope: string, file: File): Promise<PdfMaterialRequest> {
   if (!file.size) throw new Error('所选 PDF 是空文件，请重新选择。')
-  if (file.size > PDF_LIMITS.inputBytes) throw new Error('PDF 超过 20 MiB，请缩减文件后再添加。')
   if (!file.name || file.name.length > 240) throw new Error('PDF 文件名需在 240 个字符以内，请重命名后再添加。')
   const bytes = new Uint8Array(await file.arrayBuffer())
   const sha256 = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), value => value.toString(16).padStart(2, '0')).join('')
