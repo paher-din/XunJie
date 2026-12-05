@@ -5,6 +5,7 @@ const { existsSync, readFileSync, realpathSync } = require('node:fs')
 const { basename, dirname, join } = require('node:path')
 const { homedir } = require('node:os')
 const { DesktopRuntime, runtimeOrigin: checkedOrigin, runtimeStatus, sha256 } = require('./runtime.cjs')
+const { dismissRootWindow } = require('./window-close.cjs')
 
 const repository = join(__dirname, '..', '..')
 const packagedSource = join(process.resourcesPath, 'xunjie')
@@ -256,27 +257,23 @@ function createRoot() {
   pageBusy = false
   window.once('ready-to-show', () => window.show())
   window.on('closed', () => { if (rootWindow === window) { rootWindow = undefined; pageBusy = false; closeConfirmed = false } })
+  const probeCloseWork = () => hasActiveWork().then(async active => {
+    if (window.isDestroyed() || quitting) return true
+    return active || await pageHasUnsavedWork() || pageBusy
+  })
   window.on('close', event => {
     if (quitConfirmed || closeConfirmed) { closeConfirmed = false; return }
     event.preventDefault()
     if (closing || quitting) return
     closing = true
-    void hasActiveWork().then(async active => {
-      if (window.isDestroyed() || quitting) return
-      const background = active || await pageHasUnsavedWork() || pageBusy
-      if (window.isDestroyed() || quitting) return
-      if (isMac && !background) {
-        windowDismissed = true
-        closeConfirmed = true
-        window.close()
-        return
-      }
-      showTray()
-      if (isMac) { windowDismissed = true; window.hide(); return }
-      if (!tray) return
-      windowDismissed = true
-      window.hide()
-      scheduleIdleStop()
+    void dismissRootWindow({
+      platform: process.platform,
+      probe: probeCloseWork,
+      showTray: () => { showTray(); return !!tray },
+      hide: () => { windowDismissed = true; window.hide() },
+      destroy: () => { windowDismissed = true; closeConfirmed = true; window.close() },
+      scheduleIdleStop,
+      gone: () => window.isDestroyed() || quitting,
     }).finally(() => { closing = false })
   })
   window.webContents.on('will-prevent-unload', event => {
