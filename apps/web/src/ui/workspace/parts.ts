@@ -51,13 +51,5 @@ export {
   ResetDemo as LegacyResetDemo,
 } from '../../components/workspace/cards'
 
-// 页面领域适配器仍消费 ProjectTask；不同于 TaskPresentation 的受控展示组件。
-// 从此组导入会引入旧页面的模块依赖，不代表可脱离应用运行。
-export {
-  TaskProgress as LegacyTaskProgressAdapter,
-  TaskInfo as LegacyTaskInfoAdapter,
-  WorkspaceChatPane as LegacyWorkspaceChatPane,
-} from '../../pages/WorkspacePage'
-
 // 引导的可见层依赖原锚点几何、交互回执与动效行为。
 export { VisibleGuidance as LegacyVisibleGuidance } from '../../components/workspace/guidance/GuidancePresentation'

@@ -1,7 +1,7 @@
 循阶（XunJie）是面向高校课后教学的 AI 项目学习空间，教师与 Agent 共同设计项目，学生在动手实践、就地求助与反馈修订中学习。
 
 ## 常用命令
-- 改正式界面优先 `npm run dev:product`；旧版 UI 测试夹具（浏览器回归，非正式入口）`npm run dev:prep -w @xunjie/web`，组件实屏为 `/ui-catalog.html`
+- 改正式界面优先 `npm run dev:product`；组件实屏为 `npm run dev -w @xunjie/web` 的 `/ui-catalog.html`，旧版准备夹具与 `/task/:id` 路由已移除
 - 统一检查 `npm run typecheck`、`npm test`、`npm run build`；完整门禁 `npm run verify`（`-- --list` 查阶段，`-- --group <prepare|unit|server|tools|tests>` 跑单组）
 - 浏览器验收 `npm run test:e2e -w @xunjie/web`；后端 `npm run build`、`npm start -w @xunjie/server`
 
