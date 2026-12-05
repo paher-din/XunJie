@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { modelAttemptSchema, modelProviderSchema, modelProfilesSchema, modelCredentialValueSchema, modelDirectorySchema,
   modelConnectionTestResultSchema, deleteModelProviderResultSchema, modelDiagnosticSchema, resolveModelCapacity, type ModelAttempt, type ModelProvider, type ModelCheckInput, type SaveModelProvider } from '@xunjie/contracts/model-connections'
@@ -16,6 +17,7 @@ import type { ReadModelDirectory } from '../components/settings/useModelDirector
 import { useModelConfigurationTests, type ModelCheckOptions } from '../components/settings/useModelConfigurationTests'
 import type { LearningReadCache } from './learning-read-cache'
 import { modelSettingsCachePath } from './model-settings-cache'
+import { LocalModelProvidersPanel } from './ProductSettings'
 
 const failures: Record<string, string> = { conflict: '配置已被更新，当前输入保留，请核对后重新读取。', 'identity-conflict': '原检查身份与内容冲突，请查询原记录。',
   forbidden: '原空间资格已失效，请重新登录原空间。', 'resource-busy': '检查频次或并发已达上限，请稍后再试。',
@@ -67,12 +69,17 @@ function PersonalModelSettingsBody({ identity, spaceKey, namespace, selection, a
   // Pending polls must not prevent a completed read from publishing.
   const appliedRead = useRef(0)
   const live = useRef(true)
-  const rootElement = useRef<HTMLDivElement>(null), [modelsVisible, setModelsVisible] = useState(false), [agentVisible, setAgentVisible] = useState(false)
+  const rootElement = useRef<HTMLDivElement>(null)
+  const localProvidersPanel = useContext(LocalModelProvidersPanel)
+  const [modelView, setModelView] = useState<'cloud' | 'local' | null>(null)
+  const modelsVisible = modelView !== null
+  const [agentVisible, setAgentVisible] = useState(false)
   useEffect(() => {
     const pane = rootElement.current?.closest<HTMLElement>('[data-settings-section]')
-    if (!pane) { setModelsVisible(true); setAgentVisible(true); return }
+    if (!pane) { setModelView('cloud'); setAgentVisible(true); return }
     const observe = () => {
-      setModelsVisible(!pane.hidden && pane.dataset.settingsSection === 'models')
+      const section = pane.hidden ? undefined : pane.dataset.settingsSection
+      setModelView(section === 'models' ? 'cloud' : section === 'models-local' ? 'local' : null)
       setAgentVisible(!pane.hidden && pane.dataset.settingsSection === 'agent')
     }
     observe()
@@ -82,10 +89,10 @@ function PersonalModelSettingsBody({ identity, spaceKey, namespace, selection, a
   }, [])
   const interaction = useAgentInteraction(identity, spaceKey, namespace, !readOnly, agentVisible)
   useEffect(() => { live.current = true; return () => { live.current = false } }, [])
-  const request = useCallback(async (route: string, body?: unknown, signal?: AbortSignal) => {
+  const request = useCallback(async (route: string, body?: unknown, signal?: AbortSignal, timeoutMs = 35_000) => {
     const path = route.startsWith('../') ? '/api/learning/' + route.slice(3) : '/api/learning/models/' + route
     const response = await fetch(path, { method: body === undefined ? 'GET' : 'POST',
-      credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(35000)]) : AbortSignal.timeout(35000),
+      credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
       headers: { 'content-type': 'application/json', 'x-xj-space': spaceKey, 'x-xj-namespace': namespace,
         ...(teacher ? { 'x-xj-teacher-agent': '1' } : {}),
         'x-xj-expected-subject': [identity.environmentId, identity.spaceId, identity.principalId].join('.') },
@@ -131,14 +138,14 @@ function PersonalModelSettingsBody({ identity, spaceKey, namespace, selection, a
     finally { if (live.current && visible) setLoading(false) }
   }, [request, setProviders, cache, spaceKey, cacheKey])
   useEffect(() => {
-    if (!modelsVisible) return
+    if (!modelView) return
     displayVisit.current++
     void reload(true)
     return () => {
       // A response started in the model pane cannot notify another settings pane.
       appliedRead.current = ++reads.current
     }
-  }, [reload, modelsVisible])
+  }, [reload, modelView])
   const fastRefresh = !!loadError || !!removing || Object.keys(toggleState).length > 0
     || attempts.some(attempt => ['accepted', 'dispatched'].includes(attempt.state) || attempt.state === 'unknown' && !attempt.physicalRequestEnded)
   useEffect(() => {
@@ -151,10 +158,12 @@ function PersonalModelSettingsBody({ identity, spaceKey, namespace, selection, a
     }
     const timer = setInterval(refresh, fastRefresh ? 1000 : 15000)
     window.addEventListener('focus', refresh)
+    window.addEventListener('xj:model-selection-changed', refresh)
     document.addEventListener('visibilitychange', refresh)
     return () => {
       clearInterval(timer)
       window.removeEventListener('focus', refresh)
+      window.removeEventListener('xj:model-selection-changed', refresh)
       document.removeEventListener('visibilitychange', refresh)
     }
   }, [reload, modelsVisible, fastRefresh])
@@ -278,24 +287,31 @@ function PersonalModelSettingsBody({ identity, spaceKey, namespace, selection, a
   const remove = async () => {
     if (!removing || readOnly || deleteRunning.current) return
     const { provider, requestId } = removing
+    const local = provider.installedOnDevice
     deleteRunning.current = true; setDeleting(true); setDeleteError('')
     try {
-      const result = deleteModelProviderResultSchema.parse(await request('providers/' + provider.providerId + '/delete', { requestId, expectedVersion: provider.version }))
+      const result = deleteModelProviderResultSchema.parse(await request('providers/' + provider.providerId + '/delete',
+        { requestId, expectedVersion: provider.version }, undefined, local ? 180_000 : undefined))
       if (result.providerId !== provider.providerId) throw new Error('删除回执不匹配，请重试核对原请求。')
       if (!live.current) return
       appliedRead.current = ++reads.current
       setProviders(previous => previous.filter(item => item.providerId !== provider.providerId))
       for (const model of provider.models) savedTests.invalidate(model.connectionId)
       setRemoving(null); setDeleteError(''); setActionError(null)
-      toast.success(`已删除供应商「${provider.name}」`)
+      toast.success(`已删除${local ? '本地模型' : '供应商'}「${provider.name}」`)
       void reload(); void selection.reload().catch(() => {})
     } catch (error) {
       if (!live.current) return
       const message = error instanceof Error ? error.message : '删除结果尚未确认，请重试核对原请求。'
       if (error instanceof Error && 'code' in error && error.code === 'conflict') {
         setRemoving(null); setDeleteError(''); toast.error(message); void reload()
-      } else setDeleteError(message)
-    } finally { deleteRunning.current = false; if (live.current) setDeleting(false) }
+      } else setDeleteError(local && error instanceof Error && 'code' in error && error.code === 'unavailable'
+        ? '删除尚未完成，请确认安装磁盘已连接并关闭占用模型文件的程序，然后重试。' : message)
+    } finally {
+      deleteRunning.current = false
+      if (live.current) setDeleting(false)
+      if (local) window.dispatchEvent(new Event('xj:local-model-install-changed'))
+    }
   }
   const readProfiles = useCallback(async (input: Parameters<React.ComponentProps<typeof ModelProviderDialog>['onProfiles']>[0]) =>
     modelProfilesSchema.parse(await request('profiles', input)), [request])
@@ -304,18 +320,15 @@ function PersonalModelSettingsBody({ identity, spaceKey, namespace, selection, a
     if (saved.connectionId !== connectionId || saved.version !== version) throw new Error('配置已更新，请重新打开。')
     return saved.value
   }, [request])
-  return <div ref={rootElement} className="content product-model-settings">
-    <div className="st-body-in"><div className="product-personal-agent"><AgentInteractionSettings controller={interaction} />
-      <PersonalSkillsSettings identity={identity} spaceKey={spaceKey} namespace={namespace} activityId={activityId} courseId={courseId} readOnly={readOnly} active={agentVisible} cache={cache} teacher={teacher} />
-      <PersonalPluginSettings identity={identity} spaceKey={spaceKey} namespace={namespace} readOnly={readOnly} active={agentVisible} teacher={teacher} /></div>
-      <div className="product-personal-model">
-      <div role="region" aria-label="个人连接配置"><ModelTab providers={providers} order={view.order} attempts={attempts} loading={loading} error={modelsVisible ? actionError?.message ?? '' : ''}
+  function providerList(group: 'cloud' | 'local') {
+    const visible = modelView === group
+    return <ModelTab group={localProvidersPanel ? group : 'all'} providers={providers} order={view.order} attempts={attempts} loading={loading && visible} error={visible ? actionError?.message ?? '' : ''}
       readOnly={readOnly} tests={savedTests.runs} onStopTest={savedTests.stop}
-      active={modelsVisible} onConnectionTest={testConnection}
+      active={visible} onConnectionTest={testConnection}
       onRemove={readOnly ? undefined : (provider, trigger) => {
         deleteTrigger.current = trigger; setDeleteError(''); setRemoving({ provider, requestId: crypto.randomUUID() })
       }}
-      recoveryError={modelsVisible ? [loadError, selection.error].filter(Boolean).join('；') : ''}
+      recoveryError={visible ? [loadError, selection.error].filter(Boolean).join('；') : ''}
       toggleState={toggleState} onToggle={(provider, connectionId) => void toggle(provider, connectionId)}
       schoolModels={selection.selection?.options.filter(choice => choice.kind === 'school') ?? []}
       onSchoolCheck={choice => void savedTests.run(choice.connection, { school: { connectionId: choice.connection.connectionId, version: choice.connection.version } })}
@@ -323,17 +336,28 @@ function PersonalModelSettingsBody({ identity, spaceKey, namespace, selection, a
         await Promise.all([reload(true), selection.stale && selection.error ? selection.reload() : undefined])
       }}
       onNew={() => setDialog({ provider: null })} onEdit={provider => setDialog({ provider })} onAddModel={provider => setDialog({ provider, addModel: true })}
-      onCheck={connection => void savedTests.run(connection, { connectionId: connection.connectionId, version: connection.version })} /></div></div></div>
+      onCheck={connection => void savedTests.run(connection, { connectionId: connection.connectionId, version: connection.version })} />
+  }
+  return <div ref={rootElement} className="content product-model-settings">
+    <div className="st-body-in"><div className="product-personal-agent"><AgentInteractionSettings controller={interaction} />
+      <PersonalSkillsSettings identity={identity} spaceKey={spaceKey} namespace={namespace} activityId={activityId} courseId={courseId} readOnly={readOnly} active={agentVisible} cache={cache} teacher={teacher} />
+      <PersonalPluginSettings identity={identity} spaceKey={spaceKey} namespace={namespace} readOnly={readOnly} active={agentVisible} teacher={teacher} /></div>
+      <div className="product-personal-model" role="region" aria-label="个人连接配置">{providerList('cloud')}</div>
+    </div>
+    {localProvidersPanel && createPortal(providerList('local'), localProvidersPanel)}
     {dialog && <ModelProviderDialog provider={dialog.provider} addModel={dialog.addModel} attempts={attempts} onClose={() => setDialog(null)} onSave={save} onRead={readProvider} onReadCredential={readCredential} onProfiles={readProfiles} onDirectory={readDirectory}
       onConnectionTest={testConnection}
       onCheck={check} onCancel={cancel} />}
     <ConfirmationDialog open={!!removing} title={`删除「${removing?.provider.name ?? ''}」？`}
-      description={deleting ? '正在移除这个供应商及其模型配置，完成前请保留此窗口。历史对话会保留。'
-        : '将移除这个供应商及其模型配置，历史对话保留。'}
+      description={removing?.provider.installedOnDevice
+        ? '将删除此模型的全部连接配置和循阶下载的模型文件，释放磁盘空间。历史对话会保留。'
+        : deleting ? '正在移除这个供应商及其模型配置，完成前请保留此窗口。历史对话会保留。'
+          : '将移除这个供应商及其模型配置，历史对话保留。'}
       confirmLabel="删除" busy={deleting} error={deleteError}
       onClose={() => { if (!deleting) { setRemoving(null); setDeleteError('') } }} onConfirm={() => void remove()}
       onReturnFocus={() => {
         if (deleteTrigger.current?.isConnected) deleteTrigger.current.focus()
+        else if (modelView === 'local') localProvidersPanel?.closest('.product-settings')?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus()
         else rootElement.current?.querySelector<HTMLButtonElement>('.product-provider-add, .product-provider-add-empty, .product-provider-add-compact')?.focus()
       }} />
   </div>

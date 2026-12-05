@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { onDeviceFoldersSchema, onDeviceInstallStateSchema, onDeviceModelProbeSchema, onDeviceModelStatusSchema, type OnDeviceInstallState } from '@xunjie/contracts/model-connections'
+import { onDeviceFoldersSchema, onDeviceInstallStateSchema, onDeviceModelProbeSchema, onDeviceModelStatusSchema, type OnDeviceInstallCommand, type OnDeviceInstallState } from '@xunjie/contracts/model-connections'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { toast } from '@xunjie/ui/feedback'
+import { ConfirmationDialog } from '@xunjie/ui/foundation'
 import { OnDeviceModelSettings, type OnDeviceModelInstallState, type OnDeviceModelSettingsState } from '@xunjie/ui/settings'
 
 const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`
@@ -13,6 +14,8 @@ const checkTime = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium', hourCy
 function installView(job: OnDeviceInstallState | null): OnDeviceModelInstallState {
   if (!job || job.phase === 'idle') return { status: 'idle' }
   if (job.phase === 'ready') return { status: 'installed' }
+  if (job.phase === 'retained') return { status: 'retained' }
+  if (job.phase === 'removing') return { status: 'removing', message: job.error }
   if (job.phase === 'failed') return { status: 'error', message: job.error ?? '配置未完成，请重试。' }
   if (job.phase === 'starting' || job.phase === 'verifying') return { status: 'verifying',
     stage: job.phase === 'starting' ? '正在加载模型并连接个人工作区' : '正在校验并解包' }
@@ -28,14 +31,16 @@ export function LocalModelSettings({ identity, namespace, showHeading = false }:
   const [state, setState] = useState<OnDeviceModelSettingsState>({ status: 'closed' })
   const [job, setJob] = useState<OnDeviceInstallState | null>(null)
   const [message, setMessage] = useState('')
+  const [retainedTarget, setRetainedTarget] = useState<string | null>(null)
+  const [removingRetained, setRemovingRetained] = useState(false)
   const pending = useRef<AbortController | null>(null)
   const revision = useRef(0)
   const subject = [identity.environmentId, identity.spaceId, identity.principalId].join('.')
   const storageKey = 'xj.local-model.opened.' + namespace + '.' + subject
-  const request = useCallback((route: string, signal: AbortSignal, body?: Record<string, string>) => fetch('/api/learning/models/on-device/' + route, {
+  const request = useCallback((route: string, signal: AbortSignal, body?: object, timeoutMs = 12_000) => fetch('/api/learning/models/on-device/' + route, {
     headers: { 'x-xj-space': 'personal', 'x-xj-namespace': namespace, 'x-xj-expected-subject': subject,
       ...(body ? { 'content-type': 'application/json' } : {}) }, credentials: 'same-origin', cache: 'no-store', redirect: 'error',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]), ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]), ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
   }), [namespace, subject])
 
   const browse = useCallback(async (path: string | undefined, signal: AbortSignal) => {
@@ -80,7 +85,7 @@ export function LocalModelSettings({ identity, namespace, showHeading = false }:
       ])
       if (run.signal.aborted) return
       setJob(installation)
-      if (installation?.phase === 'ready' && installation.selected) window.dispatchEvent(new Event('xj:model-selection-changed'))
+      if (installation?.phase === 'ready') window.dispatchEvent(new Event('xj:model-selection-changed'))
       const model = active ? null : result.recommendation
       const location = installation?.location
       const freeBytes = location ? location.freeBytes : result.freeDiskBytes
@@ -104,10 +109,15 @@ export function LocalModelSettings({ identity, namespace, showHeading = false }:
 
   useEffect(() => {
     setState({ status: 'closed' }); setJob(null); setMessage('')
-    if (sessionStorage.getItem(storageKey)) void detect()
-    return () => { ++revision.current; pending.current?.abort() }
+    const refresh = () => { if (sessionStorage.getItem(storageKey)) void detect() }
+    refresh()
+    window.addEventListener('xj:local-model-install-changed', refresh)
+    return () => {
+      window.removeEventListener('xj:local-model-install-changed', refresh)
+      ++revision.current; pending.current?.abort()
+    }
   }, [detect, storageKey])
-  const polling = job?.phase === 'downloading' || job?.phase === 'verifying' || job?.phase === 'starting'
+  const polling = job?.phase === 'downloading' || job?.phase === 'verifying' || job?.phase === 'starting' || job?.phase === 'removing' && !job.error
   useEffect(() => {
     if (!polling) return
     const run = new AbortController()
@@ -120,7 +130,7 @@ export function LocalModelSettings({ identity, namespace, showHeading = false }:
         const next = onDeviceInstallStateSchema.parse(await response.json())
         if (run.signal.aborted || current !== revision.current) return
         setMessage(''); setJob(next)
-        if (next.phase === 'ready') { await detect(); return }
+        if (next.phase === 'ready' || next.phase === 'idle') { await detect(); return }
       } catch { if (!run.signal.aborted && current === revision.current) setMessage('暂时无法读取安装进度，正在重新连接。') }
       finally { if (!run.signal.aborted) timer = setTimeout(poll, 800) }
     }
@@ -128,36 +138,50 @@ export function LocalModelSettings({ identity, namespace, showHeading = false }:
     return () => { run.abort(); clearTimeout(timer) }
   }, [polling, request, detect])
 
-  async function command(action: 'start' | 'pause' | 'resume' | 'cancel' | 'select' | 'location', path?: string) {
+  async function command(input: OnDeviceInstallCommand) {
     if (pending.current) return false
+    const { action } = input
+    const removal = action === 'retry-removal' || action === 'remove-retained-files'
     const run = new AbortController()
     pending.current = run; ++revision.current; setMessage('')
     try {
-      const response = await request('install', run.signal, path ? { action, path } : { action })
+      const response = await request('install', run.signal, input, removal ? 180_000 : undefined)
       if (!response.ok) throw Error()
       const next = onDeviceInstallStateSchema.parse(await response.json())
       if (run.signal.aborted) return false
       setJob(next)
-      if (next.phase === 'ready' || action === 'location') await detect()
+      if (next.phase === 'ready' || action === 'location' || removal) await detect()
       return true
     } catch {
-      if (!run.signal.aborted && action !== 'location') setMessage(action === 'start'
+      if (!run.signal.aborted && removal) await detect()
+      else if (!run.signal.aborted && action !== 'location') setMessage(action === 'start'
         ? '无法开始下载，请确认位置可写、空间充足，再重新检测。' : '操作结果尚未确认，请重新检测安装状态。')
       return false
     }
     finally { if (pending.current === run) pending.current = null }
   }
+  async function removeRetained() {
+    if (!retainedTarget || removingRetained) return
+    setRemovingRetained(true)
+    try { await command({ action: 'remove-retained-files', connectionId: retainedTarget }) }
+    finally { setRemovingRetained(false); setRetainedTarget(null) }
+  }
 
+  const retainedConnectionId = job?.retainedConnectionId
   return (
     <><OnDeviceModelSettings
       state={state}
       install={installView(job)}
       showHeading={showHeading}
       onConfigure={() => { sessionStorage.setItem(storageKey, '1'); void detect(true) }}
-      {...(job ? { onInstall: () => void command('start', job.location?.path), onPauseInstall: () => void command('pause'),
-        onResumeInstall: () => void command('resume'), onCancelInstall: () => void command('cancel') } : {})}
-      {...(job?.location && job.phase === 'idle' ? { onBrowseFolder: browse, onChooseFolder: (path: string) => command('location', path) } : {})}
-      {...(job?.phase === 'ready' && !job.selected ? { onSelect: () => void command('select') } : {})}
-    />{message && <p role="alert">{message}</p>}</>
+      onRetryRemoval={() => void command({ action: 'retry-removal' })}
+      {...(retainedConnectionId ? { onRemoveRetainedFiles: () => setRetainedTarget(retainedConnectionId) } : {})}
+      {...(job ? { onInstall: () => void command({ action: 'start', path: job.location?.path }), onPauseInstall: () => void command({ action: 'pause' }),
+        onResumeInstall: () => void command({ action: 'resume' }), onCancelInstall: () => void command({ action: 'cancel' }) } : {})}
+      {...(job?.location && job.phase === 'idle' ? { onBrowseFolder: browse, onChooseFolder: (path: string) => command({ action: 'location', path }) } : {})}
+      {...(job?.phase === 'ready' && !job.selected ? { onSelect: () => void command({ action: 'select' }) } : {})}
+    />{message && <p role="alert">{message}</p>}
+    <ConfirmationDialog open={!!retainedTarget} title="删除已下载的模型文件？" description="将从安装磁盘移除此模型的文件。历史对话会保留。"
+      confirmLabel="删除" busy={removingRetained} onClose={() => setRetainedTarget(null)} onConfirm={() => void removeRetained()} /></>
   )
 }

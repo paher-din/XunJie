@@ -1978,13 +1978,13 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
             description="请在 Windows x64 电脑上打开循阶客户端，进入「设置与帮助 → 模型 → 本机模型 → 配置本机模型」查看设备和推荐；Mac 端暂不支持本机模型。" /></Section>
         : context?.profile === 'local' && !context.readOnly && personalIdentity
         ? <Suspense fallback={<SettingsSkeleton variant="models" />}><LocalModelSettings key={context.clientNamespace + personalIdentity.principalId} identity={personalIdentity} namespace={context.clientNamespace} /></Suspense> : null}
+      ocrSettings={OcrSettings && ocrNamespace && identity && <SettingsFailureBoundary key={ocrNamespace + key + identity.principalId} onBack={closeModels}>
+        <Suspense fallback={null}><OcrSettings identity={identity} spaceKey={key} namespace={ocrNamespace} /></Suspense>
+      </SettingsFailureBoundary>}
       modelSettings={context && identity ? <SettingsFailureBoundary key={context.clientNamespace + key + identity.principalId} onBack={closeModels}>
         <Suspense fallback={<DelayedSkeleton label="正在读取个人设置"><SettingsSkeleton variant={settingsTab === 'models' ? 'models' : 'agent'} /></DelayedSkeleton>}><PersonalModelSettings
         identity={identity} spaceKey={key} namespace={context.clientNamespace} selection={modelSelection}
         readOnly={context.readOnly} activityId={opened?.activityId} courseId={opened?.course?.courseId} cache={readCache} /></Suspense>
-        {OcrSettings && settingsTab === 'models' && ocrNamespace && <Suspense fallback={null}>
-          <OcrSettings identity={identity} spaceKey={key} namespace={ocrNamespace} />
-        </Suspense>}
       </SettingsFailureBoundary> : null} />}
     {context && identity && opened && ActivityRoute ? <div style={{ display: modelsOpen ? 'none' : 'contents' }} inert={modelsOpen} aria-hidden={modelsOpen || undefined}>
       <Suspense fallback={<div className="content" role="status" aria-label="正在打开学习活动" />}>
