@@ -193,6 +193,9 @@ async function sendLearningNetworkRequest(path: string, body?: unknown, key?: st
   return result
 }
 const errorText = (error: unknown) => error instanceof Error ? error.message : '操作未完成，请重试。'
+// 网络层抛出的 TypeError 和内部错误码不进界面，统一成可行动的中文提示。
+const startErrorText = (message: string) => /failed to fetch|fetch failed|load failed|networkerror|network-offline|^offline$|^unavailable$|^maintenance$/i.test(message.trim())
+  ? '暂时无法连接学习空间，请检查网络后重试。' : message
 function networkOffline(cause: unknown) {
   const code = (cause as { code?: string })?.code
   return code === 'offline' || code === 'unavailable' || code === 'maintenance'
@@ -2105,11 +2108,11 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       contentKey={preview.releaseId}
       actionLabel={preview.activityId ? '正在进入学习工作区…'
         : courseRecovery?.releaseId === preview.releaseId ? '核对并继续原请求' : previewEntry?.action ?? '继续任务'}
-      onStart={() => void action(() => startCourse(preview.releaseId), { onError: setCourseStartError })}
+      onStart={() => void action(() => startCourse(preview.releaseId), { onError: message => setCourseStartError(startErrorText(message)) })}
       dialog={{ onClose: closeTaskPreview, busy: enteringCourse || !!preview.activityId,
         origin: preview.origin,
         startError: courseStartError || undefined,
-        onRetry: () => void action(() => startCourse(preview.releaseId), { onError: setCourseStartError }),
+        onRetry: () => void action(() => startCourse(preview.releaseId), { onError: message => setCourseStartError(startErrorText(message)) }),
         onCancel: () => { courseStartAbort.current?.abort(); courseStartAbort.current = null },
         startDisabled: busy || !!preview.activityId || !preview.detail || !previewEntry || (!contextVerified && !previewEntry?.activity)
           || !!context?.readOnly
