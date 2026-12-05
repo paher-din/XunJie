@@ -20,6 +20,7 @@ import { acquireLock, assertRoot, atomicJson, exists, processIdentity, readJson,
 import { createMaintenanceCoordinator } from './maintenance.js';
 import type { MaintenanceParticipant } from './maintenance.js';
 import { inspectDatabase, resolveCredential, startDatabase, stopDatabase } from './postgres.js';
+import { traceStartup } from './startup-trace.js';
 import type { InstalledConfiguration } from './runtime.js';
 import { openProductRuntime } from './runtime.js';
 import { createRecoveryManager, RecoveryError } from './recovery.js';
@@ -151,6 +152,7 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
   catch (error) { startupFailure = (error as Error).message; }
   const application = !startupFailure && options.createApplication
     ? await options.createApplication({ root, environment, configuration: config, readOnly: isolatedMode }) : undefined;
+  if (application) traceStartup('business-owner-ready', 'ok');
   const suppliedOwners = [...(application?.owners ?? []), ...(options.recoveryOwners ?? []), ...(!startupFailure && options.createRecoveryOwners
     ? await options.createRecoveryOwners({ root, environment }) : [])];
   const maintenance = createMaintenanceCoordinator({
@@ -612,6 +614,7 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
   try {
     await listen(publicServer, config.port, config.host);
     await listen(controlServer, 0, '127.0.0.1');
+    traceStartup('http-listen', 'ok');
     await atomicJson(join(root, 'instance.json'), { desktopOwner: options.desktop?.owner, resources: options.desktop?.resources, pid: process.pid, processIdentity: await processIdentity(process.pid),
       endpoint: `http://127.0.0.1:${(controlServer.address() as { port: number }).port}` });
     process.on('SIGTERM', onSignal);

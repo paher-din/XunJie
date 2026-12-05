@@ -18,7 +18,12 @@ import { probeOnDeviceModel, recommendedPack } from './on-device-model.js';
 import { discardModelDownload, modelPackSchema, readModelPacks, receivedModelBytes, receiveModelPack, removeInstalledModelFiles, unpackModel } from './on-device-package.js';
 import { createModelStorage, freeModelSpace, inspectModelFolder, modelStorageSchema, ownedModelDirectory, verifyModelStorage } from './on-device-location.js';
 
-const journalSchema = z.object({ pack: modelPackSchema, identity: spaceIdentitySchema, connectionId: z.uuid(),
+// A journal is transient resume state written by whichever release started the
+// download. A newer release may have recorded fields this one does not know
+// (multi-part packs), and refusing to read those would leave the environment
+// unbootable after a downgrade, so only the fields used here are required.
+const journalPackSchema = z.looseObject(modelPackSchema.shape);
+const journalSchema = z.object({ pack: journalPackSchema, identity: spaceIdentitySchema, connectionId: z.uuid(),
   port: z.number().int().min(0).max(65535), phase: z.enum(['downloading','paused','verifying','starting','ready','failed','removing','retained']),
   selectionVersion: z.number().int().nonnegative().nullable(), error: z.string().optional(), storage: modelStorageSchema.optional() });
 type Journal = z.infer<typeof journalSchema>;
