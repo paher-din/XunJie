@@ -7,6 +7,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { onDeviceModelCatalogSchema, onDeviceModelPackSchema as modelPackSchema } from '@xunjie/contracts/model-connections';
+import { fetchAsset } from './asset-download.js';
 import type { z } from 'zod';
 export { modelPackSchema };
 export type ModelPack = z.infer<typeof modelPackSchema>;
@@ -22,14 +23,38 @@ export async function fileSize(file: string) {
 }
 export function requiredModelDisk(pack: ModelPack) { return pack.bytes + pack.unpackedBytes + 128 * 1024 * 1024; }
 
+type TransferFile = { bytes: number; sha256: string; url?: string };
+function partialPath(pack: ModelPack, directory: string) { return join(directory, pack.sha256 + '.part'); }
+
+export async function receivedModelBytes(pack: ModelPack, directory: string) {
+  const partial = partialPath(pack, directory);
+  if (!pack.parts) return Math.min(pack.bytes, await fileSize(partial));
+  const sizes = await Promise.all(pack.parts.map(async part => Math.min(part.bytes, await fileSize(join(partial, part.sha256)))));
+  return sizes.reduce((sum, size) => sum + size, 0);
+}
+
+export function discardModelDownload(pack: ModelPack, directory: string) {
+  return rm(partialPath(pack, directory), { force: true, recursive: !!pack.parts });
+}
+
 /** Sources come exclusively from the installed product catalog. Both media and HTTPS follow the same digest check. */
 export async function receiveModelPack(pack: ModelPack, catalogFile: string | undefined, directory: string, signal: AbortSignal) {
   await mkdir(directory, { recursive: true });
-  const partial = join(directory, pack.sha256 + '.part');
+  const disk = await statfs(directory);
+  if (disk.bavail * disk.bsize < requiredModelDisk(pack) - await receivedModelBytes(pack, directory))
+    throw Error('安装盘空间不足，请释放空间后继续。');
+  const partial = partialPath(pack, directory);
+  if (!pack.parts) return receiveFile(pack, catalogFile, partial, signal);
+  await mkdir(partial, { recursive: true });
+  for (const part of pack.parts) {
+    signal.throwIfAborted();
+    await receiveFile(part, catalogFile, join(partial, part.sha256), signal);
+  }
+}
+
+async function receiveFile(pack: TransferFile, catalogFile: string | undefined, partial: string, signal: AbortSignal) {
   let offset = await fileSize(partial);
   if (offset > pack.bytes) { await rm(partial); offset = 0; }
-  const disk = await statfs(directory);
-  if (disk.bavail * disk.bsize < requiredModelDisk(pack) - offset) throw Error('安装盘空间不足，请释放空间后继续。');
   if (offset === pack.bytes) return;
   const media = catalogFile ? join(dirname(catalogFile), pack.sha256 + '.zip') : undefined;
   let input: Readable;
@@ -45,7 +70,7 @@ export async function receiveModelPack(pack: ModelPack, catalogFile: string | un
     else {
       if (!pack.url) throw Error('未找到配套模型包。请恢复安装介质后重试。');
       watchNetwork();
-      const reply = await fetch(pack.url, { signal: transfer, headers: offset ? { Range: 'bytes=' + offset + '-' } : {}, redirect: 'error' });
+      const reply = await fetchAsset(pack.url, offset ? 'bytes=' + offset + '-' : undefined, transfer);
       if (!reply.body || !(reply.status === 200 || reply.status === 206 && reply.headers.get('content-range') ===
         'bytes ' + offset + '-' + (pack.bytes - 1) + '/' + pack.bytes)) {
         await reply.body?.cancel(); throw Error('模型下载暂时不可用，请检查网络后继续。');
@@ -67,25 +92,41 @@ export async function receiveModelPack(pack: ModelPack, catalogFile: string | un
   } finally { clearTimeout(timer); }
 }
 
-export async function unpackModel(pack: ModelPack, directory: string, signal: AbortSignal) {
-  const partial = join(directory, pack.sha256 + '.part'), destination = join(directory, pack.sha256);
+async function verifyFile(path: string, expected: string, signal: AbortSignal) {
   const hash = createHash('sha256');
-  for await (const chunk of createReadStream(partial, { signal })) hash.update(chunk);
-  if (hash.digest('hex') !== pack.sha256) {
-    await rm(partial, { force: true }); throw Error('模型包校验失败，请重新下载。');
+  for await (const chunk of createReadStream(path, { signal })) hash.update(chunk);
+  if (hash.digest('hex') !== expected) {
+    await rm(path, { force: true }); throw Error('模型包校验失败，请重新下载。');
   }
+}
+
+export async function unpackModel(pack: ModelPack, directory: string, signal: AbortSignal) {
+  const partial = partialPath(pack, directory), destination = join(directory, pack.sha256);
   const scratch = join(directory, pack.sha256 + '.unpacking');
   await rm(scratch, { recursive: true, force: true });
   await mkdir(scratch);
   try {
     const tar = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
-    await promisify(execFile)(tar, ['-xf', partial, '-C', scratch], { signal, windowsHide: true, maxBuffer: 65536 });
+    const extract = (source: string, target: string, entries: string[] = []) =>
+      promisify(execFile)(tar, ['-xf', source, '-C', target, ...entries], { signal, windowsHide: true, maxBuffer: 65536 });
+    if (pack.parts) {
+      for (const part of pack.parts) {
+        const source = join(partial, part.sha256);
+        await verifyFile(source, part.sha256, signal);
+        if (part.kind === 'runtime') await extract(source, scratch);
+        else if (part.kind === 'pytorch') await extract(source, join(scratch, 'python/Lib/site-packages'), ['torch/*']);
+        else await pipeline(createReadStream(source), createWriteStream(join(scratch, 'weights', part.name)), { signal });
+      }
+    } else {
+      await verifyFile(partial, pack.sha256, signal);
+      await extract(partial, scratch);
+    }
     for (const file of ['python/python.exe', 'sdk/runtime.py', 'bridge/wepm_server.py', 'weights/config.json',
       ...(pack.backend === 'gguf' ? ['native/wepm_gguf.dll', 'weights/language-Q4_K_M.gguf'] : ['weights/model.safetensors.index.json'])]) {
       await access(join(scratch, file));
     }
     signal.throwIfAborted();
     await rename(scratch, destination);
-    await rm(partial, { force: true });
+    await discardModelDownload(pack, directory);
   } finally { await rm(scratch, { recursive: true, force: true }); }
 }

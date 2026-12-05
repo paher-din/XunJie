@@ -15,7 +15,7 @@ import { atomicJson, exists, readJson } from './io.js';
 import { resolveCredential } from './postgres.js';
 import { createOnDeviceInference, type OnDeviceInference } from './on-device-inference.js';
 import { probeOnDeviceModel, recommendedPack } from './on-device-model.js';
-import { fileSize, modelPackSchema, readModelPacks, receiveModelPack, unpackModel } from './on-device-package.js';
+import { discardModelDownload, modelPackSchema, readModelPacks, receivedModelBytes, receiveModelPack, unpackModel } from './on-device-package.js';
 import { createModelStorage, freeModelSpace, inspectModelFolder, modelStorageSchema, ownedModelDirectory, verifyModelStorage } from './on-device-location.js';
 
 const journalSchema = z.object({ pack: modelPackSchema, identity: spaceIdentitySchema, connectionId: z.uuid(),
@@ -82,7 +82,7 @@ export async function openOnDeviceInstall(root: string, catalogFile: string | un
     const totalBytes = job.pack.bytes;
     const files = await filesFor(job).catch(() => undefined);
     const downloadedBytes = !files ? 0 : await exists(join(files, job.pack.sha256)) ? totalBytes
-      : Math.min(totalBytes, await fileSize(join(files, job.pack.sha256 + '.part')));
+      : await receivedModelBytes(job.pack, files);
     const selected = job.phase === 'ready' ? (await models.selection.read(identity)).selected?.connection.connectionId === job.connectionId : undefined;
     return { phase: job.phase, downloadedBytes, totalBytes, location, ...(job.error ? { error: job.error } : {}), ...(selected === undefined ? {} : { selected }) };
   }
@@ -182,7 +182,7 @@ export async function openOnDeviceInstall(root: string, catalogFile: string | un
           signal.throwIfAborted();
           await phase('verifying');
           await unpackModel(job.pack, files, signal);
-        } else await rm(join(files, job.pack.sha256 + '.part'), { force: true });
+        } else await discardModelDownload(job.pack, files);
         signal.throwIfAborted();
         await phase('starting');
         await launch(job, signal);
@@ -241,7 +241,7 @@ export async function openOnDeviceInstall(root: string, catalogFile: string | un
         // A previously installed model may already own a saved connection. Retry its startup instead.
         const files = await filesFor(state);
         if (await exists(join(files, state.pack.sha256))) throw new StorageError('conflict');
-        await rm(join(files, state.pack.sha256 + '.part'), { force: true });
+        await discardModelDownload(state.pack, files);
         const custom = !!state.storage;
         await rm(file, { force: true }); state = undefined;
         if (custom) await rmdir(files).catch(() => {});

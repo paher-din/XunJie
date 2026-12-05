@@ -46,7 +46,8 @@ async function verifyBundle(directory, distribution, manifestDigest) {
 }
 
 async function publishBundle(staging, directory) {
-  const deadline = Date.now() + 3500
+  // Windows can keep staged files open for several seconds after verifying large model archives.
+  const deadline = Date.now() + 60_000
   let pause = 40
   for (;;) {
     try { await rename(staging, directory); return }
@@ -54,7 +55,6 @@ async function publishBundle(staging, directory) {
       if (!['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error
       try { await realpath(directory); return }
       catch (lookup) { if (lookup.code !== 'ENOENT') throw lookup }
-      // Windows may briefly keep a staged file open after copying or validation.
       if (process.platform !== 'win32' || Date.now() >= deadline) throw error
       await delay(pause)
       pause = Math.min(pause * 2, 500)
