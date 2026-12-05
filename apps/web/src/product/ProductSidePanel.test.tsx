@@ -21,7 +21,7 @@ const pointer = (type: string, x: number) => {
   return event
 }
 
-it('resizes the right conversation panel from its left edge without a visible handle', async () => {
+it('resizes the right conversation panel from its left edge', async () => {
   Object.defineProperty(host, 'getBoundingClientRect', { value: () => ({
     width: 1200, height: 800, top: 0, left: 0, right: 1200, bottom: 800, x: 0, y: 0, toJSON: () => ({}),
   }) })
@@ -35,8 +35,11 @@ it('resizes the right conversation panel from its left edge without a visible ha
   const panel = host.querySelector<HTMLElement>('.product-task-details')!
   const handle = host.querySelector<HTMLElement>('.product-details-resize')!
   expect(handle).not.toBeNull()
+  expect(handle.parentElement).toBe(shell)
+  expect(handle.closest('.product-task-details')).toBeNull()
   expect(handle.getAttribute('aria-label')).toBe('调整对话宽度')
   expect(handle.textContent).toBe('')
+  expect(handle.querySelector('.product-details-resize-pill')?.getAttribute('aria-hidden')).toBe('true')
   expect(host.querySelector('.sidebar-resize-pill')).toBeNull()
   Object.defineProperties(panel, { getBoundingClientRect: { value: () => ({
     width: 320, height: 600, top: 0, left: 100, right: 420, bottom: 600, x: 100, y: 0, toJSON: () => ({}),

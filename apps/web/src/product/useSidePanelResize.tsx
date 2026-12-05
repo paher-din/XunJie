@@ -16,7 +16,7 @@ interface Drag {
   target: HTMLButtonElement
 }
 
-/** 只给右侧面板使用：手柄贴在面板左缘，拖动改变 —details-w。 */
+/** 只给右侧面板使用：手柄跨在面板左缘，短竖条落在框外，拖动改变 —details-w。 */
 export function useSidePanelResize(shellRef: RefObject<HTMLDivElement | null>,
   panelRef: RefObject<HTMLElement | null>, enabled: boolean) {
   const [width, setWidth] = useState<number | null>(null)
@@ -107,7 +107,7 @@ export function useSidePanelResize(shellRef: RefObject<HTMLDivElement | null>,
         else return
       }
       event.preventDefault()
-    }} /> : null
+    }}><span className="product-details-resize-pill" aria-hidden="true" /></button> : null
 
   return { width: width === null ? null : Math.min(width, maxWidth), maxWidth, resizing, handle }
 }

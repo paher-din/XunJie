@@ -24,7 +24,7 @@ export function rememberSidePanelMode(storageKey: string, mode: 'pinned' | 'clos
 /**
  * 工作区侧面板：左侧任务要求与右侧 Agent 对话共用同一套停靠、滑出与固定交互。
  * 面板内容是各自的，外壳、边缘触发条、固定按钮和键盘收起只在这里维护。
- * 右侧对话可拖动左缘调宽；不显示短竖条手柄，只留透明命中带。
+ * 右侧对话可拖动左缘调宽；短竖条在面板框外，指针靠近时才浮现。
  */
 export function ProductSidePanel({ side, mode, open, pinned, id, label, className, composerHost, children, pinTip, resizable,
   onPin, onPeek, onPeekClose, onPeekCancel, onPeekDismiss, onEscape, onPointerEnter, onPointerLeave }: {
@@ -112,9 +112,9 @@ export function ProductSidePanel({ side, mode, open, pinned, id, label, classNam
           aria-pressed={pinned} data-tip={pinTip ?? (pinned ? '取消固定' : '固定面板')} onClick={onPin}>
           <Icon name="pin" size={16} variant="linear" />
         </button>
-        {resize.handle}
         {children}
       </aside>
+      {resize.handle}
     </div>
   </>
 }
