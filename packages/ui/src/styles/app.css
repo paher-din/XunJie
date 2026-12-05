@@ -2982,6 +2982,13 @@ h3 {
   border-radius: 8px;
   white-space: nowrap;
 }
+/* 文案左、两个操作按钮贴右：整条读作「问句 —— 取消 · 删除」，右侧不留悬空空档 */
+.agent-conv-confirm > span {
+  margin-right: auto;
+}
+.agent-sub-inner .agent-conv-confirm {
+  padding-right: 14px;
+}
 .agent-conv-confirm button {
   font-size: 12px;
   padding: 2px 8px;
