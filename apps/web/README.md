@@ -88,7 +88,8 @@ npm run test:e2e -w @xunjie/web  # Playwright 浏览器验收
 生产产物不包含准备 fixture。更多构建、测试分组和后续包接入见[工程入口](../../docs/student-agent-implementation/engineering-entrypoints.md)。
 
 `test:e2e` 直接以 `dist-runtime` 与原生 PostgreSQL 启动产品运行时，不再拉起 Vite 服务。
-数据库路径默认从桌面端安装目录探测，也可用 `XUNJIE_PRODUCT_POSTGRES_BIN` 显式指定；缺少原生 PostgreSQL 时用例整体 skip，不计通过。
+数据库路径默认从桌面端安装目录探测，也可用 `XUNJIE_PRODUCT_POSTGRES_BIN` 显式指定；版本取自该发行版本身。
+缺少原生 PostgreSQL 时用例整体 skip 并打印警告，不计通过；`XUNJIE_E2E_REQUIRE=1` 时直接失败，推送闸门用的就是这个模式。
 
 | 命令 | 范围 | 说明 |
 | --- | --- | --- |
@@ -99,6 +100,10 @@ npm run test:e2e -w @xunjie/web  # Playwright 浏览器验收
 
 `e2e/productUi.spec.ts` 串行跑正式产品界面；每个用例自建临时数据库与端口，失败现场随
 Playwright 输出保留。提交候选跑完整 `npm run test:e2e`，专项通过和全量通过分别记录。
+
+推送闸门在 `.githooks/pre-push`：`npm ci` 的 prepare 阶段把 `core.hooksPath` 指向 `.githooks`，
+推送涉及产品可见路径时自动跑一遍产品验收，其余推送直接放行。远程 CI 不跑浏览器验收，
+`scripts/check-e2e-surface.mjs` 只守住「验收必须打构建产物、不得再有第二套界面入口」这条不变式。
 
 ## 已准备的本机真实 C / HDL 入口
 
