@@ -47,10 +47,6 @@
   overflow: hidden;
 }
 
-.fr-scene-canvas .t-data-note {
-  display: none;
-}
-
 /* The workspace scene has no side dock; the details rail starts at the body edge. */
 .fr-scene-canvas .ws-pane-body {
   padding-left: 0;

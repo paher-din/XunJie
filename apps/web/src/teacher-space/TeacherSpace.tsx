@@ -645,8 +645,6 @@ export function Overview({ courses, cohort, onCourse, onWorkbench }: {
           </section>)}
         </div>}
     </section>
-
-    <p className="t-data-note">学生人数按任课名册统计，提交时间以学校接收作品的回执为准。</p>
   </div>
 }
 

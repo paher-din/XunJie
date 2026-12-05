@@ -1094,12 +1094,6 @@ small.t-pulse-counts {
     gap: 18px;
   }
 }
-.t-data-note {
-  margin: 16px 0 12px;
-  font-size: 12px;
-  color: var(--muted);
-}
-
 /* ---------- 工作台 ---------- */
 .teacher-page .course-tiles {
   gap: 16px;
