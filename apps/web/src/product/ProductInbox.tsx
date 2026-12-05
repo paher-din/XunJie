@@ -581,7 +581,7 @@ export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts,
         <div className="inbox-rail-end">
           {unread > 0 && <span className="inbox-unread" aria-label={`${unread} 条未读`}>{unread > 99 ? '99+' : unread}</span>}
           {unreadNotices > 0 && <button type="button" className="inbox-mark" disabled={markingAll} onClick={() => void markAllRead()}>
-            {markingAll ? '标记中…' : '通知已读'}
+            {markingAll ? '标记中…' : '全部已读'}
           </button>}
         </div>
       </div>
