@@ -410,12 +410,14 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
   }
   async function call(connection: Pick<Connection, 'schoolEndpoint' | 'grant'>, route: string, body?: unknown, authorized = false,
     ifNoneMatch?: string) {
+    const runtimeResource = runtimeResourceRoute.test(route);
+    // The fetch signal stays active while the device downloads the entire course runtime file.
+    const transfer = /^study-transfer(?:\/ack)?$/.test(route) || (runtimeResource && body === undefined);
+    const timeoutMs = transfer ? 120_000 : route.startsWith('pdf/') ? 45_000 : 10_000;
     let response: Response;
     try {
       response = await fetch(new URL('/api/learning/' + route, connection.schoolEndpoint), {
-        method: body === undefined ? 'GET' : 'POST', redirect: 'error', signal: AbortSignal.timeout(
-          /^study-transfer(?:\/ack)?$/.test(route) ? 120000
-            : route.startsWith('pdf/') ? 45000 : 10000),
+        method: body === undefined ? 'GET' : 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
         headers: { 'content-type': 'application/json', ...(/^(?:agent-sessions(?:[/?]|$)|agent-sources$)/.test(route) ? { 'x-xj-agent-contract': '3' } : {}),
           ...(authorized ? { authorization: `Bearer ${connection.grant!.token}` } : {}),
           ...(ifNoneMatch ? { 'if-none-match': ifNoneMatch } : {}) },
@@ -435,7 +437,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     }
     // A runtime resource is read under its own bound. Every other route keeps the reader it already had, so
     // this ceiling cannot be borrowed by an operation that was never sized for a toolchain file.
-    if (runtimeResourceRoute.test(route)) return boundedJsonResponse(response, runtimeResourceResponseBytes);
+    if (runtimeResource) return boundedJsonResponse(response, runtimeResourceResponseBytes);
     if(executionArtifactRoute.test(route))return boundedJsonResponse(response,executionArtifactResponseBytes);
     if (route === 'manage/teacher-course-read' || route === 'manage/teacher-task-design')
       return boundedJsonResponse(response, 16*1024*1024);
