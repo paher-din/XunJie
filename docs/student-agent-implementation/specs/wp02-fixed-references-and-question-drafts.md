@@ -137,7 +137,7 @@
 
 建议按纵向行为推进：先一个真实课程文字引用及草稿重开，再接一项尚未同步代码引用的固定依据，再接来源变化/定位与私有隔离，再验证冲突/离开保护，最后补齐维护恢复和两平台证据。每次一个公开行为失败 → 最小实现通过，再处理下一切片，不先写满所有想象的测试。去重和原文边界等纯规则可复用已有独立字面量案例，不断言 React state、SQL 次数或私有方法。
 
-参考已有 [选区浏览器回归](../../../apps/web/e2e/workspaceReferences.spec.ts)、[可靠编辑器回归](../../../apps/web/e2e/worksEditor.spec.ts)、[原文映射](../../../apps/web/src/lib/originalText.ts)、[课程原生验收](../../../apps/server/tests/course-releases.runtime.test.mjs)、[学校代理测试](../../../packages/product-runtime/test/school-client.test.mjs)和[CLI 恢复测试](../../../packages/product-runtime/test/learning-cli.runtime.test.mjs)。不将开发页内存成功或 #150/#151 旧证据替代新增生产链路；旧“无请求”断言应改为允许保存、禁止业务发送/模型/实验副作用。
+参考已有 选区浏览器回归（旧页面/旧用例，已移除）、可靠编辑器回归（旧页面/旧用例，已移除）、[原文映射](../../../apps/web/src/lib/originalText.ts)、[课程原生验收](../../../apps/server/tests/course-releases.runtime.test.mjs)、[学校代理测试](../../../packages/product-runtime/test/school-client.test.mjs)和[CLI 恢复测试](../../../packages/product-runtime/test/learning-cli.runtime.test.mjs)。不将开发页内存成功或 #150/#151 旧证据替代新增生产链路；旧“无请求”断言应改为允许保存、禁止业务发送/模型/实验副作用。
 
 ## 验收标准与证据对应
 
