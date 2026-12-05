@@ -135,7 +135,7 @@ function ProviderCard({ provider, order, expanded, onExpand, readOnly, loading, 
           {toggleUnknown && <button type="button" className="st-provider-text-action" onClick={() => onToggle(provider)}>核对开关提交</button>}
         </>}>
         {!inactive && !provider.hasCredential && <p className="detail st-provider-note" role="status">
-          {onDevice ? '本机模型缺少连接凭据，暂时无法测试模型。' : '尚未保存 API Key；连接测试和模型测试暂不可用。'}
+          {onDevice ? '本地模型缺少连接凭据，暂时无法测试模型。' : '尚未保存 API Key；连接测试和模型测试暂不可用。'}
         </p>}
         {visible.length > 0 && <div className="st-configured-models" aria-label={`${provider.name}的模型`}>
         {visible.map(connection => {
