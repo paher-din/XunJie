@@ -5537,6 +5537,9 @@ small.t-pulse-counts {
   min-width: 0;
   min-height: 0;
 }
+.t-design-assistant-chat .product-agent-body {
+  display: none;
+}
 .t-agent-review-field {
   display: grid;
   gap: 8px;
