@@ -9,6 +9,13 @@ export function fileGlyph(title: string, mediaType: string): IconName {
   return fileIconName(title, mediaType)
 }
 
+/** 文本材料和上传的纯文本文件共用 text/plain，图标必须按资料形态区分，不能只看 MIME。 */
+export function libraryGlyph(kind: 'file' | 'text' | 'link', title: string, mediaType: string): IconName {
+  if (kind === 'text') return 'material-text'
+  if (kind === 'link') return 'link'
+  return fileGlyph(title, mediaType)
+}
+
 export function glyphOf(item: PublicMaterial): IconName {
   if ('assetId' in item) return fileGlyph(item.title, item.mediaType)
   if ('releaseId' in item) return 'library'

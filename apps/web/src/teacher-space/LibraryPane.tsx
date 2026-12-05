@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Button, FilterRail, SearchField, SelectField } from '@xunjie/ui/foundation'
-import { fileIconName, Icon } from '@xunjie/ui/icons'
+import { Icon } from '@xunjie/ui/icons'
 import { EmptyState } from '@xunjie/ui/empty'
 import { toast } from '@xunjie/ui/feedback'
 import type { SessionSubject } from '../product/agent-sessions'
@@ -12,7 +12,8 @@ import { forgetLibraryFiles, forgetLibraryList, peekLibraryFile, peekLibraryList
 import { useDelayedFlag } from '../lib/useDelayedFlag'
 import { libraryError, TeacherLibraryClient, type TeacherLibraryItem, type TeacherLibraryList } from './teacher-library'
 import { LibraryPreviewDialog, type LibraryPreviewView } from './LibraryPreviewDialog'
-import { previewKind, type PreviewFile, type RelativePreviewAsset } from '../product/file-preview/file-kind'
+import { libraryGlyph } from './material-display'
+import { fileTypeLabel, previewKind, type PreviewFile, type RelativePreviewAsset } from '../product/file-preview/file-kind'
 
 /* 归属色签：同一任务恒定同色——用 taskId 的稳定散列取色，与列表顺序、任务改名都无关。
    课程通用与「多个任务」落不到唯一任务，走中性 chip 不占色。 */
@@ -28,15 +29,8 @@ function toneOfTask(taskId?: string | null) {
   return TAG_TONES[(hash >>> 0) % TAG_TONES.length]
 }
 
-const MATERIAL_TYPE_LABELS: [RegExp, string][] = [
-  [/pdf/, 'PDF'], [/markdown/, 'Markdown'], [/presentation|powerpoint/, '演示文稿'],
-  [/spreadsheet|csv|excel/, '表格'], [/zip|compressed/, '压缩包'],
-  [/^image\//, '图片'], [/^video\//, '视频'], [/^audio\//, '音频'], [/^text\//, '文本'],
-]
-
-function materialTypeText(mediaType: string) {
-  const normalized = mediaType.toLowerCase()
-  return MATERIAL_TYPE_LABELS.find(([pattern]) => pattern.test(normalized))?.[1] ?? (mediaType || '文件')
+function materialTypeText(kind: TeacherLibraryItem['kind'], title: string, mediaType: string) {
+  return kind === 'text' ? '文本材料' : fileTypeLabel(title, mediaType)
 }
 
 function materialSizeText(byteLength: number) {
@@ -55,10 +49,6 @@ function materialFileName(title: string, mediaType: string) {
         : normalized.startsWith('video/') ? '.mp4' : normalized.startsWith('audio/') ? '.mp3'
           : normalized.startsWith('text/') ? '.txt' : ''
   return title + extension
-}
-
-function materialIcon(title: string, mediaType: string) {
-  return fileIconName(title, mediaType)
 }
 
 const TASK_RECENTS_KEY = 'xj.teacher-task-recents.v1'
@@ -253,7 +243,7 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
     // 「课程通用」只看没有任务归属的资料；选中具体任务时仍按任务号过滤。
     if (taskFilter === GENERAL_SCOPE ? taskIds.length > 0 : taskFilter && !taskIds.includes(taskFilter)) continue
     const titles = item.taskTitles ?? (item.taskTitle ? [item.taskTitle] : [])
-    if (term && ![item.title, ...titles, materialTypeText(item.mediaType), item.kind === 'link' ? '链接' : ''].join(' ')
+    if (term && ![item.title, ...titles, materialTypeText(item.kind, item.title, item.mediaType), item.kind === 'link' ? '链接' : ''].join(' ')
       .toLocaleLowerCase().includes(term)) continue
     if (!byGroup.has(item.groupKey) || item.editable) byGroup.set(item.groupKey, item)
   }
@@ -270,7 +260,7 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
   }
   const peekMetaOf = (item: TeacherLibraryItem) => {
     if (item.kind === 'link') return `链接 · ${belongOf(item)}`
-    return `${materialTypeText(item.mediaType)} · ${materialSizeText(item.byteLength)} · ${belongOf(item)}`
+    return `${materialTypeText(item.kind, item.title, item.mediaType)} · ${materialSizeText(item.byteLength)} · ${belongOf(item)}`
   }
 
   const abortPeek = () => {
@@ -478,9 +468,9 @@ export function LibraryPane({ course, subject, revision, readOnly }: {
           aria-busy={rowReading || undefined}
           aria-current={selected ? 'true' : undefined}
           aria-label={`${selected ? '已打开资料' : rowReading ? '正在读取资料' : '查看资料'}：${item.title}`}>
-          <span className="t-library-row-icon"><Icon name={item.kind === 'link' ? 'link' : materialIcon(item.title, item.mediaType)} size={24} /></span>
+          <span className="t-library-row-icon"><Icon name={libraryGlyph(item.kind, item.title, item.mediaType)} size={24} /></span>
           <span className="t-library-row-main"><strong>{item.title}</strong>
-            <small>{item.kind === 'link' ? '链接' : materialTypeText(item.mediaType)} · {materialSizeText(item.byteLength)}</small>
+            <small>{item.kind === 'link' ? '链接' : materialTypeText(item.kind, item.title, item.mediaType)} · {materialSizeText(item.byteLength)}</small>
           </span>
           {!taskFilter && <span className="t-library-row-belong">
             <span className="t-library-row-tag" data-tone={tone ?? undefined} title={belong}>{belong}</span>

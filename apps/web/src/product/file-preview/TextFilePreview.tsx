@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Button } from '@xunjie/ui/foundation'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Icon } from '@xunjie/ui/icons'
 import { useDelayedFlag } from '../../lib/useDelayedFlag'
 import { highlightCode, type CodeLine } from './code-highlight'
@@ -12,7 +11,12 @@ function decodeText(bytes: Uint8Array) {
   return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
 }
 
-export function TextFilePreview({ file, markdown = false }: { file: PreviewFile; markdown?: boolean }) {
+export function TextFilePreview({ file, markdown = false, showCopy = true, onCopyReady }: {
+  file: PreviewFile
+  markdown?: boolean
+  showCopy?: boolean
+  onCopyReady?: (copy: (() => Promise<boolean>) | null) => void
+}) {
   const [state, setState] = useState<
     | { status: 'loading' }
     | { status: 'ready'; text: string; lines: CodeLine[]; truncated: boolean }
@@ -53,6 +57,20 @@ export function TextFilePreview({ file, markdown = false }: { file: PreviewFile;
   }, [file, markdown])
 
   const source = state.status === 'ready' ? state.text : ''
+  const copy = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(source)
+      return true
+    } catch {
+      return false
+    }
+  }, [source])
+
+  useEffect(() => {
+    onCopyReady?.(state.status === 'ready' && !markdown ? copy : null)
+    return () => onCopyReady?.(null)
+  }, [copy, markdown, onCopyReady, state.status])
+
   const body = useMemo(() => state.status === 'ready' && !markdown
     ? state.lines.map(({ line, parts }, lineIndex) => {
       let offset = 0
@@ -86,17 +104,19 @@ export function TextFilePreview({ file, markdown = false }: { file: PreviewFile;
     </div>
   }
 
-  return <div className="file-text-preview">
-    <div className="file-preview-toolbar">
-      <span>{state.lines.length.toLocaleString('zh-CN')} 行</span>
-      <Button type="button" variant="outline" onClick={() => void navigator.clipboard.writeText(source).then(() => {
-        setCopied(true)
-        window.setTimeout(() => setCopied(false), 1500)
-      }).catch(() => setCopied(false))}>
-        <Icon name={copied ? 'check' : 'copy'} size={14} />{copied ? '已复制' : '复制全文'}
-      </Button>
-    </div>
-    <pre className="file-code-preview" tabIndex={0} aria-label={`${file.name} 代码内容`}>{body}</pre>
+  return <div className={`file-text-preview${showCopy ? ' has-copy' : ''}`}>
+    <pre className="file-code-preview" tabIndex={0} aria-label={`${file.name} 代码内容`}>
+      {showCopy && <button type="button" className="file-code-copy"
+        aria-label={copied ? '已复制全文' : '复制全文'}
+        title={copied ? '已复制全文' : '复制全文'}
+        onClick={() => void copy().then(ok => {
+          setCopied(ok)
+          if (ok) window.setTimeout(() => setCopied(false), 1500)
+        })}>
+        <Icon name={copied ? 'check' : 'copy'} size={14} className={copied ? 'copied' : ''} />
+      </button>}
+      {body}
+    </pre>
     {state.truncated && <p className="file-preview-note">文件较长，当前只显示前 {MAX_LINES.toLocaleString('zh-CN')} 行。原件内容保持完整。</p>}
   </div>
 }

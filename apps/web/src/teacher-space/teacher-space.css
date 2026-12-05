@@ -7016,7 +7016,7 @@ small.t-pulse-counts {
 }
 .t-library-preview-step:hover:not(:disabled),
 .t-library-preview-iconbtn:hover:not(:disabled) {
-  background: var(--hover);
+  background: var(--hover-bg);
   color: var(--ink);
 }
 .t-library-preview-step:disabled,
@@ -7028,6 +7028,10 @@ small.t-pulse-counts {
 .t-library-preview-iconbtn:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
+}
+.t-library-preview-iconbtn .copied {
+  color: var(--icon-green);
+  animation: check-pop 240ms var(--ease-s);
 }
 .t-library-preview-body {
   position: relative;
@@ -7124,6 +7128,7 @@ small.t-pulse-counts {
   .t-library-preview .t-peek-content {
     animation: none;
   }
+  .t-library-preview-iconbtn .copied { animation: none; }
   .t-library-preview.is-closing,
   .t-library-preview.is-closing .t-library-preview-head,
   .t-library-preview.is-closing .t-library-preview-body {
