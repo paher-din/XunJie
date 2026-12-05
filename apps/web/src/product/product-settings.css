@@ -148,14 +148,37 @@
 .product-settings-facts > div { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 24px; padding: 20px 0; border-bottom: 1px solid var(--line); }
 .product-settings-facts dt { color: var(--ink); font-size: 13px; font-weight: 500; }
 .product-settings-facts dd { color: var(--muted); margin: 0; font-size: 13px; line-height: 1.7; }
+.product-settings-version-row { align-items: start; }
+.product-settings-version-row > dt { padding-top: 8px; }
+.product-settings-version-line { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.product-settings-version-fact { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
+.product-settings-version { color: var(--ink); font-size: 15px; font-weight: 500; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.product-settings-version-pending { color: var(--muted); font-size: 13px; }
+/* 五种状态的文案共用 128px 动作宽度，切换时右边界不跳。 */
+.product-settings-update-action { flex: none; min-width: 128px; justify-content: center; text-decoration: none; white-space: nowrap;
+  transition: background-color 150ms var(--ease-s), border-color 150ms var(--ease-s), color 150ms var(--ease-s), filter 150ms var(--ease-s); }
+.product-settings-update-action:hover { filter: brightness(0.96); }
+.product-settings-update-action[aria-disabled='true'] { cursor: default; }
+.product-settings-update-action[aria-disabled='true']:hover { filter: none; }
+.product-settings-update-action:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+.product-settings-update-icon { display: inline-flex; align-items: center; justify-content: center; width: 14px; flex: none; }
+.product-settings-update-label { white-space: nowrap; }
+/* 结果跟在版本号同一行；状态出现只增加行内内容，不改变行高。 */
+.product-settings-update-status { display: flex; align-items: center; min-width: 0; font-size: 12px; line-height: 1.5; }
+.product-settings-update-status-text { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; animation: product-settings-update-in 150ms var(--ease-s) both; }
+.product-settings-update-status-text .ui-icon { flex: none; }
+.product-settings-update-status-text.is-current { color: var(--status-done-fg); }
+.product-settings-update-status-text.is-available { color: var(--ink-soft); }
+.product-settings-update-status-text.is-available::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.product-settings-update-status-text.is-error { color: var(--danger-deep); }
+@keyframes product-settings-update-in {
+  from { opacity: 0; transform: translateY(2px); }
+}
 .product-settings-repository { color: var(--accent-deep); font-size: 13px; line-height: 1.7; text-decoration: none; }
 .product-settings-repository .ui-icon { color: var(--ink); flex: none; }
 .product-settings-repository .icon-text-label { overflow-wrap: anywhere; }
 .product-settings-repository:hover .icon-text-label { text-decoration: underline; text-underline-offset: 4px; }
 .product-settings-repository:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
-.product-settings-update { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.product-settings-update a.outline { text-decoration: none; }
-.product-settings-update-error { color: var(--danger); font-size: 12px; }
 .product-settings-school { scroll-margin-top: 24px; border-radius: 8px; }
 .product-settings-school:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 .product-settings-school-controls { min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -242,10 +265,13 @@
   .product-settings .st-provider { padding: 16px; }
   .product-school-row, .product-school-session { align-items: flex-start; flex-direction: column; }
   .product-settings-facts > div { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .product-settings-version-row > dt { padding-top: 0; }
   .product-settings .st-provider-head { flex-wrap: wrap; }
 }
 @media (max-width: 560px) {
   .product-settings .st-nav nav > .st-nav-item { padding-inline: 8px; }
+  /* 仅长 beta 版本在窄窗收成「下载」，普通版本仍带版本号。 */
+  .product-settings-update-version.is-long { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .product-settings-heading, .product-profile,
@@ -258,6 +284,8 @@
   .product-settings .st-nav nav::before, .product-settings .st-nav-item, .product-settings-subtab, .product-profile .pc-x,
   .product-settings-guide-arrow,
   .product-school .product-school-add, .product-settings .product-provider-add { transition: none; }
+  .product-settings-update-action { transition: none; }
+  .product-settings-update-status-text { animation: none; }
   .product-settings-guide-tab:is(:hover, :focus-visible) .guide-compass-needle { animation: none; }
 }
 

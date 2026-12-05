@@ -21,6 +21,12 @@ function desktopApp() {
   return (globalThis as { xunjieDesktop?: DesktopAppBridge['xunjieDesktop'] }).xunjieDesktop
 }
 
+/** True when the desktop shell exposes both version and update lookup. */
+export function desktopAppAvailable(): boolean {
+  const bridge = desktopApp()
+  return Boolean(bridge?.appInfo && bridge?.checkUpdate)
+}
+
 /** Null outside the desktop shell, or when the main process cannot answer. */
 export async function readAppVersion(): Promise<string | null> {
   const appInfo = desktopApp()?.appInfo

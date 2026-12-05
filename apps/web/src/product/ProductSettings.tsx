@@ -5,7 +5,7 @@ import { Icon, IconText, type IconName } from '@xunjie/ui/icons'
 import { Section, SettingsEmptyState, SettingsStatus } from '@xunjie/ui/settings'
 import { SettingsSkeleton } from '../components/settings/SettingsSkeleton'
 import { SkeletonSwap } from '../components/SkeletonGate'
-import { checkAppUpdate, readAppVersion } from './app-update'
+import { checkAppUpdate, desktopAppAvailable, readAppVersion } from './app-update'
 import './product-settings.css'
 
 export type ProductSettingsTab = 'account' | 'portrait' | 'agent' | 'models' | 'about'
@@ -66,13 +66,19 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
   const [personalVisited, setPersonalVisited] = useState(initialVisible === 'agent' || initialVisible === 'models')
   const [modelTab, setModelTab] = useState<ProductModelSubTab>('cloud')
   const [localVisited, setLocalVisited] = useState(false)
-  const [appVersion, setAppVersion] = useState<string | null>(null)
+  /** 桌面桥存在时版本区从第一帧就占位，等读取结果只换文字，不让下方内容下移。 */
+  const [updateSupported] = useState(desktopAppAvailable)
+  const [appVersion, setAppVersion] = useState<string | null | undefined>(undefined)
   const [update, setUpdate] = useState<UpdateCheckState>({ state: 'idle' })
+  const checkButton = useRef<HTMLButtonElement>(null)
+  const downloadLink = useRef<HTMLAnchorElement>(null)
+  const returnFocusToAction = useRef(false)
   const hasLocalModels = Boolean(localModelSettings)
   const activeModelTab: ProductModelSubTab = hasLocalModels ? modelTab : 'cloud'
   const showModelSubTabs = active === 'models' && hasLocalModels
   const activeTabIndex = Math.max(0, visibleTabs.findIndex(tab => tab.id === active))
   const id = useId()
+  const updateStatusId = `${id}-update-status`
   const body = useRef<HTMLDivElement>(null)
   const school = useRef<HTMLDivElement>(null)
   useEffect(() => { setActive(initialVisible) }, [initialTab, visibleKey])
@@ -87,6 +93,8 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
     return () => { live = false }
   }, [])
   const runUpdateCheck = async () => {
+    if (update.state === 'checking') return
+    returnFocusToAction.current = document.activeElement === checkButton.current
     setUpdate({ state: 'checking' })
     try {
       const result = await checkAppUpdate()
@@ -95,6 +103,12 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
         : { state: 'current' })
     } catch { setUpdate({ state: 'error' }) }
   }
+  useEffect(() => {
+    if (update.state !== 'available' || !returnFocusToAction.current) return
+    returnFocusToAction.current = false
+    // 按钮在结果出现时被链接替换，焦点回到 body；仅当用户没有把焦点移走时才接力。
+    if (document.activeElement === document.body) downloadLink.current?.focus({ preventScroll: true })
+  }, [update.state])
   const select = (tab: ProductSettingsTab) => { setActive(tab); onTabChange?.(tab) }
   const revealSchool = () => {
     school.current?.focus({ preventScroll: true })
@@ -234,31 +248,42 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
         </section>
         <section id={`${id}-about`} aria-labelledby={`${id}-about-nav`} hidden={active !== 'about'} inert={active !== 'about'} className="product-settings-pane">
           <div className="st-brand"><XunjieLogo format="stacked" className="st-brand-logo" label="循阶" /></div>
-          {appVersion && <Section title="版本">
+          {updateSupported && <Section title="版本">
             <dl className="product-settings-facts">
-              <div>
+              <div className="product-settings-version-row">
                 <dt>当前版本</dt>
-                <dd><span className="st-mono">v{appVersion}</span></dd>
-              </div>
-              <div>
-                <dt>检查更新</dt>
-                <dd className="product-settings-update">
-                  {update.state === 'available'
-                    ? <a className="outline" href={update.pageUrl} target="_blank" rel="noreferrer">
-                      <Icon name="download-minimalistic" size={14} />下载 v{update.latestVersion}
-                    </a>
-                    : <button type="button" className="outline" disabled={update.state === 'checking'}
-                      aria-busy={update.state === 'checking' || undefined} onClick={() => void runUpdateCheck()}>
-                      {update.state === 'checking'
-                        ? <><span className="st-spinner" data-motion="essential" aria-hidden="true" />正在检查…</>
-                        : <><Icon name="refresh" size={13} />{update.state === 'error' ? '重新检查' : '检查更新'}</>}
-                    </button>}
-                  {update.state === 'current' && <span className="st-test-result inline ok" role="status">
-                    <Icon name="check-circle" size={13} />已是最新版本
-                  </span>}
-                  {update.state === 'error' && <span className="product-settings-update-error" role="status">
-                    检查更新失败，请稍后重试。
-                  </span>}
+                <dd>
+                  <div className="product-settings-version-line">
+                    <div className="product-settings-version-fact">
+                      {appVersion === undefined
+                        ? <span className="product-settings-version-pending">读取中…</span>
+                        : <span className="st-mono product-settings-version">{appVersion ? `v${appVersion}` : '—'}</span>}
+                      <div id={updateStatusId} className="product-settings-update-status" role="status" aria-live="polite">
+                        {update.state === 'current' && <span key="current" className="product-settings-update-status-text is-current">
+                          <Icon name="check-circle" size={12} />已是最新版本
+                        </span>}
+                        {update.state === 'available' && <span key="available" className="product-settings-update-status-text is-available">
+                          有新版本可用
+                        </span>}
+                        {update.state === 'error' && <span key="error" className="product-settings-update-status-text is-error">
+                          <Icon name="danger-triangle" size={12} />检查更新失败
+                        </span>}
+                      </div>
+                    </div>
+                    {update.state === 'available'
+                      ? <a ref={downloadLink} className="primary product-settings-update-action" href={update.pageUrl} target="_blank" rel="noreferrer"
+                        aria-label={`下载 v${update.latestVersion}`} aria-describedby={updateStatusId}>
+                        <span className="product-settings-update-icon"><Icon name="download-minimalistic" size={14} /></span>
+                        <span className="product-settings-update-label">下载<span className={`product-settings-update-version${update.latestVersion.length > 12 ? ' is-long' : ''}`}> v{update.latestVersion}</span></span>
+                      </a>
+                      : <button ref={checkButton} type="button" className="outline product-settings-update-action"
+                        aria-disabled={update.state === 'checking' || undefined} aria-busy={update.state === 'checking' || undefined}
+                        aria-describedby={updateStatusId} onClick={() => void runUpdateCheck()}>
+                        {update.state === 'checking'
+                          ? <><span className="product-settings-update-icon"><span className="st-spinner" data-motion="essential" aria-hidden="true" /></span>正在检查…</>
+                          : <><span className="product-settings-update-icon"><Icon name="refresh" size={13} /></span>{update.state === 'error' ? '重新检查' : '检查更新'}</>}
+                      </button>}
+                  </div>
                 </dd>
               </div>
             </dl>
