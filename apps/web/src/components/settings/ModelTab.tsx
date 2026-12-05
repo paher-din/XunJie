@@ -12,7 +12,7 @@ import { DelayedSkeleton } from '../SkeletonGate'
 type SchoolModel = { kind: 'school'; connection: ModelConnection; policy: ModelCheckPolicy }
 type ModelTestState = { disabled: boolean; reason: string }
 
-function isLocalProvider(provider: ModelProvider) {
+export function isLocalProvider(provider: ModelProvider) {
   return provider.installedOnDevice === true || isOnDeviceModelBaseUrl(provider.baseUrl)
 }
 

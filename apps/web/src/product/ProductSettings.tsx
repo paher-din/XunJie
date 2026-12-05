@@ -11,6 +11,7 @@ export type ProductSettingsTab = 'account' | 'portrait' | 'agent' | 'models' | '
 type ProductModelSubTab = 'cloud' | 'local'
 /** The personal settings controller renders saved device connections into this pane. */
 export const LocalModelProvidersPanel = createContext<HTMLDivElement | null>(null)
+export const LocalModelPresence = createContext<{ present: boolean; report(present: boolean): void } | null>(null)
 export type ProductSettingsAccountState = {
   status: 'loading' | 'ready' | 'error'
   message?: string
@@ -63,6 +64,7 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
   const [modelTab, setModelTab] = useState<ProductModelSubTab>('cloud')
   const [localVisited, setLocalVisited] = useState(false)
   const [localProvidersPanel, setLocalProvidersPanel] = useState<HTMLDivElement | null>(null)
+  const [localModelPresent, setLocalModelPresent] = useState(false)
   const hasLocalModels = Boolean(localModelSettings || ocrSettings)
   const activeModelTab: ProductModelSubTab = hasLocalModels ? modelTab : 'cloud'
   const showModelSubTabs = active === 'models' && hasLocalModels
@@ -179,6 +181,7 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
           hidden={active !== 'agent' && active !== 'models'} inert={active !== 'agent' && active !== 'models'}
           data-settings-section={active === 'models' && activeModelTab === 'local' ? 'models-local' : active}
           className="product-settings-pane product-settings-model">
+          <LocalModelPresence.Provider value={{ present: localModelPresent, report: setLocalModelPresent }}>
           <div
             id={hasLocalModels ? `${id}-model-cloud-panel` : undefined}
             role={showModelSubTabs ? 'tabpanel' : undefined}
@@ -216,6 +219,7 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
               {active === 'models' && activeModelTab === 'local' && ocrSettings}
             </div>
           )}
+          </LocalModelPresence.Provider>
         </section>
         <section id={`${id}-about`} aria-labelledby={`${id}-about-nav`} hidden={active !== 'about'} inert={active !== 'about'} className="product-settings-pane">
           <div className="st-brand"><XunjieLogo format="stacked" className="st-brand-logo" label="循阶" /></div>

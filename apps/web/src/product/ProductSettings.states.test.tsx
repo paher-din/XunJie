@@ -183,10 +183,11 @@ it('shows the connected local runtime and its actual limits when a hardware reco
   expect(host.textContent).not.toContain('下载并配置')
 })
 
-it('shows an explicit unsupported notice when clicking configure on macOS without requesting install or status', async () => {
+it('checks the install state without probing hardware until configure is clicked on macOS', async () => {
   const requestedUrls: string[] = []
   vi.stubGlobal('fetch', async (url: string) => {
     requestedUrls.push(url)
+    if (url.endsWith('/install')) return new Response(null, { status: 404 })
     return Response.json({ status: 'unsupported', platform: 'darwin' })
   })
   const infoSpy = vi.spyOn(toast, 'info')
@@ -194,7 +195,7 @@ it('shows an explicit unsupported notice when clicking configure on macOS withou
     identity={{ kind: 'personal', name: '示例', environmentId: crypto.randomUUID(), spaceId: crypto.randomUUID(), principalId: crypto.randomUUID() }} /> })
   await click('本地模型')
   await click('配置本地模型')
-  expect(requestedUrls).toEqual(['/api/learning/models/on-device/probe'])
+  expect(requestedUrls).toEqual(['/api/learning/models/on-device/install', '/api/learning/models/on-device/probe'])
   const status = host.querySelector('.product-settings-local-panel .st-on-device [role="status"]')
   expect(status?.textContent).toContain('暂不支持本地模型')
   expect(status?.textContent).toContain('Mac 端暂不支持配置本地模型')
@@ -271,6 +272,31 @@ it('keeps school controls visible but inert in a read-only space', async () => {
   expect(host.querySelector<HTMLButtonElement>('.product-settings-school-controls button')?.matches(':disabled')).toBe(true)
 })
 
+it('hides the entire setup for a ready install, exposes a failed install retry, and returns setup after uninstall', async () => {
+  let phase = 'ready'
+  const actions: string[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url.endsWith('/status')) return new Response(null, { status: 404 })
+    if (url.endsWith('/probe')) return Response.json({ status: 'detected', cpu: 'CPU', graphics: [], memoryBytes: 100,
+      freeMemoryBytes: 50, freeDiskBytes: 100, recommendation: null })
+    if (init.method === 'POST') { actions.push(JSON.parse(String(init.body)).action); phase = 'ready' }
+    return Response.json({ phase, downloadedBytes: 10, totalBytes: 10, ...(phase === 'failed' ? { error: '模型启动失败' } : {}) })
+  })
+  await act(async () => root.render(<LocalModelSettings namespace="visibility" identity={{ kind: 'personal', name: '示例',
+    environmentId: crypto.randomUUID(), spaceId: crypto.randomUUID(), principalId: crypto.randomUUID() }} />))
+  expect(host.querySelector('.st-on-device')).toBeNull()
+  const refresh = () => act(async () => { window.dispatchEvent(new Event('xj:local-model-install-changed')) })
+  phase = 'failed'
+  await refresh()
+  expect(host.textContent).toContain('模型启动失败')
+  await click('重试下载')
+  expect(actions).toEqual(['start'])
+  expect(host.querySelector('.st-on-device')).toBeNull()
+  phase = 'idle'
+  await refresh()
+  expect(host.textContent).toContain('配置本地模型')
+})
+
 it('asks before clearing retained model files and offers a retry if their disk was unavailable', async () => {
   const connectionId = crypto.randomUUID(), commands: unknown[] = []
   let phase = 'retained'
@@ -289,7 +315,6 @@ it('asks before clearing retained model files and offers a retry if their disk w
   })
   await act(async () => root.render(<LocalModelSettings namespace="cleanup" identity={{ kind: 'personal', name: '示例',
     environmentId: crypto.randomUUID(), spaceId: crypto.randomUUID(), principalId: crypto.randomUUID() }} />))
-  await act(async () => host.querySelector<HTMLButtonElement>('.st-on-device-primary')!.click())
   const confirm = (label: string) => act(async () => {
     const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog.textContent).toContain('历史对话会保留')

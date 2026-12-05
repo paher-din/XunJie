@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { onDeviceFoldersSchema, onDeviceInstallStateSchema, onDeviceModelProbeSchema, onDeviceModelStatusSchema, type OnDeviceInstallCommand, type OnDeviceInstallState } from '@xunjie/contracts/model-connections'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { toast } from '@xunjie/ui/feedback'
 import { ConfirmationDialog } from '@xunjie/ui/foundation'
 import { OnDeviceModelSettings, type OnDeviceModelInstallState, type OnDeviceModelSettingsState } from '@xunjie/ui/settings'
+import { LocalModelPresence } from './ProductSettings'
 
 const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`
 function gb(bytes: number, round = Math.round) {
@@ -29,7 +30,8 @@ export function LocalModelSettings({ identity, namespace, showHeading = false }:
   showHeading?: boolean
 }) {
   const [state, setState] = useState<OnDeviceModelSettingsState>({ status: 'closed' })
-  const [job, setJob] = useState<OnDeviceInstallState | null>(null)
+  const [job, setJob] = useState<OnDeviceInstallState | null>()
+  const hasLocal = useContext(LocalModelPresence)?.present
   const [message, setMessage] = useState('')
   const [retainedTarget, setRetainedTarget] = useState<string | null>(null)
   const [removingRetained, setRemovingRetained] = useState(false)
@@ -37,11 +39,23 @@ export function LocalModelSettings({ identity, namespace, showHeading = false }:
   const revision = useRef(0)
   const subject = [identity.environmentId, identity.spaceId, identity.principalId].join('.')
   const storageKey = 'xj.local-model.opened.' + namespace + '.' + subject
+  const closeSetup = useCallback(() => {
+    sessionStorage.removeItem(storageKey)
+    setState({ status: 'closed' })
+    setMessage('')
+  }, [storageKey])
   const request = useCallback((route: string, signal: AbortSignal, body?: object, timeoutMs = 12_000) => fetch('/api/learning/models/on-device/' + route, {
     headers: { 'x-xj-space': 'personal', 'x-xj-namespace': namespace, 'x-xj-expected-subject': subject,
       ...(body ? { 'content-type': 'application/json' } : {}) }, credentials: 'same-origin', cache: 'no-store', redirect: 'error',
     signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]), ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
   }), [namespace, subject])
+
+  const readInstall = useCallback(async (signal: AbortSignal) => {
+    const reply = await request('install', signal)
+    if (reply.status === 404) return null
+    if (!reply.ok) throw Error('Install status unavailable')
+    return onDeviceInstallStateSchema.parse(await reply.json())
+  }, [request])
 
   const browse = useCallback(async (path: string | undefined, signal: AbortSignal) => {
     const response = await request('folders', signal, path ? { path } : {})
@@ -77,11 +91,7 @@ export function LocalModelSettings({ identity, namespace, showHeading = false }:
       const [active, installation] = await Promise.all([
         request('status', run.signal).then(async reply =>
           reply.ok ? onDeviceModelStatusSchema.parse(await reply.json()) : null).catch(() => null),
-        request('install', run.signal).then(async reply => {
-          if (reply.status === 404) return null
-          if (!reply.ok) throw Error()
-          return onDeviceInstallStateSchema.parse(await reply.json())
-        }),
+        readInstall(run.signal),
       ])
       if (run.signal.aborted) return
       setJob(installation)
@@ -105,18 +115,35 @@ export function LocalModelSettings({ identity, namespace, showHeading = false }:
     } finally {
       if (pending.current === run) pending.current = null
     }
-  }, [request])
+  }, [request, readInstall])
 
   useEffect(() => {
-    setState({ status: 'closed' }); setJob(null); setMessage('')
-    const refresh = () => { if (sessionStorage.getItem(storageKey)) void detect() }
-    refresh()
+    setState({ status: 'closed' }); setJob(undefined); setMessage('')
+    const refresh = async (event?: Event) => {
+      pending.current?.abort()
+      const run = new AbortController()
+      pending.current = run
+      ++revision.current
+      try {
+        const next = await readInstall(run.signal)
+        if (run.signal.aborted) return
+        setJob(next)
+        if (next?.phase === 'ready' || (event && (!next || next.phase === 'idle'))) {
+          closeSetup()
+        } else if (next && next.phase !== 'idle' || sessionStorage.getItem(storageKey)) {
+          await detect()
+        }
+      } catch {
+        if (!run.signal.aborted) { setJob(null); setState({ status: 'error' }) }
+      } finally { if (pending.current === run) pending.current = null }
+    }
+    void refresh()
     window.addEventListener('xj:local-model-install-changed', refresh)
     return () => {
       window.removeEventListener('xj:local-model-install-changed', refresh)
       ++revision.current; pending.current?.abort()
     }
-  }, [detect, storageKey])
+  }, [closeSetup, detect, readInstall, storageKey])
   const polling = job?.phase === 'downloading' || job?.phase === 'verifying' || job?.phase === 'starting' || job?.phase === 'removing' && !job.error
   useEffect(() => {
     if (!polling) return
@@ -130,13 +157,16 @@ export function LocalModelSettings({ identity, namespace, showHeading = false }:
         const next = onDeviceInstallStateSchema.parse(await response.json())
         if (run.signal.aborted || current !== revision.current) return
         setMessage(''); setJob(next)
-        if (next.phase === 'ready' || next.phase === 'idle') { await detect(); return }
+        if (next.phase === 'ready' || next.phase === 'idle') {
+          closeSetup()
+          window.dispatchEvent(new Event('xj:model-selection-changed'))
+        }
       } catch { if (!run.signal.aborted && current === revision.current) setMessage('暂时无法读取安装进度，正在重新连接。') }
       finally { if (!run.signal.aborted) timer = setTimeout(poll, 800) }
     }
     timer = setTimeout(poll, 400)
     return () => { run.abort(); clearTimeout(timer) }
-  }, [polling, request, detect])
+  }, [polling, request, closeSetup])
 
   async function command(input: OnDeviceInstallCommand) {
     if (pending.current) return false
@@ -150,7 +180,10 @@ export function LocalModelSettings({ identity, namespace, showHeading = false }:
       const next = onDeviceInstallStateSchema.parse(await response.json())
       if (run.signal.aborted) return false
       setJob(next)
-      if (next.phase === 'ready' || action === 'location' || removal) await detect()
+      if (next.phase === 'ready' || (removal && next.phase === 'idle')) {
+        closeSetup()
+        window.dispatchEvent(new Event('xj:model-selection-changed'))
+      } else if (action === 'location' || removal) await detect()
       return true
     } catch {
       if (!run.signal.aborted && removal) await detect()
@@ -168,6 +201,7 @@ export function LocalModelSettings({ identity, namespace, showHeading = false }:
   }
 
   const retainedConnectionId = job?.retainedConnectionId
+  if (job === undefined || job?.phase === 'ready' || hasLocal && (!job || job.phase === 'idle') && state.status !== 'error') return null
   return (
     <><OnDeviceModelSettings
       state={state}
@@ -179,7 +213,6 @@ export function LocalModelSettings({ identity, namespace, showHeading = false }:
       {...(job ? { onInstall: () => void command({ action: 'start', path: job.location?.path }), onPauseInstall: () => void command({ action: 'pause' }),
         onResumeInstall: () => void command({ action: 'resume' }), onCancelInstall: () => void command({ action: 'cancel' }) } : {})}
       {...(job?.location && job.phase === 'idle' ? { onBrowseFolder: browse, onChooseFolder: (path: string) => command({ action: 'location', path }) } : {})}
-      {...(job?.phase === 'ready' && !job.selected ? { onSelect: () => void command({ action: 'select' }) } : {})}
     />{message && <p role="alert">{message}</p>}
     <ConfirmationDialog open={!!retainedTarget} title="删除已下载的模型文件？" description="将从安装磁盘移除此模型的文件。历史对话会保留。"
       confirmLabel="删除" busy={removingRetained} onClose={() => setRetainedTarget(null)} onConfirm={() => void removeRetained()} /></>

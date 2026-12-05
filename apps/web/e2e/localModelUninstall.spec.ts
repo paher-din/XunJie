@@ -36,6 +36,27 @@ async function startModelConversation(page: Page, endpoint: string, connectionId
   return { read, messages }
 }
 
+async function checkOcrSetup(page: Page) {
+  const panel = page.getByRole('tabpanel', { name: '本地模型' })
+  const status = panel.locator('.product-ocr-status')
+  await expect(status.getByRole('button', { name: '导入离线包' })).toBeVisible()
+  const copy = await status.getByRole('status').boundingBox()
+  const actions = await status.locator('.st-status-action').boundingBox()
+  expect(Math.abs((copy!.y + copy!.height / 2) - (actions!.y + actions!.height / 2))).toBeLessThanOrEqual(1)
+
+  const help = panel.getByRole('button', { name: '扫描资料文字识别用途说明' })
+  await expect(help.locator('svg')).toHaveAttribute('data-icon', 'question-circle')
+  const tooltip = page.getByRole('tooltip')
+  await help.hover()
+  await expect(tooltip).toContainText('按关键词搜索学习资料')
+  await panel.getByRole('heading', { name: '扫描资料文字识别' }).hover()
+  await expect(tooltip).toBeHidden()
+  await help.focus()
+  await expect(help).toHaveAccessibleDescription(/扫描版 PDF/)
+  await help.press('Escape')
+  await expect(tooltip).toBeHidden()
+}
+
 test('removing an installed local model clears its files and preserves its conversation', async ({ page }) => {
   test.setTimeout(120_000)
   const postgresBin = resolvePostgresBin()
@@ -79,6 +100,17 @@ test('removing an installed local model clears its files and preserves its conve
     const weights = join(installation, digest, 'weights')
     const weightFile = join(weights, 'model.gguf')
     const context = await (await page.request.get(endpoint + '/api/learning/context')).json()
+    if (context.deviceOcr) {
+      await page.route('**/api/learning/ocr/status', route => route.fulfill({ json: {
+        phase: 'idle', targetVersion: '0.1.1', activeVersion: null, receivedBytes: 0, totalBytes: 100,
+      } }))
+    }
+    await page.goto(endpoint + '/?settings=models')
+    await page.getByRole('tab', { name: '本地模型' }).click()
+    const localPanel = page.getByRole('tabpanel', { name: '本地模型' })
+    await expect(localPanel.getByRole('heading', { name: 'WePocketModel 4B · 本机' })).toBeVisible()
+    await expect(localPanel.locator('.st-on-device')).toHaveCount(0)
+    if (context.deviceOcr) await checkOcrSetup(page)
     if (managedInstall) {
       const personal = context.identities.find((item: { key: string }) => item.key === 'personal')
       await runtime.stop()
@@ -86,7 +118,7 @@ test('removing an installed local model clears its files and preserves its conve
       const payload = Buffer.alloc(2 * 1024 * 1024, 37)
       await writeFile(weightFile, payload)
       await writeFile(join(installation, 'install.json'), JSON.stringify({ identity: personal.identity, connectionId: localId,
-        phase: 'paused', selectionVersion: null, port: 0, pack: { backend: 'gguf', sha256: digest, bytes: payload.length, unpackedBytes: payload.length } }))
+        phase: 'failed', error: '模型启动失败', selectionVersion: null, port: 0, pack: { backend: 'gguf', sha256: digest, bytes: payload.length, unpackedBytes: payload.length } }))
       endpoint = (await runtime.start()).endpoint!
       const stale = await page.request.post(endpoint + '/api/learning/models/providers/' + localId + '/delete', {
         headers: { 'x-xj-space': 'personal' }, data: { requestId: randomUUID(), expectedVersion: 99 },
@@ -120,7 +152,8 @@ test('removing an installed local model clears its files and preserves its conve
     await localTab.click()
     await expect(modelSwitch).not.toBeChecked()
     const configure = local.getByRole('button', { name: '配置本地模型' })
-    await expect(configure).toBeVisible()
+    if (managedInstall) await expect(local.getByRole('button', { name: '重试下载' })).toBeVisible()
+    else await expect(local.locator('.st-on-device')).toHaveCount(0)
     await modelSwitch.click()
     await expect(modelSwitch).toBeChecked()
     const remove = card.getByRole('button', { name: (managedInstall ? '删除本地模型' : '删除模型连接') + ' WePocketModel 4B · 本机', exact: true })
@@ -136,6 +169,7 @@ test('removing an installed local model clears its files and preserves its conve
     await confirmation.getByRole('button', { name: '删除', exact: true }).click()
     await expect(confirmation).toBeHidden()
     await expect(card).toHaveCount(0)
+    await expect(configure).toBeVisible()
     if (managedInstall) {
       await expect(stat(join(installation, digest))).rejects.toMatchObject({ code: 'ENOENT' })
       await expect(stat(join(installation, 'install.json'))).rejects.toMatchObject({ code: 'ENOENT' })
