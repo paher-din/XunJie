@@ -306,7 +306,8 @@ export function WorkspaceReferenceComposer({ closeFocusRef, sendBlocked = false,
       endComposerComposition(workspaceKey)
     }
   }, [open, workspaceKey, draftReady])
-  if (!open) return <button className="wr-button" type="button" onClick={() => setOpen(true)}>打开对话</button>
+  // 收起的入口按钮只服务独立对话；内嵌在侧面板里的输入随面板一起滑出，不换成按钮。
+  if (!open && !renderInput) return <button className="wr-button" type="button" onClick={() => setOpen(true)}>打开对话</button>
   const onQuestionChange = (value: string) => {
     setQuestion(value)
     if (input.current) rememberComposerCaret(workspaceKey, input.current)
