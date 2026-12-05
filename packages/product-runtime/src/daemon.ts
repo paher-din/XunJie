@@ -1,13 +1,18 @@
 import { join } from 'node:path';
-import { readJson } from './io.js';
+import { configureProcessIdentity, readJson } from './io.js';
 import { parseArgs } from 'node:util';
 import { createProductRuntimeHost } from './host.js';
 import { createProductLearningApplication } from './learning-entry.js';
+import { configureStartupTrace, traceStartup } from './startup-trace.js';
 
 const { values } = parseArgs({ strict: true, allowPositionals: false, options: {
   'desktop-launch': { type: 'string' }, 'desktop-owner': { type: 'string' }, 'desktop-resources': { type: 'string' }, root: { type: 'string' }, 'web-root': { type: 'string' }, headless: { type: 'boolean' },
 } });
 if (!values.root) throw new Error('Usage: daemon --root <product-environment> [--web-root <built-web-root>] [--headless]');
+// The daemon is a new process; it joins the desktop attempt through its inherited
+// identity rather than starting a second one.
+configureStartupTrace({ root: values.root, attempt: values['desktop-launch'] });
+traceStartup('process-start', 'ok');
 // The temporary IPC channel ties an unpublished launch to the CLI process.
 // After the installation binding commits, the daemon lives independently.
 if (values['desktop-owner']) {
@@ -22,6 +27,10 @@ if (values['desktop-owner']) {
       process.exitCode = 1;
     });
   });
+}
+if (values['desktop-resources']) {
+  const resources = JSON.parse(values['desktop-resources']) as { windowsSessionHelper?: string };
+  configureProcessIdentity(resources.windowsSessionHelper);
 }
 const started = createProductRuntimeHost({ root: values.root,
   ...(values['desktop-owner'] ? { desktop: { owner: values['desktop-owner'], resources: JSON.parse(values['desktop-resources']!) } } : {}),

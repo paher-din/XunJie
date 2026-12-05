@@ -5,6 +5,7 @@
 #include <userenv.h>
 #include <sddl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <wchar.h>
 
 static BOOL configure_startup(STARTUPINFOEXW *startup, SECURITY_CAPABILITIES *capabilities,
@@ -62,6 +63,28 @@ int wmain(int argc, wchar_t **argv)
         BOOL signalled = SetEvent(stop);
         CloseHandle(stop);
         return signalled ? 0 : 125;
+    }
+    /* Process creation identity. PowerShell's Get-Process StartTime reports
+       100 ns ticks since 0001-01-01 UTC; GetProcessTimes reports FILETIME since
+       1601-01-01, so the fixed offset makes both sources produce one identity. */
+    if (argc == 3 && wcscmp(argv[1], L"--process-created") == 0) {
+        DWORD pid = (DWORD)_wtoi(argv[2]);
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (!process) {
+            if (GetLastError() == ERROR_INVALID_PARAMETER)
+                return 0;
+            return 125;
+        }
+        FILETIME created, exited, kernel, user;
+        BOOL read = GetProcessTimes(process, &created, &exited, &kernel, &user);
+        CloseHandle(process);
+        if (!read)
+            return 125;
+        ULARGE_INTEGER value;
+        value.LowPart = created.dwLowDateTime;
+        value.HighPart = created.dwHighDateTime;
+        wprintf(L"%llu\n", value.QuadPart + 504911232000000000ULL);
+        return 0;
     }
     if (argc == 3 && wcscmp(argv[1], L"--prepare") == 0) {
         PSID identity = NULL;

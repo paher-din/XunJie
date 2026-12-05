@@ -218,7 +218,9 @@ function DitherBackground({ hostRef, reducedMotion, role }: {
     }
     const gl = renderer.gl
     gl.canvas.setAttribute('aria-hidden', 'true')
-    mount.appendChild(gl.canvas)
+    // A remount (React strict mode, a role change) must not leave the previous
+    // canvas behind: two stacked opaque canvases show as a hard-edged patch.
+    mount.replaceChildren(gl.canvas)
 
     const geometry = new Triangle(gl)
     const program = new Program(gl, {
@@ -246,8 +248,13 @@ function DitherBackground({ hostRef, reducedMotion, role }: {
     const startedAt = performance.now()
     const render = () => renderer.render({ scene: mesh })
     // The plate travels in from the DOM every frame: the fixed canvas has to follow layout and scroll.
+    // The plate box is the artwork's coordinate frame. Measure the grid cell
+    // itself: an inner box whose containing block misses (an animation frame, a
+    // stylesheet that has not applied yet) would otherwise stretch to the page
+    // and shift the sprout off centre.
+    const plateElement = (host.closest('.fr-plate') as HTMLElement | null) ?? host
     const syncLayout = () => {
-      const plate = host.getBoundingClientRect()
+      const plate = plateElement.getBoundingClientRect()
       if (plate.width < 1 || plate.height < 1) return
       const canvasBox = gl.canvas.getBoundingClientRect()
       // Plate rect in canvas pixels, y flipped to match gl_FragCoord.
@@ -269,9 +276,17 @@ function DitherBackground({ hostRef, reducedMotion, role }: {
       program.uniforms.uScale.value = plate.width < 520 ? 0.60 : plate.height < 600 ? 0.60 : 0.72
       program.uniforms.uBase.value = plate.width < 520 ? -0.60 : -0.52
     }
+    let size = { width: 0, height: 0, dpr: 0 }
+    // The window can settle after the first paint (initial size, zoom, a display
+    // change). A drawing buffer left smaller than its CSS box shows as a blank
+    // rectangle, so every frame re-checks the box instead of trusting one resize.
     const resize = () => {
       const { width, height } = mount.getBoundingClientRect()
       if (width < 1 || height < 1) return
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
+      if (width === size.width && height === size.height && dpr === size.dpr) return
+      size = { width, height, dpr }
+      renderer.dpr = dpr
       renderer.setSize(width, height)
       program.uniforms.uResolution.value = [gl.canvas.width, gl.canvas.height]
       program.uniforms.uDpr.value = renderer.dpr
@@ -283,6 +298,7 @@ function DitherBackground({ hostRef, reducedMotion, role }: {
     resize()
     // One more pass after the first layout settles (fonts, grid) so the plate box is final.
     requestAnimationFrame(resize)
+    void document.fonts?.ready.then(() => { resize(); syncLayout(); render() })
 
     if (reducedMotion) return () => {
       observer.disconnect()
@@ -302,6 +318,7 @@ function DitherBackground({ hostRef, reducedMotion, role }: {
         const progress = Math.min(1, Math.max(0, (now - startedAt - 120) / 1250))
         program.uniforms.uGrowth.value = 1 - Math.pow(1 - progress, 3)
         program.uniforms.uTime.value = now / 1000
+        resize()
         syncLayout()
         render()
       }

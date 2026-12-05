@@ -64,7 +64,16 @@ test('desktop launches serialize ownership, publish healthy resources and retain
       assert.equal(running.endpoint, legacy.endpoint);
       assert.deepEqual(await run('stop', ...owned), { stopped: true });
     }
-    await assert.rejects(access(a), { code: 'ENOENT' });
+    // Retired releases are removed after the new binding is durable; a failed
+    // removal stays queued, so the check waits for the deletion instead of
+    // reading the directory list once.
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      try { await access(a); }
+      catch { break; }
+      if (Date.now() > deadline) throw new Error('retired desktop release was not removed');
+      await new Promise(done => setTimeout(done, 50));
+    }
     await Promise.all([access(b), access(c)]);
     assert.equal(JSON.parse(await readFile(installed)).resources.webRoot, join(versions, 'c'.repeat(64), 'web'));
   } finally {

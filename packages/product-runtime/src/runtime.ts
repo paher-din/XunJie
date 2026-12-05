@@ -16,6 +16,9 @@ import type { ProcessOwner } from './io.js';
 import { verifyPostgresTools, databaseBinding, freePort, inspectDatabase, prepareDatabase, resolveCredential, stopDatabase, storeCredential } from './postgres.js';
 import type { DatabaseConfiguration, RuntimeResources } from './postgres.js';
 import { checkWindowsSessionPrerequisite, prepareProductPrerequisites, ProductInstallationRequiredError } from './prerequisites.js';
+import { prerequisiteReadyRecently, rememberPrerequisite } from './prerequisite-cache.js';
+import { configureStartupTrace, startupAttempt, traceStage, traceStartup } from './startup-trace.js';
+import { configureProcessIdentity } from './io.js';
 import type { ProductPrerequisiteResult } from './prerequisites.js';
 import type { BackupPolicy, RecoveryManifest } from './recovery-types.js';
 import { RecoveryError } from './recovery.js';
@@ -125,7 +128,11 @@ export function openProductRuntime(options: { root: string; resources?: RuntimeR
         if (entry.isSymbolicLink()) throw new Error('Environment root cannot be a symbolic link.');
         if (!entry.isDirectory()) throw new Error('Directory is occupied; select an empty product environment directory.');
         if (await exists(join(root, '.xunjie-root'))) await assertRoot(root);
-        else if ((await readdir(root)).length) throw new Error('Directory is occupied; select an empty product environment directory.');
+        else if ((await readdir(root)).some(name => name !== 'logs')) {
+          // Diagnostics write their log before the first install. That one
+          // directory names no product data and must not block the target.
+          throw new Error('Directory is occupied; select an empty product environment directory.');
+        }
         if (await exists(environmentPath) && (await environment()).profile !== input.profile) throw new Error('Environment identity/profile mismatch.');
       }
       if (!options.resources) throw new Error('Install requires resources from the product distribution.');
@@ -233,13 +240,17 @@ export function openProductRuntime(options: { root: string; resources?: RuntimeR
       await mkdir(join(root, 'logs'), { recursive: true, mode: 0o700 });
       const log = await open(join(root, 'logs', 'runtime.log'), 'a', 0o600);
       try {
+        const tracedAttempt = startupAttempt();
         const child = spawn(resources.nodePath, [fileURLToPath(new URL('./daemon.js', import.meta.url)), '--root', root,
           ...(desktopOwner ? ['--desktop-owner', desktopOwner, '--desktop-launch', attempt!, '--desktop-resources', JSON.stringify(resources)] : []),
           ...(requested ? ['--web-root', requested.root] : [])], {
           cwd: root, detached: true, windowsHide: true, stdio: desktopOwner ? ['ignore', log.fd, log.fd, 'ipc'] : ['ignore', log.fd, log.fd],
           // Parent development flags (NODE_OPTIONS/NODE_PATH) cannot inject
           // loaders into a packaged product process.
-          env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !['NODE_OPTIONS', 'NODE_PATH', 'PGPASSWORD', 'PGSERVICE', 'PGSERVICEFILE'].includes(name))),
+          env: Object.fromEntries(Object.entries({
+            ...process.env,
+            ...(tracedAttempt ? { XUNJIE_STARTUP_ATTEMPT: tracedAttempt } : {}),
+          }).filter(([name]) => !['NODE_OPTIONS', 'NODE_PATH', 'PGPASSWORD', 'PGSERVICE', 'PGSERVICEFILE'].includes(name))),
         });
         await new Promise<void>((done, reject) => { child.once('spawn', done); child.once('error', reject); });
         onChild?.(child);
@@ -331,8 +342,10 @@ export function openProductRuntime(options: { root: string; resources?: RuntimeR
         }
         const resources = options.resources;
         if (!resources) throw new Error('Install requires resources from the product distribution.');
-        const { stdout } = await promisify(execFile)(resources.nodePath, ['--version'], { timeout: 5000, windowsHide: true });
-        if (stdout.trim() !== `v${resources.nodeVersion}` || resources.nodeVersion !== '24.21.0') throw new Error('Bundled Node.js version mismatch.');
+        // 运行库版本由发布清单绑定，安装目录又刚按摘要完整校验过；这里再启动一次
+        // 打包的 node 只为读版本号，在 macOS 上要让系统首次校验一个新拷贝的可执行
+        // 文件，白等约一秒。
+        if (resources.nodeVersion !== '24.21.0') throw new Error('Bundled Node.js version mismatch.');
         if (!await exists(join(resources.webRoot, 'index.html'))) throw new Error('Product web entry is missing.');
         const database = input.database ?? { mode: input.profile === 'remote' ? 'none' : 'managed' };
         const host = input.host === 'localhost' ? '127.0.0.1' : input.host ?? '127.0.0.1';
@@ -391,8 +404,11 @@ export function openProductRuntime(options: { root: string; resources?: RuntimeR
         return { applied: !settings.dryRun, deployment: after, changes, restartRequired: true };
       });
     },
-    async start(input: { frontendRoot?: string; desktopOwner?: string; resourceManifest?: string } = {}): Promise<RuntimeStatus> {
+    async start(input: { frontendRoot?: string; desktopOwner?: string; resourceManifest?: string; attempt?: string } = {}): Promise<RuntimeStatus> {
       const owner = input.desktopOwner === undefined ? undefined : validateDesktopOwner(input.desktopOwner);
+      const attempt = input.attempt === undefined ? undefined : validateDesktopOwner(input.attempt);
+      if (attempt && !owner) throw new Error('桌面启动的尝试标识需要 desktop-owner。');
+      if (attempt) configureStartupTrace({ root, attempt });
       await assertRoot(root);
       return withLock(root, async () => {
         if (await exists(join(root, 'retired.json'))) throw new RecoveryError('source-retired');
@@ -422,11 +438,32 @@ export function openProductRuntime(options: { root: string; resources?: RuntimeR
         }
         const candidate = options.resources;
         if (!candidate || !requested) throw new Error('桌面启动需要完整产品资源。');
+        // Every ownership check in this launch and the daemon it starts reads
+        // creation time through the packaged helper, not a PowerShell child.
+        configureProcessIdentity(candidate.windowsSessionHelper);
         if (candidate.nodeVersion !== config.resources.nodeVersion || (config.database.mode === 'managed'
           && candidate.postgresVersion !== config.resources.postgresVersion)) throw new Error('运行库版本变化需要先执行产品恢复升级。');
-        const prep = await prepareProductPrerequisites(candidate, config.database);
+        // A Windows runtime-library check is a PowerShell start; it used to sit
+        // in front of every first launch. Start PostgreSQL first — a missing
+        // runtime surfaces there anyway — and raise the installer prompt only
+        // once the start has actually failed.
+        let deferredPrep: Promise<{ status: 'ready' | 'installation-required' }> | undefined;
+        const prep = await traceStage('dependency-check', async () => {
+          // A warm launch reuses the previous answer: the check only depends on
+          // the packaged helper and the OS build, and re-running it costs a
+          // PowerShell start on every launch.
+          if (await prerequisiteReadyRecently(root, candidate)) return { status: 'ready' as const };
+          const verify = async () => {
+            const result = await prepareProductPrerequisites(candidate, config.database);
+            if ((await environment()).profile === 'local') await checkWindowsSessionPrerequisite(candidate);
+            if (result.status === 'ready') await rememberPrerequisite(root, candidate);
+            return { status: result.status };
+          };
+          if (process.platform !== 'win32') return verify();
+          deferredPrep = verify().catch(() => ({ status: 'ready' as const }));
+          return { status: 'ready' as const };
+        });
         if (prep.status === 'installation-required') throw new ProductInstallationRequiredError(prep);
-        if ((await environment()).profile === 'local') await checkWindowsSessionPrerequisite(candidate);
         if (!isDeepStrictEqual(candidate, config.resources)) {
           const { stdout } = await promisify(execFile)(candidate.nodePath, ['--version'], { timeout: 5000, windowsHide: true });
           if (stdout.trim() !== 'v' + candidate.nodeVersion) throw new Error('Bundled Node.js version mismatch.');
@@ -438,16 +475,26 @@ export function openProductRuntime(options: { root: string; resources?: RuntimeR
         }
         let child: ChildProcess | undefined;
         try {
-          const attempt = randomUUID();
-          const running = await startProcess(candidate, requested, owner, attempt, launched => { child = launched; });
+          const launchId = attempt ?? randomUUID();
+          const running = await startProcess(candidate, requested, owner, launchId, launched => { child = launched; });
           if (!['ready', 'degraded'].includes(running.state)) throw new Error(running.reason ?? '桌面运行时未就绪。');
           // Publication follows the authenticated health and frontend checks.
           // Until this point the previous installation is the restart fallback.
           if (!child) throw new Error('上次桌面启动正在收尾，请重试。');
-          await commitDesktopResources(root, await configuration(), candidate, attempt, input.resourceManifest);
+          // The recording is durable before the launch answers: a caller that
+          // stops right after this return must find the same instance.
+          await commitDesktopResources(root, await configuration(), candidate, launchId, input.resourceManifest)
+            .then(() => traceStartup('version-binding-commit', 'ok'), error => {
+              traceStartup('version-binding-commit', 'failed');
+              throw error;
+            });
           return running;
         } catch (error) {
           if (child) await stopOwned(owner);
+          // The deferred Windows check knows why PostgreSQL could not start.
+          if (deferredPrep && (await deferredPrep).status === 'installation-required') {
+            throw new ProductInstallationRequiredError({ status: 'installation-required' });
+          }
           throw error;
         } finally {
           if (child?.connected) child.disconnect();

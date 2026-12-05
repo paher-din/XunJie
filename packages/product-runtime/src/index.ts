@@ -1,4 +1,8 @@
 export { DesktopOwnerConflict, validateDesktopOwner, openProductRuntime } from './runtime.js';
+export { configureProcessIdentity } from './io.js';
+export { configureStartupTrace, startupAttempt, startupDiagnosticsRequested, startupStages, startupTraceFields,
+  traceStage, traceStartup } from './startup-trace.js';
+export type { StartupResult, StartupStage, StartupTraceRecord } from './startup-trace.js';
 export { prepareProductPrerequisites } from './prerequisites.js';
 export { ProductInstallationRequiredError, ProductPrerequisitePreparationError } from './prerequisites.js';
 export type { ProductPrerequisiteResult } from './prerequisites.js';
