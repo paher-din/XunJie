@@ -143,3 +143,84 @@ test('reports unsupported platform for macOS and other non-Windows-x64 hosts', a
     assert.deepEqual(await probeOnDeviceModel(tmpdir()), { status: 'unsupported', platform: expectedPlatform });
   }
 });
+
+test('recovers a committed uninstall before launching the model again', async t => {
+  const { pack, install: root } = await fixture(t);
+  const directory = join(root, 'on-device-model'), id = randomUUID();
+  const identity = { kind: 'personal', name: '测试', environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID() };
+  await mkdir(directory);
+  for (const suffix of ['', '.part', '.unpacking']) {
+    const artifact = join(directory, pack.sha256 + suffix);
+    await mkdir(artifact);
+    await writeFile(join(artifact, 'payload'), 'installed bytes');
+  }
+  await writeFile(join(directory, 'location.json'), JSON.stringify(directory));
+  await writeFile(join(directory, 'install.json'), JSON.stringify({ identity, connectionId: id, pack, port: 0, phase: 'ready', selectionVersion: null }));
+  const models = { providers: { async installationRemoval(owner, providerId) {
+    assert.deepEqual(owner, identity); assert.equal(providerId, id); return 'requested';
+  } } };
+  const installation = await openOnDeviceInstall(root, undefined, models);
+  t.after(() => installation.close());
+  assert.equal((await installation.snapshot(identity)).phase, 'idle');
+  for (const name of [pack.sha256, pack.sha256 + '.part', pack.sha256 + '.unpacking', 'install.json'])
+    await assert.rejects(stat(join(directory, name)), { code: 'ENOENT' });
+  assert.equal(JSON.parse(await readFile(join(directory, 'location.json'), 'utf8')), directory);
+});
+
+test('retries file cleanup on the original custom disk without touching a replacement folder', { skip: process.platform !== 'win32' }, async t => {
+  const { pack, install: root } = await fixture(t);
+  const directory = join(root, 'on-device-model'), parent = join(root, '模型'), id = randomUUID();
+  const identity = { kind: 'personal', name: '测试', environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID() };
+  const scope = [identity.environmentId, identity.spaceId, identity.principalId].join('.');
+  const storage = await createModelStorage(parent, id), owned = ownedModelDirectory(parent, id), moved = join(parent, 'moved');
+  await mkdir(directory);
+  await writeFile(join(directory, 'install.json'), JSON.stringify({ identity, connectionId: id, pack, storage, port: 0, phase: 'paused', selectionVersion: null }));
+  await mkdir(join(owned, pack.sha256));
+  await writeFile(join(owned, pack.sha256, 'weights'), 'existing model');
+  await writeFile(join(parent, '课件.txt'), 'keep');
+  let committed = false;
+  const models = { providers: { installationRemoval: async () => committed ? 'requested' : null } };
+  let installation = await openOnDeviceInstall(root, undefined, models);
+  t.after(() => installation.close());
+  await installation.reconcileRemoval(scope, id);
+  committed = true;
+  await installation.reconcileRemoval('another-scope', id);
+  await installation.reconcileRemoval(scope, randomUUID());
+  assert.equal(await readFile(join(owned, pack.sha256, 'weights'), 'utf8'), 'existing model');
+  await rename(owned, moved);
+  await mkdir(join(owned, pack.sha256), { recursive: true });
+  await writeFile(join(owned, pack.sha256, 'other-model'), 'keep');
+  await assert.rejects(installation.reconcileRemoval(scope, id), { code: 'unavailable' });
+  assert.equal((await installation.snapshot(identity)).phase, 'removing');
+  await installation.close();
+  installation = await openOnDeviceInstall(root, undefined, models);
+  assert.match((await installation.snapshot(identity)).error, /原安装磁盘/);
+  await assert.rejects(installation.command(identity, { action: 'start' }), { code: 'conflict' });
+  assert.equal(await readFile(join(owned, pack.sha256, 'other-model'), 'utf8'), 'keep');
+  await rename(owned, join(parent, 'other'));
+  await rename(moved, owned);
+  assert.equal((await installation.command(identity, { action: 'retry-removal' })).phase, 'idle');
+  await assert.rejects(stat(owned), { code: 'ENOENT' });
+  assert.equal(await readFile(join(parent, '课件.txt'), 'utf8'), 'keep');
+  assert.equal(await readFile(join(parent, 'other', pack.sha256, 'other-model'), 'utf8'), 'keep');
+});
+
+test('previous configuration-only deletion leaves files available for an explicit, identity-bound cleanup', async t => {
+  const { pack, install: root } = await fixture(t);
+  const directory = join(root, 'on-device-model'), id = randomUUID();
+  const identity = { kind: 'personal', name: '测试', environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID() };
+  await mkdir(join(directory, pack.sha256), { recursive: true });
+  const weights = join(directory, pack.sha256, 'weights');
+  await writeFile(weights, 'retained');
+  await writeFile(join(directory, 'install.json'), JSON.stringify({ identity, connectionId: id, pack, port: 0, phase: 'ready', selectionVersion: null }));
+  const installation = await openOnDeviceInstall(root, undefined, { providers: { installationRemoval: async () => 'retained' } });
+  t.after(() => installation.close());
+  const status = await installation.snapshot(identity);
+  assert.equal(status.phase, 'retained'); assert.equal(status.retainedConnectionId, id);
+  await assert.rejects(installation.command(identity, { action: 'retry-removal' }), { code: 'conflict' });
+  await assert.rejects(installation.command(identity, { action: 'remove-retained-files', connectionId: randomUUID() }), { code: 'conflict' });
+  await assert.rejects(installation.command({ ...identity, principalId: randomUUID() }, { action: 'remove-retained-files', connectionId: id }), { code: 'forbidden' });
+  assert.equal(await readFile(weights, 'utf8'), 'retained');
+  assert.equal((await installation.command(identity, { action: 'remove-retained-files', connectionId: id })).phase, 'idle');
+  await assert.rejects(stat(weights), { code: 'ENOENT' });
+});

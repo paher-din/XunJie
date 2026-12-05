@@ -18,7 +18,7 @@ import { agentServiceMigrations } from '@xunjie/agents/transport/session-storage
 import { importLegacyAgentHistory } from '../../../packages/product-runtime/dist/legacy-agent-history.js'
 import { fixedPdf } from '../../server/tests/fixtures/pdf-material.mjs'
 import { courseTaskCard, createWorkFile, openCourseTasks, openWorkFileActions, openWorkspacePopover, renameWorkFile,
-  selectProductSpace, useEmbeddedSchoolFixture } from './support/product-ui'
+  selectProductSpace, useEmbeddedSchoolFixture, useReturningStudent } from './support/product-ui'
 
 const postgresBin = resolvePostgresBin()
 // 整套跳过会让一次没跑的验收看起来像通过；推送闸门用 XUNJIE_E2E_REQUIRE=1 把这种情况变成失败。
@@ -40,11 +40,7 @@ async function within<T>(promise: Promise<T>, label: string, ms = 30_000): Promi
 test.use({ trace: 'off' })
 // 首启引导由设备本地记录决定（apps/web/src/first-run/first-run.ts:18）。这些用例验证的是引导之后的主界面，
 // 而每个测试的浏览器上下文默认没有这条记录，会先落在连接/引导页；统一先记为已完成，让用例从主界面开始。
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
-    localStorage.setItem('xj.first-run.v1', JSON.stringify({ version: 1, status: 'complete', role: 'student', mode: 'local', updatedAt: Date.now() }))
-  })
-})
+test.beforeEach(async ({ page }) => useReturningStudent(page))
 const receiver = controlledActionReceiver('ui-regression-receiver')
 let root = '', endpoint = '', browserVersion = '', headless = true
 let runtime: ReturnType<typeof openProductRuntime>

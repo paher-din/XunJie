@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createContext, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { AccountAvatar } from '@xunjie/ui/foundation'
 import { XunjieLogo } from '@xunjie/ui/brand'
 import { Icon, IconText, type IconName } from '@xunjie/ui/icons'
@@ -9,6 +9,8 @@ import './product-settings.css'
 
 export type ProductSettingsTab = 'account' | 'portrait' | 'agent' | 'models' | 'about'
 type ProductModelSubTab = 'cloud' | 'local'
+/** The personal settings controller renders saved device connections into this pane. */
+export const LocalModelProvidersPanel = createContext<HTMLDivElement | null>(null)
 export type ProductSettingsAccountState = {
   status: 'loading' | 'ready' | 'error'
   message?: string
@@ -28,6 +30,7 @@ export interface ProductSettingsProps {
   accountFeedback?: ReactNode
   modelSettings: ReactNode
   localModelSettings?: ReactNode
+  ocrSettings?: ReactNode
   /** Initial selection only; use "models" when opening from a learning activity. */
   initialTab?: ProductSettingsTab
   /** Tabs that do not apply to this surface, e.g. the student portrait in the teacher space. */
@@ -51,7 +54,7 @@ const modelSubTabs: ReadonlyArray<{ id: ProductModelSubTab; label: string }> = [
 ]
 /** Business operations and identity changes remain owned by the caller. */
 export function ProductSettings({ accountName, schoolName, isLocal = false, readOnly = false, spaceLabel = '学习空间', accountState = { status: 'ready' },
-  schoolControls, accountFeedback, modelSettings, localModelSettings, initialTab = 'account', focusSchool = false, hiddenTabs, onTabChange, onReplayGuide }: ProductSettingsProps) {
+  schoolControls, accountFeedback, modelSettings, localModelSettings, ocrSettings, initialTab = 'account', focusSchool = false, hiddenTabs, onTabChange, onReplayGuide }: ProductSettingsProps) {
   const visibleTabs = tabs.filter(tab => !hiddenTabs?.includes(tab.id))
   const visibleKey = hiddenTabs?.join('|') ?? ''
   const initialVisible = visibleTabs.some(tab => tab.id === initialTab) ? initialTab : 'account'
@@ -59,7 +62,8 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
   const [personalVisited, setPersonalVisited] = useState(initialVisible === 'agent' || initialVisible === 'models')
   const [modelTab, setModelTab] = useState<ProductModelSubTab>('cloud')
   const [localVisited, setLocalVisited] = useState(false)
-  const hasLocalModels = Boolean(localModelSettings)
+  const [localProvidersPanel, setLocalProvidersPanel] = useState<HTMLDivElement | null>(null)
+  const hasLocalModels = Boolean(localModelSettings || ocrSettings)
   const activeModelTab: ProductModelSubTab = hasLocalModels ? modelTab : 'cloud'
   const showModelSubTabs = active === 'models' && hasLocalModels
   const activeTabIndex = Math.max(0, visibleTabs.findIndex(tab => tab.id === active))
@@ -192,7 +196,9 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
                       aria-busy={accountState.busy || undefined} onClick={accountState.onRetry}>
                       {accountState.busy ? '正在重新读取…' : '重新读取账号'}
                     </button>} />
-                  : modelSettings ?? <SettingsStatus tone="neutral" title="个人设置暂不可用" />}
+                  : <LocalModelProvidersPanel.Provider value={localProvidersPanel}>
+                    {modelSettings ?? <SettingsStatus tone="neutral" title="个人设置暂不可用" />}
+                  </LocalModelProvidersPanel.Provider>}
               </SkeletonSwap>
             )}
           </div>
@@ -205,7 +211,9 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
               inert={active !== 'models' || activeModelTab !== 'local'}
               className="product-settings-subpanel product-settings-local-panel"
             >
+              <div ref={setLocalProvidersPanel} />
               {(localVisited || active === 'models' && activeModelTab === 'local') && localModelSettings}
+              {active === 'models' && activeModelTab === 'local' && ocrSettings}
             </div>
           )}
         </section>

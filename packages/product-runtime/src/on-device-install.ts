@@ -1,9 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, rm, rmdir } from 'node:fs/promises';
+import { mkdir, realpath, rm, rmdir } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { join, toNamespacedPath } from 'node:path';
+import { join, relative, toNamespacedPath } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { type OnDeviceInstallState, onDeviceFolderRequestSchema, onDeviceInstallCommandSchema } from '@xunjie/contracts/model-connections';
@@ -15,11 +15,11 @@ import { atomicJson, exists, readJson } from './io.js';
 import { resolveCredential } from './postgres.js';
 import { createOnDeviceInference, type OnDeviceInference } from './on-device-inference.js';
 import { probeOnDeviceModel, recommendedPack } from './on-device-model.js';
-import { discardModelDownload, modelPackSchema, readModelPacks, receivedModelBytes, receiveModelPack, unpackModel } from './on-device-package.js';
+import { discardModelDownload, modelPackSchema, readModelPacks, receivedModelBytes, receiveModelPack, removeInstalledModelFiles, unpackModel } from './on-device-package.js';
 import { createModelStorage, freeModelSpace, inspectModelFolder, modelStorageSchema, ownedModelDirectory, verifyModelStorage } from './on-device-location.js';
 
 const journalSchema = z.object({ pack: modelPackSchema, identity: spaceIdentitySchema, connectionId: z.uuid(),
-  port: z.number().int().min(0).max(65535), phase: z.enum(['downloading','paused','verifying','starting','ready','failed']),
+  port: z.number().int().min(0).max(65535), phase: z.enum(['downloading','paused','verifying','starting','ready','failed','removing','retained']),
   selectionVersion: z.number().int().nonnegative().nullable(), error: z.string().optional(), storage: modelStorageSchema.optional() });
 type Journal = z.infer<typeof journalSchema>;
 type Gateway = Awaited<ReturnType<typeof createModelGateway>>;
@@ -84,7 +84,8 @@ export async function openOnDeviceInstall(root: string, catalogFile: string | un
     const downloadedBytes = !files ? 0 : await exists(join(files, job.pack.sha256)) ? totalBytes
       : await receivedModelBytes(job.pack, files);
     const selected = job.phase === 'ready' ? (await models.selection.read(identity)).selected?.connection.connectionId === job.connectionId : undefined;
-    return { phase: job.phase, downloadedBytes, totalBytes, location, ...(job.error ? { error: job.error } : {}), ...(selected === undefined ? {} : { selected }) };
+    return { phase: job.phase, downloadedBytes, totalBytes, location, ...(job.error ? { error: job.error } : {}),
+      ...(job.phase === 'retained' ? { retainedConnectionId: job.connectionId } : {}), ...(selected === undefined ? {} : { selected }) };
   }
   async function stopChild() {
     service = undefined;
@@ -96,6 +97,40 @@ export async function openOnDeviceInstall(root: string, catalogFile: string | un
       await done;
     }
   }
+  function ownsProvider(scope: string, providerId: string) {
+    if (!state || state.connectionId !== providerId) return false;
+    const { environmentId, spaceId, principalId } = state.identity;
+    return scope === [environmentId, spaceId, principalId].join('.');
+  }
+  async function verifyInstallDirectory() {
+    if (relative(join(await realpath(root), 'on-device-model'), await realpath(directory)) !== '') throw new StorageError('unavailable');
+  }
+  async function uninstall(job: Journal) {
+    // The provider tombstone has already committed. Keep the install journal until every owned payload is gone.
+    job.phase = 'removing';
+    delete job.error;
+    controller?.abort();
+    try {
+      await task;
+      await stopChild();
+      await verifyInstallDirectory();
+      const files = await filesFor(job);
+      await removeInstalledModelFiles(job.pack, files);
+      await rm(file, { force: true });
+      state = undefined;
+      // The journal no longer needs the directory identity for retries. Never remove siblings a user placed there.
+      if (job.storage) await verifyModelStorage(job.storage, job.connectionId).then(path => rmdir(path)).catch(() => {});
+    } catch {
+      job.phase = 'removing';
+      job.error = '请确认原安装磁盘已连接并关闭占用模型文件的程序，然后重试。';
+      throw new StorageError('unavailable');
+    }
+  }
+  const reconcileRemoval = (scope: string, providerId: string) => serial(async () => {
+    const job = state;
+    if (job && ownsProvider(scope, providerId) && await models.providers.installationRemoval(job.identity, providerId) === 'requested')
+      await uninstall(job);
+  });
   async function launch(job: Journal, signal: AbortSignal) {
     const target = toNamespacedPath(join(await filesFor(job), job.pack.sha256)), gpu = job.pack.backend === 'cuda';
     const token = createHmac('sha256', await resolveCredential(root, 'control')).update('xunjie/device-model/v1/' + job.connectionId).digest('base64url');
@@ -121,7 +156,9 @@ export async function openOnDeviceInstall(root: string, catalogFile: string | un
       exited.abort();
       if (child === worker && state === job && job.phase === 'ready' && !closing) {
         service = undefined;
-        void serial(() => phase('failed', '模型服务已停止，请重试启动。')).catch(() => {});
+        void serial(async () => {
+          if (state === job && job.phase === 'ready') await phase('failed', '模型服务已停止，请重试启动。');
+        }).catch(() => {});
       }
     };
     worker.once('error', markExit); worker.once('exit', markExit);
@@ -203,7 +240,20 @@ export async function openOnDeviceInstall(root: string, catalogFile: string | un
     return serial(async () => {
       checkOwner(identity);
       if (closing) throw new StorageError('maintenance');
-      if (command.action === 'location') {
+      if (command.action === 'remove-retained-files') {
+        if (state) {
+          if (state.connectionId !== command.connectionId || state.phase !== 'retained') throw new StorageError('conflict');
+          await verifyInstallDirectory();
+          await phase('removing'); // Persist explicit consent for a former configuration-only deletion.
+          await uninstall(state);
+        }
+      } else if (action === 'retry-removal') {
+        if (state) {
+          if (state.phase !== 'removing') throw new StorageError('conflict');
+          await uninstall(state);
+        }
+      } else if (state?.phase === 'removing' || state?.phase === 'retained') throw new StorageError('conflict');
+      else if (command.action === 'location') {
         if (state) throw new StorageError('conflict');
         const folder = await inspectModelFolder(command.path, false);
         await mkdir(directory, { recursive: true });
@@ -252,10 +302,13 @@ export async function openOnDeviceInstall(root: string, catalogFile: string | un
     });
   }
   if (state) {
-    if (state.phase === 'downloading') await phase('paused');
+    const removal = await models.providers.installationRemoval(state.identity, state.connectionId);
+    if (removal === 'requested' || state.phase === 'removing') await uninstall(state).catch(() => {});
+    else if (removal === 'retained') { state.phase = 'retained'; delete state.error; }
+    else if (state.phase === 'downloading') await phase('paused');
     else if (['ready','starting','verifying'].includes(state.phase)) { await phase('starting'); run(state); }
   }
-  return { probe, browse, snapshot, command, inference: (identity: SpaceIdentity): OnDeviceInference => {
+  return { probe, browse, snapshot, command, ownsProvider, reconcileRemoval, inference: (identity: SpaceIdentity): OnDeviceInference => {
     checkOwner(identity);
     if (!service) throw new StorageError('unavailable');
     return service;

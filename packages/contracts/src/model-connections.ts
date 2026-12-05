@@ -51,16 +51,18 @@ export const onDeviceFoldersSchema = z.object({
   folders: z.array(z.string()), more: z.boolean(), exists: z.boolean(), freeBytes: z.number().int().nonnegative(),
 }).strict();
 export const onDeviceInstallStateSchema = z.object({
-  phase: z.enum(['idle', 'downloading', 'paused', 'verifying', 'starting', 'ready', 'failed']),
+  phase: z.enum(['idle', 'downloading', 'paused', 'verifying', 'starting', 'ready', 'failed', 'removing', 'retained']),
   downloadedBytes: z.number().int().nonnegative(), totalBytes: z.number().int().nonnegative(),
-  error: z.string().optional(), selected: z.boolean().optional(), location: onDeviceLocationSchema.optional(),
+  error: z.string().optional(), selected: z.boolean().optional(), location: onDeviceLocationSchema.optional(), retainedConnectionId: z.uuid().optional(),
 }).strict();
 export type OnDeviceInstallState = z.infer<typeof onDeviceInstallStateSchema>;
 export const onDeviceInstallCommandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('location'), path: modelFolderPath }).strict(),
   z.object({ action: z.literal('start'), path: modelFolderPath.optional() }).strict(),
-  z.object({ action: z.enum(['pause', 'resume', 'cancel', 'select']) }).strict(),
+  z.object({ action: z.literal('remove-retained-files'), connectionId: z.uuid() }).strict(),
+  z.object({ action: z.enum(['pause', 'resume', 'cancel', 'select', 'retry-removal']) }).strict(),
 ]);
+export type OnDeviceInstallCommand = z.infer<typeof onDeviceInstallCommandSchema>;
 export { onDeviceModelPackSchema, onDeviceModelCatalogSchema } from './on-device-model-pack.js';
 const modelBaseUrlSchema = z.url().max(2000).regex(/^(?:https:\/\/[^\/?#@]+|http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?)(?:\/[^?#]*)?$/);
 /** Deterministic input errors only; reachability and provider support require a connection check. */
@@ -122,10 +124,13 @@ export const modelConnectionSchema = modelConfigurationSchema.safeExtend({ versi
 export type ModelConfiguration = z.infer<typeof modelConfigurationSchema>;
 export type ModelConnection = z.infer<typeof modelConnectionSchema>;
 /** The bundled model bridge has a reserved loopback route and two supported model IDs. */
+export function isOnDeviceModelBaseUrl(baseUrl: string) {
+  return /^http:\/\/127\.0\.0\.1:\d+\/v1\/xunjie\/?$/.test(baseUrl);
+}
 export function isOnDeviceChatConnection(connection: ModelConfiguration) {
   return connection.protocol === 'chat-completions' && connection.dialect === 'standard'
     && connection.parameterMode === 'plain' && connection.reasoningEffort === undefined
-    && /^http:\/\/127\.0\.0\.1:\d+\/v1\/xunjie\/?$/.test(connection.baseUrl)
+    && isOnDeviceModelBaseUrl(connection.baseUrl)
     && connection.path === '/chat/completions' && onDeviceModelIdSchema.safeParse(connection.modelId).success;
 }
 export function modelAllowsImages(connection: Pick<ModelConnection, 'imageInput' | 'capabilities'>): boolean {
@@ -135,6 +140,7 @@ export type SaveModelConnection = z.infer<typeof saveModelConnectionSchema>;
 
 export const modelProviderSchema = z.object({ providerId: z.uuid(), version: z.number().int().nonnegative(),
   name: z.string().trim().min(1).max(120), protocol: modelProtocolSchema, baseUrl: modelBaseUrlSchema,
+  installedOnDevice: z.literal(true).optional(),
   presetId: modelPresetIdSchema.optional(), variantId: z.string().min(1).max(80).optional(),
   /** Empty providers retain a real, hidden connection solely for owner credential reads. */
   credentialConnection: z.object({ connectionId: z.uuid(), version: z.number().int().positive() }).strict().optional(),

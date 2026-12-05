@@ -25,6 +25,14 @@ export function requiredModelDisk(pack: ModelPack) { return pack.bytes + pack.un
 
 type TransferFile = { bytes: number; sha256: string; url?: string };
 function partialPath(pack: ModelPack, directory: string) { return join(directory, pack.sha256 + '.part'); }
+function unpackingPath(pack: ModelPack, directory: string) { return join(directory, pack.sha256 + '.unpacking'); }
+
+/** The installation owns these digest-named entries, including an interrupted transfer or extraction. */
+export async function removeInstalledModelFiles(pack: ModelPack, directory: string) {
+  for (const path of [join(directory, pack.sha256), partialPath(pack, directory), unpackingPath(pack, directory)]) {
+    await rm(path, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 });
+  }
+}
 
 export async function receivedModelBytes(pack: ModelPack, directory: string) {
   const partial = partialPath(pack, directory);
@@ -102,7 +110,7 @@ async function verifyFile(path: string, expected: string, signal: AbortSignal) {
 
 export async function unpackModel(pack: ModelPack, directory: string, signal: AbortSignal) {
   const partial = partialPath(pack, directory), destination = join(directory, pack.sha256);
-  const scratch = join(directory, pack.sha256 + '.unpacking');
+  const scratch = unpackingPath(pack, directory);
   await rm(scratch, { recursive: true, force: true });
   await mkdir(scratch);
   try {

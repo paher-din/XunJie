@@ -270,3 +270,37 @@ it('keeps school controls visible but inert in a read-only space', async () => {
   expect(controls.hasAttribute('inert')).toBe(true)
   expect(host.querySelector<HTMLButtonElement>('.product-settings-school-controls button')?.matches(':disabled')).toBe(true)
 })
+
+it('asks before clearing retained model files and offers a retry if their disk was unavailable', async () => {
+  const connectionId = crypto.randomUUID(), commands: unknown[] = []
+  let phase = 'retained'
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url.endsWith('/probe')) return Response.json({ status: 'detected', cpu: 'CPU', graphics: [], memoryBytes: 100, freeMemoryBytes: 50,
+      freeDiskBytes: 100, recommendation: null })
+    if (url.endsWith('/status')) return new Response(null, { status: 503 })
+    if (init.method === 'POST') {
+      const input = JSON.parse(String(init.body))
+      commands.push(input)
+      if (input.action === 'remove-retained-files') { phase = 'removing'; return new Response(null, { status: 503 }) }
+      phase = 'idle'
+    }
+    return Response.json({ phase, totalBytes: 10, downloadedBytes: 10, ...(phase === 'retained' ? { retainedConnectionId: connectionId }
+      : phase === 'removing' ? { error: '请连接原安装磁盘。' } : {}) })
+  })
+  await act(async () => root.render(<LocalModelSettings namespace="cleanup" identity={{ kind: 'personal', name: '示例',
+    environmentId: crypto.randomUUID(), spaceId: crypto.randomUUID(), principalId: crypto.randomUUID() }} />))
+  await act(async () => host.querySelector<HTMLButtonElement>('.st-on-device-primary')!.click())
+  const confirm = (label: string) => act(async () => {
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('历史对话会保留')
+    const button = [...dialog.querySelectorAll('button')].find(item => item.textContent === label)!
+    button.click()
+  })
+  await click('删除模型文件'); await confirm('取消')
+  expect(commands).toEqual([])
+  await click('删除模型文件'); await confirm('删除')
+  expect(host.textContent).toContain('请连接原安装磁盘')
+  await click('重试删除')
+  expect(commands).toEqual([{ action: 'remove-retained-files', connectionId }, { action: 'retry-removal' }])
+  expect(host.textContent).not.toContain('重试删除')
+})
