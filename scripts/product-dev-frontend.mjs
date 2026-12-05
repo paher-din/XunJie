@@ -29,7 +29,12 @@ export async function createProductDevFrontend({ webRoot, checkoutRoot, cacheDir
       cacheDir,
       configFile,
       appType: 'spa',
-      server: { middlewareMode: true, hmr: { server: hmrServer, host: '127.0.0.1', port: hmrServer.address().port } },
+      server: {
+        middlewareMode: true,
+        // Packaging replaces this generated tree. Watching it can terminate the live preview on Windows.
+        watch: { ignored: ['**/dist-runtime/**'] },
+        hmr: { server: hmrServer, host: '127.0.0.1', port: hmrServer.address().port },
+      },
     });
   } catch (error) {
     await closeHmrServer().catch(() => {});
