@@ -809,12 +809,18 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
   const [wideAgentSlot, setWideAgentSlot] = useState<HTMLDivElement | null>(null)
   const [sideAgentSlot, setSideAgentSlot] = useState<HTMLDivElement | null>(null)
   const [agentTask, setAgentTask] = useState<{ key: string; target?: TeacherAgentSeed['target'] }>()
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'task'>('all')
+  const focusExpandedAgent = useRef(false)
   const activeAgentSlot = tab === 'agent' ? wideAgentSlot : tab === 'design' ? sideAgentSlot : null
   useLayoutEffect(() => {
     if (!activeAgentSlot) return
     activeAgentSlot.appendChild(agentHost)
+    if (focusExpandedAgent.current && activeAgentSlot === wideAgentSlot) {
+      focusExpandedAgent.current = false
+      agentHost.querySelector<HTMLElement>('.t-agent-history-trigger')?.focus({ preventScroll: true })
+    }
     return () => { if (agentHost.parentNode === activeAgentSlot) agentHost.remove() }
-  }, [activeAgentSlot, agentHost])
+  }, [activeAgentSlot, agentHost, wideAgentSlot])
   const [courseMenu, setCourseMenu] = useState(false)
   // 同一门课的页签切换保留阅读位置；换课程时 CourseWorkspace 重挂载，新 ref 从底部开始。
   const agentScroll = useRef<ConversationScrollPosition | null>(null)
@@ -988,7 +994,7 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
     {agentSubject && (activeAgentSlot || agentTask) && createPortal(
       <TeacherCourseAgent key={agentTask?.key ?? 'course'} subject={agentSubject} courseId={course.courseId} selection={selection}
         taskKey={agentTask?.key} target={agentTask?.target} tasks={taskReferences} viewActive={!!activeAgentSlot}
-        wide={tab === 'agent'} onOpenHistoryTask={(target, session) => {
+        wide={tab === 'agent'} historyFilter={historyFilter} onHistoryFilterChange={setHistoryFilter} onOpenHistoryTask={(target, session) => {
           if (target) setAgentTask({ key: target.kind === 'draft' ? target.draftId : target.taskId, target })
           else {
             if (session) writeTeacherCourseSession(new AgentSessionsClient({ ...agentSubject, teacherCourseId: course.courseId }).scope, session)
@@ -996,6 +1002,16 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
           }
         }}
         readOnly={!!readOnly} onSettings={onOpenModelSettings} seed={agentSeed}
+        onOpenTask={target => {
+          const id = target.kind === 'draft' ? target.draftId : target.taskId
+          if (designOpenId === id) { setTab('design'); return }
+          requestDesignExit(() => {
+            setDesignOpenId(id)
+            setDesignPrefill(undefined)
+            setDesignAgentOpen(current => ({ sequence: current.sequence + 1, preview: undefined }))
+            setTab('design')
+          })
+        }}
         onDesignSaved={(link, toolCallId) => {
           if (link.courseId !== course.courseId || designSavesSeen.current.has(toolCallId)) return
           designSavesSeen.current.add(toolCallId)
@@ -1046,7 +1062,10 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
           setDesignPrefill(undefined)
           setDesignAgentOpen(current => ({ ...current, preview: undefined }))
         }}
-        assistantSlot={setSideAgentSlot} onExpandAssistant={() => setTab('agent')}
+        assistantSlot={setSideAgentSlot} onExpandAssistant={() => {
+          focusExpandedAgent.current = true
+          setTab('agent')
+        }}
         onSaved={draft => {
           setLibraryRevision(n => n + 1)
           setAgentTask(current => current?.key === designOpenId

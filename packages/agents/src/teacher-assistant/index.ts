@@ -131,14 +131,16 @@ export function createTeacherAssistant(options?: TeacherAssistantOptions): Agent
     async context(input) {
       const origin = input.originInput ?? input.resumedInput;
       const { skillFacts, teacherTarget, candidates } = await prepare(input);
-      const { teacherFields } = teacherCourseChatInputContextSchema.parse(origin?.context ?? {});
+      const { teacherFields, teacherTaskReferences } = teacherCourseChatInputContextSchema.parse(origin?.context ?? {});
       const evidenceRule = options?.canSaveAttachmentEvidence === false
         ? '\n连接学校时，会话附件可用于本轮讨论。需要把附件作为正式提案或冲突的出处时，在对话中提供建议和待核实项，并说明该附件出处无法由学校复核。不要把依赖附件的提案当作已保存。'
         : '';
-      return { system: system + evidenceRule + (teacherFields?.length
+      return { system: system + evidenceRule + (teacherTaskReferences?.length
+        ? '\n本条消息含参考任务。用 read_course_task 传入其固定 ID 和修订或发布版本读取，课程服务负责授权。参考任务只用于对照。填写或保存仍以 teacherTarget 为当前任务，不能仅因一项任务出现在参考列表中就修改它。' : '') + (teacherFields?.length
         ? '\n教师显式附上了未保存字段的快照。把快照当作资料与修改依据，正式修订以工具读取为准。' : '') + (candidates.length
         ? '\n只在当前请求适合时，用 select_teacher_skill 从候选摘要选用 Skill。下一步用 skill_load 读主说明，按需用 skill_read 读资料。' : ''),
       facts: { ...(teacherTarget ? { teacherTarget } : {}), ...(teacherFields?.length ? { teacherFields } : {}),
+        ...(teacherTaskReferences?.length ? { teacherTaskReferences: teacherTaskReferences.map(item => item.target) } : {}),
         ...(skillFacts ? { teacherSkills: skillFacts } : {}),
         ...(candidates.length ? { skillCandidates: candidates } : {}) },
         sources: [], materials: inputMaterials({ ...input, inputs: origin ? [{ ...origin, text: origin.text ?? '' }] : [] }, 'teacher'),

@@ -11,9 +11,13 @@ export interface WorkspacePopoverProps {
   closeOnAction?: boolean
   attention?: boolean
   accessibleLabel?: string
+  triggerContent?: ReactNode
+  triggerClassName?: string
+  align?: 'start' | 'end'
 }
 
-export function WorkspacePopover({ label, icon, children, closeOnAction = false, attention = false, accessibleLabel }: WorkspacePopoverProps) {
+export function WorkspacePopover({ label, icon, children, closeOnAction = false, attention = false, accessibleLabel,
+  triggerContent, triggerClassName, align = 'end' }: WorkspacePopoverProps) {
   const [open, setOpen] = useState(false)
   const [position, setPosition] = useState({ top: 0, left: 0 })
   const trigger = useRef<HTMLButtonElement>(null)
@@ -27,7 +31,7 @@ export function WorkspacePopover({ label, icon, children, closeOnAction = false,
       const anchor = trigger.current.getBoundingClientRect()
       const box = panel.current.getBoundingClientRect()
       setPosition({
-        left: Math.max(12, Math.min(anchor.right - box.width, window.innerWidth - box.width - 12)),
+        left: Math.max(12, Math.min(align === 'start' ? anchor.left : anchor.right - box.width, window.innerWidth - box.width - 12)),
         top: Math.max(12, Math.min(anchor.bottom + 8, window.innerHeight - box.height - 12)),
       })
     }
@@ -41,7 +45,7 @@ export function WorkspacePopover({ label, icon, children, closeOnAction = false,
       window.removeEventListener('resize', place)
       window.removeEventListener('scroll', place, true)
     }
-  }, [open])
+  }, [open, align])
 
   useEffect(() => {
     if (!open) return
@@ -67,9 +71,9 @@ export function WorkspacePopover({ label, icon, children, closeOnAction = false,
   }, [open])
 
   return <>
-    <button type="button" ref={trigger} className={`ws-btn ghost ws-disclosure${attention ? ' needs-attention' : ''}`}
+    <button type="button" ref={trigger} className={`ws-btn ghost ws-disclosure${attention ? ' needs-attention' : ''}${triggerClassName ? ' ' + triggerClassName : ''}`}
       aria-label={accessibleLabel} aria-expanded={open} aria-controls={id} onClick={() => setOpen(value => !value)}>
-      {icon && <Icon name={icon} size={16} />}<span>{label}</span><Icon name="alt-arrow-down" size={12} />
+      {icon && <Icon name={icon} size={16} />}{triggerContent ?? <span>{label}</span>}<Icon name="alt-arrow-down" size={12} />
     </button>
     {open && createPortal(<div id={id} ref={panel} className="ws-control-popover" role="region" aria-label={label} data-ui-popup-scope=""
       style={position} onKeyDown={event => {
@@ -85,7 +89,7 @@ export function WorkspacePopover({ label, icon, children, closeOnAction = false,
           event.preventDefault(); setOpen(false); next.focus()
         }
       }} onClick={event => {
-        if ((event.target as HTMLElement).closest('[data-ui-select-trigger], [data-ui-select-popup]')) return
+        if ((event.target as HTMLElement).closest('[data-ui-select-trigger], [data-ui-select-popup], [data-ws-popover-keep-open]')) return
         if (closeOnAction && (event.target as HTMLElement).closest('button:not(:disabled)')) {
           trigger.current?.focus()
           setOpen(false)

@@ -5501,14 +5501,40 @@ small.t-pulse-counts {
   padding: 20px;
 }
 .t-designer-rail-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 12px;
-  border-bottom: 1px solid var(--line);
+  --ui-tabs-height: 46px;
+  --ui-tab-width: 96px;
+  --ui-tabs-band: var(--sunken);
 }
-.t-designer-rail-tabs [aria-pressed="true"] {
-  background: var(--chip-active);
+.t-designer-rail-tabs .ui-tabs-list { flex: 0 1 auto; min-width: 0; }
+.t-designer-rail-tabs .ui-tabs-list > [data-section-tab] { min-width: 0; flex-shrink: 1; }
+.t-design-expand-slot { width: 32px; height: 32px; flex: none; }
+.t-design-expand {
+  position: relative;
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.t-design-expand:hover { background: var(--chip-bg); color: var(--ink); }
+.t-design-expand:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.t-design-expand:is(:hover, :focus-visible)::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  inset: calc(100% + 6px) 0 auto auto;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--ink);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
 }
 .t-agent-host,
 .t-agent-host > .product-agent {
@@ -5521,22 +5547,63 @@ small.t-pulse-counts {
 .t-agent-course-history {
   display: flex;
   align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 8px;
+  padding: 4px 12px;
 }
+.t-agent-course-history .t-agent-history-trigger {
+  min-width: 0;
+  min-height: 32px;
+  max-width: min(100%, 340px);
+  padding-inline: 8px;
+  gap: 8px;
+  color: var(--ink);
+  font-size: 13px;
+}
+.t-agent-history-title, .t-agent-history-row > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.t-agent-history-scope, .t-agent-history-row > small {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+.t-agent-history-trigger svg, .t-agent-history-row svg { flex: none; }
+.t-agent-history-filter { margin-bottom: 8px; }
+.t-agent-history-list { max-height: min(300px, 45dvh); overflow-y: auto; }
+.t-agent-history-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.t-agent-history-row > span { flex: 1 1 auto; }
+.t-agent-history-row:hover { background: var(--chip-bg); }
+.t-agent-history-row[aria-current='true'] { background: var(--chip-active); }
+.t-agent-history-row.t-agent-history-new { margin-top: 8px; border-top: 1px solid var(--line); }
 .t-design-assistant {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: 8px;
+  grid-template-rows: minmax(0, 1fr);
   padding: 8px;
   height: min(560px, 64dvh);
 }
 .t-design-assistant-chat {
   min-width: 0;
   min-height: 0;
+  --composer-float-gutter: 0px;
+  --composer-float-bottom: 8px;
 }
+.t-design-assistant-chat .product-agent > .product-agent-notices { width: 100%; }
 .t-design-assistant-chat .product-agent-body {
   display: none;
 }

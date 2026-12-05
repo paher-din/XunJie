@@ -8,6 +8,7 @@ import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import type { PersonalProject } from '@xunjie/contracts/student-learning';
 import { createStudentAssistant, type StudentAssistantOptions } from '@xunjie/agents/student-assistant/index';
 import { createTeacherAssistant, teacherRequestsDraftSave } from '@xunjie/agents/teacher-assistant/index';
+import { validateTeachingAnswer } from '@xunjie/agents';
 import type { LearningToolsHost } from '@xunjie/agents/student-assistant/tools/learning-tools';
 import { createWorkspaceAssistant, type WorkspaceToolOptions } from '@xunjie/agents/workspace-assistant/index';
 import type { AgentSessionApplicationHost, AgentSessionDirectory } from './agent-sessions.js';
@@ -254,6 +255,7 @@ export function createProductAgent(options: ProductAgentOptions) {
       return [...await scene.authorizeHistory(input, scoped)];
     },
     async validateAnswer(presentation, answer) {
+      if (presentation.source === '任务设计插件') return validateTeachingAnswer(presentation, answer);
       // Student and workspace scenes validate teaching answers identically; any built scene suffices.
       for (const pending of scenes.values()) { const scene = await pending.catch(() => null); if (scene?.validateAnswer) return scene.validateAnswer(presentation, answer); }
     },

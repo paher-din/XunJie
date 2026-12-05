@@ -115,15 +115,15 @@ const effortLabels = { auto: '默认', none: '关闭', enabled: '开启', minima
 import type { DraftPlugins } from './plugins'
 import { teacherTargetKey, type TeacherDraftTarget } from './session-drafts'
 
-export function ProductPromptInput({ selection, readOnly, onModelSettings, onModelSelected, applyingModel, modelLocked = false, contextUsage, files, skills, plugins, tasks, task, onTask, allowFiles = true, ...input }:
+export function ProductPromptInput({ selection, readOnly, onModelSettings, onModelSelected, applyingModel, modelLocked = false, contextUsage, files, skills, plugins, tasks, selectedTasks, onTask, allowFiles = true, ...input }:
   Pick<PromptInputProps, 'value' | 'onChange' | 'onSend' | 'canSend' | 'autoFocus' | 'submitting' | 'sending' | 'flight' | 'inputRef' | 'textareaProps' | 'sendLabel'
-    | 'busy' | 'onStop' | 'onResume' | 'resumeLabel' | 'actionDisabled' | 'pasteImages'> & {
+    | 'busy' | 'onStop' | 'onResume' | 'resumeLabel' | 'actionDisabled' | 'pasteImages' | 'referenceBar' | 'compactToolbar'> & {
   selection: ModelSelectionController; readOnly: boolean; onModelSettings?: () => void
   onModelSelected?: Parameters<ModelSelectionController['choose']>[1]; applyingModel?: boolean; contextUsage?: { model: { connectionId: string; version: number }; tokens: number; lowerBound: boolean }
   /** A Turn fixes its model; the next Turn adopts any later picker change. */
   modelLocked?: boolean
   files: PromptFiles; skills?: DraftSkillsController; plugins?: DraftPlugins; allowFiles?: boolean
-  tasks?: TeacherDraftTarget[]; task?: TeacherDraftTarget; onTask?(task: TeacherDraftTarget | undefined, text: string): void
+  tasks?: TeacherDraftTarget[]; selectedTasks?: TeacherDraftTarget[]; onTask?(task: TeacherDraftTarget, text: string): void
 }) {
   const picker = useAgentModelPicker(selection)
   const [menu, setMenu] = useState<'add' | 'skills' | 'slash' | null>(null)
@@ -173,6 +173,7 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
       atAnchor.current = null
       onTask(match, text)
       setMenu(null)
+      requestAnimationFrame(() => editor.current?.focus({ preventScroll: true }))
       return
     }
     if (id.startsWith('plugin-')) {
@@ -403,8 +404,6 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
   const skillStatus = skills?.loading ? '正在读取技能…' : skills?.error || (!visibleSkills.length
     ? query ? '没有匹配的技能' : '还没有可用技能，可在设置中导入。' : undefined)
   const contextItems: NonNullable<PromptInputProps['contextItems']> = [
-    ...(task ? [{ id: taskId(task), label: task.title, kind: 'task' as const, icon: 'task-design' as const,
-      remove: () => onTask?.(undefined, input.value) }] : []),
     ...plugins?.selected.map(ref => ({
       id: 'plugin-' + ref.pluginId, label: plugins.options.find(({ manifest }) => manifest.id === ref.pluginId)?.manifest.name ?? ref.pluginId,
       kind: 'plugin' as const, icon: 'emoji-puzzle-piece' as const,
@@ -513,7 +512,7 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
       })) : undefined,
       tasks: menu === 'add' ? tasks?.map(item => ({ id: taskId(item), label: item.title, disabled,
         description: item.kind === 'draft' ? `草稿 · 修订 ${item.revision}` : '已发布 · 固定版本',
-        selected: !!task && taskId(task) === taskId(item) })) : undefined,
+        selected: selectedTasks?.some(task => taskId(task) === taskId(item)) })) : undefined,
       skillStatus, listId: skillListId, activeSkillId: active, onActiveSkill: setActiveSkill, isSlash: menu === 'slash',
       onView: view => {
         command.current = null

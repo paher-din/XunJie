@@ -24,7 +24,7 @@ const bundle = (overrides = {}) => ({ files: [
 const teacher = { kind: 'school', environmentId: 'env', spaceId: 'space', principalId: 'teacher' };
 const reference = { pluginId: manifest.id, version: manifest.version };
 
-test('an opted-out builtin Skill requests one-message consent without changing preferences', async t => {
+test('an opted-out builtin Skill respects once, always, cancel and expiration', async t => {
   const root = await mkdtemp(join(tmpdir(), 'xj-skill-auto-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const store = createAgentPluginStore(root);
@@ -35,11 +35,13 @@ test('an opted-out builtin Skill requests one-message consent without changing p
     const { tools } = await assemble();
     return tools[0].execute({ input: { pluginId: 'teacher-task-design' } }, { assertActive: async () => {}, async ask(question) {
       assert.equal(question.presentation.sourceInputId, input.originInput.inputId);
-      assert.equal(question.presentation.options[0].label, '仅本次使用');
-      return { kind: 'answered', answer: { kind: 'choice', optionId } };
+      assert.deepEqual(question.presentation.options.map(option => option.id), ['allow', 'always', 'decline']);
+      return optionId === 'expired' ? { kind: 'expired' } : { kind: 'answered', answer: { kind: 'choice', optionId } };
     } });
   };
   assert.equal((await approve('decline')).outcome, 'error');
+  assert.match((await approve('expired')).summary, /过期/);
+  assert.equal((await store.skillAutomation(teacher))[builtinTaskDesignSkill], false);
   const result = await approve('allow');
   assert.equal(JSON.parse(result.summary).once, true);
   input.sessionState.history.push({ turnId: input.turnId, kind: 'tool-result', toolName: 'activate_plugin',
@@ -48,6 +50,10 @@ test('an opted-out builtin Skill requests one-message consent without changing p
   assert.equal((await store.skillAutomation(teacher))[builtinTaskDesignSkill], false);
   input.turnId = randomUUID();
   assert.ok(!(await assemble()).tools.some(item => item.definition.name === 'plugin_skill_read'));
+  const always = await approve('always');
+  assert.equal(always.outcome, 'success');
+  assert.equal(JSON.parse(always.summary).once, undefined);
+  assert.equal((await store.skillAutomation(teacher))[builtinTaskDesignSkill], true);
 });
 
 test('automatic discovery discloses metadata first and activates only read capabilities for the accepted message', async t => {

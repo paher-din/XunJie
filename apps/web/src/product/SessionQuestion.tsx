@@ -49,6 +49,8 @@ export function SessionQuestionBox({ question, controller, readOnly, focusRef, c
 function answerOf(question: AgentQuestion, prompt: ReturnType<typeof presentationOf>) {
   if (question.state === 'pending') return '等待你的回应'
   if (question.state === 'skipped') return '已跳过这次提问'
+  if (question.state === 'expired') return '提问已过期，可继续生成并重新选择'
+  if (question.state === 'closed') return '这次提问已关闭'
   if (!prompt.success) return '问题内容暂时无法显示'
   const answer = teachingStudentAnswerSchema.safeParse(question.answer)
   if (!answer.success || answer.data.kind === 'skip') return '已跳过这次提问'
@@ -63,14 +65,14 @@ export function AgentQuestionRecord({ question }: { question: AgentQuestion }) {
   const [open, setOpen] = useState(answered)
   useEffect(() => { if (answered) setOpen(true) }, [answered])
   const status = question.state === 'pending' ? '进行中' : question.state === 'answered' ? '已完成'
-    : question.state === 'skipped' ? '已跳过' : '已结束'
+    : question.state === 'skipped' ? '已跳过' : question.state === 'expired' ? '已过期' : '已结束'
   return <AgentTraceItem title="向你提问" icon="chat-round-dots" status={status}
     tone={question.state === 'pending' ? 'waiting' : question.state === 'answered' ? 'done' : 'neutral'}
     open={open} onOpenChange={setOpen}>
     <div className="agent-question-record">
       <p className="agent-question-record-prompt">{prompt.success ? prompt.data.question : '问题内容暂时无法显示。'}</p>
       <dl className="agent-question-record-answer">
-        <dt>{question.state === 'skipped' ? '这次提问' : '你的选择'}</dt>
+        <dt>{question.state === 'answered' ? '你的选择' : '这次提问'}</dt>
         <dd>{answerOf(question, prompt)}</dd>
       </dl>
     </div>

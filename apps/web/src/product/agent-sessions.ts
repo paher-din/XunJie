@@ -71,6 +71,7 @@ export class AgentSessionsClient {
     const code = failure.success ? failure.data.error : 'unavailable'
     return new AgentSessionRequestError(code, status, ({ incompatible: '对话服务版本不兼容，请更新后继续。', forbidden: this.subject.teacherCourseId ? '当前账号没有这门课程的教师 Agent 访问权限。' : '当前会话的访问资格已失效，请恢复原账号。',
       conflict: '会话或输入已变化，请刷新后再操作。', missing: '原会话或请求暂时无法读取。',
+      ...(this.subject.teacherCourseId ? { invalid: '本条消息的任务、字段或附件引用无效。请核对引用后重试。' } : {}),
       unavailable: this.subject.teacherCourseId ? '教师 Agent 暂时不可用，请检查本机服务或学校登录。' : '对话服务暂时不可用，请稍后重试。' } as Record<string, string>)[code] ?? '操作结果尚未确认，原请求已保留，请重试。')
   }
   async request(route = '', body?: unknown): Promise<unknown> {
@@ -191,8 +192,14 @@ export class AgentSessionsClient {
     return result
   }
   async respond(sessionId: string, questionId: string, expectedVersion: number, answer: Record<string, any>, requestId: string) {
-    const result = agentQuestionReceiptSchema.parse(await this.request(`${sessionId}/waits/${questionId}/responses`,
-      { requestId, questionId, expectedVersion, answer }))
+    const response = await this.request(`${sessionId}/waits/${questionId}/responses`,
+      { requestId, questionId, expectedVersion, answer }).catch(error => {
+      if (error instanceof AgentSessionRequestError && error.code === 'conflict') {
+        throw new AgentSessionRequestError(error.code, error.status, '这次提问已过期或状态已变化。可继续生成并重新选择。')
+      }
+      throw error
+    })
+    const result = agentQuestionReceiptSchema.parse(response)
     if (result.questionId !== questionId) throw fail('corrupt', '回应回执不匹配。'); return result
   }
 }

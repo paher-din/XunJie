@@ -95,6 +95,7 @@ export const agentConversationInputSchema = z.object({
   state: z.enum(['pending', 'adopted', 'removed', 'deferred']), text: z.string(), createdAt: z.iso.datetime(),
   images: modelMessageImagesSchema.optional(),
   attachmentNames: conversationAttachmentNamesSchema.optional(),
+  teacherReferenceLabels: z.array(z.string().max(360)).max(9).optional(),
   pluginRefs: pluginReferencesSchema.optional(),
 }).strict();
 export const agentConversationToolSchema = z.object({

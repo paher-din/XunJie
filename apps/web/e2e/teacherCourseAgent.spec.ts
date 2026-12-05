@@ -108,7 +108,7 @@ test.beforeAll(async () => {
       const ready = next.find(([name, , key]) => tools.includes(name) && !toolInvocations.has(key))
       prefillInProgress = !!ready
       if (ready) { toolInvocations.add(ready[2]); callTool(...ready) }
-      else { send({ role: 'assistant', content: '任务已填写，尚未保存。' }); send({}, 'stop') }
+      else { send({ role: 'assistant', content: toolInvocations.has('prefill-task') ? '任务已填写，尚未保存。' : '任务未改动。' }); send({}, 'stop') }
     } else if (turnText.includes('验收自动插件披露') || discoveryInProgress) {
       discoveryRequests.push({ tools, messages: allText })
       const next: [string, object, string][] = [
@@ -275,6 +275,43 @@ test('内置插件在模型首步仅披露摘要并按需装配只读能力', as
   await expect(page.getByText('本轮没有装配插件技能。', { exact: true })).toBeVisible()
 })
 
+test('教师可仅本次使用、取消或总是允许任务设计 Skill', async ({ page }) => {
+  const headers = { ...teacherHeaders, 'x-xj-agent-contract': '3' }
+  const skillId = 'builtin-task-design'
+  const settings = 'skills/auto-use'
+  await page.goto(device)
+  await page.getByRole('button', { name: '工作台', exact: true }).click()
+  await page.getByRole('button', { name: /数字逻辑/ }).click()
+  await useFixtureTeacherModel(page)
+  try {
+    for (const [option, enabled] of [['仅本次使用', false], ['取消', false], ['总是允许自动使用', true]] as const) {
+      await api(device, settings, { skillId, autoUse: false }, headers)
+      for (const key of ['prefill-activate', 'prefill-skill', 'prefill-task']) toolInvocations.delete(key)
+      prefillAttachmentId = undefined
+      const reply = page.getByText(option === '取消' ? '任务未改动。' : '任务已填写，尚未保存。', { exact: true })
+      const previousReplies = await reply.count()
+      await send(page, '验收自动预填，帮我新建一个先预测再验证的任务')
+      const choice = page.getByRole('radio', { name: option, exact: true })
+      await expect(choice).toBeVisible()
+      await choice.check()
+      const posted = page.waitForResponse(response => /\/waits\/[^/]+\/responses$/.test(response.url()) &&
+        response.request().method() === 'POST')
+      await page.getByRole('button', { name: '提交回应', exact: true }).click()
+      const response = await posted
+      const receipt = await response.json()
+      expect(response.ok(), JSON.stringify(receipt)).toBe(true)
+      const route = new URL(response.url()).pathname.slice('/api/learning/'.length)
+      expect((await api(device, route, response.request().postDataJSON(), headers)).body).toEqual(receipt)
+      await expect(reply).toHaveCount(previousReplies + 1, { timeout: 30_000 })
+      expect(toolInvocations.has('prefill-task')).toBe(option !== '取消')
+      expect((await api(device, settings, undefined, headers)).body[skillId]).toBe(enabled)
+    }
+  } finally {
+    await api(device, settings, { skillId, autoUse: true }, headers)
+    for (const key of ['prefill-activate', 'prefill-skill', 'prefill-task']) toolInvocations.delete(key)
+  }
+})
+
 test('自动预填留在原对话，打开表单后由教师保存正式草稿', async ({ page }) => {
   const command = { courseId: firstCourse, command: { action: 'list' } }
   const before = (await api(device, 'teacher-task-design', command, teacherHeaders)).body
@@ -391,11 +428,55 @@ test('任务设计插件创建和更新正式草稿，并在原窗口确认发�
   const { body: oldPreview } = await api(device, 'teacher-task-design', { courseId: firstCourse,
     command: { action: 'preview', ...taskDesignTarget, scope: 'course', requestId: id() } }, teacherHeaders)
   await page.getByRole('button', { name: '和 Agent 讨论', exact: true }).click()
-  await expect(page.getByText(/当前任务「插件验收/)).toBeVisible()
+  const boundTask = page.getByRole('button', { name: /当前任务 · 插件验收/ })
+  await expect(boundTask).toBeVisible()
   await expect(page.getByRole('tab', { name: '任务设计', exact: true })).toHaveAttribute('aria-selected', 'true')
-  if (evidenceDirectory()) await page.screenshot({ path: evidencePath('teacher-assistant-rail.png') })
+  await page.getByRole('button', { name: '添加到对话 · 学习清单', exact: true }).click()
+  await page.getByRole('button', { name: '查看其余 1 项引用' }).click()
+  await expect(page.getByRole('region', { name: '其他引用' })).toContainText('先预测再验证')
+  await page.keyboard.press('Escape')
+  await page.getByRole('tabpanel', { name: '备课助手' }).getByRole('button', { name: '添加', exact: true }).click()
+  await page.getByRole('menuitemcheckbox', { name: /ALU 设计/ }).click()
+  await expect(page.getByRole('button', { name: '查看其余 2 项引用' })).toBeVisible()
+  if (evidenceDirectory()) await page.getByRole('tabpanel', { name: '备课助手' }).locator('.prompt-input').screenshot({ path: evidencePath('teacher-assistant-composer.png') })
+  await composer(page).fill('初始正文')
+  await composer(page).selectText()
+  await composer(page).pressSequentially('确认收到这份学习清单')
+  await expect(page.getByRole('button', { name: '发送消息', exact: true })).toBeEnabled()
+  const sentFields = page.waitForResponse(response => /\/agent-sessions\/(?:start|[^/]+\/inputs)$/.test(response.url()) &&
+    response.request().method() === 'POST', { timeout: 15_000 })
+  await send(page)
+  const fieldResponse = await sentFields
+  const fieldPayload = fieldResponse.request().postDataJSON()
+  expect((fieldPayload.input ?? fieldPayload).context).toMatchObject({
+    teacherTarget: { kind: 'draft', ...taskDesignTarget },
+    teacherTaskReferences: [{ target: { kind: 'release', taskId, releaseId }, title: 'ALU 设计' }],
+    teacherFields: [{ field: 'checklist', text: expect.stringContaining('先预测再验证') }],
+  })
+  expect(fieldResponse.ok(), await fieldResponse.text()).toBe(true)
+  await expect(page.getByText('确认代号琥珀。', { exact: true })).toBeVisible()
+  await expect(boundTask).toBeVisible()
+  await expect(page.getByRole('group', { name: '本条消息的任务和字段引用' })).toContainText('学习清单')
+  const railTabs = page.getByRole('tablist', { name: '任务侧栏' })
+  const assistantTab = railTabs.getByRole('tab', { name: '备课助手' })
+  await expect(assistantTab).toHaveAttribute('aria-selected', 'true')
+  if (evidenceDirectory()) await page.locator('.t-designer-rail-tabs').screenshot({ path: evidencePath('teacher-assistant-rail.png') })
   await composer(page).fill('同一任务的待发输入')
   await page.getByRole('button', { name: '在工作区展开', exact: true }).click()
+  await expect(composer(page)).toHaveValue('同一任务的待发输入')
+  const historyTrigger = page.getByRole('button', { name: /^课程对话历史/ })
+  await expect(historyTrigger).toBeFocused()
+  await historyTrigger.click()
+  const history = page.getByRole('region', { name: '课程对话历史' })
+  await expect(history.getByRole('button', { name: '全部会话' })).toHaveAttribute('aria-pressed', 'true')
+  await history.getByRole('button', { name: '任务会话', exact: true }).click()
+  await expect(history.getByRole('group', { name: '会话列表' }).getByRole('button')).toHaveCount(1)
+  await expect(history.getByRole('button', { name: /插件验收/ })).toHaveAttribute('aria-current', 'true')
+  if (evidenceDirectory()) await history.screenshot({ path: evidencePath('teacher-agent-history-filter.png') })
+  await page.keyboard.press('Escape')
+  await expect(historyTrigger).toBeFocused()
+  await expect(historyTrigger).toHaveAccessibleName(/仅任务/)
+  if (evidenceDirectory()) await page.locator('.t-agent-course-history').screenshot({ path: evidencePath('teacher-agent-history-closed.png') })
   await expect(composer(page)).toHaveValue('同一任务的待发输入')
   await composer(page).fill('')
   await expect(page.locator('.prompt-inline-token[data-kind="plugin"]')).toHaveCount(0)

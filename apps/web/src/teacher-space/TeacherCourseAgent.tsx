@@ -5,7 +5,9 @@ import type { TeacherDesignPrefill } from '@xunjie/contracts/teacher-agent'
 import { AgentSessionsClient, SessionOutbox, type SessionSubject } from '../product/agent-sessions'
 import type { ModelSelectionController } from '../product/ModelSelection'
 import { ProductAgent, type TeacherAgentSeed, type TeacherDesignLink } from '../product/ProductAgent'
-import { SelectField } from '@xunjie/ui/foundation'
+import { FilterRail } from '@xunjie/ui/foundation'
+import { WorkspacePopover } from '@xunjie/ui/workspace'
+import { Icon } from '@xunjie/ui/icons'
 import { sessionError } from '../product/useAgentSession'
 import type { ConversationScrollPosition } from '../product/conversation-scroll'
 import { clearTeacherCourseSession, readTeacherCourseSession, writeTeacherCourseSession } from './teacher-course-session'
@@ -15,14 +17,17 @@ type Directory = { client: AgentSessionsClient; session?: AgentSession; pending:
 const ready = (item: AgentSession) => item.state === 'ready' && !item.deleted && !item.archived
 const newest = (items: AgentSession[]) => items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.sessionId.localeCompare(a.sessionId))[0]
 
-export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, viewActive, wide, onOpenHistoryTask, selection, readOnly, onSettings, seed, onSeedApplied, scrollMemory, onOpenDesign, onOpenPrefill, onUndoDesign, onDesignSaved }: {
+export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, viewActive, wide, historyFilter, onHistoryFilterChange, onOpenHistoryTask, selection, readOnly, onSettings, seed, onSeedApplied, scrollMemory, onOpenDesign, onOpenTask, onOpenPrefill, onUndoDesign, onDesignSaved }: {
   subject: SessionSubject; courseId: string; selection: ModelSelectionController; readOnly: boolean
   taskKey?: string; target?: TeacherDraftTarget; viewActive?: boolean
   tasks?: TeacherDraftTarget[]
   wide?: boolean; onOpenHistoryTask?(task?: TeacherDraftTarget, session?: AgentSession): void
+  historyFilter: 'all' | 'task'
+  onHistoryFilterChange(value: 'all' | 'task'): void
   onSettings(): void; seed: TeacherAgentSeed | null
   onSeedApplied(): void
   onOpenDesign?(link: TeacherDesignLink): void
+  onOpenTask?(target: TeacherDraftTarget): void
   onOpenPrefill?(result: TeacherDesignPrefill): void
   onUndoDesign?(link: TeacherDesignLink, id: string): Promise<void>
   onDesignSaved?(link: TeacherDesignLink, toolCallId: string): void
@@ -91,32 +96,54 @@ export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, 
     const session = readTeacherCourseSession(itemScope, true)
     return session ? [[session.sessionId, item] as const] : []
   }))
-  const [taskOnly, setTaskOnly] = useState(false)
+  const currentId = directory.session?.sessionId
+  const currentTitle = (currentId ? scopedHistory.get(currentId)?.title : undefined) ?? target?.title
+    ?? directory.session?.title ?? '未命名会话'
+  const taskOnly = historyFilter === 'task'
+  const visibleHistory = taskOnly ? history.filter(item => scopedHistory.has(item.sessionId)) : history
+  const openHistory = (item: AgentSession) => {
+    if (item.sessionId === currentId) return
+    const task = scopedHistory.get(item.sessionId)
+    if (task || taskKey) onOpenHistoryTask?.(task, item)
+    else onSession(item)
+  }
   return <>
     {wide && <div className="t-agent-course-history">
-      <SelectField label="课程对话历史" value={directory.session?.sessionId ?? 'new'}
-        options={[{ value: 'new', label: '新建课程对话' }, ...history
-          .filter(item => !taskOnly || scopedHistory.has(item.sessionId)).map(item => ({
-            value: item.sessionId, label: scopedHistory.get(item.sessionId)?.title ?? item.title ?? '未命名会话',
-          }))]} onChange={id => {
-            if (id === 'new') {
-              if (taskKey) onOpenHistoryTask?.()
-              else startNew(true)
-              return
-            }
-            const task = scopedHistory.get(id)
-            if (task) onOpenHistoryTask?.(task)
-            else if (taskKey) onOpenHistoryTask?.(undefined, history.find(item => item.sessionId === id))
-            else {
-              const match = history.find(item => item.sessionId === id)
-              if (match) onSession(match)
-            }
-          }} />
-      <label><input type="checkbox" checked={taskOnly} onChange={event => setTaskOnly(event.target.checked)} /> 只看任务会话</label>
+      <WorkspacePopover label="课程对话历史" align="start" closeOnAction triggerClassName="t-agent-history-trigger"
+        accessibleLabel={`课程对话历史，当前：${currentTitle}${taskOnly ? '，仅任务' : ''}`}
+        triggerContent={<><span className="t-agent-history-title" title={currentTitle}>{currentTitle}</span>
+          {taskOnly && <span className="t-agent-history-scope">仅任务</span>}</>}>
+        <div className="t-agent-history-filter" data-ws-popover-keep-open="">
+          <FilterRail ariaLabel="会话范围" value={historyFilter} onChange={onHistoryFilterChange}
+            items={[{ id: 'all', label: '全部会话' }, { id: 'task', label: '任务会话' }]} />
+        </div>
+        <div className="t-agent-history-list" role="group" aria-label="会话列表">
+          {visibleHistory.map(item => {
+            const task = scopedHistory.get(item.sessionId)
+            const title = task?.title ?? item.title ?? '未命名会话'
+            return <button key={item.sessionId} type="button" className="t-agent-history-row" title={title}
+              aria-current={item.sessionId === currentId ? 'true' : undefined} onClick={() => openHistory(item)}>
+              <span>{title}</span>{task && <small>任务</small>}
+              {item.sessionId === currentId && <Icon name="check-circle" size={14} />}
+            </button>
+          })}
+          {directory.pending && !visibleHistory.length && <p role="status">正在读取会话…</p>}
+          {directory.error && <div data-ws-popover-keep-open="">
+            <p role="alert">{directory.error}</p>
+            <button type="button" className="t-agent-history-row" onClick={retry}>重试</button>
+          </div>}
+          {!directory.pending && !directory.error && !visibleHistory.length && <div data-ws-popover-keep-open="">
+            <p>{taskOnly ? '暂无任务会话' : '暂无课程会话'}</p>
+            {taskOnly && <button type="button" className="t-agent-history-row" onClick={() => onHistoryFilterChange('all')}>查看全部会话</button>}
+          </div>}
+        </div>
+        <button type="button" className="t-agent-history-row t-agent-history-new"
+          onClick={() => { if (taskKey) onOpenHistoryTask?.(); else startNew(true) }}>新建课程对话</button>
+      </WorkspacePopover>
     </div>}
     <ProductAgent key={client.scope} {...subject} sessionId={directory.session?.sessionId} session={directory.session}
     selection={selection} readOnly={readOnly} viewActive={viewActive} onSession={onSession} onSettings={onSettings}
-    teacher={{ courseId, taskKey, target, tasks, seed, onSeedApplied, onOpenDesign, onOpenPrefill, onUndoDesign, onDesignSaved }} directoryPending={directory.pending} directoryError={directory.error}
+    teacher={{ courseId, taskKey, target, tasks, seed, onSeedApplied, onOpenDesign, onOpenTask, onOpenPrefill, onUndoDesign, onDesignSaved }} directoryPending={directory.pending} directoryError={directory.error}
     onRetryDirectory={retry} onNewConversation={startNew} scrollMemory={scrollMemory} />
   </>
 }

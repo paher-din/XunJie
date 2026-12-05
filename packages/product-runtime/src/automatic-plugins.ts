@@ -127,15 +127,21 @@ export async function prepareAutomaticPlugins(tools: readonly AgentTool[], input
       let once = false;
       if (source === 'builtin' && !await builtinAllowed()) {
         const reply = await context.ask({ presentation: {
-          question: '要为本条请求使用「项目式备课」Skill 吗？', source: '任务设计插件',
-          options: [{ id: 'allow', label: '仅本次使用' }, { id: 'decline', label: '取消' }],
-          allowText: false, skippable: true, sourceInputId: inputId,
+          question: '要为本条请求使用「项目式备课」Skill 吗？允许自动使用后，可在 Agent 个性化中关闭。', source: '任务设计插件',
+          options: [{ id: 'allow', label: '仅本次使用' },
+            { id: 'always', label: '总是允许自动使用' },
+            { id: 'decline', label: '取消' }],
+          allowText: false, skippable: false, sourceInputId: inputId,
         }, deadline: context.deadline ?? null });
-        if (reply.kind !== 'answered' || reply.answer.kind !== 'choice' || reply.answer.optionId !== 'allow')
-          return { kind: 'completed', outcome: 'error', summary: '教师这次未授权使用项目式备课 Skill。' };
+        if (reply.kind !== 'answered' || reply.answer.kind !== 'choice' ||
+          (reply.answer.optionId !== 'allow' && reply.answer.optionId !== 'always'))
+          return { kind: 'completed', outcome: 'error', summary: reply.kind === 'expired'
+            ? '授权请求已过期。可继续原请求并重新选择。' : '教师这次未授权使用项目式备课 Skill。' };
         await context.assertActive();
         await authorize?.();
-        once = true;
+        if (reply.answer.optionId === 'always') {
+          await store.setSkillAutomation(input.identity, { skillId: builtinTaskDesignSkill, autoUse: true });
+        } else once = true;
       }
       const receipt = { inputId, pluginId, version, digest, source, ...(once ? { once: true } : {}) };
       return { kind: 'completed', outcome: 'success', summary: JSON.stringify(receipt), data: {

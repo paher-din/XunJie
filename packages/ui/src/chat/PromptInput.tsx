@@ -34,6 +34,8 @@ export interface PromptInputProps<Effort extends string = string> {
   sendLabel?: string
   additions?: Omit<PromptAdditionsProps, 'onFiles' | 'restoreFocus'>
   contextItems?: readonly PromptContextItem[]
+  referenceBar?: ReactNode
+  compactToolbar?: boolean
   /** 可见输入框里的选区换算成纯文本后的位置；内联技能标记占用可见字符但不属于纯文本。 */
   onSelectionChange?: (start: number, end: number) => void
   attachments: readonly PromptAttachment[]
@@ -63,7 +65,7 @@ export interface PromptInputProps<Effort extends string = string> {
 /** 完整受控输入 UI；不读取模型 store，不上传、读取文件或写入持久状态。 */
 export function PromptInput<Effort extends string = string>({ value, onChange, onSend, canSend, pasteImages = false,
   submitting = false, sending = false, flight = false, busy = false, onStop, onResume, resumeLabel = '继续生成', actionDisabled = false,
-  autoFocus, inputRef, textareaProps, sendLabel = '发送消息', additions, contextItems, onSelectionChange,
+  autoFocus, inputRef, textareaProps, sendLabel = '发送消息', additions, contextItems, referenceBar, compactToolbar, onSelectionChange,
   attachments, showAttachments = true, onAddFiles, onRemoveAttachment,
   accept, attachmentTitle, model, models, onModelChange, onModelSettings, modelDisabled, effort, efforts,
   onEffortChange, effortDisabled, effortTitle, showEffort = true, status, contextIndicator }: PromptInputProps<Effort>) {
@@ -72,6 +74,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   const [modelOpen, setModelOpen] = useState(false)
   const [effortOpen, setEffortOpen] = useState(false)
   const [effortClosing, setEffortClosing] = useState(false)
+  const [showAllAttachments, setShowAllAttachments] = useState(false)
   /** 面板内容在收起动画结束前继续挂载；open 只控制覆盖层的滑出/滑回。 */
   const [panelView, setPanelView] = useState<Exclude<PromptAdditionsProps['view'], null> | null>(null)
   const [panelExpanded, setPanelExpanded] = useState(false)
@@ -351,6 +354,9 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   const activeId = attachments.find(a => a.progress !== undefined)?.id ?? null
   const visible = attachments.filter(a => a.progress === undefined || a.id === activeId || leaving[a.id] !== undefined)
   const inFlowCount = visible.filter(a => leaving[a.id] === undefined).length
+  const attachmentOverflow = compactToolbar && visible.length > 2 ? visible.length - 2 : 0
+  const shownAttachments = attachmentOverflow && !showAllAttachments ? visible.slice(0, 2) : visible
+  useEffect(() => { if (!attachmentOverflow) setShowAllAttachments(false) }, [attachmentOverflow])
   useEffect(() => { if (autoFocus) textareaRef.current?.focus({ preventScroll: true }) }, [autoFocus, textareaRef])
   useEffect(() => {
     if (submitting) { wasSubmitting.current = true; return }
@@ -608,6 +614,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   return (
     <form
       className={dragging ? 'prompt-input dragging' : 'prompt-input'}
+      data-compact-toolbar={compactToolbar || undefined}
       data-sending={sending || undefined}
       data-flight={flight || undefined}
       aria-busy={sending || undefined}
@@ -665,7 +672,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
         style={{ height: inFlowCount > 0 ? attachHeight : 0 }}
       >
         <div className="prompt-attachments-row" ref={attachRowRef}>
-          {visible.map((a) => (
+          {shownAttachments.map((a) => (
             <AttachmentTile
               key={a.id}
               attachment={a}
@@ -673,8 +680,14 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
               onRemove={submitting || leaving[a.id] ? undefined : rect => removeAttachment(a.id, rect)}
             />
           ))}
+          {!!attachmentOverflow && <button type="button" className="prompt-attachment-more" aria-expanded={showAllAttachments}
+            aria-label={showAllAttachments ? '收起其他附件' : `显示另外 ${attachmentOverflow} 个附件`}
+            onClick={() => setShowAllAttachments(value => !value)}>
+            {showAllAttachments ? '收起' : `+${attachmentOverflow}`}
+          </button>}
         </div>
       </div>
+      {referenceBar}
       <div className="prompt-editor" ref={editorRef}>
       {/* 发送/等待回执期间用 readOnly 而不是 disabled：disabled 会让浏览器立刻把焦点
           丢到 body，发送结束后用户还得重新点一次输入框。readOnly 仍可聚焦、可保留选区，

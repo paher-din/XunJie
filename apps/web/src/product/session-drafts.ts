@@ -13,6 +13,7 @@ export function teacherTargetKey(target?: NonNullable<z.input<typeof teacherChat
 export interface SessionDraftValue {
   text: string; editing: boolean; expectedVersion: number; optionId?: string; teacherTarget?: TeacherDraftTarget
   pluginRefs?: PluginReference[]
+  teacherTaskReferences?: TeacherDraftTarget[]
   teacherFields?: z.input<typeof teacherCourseChatInputContextSchema>['teacherFields']
 }
 const equalPluginRefs = (first: PluginReference[] = [], second: PluginReference[] = []) =>
@@ -27,6 +28,7 @@ function afterDelivery(draft: SessionDraftValue, text: string, targetKey: string
   if (clearText) {
     delete value.teacherTarget
     delete value.teacherFields
+    delete value.teacherTaskReferences
     value.text = ''
     value.editing = false
   }

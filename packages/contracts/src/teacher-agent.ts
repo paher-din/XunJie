@@ -17,6 +17,13 @@ export const teacherTargetSchema = z.discriminatedUnion('kind', [
   teacherReleaseTargetSchema,
   teacherDraftReferenceSchema.extend({ kind: z.literal('draft') }),
 ]);
+export const teacherTaskReferenceSchema = z.strictObject({
+  target: teacherTargetSchema,
+  title: z.string().max(240),
+});
+export const teacherFieldNames = {
+  title: '任务标题', summary: '任务内容', requirements: '任务要求', checklist: '学习清单',
+} as const;
 
 export const teacherAttachmentSchema = sessionMessageMaterialSchema;
 export type TeacherAttachment = z.infer<typeof teacherAttachmentSchema>;
@@ -38,6 +45,8 @@ export function teacherSkillSelections(context: Pick<TeacherChatInputContext, 't
 export const teacherCourseChatInputContextSchema = teacherChatInputContextSchema.extend({
   pluginRefs: pluginReferencesSchema.optional(),
   teacherTarget: teacherTargetSchema.optional(),
+  teacherTargetTitle: z.string().max(240).optional(),
+  teacherTaskReferences: z.array(teacherTaskReferenceSchema).max(4).optional(),
   materials: z.array(teacherAttachmentSchema).max(64).optional(),
   attachmentNames: sessionMessageAttachmentNamesSchema.optional(),
   messageImages: modelMessageImagesSchema.optional(),
@@ -46,6 +55,18 @@ export const teacherCourseChatInputContextSchema = teacherChatInputContextSchema
     text: z.string().max(17000),
   })).max(4).optional(),
 });
+
+export function teacherMessageReferenceLabels(context: unknown): string[] {
+  const input = teacherCourseChatInputContextSchema.safeParse(context).data;
+  if (!input) return [];
+  const label = (target: z.infer<typeof teacherTargetSchema>, title?: string) =>
+    `${title?.trim() || '未命名任务'} · ${target.kind === 'draft' ? `修订 ${target.revision}` : '发布版本'}`;
+  return [
+    ...(input.teacherTarget ? [`当前任务 · ${label(input.teacherTarget, input.teacherTargetTitle)}`] : []),
+    ...(input.teacherTaskReferences?.map(item => `参考任务 · ${label(item.target, item.title)}`) ?? []),
+    ...(input.teacherFields?.map(item => `${teacherFieldNames[item.field]} · ${item.text.trim().replace(/\s+/g, ' ').slice(0, 80) || '空白'}`) ?? []),
+  ];
+}
 
 export const teacherCourseFileLimit = 50 * 1024 * 1024;
 export const teacherCourseFileTypes = {

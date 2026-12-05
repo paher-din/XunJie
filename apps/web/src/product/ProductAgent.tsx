@@ -3,7 +3,7 @@ import { sessionConversationEntry } from './conversation-entry'
 import { AgentEmptyState, ChatViewport, SendFlight, captureSendFlightSource, type SendFlightSource, type UserMessageSendState } from '@xunjie/ui/chat'
 import { Button } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
-import { teacherCourseChatInputContextSchema, teacherAttachmentSchema, teacherSkillSelections, teacherDesignPrefillSchema,
+import { teacherCourseChatInputContextSchema, teacherAttachmentSchema, teacherSkillSelections, teacherDesignPrefillSchema, teacherMessageReferenceLabels,
   type TeacherDesignPrefill } from '@xunjie/contracts/teacher-agent'
 import type { AgentSession } from '@xunjie/contracts/agent-sessions'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
@@ -27,6 +27,7 @@ import { useSessionAttachments } from './useSessionAttachments'
 import { clearStoredComposerDraft, migrateComposerDraft, teacherTargetKey, useSessionDraft, type SessionDraftValue, type TeacherDraftTarget } from './session-drafts'
 import { IMAGE_MODEL_HINT } from '../reliable-workspace/agent-images'
 import { ProductPromptInput, ProductComposerDock } from './ProductPromptInput'
+import { TeacherPromptReferences } from './TeacherPromptReferences'
 import { usePluginCatalog, type DraftPlugins } from './plugins'
 import { sessionComposerActions } from './session-composer'
 import { useSessionDraftSkills, sessionSkillResetKey, consumeSessionSkillSelection } from './session-draft-skills'
@@ -49,13 +50,14 @@ export interface CourseCitationLocation {
 }
 
 export type CourseCitationDocument = { name: string; text: string } | { name: string; pdf: Blob; page: number }
-type MessageAttachments = { attachmentNames: string[]; imageReferences: ModelMessageImage[] }
+type MessageAttachments = { attachmentNames: string[]; imageReferences: ModelMessageImage[]; teacherReferenceLabels?: string[] }
 export type AcceptedFirstMessage = { scope: string; sessionId: string; inputId: string; requestId: string; text: string; title: string | null } & MessageAttachments
 
 function messageAttachments({ context, sessionId }: Pick<AgentInput, 'context' | 'sessionId'>): MessageAttachments {
   return {
     attachmentNames: sessionMessageAttachmentNames(context, sessionId),
     imageReferences: modelMessageImagesSchema.safeParse(context.messageImages).data ?? [],
+    teacherReferenceLabels: teacherMessageReferenceLabels(context),
   }
 }
 
@@ -81,6 +83,13 @@ function teacherExcerpt(value: unknown) {
   return value && typeof value === 'object' && 'text' in value && typeof value.text === 'string' ? value.text : ''
 }
 
+function fixedTeacherTarget({ title: _title, ...target }: TeacherDraftTarget) { return target }
+function sameTeacherTask(a?: TeacherDraftTarget, b?: TeacherDraftTarget) {
+  if (!a || !b) return false
+  return a.kind === 'draft' ? b.kind === 'draft' && b.draftId === a.draftId
+    : b.kind === 'release' && b.taskId === a.taskId
+}
+
 export interface TeacherAgentSeed {
   text: string
   target?: TeacherDraftTarget
@@ -104,6 +113,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   onWorkspace?(activityId: string, source?: Record<string, unknown>): void; onWorkspaceCreated?(): void
   onSettings(): void; selection: ModelSelectionController; readOnly: boolean; viewActive?: boolean
   teacher?: { courseId: string; taskKey?: string; target?: TeacherDraftTarget; tasks?: TeacherDraftTarget[]; seed: TeacherAgentSeed | null; onSeedApplied(): void; onOpenDesign?(link: TeacherDesignLink): void
+    onOpenTask?(target: TeacherDraftTarget): void
     onOpenPrefill?(result: TeacherDesignPrefill): void
     onUndoDesign?(link: TeacherDesignLink, id: string): Promise<void>
     onDesignSaved?(link: TeacherDesignLink, toolCallId: string): void }
@@ -153,6 +163,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     choose(refs) { void composer.change({ ...composer.latest(), pluginRefs: refs }).catch(() => {}) },
   }
   const text = composer.value.text
+  const selectedTeacherTarget = teacher?.target ?? composer.value.teacherTarget
   const [working, setBusy] = useState(false), [error, setError] = useState('')
   const [sending, setSending] = useState(false)
   const busy = working || sending
@@ -411,7 +422,8 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
           if (sentContext.success && teacherSkillSelections(sentContext.data).length) skills.choose([])
         }
         const nextDraft = composer.latest()
-        const retained = nextDraft.text || nextDraft.pluginRefs?.length
+        const retained = nextDraft.text || nextDraft.pluginRefs?.length || nextDraft.teacherFields?.length
+          || nextDraft.teacherTaskReferences?.length || nextDraft.teacherTarget
           ? migrateComposerDraft(client.scope, value.session.sessionId, nextDraft).then(async migrated => {
             if (migrated) await clearStoredComposerDraft(client.scope, undefined, nextDraft.text,
               teacherTargetKey(nextDraft.teacherTarget), nextDraft.pluginRefs)
@@ -446,15 +458,16 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     let requestId: string | undefined
     if (selectedSkills.length) skills.consumeVisible?.()
     try {
-      const target = teacher && (composer.value.teacherTarget ?? teacher.target)
-      if (target && !composer.value.teacherTarget) await composer.change({ ...composer.latest(), teacherTarget: target })
+      const target = teacher && selectedTeacherTarget
+      if (target && teacherTargetKey(composer.value.teacherTarget) !== teacherTargetKey(target))
+        await composer.change({ ...composer.latest(), teacherTarget: target })
       const materials = attachments.references
       const attachmentNames = attachments.attachmentNames.slice(0, 64)
       const display = attachmentNames.length ? { attachmentNames } : {}
       const context = teacher ? teacherCourseChatInputContextSchema.parse({
-        ...(target ? { teacherTarget: target.kind === 'draft'
-          ? { kind: target.kind, draftId: target.draftId, revision: target.revision }
-          : { kind: target.kind, taskId: target.taskId, releaseId: target.releaseId } } : {}),
+        ...(target ? { teacherTarget: fixedTeacherTarget(target), teacherTargetTitle: target.title.slice(0, 240) } : {}),
+        ...(composer.value.teacherTaskReferences?.length ? { teacherTaskReferences: composer.value.teacherTaskReferences
+          .map(item => ({ target: fixedTeacherTarget(item), title: item.title.slice(0, 240) })) } : {}),
         ...(selectedSkills.length ? { teacherSkills: selectedSkills } : {}),
         ...(pluginRefs.length ? { pluginRefs } : {}),
         ...(composer.value.teacherFields?.length ? { teacherFields: composer.value.teacherFields } : {}),
@@ -656,7 +669,8 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     ...(firstMessage ? [<ConversationUserMessage key={firstMessage.id} scope={client.scope} text={firstMessage.text}
       sendId={firstMessage.requestId} sendFlight={sendFlight?.requestId === firstMessage.requestId}
       sendState={sendFlight?.requestId === firstMessage.requestId ? 'sending' : undefined}
-      attachmentNames={firstMessage.attachmentNames} imageReferences={firstMessage.imageReferences} busy />] : []),
+      attachmentNames={firstMessage.attachmentNames} imageReferences={firstMessage.imageReferences}
+      teacherReferenceLabels={firstMessage.teacherReferenceLabels} busy />] : []),
     ...[...pendingSends.filter(input => !posted.some(item => item.requestId === input.requestId))
       .map(input => ({ ...input, at: undefined, first: false, inputId: undefined, state: undefined })), ...posted]
       .filter(item => item.sessionId === sessionId && !item.first
@@ -785,7 +799,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       {!hideComposerDraft && experiment && <p role="status">已固定工作区实验「{experiment.label}」。<button type="button" disabled={busy}
         onClick={() => { sessionStorage.removeItem(experimentKey); setExperiment(null) }}>移除引用</button></p>}
       {composer.error && <p role="alert">{composer.error} <button type="button" onClick={() => void composer.protect().catch(() => {})}>重试保留输入</button></p>}
-      {(error || controller.error) && <p role="alert">{error || controller.error}</p>}
+      {(error || controller.error) && (!teacher || !waitingForReceipt) && <p role="alert">{error || controller.error}</p>}
       {attachments.failedFiles.map(item => <Button key={item.id} variant="outline" disabled={busy || !writable}
         onClick={() => void attachments.retryFile(item.id)}>
         重试上传 {item.name}
@@ -793,17 +807,6 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       {!busy && attachments.hasUnreadablePdf &&
         <p role="alert">部分 PDF 无法读取，请移除对应附件并重新选择可打开的文件。</p>}
       {needsImageModel && <p role="status">{IMAGE_MODEL_HINT}</p>}
-      {!hideComposerDraft && teacher && composer.value.teacherTarget && <p role="status">本条消息参考{composer.value.teacherTarget.kind === 'draft' ? '任务草稿' : '发布任务'}「{composer.value.teacherTarget.title}」。
-        <button type="button" className="product-agent-settings-link" disabled={busy || !!pending} onClick={() => void composer.change({ ...composer.latest(), teacherTarget: undefined }).catch(() => {})}>移除任务引用</button></p>}
-      {!hideComposerDraft && teacher?.target && !composer.value.teacherTarget && <p>当前任务「{teacher.target.title}」</p>}
-      {!hideComposerDraft && teacher && composer.value.teacherFields?.map(({ field, text }) => <details key={field}>
-        <summary>{({ title: '任务标题', summary: '任务内容', requirements: '任务要求', checklist: '学习清单' })[field]} · 未保存内容</summary>
-        <p>{text || '空白'}</p>
-        <button type="button" disabled={busy} onClick={() => {
-          const current = composer.latest()
-          void composer.change({ ...current, teacherFields: current.teacherFields?.filter(item => item.field !== field) }).catch(() => {})
-        }}>移除字段</button>
-      </details>)}
       {teacher && selection.selection && !selection.selection.selected && <p role="status">当前教师模型不可用。
         <button type="button" className="product-agent-settings-link" onClick={onSettings}>管理模型</button></p>}
       {!teacher && selection.selection?.options.length === 0 && !selection.selection.selected && !readOnly && !selection.stale && <p>尚未配置模型。<button type="button" className="product-agent-settings-link" onClick={onSettings}>打开设置</button></p>}
@@ -823,8 +826,37 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         sendLabel={!controls.active ? undefined : interaction.mode === 'queue' ? '排队发送' : '补充当前任务'}
         onResume={controls.canResume && !hasDraft && canUseModel ? controls.resume : undefined} actionDisabled={controls.disabled} resumeLabel="继续生成"
         files={files} pasteImages skills={skills} plugins={plugins} allowFiles
-        tasks={teacher?.tasks} task={composer.value.teacherTarget}
-        onTask={teacher ? (teacherTarget, text) => void composer.change({ ...composer.latest(), teacherTarget, text }).catch(() => {}) : undefined}
+        tasks={teacher?.tasks} compactToolbar={!!teacher}
+        selectedTasks={teacher ? [...(selectedTeacherTarget ? [selectedTeacherTarget] : []), ...(composer.value.teacherTaskReferences ?? [])] : undefined}
+        referenceBar={teacher && !hideComposerDraft ? <TeacherPromptReferences
+          current={selectedTeacherTarget} bound={!!teacher.target}
+          references={composer.value.teacherTaskReferences} fields={composer.value.teacherFields}
+          disabled={busy || !writable} focusEditor={() => inputRef.current?.focus({ preventScroll: true })}
+          onOpenTask={teacher.onOpenTask}
+          onRemoveTask={target => {
+            const current = composer.latest()
+            const teacherTarget = !teacher.target && sameTeacherTask(target, current.teacherTarget) ? undefined : current.teacherTarget
+            void composer.change({ ...current, teacherTarget, teacherTaskReferences: current.teacherTaskReferences
+              ?.filter(item => !sameTeacherTask(item, target)) }).catch(() => {})
+          }}
+          onRemoveField={field => {
+            const current = composer.latest()
+            void composer.change({ ...current, teacherFields: current.teacherFields?.filter(item => item.field !== field) }).catch(() => {})
+          }} /> : undefined}
+        onTask={teacher ? (selected, text) => {
+          const current = composer.latest()
+          const target = teacher.target ?? current.teacherTarget
+          if (!target) {
+            void composer.change({ ...current, teacherTarget: selected, text }).catch(() => {})
+            return
+          }
+          const refs = current.teacherTaskReferences ?? []
+          if (sameTeacherTask(target, selected)) {
+            void composer.change({ ...current, text }).catch(() => {})
+          } else if (refs.length < 4 || refs.some(item => sameTeacherTask(item, selected))) {
+            void composer.change({ ...current, text, teacherTaskReferences: [...refs.filter(item => !sameTeacherTask(item, selected)), selected] }).catch(() => {})
+          } else toast.error('一条消息最多添加 4 个参考任务。')
+        } : undefined}
         textareaProps={teacher ? { 'aria-label': '向教师 Agent 提问' } : undefined} selection={selection} modelLocked={controller.active} readOnly={!writable}
         onModelSettings={onSettings} contextUsage={controller.conversation?.contextUsage} />}
     </ProductComposerDock>

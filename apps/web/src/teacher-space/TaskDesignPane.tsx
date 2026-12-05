@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Button, DestructiveButton, FilterRail, SearchField, SelectField, anchorDialogToTrigger } from '@xunjie/ui/foundation'
+import { Button, DestructiveButton, FilterRail, SearchField, SectionTabs, SelectField, anchorDialogToTrigger } from '@xunjie/ui/foundation'
 import { Toggle } from '@xunjie/ui/settings'
 import { answerLevel } from '@xunjie/contracts/course-help'
 import type { TeacherDesignPrefill } from '@xunjie/contracts/teacher-agent'
@@ -854,8 +854,13 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
     Array.isArray(value) ? value.map(item => typeof item === 'string' ? item : 'text' in item && 'itemId' in item
       ? item.text : 'title' in item ? item.title : '').join('\n') : typeof value === 'string' ? value : JSON.stringify(value ?? '')
   const attachField = (field: 'title' | 'summary' | 'requirements' | 'checklist') => !readOnly &&
-    <Button variant="outline" onClick={() => openAssistant('', { field, text: describe(fields[field]) })}
-      aria-label={`附给 Agent · ${labels[field]}`}>附给 Agent</Button>
+    <Button variant="outline" onMouseDown={event => event.preventDefault()} onClick={() => {
+      const editor = document.getElementById(`t-draft-${field}-${designKey}`)
+      const text = (editor instanceof HTMLInputElement || editor instanceof HTMLTextAreaElement)
+        && editor.selectionStart !== null && editor.selectionEnd !== null && editor.selectionEnd > editor.selectionStart
+        ? editor.value.slice(editor.selectionStart, editor.selectionEnd) : describe(fields[field])
+      openAssistant('', { field, text: text.slice(0, 17000) })
+    }} aria-label={`添加到对话 · ${labels[field]}`}>添加到对话</Button>
   const showReview = (field: keyof TeacherDraftFields) => {
     if (!agentPrefill || !reviewFields.includes(field)) return null
     const state = review[field]
@@ -1035,16 +1040,25 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
         </section>
       </fieldset>
       <aside className={`t-designer-rail${rail === 'assistant' ? ' t-designer-rail--assistant' : ''}`} aria-label="任务发布与备课">
-        {!readOnly && assistantSlot && <div className="t-designer-rail-tabs" role="group" aria-label="任务侧栏">
-          <Button variant="outline" aria-pressed={rail === 'publish'} onClick={() => setRail('publish')}>发布准备</Button>
-          <Button variant="outline" aria-pressed={rail === 'assistant'} onClick={() => openAssistant()}>备课助手</Button>
-        </div>}
-        {rail === 'assistant' && <div className="t-design-assistant">
-          <Button variant="outline" onClick={onExpandAssistant}>在工作区展开</Button>
+        {!readOnly && assistantSlot && <SectionTabs className="t-designer-rail-tabs" ariaLabel="任务侧栏" activeId={rail}
+          onActivate={id => { if (id === 'assistant') openAssistant(); else setRail('publish') }}
+          items={[
+            { id: 'publish', label: '发布准备', tabId: `t-rail-publish-${designKey}`, panelId: `t-rail-publish-panel-${designKey}` },
+            { id: 'assistant', label: '备课助手', tabId: `t-rail-assistant-${designKey}`, panelId: `t-rail-assistant-panel-${designKey}` },
+          ]} actions={<div className="t-design-expand-slot">
+            {rail === 'assistant' && onExpandAssistant && <button type="button" className="t-design-expand"
+              aria-label="在工作区展开" data-tooltip="在工作区展开" onClick={onExpandAssistant}>
+              <Icon name="workbench" size={20} />
+            </button>}
+          </div>} />}
+        {rail === 'assistant' && <div className="t-design-assistant" role="tabpanel"
+          id={`t-rail-assistant-panel-${designKey}`} aria-labelledby={`t-rail-assistant-${designKey}`}>
           <div ref={assistantSlot} className="t-design-assistant-chat" />
         </div>}
         {rail === 'publish' && <>
-        <section className={`t-readiness${ready ? ' is-ready' : ''}`} aria-labelledby={`t-readiness-title-${designKey}`}>
+        <section className={`t-readiness${ready ? ' is-ready' : ''}`} id={`t-rail-publish-panel-${designKey}`}
+          role={!readOnly && assistantSlot ? 'tabpanel' : undefined}
+          aria-labelledby={`t-${!readOnly && assistantSlot ? 'rail-publish' : 'readiness-title'}-${designKey}`}>
           <header>
             <div className="t-readiness-heading">
               <span className={`t-readiness-glyph${ready ? ' is-ready' : ''}`} aria-hidden="true">

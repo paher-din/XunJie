@@ -193,6 +193,7 @@ export async function routeAgentSessions(host: SessionHttpPort, identity: SpaceI
     } else if (parts[2] === 'waits' && parts[4] === 'responses') {
       const input = record.parse(body);
       const questionId = z.uuid().parse(input.questionId ?? input.waitId ?? id);
+      if (questionId !== id) throw new StorageError('invalid');
       call = make(identity, sessionId, 'answerQuestion', { response: agentQuestionResponseSchema.parse({ ...input, questionId }) });
     } else if (parts[2] === 'inputs' && parts[4] === 'control') {
       call = make(identity, sessionId, 'inputControl', { inputId: id, control: agentInputControlSchema.parse(body) });
