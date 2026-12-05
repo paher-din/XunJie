@@ -1,5 +1,5 @@
 import { evidenceDirectory } from './evidence'
-import { resolvePostgresBin } from './postgres'
+import { resolvePostgresBin, resolvePostgresVersion } from './postgres'
 import { test, expect, type Page } from '@playwright/test'
 import { randomUUID, createHash } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -21,7 +21,22 @@ import { courseTaskCard, createWorkFile, openCourseTasks, openWorkFileActions, o
   selectProductSpace, useEmbeddedSchoolFixture } from './support/product-ui'
 
 const postgresBin = resolvePostgresBin()
+// 整套跳过会让一次没跑的验收看起来像通过；推送闸门用 XUNJIE_E2E_REQUIRE=1 把这种情况变成失败。
+if (!postgresBin) {
+  const message = '没有找到原生 PostgreSQL，产品验收无法在真实运行时上执行。设置 XUNJIE_PRODUCT_POSTGRES_BIN 或安装桌面端环境。'
+  if (process.env.XUNJIE_E2E_REQUIRE === '1') throw new Error(message)
+  console.warn(`[productUi] ${message} 本次全部跳过，不算通过。`)
+}
 test.skip(!postgresBin, 'Requires the native PostgreSQL distribution')
+/** 手动闸门没有超时：等不到就挂到整条用例超时，栈里看不出卡在哪一步。 */
+async function within<T>(promise: Promise<T>, label: string, ms = 30_000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([promise, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} 在 ${ms}ms 内没有发生`)), ms)
+    })])
+  } finally { if (timer) clearTimeout(timer) }
+}
 test.use({ trace: 'off' })
 // 首启引导由设备本地记录决定（apps/web/src/first-run/first-run.ts:18）。这些用例验证的是引导之后的主界面，
 // 而每个测试的浏览器上下文默认没有这条记录，会先落在连接/引导页；统一先记为已完成，让用例从主界面开始。
@@ -42,7 +57,7 @@ test.beforeAll(async ({ browser }, info) => {
   if (output) await mkdir(output, { recursive: true })
   root = await mkdtemp(join(tmpdir(), 'xj-ui159-tests-'))
   runtime = openProductRuntime({ root, resources: { nodePath: process.execPath, nodeVersion: '24.21.0', postgresBin,
-    postgresVersion: '18.6', webRoot: process.env.XUNJIE_PRODUCT_WEB_ROOT ?? fileURLToPath(new URL('../dist-runtime', import.meta.url)),
+    postgresVersion: postgresBin ? resolvePostgresVersion(postgresBin) : '', webRoot: process.env.XUNJIE_PRODUCT_WEB_ROOT ?? fileURLToPath(new URL('../dist-runtime', import.meta.url)),
     windowsPrerequisitePath: fileURLToPath(new URL('../../../scripts/windows-prereq-prepare.ps1', import.meta.url)) } })
   await runtime.install({ profile: 'local' })
   host = await createProductRuntimeHost({ root, createApplication: context => createProductLearningApplication(context, { receivers: [receiver] }) })
@@ -1886,10 +1901,10 @@ test('a late browser-history activity read cannot reopen the activity after forw
     finally { delivered() }
   })
   try {
-    await page.goBack(); await started
+    await page.goBack(); await within(started, '被拦截的读取开始')
     await page.goForward()
     await expect(page.locator('.product-home')).toBeVisible()
-    releaseRead(); await finished
+    releaseRead(); await within(finished, '被拦截的读取返回')
     await page.unroute('**/api/learning/activities/' + id)
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     await expect(page.locator('#activity-title')).toHaveCount(0)
@@ -1921,8 +1936,8 @@ test('course browser history retires both visible and in-flight release details 
     const response = await route.fetch(); reading(); await held; await route.fulfill({ response }); delivered()
   })
   try {
-    await courseTaskCard(page, courses[0].title).click(); await started
-    await page.goBack(); releaseRead(); await finished
+    await courseTaskCard(page, courses[0].title).click(); await within(started, '被拦截的读取开始')
+    await page.goBack(); releaseRead(); await within(finished, '被拦截的读取返回')
     await page.unroute('**/api/learning/releases/' + courses[0].releaseId)
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -1946,10 +1961,10 @@ test('an initial activity reopen cannot undo browser back to the list while its 
     finally { delivered() }
   })
   try {
-    await page.reload(); await started
+    await page.reload(); await within(started, '被拦截的读取开始')
     await page.goBack()
     await expect(page.locator('.product-home')).toBeVisible()
-    releaseRead(); await finished
+    releaseRead(); await within(finished, '被拦截的读取返回')
     await page.unroute('**/api/learning/activities/' + id)
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     await expect(page.locator('#activity-title')).toHaveCount(0)
@@ -2084,16 +2099,16 @@ test('a late older course result cannot clear the newer unknown request', async 
     await page.goto(endpoint + '/?space=school')
     await openCourseTasks(page, '课程历史 A')
     await courseTaskCard(page, courses[0].title).click()
-    await page.getByRole('dialog').getByRole('button', { name: '开始任务', exact: true }).click(); await sentA
+    await page.getByRole('dialog').getByRole('button', { name: '开始任务', exact: true }).click(); await within(sentA, '第一个开始请求发出')
     await expect(page.getByRole('dialog').getByRole('button', { name: /进入中|正在进入学习工作区/ })).toBeDisabled()
     await expect(page.getByRole('button', { name: '核对并继续原请求', exact: true })).toHaveCount(0)
     await page.goBack()
     await openCourseTasks(page, '课程历史 B')
     await page.getByRole('button', { name: '放弃这次请求', exact: true }).click()
     await courseTaskCard(page, courses[1].title).click()
-    await page.getByRole('dialog').getByRole('button', { name: '开始任务', exact: true }).click(); await sentB
-    releaseA(); await finishedA
-    releaseB(); await finishedB
+    await page.getByRole('dialog').getByRole('button', { name: '开始任务', exact: true }).click(); await within(sentB, '第二个开始请求发出')
+    releaseA(); await within(finishedA, '第一个开始请求返回')
+    releaseB(); await within(finishedB, '第二个开始请求返回')
     await expect(page.getByRole('dialog').getByRole('alert')).toContainText(/暂时无法连接/)
     await expect(page.getByRole('dialog').getByRole('button', { name: '开始任务', exact: true })).toHaveCount(0)
     const queried: string[] = []

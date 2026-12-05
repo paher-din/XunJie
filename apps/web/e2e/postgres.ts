@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -20,4 +21,12 @@ export function resolvePostgresBin(): string | undefined {
     }
   }
   return candidates.find(candidate => existsSync(join(candidate, pgCtl)))
+}
+
+/** 运行时按主次版本校验自带的 PostgreSQL；写死版本会让升级发行版后的本机与 CI 无故整套失败。 */
+export function resolvePostgresVersion(bin: string): string {
+  const version = execFileSync(join(bin, process.platform === 'win32' ? 'postgres.exe' : 'postgres'), ['--version'], { encoding: 'utf8' })
+  const matched = /\(PostgreSQL\) (\d+\.\d+)/.exec(version)?.[1]
+  if (!matched) throw new Error(`读不出 PostgreSQL 版本：${bin}`)
+  return matched
 }
