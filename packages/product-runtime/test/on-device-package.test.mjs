@@ -7,7 +7,7 @@ import test from 'node:test';
 import { discardModelDownload, readModelPacks, receivedModelBytes, receiveModelPack, unpackModel } from '../dist/on-device-package.js';
 import { openOnDeviceInstall } from '../dist/on-device-install.js';
 import { createModelStorage, inspectModelFolder, ownedModelDirectory, verifyModelStorage } from '../dist/on-device-location.js';
-import { probeOnDeviceModel, unsupportedOnDevicePlatform } from '../dist/on-device-model.js';
+import { probeOnDeviceModel, modelDownloadBytes, unsupportedOnDevicePlatform } from '../dist/on-device-model.js';
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'xj-model-media-'));
@@ -40,32 +40,57 @@ test('discards a damaged package before extracting executable files', async t =>
   await assert.rejects(stat(join(install, pack.sha256)), { code: 'ENOENT' });
 });
 
-test('resumes the selected online weight across an HTTPS redirect and keeps the bundled runtime', async t => {
-  const { pack, catalog, install, media, payload, signal } = await fixture(t);
-  await writeFile(media, payload);
+test('resumes an online-hosted runtime and weight across HTTPS redirects without local media', async t => {
+  const { pack, catalog, install, payload, signal } = await fixture(t);
   const weight = Buffer.from('pinned model weights');
-  const sha256 = createHash('sha256').update(weight).digest('hex');
-  const recipe = { ...pack, sha256: '3'.repeat(64), bytes: payload.length + weight.length, parts: [
-    { kind: 'runtime', sha256: pack.sha256, bytes: payload.length },
-    { kind: 'weight', name: 'language-Q4_K_M.gguf', url: 'https://models.example/revision/weight', sha256, bytes: weight.length },
+  const weightSha = createHash('sha256').update(weight).digest('hex');
+  const recipe = { ...pack, sha256: '5'.repeat(64), bytes: payload.length + weight.length, parts: [
+    { kind: 'runtime', url: 'https://models.example/revision/runtime.zip', sha256: pack.sha256, bytes: payload.length },
+    { kind: 'weight', name: 'language-Q4_K_M.gguf', url: 'https://models.example/revision/weight', sha256: weightSha, bytes: weight.length },
   ] };
   const partial = join(install, recipe.sha256 + '.part');
   await mkdir(partial);
-  await writeFile(join(partial, sha256), weight.subarray(0, 3));
+  await writeFile(join(partial, pack.sha256), payload.subarray(0, 5));
   const requested = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
-    requested.push(String(url));
-    assert.equal(options.headers.Range, 'bytes=3-');
-    if (requested.length === 1) return new Response(null, { status: 302, headers: { location: 'https://cdn.example/weights' } });
-    return new Response(weight.subarray(3), { status: 206, headers: { 'content-range': `bytes 3-${weight.length - 1}/${weight.length}` } });
+    requested.push([String(url), options.headers.Range ?? null]);
+    if (String(url) === recipe.parts[0].url) {
+      return new Response(null, { status: 302, headers: { location: 'https://cdn.example/runtime.zip' } });
+    }
+    if (String(url) === 'https://cdn.example/runtime.zip') {
+      assert.equal(options.headers.Range, 'bytes=5-');
+      return new Response(payload.subarray(5), { status: 206, headers: { 'content-range': `bytes 5-${payload.length - 1}/${payload.length}` } });
+    }
+    if (String(url) === recipe.parts[1].url) {
+      return new Response(null, { status: 302, headers: { location: 'https://cdn.example/weights' } });
+    }
+    assert.equal(String(url), 'https://cdn.example/weights');
+    return new Response(weight, { status: 200 });
   });
   await receiveModelPack(recipe, catalog, install, signal);
   assert.equal(await receivedModelBytes(recipe, install), recipe.bytes);
-  assert.deepEqual(await readFile(join(partial, sha256)), weight);
   assert.deepEqual(await readFile(join(partial, pack.sha256)), payload);
-  assert.deepEqual(requested, [recipe.parts[1].url, 'https://cdn.example/weights']);
+  assert.deepEqual(await readFile(join(partial, weightSha)), weight);
+  assert.deepEqual(requested, [
+    [recipe.parts[0].url, 'bytes=5-'],
+    ['https://cdn.example/runtime.zip', 'bytes=5-'],
+    [recipe.parts[1].url, null],
+    ['https://cdn.example/weights', null],
+  ]);
   await discardModelDownload(recipe, install);
   assert.equal(await receivedModelBytes(recipe, install), 0);
+});
+
+test('calculates modelDownloadBytes based on whether runtime is hosted online', () => {
+  const runtime = { kind: 'runtime', sha256: 'a'.repeat(64), bytes: 100 };
+  const weight = { kind: 'weight', name: 'language-Q4_K_M.gguf', url: 'https://models.example/w', sha256: 'b'.repeat(64), bytes: 250 };
+  const pytorch = { kind: 'pytorch', url: 'https://models.example/torch.whl', sha256: 'c'.repeat(64), bytes: 400 };
+  assert.equal(modelDownloadBytes({ backend: 'gguf', sha256: 'd'.repeat(64), bytes: 350, unpackedBytes: 500, parts: [runtime, weight] }), 250);
+  assert.equal(modelDownloadBytes({
+    backend: 'cuda', sha256: 'e'.repeat(64), bytes: 750, unpackedBytes: 900,
+    parts: [{ ...runtime, url: 'https://models.example/runtime.zip' }, weight, pytorch],
+  }), 750);
+  assert.equal(modelDownloadBytes({ backend: 'gguf', sha256: 'f'.repeat(64), bytes: 123, unpackedBytes: 456 }), 123);
 });
 
 test('retains a partial when the media is missing or an HTTPS range is invalid', async t => {

@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { modelCatalogPath, modelMediaFiles, packageProduct, readReleaseModelCatalog, sha256 } from './package-product.mjs';
+import { modelCatalogPath, packageProduct, readReleaseModelCatalog, sha256 } from './package-product.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const targets = ['darwin-arm64', 'win32-x64'];
@@ -161,12 +161,10 @@ export async function validateDesktopProduct(product, platform) {
   if (platform === 'win32-x64') {
     if (resources.localModelCatalog !== modelCatalogPath || !manifest.entryHashes[modelCatalogPath]?.sha256)
       throw new Error('Missing Windows desktop model catalog or its release hash.');
-    const catalog = await readReleaseModelCatalog(join(product, modelCatalogPath), true);
-    for (const pack of catalog.profiles.flatMap(profile => modelMediaFiles(profile, true))) {
-      const name = `resources/local-models/${pack.sha256}.zip`;
-      if (manifest.entryHashes[name]?.sha256 !== pack.sha256 || (await lstat(join(product, name))).size !== pack.bytes)
-        throw new Error('Missing or unverified model runtime: ' + name);
-    }
+    await readReleaseModelCatalog(join(product, modelCatalogPath), true);
+    // The release model bytes stay online. Any runtime archive in the payload would grow the installer by hundreds of MB.
+    const bundled = Object.keys(manifest.entryHashes ?? {}).filter(name => /^resources\/local-models\/[a-f0-9]{64}\.zip$/.test(name));
+    if (bundled.length) throw new Error('Windows desktop installer must not bundle model runtime archives: ' + bundled.join(', '));
   }
   for (const path of [resources.nodePath, resources.postgresBin]) {
     if (typeof path !== 'string' || !await exists(join(product, path))) throw new Error('Desktop payload is missing its native runtime.');

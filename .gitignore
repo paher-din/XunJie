@@ -30,8 +30,7 @@ __pycache__/
 /.cache/xunjie-build/
 
 # Generated Windows model archives and local release inputs
-/.local-models/distribution/
-/.local-models/distribution-build/
+/.local-models/
 
 # Local Impeccable critique snapshots
 /.impeccable/critique/*
