@@ -50,7 +50,7 @@ const tabs: ReadonlyArray<{ id: ProductSettingsTab; label: string; icon: IconNam
 ]
 const modelSubTabs: ReadonlyArray<{ id: ProductModelSubTab; label: string }> = [
   { id: 'cloud', label: '云端模型' },
-  { id: 'local', label: '本机模型' },
+  { id: 'local', label: '本地模型' },
 ]
 /** Business operations and identity changes remain owned by the caller. */
 export function ProductSettings({ accountName, schoolName, isLocal = false, readOnly = false, spaceLabel = '学习空间', accountState = { status: 'ready' },

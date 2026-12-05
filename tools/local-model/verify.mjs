@@ -102,7 +102,7 @@ function launchModel() {
 }
 
 function createActivity(id) {
-  return api('activities', { requestId: randomUUID(), goal: `本机模型验收 ${id}`, question: '', references: [] });
+  return api('activities', { requestId: randomUUID(), goal: `本地模型验收 ${id}`, question: '', references: [] });
 }
 
 async function prepareQuestion(id, text, activity) {

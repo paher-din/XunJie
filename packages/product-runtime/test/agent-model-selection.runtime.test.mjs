@@ -60,7 +60,7 @@ test('installed school settings share the Root pointer and independent Agent dis
     const memberHeaders = { cookie: login.cookie, 'x-xj-space': 'school' };
     const schoolApi = async (route, body, headers = memberHeaders) => (await request(schoolState.endpoint, route, body, headers)).value;
     const deviceApi = async (route, body, headers = {}) => (await request(deviceState.endpoint, route, body, headers)).value;
-    const activity = await schoolApi('activities', { requestId: randomUUID(), goal: '学校作品与本机模型', question: '', references: [] });
+    const activity = await schoolApi('activities', { requestId: randomUUID(), goal: '学校作品与本地模型', question: '', references: [] });
     assert.equal(activity.target.serviceId, dataService.serviceId);
     const acceptGrant = await agent.authorize({ sourceEnvironmentId: dataService.environmentId, sourceServiceId: dataService.serviceId,
       sourceInstallationId: schoolState.environment.installationId, capabilities: ['agent.sessions.v3'] }, agentService.serviceId);

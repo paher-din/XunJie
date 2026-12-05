@@ -121,8 +121,8 @@ export function OnDeviceModelSettings({
             )}
             {state.status === 'unsupported' && (
               <>
-                <h3>暂不支持本机模型</h3>
-                <p>{state.message ?? '当前设备暂不支持配置本机模型，目前仅支持 Windows x64 电脑。请切换至「云端模型」管理云端连接。'}</p>
+                <h3>暂不支持本地模型</h3>
+                <p>{state.message ?? '当前设备暂不支持配置本地模型，目前仅支持 Windows x64 电脑。请切换至「云端模型」管理云端连接。'}</p>
               </>
             )}
             {state.status === 'detected' && (state.activeModel ? (
@@ -159,7 +159,7 @@ export function OnDeviceModelSettings({
                 aria-expanded={false}
                 onClick={configure}
               >
-                配置本机模型
+                配置本地模型
               </Button>
             )}
             {(state.status === 'error' || state.status === 'detected') && (
@@ -265,7 +265,7 @@ export function OnDeviceModelSettings({
                     </div>
                     <div
                       role="progressbar"
-                      aria-label="本机模型下载进度"
+                      aria-label="本地模型下载进度"
                       aria-valuemin={0}
                       aria-valuemax={100}
                       aria-valuenow={currentInstall.status === 'verifying' ? undefined : Math.round(currentInstall.percent)}
@@ -352,5 +352,5 @@ export function OnDeviceModelSettings({
     </div>
   )
 
-  return showHeading ? <Section title="本机模型">{card}</Section> : <div className="st-section">{card}</div>
+  return showHeading ? <Section title="本地模型">{card}</Section> : <div className="st-section">{card}</div>
 }

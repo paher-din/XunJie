@@ -66,16 +66,16 @@ try {
   const forbidden = await fetch(host.endpoint + '/api/learning/models/on-device/install', { method: 'POST',
     headers: { ...headers, 'x-xj-expected-subject': '', 'content-type': 'application/json' }, body: JSON.stringify({ action: 'start' }) });
   assert.equal(forbidden.status, 403);
-  const activity = await api('activities', { requestId: randomUUID(), goal: '首次安装本机模型', question: '', references: [] });
+  const activity = await api('activities', { requestId: randomUUID(), goal: '首次安装本地模型', question: '', references: [] });
   browser = await chromium.launch({ channel: 'chrome', headless: true });
   proof.chrome = browser.version();
   page = await browser.newPage();
   page.setDefaultTimeout(30_000);
   async function settings() {
     await page.goto(host.endpoint + '/?settings=models&space=personal');
-    await page.getByRole('tab', { name: '本机模型', exact: true }).click();
-    await page.getByRole('tabpanel', { name: '本机模型' }).locator('.st-on-device').waitFor();
-    const configure = page.getByRole('button', { name: '配置本机模型', exact: true });
+    await page.getByRole('tab', { name: '本地模型', exact: true }).click();
+    await page.getByRole('tabpanel', { name: '本地模型' }).locator('.st-on-device').waitFor();
+    const configure = page.getByRole('button', { name: '配置本地模型', exact: true });
     if (await configure.isVisible()) await configure.click();
   }
   const button = name => page.getByRole('button', { name, exact: true });
@@ -150,7 +150,7 @@ try {
     proof.weightsAndRuntimeInChosenFolder = true;
   }
   await page.getByText('正在运行', { exact: true }).waitFor();
-  if (values.screenshot) await page.getByRole('tabpanel', { name: '本机模型' }).screenshot({ path: resolve(values.screenshot) });
+  if (values.screenshot) await page.getByRole('tabpanel', { name: '本地模型' }).screenshot({ path: resolve(values.screenshot) });
   proof.model = await api('models/on-device/status');
   const pointer = (await api('models/selection')).selected;
   assert.equal(pointer?.connection.modelId, 'wepocketmodel-4b');
@@ -192,7 +192,7 @@ try {
   console.log('First-run conversation verified');
 } catch (error) {
   proof.error = error.message; console.error(error.message);
-  if (page) console.error(await page.getByRole('tabpanel', { name: '本机模型' }).innerText({ timeout: 1000 }).catch(() => ''));
+  if (page) console.error(await page.getByRole('tabpanel', { name: '本地模型' }).innerText({ timeout: 1000 }).catch(() => ''));
   process.exitCode = 1;
 }
 finally {
