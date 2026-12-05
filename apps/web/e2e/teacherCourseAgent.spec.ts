@@ -102,6 +102,7 @@ test.beforeAll(async () => {
         ['plugin_skill_read', { pluginId: 'teacher-task-design', skill: 'project-lesson-design' }, 'prefill-skill'],
         ['prefill_task_design', { mode: 'create', changes: {
           title: '验收任务：先预测再验证', summary: '观察四位加法的进位。', requirements: '交预测与观察记录。',
+          checklist: [{ text: '先预测进位' }, { text: '核对波形' }],
           ...(prefillAttachmentId ? { addAttachmentIds: [prefillAttachmentId] } : {}),
         } }, 'prefill-task'],
       ]
@@ -379,15 +380,50 @@ test('自动预填留在原对话，打开表单后由教师保存正式草稿',
   expect((await api(device, 'teacher-task-design', command, teacherHeaders)).body).toEqual(before)
   await open.click()
   await expect(page.getByRole('region', { name: '任务标题的 Agent 建议' })).toContainText('验收任务：先预测再验证')
-  await expect(page.getByRole('list', { name: '待保存的会话附件' })).toContainText('课堂讲义.pptx')
+  await expect(page.getByRole('region', { name: '学习材料的 Agent 建议' })).toContainText('课堂讲义.pptx')
+  await page.getByRole('button', { name: '下一处改动' }).click()
+  const titleChange = page.getByRole('group', { name: '任务标题第 1 处改动' })
+  await expect(titleChange.getByRole('button', { name: '保留', exact: true })).toBeFocused()
   if (evidenceDirectory()) await page.screenshot({ path: evidencePath('teacher-prefill-form.png') })
-  await page.getByRole('button', { name: '全部接受', exact: true }).click()
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.evaluate(() => { document.documentElement.style.zoom = '1.25' })
+  await expect(titleChange).toBeVisible()
+  if (evidenceDirectory()) await page.screenshot({ path: evidencePath('teacher-prefill-dark-125.png') })
+  await page.evaluate(() => { document.documentElement.style.zoom = '' })
+  await page.emulateMedia({ colorScheme: 'light' })
+  await titleChange.getByRole('button', { name: '保留', exact: true }).click()
+  const designPath = /\/api\/learning\/teacher-task-design$/
+  let firstSaveRequest: string | undefined
+  await page.route(designPath, async route => {
+    const request = route.request().postDataJSON()?.command
+    if (request?.action !== 'create' || request.fields.title !== '验收任务：先预测再验证') return route.continue()
+    firstSaveRequest = request.requestId
+    const written = await route.fetch()
+    expect(written.ok()).toBe(true)
+    await route.abort('connectionreset')
+  })
+  await page.getByRole('button', { name: '保存草稿', exact: true }).click()
+  await expect(page.getByRole('button', { name: '核对保存结果' })).toBeEnabled()
+  await page.unroute(designPath)
   await page.reload()
-  await expect(page.getByRole('region', { name: '任务标题的 Agent 建议' })).toContainText('已接受')
+  const reconciled = page.waitForResponse(response => designPath.test(response.url()) &&
+    response.request().postDataJSON()?.command?.action === 'draftSaveResult')
+  await page.getByRole('button', { name: '核对保存结果' }).click()
+  expect((await reconciled).request().postDataJSON().command.requestId).toBe(firstSaveRequest)
+  await expect(page.getByRole('textbox', { name: /任务标题/ })).toHaveValue('验收任务：先预测再验证')
+  const partial = (await api(device, 'teacher-task-design', command, teacherHeaders)).body
+    .find((entry: { fields: { title: string } }) => entry.fields.title === '验收任务：先预测再验证')
+  expect(partial.fields).toMatchObject({ summary: '', checklist: [], publicMaterials: [] })
+  await page.reload()
+  const checklist = page.getByRole('region', { name: '学习清单的 Agent 建议' })
+  await expect(checklist.getByRole('group', { name: '学习清单第 1 处改动' })).toContainText('先预测进位')
+  await checklist.getByRole('group', { name: '学习清单第 2 处改动' }).getByRole('button', { name: '撤销' }).click()
+  await page.getByRole('button', { name: '全部保留', exact: true }).click()
   await page.getByRole('button', { name: '保存草稿', exact: true }).click()
   await expect(page.getByText('草稿已保存', { exact: true })).toBeVisible()
   expect((await api(device, 'teacher-task-design', command, teacherHeaders)).body).toEqual(expect.arrayContaining([
     expect.objectContaining({ fields: expect.objectContaining({ title: '验收任务：先预测再验证',
+      checklist: [expect.objectContaining({ text: '先预测进位' })],
       publicMaterials: expect.arrayContaining([expect.objectContaining({ title: '课堂讲义.pptx', sha256: fixed.versions[0].sha256 })]) }) }),
   ]))
 })
@@ -460,7 +496,15 @@ test('任务设计插件创建和更新正式草稿，并在原窗口确认发�
   const railTabs = page.getByRole('tablist', { name: '任务侧栏' })
   const assistantTab = railTabs.getByRole('tab', { name: '备课助手' })
   await expect(assistantTab).toHaveAttribute('aria-selected', 'true')
+  await expect(assistantTab.locator('svg').first()).toBeVisible()
+  const sideComposer = page.getByRole('tabpanel', { name: '备课助手' }).locator('.prompt-input')
+  await expect.poll(() => sideComposer.evaluate(element => {
+    const selectors = ['.prompt-attach', '.prompt-model .prompt-model-btn', '.prompt-effort .prompt-model-btn', '.ctx-ring', '.prompt-send']
+    const boxes = selectors.map(selector => element.querySelector(selector)?.getBoundingClientRect())
+    return boxes.every(box => box && Math.abs(box.y + box.height / 2 - (boxes[0]!.y + boxes[0]!.height / 2)) < 3)
+  })).toBe(true)
   if (evidenceDirectory()) await page.locator('.t-designer-rail-tabs').screenshot({ path: evidencePath('teacher-assistant-rail.png') })
+  if (evidenceDirectory()) await sideComposer.screenshot({ path: evidencePath('teacher-assistant-toolbar.png') })
   await composer(page).fill('同一任务的待发输入')
   await page.getByRole('button', { name: '在工作区展开', exact: true }).click()
   await expect(composer(page)).toHaveValue('同一任务的待发输入')

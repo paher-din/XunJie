@@ -5607,16 +5607,58 @@ small.t-pulse-counts {
 .t-design-assistant-chat .product-agent-body {
   display: none;
 }
-.t-agent-review-field {
-  display: grid;
+.t-agent-review-summary,
+.t-agent-inline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
-  padding: 12px;
+}
+.t-agent-review-summary {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 8px 12px;
   border: 1px solid var(--line);
-  border-inline-start: 3px solid var(--accent);
   border-radius: 8px;
   background: var(--raised);
+  font-size: 13px;
 }
-.t-agent-review-field p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.t-agent-inline-review {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  color: var(--ink);
+}
+.t-agent-inline-head button { color: var(--muted); font-size: 12px; }
+.t-agent-inline-change {
+  display: grid;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  scroll-margin-block: 96px 16px;
+}
+.t-agent-inline-change:is([data-active], :focus-visible) { border-color: var(--focus-ring); outline: none; }
+.t-agent-inline-change p, .t-agent-inline-same { margin: 0; }
+.t-agent-inline-same, .t-agent-inline-change :is(del, ins) {
+  padding: 4px 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.t-agent-inline-change :is(del, ins) { border-radius: 6px; text-decoration: none; }
+.t-agent-inline-change del { background: var(--danger-soft); }
+.t-agent-inline-change ins { background: var(--tint-green-bg); }
+.t-agent-inline-change :is(del, ins) > span {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+.t-agent-inline-comment { position: relative; min-width: 0; }
+.t-agent-inline-comment summary { cursor: pointer; padding: 4px 8px; color: var(--muted); }
+.t-agent-inline-comment[open] { flex: 1 1 100%; }
+.t-agent-inline-comment textarea { width: 100%; }
 .t-agent-review-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 980px) {
   .t-designer-rail--assistant > * { grid-column: 1 / -1; }

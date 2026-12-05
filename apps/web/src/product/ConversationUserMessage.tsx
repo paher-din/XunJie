@@ -16,7 +16,9 @@ export function ConversationUserMessage({ scope, imageReferences = [], pluginRef
   const unavailableImages = imageReferences.filter(image => !previews[image.imageId]).map(image => image.name)
   return <>{!!pluginRefs?.length && <div className="conversation-plugin-references" aria-label="本条消息引用的插件">
     {pluginRefs.map(ref => <span key={ref.pluginId}>{ref.pluginId} · {ref.version}</span>)}
-  </div>}{!!teacherReferenceLabels?.length && <div className="conversation-plugin-references" role="group" aria-label="本条消息的任务和字段引用">
-    {teacherReferenceLabels.map(label => <span key={label} title={label}>{label}</span>)}
+  </div>}{!!teacherReferenceLabels?.length && <div className="conversation-plugin-references teacher-message-references" role="group" aria-label="本条消息的任务和字段引用">
+    {teacherReferenceLabels.map((label, index) => label.length <= 28
+      ? <span key={index}>{label}</span>
+      : <details key={index}><summary>{label.slice(0, 28)}…</summary><p>{label}</p></details>)}
   </div>}<UserMessage {...message} images={images} unavailableImages={unavailableImages} /></>
 }

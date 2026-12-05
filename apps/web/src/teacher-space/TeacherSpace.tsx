@@ -1068,6 +1068,10 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
         }}
         onSaved={draft => {
           setLibraryRevision(n => n + 1)
+          if (designPrefill && !designPrefill.target && designOpenId === designPrefill.prefillId) {
+            setDesignPrefill({ ...designPrefill, target: { kind: 'draft', draftId: draft.draftId, revision: draft.revision } })
+            setDesignOpenId(draft.draftId)
+          }
           setAgentTask(current => current?.key === designOpenId
             ? { ...current, target: { kind: 'draft', draftId: draft.draftId, revision: draft.revision, title: draft.fields.title } } : current)
         }} onPublished={onPublished} onDiscuss={seed => {

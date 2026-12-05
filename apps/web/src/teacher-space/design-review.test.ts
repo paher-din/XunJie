@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest'
+import type { TeacherDesignPrefill } from '@xunjie/contracts/teacher-agent'
+import { applyDesignReview, buildDesignReview } from './design-review'
+import { emptyDraftFields, type TeacherDraftFields } from './task-design'
+
+const suggestion = (before: TeacherDraftFields, fields: TeacherDraftFields): TeacherDesignPrefill => ({
+  status: 'prefilled', prefillId: '00000000-0000-4000-8000-000000000001',
+  courseId: '00000000-0000-4000-8000-000000000002', before, fields,
+})
+const item = (id: string, text: string) => ({ itemId: id, text })
+
+describe('逐处审阅', () => {
+  it('保留一段并保存后，其他段仍在新基准上可独立处理', () => {
+    const before = { ...emptyDraftFields(), summary: '旧开头\n共同内容\n旧结尾' }
+    const proposal = suggestion(before, { ...before, summary: '新开头\n共同内容\n新结尾' })
+    const review = buildDesignReview(proposal, before)
+    const [first, last] = review.summary.changes
+    expect(first?.id).toBeDefined()
+    expect(last?.id).toBeDefined()
+    const latest = applyDesignReview(before, review, new Set([first!.id])).fields
+    expect(latest.summary).toBe('新开头\n共同内容\n旧结尾')
+    const rebased = buildDesignReview(proposal, latest)
+    expect(rebased.summary.changes[0]).toMatchObject({ id: first!.id, satisfied: true })
+    expect(rebased.summary.changes[1]).toMatchObject({ id: last!.id, conflict: false })
+    expect(applyDesignReview(latest, rebased, new Set([last!.id])).fields.summary).toBe(proposal.fields.summary)
+  })
+
+  it('保留教师重叠编辑，同时应用不重叠的改动', () => {
+    const before = { ...emptyDraftFields(), requirements: '旧步骤\n共有\n旧评价' }
+    const current = { ...before, requirements: '教师步骤\n共有\n旧评价' }
+    const proposal = suggestion(before, { ...before, requirements: '建议步骤\n共有\n建议评价' })
+    const review = buildDesignReview(proposal, current)
+    const result = applyDesignReview(current, review, new Set(review.requirements.changes.map(change => change.id)))
+    expect(review.requirements.changes.map(change => change.conflict)).toEqual([true, false])
+    expect(result.fields.requirements).toBe('教师步骤\n共有\n建议评价')
+    expect(result.applied).toHaveLength(1)
+  })
+
+  it('连续添加的清单项可逐条保留，后选的顺序仍与建议一致', () => {
+    const original = [item('a', '已有')]
+    const proposed = [...original, item('b', '生成的第一条'), item('c', '生成的第二条')]
+    const before = { ...emptyDraftFields(), checklist: original }
+    const proposal = suggestion(before, { ...before, checklist: proposed })
+    const review = buildDesignReview(proposal, before)
+    const firstSave = applyDesignReview(before, review, new Set(['checklist:c'])).fields
+    expect(firstSave.checklist.map(row => row.itemId)).toEqual(['a', 'c'])
+    const final = applyDesignReview(firstSave, buildDesignReview(proposal, firstSave), new Set(['checklist:b'])).fields
+    expect(final.checklist).toEqual(proposed)
+  })
+})

@@ -27,7 +27,7 @@
 .product-agent .chat-wrap { padding-bottom: calc(30px + var(--product-composer-height, 0px)); }
 .product-agent .prompt-actions { margin-left: auto; }
 .product-agent .prompt-input[data-compact-toolbar] { container: teacher-composer / inline-size; }
-.product-agent [data-compact-toolbar] .prompt-model { flex: 0 1 180px; }
+.product-agent [data-compact-toolbar] .prompt-model { flex: 0 1 auto; max-width: 180px; }
 .product-agent [data-compact-toolbar] .prompt-effort,
 .product-agent [data-compact-toolbar] .prompt-send { flex-shrink: 0; }
 .teacher-prompt-references {
@@ -83,8 +83,11 @@
     clip-path: inset(50%);
   }
   .product-agent [data-compact-toolbar] .prompt-toolbar { padding-inline: 8px; }
+  .product-agent [data-compact-toolbar] .prompt-model-btn { padding-inline: 6px; }
+  .product-agent [data-compact-toolbar] .prompt-model-btn .caret { display: none; }
 }
-@container teacher-composer (width < 300px) {
+/* 两端各 32px，模型与强度各 32px，加容量环、间距和工具栏内距。 */
+@container teacher-composer (width < 192px) {
   .product-agent [data-compact-toolbar] .prompt-toolbar {
     display: grid;
     grid-template-columns: auto auto minmax(0, 1fr) auto;
