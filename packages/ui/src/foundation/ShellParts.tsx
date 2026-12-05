@@ -173,14 +173,15 @@ export function RailHistoryPanel({ visible, panelRef, onClose, children }: {
   </>
 }
 
-export function HomeAssistant({ open, value, onChange, onSend, onToggle, onOpen, onClose }: {
+export function HomeAssistant({ open, value, onChange, onSend, onToggle, onOpen, onClose, sending = false, departed = false }: {
   open: boolean; value: string; onChange: (value: string) => void; onSend: (text: string) => void
-  onToggle: () => void; onOpen: () => void; onClose: () => void
+  onToggle: () => void; onOpen: () => void; onClose: () => void; sending?: boolean; departed?: boolean
 }) {
   return <>
-    <CompanionButton className="mascot" attention={open} onClick={onToggle}
-      aria-label="唤起 Agent 输入框" aria-expanded={open} title="唤起 Agent · ⌘ / Ctrl + J" />
-    <Composer open={open} value={value} onChange={onChange} onSend={onSend} onOpen={onOpen} onClose={onClose} />
+    <CompanionButton className={'mascot' + (sending ? ' sending' : '') + (departed ? ' departed' : '')} attention={open && !sending} onClick={onToggle}
+      aria-label="唤起 Agent 输入框" aria-expanded={open && !sending} title="唤起 Agent · ⌘ / Ctrl + J"
+      disabled={sending} />
+    <Composer open={open} value={value} onChange={onChange} onSend={onSend} onOpen={onOpen} onClose={onClose} sending={sending} departed={departed} />
   </>
 }
 

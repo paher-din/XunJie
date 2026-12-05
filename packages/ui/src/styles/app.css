@@ -2448,6 +2448,42 @@ h3 {
   background: var(--line-strong);
   cursor: default;
 }
+/* 发出后先原地等接力层：首页路由会先换走，对话页的接力层要把同一行字
+   摆上屏之后才轮到气泡退场（.departed）。这样点击后既不会先空一拍，
+   也不会和空掉的外壳一起出现两枚输入框。 */
+.ask.sending {
+  pointer-events: none;
+}
+/* 文字交给接力层后再收光，不做位移——飞行主体是消息，空掉的外壳再跟着走
+   会变成第二件在动的东西。基础 opacity 写 0 是给 reduced-motion 的落点。 */
+.ask.sending.departed {
+  opacity: 0;
+  animation: ask-send-out 150ms var(--ease-s) forwards;
+}
+/* 正文由接力层接管；这里不留淡出，避免同一行字出现两份。 */
+.ask.sending.departed .ask-form > *,
+.ask.sending.departed .ask-tail {
+  opacity: 0;
+  transition: none;
+}
+@keyframes ask-send-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+/* IP 送出一程：轻轻一抬、朝消息飞走的方向偏一下，再退场；
+   首页没有第二个 IP，所以对话页里不留任何角色残影。 */
+.mascot.sending {
+  pointer-events: none;
+}
+.mascot.sending.departed {
+  opacity: 0;
+  animation: mascot-send-out 240ms var(--ease-s) forwards;
+}
+@keyframes mascot-send-out {
+  0% { opacity: 1; transform: translateY(0) rotate(0); }
+  32% { opacity: 1; transform: translateY(-3px) rotate(-4deg); }
+  100% { opacity: 0; transform: translateY(2px) scale(0.94); }
+}
 
 /* ---------- Agent 对话页 ---------- */
 /* 布局：历史对话在全局侧栏展开区；本页为纯对话流，内部滚动、输入框固定底部 */

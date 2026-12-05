@@ -10,6 +10,10 @@ export interface ComposerProps {
   /** 点收起的入口气泡：与点 IP、⌘ / Ctrl + J 同一条路径，开合状态由外壳接管。 */
   onOpen: () => void
   onClose: () => void
+  /** 已发出、正在交给对话页：气泡原地退场，文字由接力层接管，不再接受输入。 */
+  sending?: boolean
+  /** 接力层已经接住正文，气泡可以从这一帧起收光。 */
+  departed?: boolean
 }
 
 /**
@@ -25,7 +29,7 @@ export interface ComposerProps {
  * 收起态宽度由入口内容实测写进 --ask-w-closed（字体 / 缩放变化后入口依然是贴合的胶囊）；
  * 打开即聚焦，光标落在输入区最终位置上、随展开一起露出来。
  */
-export function Composer({ open, value, onChange, onSend, onOpen, onClose }: ComposerProps) {
+export function Composer({ open, value, onChange, onSend, onOpen, onClose, sending = false, departed = false }: ComposerProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const ctaRef = useRef<HTMLSpanElement>(null)
   const [ctaWidth, setCtaWidth] = useState(0)
@@ -48,7 +52,7 @@ export function Composer({ open, value, onChange, onSend, onOpen, onClose }: Com
 
   return (
     <div
-      className={'ask' + (open ? ' open' : '') + (value.trim() ? ' typed' : '')}
+      className={'ask' + (open ? ' open' : '') + (value.trim() ? ' typed' : '') + (sending ? ' sending' : '') + (departed ? ' departed' : '')}
       style={ctaWidth ? ({ '--ask-w-closed': `${ctaWidth + 20}px` } as CSSProperties) : undefined}
     >
       <div className="ask-shell">
@@ -66,10 +70,10 @@ export function Composer({ open, value, onChange, onSend, onOpen, onClose }: Com
         </button>
         <form
           className="ask-form"
-          inert={!open}
+          inert={!open || sending}
           onSubmit={(e) => {
             e.preventDefault()
-            if (canSend) onSend(value.trim())
+            if (canSend && !sending) onSend(value.trim())
           }}
         >
           <span className="ask-symbol">
@@ -81,6 +85,7 @@ export function Composer({ open, value, onChange, onSend, onOpen, onClose }: Com
             placeholder="询问知识、任务或学习情况…"
             autoComplete="off"
             value={value}
+            readOnly={sending}
             onChange={(e) => onChange(e.target.value)}
           />
           <span className="ask-keys" aria-hidden="true">

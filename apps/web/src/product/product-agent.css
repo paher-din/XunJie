@@ -1,3 +1,19 @@
+/* 首页首问进场：正文由 SendFlight 从吉祥物气泡接过来，页面本身只做“让位与落座”。
+   旧气泡先退 150ms，等消息飞到位，新输入坞再浮起——两枚输入框不抢同一块位置；
+   标题先认领问题。两者都只动 opacity / transform，消息区几何保持不动。 */
+.agent-layout[data-home-arrival] .product-conversation-head {
+  animation: agent-arrival-head 240ms var(--ease-s) backwards;
+}
+.agent-layout[data-home-arrival] .chat-composer {
+  animation: agent-arrival-dock 240ms var(--ease-s) 350ms backwards;
+}
+@keyframes agent-arrival-head {
+  from { opacity: 0; transform: translateY(4px); }
+}
+@keyframes agent-arrival-dock {
+  from { opacity: 0; transform: translateY(10px); }
+}
+
 .product-agent-body { flex: 1; min-height: 0; display: grid; place-items: center; }
 .product-agent .chat-empty { margin: 0; }
 .product-agent-notices { width: min(780px, calc(100% - 40px)); margin: 0 auto; color: var(--muted); font-size: 13px; }

@@ -1,6 +1,26 @@
 import { useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 
+/**
+ * 接力层是否已经在屏幕上接住了正文。
+ *
+ * 首页发送时会跨一次路由，接力层要等对话页挂载后才出现；在那之前首页的
+ * 悬浮气泡必须保持原样，否则同一行字会先消失几十毫秒再冒出来。首页气泡
+ * 订阅这个信号，看到接力层真正上屏后才开始退场。
+ */
+let flightStarted = false
+const flightListeners = new Set<() => void>()
+export function sendFlightStarted() { return flightStarted }
+export function subscribeSendFlight(listener: () => void) {
+  flightListeners.add(listener)
+  return () => { flightListeners.delete(listener) }
+}
+function setFlightStarted(value: boolean) {
+  if (flightStarted === value) return
+  flightStarted = value
+  for (const listener of [...flightListeners]) listener()
+}
+
 export type SendFlightRect = { left: number; top: number; width: number; height: number }
 
 export interface SendFlightTextSource {
@@ -66,27 +86,7 @@ export function captureSendFlightSource(root: HTMLElement | null, kinds: Readonl
   const input = root?.querySelector<HTMLElement>('.prompt-input')
   if (!input) return null
   const textarea = input.querySelector<HTMLTextAreaElement>('.prompt-editor > textarea')
-  let text: SendFlightTextSource | undefined
-  if (textarea && textarea.value.trim()) {
-    const rect = textarea.getBoundingClientRect()
-    const style = getComputedStyle(textarea)
-    const paddingLeft = cssPx(style.paddingLeft), paddingRight = cssPx(style.paddingRight)
-    const paddingTop = cssPx(style.paddingTop), paddingBottom = cssPx(style.paddingBottom)
-    const borderLeft = cssPx(style.borderLeftWidth), borderTop = cssPx(style.borderTopWidth)
-    text = {
-      text: textarea.value,
-      rect: {
-        left: rect.left + borderLeft + paddingLeft,
-        top: rect.top + borderTop + paddingTop,
-        width: Math.max(0, textarea.clientWidth - paddingLeft - paddingRight),
-        height: Math.max(0, textarea.clientHeight - paddingTop - paddingBottom),
-      },
-      font: style.font,
-      letterSpacing: style.letterSpacing,
-      lineHeight: style.lineHeight,
-      color: style.color,
-    }
-  }
+  const text = captureSendFlightText(textarea)
   const items: SendFlightSourceItem[] = []
   for (const tile of input.querySelectorAll<HTMLElement>('.prompt-tile')) {
     const id = tile.dataset.attachmentId
@@ -101,6 +101,35 @@ export function captureSendFlightSource(root: HTMLElement | null, kinds: Readonl
     })
   }
   return text || items.length ? { text, items } : null
+}
+
+/**
+ * 单个正文控件的接力副本：首页悬浮气泡与对话页输入框都能用。
+ * 发送前在同一帧抓取，字号、字距、行高与颜色原样搬到飞行层，文字换页时不重排。
+ */
+export function captureSendFlightText(element: HTMLInputElement | HTMLTextAreaElement | null): SendFlightTextSource | undefined {
+  if (!element || !element.value.trim()) return undefined
+  const rect = element.getBoundingClientRect()
+  const style = getComputedStyle(element)
+  const paddingLeft = cssPx(style.paddingLeft), paddingRight = cssPx(style.paddingRight)
+  const paddingTop = cssPx(style.paddingTop), paddingBottom = cssPx(style.paddingBottom)
+  const borderLeft = cssPx(style.borderLeftWidth), borderTop = cssPx(style.borderTopWidth)
+  // 单行输入框的 line-height 常是 normal，按字号估一行行高，接力时才能把单行判准。
+  const parsedLineHeight = cssPx(style.lineHeight)
+  const lineHeight = parsedLineHeight > 0 ? parsedLineHeight : Math.max(1, Math.round(cssPx(style.fontSize) * 1.4))
+  return {
+    text: element.value,
+    rect: {
+      left: rect.left + borderLeft + paddingLeft,
+      top: rect.top + borderTop + paddingTop,
+      width: Math.max(0, element.clientWidth - paddingLeft - paddingRight),
+      height: Math.max(0, element.clientHeight - paddingTop - paddingBottom),
+    },
+    font: style.font,
+    letterSpacing: style.letterSpacing,
+    lineHeight: `${lineHeight}px`,
+    color: style.color,
+  }
 }
 
 function cloneElement(element: Element): HTMLElement {
@@ -201,7 +230,7 @@ export function SendFlight({ source, targetId, onDone, duration = DEFAULT_DURATI
     const host = layerRef.current
     if (!host) return
     host.replaceChildren()
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { doneRef.current(); return }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { setFlightStarted(false); doneRef.current(); return }
 
     // 输入框会在同一个 React commit 里清空。先在接力层放一份逐像素同位的静态副本，
     // 让“点击 → 目标消息出现”的这几十毫秒里，文字和附件不会先消失再冒出来。
@@ -233,6 +262,9 @@ export function SendFlight({ source, targetId, onDone, duration = DEFAULT_DURATI
       if (item.tile) preview.append(item.tile)
       host.append(preview)
     }
+    // 预览已经按源位置摆好，首页气泡从这一帧起才可以退场：同一个位置、
+    // 同一行字，接力层接住之后旧的输入气泡再收光，中间不会空一拍。
+    setFlightStarted(true)
 
     let cancelled = false
     let fallback = 0
@@ -261,6 +293,7 @@ export function SendFlight({ source, targetId, onDone, duration = DEFAULT_DURATI
     const finish = () => {
       if (finished || cancelled) return
       finished = true
+      setFlightStarted(false)
       window.clearTimeout(fallback)
       // 目标消息在接力期间被 visibility:hidden 压住。先在同一个任务里把当前节点显形，
       // 再撤掉副本；这样不会出现“副本没了、目标还没显形”的空白帧。
@@ -590,7 +623,7 @@ export function SendFlight({ source, targetId, onDone, duration = DEFAULT_DURATI
         })
         return
       }
-      if (++attempt > 8) { doneRef.current(); return }
+      if (++attempt > 8) { setFlightStarted(false); doneRef.current(); return }
       requestAnimationFrame(wait)
     }
     requestAnimationFrame(wait)
@@ -598,6 +631,7 @@ export function SendFlight({ source, targetId, onDone, duration = DEFAULT_DURATI
 
     return () => {
       cancelled = true
+      setFlightStarted(false)
       window.clearTimeout(fallback)
       for (const animation of animations) animation.cancel()
       host.replaceChildren()
