@@ -2,11 +2,12 @@ import { evidenceDirectory, evidencePath } from './evidence'
 import { test, expect, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
-import { mkdtemp, mkdir, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { openProductRuntime } from '@xunjie/product-runtime'
+import type { AgentConversation } from '@xunjie/contracts/agent-service'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { readFile } from 'node:fs/promises'
@@ -68,6 +69,32 @@ async function addModel(page: Page, modelId: string) {
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('textbox', { name: '搜索或输入模型 ID', exact: true }).fill(modelId)
   await dialog.getByRole('button', { name: '添加模型', exact: true }).click()
+}
+
+async function startModelConversation(page: Page, connectionId: string) {
+  const api = endpoint + '/api/learning/'
+  const context = await (await page.request.get(api + 'context')).json()
+  const headers = { 'x-xj-space': 'personal', 'x-xj-namespace': context.clientNamespace, 'x-xj-agent-contract': '3' }
+  const { version } = await (await page.request.get(api + 'models/selection', { headers })).json()
+  const selected = await page.request.post(api + 'models/selection', { headers, data: {
+    requestId: randomUUID(), expectedVersion: version, source: { kind: 'personal', owner: 'self', connectionId },
+  } })
+  expect(selected.ok()).toBe(true)
+  const sessionId = randomUUID()
+  const accepted = await page.request.post(api + 'agent-sessions/start', { headers, data: {
+    create: { requestId: randomUUID(), sessionId, scenario: 'student-assistant', title: '保留本地模型对话' },
+    input: { requestId: randomUUID(), sessionId, text: '请确认检查结果。', context: {} },
+  } })
+  expect(accepted.ok()).toBe(true)
+  const read = async (): Promise<AgentConversation> => {
+    const reply = await page.request.get(endpoint + '/api/learning/agent-sessions/' + sessionId + '/conversation', { headers })
+    expect(reply.ok()).toBe(true)
+    return reply.json()
+  }
+  await expect.poll(async () => (await read()).turns.at(-1)?.state).toBe('completed')
+  const { messages } = await read()
+  expect(messages.map(message => message.text)).toContain('检查正常')
+  return { read, messages }
 }
 
 test('formal model settings save and reopen a personal connection without a legacy session', async ({ page }) => {
@@ -421,15 +448,38 @@ test('one provider holds multiple models, switches independently, and sends the 
 
 test('manages and removes the installed model connection from the local model panel', async ({ page }) => {
   const modelId = 'wepocketmodel-4b'
+  const localId = randomUUID()
   for (const [name, url] of [['WePocketModel 4B · 本机', baseUrl + '/xunjie'], ['同型号的远程服务', 'https://models.example.invalid/v1']]) {
     const saved = await page.request.post(endpoint + '/api/learning/models/connections', {
       headers: { 'x-xj-space': 'personal' },
-      data: { requestId: randomUUID(), connectionId: randomUUID(), expectedVersion: 0, name, modelId,
+      data: { requestId: randomUUID(), connectionId: url === baseUrl + '/xunjie' ? localId : randomUUID(), expectedVersion: 0, name, modelId,
         protocol: 'chat-completions', baseUrl: url, path: '/chat/completions', dialect: 'standard', parameterMode: 'plain',
-        enabled: true, credential: { action: 'replace', value: randomUUID() } },
+        enabled: true, contextWindow: 32768, maxOutputTokens: 2048, credential: { action: 'replace', value: randomUUID() } },
     })
     expect(saved.status()).toBe(200)
   }
+  const managedInstall = process.platform === 'win32' && process.arch === 'x64' && !process.env.XJ_ON_DEVICE_MODEL_PORT
+  const installation = join(runtimeRoot, 'on-device-model')
+  const digest = 'd'.repeat(64)
+  const weights = join(installation, digest, 'weights')
+  const weightFile = join(weights, 'model.gguf')
+  if (managedInstall) {
+    const context = await (await page.request.get(endpoint + '/api/learning/context')).json()
+    const personal = context.identities.find((item: { key: string }) => item.key === 'personal')
+    await runtime.stop()
+    await mkdir(weights, { recursive: true })
+    const payload = Buffer.alloc(2 * 1024 * 1024, 37)
+    await writeFile(weightFile, payload)
+    await writeFile(join(installation, 'install.json'), JSON.stringify({ identity: personal.identity, connectionId: localId,
+      phase: 'paused', selectionVersion: null, port: 0, pack: { backend: 'gguf', sha256: digest, bytes: payload.length, unpackedBytes: payload.length } }))
+    endpoint = (await runtime.start()).endpoint!
+    const stale = await page.request.post(endpoint + '/api/learning/models/providers/' + localId + '/delete', {
+      headers: { 'x-xj-space': 'personal' }, data: { requestId: randomUUID(), expectedVersion: 99 },
+    })
+    expect(stale.status()).toBe(409)
+    expect((await stat(weightFile)).size).toBe(payload.length)
+  }
+  const history = await startModelConversation(page, localId)
   await page.goto(endpoint + '/?settings=models')
   const cloud = page.getByRole('tabpanel', { name: '云端模型' })
   const remoteCard = cloud.locator('.st-provider').filter({ hasText: '同型号的远程服务' })
@@ -456,18 +506,27 @@ test('manages and removes the installed model connection from the local model pa
   await expect(configure).toBeVisible()
   await modelSwitch.click()
   await expect(modelSwitch).toBeChecked()
-  const remove = card.getByRole('button', { name: '删除本机模型配置 WePocketModel 4B · 本机', exact: true })
+  const remove = card.getByRole('button', { name: (managedInstall ? '删除本地模型' : '删除模型连接') + ' WePocketModel 4B · 本机', exact: true })
   await remove.click()
   const confirmation = page.getByRole('dialog', { name: '删除「WePocketModel 4B · 本机」？' })
-  await expect(confirmation).toHaveAccessibleDescription('将移除这个供应商的全部模型连接。已下载的模型文件和历史对话会保留。')
+  await expect(confirmation).toHaveAccessibleDescription(managedInstall
+    ? '将删除此模型的全部连接配置和循阶下载的模型文件，释放磁盘空间。历史对话会保留。'
+    : '将移除这个供应商及其模型配置，历史对话保留。')
   await confirmation.getByRole('button', { name: '取消', exact: true }).click()
   await expect(remove).toBeFocused()
+  if (managedInstall) expect((await stat(weightFile)).isFile()).toBe(true)
   await remove.click()
   await confirmation.getByRole('button', { name: '删除', exact: true }).click()
+  await expect(confirmation).toBeHidden()
   await expect(card).toHaveCount(0)
+  if (managedInstall) {
+    await expect(stat(join(installation, digest))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(stat(join(installation, 'install.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+  }
   await page.reload()
   await expect(remoteCard).toBeVisible()
   await localTab.click()
   await expect(card).toHaveCount(0)
   await expect(configure).toBeVisible()
+  expect((await history.read()).messages).toEqual(history.messages)
 })

@@ -12,6 +12,10 @@ import { DelayedSkeleton } from '../SkeletonGate'
 type SchoolModel = { kind: 'school'; connection: ModelConnection; policy: ModelCheckPolicy }
 type ModelTestState = { disabled: boolean; reason: string }
 
+function isLocalProvider(provider: ModelProvider) {
+  return provider.installedOnDevice === true || isOnDeviceModelBaseUrl(provider.baseUrl)
+}
+
 /** Formal model settings presentation. No legacy Session, settings store or model transport. */
 export function ModelTab({ providers: allProviders, group = 'all', order, schoolModels: assignedModels = [], onSchoolCheck, attempts, loading, error, recoveryError, onRetry, readOnly = false,
   toggleState, onToggle, onNew, onEdit, onAddModel, onCheck, tests = {}, onStopTest, onConnectionTest, onRemove, active = true }: {
@@ -33,7 +37,7 @@ export function ModelTab({ providers: allProviders, group = 'all', order, school
   const [expandedProviders, setExpandedProviders] = useState<Record<string, boolean>>({})
   const [retrying, setRetrying] = useState(false)
   const local = group === 'local'
-  const providers = group === 'all' ? allProviders : allProviders.filter(provider => isOnDeviceModelBaseUrl(provider.baseUrl) === local)
+  const providers = group === 'all' ? allProviders : allProviders.filter(provider => isLocalProvider(provider) === local)
   const schoolModels = local ? [] : assignedModels
   const positions = order ?? captureModelSettingsOrder(providers)
   const hasConfiguration = providers.length > 0 || schoolModels.length > 0
@@ -113,7 +117,7 @@ function ProviderCard({ provider, order, expanded, onExpand, readOnly, loading, 
   onStopTest?(connectionId: string): void
   testState(connection: ModelConnection, options?: { allowed?: boolean; credentialVisible?: boolean }): ModelTestState
 }) {
-  const onDevice = isOnDeviceModelBaseUrl(provider.baseUrl)
+  const onDevice = isLocalProvider(provider)
   const inactive = !provider.enabled
   const saving = toggleState[provider.providerId] === 'saving'
   const toggleUnknown = toggleState[provider.providerId] === 'unknown'
@@ -161,7 +165,7 @@ function SavedProviderActions({ provider, onDevice, disabled, onEdit, onRemove, 
   onRemove?: ((provider: ModelProvider, trigger: HTMLButtonElement) => void) | undefined
   onConnectionTest?: TestSupplierConnection; active: boolean
 }) {
-  const deleteLabel = onDevice ? '删除本机模型配置' : '删除供应商'
+  const deleteLabel = provider.installedOnDevice ? '删除本地模型' : onDevice ? '删除模型连接' : '删除供应商'
   return <>
     {(!onDevice || onRemove) && <div className="st-provider-manage-actions">
       {!onDevice && <button type="button" className="st-provider-text-action" disabled={disabled} onClick={onEdit}>编辑</button>}

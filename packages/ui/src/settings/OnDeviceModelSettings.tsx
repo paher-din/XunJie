@@ -21,6 +21,8 @@ export type OnDeviceModelInstallState =
   | { status: 'paused'; percent: number; downloaded: string; total: string }
   | { status: 'verifying'; stage?: string }
   | { status: 'installed'; detail?: string }
+  | { status: 'removing'; message?: string | undefined }
+  | { status: 'retained' }
   | { status: 'error'; message: string }
 
 /** The caller supplies the device snapshot and owns the detection and install lifecycles. */
@@ -32,6 +34,8 @@ export function OnDeviceModelSettings({
   onPauseInstall,
   onResumeInstall,
   onCancelInstall,
+  onRetryRemoval,
+  onRemoveRetainedFiles,
   onSelect,
   onBrowseFolder,
   onChooseFolder,
@@ -45,6 +49,8 @@ export function OnDeviceModelSettings({
   onPauseInstall?(): void
   onResumeInstall?(): void
   onCancelInstall?(): void
+  onRetryRemoval?(): void
+  onRemoveRetainedFiles?(): void
   onSelect?(): void
   onBrowseFolder?: BrowseModelFolder
   onChooseFolder?(path: string): Promise<boolean>
@@ -56,7 +62,7 @@ export function OnDeviceModelSettings({
   const [editingLocation, setEditingLocation] = useState(false)
   const refocusAfterCheck = useRef(false)
   const currentInstall: OnDeviceModelInstallState = install ?? { status: 'idle' }
-  const installBusy = currentInstall.status === 'downloading' || currentInstall.status === 'verifying'
+  const installBusy = currentInstall.status === 'downloading' || currentInstall.status === 'verifying' || currentInstall.status === 'removing' && !currentInstall.message
 
   useEffect(() => {
     if (!refocusAfterCheck.current) return
@@ -185,6 +191,12 @@ export function OnDeviceModelSettings({
 
         {state.status === 'detected' && (
           <>
+            {currentInstall.status === 'retained' && <SettingsStatus title="仍有已下载的模型文件"
+              description="此模型的连接配置已删除。可以清理剩余文件，释放磁盘空间。"
+              action={onRemoveRetainedFiles && <Button type="button" variant="outline" onClick={onRemoveRetainedFiles}>删除模型文件</Button>} />}
+            {currentInstall.status === 'removing' && <SettingsStatus tone={currentInstall.message ? 'error' : 'loading'}
+              title={currentInstall.message ? '模型文件删除未完成' : '正在删除模型文件'} description={currentInstall.message}
+              action={currentInstall.message && onRetryRemoval && <Button type="button" variant="outline" onClick={onRetryRemoval}>重试删除</Button>} />}
             {state.location && (state.activeModel || state.recommendation) && <div className="st-model-location">
               <div className="st-model-location-row">
                 <div><span>下载位置</span><p>{state.location}</p></div>

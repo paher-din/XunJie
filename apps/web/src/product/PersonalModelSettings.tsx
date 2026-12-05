@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
-import { isOnDeviceModelBaseUrl, modelAttemptSchema, modelProviderSchema, modelProfilesSchema, modelCredentialValueSchema, modelDirectorySchema,
+import { modelAttemptSchema, modelProviderSchema, modelProfilesSchema, modelCredentialValueSchema, modelDirectorySchema,
   modelConnectionTestResultSchema, deleteModelProviderResultSchema, modelDiagnosticSchema, resolveModelCapacity, type ModelAttempt, type ModelProvider, type ModelCheckInput, type SaveModelProvider } from '@xunjie/contracts/model-connections'
 import { ModelTab } from '../components/settings/ModelTab'
 import { ModelProviderDialog } from '../components/settings/ModelProviderDialog'
@@ -89,10 +89,10 @@ function PersonalModelSettingsBody({ identity, spaceKey, namespace, selection, a
   }, [])
   const interaction = useAgentInteraction(identity, spaceKey, namespace, !readOnly, agentVisible)
   useEffect(() => { live.current = true; return () => { live.current = false } }, [])
-  const request = useCallback(async (route: string, body?: unknown, signal?: AbortSignal) => {
+  const request = useCallback(async (route: string, body?: unknown, signal?: AbortSignal, timeoutMs = 35_000) => {
     const path = route.startsWith('../') ? '/api/learning/' + route.slice(3) : '/api/learning/models/' + route
     const response = await fetch(path, { method: body === undefined ? 'GET' : 'POST',
-      credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(35000)]) : AbortSignal.timeout(35000),
+      credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
       headers: { 'content-type': 'application/json', 'x-xj-space': spaceKey, 'x-xj-namespace': namespace,
         ...(teacher ? { 'x-xj-teacher-agent': '1' } : {}),
         'x-xj-expected-subject': [identity.environmentId, identity.spaceId, identity.principalId].join('.') },
@@ -287,24 +287,31 @@ function PersonalModelSettingsBody({ identity, spaceKey, namespace, selection, a
   const remove = async () => {
     if (!removing || readOnly || deleteRunning.current) return
     const { provider, requestId } = removing
+    const local = provider.installedOnDevice
     deleteRunning.current = true; setDeleting(true); setDeleteError('')
     try {
-      const result = deleteModelProviderResultSchema.parse(await request('providers/' + provider.providerId + '/delete', { requestId, expectedVersion: provider.version }))
+      const result = deleteModelProviderResultSchema.parse(await request('providers/' + provider.providerId + '/delete',
+        { requestId, expectedVersion: provider.version }, undefined, local ? 180_000 : undefined))
       if (result.providerId !== provider.providerId) throw new Error('删除回执不匹配，请重试核对原请求。')
       if (!live.current) return
       appliedRead.current = ++reads.current
       setProviders(previous => previous.filter(item => item.providerId !== provider.providerId))
       for (const model of provider.models) savedTests.invalidate(model.connectionId)
       setRemoving(null); setDeleteError(''); setActionError(null)
-      toast.success(`已删除供应商「${provider.name}」`)
+      toast.success(`已删除${local ? '本地模型' : '供应商'}「${provider.name}」`)
       void reload(); void selection.reload().catch(() => {})
     } catch (error) {
       if (!live.current) return
       const message = error instanceof Error ? error.message : '删除结果尚未确认，请重试核对原请求。'
       if (error instanceof Error && 'code' in error && error.code === 'conflict') {
         setRemoving(null); setDeleteError(''); toast.error(message); void reload()
-      } else setDeleteError(message)
-    } finally { deleteRunning.current = false; if (live.current) setDeleting(false) }
+      } else setDeleteError(local && error instanceof Error && 'code' in error && error.code === 'unavailable'
+        ? '删除尚未完成，请确认安装磁盘已连接并关闭占用模型文件的程序，然后重试。' : message)
+    } finally {
+      deleteRunning.current = false
+      if (live.current) setDeleting(false)
+      if (local) window.dispatchEvent(new Event('xj:local-model-install-changed'))
+    }
   }
   const readProfiles = useCallback(async (input: Parameters<React.ComponentProps<typeof ModelProviderDialog>['onProfiles']>[0]) =>
     modelProfilesSchema.parse(await request('profiles', input)), [request])
@@ -342,8 +349,8 @@ function PersonalModelSettingsBody({ identity, spaceKey, namespace, selection, a
       onConnectionTest={testConnection}
       onCheck={check} onCancel={cancel} />}
     <ConfirmationDialog open={!!removing} title={`删除「${removing?.provider.name ?? ''}」？`}
-      description={removing && isOnDeviceModelBaseUrl(removing.provider.baseUrl)
-        ? '将移除这个供应商的全部模型连接。已下载的模型文件和历史对话会保留。'
+      description={removing?.provider.installedOnDevice
+        ? '将删除此模型的全部连接配置和循阶下载的模型文件，释放磁盘空间。历史对话会保留。'
         : deleting ? '正在移除这个供应商及其模型配置，完成前请保留此窗口。历史对话会保留。'
           : '将移除这个供应商及其模型配置，历史对话保留。'}
       confirmLabel="删除" busy={deleting} error={deleteError}
