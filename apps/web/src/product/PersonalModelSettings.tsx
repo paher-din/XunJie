@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { modelAttemptSchema, modelProviderSchema, modelProfilesSchema, modelCredentialValueSchema, modelDirectorySchema,
   modelConnectionTestResultSchema, deleteModelProviderResultSchema, modelDiagnosticSchema, resolveModelCapacity, type ModelAttempt, type ModelProvider, type ModelCheckInput, type SaveModelProvider } from '@xunjie/contracts/model-connections'
-import { ModelTab } from '../components/settings/ModelTab'
+import { isLocalProvider, ModelTab } from '../components/settings/ModelTab'
 import { ModelProviderDialog } from '../components/settings/ModelProviderDialog'
 import { captureModelSettingsOrder, reconcileModelSettingsOrder } from '../components/settings/modelOrdering'
 import { toast } from '@xunjie/ui/feedback'
@@ -17,7 +17,7 @@ import type { ReadModelDirectory } from '../components/settings/useModelDirector
 import { useModelConfigurationTests, type ModelCheckOptions } from '../components/settings/useModelConfigurationTests'
 import type { LearningReadCache } from './learning-read-cache'
 import { modelSettingsCachePath } from './model-settings-cache'
-import { LocalModelProvidersPanel } from './ProductSettings'
+import { LocalModelPresence, LocalModelProvidersPanel } from './ProductSettings'
 
 const failures: Record<string, string> = { conflict: '配置已被更新，当前输入保留，请核对后重新读取。', 'identity-conflict': '原检查身份与内容冲突，请查询原记录。',
   forbidden: '原空间资格已失效，请重新登录原空间。', 'resource-busy': '检查频次或并发已达上限，请稍后再试。',
@@ -42,6 +42,12 @@ function PersonalModelSettingsBody({ identity, spaceKey, namespace, selection, a
   const [view, setView] = useState(() => ({ providers: initial.current?.providers ?? [],
     order: captureModelSettingsOrder(initial.current?.providers ?? []), visit: -1 }))
   const providers = view.providers
+  const reportLocal = useContext(LocalModelPresence)?.report
+  const hasLocal = providers.some(isLocalProvider)
+  useEffect(() => {
+    reportLocal?.(hasLocal)
+    return () => reportLocal?.(false)
+  }, [reportLocal, hasLocal])
   const setProviders = useCallback((update: ModelProvider[] | ((previous: ModelProvider[]) => ModelProvider[]), freshList = false) => {
     const visit = displayVisit.current
     setView(previous => {

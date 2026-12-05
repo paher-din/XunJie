@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from '../icons'
 
 /** 设置区块：标题 + 可选说明 + 内容；status 固定在标题行右侧，不占用内容高度。 */
-export function Section({ title, desc, status, children }: { title: string; desc?: string; status?: ReactNode; children: ReactNode }) {
+export function Section({ title, tip, desc, status, children }: { title: string; tip?: string; desc?: string; status?: ReactNode; children: ReactNode }) {
   return (
     <section className="st-section">
       <header className="st-section-head">
-        <h2 className="st-section-title">{title}</h2>
+        <div className="st-section-heading">
+          <h2 className="st-section-title">{title}</h2>
+          {tip && <HelpTip tip={tip} label={title + '用途说明'} icon="exclamation-circle" />}
+        </div>
         {desc && <p className="st-section-desc">{desc}</p>}
         {status && <div className="st-section-status">{status}</div>}
       </header>
@@ -114,8 +117,11 @@ const TIP_ABOVE_MIN = 120
  * ? 说明气泡：portal 到 body 后按视口坐标定位。
  * 弹窗正文是 overflow 滚动容器，纯 CSS 的 ::after 气泡会被容器裁切（水平越界即被切掉）。
  */
-export function HelpTip({ tip }: { tip: string }) {
-  const anchorRef = useRef<HTMLSpanElement>(null)
+export function HelpTip({ tip, label = '查看说明', icon = 'question-circle' }: {
+  tip: string; label?: string; icon?: 'question-circle' | 'exclamation-circle'
+}) {
+  const anchorRef = useRef<HTMLButtonElement>(null)
+  const tipId = useId()
   const [pos, setPos] = useState<{ left: number; bottom?: number; top?: number } | null>(null)
 
   const show = () => {
@@ -143,21 +149,26 @@ export function HelpTip({ tip }: { tip: string }) {
 
   return (
     <>
-      <span
+      <button
+        type="button"
         ref={anchorRef}
         className="st-help"
-        tabIndex={0}
+        aria-label={label}
+        aria-describedby={pos ? tipId : undefined}
+        onClick={show}
+        onKeyDown={event => { if (event.key === 'Escape' && pos) { event.stopPropagation(); setPos(null) } }}
         onPointerEnter={show}
         onPointerLeave={() => setPos(null)}
         onFocus={show}
         onBlur={() => setPos(null)}
       >
-        <Icon name="question-circle" size={14} />
-      </span>
+        <Icon name={icon} size={14} />
+      </button>
       {pos && createPortal(
         <div
           className="st-tip"
           role="tooltip"
+          id={tipId}
           style={{ left: pos.left, bottom: pos.bottom, top: pos.top }}
         >
           {tip}

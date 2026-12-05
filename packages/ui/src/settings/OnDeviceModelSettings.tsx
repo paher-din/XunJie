@@ -189,14 +189,27 @@ export function OnDeviceModelSettings({
           </div>
         </div>
 
+        {currentInstall.status === 'retained' && <SettingsStatus title="仍有已下载的模型文件"
+          description="此模型的连接配置已删除。可以清理剩余文件，释放磁盘空间。"
+          action={onRemoveRetainedFiles && <Button type="button" variant="outline" onClick={onRemoveRetainedFiles}>删除模型文件</Button>} />}
+        {currentInstall.status === 'removing' && <SettingsStatus tone={currentInstall.message ? 'error' : 'loading'}
+          title={currentInstall.message ? '模型文件删除未完成' : '正在删除模型文件'} description={currentInstall.message}
+          action={currentInstall.message && onRetryRemoval && <Button type="button" variant="outline" onClick={onRetryRemoval}>重试删除</Button>} />}
+
+        {currentInstall.status === 'error' && (
+          <SettingsStatus
+            tone="error"
+            title="配置未完成"
+            description={currentInstall.message}
+            action={onInstall && (
+              <Button type="button" variant="outline" className="st-on-device-redetect" onClick={onInstall}>
+                <Icon name="refresh" size={14} />重试下载
+              </Button>
+            )}
+          />
+        )}
         {state.status === 'detected' && (
           <>
-            {currentInstall.status === 'retained' && <SettingsStatus title="仍有已下载的模型文件"
-              description="此模型的连接配置已删除。可以清理剩余文件，释放磁盘空间。"
-              action={onRemoveRetainedFiles && <Button type="button" variant="outline" onClick={onRemoveRetainedFiles}>删除模型文件</Button>} />}
-            {currentInstall.status === 'removing' && <SettingsStatus tone={currentInstall.message ? 'error' : 'loading'}
-              title={currentInstall.message ? '模型文件删除未完成' : '正在删除模型文件'} description={currentInstall.message}
-              action={currentInstall.message && onRetryRemoval && <Button type="button" variant="outline" onClick={onRetryRemoval}>重试删除</Button>} />}
             {state.location && (state.activeModel || state.recommendation) && <div className="st-model-location">
               <div className="st-model-location-row">
                 <div><span>下载位置</span><p>{state.location}</p></div>
@@ -299,19 +312,6 @@ export function OnDeviceModelSettings({
                     <Icon name="check-circle" size={15} tone="neutral" />
                     <span>已安装到本地{currentInstall.detail ? ` · ${currentInstall.detail}` : ''}</span>
                   </div>
-                )}
-
-                {currentInstall.status === 'error' && (
-                  <SettingsStatus
-                    tone="error"
-                    title="配置未完成"
-                    description={currentInstall.message}
-                    action={onInstall && (
-                      <Button type="button" variant="outline" className="st-on-device-redetect" onClick={onInstall}>
-                        <Icon name="refresh" size={14} />重试下载
-                      </Button>
-                    )}
-                  />
                 )}
               </>
             )}

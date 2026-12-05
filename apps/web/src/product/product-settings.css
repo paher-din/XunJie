@@ -136,6 +136,9 @@
   border-radius: 12px;
   background: transparent;
 }
+@media (min-width: 541px) {
+  .product-settings .product-ocr-status { align-items: center; }
+}
 .product-settings .st-section-title { font-family: 'LXGW WenKai', 'Kaiti SC', 'STKaiti', serif; font-size: 17px; font-weight: 600; }
 .product-settings .st-section-desc, .product-settings .detail { font-size: 13px; line-height: 1.7; color: var(--muted); overflow-wrap: anywhere; }
 .product-settings p { text-wrap: pretty; }
