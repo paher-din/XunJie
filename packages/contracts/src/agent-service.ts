@@ -1,4 +1,4 @@
-import { teacherMessageFieldReferenceSchema } from './teacher-agent.js';
+import { teacherMessageFieldReferenceSchema, teacherReviewFeedbackSchema } from './teacher-agent.js';
 import { z } from 'zod';
 import { pluginReferencesSchema } from './agent-plugins.js';
 import { teachingSkillLoadedSchema } from './agent-skills.js';
@@ -97,6 +97,7 @@ export const agentConversationInputSchema = z.object({
   images: modelMessageImagesSchema.optional(),
   attachmentNames: conversationAttachmentNamesSchema.optional(),
   teacherMessageFields: z.array(teacherMessageFieldReferenceSchema).max(4).optional(),
+  teacherReviewFeedback: teacherReviewFeedbackSchema.omit({ before: true, after: true }).optional(),
   teacherReferenceLabels: z.array(z.string().max(360)).max(9).optional(),
   pluginRefs: pluginReferencesSchema.optional(),
 }).strict();

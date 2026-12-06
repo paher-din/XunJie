@@ -1,17 +1,21 @@
-import type { ComponentProps } from 'react'
+import { createContext, useContext, type ComponentProps } from 'react'
 import type { ModelMessageImage } from '@xunjie/contracts/model-connections'
-import type { TeacherMessageFieldReference } from '@xunjie/contracts/teacher-agent'
+import type { TeacherMessageFieldReference, TeacherReviewFeedback } from '@xunjie/contracts/teacher-agent'
 import { Icon } from '@xunjie/ui/icons'
 import { UserMessage } from '@xunjie/ui/chat'
 import { WorkspacePopover } from '@xunjie/ui/workspace'
 import { useAgentImagePreviews } from '../reliable-workspace/agent-images'
 import type { PluginReference } from '@xunjie/contracts/agent-plugins'
 
-export function ConversationUserMessage({ scope, imageReferences = [], pluginRefs, teacherReferenceLabels, teacherMessageFields, ...message }: Omit<ComponentProps<typeof UserMessage>, 'images' | 'unavailableImages'> & {
+export const TeacherReviewNavigationContext = createContext<((feedback: Pick<TeacherReviewFeedback, 'prefillId' | 'changeId'>) => void) | undefined>(undefined)
+
+export function ConversationUserMessage({ scope, imageReferences = [], pluginRefs, teacherReferenceLabels, teacherMessageFields, teacherReviewFeedback, ...message }: Omit<ComponentProps<typeof UserMessage>, 'images' | 'unavailableImages'> & {
   scope: string; imageReferences?: readonly ModelMessageImage[]; pluginRefs?: readonly PluginReference[]
   teacherReferenceLabels?: readonly string[]
+  teacherReviewFeedback?: Pick<TeacherReviewFeedback, 'prefillId' | 'changeId' | 'label'>
   teacherMessageFields?: readonly TeacherMessageFieldReference[]
 }) {
+  const locateFeedback = useContext(TeacherReviewNavigationContext)
   const previews = useAgentImagePreviews(scope, imageReferences)
   const images = imageReferences.flatMap(image => {
     const dataUrl = previews[image.imageId]
@@ -28,7 +32,11 @@ export function ConversationUserMessage({ scope, imageReferences = [], pluginRef
   const preview = (item: (typeof refs)[number]) => <div className="teacher-prompt-reference-preview">
     <strong>{item.title}</strong><pre>{item.detail || '空白'}</pre>
   </div>
-  return <>{!!pluginRefs?.length && <div className="conversation-plugin-references" aria-label="本条消息引用的插件">
+  return <>{teacherReviewFeedback && <div className="teacher-prompt-references teacher-message-references">
+    <button type="button" className="teacher-reference-trigger" disabled={!locateFeedback}
+      onClick={() => locateFeedback?.(teacherReviewFeedback)}><Icon name="student-quote" size={14} />
+      <span>{teacherReviewFeedback.label}</span></button>
+  </div>}{!!pluginRefs?.length && <div className="conversation-plugin-references" aria-label="本条消息引用的插件">
     {pluginRefs.map(ref => <span key={ref.pluginId}>{ref.pluginId} · {ref.version}</span>)}
   </div>}{first && <div className="teacher-prompt-references teacher-message-references" role="group" aria-label="本条消息的任务和字段引用">
     <WorkspacePopover label="消息引用详情" accessibleLabel={first.title} triggerClassName="teacher-reference-trigger"

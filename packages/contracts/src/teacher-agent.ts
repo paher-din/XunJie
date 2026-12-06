@@ -42,10 +42,18 @@ export function teacherSkillSelections(context: Pick<TeacherChatInputContext, 't
   return merged.filter((item, index) => merged.findIndex(other => other.skillId === item.skillId) === index);
 }
 
+export const teacherReviewFeedbackSchema = z.strictObject({
+  prefillId: z.uuid(), changeId: z.string().min(1).max(160),
+  field: z.enum(['title', 'summary', 'requirements', 'checklist', 'publicMaterials', 'componentSource', 'assessment', 'helpPolicy']),
+  label: z.string().min(1).max(120), before: z.string().max(4000), after: z.string().max(4000),
+});
+export type TeacherReviewFeedback = z.infer<typeof teacherReviewFeedbackSchema>;
+
 export const teacherCourseChatInputContextSchema = teacherChatInputContextSchema.extend({
   pluginRefs: pluginReferencesSchema.optional(),
   teacherTarget: teacherTargetSchema.optional(),
   teacherTargetTitle: z.string().max(240).optional(),
+  teacherReviewFeedback: teacherReviewFeedbackSchema.optional(),
   teacherTaskReferences: z.array(teacherTaskReferenceSchema).max(4).optional(),
   materials: z.array(teacherAttachmentSchema).max(64).optional(),
   attachmentNames: sessionMessageAttachmentNamesSchema.optional(),

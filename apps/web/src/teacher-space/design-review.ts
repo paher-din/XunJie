@@ -1,10 +1,11 @@
-import { teacherDesignCommandSchema, type TeacherDesignPrefill } from '@xunjie/contracts/teacher-agent'
+import { teacherDesignCommandSchema, type TeacherDesignPrefill, type TeacherReviewFeedback } from '@xunjie/contracts/teacher-agent'
+import type { TeacherReviewSend } from '../product/ProductAgent'
 import type { TeacherDraftFields } from './task-design-types'
 
 export const reviewFieldOrder = ['title', 'summary', 'requirements', 'checklist', 'publicMaterials',
   'componentSource', 'assessment', 'helpPolicy'] as const
 export type ReviewField = typeof reviewFieldOrder[number]
-export type ReviewDecision = { decision?: 'accept' | 'reject' | 'saved'; comment?: string }
+export type ReviewDecision = { decision?: 'accept' | 'reject' | 'saved'; comment?: string; delivery?: { command: TeacherReviewSend; sent?: boolean } }
 export type ReviewState = Record<string, ReviewDecision>
 
 type Range<T> = { start: number; end: number; next: T[] }
@@ -196,4 +197,31 @@ export function reviewValueText(value: unknown): string {
     if ('title' in value) return String(value.title)
   }
   return String(value)
+}
+
+/** Combine a follow-up with the pending review without changing its identity or saved decisions. */
+export function incorporateDesignPrefill(current: TeacherDesignPrefill, incoming: TeacherDesignPrefill,
+  review: ReviewState, feedback?: TeacherReviewFeedback): TeacherDesignPrefill | undefined {
+  const prior = current.fields as TeacherDraftFields
+  const next = buildDesignReview(incoming, { ...prior, checklist: prior.checklist ?? [] })
+  if (feedback) {
+    if (feedback.prefillId !== current.prefillId || review[feedback.changeId]?.decision
+      || !same(current.before[feedback.field], incoming.before[feedback.field])) return
+    const original = buildDesignReview(current, { ...prior, checklist: prior.checklist ?? [] })[feedback.field]
+      .changes.find(item => item.id === feedback.changeId)
+    const revised = next[feedback.field].changes.find(item => item.id === feedback.changeId)
+    if (!original || !revised || original.attachment || revised.attachment || same(original.after, revised.after)) return
+    const selected = new Set([original.id])
+    next[feedback.field].changes = [{ ...original, after: revised.after, conflict: false, satisfied: false }]
+    const { fields } = applyDesignReview(prior, next, selected)
+    return { ...current, fields }
+  }
+  const previous = buildDesignReview(current, { ...prior, checklist: prior.checklist ?? [] })
+  const claimed = new Set(reviewFieldOrder.flatMap(field => previous[field].changes.map(item => item.id)))
+  const incomingChanges = reviewFieldOrder.flatMap(field => same(current.before[field], incoming.before[field])
+    ? next[field].changes.filter(item => !item.conflict && !item.satisfied && !claimed.has(item.id) && !review[item.id]?.decision) : [])
+  if (!incomingChanges.length) return
+  const applied = applyDesignReview(prior, next, new Set(incomingChanges.map(item => item.id)))
+  return { ...current, fields: applied.fields, ...(applied.attachments.length
+    ? { attachments: [...current.attachments ?? [], ...applied.attachments] } : {}) }
 }

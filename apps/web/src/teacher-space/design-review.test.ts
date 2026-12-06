@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TeacherDesignPrefill } from '@xunjie/contracts/teacher-agent'
-import { applyDesignReview, buildDesignReview } from './design-review'
+import { applyDesignReview, buildDesignReview, incorporateDesignPrefill } from './design-review'
 import { emptyDraftFields, type TeacherDraftFields } from './task-design'
 
 const suggestion = (before: TeacherDraftFields, fields: TeacherDraftFields): TeacherDesignPrefill => ({
@@ -46,5 +46,24 @@ describe('逐处审阅', () => {
     expect(firstSave.checklist.map(row => row.itemId)).toEqual(['a', 'c'])
     const final = applyDesignReview(firstSave, buildDesignReview(proposal, firstSave), new Set(['checklist:b'])).fields
     expect(final.checklist).toEqual(proposed)
+  })
+})
+
+describe('续改同一处建议', () => {
+  it('只替换批注所指向的片段，保留已选内容和同字段的其他建议', () => {
+    const before = { ...emptyDraftFields(), summary: '旧说明', requirements: '旧要求\n共有\n旧交付' }
+    const first = suggestion(before, { ...before, summary: '新说明', requirements: '新要求\n共有\n新交付' })
+    const second = suggestion(before, { ...before, requirements: '修改后的要求\n共有\n不覆盖此处' })
+    const original = buildDesignReview(first, before)
+    const id = original.requirements.changes[0]!.id
+    const kept = original.summary.changes[0]!.id
+    const feedback = { prefillId: first.prefillId, changeId: id, field: 'requirements' as const,
+      label: '任务要求 · 第 1 处改动', before: '旧要求', after: '新要求' }
+    const result = incorporateDesignPrefill(first, second, { [kept]: { decision: 'accept' } }, feedback)
+    expect(result?.prefillId).toBe(first.prefillId)
+    expect(result?.fields).toMatchObject({ summary: '新说明', requirements: '修改后的要求\n共有\n新交付' })
+    expect(incorporateDesignPrefill(first, second, { [id]: { decision: 'reject' } }, feedback)).toBeUndefined()
+    const teacherEdited = { ...before, requirements: '老师的要求\n共有\n旧交付' }
+    expect(buildDesignReview(result!, teacherEdited).requirements.changes[0]?.conflict).toBe(true)
   })
 })

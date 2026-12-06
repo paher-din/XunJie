@@ -8,7 +8,7 @@ import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { modelMessageImagesSchema, type ModelMessageImage } from '@xunjie/contracts/model-connections';
 import { questionReferenceSourceSchema } from '@xunjie/contracts/question-drafts';
 import { sessionMessageAttachmentNames } from '@xunjie/contracts/session-materials';
-import { teacherMessageFields, teacherMessageReferenceLabels } from '@xunjie/contracts/teacher-agent';
+import { teacherCourseChatInputContextSchema, teacherMessageFields, teacherMessageReferenceLabels } from '@xunjie/contracts/teacher-agent';
 import { importedAgentConversation } from './legacy-agent-history.js';
 import { workspaceMessageCitations } from './workspace-message-citations.js';
 
@@ -260,10 +260,13 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
           const pluginRefs = input.state === 'removed' ? [] : pluginReferencesSchema.safeParse(input.input.context.pluginRefs).data ?? [];
           const teacherReferenceLabels = input.state === 'removed' ? [] : teacherMessageReferenceLabels(input.input.context);
           const teacherFields = input.state === 'removed' ? [] : teacherMessageFields(input.input.context);
+          const feedback = input.state === 'removed' ? undefined : teacherCourseChatInputContextSchema.safeParse(input.input.context).data?.teacherReviewFeedback;
           return { inputId: input.inputId, turnId: input.turnId, version: input.version, state: input.state,
             text: input.input.text, createdAt: input.createdAt, canEdit: input.inputId === editableInput,
             ...(images.length ? { images } : {}), ...(attachmentNames.length ? { attachmentNames } : {}),
             ...(teacherReferenceLabels.length ? { teacherReferenceLabels } : {}),
+            ...(feedback ? { teacherReviewFeedback: { prefillId: feedback.prefillId, changeId: feedback.changeId,
+              field: feedback.field, label: feedback.label } } : {}),
             ...(teacherFields.length ? { teacherMessageFields: teacherFields } : {}),
             ...(pluginRefs.length ? { pluginRefs } : {}) };
         })],

@@ -5707,6 +5707,11 @@ small.t-pulse-counts {
 .t-agent-inline-comment summary::-webkit-details-marker { display: none; }
 .t-agent-inline-comment[open] { flex: 1 1 100%; }
 .t-agent-inline-comment textarea { width: 100%; min-height: 54px; }
+.t-review-comment-form { padding-block: 4px; }
+.t-review-comment-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.t-review-comment-footer span, .t-review-comment-sent { color: var(--muted); font-size: 12px; }
+.t-review-comment-footer span[role="alert"] { color: var(--danger-deep); overflow-wrap: anywhere; }
+.t-review-comment-footer .prompt-send { margin-inline-start: auto; flex: none; width: 32px; height: 32px; }
 .t-agent-review-actions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 4px; padding-block: 4px; }
 .t-agent-review-actions .t-review-keep { min-height: 28px; padding: 2px 8px; font-size: 12px; }
 .t-review-secondary { padding: 4px 7px; border-radius: 6px; }

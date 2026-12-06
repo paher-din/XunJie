@@ -21,6 +21,7 @@ const discoveryRequests: { tools: string[]; messages: string }[] = []
 const toolInvocations = new Set<string>()
 let taskDesignContinuation: 'create' | 'update' | undefined
 let taskDesignTarget: { draftId: string; revision: number } | undefined
+let reviewFixture: { draftId: string; revision: number; stage?: 'initial' | 'feedback' }
 let readingTools = false
 let discoveryInProgress = false
 let prefillInProgress = false
@@ -96,7 +97,20 @@ test.beforeAll(async () => {
       send({}, 'tool_calls')
     }
     response.writeHead(200, { 'content-type': 'text/event-stream' })
-    if (turnText.includes('验收自动预填') || prefillInProgress) {
+    if (reviewFixture && (turnText.includes('验收同页预填') || turnText.includes('不要让学生看到学习文件') || reviewFixture.stage)) {
+      const phase = reviewFixture.stage ?? (turnText.includes('不要让学生看到学习文件') ? 'feedback' : 'initial')
+      const invocations: [string, object, string][] = [
+        ['activate_plugin', { pluginId: 'teacher-task-design' }, 'same-page-activate-' + phase],
+        ['plugin_skill_read', { pluginId: 'teacher-task-design', skill: 'project-lesson-design' }, 'same-page-skill-' + phase],
+        ['prefill_task_design', { mode: 'update_draft', draftId: reviewFixture.draftId, revision: reviewFixture.revision,
+          changes: phase === 'initial' ? { summary: '新增实验任务说明', requirements: '核对学习文件并说明进位。' }
+            : { requirements: '说明进位并提交观察记录。' } }, 'same-page-prefill-' + phase],
+      ]
+      const next = invocations.find(([name, , callId]) => tools.includes(name) && !toolInvocations.has(callId))
+      reviewFixture.stage = next ? phase : undefined
+      if (next) { toolInvocations.add(next[2]); callTool(...next) }
+      else { send({ role: 'assistant', content: '同页建议已生成。' }); send({}, 'stop') }
+    } else if (turnText.includes('验收自动预填') || prefillInProgress) {
       const next: [string, object, string][] = [
         ['activate_plugin', { pluginId: 'teacher-task-design' }, 'prefill-activate'],
         ['plugin_skill_read', { pluginId: 'teacher-task-design', skill: 'project-lesson-design' }, 'prefill-skill'],
@@ -373,7 +387,7 @@ test('自动预填留在原对话，打开表单后由教师保存正式草稿',
   expect(material.body).toMatchObject({ text: '先预测再验证\n', page: 1 })
   if (evidenceDirectory()) await page.screenshot({ path: evidencePath('teacher-prefill-before.png') })
   await send(page, '验收自动预填，帮我新建一个先预测再验证的任务，把这份课件加入学生可见资料')
-  const open = page.getByRole('button', { name: '打开任务设计', exact: true })
+  const open = page.getByRole('button', { name: '前往审阅', exact: true })
   await expect(open).toBeVisible({ timeout: 30_000 })
   await expect(composer(page)).toBeVisible()
   if (evidenceDirectory()) await page.screenshot({ path: evidencePath('teacher-prefill-result.png') })
@@ -431,6 +445,65 @@ test('自动预填留在原对话，打开表单后由教师保存正式草稿',
       checklist: [expect.objectContaining({ text: '先预测进位' })],
       publicMaterials: expect.arrayContaining([expect.objectContaining({ title: '课堂讲义.pptx', sha256: fixed.versions[0].sha256 })]) }) }),
   ]))
+})
+
+test('同页自动审阅并从原处发送批注，续改保留已选内容', async ({ page }) => {
+  const created = (await api(device, 'teacher-task-design', { courseId: firstCourse, command: {
+    action: 'create', requestId: id(), fields: { title: '同页审阅验收', summary: '初始说明', requirements: '观察进位。',
+      assessment: '', objectives: [], checklist: [], publicMaterials: [], helpPolicy: { version: 1, scope: 'course', questions: 'allowed' } },
+  } }, teacherHeaders)).body
+  reviewFixture = { draftId: created.draftId, revision: created.revision }
+  await page.goto(device)
+  await page.getByRole('button', { name: '工作台', exact: true }).click()
+  await page.getByRole('button', { name: /数字逻辑/ }).click()
+  await useFixtureTeacherModel(page)
+  await page.getByRole('tab', { name: '任务设计' }).click()
+  await page.getByRole('button', { name: /同页审阅验收/ }).click()
+  await page.getByRole('button', { name: '和 Agent 讨论' }).click()
+  await send(page, '验收同页预填，帮我修改当前任务的内容和要求')
+  const summary = page.getByRole('group', { name: '任务内容第 1 处改动' })
+  const requirements = page.getByRole('group', { name: '任务要求第 1 处改动' })
+  await expect(summary).toContainText('新增实验任务说明', { timeout: 30_000 })
+  await expect(requirements).toContainText('核对学习文件并说明进位')
+  await expect(page.getByRole('button', { name: '定位到改动' })).toBeVisible()
+  if (evidenceDirectory()) await page.screenshot({ path: evidencePath('inline-review-auto.png') })
+  await summary.getByRole('button', { name: '保留' }).click()
+  await composer(page).fill('右侧还在写的文字')
+  await requirements.locator('summary').click()
+  const comment = page.getByRole('textbox', { name: '任务要求第 1 处的批注' })
+  await comment.fill('不要让学生看到学习文件')
+  await comment.press('Shift+Enter')
+  await comment.pressSequentially('只保留观察要求')
+  await expect(comment).toHaveValue('不要让学生看到学习文件\n只保留观察要求')
+  if (evidenceDirectory()) {
+    await requirements.getByRole('button', { name: '发送批注' }).scrollIntoViewIfNeeded()
+    await requirements.screenshot({ path: evidencePath('inline-review-comment.png') })
+  }
+  const inputs = /\/agent-sessions\/[^/]+\/inputs$/
+  let requestId: string | undefined
+  await page.route(inputs, async route => {
+    const input = route.request().postDataJSON()
+    if (!input.context?.teacherReviewFeedback) return route.continue()
+    if (requestId) { expect(input.requestId).toBe(requestId); return route.continue() }
+    requestId = input.requestId
+    expect(input.context.teacherReviewFeedback).toMatchObject({ field: 'requirements', before: '观察进位。', after: '核对学习文件并说明进位。' })
+    await route.abort('connectionreset')
+  })
+  await comment.evaluate(node => node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true })))
+  expect(requestId).toBeUndefined()
+  await comment.press('Enter')
+  await expect(requirements.getByRole('alert')).toBeVisible()
+  await expect(comment).toHaveValue('不要让学生看到学习文件\n只保留观察要求')
+  await requirements.getByRole('button', { name: '核对并重试批注' }).click()
+  await expect(requirements).toContainText('说明进位并提交观察记录。', { timeout: 30_000 })
+  await expect(page.getByRole('textbox', { name: '任务内容' })).toHaveValue('新增实验任务说明')
+  await expect(composer(page)).toHaveValue('右侧还在写的文字')
+  await page.getByRole('button', { name: '任务要求 · 第 1 处改动' }).click()
+  await expect(requirements.getByRole('button', { name: '保留' })).toBeFocused()
+  await page.getByRole('button', { name: '保存草稿' }).click()
+  await expect(page.getByText('草稿已保存', { exact: true })).toBeVisible()
+  await expect(requirements).toContainText('说明进位并提交观察记录。')
+  if (evidenceDirectory()) await page.screenshot({ path: evidencePath('inline-review-feedback-result.png') })
 })
 
 test('任务设计插件创建和更新正式草稿，并在原窗口确认发布', async ({ page }) => {

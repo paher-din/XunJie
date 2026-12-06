@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { MutableRefObject } from 'react'
 import type { AgentSession } from '@xunjie/contracts/agent-sessions'
-import type { TeacherDesignPrefill } from '@xunjie/contracts/teacher-agent'
+import type { TeacherDesignPrefill, TeacherReviewFeedback } from '@xunjie/contracts/teacher-agent'
 import { AgentSessionsClient, SessionOutbox, type SessionSubject } from '../product/agent-sessions'
 import type { ModelSelectionController } from '../product/ModelSelection'
-import { ProductAgent, type TeacherAgentSeed, type TeacherDesignLink } from '../product/ProductAgent'
+import { ProductAgent, type TeacherAgentSeed, type TeacherDesignLink, type TeacherReviewOrigin, type TeacherReviewSender } from '../product/ProductAgent'
 import { FilterRail } from '@xunjie/ui/foundation'
 import { WorkspacePopover } from '@xunjie/ui/workspace'
 import { Icon } from '@xunjie/ui/icons'
@@ -17,7 +17,7 @@ type Directory = { client: AgentSessionsClient; session?: AgentSession; pending:
 const ready = (item: AgentSession) => item.state === 'ready' && !item.deleted && !item.archived
 const newest = (items: AgentSession[]) => items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.sessionId.localeCompare(a.sessionId))[0]
 
-export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, viewActive, wide, historyFilter, onHistoryFilterChange, onOpenHistoryTask, selection, readOnly, onSettings, seed, onSeedApplied, scrollMemory, onOpenDesign, onOpenTask, onOpenPrefill, onUndoDesign, onDesignSaved }: {
+export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, viewActive, wide, historyFilter, onHistoryFilterChange, onOpenHistoryTask, selection, readOnly, onSettings, seed, onSeedApplied, scrollMemory, onOpenDesign, onOpenTask, onOpenPrefill, onLivePrefill, annotationSender, visibleReviewIds, onUndoDesign, onDesignSaved }: {
   subject: SessionSubject; courseId: string; selection: ModelSelectionController; readOnly: boolean
   taskKey?: string; target?: TeacherDraftTarget; viewActive?: boolean
   tasks?: TeacherDraftTarget[]
@@ -28,7 +28,10 @@ export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, 
   onSeedApplied(): void
   onOpenDesign?(link: TeacherDesignLink): void
   onOpenTask?(target: TeacherDraftTarget): void
-  onOpenPrefill?(result: TeacherDesignPrefill): void
+  onOpenPrefill?(result: TeacherDesignPrefill, changeId?: string, origin?: TeacherReviewOrigin): void
+  onLivePrefill?(result: TeacherDesignPrefill, origin: TeacherReviewOrigin, feedback?: TeacherReviewFeedback): boolean
+  annotationSender: MutableRefObject<TeacherReviewSender | null>
+  visibleReviewIds?: ReadonlySet<string>
   onUndoDesign?(link: TeacherDesignLink, id: string): Promise<void>
   onDesignSaved?(link: TeacherDesignLink, toolCallId: string): void
   scrollMemory?: MutableRefObject<ConversationScrollPosition | null>
@@ -143,7 +146,7 @@ export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, 
     </div>}
     <ProductAgent key={client.scope} {...subject} sessionId={directory.session?.sessionId} session={directory.session}
     selection={selection} readOnly={readOnly} viewActive={viewActive} onSession={onSession} onSettings={onSettings}
-    teacher={{ compact: !wide, courseId, taskKey, target, tasks, seed, onSeedApplied, onOpenDesign, onOpenTask, onOpenPrefill, onUndoDesign, onDesignSaved }} directoryPending={directory.pending} directoryError={directory.error}
+    teacher={{ compact: !wide, courseId, taskKey, target, tasks, seed, onSeedApplied, onOpenDesign, onOpenTask, onOpenPrefill, onLivePrefill, annotationSender, visibleReviewIds, onUndoDesign, onDesignSaved }} directoryPending={directory.pending} directoryError={directory.error}
     onRetryDirectory={retry} onNewConversation={startNew} scrollMemory={scrollMemory} />
   </>
 }

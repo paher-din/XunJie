@@ -5,7 +5,7 @@ import { EmptyState } from '@xunjie/ui/empty'
 import { Button, ConfirmationDialog, SectionTabs, SelectField, type SectionTabItem } from '@xunjie/ui/foundation'
 import { NotificationStack, toast } from '@xunjie/ui/feedback'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
-import { teacherDesignPrefillSchema, type TeacherDesignPrefill } from '@xunjie/contracts/teacher-agent'
+import { teacherDesignPrefillSchema, type TeacherDesignPrefill, type TeacherReviewFeedback } from '@xunjie/contracts/teacher-agent'
 import { LibraryPane } from './LibraryPane'
 import { ProductShell } from '../components/ProductShell'
 import { requestDesignExit } from './design-exit'
@@ -19,13 +19,14 @@ import { beginFirstRun, finishFirstRun, readFirstRun, type FirstRunRecord } from
 import { ProductSettings, type ProductSettingsTab } from '../product/ProductSettings'
 import { SchoolConnectionRow } from '../product/SchoolConnectionRows'
 import { SettingsFailureBoundary } from '../product/SettingsFailureBoundary'
-import type { TeacherAgentSeed, TeacherDesignLink } from '../product/ProductAgent'
+import type { TeacherAgentSeed, TeacherDesignLink, TeacherReviewJump, TeacherReviewOrigin, TeacherReviewSender } from '../product/ProductAgent'
 import type { TeacherDraftTarget } from '../product/session-drafts'
 import type { ConversationScrollPosition } from '../product/conversation-scroll'
 import { AgentSessionsClient, type SessionSubject } from '../product/agent-sessions'
 import { writeTeacherCourseSession } from './teacher-course-session'
 import { TeacherCourseAgent } from './TeacherCourseAgent'
 import { TaskDesignPane } from './TaskDesignPane'
+import { incorporateDesignPrefill, type ReviewState } from './design-review'
 import { invalidateTaskDesign, warmTaskList } from './task-design-cache'
 import { warmLibraryList } from './library-cache'
 import { StudentNote, studentNoteQuote } from './StudentNote'
@@ -792,9 +793,9 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
   const [restoredReview] = useState(() => {
     if (!agentSubject || initialTaskId || readOnly) return
     try {
-      const item = JSON.parse(sessionStorage.getItem(reviewStorageKey) ?? 'null') as { id?: string; result?: unknown } | null
+      const item = JSON.parse(sessionStorage.getItem(reviewStorageKey) ?? 'null') as { id?: string; result?: unknown; origin?: TeacherReviewOrigin; aliases?: string[] } | null
       const result = teacherDesignPrefillSchema.safeParse(item?.result).data
-      return result?.courseId === course.courseId && typeof item?.id === 'string' ? { id: item.id, result } : undefined
+      return result?.courseId === course.courseId && typeof item?.id === 'string' ? { id: item.id, result, origin: item.origin, aliases: item.aliases } : undefined
     } catch { return undefined }
   })
   const [tab, setTab] = useState<TeacherTab>(restoredReview ? 'design' : initialTab)
@@ -806,7 +807,11 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
   })
   const [wideAgentSlot, setWideAgentSlot] = useState<HTMLDivElement | null>(null)
   const [sideAgentSlot, setSideAgentSlot] = useState<HTMLDivElement | null>(null)
-  const [agentTask, setAgentTask] = useState<{ key: string; target?: TeacherAgentSeed['target'] }>()
+  const [agentTask, setAgentTask] = useState<{ key: string; target?: TeacherAgentSeed['target'] } | undefined>(() => {
+    const key = restoredReview?.origin?.taskKey
+    const target = restoredReview?.result.target
+    return key ? { key, target: target && { ...target, title: restoredReview?.result.fields.title ?? '未命名任务' } } : undefined
+  })
   const [historyFilter, setHistoryFilter] = useState<'all' | 'task'>('all')
   const focusExpandedAgent = useRef(false)
   const activeAgentSlot = tab === 'agent' ? wideAgentSlot : tab === 'design' ? sideAgentSlot : null
@@ -842,12 +847,16 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
   const [taskScope, setTaskScope] = useState<string | null>(initialTaskId ?? null)
   const [designOpenId, setDesignOpenId] = useState<string | null>(restoredReview?.id ?? (initialTab === 'design' ? initialTaskId ?? null : null))
   const [designPrefill, setDesignPrefill] = useState<TeacherDesignPrefill | undefined>(restoredReview?.result)
+  const [reviewOrigin, setReviewOrigin] = useState(restoredReview?.origin)
+  const [reviewAliases, setReviewAliases] = useState(restoredReview?.aliases ?? [])
+  const [reviewJump, setReviewJump] = useState<TeacherReviewJump>()
+  const annotationSender = useRef<TeacherReviewSender | null>(null)
   useEffect(() => {
     try {
-      if (designPrefill && designOpenId) sessionStorage.setItem(reviewStorageKey, JSON.stringify({ id: designOpenId, result: designPrefill }))
+      if (designPrefill && designOpenId) sessionStorage.setItem(reviewStorageKey, JSON.stringify({ id: designOpenId, result: designPrefill, origin: reviewOrigin, aliases: reviewAliases }))
       else sessionStorage.removeItem(reviewStorageKey)
     } catch { /* History still carries the original result. */ }
-  }, [designOpenId, designPrefill, reviewStorageKey])
+  }, [designOpenId, designPrefill, reviewOrigin, reviewAliases, reviewStorageKey])
   const [designAgentOpen, setDesignAgentOpen] = useState({ sequence: 0, preview: undefined as TeacherDesignLink | undefined })
   const designSavesSeen = useRef(new Set<string>())
   const [designReadRevision, setDesignReadRevision] = useState(0)
@@ -915,13 +924,46 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
   const scopedTask = taskScope ? course.tasks.find(item => item.taskId === taskScope) : undefined
   const scopedCount = scopedTask ? submissions.filter(item => item.taskId === scopedTask.taskId).length : 0
   const activateTab = (id: string) => { setCourseMenu(false); setTab(id as TeacherTab) }
-  const openDraftReview = (result: TeacherDesignPrefill) => {
+  const visibleReviewIds = tab === 'design' && designPrefill
+    ? new Set([designPrefill.prefillId, ...reviewAliases]) : undefined
+  const locateReview = (id: string, changeId?: string) =>
+    setReviewJump(previous => ({ prefillId: id, changeId, sequence: (previous?.sequence ?? 0) + 1 }))
+  const openDraftReview = (result: TeacherDesignPrefill, changeId?: string, origin?: TeacherReviewOrigin) => {
     if (result.courseId !== course.courseId || readOnly) return
+    if (designPrefill && (designPrefill.prefillId === result.prefillId || reviewAliases.includes(result.prefillId))) {
+      setTab('design')
+      locateReview(designPrefill.prefillId, changeId)
+      return
+    }
     const target = result.target
     const id = target?.kind === 'draft' ? target.draftId : target?.kind === 'release' ? target.taskId : result.prefillId
-    const open = () => { setDesignOpenId(id); setDesignPrefill(result); setTab('design') }
-    if (id === designOpenId) open()
+    const open = () => {
+      setDesignOpenId(id); setDesignPrefill(result); setReviewOrigin(origin); setReviewAliases([]); setTab('design')
+      if (changeId) locateReview(result.prefillId, changeId)
+    }
+    if (id === designOpenId && !designPrefill) open()
     else requestDesignExit(open)
+  }
+  const showLivePrefill = (result: TeacherDesignPrefill, origin: TeacherReviewOrigin, feedback?: TeacherReviewFeedback) => {
+    if (tab !== 'design' || !sideAgentSlot || readOnly || !agentSubject || !designOpenId || result.courseId !== course.courseId) return false
+    const target = result.target
+    const bound = agentTask?.key === designOpenId ? agentTask.target : undefined
+    const sameTarget = target?.kind === 'draft' ? target.draftId === designOpenId || bound?.kind === 'draft' && bound.draftId === target.draftId
+      : target?.kind === 'release' ? target.taskId === designOpenId || bound?.kind === 'release' && bound.taskId === target.taskId
+      : !!feedback && designPrefill?.prefillId === feedback.prefillId && origin.sessionId === reviewOrigin?.sessionId
+    if (!sameTarget || visibleReviewIds?.has(result.prefillId)) return false
+    if (!designPrefill) { setDesignPrefill(result); setReviewOrigin(origin); setReviewAliases([]); return true }
+    const key = JSON.stringify(['xj.teacher-review', agentSubject, course.courseId, designPrefill.prefillId])
+    let decisions: ReviewState = {}
+    try {
+      if (sessionStorage.getItem(key + ':save')) return false
+      decisions = JSON.parse(localStorage.getItem(key) ?? '{}') ?? {}
+    } catch { return false }
+    const combined = incorporateDesignPrefill(designPrefill, result, decisions, feedback)
+    if (!combined) return false
+    setDesignPrefill(combined)
+    setReviewAliases(ids => [...ids, result.prefillId])
+    return true
   }
   const tabs: SectionTabItem[] = [
     {
@@ -1032,7 +1074,8 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
           setDesignAgentOpen(current => ({ sequence: current.sequence + 1, preview: link.previewId ? link : undefined }))
           setTab('design')
         })}
-        onOpenPrefill={openDraftReview}
+        onOpenPrefill={openDraftReview} onLivePrefill={showLivePrefill}
+        annotationSender={annotationSender} visibleReviewIds={visibleReviewIds}
         onUndoDesign={async (link, id) => {
           if (!reviewClient || readOnly || !link.revision || !link.beforeRevision || link.courseId !== course.courseId) return
           const [before, saved] = await Promise.all([
@@ -1059,7 +1102,11 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
     </div>}
     {(tab === 'design' || visitedTabs.has('design')) && <div hidden={tab !== 'design'} id="t-panel-design" role="tabpanel" aria-labelledby="t-tab-design">
       {agentSubject ? <TaskDesignPane key={designAgentOpen.sequence} course={course} subject={agentSubject} readOnly={readOnly}
-        openId={designOpenId} agentPreview={designAgentOpen.preview} agentPrefill={designPrefill} refreshRevision={designReadRevision} onOpen={id => {
+        openId={designOpenId} agentPreview={designAgentOpen.preview} agentPrefill={designPrefill} reviewJump={reviewJump} reviewSessionId={reviewOrigin?.sessionId}
+        onReviewSend={async command => {
+          if (!annotationSender.current) throw new Error('备课会话尚未准备好，请重试。')
+          await annotationSender.current(command)
+        }} refreshRevision={designReadRevision} onOpen={id => {
           setDesignOpenId(id)
           setDesignPrefill(undefined)
           setDesignAgentOpen(current => ({ ...current, preview: undefined }))
