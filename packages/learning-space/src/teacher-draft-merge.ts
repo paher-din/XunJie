@@ -3,10 +3,11 @@ import { compareTeacherDraftSave, type TeacherDesignCommand, type TeacherDesignP
 import type { z } from 'zod';
 
 type Draft = z.infer<typeof teacherDraftSchema>;
-type MergeSave = Extract<TeacherDesignCommand, { action: 'save' }>;
+type MergeSave = Pick<Extract<TeacherDesignCommand, { action: 'save' }>, 'fields' | 'merge'>;
 
 export async function mergeTeacherDraftSave(input: MergeSave, before: Draft, latest: Draft,
-  blocked: Iterable<string>, publishChanged: boolean, write: (fields: TeacherDraftFields) => Promise<Draft>) {
+  blocked: Iterable<string>, publishChanged: boolean, write: (fields: TeacherDraftFields) => Promise<Draft>,
+  attachments?: TeacherDesignPrefill['attachments'], proposedFields = input.fields) {
   const { fields, conflicts, changedFields } = compareTeacherDraftSave(before.fields, latest.fields,
     input.fields, input.merge?.workingFields);
   const forbidden = new Set(blocked);
@@ -17,7 +18,7 @@ export async function mergeTeacherDraftSave(input: MergeSave, before: Draft, lat
   if (conflicts.length) {
     const review: TeacherDesignPrefill = { status: 'prefilled', courseId: latest.courseId, prefillId: input.merge!.prefillId,
       target: { kind: 'draft', draftId: latest.draftId, revision: latest.revision },
-      before: before.fields, fields: input.fields, conflicts };
+      before: before.fields, fields: proposedFields, conflicts, ...(attachments ? { attachments } : {}) };
     return review;
   }
   const draft = changedFields.length ? await write(fields) : latest;

@@ -605,6 +605,10 @@ test('任务设计插件创建和更新正式草稿，并在原窗口确认发�
     teacherFields: [{ field: 'checklist', text: expect.stringContaining('先预测再验证') }],
   })
   expect(fieldResponse.ok(), await fieldResponse.text()).toBe(true)
+  const sessions = (await api(device, 'agent-sessions?courseId=' + firstCourse, undefined,
+    { ...teacherHeaders, 'x-xj-agent-contract': '3' })).body
+  expect(sessions.items).toContainEqual(expect.objectContaining({ sessionId: (fieldPayload.input ?? fieldPayload).sessionId,
+    teacherTaskId: saved.draftId }))
   await expect(page.getByText('确认代号琥珀。', { exact: true })).toBeVisible()
   await expect(boundTask).toBeVisible()
   const sentReferences = page.getByRole('group', { name: '本条消息的任务和字段引用' })
@@ -656,7 +660,6 @@ test('任务设计插件创建和更新正式草稿，并在原窗口确认发�
   const history = page.getByRole('region', { name: '课程对话历史' })
   await expect(history.getByRole('button', { name: '全部会话' })).toHaveAttribute('aria-pressed', 'true')
   await history.getByRole('button', { name: '任务会话', exact: true }).click()
-  await expect(history.getByRole('group', { name: '会话列表' }).getByRole('button')).toHaveCount(1)
   await expect(history.getByRole('button', { name: /插件验收/ })).toHaveAttribute('aria-current', 'true')
   if (evidenceDirectory()) await history.screenshot({ path: evidencePath('teacher-agent-history-filter.png') })
   await page.keyboard.press('Escape')

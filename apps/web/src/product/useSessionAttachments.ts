@@ -141,7 +141,7 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
     if (sessionId) return sessionId
     const key = 'xj.agent-material-session.' + scope
     const raw = localStorage.getItem(key), input = raw ? JSON.parse(raw) : { requestId: crypto.randomUUID(), sessionId: crypto.randomUUID(),
-      ...(teacherCourseId ? { scenario: 'teacher-assistant', courseId: teacherCourseId } : { scenario: 'student-assistant' }) }
+      ...(teacherCourseId ? { scenario: 'teacher-assistant', courseId: teacherCourseId, teacherTaskId: client.subject.teacherTaskKey } : { scenario: 'student-assistant' }) }
     localStorage.setItem(key, JSON.stringify(input))
     let value: AgentSession
     try { value = await client.read(input.sessionId) } catch (cause) { if ((cause as { code?: string }).code !== 'missing') throw cause; value = await client.create(input) }

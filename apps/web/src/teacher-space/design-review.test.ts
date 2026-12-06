@@ -67,3 +67,14 @@ describe('续改同一处建议', () => {
     expect(buildDesignReview(result!, teacherEdited).requirements.changes[0]?.conflict).toBe(true)
   })
 })
+
+it('preserves owner conflict markers and keeps a partially incompatible follow-up separately openable', () => {
+  const original = { ...emptyDraftFields(), requirements: '旧要求', summary: '原内容' }
+  const first = suggestion(original, { ...original, requirements: '第一次要求' })
+  const blocked = { ...first, conflicts: ['requirements'] }
+  const review = buildDesignReview(blocked, original)
+  expect(review.requirements.changes[0]?.conflict).toBe(true)
+  expect(applyDesignReview(original, review, new Set([review.requirements.changes[0]!.id])).fields).toEqual(original)
+  const latest = suggestion(original, { ...original, requirements: '第二次要求', summary: '第二次修改内容' })
+  expect(incorporateDesignPrefill(first, latest, {})).toBeUndefined()
+})

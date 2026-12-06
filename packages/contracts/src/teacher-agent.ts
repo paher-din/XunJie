@@ -148,6 +148,15 @@ export const teacherDesignPrefillSchema = z.strictObject({
   attachments: z.array(z.strictObject({ name: z.string().min(1).max(240), reference: teacherAttachmentSchema })).max(20).optional(),
 });
 export type TeacherDesignPrefill = z.infer<typeof teacherDesignPrefillSchema>;
+const teacherDraftMergeSchema = z.strictObject({ prefillId: z.uuid(), workingFields: teacherWorkingFieldsSchema.optional() });
+export const teacherSessionMaterialSaveSchema = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('createWithSessionMaterials'), requestId: z.uuid(), fields: teacherDraftFieldsSchema,
+    attachments: teacherDesignPrefillSchema.shape.attachments.unwrap().min(1) }),
+  teacherDraftReferenceSchema.extend({ action: z.literal('saveWithSessionMaterials'), requestId: z.uuid(),
+    fields: teacherDraftFieldsSchema, merge: teacherDraftMergeSchema.optional(),
+    attachments: teacherDesignPrefillSchema.shape.attachments.unwrap().min(1) }),
+]);
+export type TeacherSessionMaterialSave = z.infer<typeof teacherSessionMaterialSaveSchema>;
 const sameDraftValue = (a: unknown, b: unknown) => JSON.stringify(canonicalValue(a ?? null)) === JSON.stringify(canonicalValue(b ?? null));
 
 function mergeChecklist(before: NonNullable<TeacherDraftFields['checklist']>,
@@ -329,7 +338,7 @@ export const teacherDesignCommandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('read'), draftId: z.uuid(), revision: z.number().int().positive().optional() }).strict(),
   z.object({ action: z.literal('create'), ...request, fields: teacherDraftFieldsSchema }).strict(),
   teacherDraftReferenceSchema.extend({ action: z.literal('save'), ...request, fields: teacherDraftFieldsSchema,
-    merge: z.strictObject({ prefillId: z.uuid(), workingFields: teacherWorkingFieldsSchema.optional() }).optional() }),
+    merge: teacherDraftMergeSchema.optional() }),
   teacherDraftReferenceSchema.extend({ action: z.literal('propose'), ...request, proposal: teacherProposalInputSchema }),
   z.object({ action: z.literal('proposal'), proposalId: z.uuid() }).strict(),
   z.object({ action: z.literal('conflicts'), draftId: z.uuid() }).strict(),

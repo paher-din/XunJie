@@ -35,6 +35,8 @@ interface TeacherAssistantOptions {
 
 export function teacherRequestsDraftSave(text: string) {
   const request = text.replace(/“[^”]*”|「[^」]*」|『[^』]*』|`[^`]*`|"[^"]*"/gu, ' ');
+  // Conditions and future approval keep this turn in prefill mode.
+  if (/(?:如果|假如|要是|若|除非|等(?:我|教师|老师|确认)|待(?:我|教师|老师|确认)|我(?:点头|同意|确认)(?:之后|以后|后)|通过(?:后|以后)|(?:不|未)(?:要|能)?(?:现在|立即)?保存)/u.test(request)) return false;
   return !/[“”「」『』`"？?]|(?:不要|不需要|无需|不用|不必|别|暂不|不应该|不能|如何|怎么|能否|是否)[^，。；！？\n]{0,100}(?:保存|存为)/u.test(request)
     && /(?:^|[\s，。；、]|并|然后|请|帮我|直接|把它)\s*(?:保存(?:为草稿|成草稿|(?:这份|该|当前)?(?:任务设计|草稿|任务)?)|存为草稿)(?=$|[\s，。；！、]|并|后)/u.test(request);
 }

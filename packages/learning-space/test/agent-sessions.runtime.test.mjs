@@ -30,7 +30,7 @@ async function fixture(t) {
   async function open() {
     const storage = await openStorage({ binding, backend, migrations }); handles.push(storage);
     const data = createLearningData(storage, { resolveBinding: async () => { await authorize(); return target; } });
-    const sessions = createAgentSessions(storage, { authorize, openActivity: data.open, resolveOwner: async () => bindingOwner });
+    const sessions = createAgentSessions(storage, { authorize, authorizeTeacherCourse: authorize, openActivity: data.open, resolveOwner: async () => bindingOwner });
     return { storage, data, sessions };
   }
   const first = await open(); await first.storage.participant().resume();
@@ -204,4 +204,20 @@ test('restore validates every session, its real workspace parent and creation re
   await assert.rejects(validateAgentSessions(f.storage), { code: 'corrupt' });
   await replace(workspace, workspace);
   await validateAgentSessions(f.storage);
+});
+
+test('teacher task placement survives a fresh directory reader and legacy placement cannot be replaced', { timeout: 60000 }, async t => {
+  const f = await fixture(t);
+  const teacher = { ...f.actor, kind: 'school', name: '教师' };
+  const placement = { scenario: 'teacher-assistant', courseId: randomUUID() };
+  const taskId = randomUUID();
+  const original = await f.sessions.create(teacher, home({ ...placement, teacherTaskId: taskId }));
+  const legacy = await f.sessions.create(teacher, home(placement));
+  const peer = await f.open();
+  assert.equal((await peer.sessions.read(teacher, original.sessionId)).teacherTaskId, taskId);
+  const bind = { requestId: randomUUID(), sessionId: legacy.sessionId, teacherTaskId: taskId };
+  assert.equal((await f.sessions.update(teacher, bind)).teacherTaskId, taskId);
+  assert.equal((await peer.sessions.list(teacher)).filter(item => item.teacherTaskId === taskId).length, 2);
+  await assert.rejects(peer.sessions.update(teacher, { ...bind, requestId: randomUUID(), teacherTaskId: randomUUID() }),
+    { code: 'conflict' });
 });

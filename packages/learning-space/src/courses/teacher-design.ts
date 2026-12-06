@@ -564,6 +564,8 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
       if (input.action === 'save' || input.action === 'adopt') {
         const draft = await readDraft(input.draftId, input.revision, tx);
         const fields = input.action === 'save' ? input.fields : await selectedFields(tx, input, draft.fields);
+        if (input.action === 'save' && [...await blockedFields(tx, input.draftId)].some(field =>
+          canonicalDigest(fields[field] ?? null) !== canonicalDigest(draft.fields[field] ?? null))) throw new StorageError('conflict');
         if (input.action === 'adopt') {
           const blocked = await blockedFields(tx, input.draftId);
           if (input.fields.some(field => blocked.has(field))) throw new StorageError('conflict');

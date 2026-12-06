@@ -1,4 +1,4 @@
-import { teacherDesignCommandSchema, type TeacherDesignPrefill, type TeacherReviewFeedback } from '@xunjie/contracts/teacher-agent'
+import { teacherDesignCommandSchema, teacherSessionMaterialSaveSchema, type TeacherSessionMaterialSave, type TeacherDesignPrefill, type TeacherReviewFeedback } from '@xunjie/contracts/teacher-agent'
 import type { TeacherReviewSend } from '../product/ProductAgent'
 import type { TeacherDraftFields } from './task-design-types'
 
@@ -12,7 +12,7 @@ type Range<T> = { start: number; end: number; next: T[] }
 type Values = TeacherDesignPrefill['fields']
 type ChecklistItem = TeacherDraftFields['checklist'][number]
 type Attachment = NonNullable<TeacherDesignPrefill['attachments']>[number]
-type DraftWrite = Extract<import('zod').z.infer<typeof teacherDesignCommandSchema>, { action: 'create' | 'save' }>
+type DraftWrite = Extract<import('zod').z.infer<typeof teacherDesignCommandSchema>, { action: 'create' | 'save' }> | TeacherSessionMaterialSave
 
 export interface PendingReviewSave {
   command: DraftWrite
@@ -22,9 +22,11 @@ export interface PendingReviewSave {
 export function readPendingReviewSave(value: string | null): PendingReviewSave | null {
   try {
     const pending = JSON.parse(value ?? 'null') as PendingReviewSave | null
-    const parsed = teacherDesignCommandSchema.safeParse(pending?.command)
-    if (!pending || !parsed.success || (parsed.data.action !== 'create' && parsed.data.action !== 'save')
-      || !Array.isArray(pending.ids) || pending.ids.some(id => typeof id !== 'string')) return null
+    if (!pending || !Array.isArray(pending.ids) || pending.ids.some(id => typeof id !== 'string')) return null
+    const attachmentWrite = teacherSessionMaterialSaveSchema.safeParse(pending.command)
+    if (attachmentWrite.success) return { command: attachmentWrite.data, ids: pending.ids }
+    const parsed = teacherDesignCommandSchema.safeParse(pending.command)
+    if (!parsed.success || (parsed.data.action !== 'create' && parsed.data.action !== 'save')) return null
     return { command: parsed.data, ids: pending.ids }
   } catch { return null }
 }
@@ -161,6 +163,10 @@ export function buildDesignReview(prefill: TeacherDesignPrefill, current: Teache
     fields.publicMaterials.changes.push({ id: 'attachment:' + attachment.reference.requestId, field: 'publicMaterials',
       before: [], after: [attachment.name], attachment, start: position, end: position, conflict: false, satisfied: false })
   }
+  for (const field of reviewFieldOrder) {
+    if (!prefill.conflicts?.includes(field)) continue
+    for (const item of fields[field].changes) item.conflict = true
+  }
   return fields
 }
 
@@ -218,9 +224,10 @@ export function incorporateDesignPrefill(current: TeacherDesignPrefill, incoming
   }
   const previous = buildDesignReview(current, { ...prior, checklist: prior.checklist ?? [] })
   const claimed = new Set(reviewFieldOrder.flatMap(field => previous[field].changes.map(item => item.id)))
-  const incomingChanges = reviewFieldOrder.flatMap(field => same(current.before[field], incoming.before[field])
-    ? next[field].changes.filter(item => !item.conflict && !item.satisfied && !claimed.has(item.id) && !review[item.id]?.decision) : [])
-  if (!incomingChanges.length) return
+  const incomingChanges = reviewFieldOrder.flatMap(field => next[field].changes.filter(item => !item.satisfied))
+  // Keep this reply independently openable if any change cannot join the active review.
+  if (!incomingChanges.length || incomingChanges.some(item => item.conflict || claimed.has(item.id) || review[item.id]?.decision
+    || !same(current.before[item.field], incoming.before[item.field]))) return
   const applied = applyDesignReview(prior, next, new Set(incomingChanges.map(item => item.id)))
   return { ...current, fields: applied.fields, ...(applied.attachments.length
     ? { attachments: [...current.attachments ?? [], ...applied.attachments] } : {}) }

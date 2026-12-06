@@ -3,7 +3,7 @@ import type { AgentTool } from '@xunjie/agent-runtime';
 import { StorageError } from '@xunjie/storage';
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import { teacherDraftFieldsSchema, teacherDraftReferenceSchema, teacherDraftSchema, teacherReleaseDesignResultSchema,
-  teacherReleaseReferenceSchema, teacherDesignPrefillSchema, teacherDraftFileSchema, teacherDraftSaveReceiptSchema, teacherMergedDraftSaveSchema, compareTeacherDraftSave,
+  teacherReleaseReferenceSchema, teacherDesignPrefillSchema, teacherDraftSaveReceiptSchema, teacherMergedDraftSaveSchema,
   type TeacherDesignPrefill, type TeacherDraftFields, type teacherTargetSchema } from '@xunjie/contracts/teacher-agent';
 import { teacherLibrarySelectionSchema } from '@xunjie/contracts/teacher-library';
 import { completed, errored, json } from '../capabilities/tool-support.js';
@@ -174,35 +174,17 @@ export function createTaskDesignSaveTool(design: TeacherDesignPort, library?: Te
           review = teacherDesignPrefillSchema.parse({ status: 'prefilled', prefillId: call.toolCallId, courseId: current.courseId,
             target: { kind: 'draft', draftId: current.draftId, revision: current.revision }, before: base, fields: next,
             ...(attachments.length ? { attachments } : {}) });
-          if (attachments.length) {
-            const live = teacherDraftSchema.parse(await design({ action: 'read', draftId: current.draftId }));
-            const { conflicts } = compareTeacherDraftSave(base, live.fields, next, [...workingFields]);
-            if (!equal(base.publicMaterials, live.fields.publicMaterials) && !conflicts.includes('publicMaterials'))
-              conflicts.push('publicMaterials');
-            if (conflicts.length) return reviewResult({ ...review, conflicts,
-              target: { kind: 'draft', draftId: live.draftId, revision: live.revision } });
-            current = live;
-          }
         }
         if (attachments.length) {
-          if (!current) {
-            const draftRequestId = prefill?.prefillId ?? operationId('agent-task-attachment-draft:' + requestId);
-            current = teacherDraftSchema.nullable().parse(await design({ action: 'draftSaveResult', requestId: draftRequestId }))
-              ?? teacherDraftSchema.parse(await design({ action: 'create', requestId: draftRequestId, fields: empty }));
-            const latest = teacherDraftSchema.parse(await design({ action: 'read', draftId: current.draftId }));
-            if (latest.revision !== current.revision) throw new StorageError('conflict');
-          }
-          const draft = current;
-          for (const { reference } of attachments) {
-            await context.assertActive();
-            const material = await design({ action: 'importSessionMaterial', draftId: draft.draftId, revision: draft.revision,
-              attachment: reference, requestId: operationId('agent-task-attachment:' + requestId + ':' + reference.requestId) });
-            const checked = teacherDraftFileSchema.parse(material);
-            if (!next.publicMaterials.some(item => canonicalDigest(item) === canonicalDigest(checked))) next.publicMaterials.push(checked);
-          }
-          if (canonicalDigest(next.publicMaterials) !== canonicalDigest(base.publicMaterials) && !changedFields.includes('publicMaterials'))
-            changedFields.push('publicMaterials');
-          teacherDraftFieldsSchema.parse(next);
+          await context.assertActive();
+          dispatched = true;
+          await context.reportEffect?.({ requestRef: requestId });
+          const record = { requestId, fields: next, attachments };
+          const command = current ? { ...record, action: 'saveWithSessionMaterials', draftId: current.draftId,
+            revision: current.revision, ...(review ? { merge: { prefillId: review.prefillId, workingFields } } : {}) }
+            : { ...record, action: 'createWithSessionMaterials' };
+          const result = teacherDraftSaveReceiptSchema.parse(await design(command));
+          return recover(result);
         }
         await context.assertActive();
         if (current && review && input.mode === 'update_draft') {

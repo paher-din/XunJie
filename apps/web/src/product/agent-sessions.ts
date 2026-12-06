@@ -146,7 +146,7 @@ export class AgentSessionsClient {
   private createdSession(input: CreateAgentSession, value: unknown) {
     const result = this.session(value)
     if (result.sessionId !== input.sessionId || result.requestId !== input.requestId
-      || result.scenario !== input.scenario || result.courseId !== input.courseId) throw fail('corrupt', '会话创建回执不匹配。')
+      || result.scenario !== input.scenario || result.courseId !== input.courseId || result.teacherTaskId !== input.teacherTaskId) throw fail('corrupt', '会话创建回执不匹配。')
     return result
   }
   async create(value: CreateAgentSession) {
@@ -225,7 +225,8 @@ export class SessionOutbox {
     const previous = this.start(); if (previous) return previous
     const sessionId = crypto.randomUUID()
     const courseId = this.client.subject.teacherCourseId
-    const scenario = courseId ? { scenario: 'teacher-assistant', courseId } : { scenario: 'student-assistant' }
+    const scenario = courseId ? { scenario: 'teacher-assistant', courseId, teacherTaskId: this.client.subject.teacherTaskKey }
+      : { scenario: 'student-assistant' }
     const value = startSchema.parse({ version: 3, create: { sessionId, requestId: crypto.randomUUID(), ...scenario, title: text.trim().slice(0, 80) || null },
       input: { sessionId, requestId: crypto.randomUUID(), text, context } })
     this.storage.setItem(this.key + '.first', JSON.stringify(value))

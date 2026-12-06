@@ -788,10 +788,13 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
   }
   const save = async (next = fieldsRef.current, sessionAttachments: NonNullable<TeacherDesignPrefill['attachments']> = [], applied: string[] = []) => {
     const originalForm = fieldsRef.current
-    if (!draftRef.current && !release && !sessionAttachments?.length) {
+    if (!draftRef.current && !release) {
       const checklist = next.checklist.filter(item => item.text.trim())
-      const created = normalizeDraft(await writeDraft({ action: 'create', requestId: agentPrefill?.prefillId ?? crypto.randomUUID(),
-        fields: { ...next, checklist, objectives: checklist.map(item => item.text.trim()) } }, applied))
+      const requestId = agentPrefill?.prefillId ?? crypto.randomUUID()
+      const fields = { ...next, checklist, objectives: checklist.map(item => item.text.trim()) }
+      const created = normalizeDraft(await writeDraft(sessionAttachments?.length
+        ? { action: 'createWithSessionMaterials', requestId, fields, attachments: sessionAttachments }
+        : { action: 'create', requestId, fields }, applied))
       setWorkingDraft(created)
       savedFieldsRef.current = created.fields
       setSavedFields(created.fields)
@@ -802,18 +805,8 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
     }
     const current = await ensureTaskDraft()
     const sent = teacherDesignEditorSignature(originalForm)
-    if (sessionAttachments?.length) {
-      const stored = [...next.publicMaterials]
-      for (const { reference } of sessionAttachments) {
-        const material = await client.mutate<TeacherDraftFields['publicMaterials'][number]>({
-          action: 'importSessionMaterial', draftId: current.draftId, revision: current.revision, attachment: reference,
-        })
-        if (!stored.some(item => 'assetId' in item && 'assetId' in material && item.assetId === material.assetId)) stored.push(material)
-      }
-      next = { ...next, publicMaterials: stored }
-    }
     // 语义上已与服务器一致时不再写版本；顺手把本地空白/旧清单 id 收敛到草稿。
-    if (teacherDesignFieldsSignature(next) === teacherDesignFieldsSignature(current.fields) && !current.requiresChecklistUpgrade) {
+    if (!sessionAttachments?.length && teacherDesignFieldsSignature(next) === teacherDesignFieldsSignature(current.fields) && !current.requiresChecklistUpgrade) {
       if (teacherDesignEditorSignature(fieldsRef.current) === sent) {
         fieldsRef.current = current.fields
         setFields(current.fields)
@@ -824,10 +817,11 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
       return current
     }
     const checklist = next.checklist.filter(item => item.text.trim())
-    const value = normalizeDraft(await writeDraft({
-      action: 'save', draftId: current.draftId, revision: current.revision,
-      requestId: crypto.randomUUID(), fields: { ...next, checklist, objectives: checklist.map(item => item.text.trim()) },
-    }, applied))
+    const command = { draftId: current.draftId, revision: current.revision, requestId: crypto.randomUUID(),
+      fields: { ...next, checklist, objectives: checklist.map(item => item.text.trim()) } }
+    const value = normalizeDraft(await writeDraft(sessionAttachments?.length
+      ? { ...command, action: 'saveWithSessionMaterials', attachments: sessionAttachments }
+      : { ...command, action: 'save' }, applied))
     setWorkingDraft(value)
     savedFieldsRef.current = value.fields
     setSavedFields(value.fields)
@@ -1060,7 +1054,8 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
           cursor = Math.max(cursor, item.end)
           const state = review[item.id]
           const difference = <>
-            {item.conflict && <p role="status">此处与当前填写重叠。请核对后在表单中手动编辑。</p>}
+            {item.conflict && <p role="status">{agentPrefill?.conflicts?.includes(field)
+              ? '课程服务标记了此处冲突，请核对后处理。' : '此处与当前填写重叠。请核对后在表单中手动编辑。'}</p>}
             {print(item.before).trim() && <del><span className="t-sr-only">删除</span>{field === 'checklist' ? checklistDifference(item.before) : print(item.before)}</del>}
             {item.conflict && current && <p className="t-agent-inline-same">当前填写：{current}</p>}
             {print(item.after).trim() && <ins><span className="t-sr-only">新增</span>{field === 'checklist' ? checklistDifference(item.after) : print(item.after)}</ins>}

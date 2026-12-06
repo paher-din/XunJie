@@ -35,6 +35,9 @@ test('task prefilling only reads the selected revision and does not save', async
   assert.equal(teacherRequestsDraftSave('填写，先别保存'), false);
   assert.equal(teacherRequestsDraftSave('示例里只写了「请保存草稿」'), false);
   assert.equal(teacherRequestsDraftSave('这次不需要 保存草稿'), false);
+  assert.equal(teacherRequestsDraftSave('等我确认后，保存草稿。'), false);
+  assert.equal(teacherRequestsDraftSave('如果我点头，请保存草稿。'), false);
+  assert.equal(teacherRequestsDraftSave('先修改任务，不保存草稿。'), false);
   assert.equal(teacherRequestsDraftSave('请保存「进位实验」的任务设计'), true);
   assert.equal(teacherRequestsDraftSave('把它保存成草稿'), true);
   assert.equal(teacherRequestsDraftSave('更新任务并保存，然后预览'), true);

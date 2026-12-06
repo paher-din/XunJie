@@ -73,16 +73,26 @@ export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, 
   }, [client, taskKey])
   useEffect(() => {
     let live = true
-    void client.listTeacherCourse(courseId).then(items => {
+    void client.listTeacherCourse(courseId).then(async items => {
       if (!live) return
       const available = items.filter(ready)
+      const legacy = taskKey && readTeacherCourseSession(client.scope, true)
+      const index = legacy ? available.findIndex(item => item.sessionId === legacy.sessionId && !item.teacherTaskId) : -1
+      if (taskKey && index >= 0) {
+        const migrated = await client.update({ requestId: crypto.randomUUID(), sessionId: available[index]!.sessionId,
+          teacherTaskId: taskKey }).catch(() => undefined)
+        if (migrated) available[index] = migrated
+      }
+      if (!live) return
       setHistory(available)
       setDirectory(current => {
         if (current.client !== client) return current
         const pending = new SessionOutbox(client).start()
         const previous = current.session
-        const keep = previous && available.find(item => item.sessionId === previous.sessionId)
-        const next = pending ? undefined : selected.current === 'user' ? previous : keep ?? (taskKey ? undefined : newest(available))
+        const keep = previous && available.find(item => item.sessionId === previous.sessionId &&
+          (item.teacherTaskId === taskKey || taskKey && !item.teacherTaskId))
+        const next = pending ? undefined : selected.current === 'user' ? previous : keep ?? newest(taskKey
+          ? available.filter(item => item.teacherTaskId === taskKey) : available)
         if (next) writeTeacherCourseSession(client.scope, next, !!taskKey)
         else if (!pending) clearTeacherCourseSession(client.scope, !!taskKey)
         return { client, session: next, pending: false }
@@ -98,7 +108,8 @@ export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, 
     const itemKey = item.kind === 'draft' ? item.draftId : item.taskId
     const itemScope = new AgentSessionsClient({ ...subject, teacherCourseId: courseId, teacherTaskKey: itemKey }).scope
     const session = readTeacherCourseSession(itemScope, true)
-    return session ? [[session.sessionId, item] as const] : []
+    return [...history.filter(candidate => candidate.teacherTaskId === itemKey).map(candidate => [candidate.sessionId, item] as const),
+      ...(session ? [[session.sessionId, item] as const] : [])]
   }))
   const currentId = directory.session?.sessionId
   const currentTitle = (currentId ? scopedHistory.get(currentId)?.title : undefined) ?? target?.title
