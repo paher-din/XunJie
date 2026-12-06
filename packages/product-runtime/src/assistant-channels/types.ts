@@ -31,6 +31,13 @@ export interface ChannelAdapterContext {
   log(message: string, error?: unknown): void;
 }
 
+/** The stable facts an adapter needs; tests use this seam instead of opening a live channel. */
+export interface ChannelAdapterBinding {
+  bindingId: string;
+  kind: AssistantChannelKind;
+  credentials: ChannelCredentials;
+}
+
 export type ChannelCredentials = Record<string, string | number | boolean | null> & { kind: AssistantChannelKind };
 
 export interface WechatCredentials extends ChannelCredentials {

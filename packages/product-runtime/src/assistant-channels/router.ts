@@ -12,7 +12,8 @@ import { WeChatClient } from 'wechat-ilink-client';
 import { channelImageToPng } from './channel-image.js';
 import { startFeishuAdapter } from './feishu.js';
 import { matchQuestionOption } from './question.js';
-import type { ChannelAdapter, ChannelCredentials, ChannelInbound, ChannelOutboxEntry } from './types.js';
+import type { ChannelAdapter, ChannelAdapterBinding, ChannelAdapterContext, ChannelCredentials,
+  ChannelInbound, ChannelOutboxEntry } from './types.js';
 import { startWechatAdapter } from './wechat.js';
 import { waitForChannelReply, waitForTurnReply } from './reply.js';
 
@@ -56,6 +57,8 @@ export function createChannelRouter(options: {
   identity(): Promise<SpaceIdentity>;
   authorize(identity: SpaceIdentity): Promise<void>;
   log(message: string, error?: unknown): void;
+  /** Test seam: production opens the real WeChat or Feishu adapter. */
+  createAdapter?(binding: ChannelAdapterBinding, context: ChannelAdapterContext): Promise<ChannelAdapter>;
 }) {
   const adapters = new Map<string, ChannelAdapter>();
   const logins = new Map<string, LoginRecord>();
@@ -110,9 +113,12 @@ export function createChannelRouter(options: {
       },
       log: options.log,
     };
-    const adapter = credentials.kind === 'wechat'
-      ? await startWechatAdapter(credentials as Parameters<typeof startWechatAdapter>[0], context)
-      : await startFeishuAdapter(credentials as Parameters<typeof startFeishuAdapter>[0], context);
+    const adapter = options.createAdapter
+      ? await options.createAdapter({ bindingId: binding.bindingId, kind: binding.kind,
+        credentials: credentials as ChannelCredentials }, context)
+      : credentials.kind === 'wechat'
+        ? await startWechatAdapter(credentials as Parameters<typeof startWechatAdapter>[0], context)
+        : await startFeishuAdapter(credentials as Parameters<typeof startFeishuAdapter>[0], context);
     adapters.set(binding.bindingId, adapter);
     void flushOutbox(binding.bindingId).catch(error => options.log('待补发消息补发失败', error));
   }
