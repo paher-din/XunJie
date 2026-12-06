@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: nightly-e2e
@@ -55,14 +56,43 @@ jobs:
           await appendFile(process.env.GITHUB_ENV, `XUNJIE_PRODUCT_POSTGRES_BIN=${join(destination, 'bin')}\n`);
           NODE
       - name: Run product UI acceptance
+        id: acceptance
         env:
           # 缺 PostgreSQL 或少了浏览器时必须失败，不能整套跳过当成通过。
           XUNJIE_E2E_REQUIRE: '1'
           XUNJIE_E2E_BROWSER_CHANNEL: chrome
-        run: npm run test:e2e -w @xunjie/web -- --output=test-results
-      - uses: actions/upload-artifact@v4
-        if: failure()
+          # Keep failure context in the workspace. The Playwright config also retains it
+          # when CI is set, but the evidence directory gives every worker the same path.
+          XUNJIE_EVIDENCE_DIR: ${{ github.workspace }}/apps/web/test-results
+          XUNJIE_E2E_JSON: ${{ github.workspace }}/apps/web/test-results/report.json
+        run: npm run test:e2e -w @xunjie/web
+      - name: Summarize acceptance
+        id: summary
+        if: always()
+        env:
+          XUNJIE_E2E_JSON: ${{ github.workspace }}/apps/web/test-results/report.json
+          XUNJIE_E2E_SUMMARY: ${{ github.workspace }}/apps/web/test-results/nightly-e2e-summary.json
+          XUNJIE_E2E_MIN_TESTS: '27'
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        # Fails the job when tests passed after being skipped, or when the report is empty.
+        run: node scripts/nightly-e2e-report.mjs
+      - name: Upload acceptance evidence
+        id: upload
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
           name: nightly-e2e-results
           path: apps/web/test-results/
           retention-days: 7
+          if-no-files-found: error
+      - name: Track nightly failure issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ACCEPTANCE_OUTCOME: ${{ steps.acceptance.outcome }}
+          SUMMARY_OUTCOME: ${{ steps.summary.outcome }}
+          UPLOAD_OUTCOME: ${{ steps.upload.outcome }}
+          XUNJIE_E2E_SUMMARY: ${{ github.workspace }}/apps/web/test-results/nightly-e2e-summary.json
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/nightly-e2e-issue.mjs

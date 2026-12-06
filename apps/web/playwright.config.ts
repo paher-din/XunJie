@@ -1,7 +1,7 @@
-import { defineConfig, devices } from '@playwright/test'
-import { rmSync } from 'node:fs'
+import { defineConfig, devices, type ReporterDescription } from '@playwright/test'
+import { mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { evidenceDirectory } from './e2e/evidence'
 
@@ -9,7 +9,18 @@ const evidence = evidenceDirectory()
 const explicitOutput = process.argv.some(value => value === '--output' || value.startsWith('--output='))
 const explicitTrace = process.argv.some((value, index) => value.startsWith('--trace=')
   ? value !== '--trace=off' : value === '--trace' && process.argv[index + 1] !== 'off')
-const retainOutput = Boolean(evidence || explicitOutput || explicitTrace)
+// `--output` is not visible to every Playwright worker process, so CI also keeps output
+// through the environment. Otherwise a worker's exit cleanup deletes the failure context
+// before the upload step can read it.
+const retainRequested = Boolean(evidence || explicitOutput || explicitTrace || process.env.CI)
+if (!process.env.TEST_WORKER_INDEX && retainRequested) process.env.XUNJIE_E2E_RETAIN_OUTPUT = '1'
+const retainOutput = retainRequested || process.env.XUNJIE_E2E_RETAIN_OUTPUT === '1'
+const jsonReport = process.env.XUNJIE_E2E_JSON?.trim()
+const reporters: ReporterDescription[] = [['list']]
+if (jsonReport) {
+  mkdirSync(dirname(jsonReport), { recursive: true })
+  reporters.push(['json', { outputFile: jsonReport }])
+}
 const outputDir = evidence ? join(evidence, 'playwright') : retainOutput
   ? resolve('test-results') : join(tmpdir(), 'xunjie-playwright-' + randomUUID())
 if (!retainOutput) process.once('exit', () => {
@@ -31,7 +42,7 @@ export default defineConfig({
   retries: 0,
   timeout: 60_000,
   expect: { timeout: 10_000 },
-  reporter: [['list']],
+  reporter: reporters,
   outputDir,
   preserveOutput: retainOutput ? 'always' : 'never',
   use: {
