@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { createContext, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { Icon } from '../icons'
 import { formatMessageTime } from './chatTime'
@@ -47,6 +48,7 @@ export interface MessageRailProps {
   scrollerRef: RefObject<HTMLDivElement | null>
   history?: MessageRailHistory | null
   compact?: boolean
+  compactHost?: HTMLElement | null
   /** 跳到某条消息；last 为 true 表示目标是末条（回到底部、重新吸附跟随）。 */
   onJump: (el: HTMLElement, last: boolean) => void
 }
@@ -67,6 +69,7 @@ export const MessageRail = memo(function MessageRail({
   onJump,
   history,
   compact,
+  compactHost,
 }: MessageRailProps) {
   const railRef = useRef<HTMLDivElement>(null)
   const ticksRef = useRef<HTMLElement>(null)
@@ -128,7 +131,7 @@ export const MessageRail = memo(function MessageRail({
           listDirty = false
         }
         const railH = rail.clientHeight
-        const visible = els.length > 1 && scroller.scrollHeight > scroller.clientHeight + 1
+        const visible = compact ? els.length > 0 : els.length > 1 && scroller.scrollHeight > scroller.clientHeight + 1
         const items = els
         setState(prev => prev.railH === railH && prev.visible === visible && prev.els === items
           ? prev : { els: items, railH, visible })
@@ -161,7 +164,7 @@ export const MessageRail = memo(function MessageRail({
       scroller.removeEventListener('scroll', schedule)
       window.removeEventListener('resize', resize)
     }
-  }, [scrollerRef, alignRail])
+  }, [scrollerRef, alignRail, compact, compactHost])
 
   const positions = useMemo(() => new Map(history?.messages.map((message, i) => [message.messageId, i])), [history?.messages])
   // Canonical messages before the first mounted row still have a tick. Mounted rows include
@@ -297,14 +300,14 @@ export const MessageRail = memo(function MessageRail({
       el.focus({ preventScroll: true })
     }
   }
-  return (
+  const rail = (
     <div className={'msg-rail' + (state.visible ? '' : ' off') + (compact ? ' msg-rail-compact' : '')} ref={railRef}>
       {compact ? state.visible && <details onKeyDown={event => {
         if (event.key !== 'Escape' || !event.currentTarget.open) return
         event.currentTarget.open = false
         event.currentTarget.querySelector('summary')?.focus()
       }}>
-        <summary aria-label="消息导航" title="消息导航"><Icon name="clock-circle" size={15} /></summary>
+        <summary aria-label="消息导航" data-tooltip="消息导航"><Icon name="clock-circle" size={16} /></summary>
         <nav aria-label="跳到消息">{Array.from(roles, (role, index) => <button type="button" key={index}
           aria-current={active === index ? 'true' : undefined} onClick={event => {
             const details = event.currentTarget.closest('details')
@@ -343,6 +346,8 @@ export const MessageRail = memo(function MessageRail({
       </div></>}
     </div>
   )
+  if (compact && compactHost !== undefined) return compactHost ? createPortal(rail, compactHost) : null
+  return rail
 })
 
 function tickButton(target: EventTarget | null) {

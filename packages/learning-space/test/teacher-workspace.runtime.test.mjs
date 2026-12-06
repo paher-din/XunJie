@@ -160,6 +160,50 @@ test('teacher workspace preserves a save made while publication waits for the sc
     { action: 'draftSaveResult', requestId: savedRequestId }), null);
 });
 
+test('agent draft edits compare the fixed baseline under lock and retain an atomic review receipt', async t => {
+  const { workspace } = await fixture(t);
+  const execute = command => workspace().execute(identity, courseId, command);
+  const fields = { title: '进位观察', summary: '原任务内容', requirements: '原任务要求',
+    checklist: [], objectives: [], publicMaterials: [], assessment: '',
+    helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } };
+  const draft = await execute({ action: 'create', requestId: randomUUID(), fields });
+  const save = (changes, merge) => ({ action: 'save', requestId: randomUUID(), draftId: draft.draftId,
+    revision: draft.revision, fields: { ...fields, ...changes }, ...(merge ? { merge } : {}) });
+  const read = () => execute({ action: 'read', draftId: draft.draftId });
+  await execute(save({ requirements: '教师已保存的要求' }));
+  const command = save({ summary: 'Agent 修改任务内容' }, { prefillId: randomUUID() });
+  const merged = await execute(command);
+  assert.equal(merged.status, 'merged');
+  assert.equal(merged.beforeRevision, 2);
+  assert.equal(merged.draft.revision, 3);
+  assert.deepEqual(merged.changedFields, ['summary']);
+  assert.equal(merged.draft.fields.requirements, '教师已保存的要求');
+  assert.deepEqual(await execute(command), merged);
+  assert.deepEqual(await execute({ action: 'draftSaveResult', requestId: command.requestId }), merged);
+  const unchanged = await execute(save({ requirements: '教师已保存的要求' }, { prefillId: randomUUID() }));
+  assert.deepEqual(unchanged.changedFields, []);
+  assert.equal(unchanged.draft.revision, 3);
+
+  const overlap = save({ title: '尚待审阅的新标题', requirements: 'Agent 修改的要求' }, { prefillId: randomUUID() });
+  const review = await execute(overlap);
+  assert.equal(review.status, 'prefilled');
+  assert.deepEqual(review.conflicts, ['requirements']);
+  assert.equal(review.fields.title, '尚待审阅的新标题');
+  assert.equal(review.target.revision, 3);
+  assert.deepEqual(await read(), merged.draft);
+  assert.deepEqual(await execute(overlap), review);
+  assert.deepEqual(await execute({ action: 'draftSaveResult', requestId: overlap.requestId }), review);
+  assert.equal(await workspace().execute({ ...identity, principalId: randomUUID() }, courseId,
+    { action: 'draftSaveResult', requestId: overlap.requestId }), null);
+
+  const live = await read();
+  const unsaved = await execute({ ...save({ title: 'Agent 修改标题' }, { prefillId: randomUUID(),
+    workingFields: [{ field: 'title', text: '教师尚未保存的标题' }] }),
+    revision: live.revision, fields: { ...live.fields, title: 'Agent 修改标题' } });
+  assert.deepEqual(unsaved.conflicts, ['title']);
+  assert.deepEqual(await read(), live);
+});
+
 test('teacher library persists text, duplicate confirmation, numbering, moves and verified reads', async t => {
   const { workspace } = await fixture(t);
   const addRequestId = randomUUID();

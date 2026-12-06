@@ -123,7 +123,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   onSession(session: AgentSession, firstMessage?: AcceptedFirstMessage): void
   onWorkspace?(activityId: string, source?: Record<string, unknown>): void; onWorkspaceCreated?(): void
   onSettings(): void; selection: ModelSelectionController; readOnly: boolean; viewActive?: boolean
-  teacher?: { compact?: boolean; courseId: string; taskKey?: string; target?: TeacherDraftTarget; tasks?: TeacherDraftTarget[]; seed: TeacherAgentSeed | null; onSeedApplied(): void; onOpenDesign?(link: TeacherDesignLink): void
+  teacher?: { compact?: boolean; compactHistoryHost?: HTMLElement | null; courseId: string; taskKey?: string; target?: TeacherDraftTarget; tasks?: TeacherDraftTarget[]; seed: TeacherAgentSeed | null; onSeedApplied(): void; onOpenDesign?(link: TeacherDesignLink): void
     onOpenTask?(target: TeacherDraftTarget): void
     onOpenPrefill?(result: TeacherDesignPrefill, changeId?: string, origin?: TeacherReviewOrigin): void
     onLivePrefill?(result: TeacherDesignPrefill, origin: TeacherReviewOrigin, feedback?: TeacherReviewFeedback): boolean
@@ -702,8 +702,8 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     if (!sender) return
     const submit: TeacherReviewSender = async ({ requestId, text, feedback, target, sessionId: expectedSession }) => {
       if (!sessionId || !writable || !canUseModel || submission.current || startingKey.current)
-        throw new Error('当前会话暂时无法发送，请稍后重试。')
-      if (expectedSession && expectedSession !== sessionId) throw new Error('请打开这条建议所在的会话后重试。')
+        throw new AgentSessionRequestError('conflict', 409, '当前会话暂时无法发送，请稍后重试。')
+      if (expectedSession && expectedSession !== sessionId) throw new AgentSessionRequestError('conflict', 409, '请打开这条建议所在的会话后重试。')
       const context = teacherCourseChatInputContextSchema.parse({ teacherReviewFeedback: feedback,
         ...(target ? { teacherTarget: fixedTeacherTarget(target), teacherTargetTitle: target.title.slice(0, 240) } : {}) })
       submission.current = viewKey
@@ -726,9 +726,9 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   })
   const locateFeedback = (feedback: Pick<TeacherReviewFeedback, 'prefillId' | 'changeId'>) => {
     for (const tool of controller.conversation?.tools ?? []) {
-      if (tool.toolCallId !== feedback.prefillId) continue
       const result = teacherDesignPrefillSchema.safeParse(toolResultData(tool)).data
-      if (result) teacher?.onOpenPrefill?.(result, feedback.changeId, sessionId ? { sessionId, taskKey: teacher?.taskKey } : undefined)
+      if (result?.prefillId !== feedback.prefillId) continue
+      teacher?.onOpenPrefill?.(result, feedback.changeId, sessionId ? { sessionId, taskKey: teacher?.taskKey } : undefined)
       break
     }
   }
@@ -810,7 +810,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     </header>}
     {pendingMessages.length > 0 || directoryLoading
       || sessionId && (!teacher || !controller.conversation || controller.conversation.messages.length > 0 || controller.conversation.turns.length > 0)
-      ? <ChatViewport compact={teacher?.compact} scrollerRef={scroll} onScroll={handleScroll} onJump={onJump} readingHistory={!atBottom} phase={controller.active ? 'streaming' : undefined}
+      ? <ChatViewport compact={teacher?.compact} compactHistoryHost={teacher?.compactHistoryHost} scrollerRef={scroll} onScroll={handleScroll} onJump={onJump} readingHistory={!atBottom} phase={controller.active ? 'streaming' : undefined}
       busy={controller.active || conversationPending || directoryLoading} padSuggestions={false} queued={false}>
       <Suspense fallback={pendingMessages.length ? <section className="session-conversation">{pendingMessages}</section> : <ConversationSkeleton />}>
       <SkeletonSwap loading={showSkeleton} label="正在读取对话" delay={150} minVisible={300} skeleton={<ConversationSkeleton />} onReveal={landConversation}>
@@ -819,10 +819,10 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
           renderReplyTools={teacher ? tools => tools.map(tool => {
             const result = toolResultData(tool)
             const key = viewKey + ':' + tool.toolCallId
-            if (tool.name === 'prefill_task_design' ||
-              tool.name === 'save_task_design' && teacherDesignPrefillSchema.safeParse(result).success) {
-              const prefill = teacherDesignPrefillSchema.safeParse(result).data
-              if (!prefill || prefill.courseId !== teacher.courseId || !teacher.onOpenPrefill) return null
+            const prefill = ['prefill_task_design', 'save_task_design', 'read_course_task'].includes(tool.name)
+              ? teacherDesignPrefillSchema.safeParse(result).data : undefined
+            if (prefill) {
+              if (prefill.courseId !== teacher.courseId || !teacher.onOpenPrefill) return null
               const labels = { title: '任务标题', summary: '任务内容', requirements: '任务要求', checklist: '学习清单',
                 helpPolicy: '辅导规则', publicMaterials: '学生可见资料' } as const
               const changes = (Object.keys(labels) as (keyof typeof labels)[])

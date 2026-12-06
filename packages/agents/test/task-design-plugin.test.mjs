@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { StorageError } from '@xunjie/storage';
-import { createTaskDesignSaveTool, mergeTaskDesign } from '../dist/teacher-assistant/task-design-tool.js';
+import { createTaskDesignSaveTool } from '../dist/teacher-assistant/task-design-tool.js';
+import { mergeTaskDesign } from '@xunjie/contracts/teacher-agent';
 import { createTeacherCourseTools } from '../dist/teacher-assistant/course-tools.js';
 import { teacherRequestsDraftSave } from '../dist/teacher-assistant/index.js';
 import { createDocumentTools } from '../dist/capabilities/documents/index.js';
@@ -106,12 +107,12 @@ test('task design applies only requested fields and saves with the expected revi
   } }, context);
   assert.equal(result.outcome, 'success');
   assert.equal(result.data.revision, 3);
-  assert.deepEqual(calls.map(call => call.action), ['read', 'read', 'save']);
-  assert.equal(calls[2].revision, 2);
-  assert.deepEqual(calls[2].fields.checklist, [{ itemId, text: '先预测后解释' }]);
-  assert.deepEqual(calls[2].fields.objectives, ['先预测后解释']);
-  assert.deepEqual(calls[2].fields.publicMaterials, base.fields.publicMaterials);
-  assert.equal(calls[2].fields.assessment, base.fields.assessment);
+  assert.deepEqual(calls.map(call => call.action), ['read', 'save']);
+  assert.equal(calls[1].revision, 2);
+  assert.deepEqual(calls[1].fields.checklist, [{ itemId, text: '先预测后解释' }]);
+  assert.deepEqual(calls[1].fields.objectives, ['先预测后解释']);
+  assert.deepEqual(calls[1].fields.publicMaterials, base.fields.publicMaterials);
+  assert.equal(calls[1].fields.assessment, base.fields.assessment);
 });
 
 test('task design refuses a stale write and never publishes', async () => {
@@ -129,26 +130,34 @@ test('task design refuses a stale write and never publishes', async () => {
   assert.equal(result.data.status, 'prefilled');
   const publish = await tool.execute({ toolCallId: randomUUID(), input: { mode: 'confirm', draftId } }, context);
   assert.equal(publish.outcome, 'error');
-  assert.deepEqual(calls.map(call => call.action), ['read', 'read', 'save']);
+  assert.deepEqual(calls.map(call => call.action), ['read', 'save']);
 });
 
-test('one overlapping field holds the complete save for review; independent fields merge', async () => {
-  const latest = { ...base, revision: 3, fields: { ...base.fields, requirements: '教师保存了新的要求' } };
-  const writes = [];
+test('task design reads a persisted review after an uncertain response', async () => {
+  let receipt, submitted;
   const tool = createTaskDesignSaveTool(async command => {
-    if (command.action === 'draftSaveResult') return null;
-    if (command.action === 'read') return command.revision ? base : latest;
-    writes.push(command);
-    return { ...latest, revision: 4, fields: command.fields };
-  });
-  const update = changes => tool.execute({ toolCallId: randomUUID(), input: { mode: 'update_draft', draftId, revision: 2, changes } }, context);
-  const flagged = await update({ title: 'Agent 标题', requirements: 'Agent 要求' });
-  assert.deepEqual(flagged.data.conflicts, ['requirements']);
-  assert.equal(flagged.data.fields.title, 'Agent 标题');
-  assert.deepEqual(writes, []);
-  assert.equal((await update({ title: 'Agent 标题' })).data.revision, 4);
-  assert.equal(writes[0].revision, 3);
-  assert.equal(writes[0].fields.requirements, latest.fields.requirements);
+    if (command.action === 'draftSaveResult') return receipt ?? null;
+    if (command.action === 'read') return base;
+    assert.equal(command.action, 'save');
+    submitted = command;
+    receipt = { status: 'prefilled', prefillId: command.merge.prefillId, courseId, before: base.fields,
+      target: { kind: 'draft', draftId, revision: 3 }, conflicts: ['requirements'], fields: command.fields };
+    throw new StorageError('unavailable');
+  }, undefined, undefined, undefined, undefined, [], undefined, [{ field: 'requirements', text: '教师在表单填写的要求' }]);
+  const call = { toolCallId: randomUUID(), input: { mode: 'update_draft', draftId, revision: 2,
+    changes: { title: 'Agent 标题', requirements: 'Agent 要求' } } };
+  const pendingReview = await tool.execute(call, context);
+  assert.deepEqual(pendingReview.data, receipt);
+  assert.deepEqual(submitted.merge.workingFields, [{ field: 'requirements', text: '教师在表单填写的要求' }]);
+  assert.deepEqual((await tool.execute(call, context)).data, receipt);
+  const resultTool = createTeacherCourseTools({}, undefined, async command => {
+    assert.equal(command.action, 'draftSaveResult');
+    assert.equal(command.requestId, submitted.requestId);
+    return receipt;
+  }).find(item => item.definition.name === 'read_course_task');
+  assert.deepEqual((await resultTool.execute({ toolCallId: randomUUID(), input: {
+    mode: 'save_result', requestId: submitted.requestId,
+  } }, context)).data, receipt);
 });
 
 test('independent checklist text changes preserve stable row identities and structural collisions are reviewed', () => {
@@ -158,6 +167,9 @@ test('independent checklist text changes preserve stable row identities and stru
   const proposed = { ...before, checklist: [one, { ...two, text: 'Agent 调整验证' }] };
   assert.deepEqual(mergeTaskDesign(before, latest, proposed).fields.objectives, ['教师调整预测', 'Agent 调整验证']);
   assert.deepEqual(mergeTaskDesign(before, latest, { ...proposed, checklist: [two] }).conflicts, ['checklist']);
+  assert.deepEqual(mergeTaskDesign(before, latest, { ...proposed, checklist: [one] }).fields.objectives, ['教师调整预测']);
+  assert.deepEqual(mergeTaskDesign(before, latest, { ...proposed, checklist: [{ ...two, text: 'Agent 调整验证' }, one] }).fields.objectives,
+    ['Agent 调整验证', '教师调整预测']);
 });
 
 test('an update to the published head uses the revision draft and rejects historical releases', async () => {

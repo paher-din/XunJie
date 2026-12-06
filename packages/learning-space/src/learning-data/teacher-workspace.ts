@@ -13,6 +13,7 @@ import {
   teacherDesignFieldsSignature,
   legacyTeacherDraftListSchema,
   teacherDraftMaterialPartSchema,
+  teacherDraftSaveReceiptSchema,
   type TeacherDesignCommand,
   type TeacherDraftFields,
   type LegacyTeacherDraft,
@@ -42,6 +43,7 @@ import type {
 } from '@xunjie/contracts/courses';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { contentResourceId, contentSha256 } from '../content-address.js';
+import { mergeTeacherDraftSave } from '../teacher-draft-merge.js';
 
 const uuid = z.uuid();
 const rowId = (value: unknown) => String(value);
@@ -454,13 +456,17 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
       discardedAt: row.discarded_at ? iso(row.discarded_at) : undefined,
     };
   };
-  const assertRevision = async (tx: OwnedTransaction, identity: SpaceIdentity, courseId: string,
-    draftId: string, revision: number) => {
+  const lockedRevision = async (tx: OwnedTransaction, identity: SpaceIdentity, courseId: string,
+    draftId: string) => {
     const { rows: [row] } = await tx.query(`SELECT revision FROM teacher_workspace_drafts
       WHERE draft_id=$1 AND course_id=$2 AND author_id=$3 AND published_release_id IS NULL
         AND discarded_at IS NULL FOR UPDATE`, [draftId, courseId, identity.principalId]);
     if (!row) fail('missing');
-    if (Number(row!.revision) !== revision) fail('conflict');
+    return Number(row!.revision);
+  };
+  const assertRevision = async (tx: OwnedTransaction, identity: SpaceIdentity, courseId: string,
+    draftId: string, revision: number) => {
+    if (await lockedRevision(tx, identity, courseId, draftId) !== revision) fail('conflict');
   };
   const saveDraft = async (tx: OwnedTransaction, identity: SpaceIdentity, courseId: string,
     draftId: string, revision: number, fields: TeacherDraftFields,
@@ -1613,6 +1619,23 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
       await assertDraftFiles(identity, courseId, input.draftId, input.fields);
       const receipt = await storage.request({ requestId: requestKey(input.requestId),
         fingerprint: digest({ identity: identity.principalId, courseId, input }) }, async tx => {
+        if (input.merge) {
+          const revision = await lockedRevision(tx, identity, courseId, input.draftId);
+          const latest = await readDraft(identity, courseId, input.draftId, revision, tx);
+          const before = revision === input.revision ? latest : await readDraft(identity, courseId, input.draftId, input.revision, tx);
+          const { rows } = await tx.query('SELECT basis FROM teacher_workspace_conflicts WHERE draft_id=$1 AND decision IS NULL', [input.draftId]);
+          const blocked = rows.flatMap(row => {
+            const basis = teacherDesignCommandSchema.parse(row.basis);
+            return basis.action === 'recordConflict' ? basis.fields : [];
+          });
+          return mergeTeacherDraftSave(input, before, latest, blocked, false, async fields => {
+            await tx.query('UPDATE teacher_workspace_drafts SET revision=revision+1 WHERE draft_id=$1', [input.draftId]);
+            return saveDraft(tx, identity, courseId, input.draftId, revision + 1, fields, {
+              ...(latest.taskId ? { taskId: latest.taskId } : {}),
+              ...(latest.baseReleaseId ? { baseReleaseId: latest.baseReleaseId } : {}),
+            });
+          });
+        }
         await assertRevision(tx, identity, courseId, input.draftId, input.revision);
         const current = await readDraft(identity, courseId, input.draftId, input.revision, tx);
         await tx.query('UPDATE teacher_workspace_drafts SET revision=revision+1 WHERE draft_id=$1', [input.draftId]);
@@ -1987,10 +2010,12 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
     if (input.action === 'read') return readDraft(identity, courseId, input.draftId, input.revision);
     if (input.action === 'draftSaveResult') {
       const receipt = await storage.receipt(requestKey(input.requestId));
-      const saved = teacherDraftSchema.safeParse(receipt?.result);
-      if (!saved.success || saved.data.courseId !== courseId ||
-        !await header(identity, courseId, saved.data.draftId)) return null;
-      return saved.data;
+      const saved = teacherDraftSaveReceiptSchema.safeParse(receipt?.result).data;
+      if (!saved) return null;
+      const result = 'status' in saved && saved.status === 'merged' ? saved.draft : saved;
+      const draftId = 'status' in result ? (result.target?.kind === 'draft' ? result.target.draftId : undefined) : result.draftId;
+      if (!draftId || result.courseId !== courseId || !await header(identity, courseId, draftId)) return null;
+      return saved;
     }
     if (input.action === 'proposal') {
       const { rows: [row] } = await storage.read(`SELECT content FROM teacher_workspace_proposals

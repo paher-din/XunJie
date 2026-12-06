@@ -381,6 +381,21 @@ test('legacy teacher draft discovery keeps unowned data and verifies file parts 
       fields: { ...fields, title: '有内容草稿', summary: '待迁移', requirements: '完成',
         publicMaterials: [uploaded.material] },
     });
+    const execute = command => courses.teacherDesign(teacher, courseId, command);
+    const concurrent = { action: 'save', requestId: randomUUID(), draftId: useful.draftId, revision: useful.revision,
+      fields: { ...useful.fields, assessment: 'Agent 添加说明' }, merge: { prefillId: randomUUID() } };
+    const merged = await execute(concurrent);
+    assert.equal(merged.status, 'merged');
+    assert.equal(merged.draft.fields.title, '有内容草稿');
+    assert.deepEqual(merged.draft.fields.publicMaterials, [uploaded.material]);
+    assert.deepEqual(await execute({ action: 'draftSaveResult', requestId: concurrent.requestId }), merged);
+    const conflict = { ...concurrent, requestId: randomUUID(), fields: { ...useful.fields, title: 'Agent 标题' },
+      merge: { prefillId: randomUUID() } };
+    const review = await execute(conflict);
+    assert.equal(review.status, 'prefilled');
+    assert.deepEqual(review.conflicts, ['title']);
+    assert.deepEqual(await execute({ action: 'draftSaveResult', requestId: conflict.requestId }), review);
+    assert.deepEqual(await execute({ action: 'read', draftId: useful.draftId }), merged.draft);
     const blank = await courses.teacherDesign(teacher, courseId, { action: 'create', requestId: randomUUID(), fields });
     const unowned = await courses.teacherDesign(teacher, courseId, {
       action: 'create', requestId: randomUUID(), fields: { ...fields, title: '归属未知', summary: '不得自动删除' },

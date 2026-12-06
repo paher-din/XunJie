@@ -170,16 +170,30 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-.product-agent[data-teacher-prep] :is(.chat-message, .bubble, .turn-body, .prompt-input, .prompt-ta) { font-size: 13px; }
-.product-agent[data-teacher-prep] :is(.session-input-state, .session-tool, .teacher-message-references, .msg-rail-compact) { font-size: 12px; }
+.product-agent[data-teacher-prep] {
+  --prep-body-size: 13px;
+  --prep-detail-size: 12px;
+}
+.product-agent[data-teacher-prep] :is(.chat-message, .bubble, .turn-body, .prompt-input),
+.product-agent[data-teacher-prep] .turn-body.astryx-prose .astryx-markdown,
+.product-agent[data-teacher-prep] .prompt-input .prompt-editor > textarea {
+  font-size: var(--prep-body-size);
+  line-height: 1.6;
+}
+.product-agent[data-teacher-prep] :is(.turn-time, .turn-thinklabel, .session-input-state, .session-tool,
+  .teacher-prompt-reference-preview, .teacher-message-references, .turn-send-state, .agent-trace-group-title,
+  .agent-trace-group-trigger, .turn-thinkrow) {
+  font-size: var(--prep-detail-size);
+}
+.product-agent[data-teacher-prep] .turn-body :is(button, strong) { font-size: inherit; }
 .product-agent[data-teacher-prep] :is(pre, .md-table-wrap) { max-width: 100%; overflow-x: auto; }
-.product-agent .msg-rail-compact {
+.msg-rail-compact {
   inset: 0 6px auto auto;
   width: auto;
   height: auto;
   z-index: 2;
 }
-.product-agent .msg-rail-compact summary {
+.msg-rail-compact summary {
   display: grid;
   place-items: center;
   width: 28px;
@@ -191,8 +205,8 @@
   color: var(--muted);
   cursor: pointer;
 }
-.product-agent .msg-rail-compact summary::-webkit-details-marker { display: none; }
-.product-agent .msg-rail-compact nav {
+.msg-rail-compact summary::-webkit-details-marker { display: none; }
+.msg-rail-compact nav {
   position: absolute;
   inset: 32px 0 auto auto;
   display: grid;
@@ -205,7 +219,7 @@
   background: var(--raised);
   box-shadow: var(--panel-shadow);
 }
-.product-agent .msg-rail-compact nav button {
+.msg-rail-compact nav button {
   padding: 6px 8px;
   overflow: hidden;
   border-radius: 4px;
@@ -213,4 +227,4 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.product-agent .msg-rail-compact nav button:is(:hover, [aria-current]) { background: var(--chip-bg); }
+.msg-rail-compact nav button:is(:hover, [aria-current]) { background: var(--chip-bg); }

@@ -1,3 +1,4 @@
+import { AgentSessionRequestError } from '../product/agent-sessions'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Button, DestructiveButton, FilterRail, SearchField, SectionTabs, SelectField, anchorDialogToTrigger } from '@xunjie/ui/foundation'
@@ -19,7 +20,7 @@ import { forgetPublishedDraft, peekDesign, peekTaskList, readDesign, readTaskLis
 import { registerDesignExitGuard, registerDesignExitHost, requestDesignExit } from './design-exit'
 import { DraftMaterials } from './DraftMaterials'
 import { glyphOf } from './material-display'
-import { ChecklistEditor } from './ChecklistEditor'
+import { ChecklistEditor, ChecklistRow } from './ChecklistEditor'
 import { applyDesignReview, buildDesignReview, readPendingReviewSave, reviewFieldOrder, reviewValueText,
   type PendingReviewSave, type ReviewField, type ReviewState } from './design-review'
 import { WorkspacePopover } from '@xunjie/ui/workspace'
@@ -80,7 +81,7 @@ const localDate = (value?: string) => {
 
 const newDesign: OpenedDesign = { draft: null, release: null, versions: [] }
 
-export function TaskDesignPane({ course, subject, readOnly, openId, agentPreview, agentPrefill, reviewJump, reviewSessionId, onReviewSend, refreshRevision, onOpen, onPublished, onDiscuss, onSaved, assistantSlot, onExpandAssistant }: {
+export function TaskDesignPane({ course, subject, readOnly, openId, agentPreview, agentPrefill, reviewJump, reviewSessionId, onReviewSend, refreshRevision, onOpen, onPublished, onDiscuss, onSaved, assistantSlot, assistantHistorySlot, onExpandAssistant }: {
   course: TeacherCourse; subject: SessionSubject; readOnly?: boolean; openId: string | null
   agentPreview?: TeacherDesignLink | undefined
   agentPrefill?: TeacherDesignPrefill
@@ -90,6 +91,7 @@ export function TaskDesignPane({ course, subject, readOnly, openId, agentPreview
   refreshRevision?: number
   onSaved?: (draft: TaskDraft) => void
   assistantSlot?(node: HTMLDivElement | null): void
+  assistantHistorySlot?(node: HTMLDivElement | null): void
   onExpandAssistant?(): void
   onOpen: (id: string | null) => void; onPublished: (task: TeacherTask) => void; onDiscuss: (seed: TeacherAgentSeed) => void
 }) {
@@ -244,7 +246,7 @@ export function TaskDesignPane({ course, subject, readOnly, openId, agentPreview
   if (openId && design && !showDetailSkeleton) return <DraftDesigner key={openId} editorKey={openId} client={client} course={course} initial={design}
     readOnly={readOnly} agentPreview={agentPreview} agentPrefill={unsavedNew || opened?.id === openId ? agentPrefill : undefined}
     reviewJump={reviewJump} reviewSessionId={reviewSessionId} onReviewSend={onReviewSend}
-    onBack={backToList} onDiscuss={onDiscuss} assistantSlot={assistantSlot} onExpandAssistant={onExpandAssistant}
+    onBack={backToList} onDiscuss={onDiscuss} assistantSlot={assistantSlot} assistantHistorySlot={assistantHistorySlot} onExpandAssistant={onExpandAssistant}
     onSaved={draft => {
       onSaved?.(draft)
       storeDesign(subject, course.courseId, openId, { ...design, draft })
@@ -532,12 +534,13 @@ function UnsavedDesignDialog({ open, taskTitle, busy, error, onSave, onDiscard, 
   </Dialog.Root>
 }
 
-function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPreview, agentPrefill, reviewJump, reviewSessionId, onReviewSend, onBack, onSaved, onPublished, onDiscuss, assistantSlot, onExpandAssistant }: {
+function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPreview, agentPrefill, reviewJump, reviewSessionId, onReviewSend, onBack, onSaved, onPublished, onDiscuss, assistantSlot, assistantHistorySlot, onExpandAssistant }: {
   course: TeacherCourse; initial: OpenedDesign; client: TaskDesignClient; readOnly?: boolean; onBack: () => void
   editorKey: string
   onSaved: (draft: TaskDraft) => void; onPublished: (result: Publication, fields: TeacherDraftFields) => void
   onDiscuss: (seed: TeacherAgentSeed) => void
   assistantSlot?(node: HTMLDivElement | null): void
+  assistantHistorySlot?(node: HTMLDivElement | null): void
   onExpandAssistant?(): void
   agentPreview?: TeacherDesignLink | undefined
   agentPrefill?: TeacherDesignPrefill
@@ -1018,6 +1021,9 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
         if (restoreFocus) element.querySelector('summary')?.focus({ preventScroll: true })
       }
     } catch (cause) {
+      if (cause instanceof AgentSessionRequestError && cause.rejected && activeReviewStorage.current === reviewKey) {
+        changeReview({ ...reviewRef.current, [id]: { ...reviewRef.current[id], delivery: undefined } })
+      }
       setCommentErrors(current => ({ ...current, [id]: cause instanceof Error ? cause.message : '发送尚未确认，请重试。' }))
     } finally {
       commentSends.current.delete(id)
@@ -1032,11 +1038,13 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
     if (!model || !changes || !changes.length || focusedManualField === field) return editor
     const separator = ['title', 'summary', 'requirements', 'assessment'].includes(field) ? '' : '\n'
     const print = (values: unknown[]) => values.map(reviewValueText).join(separator)
+    let checklistPosition = 0
     const normal = (start: number, end: number) => field === 'checklist'
-      ? model.values.slice(start, end).map((value, index) => <div key={index} className="t-objective-row t-review-list-row">
-        <span className="t-objective-index" aria-hidden="true">{start + index + 1}</span>
-        <span className="t-agent-inline-same">{reviewValueText(value)}</span>
-      </div>) : <p className="t-agent-inline-same">{print(model.values.slice(start, end))}</p>
+      ? model.values.slice(start, end).map((value, index) => <ChecklistRow key={start + index} index={++checklistPosition}>
+        <div className="t-objective-review-text">{reviewValueText(value)}</div>
+      </ChecklistRow>) : <p className="t-agent-inline-same">{print(model.values.slice(start, end))}</p>
+    const checklistDifference = (values: unknown[]) => values.length === 1 && Array.isArray(values[0])
+      ? <ol>{values[0].map((value, index) => <li key={index}>{reviewValueText(value)}</li>)}</ol> : print(values)
     let cursor = 0
     return <section className="t-agent-inline-review" data-field={field} aria-label={`${labels[field]}的 Agent 建议`}>
       <div className="t-agent-inline-head">
@@ -1045,22 +1053,27 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
           {editReviewField === field ? '查看改动' : '编辑我的内容'}
         </button>}
       </div>
-      {editReviewField === field && editor ? editor : <div className="t-agent-inline-content">
+      {editReviewField === field && editor ? editor : <div className={field === 'checklist' ? 't-objective-list t-checklist-review' : 't-agent-inline-content'}>
         {changes.map((item, index) => {
           const common = cursor < item.start ? normal(cursor, item.start) : null
           const current = print(model.values.slice(Math.max(cursor, item.start), item.end))
           cursor = Math.max(cursor, item.end)
           const state = review[item.id]
+          const difference = <>
+            {item.conflict && <p role="status">此处与当前填写重叠。请核对后在表单中手动编辑。</p>}
+            {print(item.before).trim() && <del><span className="t-sr-only">删除</span>{field === 'checklist' ? checklistDifference(item.before) : print(item.before)}</del>}
+            {item.conflict && current && <p className="t-agent-inline-same">当前填写：{current}</p>}
+            {print(item.after).trim() && <ins><span className="t-sr-only">新增</span>{field === 'checklist' ? checklistDifference(item.after) : print(item.after)}</ins>}
+            {item.attachment && <span className="t-sr-only">待保存的会话附件</span>}
+          </>
           return <div key={item.id}>
             {common}
             <div className="t-agent-inline-change" id={`t-review-${designKey}-${item.id}`} tabIndex={-1}
               role="group" aria-label={`${labels[field]}第 ${index + 1} 处改动`}
               data-active={reviewFocus === item.id || undefined}>
-              {item.conflict && <p role="status">此处与当前填写重叠。请核对后在表单中手动编辑。</p>}
-              {print(item.before).trim() && <del><span className="t-sr-only">删除</span>{print(item.before)}</del>}
-              {item.conflict && current && <p className="t-agent-inline-same">当前填写：{current}</p>}
-              {print(item.after).trim() && <ins><span className="t-sr-only">新增</span>{print(item.after)}</ins>}
-              {item.attachment && <span className="t-sr-only">待保存的会话附件</span>}
+              {field === 'checklist' ? <ChecklistRow index={++checklistPosition}>
+                <div className="t-objective-review-text">{difference}</div>
+              </ChecklistRow> : difference}
               <div className="t-agent-review-actions">
                 <Button className="t-review-keep" variant="outline" disabled={item.conflict}
                   onClick={() => resolveChange(item.id, field, 'accept')}>保留</Button>
@@ -1078,8 +1091,11 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
                   }}>
                     <textarea aria-label={`${labels[field]}第 ${index + 1} 处的批注`} maxLength={1000} rows={2}
                       readOnly={!!state?.delivery && !state.delivery.sent}
-                      value={state?.comment ?? ''} onChange={event => changeReview({ ...reviewRef.current,
-                        [item.id]: { ...reviewRef.current[item.id], comment: event.target.value, delivery: undefined } })}
+                      value={state?.comment ?? ''} onChange={event => {
+                        setCommentErrors(current => ({ ...current, [item.id]: '' }))
+                        changeReview({ ...reviewRef.current, [item.id]: { ...reviewRef.current[item.id],
+                          comment: event.target.value, delivery: undefined } })
+                      }}
                       onKeyDown={event => {
                         if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return
                         event.preventDefault()
@@ -1307,10 +1323,11 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
           items={[
             { id: 'publish', label: '发布准备', icon: <Icon name="readiness-ready" size={14} />, tabId: `t-rail-publish-${designKey}`, panelId: `t-rail-publish-panel-${designKey}` },
             { id: 'assistant', label: '备课助手', icon: <Icon name="chat-round-dots" size={14} />, tabId: `t-rail-assistant-${designKey}`, panelId: `t-rail-assistant-panel-${designKey}` },
-          ]} actions={<div className="t-design-expand-slot">
-            {rail === 'assistant' && onExpandAssistant && <button type="button" className="t-design-expand"
+          ]} actions={<div className="t-design-rail-actions">
+            {rail === 'assistant' && <div ref={assistantHistorySlot} className="t-design-history-slot" />}
+            {rail === 'assistant' && onExpandAssistant && <button type="button" className="t-design-rail-icon"
               aria-label="在工作区展开" data-tooltip="在工作区展开" onClick={onExpandAssistant}>
-              <Icon name="workbench" size={20} />
+              <Icon name="workbench" size={16} />
             </button>}
           </div>} />}
         {rail === 'assistant' && <div className="t-design-assistant" role="tabpanel"

@@ -5508,13 +5508,22 @@ small.t-pulse-counts {
 }
 .t-designer-rail-tabs {
   --ui-tabs-height: 46px;
-  --ui-tab-width: 96px;
+  --ui-tab-width: 86px;
+  --ui-tabs-gap: 4px;
+  --ui-tabs-inset-start: 6px;
+  --ui-tabs-inset-end: 8px;
   --ui-tabs-band: var(--sunken);
+  z-index: 1;
 }
 .t-designer-rail-tabs .ui-tabs-list { flex: 0 1 auto; min-width: 0; }
 .t-designer-rail-tabs .ui-tabs-list > [data-section-tab] { min-width: 0; flex-shrink: 1; }
-.t-design-expand-slot { width: 32px; height: 32px; flex: none; }
-.t-design-expand {
+.t-designer-rail-tabs .ui-tab-button { gap: 4px; padding-inline: 6px; font-size: 12px; }
+.t-designer-rail-tabs .ui-tab-icon { width: 14px; height: 14px; }
+.t-design-rail-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.t-design-history-slot { position: relative; width: 32px; height: 32px; flex: none; }
+.t-design-history-slot .msg-rail-compact { inset: 0; width: 32px; height: 32px; z-index: 4; font-size: 12px; }
+.t-design-history-slot .msg-rail-compact nav { inset-inline-end: -32px; }
+.t-design-rail-icon, .t-design-history-slot .msg-rail-compact summary {
   position: relative;
   display: grid;
   width: 32px;
@@ -5527,9 +5536,9 @@ small.t-pulse-counts {
   color: var(--muted);
   cursor: pointer;
 }
-.t-design-expand:hover { background: var(--chip-bg); color: var(--ink); }
-.t-design-expand:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-.t-design-expand:is(:hover, :focus-visible)::after {
+:is(.t-design-rail-icon, .t-design-history-slot .msg-rail-compact summary):hover { background: var(--chip-bg); color: var(--ink); }
+:is(.t-design-rail-icon, .t-design-history-slot .msg-rail-compact summary):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+:is(.t-design-rail-icon, .t-design-history-slot .msg-rail-compact summary):is(:hover, :focus-visible)::after {
   content: attr(data-tooltip);
   position: absolute;
   inset: calc(100% + 6px) 0 auto auto;
@@ -5542,6 +5551,7 @@ small.t-pulse-counts {
   white-space: nowrap;
   pointer-events: none;
 }
+.t-design-history-slot details[open] summary::after { display: none; }
 .t-agent-host,
 .t-agent-host > .product-agent {
   width: 100%;
@@ -5675,16 +5685,25 @@ small.t-pulse-counts {
   min-height: 132px;
 }
 .t-agent-inline-review[data-field="title"] .t-agent-inline-content { min-height: 36px; }
-.t-agent-inline-review[data-field="checklist"] .t-agent-inline-content { min-height: auto; padding: 0; border: 0; background: transparent; }
-.t-review-list-row .t-objective-index { grid-column: 2; }
-.t-review-list-row .t-agent-inline-same {
-  grid-column: 3;
+.t-objective-review-text {
+  min-width: 0;
+  width: 100%;
   padding: 8px 12px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
   background: var(--raised);
+  color: var(--ink);
+  font: 13px/1.7 var(--font-sans);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
-.t-agent-inline-review[data-field="checklist"] .t-agent-inline-change { margin-inline-start: 68px; }
+.t-checklist-review-handle { opacity: .45; cursor: default; }
+.t-checklist-review .t-agent-review-actions { padding-inline-start: 68px; }
+.t-checklist-review .t-objective-review-text :is(del, ins) {
+  padding-block: 2px;
+  text-indent: 0;
+}
+.t-checklist-review .t-objective-review-text ol { margin-block: 2px; padding-inline-start: 1.25rem; }
 .t-field > .t-agent-inline-review .t-agent-inline-head {
   position: absolute;
   inset-block-start: -30px;

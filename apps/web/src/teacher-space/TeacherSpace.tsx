@@ -22,7 +22,7 @@ import { SettingsFailureBoundary } from '../product/SettingsFailureBoundary'
 import type { TeacherAgentSeed, TeacherDesignLink, TeacherReviewJump, TeacherReviewOrigin, TeacherReviewSender } from '../product/ProductAgent'
 import type { TeacherDraftTarget } from '../product/session-drafts'
 import type { ConversationScrollPosition } from '../product/conversation-scroll'
-import { AgentSessionsClient, type SessionSubject } from '../product/agent-sessions'
+import { AgentSessionRequestError, AgentSessionsClient, type SessionSubject } from '../product/agent-sessions'
 import { writeTeacherCourseSession } from './teacher-course-session'
 import { TeacherCourseAgent } from './TeacherCourseAgent'
 import { TaskDesignPane } from './TaskDesignPane'
@@ -806,6 +806,7 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
     return node
   })
   const [wideAgentSlot, setWideAgentSlot] = useState<HTMLDivElement | null>(null)
+  const [compactHistoryHost, setCompactHistoryHost] = useState<HTMLDivElement | null>(null)
   const [sideAgentSlot, setSideAgentSlot] = useState<HTMLDivElement | null>(null)
   const [agentTask, setAgentTask] = useState<{ key: string; target?: TeacherAgentSeed['target'] } | undefined>(() => {
     const key = restoredReview?.origin?.taskKey
@@ -1038,7 +1039,7 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
     {agentSubject && (tab === 'agent' || visitedTabs.has('agent') || activeAgentSlot || agentTask) && createPortal(
       <TeacherCourseAgent key={agentTask?.key ?? 'course'} subject={agentSubject} courseId={course.courseId} selection={selection}
         taskKey={agentTask?.key} target={agentTask?.target} tasks={taskReferences} viewActive={!!activeAgentSlot}
-        wide={tab === 'agent'} historyFilter={historyFilter} onHistoryFilterChange={setHistoryFilter} onOpenHistoryTask={(target, session) => {
+        wide={tab === 'agent'} compactHistoryHost={compactHistoryHost} historyFilter={historyFilter} onHistoryFilterChange={setHistoryFilter} onOpenHistoryTask={(target, session) => {
           if (target) setAgentTask({ key: target.kind === 'draft' ? target.draftId : target.taskId, target })
           else {
             if (session) writeTeacherCourseSession(new AgentSessionsClient({ ...agentSubject, teacherCourseId: course.courseId }).scope, session)
@@ -1104,14 +1105,14 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
       {agentSubject ? <TaskDesignPane key={designAgentOpen.sequence} course={course} subject={agentSubject} readOnly={readOnly}
         openId={designOpenId} agentPreview={designAgentOpen.preview} agentPrefill={designPrefill} reviewJump={reviewJump} reviewSessionId={reviewOrigin?.sessionId}
         onReviewSend={async command => {
-          if (!annotationSender.current) throw new Error('备课会话尚未准备好，请重试。')
+          if (!annotationSender.current) throw new AgentSessionRequestError('conflict', 409, '备课会话尚未准备好，请重试。')
           await annotationSender.current(command)
         }} refreshRevision={designReadRevision} onOpen={id => {
           setDesignOpenId(id)
           setDesignPrefill(undefined)
           setDesignAgentOpen(current => ({ ...current, preview: undefined }))
         }}
-        assistantSlot={setSideAgentSlot} onExpandAssistant={() => {
+        assistantSlot={setSideAgentSlot} assistantHistorySlot={setCompactHistoryHost} onExpandAssistant={() => {
           focusExpandedAgent.current = true
           setTab('agent')
         }}

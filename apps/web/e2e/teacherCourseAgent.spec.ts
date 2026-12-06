@@ -21,7 +21,7 @@ const discoveryRequests: { tools: string[]; messages: string }[] = []
 const toolInvocations = new Set<string>()
 let taskDesignContinuation: 'create' | 'update' | undefined
 let taskDesignTarget: { draftId: string; revision: number } | undefined
-let reviewFixture: { draftId: string; revision: number; stage?: 'initial' | 'feedback' }
+let reviewFixture: { draftId: string; revision: number; checklistIds: string[]; stage?: 'initial' | 'feedback' }
 let readingTools = false
 let discoveryInProgress = false
 let prefillInProgress = false
@@ -103,7 +103,9 @@ test.beforeAll(async () => {
         ['activate_plugin', { pluginId: 'teacher-task-design' }, 'same-page-activate-' + phase],
         ['plugin_skill_read', { pluginId: 'teacher-task-design', skill: 'project-lesson-design' }, 'same-page-skill-' + phase],
         ['prefill_task_design', { mode: 'update_draft', draftId: reviewFixture.draftId, revision: reviewFixture.revision,
-          changes: phase === 'initial' ? { summary: '新增实验任务说明', requirements: '核对学习文件并说明进位。' }
+          changes: phase === 'initial' ? { summary: '新增实验任务说明', requirements: '',
+              checklist: [{ itemId: reviewFixture.checklistIds[0], text: '保留观察' }, { itemId: reviewFixture.checklistIds[1], text: '修改进位解释' },
+                { itemId: reviewFixture.checklistIds[3], text: '新增验证办法' }] }
             : { requirements: '说明进位并提交观察记录。' } }, 'same-page-prefill-' + phase],
       ]
       const next = invocations.find(([name, , callId]) => tools.includes(name) && !toolInvocations.has(callId))
@@ -387,7 +389,8 @@ test('自动预填留在原对话，打开表单后由教师保存正式草稿',
   expect(material.body).toMatchObject({ text: '先预测再验证\n', page: 1 })
   if (evidenceDirectory()) await page.screenshot({ path: evidencePath('teacher-prefill-before.png') })
   await send(page, '验收自动预填，帮我新建一个先预测再验证的任务，把这份课件加入学生可见资料')
-  const open = page.getByRole('button', { name: '前往审阅', exact: true })
+  const open = page.getByText('课堂讲义.pptx', { exact: true }).locator('..')
+    .getByRole('button', { name: '前往审阅', exact: true })
   await expect(open).toBeVisible({ timeout: 30_000 })
   await expect(composer(page)).toBeVisible()
   if (evidenceDirectory()) await page.screenshot({ path: evidencePath('teacher-prefill-result.png') })
@@ -448,11 +451,13 @@ test('自动预填留在原对话，打开表单后由教师保存正式草稿',
 })
 
 test('同页自动审阅并从原处发送批注，续改保留已选内容', async ({ page }) => {
+  const checklistIds = [id(), id(), id(), id()]
   const created = (await api(device, 'teacher-task-design', { courseId: firstCourse, command: {
     action: 'create', requestId: id(), fields: { title: '同页审阅验收', summary: '初始说明', requirements: '观察进位。',
-      assessment: '', objectives: [], checklist: [], publicMaterials: [], helpPolicy: { version: 1, scope: 'course', questions: 'allowed' } },
+      assessment: '', objectives: [], checklist: ['保留观察', '原解释', '删除旧步骤'].map((text, index) =>
+        ({ itemId: checklistIds[index], text })), publicMaterials: [], helpPolicy: { version: 1, scope: 'course', questions: 'allowed' } },
   } }, teacherHeaders)).body
-  reviewFixture = { draftId: created.draftId, revision: created.revision }
+  reviewFixture = { draftId: created.draftId, revision: created.revision, checklistIds }
   await page.goto(device)
   await page.getByRole('button', { name: '工作台', exact: true }).click()
   await page.getByRole('button', { name: /数字逻辑/ }).click()
@@ -464,7 +469,30 @@ test('同页自动审阅并从原处发送批注，续改保留已选内容', as
   const summary = page.getByRole('group', { name: '任务内容第 1 处改动' })
   const requirements = page.getByRole('group', { name: '任务要求第 1 处改动' })
   await expect(summary).toContainText('新增实验任务说明', { timeout: 30_000 })
-  await expect(requirements).toContainText('核对学习文件并说明进位')
+  await expect(requirements.locator('del')).toContainText('观察进位。')
+  const prep = page.getByRole('tabpanel', { name: '备课助手' })
+  const prepHeader = page.locator('.t-designer-rail-tabs')
+  await expect(prepHeader.locator('.msg-rail-compact summary')).toBeVisible()
+  await expect(prep.locator('.msg-rail-compact')).toHaveCount(0)
+  const positions = await prepHeader.locator('.t-design-rail-actions').evaluate(node =>
+    Array.from(node.querySelectorAll('.t-design-history-slot summary, .t-design-rail-icon')).map(item => item.getBoundingClientRect().y))
+  expect(positions).toHaveLength(2)
+  expect(Math.abs(positions[0]! - positions[1]!)).toBeLessThan(2)
+  await expect.poll(() => prepHeader.locator('.ui-tab-label').evaluateAll(labels =>
+    labels.every(label => label.scrollWidth <= label.clientWidth + 1))).toBe(true)
+  await expect.poll(() => prep.getByRole('textbox', { name: '向教师 Agent 提问' }).evaluate(el => getComputedStyle(el).fontSize)).toBe('13px')
+  await expect.poll(() => prep.locator('.astryx-markdown').last().evaluate(el => getComputedStyle(el).fontSize)).toBe('13px')
+  const checklist = page.getByRole('region', { name: '学习清单的 Agent 建议' })
+  await expect(checklist.locator('[data-checklist-row] .t-objective-index')).toHaveText(['1', '2', '3', '4'])
+  await expect(checklist.locator('[data-checklist-row] del')).toHaveText(['删除原解释', '删除删除旧步骤'])
+  if (evidenceDirectory()) {
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.evaluate(() => { document.documentElement.style.zoom = '1.25' })
+    await checklist.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: evidencePath('prep-checklist-dark-125.png') })
+    await page.evaluate(() => { document.documentElement.style.zoom = '' })
+    await page.emulateMedia({ colorScheme: 'light' })
+  }
   await expect(page.getByRole('button', { name: '定位到改动' })).toBeVisible()
   if (evidenceDirectory()) await page.screenshot({ path: evidencePath('inline-review-auto.png') })
   await summary.getByRole('button', { name: '保留' }).click()
@@ -480,17 +508,26 @@ test('同页自动审阅并从原处发送批注，续改保留已选内容', as
     await requirements.screenshot({ path: evidencePath('inline-review-comment.png') })
   }
   const inputs = /\/agent-sessions\/[^/]+\/inputs$/
+  let rejectedId: string | undefined
   let requestId: string | undefined
   await page.route(inputs, async route => {
     const input = route.request().postDataJSON()
     if (!input.context?.teacherReviewFeedback) return route.continue()
+    if (!rejectedId) {
+      rejectedId = input.requestId
+      return route.fulfill({ status: 400, json: { error: 'invalid' } })
+    }
+    expect(input.requestId).not.toBe(rejectedId)
     if (requestId) { expect(input.requestId).toBe(requestId); return route.continue() }
     requestId = input.requestId
-    expect(input.context.teacherReviewFeedback).toMatchObject({ field: 'requirements', before: '观察进位。', after: '核对学习文件并说明进位。' })
+    expect(input.context.teacherReviewFeedback).toMatchObject({ field: 'requirements', before: '观察进位。', after: '' })
     await route.abort('connectionreset')
   })
   await comment.evaluate(node => node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true })))
-  expect(requestId).toBeUndefined()
+  expect(rejectedId).toBeUndefined()
+  await comment.press('Enter')
+  await expect(requirements.getByRole('alert')).toContainText('当前服务版本无法发送批注')
+  await expect(comment).toBeEditable()
   await comment.press('Enter')
   await expect(requirements.getByRole('alert')).toBeVisible()
   await expect(comment).toHaveValue('不要让学生看到学习文件\n只保留观察要求')
@@ -590,10 +627,10 @@ test('任务设计插件创建和更新正式草稿，并在原窗口确认发�
   if (evidenceDirectory()) await page.screenshot({ path: evidencePath('teacher-sidebar-references.png') })
   await page.keyboard.press('Escape')
   await expect(remainingRefs).toBeFocused()
-  const messageHistory = compact.locator('.msg-rail-compact summary')
+  const messageHistory = page.locator('.t-design-history-slot .msg-rail-compact summary')
   await expect(messageHistory).toBeVisible()
   await messageHistory.press('Enter')
-  const index = compact.getByRole('navigation', { name: '跳到消息' })
+  const index = page.locator('.t-design-history-slot').getByRole('navigation', { name: '跳到消息' })
   await expect(index).toBeVisible()
   await index.getByRole('button', { name: /确认收到这份学习清单/ }).click()
   await expect(index).toBeHidden()
@@ -1117,7 +1154,9 @@ test('教师通过独立插件栏选用一次，并在消息中保留版本', as
   })
   await expect(page.getByText('本轮已装配插件技能。', { exact: true })).toBeVisible({ timeout: 30_000 })
   await expect(page.locator('.prompt-inline-token[data-kind="plugin"]')).toHaveCount(0)
-  await expect(page.getByLabel('本条消息引用的插件')).toContainText('alu-round · 1.0.0')
+  const pluginReferences = page.getByLabel('本条消息引用的插件').filter({ hasText: 'alu-round' })
+  const pluginMessage = page.locator('[data-message-id]').filter({ has: pluginReferences })
+  await expect(pluginReferences).toContainText('alu-round · 1.0.0')
   if (evidenceDirectory()) await page.screenshot({ path: evidencePath('plugin-message.png') })
   const updated = { files: [
     { path: 'plugin.json', text: JSON.stringify({ ...manifest, version: '2.0.0' }) },
@@ -1125,14 +1164,16 @@ test('教师通过独立插件栏选用一次，并在消息中保留版本', as
   ] }
   const { body: candidate } = await api(device, 'plugins/preview', updated, teacherHeaders)
   await api(device, 'plugins/install', { ...updated, digest: candidate.digest }, teacherHeaders)
-  await page.getByRole('button', { name: '编辑这条消息', exact: true }).click()
+  await pluginMessage.getByRole('button', { name: '编辑这条消息', exact: true }).click()
   const editing = page.getByRole('textbox', { name: '修改这条消息' })
   await editing.fill('插件单轮验证，重新执行')
   await editing.press('Control+Enter')
-  await expect(page.getByLabel('本条消息引用的插件')).toContainText('alu-round · 2.0.0')
+  await expect(pluginReferences).toContainText('alu-round · 2.0.0')
   await expect(page.getByText('本轮已装配插件技能。', { exact: true })).toBeVisible()
+  const inactiveReply = page.getByText('本轮没有装配插件技能。', { exact: true })
+  const earlierInactiveReplies = await inactiveReply.count()
   await send(page, '插件单轮验证，下一条')
-  await expect(page.getByText('本轮没有装配插件技能。', { exact: true })).toBeVisible()
+  await expect(inactiveReply).toHaveCount(earlierInactiveReplies + 1)
   await page.reload()
-  await expect(page.getByLabel('本条消息引用的插件')).toHaveCount(1)
+  await expect(pluginReferences).toHaveCount(1)
 })

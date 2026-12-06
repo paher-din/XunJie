@@ -3,7 +3,7 @@ import type { AgentTool } from '@xunjie/agent-runtime';
 import { StorageError } from '@xunjie/storage';
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import { teacherDraftFieldsSchema, teacherDraftReferenceSchema, teacherDraftSchema, teacherReleaseDesignResultSchema,
-  teacherReleaseReferenceSchema, teacherDesignPrefillSchema, teacherDraftFileSchema,
+  teacherReleaseReferenceSchema, teacherDesignPrefillSchema, teacherDraftFileSchema, teacherDraftSaveReceiptSchema, teacherMergedDraftSaveSchema, compareTeacherDraftSave,
   type TeacherDesignPrefill, type TeacherDraftFields, type teacherTargetSchema } from '@xunjie/contracts/teacher-agent';
 import { teacherLibrarySelectionSchema } from '@xunjie/contracts/teacher-library';
 import { completed, errored, json } from '../capabilities/tool-support.js';
@@ -32,33 +32,6 @@ const empty: TeacherDraftFields = { title: '', summary: '', requirements: '', ob
 export type TeacherDesignPort = (command: object) => Promise<unknown>;
 const equal = (a: unknown, b: unknown) => canonicalDigest(a ?? null) === canonicalDigest(b ?? null);
 
-function mergeChecklist(before: NonNullable<TeacherDraftFields['checklist']>,
-  latest: NonNullable<TeacherDraftFields['checklist']>, proposed: NonNullable<TeacherDraftFields['checklist']>) {
-  const ids = (items: typeof before) => items.map(item => item.itemId);
-  // Concurrent structural changes can alter the meaning of positions. Merge only concurrent edits to distinct rows.
-  if (!equal(ids(before), ids(latest)) || !equal(ids(before), ids(proposed))) return undefined;
-  const merged = latest.map((item, index) => equal(before[index], item) ? proposed[index]! : item);
-  return before.some((item, index) => !equal(item, latest[index]) && !equal(item, proposed[index]) && !equal(latest[index], proposed[index]))
-    ? undefined : merged;
-}
-
-export function mergeTaskDesign(before: TeacherDraftFields, latest: TeacherDraftFields, proposed: TeacherDraftFields) {
-  const merged = { ...latest };
-  const conflicts: (keyof TeacherDraftFields)[] = [];
-  for (const key of Object.keys(proposed) as (keyof TeacherDraftFields)[]) {
-    if (key === 'objectives' && proposed.checklist !== undefined) continue;
-    if (equal(before[key], proposed[key]) || equal(latest[key], proposed[key])) continue;
-    if (equal(before[key], latest[key])) { Object.assign(merged, { [key]: proposed[key] }); continue; }
-    if (key === 'checklist' && before.checklist && latest.checklist && proposed.checklist) {
-      const checklist = mergeChecklist(before.checklist, latest.checklist, proposed.checklist);
-      if (checklist) { merged.checklist = checklist; continue; }
-    }
-    conflicts.push(key);
-  }
-  if (merged.checklist !== undefined) merged.objectives = merged.checklist.map(item => item.text);
-  return { fields: merged, conflicts };
-}
-
 export function teacherDraftMaterialId(draftId: string, revision: number, index: number) {
   return operationId(`teacher-draft-material:${draftId}:${revision}:${index}`);
 }
@@ -79,7 +52,7 @@ export function createTaskDesignSaveTool(design: TeacherDesignPort, library?: Te
     async execute(call, context) {
       if (call.executionMode === 'background') return errored('草稿保存只支持前台操作。');
       let requestId = saveRequestId ?? operationId('agent-task-save:' + call.toolCallId);
-      const readReceipt = async () => teacherDraftSchema.nullable().parse(await design({ action: 'draftSaveResult', requestId }));
+      const readReceipt = async () => teacherDraftSaveReceiptSchema.nullable().parse(await design({ action: 'draftSaveResult', requestId }));
       const recoveredResult = (saved: z.infer<typeof teacherDraftSchema>) => {
         const result = json({ draftId: saved.draftId, revision: saved.revision, courseId: saved.courseId,
           taskId: saved.taskId, title: saved.fields.title, requestId, status: 'saved', recovered: true });
@@ -90,6 +63,18 @@ export function createTaskDesignSaveTool(design: TeacherDesignPort, library?: Te
       const reviewResult = (result: TeacherDesignPrefill) => completed(JSON.stringify({
         status: 'review-required', prefillId: result.prefillId, title: result.fields.title, conflicts: result.conflicts,
       }), json(result));
+      const recover = (receipt: z.infer<typeof teacherDraftSaveReceiptSchema>) => {
+        if (!('status' in receipt)) return recoveredResult(receipt);
+        if (receipt.status === 'prefilled') return reviewResult(receipt);
+        return mergedResult(receipt);
+      };
+      const mergedResult = ({ draft, beforeRevision, changedFields }: z.infer<typeof teacherMergedDraftSaveSchema>) => {
+        const result = json({ draftId: draft.draftId, revision: draft.revision, courseId: draft.courseId,
+          taskId: draft.taskId, title: draft.fields.title, requestId, changedFields,
+          ...(draft.revision > beforeRevision ? { beforeRevision } : {}),
+          status: changedFields.length ? 'saved' : 'unchanged' });
+        return completed(JSON.stringify(result), result);
+      };
       try {
         const requested = (prefillCourseId ? editSchema : saveSchema).parse(call.input);
         await context.assertActive();
@@ -98,7 +83,7 @@ export function createTaskDesignSaveTool(design: TeacherDesignPort, library?: Te
         if (prefill) requestId = !prefill.target && !prefill.attachments?.length ? prefill.prefillId
           : operationId('agent-task-apply-prefill:' + prefill.prefillId);
         const receipt = prefillCourseId ? null : await readReceipt();
-        if (receipt) return recoveredResult(receipt);
+        if (receipt) return recover(receipt);
         const fixed = prefill?.target;
         const input: z.infer<typeof editSchema> = requested.mode !== 'apply_prefill' ? requested : fixed?.kind === 'draft'
           ? { mode: 'update_draft', draftId: fixed.draftId, revision: fixed.revision, changes: {} }
@@ -189,22 +174,15 @@ export function createTaskDesignSaveTool(design: TeacherDesignPort, library?: Te
           review = teacherDesignPrefillSchema.parse({ status: 'prefilled', prefillId: call.toolCallId, courseId: current.courseId,
             target: { kind: 'draft', draftId: current.draftId, revision: current.revision }, before: base, fields: next,
             ...(attachments.length ? { attachments } : {}) });
-          const live = teacherDraftSchema.parse(await design({ action: 'read', draftId: current.draftId }));
-          const { fields: merged, conflicts } = mergeTaskDesign(base, live.fields, next);
-          for (const { field, text: working } of workingFields) {
-            const show = (value: TeacherDraftFields) => field === 'checklist'
-              ? (value.checklist?.map(item => item.text) ?? value.objectives).join('\n') : value[field];
-            if (!equal(show(base), show(next)) && show(base) !== working && show(next) !== working && !conflicts.includes(field))
-              conflicts.push(field);
+          if (attachments.length) {
+            const live = teacherDraftSchema.parse(await design({ action: 'read', draftId: current.draftId }));
+            const { conflicts } = compareTeacherDraftSave(base, live.fields, next, [...workingFields]);
+            if (!equal(base.publicMaterials, live.fields.publicMaterials) && !conflicts.includes('publicMaterials'))
+              conflicts.push('publicMaterials');
+            if (conflicts.length) return reviewResult({ ...review, conflicts,
+              target: { kind: 'draft', draftId: live.draftId, revision: live.revision } });
+            current = live;
           }
-          if (attachments.length && !equal(base.publicMaterials, live.fields.publicMaterials) && !conflicts.includes('publicMaterials'))
-            conflicts.push('publicMaterials');
-          if (conflicts.length) return reviewResult({ ...review, conflicts,
-            target: { kind: 'draft', draftId: live.draftId, revision: live.revision } });
-          current = live;
-          next = merged;
-          changedFields.splice(0, changedFields.length, ...(Object.keys(next) as (keyof TeacherDraftFields)[])
-            .filter(key => !equal(next[key], live.fields[key])));
         }
         if (attachments.length) {
           if (!current) {
@@ -227,6 +205,13 @@ export function createTaskDesignSaveTool(design: TeacherDesignPort, library?: Te
           teacherDraftFieldsSchema.parse(next);
         }
         await context.assertActive();
+        if (current && review && input.mode === 'update_draft') {
+          dispatched = true;
+          await context.reportEffect?.({ requestRef: requestId });
+          const result = teacherDraftSaveReceiptSchema.parse(await design({ action: 'save', draftId: current.draftId,
+            revision: input.revision, requestId, fields: next, merge: { prefillId: review.prefillId, workingFields } }));
+          return recover(result);
+        }
         dispatched = !current || changedFields.length > 0;
         if (dispatched) await context.reportEffect?.({ requestRef: requestId });
         const saved = current && !changedFields.length
@@ -252,7 +237,7 @@ export function createTaskDesignSaveTool(design: TeacherDesignPort, library?: Te
       } catch (error) {
         if (dispatched) {
           const recovered = await readReceipt().catch(() => null);
-          if (recovered) return recoveredResult(recovered);
+          if (recovered) return recover(recovered);
           if (!(error instanceof StorageError) || ['unavailable', 'timeout'].includes(error.code))
             return errored(`保存结果待核实。用 read_course_task 的 save_result 模式查询原请求 ${requestId}。`,
               { status: 'pending', requestId });

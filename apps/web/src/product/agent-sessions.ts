@@ -1,3 +1,4 @@
+import { teacherReviewFeedbackHeader } from '@xunjie/contracts/teacher-agent'
 import { replaceEqualDeep } from '@tanstack/react-query'
 import { z } from 'zod'
 import { studentEntryReads } from './student-entry-reads'
@@ -83,7 +84,15 @@ export class AgentSessionsClient {
     const response = await (body === undefined && !this.subject.teacherCourseId
       ? studentEntryReads.fetch(url.slice('/api/learning/'.length), this.subject, load) : load())
     const value = await response.json()
-    if (!response.ok) throw this.failure(value, response.status)
+    if (!response.ok) {
+      const error = this.failure(value, response.status)
+      if (error.rejected && error.code === 'invalid' && (body as AgentInput | undefined)?.context?.teacherReviewFeedback) {
+        if (response.status === 400 && response.headers.get(teacherReviewFeedbackHeader) !== '1')
+          throw new AgentSessionRequestError('incompatible', response.status, '当前服务版本无法发送批注，请更新后重试。')
+        throw new AgentSessionRequestError('invalid', response.status, '本次批注未被接收，请核对当前改动后重新发送。')
+      }
+      throw error
+    }
     return value
   }
   /** 上传类请求走 XHR，只为了拿到真实的上行字节进度；响应校验与 request 保持一致。 */

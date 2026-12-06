@@ -17,10 +17,11 @@ type Directory = { client: AgentSessionsClient; session?: AgentSession; pending:
 const ready = (item: AgentSession) => item.state === 'ready' && !item.deleted && !item.archived
 const newest = (items: AgentSession[]) => items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.sessionId.localeCompare(a.sessionId))[0]
 
-export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, viewActive, wide, historyFilter, onHistoryFilterChange, onOpenHistoryTask, selection, readOnly, onSettings, seed, onSeedApplied, scrollMemory, onOpenDesign, onOpenTask, onOpenPrefill, onLivePrefill, annotationSender, visibleReviewIds, onUndoDesign, onDesignSaved }: {
+export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, viewActive, wide, compactHistoryHost, historyFilter, onHistoryFilterChange, onOpenHistoryTask, selection, readOnly, onSettings, seed, onSeedApplied, scrollMemory, onOpenDesign, onOpenTask, onOpenPrefill, onLivePrefill, annotationSender, visibleReviewIds, onUndoDesign, onDesignSaved }: {
   subject: SessionSubject; courseId: string; selection: ModelSelectionController; readOnly: boolean
   taskKey?: string; target?: TeacherDraftTarget; viewActive?: boolean
   tasks?: TeacherDraftTarget[]
+  compactHistoryHost?: HTMLElement | null
   wide?: boolean; onOpenHistoryTask?(task?: TeacherDraftTarget, session?: AgentSession): void
   historyFilter: 'all' | 'task'
   onHistoryFilterChange(value: 'all' | 'task'): void
@@ -146,7 +147,7 @@ export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, 
     </div>}
     <ProductAgent key={client.scope} {...subject} sessionId={directory.session?.sessionId} session={directory.session}
     selection={selection} readOnly={readOnly} viewActive={viewActive} onSession={onSession} onSettings={onSettings}
-    teacher={{ compact: !wide, courseId, taskKey, target, tasks, seed, onSeedApplied, onOpenDesign, onOpenTask, onOpenPrefill, onLivePrefill, annotationSender, visibleReviewIds, onUndoDesign, onDesignSaved }} directoryPending={directory.pending} directoryError={directory.error}
+    teacher={{ compact: !wide, compactHistoryHost, courseId, taskKey, target, tasks, seed, onSeedApplied, onOpenDesign, onOpenTask, onOpenPrefill, onLivePrefill, annotationSender, visibleReviewIds, onUndoDesign, onDesignSaved }} directoryPending={directory.pending} directoryError={directory.error}
     onRetryDirectory={retry} onNewConversation={startNew} scrollMemory={scrollMemory} />
   </>
 }

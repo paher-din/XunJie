@@ -1,7 +1,18 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { Icon } from '@xunjie/ui/icons'
 
 export type ChecklistItem = { itemId: string; text: string }
+
+export function ChecklistRow({ index, handle, children, actions, dragging, style }: {
+  index: number; handle?: ReactNode; children: ReactNode; actions?: ReactNode; dragging?: boolean; style?: CSSProperties
+}) {
+  return <div data-checklist-row="" className={dragging ? 't-objective-row is-dragging' : 't-objective-row'} style={style}>
+    {handle ?? <span className="t-objective-handle t-checklist-review-handle" aria-hidden="true"><Icon name="drag-handle" size={14} /></span>}
+    <span className="t-objective-index" aria-hidden="true">{index}</span>
+    {children}
+    <div className="t-objective-actions">{actions ?? <span className="t-icon-btn t-checklist-review-handle" aria-hidden="true"><Icon name="trash-bin-trash" size={14} /></span>}</div>
+  </div>
+}
 
 type DragState = { index: number; startY: number; offset: number; target: number; stride: number }
 type DragView = Omit<DragState, 'startY'>
@@ -111,27 +122,22 @@ export function ChecklistEditor({ items, disabled, onChange }: {
   return <>
     <div className="t-objective-list" ref={list} data-sorting={view ? '' : undefined}
       data-empty={items.length === 0 ? '' : undefined}>
-      {items.map((item, index) => <div key={item.itemId} data-checklist-row=""
-        className={view?.index === index ? 't-objective-row is-dragging' : 't-objective-row'}
-        style={view ? { transform: `translateY(${shift(index)}px)` } as CSSProperties : undefined}>
-        <button type="button" className="t-objective-handle" disabled={!sortable}
+      {items.map((item, index) => <ChecklistRow key={item.itemId} index={slot(index)} dragging={view?.index === index}
+        style={view ? { transform: `translateY(${shift(index)}px)` } : undefined}
+        handle={<button type="button" className="t-objective-handle" disabled={!sortable}
           aria-label={`拖动调整清单项 ${slot(index)} 的顺序`} aria-keyshortcuts="ArrowUp ArrowDown Home End"
           onPointerDown={event => start(event, index)} onPointerMove={move}
           onPointerUp={() => end(true)} onPointerCancel={() => end(false)} onLostPointerCapture={() => end(true)}
           onKeyDown={event => onHandleKey(event, index)}>
           <Icon name="drag-handle" size={14} />
-        </button>
-        <span className="t-objective-index" aria-hidden="true">{slot(index)}</span>
+        </button>} actions={<button type="button" className="t-icon-btn t-icon-btn-danger" aria-label={`删除清单项 ${slot(index)}`}
+          disabled={disabled} onClick={() => onChange(items.filter(row => row.itemId !== item.itemId))}>
+          <Icon name="trash-bin-trash" size={14} />
+        </button>}>
         <input id={`t-checklist-${item.itemId}`} aria-label={`清单项 ${slot(index)}`} maxLength={500} value={item.text}
           placeholder="例如：编译通过并核对波形"
           onChange={event => onChange(items.map(row => row.itemId === item.itemId ? { ...row, text: event.target.value } : row))} />
-        <div className="t-objective-actions">
-          <button type="button" className="t-icon-btn t-icon-btn-danger" aria-label={`删除清单项 ${slot(index)}`}
-            disabled={disabled} onClick={() => onChange(items.filter(row => row.itemId !== item.itemId))}>
-            <Icon name="trash-bin-trash" size={14} />
-          </button>
-        </div>
-      </div>)}
+      </ChecklistRow>)}
       <button type="button" className="t-objective-add" disabled={disabled || items.length >= MAX_ITEMS}
         onClick={() => {
           const itemId = crypto.randomUUID()

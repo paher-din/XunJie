@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { StorageError } from '@xunjie/storage';
 import type { AgentTool } from '@xunjie/agent-runtime';
 import type { CourseMaterialContent, CourseRelease } from '@xunjie/contracts/courses';
-import { teacherDesignProposalSchema, teacherDraftSchema, teacherProposalInputSchema, teacherReleasePreviewSchema, teacherTargetSchema,
+import { teacherDesignProposalSchema, teacherDraftSchema, teacherDesignPrefillSchema, teacherDraftSaveReceiptSchema, teacherProposalInputSchema, teacherReleasePreviewSchema, teacherTargetSchema,
   teacherDraftReferenceSchema, teacherPublicationSettingsSchema, teacherReleaseReferenceSchema, teacherTaskPageFromRows, type TeacherTaskSummary } from '@xunjie/contracts/teacher-agent';
 import { teacherLibraryListSchema } from '@xunjie/contracts/teacher-library';
 import { completed, errored, json } from '../capabilities/tool-support.js';
@@ -59,7 +59,9 @@ export function createTeacherCourseTools(course: TeacherPublishedCourse, current
           await context.assertActive();
           const result = json(await read(schema.parse(call.input), call.toolCallId));
           await context.assertActive();
-          return completed(JSON.stringify(result), result);
+          const review = name === 'read_course_task' ? teacherDesignPrefillSchema.safeParse(result).data : undefined;
+          return completed(JSON.stringify(review ? { status: 'review-required', prefillId: review.prefillId,
+            title: review.fields.title, conflicts: review.conflicts } : result), result);
         } catch (error) {
           if (error instanceof z.ZodError) return errored('工具参数无效。', { reason: 'invalid' });
           if (!(error instanceof StorageError)) throw error;
@@ -74,10 +76,13 @@ export function createTeacherCourseTools(course: TeacherPublishedCourse, current
         if (!design || !input.requestId || requestedTask || requestedRelease || input.draftId || input.revision ||
           query || input.pageOffset !== undefined || input.limit !== undefined || input.offset || input.objectiveOffset ||
           input.helpNoteOffset) throw new StorageError('invalid');
-        const draft = teacherDraftSchema.nullable().parse(await design({ action: 'draftSaveResult', requestId: input.requestId }));
-        return draft ? { status: 'saved', requestId: input.requestId, draftId: draft.draftId, revision: draft.revision,
-          taskId: draft.taskId, courseId: draft.courseId, title: draft.fields.title }
-          : { status: 'pending', requestId: input.requestId };
+        const receipt = teacherDraftSaveReceiptSchema.nullable().parse(await design({ action: 'draftSaveResult', requestId: input.requestId }));
+        if (!receipt) return { status: 'pending', requestId: input.requestId };
+        if ('status' in receipt && receipt.status === 'prefilled') return receipt;
+        const draft = 'status' in receipt ? receipt.draft : receipt;
+        const status = 'status' in receipt && !receipt.changedFields.length ? 'unchanged' : 'saved';
+        return { status, requestId: input.requestId, draftId: draft.draftId, revision: draft.revision,
+          taskId: draft.taskId, courseId: draft.courseId, title: draft.fields.title };
       }
       if (input.requestId) throw new StorageError('invalid');
       if ((input.draftId === undefined) !== (input.revision === undefined) ||

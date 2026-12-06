@@ -5,13 +5,14 @@ import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import { teacherDesignCommandSchema, teacherDesignProposalSchema, teacherDraftSchema,
   teacherReleasePreviewSchema, teacherReleaseDesignResultSchema, teacherDesignFieldsSignature,
   pendingTeacherProposalFields, teacherCourseFileSchema, teacherCourseFileTypes, teacherDraftFileSchema,
-  legacyTeacherDraftListSchema, teacherDraftMaterialPartSchema,
+  legacyTeacherDraftListSchema, teacherDraftMaterialPartSchema, teacherDraftSaveReceiptSchema,
   type TeacherDesignCommand, type TeacherDraftFields } from '@xunjie/contracts/teacher-agent';
 import type { CourseImport, CourseMaterialContent, CourseRegistrationResult, CourseRelease } from '@xunjie/contracts/courses';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { createTeacherUploads } from './teacher-upload.js';
 import { createTeacherPublications, type TeacherPublication } from './teacher-publication.js';
 import { contentResourceId, contentSha256 } from '../content-address.js';
+import { mergeTeacherDraftSave } from '../teacher-draft-merge.js';
 
 export const teacherDesignMigration: Migration = { version: 13, name: 'teacher-task-design', sql: `
   CREATE TABLE teacher_task_drafts (
@@ -87,12 +88,15 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
       if (!row) throw new StorageError('missing');
       return teacherReleasePreviewSchema.parse(row.content);
     };
-    async function assertRevision(tx: OwnedTransaction, draftId: string, revision: number) {
+    async function lockedRevision(tx: OwnedTransaction, draftId: string) {
       const { rows: [row] } = await tx.query(
         `SELECT revision FROM teacher_task_drafts WHERE course_id=$1 AND draft_id=$2
           AND (author_id IS NULL OR author_id=$3) FOR UPDATE`, [courseId, draftId, identity.principalId]);
       if (!row) throw new StorageError('missing');
-      if (row.revision !== revision) throw new StorageError('conflict');
+      return Number(row.revision);
+    }
+    async function assertRevision(tx: OwnedTransaction, draftId: string, revision: number) {
+      if (await lockedRevision(tx, draftId) !== revision) throw new StorageError('conflict');
     }
     async function isPublished(draftId: string, tx?: OwnedTransaction) {
       const query = tx ? tx.query.bind(tx) : storage.read.bind(storage);
@@ -476,11 +480,14 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
     }
     if (input.action === 'draftSaveResult') {
       const receipt = await storage.receipt(operationId('teacher-design:' + input.requestId));
-      const saved = teacherDraftSchema.safeParse(receipt?.result);
-      if (!saved.success || saved.data.courseId !== courseId) return null;
+      const saved = teacherDraftSaveReceiptSchema.safeParse(receipt?.result).data;
+      if (!saved) return null;
+      const result = 'status' in saved && saved.status === 'merged' ? saved.draft : saved;
+      const draftId = 'status' in result ? (result.target?.kind === 'draft' ? result.target.draftId : undefined) : result.draftId;
+      if (!draftId || result.courseId !== courseId) return null;
       const { rows } = await storage.read(`SELECT 1 FROM teacher_task_drafts WHERE course_id=$1 AND draft_id=$2 AND author_id=$3`,
-        [courseId, saved.data.draftId, identity.principalId]);
-      return rows.length ? saved.data : null;
+        [courseId, draftId, identity.principalId]);
+      return rows.length ? saved : null;
     }
     if (input.action === 'create' && input.fields.publicMaterials.some(item => 'assetId' in item)) throw new StorageError('invalid');
     if (input.action === 'save') for (const item of input.fields.publicMaterials)
@@ -523,6 +530,16 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
         await tx.query('INSERT INTO teacher_task_drafts(draft_id,course_id,revision,author_id) VALUES($1,$2,1,$3)',
           [draftId, courseId, input.fields.checklist !== undefined ? identity.principalId : null]);
         return save(tx, draftId, 1, input.fields);
+      }
+      if (input.action === 'save' && input.merge) {
+        const revision = await lockedRevision(tx, input.draftId);
+        const latest = await readDraft(input.draftId, revision, tx);
+        const before = revision === input.revision ? latest : await readDraft(input.draftId, input.revision, tx);
+        return mergeTeacherDraftSave(input, before, latest, await blockedFields(tx, input.draftId),
+          await isPublished(input.draftId, tx), async fields => {
+            await tx.query('UPDATE teacher_task_drafts SET revision=revision+1 WHERE draft_id=$1', [input.draftId]);
+            return save(tx, input.draftId, revision + 1, fields, latest);
+          });
       }
       await assertRevision(tx, input.draftId, input.revision);
       const published = await isPublished(input.draftId, tx);

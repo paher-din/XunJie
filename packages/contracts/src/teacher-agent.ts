@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { canonicalValue } from './execution-plan.js';
 import { pluginReferencesSchema } from './agent-plugins.js';
 import { teachingSkillReferenceSchema, teachingSkillReferencesSchema, type TeachingSkillReference } from './agent-skills.js';
 import { modelMessageImagesSchema } from './model-connections.js';
@@ -42,12 +43,19 @@ export function teacherSkillSelections(context: Pick<TeacherChatInputContext, 't
   return merged.filter((item, index) => merged.findIndex(other => other.skillId === item.skillId) === index);
 }
 
+export const teacherReviewFeedbackHeader = 'x-xj-teacher-review-feedback';
+
 export const teacherReviewFeedbackSchema = z.strictObject({
   prefillId: z.uuid(), changeId: z.string().min(1).max(160),
   field: z.enum(['title', 'summary', 'requirements', 'checklist', 'publicMaterials', 'componentSource', 'assessment', 'helpPolicy']),
   label: z.string().min(1).max(120), before: z.string().max(4000), after: z.string().max(4000),
 });
 export type TeacherReviewFeedback = z.infer<typeof teacherReviewFeedbackSchema>;
+
+const teacherWorkingFieldsSchema = z.array(z.strictObject({
+  field: z.enum(['title', 'summary', 'requirements', 'checklist']),
+  text: z.string().max(17000),
+})).max(4);
 
 export const teacherCourseChatInputContextSchema = teacherChatInputContextSchema.extend({
   pluginRefs: pluginReferencesSchema.optional(),
@@ -58,10 +66,7 @@ export const teacherCourseChatInputContextSchema = teacherChatInputContextSchema
   materials: z.array(teacherAttachmentSchema).max(64).optional(),
   attachmentNames: sessionMessageAttachmentNamesSchema.optional(),
   messageImages: modelMessageImagesSchema.optional(),
-  teacherFields: z.array(z.strictObject({
-    field: z.enum(['title', 'summary', 'requirements', 'checklist']),
-    text: z.string().max(17000),
-  })).max(4).optional(),
+  teacherFields: teacherWorkingFieldsSchema.optional(),
 });
 
 export const teacherMessageFieldReferenceSchema = z.object({ label: z.string().max(360), text: z.string().max(17000) }).strict();
@@ -143,6 +148,65 @@ export const teacherDesignPrefillSchema = z.strictObject({
   attachments: z.array(z.strictObject({ name: z.string().min(1).max(240), reference: teacherAttachmentSchema })).max(20).optional(),
 });
 export type TeacherDesignPrefill = z.infer<typeof teacherDesignPrefillSchema>;
+const sameDraftValue = (a: unknown, b: unknown) => JSON.stringify(canonicalValue(a ?? null)) === JSON.stringify(canonicalValue(b ?? null));
+
+function mergeChecklist(before: NonNullable<TeacherDraftFields['checklist']>,
+  latest: NonNullable<TeacherDraftFields['checklist']>, proposed: NonNullable<TeacherDraftFields['checklist']>) {
+  const ids = (items: typeof before) => items.map(item => item.itemId);
+  const latestOrderChanged = !sameDraftValue(ids(before), ids(latest));
+  const proposedOrderChanged = !sameDraftValue(ids(before), ids(proposed));
+  if (latestOrderChanged && proposedOrderChanged && !sameDraftValue(ids(latest), ids(proposed))) return undefined;
+  const index = (items: typeof before) => new Map(items.map(item => [item.itemId, item]));
+  const base = index(before), current = index(latest), suggestion = index(proposed);
+  const merged = new Map<string, (typeof before)[number]>();
+  for (const id of new Set([...base.keys(), ...current.keys(), ...suggestion.keys()])) {
+    const original = base.get(id), local = current.get(id), agent = suggestion.get(id);
+    const equalCurrent = sameDraftValue(local, original), equalSuggestion = sameDraftValue(agent, original);
+    if (!equalCurrent && !equalSuggestion && !sameDraftValue(local, agent)) return undefined;
+    const item = equalCurrent ? agent : local;
+    if (item) merged.set(id, item);
+  }
+  const order = proposedOrderChanged ? proposed : latest;
+  return ids(order).map(id => merged.get(id)!);
+}
+
+export function mergeTaskDesign(before: TeacherDraftFields, latest: TeacherDraftFields, proposed: TeacherDraftFields) {
+  const merged = { ...latest };
+  const conflicts: (keyof TeacherDraftFields)[] = [];
+  for (const key of Object.keys(proposed) as (keyof TeacherDraftFields)[]) {
+    if (key === 'objectives' && proposed.checklist !== undefined) continue;
+    if (sameDraftValue(before[key], proposed[key]) || sameDraftValue(latest[key], proposed[key])) continue;
+    if (sameDraftValue(before[key], latest[key])) { Object.assign(merged, { [key]: proposed[key] }); continue; }
+    if (key === 'checklist' && before.checklist && latest.checklist && proposed.checklist) {
+      const checklist = mergeChecklist(before.checklist, latest.checklist, proposed.checklist);
+      if (checklist) { merged.checklist = checklist; continue; }
+    }
+    conflicts.push(key);
+  }
+  if (merged.checklist !== undefined) merged.objectives = merged.checklist.map(item => item.text);
+  return { fields: merged, conflicts };
+}
+
+export function compareTeacherDraftSave(before: TeacherDraftFields, latest: TeacherDraftFields, proposed: TeacherDraftFields,
+  workingFields: z.infer<typeof teacherWorkingFieldsSchema> = []) {
+  const result = mergeTaskDesign(before, latest, proposed);
+  for (const { field, text } of workingFields) {
+    const value = (fields: TeacherDraftFields) => field === 'checklist'
+      ? (fields.checklist?.map(item => item.text) ?? fields.objectives).join('\n') : fields[field];
+    if (value(before) !== value(proposed) && text !== value(before) && text !== value(proposed) && !result.conflicts.includes(field))
+      result.conflicts.push(field);
+  }
+  const changedFields = (Object.keys(result.fields) as (keyof TeacherDraftFields)[])
+    .filter(field => !sameDraftValue(result.fields[field], latest[field]));
+  return { ...result, changedFields };
+}
+
+export const teacherMergedDraftSaveSchema = z.strictObject({
+  status: z.literal('merged'), draft: teacherDraftSchema, beforeRevision: z.number().int().positive(),
+  changedFields: z.array(z.string()).max(12),
+});
+export const teacherDraftSaveReceiptSchema = z.union([teacherDraftSchema, teacherMergedDraftSaveSchema, teacherDesignPrefillSchema]);
+
 export const teacherSessionMaterialImportSchema = teacherDraftReferenceSchema.extend({
   action: z.literal('importSessionMaterial'), requestId: z.uuid(), attachment: teacherAttachmentSchema,
 });
@@ -264,7 +328,8 @@ export const teacherDesignCommandSchema = z.discriminatedUnion('action', [
   teacherReleaseReferenceSchema.extend({ action: z.literal('release') }),
   z.object({ action: z.literal('read'), draftId: z.uuid(), revision: z.number().int().positive().optional() }).strict(),
   z.object({ action: z.literal('create'), ...request, fields: teacherDraftFieldsSchema }).strict(),
-  teacherDraftReferenceSchema.extend({ action: z.literal('save'), ...request, fields: teacherDraftFieldsSchema }),
+  teacherDraftReferenceSchema.extend({ action: z.literal('save'), ...request, fields: teacherDraftFieldsSchema,
+    merge: z.strictObject({ prefillId: z.uuid(), workingFields: teacherWorkingFieldsSchema.optional() }).optional() }),
   teacherDraftReferenceSchema.extend({ action: z.literal('propose'), ...request, proposal: teacherProposalInputSchema }),
   z.object({ action: z.literal('proposal'), proposalId: z.uuid() }).strict(),
   z.object({ action: z.literal('conflicts'), draftId: z.uuid() }).strict(),
