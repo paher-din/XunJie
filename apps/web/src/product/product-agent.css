@@ -67,7 +67,7 @@
   color: var(--accent-deep);
   font-size: 12px;
 }
-.teacher-prompt-references .teacher-prompt-reference { min-width: 0; }
+.teacher-prompt-references .teacher-reference-trigger { min-width: 0; }
 .teacher-reference-trigger > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .teacher-reference-trigger svg, .teacher-prompt-more { flex: none; }
 .teacher-prompt-reference-preview { min-width: 0; overflow-wrap: anywhere; }

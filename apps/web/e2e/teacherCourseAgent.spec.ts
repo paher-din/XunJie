@@ -498,6 +498,13 @@ test('任务设计插件创建和更新正式草稿，并在原窗口确认发�
   await expect(page.getByText('确认代号琥珀。', { exact: true })).toBeVisible()
   await expect(boundTask).toBeVisible()
   const sentReferences = page.getByRole('group', { name: '本条消息的任务和字段引用' })
+  await expect.poll(() => sentReferences.evaluate(group => {
+    const bounds = group.getBoundingClientRect()
+    return Array.from(group.querySelectorAll('button')).every(button => {
+      const box = button.getBoundingClientRect()
+      return box.left >= bounds.left - 1 && box.right <= bounds.right + 1
+    })
+  })).toBe(true)
   const remainingRefs = sentReferences.getByRole('button', { name: '查看消息的其余 2 项引用' })
   await remainingRefs.focus()
   await remainingRefs.press('Enter')
