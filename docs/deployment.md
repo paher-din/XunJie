@@ -174,3 +174,13 @@ node scripts/reset-agent-development-data.mjs --root <已停止的开发环境> 
 - 本机／服务器停止保留数据。清理只针对明确选定的环境或本次临时产物，正在被环境引用的 Node、PostgreSQL、PDF 与 Web 运行资源继续保留。
 
 默认本机学习与迁接、学校收件的工程用例见 `packages/product-runtime/test/local-school-study.runtime.test.mjs`、`apps/server/tests/study-copies.runtime.test.mjs` 和 `school-deliveries.runtime.test.mjs`；显式学校数据拓扑用例保留在 `packages/product-runtime/test/device-agent-school-data.runtime.test.mjs`。教师设计与发布、执行事实原件校验分别由 `apps/server/tests/course-execution-design.runtime.test.mjs`、`execution-records.runtime.test.mjs` 覆盖。实际部署版本和模块从安装元数据及实时状态核实；工程测试、真实模型与 Chrome 验收分别按本次运行结果报告，工程通过不能替代未运行的平台验收或教学效果评估。
+
+## 桌面启动性能采样
+
+启动跑分只使用新建的隔离目录，不复用日常桌面环境。默认在系统临时目录创建一次性的测试目录；可用 `--root` 指定尚不存在的目录（父目录必须存在）。本机服务、桌面浏览器会话和运行资源均写入该测试目录，冷启动阶段只重置其中的对应子目录。报告会打印测试目录的位置，便于保留阶段日志。
+
+```sh
+node scripts/probe-desktop-startup.mjs --executable <桌面程序路径> --scenario cold --runs 5
+```
+
+如 Windows 安装后的程序需要外部运行资源，可用 `--payload <解包的发行载荷目录>` 将带有 `distribution.json` 的载荷复制到测试目录。需要比较安装耗时，请在一次性虚拟机中单独测量安装，再用 `--install-ms <毫秒>` 记录结果；跑分脚本不再直接执行安装器。未建立测试学习空间时，`all` 模式的完整重开样本可能被跳过，不能把它解读为通过。

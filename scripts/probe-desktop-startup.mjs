@@ -9,40 +9,49 @@
  * alive, second launch). `--scenario all` runs every series in one go and
  * prints a pass/fail line per budget.
  *
- *   node scripts/probe-desktop-startup.mjs --install XunJie.exe --scenario all --runs 20
+ *   node scripts/probe-desktop-startup.mjs --executable XunJie.exe --payload <extracted-payload> --runs 20
  *   node scripts/probe-desktop-startup.mjs --executable dist-app/mac/循阶.app/Contents/MacOS/循阶 --runs 20
  */
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { cp, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
+import { createStartupProbeWorkspace, startupProbeEnvironment } from './lib/startup-probe-workspace.mjs';
 
 const { values } = parseArgs({ strict: true, options: {
   executable: { type: 'string' }, root: { type: 'string' }, node: { type: 'string' }, cli: { type: 'string' },
   scenario: { type: 'string', default: 'cold' }, mark: { type: 'string' }, runs: { type: 'string', default: '5' },
-  timeout: { type: 'string', default: '90000' }, json: { type: 'string' }, install: { type: 'string' },
+  timeout: { type: 'string', default: '90000' }, json: { type: 'string' }, install: { type: 'string' }, 'install-ms': { type: 'string' },
   warmup: { type: 'string' }, baseline: { type: 'string' }, 'keep-store': { type: 'boolean' },
   payload: { type: 'string' },
 } });
 
+if (values.install !== undefined) {
+  throw new Error('--install is not supported: the desktop installer writes to the per-user installation. Measure it separately in a disposable VM and pass --install-ms.');
+}
+const installMs = values['install-ms'] === undefined ? undefined : Number(values['install-ms']);
+if (installMs !== undefined && (!Number.isFinite(installMs) || installMs < 0 || !values['install-ms'].trim())) {
+  throw new Error('--install-ms must be a non-negative elapsed time in milliseconds.');
+}
 const scenario = values.scenario;
 if (!['cold', 'reopen', 'hot', 'all'].includes(scenario)) throw new Error('--scenario must be cold, reopen, hot or all.');
 const executable = values.executable && resolve(values.executable);
 if (!executable || !existsSync(executable)) throw new Error('--executable must point at the installed app binary.');
-const root = resolve(values.root ?? (process.platform === 'darwin'
-  ? join(homedir(), 'Library/Application Support/XunJie/environments/default')
-  : join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData/Local'), 'XunJie/environments/default')));
 const mark = values.mark ?? (scenario === 'hot' ? 'reopen-responsive' : 'connect-submittable');
 const runs = Number(values.runs);
 if (!Number.isSafeInteger(runs) || runs < 1 || runs > 200) throw new Error('--runs must be 1..200.');
 const warmup = Number(values.warmup ?? 1);
 const timeout = Number(values.timeout);
+if (!Number.isSafeInteger(warmup) || warmup < 0 || warmup > 200) throw new Error('--warmup must be 0..200.');
+if (!Number.isSafeInteger(timeout) || timeout < 1) throw new Error('--timeout must be a positive integer.');
+const probe = await createStartupProbeWorkspace(values.root);
+const { root, store, browserProfile } = probe;
+const probeEnv = startupProbeEnvironment(root);
 const log = join(root, 'logs', 'startup.jsonl');
-const store = join(root, '..', 'desktop-resources', root.split(/[\\/]/).pop());
+console.log('Startup probe workspace:', probe.workspace);
 
 async function newestRelease() {
   const entries = await readdir(store, { withFileTypes: true }).catch(() => []);
@@ -54,9 +63,10 @@ async function newestRelease() {
 }
 
 async function cliCommand(args) {
+  await probe.assertReady();
   const node = values.node ?? join(await newestRelease(), 'resources', 'node', process.platform === 'win32' ? 'node.exe' : 'node');
   const cli = values.cli ?? join(await newestRelease(), 'app', 'cli.js');
-  const child = spawn(node, [cli, ...args, '--root', root, '--json'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  const child = spawn(node, [cli, ...args, '--root', root, '--json'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: probeEnv });
   let stdout = '';
   child.stdout.on('data', bytes => { stdout += bytes; });
   await new Promise((done, fail) => child.on('error', fail).on('exit', code => code === 0 ? done() : fail(new Error(`cli ${args[0]} exited ${code}: ${stdout.trim().slice(-400)}`))));
@@ -78,13 +88,11 @@ async function waitFor(predicate, deadline) {
   }
 }
 
-function launch() {
+async function launch() {
+  await probe.assertReady();
   const startedAt = Date.now();
-  const child = spawn(executable, [], {
-    stdio: 'ignore', windowsHide: true,
-    // The probe's root is authoritative for the app, the CLI and the daemon, so
-    // sampling never touches an environment someone is working in.
-    env: { ...process.env, XUNJIE_STARTUP_DIAGNOSTICS: '1', XUNJIE_DESKTOP_ROOT: root },
+  const child = spawn(executable, ['--user-data-dir=' + browserProfile], {
+    stdio: 'ignore', windowsHide: true, env: probeEnv,
   });
   child.on('error', () => {});
   return { startedAt, child };
@@ -125,7 +133,7 @@ function warmBundled(directory) {
   ];
   return Promise.all(binaries.map(path => new Promise(done => {
     try {
-      const child = spawn(path, ['--version'], { stdio: 'ignore', windowsHide: true });
+      const child = spawn(path, ['--version'], { stdio: 'ignore', windowsHide: true, env: probeEnv });
       child.on('error', () => done());
       child.on('exit', () => done());
     } catch { done(); }
@@ -143,24 +151,26 @@ async function resetEnvironment() {
   // A first run is only comparable across samples when every sample starts from
   // an empty environment. Dropping the store as well keeps the resource copy and
   // its verification inside the measurement, the same way a fresh install has to
-  // pay for them; --keep-store samples the already-published case instead.
+  // pay for them; --keep-store reuses the sandbox store between samples.
   await cliCommand(['stop']).catch(() => {});
-  await rm(root, { recursive: true, force: true });
+  await probe.reset(root);
+  await probe.reset(browserProfile);
   await mkdir(root, { recursive: true });
   if (!values['keep-store']) {
-    await rm(store, { recursive: true, force: true });
-    // Replaying the installer's staged copy keeps the measured path identical to
-    // a real install, where the payload is already sitting next to the store.
-    if (values.payload) {
-      const source = resolve(values.payload);
-      const incoming = join(store, `${await payloadDigest(source)}.incoming`);
-      await mkdir(store, { recursive: true });
-      await cp(source, incoming, { recursive: true });
-      // A real install runs the bundled binaries once while installing, so the
-      // first launch does not pay for their on-access scan. Replay that step.
-      await warmBundled(incoming);
-    }
+    await probe.reset(store);
+    await stagePayload();
   }
+}
+
+async function stagePayload() {
+  if (!values.payload) return;
+  await probe.assertReady();
+  const source = resolve(values.payload);
+  // Mirror the installer's staged payload without running the installer.
+  const incoming = join(store, `${await payloadDigest(source)}.incoming`);
+  await mkdir(store, { recursive: true });
+  await cp(source, incoming, { recursive: true });
+  await warmBundled(incoming);
 }
 
 async function coldSeries({ name, mark: wanted, count, warmupRuns, reset = true }) {
@@ -170,7 +180,7 @@ async function coldSeries({ name, mark: wanted, count, warmupRuns, reset = true 
     // is stopped, which is what "quit and start again" means.
     if (reset) await resetEnvironment();
     else await cliCommand(['stop']).catch(() => {});
-    const { startedAt, child } = launch();
+    const { startedAt, child } = await launch();
     const record = await waitFor(entry => entry.stage === wanted && Date.parse(entry.at) >= startedAt, startedAt + timeout);
     if (index < warmupRuns) {
       // The first launch builds whatever state the series assumes exists.
@@ -200,13 +210,13 @@ async function hotSeries({ count }) {
   // One window stays alive; a second launch hits the single-instance lock and
   // the resident window records request -> responsive. That delta is the number
   // the plan caps at 500 ms.
-  const base = launch();
+  const base = await launch();
   const ready = await waitFor(entry => entry.stage === 'http-listen', Date.now() + timeout);
   if (!ready) { await terminate(base.child); throw new Error(`hot window never became ready; see ${log}`); }
   for (let index = 0; index < count; index++) {
     await delay(400);
     const began = Date.now();
-    const again = launch();
+    const again = await launch();
     const request = await waitFor(entry => entry.stage === 'reopen-request' && Date.parse(entry.at) >= began, Date.now() + timeout);
     if (!request) { await terminate(again.child); await terminate(base.child); throw new Error(`hot run ${index + 1}: no reopen-request record; see ${log}`); }
     const response = await waitFor(entry => entry.stage === 'reopen-responsive' && entry.attempt === request.attempt && Date.parse(entry.at) >= Date.parse(request.at), Date.now() + 10000);
@@ -219,16 +229,7 @@ async function hotSeries({ count }) {
   return series;
 }
 
-let installMs;
-if (values.install) {
-  // The installer's own wall clock is the only honest source for install time;
-  // the probe brackets it and adds the first run that follows.
-  const began = Date.now();
-  const installer = spawn(values.install, process.platform === 'win32' ? ['/S'] : [], { stdio: 'ignore', windowsHide: true });
-  await new Promise(done => installer.on('exit', done).on('error', done));
-  installMs = Date.now() - began;
-  console.log(`install: ${installMs} ms`);
-}
+if (values['keep-store'] || scenario === 'reopen' || scenario === 'hot') await stagePayload();
 
 const series = {};
 const skipped = [];
@@ -306,7 +307,7 @@ if (values.baseline) {
 }
 if (values.json) {
   await mkdir(dirname(resolve(values.json)), { recursive: true });
-  await writeFile(resolve(values.json), JSON.stringify(report, null, 2) + '\n');
+  await writeFile(resolve(values.json), JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
   console.log(`report: ${resolve(values.json)}`);
 }
 if (verdicts.some(verdict => !verdict.pass)) process.exitCode = 1;
