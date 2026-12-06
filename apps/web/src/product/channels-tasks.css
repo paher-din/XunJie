@@ -606,7 +606,7 @@
   display: grid;
   place-items: center;
   color: #656d76;
-  background: #f3f4f2;
+  background: var(--hover-bg);
   font-size: 12px;
   text-align: center;
 }
@@ -631,7 +631,7 @@
 }
 .channel-qr-overlay svg {
   margin-bottom: 3px;
-  color: #0059d0;
+  color: var(--accent-deep);
 }
 .channel-qr-overlay strong {
   font-size: 13px;
@@ -644,10 +644,10 @@
   line-height: 1.5;
 }
 .channel-qr-overlay.is-success svg {
-  color: #3f6212;
+  color: var(--status-done-fg);
 }
 .channel-qr-overlay.is-expired svg {
-  color: #854d0e;
+  color: var(--status-pending-fg);
 }
 .channel-scan-state {
   display: flex;
