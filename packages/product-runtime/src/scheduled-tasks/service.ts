@@ -260,7 +260,9 @@ export function createScheduledTaskService(options: {
       const candidates = matching.map(activity => ({ activity, at: new Date(activity.course!.deadlineAt!),
         key: `${activity.course!.releaseId}:${activity.course!.deadlineAt}` }))
         .filter(item => item.at > now || item.at.getTime() > Date.parse(lastDeadline?.at ?? '1970-01-01T00:00:00.000Z'))
-        .filter(item => item.at > now ? item.at.getTime() - now.getTime() <= trigger.deadline!.advanceMinutes * 60_000 : true);
+        .filter(item => item.at > now
+          ? item.at.getTime() - now.getTime() <= trigger.deadline!.advanceMinutes * 60_000
+          : item.at.getTime() > Date.parse(task.createdAt));
       const selected = selectDeadlineNotifications(candidates.map(item => ({ key: item.key, at: item.at })),
         lastDeadline, now);
       for (const selection of selected) {
