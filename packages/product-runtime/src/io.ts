@@ -10,6 +10,16 @@ import { promisify } from 'node:util';
 export interface ProcessOwner { pid: number; processIdentity: string }
 let macBootIdentity: Promise<string> | undefined;
 let selfIdentity: Promise<string | null> | undefined;
+let identityHelper: string | undefined;
+
+/**
+ * The packaged Windows helper answers process creation time in one direct call.
+ * A launch that has no verified helper keeps the PowerShell reader, so an old
+ * package and a partially installed one stay correct, only slower.
+ */
+export function configureProcessIdentity(helper: string | undefined): void {
+  if (helper) identityHelper = helper;
+}
 
 /** OS creation identity prevents a recycled PID from owning an old lease. */
 export async function processIdentity(pid: number): Promise<string | null> {
@@ -31,12 +41,7 @@ async function readProcessIdentity(pid: number): Promise<string | null> {
       const startTicks = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
       identity = `${await readFile('/proc/sys/kernel/random/boot_id', 'utf8')}:${startTicks}`;
     } else if (process.platform === 'win32') {
-      const powershell = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-      const { stdout } = await promisify(execFile)(powershell, ['-NoProfile', '-NonInteractive', '-Command',
-        `try { $started = (Get-Process -Id ${pid} -ErrorAction Stop).StartTime } ` +
-        `catch { if ($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId,*') { exit 0 }; throw }; ` +
-        `if ($null -ne $started) { $started.ToUniversalTime().Ticks }`], { timeout: 5000, windowsHide: true });
-      identity = stdout.trim();
+      identity = await windowsIdentity(pid);
     } else {
       const { stdout } = await promisify(execFile)('/bin/ps', ['-p', String(pid), '-o', 'lstart='],
         { timeout: 5000, env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } });
@@ -52,6 +57,22 @@ async function readProcessIdentity(pid: number): Promise<string | null> {
     if (!alive(pid) || ['ENOENT', 'ESRCH', 'EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) return null;
     throw error;
   }
+}
+
+async function windowsIdentity(pid: number): Promise<string> {
+  if (identityHelper) {
+    try {
+      const { stdout } = await promisify(execFile)(identityHelper, ['--process-created', String(pid)],
+        { timeout: 5000, windowsHide: true });
+      return stdout.trim();
+    } catch { /* A missing or damaged helper falls back to the OS query below. */ }
+  }
+  const powershell = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const { stdout } = await promisify(execFile)(powershell, ['-NoProfile', '-NonInteractive', '-Command',
+    `try { $started = (Get-Process -Id ${pid} -ErrorAction Stop).StartTime } ` +
+    `catch { if ($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId,*') { exit 0 }; throw }; ` +
+    `if ($null -ne $started) { $started.ToUniversalTime().Ticks }`], { timeout: 5000, windowsHide: true });
+  return stdout.trim();
 }
 
 export async function ownsProcess(owner: ProcessOwner): Promise<boolean> {
@@ -149,7 +170,11 @@ export async function initializeRoot(root: string): Promise<void> {
   if ((await lstat(root)).isSymbolicLink()) throw new Error('Environment root cannot be a symbolic link.');
   if (await exists(join(root, '.xunjie-root'))) { await assertRoot(root); return; }
   const contents = await readdir(root);
-  if (contents.length && !await exists(join(root, '.xunjie-root'))) throw new Error('Directory is occupied; select an empty product environment directory.');
+  // Diagnostics open their log beside the environment before installation;
+  // that directory carries no product data and does not occupy the root.
+  if (contents.some(name => name !== 'logs') && !await exists(join(root, '.xunjie-root'))) {
+    throw new Error('Directory is occupied; select an empty product environment directory.');
+  }
   try { await writeFile(join(root, '.xunjie-root'), 'XunJie product environment v1\n', { flag: 'wx', mode: 0o600 }); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
   await assertRoot(root);

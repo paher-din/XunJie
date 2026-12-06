@@ -43,12 +43,16 @@ export async function readReleaseModelCatalog(file, desktop) {
     || manifest.profiles.some(pack => !pack.url && !pack.parts))) {
     throw new Error('Windows desktop requires downloadable GGUF and CUDA profiles. Prepare offline media with tools/local-model/prepare-downloads.py.');
   }
+  // The desktop installer stays small: runtimes are hosted and fetched on demand, never bundled.
+  if (desktop && manifest.profiles.some(pack => pack.parts?.some(part => part.kind === 'runtime' && !part.url))) {
+    throw new Error('Windows desktop requires hosted model runtimes. Run tools/local-model/prepare-downloads.py with --runtime-url-base.');
+  }
   return manifest;
 }
 
-// Desktop installers carry the runtime and release pins. Browser distributions can also carry full offline ZIPs.
+// Desktop installers carry release pins and any unhosted runtime. Browser distributions can also carry full offline ZIPs.
 export function modelMediaFiles(pack, desktop) {
-  if (pack.parts) return pack.parts.filter(part => part.kind === 'runtime');
+  if (pack.parts) return pack.parts.filter(part => part.kind === 'runtime' && !(desktop && part.url));
   return desktop && pack.url ? [] : [pack];
 }
 

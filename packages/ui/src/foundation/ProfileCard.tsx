@@ -83,7 +83,7 @@ export function ProfileCard({ open, name, avatar, roleLabel, term, roleDetails =
                 <div className="pc-section-head">
                   <h2 className="pc-section-title" id="pc-portrait-title">学生画像</h2>
                   {portrait && <p className="pc-maint">
-                    <Icon name="assistant-mark" size={14} />
+                    <Icon name="sprout" size={14} />
                     <span>由教学 Agent 维护</span>
                     <span className="pc-meta-sep" aria-hidden="true">·</span>
                     <time dateTime={portrait.updatedAt}>{Number(portrait.updatedAt.slice(5, 7))} 月 {Number(portrait.updatedAt.slice(8, 10))} 日更新</time>

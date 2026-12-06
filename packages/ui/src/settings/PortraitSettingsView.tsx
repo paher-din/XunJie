@@ -58,7 +58,7 @@ export function PortraitSettingsView({ portrait, confirming, setConfirming, corr
         desc="基于学习过程动态评估的能力特征，支持手动校准。"
       >
         <p className="st-maint">
-          <Icon name="assistant-mark" size={14} />
+          <Icon name="sprout" size={14} />
           由教学 Agent 动态维护
           <span className="st-sep" aria-hidden="true">·</span>
           <time dateTime={portrait.updatedAt}>{formatDay(portrait.updatedAt)} 更新</time>

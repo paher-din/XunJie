@@ -18,22 +18,15 @@ const assetUrl = (directory: string) => pathToFileURL(join(assets, directory) + 
 
 async function readInput(): Promise<Uint8Array> {
   const chunks: Buffer[] = [];
-  let length = 0;
-  for await (const value of process.stdin) {
-    const chunk = value as Buffer;
-    length += chunk.length;
-    if (length > LIMITS.bytes) throw new Error('input-limit');
-    chunks.push(chunk);
-  }
+  for await (const value of process.stdin) chunks.push(value as Buffer);
   return new Uint8Array(Buffer.concat(chunks));
 }
 function failure(error: unknown): Inspection {
   const name = error instanceof Error ? error.name : '';
-  const message = error instanceof Error ? error.message : '';
-  const state = message === 'input-limit' ? 'limit' : name === 'PasswordException' ? 'encrypted'
+  const state = name === 'PasswordException' ? 'encrypted'
     : ['InvalidPDFException', 'FormatError'].includes(name) ? 'damaged' : 'failed';
   return { state, pageCount: 0, pageLabels: [], detail: state === 'encrypted' ? 'Password-protected PDF is unsupported.'
-    : state === 'damaged' ? 'PDF structure is damaged.' : state === 'limit' ? 'PDF exceeds 20 MiB.' : 'PDF parsing failed.' };
+    : state === 'damaged' ? 'PDF structure is damaged.' : 'PDF parsing failed.' };
 }
 async function render(document: PDFDocumentProxy, pageNumber: number, labels: string[], region: Region | null): Promise<PdfPage> {
   const result = emptyPage(pageNumber, region, 'failed', 'PDF page failed.');

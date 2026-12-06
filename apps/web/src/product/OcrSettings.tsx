@@ -58,8 +58,8 @@ export default function OcrSettings({ identity, spaceKey, namespace }: Scope) {
   const description = state?.reason ? reasons[state.reason] : receiving
     ? Math.floor(100 * state.receivedBytes / state.totalBytes) + '%'
     : state?.phase === 'ready' ? '版本 ' + state.activeVersion : undefined
-  return <Section title="扫描资料文字识别">
-    <SettingsStatus tone={error || readError || state?.phase === 'error' ? 'error' : inProgress || !state && !readError ? 'loading' : 'neutral'}
+  return <Section title="扫描资料文字识别" tip="在这台电脑上识别扫描版 PDF 中的文字，让你可以按关键词搜索学习资料。">
+    <SettingsStatus className="product-ocr-status" tone={error || readError || state?.phase === 'error' ? 'error' : inProgress || !state && !readError ? 'loading' : 'neutral'}
       title={readError ? '暂时无法读取组件状态' : state ? labels[state.phase] : '正在读取组件状态'}
       description={[error || description, state?.activeVersion && state.phase !== 'ready' ? '当前可用版本 ' + state.activeVersion : ''].filter(Boolean).join(' ')}
       action={readError ? <Button variant="outline" onClick={() => refresh(value => value + 1)}>重新读取</Button>

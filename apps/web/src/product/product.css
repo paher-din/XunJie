@@ -211,21 +211,20 @@
   display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0;
   background: var(--paper);
 }
-/* 分类滑轨在左、全库搜索在右，沿用资料库既有工具条。 */
+/* 分类滑轨与全库搜索同一行：搜索紧跟在滑轨后面，不推到右端。 */
 .workspace-resource-toolbar {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
   padding-block: 12px; padding-inline: var(--workspace-resource-gutter);
-  border-bottom: 1px solid var(--line);
 }
 .workspace-resource-toolbar[hidden] { display: none; }
 .workspace-resource-toolbar .ui-filter-rail { min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .workspace-resource-toolbar .ui-filter-rail::-webkit-scrollbar { display: none; }
-.workspace-resource-toolbar .ui-search { margin-inline-start: auto; }
+.workspace-resource-toolbar .ui-search { flex: none; }
 /* 所有分类共享一条滚动轴与同一道边距，滚动时不出现内层滚动条。 */
 .workspace-resource-scroll {
   flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  padding: 24px var(--workspace-resource-gutter) 48px;
+  padding: 12px var(--workspace-resource-gutter) 48px;
 }
 .workspace-resource-shelves { display: grid; gap: 36px; align-content: start; min-width: 0; }
 .workspace-resource-reader { flex: 1; display: flex; min-width: 0; min-height: 0; }

@@ -165,7 +165,7 @@ def resident_start():
         CURRENT["proc"] = psutil.Process(proc.pid)
         CURRENT["stdin"] = proc.stdin
         threading.Thread(target=resident_reader, args=(proc,), daemon=True).start()
-        log("开始加载并预热本机模型")
+        log("开始加载并预热本地模型")
 
 
 def send_worker(message):

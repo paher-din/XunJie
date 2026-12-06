@@ -36,6 +36,22 @@ export interface ReferenceSource {
   readonly sourceId: string
   locate(reference: ReferenceSnapshot): LocateResult | Promise<LocateResult>
 }
+/** 保活页签让预览与完整工具同时挂载同一来源；按登记顺序保留，定位交给最新挂载的实例。 */
+export function trackReferenceSource(registry: Map<string, ReferenceSource[]>, source: ReferenceSource): () => void {
+  const stack = registry.get(source.sourceId) ?? []
+  stack.push(source)
+  registry.set(source.sourceId, stack)
+  return () => {
+    const current = registry.get(source.sourceId)
+    if (!current) return
+    const index = current.lastIndexOf(source)
+    if (index >= 0) current.splice(index, 1)
+    if (!current.length) registry.delete(source.sourceId)
+  }
+}
+export function latestReferenceSource(registry: Map<string, ReferenceSource[]>, sourceId: string): ReferenceSource | undefined {
+  return registry.get(sourceId)?.at(-1)
+}
 export function referenceKey(ref: ReferenceSnapshot): string {
   if (ref.source && ref.kind === 'semantic') return JSON.stringify([ref.workspaceKey, questionReferenceKey({ source: ref.source, range: { ...ref.range, kind: 'semantic' } as QuestionReferenceRange })])
   return JSON.stringify([ref.workspaceKey, ref.sourceId, ref.kind, ref.range.start, ref.range.end, ref.text])

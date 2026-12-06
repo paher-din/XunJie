@@ -443,7 +443,7 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
       if (options?.reference && atAnchor.current?.state === 'active' && atAnchor.current.char) queueFileReferences(selected)
       void files.add(selected)
     }} onRemoveAttachment={files.remove}
-    attachmentTitle={input.pasteImages ? '添加图片、文本、代码文件或课件' : '添加文本、代码文件或课件'}
+    attachmentTitle={input.pasteImages ? '添加图片、文本、代码文件、PDF 或 PowerPoint' : '添加文本、代码文件、PDF 或 PowerPoint'}
     canSend={input.canSend && !files.busy && !selection.busy && !skills?.loading && !skills?.error && menu !== 'slash'}
     onSelectionChange={start => { plainCaret.current = start }}
     onChange={value => {

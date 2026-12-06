@@ -4,7 +4,7 @@
 
 ## 默认部署与环境定位
 
-当前默认源码接线为学校 `space-course`、`learning-data` 两模块，本机 `space-course`、`learning-data`、`teaching-agent`、`model-connection`、`tool-execution` 五模块。学校负责账号、课程、活动登记、领取回执、明确提交及学校收件回执；个人活动和学校课程的其余学习过程均在本机，包括草稿、提问／引用、作品、资料／PDF、生成内容、完整会话、模型及实验过程。本机 Agent 直接使用本机模型连接访问供应商。
+当前默认源码接线为学校 `space-course`、`learning-data` 两模块，本机 `space-course`、`learning-data`、`teaching-agent`、`model-connection`、`tool-execution` 五模块。学校负责账号、课程、活动登记、领取回执、明确提交及学校收件回执；个人活动和学校课程的其余学习过程均在本机，包括草稿、提问／引用、作品、资料／PDF、生成内容、完整会话、模型及实验过程。本机 Agent 直接使用本地模型连接访问供应商。
 
 `school-client` 默认使用 `localStudy`，沿用原 Web API 路径。受领的固定发布、材料、组件、算法、依赖与运行资源缓存到本机，完整下载后可在学校暂时断连时继续学习；新领取和提交需要学校连接，外部模型仍需其供应商可达。
 

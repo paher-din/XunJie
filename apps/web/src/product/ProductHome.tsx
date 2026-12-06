@@ -138,7 +138,7 @@ export function ProductHome({ projectTitles = {}, accountName, personalActivitie
           description={category === 'school' ? '读取课程目录时出错了；重试会再读一次。' : '读取个人学习记录时出错了；重试会再读一次。'}
           actions={<button type="button" className="outline" disabled={busy} onClick={onRefresh}>重试</button>} />
         : category === 'school' ? courses === null ? <CourseTilesSkeleton label="正在读取学校课程" />
-          : selectedCourseId ? selectedCourse ? <Suspense fallback={<HomeStatus kind="loading" message="课程任务" />}><SchoolCourseTasks key={selectedCourse.courseId} course={selectedCourse} activities={schoolActivities}
+          : selectedCourseId ? selectedCourse ? <Suspense fallback={<HomeStatus kind="loading" message="课程任务" />}><SchoolCourseTasks course={selectedCourse} activities={schoolActivities}
               busy={busy} onOpen={onOpenTask} onOpenTaskIntent={onOpenTaskIntent} notices={schoolNotices}
               onOpenActivity={id => onOpenActivity(id, sourceKey, selectedCourse.courseId)}
               onStatus={onActivityStatus && (activity => onActivityStatus(activity, sourceKey))} /></Suspense> : <EmptyState art="locked" headingLevel={3}

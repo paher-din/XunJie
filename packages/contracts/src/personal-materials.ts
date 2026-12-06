@@ -2,10 +2,10 @@ import { z } from 'zod';
 import { materialScopeSchema, sessionMaterialScopeSchema } from './session-materials.js';
 
 /** PDFs use the fixed PDF owner. Presentation originals are available in session materials only. */
-export const PERSONAL_MATERIAL_LIMITS = { inputBytes: 2 * 1024 * 1024, nameLength: 240,
+export const PERSONAL_MATERIAL_LIMITS = { nameLength: 240,
   presentationBytes: 10 * 1024 * 1024, versions: 64, readChars: 6000, searchMatches: 24 } as const;
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const base64Schema = z.string().min(1).max(Math.ceil(PERSONAL_MATERIAL_LIMITS.presentationBytes / 3) * 4);
+const base64Schema = z.string().min(1);
 export const powerPointMediaTypes = {
   ppt: 'application/vnd.ms-powerpoint',
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',

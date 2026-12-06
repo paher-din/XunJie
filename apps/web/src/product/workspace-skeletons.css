@@ -1,0 +1,217 @@
+/* 工作区页签的同构骨架：只用结构块，不写任何可见文字，也不加循环光带。 */
+
+.workspace-skeleton {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  pointer-events: none;
+}
+
+.workspace-skeleton-strip {
+  pointer-events: none;
+}
+
+.workspace-skeleton-control,
+.workspace-skeleton-tab {
+  display: block;
+  flex: none;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--chip-bg);
+}
+
+.workspace-skeleton-control { width: 64px; }
+.workspace-skeleton-tab { width: 56px; }
+.workspace-skeleton-tab.is-active { width: 68px; background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line); }
+.workspace-skeleton-tab.is-short { width: 40px; opacity: 0.7; }
+
+.workspace-skeleton-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+  min-height: 240px;
+  padding: 22px clamp(18px, 2.4vw, 28px);
+  background: var(--paper);
+}
+
+.workspace-skeleton-editor > span {
+  display: block;
+  height: 9px;
+  flex: none;
+  border-radius: 3px;
+  background: var(--chip-bg);
+}
+
+/* 学科工具：外框与真实实验面板同一内边距与两栏比例。 */
+.course-tool-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 8px clamp(16px, 2vw, 28px) 24px;
+  container-type: inline-size;
+  container-name: course-tool-skeleton;
+  pointer-events: none;
+}
+
+.course-tool-skeleton.is-compact {
+  flex: none;
+  gap: 14px;
+  padding: 14px 16px;
+  container-type: normal;
+}
+
+/* 紧凑工具的真实内容包含说明、提示条、五个输入和读数；骨架按同样的行数铺，避免内容到达时把编辑器顶下去。 */
+.course-tool-skeleton-compact-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.course-tool-skeleton-notice {
+  display: block;
+  height: 33px;
+  border-radius: 10px;
+  background: var(--sunken);
+}
+
+.course-tool-skeleton-fields {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.course-tool-skeleton-field {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.course-tool-skeleton-label,
+.course-tool-skeleton-hint {
+  display: block;
+  height: 9px;
+  border-radius: 3px;
+  background: var(--chip-bg);
+}
+
+.course-tool-skeleton-label { width: 56px; height: 20px; }
+.course-tool-skeleton-hint { width: 40px; height: 17px; opacity: 0.75; }
+
+.course-tool-skeleton-input {
+  display: block;
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--sunken);
+}
+
+.course-tool-skeleton-readout {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.course-tool-skeleton-line.is-readout { height: 17px; width: 120px; }
+
+.course-tool-skeleton-line {
+  display: block;
+  height: 9px;
+  border-radius: 3px;
+  background: var(--chip-bg);
+}
+
+.course-tool-skeleton-line.is-title { height: 16px; width: 148px; border-radius: 4px; }
+.course-tool-skeleton-line.is-meta { height: 12px; width: 96px; }
+.course-tool-skeleton-line.is-actions { height: 28px; width: 176px; border-radius: 8px; }
+.course-tool-skeleton-line.is-compact-action { height: 28px; width: 108px; border-radius: 8px; }
+.course-tool-skeleton-line.is-mid { width: 72%; }
+.course-tool-skeleton-line.is-short { width: 44%; }
+
+.course-tool-skeleton-head,
+.course-tool-skeleton-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex: none;
+  min-height: 32px;
+}
+
+.course-tool-skeleton-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.course-tool-skeleton-line.is-tab { height: 28px; width: 92px; border-radius: 6px 6px 0 0; }
+.course-tool-skeleton-line.is-tab.is-active { width: 104px; background: var(--sunken); }
+.course-tool-skeleton-line.is-tab.is-short { width: 76px; opacity: 0.7; }
+
+.course-tool-skeleton-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(270px, 1fr);
+  gap: 14px;
+  align-items: start;
+  flex: 1;
+  min-height: 0;
+}
+
+@container course-tool-skeleton (max-width: 679px) {
+  .course-tool-skeleton-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+.course-tool-skeleton-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+}
+
+.course-tool-skeleton-card.is-side { gap: 10px; }
+
+.course-tool-skeleton-board {
+  display: block;
+  height: 220px;
+  border-radius: 8px;
+  background: var(--sunken);
+}
+
+.course-tool-skeleton-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.course-tool-skeleton-side .course-tool-skeleton-card.is-side:first-child { min-height: 148px; }
+.course-tool-skeleton-side .course-tool-skeleton-card.is-side:nth-child(2) { min-height: 104px; }
+.course-tool-skeleton-side .course-tool-skeleton-card.is-side:last-child { min-height: 64px; }
+
+.course-tool-skeleton-fields {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding-block-start: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* 静态骨架本来就没有动画；保留声明，防止以后误加。 */
+  .workspace-skeleton,
+  .course-tool-skeleton { animation: none; }
+}

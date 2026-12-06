@@ -61,12 +61,12 @@ export function WorkspaceMaterialSearch({ activity, spaceKey, namespace, onOpen 
           onChange={event => {
             request.current?.abort(); setQuery(event.target.value); setResult(undefined); setExpanded(false); setBusy(false); setError('')
           }} /></label>
-      <Button type="submit" variant="outline" disabled={busy || !query.trim()}>搜索</Button>
+      <Button type="submit" variant="outline" busy={busy} disabled={!query.trim() || busy}>搜索</Button>
       {result && <Button type="button" variant="outline" aria-expanded={expanded} disabled={busy}
         onClick={() => setExpanded(!expanded)}>{expanded ? '收起结果' : '查看结果'}</Button>}
     </form>
     {expanded && <section className="workspace-material-results" aria-label="资料搜索结果" aria-busy={busy}>
-      <p role="status">{error || (busy && !result ? '正在搜索…' : result ? [
+      <p role="status">{error || (result ? [
         result.matches.length ? `${result.matches.length} 条匹配${result.truncated ? '（另有匹配）' : ''}` :
           result.coverage.searchedSourceCount ? '已查范围内没有匹配' : '暂无可检索内容', coverageText(result)].filter(Boolean).join(' · ') : '')}</p>
       {!!result?.matches.length && <ol>{result.matches.slice(0, limit).map((match, index) => {

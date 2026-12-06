@@ -65,6 +65,17 @@ it('keeps cached providers visible when a refresh fails and exposes the recovery
   expect(onRetry).toHaveBeenCalledOnce()
 })
 
+it('offers file removal only for the provider that owns the installation, even if its URL changed', async () => {
+  const installed: ModelProvider = { ...provider, name: '已下载模型', installedOnDevice: true }
+  const external = { ...provider, providerId: crypto.randomUUID(), name: '独立服务', baseUrl: 'http://127.0.0.1:9999/v1/xunjie' }
+  await render({ group: 'local', providers: [installed, external], onRemove: vi.fn() })
+  const actions = [...host.querySelectorAll('button.st-provider-delete')].map(button => button.getAttribute('aria-label'))
+  expect(actions).toEqual(['删除本地模型 已下载模型', '删除模型连接 独立服务'])
+
+  await render({ group: 'cloud', providers: [installed, external], onRemove: vi.fn() })
+  expect(host.querySelector('.st-provider')).toBeNull()
+})
+
 it('marks the whole surface read-only and disables every mutation entry', async () => {
   await render({ providers: [provider], readOnly: true })
   expect(host.textContent).toContain('当前学习空间为只读')

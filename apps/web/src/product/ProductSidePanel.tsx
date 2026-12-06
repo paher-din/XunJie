@@ -1,7 +1,13 @@
-import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
+import { useEffect, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { Icon } from '@xunjie/ui/icons'
+import { useSidePanelResize } from './useSidePanelResize'
 
 export type SidePanelMode = 'pinned' | 'peek' | 'closed'
+
+/** 触发条贴着主卡内缘，窗口最外 1px 边框属于主卡而不是工作区；
+ *  指针从窗口外直接贴边进入时也不会跨过触发条边界，pointerenter 可能一次都不派发。
+ *  这里按指针到工作区外缘的距离补一层同宽的命中带。 */
+const EDGE_HIT = 12
 
 /** 左右侧面板共用的停靠状态；只记最终态，临时滑出不算。 */
 export function storedSidePanelMode(storageKey: string): 'pinned' | 'closed' | null {
@@ -18,8 +24,9 @@ export function rememberSidePanelMode(storageKey: string, mode: 'pinned' | 'clos
 /**
  * 工作区侧面板：左侧任务要求与右侧 Agent 对话共用同一套停靠、滑出与固定交互。
  * 面板内容是各自的，外壳、边缘触发条、固定按钮和键盘收起只在这里维护。
+ * 右侧对话可拖动左缘调宽；短竖条在面板框外，指针靠近时才浮现。
  */
-export function ProductSidePanel({ side, mode, open, pinned, id, label, className, composerHost, children, pinTip,
+export function ProductSidePanel({ side, mode, open, pinned, id, label, className, composerHost, children, pinTip, resizable,
   onPin, onPeek, onPeekClose, onPeekCancel, onPeekDismiss, onEscape, onPointerEnter, onPointerLeave }: {
   side: 'left' | 'right'
   mode: SidePanelMode
@@ -31,6 +38,7 @@ export function ProductSidePanel({ side, mode, open, pinned, id, label, classNam
   composerHost?: boolean
   children: ReactNode
   pinTip?: string
+  resizable?: boolean
   onPin(): void
   onPeek(): void
   onPeekClose(): void
@@ -40,11 +48,53 @@ export function ProductSidePanel({ side, mode, open, pinned, id, label, classNam
   onPointerEnter?(event: ReactPointerEvent<HTMLDivElement>): void
   onPointerLeave?(event: ReactPointerEvent<HTMLDivElement>): void
 }) {
+  const shell = useRef<HTMLDivElement>(null)
+  const panel = useRef<HTMLElement>(null)
+  const resize = useSidePanelResize(shell, panel, side === 'right' && !!resizable && mode === 'pinned')
+  const modeRef = useRef(mode)
+  modeRef.current = mode
+  const peek = useRef({ onPeek, onPeekClose, onPeekCancel })
+  peek.current = { onPeek, onPeekClose, onPeekCancel }
+  useEffect(() => {
+    const body = shell.current?.parentElement
+    if (!body) return
+    let hot = false
+    const track = (event: PointerEvent) => {
+      if (event.pointerType !== 'mouse') return
+      if (modeRef.current === 'pinned') { hot = false; return }
+      const target = event.target
+      if (target instanceof Element && target.closest('[role="dialog"], .ws-intro-veil, .ws-task-dialog-veil')) return
+      const rect = body.getBoundingClientRect()
+      const distance = side === 'left' ? event.clientX - rect.left : rect.right - event.clientX
+      if (distance > EDGE_HIT || distance < -EDGE_HIT) {
+        if (!hot) return
+        hot = false
+        if (!(target instanceof Node && shell.current?.contains(target))) peek.current.onPeekClose()
+        return
+      }
+      if (hot) { peek.current.onPeekCancel(); return }
+      hot = true
+      peek.current.onPeek()
+    }
+    const leaveWindow = (event: PointerEvent) => {
+      if (event.relatedTarget || modeRef.current === 'pinned') return
+      hot = false
+      peek.current.onPeekClose()
+    }
+    window.addEventListener('pointermove', track, { passive: true })
+    document.addEventListener('pointerout', leaveWindow)
+    return () => {
+      window.removeEventListener('pointermove', track)
+      document.removeEventListener('pointerout', leaveWindow)
+    }
+  }, [side])
   return <>
     {mode !== 'pinned' && <div className="product-task-details-trigger" data-side={side} aria-hidden="true"
       onPointerEnter={event => { if (event.pointerType === 'mouse') onPeek() }}
       onPointerLeave={onPeekClose} />}
-    <div className="product-task-details-shell" data-side={side} data-mode={mode}
+    <div ref={shell} className="product-task-details-shell" data-side={side} data-mode={mode}
+      data-details-resizing={resize.resizing || undefined}
+      style={resize.width === null ? undefined : { '--details-w': `${resize.width}px` } as CSSProperties}
       onPointerEnter={event => { onPeekCancel(); onPointerEnter?.(event) }}
       onPointerLeave={event => { onPointerLeave?.(event); onPeekClose() }}
       onFocusCapture={onPeekCancel}
@@ -55,7 +105,7 @@ export function ProductSidePanel({ side, mode, open, pinned, id, label, classNam
         onPeekDismiss()
         onEscape?.()
       }}>
-      <aside id={id} className={'product-task-details' + (className ? ' ' + className : '')} aria-label={label}
+      <aside ref={panel} id={id} className={'product-task-details' + (className ? ' ' + className : '')} aria-label={label}
         aria-hidden={open ? undefined : true} inert={open ? undefined : true}
         {...(composerHost ? { 'data-composer-host': '' } : {})}>
         <button type="button" className="product-task-details-pin" aria-label={pinned ? '取消固定面板' : '固定面板'}
@@ -64,6 +114,7 @@ export function ProductSidePanel({ side, mode, open, pinned, id, label, classNam
         </button>
         {children}
       </aside>
+      {resize.handle}
     </div>
   </>
 }

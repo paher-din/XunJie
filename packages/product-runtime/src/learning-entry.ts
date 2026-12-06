@@ -256,6 +256,10 @@ export async function createProductLearningApplication(context: {
       ...(configuration.learningAdmissionPolicy ? { learningAdmissionPolicy: configuration.learningAdmissionPolicy } : {}),
       holder: environment.profile === 'school' ? 'school' : 'device',
       ...(environment.profile === 'local' ? { shareDeviceConfigurations: true,
+        installedFiles: {
+          ownsProvider: (scope, id) => localInstall?.ownsProvider(scope, id) ?? false,
+          reconcileRemoval: async (scope, id) => { await localInstall?.reconcileRemoval(scope, id); },
+        },
         inRemoteModelTask: () => !!remoteBrowserModelScope.getStore() || !!(schoolClient ?? client)?.inRemoteModelTask() } : {}),
       ...(environment.profile === 'school' ? {} : { deviceOwner: (identity: SpaceIdentity) => identity.kind === 'school' && identity.environmentId === environment.environmentId
         ? Promise.resolve(null) : spaces.readPersonal() }),

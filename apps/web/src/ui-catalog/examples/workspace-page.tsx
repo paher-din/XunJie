@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import {
   WorkspaceChatInput, WorkspaceChatPaneView, WorkspaceDockedChat, WorkspaceFloatingChat, WorkspaceHeader,
   WorkspaceMissingTask, WorkspacePinnedCardsColumn, WorkspacePinnedGeneratedCard, WorkspacePinnedLearningCard,
-  WorkspaceResourceEmpty, WorkspaceResourceLibrary, WorkspaceResourceList, WorkspaceResourceMenu, WorkspaceResourceRow, WorkspaceResourceSkeleton, WorkspaceTaskIntro, WorkspaceToast, WorkspaceToolkitPending,
+  WorkspaceResourceAdd, WorkspaceResourceAddEmpty, WorkspaceResourceEmpty, WorkspaceResourceLibrary, WorkspaceResourceList, WorkspaceResourceMenu, WorkspaceResourceRow, WorkspaceResourceSkeleton, WorkspaceTaskIntro, WorkspaceToast, WorkspaceToolkitPending,
 } from '@xunjie/ui/workspace'
 import { Button } from '@xunjie/ui/foundation'
 import { GenCard, type ChatMessageData, type GenCardData, type GenHostFactory } from '@xunjie/ui/chat'
@@ -176,9 +176,10 @@ function ToastError() { return <WorkspaceToast role="alert">示例操作未完�
 
 function ResourceLibraryDemo({ empty = false }: { empty?: boolean }) {
   const [notice, setNotice] = useState('')
-  return <WorkspaceResourceLibrary title="个人笔记" description="随当前活动保存，支持 .txt / .md，单份最多 2 MiB。"
-    actions={<Button type="button" variant="outline" onClick={() => setNotice('已触发示例添加')}>添加笔记</Button>}>
-    {empty ? <p className="detail">还没有个人笔记。</p> : <WorkspaceResourceList label="示例资料列表">
+  return <WorkspaceResourceLibrary title="个人笔记">
+    {empty ? <WorkspaceResourceAddEmpty label="添加笔记" onClick={() => setNotice('已触发示例添加')} />
+      : <WorkspaceResourceList label="示例资料列表">
+      <WorkspaceResourceAdd label="添加笔记" onClick={() => setNotice('已触发示例添加')} />
       <WorkspaceResourceRow name="课前阅读.pdf" detail="3 页" current onOpen={() => setNotice('已打开示例 PDF')} />
       <WorkspaceResourceRow name="实验记录" detail="第 2 版 · Markdown" onOpen={() => setNotice('已打开示例笔记')}
         actions={<WorkspaceResourceMenu name="实验记录" items={[
@@ -193,7 +194,6 @@ function ResourceLibraryEmpty() { return <ResourceLibraryDemo empty /> }
 
 function ResourceEmptyDemo({ search = false }: { search?: boolean }) {
   return <WorkspaceResourceLibrary title={search ? '匹配的资料' : '个人笔记'}
-    description={search ? '按关键词「矩阵」筛选当前活动的资料。' : '随当前活动保存，支持 .txt / .md，单份最多 2 MiB。'}
     actions={<Button type="button" variant="outline">添加笔记</Button>}>
     <WorkspaceResourceEmpty icon={search ? 'folder-search' : 'file-text'}
       title={search ? '没有匹配「矩阵」的笔记' : '还没有个人笔记'}
@@ -204,7 +204,7 @@ function ResourceEmptyNone() { return <ResourceEmptyDemo /> }
 function ResourceEmptySearch() { return <ResourceEmptyDemo search /> }
 
 function ResourceSkeletonDemo({ rows = 2 }: { rows?: number }) {
-  return <WorkspaceResourceLibrary title="个人笔记" description="随当前活动保存，支持 .txt / .md，单份最多 2 MiB。" busy>
+  return <WorkspaceResourceLibrary title="个人笔记" busy>
     <WorkspaceResourceSkeleton label="正在读取个人笔记列表" rows={rows} />
   </WorkspaceResourceLibrary>
 }
@@ -224,10 +224,12 @@ export const workspacePageEntries: CatalogEntry[] = [
   { id: 'workspace-chat-input', name: 'WorkspaceChatInput', description: '受控输入与停止按钮。', importPath: workspacePageViews, source, exampleSource, props: ['draft, busy, onDraft, onSend, onStop'], dependencies: ['发送和停止由宿主处理'], states: [{ id: 'ready', name: '输入', component: InputReady }, { id: 'busy', name: '生成中', component: InputBusy }] },
   { id: 'workspace-chat-pane-view', name: 'WorkspaceChatPaneView', description: '任务引导对话的消息、队列和输入。', importPath: workspacePageViews, source, exampleSource, props: ['messages, live, busy, queued, queueText, taskName', 'draft, onDraft, onSend, onStop, onResume, onRetry', '生成卡与概念卡回调及消息展示配置'], dependencies: ['示例消息保存在内存；生成卡需要显式注入宿主'], states: [{ id: 'conversation', name: '示例对话', component: PaneDemo, height: 620 }, { id: 'streaming', name: '生成中', component: PaneStreaming, height: 620 }, { id: 'queued', name: '消息排队', component: PaneQueued, height: 620 }] },
   { id: 'workspace-toast', name: 'WorkspaceToast', description: '复用正式基础提示。', importPath: workspacePageViews, source: toastSource, exampleSource, props: ['children, role?: status | alert'], dependencies: ['宿主控制显示时机'], states: [{ id: 'status', name: '普通提示', component: ToastInfo }, { id: 'error', name: '错误提示', component: ToastError }] },
-  { id: 'workspace-resource-library', name: 'WorkspaceResourceLibrary', description: '资料页共用标题、操作栏与内容栏。', importPath: workspacePageViews, source: resourceSource, exampleSource, props: ['title, description, actions?, busy?, children'], dependencies: ['列表状态由宿主提供'], states: [{ id: 'list', name: '有资料', component: ResourceLibraryDemo }, { id: 'empty', name: '空列表', component: ResourceLibraryEmpty }] },
+  { id: 'workspace-resource-library', name: 'WorkspaceResourceLibrary', description: '资料页共用标题、添加入口与内容栏。', importPath: workspacePageViews, source: resourceSource, exampleSource, props: ['title, actions?, busy?, surface?, children'], dependencies: ['列表状态由宿主提供'], states: [{ id: 'list', name: '有资料', component: ResourceLibraryDemo }, { id: 'empty', name: '空列表', component: ResourceLibraryEmpty }] },
   { id: 'workspace-resource-list', name: 'WorkspaceResourceList', description: '共用文件行间距和列表语义。', importPath: workspacePageViews, source: resourceSource, exampleSource, props: ['label?, children'], dependencies: ['文件行由宿主传入'], states: [{ id: 'list', name: '资料列表', component: ResourceLibraryDemo }] },
   { id: 'workspace-resource-row', name: 'WorkspaceResourceRow', description: '统一文件名、详情和可选行内操作。', importPath: workspacePageViews, source: resourceSource, exampleSource, props: ['name, detail?, actions?, current?, disabled?, onOpen?'], dependencies: ['打开与管理操作由宿主提供'], states: [{ id: 'rows', name: '打开与行内操作', component: ResourceLibraryDemo }] },
   { id: 'workspace-resource-menu', name: 'WorkspaceResourceMenu', description: '文件行的更多操作菜单。', importPath: workspacePageViews, source: resourceSource, exampleSource, props: ['name, disabled?, items'], dependencies: ['菜单命令由宿主提供'], states: [{ id: 'actions', name: '更多操作', component: ResourceLibraryDemo }] },
+  { id: 'workspace-resource-add', name: 'WorkspaceResourceAdd', description: '资料列表首行的添加入口：虚线加号，与行共用左缘。', importPath: workspacePageViews, source: resourceSource, exampleSource, props: ['label, onClick, disabled?, expanded?'], dependencies: ['添加动作与禁用条件由宿主提供'], states: [{ id: 'list', name: '列表首行', component: ResourceLibraryDemo }] },
+  { id: 'workspace-resource-add-empty', name: 'WorkspaceResourceAddEmpty', description: '空资料的添加入口：同一枚加号裸放在正文起点。', importPath: workspacePageViews, source: resourceSource, exampleSource, props: ['label, onClick, disabled?'], dependencies: ['空资料不另写说明，标题承担上下文'], states: [{ id: 'empty', name: '空资料', component: ResourceLibraryEmpty }] },
   { id: 'workspace-resource-empty', name: 'WorkspaceResourceEmpty', description: '空资料态：与文件行同高的一行说明，不让整块空白把页面压空。', importPath: workspacePageViews, source: resourceSource, exampleSource, props: ['icon?, title, description?'], dependencies: ['图标取自 @xunjie/ui/icons', '空态原因与后续动作由宿主决定'], states: [{ id: 'none', name: '还没有资料', component: ResourceEmptyNone }, { id: 'search', name: '搜索无匹配', component: ResourceEmptySearch }] },
   { id: 'workspace-resource-skeleton', name: 'WorkspaceResourceSkeleton', description: '读取中的占位行：形状与真实行一致，换成列表时不跳版。', importPath: workspacePageViews, source: resourceSource, exampleSource, props: ['label, rows?'], dependencies: ['读取状态与无障碍标签由宿主提供'], states: [{ id: 'two', name: '两行占位', component: ResourceSkeletonTwo }, { id: 'three', name: '三行占位', component: ResourceSkeletonThree }] },
 ]

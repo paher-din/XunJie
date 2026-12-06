@@ -514,7 +514,7 @@ export function WorkspaceDockedChat({ onUndock, children }: WorkspaceDockedChatP
 export interface WorkspaceFloatingChatProps { onDock: () => void; onClose: () => void; children: ReactNode }
 export function WorkspaceFloatingChat({ onDock, onClose, children }: WorkspaceFloatingChatProps) {
   return <div className="ws-chatpop"><div className="ws-chatpop-head">
-    <IconText name="assistant-mark">学习助手 · 绑定当前任务</IconText>
+    <IconText name="sprout">学习助手 · 绑定当前任务</IconText>
     <span><button onClick={onDock}><IconText name="pin" position="end">固定到右侧</IconText></button>
       <button onClick={onClose}><IconText name="close" position="end">收起</IconText></button></span>
   </div>{children}</div>

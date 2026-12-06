@@ -135,8 +135,7 @@ export function createPersonalMaterials(storage: OwnedStorage, host: WorkspaceMa
     const input = personalMaterialSaveSchema.parse(value);
     const { scope } = await access.open(identity, scopeInput);
     const bytes = Buffer.from(input.dataBase64, 'base64');
-    const limit = isPowerPointMediaType(input.mediaType) ? PERSONAL_MATERIAL_LIMITS.presentationBytes : PERSONAL_MATERIAL_LIMITS.inputBytes;
-    if (!bytes.length || bytes.length > limit || bytes.toString('base64') !== input.dataBase64) return fail('invalid');
+    if (!bytes.length || (isPowerPointMediaType(input.mediaType) && bytes.length > PERSONAL_MATERIAL_LIMITS.presentationBytes) || bytes.toString('base64') !== input.dataBase64) return fail('invalid');
     const text = validateOriginal(bytes, input.mediaType, scope.kind === 'session'), sha256 = hash(bytes);
     const fingerprint = digest({ ...materialScopeKey(scope), ...input, dataBase64: sha256, text: hash(text) });
     const prior = await storage.receipt('personal-material-save:' + input.requestId, fingerprint);
@@ -174,8 +173,7 @@ export function createPersonalMaterials(storage: OwnedStorage, host: WorkspaceMa
     let bytes: Buffer | null = null, text: string | null = null, sha256 = latest.sha256;
     if (input.dataBase64 !== undefined) {
       bytes = Buffer.from(input.dataBase64, 'base64');
-      const limit = isPowerPointMediaType(mediaType) ? PERSONAL_MATERIAL_LIMITS.presentationBytes : PERSONAL_MATERIAL_LIMITS.inputBytes;
-      if (!bytes.length || bytes.length > limit || bytes.toString('base64') !== input.dataBase64)
+      if (!bytes.length || (isPowerPointMediaType(mediaType) && bytes.length > PERSONAL_MATERIAL_LIMITS.presentationBytes) || bytes.toString('base64') !== input.dataBase64)
         return fail('invalid');
       text = validateOriginal(bytes, mediaType, scope.kind === 'session'); sha256 = hash(bytes);
     }

@@ -14,7 +14,7 @@ export type PdfPage = {
   detail?: string;
 };
 export const ENGINE = 'pdfjs-dist@6.5.438/@napi-rs/canvas@1.1.0';
-export const LIMITS = Object.freeze({ bytes: 20 * 1024 * 1024, pages: 200, milliseconds: 30_000,
+export const LIMITS = Object.freeze({ pages: 200, milliseconds: 30_000,
   pixels: 2048 * 2048, sourceImagePixels: 16 * 1024 * 1024,
   png: 256 * 1024, text: 128 * 1024, response: 2 * 1024 * 1024 });
 export function emptyPage(page: number, region: Region | null, state: PdfPage['state'], detail: string): PdfPage {

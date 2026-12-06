@@ -97,7 +97,7 @@ export function AgentMessage({
   const revealing = streaming || shown !== message.text
   return (
     <div className="chat-message agent" data-at={message.at}>
-      {sourceLabel && <div className="agentmark"><IconText name="assistant-mark">{sourceLabel}</IconText></div>}
+      {sourceLabel && <div className="agentmark"><IconText name="sprout">{sourceLabel}</IconText></div>}
       {phase === 'waiting' || phase === 'thinking' ? (
         /* 回合头：等待与正在思考共用同一行、同一只 IP 小图。
            小图挂在相位切换之外——重挂会让它的骨骼动画从第 0 帧重来，每回合开头都会跳一下 */

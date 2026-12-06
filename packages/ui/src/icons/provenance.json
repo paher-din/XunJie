@@ -11,7 +11,6 @@
     "arrow-left-linear.svg": "7599ef34b463092b5c63c5f80c1e17614cd3b80bcb2bcf6fc37e18b0ff3ab21a",
     "arrow-right-linear.svg": "dda9ff8132138e91fa76680d0b63b4ca6c1d659483ff765c03f32740ee8e60d0",
     "arrow-up-linear.svg": "30d614f3321f009d831e41b10786c89a747d7a2c07657d77ee7e0a2800776f87",
-    "assistant-mark-linear.svg": "1fb773bf0b5ee20c79aa86aea41842906ea0c18a69a92c68d6643d0d6d724708",
     "badge-info-linear.svg": "2aa2ba5fa28d95e009d1ffaa67527feedbd3a5350d31170521b3ca2e38aaf4e8",
     "book-2-linear.svg": "1d0efedffb194a320227fd57a70f0732b3286da6628396701a57f37ce3a4bb68",
     "brain-linear.svg": "23630acf5bc7be570cc5de214c275d83287af164c2ae6dc5642ca6899c9e54ce",
@@ -95,7 +94,8 @@
     "sort-from-bottom-to-top-linear.svg": "5ad8ec1ae391e36620af3b10ef978caea4bc5ca92ce35bc3e7fc655cd33a83ee",
     "sort-vertical-linear.svg": "0cee7fd48ca5185c3fee3b177f47c9d30821d7f8bc6b37eb4f8fce3b713b5c71",
     "star-linear.svg": "a5b917bb5ac3ad9cdfab9326d20b288298b9461072dc7cda73a55826db255019",
-    "sprout-linear.svg": "70f0f31dad980f3c4c0d3fef87ff9a27cb4bf752bbfde820016148ce7ac8329f",
+    "sprout-bold.svg": "131b487ae1f2cbb2536c7cb8a3ac94e4a881ed75608e88f0f8f579d25ad94a93",
+    "sprout-linear.svg": "c60db73ae2fe7508108453461a46dcf5dbf0db068359a4bd6e8714c32a90c9c9",
     "stop-linear.svg": "4a0f3a9bb8370c5f3d114a1ad7a997c337982ba0ca48ebc72f1a34593dd270ce",
     "structure-bold-duotone.svg": "d1fdc2146781bc4bdbfb9cd97dc38f05a924f078da80b678c304205d5e5a86e8",
     "structure-linear.svg": "d605f27ba97fa8340c1a4aaf478523d6ad6dbc81643809e02bf4f012ce058b0a",
@@ -150,7 +150,7 @@
     "workbench-linear.svg": "2639ede0b6322c572a59984effb7b11a69d68bb1f541f5fcb7d516beafc18fbb"
   },
   "frozenOn": "2026-10-10",
-  "source": "Approved color-polish-v2 review; Solar and OpenMoji SVG bodies from local Iconify snapshot; original custom SVGs from review; profile semantic additions: four unmodified Solar Linear bodies from iconify/icon-sets and one original analogy SVG; 2026-10-11 sun-linear.svg 项目自绘（本地快照无太阳图形，按 Solar Linear 同风格补绘）、model-linear.svg 项目自绘（模型语义）; 2026-11-10 provider-custom-linear.svg 项目自绘（自定义供应商接入）; brand-github-native.svg 来自 GitHub Octicons 原始图形（见 ATTRIBUTION.md）; 2026-11-27 course-agent-linear.svg 与 task-design-linear.svg 取自 Kubai line（whiteboard / layout-template，MIT；路径未改，仅补动画 class）；2026-11-27 student-review-linear.svg 取自 Kubai line user-pen（MIT；路径未改，仅补动画 class）; 2026-11-27 clock/layers/target/submission-paperclip 取自 Kubai line（clock / layers / target / paperclip，MIT；路径未改，clock 保留时针分针图层）; 2026-11-27 send-linear.svg 取自 Kubai line send（MIT；路径未改，保留 data-l 图层用于发送动画）; 2026-12-04 badge-info-linear.svg、sprout-linear.svg 与 guide-compass-linear.svg 取自 Kubai line（badge-info / sprout / compass，MIT；路径未改，badge-info 将描边与填充改为 currentColor，sprout 将描边改为 currentColor，guide-compass 补动画 class）; 2026-12-04 inbox-release/updated/feedback/submitted/tray 取自 Kubai duotone（clipboard-plus / rotate-cw / notebook-pen / clipboard-check / inbox，MIT；保留 16px 双调两层结构，仅将原双色映射为 currentColor + 32% 副色，并补 data-l 图层供收件箱悬停微动效）",
+  "source": "Approved color-polish-v2 review; Solar and OpenMoji SVG bodies from local Iconify snapshot; original custom SVGs from review; profile semantic additions: four unmodified Solar Linear bodies from iconify/icon-sets and one original analogy SVG; 2026-10-11 sun-linear.svg 项目自绘（本地快照无太阳图形，按 Solar Linear 同风格补绘）、model-linear.svg 项目自绘（模型语义）; 2026-11-10 provider-custom-linear.svg 项目自绘（自定义供应商接入）; brand-github-native.svg 来自 GitHub Octicons 原始图形（见 ATTRIBUTION.md）; 2026-11-27 course-agent-linear.svg 与 task-design-linear.svg 取自 Kubai line（whiteboard / layout-template，MIT；路径未改，仅补动画 class）；2026-11-27 student-review-linear.svg 取自 Kubai line user-pen（MIT；路径未改，仅补动画 class）; 2026-11-27 clock/layers/target/submission-paperclip 取自 Kubai line（clock / layers / target / paperclip，MIT；路径未改，clock 保留时针分针图层）; 2026-11-27 send-linear.svg 取自 Kubai line send（MIT；路径未改，保留 data-l 图层用于发送动画）; 2026-12-04 badge-info-linear.svg、sprout-linear.svg 与 guide-compass-linear.svg 取自 Kubai line（badge-info / sprout / compass，MIT；路径未改，badge-info 将描边与填充改为 currentColor，sprout 将描边改为 currentColor，guide-compass 补动画 class）; 2026-12-04 inbox-release/updated/feedback/submitted/tray 取自 Kubai duotone（clipboard-plus / rotate-cw / notebook-pen / clipboard-check / inbox，MIT；保留 16px 双调两层结构，仅将原双色映射为 currentColor + 32% 副色，并补 data-l 图层供收件箱悬停微动效）; 2026-12-06 sprout-linear.svg 的 viewBox 收紧为 1.5 1.5 21 21（路径与描边未改，让小尺寸与 Solar 图标视觉等大），sprout-bold.svg 为项目补绘的实心变体（叶片闭合轮廓填实、茎改为 2.6px 圆头条），同日 assistant-mark-linear.svg 删除，Agent 身份标识统一为 sprout",
   "workbench-bold.svg": "1d8892df983821ea5b7608a2d574134a2c8c3fff152410d0f76f9dfe59b551b1",
   "workbench-linear.svg": "2639ede0b6322c572a59984effb7b11a69d68bb1f541f5fcb7d516beafc18fbb"
 }

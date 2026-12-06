@@ -6,7 +6,7 @@
 // Without it the script is a gate: it fails on claims a machine can falsify,
 // which is how prose that restates the tree stops being prose.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -81,7 +81,7 @@ function packageScripts(root) {
   for (const workspace of ['apps', 'packages', 'tools']) {
     const dir = resolve(root, workspace);
     if (!existsSync(dir)) continue;
-    for (const name of execFileSync('ls', [dir], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean)) {
+    for (const name of readdirSync(dir)) {
       if (existsSync(resolve(dir, name, 'package.json'))) manifests.push(`${workspace}/${name}/package.json`);
     }
   }

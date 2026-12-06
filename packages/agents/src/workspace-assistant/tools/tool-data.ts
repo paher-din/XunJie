@@ -2,7 +2,7 @@ import type { ActionInput } from '@xunjie/contracts/action-intents';
 import type { createLearningData } from '@xunjie/learning-space/learning-data';
 
 export function draftMaterialSelection(draft: ActionInput['draft']) {
-  return { pdfReferences: draft.references.filter(ref => ref.source.kind === 'pdf'),
+  return { pdfReferences: [],
     personalReferences: draft.references.filter(ref => ref.source.kind === 'personal-material'),
     ...(draft.skills ? { skillReferences: draft.skills } : {}) };
 }

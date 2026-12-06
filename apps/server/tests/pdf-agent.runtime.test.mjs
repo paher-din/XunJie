@@ -25,11 +25,12 @@ for (const protocol of ['chat-completions', 'responses', 'messages']) test(`${pr
     const png = Buffer.from(protocol === 'messages' ? images[0].source.data
       : (protocol === 'responses' ? images[0].image_url : images[0].image_url.url).split(',')[1], 'base64');
     assert.equal(createHash('sha256').update(png).digest('hex'), f.reading.pages[0].image.sha256);
-    assert.equal(conversation.tools[0].result.reference.source.readingId, f.reading.readingId);
-    const action = await f.api(`intents/${f.activity.activityId}/${f.input.requestId}`);
-    assert.deepEqual(action.input.draft.references, [f.reference]);
+    assert.equal(conversation.tools[0].name, 'read_reference');
+    assert.equal(conversation.tools[0].outcome, 'completed');
+    const action = conversation.inputs.find(item => item.action?.requestId === f.input.requestId)?.action;
+    assert.deepEqual(action.draft.references, [f.reference]);
     await f.restart();
-    assert.deepEqual((await f.api(`agent/${f.activity.activityId}/conversation`)).tools, conversation.tools);
+    assert.deepEqual((await f.snapshot(runId)).tools, conversation.tools);
     assert.deepEqual(await f.api(`pdf/${f.activity.activityId}/reads/${f.reading.readingId}`), f.reading);
     assert.equal(f.payloads.length, 2, 'pure reads after restart do not generate or reconvert');
   } finally { await f.close(); }
@@ -42,14 +43,16 @@ test('Agent reads adjacent fixed PDF pages through the same Command identity', {
   referenceId = f.reference.referenceId;
   try {
     const conversation = await f.completed(await f.send());
-    const result = conversation.tools[0].result;
-    assert.deepEqual(result.visualPages, [1, 2]);
-    assert.deepEqual(result.reading.requestedPages, [1, 2]);
-    assert.equal(result.source.documentSha256, f.document.sha256);
-    const retained = await f.api(`pdf/${f.activity.activityId}/reads/${result.source.readingId}`);
-    assert.equal(retained.readingId, conversation.tools[0].commandId);
+    const readingId = conversation.tools[0].commandId;
+    assert.equal(conversation.tools[0].name, 'read_pdf');
+    assert.equal(conversation.tools[0].outcome, 'completed');
+    const retained = await f.api(`pdf/${f.activity.activityId}/reads/${readingId}`);
+    assert.deepEqual(retained.requestedPages, [1, 2]);
+    assert.equal(retained.documentId, f.document.documentId);
+    assert.deepEqual(retained.pages.map(page => page.page), [1, 2]);
+    assert.equal(retained.pages[1].image.sha256, f.reading.pages[0].image.sha256);
     await f.restart();
-    assert.deepEqual(await f.api(`pdf/${f.activity.activityId}/reads/${result.source.readingId}`), retained);
+    assert.deepEqual(await f.api(`pdf/${f.activity.activityId}/reads/${readingId}`), retained);
     assert.equal(f.payloads.length, 2);
   } finally { await f.close(); }
 });
@@ -61,17 +64,16 @@ test('Agent finds text only within explicitly selected fixed PDF pages', { timeo
   referenceId = f.reference.referenceId;
   try {
     const conversation = await f.completed(await f.send());
-    const result = conversation.tools[0].result;
-    assert.deepEqual(result.searchedPages, [1, 2]);
-    assert.equal(result.matches.length, 1);
-    assert.equal(result.matches[0].page, 2);
-    assert.equal(result.textOrigin, 'native');
-    assert.equal(result.ocr, 'not-performed');
-    assert.equal(result.imagesSent, false);
-    const retained = await f.api(`pdf/${f.activity.activityId}/reads/${result.source.readingId}`);
-    const match = result.matches[0];
-    assert.equal(retained.pages[1].text.slice(match.start, match.end), '37 volts');
+    const readingId = conversation.tools[0].commandId;
+    assert.equal(conversation.tools[0].name, 'find_pdf');
+    assert.equal(conversation.tools[0].outcome, 'completed');
+    const retained = await f.api(`pdf/${f.activity.activityId}/reads/${readingId}`);
+    assert.deepEqual(retained.requestedPages, [1, 2]);
+    const page = retained.pages.find(page => page.page === 2);
+    assert.equal(page.textOrigin, 'native');
+    assert.equal(page.ocr, 'not-performed');
+    assert.ok(page.text.includes('37 volts'));
     await f.restart();
-    assert.deepEqual(await f.api(`pdf/${f.activity.activityId}/reads/${result.source.readingId}`), retained);
+    assert.deepEqual(await f.api(`pdf/${f.activity.activityId}/reads/${readingId}`), retained);
   } finally { await f.close(); }
 });

@@ -90,8 +90,8 @@ export function ConversationRow({ conversationId, title, active, pinned, mode = 
   if (mode === 'confirming') return <div ref={confirmation} className="agent-conv-confirm" data-conversation-id={conversationId} role="group" aria-label={`删除「${title}」`}
     onKeyDown={event => { if (event.key === 'Escape' && !disabled) { event.stopPropagation(); onCancelDelete() } }}>
     <span>删除这条对话？</span>
-    <button className="danger" disabled={disabled} onClick={onConfirmDelete}>删除</button>
     <button disabled={disabled} onClick={onCancelDelete}>取消</button>
+    <button className="danger" disabled={disabled} onClick={onConfirmDelete}>删除</button>
   </div>
   if (mode === 'renaming') return <div className="agent-conv-row renaming" data-conversation-id={conversationId}>
     <input className="agent-conv-rename" defaultValue={title} aria-label="重命名对话" autoFocus disabled={disabled} maxLength={200}
@@ -261,7 +261,7 @@ export function ConversationPane(props: ConversationPaneProps) {
         </> : props.searching ? <div className="agent-side-empty">
           没有匹配「{props.query.trim()}」的对话
           <button className="agent-side-clear" onClick={props.onClearSearch}>清除搜索</button>
-        </div> : <div className="agent-side-empty">开始提问后，对话会留在这里</div>}
+        </div> : <div className="agent-side-empty">暂无对话</div>}
         {!props.searching && props.remaining && <ConversationSentinel onShow={props.onLoadMore} signal={props.foldSignal} />}
       </ConversationPaneSwap>
     </>}

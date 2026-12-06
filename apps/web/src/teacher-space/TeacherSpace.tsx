@@ -649,8 +649,6 @@ export function Overview({ courses, cohort, onCourse, onWorkbench }: {
           </section>)}
         </div>}
     </section>
-
-    <p className="t-data-note">学生人数按任课名册统计，提交时间以学校接收作品的回执为准。</p>
   </div>
 }
 
@@ -892,8 +890,12 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
     }).catch(() => {})
     return () => { live = false }
   }, [agentSubject, course, libraryRevision])
-  const [designVisited, setDesignVisited] = useState(initialTab === 'design')
-  useEffect(() => { if (tab === 'design') setDesignVisited(true) }, [tab])
+  // 页签第一次打开后就保活：切走只 hidden，不卸载。审阅里写了一半的反馈、资料库的搜索与阅读位置、
+  // Agent 的会话位置都留在原位，切回来不重挂、不重读、不重播骨架。
+  const [visitedTabs, setVisitedTabs] = useState<Set<TeacherTab>>(() => new Set([initialTab]))
+  useEffect(() => {
+    setVisitedTabs(current => current.has(tab) ? current : new Set(current).add(tab))
+  }, [tab])
   // 课程一打开就预热「任务设计」列表与「资料库」：切页签时命中缓存直接出内容，失败静默留给页签自己报错。
   useEffect(() => {
     if (!agentSubject) return
@@ -988,10 +990,10 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
       </div>
       <button type="button" className="t-task-focus-clear" onClick={() => setTaskScope(null)}>查看全部任务</button>
     </div>}
-    {tab === 'agent' && <div id="t-panel-agent" ref={setWideAgentSlot} role="tabpanel" aria-labelledby="t-tab-agent" className="t-agent-panel">
+    {(tab === 'agent' || visitedTabs.has('agent')) && <div hidden={tab !== 'agent'} id="t-panel-agent" ref={setWideAgentSlot} role="tabpanel" aria-labelledby="t-tab-agent" className="t-agent-panel">
       {!agentSubject && <p role="alert" className="t-loading">无法确认当前学校账号，请重新登录学校。</p>}
     </div>}
-    {agentSubject && (activeAgentSlot || agentTask) && createPortal(
+    {agentSubject && (tab === 'agent' || visitedTabs.has('agent') || activeAgentSlot || agentTask) && createPortal(
       <TeacherCourseAgent key={agentTask?.key ?? 'course'} subject={agentSubject} courseId={course.courseId} selection={selection}
         taskKey={agentTask?.key} target={agentTask?.target} tasks={taskReferences} viewActive={!!activeAgentSlot}
         wide={tab === 'agent'} historyFilter={historyFilter} onHistoryFilterChange={setHistoryFilter} onOpenHistoryTask={(target, session) => {
@@ -1041,7 +1043,7 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
             target: { kind: 'draft', draftId: link.draftId, revision: link.revision }, before: saved.fields, fields: before.fields }))
         }}
         onSeedApplied={() => setAgentSeed(null)} scrollMemory={agentScroll} />, agentHost)}
-    {tab === 'review' && <div id="t-panel-review" role="tabpanel" aria-labelledby="t-tab-review">
+    {(tab === 'review' || visitedTabs.has('review')) && <div hidden={tab !== 'review'} id="t-panel-review" role="tabpanel" aria-labelledby="t-tab-review">
       {!reviewClient || reviewState === 'error' ? <EmptyState tone="danger" role="alert" icon={<Icon name="danger-triangle" size={24} />}
         title="提交列表没有读出来"
         description="学校这次没有返回提交；重试会重新请求一次。"
@@ -1055,7 +1057,7 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
         onOpenDesign={() => setTab('design')} onClearScope={() => setTaskScope(null)} />
         : showReviewLoading ? <div className="t-loading" role="status">正在读取课程提交</div> : null}
     </div>}
-    {(tab === 'design' || designVisited) && <div hidden={tab !== 'design'} id="t-panel-design" role="tabpanel" aria-labelledby="t-tab-design">
+    {(tab === 'design' || visitedTabs.has('design')) && <div hidden={tab !== 'design'} id="t-panel-design" role="tabpanel" aria-labelledby="t-tab-design">
       {agentSubject ? <TaskDesignPane key={designAgentOpen.sequence} course={course} subject={agentSubject} readOnly={readOnly}
         openId={designOpenId} agentPreview={designAgentOpen.preview} agentPrefill={designPrefill} refreshRevision={designReadRevision} onOpen={id => {
           setDesignOpenId(id)
@@ -1081,10 +1083,10 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
         }} />
         : <p role="alert" className="t-loading">无法确认当前学校账号，请重新登录学校。</p>}
     </div>}
-    {tab === 'library' && <div id="t-panel-library" role="tabpanel" aria-labelledby="t-tab-library">
+    {tab === 'library' || visitedTabs.has('library') ? <div hidden={tab !== 'library'} id="t-panel-library" role="tabpanel" aria-labelledby="t-tab-library">
       {agentSubject ? <LibraryPane key={JSON.stringify([agentSubject, course.courseId])} course={course} subject={agentSubject} revision={libraryRevision} readOnly={!!readOnly} />
         : <p role="alert" className="t-loading">无法确认当前学校账号，请重新登录学校。</p>}
-    </div>}
+    </div> : null}
   </div>
 }
 
@@ -1581,7 +1583,7 @@ export function ReviewPane({ course, submissions, client, taskId, initialView, o
             </span>
             <span className="t-fact-note">共 {versionTotal} 次{reviewEntry?.late ? ' · 逾期提交' : ''}</span>
           </div>
-          {progress && progress.total > 0 && <div className="t-fact">
+          {progress && progress.total > 0 && <div className="t-fact t-fact--progress">
             <span className="t-fact-label">目标进度</span>
             <span className="t-fact-icon t-fact-icon--progress" aria-hidden="true"><Icon name="target" size={18} /></span>
             <span className="t-fact-value">{progress.done}<span className="t-fact-sub"> / {progress.total}</span></span>

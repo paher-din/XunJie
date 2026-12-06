@@ -41,8 +41,8 @@ export async function protectSessionUpload(client: AgentSessionsClient, sessionI
   const pdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
   const powerPoint = /\.pptx$/i.test(file.name) ? powerPointMediaTypes.pptx : /\.ppt$/i.test(file.name) ? powerPointMediaTypes.ppt : undefined
   if (!pdf && !powerPoint && !/\.(txt|md|markdown|c|h|cc|cpp|hpp|mjs|cjs|js|jsx|ts|tsx|py|java|go|rs|sh|bash|sql|xml|yaml|yml|toml|html|css|csv|tsv|json)$/i.test(file.name) && !['text/plain', 'text/markdown'].includes(file.type)) throw new Error('请选择 PDF、PowerPoint 或 UTF-8 文本、代码文件。')
-  const limit = pdf ? 20 : powerPoint ? 10 : 2
-  if (!file.size || file.size > limit * 1024 * 1024) throw new Error(`文件需要在 ${limit} MiB 以内。`)
+  if (!file.size) throw new Error('所选文件为空，请重新选择。')
+  if (powerPoint && file.size > 10 * 1024 * 1024) throw new Error('PowerPoint 文件需要在 10 MiB 以内。')
   const bytes = new Uint8Array(await file.arrayBuffer()), chunks: string[] = []
   for (let offset = 0; offset < bytes.length; offset += 32768) chunks.push(String.fromCharCode(...bytes.subarray(offset, offset + 32768)))
   if (!pdf && !powerPoint) {

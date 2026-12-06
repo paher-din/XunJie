@@ -3,8 +3,8 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { desktopConfiguration, validateDesktopProduct } from './package-desktop.mjs';
-import { modelCatalogPath, sha256 } from './package-product.mjs';
+import { desktopConfiguration, installPayloadScript, validateDesktopProduct } from './package-desktop.mjs';
+import { modelCatalogPath, modelMediaFiles, sha256 } from './package-product.mjs';
 
 test('desktop payload validation catches browser entry, missing hashes and changed application bytes', async t => {
   const product = await mkdtemp(join(tmpdir(), 'xunjie-desktop-payload-'));
@@ -37,11 +37,28 @@ test('desktop payload validation catches browser entry, missing hashes and chang
   await saveCatalog(profiles.slice(1));
   await assert.rejects(validateDesktopProduct(product, 'win32-x64'), /GGUF and CUDA/);
   const { url, ...cpu } = profiles[0];
-  await saveCatalog([{ ...cpu, bytes: 2, parts: [
-    { kind: 'runtime', sha256: '3'.repeat(64), bytes: 1 },
+  const hostedCpu = { ...cpu, bytes: 2, parts: [
+    { kind: 'runtime', url: 'https://models.example/gguf-runtime.zip', sha256: '3'.repeat(64), bytes: 1 },
     { kind: 'weight', name: 'language-Q4_K_M.gguf', sha256: '4'.repeat(64), bytes: 1, url },
-  ] }, profiles[1]]);
-  await assert.rejects(validateDesktopProduct(product, 'win32-x64'), /unverified model runtime/);
+  ] };
+  // The runtime is hosted, so a desktop installer carries only the catalog and downloads it on demand.
+  await saveCatalog([hostedCpu, profiles[1]]);
+  await validateDesktopProduct(product, 'win32-x64');
+  assert.deepEqual(modelMediaFiles(hostedCpu, true), []);
+  assert.equal(modelMediaFiles(hostedCpu, false).length, 1);
+  // A catalog that still asks for offline runtime media cannot be published as the online desktop installer.
+  await saveCatalog([{ ...hostedCpu, parts: [{ kind: 'runtime', sha256: '3'.repeat(64), bytes: 1 }, hostedCpu.parts[1]] }, profiles[1]]);
+  await assert.rejects(validateDesktopProduct(product, 'win32-x64'), /hosted model runtime/);
+  await saveCatalog([hostedCpu, profiles[1]]);
+  // Even a stray archive in the payload is a packaging bug, not a fallback.
+  const runtimeZip = join(product, `resources/local-models/${'3'.repeat(64)}.zip`);
+  await writeFile(runtimeZip, 'runtime');
+  entryHashes[`resources/local-models/${'3'.repeat(64)}.zip`] = { sha256: await sha256(runtimeZip) };
+  await save();
+  await assert.rejects(validateDesktopProduct(product, 'win32-x64'), /must not bundle/);
+  await rm(runtimeZip);
+  delete entryHashes[`resources/local-models/${'3'.repeat(64)}.zip`];
+  await save();
   await saveCatalog(profiles);
   await validateDesktopProduct(product, 'win32-x64');
   await assert.rejects(validateDesktopProduct(product, 'darwin-arm64'), /selected platform/);
@@ -71,4 +88,14 @@ test('installer configuration keeps the runtime outside ASAR and preserves user 
   assert.equal(config.mac.minimumSystemVersion, '15.0');
   assert.deepEqual(config.mac.target, [{ target: 'dmg', arch: ['arm64'] }]);
   assert.deepEqual(config.win.target, [{ target: 'nsis', arch: ['x64'] }]);
+});
+
+test('the Windows installer renames its payload into the digest-named release store', () => {
+  const digest = 'a'.repeat(64);
+  const script = installPayloadScript(digest);
+  assert.match(script, new RegExp(`!define XJ_RELEASE_DIGEST "${digest}"`));
+  assert.match(script, /!macro customInstall/);
+  assert.match(script, /Rename "\$INSTDIR\\resources\\xunjie" "\$0\\\$\{XJ_RELEASE_DIGEST\}\.incoming"/);
+  assert.match(script, /StrCpy \$0 "\$LOCALAPPDATA\\XunJie\\environments\\desktop-resources\\default"/);
+  assert.doesNotMatch(script, /\\\$\{(?:If|FileExists|EndIf)\}/, 'LogicLib directives must not be escaped');
 });

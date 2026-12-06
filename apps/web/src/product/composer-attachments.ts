@@ -1,9 +1,12 @@
 import { useRef, useState } from 'react'
 import { z } from 'zod'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
-import type { QuestionReferenceInput } from '@xunjie/contracts/question-drafts'
+import { pdfRegionCopy, type QuestionReferenceInput } from '@xunjie/contracts/question-drafts'
+import { pdfDocumentSchema } from '@xunjie/contracts/pdf-materials'
 import { PERSONAL_MATERIAL_LIMITS, personalMaterialSchema, personalMaterialVersionContentSchema } from '@xunjie/contracts/personal-materials'
-import { PDF_LIMITS, pdfDocumentSchema, pdfReadingSchema, pdfReferenceCopy } from '@xunjie/contracts/pdf-materials'
+import { uploadAgentImage } from '../reliable-workspace/agent-images'
+import { renderPdfCropFromDocument } from './pdfCrop'
+import { openPdfText } from './pdfTextEngine'
 import { learningRequest } from './learningTransport'
 
 const limit = 8
@@ -48,9 +51,8 @@ export function useComposerAttachments(scope: string) {
       const cache = await caches.open(cacheName)
       for (const file of files) {
         const kind = /\.pdf$/i.test(file.name) || file.type === 'application/pdf' ? 'pdf' : /\.(md|markdown)$/i.test(file.name) ? 'markdown' : 'text'
-        const maxBytes = kind === 'pdf' ? PDF_LIMITS.inputBytes : PERSONAL_MATERIAL_LIMITS.inputBytes
-        if (!file.size || file.size > maxBytes || !file.name.trim() || file.name.trim().length > 240)
-          throw new Error(`「${file.name}」为空、文件名过长或超过 ${maxBytes / 1048576} MiB。`)
+        if (!file.size || !file.name.trim() || file.name.trim().length > 240)
+          throw new Error(`「${file.name}」为空或文件名过长。`)
         const bytes = await file.arrayBuffer()
         if (kind !== 'pdf') {
           let value: string
@@ -90,7 +92,7 @@ function base64(bytes: ArrayBuffer) {
 
 /** Replay the same upload and read identities after a lost reply. Only owner-verified sources enter the question. */
 export async function resolveComposerAttachments(activity: LearningActivity, spaceKey: string, namespace: string,
-  items: readonly ComposerAttachment[], active = () => true): Promise<QuestionReferenceInput[]> {
+  items: readonly ComposerAttachment[], active = () => true, imageSubject?: string): Promise<QuestionReferenceInput[]> {
   if (!items.length) return []
   const cache = await caches.open(cacheName)
   const result: QuestionReferenceInput[] = []
@@ -105,19 +107,26 @@ export async function resolveComposerAttachments(activity: LearningActivity, spa
     if (!bytes || await digest(bytes) !== item.sha256) throw new Error(`无法读取原附件「${item.name}」，请重新添加。`)
     const dataBase64 = base64(bytes)
     if (item.kind === 'pdf') {
-      const path = `pdf/${activityId}`
-      const document = pdfDocumentSchema.parse(await request(path, { requestId: item.id, documentId: item.id, name: item.name, dataBase64 }))
-      if (document.activityId !== activityId || document.documentId !== item.id || document.sha256 !== item.sha256 || document.state !== 'ready')
-        throw new Error(`PDF「${item.name}」未完成读取${document.detail ? `：${document.detail}` : '，请重试原请求。'}`)
-      const pages = [1], region = null
-      const reading = pdfReadingSchema.parse(await request(`${path}/read`, { requestId: item.readId, documentId: item.id, pages, region }))
-      if (reading.activityId !== activityId || reading.documentId !== item.id || reading.documentSha256 !== item.sha256 || reading.readingId !== item.readId)
-        throw new Error('PDF 阅读回执与原附件不匹配。')
-      const copy = pdfReferenceCopy(reading)
-      result.push({ referenceId: item.id, sourceName: item.name,
-        source: { kind: 'pdf', activityId, documentId: item.id, documentSha256: item.sha256, readingId: item.readId },
-        range: { kind: 'semantic', formatVersion: 1, typeId: 'pdf-pages', version: 1, start: 0, end: copy.length,
-          target: { pages, region, coordinates: reading.coordinates } }, copy })
+      if (!imageSubject) throw new Error('当前未接入图片存储，PDF 附件不能加入问题。')
+      const document = pdfDocumentSchema.parse(await request(`pdf/${activityId}`,
+        { requestId: item.id, documentId: item.id, name: item.name, dataBase64 }))
+      if (document.activityId !== activityId || document.documentId !== item.id || document.sha256 !== item.sha256
+        || document.removedAt) throw new Error(`PDF「${item.name}」没有保存到当前活动，问题与附件仍保留。`)
+      if (document.state !== 'ready') throw new Error(`PDF「${item.name}」无法读取：${document.detail ?? document.state}`)
+      const task = openPdfText(new Uint8Array(bytes))
+      try {
+        const pdf = await task.promise
+        if (pdf.numPages < 1) throw new Error(`PDF「${item.name}」没有可读取的页面。`)
+        const name = pdfRegionCopy(document.name, 1)
+        const rendered = await renderPdfCropFromDocument(pdf, 1, undefined, name)
+        if (!active()) throw new Error('附件仍保留在原对话。')
+        const image = await uploadAgentImage(imageSubject, { kind: 'workspace', activityId },
+          { name: rendered.name, dataBase64: rendered.dataBase64 },
+          body => request('models/images', body))
+        result.push({ referenceId: item.id, sourceName: name,
+          source: { kind: 'pdf-region', activityId, documentId: document.documentId, page: 1, image },
+          range: { kind: 'text', start: 0, end: name.length }, copy: name })
+      } finally { await task.destroy().catch(() => {}) }
       continue
     }
     const path = `materials/${activityId}`

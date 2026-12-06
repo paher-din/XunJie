@@ -1,9 +1,11 @@
-const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, session, shell } = require('electron')
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, net, session, shell } = require('electron')
 const { createExternalReader } = require('./external-reader.cjs')
 const { register: registerNativeFiles } = require('./native-files.cjs')
-const { existsSync, readFileSync, realpathSync } = require('node:fs')
+const { existsSync, readFileSync, readdirSync, realpathSync, statSync } = require('node:fs')
 const { basename, dirname, join } = require('node:path')
 const { homedir } = require('node:os')
+const { randomUUID } = require('node:crypto')
+const startupTrace = require('./trace.cjs')
 const { DesktopRuntime, runtimeOrigin: checkedOrigin, runtimeStatus, sha256 } = require('./runtime.cjs')
 const { dismissRootWindow } = require('./window-close.cjs')
 
@@ -18,6 +20,7 @@ let launch
 let closing = false
 let closeConfirmed = false
 let quitting = false
+let idleStopping = false
 let quitConfirmed = false
 let startupError = false
 let pageBusy = false
@@ -26,16 +29,69 @@ let idleTimer
 let idleSince = 0
 let idleChecking = false
 let windowDismissed = false
+// 全新安装的第一次打开先用 ASAR 里的轻量入口，学校地址不必等本机服务。
+let firstRunPending = false
+let firstRunDraft = ''
 
 // Closing the window on Windows keeps the local runtime warm for quick reopen;
 // an idle window releases the service after ten minutes.
 const idleStopMs = Number(process.env.XUNJIE_DESKTOP_IDLE_MS) || 10 * 60 * 1000
+
+// One attempt identity covers this window, the CLI launch and the daemon. The
+// switch is opt-in per environment or per launch; a disabled run writes nothing.
+const startupAttempt = randomUUID()
+if (startupTrace.enabled(environmentRoot())) {
+  startupTrace.configure({ root: environmentRoot(), attempt: startupAttempt })
+  startupTrace.trace('process-start')
+}
 
 function environmentRoot() {
   const base = process.platform === 'win32' ? process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')
     : isMac ? join(homedir(), 'Library', 'Application Support')
       : process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share')
   return process.env.XUNJIE_DESKTOP_ROOT || join(base, 'XunJie', 'environments', 'default')
+}
+
+function desktopResourceStore() {
+  const root = environmentRoot()
+  return join(dirname(root), 'desktop-resources', basename(root))
+}
+
+// The Windows installer renames its extracted payload into this store instead of
+// letting the first launch copy it again. The directory name carries the release
+// digest, so no separate receipt can get out of step with the bytes.
+function installerPayload() {
+  const store = desktopResourceStore()
+  let names
+  try { names = readdirSync(store) } catch { return undefined }
+  const newest = pattern => names.filter(name => pattern.test(name))
+    .map(name => ({ name, at: statSync(join(store, name)).mtimeMs }))
+    .sort((a, b) => b.at - a.at)
+  const pending = newest(/^[a-f0-9]{64}\.incoming$/)
+  if (pending.length) return { store, digest: pending[0].name.slice(0, 64) }
+  // After the first launch published the installer payload, the install
+  // directory carries no copy. The store is then the only source, and only
+  // when the packaged payload is really gone.
+  if (existsSync(packagedSource)) return undefined
+  const published = newest(/^[a-f0-9]{64}$/)
+  if (published.length) return { store, digest: published[0].name }
+}
+
+function firstRunPage() {
+  const page = join(__dirname, 'first-run', 'index.html')
+  return existsSync(page) ? page : undefined
+}
+
+// 只有确认是全新环境的安装版才走轻量入口；升级、老会话和部分初始化都交给正式入口。
+function freshEnvironment() {
+  if (!app.isPackaged) return false
+  const override = process.env.XUNJIE_DESKTOP_FIRST_RUN
+  if (override === '0') return false
+  if (override === '1') return true
+  const installed = existsSync(join(environmentRoot(), 'installation.json'))
+  // The Windows installer prepares an empty environment before the window ever
+  // opens; the school address is still missing, so the first-run page is due.
+  return !installed || existsSync(join(environmentRoot(), 'desktop-provisioned'))
 }
 
 function realpathSafe(path) {
@@ -134,6 +190,16 @@ function showRoot() {
   if (runtimeOrigin) loadProduct()
 }
 
+function reopen(source) {
+  // A tray click that lands while the idle timer is closing the runtime can
+  // still keep the window. It cannot be honoured once the app has quit.
+  if (quitting && !idleStopping) return
+  if (idleStopping) { idleStopping = false; quitting = false }
+  startupTrace.trace('reopen-request', 'ok', { detail: source })
+  showRoot()
+  startupTrace.trace('reopen-responsive', 'ok', { detail: source })
+}
+
 function showTray() {
   if (isMac || tray) return
   const image = nativeImage.createFromPath(brandAsset('favicon-32.png'))
@@ -141,9 +207,9 @@ function showTray() {
   tray = new Tray(image)
   tray.setToolTip('循阶')
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: '打开循阶', click: showRoot },
+    { label: '打开循阶', click: () => reopen('tray') },
   ]))
-  tray.on('click', showRoot)
+  tray.on('click', () => reopen('tray'))
 }
 
 async function pageHasUnsavedWork() {
@@ -183,11 +249,18 @@ function scheduleIdleStop() {
       if (Date.now() - idleSince < idleStopMs) return
       if (await pageHasUnsavedWork()) { idleSince = Date.now(); return }
       quitting = true
+      idleStopping = true
       try {
         await desktopRuntime?.stop()
+        // A reopen during the stop keeps the app; the runtime is started again
+        // from the ordinary path so the window never loads a dead endpoint.
+        if (!idleStopping) { quitting = false; start(); return }
+        idleStopping = false
         quitConfirmed = true
         app.quit()
       } catch {
+        idleStopping = false
+        quitting = false
         // A failed shutdown keeps the tray alive and retries after another idle period.
         quitting = false
         idleSince = Date.now()
@@ -227,6 +300,74 @@ function openSchoolAuthorization(event, address) {
   } })
 }
 
+function compareVersions(left, right) {
+  const parse = value => String(value).replace(/^v/i, '').split('-')[0].split('.').map(part => Number.parseInt(part, 10) || 0)
+  const a = parse(left)
+  const b = parse(right)
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    const delta = (a[index] ?? 0) - (b[index] ?? 0)
+    if (delta) return Math.sign(delta)
+  }
+  return 0
+}
+
+// The About page asks the main process instead of fetching GitHub itself, so the
+// check keeps the app's network stack (proxy, certificates) and needs no CORS.
+// `/releases/latest` redirects to the newest release tag; the redirect target
+// avoids the API's hourly rate limit, and net.request reports it directly
+// because net.fetch returns an empty final URL in the main process.
+function latestReleasePage() {
+  return new Promise((resolve, reject) => {
+    const request = net.request('https://github.com/paher-din/XunJie/releases/latest')
+    const timer = setTimeout(() => { request.abort(); reject(new Error('连接 GitHub 发布页超时。')) }, 15000)
+    const settle = (error, url) => {
+      clearTimeout(timer)
+      if (error) reject(error)
+      else resolve(url)
+    }
+    request.on('redirect', (_status, _method, redirectUrl) => {
+      request.abort()
+      let target
+      try { target = new URL(redirectUrl) } catch { settle(new Error('GitHub 发布页没有跳转到可用的版本页。')); return }
+      if (target.protocol !== 'https:' || target.origin !== 'https://github.com'
+        || !target.pathname.startsWith('/paher-din/XunJie/releases/')) {
+        settle(new Error('GitHub 发布页没有跳转到可用的版本页。'))
+        return
+      }
+      settle(null, target.href)
+    })
+    request.on('response', response => {
+      request.abort()
+      if (response.statusCode === 404) settle(null, 'https://github.com/paher-din/XunJie/releases')
+      else settle(new Error(`GitHub 发布页返回 ${response.statusCode}。`))
+    })
+    request.on('error', error => settle(error))
+    request.end()
+  })
+}
+
+async function checkForAppUpdate() {
+  const currentVersion = app.getVersion()
+  const pageUrl = await latestReleasePage()
+  const tag = /^\/paher-din\/XunJie\/releases\/tag\/([^/]+)$/.exec(new URL(pageUrl).pathname)
+  const latestVersion = tag ? decodeURIComponent(tag[1]).replace(/^v/i, '') : currentVersion
+  return {
+    status: compareVersions(latestVersion, currentVersion) > 0 ? 'available' : 'current',
+    currentVersion, latestVersion, pageUrl,
+  }
+}
+
+function registerAppInfo() {
+  ipcMain.handle('xunjie:app-info', event => {
+    if (!isProductFrame(event)) throw new Error('此窗口无法读取应用信息。')
+    return { version: app.getVersion() }
+  })
+  ipcMain.handle('xunjie:app-update-check', event => {
+    if (!isProductFrame(event)) throw new Error('此窗口无法检查更新。')
+    return checkForAppUpdate()
+  })
+}
+
 function loadProduct() {
   if (!rootWindow || rootWindow.isDestroyed() || !runtimeOrigin) return
   const window = rootWindow
@@ -255,7 +396,7 @@ function createRoot() {
   })
   rootWindow = window
   pageBusy = false
-  window.once('ready-to-show', () => window.show())
+  window.once('ready-to-show', () => { window.show(); startupTrace.trace('window-first-frame') })
   window.on('closed', () => { if (rootWindow === window) { rootWindow = undefined; pageBusy = false; closeConfirmed = false } })
   const probeCloseWork = () => hasActiveWork().then(async active => {
     if (window.isDestroyed() || quitting) return true
@@ -275,6 +416,9 @@ function createRoot() {
       scheduleIdleStop,
       gone: () => window.isDestroyed() || quitting,
     }).finally(() => { closing = false })
+  })
+  window.webContents.on('did-finish-load', () => {
+    if (isRuntimeEntry(window.webContents.getURL())) startupTrace.trace('product-first-frame')
   })
   window.webContents.on('will-prevent-unload', event => {
     if (quitConfirmed) event.preventDefault()
@@ -301,8 +445,20 @@ function createRoot() {
   window.webContents.on('will-redirect', (event, target) => {
     if (!isRuntimeEntry(target)) event.preventDefault()
   })
+  const firstRun = !runtimeOrigin && firstRunPending ? firstRunPage() : undefined
   if (runtimeOrigin) loadProduct()
+  else if (firstRun) void window.loadFile(firstRun).catch(() => { void window.loadURL(splashPage()).catch(() => {}) })
   else void window.loadURL(splashPage()).catch(() => {})
+}
+
+// 启动失败按三类归因：缺微软运行库、资源损坏、本机服务失败。重试入口保持原样。
+function startupFailure(error) {
+  const message = String(error?.message ?? error ?? '')
+  if (error?.installer) return { message: '缺少微软运行库', detail: message }
+  if (/hash|distribution\.json|resources\.json|ENOENT|资源|摘要/i.test(message)) {
+    return { message: '本机资源不完整', detail: `${message}\n\n重新安装循阶会补齐运行资源，原有学习数据保留。` }
+  }
+  return { message: '本机服务未能启动', detail: `${message}\n\n学习数据仍在本机；可以先重试。` }
 }
 
 async function showStartupError(error) {
@@ -310,8 +466,9 @@ async function showStartupError(error) {
   const canInstall = installer && typeof installer.path === 'string' && /\.exe$/i.test(installer.path)
     && typeof installer.sha256 === 'string' && existsSync(installer.path)
   startupError = true
+  const failure = startupFailure(error)
   const response = await dialog.showMessageBox({
-    type: 'error', title: '循阶', message: '循阶暂时无法打开', detail: error.message,
+    type: 'error', title: '循阶', message: failure.message, detail: failure.detail,
     buttons: [...(canInstall ? ['打开微软安装程序'] : []), '重试', '退出'],
     defaultId: 0, cancelId: canInstall ? 2 : 1,
   })
@@ -339,6 +496,12 @@ function start() {
   launch = (async () => {
     try {
       runtimeOrigin = await (desktopRuntime ? desktopRuntime.start() : developmentRuntime())
+      if (firstRunPending) {
+        firstRunPending = false
+        // The prepared environment has met its user; later launches are ordinary.
+        void require('node:fs/promises').rm(join(environmentRoot(), 'desktop-provisioned'), { force: true }).catch(() => {})
+        if (rootWindow && !rootWindow.isDestroyed()) rootWindow.webContents.send('xunjie:first-run-ready')
+      }
       // A window closed during startup stays closed; the product loads into it
       // silently so the next open is instant.
       if (!quitting) {
@@ -387,8 +550,8 @@ async function confirmQuit() {
 
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
-  app.on('second-instance', showRoot)
-  app.on('activate', showRoot)
+  app.on('second-instance', () => reopen('second-instance'))
+  app.on('activate', () => reopen('activate'))
   app.on('window-all-closed', () => { if (!isMac && !launch && !quitting && !startupError) app.quit() })
   app.on('before-quit', event => {
     if (quitConfirmed) return
@@ -402,10 +565,30 @@ else {
       desktopRuntime = new DesktopRuntime({
         source: packagedSource, root,
         versions: join(dirname(root), 'desktop-resources', basename(root)),
+        payload: installerPayload(),
       })
     }
+    firstRunPending = freshEnvironment()
     registerNativeFiles(isProductFrame)
     ipcMain.handle('xunjie:open-school-authorization', openSchoolAuthorization)
+    registerAppInfo()
+    const firstRunStages = new Set(['school-address-editable', 'connect-submittable'])
+    const markedStages = new Set()
+    ipcMain.on('xunjie:first-run-draft', (event, value) => {
+      if (!rootWindow || event.sender !== rootWindow.webContents) return
+      firstRunDraft = String(value ?? '').slice(0, 2048)
+    })
+    ipcMain.on('xunjie:take-first-run-draft', event => {
+      if (!rootWindow || event.sender !== rootWindow.webContents) { event.returnValue = ''; return }
+      event.returnValue = firstRunDraft
+      firstRunDraft = ''
+    })
+    ipcMain.on('xunjie:startup-stage', (event, stage) => {
+      if (!rootWindow || event.sender !== rootWindow.webContents) return
+      if (!firstRunStages.has(stage) || markedStages.has(stage)) return
+      markedStages.add(stage)
+      startupTrace.trace(stage, 'ok')
+    })
     const productSession = session.fromPartition(productPartition)
     productSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
     productSession.setPermissionCheckHandler(() => false)

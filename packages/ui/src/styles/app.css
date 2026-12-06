@@ -25,6 +25,11 @@ body {
   font: 15px/1.5 var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
+/* hidden 就是隐藏。组件常给自己的容器设 display:flex，同权重的后置规则会把
+   UA 的 [hidden] 盖回来，保活的页签就会全部摊在屏幕上。这一条兜住所有页面。 */
+[hidden] {
+  display: none !important;
+}
 button,
 input {
   font: inherit;
@@ -39,9 +44,17 @@ button:hover {
   filter: brightness(0.96);
 }
 /* 已是当前项的分段按钮（滑轨上的白色滑块、已选分段）不跟着压暗：brightness 会把白面
-   和它的投影一起弄脏，悬停时读起来像"选中项变灰"。悬停反馈只留给未选中项（文字转深）。 */
+   和它的投影一起弄脏，悬停时读起来像"选中项变灰"。悬停反馈只留给未选中项（文字转深）。
+   选中标记不止 aria-pressed：页签用 .active、会话用 .is-on、导航用 aria-current，
+   这里一次收全，任何「已选中」的按钮悬停都不再叠全局压暗。 */
 button[aria-pressed='true']:hover,
-button[aria-checked='true']:hover {
+button[aria-checked='true']:hover,
+button[aria-selected='true']:hover,
+button[aria-current]:hover,
+button.active:hover,
+button.is-active:hover,
+button.is-selected:hover,
+button.is-on:hover {
   filter: none;
 }
 button:focus-visible,
@@ -446,7 +459,6 @@ h3 {
 .sidebtn.active {
   background: var(--chip-bg);
   color: var(--ink);
-  font-weight: 600;
 }
 .navicon {
   width: 18px;
@@ -2448,6 +2460,42 @@ h3 {
   background: var(--line-strong);
   cursor: default;
 }
+/* 发出后先原地等接力层：首页路由会先换走，对话页的接力层要把同一行字
+   摆上屏之后才轮到气泡退场（.departed）。这样点击后既不会先空一拍，
+   也不会和空掉的外壳一起出现两枚输入框。 */
+.ask.sending {
+  pointer-events: none;
+}
+/* 文字交给接力层后再收光，不做位移——飞行主体是消息，空掉的外壳再跟着走
+   会变成第二件在动的东西。基础 opacity 写 0 是给 reduced-motion 的落点。 */
+.ask.sending.departed {
+  opacity: 0;
+  animation: ask-send-out 150ms var(--ease-s) forwards;
+}
+/* 正文由接力层接管；这里不留淡出，避免同一行字出现两份。 */
+.ask.sending.departed .ask-form > *,
+.ask.sending.departed .ask-tail {
+  opacity: 0;
+  transition: none;
+}
+@keyframes ask-send-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+/* IP 送出一程：轻轻一抬、朝消息飞走的方向偏一下，再退场；
+   首页没有第二个 IP，所以对话页里不留任何角色残影。 */
+.mascot.sending {
+  pointer-events: none;
+}
+.mascot.sending.departed {
+  opacity: 0;
+  animation: mascot-send-out 240ms var(--ease-s) forwards;
+}
+@keyframes mascot-send-out {
+  0% { opacity: 1; transform: translateY(0) rotate(0); }
+  32% { opacity: 1; transform: translateY(-3px) rotate(-4deg); }
+  100% { opacity: 0; transform: translateY(2px) scale(0.94); }
+}
 
 /* ---------- Agent 对话页 ---------- */
 /* 布局：历史对话在全局侧栏展开区；本页为纯对话流，内部滚动、输入框固定底部 */
@@ -2669,7 +2717,7 @@ h3 {
   align-items: center;
   line-height: 0;
   padding: 6px;
-  border-radius: 8px;
+  border-radius: var(--control-radius);
 }
 .ctx-ring:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ctx-tip {
@@ -2679,7 +2727,7 @@ h3 {
   padding: 14px 16px 16px;
   background: var(--raised);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--overlay-radius);
   box-shadow: var(--shadow-menu);
   pointer-events: none;
   animation: menu-pop 0.15s cubic-bezier(0.3, 1, 0.35, 1);
@@ -2981,6 +3029,13 @@ h3 {
   background: var(--tint-rose-bg);
   border-radius: 8px;
   white-space: nowrap;
+}
+/* 文案左、两个操作按钮贴右：整条读作「问句 —— 取消 · 删除」，右侧不留悬空空档 */
+.agent-conv-confirm > span {
+  margin-right: auto;
+}
+.agent-sub-inner .agent-conv-confirm {
+  padding-right: 14px;
 }
 .agent-conv-confirm button {
   font-size: 12px;
@@ -3361,7 +3416,7 @@ h3 {
   position: relative;
   background: var(--raised);
   border: 1px solid var(--panel-border);
-  border-radius: 12px;
+  border-radius: var(--panel-radius);
   box-shadow: var(--shadow-tray);
   padding: 0;
   container-type: inline-size;
@@ -3505,7 +3560,7 @@ h3 {
   height: 100%;
   border: 1px solid var(--panel-border);
   border-bottom: 0;
-  border-radius: 12px 12px 0 0;
+  border-radius: var(--panel-radius) var(--panel-radius) 0 0;
   background: var(--raised);
   box-shadow: var(--panel-shadow);
   overflow: hidden;
@@ -3548,7 +3603,7 @@ h3 {
   width: 100%;
   min-height: 40px;
   padding: 8px 14px;
-  border-radius: 8px;
+  border-radius: var(--control-radius);
   color: var(--ink-soft);
   text-align: left;
   cursor: pointer;
@@ -3593,6 +3648,9 @@ h3 {
 }
 .prompt-editor { position: relative; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; min-width: 0; padding: 18px 14px 0; }
 .prompt-editor > textarea { flex: 1 1 160px; min-width: min(160px, 100%); width: auto; max-width: 100%; padding: 0; }
+/* 24px 行内标签高于 15px/1.5 的 22.5px 行盒；带标签时把行高提到 1.7（25.5px），
+   相邻两行各留 1.5px，圆角不再互相压住。只在出现 token 时生效，空输入框高度不变。 */
+.prompt-editor:has(.prompt-inline-token) > textarea { line-height: 1.7; }
 /* 技能/附件是行内 token：textarea 里只放看不见的占位，标签绝对定位叠在占位上，
    所以它前后正文仍是一条正常文本流，换行后的下一行从容器左缘开始。 */
 .prompt-inline-mirror {
@@ -3619,7 +3677,7 @@ h3 {
   height: 24px;
   max-width: 100%;
   padding: 0;
-  border-radius: 6px;
+  border-radius: var(--tag-radius);
   background: var(--chip-bg);
   color: var(--ink-soft);
   font-size: 13px;
@@ -3638,7 +3696,7 @@ h3 {
   to { opacity: 1; }
 }
 .prompt-inline-token [data-astryx-token] { min-width: 0; max-width: 100%; height: 24px; }
-.prompt-inline-token .astryx-badge { max-width: 100%; color: var(--accent-deep); background: var(--accent-soft); font: 500 13px/1.5 var(--font-sans); }
+.prompt-inline-token .astryx-badge { max-width: 100%; border-radius: var(--tag-radius); color: var(--accent-deep); background: var(--accent-soft); font: 500 13px/1.5 var(--font-sans); }
 .prompt-inline-token > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* 量高镜像：绝对定位、零高、不可见，不参与页面布局，只读 scrollHeight。
@@ -3660,6 +3718,7 @@ h3 {
   transition: none;
 }
 .prompt-attach {
+  flex: none;
   width: 32px;
   height: 32px;
   border-radius: 50%;
@@ -3690,6 +3749,7 @@ h3 {
   transform: rotate(45deg);
 }
 .prompt-send {
+  flex: none;
   width: 32px;
   height: 32px;
   border-radius: 50%;
@@ -3767,9 +3827,10 @@ h3 {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 8px 8px;
+  height: 32px;
+  padding: 0 8px;
   max-width: 100%;
-  border-radius: 8px;
+  border-radius: var(--control-radius);
   font-size: 13px;
   color: var(--muted);
   white-space: nowrap;
@@ -3796,6 +3857,11 @@ h3 {
   min-width: 0;
 }
 .prompt-model-label { overflow: hidden; text-overflow: ellipsis; }
+/* 窄输入框里模型名只留两三个字没有信息量：退成品牌标记 + 箭头，
+   名字留在悬停提示和菜单里；固定圆形按钮不参与压缩，任何宽度都保持正圆。 */
+@container (max-width: 290px) {
+  .prompt-model-label { display: none; }
+}
 .prompt-model-icon {
   width: 14px;
   height: 14px;
@@ -3857,7 +3923,7 @@ h3 {
   overflow-y: auto;
   background: var(--raised);
   border: 1px solid var(--panel-border);
-  border-radius: 12px;
+  border-radius: var(--panel-radius);
   box-shadow: var(--shadow-menu);
   padding: 6px;
   z-index: 30;
@@ -3934,7 +4000,7 @@ h3 {
   gap: 10px;
   width: 100%;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--control-radius);
   text-align: left;
   cursor: pointer;
   transition: background-color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
@@ -4006,7 +4072,7 @@ h3 {
   gap: 8px;
   width: 100%;
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--control-radius);
   font-size: 12px;
   color: var(--ink-soft);
   white-space: nowrap;
@@ -4066,7 +4132,7 @@ h3 {
   height: 56px;
   flex: none;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--control-radius);
   background: var(--raised);
   animation: prompt-tile-in 0.24s cubic-bezier(0.3, 1, 0.35, 1) both;
   box-shadow: var(--panel-shadow);
@@ -4107,7 +4173,7 @@ h3 {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: 12px;
+  border-radius: inherit;
   transition:
     opacity 0.35s cubic-bezier(0.3, 1, 0.35, 1),
     filter 0.35s cubic-bezier(0.3, 1, 0.35, 1);
@@ -4211,12 +4277,29 @@ h3 {
   color: var(--danger);
   font-size: 11px;
 }
+.pt-activate {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.pt-activate:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .pt-dismiss {
   position: absolute;
+  z-index: 2;
   top: 3px;
   left: 35px;
-  /* 16px 才与瓦片外框 12px 圆角同心：绝对定位从内边距框（1px 边框内侧）起算，
-     1+35+8=44、1+3+8=12，正好落在角弧圆心 (44,12) 上 */
+  /* 16px 圆形移除键保持四边 3px 内缩（1+35+8=44、1+3+8=12）；
+     它是悬浮控件，不跟瓦片 8px 圆角做同心，贴角会压到边框 */
   width: 16px;
   height: 16px;
   /* 清掉 UA 默认 padding（1px 6px），否则 16px 按钮的内容区只剩 4px，
@@ -4248,6 +4331,19 @@ h3 {
 .prompt-tile:not(.uploading) .pt-dismiss {
   opacity: 1;
   filter: blur(0);
+}
+/* 连续圆角：输入框、浮层和瓦片统一用同一档超椭圆；圆形按钮与进度胶囊保持正圆。
+   Safari / Firefox 不认识 corner-shape，整个块跳过，仍用上面的 border-radius。 */
+@supports (corner-shape: superellipse(1.25)) {
+  :where(.prompt-input, .prompt-input *,
+    .prompt-model-menu, .prompt-model-menu *,
+    .ctx-tip, .ctx-tip *) {
+    corner-shape: superellipse(1.25);
+  }
+  :where(.prompt-attach, .prompt-send, .pt-dismiss,
+    .ctx-tip-bar, .ctx-tip-bar span) {
+    corner-shape: round;
+  }
 }
 .chat-empty {
   text-align: center;
@@ -5693,14 +5789,13 @@ h3 {
   min-width: 0;
   min-height: 0;
 }
-/* 窗格内容区：左 padding 让出胶囊通道，内容不与 SideDock 重叠（顶栏/标签栏不动） */
+/* 窗格内容区：横向留白由各工具自己给出，窗格不再预留胶囊通道 */
 .ws-pane-body {
   flex: 1;
   min-height: 0;
   position: relative;
   display: flex;
   flex-direction: column;
-  padding-left: 60px;
 }
 .ws-pane .ui-tab-button[draggable='true'] {
   cursor: grab;
@@ -7626,8 +7721,10 @@ h3 {
   color: var(--ink-soft);
   transition: background 0.15s cubic-bezier(0.3, 1, 0.35, 1), color 0.15s cubic-bezier(0.3, 1, 0.35, 1);
 }
+/* 悬停底色直接取选中底色：两种灰差 3 个色阶时读起来是脏，不是层次。 */
 .st-nav-item:hover {
-  background: var(--hover-bg);
+  background: var(--chip-bg);
+  filter: none;
 }
 .st-nav-item.active {
   background: var(--chip-bg);
@@ -7652,6 +7749,11 @@ h3 {
 .st-section-head {
   position: relative;
   margin-bottom: 12px;
+}
+.st-section-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .st-section-status {
   position: absolute;
@@ -8060,6 +8162,10 @@ button.outline.danger {
   place-items: center;
   width: 14px;
   height: 14px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
   border-radius: 999px;
   color: var(--faint);
   cursor: help;
@@ -10314,8 +10420,10 @@ button.st-check.checked:hover {
   color: var(--ink-soft);
   text-align: left;
 }
+/* 悬停即选中底色；文件菜单行是按钮，压暗会把它推得比选中态更深。 */
 .cw-filemenu-row:hover {
-  background: var(--hover-bg);
+  background: var(--chip-bg);
+  filter: none;
 }
 .cw-filemenu-row.active {
   background: var(--chip-bg);
@@ -10403,8 +10511,10 @@ button.st-check.checked:hover {
   border-radius: 8px;
   transition: background 0.15s cubic-bezier(0.3, 1, 0.35, 1);
 }
+/* 与 .cw-filetab.active 同色：页签的悬停应当预览选中，而不是给出第三种灰。 */
 .cw-filetab:hover {
-  background: var(--hover-bg);
+  background: var(--chip-bg);
+  filter: none;
 }
 .cw-filetab.active {
   background: var(--chip-bg);
@@ -10494,6 +10604,20 @@ button.st-check.checked:hover {
   background: var(--paper);
   font-size: 13px;
   color: var(--muted);
+}
+/* 编辑器分块本身也要等：用同构代码行盖住空白，别先写一句「正在加载」。 */
+.cw-editor-loading.is-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 22px clamp(18px, 2.4vw, 28px);
+}
+.cw-editor-loading.is-skeleton > span {
+  display: block;
+  flex: none;
+  height: 9px;
+  border-radius: 3px;
+  background: var(--chip-bg);
 }
 .cw-editor-failed {
   flex: 1;
@@ -10863,8 +10987,11 @@ button.st-check.checked:hover {
   color: var(--ink-soft);
   text-align: left;
 }
+/* 选中面在行容器上（.cw-filemenu-row.active），悬停面在行内按钮上；两处同色，
+   否则悬停活动行的「打开」会盖出一层更浅的灰。 */
 .cw-filemenu-open:hover {
-  background: var(--hover-bg);
+  background: var(--chip-bg);
+  filter: none;
 }
 .cw-filemenu-row.active .cw-filemenu-open {
   color: var(--ink);

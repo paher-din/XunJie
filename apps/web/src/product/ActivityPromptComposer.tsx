@@ -49,7 +49,7 @@ export function ActivityPromptComposer({ activity, spaceKey, namespace, authoriz
     sending.current = (async () => {
       try {
         const writable = () => mounted.current && canSendFiles.current
-        const attachments = await resolveComposerAttachments(activity, spaceKey, namespace, staged, writable)
+        const attachments = await resolveComposerAttachments(activity, spaceKey, namespace, staged, writable, references.imageSubject)
         if (!writable()) return
         const saved = draft.snapshot(), keys = new Set(saved.references.map(questionReferenceKey))
         draft.change(saved.question, [...saved.references, ...attachments.filter(item => !keys.has(questionReferenceKey(item)))])
@@ -64,10 +64,11 @@ export function ActivityPromptComposer({ activity, spaceKey, namespace, authoriz
     return sending.current
   }
 
+  // 切换模型或思考强度只影响模型菜单自身，不拦住发送，也不借用“核对发送方式”的提示。
   return <div className="activity-prompt-composer">
       {attachmentError && <p className="learning-error" role="alert">{attachmentError}</p>}
       {controls.error && <p className="learning-error" role="alert">{controls.error}</p>}
-      <WorkspaceReferenceComposer closeFocusRef={closeFocusRef} sendBlocked={!inputInteraction.ready || picker.blocked}
+      <WorkspaceReferenceComposer closeFocusRef={closeFocusRef} sendBlocked={!inputInteraction.ready}
         supportsImages={picker.supportsImages}
         blockedHint="正在核对本次发送方式，问题与引用仍保留。" blockedLabel="核对发送方式…"
         submitLabel={active ? inputInteraction.mode === 'queue' ? '排队发送' : '补充当前任务' : '发送问题'}

@@ -2,61 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash, randomUUID } from 'node:crypto';
 import { createMaterialSearch } from '@xunjie/learning-space/learning-data/material-search';
-import { pdfReferenceCopy } from '@xunjie/contracts/pdf-materials';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const identity = { environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID(), kind: 'personal', name: '检索学生' };
 const activity = () => ({ activityId: randomUUID(), identity, target: { environmentId: identity.environmentId, serviceId: randomUUID(), version: 1 },
   goal: '检索', question: '', references: [], status: 'open', createdAt: new Date().toISOString() });
-
-function pdfFixture() {
-  const activityValue = activity(), documentId = randomUUID(), readingId = randomUUID();
-  const original = Buffer.from('%PDF-1.7 synthetic original');
-  const page = (pageNumber, text) => ({ page: pageNumber, label: String(pageNumber), state: 'ready', text, textOrigin: 'native',
-    ocr: 'not-performed', image: { mediaType: 'image/png', dataBase64: 'iVBORw0KGgo=', width: 10, height: 10,
-      sha256: digest('png') }, transform: { rotation: 0, cropBox: [], region: null, scale: 1, engine: 'synthetic' } });
-  const reading = { readingId, documentId, activityId: activityValue.activityId, documentSha256: digest(original),
-    documentName: '电路.pdf', coordinates: 'rotated-cropbox-top-left-normalized', requestedPages: [1, 2], region: null,
-    pages: [page(1, '第一页含串联关键词'), { ...page(2, '第二页内容不可读'), state: 'failed' }] };
-  const reference = { referenceId: randomUUID(), source: { kind: 'pdf', activityId: activityValue.activityId, documentId,
-    documentSha256: reading.documentSha256, readingId }, range: { kind: 'semantic', formatVersion: 1, typeId: 'pdf-pages',
-    version: 1, target: { pages: [1, 2], region: null, coordinates: 'rotated-cropbox-top-left-normalized' },
-    start: 0, end: pdfReferenceCopy({ ...reading, pages: [page(1, '第一页没有关键词'), page(2, '第二页串联电路')] }).length },
-    copy: pdfReferenceCopy({ ...reading, pages: [page(1, '第一页含串联关键词'), page(2, '第二页内容不可读')] }), sourceName: '电路.pdf' };
-  const storage = {
-    async read(sql) {
-      assert.match(sql, /FROM pdf_readings/);
-      return { rows: [{ body: reading }] };
-    },
-    async readResource(id) {
-      if (id === reading.readingId) return Buffer.from(JSON.stringify(reading));
-      if (id === documentId) return original;
-      throw new Error('unexpected resource ' + id);
-    },
-  };
-  return { activityValue, reading, reference, storage };
-}
-
-test('PDF search reports partial read failure and locates the native-text page', async () => {
-  const fixture = pdfFixture();
-  const search = createMaterialSearch({ open: async () => fixture.activityValue,
-    pdf: { reading: async () => fixture.reading } });
-  const result = await search.search(identity, fixture.activityValue.activityId,
-    { query: '串联', scope: { courseMaterials: false, skillAttachments: false, pdfReferenceIds: [fixture.reading.readingId] } },
-    { pdfReferences: [fixture.reference] });
-  assert.equal(result.matches.length, 1);
-  assert.equal(result.matches[0].readMethod, 'native-pdf-text');
-  assert.deepEqual(result.matches[0].locator, { page: 1, start: 4, end: 6 });
-  assert.equal(result.sources[0].state, 'partial-failure');
-  assert.equal(result.sources[0].source.label, '电路.pdf');
-  assert.deepEqual(result.coverage.kinds, ['pdf']);
-
-  const empty = await search.search(identity, fixture.activityValue.activityId,
-    { query: '没有这个词', scope: { courseMaterials: false, skillAttachments: false, pdfReferenceIds: [fixture.reading.readingId] } },
-    { pdfReferences: [fixture.reference] });
-  assert.equal(empty.matches.length, 0);
-  assert.equal(empty.sources.at(-1).state, 'no-hit');
-});
 
 test('PDF hits merge repetitions on a page and rank the complete authorized set before the response limit', async () => {
   const a = activity(), sha256 = digest('pages');
@@ -77,13 +27,6 @@ test('PDF hits merge repetitions on a page and rank the complete authorized set 
   assert.deepEqual(result.matches.slice(0, 4).map(m => [m.source.id, m.locator.page]), [
     [titled.documentId, 1], [titled.documentId, 2], [first.documentId, 36], [first.documentId, 1]]);
   assert.equal((await run([])).matches.length, 0);
-  const fixture = pdfFixture();
-  fixture.reading.pages[0].text = 'ALU ALU';
-  const native = createMaterialSearch({ open: async () => fixture.activityValue, pdf: { reading: async () => fixture.reading } });
-  const selected = { pdfReferences: [fixture.reference] };
-  const find = query => native.search(identity, fixture.activityValue.activityId, { query, scope: { courseMaterials: false } }, selected);
-  const hits = (await find('alu')).matches;
-  assert.deepEqual(hits.map(m => [m.locator.page, m.occurrences, m.locator.start]), [[1, 2, 0]]);
 });
 
 test('course search distinguishes not-indexed, no-text and no-access without naming denied sources', async () => {

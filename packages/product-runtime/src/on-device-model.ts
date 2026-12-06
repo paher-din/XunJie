@@ -26,6 +26,10 @@ export function unsupportedOnDevicePlatform(
   return { status: 'unsupported', platform: normalized };
 }
 
+export function modelDownloadBytes(pack: ModelPack) {
+  return pack.parts?.reduce((sum, part) => sum + (part.kind === 'runtime' && !part.url ? 0 : part.bytes), 0) ?? pack.bytes;
+}
+
 export async function probeOnDeviceModel(root: string, packs: ModelPack[] = []): Promise<OnDeviceModelProbe> {
   const unsupported = unsupportedOnDevicePlatform();
   if (unsupported) return unsupported;
@@ -43,7 +47,9 @@ export async function probeOnDeviceModel(root: string, packs: ModelPack[] = []):
   const memoryBytes = totalmem(), pack = recommendedPack({ graphics, memoryBytes }, packs);
   return onDeviceModelProbeSchema.parse({ status: 'detected', cpu, graphics, memoryBytes, freeMemoryBytes: freemem(),
     freeDiskBytes: disk.bavail * disk.bsize, recommendation: pack ? { model: 'WePocketModel 1.0 4B',
-      backend: pack.backend === 'cuda' ? 'CUDA' : 'CPU · GGUF', reason: '此安装包包含本机可用的推理运行环境。',
-      downloadBytes: pack.parts?.reduce((sum, part) => sum + (part.kind === 'runtime' ? 0 : part.bytes), 0) ?? pack.bytes,
-      requiredDiskBytes: requiredModelDisk(pack) } : null });
+      backend: pack.backend === 'cuda' ? 'CUDA' : 'CPU · GGUF',
+      reason: pack.parts?.some(part => part.kind === 'runtime' && part.url)
+        ? '将按需下载配套的本地推理运行环境与模型权重。'
+        : '此安装包包含本机可用的推理运行环境。',
+      downloadBytes: modelDownloadBytes(pack), requiredDiskBytes: requiredModelDisk(pack) } : null });
 }

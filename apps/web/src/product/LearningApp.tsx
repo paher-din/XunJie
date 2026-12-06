@@ -322,6 +322,9 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
   const [courseStartError, setCourseStartError] = useState('')
   const courseStartAbort = useRef<AbortController | null>(null)
   const taskFileRequest = useRef<object>(null)
+  // 首页发送后多留一拍悬浮气泡，让它把正文交出去再退场；对话页首条消息由同一次交接接住。
+  const [homeHandoff, setHomeHandoff] = useState(false)
+  const homeHandoffTimer = useRef<number | undefined>(undefined)
   const [material, setMaterial] = useState<MaterialDownload | null>(null)
   const [readingMaterial, setReadingMaterial] = useState<MaterialLocation | null>(null)
   const [error, setError] = useState('')
@@ -356,6 +359,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     return () => {
       for (const timer of coursePrefetches.current.values()) window.clearTimeout(timer)
       coursePrefetches.current.clear()
+      window.clearTimeout(homeHandoffTimer.current)
     }
   }, [])
   useEffect(() => {
@@ -1974,17 +1978,17 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       onReplayGuide={() => { closeModels(); replayFirstRunGuide() }}
       schoolControls={schoolControls ?? (error ? <button type="button" className="outline" onClick={() => void action(async generation => { await refreshContext(undefined, generation) })}>重新连接</button> : null)}
       localModelSettings={context?.profile === 'school'
-        ? <Section title="本机模型"><SettingsStatus title="请在 Windows 客户端配置"
-            description="请在 Windows x64 电脑上打开循阶客户端，进入「设置与帮助 → 模型 → 本机模型 → 配置本机模型」查看设备和推荐；Mac 端暂不支持本机模型。" /></Section>
+        ? <Section title="本地模型"><SettingsStatus title="请在 Windows 客户端配置"
+            description="请在 Windows x64 电脑上打开循阶客户端，进入「设置与帮助 → 模型 → 本地模型 → 配置本地模型」查看设备和推荐；Mac 端暂不支持本地模型。" /></Section>
         : context?.profile === 'local' && !context.readOnly && personalIdentity
         ? <Suspense fallback={<SettingsSkeleton variant="models" />}><LocalModelSettings key={context.clientNamespace + personalIdentity.principalId} identity={personalIdentity} namespace={context.clientNamespace} /></Suspense> : null}
+      ocrSettings={OcrSettings && ocrNamespace && identity && <SettingsFailureBoundary key={ocrNamespace + key + identity.principalId} onBack={closeModels}>
+        <Suspense fallback={null}><OcrSettings identity={identity} spaceKey={key} namespace={ocrNamespace} /></Suspense>
+      </SettingsFailureBoundary>}
       modelSettings={context && identity ? <SettingsFailureBoundary key={context.clientNamespace + key + identity.principalId} onBack={closeModels}>
         <Suspense fallback={<DelayedSkeleton label="正在读取个人设置"><SettingsSkeleton variant={settingsTab === 'models' ? 'models' : 'agent'} /></DelayedSkeleton>}><PersonalModelSettings
         identity={identity} spaceKey={key} namespace={context.clientNamespace} selection={modelSelection}
         readOnly={context.readOnly} activityId={opened?.activityId} courseId={opened?.course?.courseId} cache={readCache} /></Suspense>
-        {OcrSettings && settingsTab === 'models' && ocrNamespace && <Suspense fallback={null}>
-          <OcrSettings identity={identity} spaceKey={key} namespace={ocrNamespace} />
-        </Suspense>}
       </SettingsFailureBoundary> : null} />}
     {context && identity && opened && ActivityRoute ? <div style={{ display: modelsOpen ? 'none' : 'contents' }} inert={modelsOpen} aria-hidden={modelsOpen || undefined}>
       <Suspense fallback={<div className="content" role="status" aria-label="正在打开学习活动" />}>
@@ -2103,11 +2107,17 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
         onStartConversation={openAgent} onConnectSchool={() => openSettings('school')}
         demoStatistics={import.meta.env.DEV || new URLSearchParams(route.search).has('demo')}
         onRefresh={() => void action(async generation => { await refreshContext(undefined, generation) })} />}
-      {homeVisible && !authorize && contextVerified && !context.readOnly && personalKey && <ProductHomeAssistant onOpen={prepareAgent} onSend={question => {
-        prepareAgent()
-        changePage('agent', { question })
-      }} />}
     </>}
+    {(homeVisible || homeHandoff) && !authorize && contextVerified && !context?.readOnly && personalKey && <ProductHomeAssistant sending={homeHandoff} onOpen={prepareAgent} onSend={question => {
+      prepareAgent()
+      // 发送这一拍先让气泡留在原地交接正文；对话页挂上后再撤，撤之前它只负责退场。
+      if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        setHomeHandoff(true)
+        window.clearTimeout(homeHandoffTimer.current)
+        homeHandoffTimer.current = window.setTimeout(() => setHomeHandoff(false), 520)
+      }
+      changePage('agent', { question })
+    }} />}
     {preview && <WorkspaceTaskIntro status={previewEntry?.status} name={preview.detail?.taskTitle ?? preview.task.title} course={preview.courseName}
       deadline={previewRelease?.deadlineAt ? `截止 ${formatDeadline(previewRelease.deadlineAt)}` : '无截止时间'}
       percent={previewProgress?.percent} done={previewProgress?.done}

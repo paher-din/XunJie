@@ -206,7 +206,7 @@ export function createMaterialSearch(options: WorkspaceSearchOptions | ScopedSea
         else add(source, 'not-indexed', undefined, '个人 PDF 暂无可用的本机页索引');
       } catch (error) { const [state, detail] = sourceFailure(error, '个人 PDF 不可读取'); add(undefined, state, undefined, detail); }
     }
-    // Old readings retain their immutable native text and can also use indexed text on exactly the same pages.
+    // A fixed reading grants exactly its requested pages; a region reading never widens to whole pages.
     if (pdfIds?.length && options.pdf) {
       const seen = new Set<string>();
       for (const reference of selection.pdfReferences ?? []) {
@@ -216,21 +216,17 @@ export function createMaterialSearch(options: WorkspaceSearchOptions | ScopedSea
         try {
           if (!materialHasScope(reference.source, scope)) throw new StorageError('identity-conflict');
           const reading = await (options.pdf as Pick<PdfMaterials, 'reading'>).reading(identity, scopeInput, readingId);
-          if (!reading || !materialHasScope(reading, scope) || reading.readingId !== readingId || reading.documentId !== reference.source.documentId
-            || reading.documentSha256 !== reference.source.documentSha256) throw new StorageError('identity-conflict');
+          if (!reading || !materialHasScope(reading, scope) || reading.readingId !== readingId
+            || reading.documentId !== reference.source.documentId || reading.documentSha256 !== reference.source.documentSha256)
+            throw new StorageError('identity-conflict');
           const source: MaterialSourceRef = { kind: 'pdf', id: readingId, version: reading.documentSha256,
             sha256: reading.documentSha256, label: reading.documentName, documentId: reading.documentId, readingId,
             ...(scope.kind === 'session' ? { scope } : {}) };
-          if ('range' in reference && (reference.range.kind !== 'semantic' || reference.range.typeId !== 'pdf-pages')) {
-            add(source, 'not-indexed', undefined, '当前引用未授权整页检索'); continue;
-          }
-          const target = 'range' in reference && reference.range.kind === 'semantic'
-            ? reference.range.target as { pages?: unknown; region?: unknown } : undefined;
-          if (reading.region || target?.region) { add(source, 'not-indexed', undefined, '该引用仅授权选区，暂无选区文字索引'); continue; }
-          const allowed = reading.requestedPages.filter(n => !target || Array.isArray(target.pages) && target.pages.includes(n));
-          const ready = reading.pages.filter(p => p.state === 'ready' && allowed.includes(p.page));
+          if (reading.region) { add(source, 'not-indexed', undefined, '该引用仅授权选区，暂无选区文字索引'); continue; }
+          const ready = reading.pages.filter(p => p.state === 'ready' && reading.requestedPages.includes(p.page));
           const result = await indexed({ kind: 'reading', documentId: reading.documentId, sha256: reading.documentSha256,
             readingId, pages: ready.map(p => p.page) });
+          // The retained reading is immutable evidence; indexed text may only add pages, never replace it.
           const hits = new Map((result?.hits ?? []).map(hit => [hit.page, hit]));
           let chars = result?.searchedChars ?? 0;
           const searchedPages = new Set(result?.searchablePageNumbers ?? []);
@@ -240,10 +236,11 @@ export function createMaterialSearch(options: WorkspaceSearchOptions | ScopedSea
             const hit = pdfPageHit(page.page, input.query, page.text);
             if (hit) hits.set(page.page, hit);
           }
-          const failedPages = allowed.length - ready.length + (result?.coverage.failedPages ?? 0);
+          const failedPages = reading.requestedPages.length - ready.length + (result?.coverage.failedPages ?? 0);
           const completedPages = result?.coverage.completedPages ?? ready.filter(p => p.text).length;
-          addPdf(source, { hits: [...hits.values()], searchedChars: chars, coverage: { totalPages: allowed.length,
-            searchedPages: searchedPages.size, completedPages, failedPages, pendingPages: Math.max(0, allowed.length - completedPages - failedPages) } });
+          addPdf(source, { hits: [...hits.values()], searchedChars: chars, coverage: {
+            totalPages: reading.requestedPages.length, searchedPages: searchedPages.size, completedPages,
+            failedPages, pendingPages: Math.max(0, reading.requestedPages.length - completedPages - failedPages) } });
         } catch (error) { const [state, detail] = sourceFailure(error, 'PDF 引用不可读取'); add(undefined, state, undefined, detail); }
       }
       for (const id of pdfIds) if (!seen.has(id)) {

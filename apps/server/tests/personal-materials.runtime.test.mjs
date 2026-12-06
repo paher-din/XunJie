@@ -78,4 +78,11 @@ test('personal text materials retain immutable versions and serve fixed question
 
   await f.reopen(); current = await http();
   assert.equal((await api(route)).length, 1);
+
+  const largeId = randomUUID(), largeText = '大'.repeat(1_200_000);
+  const large = await api(route, { requestId: randomUUID(), materialId: largeId, name: '大笔记.txt', mediaType: 'text/plain',
+    dataBase64: Buffer.from(largeText, 'utf8').toString('base64') });
+  assert.equal(large.versions[0].byteLength, Buffer.byteLength(largeText));
+  const largeRead = await api(`${route}/${largeId}/versions/1/read`, { start: 0, length: 20 });
+  assert.equal(largeRead.total, largeText.length);
 });

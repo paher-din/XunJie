@@ -1,5 +1,4 @@
 import { verifySemanticReference } from './semantic-references.js';
-import { pdfOriginalResource, verifyPdfReference } from './pdf-materials.js';
 import { personalMaterialResourceId, verifyPersonalMaterialReference } from './personal-materials.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -90,10 +89,6 @@ export function createActionIntents(storage: OwnedStorage, options: {
       for (const file of input.works) await tx.reference(`action/${input.requestId}/work/${file.contentId}`, file.contentId);
       for (const reference of input.draft.references) if (reference.source.kind === 'work' || reference.source.kind === 'component')
         await tx.reference(`action/${input.requestId}/reference/${reference.referenceId}`, reference.source.contentId);
-      for (const reference of input.draft.references) if (reference.source.kind === 'pdf') {
-        await tx.reference(`action/${input.requestId}/reference/${reference.referenceId}`, reference.source.readingId);
-        await tx.reference(`action/${input.requestId}/reference/${reference.referenceId}/original`, await pdfOriginalResource(tx.query, reference.source.documentId));
-      }
       for (const reference of input.draft.references) if (reference.source.kind === 'personal-material')
         await tx.reference(`action/${input.requestId}/reference/${reference.referenceId}`,
           personalMaterialResourceId(reference.source.materialId, reference.source.version));
@@ -275,14 +270,7 @@ export async function validateActionIntents(storage: OwnedStorage) {
     }
     for (const reference of intent.input.draft.references) {
       const source = reference.source;
-      if (source.kind === 'pdf') {
-        await verifyPdfReference(storage, String(row.activity_id), reference);
-        const pin = `action/${intent.input.requestId}/reference/${reference.referenceId}`;
-        const originalId = await pdfOriginalResource(storage.read, source.documentId);
-        const { rows: links } = await storage.read('SELECT reference_id,resource_id FROM _storage_references WHERE reference_id=$1 OR reference_id=$2', [pin, pin + '/original']);
-        if (links.length !== 2 || !links.some(link => link.reference_id === pin && link.resource_id === source.readingId)
-          || !links.some(link => link.reference_id === pin + '/original' && link.resource_id === originalId)) throw new StorageError('corrupt');
-      } else if (source.kind === 'component') {
+      if (source.kind === 'component') {
         await verifySemanticReference(storage, body, reference, true);
         const { rows: links } = await storage.read('SELECT resource_id FROM _storage_references WHERE reference_id=$1',
           [`action/${intent.input.requestId}/reference/${reference.referenceId}`]);
@@ -300,7 +288,7 @@ export async function validateActionIntents(storage: OwnedStorage) {
           || (reference.range.kind === 'code') !== (content.kind === 'code')) throw new StorageError('corrupt');
         const text = Buffer.from(await storage.readResource(source.contentId)).toString('utf8');
         if (referenceTextSelection(text, reference.range) !== reference.copy) throw new StorageError('corrupt');
-      } else if (source.kind === 'image') {
+      } else if (source.kind === 'image' || source.kind === 'pdf-region' || source.kind === 'pdf-text') {
         if (source.activityId !== row.activity_id) throw new StorageError('corrupt');
       } else if (!body.course || source.courseId !== body.course.courseId || source.taskId !== body.course.taskId
         || source.releaseId !== body.course.releaseId || source.contentDigest !== body.course.contentDigest) throw new StorageError('corrupt');

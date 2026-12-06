@@ -4,6 +4,7 @@ import { Button } from '@xunjie/ui/foundation'
 import { Icon, type IconName } from '@xunjie/ui/icons'
 import { TextInput } from '@xunjie/ui/settings'
 import { setThemePreference, useTheme } from '../lib/theme'
+import { markStartupStage, takeFirstRunDraft } from './desktop-bridge'
 import type { FirstRunMode, FirstRunRole } from './first-run'
 import { ProductScene, type SceneId } from './scenes'
 import { BrandField } from './BrandField'
@@ -30,6 +31,10 @@ export interface FirstRunFlowProps {
   busy?: boolean
   error?: string | null
   pending?: PendingSchoolView | null
+  /** 本机服务还在启动：地址可以先填，提交按钮保持不可用。 */
+  preparing?: boolean
+  /** 首启诊断口径：轻量入口只报地址可编辑，正式入口才报可提交。 */
+  startupStage?: 'lightweight' | 'product'
   /** Local design review: the flow owns no real connection or storage. */
   preview?: boolean
   onStartSchool?: (endpoint: string) => void | Promise<void>
@@ -149,10 +154,12 @@ function ThemeButton() {
   </button>
 }
 
-function ConnectView({ role, pending, busy, error, settings, initialSchoolEndpoint, onSchoolEndpointChange, onInputChange, onStartSchool, onConnectSchool, onCompleteSchool, onReopenSchool, onRetrySchool, onCancelPending, onSkipSchool }: {
+function ConnectView({ role, pending, busy, preparing, startupStage, error, settings, initialSchoolEndpoint, onSchoolEndpointChange, onInputChange, onStartSchool, onConnectSchool, onCompleteSchool, onReopenSchool, onRetrySchool, onCancelPending, onSkipSchool }: {
   role: FirstRunRole
   pending?: PendingSchoolView | null
   busy?: boolean
+  preparing?: boolean
+  startupStage?: 'lightweight' | 'product'
   error?: string | null
   onStartSchool?: (endpoint: string) => void | Promise<void>
   onConnectSchool?: (input: SchoolConnectInput) => void | Promise<void>
@@ -166,7 +173,7 @@ function ConnectView({ role, pending, busy, error, settings, initialSchoolEndpoi
   onCancelPending?: () => void
   onSkipSchool?: () => void
 }) {
-  const [endpoint, setEndpoint] = useState(initialSchoolEndpoint ?? '')
+  const [endpoint, setEndpoint] = useState(initialSchoolEndpoint ?? takeFirstRunDraft() ?? '')
   const [loginName, setLoginName] = useState('')
   const [password, setPassword] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
@@ -178,9 +185,18 @@ function ConnectView({ role, pending, busy, error, settings, initialSchoolEndpoi
     if (pending) { heading.current?.focus({ preventScroll: true }); return }
     focusInput()
   }, [pending])
+  // 首启诊断：地址一出现就算可编辑；只有运行时就绪后的正式入口才算可提交。
+  useEffect(() => {
+    if (settings || pending) return
+    markStartupStage('school-address-editable')
+  }, [pending, settings])
+  useEffect(() => {
+    if (settings || pending || preparing || startupStage === 'lightweight') return
+    markStartupStage('connect-submittable')
+  }, [pending, preparing, settings, startupStage])
   const message = formError ?? error ?? null
   const submit = () => {
-    if (busy) return
+    if (busy || preparing) return
     const invalid = schoolEntryError(endpoint)
     if (invalid) { setFormError(invalid); focusInput(); return }
     if (onConnectSchool && (!loginName.trim() || !password)) { setFormError('请填写学校账号和密码。'); return }
@@ -258,14 +274,14 @@ function ConnectView({ role, pending, busy, error, settings, initialSchoolEndpoi
               onChange={event => { setPassword(event.target.value); onInputChange?.(); if (formError) setFormError(null) }} />
           </>}
           {message && <span id={describedBy} className="fr-error" role="alert">{message}</span>}
-          <Button className="fr-action fr-action--primary" type="submit" busy={busy} disabled={busy}>
-            登录<Icon name="arrow-right" size={15} />
+          <Button className="fr-action fr-action--primary" type="submit" busy={busy} disabled={busy || preparing}>
+            {preparing ? '正在启动本机服务…' : <>登录<Icon name="arrow-right" size={15} /></>}
           </Button>
         </form>
         {settings ? <Button className="fr-action fr-action--quiet" type="button" variant="outline" disabled={busy}
           onClick={() => onSkipSchool?.()}>返回设置</Button> : !teacher && <>
           <div className="fr-or"><span /><em>或</em><span /></div>
-          <Button className="fr-action fr-action--quiet" type="button" variant="outline" disabled={busy}
+          <Button className="fr-action fr-action--quiet" type="button" variant="outline" disabled={busy || preparing}
             onClick={() => onSkipSchool?.()}>
             先在本机学习<Icon name="arrow-right" size={15} />
           </Button>
@@ -444,7 +460,7 @@ export function FirstRunBoot() {
  * First-run surface: the connection door, then the role's guide. It owns layout,
  * focus, keyboard and motion only; authentication and persistence stay with the host.
  */
-export function FirstRunFlow({ stage, role, mode, busy, error, pending, connectMode, initialSchoolEndpoint, onSchoolEndpointChange, onInputChange, onStartSchool, onConnectSchool, onCompleteSchool, onReopenSchool,
+export function FirstRunFlow({ stage, role, mode, busy, preparing, startupStage, error, pending, connectMode, initialSchoolEndpoint, onSchoolEndpointChange, onInputChange, onStartSchool, onConnectSchool, onCompleteSchool, onReopenSchool,
   onRetrySchool, onCancelPending, onSkipSchool, onDone, onSkip, initialStep = 0, onStepChange }: FirstRunFlowProps) {
   const [step, setStep] = useState(initialStep)
   const onboarding = stage === 'onboarding'
@@ -460,7 +476,7 @@ export function FirstRunFlow({ stage, role, mode, busy, error, pending, connectM
     <div className="fr-body" key={stage + role}>
       {onboarding
         ? <TourView role={role} mode={mode} step={step} setStep={setStep} onDone={onDone} onStepChange={onStepChange} />
-        : <ConnectView role={role} pending={pending} busy={busy} error={error} settings={connectMode === 'settings'} initialSchoolEndpoint={initialSchoolEndpoint} onSchoolEndpointChange={onSchoolEndpointChange} onInputChange={onInputChange}
+        : <ConnectView role={role} pending={pending} busy={busy} preparing={preparing} startupStage={startupStage} error={error} settings={connectMode === 'settings'} initialSchoolEndpoint={initialSchoolEndpoint} onSchoolEndpointChange={onSchoolEndpointChange} onInputChange={onInputChange}
           onStartSchool={onStartSchool} onConnectSchool={onConnectSchool} onCompleteSchool={onCompleteSchool} onReopenSchool={onReopenSchool}
           onRetrySchool={onRetrySchool} onCancelPending={onCancelPending} onSkipSchool={onSkipSchool} />}
     </div>

@@ -92,14 +92,8 @@ export function CourseResources({ content, busy, onOpenMaterial, onDownload, rea
 }) {
   const term = query.trim().toLocaleLowerCase()
   const materials = term ? content.materials.filter(item => item.title.toLocaleLowerCase().includes(term)) : content.materials
-  const totalBytes = content.materials.reduce((total, item) => total + item.byteLength, 0)
-  const description = term
-    ? `${materials.length} 个匹配 · 共 ${content.materials.length} 份`
-    : content.materials.length > 0
-      ? `${content.materials.length} 份 · 共 ${fileSizeLabel(totalBytes)} · 随课程发布`
-      : '随课程发布'
   return <>
-    <WorkspaceResourceLibrary title={showMaterialsHeading ? '学习材料' : '课程材料'} description={description} busy={busy}>
+    <WorkspaceResourceLibrary title={showMaterialsHeading ? '学习材料' : '任务材料'} busy={busy}>
       {content.materials.length === 0
         ? <WorkspaceResourceEmpty icon="file-text" title="这个版本没有开放材料" />
         : materials.length === 0
@@ -117,8 +111,7 @@ export function CourseResources({ content, busy, onOpenMaterial, onDownload, rea
                 onClick={() => onDownload(item)}><Icon name="download-minimalistic" size={16} /></button>} />
           })}</WorkspaceResourceList>}
     </WorkspaceResourceLibrary>
-    {!term && content.starterWorks.length > 0 && <WorkspaceResourceLibrary title="起始作品"
-      description={`${content.starterWorks.length} 份 · 任务的起点文件`}>
+    {!term && content.starterWorks.length > 0 && <WorkspaceResourceLibrary title="起始作品">
       <WorkspaceResourceList>{content.starterWorks.map(work => <WorkspaceResourceRow key={work.workId}
         name={work.title} detail={work.description || '起始文件'} />)}</WorkspaceResourceList>
     </WorkspaceResourceLibrary>}

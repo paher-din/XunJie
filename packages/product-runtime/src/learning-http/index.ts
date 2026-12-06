@@ -48,6 +48,9 @@ import type { createCourseInbox } from '../course-inbox.js';
 
 const loadOcrRoute = process.env.XUNJIE_BUNDLED_OCR === '0' ? undefined : () => import('./ocr-http.js');
 
+/** Personal PDFs and notes are local files, so their upload bodies have no product byte cap. */
+const UNBOUNDED_UPLOAD_BODY = Number.POSITIVE_INFINITY;
+
 export async function readLearningBody(request: IncomingMessage, limit = 65536): Promise<Record<string, unknown>> {
   if (!request.headers['content-type']?.startsWith('application/json')) throw new StorageError('invalid');
   let size = 0; const chunks: Buffer[] = [];
@@ -501,7 +504,7 @@ export function createLearningEntry(options: {
         }
         if (!options.agentSessions) throw new StorageError('unavailable');
         const host = await options.agentSessions(identity, !!boundTeacher);
-        const body = method === 'POST' ? await readLearningBody(request, /\/pdf(?:\/|$)/.test(route) ? 29*1024*1024 : 16_000_000) : undefined;
+        const body = method === 'POST' ? await readLearningBody(request, /\/(?:pdf|materials)(?:\/|$)/.test(route) ? UNBOUNDED_UPLOAD_BODY : 16_000_000) : undefined;
         const authorizeInput = async (input: AgentInput) => {
           if (identity.kind !== 'personal' || !spaces || !options.authorizeExperimentInput || !session(request)
             || !Array.isArray(input.context.experimentReferences)) return;
@@ -532,7 +535,7 @@ export function createLearningEntry(options: {
         result = await options.client.forward(remote.slice(7), route, method === 'POST' ? await readLearningBody(request,
           /^agent\/[0-9a-f-]{36}\/skills\/import$/.test(route) ? teachingSkillTransportBytes
             : route.startsWith('submissions/') ? 32*1024*1024
-            : route.startsWith('artifacts/') ? 2000000 : route.startsWith('pdf/') ? 29*1024*1024 : route.startsWith('materials/') ? 3*1024*1024 : route === 'models/images' ? 360000 : /^executions\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/result$/.test(route) ? 32*1024*1024
+            : route.startsWith('artifacts/') ? 2000000 : route.startsWith('pdf/') || route.startsWith('materials/') ? UNBOUNDED_UPLOAD_BODY : route === 'models/images' ? 360000 : /^executions\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/result$/.test(route) ? 32*1024*1024
             : route.startsWith('intents/') || route.startsWith('executions/') ? 16000000
             : route.startsWith('workspaces/') || route.startsWith('drafts/')
               || /^agent\/[0-9a-f-]{36}\/skills\//.test(route) ? 8000000 : 65536) : undefined, expected, new URL(request.url!, endpoint).search);
@@ -982,7 +985,7 @@ export function createLearningEntry(options: {
         if (request.headers['x-xj-expected-subject'] && request.headers['x-xj-expected-subject'] !==
           [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
         if (parts.length === 2 && method === 'GET') result = await learning.pdf.list(identity, parts[1]!);
-        else if (parts.length === 2 && method === 'POST') result = await learning.pdf.upload(identity, parts[1]!, await readLearningBody(request, 29*1024*1024));
+        else if (parts.length === 2 && method === 'POST') result = await learning.pdf.upload(identity, parts[1]!, await readLearningBody(request, UNBOUNDED_UPLOAD_BODY));
         else if (parts.length === 3 && parts[2] === 'read' && method === 'POST') result = await learning.pdf.read(identity, parts[1]!, await readLearningBody(request));
         else if (parts.length === 3 && parts[2] === 'find' && method === 'POST') result = await learning.pdf.find(identity, parts[1]!, await readLearningBody(request));
         else if (parts.length === 3 && parts[2] === 'course' && method === 'POST') result = await learning.pdf.importCourse(identity, parts[1]!, await readLearningBody(request));
@@ -999,10 +1002,10 @@ export function createLearningEntry(options: {
         if (request.headers['x-xj-expected-subject'] && request.headers['x-xj-expected-subject'] !==
           [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
         if (parts.length === 2 && method === 'GET') result = await learning.materials.list(identity, parts[1]!);
-        else if (parts.length === 2 && method === 'POST') result = await learning.materials.receive(identity, parts[1]!, await readLearningBody(request, 3*1024*1024));
+        else if (parts.length === 2 && method === 'POST') result = await learning.materials.receive(identity, parts[1]!, await readLearningBody(request, UNBOUNDED_UPLOAD_BODY));
         else if (parts.length === 3 && parts[2] === 'search' && method === 'POST')
           result = await learning.search.library(identity, parts[1]!, materialSearchInputSchema.pick({ query: true }).parse(await readLearningBody(request)).query);
-        else if (parts.length === 3 && method === 'POST') result = await learning.materials.update(identity, parts[1]!, parts[2]!, await readLearningBody(request, 3*1024*1024));
+        else if (parts.length === 3 && method === 'POST') result = await learning.materials.update(identity, parts[1]!, parts[2]!, await readLearningBody(request, UNBOUNDED_UPLOAD_BODY));
         else if (parts.length === 4 && parts[2] === 'requests' && method === 'GET') result = await learning.materials.receipt(identity, parts[1]!, parts[3]!);
         else if (parts.length === 4 && parts[3] === 'remove' && method === 'POST') result = await learning.materials.remove(identity, parts[1]!, parts[2]!, await readLearningBody(request));
         else if (parts.length === 6 && parts[3] === 'versions' && parts[5] === 'read' && method === 'POST')

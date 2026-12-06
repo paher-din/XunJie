@@ -274,7 +274,7 @@ function StudentWorkspace({ modal = false }: { modal?: boolean }) {
       </div>
       <div className="ws-topbar-right">
         <div className="ws-topbar-status">
-          <WorkspaceStatusBar closed={false} attention={false} />
+          <WorkspaceStatusBar attention={false} />
         </div>
         <div className="ws-head-utilities">
           <button type="button" className="ws-btn solid">提交作品</button>

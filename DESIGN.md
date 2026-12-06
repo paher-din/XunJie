@@ -309,6 +309,10 @@ frontmatter 记录浅色主题的规范值；深色主题按文末「深色模�
 
 **中性基底**：画布 `canvas #ffffff`、侧栏 `sidebar #f9f9f8`、hairline `line #e8e8e6`。文字四级 `ink #1f2328` / `ink-soft #42474d` / `muted #656d76` / `faint #9ca0a6`；面两级 `hover #f4f4f2`（悬停）与 `chip #f1f1ef`（次级填充）。控件描边比 hairline 深半档：`line-strong #e0e0de`，属①角色表刻意保留，**不要**当残值清成 hairline。主按钮用近黑 `primary #1f2328`，不用强调蓝做大面积底。
 
+**悬停与选中同面**：可选中项（导航、页签、列表行、文件树、步骤条）的悬停底必须等于它的选中底——中性一律取 `chip`，并写 `filter: none` 摘掉全局 `button:hover` 的 `brightness(0.96)`。`hover` 与 `chip` 差三个色阶不构成层次，只读成脏：鼠标扫过的行像"半选中"，选中行像"半悬停"。选中若要区分，就换族——`accent-soft`（强调选中）、`chip-on`（滑轨上的白滑块）、`ink`（深底当前步）——不再在两级灰之间取第三种。守这条的是 `scripts/check-selection-hover.mjs`，随 `npm run verify` 的 prepare 组执行。
+
+**例外：列表行走强调选中**：收件箱与作业审阅的提交清单用 `accent-soft` 底 + `accent-line` 描边标当前行（`.inbox-row.is-on`、`.t-submission-row.on`），悬停保持中性 `hover` 底 + `line` 描边。两者不同族，不属于「同面」规则管的近色差；当前行内的头像同时转 `paper` 底 + `accent-deep` 字。
+
 **四级字的用法口径（2026-10-11 补记）**：`faint #9ca0a6` 在白底只有 2.63:1，**只留给纯装饰墨色**（分隔点、隐藏态图标、开发板刻度这类不承载信息的位置）；任何「说了话」的辅助文字——行内 hint、说明小字、等宽取值、空态说明、时间戳——一律用 `muted`（白底 5.2:1、`chip` 底 4.6:1，达标 AA）。`ink-soft` 只给正文级信息（等宽取值、次级正文）。链接蓝若落在 12–13px 小字上，用 `accent-deep #0059d0`（6.3:1）而不是 `accent #007aff`（4.0:1）；危险语义小字同理走 `danger-deep #c1352d`，`--danger` 只留给图形与大面积底色。
 
 **强调色**：`accent #007aff`（Apple 系统蓝）。已知受限：白字对比仅 4.02:1，低于 AA 的 4.5:1，处置约束见 Do's and Don'ts。它同时是图表数据蓝的第 3 档——全站只有一个蓝系。
@@ -398,7 +402,7 @@ Agent 输入框中的个人 Skill 按会话和单次消息显式选择，不作�
 - **概览型**：页面先给总览、图表或导读，再进入明细。沿用产品壳标准 `28px clamp(24px, 2.4vw, 32px) 32px`；学生首页、教师教学概览属于此类。
 - **单列管理/表单型**：单列承载列表、配置或编辑流程。外层留白比概览型再收一档；任务设计、课程资料库、单列课程/任务管理属于此类。任务设计与资料库统一挂 `content--list-workspace`：标签栏贴主卡顶（28px 上内距 + −28px 上移抵消），标签栏不再叠下距，首行（列表筛选条、详情标题行）自带 **12px** 上距，两页从同一条线开始；左右用 `clamp(16px, 1.5vw, 20px)`（`--list-gutter`，标签栏的负边距取同一个值，横向上仍铺满主卡）。内容列与内容框同宽（**100%**），不在框内再叠 1080/880 的居中缩进；列表、空状态、草稿编辑都从内容框左缘起排。标签栏高 **51px**（`--t-tabbar-height`），是定值：详情态把 `.content` 变成定高 flex 列后，标签条成了 flex 项，默认 `flex-shrink: 1` 会把它压到 min-content（36 的标签块 + 7 的下内距 = 43），所以必须按 `flex: none` 钉住。任务设计在详情态换一种结构：**主卡不滚，标题行以下自成滚动区**（`content → 面板 → t-designer → t-designer-body` 一条 `flex` 定高链，每环 `min-height: 0`，最后一环才 `overflow-y: auto`）。滚动条因此从首行的分隔线起画、只覆盖正文，不会越过首行去贴主卡顶边，也压不到标签栏上。标题行是滚动区上沿的固定带（`12px` 上距 + 32px 行高 + `10px` 下距 = 54px，左右负边距吃掉 `--list-gutter`，与标签条同宽）：静止时不画分隔线，正文真滚起来才亮 1px `--line`（带子必须 `position: relative`，它是这条线的定位锚），**线贯穿主卡左右内缘、两端不留空**，首行文字仍在内容左缘；标题与表单之间不常驻横线。侧卡在这个滚动区里 `position: sticky; top: 0`——正文 20px 上内距把它推到内容顶线，填 0 才不会在起滚时向上跳；文字列再单独上提 **5px** 做光学对齐（`.t-designer-body > .t-designer-main { margin-top: -5px }`：17/25.5 的分区标题墨迹距盒顶 5px，提上去字顶才与右侧卡片上沿落在同一行，下面按流一起上移；这条规则必须带父级前缀，草稿列是 fieldset，`.t-design-fields` 的 `margin: 0` 排在后面会把同权重的 `margin-top` 清零）；高度上限 `calc(100dvh - 51px - 54px - 66px)`，66 = 主卡上下边距 20 + 描边 2 + 内容上内距 28 + 吸顶间隙 16；字段聚焦的 `scroll-margin-top` 按滚动区顶边让 **12px**。滚动交给正文后，主卡在详情态没有滚动量，进出详情的列表阅读位置由面板自己接住。表单不用分区横线，靠间距分组：分区间 **32px**、分区标题下 **16px**、字段间 20px。实测：首列盒顶 131、标题字顶 136、侧卡上沿 136、首个字段 200。
 - **双栏审阅/处理型**：同屏左详情、右提交清单，首屏没有页面级标题或概览卡，详情标题就是内容首行；右栏自带搜索/筛选，主操作是逐条审阅、反馈或处理。桌面（≥821px）是左右双栏、各自独立滚动：内容左留 **24px**、右留 **0**，右栏贴主卡右缘（自身左右 16px）。宽屏（≥1280px）右栏从主卡内容顶边起，与标签栏同顶，垂直分隔线从主卡内容顶边贯穿到主卡底部；821–1279px 为避免遮住最后一个页签，右栏从标签栏下边框起，分隔线仍落到主卡底部。主卡不滚，左详情与右栏各自滚动，右栏头部和搜索/筛选固定、提交行滚动。对应 `content--review-workspace`；作业审阅及后续学生提交审阅、材料审核等同类工作台都用这组值。右栏展开宽 **308px**，默认展开、可收起。展开与收起共用标签栏最右的一枚 20px 图标按钮（32px 点击区、1.5px 线宽，距上、右各 12px，不加底色与分隔线），点击前后图标位置不变。展开是整块清单沿右缘滑入（**350ms** S 曲线），收起是更快的整块滑出（**240ms** S 曲线）；清单始终保持 308px 宽，内容不压缩、不淡化，详情宽度与右侧留白逐帧同步，分隔线在运动过程中始终贴住详情右缘；减少动效时两态直接交换。折叠后详情铺满主卡内容宽，右侧保留 **24px** 内边距（与左缘同档），不再用阅读上限在右侧留出空白；折叠状态跨刷新保留。
-- **收件箱（双栏清单型）**：与学生作业审阅同源取值（左 **24** / 右 **0**、右栏 **308px**、1px 分隔线贯穿到底），但不带标签栏、右栏不可折叠，两栏都从内容顶边起：主卡定高、`.content` 只留左 **24px**，详情 `20px 24px 48px 0` 独立滚动，右栏 `padding: 12px 16px 0`、头部（标题 + 未读计数 + 写消息）与筛选/搜索固定、行区滚动。未读行在标题加 600 字重、行尾一枚 6px `accent` 圆点；计数徽标用 6px 圆角而非胶囊。写消息在主栏内联展开（选联系人 + 正文 + 发送），不另开弹窗。≤820px 转单列：清单在上、限高 340px，详情在下。
+- **收件箱（双栏清单型）**：与学生作业审阅同源取值（左 **24** / 右 **0**、右栏 **308px**、1px 分隔线贯穿到底），但不带标签栏、右栏不可折叠，两栏都从内容顶边起：主卡定高、`.content` 只留左 **24px**，详情 `20px 24px 48px 0` 独立滚动，右栏 `padding: 12px 16px 0`、头部（左写消息、右未读计数与「全部已读」）与筛选/搜索固定、行区滚动。未读行在标题加 600 字重、行尾一枚 6px `accent` 圆点；计数徽标用 6px 圆角而非胶囊。写消息在主栏内联展开（选联系人 + 正文 + 发送），不另开弹窗。≤820px 转单列：清单在上、限高 340px，详情在下。
 - **对话/沉浸工作区**：Agent 对话、任务工作区由产品壳的对话列或沉浸模式接管，不套用内容页边距。
 
 **侧栏与内容留白**：侧栏有三种形态——默认 248px、收起后 60px 轨道、手动调宽 152–360px。三种形态下所有内容页的上/左/右留白都以**主卡内缘**为基准，不随侧栏宽度二次加减；收起或调宽只改变主卡可用宽，多出的宽度由内容列向右吸收，内容左缘不动，也不重新居中。双栏审阅在侧栏收起时仍保持左 24 / 右 0，清单与详情各自吃掉新增宽度。移动端（≤820px）学生审阅转单列：上 20px、左/右 24px、标签栏下距 12px，保留标签栏与内容之间的空带。
@@ -430,7 +434,7 @@ Agent 输入框中的个人 Skill 按会话和单次消息显式选择，不作�
 | --- | --- | --- |
 | 首页 | 问候 → 看板 → 课程与任务；看板内部再走半拍（标题行 → 两块卡 160/200/240ms） | 70ms |
 | Agent 对话 | 对话流 → 输入框；消息内块的入场由各自的 `.turn-linein` / `.chat-message` 照旧，回访时整段不重播 | 70ms |
-| 设置 | 左列 8px 横向滑入 → 内容；内容里每个 `.st-section` 再各排一拍（标签切换即重排——`.st-body-in` 挂 `key`，切换必须重新发生，整页刷新与标签切换才都有入场） | 50ms |
+| 设置 | 左列 8px 横向滑入 → 内容；内容里的 `.st-section` 只在首次进入时按 50ms 排一次，页签切换不再重排（切换不是新页面） | 50ms |
 | 任务工作区 | 指挥栏自上 −6px 落位 → 工作区主体；首次进入的任务信息卡延到 240ms，避免两个页面同时进场 | 70ms |
 | 首页看板 · 热力图 | 格子步长沿用 JS 内联（`i*20 + j*9ms`），比卡片落位早一拍起步、收在折线描画（1s 白名单长动画）之后 | 20/9ms |
 
@@ -439,6 +443,17 @@ Agent 输入框中的个人 Skill 按会话和单次消息显式选择，不作�
 当前源码另外声明了页面级时长 token `--enter-page: 500ms`；旧版 `.page-enter` 实际使用 240ms，并未引用该 token。这里同时记录两者，不将源码现状误写成另一项设计决议。
 
 容器只声明 `overflow: hidden`，可见性基准必须是 1——`backwards` 填充只借属性值播动画、播完即还权，容器不能靠填充保持可见（首版曾把 `opacity: 0` 写成属性，数据晚到一帧整页就永久空白，实屏抓到后已改）。
+
+### 内容切换不重挂（2026-12-06）
+
+**切换不是进入**：在同一个外壳里换消息、通知、提交、页签、工具、课程时，右侧或旁边那块面板是「同一块面板换了内容」，不是新页面。它不重挂、不播入场、不重读数据，滚动位置和已经写了一半的输入留在原位。重挂的代价不是一闪，而是丢掉草稿、阅读位置和编辑器光标——然后把它们当成「加载」重新给一遍。
+
+- 主从切换（收件箱清单 → 阅读区、审阅清单 → 提交详情、设置导航 → 内容、课程工作区四个页签、学生工作区工具页签）一律保活：第一次打开后常驻，切走只 `hidden`。`hidden` 由基础样式 `[hidden] { display: none !important }` 强隐，组件自己的 `display: flex` 盖不回来；只写普通 `[hidden]` 规则会被同权重的后置规则压掉，几个面板会一起摊开。
+- 切换后要从顶部读，就把 `scrollTop = 0` 放进 `useLayoutEffect`，按「对象 id」触发；放在 `useEffect` 里用户会先看到旧内容跳到顶部。同一份材料/文件内的引用定位不归零，由 `locate` 自己滚动。
+- 真正需要按对象重置的表单，`key` 只挂在对象本身（`DraftDesigner key={openId}`、`ActivityRoute key={activityId}`、换学校/换空间的外壳），不挂在内容区外框上；用 `key` 驱动切换等于把「切换」实现成「重新进入」。
+- 保留的例外：页面级 `.page-enter`（首次进入路径才播）、筛选切换时待处理列表的 160ms 渐入、发送反馈时的 `.is-send-entering`、对话框内容的 `.t-peek-content-in` 与生成卡弹层。这些是「新对象出现」，不是「同一块面板换内容」。
+
+守这条的是 `scripts/check-switch-stability.mjs`（随 `npm run verify` 的 prepare 组）：`role="tabpanel"` 必须声明 `hidden`；基础样式必须存在 `[hidden] { display: none !important }`；`useEffect` 内不得出现 `scrollTop = 0` / `scrollTo(0, 0)`（确有批次保证的边上写 `switch-stability-allow` 说明）；面板选择器不得挂 `animation`。`packages/ui/src/workspace/core-tools.test.tsx` 另有行为用例，确认切走的工具页仍是原 DOM 节点、草稿没丢。
 
 
 ## Elevation & Depth
@@ -633,7 +648,7 @@ Agent 输入框中的个人 Skill 按会话和单次消息显式选择，不作�
 - **霞鹜文楷（LXGW WenKai）**：SIL Open Font License 1.1（Copyright 2021-2023 LXGW，含 The Klee Project Authors 部分）；完整条款见 [OFL.txt](packages/ui/src/assets/fonts/OFL.txt)。自托管分发，正文层不使用。
 - **Solar 图标**：作者 480 Design（`https://github.com/480-Design/Solar-Icon-Set`），SVG 取自已确认评审稿的 Iconify Solar 集合本地快照；许可 **CC BY 4.0**。文件类型图标（`file-pdf`、`file-word`、`file-slides`、`file-sheet`、`file-image`、`file-video`、`file-audio`、`file-archive`、`file-markdown`、`file-text`、`file-code`、`file-html`、`file-unknown`、`file-multi`）沿用 Solar `file-text-bold-duotone` 的 24px 页壳轮廓（圆角 7.0、折角 6.5），内部类型标志与无折角变体为学习空间项目自绘；作者记为 480 Design / 学习空间项目，继续按 CC BY 4.0 标注。旧的 `file-presentation` / `file-spreadsheet` / `file-video-camera` 已移除。
 - **OpenMoji**（成就徽章、火焰资产）：作者 HfG Schwäbisch Gmünd 与 OpenMoji contributors，来源 Iconify OpenMoji 集合本地快照；许可 **CC BY-SA 4.0**。原 SVG 路径保留；修改图形时记录改动并沿用 CC BY-SA 4.0。未解锁态由 CSS 降饱和显示，徽章外框、等级数字与文字是独立界面元素。
-- **项目专属图形**：`learning-space` / `assistant-mark` / `virtual-board` / `digital-waveform` / `load-board` / `insert-prompt` / `unpin` / `analogy` / `link` 为本项目自绘，随项目代码按 [Apache-2.0](LICENSE) 授权；品牌 Logo、芽形象和应用图标不在此列，见 [TRADEMARKS.md](TRADEMARKS.md)。
+- **项目专属图形**：`learning-space` / `virtual-board` / `digital-waveform` / `load-board` / `insert-prompt` / `unpin` / `analogy` / `link` 为本项目自绘，随项目代码按 [Apache-2.0](LICENSE) 授权；品牌 Logo、芽形象和应用图标不在此列，见 [TRADEMARKS.md](TRADEMARKS.md)。
 - **既有品牌资源**：`brand-deepseek-native.svg` / `brand-mimo-native.svg` 沿用仓库原有资产记录，本轮未重新核验；不以通用图标库许可覆盖品牌图形或商标。
 - 所有资产随应用本地分发、不在运行时访问外部 CDN；逐项来源与许可见 [ATTRIBUTION.md](packages/ui/src/icons/ATTRIBUTION.md)，摘要见 [provenance.json](packages/ui/src/icons/provenance.json)，正式分发时随第三方资源说明保留。
 
