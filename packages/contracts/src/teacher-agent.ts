@@ -56,6 +56,14 @@ export const teacherCourseChatInputContextSchema = teacherChatInputContextSchema
   })).max(4).optional(),
 });
 
+export const teacherMessageFieldReferenceSchema = z.object({ label: z.string().max(360), text: z.string().max(17000) }).strict();
+export type TeacherMessageFieldReference = z.infer<typeof teacherMessageFieldReferenceSchema>;
+
+export function teacherMessageFields(context: unknown): TeacherMessageFieldReference[] {
+  const fields = teacherCourseChatInputContextSchema.safeParse(context).data?.teacherFields;
+  return fields?.map(item => ({ label: teacherFieldNames[item.field], text: item.text })) ?? [];
+}
+
 export function teacherMessageReferenceLabels(context: unknown): string[] {
   const input = teacherCourseChatInputContextSchema.safeParse(context).data;
   if (!input) return [];

@@ -28,8 +28,8 @@ export function TeacherPromptReferences({ current, bound, references = [], field
     ...references.map(target => taskItem(target, false)),
     ...fields.map(({ field, text }) => {
       const short = text.trim() && !text.trim().includes('\n') && Array.from(text.trim()).length <= 36
-      return { id: 'field-' + field, icon: 'student-quote' as const, label: short ? text.trim() : `${teacherFieldNames[field]} · 未保存`,
-        detail: teacherFieldNames[field], text, open: undefined, remove: () => onRemoveField(field) }
+      return { id: 'field-' + field, icon: 'student-quote' as const, label: `${teacherFieldNames[field]}${short ? ` · ${text.trim()}` : ''}`,
+        detail: `${teacherFieldNames[field]} · 未保存`, text, open: undefined, remove: () => onRemoveField(field) }
     }),
   ]
   const [first, ...rest] = items
@@ -45,7 +45,7 @@ export function TeacherPromptReferences({ current, bound, references = [], field
     }} aria-label={`移除${item.label}`}>移除引用</button>}
   </div>
   return <div className="teacher-prompt-references" role="group" aria-label="本条消息的引用">
-    <WorkspacePopover label="引用详情" align="start" closeOnAction triggerClassName="teacher-prompt-reference"
+    <WorkspacePopover label="引用详情" align="start" closeOnAction triggerClassName="teacher-prompt-reference teacher-reference-trigger"
       accessibleLabel={first.label}
       triggerContent={<><Icon name={first.icon} size={14} /><span title={first.label}>{first.label}</span></>}>
       {preview(first)}

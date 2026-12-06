@@ -143,7 +143,7 @@ export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, 
     </div>}
     <ProductAgent key={client.scope} {...subject} sessionId={directory.session?.sessionId} session={directory.session}
     selection={selection} readOnly={readOnly} viewActive={viewActive} onSession={onSession} onSettings={onSettings}
-    teacher={{ courseId, taskKey, target, tasks, seed, onSeedApplied, onOpenDesign, onOpenTask, onOpenPrefill, onUndoDesign, onDesignSaved }} directoryPending={directory.pending} directoryError={directory.error}
+    teacher={{ compact: !wide, courseId, taskKey, target, tasks, seed, onSeedApplied, onOpenDesign, onOpenTask, onOpenPrefill, onUndoDesign, onDesignSaved }} directoryPending={directory.pending} directoryError={directory.error}
     onRetryDirectory={retry} onNewConversation={startNew} scrollMemory={scrollMemory} />
   </>
 }

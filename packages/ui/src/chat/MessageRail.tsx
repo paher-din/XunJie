@@ -1,4 +1,5 @@
 import { createContext, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { Icon } from '../icons'
 import { formatMessageTime } from './chatTime'
 
 /** 刻度行距上限（px）：与 app.css `.msg-rail-tick` 的内联 height 一致。 */
@@ -45,6 +46,7 @@ interface Preview {
 export interface MessageRailProps {
   scrollerRef: RefObject<HTMLDivElement | null>
   history?: MessageRailHistory | null
+  compact?: boolean
   /** 跳到某条消息；last 为 true 表示目标是末条（回到底部、重新吸附跟随）。 */
   onJump: (el: HTMLElement, last: boolean) => void
 }
@@ -64,6 +66,7 @@ export const MessageRail = memo(function MessageRail({
   scrollerRef,
   onJump,
   history,
+  compact,
 }: MessageRailProps) {
   const railRef = useRef<HTMLDivElement>(null)
   const ticksRef = useRef<HTMLElement>(null)
@@ -88,7 +91,7 @@ export const MessageRail = memo(function MessageRail({
    */
   const alignRail = useCallback(() => {
     const rail = railRef.current
-    if (!rail) return
+    if (!rail || compact) return
     const host = rail.offsetParent as HTMLElement | null
     if (!host) return
     const box = host.getBoundingClientRect()
@@ -97,7 +100,7 @@ export const MessageRail = memo(function MessageRail({
     const half = Math.max(0, Math.min(axis - RAIL_INSET, box.height - RAIL_INSET - axis))
     rail.style.top = `${Math.round(axis - half)}px`
     rail.style.bottom = `${Math.round(box.height - axis - half)}px`
-  }, [])
+  }, [compact])
 
   useLayoutEffect(() => { alignRail() }, [alignRail])
 
@@ -282,9 +285,33 @@ export const MessageRail = memo(function MessageRail({
     return () => nearby.forEach(tick => tick.style.removeProperty('--s'))
   }, [state.visible, displayed, count, ticks])
 
+  const visitMessage = async (i: number) => {
+    const visit = ++jump.current
+    const el = i < prefix.length ? await history?.unloaded?.reveal(i)
+      : i < earlier ? history?.reveal(history.messages[i - prefix.length]!.messageId) : state.els[i - earlier]
+    if (visit !== jump.current || !el || !scrollerRef.current?.contains(el)) return
+    setActiveElement(el)
+    onJump(el, i === count - 1)
+    if (compact) {
+      el.tabIndex = -1
+      el.focus({ preventScroll: true })
+    }
+  }
   return (
-    <div className={'msg-rail' + (state.visible ? '' : ' off')} ref={railRef}>
-      <nav
+    <div className={'msg-rail' + (state.visible ? '' : ' off') + (compact ? ' msg-rail-compact' : '')} ref={railRef}>
+      {compact ? state.visible && <details onKeyDown={event => {
+        if (event.key !== 'Escape' || !event.currentTarget.open) return
+        event.currentTarget.open = false
+        event.currentTarget.querySelector('summary')?.focus()
+      }}>
+        <summary aria-label="消息导航" title="消息导航"><Icon name="clock-circle" size={15} /></summary>
+        <nav aria-label="跳到消息">{Array.from(roles, (role, index) => <button type="button" key={index}
+          aria-current={active === index ? 'true' : undefined} onClick={event => {
+            const details = event.currentTarget.closest('details')
+            if (details) details.open = false
+            void visitMessage(index)
+          }}>{previewAt(index)?.label || (role === 'u' ? '我的消息' : '助手回复')}</button>)}</nav>
+      </details> : <><nav
         ref={ticksRef}
         className={'msg-rail-nav' + (overflowing ? ' overflowing' : '')}
         aria-label="消息导航"
@@ -297,10 +324,7 @@ export const MessageRail = memo(function MessageRail({
           const tick = tickButton(event.target)
           if (!tick) return
           const i = Number(tick.dataset.index)
-          const visit = ++jump.current
-          const el = i < prefix.length ? await history?.unloaded?.reveal(i)
-            : i < earlier ? history?.reveal(history.messages[i - prefix.length]!.messageId) : state.els[i - earlier]
-          if (visit === jump.current && el && scrollerRef.current?.contains(el)) { setActiveElement(el); onJump(el, i === count - 1) }
+          await visitMessage(i)
         }}
         style={{ '--s': displayed === null ? IDLE_SCALE : SCALES[SCALES.length - 1] } as CSSProperties}
       >
@@ -316,7 +340,7 @@ export const MessageRail = memo(function MessageRail({
           {card?.desc && <span>{card.desc}</span>}
           {card?.at && <time className="msg-rail-time" dateTime={card.at}>{formatMessageTime(card.at)}</time>}
         </div>
-      </div>
+      </div></>}
     </div>
   )
 })

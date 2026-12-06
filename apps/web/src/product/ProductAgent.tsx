@@ -3,7 +3,7 @@ import { sessionConversationEntry } from './conversation-entry'
 import { AgentEmptyState, ChatViewport, SendFlight, captureSendFlightSource, type SendFlightSource, type UserMessageSendState } from '@xunjie/ui/chat'
 import { Button } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
-import { teacherCourseChatInputContextSchema, teacherAttachmentSchema, teacherSkillSelections, teacherDesignPrefillSchema, teacherMessageReferenceLabels,
+import { teacherCourseChatInputContextSchema, teacherAttachmentSchema, teacherSkillSelections, teacherDesignPrefillSchema, teacherMessageFields, teacherMessageReferenceLabels, type TeacherMessageFieldReference,
   type TeacherDesignPrefill } from '@xunjie/contracts/teacher-agent'
 import type { AgentSession } from '@xunjie/contracts/agent-sessions'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
@@ -51,7 +51,7 @@ export interface CourseCitationLocation {
 }
 
 export type CourseCitationDocument = { name: string; text: string } | { name: string; pdf: Blob; page: number }
-type MessageAttachments = { attachmentNames: string[]; imageReferences: ModelMessageImage[]; teacherReferenceLabels?: string[] }
+type MessageAttachments = { attachmentNames: string[]; imageReferences: ModelMessageImage[]; teacherReferenceLabels?: string[]; teacherMessageFields?: TeacherMessageFieldReference[] }
 export type AcceptedFirstMessage = { scope: string; sessionId: string; inputId: string; requestId: string; text: string; title: string | null } & MessageAttachments
 
 function messageAttachments({ context, sessionId }: Pick<AgentInput, 'context' | 'sessionId'>): MessageAttachments {
@@ -59,6 +59,7 @@ function messageAttachments({ context, sessionId }: Pick<AgentInput, 'context' |
     attachmentNames: sessionMessageAttachmentNames(context, sessionId),
     imageReferences: modelMessageImagesSchema.safeParse(context.messageImages).data ?? [],
     teacherReferenceLabels: teacherMessageReferenceLabels(context),
+    teacherMessageFields: teacherMessageFields(context),
   }
 }
 
@@ -113,7 +114,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   onSession(session: AgentSession, firstMessage?: AcceptedFirstMessage): void
   onWorkspace?(activityId: string, source?: Record<string, unknown>): void; onWorkspaceCreated?(): void
   onSettings(): void; selection: ModelSelectionController; readOnly: boolean; viewActive?: boolean
-  teacher?: { courseId: string; taskKey?: string; target?: TeacherDraftTarget; tasks?: TeacherDraftTarget[]; seed: TeacherAgentSeed | null; onSeedApplied(): void; onOpenDesign?(link: TeacherDesignLink): void
+  teacher?: { compact?: boolean; courseId: string; taskKey?: string; target?: TeacherDraftTarget; tasks?: TeacherDraftTarget[]; seed: TeacherAgentSeed | null; onSeedApplied(): void; onOpenDesign?(link: TeacherDesignLink): void
     onOpenTask?(target: TeacherDraftTarget): void
     onOpenPrefill?(result: TeacherDesignPrefill): void
     onUndoDesign?(link: TeacherDesignLink, id: string): Promise<void>
@@ -678,7 +679,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       sendId={firstMessage.requestId} sendFlight={sendFlight?.requestId === firstMessage.requestId}
       sendState={sendFlight?.requestId === firstMessage.requestId ? 'sending' : undefined}
       attachmentNames={firstMessage.attachmentNames} imageReferences={firstMessage.imageReferences}
-      teacherReferenceLabels={firstMessage.teacherReferenceLabels} busy />] : []),
+      teacherReferenceLabels={firstMessage.teacherReferenceLabels} teacherMessageFields={firstMessage.teacherMessageFields} busy />] : []),
     ...[...pendingSends.filter(input => !posted.some(item => item.requestId === input.requestId))
       .map(input => ({ ...input, at: undefined, first: false, inputId: undefined, state: undefined })), ...posted]
       .filter(item => item.sessionId === sessionId && !item.first
@@ -727,14 +728,14 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     landConversation()
   }, [showSkeleton, landConversation])
   return <div className="agent-layout product-conversation product-agent" ref={layoutRef} data-composer-host
-    data-home-arrival={homeArrival ? '' : undefined}>
+    data-teacher-prep={teacher?.compact || undefined} data-home-arrival={homeArrival ? '' : undefined}>
     {!teacher && (sessionId || ownMetadata || firstMessage) && <header className="product-conversation-head" aria-busy={!ownMetadata && !firstMessage || undefined}>
       <h1>{ownMetadata || firstMessage ? ownMetadata?.title ?? firstMessage?.title ?? '新对话' : ''}</h1>
       {ownMetadata?.archived && <span>已归档</span>}
     </header>}
     {pendingMessages.length > 0 || directoryLoading
       || sessionId && (!teacher || !controller.conversation || controller.conversation.messages.length > 0 || controller.conversation.turns.length > 0)
-      ? <ChatViewport scrollerRef={scroll} onScroll={handleScroll} onJump={onJump} readingHistory={!atBottom} phase={controller.active ? 'streaming' : undefined}
+      ? <ChatViewport compact={teacher?.compact} scrollerRef={scroll} onScroll={handleScroll} onJump={onJump} readingHistory={!atBottom} phase={controller.active ? 'streaming' : undefined}
       busy={controller.active || conversationPending || directoryLoading} padSuggestions={false} queued={false}>
       <Suspense fallback={pendingMessages.length ? <section className="session-conversation">{pendingMessages}</section> : <ConversationSkeleton />}>
       <SkeletonSwap loading={showSkeleton} label="正在读取对话" delay={150} minVisible={300} skeleton={<ConversationSkeleton />} onReveal={landConversation}>

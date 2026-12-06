@@ -333,7 +333,7 @@ const SessionUserMessage = memo(function SessionUserMessage({ input, at, client,
     sendId={input.inputId} sendFlight={sendFlight}
     sendState={input.state === 'pending' ? 'sending' : undefined}
     imageReferences={input.images} attachmentNames={input.attachmentNames} pluginRefs={input.pluginRefs}
-    teacherReferenceLabels={input.teacherReferenceLabels} busy={busy || stopping || !draft.ready}
+    teacherReferenceLabels={input.teacherReferenceLabels} teacherMessageFields={input.teacherMessageFields} busy={busy || stopping || !draft.ready}
     editDraft={draft.value} onRequestEdit={stopForEdit} onEditDraftChange={value => {
       void draft.change({ ...value, expectedVersion: value.editing && !draft.value.editing ? input.version : draft.value.expectedVersion }).catch(() => {})
     }} onEdit={editable ? async text => {

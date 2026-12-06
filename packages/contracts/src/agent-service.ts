@@ -1,3 +1,4 @@
+import { teacherMessageFieldReferenceSchema } from './teacher-agent.js';
 import { z } from 'zod';
 import { pluginReferencesSchema } from './agent-plugins.js';
 import { teachingSkillLoadedSchema } from './agent-skills.js';
@@ -95,6 +96,7 @@ export const agentConversationInputSchema = z.object({
   state: z.enum(['pending', 'adopted', 'removed', 'deferred']), text: z.string(), createdAt: z.iso.datetime(),
   images: modelMessageImagesSchema.optional(),
   attachmentNames: conversationAttachmentNamesSchema.optional(),
+  teacherMessageFields: z.array(teacherMessageFieldReferenceSchema).max(4).optional(),
   teacherReferenceLabels: z.array(z.string().max(360)).max(9).optional(),
   pluginRefs: pluginReferencesSchema.optional(),
 }).strict();

@@ -8,7 +8,7 @@ import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { modelMessageImagesSchema, type ModelMessageImage } from '@xunjie/contracts/model-connections';
 import { questionReferenceSourceSchema } from '@xunjie/contracts/question-drafts';
 import { sessionMessageAttachmentNames } from '@xunjie/contracts/session-materials';
-import { teacherMessageReferenceLabels } from '@xunjie/contracts/teacher-agent';
+import { teacherMessageFields, teacherMessageReferenceLabels } from '@xunjie/contracts/teacher-agent';
 import { importedAgentConversation } from './legacy-agent-history.js';
 import { workspaceMessageCitations } from './workspace-message-citations.js';
 
@@ -259,10 +259,12 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
           const attachmentNames = input.state === 'removed' ? [] : sessionMessageAttachmentNames(input.input.context, sessionId);
           const pluginRefs = input.state === 'removed' ? [] : pluginReferencesSchema.safeParse(input.input.context.pluginRefs).data ?? [];
           const teacherReferenceLabels = input.state === 'removed' ? [] : teacherMessageReferenceLabels(input.input.context);
+          const teacherFields = input.state === 'removed' ? [] : teacherMessageFields(input.input.context);
           return { inputId: input.inputId, turnId: input.turnId, version: input.version, state: input.state,
             text: input.input.text, createdAt: input.createdAt, canEdit: input.inputId === editableInput,
             ...(images.length ? { images } : {}), ...(attachmentNames.length ? { attachmentNames } : {}),
             ...(teacherReferenceLabels.length ? { teacherReferenceLabels } : {}),
+            ...(teacherFields.length ? { teacherMessageFields: teacherFields } : {}),
             ...(pluginRefs.length ? { pluginRefs } : {}) };
         })],
         questions: snapshot.questions.filter(question => !retired.has(question.turnId)), tools, workspaces,
