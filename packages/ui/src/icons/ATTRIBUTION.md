@@ -9,6 +9,7 @@
 - 本次 SVG 分发来源：Iconify Solar 集合，本次评审的本地快照。
 - 个人资料语义复核补入 `star-linear`、`graph-up-linear`、`folder-with-files-linear` 与 `chat-square-line-linear`，直接取自 [Iconify 的 Solar 数据](https://github.com/iconify/icon-sets/blob/master/json/solar.json)，路径未修改；资产摘要随 `provenance.json` 归档。
 - 许可：[Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/)。[完整条款](https://creativecommons.org/licenses/by/4.0/legalcode)。
+- `clock-circle-bold.svg` 为 2026-12-07 导航「定时任务」选中态补绘的实心变体：沿用 `clock-circle-linear` 的 24px 画布与圆环轮廓，整圆填实，时针与分针以背景镂空，保持与首页、Agent 对话选中态一致的黑色填充；`clock-circle-linear.svg` 未改。
 - 其余 Solar 图形未修改路径；显示尺寸、颜色与实例化时的内部 ID 调整由组件控制。
 
 ## Kubai Icons

@@ -31,15 +31,15 @@ export function SidebarNavigation({ onHome, onInbox = false, onAgent, onTasks = 
       <span className="navicon"><Icon name="inbox" size={20} variant={onInbox ? 'bold' : 'linear'} /></span>收件箱
       {inboxUnread > 0 && <span className="nav-badge" aria-label={`${inboxUnread} 条未读`}>{inboxUnread > 99 ? '99+' : inboxUnread}</span>}
     </button>}
+    {openTasks && <button className={onTasks ? 'sidebtn active' : 'sidebtn'} onClick={openTasks}>
+      <span className="navicon"><Icon name="clock-circle" size={20} variant={onTasks ? 'bold' : 'linear'} /></span>定时任务
+    </button>}
     <div className="sideitem"><button className={onAgent ? 'sidebtn active' : 'sidebtn'} onClick={openAgent} aria-expanded={onAgent} onPointerEnter={prepareAgent} onFocus={prepareAgent}>
       <span className="navicon"><Icon name="sprout" size={20} variant={onAgent ? 'bold' : 'linear'} /></span>Agent 对话
     </button></div>
     <div className={onAgent ? 'agent-sub open' : 'agent-sub'} inert={!onAgent} aria-hidden={!onAgent ? true : undefined}>
       <div className="agent-sub-inner">{history}</div>
     </div>
-    {openTasks && <button className={onTasks ? 'sidebtn active' : 'sidebtn'} onClick={openTasks}>
-      <span className="navicon"><Icon name="clock-circle" size={20} variant={onTasks ? 'bold' : 'linear'} /></span>定时任务
-    </button>}
   </nav>
 }
 
@@ -132,13 +132,13 @@ export function SidebarRailNavigation({ onHome, onInbox = false, onAgent, onTask
       <Icon name="inbox" size={20} variant={onInbox ? 'bold' : 'linear'} />
       {inboxUnread > 0 && <span className="rail-dot" aria-label={`${inboxUnread} 条未读`} />}
     </button>}
+    {openTasks && <button className={'railbtn r-tasks' + (onTasks ? ' active' : '')} onClick={openTasks}
+      title="定时任务" aria-label="定时任务"><Icon name="clock-circle" size={20} variant={onTasks ? 'bold' : 'linear'} /></button>}
     <button className={'railbtn r-agent' + (onAgent ? ' active' : '')} onClick={event => openAgent(event.currentTarget)}
       onPointerEnter={prepareAgent} onFocus={prepareAgent}
       title="Agent 对话" aria-label="Agent 对话" aria-expanded={onAgent ? panel !== null : undefined}>
       <Icon name="sprout" size={20} variant={onAgent ? 'bold' : 'linear'} />
     </button>
-    {openTasks && <button className={'railbtn r-tasks' + (onTasks ? ' active' : '')} onClick={openTasks}
-      title="定时任务" aria-label="定时任务"><Icon name="clock-circle" size={20} variant={onTasks ? 'bold' : 'linear'} /></button>}
     <button className={'railbtn r-new' + (onAgent ? '' : ' off')} onClick={newConversation} title="新对话" aria-label="新对话"
       aria-hidden={onAgent ? undefined : true} tabIndex={onAgent ? undefined : -1}><Icon name="pen-new-square" size={14} /></button>
     <button className={'railbtn r-archive' + (showArchive ? '' : ' off') + (archiveOpen && panel === 'history' ? ' active' : '')}

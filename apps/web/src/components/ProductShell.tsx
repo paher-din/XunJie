@@ -181,7 +181,7 @@ export function ProductShell({ children, immersive, accountName, accountSubtitle
         {!!item.badge && <span className="nav-badge" aria-label={`${item.badge} 条未读`}>{item.badge > 99 ? '99+' : item.badge}</span>}
       </button>)}
     </nav> : <SidebarNavigation onHome={active === 'home'} onInbox={active === 'inbox'} onAgent={active === 'agent'}
-      onTasks={tasksActive} openTasks={onTasks}
+      onTasks={tasksActive || active === 'tasks'} openTasks={onTasks}
       inboxUnread={inboxUnread} history={agentHistory?.(() => {}, !collapsed && !immersive && active === 'agent')}
       openHome={onHome} openInbox={onInbox} openAgent={onAgent} prepareAgent={onAgentIntent} />}
     bottom={<div className="side-bottom">
@@ -200,7 +200,7 @@ export function ProductShell({ children, immersive, accountName, accountSubtitle
         </button>)}
       </nav> : <nav aria-label="主导航">
         <SidebarRailNavigation onHome={active === 'home'} onInbox={active === 'inbox'} onAgent={active === 'agent'}
-          onTasks={tasksActive} openTasks={onTasks}
+          onTasks={tasksActive || active === 'tasks'} openTasks={onTasks}
           inboxUnread={inboxUnread} panel={railPanel}
           prepareAgent={onAgentIntent}
           archivedCount={archivedCount} archiveOpen={archiveOpen} showEmptyArchive

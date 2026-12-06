@@ -287,30 +287,47 @@ h3 {
   top: 102px;
   --d: 0.12s;
 }
-.railbtn.r-agent {
+.railbtn.r-tasks {
   top: 102px;
   --d: 0.14s;
 }
+.railbtn.r-agent {
+  top: 102px;
+  --d: 0.18s;
+}
 .railbtn.r-new {
   top: 139.75px;
-  --d: 0.18s;
+  --d: 0.22s;
 }
 .railbtn.r-archive {
   top: 174.5px;
-  --d: 0.22s;
+  --d: 0.26s;
 }
 .railbtn.r-search {
   top: 208.5px;
-  --d: 0.26s;
+  --d: 0.3s;
 }
 /* 没有归档入口时，搜索行与展开态一样上移。 */
 .railbtn.r-archive.off + .railbtn.r-search { top: 174.5px; }
-/* 有收件箱入口时，它后面的每一行顺延 40px；旧版 AppShell 没有收件箱页，保持原坐标。 */
+/* 有定时任务入口时，Agent 及其后的行顺延 40px。 */
+.rail:has(.r-tasks) .railbtn.r-agent { top: 142px; }
+.rail:has(.r-tasks) .railbtn.r-new { top: 179.75px; }
+.rail:has(.r-tasks) .railbtn.r-archive { top: 214.5px; }
+.rail:has(.r-tasks) .railbtn.r-search { top: 248.5px; }
+.rail:has(.r-tasks) .railbtn.r-archive.off + .railbtn.r-search { top: 214.5px; }
+/* 有收件箱入口时，它后面的每一行再顺延 40px；旧版 AppShell 没有收件箱页，保持原坐标。 */
+.rail:has(.r-inbox) .railbtn.r-tasks { top: 142px; }
 .rail:has(.r-inbox) .railbtn.r-agent { top: 142px; }
 .rail:has(.r-inbox) .railbtn.r-new { top: 179.75px; }
 .rail:has(.r-inbox) .railbtn.r-archive { top: 214.5px; }
 .rail:has(.r-inbox) .railbtn.r-search { top: 248.5px; }
 .rail:has(.r-inbox) .railbtn.r-archive.off + .railbtn.r-search { top: 214.5px; }
+/* 收件箱与定时任务同时存在时，Agent 之后的每一行再加 40px。 */
+.rail:has(.r-inbox):has(.r-tasks) .railbtn.r-agent { top: 182px; }
+.rail:has(.r-inbox):has(.r-tasks) .railbtn.r-new { top: 219.75px; }
+.rail:has(.r-inbox):has(.r-tasks) .railbtn.r-archive { top: 254.5px; }
+.rail:has(.r-inbox):has(.r-tasks) .railbtn.r-search { top: 288.5px; }
+.rail:has(.r-inbox):has(.r-tasks) .railbtn.r-archive.off + .railbtn.r-search { top: 254.5px; }
 /* 收件箱未读：轨道态只留一枚 6px 点，不塞数字。 */
 .railbtn .rail-dot {
   position: absolute;
