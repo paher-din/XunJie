@@ -71,6 +71,7 @@ export function validateDesktopOwner(value: string): string {
 const ownedEnvironmentEntries = new Set([
   'pgdata', 'database.json', 'external-database.json', 'preparing-database.json', 'initdb-password',
   'credentials', 'private', 'logs', 'status.json', 'instance.json', 'launch.json', 'maintenance.json',
+  'desktop-session.json',
   'postgres.log', 'installation.json', 'environment.json', 'backup-policy.json', 'last-backup-settings.json',
   'recovery-boundary.json', 'recovery-state.json', 'recovery-operations', 'retired.json',
   'learning-resources', 'native-channel',

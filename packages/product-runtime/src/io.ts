@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 
 export interface ProcessOwner { pid: number; processIdentity: string }
 let macBootIdentity: Promise<string> | undefined;
-let selfIdentity: Promise<string | null> | undefined;
+let selfIdentity: Promise<string | null | undefined> | undefined;
 let identityHelper: string | undefined;
 
 /**
@@ -22,7 +22,7 @@ export function configureProcessIdentity(helper: string | undefined): void {
 }
 
 /** OS creation identity prevents a recycled PID from owning an old lease. */
-export async function processIdentity(pid: number): Promise<string | null> {
+export async function processIdentity(pid: number): Promise<string | null | undefined> {
   // This process's birth identity cannot change while this module is alive. Other PIDs
   // always query the OS again: their reuse must never turn a stale lease into a live one.
   if (pid !== process.pid) return readProcessIdentity(pid);
@@ -32,7 +32,7 @@ export async function processIdentity(pid: number): Promise<string | null> {
   }, error => { selfIdentity = undefined; throw error; });
   return selfIdentity;
 }
-async function readProcessIdentity(pid: number): Promise<string | null> {
+async function readProcessIdentity(pid: number): Promise<string | null | undefined> {
   if (!alive(pid)) return null;
   try {
     let identity: string;
@@ -50,11 +50,17 @@ async function readProcessIdentity(pid: number): Promise<string | null> {
         .then(result => result.stdout.trim());
       identity = `${await macBootIdentity}:${stdout.trim()}`;
     }
-    if (!identity) return null;
+    // An empty answer means the reader could not inspect it, not that the
+    // process is gone; only a failed liveness probe may report death.
+    if (!identity) return undefined;
     // Only immutable OS creation metadata participates, never process.title/argv.
     return createHash('sha256').update(identity).digest('hex');
   } catch (error) {
-    if (!alive(pid) || ['ENOENT', 'ESRCH', 'EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) return null;
+    const code = (error as NodeJS.ErrnoException).code ?? '';
+    if (!alive(pid) || ['ENOENT', 'ESRCH'].includes(code)) return null;
+    // The process exists but this (often sandboxed) reader may not inspect it.
+    // Unknown identity must not be mistaken for a dead process.
+    if (['EACCES', 'EPERM'].includes(code)) return undefined;
     throw error;
   }
 }
@@ -82,7 +88,11 @@ export async function ownsProcess(owner: ProcessOwner): Promise<boolean> {
 export const alive = (pid: number): boolean => {
   if (!Number.isSafeInteger(pid) || pid < 1) return false;
   try { process.kill(pid, 0); return true; }
-  catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    // Windows reports access denied as EACCES; that process still exists.
+    return code === 'EPERM' || code === 'EACCES';
+  }
 };
 
 export async function readJson<T>(path: string): Promise<T> {

@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url)
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const { dismissRootWindow } = require(join(root, 'apps/desktop/window-close.cjs'))
 
-function harness(platform, { trayReady = true, background = false, release } = {}) {
+function harness(platform, { background = false, release, gone = false } = {}) {
   const events = []
   let settle
   const gate = new Promise(resolve => { settle = resolve })
@@ -19,33 +19,22 @@ function harness(platform, { trayReady = true, background = false, release } = {
       events.push('probe')
       return (release ? gate : Promise.resolve(background)).then(value => value ?? background)
     },
-    showTray: () => { events.push('tray'); return trayReady },
     hide: () => events.push('hide'),
     destroy: () => events.push('destroy'),
-    scheduleIdleStop: () => events.push('idle'),
-    gone: () => false,
+    gone: () => gone,
   })
   return { events, pending, settle }
 }
 
-test('windows and linux close hide before any active-work probe', async () => {
+test('windows and linux close request an exit without touching the window first', async () => {
   for (const platform of ['win32', 'linux']) {
     const { events, pending, settle } = harness(platform, { release: true })
     await Promise.resolve()
-    assert.deepEqual(events, ['tray', 'hide', 'idle'], platform)
+    assert.deepEqual(events, [], platform)
+    assert.equal(await pending, 'quit')
     settle(true)
-    assert.equal(await pending, 'hidden')
-    assert.deepEqual(events, ['tray', 'hide', 'idle'], platform)
+    assert.deepEqual(events, [], platform)
   }
-})
-
-test('a missing tray leaves the window open without waiting for the probe', async () => {
-  const { events, pending, settle } = harness('win32', { trayReady: false, release: true })
-  await Promise.resolve()
-  assert.deepEqual(events, ['tray'])
-  settle(true)
-  assert.equal(await pending, 'open')
-  assert.deepEqual(events, ['tray'])
 })
 
 test('mac close waits for the probe, then destroys a clean window or hides an active one', async () => {
@@ -56,20 +45,29 @@ test('mac close waits for the probe, then destroys a clean window or hides an ac
   assert.equal(await clean.pending, 'destroyed')
   assert.deepEqual(clean.events, ['probe', 'destroy'])
 
-  const active = harness('darwin', { release: true, background: true, trayReady: false })
+  const active = harness('darwin', { release: true, background: true })
   await Promise.resolve()
   assert.deepEqual(active.events, ['probe'])
   active.settle(true)
   assert.equal(await active.pending, 'hidden')
-  assert.deepEqual(active.events, ['probe', 'tray', 'hide'])
+  assert.deepEqual(active.events, ['probe', 'hide'])
 })
 
-test('the title-bar close handler delegates dismissal and does not probe on its own', () => {
+test('a window that disappeared during the probe is not touched again', async () => {
+  const { events, pending, settle } = harness('darwin', { release: true, background: true, gone: true })
+  await Promise.resolve()
+  settle(true)
+  assert.equal(await pending, 'ignored')
+  assert.deepEqual(events, ['probe'])
+})
+
+test('the title-bar close delegates dismissal and turns every exit platform into a quit', () => {
   const source = readFileSync(join(root, 'apps/desktop/main.cjs'), 'utf8')
   const start = source.indexOf("window.on('close'")
   const end = source.indexOf("window.webContents.on('will-prevent-unload'")
   assert.ok(start > 0 && end > start)
   const close = source.slice(start, end)
   assert.match(close, /dismissRootWindow\(/)
-  assert.doesNotMatch(close, /hasActiveWork|pageHasUnsavedWork/)
+  assert.match(close, /action === 'quit'[\s\S]*confirmQuit\(\)/)
+  assert.doesNotMatch(close, /hasActiveWork|pageHasUnsavedWork|showTray|scheduleIdleStop/)
 })

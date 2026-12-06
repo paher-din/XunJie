@@ -1,8 +1,10 @@
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { configureProcessIdentity, readJson } from './io.js';
 import { parseArgs } from 'node:util';
 import { createProductRuntimeHost } from './host.js';
 import { createProductLearningApplication } from './learning-entry.js';
+import { watchDesktopSession } from './desktop-watch.js';
 import { configureStartupTrace, traceStartup } from './startup-trace.js';
 
 const { values } = parseArgs({ strict: true, allowPositionals: false, options: {
@@ -13,26 +15,19 @@ if (!values.root) throw new Error('Usage: daemon --root <product-environment> [-
 // identity rather than starting a second one.
 configureStartupTrace({ root: values.root, attempt: values['desktop-launch'] });
 traceStartup('process-start', 'ok');
-// The temporary IPC channel ties an unpublished launch to the CLI process.
-// After the installation binding commits, the daemon lives independently.
-if (values['desktop-owner']) {
-  if (!process.connected) throw new Error('Desktop daemon requires its launch supervisor.');
-  process.once('disconnect', () => {
-    void started.then(async host => {
-      if (!host) return;
-      const installed = await readJson<{ desktopLaunch?: string }>(join(values.root!, 'installation.json')).catch(() => undefined);
-      if (installed?.desktopLaunch !== values['desktop-launch']) await host.stop();
-    }).catch(error => {
-      console.error((error as Error).message);
-      process.exitCode = 1;
-    });
-  });
+type Host = NonNullable<Awaited<ReturnType<typeof createProductRuntimeHost>>>;
+let started: Promise<Host | undefined> | undefined;
+// The desktop session watchdog (below) owns cleanup when the app disappears,
+// so a CLI exit must not tear down a healthy warm runtime. The IPC channel is
+// only a launch gate: a daemon must be spawned by the CLI, not by hand.
+if (values['desktop-owner'] && !process.connected) {
+  throw new Error('Desktop daemon requires its launch supervisor.');
 }
 if (values['desktop-resources']) {
   const resources = JSON.parse(values['desktop-resources']) as { windowsSessionHelper?: string };
   configureProcessIdentity(resources.windowsSessionHelper);
 }
-const started = createProductRuntimeHost({ root: values.root,
+started = createProductRuntimeHost({ root: values.root,
   ...(values['desktop-owner'] ? { desktop: { owner: values['desktop-owner'], resources: JSON.parse(values['desktop-resources']!) } } : {}),
   ...(values['web-root'] ? { frontendRoot: values['web-root'] } : {}),
   ...(values.headless ? { headless: true } : {}),
@@ -40,5 +35,12 @@ const started = createProductRuntimeHost({ root: values.root,
   console.error((error as Error).message);
   process.exitCode = 1;
   if (process.connected) process.disconnect!();
+  return undefined;
 });
+if (values['desktop-owner'] && existsSync(join(values.root, 'desktop-session.json'))) {
+  void started.then(host => {
+    if (!host) return;
+    watchDesktopSession({ root: values.root!, stop: () => host.stop(), log: message => console.error(message) });
+  }).catch(error => console.error((error as Error).message));
+}
 await started;

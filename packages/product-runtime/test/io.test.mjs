@@ -5,16 +5,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { atomicJson, processIdentity, readJson } from '../src/io.ts';
+import { alive, atomicJson, processIdentity, readJson } from '../src/io.ts';
 
 const exec = promisify(execFile);
 
-test('Windows treats a process that exits between the liveness check and Get-Process as gone', { skip: process.platform !== 'win32' }, async t => {
+test('Windows reports unknown, not gone, when the process exits between liveness and Get-Process', { skip: process.platform !== 'win32' }, async t => {
   const pid = 2147483647;
   const kill = process.kill.bind(process);
   t.mock.method(process, 'kill', (target, signal) => target === pid && signal === 0 ? true : kill(target, signal));
-  assert.equal(await processIdentity(pid), null);
+  assert.equal(await processIdentity(pid), undefined);
   assert.match(await processIdentity(process.pid), /^[a-f0-9]{64}$/);
+});
+
+test('access denied still proves the process exists on Windows', async t => {
+  const kill = process.kill.bind(process);
+  t.mock.method(process, 'kill', () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); });
+  assert.equal(alive(1234), true);
+  t.mock.restoreAll();
+  assert.equal(alive(process.pid), true);
 });
 const ioUrl = new URL('../src/io.ts', import.meta.url).href;
 async function fixture(t) {

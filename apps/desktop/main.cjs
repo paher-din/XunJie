@@ -1,7 +1,7 @@
-const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, net, session, shell } = require('electron')
+const { app, BrowserWindow, Menu, dialog, ipcMain, net, session, shell } = require('electron')
 const { createExternalReader } = require('./external-reader.cjs')
 const { register: registerNativeFiles } = require('./native-files.cjs')
-const { existsSync, readFileSync, readdirSync, realpathSync, statSync } = require('node:fs')
+const { existsSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } = require('node:fs')
 const { basename, dirname, join } = require('node:path')
 const { homedir } = require('node:os')
 const { randomUUID } = require('node:crypto')
@@ -15,27 +15,18 @@ const productPartition = 'persist:xunjie'
 const isMac = process.platform === 'darwin'
 let runtimeOrigin = ''
 let rootWindow
-let tray
 let launch
 let closing = false
 let closeConfirmed = false
 let quitting = false
-let idleStopping = false
 let quitConfirmed = false
 let startupError = false
 let pageBusy = false
 let desktopRuntime
-let idleTimer
-let idleSince = 0
-let idleChecking = false
 let windowDismissed = false
 // 全新安装的第一次打开先用 ASAR 里的轻量入口，学校地址不必等本机服务。
 let firstRunPending = false
 let firstRunDraft = ''
-
-// Closing the window on Windows keeps the local runtime warm for quick reopen;
-// an idle window releases the service after ten minutes.
-const idleStopMs = Number(process.env.XUNJIE_DESKTOP_IDLE_MS) || 10 * 60 * 1000
 
 // One attempt identity covers this window, the CLI launch and the daemon. The
 // switch is opt-in per environment or per launch; a disabled run writes nothing.
@@ -57,6 +48,21 @@ function desktopResourceStore() {
   return join(dirname(root), 'desktop-resources', basename(root))
 }
 
+// The daemon owns the runtime and the local model, and must stop them when this
+// process disappears without a chance to ask (Task Manager, crash, power loss).
+// The marker names the one process allowed to keep the environment warm.
+function desktopSessionFile() { return join(environmentRoot(), 'desktop-session.json') }
+
+function markDesktopSession() {
+  try {
+    writeFileSync(desktopSessionFile(), JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }), { mode: 0o600 })
+  } catch { /* A read-only environment cannot start a runtime that needs writes. */ }
+}
+
+function clearDesktopSession() {
+  try { rmSync(desktopSessionFile(), { force: true }) } catch { /* Nothing left to clear. */ }
+}
+
 // The Windows installer renames its extracted payload into this store instead of
 // letting the first launch copy it again. The directory name carries the release
 // digest, so no separate receipt can get out of step with the bytes.
@@ -75,6 +81,29 @@ function installerPayload() {
   if (existsSync(packagedSource)) return undefined
   const published = newest(/^[a-f0-9]{64}$/)
   if (published.length) return { store, digest: published[0].name }
+}
+
+// Brand assets live in the release the installer already published, not in the
+// install directory it emptied. Splash and window chrome read them before the
+// runtime is staged, so resolution must not depend on a completed start.
+function currentReleaseRoot() {
+  const store = desktopResourceStore()
+  try {
+    const installed = JSON.parse(readFileSync(join(environmentRoot(), 'installation.json'), 'utf8'))
+    const current = installed?.desktopReleases?.current
+    if (typeof current === 'string' && /^[a-f0-9]{64}$/.test(current) && existsSync(join(store, current))) {
+      return join(store, current)
+    }
+  } catch { /* A prepared install may publish before the record exists. */ }
+  const payload = installerPayload()
+  if (payload && existsSync(join(payload.store, payload.digest))) return join(payload.store, payload.digest)
+  try {
+    const published = readdirSync(store).filter(name => /^[a-f0-9]{64}$/.test(name))
+      .map(name => ({ name, at: statSync(join(store, name)).mtimeMs }))
+      .sort((a, b) => b.at - a.at)
+    if (published.length) return join(store, published[0].name)
+  } catch { /* A source checkout has no release store. */ }
+  return undefined
 }
 
 function firstRunPage() {
@@ -151,8 +180,8 @@ function isProductPdf(url) {
 }
 
 function brandAsset(name) {
-  return app.isPackaged ? join(packagedSource, 'web', 'brand', 'xunjie-logo', name)
-    : join(repository, 'apps', 'web', 'public', 'brand', 'xunjie-logo', name)
+  if (!app.isPackaged) return join(repository, 'apps', 'web', 'public', 'brand', 'xunjie-logo', name)
+  return join(currentReleaseRoot() ?? packagedSource, 'web', 'brand', 'xunjie-logo', name)
 }
 
 let splashDocument
@@ -180,47 +209,40 @@ body{display:flex;align-items:center;justify-content:center}
 function showRoot() {
   if (quitting) return
   windowDismissed = false
-  cancelIdleStop()
   if (!rootWindow) { createRoot(); return }
   if (rootWindow.isMinimized()) rootWindow.restore()
   rootWindow.show()
   rootWindow.focus()
-  tray?.destroy()
-  tray = undefined
   if (runtimeOrigin) loadProduct()
 }
 
 function reopen(source) {
-  // A tray click that lands while the idle timer is closing the runtime can
-  // still keep the window. It cannot be honoured once the app has quit.
-  if (quitting && !idleStopping) return
-  if (idleStopping) { idleStopping = false; quitting = false }
+  // A second instance that lands while the app is quitting cannot be honoured.
+  if (quitting) return
   startupTrace.trace('reopen-request', 'ok', { detail: source })
   showRoot()
   startupTrace.trace('reopen-responsive', 'ok', { detail: source })
 }
 
-function showTray() {
-  if (isMac || tray) return
-  const image = nativeImage.createFromPath(brandAsset('favicon-32.png'))
-  if (image.isEmpty()) return
-  tray = new Tray(image)
-  tray.setToolTip('循阶')
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: '打开循阶', click: () => reopen('tray') },
-  ]))
-  tray.on('click', () => reopen('tray'))
-}
-
 async function pageHasUnsavedWork() {
   if (!rootWindow || rootWindow.isDestroyed() || !isRuntimeEntry(rootWindow.webContents.getURL())) return false
   // Exercise the same guards used by the browser, before stopping a service that may still be saving.
-  try {
-    return await rootWindow.webContents.executeJavaScript(`(() => {
+  const probe = rootWindow.webContents.executeJavaScript(`(() => {
       const event = new Event('beforeunload', { cancelable: true });
       return !window.dispatchEvent(event);
-    })()`)
-  } catch { return true }
+    })()`).catch(() => true)
+  // A renderer that never answers (crashed, wedged, or blocked on a native call)
+  // must not turn the close button into a no-op. Treat it as unsaved work so the
+  // confirmation dialog stays reachable.
+  const timeout = new Promise(resolve => { const timer = setTimeout(() => resolve(true), 3000); timer.unref?.() })
+  return await Promise.race([probe, timeout])
+}
+
+function settlesWithin(promise, ms) {
+  return Promise.race([
+    promise.then(() => true),
+    new Promise(resolve => { const timer = setTimeout(() => resolve(false), ms); timer.unref?.() }),
+  ])
 }
 
 async function hasActiveWork() {
@@ -230,44 +252,6 @@ async function hasActiveWork() {
     catch { return true }
   }
   return pageBusy
-}
-
-function cancelIdleStop() {
-  if (idleTimer) { clearInterval(idleTimer); idleTimer = undefined }
-}
-
-function scheduleIdleStop() {
-  if (isMac || idleTimer) return
-  idleSince = Date.now()
-  const every = Math.min(30_000, Math.max(1_000, Math.floor(idleStopMs / 2)))
-  idleTimer = setInterval(() => {
-    if (quitting || idleChecking) return
-    if (launch || startupError || rootWindow?.isVisible()) { idleSince = Date.now(); return }
-    idleChecking = true
-    void (async () => {
-      if (await hasActiveWork()) { idleSince = Date.now(); return }
-      if (Date.now() - idleSince < idleStopMs) return
-      if (await pageHasUnsavedWork()) { idleSince = Date.now(); return }
-      quitting = true
-      idleStopping = true
-      try {
-        await desktopRuntime?.stop()
-        // A reopen during the stop keeps the app; the runtime is started again
-        // from the ordinary path so the window never loads a dead endpoint.
-        if (!idleStopping) { quitting = false; start(); return }
-        idleStopping = false
-        quitConfirmed = true
-        app.quit()
-      } catch {
-        idleStopping = false
-        quitting = false
-        // A failed shutdown keeps the tray alive and retries after another idle period.
-        quitting = false
-        idleSince = Date.now()
-      }
-    })().finally(() => { idleChecking = false })
-  }, every)
-  idleTimer.unref?.()
 }
 
 function openExternalPage(url) {
@@ -410,11 +394,13 @@ function createRoot() {
     void dismissRootWindow({
       platform: process.platform,
       probe: probeCloseWork,
-      showTray: () => { showTray(); return !!tray },
       hide: () => { windowDismissed = true; window.hide() },
       destroy: () => { windowDismissed = true; closeConfirmed = true; window.close() },
-      scheduleIdleStop,
       gone: () => window.isDestroyed() || quitting,
+    }).then(action => {
+      // Windows and Linux close the window by exiting; the runtime and any local
+      // model are stopped by the same confirmation path as the app menu.
+      if (action === 'quit') void confirmQuit()
     }).finally(() => { closing = false })
   })
   window.webContents.on('did-finish-load', () => {
@@ -422,11 +408,7 @@ function createRoot() {
   })
   window.webContents.on('will-prevent-unload', event => {
     if (quitConfirmed) event.preventDefault()
-    else {
-      showTray()
-      if (isMac || tray) { windowDismissed = true; window.hide() }
-      if (!isMac && tray) scheduleIdleStop()
-    }
+    else if (isMac) { windowDismissed = true; window.hide() }
   })
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (isProductPdf(url)) {
@@ -518,7 +500,16 @@ async function confirmQuit() {
   if (quitting) return
   quitting = true
   try {
-    await launch
+    // Windows and Linux close the window as the first acknowledgement; the
+    // runtime stop and any confirmation continue without a frozen window.
+    if (!isMac && rootWindow && !rootWindow.isDestroyed() && rootWindow.isVisible()) {
+      windowDismissed = true
+      rootWindow.hide()
+    }
+    // A stuck launch or runtime stop must not leave a hidden, unkillable app.
+    // app.exit skips will-quit on purpose: the session marker stays behind so
+    // the daemon watchdog releases PostgreSQL and the local model.
+    if (launch && !await settlesWithin(launch, 20_000)) { app.exit(0); return }
     const [active, dirty] = await Promise.all([hasActiveWork(), pageHasUnsavedWork()])
     if (active || dirty) {
       const options = {
@@ -526,7 +517,8 @@ async function confirmQuit() {
         detail: '进行中的本机任务会结束。尚未保存的编辑可能丢失。',
         buttons: ['返回循阶', '结束并退出'], defaultId: 0, cancelId: 0,
       }
-      const response = await (rootWindow ? dialog.showMessageBox(rootWindow, options) : dialog.showMessageBox(options))
+      const parent = rootWindow && !rootWindow.isDestroyed() && rootWindow.isVisible() ? rootWindow : undefined
+      const response = await (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options))
       if (response.response !== 1) {
         quitting = false
         showRoot()
@@ -536,7 +528,7 @@ async function confirmQuit() {
         await rootWindow.webContents.executeJavaScript(`window.dispatchEvent(new Event('xunjie:desktop-drain'))`).catch(() => {})
       }
     }
-    await desktopRuntime?.stop()
+    if (desktopRuntime && !await settlesWithin(desktopRuntime.stop(), 20_000)) { app.exit(0); return }
     quitConfirmed = true
     app.quit()
   } catch (error) {
@@ -553,6 +545,7 @@ else {
   app.on('second-instance', () => reopen('second-instance'))
   app.on('activate', () => reopen('activate'))
   app.on('window-all-closed', () => { if (!isMac && !launch && !quitting && !startupError) app.quit() })
+  app.on('will-quit', clearDesktopSession)
   app.on('before-quit', event => {
     if (quitConfirmed) return
     event.preventDefault()
@@ -561,6 +554,7 @@ else {
   app.whenReady().then(() => {
     app.setName('循阶')
     if (app.isPackaged) {
+      markDesktopSession()
       const root = environmentRoot()
       desktopRuntime = new DesktopRuntime({
         source: packagedSource, root,
