@@ -806,6 +806,10 @@ test('selection, fixed send and later input survive the integrated discussion pa
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A')
   const askSelection = page.getByRole('button', { name: '询问 Agent', exact: true })
   await askSelection.click()
+  // A peeking panel closes 220ms after the pointer leaves; pin it so incidental pointer
+  // movement while the send is in flight cannot unmount the draft input under test.
+  await page.locator('#activity-discussion .product-task-details-pin').click()
+  await expect(page.locator('#activity-discussion .product-task-details-pin')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('region', { name: '上下文引用' }).locator('li')).toHaveCount(1)
   const input = page.getByRole('textbox', { name: '你的问题', exact: true })
   await input.fill('问题甲')
@@ -820,6 +824,9 @@ test('selection, fixed send and later input survive the integrated discussion pa
     await page.getByRole('button', { name: '发送消息', exact: true }).click()
     const sent = await pending
     await input.fill('发送后继续输入乙')
+    await page.mouse.move(10, 10)
+    await page.waitForTimeout(300)
+    await expect(page.locator('#activity-discussion')).not.toHaveAttribute('aria-hidden', 'true')
     await page.locator('.monaco-editor textarea').focus()
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End')
     await page.keyboard.insertText('\n// 作品乙')
@@ -1556,19 +1563,29 @@ test('retained ALU v4 runs after a new release and a home citation is revoked by
   await lowSwitch.press('Enter')
   await expect(lowSwitch).toHaveAttribute('aria-pressed', 'false')
   const checkBoardGeometry = async () => {
-    const [surface, first, last, led, rocker, displays] = await Promise.all([
-      pcb.boundingBox(), highPin.boundingBox(), lowPin.boundingBox(), lowLamp.locator('.alu-pin-led').boundingBox(), lowSwitch.locator('.alu-pin-rocker').boundingBox(),
-      pcb.locator('.alu-seg').boundingBox(),
-    ])
-    expect(Math.abs(surface!.width - surface!.height)).toBeLessThan(1)
-    expect(first!.x).toBeLessThan(last!.x)
-    expect(Math.abs(first!.y - last!.y)).toBeLessThan(1)
-    expect(led!.y + led!.height).toBeLessThan(rocker!.y)
-    expect(Math.abs(led!.x + led!.width / 2 - rocker!.x - rocker!.width / 2)).toBeLessThan(1)
+    // One atomic read. Separate boundingBox calls can straddle a resize or a scroll being
+    // restored after setViewportSize, which moves one pin against the other and fakes a
+    // layout failure that the grid cannot produce.
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    const box = await pcb.evaluate(board => {
+      const read = (element: Element | null) => {
+        if (!element) throw new Error('ALU board geometry target is missing')
+        const { x, y, width, height } = element.getBoundingClientRect()
+        return { x, y, width, height }
+      }
+      const pick = (selector: string) => read(board.querySelector(selector))
+      return { surface: read(board), first: pick('[data-pin="15"]'), last: pick('[data-pin="0"]'),
+        led: pick('[data-pin="0"] .alu-pin-led'), rocker: pick('[data-pin="0"] .alu-pin-rocker'), displays: pick('.alu-seg') }
+    })
+    expect(Math.abs(box.surface.width - box.surface.height)).toBeLessThan(1)
+    expect(box.first.x).toBeLessThan(box.last.x)
+    expect(Math.abs(box.first.y - box.last.y)).toBeLessThan(1)
+    expect(box.led.y + box.led.height).toBeLessThan(box.rocker.y)
+    expect(Math.abs(box.led.x + box.led.width / 2 - box.rocker.x - box.rocker.width / 2)).toBeLessThan(1)
     // On the Rev. C plate the two display windows sit just above the LED bank in the lower third.
-    expect((displays!.y - surface!.y) / surface!.height).toBeCloseTo(0.69, 2)
-    expect(displays!.y + displays!.height).toBeLessThan(led!.y)
-    expect((rocker!.y + rocker!.height - surface!.y) / surface!.height).toBeCloseTo(0.94, 2)
+    expect((box.displays.y - box.surface.y) / box.surface.height).toBeCloseTo(0.69, 2)
+    expect(box.displays.y + box.displays.height).toBeLessThan(box.led.y)
+    expect((box.rocker.y + box.rocker.height - box.surface.y) / box.surface.height).toBeCloseTo(0.94, 2)
   }
   await experiment.getByRole('textbox', { name: /^B（/ }).fill('5')
   await experiment.getByRole('textbox', { name: '预测 F', exact: true }).fill('1110')
