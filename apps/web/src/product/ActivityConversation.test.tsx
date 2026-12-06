@@ -148,6 +148,7 @@ it('locates the fixed read_work file from its real result.file', async () => {
     mediaType: 'text/x-systemverilog', value: 'module alu; endmodule' })
   const data = { file }
   f.conversation.tools = [{ toolCallId: commandId, turnId: f.turnId, stepId: id(), name: 'read_work', state: 'closed',
+    arguments: { objectId: file.objectId, contentId: file.contentId },
     result: { kind: 'completed', outcome: 'success', summary: JSON.stringify({ state: 'completed', file }), data } }]
   await f.render()
   await openTool(commandId); await click('查看原内容')

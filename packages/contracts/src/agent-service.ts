@@ -104,6 +104,8 @@ export const agentConversationInputSchema = z.object({
 }).strict();
 export const agentConversationToolSchema = z.object({
   toolCallId: z.uuid(), turnId: z.uuid(), stepId: z.uuid(), name: z.string().min(1).max(200),
+  /** The exact model-authored arguments, shown in the owner's execution trace. */
+  arguments: z.record(z.string(), z.json()).nullable().optional(),
   state: z.enum(['pending', 'started', 'closed']), result: z.json().nullable(),
   stepNo: z.number().int().positive().optional(), createdAt: z.iso.datetime().optional(),
   inputId: z.uuid().optional(), skill: teachingSkillLoadedSchema.optional(),

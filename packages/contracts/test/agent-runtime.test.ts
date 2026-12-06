@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { agentInputSchema, agentToolResultSchema, defaultAgentTurnBudget } from '@xunjie/contracts/agent-runtime';
+import { agentInputSchema, agentToolResultSchema, agentTurnBudgetSchema, defaultAgentTurnBudget } from '@xunjie/contracts/agent-runtime';
 
 test('a home message needs only its own session and current text', () => {
   const input = agentInputSchema.parse({
@@ -14,13 +14,9 @@ test('a home message needs only its own session and current text', () => {
   assert.equal('activityId' in input, false);
 });
 
-test('Turn budget defaults are the fixed plan limits', () => {
-  assert.equal(defaultAgentTurnBudget.maxSteps, 16);
-  assert.equal(defaultAgentTurnBudget.maxToolCalls, 64);
-  assert.equal(defaultAgentTurnBudget.maxInputTokens, 4_194_304);
-  assert.equal(defaultAgentTurnBudget.maxOutputTokens, 65_536);
-  assert.equal(defaultAgentTurnBudget.maxCallMs, 600_000);
-  assert.equal(defaultAgentTurnBudget.hardDeadlineMs, 86_400_000);
+test('Turn budget defaults are unbounded like the Harness loop', () => {
+  assert.deepEqual(defaultAgentTurnBudget, {});
+  assert.equal(agentTurnBudgetSchema.parse({ deadline: null }).maxSteps, undefined);
 });
 
 test('tool results keep five explicit kinds and never reuse one shape', () => {

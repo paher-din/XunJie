@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { describeScheduledTaskTrigger, nextScheduledRun, scheduledTaskDraftSchema,
-  scheduledTaskSignature, scheduledTaskTriggerSchema } from '../dist/scheduled-tasks.js';
+  scheduledTaskSignature, scheduledTaskToolCommandSchema, scheduledTaskTriggerSchema } from '../dist/scheduled-tasks.js';
 
 const at = (value: string) => new Date(value);
 
@@ -47,4 +47,16 @@ test('the duplicate signature ignores set ordering in schedules', () => {
     schedule: { kind: 'weekly', time: '09:00', weekdays: [3, 1] } })),
   scheduledTaskSignature(scheduledTaskDraftSchema.parse({ ...base,
     schedule: { kind: 'weekly', time: '09:00', weekdays: [1, 3] } })));
+});
+
+test('the assistant tool accepts a relative one-off schedule', () => {
+  const parsed = scheduledTaskToolCommandSchema.safeParse({ action: 'create', name: '提醒睡觉',
+    schedule: { kind: 'once', inMinutes: 1 }, trigger: null, target: null });
+  assert.equal(parsed.success, true);
+  if (parsed.success && parsed.data.action === 'create') {
+    assert.equal(parsed.data.schedule?.kind, 'once');
+    assert.equal('inMinutes' in (parsed.data.schedule ?? {}), true);
+  }
+  assert.equal(scheduledTaskToolCommandSchema.safeParse({ action: 'create', name: '提醒睡觉',
+    schedule: { kind: 'once', inMinutes: 0 }, trigger: null, target: null }).success, false);
 });

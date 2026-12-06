@@ -700,6 +700,37 @@ test('编辑提问前的消息会退休旧回应，不把旧回答重新带入�
   } finally { await h.close(); }
 });
 
+test('默认没有 Turn 预算：工具连续跟进超过 16 Steps 仍继续', async () => {
+  const rounds = 18;
+  const responses = Array.from({ length: rounds }, (_, index) => ({ text: `第 ${index + 1} 轮`,
+    toolIntents: [{ callId: `c${index + 1}`, name: 'echo', arguments: { value: String(index + 1) } }] }));
+  responses.push({ text: '全部完成', toolIntents: [] });
+  const h = await harness(responses);
+  try {
+    const receipt = await h.runtime.submit(h.identity, input(h.session.sessionId, '连续执行'));
+    await h.settle();
+    const snapshot = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
+    const turn = snapshot.turns.find(t => t.turnId === receipt.turnId);
+    assert.equal(turn.state, 'completed');
+    assert.equal(snapshot.steps.length, rounds + 1);
+  } finally { await h.close(); }
+});
+
+test('a Turn stopped by its Step budget keeps the exact budget dimension', async () => {
+  const h = await harness([
+    { text: '调用工具', toolIntents: [{ callId: 'c1', name: 'echo', arguments: { value: 'hi' } }] },
+    { text: '工具已完成', toolIntents: [] },
+  ], [echoTool()], {}, { maxSteps: 1 });
+  try {
+    const receipt = await h.runtime.submit(h.identity, input(h.session.sessionId, '请回显'));
+    await h.settle();
+    const snapshot = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
+    const turn = snapshot.turns.find(t => t.turnId === receipt.turnId);
+    assert.equal(turn.state, 'failed');
+    assert.equal(turn.reason, 'step-budget-exhausted');
+  } finally { await h.close(); }
+});
+
 test('一次响应含一个工具：1 Step 派发工具，结果后下一 Step 解释，Turn completed', async () => {
   const h = await harness([
     { text: '调用工具', toolIntents: [{ callId: 'c1', name: 'echo', arguments: { value: 'hi' } }] },

@@ -188,7 +188,8 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
           && call.result?.kind === 'completed' && call.result.outcome === 'success')
           historySearches.set(call.toolCallId, record(call.result.data).items);
         tools.push({ toolCallId: call.toolCallId, turnId: step.turnId, stepId: call.stepId,
-          name: call.name, state: call.state, result: call.result, stepNo: step.stepNo, createdAt: call.createdAt,
+          name: call.name, arguments: call.input, state: call.state, result: call.result,
+          stepNo: step.stepNo, createdAt: call.createdAt,
           ...(inputId ? { inputId } : {}), ...(loaded.success ? { skill: loaded.data } : {}) });
         const workspace = record(record(call.result).data).workspace;
         const fixed = record(workspace);

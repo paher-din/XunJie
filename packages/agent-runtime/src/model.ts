@@ -161,12 +161,15 @@ export function createModelAdapter(source: ModelGatewaySource, store: AgentStore
       if (input.signal.aborted) throw new AgentError('cancelled');
       // Re-read the live ledger before every real dispatch; earlier Attempts may already have consumed it.
       const live = await store.budgetOf(input.turnId);
-      const remainingInput = live.budget.maxInputTokens - live.usage.inputTokens;
+      const remainingInput = live.budget.maxInputTokens === undefined
+        ? Number.MAX_SAFE_INTEGER : live.budget.maxInputTokens - live.usage.inputTokens;
       if (remainingInput < 1) throw new AgentError('input-budget-exhausted');
       const estimate = Math.ceil(Buffer.byteLength(JSON.stringify({ system: input.system, tools: input.tools,
         history: input.history, text: input.text, images: input.images }), 'utf8') / 3) + 4096;
       const attemptInputReserve = Math.max(1, Math.min(estimate, remainingInput));
-      const attemptMaxOutput = Math.min(connection.maxOutputTokens, live.budget.maxOutputTokens - live.usage.outputTokens);
+      const remainingOutput = live.budget.maxOutputTokens === undefined
+        ? Number.MAX_SAFE_INTEGER : live.budget.maxOutputTokens - live.usage.outputTokens;
+      const attemptMaxOutput = Math.min(connection.maxOutputTokens, remainingOutput);
       if (attemptMaxOutput < 1) throw new AgentError('output-budget-exhausted');
       // A failed publish may close the old segment; every retry starts from a fresh legal boundary.
       // The first attempt already resolved the segment before entering this loop; re-resolving it
@@ -186,7 +189,9 @@ export function createModelAdapter(source: ModelGatewaySource, store: AgentStore
       await store.saveAttempt(input.stepId, { attemptId, attemptNo: attemptNoActual, requestRef: null,
         reserved: { inputTokens: attemptInputReserve, outputTokens: attemptMaxOutput } });
       const permit = { sessionId: input.sessionId, runId: input.turnId, stepId: input.stepId, operationId: attemptId, generation: 1 };
-      const timeoutMs = Math.min(input.budget.maxCallMs, Math.max(250, Date.parse(input.budget.deadline) - Date.now()));
+      const turnDeadline = live.budget.deadline ? Date.parse(live.budget.deadline) : Number.POSITIVE_INFINITY;
+      const timeoutMs = live.budget.maxCallMs ?? (Number.isFinite(turnDeadline) ? Math.max(250, turnDeadline - Date.now()) : undefined);
+      const admissionDeadline = timeoutMs === undefined ? Number.POSITIVE_INFINITY : Date.now() + timeoutMs;
       const text = rebuilt ? input.rebuildText ?? input.text : input.text;
       const historySources = rebuilt ? input.rebuildHistorySources ?? input.historySources : input.historySources;
       let fact: ModelAttempt;
@@ -196,7 +201,7 @@ export function createModelAdapter(source: ModelGatewaySource, store: AgentStore
           attemptId, purpose: 'learning', segmentId: segment.segmentId, expectedSequence: segment.sequence,
           input: { text,
             images: allImages, toolResults: input.toolResults, observations: [] },
-          limits: { maxOutputTokens: attemptMaxOutput, timeoutMs }, authority: { formatVersion: 1, permit },
+          limits: { maxOutputTokens: attemptMaxOutput, ...(timeoutMs === undefined ? {} : { timeoutMs }) }, authority: { formatVersion: 1, permit },
         })), input.signal);
         if (fact.state === 'accepted') {
           const capacity = await raceAbort(measureAttemptCapacity(gateway, { ...input, text, images: allImages }, connection, attemptId,
@@ -238,9 +243,9 @@ export function createModelAdapter(source: ModelGatewaySource, store: AgentStore
           // irreversible gateway dispatch. The earlier check covers assembly,
           // while this check closes the intervening persistence window.
           fact = await dispatchWhenAvailable(gateway, input.identity, attemptId, { formatVersion: 1, permit }, input.signal,
-            Math.min(Date.parse(input.budget.deadline), Date.now() + timeoutMs), () => input.verifyContext?.({ rebuilt }));
+            admissionDeadline, () => input.verifyContext?.({ rebuilt }));
         }
-        const deadline = Math.min(Date.parse(input.budget.deadline), Date.now() + timeoutMs);
+        const deadline = admissionDeadline;
         let progressRevision = 0;
         while (!fact.physicalRequestEnded && fact.state !== 'accepted' && fact.state !== 'unknown' && Date.now() < deadline) {
           // 取消统一由下方 catch 处理，避免轮询起点观察到 abort 后又重复取消上游。

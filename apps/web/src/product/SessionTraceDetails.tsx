@@ -51,7 +51,7 @@ export default function SessionTraceDetails({ active, runId, run, inputId, assis
             commandId: tool.toolCallId, runId: tool.turnId, name: tool.name,
             state: tool.state === 'closed' ? 'settled' : tool.state === 'pending' ? 'prepared' : 'dispatching',
             outcome: tool.state === 'closed' ? toolFailed(tool) ? 'failed' : 'completed' : null,
-            feedback: toolDetail(tool), result: toolResultData(tool), arguments: {}, basis: {}, source: null,
+            feedback: toolDetail(tool), result: toolResultData(tool), arguments: tool.arguments ?? {}, basis: {}, source: null,
           }]} />)}</div>
     })}
   </AgentTrace>

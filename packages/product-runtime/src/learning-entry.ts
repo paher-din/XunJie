@@ -1077,6 +1077,10 @@ export async function createProductLearningApplication(context: {
                 ? scope.sessionId : sessionId };
             const kind = string('kind');
             if (kind === 'student-answer') return true;
+            // Generic tool evidence is produced by this session's own tool execution and
+            // carries no external object that needs reauthorization. Dropping it makes the
+            // model forget successful writes and repeat them on the next Step.
+            if (kind === 'tool-evidence') return true;
             if (kind === 'project-receipt') return !!(await personalProjects.read(identity, z.uuid().parse(source.projectId)));
             if (kind === 'material-list' && Array.isArray(source.references)) {
               for (const ref of source.references) {

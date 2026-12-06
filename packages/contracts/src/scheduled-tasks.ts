@@ -22,6 +22,15 @@ export const scheduledTaskScheduleSchema = z.discriminatedUnion('kind', [
 ]);
 export type ScheduledTaskSchedule = z.infer<typeof scheduledTaskScheduleSchema>;
 
+/** The assistant may express a one-off task relative to the current minute. */
+export const scheduledTaskRelativeScheduleSchema = z.object({
+  kind: z.literal('once'),
+  inMinutes: z.number().int().min(1).max(60 * 24 * 30),
+}).strict();
+export const scheduledTaskToolScheduleSchema = z.union([
+  scheduledTaskScheduleSchema, scheduledTaskRelativeScheduleSchema]);
+export type ScheduledTaskToolSchedule = z.infer<typeof scheduledTaskToolScheduleSchema>;
+
 export const scheduledTaskEventSchema = z.enum(['new-task', 'task-update', 'teacher-feedback', 'teacher-message']);
 export type ScheduledTaskEvent = z.infer<typeof scheduledTaskEventSchema>;
 export const scheduledTaskEventLabels: Record<ScheduledTaskEvent, string> = {
@@ -262,20 +271,25 @@ export function describeScheduledTaskTrigger(trigger: ScheduledTaskTrigger): str
 /** The assistant's one task tool. The page uses the same draft shape, so both write identical records. */
 export const scheduledTaskToolCommandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('create'), name: z.string().trim().min(1).max(2000),
-    schedule: scheduledTaskScheduleSchema.nullable(), trigger: scheduledTaskTriggerSchema.nullable(),
+    schedule: scheduledTaskToolScheduleSchema.nullable(), trigger: scheduledTaskTriggerSchema.nullable(),
     target: scheduledTaskTargetSchema.nullable() }).strict(),
   z.object({ action: z.literal('list') }).strict(),
   z.object({ action: z.literal('view'), taskId: z.uuid().nullable().optional(),
     name: z.string().trim().min(1).max(200).nullable().optional() }).strict(),
-  z.object({ action: z.literal('update'), taskId: z.uuid(),
+  z.object({ action: z.literal('update'), taskId: z.uuid().nullable().optional(),
+    name: z.string().trim().min(1).max(2000).nullable().optional(),
     changes: z.object({ name: z.string().trim().min(1).max(2000).optional(),
-      schedule: scheduledTaskScheduleSchema.nullable().optional(),
+      schedule: scheduledTaskToolScheduleSchema.nullable().optional(),
       trigger: scheduledTaskTriggerSchema.nullable().optional(),
       target: scheduledTaskTargetSchema.optional() }).strict() }).strict(),
-  z.object({ action: z.literal('pause'), taskId: z.uuid() }).strict(),
-  z.object({ action: z.literal('resume'), taskId: z.uuid() }).strict(),
-  z.object({ action: z.literal('remove'), taskId: z.uuid() }).strict(),
-  z.object({ action: z.literal('run'), taskId: z.uuid() }).strict(),
+  z.object({ action: z.literal('pause'), taskId: z.uuid().nullable().optional(),
+    name: z.string().trim().min(1).max(2000).nullable().optional() }).strict(),
+  z.object({ action: z.literal('resume'), taskId: z.uuid().nullable().optional(),
+    name: z.string().trim().min(1).max(2000).nullable().optional() }).strict(),
+  z.object({ action: z.literal('remove'), taskId: z.uuid().nullable().optional(),
+    name: z.string().trim().min(1).max(2000).nullable().optional() }).strict(),
+  z.object({ action: z.literal('run'), taskId: z.uuid().nullable().optional(),
+    name: z.string().trim().min(1).max(2000).nullable().optional() }).strict(),
 ]);
 export type ScheduledTaskToolCommand = z.infer<typeof scheduledTaskToolCommandSchema>;
 

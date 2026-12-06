@@ -373,11 +373,17 @@ function SessionTrace({ index, runId, inputId, renderTool }: Pick<SessionProps, 
   const failure = run?.state === 'failed' ? run.reason === 'teacher-model-unavailable'
     ? '当前教师模型不可用，请切换或重新配置模型。原问题仍保留。'
     : run.reason === 'model-unavailable' ? '所选模型当前不可用。请在设置中确认连接已启用且凭据有效，或切换模型后重试。'
-    : ['budget_exhausted', 'budget-exhausted', 'input-budget-exhausted', 'output-budget-exhausted'].includes(run.reason)
-    ? '本次回答已达到预算上限，原问题和内容已保留。'
-    : ['context-capacity-exceeded', 'context-capacity-preflight'].includes(run.reason)
-      ? '当前模型容纳不了这次回答所需的上下文。可以缩小引用范围，或换用上下文更大的模型。'
-      : '这次回答未能完成，原问题和内容已保留，可以稍后继续。' : ''
+    : run.reason === 'step-budget-exhausted'
+      ? '本次回答达到单回合步数上限，原问题和内容已保留。可以用“继续生成”接着跑。'
+      : run.reason === 'tool-budget-exhausted'
+        ? '本次回答达到单回合工具调用上限，原问题和内容已保留。可以用“继续生成”接着跑。'
+        : run.reason === 'input-budget-exhausted' || run.reason === 'output-budget-exhausted'
+          ? '本次回答达到单回合模型用量上限，原问题和内容已保留。可以用“继续生成”接着跑。'
+          : ['budget_exhausted', 'budget-exhausted'].includes(run.reason)
+            ? '本次回答已达到预算上限，原问题和内容已保留。'
+            : ['context-capacity-exceeded', 'context-capacity-preflight'].includes(run.reason)
+              ? '当前模型容纳不了这次回答所需的上下文。可以缩小引用范围，或换用上下文更大的模型。'
+              : '这次回答未能完成，原问题和内容已保留，可以稍后继续。' : ''
   if (waitingForReply) return <div className="turn-status workspace-waiting"><WaitTail /></div>
   if (!thinking.length && !tools.length) return failure ? <p role="status" className="learning-error">{failure}</p> : null
   return <><Suspense fallback={<div role="status">正在读取执行记录…</div>}>
