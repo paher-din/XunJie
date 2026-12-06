@@ -4,10 +4,11 @@ import { UserMessage } from '@xunjie/ui/chat'
 import { useAgentImagePreviews } from '../reliable-workspace/agent-images'
 import type { PluginReference } from '@xunjie/contracts/agent-plugins'
 
-export function ConversationUserMessage({ scope, imageReferences = [], pluginRefs, ...message }: Omit<ComponentProps<typeof UserMessage>, 'images' | 'unavailableImages'> & {
+export function ConversationUserMessage({ scope, imageReferences = [], imageLoader, pluginRefs, ...message }: Omit<ComponentProps<typeof UserMessage>, 'images' | 'unavailableImages'> & {
   scope: string; imageReferences?: readonly ModelMessageImage[]; pluginRefs?: readonly PluginReference[]
+  imageLoader?: (image: ModelMessageImage) => Promise<string>
 }) {
-  const previews = useAgentImagePreviews(scope, imageReferences)
+  const previews = useAgentImagePreviews(scope, imageReferences, imageLoader)
   const images = imageReferences.flatMap(image => {
     const dataUrl = previews[image.imageId]
     return dataUrl ? [{ name: image.name, dataUrl }] : []

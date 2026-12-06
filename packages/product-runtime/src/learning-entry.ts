@@ -11,6 +11,9 @@ import { z } from 'zod';
 import type { OwnedStorage, StorageBinding, DatabaseConnection } from '@xunjie/storage';
 import { createSpaces, spaceMigrations, createLearningData, learningMigrations, validateLearningData, createCourses, spaceCourseMigrations, linuxSessionEntry, productNativeAdapters, createNativeChannel, collectExecutionBoundary, validateExecutionBoundary, collectLearningSources, validateLearningSources, createTeacherWorkspace } from '@xunjie/learning-space';
 import { createCourseInbox } from './course-inbox.js';
+import { createChannelRouter } from './assistant-channels/router.js';
+import { createScheduledTaskService } from './scheduled-tasks/service.js';
+import { startScheduledTaskScheduler } from './scheduled-tasks/scheduler.js';
 import { createLearningEntry } from './learning-http/index.js';
 import { probeOnDeviceModel } from './on-device-model.js';
 import { openOnDeviceInstall, type OnDeviceInstall } from './on-device-install.js';
@@ -1151,7 +1154,8 @@ export async function createProductLearningApplication(context: {
                   return session.workspace ? { sessionId, activityId: session.workspace.activityId, target: session.workspace.target, ready: session.state === 'ready' } : null;
                 } catch (error) { if (error instanceof StorageError && error.code === 'missing') return null; throw error; }
               },
-            }, materials: projectMaterials, historySource };
+            }, materials: projectMaterials, historySource,
+            ...(taskService ? { tasks: (identity: SpaceIdentity, sessionId: string) => taskService.port(identity, sessionId) } : {}) };
     }
     const studentFacts = learning && directory ? createStudentFacts({ activity: workspaceOpen,
       async sources(identity) {
@@ -1285,7 +1289,9 @@ export async function createProductLearningApplication(context: {
           const documents = documentsForInput();
           // Only names actually assembled for this scene, never a wildcard of all potential tools.
           const sceneNames = session.scenario === 'student-assistant' ? learningToolNames : workspaceToolNames;
-          const toolNames = [...new Set([...sceneNames, ...documents.map(tool => tool.definition.name), 'student_ask'])];
+          const scheduledName = session.scenario === 'student-assistant' && taskService ? 'schedule' : null;
+          const toolNames = [...new Set([...sceneNames, ...documents.map(tool => tool.definition.name), 'student_ask',
+            ...(scheduledName ? [scheduledName] : [])])];
           const skills = sessionSkills ? createSkillTools({ owner: { ...data!.storage.owner, version: 1 }, skills: sessionSkills,
             toolNames: async () => toolNames }) : undefined;
           const contextExtension = async (input: ScenarioInput) => {
@@ -1332,10 +1338,22 @@ export async function createProductLearningApplication(context: {
       workspaceRequest: projectWorkspaceRequest,
     }) : undefined;
     const translateSkillDescription = model && models ? createSkillDescriptionTranslator(model.storage, models) : undefined;
+    /** Set right after the channel router exists; the session wrapper below closes over this binding. */
+    let channelRouter: ReturnType<typeof createChannelRouter> | undefined;
+    const baseSessions = (sessionAgent?.sessions ?? directoryApplication)!;
     const sessionHttp = directory && directoryApplication ? {
       authorizeTeacherCourse,
       ...(workspaceHistory ? { workspaceHistoryExit: (session: AgentSession) => workspaceHistory.leave(historyScope(session)) } : {}),
-      sessions: sessionAgent?.sessions ?? directoryApplication,
+      sessions: baseSessions ? {
+        ...baseSessions,
+        async update(identity: SpaceIdentity, input: Parameters<typeof baseSessions.update>[1]) {
+          const next = await baseSessions.update(identity, input);
+          // Archiving or deleting the conversation a channel writes to leaves it without a place
+          // to answer, so the channel immediately adopts a fresh empty one.
+          if (channelRouter && (next.archived || next.deleted)) await channelRouter.sessionClosed(identity, next.sessionId);
+          return next;
+        },
+      } : baseSessions,
       async agent(identity: SpaceIdentity, id: string) {
         const session = await directory.read(identity, id);
         if (session.deleted) throw new StorageError('missing');
@@ -1358,6 +1376,19 @@ export async function createProductLearningApplication(context: {
         return sessionSkills;
       } } : {}),
     } : undefined;
+    channelRouter = learning && models && directory && sessionHttp ? createChannelRouter({
+      channels: learning.assistantChannels,
+      sessions: sessionHttp.sessions,
+      agent: async (identity, sessionId) => {
+        const session = await directory!.read(identity, sessionId);
+        if (session.deleted) throw new StorageError('missing');
+        return sessionRuntimeFor(session);
+      },
+      images: models.images,
+      identity: () => spaces.readPersonal(),
+      authorize: identity => spaces.authorize(identity),
+      log: (message, error) => console.error('[channels]', message, error instanceof Error ? error.message : error ?? ''),
+    }) : undefined;
     // Task facts can live at a different owner from their Agent Turns. Resolve the retained
     // directory/owner association instead of looking for a remote Turn in this host's database.
     async function taskSessionIdOfTurn(turnId: string, identity?: SpaceIdentity, activityId?: string): Promise<string> {
@@ -1608,7 +1639,23 @@ export async function createProductLearningApplication(context: {
       return { courses: catalog.courses.filter((_, index) => allowed[index]) };
     };
     const courseInbox = createCourseInbox({ courses, ...(learning ? { learning } : {}), teacherCatalog });
-    return { owners, isolatedReads: true as const,
+    const taskService = sessionHttp && learning ? createScheduledTaskService({
+      tasks: learning.scheduledTasks,
+      sessions: sessionHttp.sessions,
+      agent: async (identity, sessionId) => sessionRuntimeFor(await directory!.read(identity, sessionId)),
+      identity: () => spaces.readPersonal(),
+      authorize: identity => spaces.authorize(identity),
+      push: (identity, sessionId, text) => channelRouter?.push(identity, sessionId, text) ?? Promise.resolve('none'),
+      inbox: courseInbox,
+      activities: identity => learning.listForHome(identity),
+      log: (message, error) => console.error('[tasks]', message, error instanceof Error ? error.message : error ?? ''),
+    }) : undefined;
+    let stopScheduler: (() => void) | undefined;
+    const startScheduler = () => {
+      if (stopScheduler || !taskService || environment.profile !== 'local') return;
+      stopScheduler = startScheduledTaskScheduler(taskService).stop;
+    };
+    const entry = { owners, isolatedReads: true as const,
       ...(environment.profile === 'local' && data && schoolClient ? {
         async hasLocalPersonalAccount() {
           if ((await schoolClient!.list({ rememberCleanup: false })).length) return false;
@@ -1637,6 +1684,7 @@ export async function createProductLearningApplication(context: {
       },
       lifecycle: {
       async pause() {
+        stopScheduler?.(); stopScheduler = undefined;
         await Promise.all([workspaceHistory?.pause(), materialIndex?.pause(), schoolClient?.pauseDownloads()]);
         if (standaloneAgent) await standaloneAgent.lifecycle.pause(); else sessionAgent?.closeDispatch();
         await lifecycle?.pause();
@@ -1647,8 +1695,10 @@ export async function createProductLearningApplication(context: {
         workspaceHistory?.resume();
         materialIndex?.resume();
         if (standaloneAgent) await standaloneAgent.lifecycle.resume(); else await sessionAgent?.resume();
+        if (!isolatedAtStartup) startScheduler();
       },
       async close() {
+        stopScheduler?.();
         await Promise.all([workspaceHistory?.pause(), materialIndex?.close(), schoolClient?.pauseDownloads()]);
         await deviceIndex?.close();
         await deviceOcr?.close();
@@ -1712,6 +1762,8 @@ export async function createProductLearningApplication(context: {
         ...(deviceOcr ? { deviceOcr: { installer: deviceOcr, openActivity: workspaceOpen, index: deviceIndex! } } : {}),
         ...(environment.profile === 'local' ? { probeOnDeviceModel: localInstall?.probe ?? (() => probeOnDeviceModel(root)),
           ...(externalInference ? { onDeviceInference: externalInference } : {}), ...(localInstall ? { onDeviceInstall: localInstall } : {}) } : {}),
+        ...(channelRouter ? { channels: channelRouter } : {}),
+        ...(taskService ? { tasks: taskService } : {}),
         ...(sessionHttp ? { async agentSessions(_identity: SpaceIdentity, teacher?: boolean) {
           if (!teacher) return sessionHttp;
           if (!localDirectory || !sessionAgent) throw new StorageError('unavailable');
@@ -1814,6 +1866,8 @@ export async function createProductLearningApplication(context: {
           : { name: 'native-sessions', required: false, state: 'unavailable' as const,
             detail: 'restricted-entry-not-measured' }];
       } } : {}) };
+    if (!isolatedAtStartup) startScheduler();
+    return entry;
   } catch (error) {
     await localInstall?.close();
     if (standaloneAgent) await standaloneAgent.lifecycle.close(); else await sessionAgent?.close();

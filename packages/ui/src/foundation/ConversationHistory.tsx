@@ -189,6 +189,8 @@ export interface ConversationPaneProps {
   moreArchived: boolean
   foldSignal?: unknown
   searchRef?: RefObject<HTMLInputElement | null>
+  /** 列表顶部的宿主插槽（通道栏）；搜索与归档视图里让位给结果。 */
+  channelRail?: ReactNode
   onNew: () => void
   onOpen: (id: string) => void
   onToggleArchive: (open: boolean) => void
@@ -252,6 +254,7 @@ export function ConversationPane(props: ConversationPaneProps) {
           value={props.query} onChange={event => props.onSearch(event.target.value)} />
       </div>
       <ConversationPaneSwap className="agent-groups">
+        {!props.searching && props.channelRail}
         {props.pinned.length > 0 || props.groups.length > 0 || props.archivedHits.length > 0 ? <>
           {props.pinned.length > 0 && group('置顶', props.pinned)}
           {props.groups.map(item => group(item.label, item.items))}

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { z } from 'zod'
 import { modelImageAttachmentScopeSchema, modelMessageImageSchema } from '@xunjie/contracts/model-connections'
 import type { ModelImageAttachmentScope, ModelMessageImage } from '@xunjie/contracts/model-connections'
 import { ReliableRecordStore } from './record-store'
@@ -62,16 +63,50 @@ export async function uploadAgentImage(subject: string, attachmentScope: ModelIm
   return image
 }
 
-export function useAgentImagePreviews(subject: string, images: readonly ModelMessageImage[]) {
-  const keys = JSON.stringify(images.map(image => [image.imageId, previewKey(subject, image)]))
+export type AgentImagePreviewSubject = { spaceKey: string; namespace: string;
+  identity: { environmentId: string; spaceId: string; principalId: string } }
+const imageReadResult = z.object({ sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  dataBase64: z.string().min(1).max(360_000) }).strict()
+
+/** WeChat/Feishu images were uploaded by the host, not this browser, so they have no local preview.
+ * Read them back through the same attachment scope that the message carries. */
+export async function loadAgentImagePreview(scope: string, subject: AgentImagePreviewSubject,
+  sessionId: string, image: ModelMessageImage): Promise<string> {
+  const key = previewKey(scope, image)
+  const saved = await previews.read(key).catch(() => undefined)
+  if (saved?.src) return saved.src
+  const response = await fetch('/api/learning/models/images/read', {
+    method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+    headers: { 'content-type': 'application/json', 'x-xj-space': subject.spaceKey,
+      'x-xj-namespace': subject.namespace,
+      'x-xj-expected-subject': [subject.identity.environmentId, subject.identity.spaceId, subject.identity.principalId].join('.') },
+    body: JSON.stringify({ imageId: image.imageId, version: image.version,
+      scope: { kind: 'session', sessionId } }),
+    signal: AbortSignal.timeout(30000),
+  })
+  if (!response.ok) throw new Error('图片暂时无法读取。')
+  const result = imageReadResult.parse(await response.json())
+  if (result.sha256 !== image.sha256) throw new Error('图片内容与消息记录不一致。')
+  const src = 'data:image/png;base64,' + result.dataBase64
+  await previews.change(key, () => ({ key, src }))
+  return src
+}
+
+export function useAgentImagePreviews(subject: string, images: readonly ModelMessageImage[],
+  load?: (image: ModelMessageImage) => Promise<string>) {
+  const keys = JSON.stringify(images.map(image => [image.imageId, previewKey(subject, image), image]))
   const [loaded, setLoaded] = useState<{ keys: string; urls: Record<string, string> }>({ keys: '', urls: {} })
   useEffect(() => {
     let active = true
-    const entries = JSON.parse(keys) as [string, string][]
-    if (entries.length) void Promise.all(entries.map(async ([id, key]) =>
-      [id, (await previews.read(key).catch(() => undefined))?.src ?? ''] as const))
-      .then(values => { if (active) setLoaded({ keys, urls: Object.fromEntries(values) }) })
+    const entries = JSON.parse(keys) as [string, string, ModelMessageImage][]
+    if (entries.length) void Promise.all(entries.map(async ([id, key, image]) => {
+      // A locally selected upload already has its exact bytes; never ask the host again for it.
+      const saved = await previews.read(key).catch(() => undefined)
+      if (saved?.src) return [id, saved.src] as const
+      if (!load) return [id, ''] as const
+      try { return [id, await load(image)] as const } catch { return [id, ''] as const }
+    })).then(values => { if (active) setLoaded({ keys, urls: Object.fromEntries(values) }) })
     return () => { active = false }
-  }, [keys])
+  }, [keys, load])
   return loaded.keys === keys ? loaded.urls : {}
 }

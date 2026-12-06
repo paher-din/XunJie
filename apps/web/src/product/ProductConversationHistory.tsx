@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { AgentSession } from '@xunjie/contracts/agent-sessions'
 import { ConversationPane } from '@xunjie/ui/foundation'
 import { Icon } from '@xunjie/ui/icons'
@@ -10,7 +10,7 @@ const CLOSED_MENU = { id: null as string | null, up: false, closing: false }
 
 export function ProductConversationHistory({ sessions, activeId, archiveOpen, query, error, ready, busy,
   scopeKey, visible = true, readOnly = false, onNew, onOpen, onArchiveOpenChange, onQueryChange,
-  onArchive, onRestore, onRename, onPin, onDelete, onRetry }: {
+  onArchive, onRestore, onRename, onPin, onDelete, onRetry, channelRail }: {
   sessions: readonly AgentSession[]
   activeId?: string
   archiveOpen: boolean
@@ -31,6 +31,7 @@ export function ProductConversationHistory({ sessions, activeId, archiveOpen, qu
   onPin: (id: string, pinned: boolean) => Promise<boolean>
   onDelete: (id: string) => Promise<boolean>
   onRetry: () => void
+  channelRail?: ReactNode
 }) {
   // The controller also reports background read/import failures; those stay beside Retry.
   const operationError = error === '对话操作未确认，请检查连接后再次操作。' ? error : ''
@@ -116,6 +117,7 @@ export function ProductConversationHistory({ sessions, activeId, archiveOpen, qu
       archivedHits={term ? archived.filter(matches) : []} pinned={pinned} groups={groups} archiveOpen={archiveOpen}
       query={query} searching={!!term} activeId={activeId ?? null} menu={menu} renamingId={renamingId} confirmingId={confirmingId}
       foldedGroups={foldedGroups} foldingGroup={foldingGroup} foldableGroups={FOLDABLE_GROUPS} actionsDisabled={busy || readOnly}
+      channelRail={channelRail}
       remaining={!term && rest.length > shown} moreArchived={archived.length > archivedShown}
       foldSignal={foldedGroups.join('|') + ':' + (foldingGroup ?? '')} searchRef={search}
       onNew={() => { clearModes(); onNew() }} onOpen={id => { clearModes(); onOpen(id) }}

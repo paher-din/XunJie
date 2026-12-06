@@ -4,6 +4,7 @@ import type { AgentConversation } from '@xunjie/contracts/agent-service'
 import { parseCitationText } from '@xunjie/contracts/agent-citations'
 import { AgentMessage, UserMessage, MessageRailHistoryContext, MessageTaskCard, WaitTail } from '@xunjie/ui/chat'
 import { Button } from '@xunjie/ui/foundation'
+import { Icon } from '@xunjie/ui/icons'
 import { workspaceCard } from './agent-sessions'
 import type { AgentSessionController } from './useAgentSession'
 import type { SessionProjection } from './personal-history'
@@ -11,6 +12,7 @@ import { toolResultData } from './workspace-conversation'
 import { useSessionDraft } from './session-drafts'
 import { ConversationUserMessage } from './ConversationUserMessage'
 export { ConversationUserMessage } from './ConversationUserMessage'
+import { loadAgentImagePreview } from '../reliable-workspace/agent-images'
 import { MessageCitations, type CitationRecord } from '@xunjie/ui/chat'
 
 const SessionTraceDetails = lazy(() => import('./SessionTraceDetails'))
@@ -20,6 +22,7 @@ type SessionProps = {
   renderReplyTools?: (tools: AgentConversation['tools']) => ReactNode
   controller: AgentSessionController; readOnly?: boolean; onOpenWorkspace?: (activityId: string) => void; onWorkspaceCreated?: () => void
   onOpenCitation?: (citation: CitationRecord) => void | Promise<void>
+  onOpenScheduledTask?: (taskId: string) => void
   onHistoryReady?: (sessionId: string) => void
   progressiveHistory?: boolean
   revealMessageId?: string
@@ -30,7 +33,7 @@ type SessionProps = {
   sendFlightInputId?: string
 }
 
-export function SessionConversation({ controller, readOnly = false, onOpenWorkspace, onWorkspaceCreated, renderTool, renderReplyTools, onOpenCitation, onHistoryReady, pendingMessages, sendFlightInputId, progressiveHistory = true, revealMessageId, showError = true }: SessionProps) {
+export function SessionConversation({ controller, readOnly = false, onOpenWorkspace, onWorkspaceCreated, renderTool, renderReplyTools, onOpenCitation, onOpenScheduledTask, onHistoryReady, pendingMessages, sendFlightInputId, progressiveHistory = true, revealMessageId, showError = true }: SessionProps) {
   const { conversation, busy, error } = controller
   const visibleError = showError ? error : ''
   const cardsSeen = useRef(new Set<string>())
@@ -53,7 +56,8 @@ export function SessionConversation({ controller, readOnly = false, onOpenWorksp
     <SessionMessages key={conversation.sessionId} conversation={conversation} client={controller.client} sessionId={controller.sessionId}
       currentController={currentController} busy={busy} readOnly={readOnly} onOpenWorkspace={openWorkspace} progressiveHistory={progressiveHistory}
       sendFlightInputId={sendFlightInputId}
-      renderTool={renderTool} renderReplyTools={renderReplyTools} onOpenCitation={onOpenCitation ? openCitation : undefined} revealMessageId={revealMessageId} />
+      renderTool={renderTool} renderReplyTools={renderReplyTools} onOpenCitation={onOpenCitation ? openCitation : undefined}
+      onOpenScheduledTask={onOpenScheduledTask} revealMessageId={revealMessageId} />
     {pendingMessages}
     {visibleError && <p role="alert" className="learning-error">{visibleError} <button type="button" onClick={() => void (readOnly ? controller.refresh() : controller.replay())}>{readOnly ? '重新读取' : '核对并重试'}</button></p>}
   </section>
@@ -225,8 +229,8 @@ function ProgressiveHistory({ messages, initial, render, earlierRoles = '', curr
 
 type MessageActions = Pick<AgentSessionController, 'client' | 'sessionId' | 'busy'> & { currentController(): AgentSessionController }
 const SessionMessages = memo(function SessionMessages({ conversation, client, sessionId, currentController, busy, readOnly, onOpenWorkspace,
-  onOpenCitation, renderTool, renderReplyTools, progressiveHistory, revealMessageId, sendFlightInputId }: MessageActions &
-    Pick<SessionProps, 'renderTool' | 'renderReplyTools' | 'onOpenCitation' | 'progressiveHistory' | 'revealMessageId' | 'sendFlightInputId'> & {
+  onOpenCitation, onOpenScheduledTask, renderTool, renderReplyTools, progressiveHistory, revealMessageId, sendFlightInputId }: MessageActions &
+    Pick<SessionProps, 'renderTool' | 'renderReplyTools' | 'onOpenCitation' | 'onOpenScheduledTask' | 'progressiveHistory' | 'revealMessageId' | 'sendFlightInputId'> & {
     conversation: SessionProjection; readOnly: boolean; onOpenWorkspace(id: string): void
   }) {
   const index = useMemo(() => indexConversation(conversation, sendFlightInputId), [conversation, sendFlightInputId])
@@ -277,7 +281,7 @@ const SessionMessages = memo(function SessionMessages({ conversation, client, se
         {message.role === 'user' ? <>
           {input ? <SessionUserMessage input={input} at={message.editedAt ?? message.createdAt} currentController={currentController}
               client={client} sessionId={sessionId} busy={busy} editable={!readOnly && (input.canEdit ?? input === index.lastInput)}
-              sendFlight={sendFlightInputId === input.inputId} />
+              onOpenScheduledTask={onOpenScheduledTask} sendFlight={sendFlightInputId === input.inputId} />
             : <UserMessage text={message.text} at={message.editedAt ?? message.createdAt} busy={busy || readOnly} />}
           {(!input || index.latestInputs.get(message.turnId) === input.inputId || !index.latestInputs.has(message.turnId))
             && <SessionTrace index={index} runId={message.turnId} inputId={input?.inputId} renderTool={renderTool} />}
@@ -308,11 +312,14 @@ const SessionMessages = memo(function SessionMessages({ conversation, client, se
 function DraftProtectionFeedback({ error, retry }: { error: string; retry: () => Promise<void> }) {
   return error ? <p role="alert" className="learning-error">{error} <button type="button" onClick={() => void retry().catch(() => {})}>重试保留输入</button></p> : null
 }
-const SessionUserMessage = memo(function SessionUserMessage({ input, at, client, sessionId, currentController, busy, editable, sendFlight }:
-  MessageActions & { input: AgentConversation['inputs'][number]; at: string; editable: boolean; sendFlight: boolean }) {
+const SessionUserMessage = memo(function SessionUserMessage({ input, at, client, sessionId, currentController, busy, editable, sendFlight, onOpenScheduledTask }:
+  MessageActions & { input: AgentConversation['inputs'][number]; at: string; editable: boolean; sendFlight: boolean
+    onOpenScheduledTask?: (taskId: string) => void }) {
   const draft = useSessionDraft(client.scope, sessionId, 'input:' + input.inputId,
     { text: input.text, editing: false, expectedVersion: input.version })
   const [stopping, setStopping] = useState(false), [error, setError] = useState('')
+  const imageLoader = useCallback((image: Parameters<typeof loadAgentImagePreview>[3]) => sessionId
+    ? loadAgentImagePreview(client.scope, client.subject, sessionId, image) : Promise.resolve(''), [client, sessionId])
   const stopForEdit = async () => {
     const controller = currentController()
     const activeRuns = controller.conversation?.turns.filter(run => run.state === 'active') ?? []
@@ -329,10 +336,15 @@ const SessionUserMessage = memo(function SessionUserMessage({ input, at, client,
     } catch (cause) { setError(cause instanceof Error ? cause.message : '停止尚未确认。'); throw cause }
     finally { setStopping(false) }
   }
-  return <><ConversationUserMessage scope={client.scope} text={input.text} at={at}
+  return <>{input.source && <div className="conversation-task-source">
+    <button type="button" onClick={() => onOpenScheduledTask?.(input.source!.taskId)}
+      aria-label={`打开定时任务：${input.source.name}`}>
+      <Icon name="clock-circle" size={12} /><span>定时任务</span>
+      <strong>{input.source.name}</strong><Icon name="arrow-right" size={12} /></button>
+  </div>}<ConversationUserMessage scope={client.scope} text={input.text} at={at}
     sendId={input.inputId} sendFlight={sendFlight}
     sendState={input.state === 'pending' ? 'sending' : undefined}
-    imageReferences={input.images} attachmentNames={input.attachmentNames} pluginRefs={input.pluginRefs} busy={busy || stopping || !draft.ready}
+    imageReferences={input.images} attachmentNames={input.attachmentNames} pluginRefs={input.pluginRefs} imageLoader={imageLoader} busy={busy || stopping || !draft.ready}
     editDraft={draft.value} onRequestEdit={stopForEdit} onEditDraftChange={value => {
       void draft.change({ ...value, expectedVersion: value.editing && !draft.value.editing ? input.version : draft.value.expectedVersion }).catch(() => {})
     }} onEdit={editable ? async text => {

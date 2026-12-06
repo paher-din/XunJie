@@ -150,6 +150,14 @@
       "types": "./dist/agent-runtime.d.ts",
       "import": "./dist/agent-runtime.js"
     },
+    "./assistant-channels": {
+      "types": "./dist/assistant-channels.d.ts",
+      "import": "./dist/assistant-channels.js"
+    },
+    "./scheduled-tasks": {
+      "types": "./dist/scheduled-tasks.d.ts",
+      "import": "./dist/scheduled-tasks.js"
+    },
     "./agent-sessions": {
       "types": "./dist/agent-sessions.d.ts",
       "import": "./dist/agent-sessions.js"

@@ -10,6 +10,9 @@ import type { AgentToolResult } from '@xunjie/contracts/agent-runtime';
 import type { AgentTool, Facts, ToolCall, ToolContext } from '@xunjie/agent-runtime';
 import { completed, errored, fits, json, projectResult, toolFeedbackBytes } from '../../capabilities/tool-support.js';
 import { verifyProjectCreation, type CreationQuestionsPort } from '../creation-policy.js';
+import { chinaDateString, chinaTimeString, describeScheduledTaskSchedule, describeScheduledTaskTrigger,
+  scheduledTaskToolCommandSchema,
+  type ScheduledTaskPort, type ScheduledTaskView } from '@xunjie/contracts/scheduled-tasks';
 
 export interface WorkspaceSessionReceipt { sessionId: string; activityId: string; target: LearningTarget; ready: boolean; }
 export interface ProjectMaterialsReceipt { requestId: string; activityId: string; references: PersonalProjectMaterialReference[]; }
@@ -34,6 +37,8 @@ export interface LearningToolsHost {
   /** Reauthorize a historical source before it re-enters a home-session model request. */
   historySource?(identity: SpaceIdentity, sessionId: string, source: Facts): Promise<boolean>;
   searchWorkspaceHistory?(identity: SpaceIdentity, input: WorkspaceHistorySearch, signal: AbortSignal): Promise<WorkspaceHistoryMatches>;
+  /** Only the personal desktop owns scheduled tasks; the port is bound to the asking conversation. */
+  tasks?(identity: SpaceIdentity, sessionId: string): ScheduledTaskPort;
 }
 const same = (a: unknown, b: unknown) => canonicalDigest(a) === canonicalDigest(b);
 const subject = (identity: Omit<SpaceIdentity, 'name'>) => [identity.environmentId, identity.spaceId, identity.principalId, identity.kind];
@@ -267,7 +272,104 @@ export function createLearningTools(host: LearningToolsHost): AgentTool[] {
     return projectResult(json({ operationId: project.operationId, ...summary }), JSON.stringify(summary));
   }
 
-  return (Object.keys(schemas) as ToolName[]).map(name => ({
+  // The model only needs the envelope; shapes live in the description and are validated by
+  // scheduledTaskToolCommandSchema. Keeping nested unions out of the wire schema keeps the
+  // whole tool set inside the model gateway's 24 KB request budget.
+  const taskToolSchema = z.object({
+    action: z.enum(['create', 'list', 'view', 'update', 'pause', 'resume', 'remove', 'run']),
+    name: z.string().max(2000).optional(),
+    schedule: z.unknown().optional(),
+    trigger: z.unknown().optional(),
+    target: z.unknown().optional(),
+    taskId: z.string().optional(),
+    changes: z.unknown().optional(),
+  }).strict();
+  const taskInputSchema = z.toJSONSchema(taskToolSchema, { io: 'input',
+    override({ jsonSchema }) { if (jsonSchema.format === 'uuid') delete jsonSchema.format; } });
+  const now = new Date();
+  const taskDescription = `现在是 ${chinaDateString(now)} ${chinaTimeString(now)}（中国时间），用户说“今天/明天/今晚”时按这个时间换算。`
+    + '定时任务：在指定时间或以收件箱事件为触发，让这位助手在某个会话里主动说一次话。'
+    + 'action=create 时给 name 与 schedule 或 trigger（二选一）。时间用中国时间：'
+    + 'schedule 如 {"kind":"once","date":"2026-12-07","time":"09:00"}、{"kind":"daily","time":"08:30"}、'
+    + '{"kind":"workdays","time":"08:30"}、{"kind":"weekly","time":"09:00","weekdays":[1,3]}、'
+    + '{"kind":"every-hours","hours":2}、{"kind":"dates","time":"09:00","dates":["2026-12-08"]}。'
+    + 'trigger 如 {"events":["new-task","task-update","teacher-feedback","teacher-message"],"courseId":null,"deadline":null}，'
+    + 'events 可为空、只留 deadline；两者不能都为空。deadline 可为 {"advanceMinutes":720,"scope":{"kind":"all"}}。target 省略时绑定当前会话，'
+    + '也可 {"mode":"continue"} 接续新会话（第一次运行新建，之后都在这条会话里）、'
+    + '{"mode":"new"} 每次新会话，或 {"mode":"session","sessionId":"..."} 绑定已有会话。相同任务不会重复创建，会返回原条目。'
+    + '用 list 查看、view 查看详情、update 修改、pause/resume 暂停或恢复、remove 删除、run 立即运行一次。';
+
+  const taskClock = (task: ScheduledTaskView) => task.schedule ? describeScheduledTaskSchedule(task.schedule)
+    : task.trigger ? describeScheduledTaskTrigger(task.trigger) : '未设置';
+  const taskTarget = (task: ScheduledTaskView) => task.target.mode === 'session' ? `会话「${task.sessionTitle ?? '已不存在的会话'}」`
+    : task.target.mode === 'new' ? '每次新会话' : `接续「${task.sessionTitle ?? '下一条新会话'}」`;
+  const taskNext = (task: ScheduledTaskView) => task.paused ? '已暂停' : !task.nextRunAt ? '等待触发'
+    : `下次 ${chinaDateString(new Date(task.nextRunAt))} ${chinaTimeString(new Date(task.nextRunAt))}`;
+  const taskLine = (task: ScheduledTaskView) =>
+    `• ${task.name}（${task.taskId}）\n  ${taskClock(task)}；${taskTarget(task)}；${taskNext(task)}`;
+  const runLabels = { schedule: '按时间', manual: '立即运行', inbox: '收件箱', deadline: '截止提醒' } as const;
+  const stateLabels = { waiting: '排队', running: '运行中', completed: '完成', failed: '失败', missed: '错过', skipped: '跳过' } as const;
+
+  async function scheduledTaskTool(call: ToolCall, ctx: ToolContext): Promise<AgentToolResult> {
+    const port = host.tasks?.(ctx.identity, ctx.sessionId);
+    if (!port) return errored('定时任务只在这台电脑的个人空间里可用。');
+    const raw = call.input && typeof call.input === 'object' ? { ...call.input } as Record<string, unknown> : call.input;
+    if (raw && typeof raw === 'object' && raw.action === 'create') {
+      raw.schedule ??= null; raw.trigger ??= null; raw.target ??= null;
+    }
+    const command = scheduledTaskToolCommandSchema.safeParse(raw);
+    if (!command.success) return errored('任务参数不完整或时间格式不对，请按工具说明补齐。');
+    const input = command.data;
+    if (input.action === 'create') {
+      const result = await port.create({ name: input.name, schedule: input.schedule, trigger: input.trigger, target: input.target });
+      const when = result.task.nextRunAt
+        ? `${chinaDateString(new Date(result.task.nextRunAt))} ${chinaTimeString(new Date(result.task.nextRunAt))}` : '等触发';
+      const text = result.duplicate
+        ? `这条任务之前已经建过，下次在 ${when}，${taskTarget(result.task)}。直接回复用户，不要重复创建。`
+        : `已建好「${result.task.name}」，下次在 ${when}，${taskTarget(result.task)}。直接回复用户，不要重复创建。`;
+      return completed(text, json({ message: text, duplicate: result.duplicate, name: result.task.name,
+        nextRunAt: result.task.nextRunAt, paused: result.task.paused }));
+    }
+    if (input.action === 'list') {
+      const tasks = await port.list();
+      return completed(tasks.length ? tasks.map(taskLine).join('\n') : '目前没有定时任务。', json({ tasks }));
+    }
+    const taskId = input.action === 'view' ? input.taskId ?? (input.name
+      ? (await port.list()).find(task => task.name === input.name)?.taskId : undefined) : input.taskId;
+    if (!taskId) return errored('没有找到这条任务，请先用 list 查看。');
+    if (input.action === 'view') {
+      const detail = await port.read(taskId);
+      const runs = detail.runs.slice(0, 5).map(run => `• ${chinaDateString(new Date(run.scheduledFor))} `
+        + `${chinaTimeString(new Date(run.scheduledFor))} ${runLabels[run.reason]} ${stateLabels[run.state]}`
+        + `${run.note ? `：${run.note}` : ''}`);
+      return completed(`${taskLine(detail.task)}${runs.length ? `\n最近运行：\n${runs.join('\n')}` : ''}`,
+        json({ taskId: detail.task.taskId, runs: detail.runs.slice(0, 5) }));
+    }
+    if (input.action === 'update') {
+      const changes = input.changes ?? {};
+      const task = await port.update(taskId, {
+        ...(changes.name !== undefined ? { name: changes.name } : {}),
+        ...(changes.schedule !== undefined ? { schedule: changes.schedule } : {}),
+        ...(changes.trigger !== undefined ? { trigger: changes.trigger } : {}),
+        ...(changes.target !== undefined ? { target: changes.target } : {}),
+      });
+      return completed(`已更新。\n${taskLine(task)}`, json({ message: `已更新：${task.name}`, taskId: task.taskId, name: task.name,
+        nextRunAt: task.nextRunAt, paused: task.paused, sessionTitle: task.sessionTitle }));
+    }
+    if (input.action === 'pause' || input.action === 'resume') {
+      const task = await port.setPaused(taskId, input.action === 'pause');
+      return completed(`${input.action === 'pause' ? '已暂停' : '已恢复'}。\n${taskLine(task)}`,
+        json({ message: input.action === 'pause' ? '已暂停' : '已恢复', taskId: task.taskId, paused: task.paused, nextRunAt: task.nextRunAt }));
+    }
+    if (input.action === 'remove') {
+      await port.remove(taskId);
+      return completed('已删除这条任务。', json({ message: '已删除这条任务。', removed: taskId }));
+    }
+    const run = await port.run(taskId);
+    return completed('已开始运行，结果会写进这条任务绑定的会话。', json({ message: '已开始运行。', run }));
+  }
+
+  const tools: AgentTool[] = (Object.keys(schemas) as ToolName[]).map(name => ({
     definition: { name, description: descriptions[name], inputSchema: inputSchemaOf(name) },
     supportsBackground: false,
     async execute(call: ToolCall, ctx: ToolContext): Promise<AgentToolResult> {
@@ -289,4 +391,7 @@ export function createLearningTools(host: LearningToolsHost): AgentTool[] {
       return name === 'create_personal_project' ? createTool(call, ctx) : readTool(name, call);
     },
   }));
+  if (host.tasks) tools.push({ definition: { name: 'schedule', description: taskDescription, inputSchema: taskInputSchema },
+    supportsBackground: false, execute: scheduledTaskTool });
+  return tools;
 }

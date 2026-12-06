@@ -24,12 +24,15 @@ export interface ProductShellProps {
   inboxUnread?: number
   onAgent: () => void
   onAgentIntent?: () => void
+  /** 个人本机的定时任务页；学校空间不传。 */
+  onTasks?: () => void
+  tasksActive?: boolean
   onSettings: () => void
   /** Omit when the surface has no personal profile entry. */
   onProfile?: () => void
   /** Opens the shared school sign-out confirmation dialog. */
   onLogout?: () => void
-  active?: 'home' | 'inbox' | 'agent' | 'settings'
+  active?: 'home' | 'inbox' | 'agent' | 'tasks' | 'settings'
   avatar?: string | null
   agentHistory?: (close: () => void, visible: boolean) => ReactNode
   archivedCount?: number
@@ -132,7 +135,7 @@ function ProductAccount({ name, subtitle, avatar, visible, rail, onProfile, onSe
 }
 
 /** Product presentation consumes real data and callbacks; it owns no business services or routing. */
-export function ProductShell({ children, immersive, accountName, accountSubtitle = '学习空间', avatar, onHome, onInbox, inboxUnread = 0, onAgent, onSettings, onProfile, onLogout, active,
+export function ProductShell({ children, immersive, accountName, accountSubtitle = '学习空间', avatar, onHome, onInbox, inboxUnread = 0, onAgent, onTasks, tasksActive = false, onSettings, onProfile, onLogout, active,
   agentHistory, archivedCount = 0, archiveOpen = false, onArchiveOpenChange, onAgentIntent, brandRole,
   navItems, onNavItem, activeNavItem }: ProductShellProps) {
   const { collapsed, toggle, setCollapsed } = useShellNavigation()
@@ -178,6 +181,7 @@ export function ProductShell({ children, immersive, accountName, accountSubtitle
         {!!item.badge && <span className="nav-badge" aria-label={`${item.badge} 条未读`}>{item.badge > 99 ? '99+' : item.badge}</span>}
       </button>)}
     </nav> : <SidebarNavigation onHome={active === 'home'} onInbox={active === 'inbox'} onAgent={active === 'agent'}
+      onTasks={tasksActive} openTasks={onTasks}
       inboxUnread={inboxUnread} history={agentHistory?.(() => {}, !collapsed && !immersive && active === 'agent')}
       openHome={onHome} openInbox={onInbox} openAgent={onAgent} prepareAgent={onAgentIntent} />}
     bottom={<div className="side-bottom">
@@ -196,6 +200,7 @@ export function ProductShell({ children, immersive, accountName, accountSubtitle
         </button>)}
       </nav> : <nav aria-label="主导航">
         <SidebarRailNavigation onHome={active === 'home'} onInbox={active === 'inbox'} onAgent={active === 'agent'}
+          onTasks={tasksActive} openTasks={onTasks}
           inboxUnread={inboxUnread} panel={railPanel}
           prepareAgent={onAgentIntent}
           archivedCount={archivedCount} archiveOpen={archiveOpen} showEmptyArchive

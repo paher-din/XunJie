@@ -44,6 +44,10 @@ import type { PersonalProjectsPort } from '@xunjie/contracts/student-learning';
 import { agentSourceDescriptionSchema } from '@xunjie/contracts/agent-dependencies';
 import type { AgentInput } from '@xunjie/contracts/agent-runtime';
 import { inboxCommandSchema } from '@xunjie/contracts/course-inbox';
+import { assistantChannelBindSchema, assistantChannelKindSchema,
+  type AssistantChannelBinding, type AssistantChannelHome, type AssistantChannelKind, type AssistantChannelLogin } from '@xunjie/contracts/assistant-channels';
+import { scheduledTaskCreateSchema, scheduledTaskUpdateSchema, type ScheduledTaskCreate, type ScheduledTaskCreateResult, type ScheduledTaskDraft,
+  type ScheduledTaskRun, type ScheduledTaskView } from '@xunjie/contracts/scheduled-tasks';
 import type { createCourseInbox } from '../course-inbox.js';
 
 const loadOcrRoute = process.env.XUNJIE_BUNDLED_OCR === '0' ? undefined : () => import('./ocr-http.js');
@@ -123,6 +127,24 @@ export function createLearningEntry(options: {
   projects?: Pick<PersonalProjectsPort, 'readForActivity'>;
   agentSources?(identity: SpaceIdentity): Promise<z.infer<typeof agentSourceDescriptionSchema>>;
   agentSessions?(identity: SpaceIdentity, teacher?: boolean): Promise<SessionHttpPort>;
+  /** Phone channels: QR login, binding rows and the outbox that survives a closed app. */
+  channels?: {
+    home(): Promise<AssistantChannelHome>;
+    startLogin(identity: SpaceIdentity, input: { kind: AssistantChannelKind; rebind: 'continue' | 'archive' | 'delete' | null }): Promise<AssistantChannelLogin>;
+    login(identity: SpaceIdentity, loginId: string): AssistantChannelLogin | Promise<AssistantChannelLogin>;
+    cancelLogin(identity: SpaceIdentity, loginId: string): void | Promise<void>;
+    unbind(identity: SpaceIdentity, kind: AssistantChannelKind): Promise<AssistantChannelBinding>;
+  };
+  /** Scheduled tasks share the page and the assistant tool; both write the same drafts. */
+  tasks?: {
+    home(identity: SpaceIdentity): Promise<{ tasks: ScheduledTaskView[]; runs: ScheduledTaskRun[] }>;
+    read(identity: SpaceIdentity, taskId: string): Promise<{ task: ScheduledTaskView; runs: ScheduledTaskRun[] }>;
+    create(identity: SpaceIdentity, input: ScheduledTaskCreate): Promise<ScheduledTaskCreateResult>;
+    update(identity: SpaceIdentity, taskId: string, draft: ScheduledTaskDraft): Promise<ScheduledTaskView>;
+    setPaused(identity: SpaceIdentity, taskId: string, paused: boolean): Promise<ScheduledTaskView>;
+    remove(identity: SpaceIdentity, taskId: string): Promise<void>;
+    runNow(identity: SpaceIdentity, taskId: string): Promise<ScheduledTaskRun>;
+  };
   /** Host-only technical inspection; no student session route reaches this port. */
   agentInspection?: SessionInspectionPort['inspect'];
   authorizeTeacher?(identity: SpaceIdentity): Promise<unknown>;
@@ -215,7 +237,7 @@ export function createLearningEntry(options: {
       let route = pathname.slice('/api/learning/'.length);
       const readOnly = await isReadOnly();
       if (readOnly && (request.method !== 'GET' && !['login', 'logout'].includes(route)
-        || /^(?:native-channel|client|connections|manage)(?:\/|$)/.test(route)
+        || /^(?:native-channel|client|connections|manage|channels)(?:\/|$)/.test(route)
         || route === 'execution-environment' || /\/(?:algorithm|dependencies|resources)(?:\/|$)/.test(route)))
         throw new StorageError('maintenance');
       if (options.requiresNamespace && request.method === 'POST'
@@ -292,7 +314,7 @@ export function createLearningEntry(options: {
       let boundTeacher: SpaceIdentity | undefined;
       if (teacher) {
         const sessionRoute = route === 'agent-sessions/start' || /^agent-sessions\/[0-9a-f-]{36}\/(?:materials|pdf)(?:\/|$)/.test(route) || /^agent-sessions(?:\/[0-9a-f-]{36}(?:\/(?:skills|conversation|inputs(?:\/[0-9a-f-]{36}\/control)?|requests\/[0-9a-f-]{36}|runs\/[0-9a-f-]{36}\/(?:stop|continue)))?)?$/.test(route);
-        const modelRoute = /^models\/(?:teacher-selection|images|connections(?:\/[0-9a-f-]{36}\/credential)?|providers(?:\/(?:test-connection|[0-9a-f-]{36}\/delete))?|profiles|directory|checks(?:\/[0-9a-f-]{36}(?:\/(?:dispatch|cancel))?)?|results\/[0-9a-f-]{36})$/.test(route);
+        const modelRoute = /^models\/(?:teacher-selection|images(?:\/read)?|connections(?:\/[0-9a-f-]{36}\/credential)?|providers(?:\/(?:test-connection|[0-9a-f-]{36}\/delete))?|profiles|directory|checks(?:\/[0-9a-f-]{36}(?:\/(?:dispatch|cancel))?)?|results\/[0-9a-f-]{36})$/.test(route);
         const skillRoute = /^skills(?:\/(?:import|document|disable|remove|github-package))?$/.test(route);
         if (!sessionRoute && !modelRoute && !skillRoute && !/^plugins(?:\/(?:preview|install|enable))?$/.test(route)
           && !['teacher-task-design', 'teacher-library', 'teacher-course-query', 'course-inbox', 'course-inbox/contacts'].includes(route)
@@ -510,6 +532,57 @@ export function createLearningEntry(options: {
         if (method === 'GET' && (route === 'agent-sessions' || route.endsWith('/conversation')))
           await sendLearningList(request, response, result);
         else sendLearning(response, 200, result);
+        return true;
+      }
+      if (/^(?:channels|scheduled-tasks)(?:\/|$)/.test(route)) {
+        if (!['GET', 'POST'].includes(method ?? '') || environment.profile !== 'local' || readOnly || teacher
+          || request.headers.authorization) throw new StorageError('missing');
+        if (remote !== 'personal') throw new StorageError('forbidden');
+        const identity = await current(request);
+        if (identity.kind !== 'personal' || request.headers['x-xj-expected-subject'] !==
+          [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
+        const body = method === 'POST' ? await readLearningBody(request, 65536) : {};
+        if (route === 'channels') {
+          if (method !== 'GET' || !options.channels) throw new StorageError('missing');
+          sendLearning(response, 200, await options.channels.home());
+        } else if (route === 'channels/login' || route === 'channels/rebind') {
+          if (method !== 'POST' || !options.channels) throw new StorageError('missing');
+          const input = assistantChannelBindSchema.parse(body);
+          sendLearning(response, 200, await options.channels.startLogin(identity, { kind: input.kind, rebind: input.rebind }));
+        } else if (/^channels\/login\/[0-9a-f-]{36}$/.test(route)) {
+          if (method !== 'GET' || !options.channels) throw new StorageError('missing');
+          sendLearning(response, 200, await options.channels.login(identity, route.slice('channels/login/'.length)));
+        } else if (/^channels\/login\/[0-9a-f-]{36}\/cancel$/.test(route)) {
+          if (method !== 'POST' || !options.channels) throw new StorageError('missing');
+          await options.channels.cancelLogin(identity, route.slice('channels/login/'.length, -'/cancel'.length));
+          sendLearning(response, 200, { cancelled: true });
+        } else if (route === 'channels/unbind') {
+          if (method !== 'POST' || !options.channels) throw new StorageError('missing');
+          const input = z.strictObject({ requestId: z.uuid(), kind: assistantChannelKindSchema }).parse(body);
+          sendLearning(response, 200, await options.channels.unbind(identity, input.kind));
+        } else if (route === 'scheduled-tasks') {
+          if (!options.tasks) throw new StorageError('missing');
+          if (method === 'GET') sendLearning(response, 200, await options.tasks.home(identity));
+          else sendLearning(response, 200, await options.tasks.create(identity, scheduledTaskCreateSchema.parse(body)));
+        } else if (/^scheduled-tasks\/[0-9a-f-]{36}$/.test(route)) {
+          if (method !== 'GET' || !options.tasks) throw new StorageError('missing');
+          sendLearning(response, 200, await options.tasks.read(identity, route.slice('scheduled-tasks/'.length)));
+        } else if (/^scheduled-tasks\/[0-9a-f-]{36}\/(?:update|pause|resume|remove|run)$/.test(route)) {
+          if (method !== 'POST' || !options.tasks) throw new StorageError('missing');
+          const taskId = route.slice('scheduled-tasks/'.length, -route.split('/').at(-1)!.length - 1);
+          const action = route.split('/').at(-1);
+          if (action === 'update') {
+            const input = scheduledTaskUpdateSchema.parse({ ...body, taskId });
+            sendLearning(response, 200, await options.tasks.update(identity, taskId, input.draft));
+          } else if (action === 'pause' || action === 'resume') {
+            sendLearning(response, 200, await options.tasks.setPaused(identity, taskId, action === 'pause'));
+          } else if (action === 'remove') {
+            await options.tasks.remove(identity, taskId);
+            sendLearning(response, 200, { removed: taskId });
+          } else {
+            sendLearning(response, 200, await options.tasks.runNow(identity, taskId));
+          }
+        } else throw new StorageError('missing');
         return true;
       }
       if (environment.profile === 'school' && learning && (/^(?:drafts|intents|materials|pdf|artifacts|executions|agent|agent-settings|conversation-archives|conversation-history)(?:\/|$)/.test(route)

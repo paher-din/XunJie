@@ -452,7 +452,7 @@ export async function bundleApplication(app, { sourceRoot = root, platform = `${
     outdir: app, bundle: true, splitting: false, platform: 'node', target: 'node24', format: 'esm',
     packages: 'bundle', external: [...builtin, ...pdfExternals], sourcemap: false, metafile: true, write: true,
     legalComments: 'eof', logLevel: 'warning',
-    banner: { js: "import { createRequire as __productCreateRequire } from 'node:module'; const require = __productCreateRequire(import.meta.url);" },
+    banner: { js: "import { createRequire as __productCreateRequire } from 'node:module'; import { fileURLToPath as __productFileURLToPath } from 'node:url'; import { dirname as __productDirname } from 'node:path'; const require = __productCreateRequire(import.meta.url); const __filename = __productFileURLToPath(import.meta.url); const __dirname = __productDirname(__filename);" },
     define: { 'process.env.NODE_PG_FORCE_NATIVE': 'undefined',
       'process.env.XUNJIE_BUNDLED_OCR': JSON.stringify(includeOcr ? '1' : '0'),
       'process.env.XUNJIE_OCR_RELEASE_URL': sourceUrl === undefined ? 'undefined' : JSON.stringify(sourceUrl) },
@@ -468,6 +468,8 @@ export async function bundleApplication(app, { sourceRoot = root, platform = `${
         plugin.onResolve({ filter: /^\.\/native$/ }, args => slash(args.importer).endsWith('/pg/lib/index.js')
           ? { path: 'native-unavailable', namespace: 'product-node-only' } : undefined);
         plugin.onResolve({ filter: /^pg-native$/ }, () => ({ errors: [{ text: 'pg-native is forbidden in the product distribution.' }] }));
+        // ws probes these native accelerators inside try/catch; keep the fallback path without shipping them.
+        plugin.onResolve({ filter: /^(?:bufferutil|utf-8-validate|kerberos)$/ }, () => ({ path: 'ws-optional-unavailable', namespace: 'product-node-only' }));
         plugin.onResolve({ filter: /^pg-cloudflare$/ }, () => ({ path: 'worker-unavailable', namespace: 'product-node-only' }));
         // debug falls back to its built-in palette when this optional peer is absent.
         plugin.onResolve({ filter: /^supports-color$/ }, args => slash(args.importer).endsWith('/debug/src/node.js')
@@ -475,7 +477,7 @@ export async function bundleApplication(app, { sourceRoot = root, platform = `${
         plugin.onLoad({ filter: /^debug-color-unavailable$/, namespace: 'product-node-only' }, () => ({
           loader: 'js', contents: 'module.exports = false;',
         }));
-        plugin.onLoad({ filter: /^(?:native|worker)-unavailable$/, namespace: 'product-node-only' }, () => ({
+        plugin.onLoad({ filter: /^(?:native|worker|ws-optional)-unavailable$/, namespace: 'product-node-only' }, () => ({
           loader: 'js', contents: 'throw Object.assign(new Error("This product uses the Node.js PostgreSQL driver only."), { code: "MODULE_NOT_FOUND" });',
         }));
       },

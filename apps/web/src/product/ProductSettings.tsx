@@ -39,6 +39,8 @@ export interface ProductSettingsProps {
   modelSettings: ReactNode
   localModelSettings?: ReactNode
   ocrSettings?: ReactNode
+  /** 账户页的「微信与飞书」绑定区；只有本机个人空间提供。 */
+  channelsSettings?: ReactNode
   /** Initial selection only; use "models" when opening from a learning activity. */
   initialTab?: ProductSettingsTab
   /** Tabs that do not apply to this surface, e.g. the student portrait in the teacher space. */
@@ -62,7 +64,7 @@ const modelSubTabs: ReadonlyArray<{ id: ProductModelSubTab; label: string }> = [
 ]
 /** Business operations and identity changes remain owned by the caller. */
 export function ProductSettings({ accountName, schoolName, isLocal = false, readOnly = false, spaceLabel = '学习空间', accountState = { status: 'ready' },
-  schoolControls, accountFeedback, modelSettings, localModelSettings, ocrSettings, initialTab = 'account', focusSchool = false, hiddenTabs, onTabChange, onReplayGuide }: ProductSettingsProps) {
+  schoolControls, accountFeedback, modelSettings, localModelSettings, ocrSettings, channelsSettings, initialTab = 'account', focusSchool = false, hiddenTabs, onTabChange, onReplayGuide }: ProductSettingsProps) {
   const visibleTabs = tabs.filter(tab => !hiddenTabs?.includes(tab.id))
   const visibleKey = hiddenTabs?.join('|') ?? ''
   const initialVisible = visibleTabs.some(tab => tab.id === initialTab) ? initialTab : 'account'
@@ -202,6 +204,7 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
                   </div>
                 </div>
               </Section>
+              {channelsSettings && <Section title="微信与飞书">{channelsSettings}</Section>}
               {readOnly && <SettingsStatus tone="neutral" title={`当前${spaceLabel}为只读`} />}
               <div className="product-settings-school" ref={school} tabIndex={-1} role="region" aria-label="学校登录">
                 {accountFeedback}

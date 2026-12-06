@@ -22,6 +22,9 @@ import { courseReleaseDate, courseTaskEntry, courseTaskProgress, type CourseTask
 import { HomeNavigationProvider } from '../lib/homeCourseNavigation'
 import { ProductConversationHistory } from './ProductConversationHistory'
 import { ProductSettings, type ProductSettingsTab } from './ProductSettings'
+import { ChannelsTasksClient } from './channels-tasks'
+import { ProductChannelRail } from './ProductChannelRail'
+import { ProductTasksPage } from './ProductTasksPage'
 
 import { SettingsFailureBoundary } from './SettingsFailureBoundary'
 import { ProductProfile } from './ProductProfile'
@@ -284,6 +287,8 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
   const modelsOpen = settingsPage !== null
   const agentOpen = new URLSearchParams(route.search).get('view') === 'agent'
   const inboxOpen = new URLSearchParams(route.search).get('view') === 'inbox'
+  const tasksOpen = new URLSearchParams(route.search).get('view') === 'tasks'
+  const [taskPanelId, setTaskPanelId] = useState<string | null>(null)
   const routeSessionId = new URLSearchParams(route.search).get('session') ?? undefined
   const [acceptedFirstMessage, setAcceptedFirstMessage] = useState<AcceptedFirstMessage>()
   const routeActivityId = new URLSearchParams(route.search).get('activity')
@@ -528,8 +533,13 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
   const modelSelection = useModelSelection(identity, key, context?.clientNamespace ?? '', false, needsModelSelection)
   const pendingKey = context && identity ? `xj.activity-request.${context.clientNamespace}.${identity.environmentId}.${identity.spaceId}.${identity.principalId}` : ''
   const personalIdentity = context?.identities.find(item => item.key === personalKey)?.identity
+  // 通道与定时任务写在本机学习数据里，只有本地个人空间有；学校空间不构造客户端，也不显示入口。
+  const channelsClient = useMemo(() => context && context.profile === 'local' && personalIdentity && personalKey
+    ? new ChannelsTasksClient({ identity: personalIdentity, spaceKey: personalKey, namespace: context.clientNamespace })
+    : null, [context?.profile, context?.clientNamespace, personalIdentity, personalKey])
   const conversationHistory = useAgentSessionHistory(context && personalIdentity && personalKey
-    ? { identity: personalIdentity, spaceKey: personalKey, namespace: context.clientNamespace } : undefined, contextVerified && agentOpen && !modelsOpen && !routeActivityId)
+    ? { identity: personalIdentity, spaceKey: personalKey, namespace: context.clientNamespace } : undefined,
+  contextVerified && (agentOpen || tasksOpen) && !modelsOpen && !routeActivityId)
   const sessionVisible = contextVerified && agentOpen && !modelsOpen && !routeActivityId && key === personalKey
   const pagePersonalHistory = context?.profile === 'local' && !context.readOnly && !context.account
     && context.identities.length === 1 && personalKey === 'personal'
@@ -1761,7 +1771,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     if (ids.length) void schoolNotifications.markNoticesRead(ids).catch(() => {})
   }, [viewedReleaseId, schoolNotifications.inbox.notices, contextVerified, context?.readOnly])
   const openedObjectives = opened && (recordedProgress?.activity === opened ? recordedProgress.completed : opened.completedObjectives)
-  const changePage = (page: 'home' | 'inbox' | 'agent', options?: { experiment?: ExperimentReference; question?: string }) => void action(async generation => {
+  const changePage = (page: 'home' | 'inbox' | 'agent' | 'tasks', options?: { experiment?: ExperimentReference; question?: string }) => void action(async generation => {
     const startedSearch = currentSearch.current
     await protectActivity()
     if (generation !== epoch.current || startedSearch !== currentSearch.current) return
@@ -1780,6 +1790,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     params.delete('experiment'); params.delete('component')
     if (page === 'agent') params.set('view', 'agent')
     else if (page === 'inbox') params.set('view', 'inbox')
+    else if (page === 'tasks') params.set('view', 'tasks')
     else params.delete('view')
     const nextKey = page === 'agent' ? personalKey ?? key : key
     if (nextKey) params.set('space', nextKey)
@@ -1941,8 +1952,9 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       setDisconnectError('')
       setDisconnectTarget({ key: menuSchool.key, name: context?.account?.schoolName ?? menuSchool.identity.name })
     } : undefined}
-    active={modelsOpen ? 'settings' : agentOpen ? 'agent' : inboxOpen ? 'inbox' : 'home'}
+    active={modelsOpen ? 'settings' : agentOpen ? 'agent' : tasksOpen ? 'tasks' : inboxOpen ? 'inbox' : 'home'}
     onHome={goHome} onAgent={openAgent} onInbox={() => changePage('inbox')} inboxUnread={schoolNotifications.unread}
+    onTasks={channelsClient ? () => changePage('tasks') : undefined}
     onSettings={() => openSettings()} onProfile={() => setProfileOpen(true)}
     onAgentIntent={prepareAgent}
     archivedCount={archivedCount} archiveOpen={archiveOpen} onArchiveOpenChange={setArchiveOpen}
@@ -1954,7 +1966,10 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       onArchiveOpenChange={setArchiveOpen} onQueryChange={setHistoryQuery}
       onArchive={id => changeConversationVisibility(id, false)} onDelete={id => changeConversationVisibility(id, true)}
       onRename={conversationHistory.rename} onPin={conversationHistory.setPinned}
-      onRestore={id => conversationHistory.setArchived(id, false)} />}>
+      onRestore={id => conversationHistory.setArchived(id, false)}
+      channelRail={channelsClient && personalKey ? <ProductChannelRail client={channelsClient} scopeKey={personalKey}
+        enabled={!!contextVerified && !context?.readOnly && agentOpen} readOnly={!!context?.readOnly || !contextVerified}
+        onOpenSession={id => { openSession(id) }} /> : undefined} />}>
     <DeferredConfirmationDialog open={!!disconnectTarget} title="退出登录？"
       description={<>退出后，将无法在此访问<strong>「{disconnectTarget?.name}」</strong>的学习内容。{disconnectTarget?.key === key && context?.identities.some(item => item.key === 'personal') && '你将返回本地学习空间。'}本机数据会保留，重新登录原账号后可继续学习。</>}
       confirmLabel="确认退出登录" busy={busy} error={disconnectError}
@@ -1976,6 +1991,9 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       initialTab={settingsTab} focusSchool={settingsPage === 'school'} onTabChange={selectSettingsTab}
       schoolName={context?.account?.schoolName} isLocal={!!context && !context.account}
       onReplayGuide={() => { closeModels(); replayFirstRunGuide() }}
+      channelsSettings={channelsClient && personalKey && contextVerified && !context?.readOnly ? <ProductChannelRail client={channelsClient} scopeKey={personalKey}
+        variant="settings" enabled readOnly={false}
+        onOpenSession={id => { closeModels(); openSession(id) }} /> : undefined}
       schoolControls={schoolControls ?? (error ? <button type="button" className="outline" onClick={() => void action(async generation => { await refreshContext(undefined, generation) })}>重新连接</button> : null)}
       localModelSettings={context?.profile === 'school'
         ? <Section title="本地模型"><SettingsStatus title="请在 Windows 客户端配置"
@@ -2058,7 +2076,14 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
         return openActivity(id, false, original.key, undefined, typeof source.requestId === 'string' && typeof source.bindingKey === 'string'
           ? { experiment: { requestId: source.requestId, bindingKey: source.bindingKey } } : undefined)
       })} onOpenCourseMaterial={openCourseMaterialSource} onWorkspaceMessage={openWorkspaceMessage}
-      onWorkspaceCreated={refreshCreatedWorkspaces} onSettings={openModels} selection={modelSelection} readOnly={!!context.readOnly || !contextVerified} /></Suspense>
+      onWorkspaceCreated={refreshCreatedWorkspaces} onSettings={openModels} selection={modelSelection} readOnly={!!context.readOnly || !contextVerified}
+      onOpenScheduledTask={taskId => { setTaskPanelId(taskId); changePage('tasks') }} /></Suspense>
+    : tasksOpen ? channelsClient && personalKey ? <ProductTasksPage client={channelsClient} scopeKey={personalKey}
+      sessions={studentSessions} courses={context?.profile === 'local' ? (visibleHome?.courses ?? []).map(course => ({ courseId: course.courseId, name: course.name })) : []}
+      activities={[...visibleHome?.personal ?? [], ...visibleHome?.school ?? []]}
+      readOnly={!!context.readOnly || !contextVerified} openTaskId={taskPanelId}
+      onOpenTaskConsumed={() => setTaskPanelId(null)} onOpenSession={openSession} onOpenAgent={openAgent} />
+      : <div className="content home-page"><p>定时任务只在个人本机空间可用。</p><Button onClick={goHome}>返回首页</Button></div>
     : inboxOpen ? schoolKey ? <div className="content content--inbox-workspace">
       <InboxWorkspace role="student" inbox={schoolNotifications.inbox} ready={schoolNotifications.ready}
         error={schoolNotifications.error} onRefresh={() => void schoolNotifications.refresh()}
