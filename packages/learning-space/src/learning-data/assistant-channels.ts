@@ -59,6 +59,20 @@ export const assistantChannelMigration: Migration = { version: 45, name: 'assist
   CREATE INDEX assistant_channel_outbox_pending ON assistant_channel_outbox(binding_id) WHERE state='pending';
 ` };
 
+/**
+ * A queued channel reply can now be tied to the scheduled-task run that produced it.
+ * `failed` is terminal: the binding changed account, session, or was unbound before
+ * the queued body could reach the person it was written for.
+ */
+export const assistantChannelOutboxMigration: Migration = { version: 46, name: 'channel-outbox-delivery-link', sql: `
+  ALTER TABLE assistant_channel_outbox DROP CONSTRAINT assistant_channel_outbox_state_check;
+  ALTER TABLE assistant_channel_outbox ADD CONSTRAINT assistant_channel_outbox_state_check
+    CHECK (state IN ('pending','sent','failed'));
+  ALTER TABLE assistant_channel_outbox ADD COLUMN run_id uuid
+    REFERENCES scheduled_task_runs(run_id) ON DELETE CASCADE;
+  CREATE INDEX assistant_channel_outbox_run ON assistant_channel_outbox(run_id) WHERE state='pending';
+` };
+
 /** Credentials live only in this local table; the wire shape never carries them. */
 const credentialsSchema = z.record(z.string(), z.json());
 export type ChannelCredentials = z.infer<typeof credentialsSchema>;
@@ -210,38 +224,70 @@ export function createAssistantChannels(storage: OwnedStorage) {
   }
 
   /** A reply the platform could not take yet stays here until the binding is reachable again. */
-  async function enqueue(value: SpaceIdentity, input: { outboxId: string; bindingId: string; sessionId: string; body: string }): Promise<void> {
+  async function enqueue(value: SpaceIdentity, input: { outboxId: string; bindingId: string; sessionId: string;
+    body: string; runId?: string | null }): Promise<void> {
     const identity = spaceIdentitySchema.parse(value);
     const at = now();
     await storage.request({ requestId: `assistant-channel-outbox:${input.outboxId}`, fingerprint: fingerprintOf(input.body) }, async tx => {
       await tx.query(`INSERT INTO assistant_channel_outbox (outbox_id,binding_id,session_id,space_environment_id,space_id,
-        principal_id,identity_kind,body,state,note,created_at,sent_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending',NULL,$9,NULL) ON CONFLICT (outbox_id) DO NOTHING`,
-      [input.outboxId, input.bindingId, input.sessionId, ...scope(identity), input.body, at]);
+        principal_id,identity_kind,body,state,note,created_at,sent_at,run_id)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending',NULL,$9,NULL,$10) ON CONFLICT (outbox_id) DO NOTHING`,
+      [input.outboxId, input.bindingId, input.sessionId, ...scope(identity), input.body, at, input.runId ?? null]);
       return null;
     });
   }
 
   async function pendingOutbox(value: SpaceIdentity, bindingId: string): Promise<ChannelOutboxEntry[]> {
     const identity = spaceIdentitySchema.parse(value);
-    const { rows } = await storage.read(`SELECT outbox_id,binding_id,session_id,body FROM assistant_channel_outbox
+    const { rows } = await storage.read(`SELECT outbox_id,binding_id,session_id,body,run_id FROM assistant_channel_outbox
       WHERE binding_id=$1 AND state='pending' AND space_environment_id=$2 AND space_id=$3 AND principal_id=$4
       AND identity_kind=$5 ORDER BY created_at LIMIT 20`, [bindingId, ...scope(identity)]);
     return rows.map(row => ({ outboxId: String(row.outbox_id), bindingId: String(row.binding_id),
-      sessionId: String(row.session_id), body: String(row.body) }));
+      sessionId: String(row.session_id), body: String(row.body), runId: row.run_id ? String(row.run_id) : null }));
   }
 
+  /** Mark one queued body sent and settle the scheduled-task run that produced it in the same transaction. */
   async function markOutboxSent(value: SpaceIdentity, outboxId: string, note: string | null = null): Promise<void> {
     const identity = spaceIdentitySchema.parse(value);
+    const at = now();
     await storage.request({ requestId: `assistant-channel-outbox-sent:${outboxId}`, fingerprint: String(note) }, async tx => {
-      await tx.query(`UPDATE assistant_channel_outbox SET state='sent',note=$2,sent_at=$3 WHERE outbox_id=$1
-        AND space_environment_id=$4 AND space_id=$5 AND principal_id=$6 AND identity_kind=$7`,
-      [outboxId, note, now(), ...scope(identity)]);
+      const { rows: [entry] } = await tx.query(`UPDATE assistant_channel_outbox SET state='sent',note=$2,sent_at=$3
+        WHERE outbox_id=$1 AND state='pending' AND space_environment_id=$4 AND space_id=$5 AND principal_id=$6
+        AND identity_kind=$7 RETURNING run_id`,
+      [outboxId, note, at, ...scope(identity)]);
+      if (entry?.run_id) await tx.query(`UPDATE scheduled_task_runs SET delivery='sent',
+        state=CASE WHEN state IN ('waiting','running') THEN 'completed' ELSE state END,
+        finished_at=COALESCE(finished_at,$2)
+        WHERE run_id=$1 AND space_environment_id=$3 AND space_id=$4 AND principal_id=$5 AND identity_kind=$6
+        AND delivery <> 'sent'`, [entry.run_id, at, ...scope(identity)]);
       return null;
     });
   }
 
-  return { list, read, readById, attach, update, replaceSession, enqueue, pendingOutbox, markOutboxSent };
+  /** Terminal failure for queued bodies that no longer belong to the current account or session. */
+  async function failOutbox(value: SpaceIdentity, bindingId: string, note: string | null): Promise<number> {
+    const identity = spaceIdentitySchema.parse(value);
+    const at = now();
+    let failed = 0;
+    await storage.request({ requestId: `assistant-channel-outbox-fail:${bindingId}:${at}`,
+      fingerprint: fingerprintOf({ bindingId, note }) }, async tx => {
+      const { rows } = await tx.query(`UPDATE assistant_channel_outbox SET state='failed',note=COALESCE($2,note)
+        WHERE binding_id=$1 AND state='pending' AND space_environment_id=$3 AND space_id=$4 AND principal_id=$5
+        AND identity_kind=$6 RETURNING run_id`, [bindingId, note, ...scope(identity)]);
+      failed = rows.length;
+      const runIds = rows.flatMap(row => row.run_id ? [String(row.run_id)] : []);
+      if (runIds.length) await tx.query(`UPDATE scheduled_task_runs SET delivery='failed',
+        state=CASE WHEN state IN ('waiting','running') THEN 'failed' ELSE state END,
+        note=COALESCE($2,note),finished_at=COALESCE(finished_at,$3)
+        WHERE run_id=ANY($1::uuid[]) AND space_environment_id=$4 AND space_id=$5 AND principal_id=$6
+        AND identity_kind=$7 AND delivery <> 'sent'`, [runIds, note, at, ...scope(identity)]);
+      return null;
+    });
+    return failed;
+  }
+
+  return { list, read, readById, attach, update, replaceSession, enqueue, pendingOutbox, markOutboxSent,
+    failOutbox };
 }
 
 export interface ChannelOutboxEntry {
@@ -249,6 +295,8 @@ export interface ChannelOutboxEntry {
   bindingId: string;
   sessionId: string;
   body: string;
+  /** Present when the queued body is the final reply of one scheduled-task run. */
+  runId: string | null;
 }
 
 export async function validateAssistantChannels(storage: OwnedStorage) {
@@ -261,5 +309,11 @@ export async function validateAssistantChannels(storage: OwnedStorage) {
       unboundAt: isoOrNull(row.unbound_at), notice: row.notice ?? null,
     });
     if (!parsed.success || !credentialsSchema.safeParse(row.credentials).success) throw new StorageError('corrupt');
+  }
+  const { rows: outbox } = await storage.read('SELECT state,body FROM assistant_channel_outbox');
+  for (const row of outbox) {
+    if (!['pending', 'sent', 'failed'].includes(String(row.state))
+      || typeof row.body !== 'string' || row.body.length < 1 || row.body.length > 100000)
+      throw new StorageError('corrupt');
   }
 }

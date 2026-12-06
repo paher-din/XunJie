@@ -63,6 +63,7 @@ export function createChannelRouter(options: {
   const adapters = new Map<string, ChannelAdapter>();
   const logins = new Map<string, LoginRecord>();
   const announcedQuestions = new Set<string>();
+  const flushing = new Map<string, Promise<void>>();
   let started: Promise<void> | null = null;
 
   async function personal(): Promise<SpaceIdentity> {
@@ -188,6 +189,8 @@ export function createChannelRouter(options: {
       const stored = await options.channels.attach(identity, {
         bindingId: previous?.bindingId ?? randomUUID(), kind: input.kind, accountKey: input.accountKey,
         accountName: input.accountName, sessionId: session.sessionId, credentials: input.credentials });
+      if (accountChanged) await options.channels.failOutbox(identity, stored.bindingId,
+        '绑定账号已更换，原待补发回复作废。').catch(error => options.log('换号清理待补发失败', error));
       await startAdapter(stored).catch(error => options.log('通道连接失败', error));
       return publicBinding(stored);
     } catch (error) {
@@ -301,6 +304,8 @@ export function createChannelRouter(options: {
     if (!binding) throw new StorageError('missing');
     await stopAdapter(binding.bindingId);
     const stored = await options.channels.update(identity, binding.bindingId, { state: 'unbound', notice: null });
+    await options.channels.failOutbox(identity, binding.bindingId, '通道已解绑，原待补发回复作废。')
+      .catch(error => options.log('解绑清理待补发失败', error));
     return publicBinding(stored);
   }
 
@@ -311,14 +316,18 @@ export function createChannelRouter(options: {
       if (binding.state !== 'connected' || binding.sessionId !== sessionId) continue;
       const fresh = await createChannelSession(identity, binding.kind);
       await options.channels.replaceSession(identity, binding.bindingId, fresh.sessionId);
+      await options.channels.failOutbox(identity, binding.bindingId, '原会话已归档或删除，待补发回复作废。')
+        .catch(error => options.log('换会话清理待补发失败', error));
     }
   }
 
   async function sessionOf(binding: NonNullable<StoredBinding>): Promise<AgentSession> {
     const existing = await options.sessions.read(binding.identity, binding.sessionId).catch(() => null);
-    if (existing && !existing.deleted) return existing;
+    if (existing && !existing.deleted && !existing.archived) return existing;
     const fresh = await createChannelSession(binding.identity, binding.kind);
     await options.channels.replaceSession(binding.identity, binding.bindingId, fresh.sessionId);
+    await options.channels.failOutbox(binding.identity, binding.bindingId, '原会话已归档或删除，待补发回复作废。')
+      .catch(error => options.log('换会话清理待补发失败', error));
     return fresh;
   }
 
@@ -327,6 +336,9 @@ export function createChannelRouter(options: {
     const binding = await options.channels.readById(identity, bindingId);
     if (!binding || binding.state !== 'connected') return;
     const session = await sessionOf(binding);
+    // A new inbound message is the first moment WeChat has a fresh context token and
+    // Feishu has a fresh chat id. Replay older queued replies before this turn answers.
+    await flushOutbox(binding.bindingId).catch(error => options.log('入站前补发失败', error));
     const port = await options.agent(identity, session.sessionId);
     const image = message.image ? await uploadImage(identity, session.sessionId, message.image) : null;
     const text = message.text ?? (image ? '请看我发来的图片。' : '');
@@ -369,58 +381,95 @@ export function createChannelRouter(options: {
     return parsed;
   }
 
-  async function deliver(binding: NonNullable<StoredBinding>, sessionId: string, text: string): Promise<'sent' | 'pending' | 'failed'> {
+  async function deliver(binding: NonNullable<StoredBinding>, sessionId: string, text: string,
+    runId?: string): Promise<'sent' | 'pending' | 'failed'> {
     let adapter = adapters.get(binding.bindingId);
     if (!adapter) {
       await startAdapter(binding).catch(error => options.log('通道发送前连接失败', error));
       adapter = adapters.get(binding.bindingId);
+      // startAdapter schedules the same flush; awaiting it keeps older queued replies
+      // ahead of the reply that just woke the channel.
+      if (adapter) await flushOutbox(binding.bindingId).catch(error => options.log('发送前补发失败', error));
     }
-    if (!adapter) return enqueue(binding, sessionId, text);
+    if (!adapter) return enqueue(binding, sessionId, text, runId);
     try {
       await adapter.send(text);
-      if (binding.notice) await options.channels.update(binding.identity, binding.bindingId, { notice: null }).catch(() => {});
+      if (binding.notice) {
+        const pending = await options.channels.pendingOutbox(binding.identity, binding.bindingId).catch(() => []);
+        if (!pending.length) await options.channels.update(binding.identity, binding.bindingId, { notice: null }).catch(() => {});
+      }
       return 'sent';
     } catch (error) {
       options.log('通道发送失败', error);
-      return enqueue(binding, sessionId, text);
+      return enqueue(binding, sessionId, text, runId);
     }
   }
 
-  async function enqueue(binding: NonNullable<StoredBinding>, sessionId: string, text: string): Promise<'pending'> {
+  async function enqueue(binding: NonNullable<StoredBinding>, sessionId: string, text: string,
+    runId?: string): Promise<'pending'> {
     const outboxId = randomUUID();
-    await options.channels.enqueue(binding.identity, { outboxId, bindingId: binding.bindingId, sessionId, body: text });
+    await options.channels.enqueue(binding.identity, { outboxId, bindingId: binding.bindingId, sessionId, body: text, runId });
     await options.channels.update(binding.identity, binding.bindingId, {
-      notice: binding.kind === 'wechat' ? '微信会话已过期，回复待补发。请在手机上重新扫码。' : '飞书暂时发不出去，回复待补发。',
+      notice: binding.kind === 'wechat'
+        ? '微信暂时发不出去，回复已排队；下次在微信里说话会自动补发，若登录已失效请重新扫码。'
+        : '飞书暂时发不出去，回复已排队；下次在飞书里说话会自动补发。',
     }).catch(() => {});
     return 'pending';
   }
 
-  async function flushOutbox(bindingId: string): Promise<void> {
+  /** Serialize flushes per binding so two inbound messages cannot send the same queued reply twice. */
+  function flushOutbox(bindingId: string): Promise<void> {
+    const active = flushing.get(bindingId);
+    if (active) return active;
+    const work = flushPending(bindingId);
+    const tracked = work.finally(() => {
+      if (flushing.get(bindingId) === tracked) flushing.delete(bindingId);
+    });
+    flushing.set(bindingId, tracked);
+    return tracked;
+  }
+
+  async function flushPending(bindingId: string): Promise<void> {
     const identity = await personal();
     const binding = await options.channels.readById(identity, bindingId);
     const adapter = adapters.get(bindingId);
     if (!binding || binding.state !== 'connected' || !adapter) return;
-    const pending: ChannelOutboxEntry[] = await options.channels.pendingOutbox(identity, bindingId);
-    for (const entry of pending) {
-      try {
-        await adapter.send(entry.body);
-        await options.channels.markOutboxSent(identity, entry.outboxId);
-      } catch (error) {
-        options.log('补发失败', error);
+    let sentAny = false;
+    for (let round = 0; round < 10; round++) {
+      const pending: ChannelOutboxEntry[] = await options.channels.pendingOutbox(identity, bindingId);
+      if (!pending.length) break;
+      if (pending.some(entry => entry.sessionId !== binding.sessionId)) {
+        await options.channels.failOutbox(identity, bindingId, '原会话已更换，待补发回复作废。')
+          .catch(error => options.log('清理换会话待补发失败', error));
         return;
       }
+      for (const entry of pending) {
+        try {
+          await adapter.send(entry.body);
+          await options.channels.markOutboxSent(identity, entry.outboxId);
+          sentAny = true;
+        } catch (error) {
+          options.log('补发失败', error);
+          return;
+        }
+      }
+      if (pending.length < 20) break;
     }
-    if (pending.length) await options.channels.update(identity, bindingId, { notice: null }).catch(() => {});
+    if (sentAny) {
+      const remaining = await options.channels.pendingOutbox(identity, bindingId);
+      if (!remaining.length) await options.channels.update(identity, bindingId, { notice: null }).catch(() => {});
+    }
   }
 
   /** A task run pushes into the conversation it wrote to, when that conversation is a connected channel. */
-  async function push(identity: SpaceIdentity, sessionId: string, text: string): Promise<'none' | 'sent' | 'pending' | 'failed'> {
+  async function push(identity: SpaceIdentity, sessionId: string, text: string,
+    runId?: string): Promise<'none' | 'sent' | 'pending' | 'failed'> {
     const bindings = await options.channels.list(identity);
     const binding = bindings.find(item => item.state === 'connected' && item.sessionId === sessionId);
     if (!binding) return 'none';
     const stored = await options.channels.readById(identity, binding.bindingId);
     if (!stored) return 'none';
-    return deliver(stored, sessionId, text);
+    return deliver(stored, sessionId, text, runId);
   }
 
   return { home, startLogin, login, cancelLogin, unbind, sessionClosed, push, receive, ensureStarted,

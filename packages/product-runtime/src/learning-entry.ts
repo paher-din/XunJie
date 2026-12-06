@@ -1649,7 +1649,7 @@ export async function createProductLearningApplication(context: {
       agent: async (identity, sessionId) => sessionRuntimeFor(await directory!.read(identity, sessionId)),
       identity: () => spaces.readPersonal(),
       authorize: identity => spaces.authorize(identity),
-      push: (identity, sessionId, text) => channelRouter?.push(identity, sessionId, text) ?? Promise.resolve('none'),
+      push: (identity, sessionId, text, runId) => channelRouter?.push(identity, sessionId, text, runId) ?? Promise.resolve('none'),
       inbox: courseInbox,
       activities: identity => learning.listForHome(identity),
       log: (message, error) => console.error('[tasks]', message, error instanceof Error ? error.message : error ?? ''),

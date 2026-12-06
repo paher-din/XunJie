@@ -122,6 +122,8 @@ export function createScheduledTasks(storage: OwnedStorage) {
     const at = now();
     await storage.request({ requestId: `scheduled-task-update:${taskId}:${at}`, fingerprint: fingerprintOf(signature) }, async tx => {
       await tx.query(`UPDATE scheduled_tasks SET signature=$2,name=$3,schedule=$4,trigger=$5,target=$6,next_run_at=$7,
+        watermark=CASE WHEN trigger IS DISTINCT FROM $5::jsonb
+          THEN '{"lastEventAt":null,"lastDeadline":null}'::jsonb ELSE watermark END,
         updated_at=$8 WHERE task_id=$1`, [taskId, signature, parsed.name,
         parsed.schedule === null ? null : JSON.stringify(parsed.schedule),
         parsed.trigger === null ? null : JSON.stringify(parsed.trigger),
@@ -158,12 +160,13 @@ export function createScheduledTasks(storage: OwnedStorage) {
   }): Promise<void> {
     const at = now();
     await storage.request({ requestId: `scheduled-task-advance:${taskId}:${at}`, fingerprint: fingerprintOf(change) }, async tx => {
-      await tx.query(`UPDATE scheduled_tasks SET next_run_at=$2,updated_at=$3
-        ${change.watermark === undefined ? '' : ',watermark=$4'}
-        ${change.standingSessionId === undefined ? '' : `,standing_session_id=$${change.watermark === undefined ? 4 : 5}`}
-        WHERE task_id=$1`, [taskId, change.nextRunAt, at,
-        ...(change.watermark === undefined ? [] : [JSON.stringify(change.watermark)]),
-        ...(change.standingSessionId === undefined ? [] : [change.standingSessionId])]);
+      await tx.query(`UPDATE scheduled_tasks SET next_run_at=$2,updated_at=$3,
+        watermark=CASE WHEN $4::boolean THEN $5::jsonb ELSE watermark END,
+        standing_session_id=CASE WHEN $6::boolean THEN $7::uuid ELSE standing_session_id END
+        WHERE task_id=$1 AND space_environment_id=$8 AND space_id=$9 AND principal_id=$10 AND identity_kind=$11`,
+      [taskId, change.nextRunAt, at, change.watermark !== undefined,
+        change.watermark === undefined ? null : JSON.stringify(change.watermark),
+        change.standingSessionId !== undefined, change.standingSessionId ?? null, ...scope(identity)]);
       return null;
     });
   }
@@ -175,6 +178,7 @@ export function createScheduledTasks(storage: OwnedStorage) {
   async function claimRun(identity: SpaceIdentity, run: {
     runId: string; taskId: string; reason: ScheduledTaskRun['reason']; scheduledFor: string; sessionId: string;
   }): Promise<{ run: ScheduledTaskRun; claimed: boolean }> {
+    await read(identity, run.taskId);
     let claimed = false;
     await storage.request({ requestId: `scheduled-task-run:${run.runId}`, fingerprint: run.runId }, async tx => {
       const inserted = await tx.query(`INSERT INTO scheduled_task_runs (run_id,task_id,space_environment_id,space_id,principal_id,
@@ -197,19 +201,11 @@ export function createScheduledTasks(storage: OwnedStorage) {
   }): Promise<void> {
     const at = now();
     await storage.request({ requestId: `scheduled-task-finish:${runId}:${at}`, fingerprint: fingerprintOf(change) }, async tx => {
-      await tx.query(`UPDATE scheduled_task_runs SET state=$2,delivery=$3,note=$4,finished_at=$5 WHERE run_id=$1
+      // A queued outbox body may reach the phone before this write lands. Sent is terminal.
+      await tx.query(`UPDATE scheduled_task_runs SET state=$2,
+        delivery=CASE WHEN delivery='sent' THEN 'sent' ELSE $3 END,note=$4,finished_at=$5 WHERE run_id=$1
         AND space_environment_id=$6 AND space_id=$7 AND principal_id=$8 AND identity_kind=$9`,
       [runId, change.state, change.delivery, change.note ?? null, at, ...scope(identity)]);
-      return null;
-    });
-  }
-
-  async function deliverRun(identity: SpaceIdentity, runId: string, delivery: ScheduledTaskRun['delivery'], note?: string): Promise<void> {
-    const at = now();
-    await storage.request({ requestId: `scheduled-task-deliver:${runId}:${at}`, fingerprint: delivery }, async tx => {
-      await tx.query(`UPDATE scheduled_task_runs SET delivery=$2,note=COALESCE($3,note) WHERE run_id=$1
-        AND space_environment_id=$4 AND space_id=$5 AND principal_id=$6 AND identity_kind=$7`,
-      [runId, delivery, note ?? null, ...scope(identity)]);
       return null;
     });
   }
@@ -222,24 +218,19 @@ export function createScheduledTasks(storage: OwnedStorage) {
     return rows.map(storedRun);
   }
 
-  /** Runs whose delivery is still owed to a channel that was temporarily unreachable. */
-  async function owedRuns(identity: SpaceIdentity): Promise<ScheduledTaskRun[]> {
-    const { rows } = await storage.read(`SELECT * FROM scheduled_task_runs WHERE space_environment_id=$1 AND space_id=$2
-      AND principal_id=$3 AND identity_kind=$4 AND delivery='pending' ORDER BY finished_at DESC LIMIT 20`, scope(identity));
-    return rows.map(storedRun);
-  }
-
-  /** The local install has one principal, so the tick reads due rows across the owner. */
-  async function due(at: string): Promise<StoredScheduledTask[]> {
+  /** The scheduler reads only the identity it runs for; a school space cannot execute a personal task by UUID. */
+  async function due(identity: SpaceIdentity, at: string): Promise<StoredScheduledTask[]> {
     const { rows } = await storage.read(`SELECT * FROM scheduled_tasks WHERE paused=false AND next_run_at IS NOT NULL
-      AND next_run_at<=$1 ORDER BY next_run_at LIMIT 20`, [at]);
+      AND next_run_at<=$1 AND space_environment_id=$2 AND space_id=$3 AND principal_id=$4 AND identity_kind=$5
+      ORDER BY next_run_at LIMIT 20`, [at, ...scope(identity)]);
     return rows.map(storedTask);
   }
 
   /** Trigger tasks are evaluated on the same tick; they have no clock of their own. */
-  async function triggers(): Promise<StoredScheduledTask[]> {
+  async function triggers(identity: SpaceIdentity): Promise<StoredScheduledTask[]> {
     const { rows } = await storage.read(`SELECT * FROM scheduled_tasks WHERE paused=false AND trigger IS NOT NULL
-      ORDER BY updated_at DESC LIMIT 100`);
+      AND space_environment_id=$1 AND space_id=$2 AND principal_id=$3 AND identity_kind=$4
+      ORDER BY updated_at DESC LIMIT 100`, scope(identity));
     return rows.map(storedTask);
   }
 
@@ -248,8 +239,8 @@ export function createScheduledTasks(storage: OwnedStorage) {
     return scheduledTaskViewSchema.parse({ ...facts, sessionTitle });
   }
 
-  return { list, read, create, update, setPaused, remove, advance, claimRun, finishRun, deliverRun,
-    runs, owedRuns, due, triggers, view };
+  return { list, read, create, update, setPaused, remove, advance, claimRun, finishRun,
+    runs, due, triggers, view };
 }
 
 export async function validateScheduledTasks(storage: OwnedStorage) {

@@ -70,3 +70,49 @@ test('a queued reply is replayed after the next inbound message refreshes the ch
     'the next inbound message must replay the older queued reply before the new answer');
   assert.equal(pending.size, 0);
 });
+
+test('a successful new reply does not hide a still-queued older reply', async () => {
+  const binding = { bindingId: 'binding-1', identity, kind: 'wechat', state: 'connected', sessionId: 'session-1',
+    accountKey: 'account', accountName: '微信', credentials: { kind: 'wechat' }, notice: '微信暂时发不出去，回复已排队。' };
+  const conversation = { sessionId: 'session-1', lastSeq: 0, messages: [], inputs: [], turns: [], questions: [], tools: [], workspaces: [] };
+  const pending = new Map([['outbox-1', { outboxId: 'outbox-1', bindingId: 'binding-1',
+    sessionId: 'session-1', body: '仍然发不出去的旧回复', runId: null }]]);
+  const sent = [];
+  const channels = {
+    list: async () => [binding],
+    readById: async () => binding,
+    update: async (_identity, _bindingId, change) => {
+      if (change.notice !== undefined) binding.notice = change.notice;
+      return binding;
+    },
+    pendingOutbox: async () => [...pending.values()],
+    markOutboxSent: async (_identity, outboxId) => { pending.delete(outboxId); },
+    enqueue: async (_identity, entry) => { pending.set(entry.outboxId, entry); },
+  };
+  const router = createChannelRouter({
+    channels,
+    sessions: { read: async () => session() },
+    agent: async () => answerPort(conversation),
+    images: { upload: async () => { throw new Error('unused'); } },
+    identity: async () => identity,
+    authorize: async () => {},
+    log: () => {},
+    createAdapter: async () => ({
+      send: async text => {
+        if (text === '仍然发不出去的旧回复') throw new Error('still stale');
+        sent.push(text);
+      },
+      stop: async () => {},
+    }),
+  });
+  await router.ensureStarted();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(pending.size, 1);
+
+  await router.receive('binding-1', { peerId: 'peer', peerName: null, text: '新的消息', image: null,
+    externalMessageId: 'message-2', contextToken: 'fresh-token', at: new Date().toISOString() });
+
+  assert.deepEqual(sent, ['新的回复']);
+  assert.equal(pending.size, 1);
+  assert.equal(binding.notice, '微信暂时发不出去，回复已排队。');
+});

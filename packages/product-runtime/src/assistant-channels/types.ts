@@ -64,4 +64,6 @@ export interface ChannelOutboxEntry {
   bindingId: string;
   sessionId: string;
   body: string;
+  /** Set when this body is the final reply of one scheduled-task run. */
+  runId: string | null;
 }

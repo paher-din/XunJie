@@ -42,7 +42,7 @@ export function createScheduledTaskService(options: {
   agent(identity: SpaceIdentity, sessionId: string): Promise<AgentSessionPort>;
   identity(): Promise<SpaceIdentity>;
   authorize(identity: SpaceIdentity): Promise<void>;
-  push(identity: SpaceIdentity, sessionId: string, text: string): Promise<'none' | 'sent' | 'pending' | 'failed'>;
+  push(identity: SpaceIdentity, sessionId: string, text: string, runId?: string): Promise<'none' | 'sent' | 'pending' | 'failed'>;
   inbox?: { read(identity: SpaceIdentity, side: 'student'): Promise<CourseInbox> };
   activities(identity: SpaceIdentity): Promise<{ activities: readonly LearningActivity[] }>;
   log(message: string, error?: unknown): void;
@@ -59,7 +59,7 @@ export function createScheduledTaskService(options: {
     const sessionId = task.target.mode === 'session' ? task.target.sessionId : task.standingSessionId;
     if (!sessionId) return null;
     const session = await options.sessions.read(identity, sessionId).catch(() => null);
-    return session && !session.deleted ? session.title : null;
+    return session && !session.deleted && !session.archived ? session.title : null;
   }
 
   async function view(identity: SpaceIdentity, task: Task): Promise<ScheduledTaskView> {
@@ -87,7 +87,7 @@ export function createScheduledTaskService(options: {
   async function checkTarget(identity: SpaceIdentity, target: ScheduledTaskTarget): Promise<void> {
     if (target.mode !== 'session') return;
     const session = await options.sessions.read(identity, target.sessionId).catch(() => null);
-    if (!session || session.deleted) throw new StorageError('missing');
+    if (!session || session.deleted || session.archived) throw new StorageError('missing');
   }
 
   async function create(identity: SpaceIdentity, input: ScheduledTaskCreate): Promise<ScheduledTaskCreateResult> {
@@ -127,13 +127,13 @@ export function createScheduledTaskService(options: {
       requestId: randomUUID(), sessionId: randomUUID(), scenario: 'student-assistant', title }));
     if (task.target.mode === 'session') {
       const session = await options.sessions.read(identity, task.target.sessionId).catch(() => null);
-      if (!session || session.deleted) throw new StorageError('missing');
+      if (!session || session.deleted || session.archived) throw new StorageError('missing');
       return session;
     }
     if (task.target.mode === 'new') return createSession();
     if (task.standingSessionId) {
       const session = await options.sessions.read(identity, task.standingSessionId).catch(() => null);
-      if (session && !session.deleted) return session;
+      if (session && !session.deleted && !session.archived) return session;
     }
     const session = await createSession();
     await options.tasks.advance(identity, task.taskId, { nextRunAt: task.nextRunAt, standingSessionId: session.sessionId });
@@ -152,7 +152,7 @@ export function createScheduledTaskService(options: {
         context: { scheduledTask: { taskId: task.taskId, name: task.name, runId } }, delivery: 'queue' });
       const reply = await waitForAssistantReply(port, identity, session.sessionId, receipt.inputId);
       if (!reply) throw new Error('助手这次没有给出回复，任务没有完成。');
-      const delivery = await options.push(identity, session.sessionId, reply);
+      const delivery = await options.push(identity, session.sessionId, reply, runId);
       await options.tasks.finishRun(identity, runId, { state: 'completed', delivery,
         note: queued ? '开始时会话正忙，已排队等待当前回合结束。' : null });
     } catch (error) {
@@ -288,16 +288,18 @@ export function createScheduledTaskService(options: {
     ticking = (async () => {
       const identity = await personal();
       const now = new Date();
-      for (const task of await options.tasks.due(now.toISOString())) {
+      for (const task of await options.tasks.due(identity, now.toISOString())) {
         const scheduledFor = new Date(task.nextRunAt!);
-        await runScheduled(identity, task, 'schedule', scheduledFor, task.name);
+        await runScheduled(identity, task, 'schedule', scheduledFor, task.name)
+          .catch(error => options.log(`定时任务 ${task.taskId} 运行失败`, error));
       }
-      for (const task of await options.tasks.triggers()) {
+      for (const task of await options.tasks.triggers(identity)) {
         const match = await triggerMatch(identity, task, now).catch(error => {
           options.log('收件箱触发检查失败', error); return null;
         });
         if (!match) continue;
-        await runScheduled(identity, task, match.reason, now, match.text, match.watermark);
+        await runScheduled(identity, task, match.reason, now, match.text, match.watermark)
+          .catch(error => options.log(`触发任务 ${task.taskId} 运行失败`, error));
       }
     })().catch(error => options.log('定时任务调度失败', error)).finally(() => { ticking = null; });
     return ticking;
@@ -321,7 +323,7 @@ export function createScheduledTaskService(options: {
         const target = input.target ?? { mode: 'session' as const, sessionId };
         if (target.mode === 'session' && target.sessionId !== sessionId) {
           const session = await options.sessions.read(identity, target.sessionId).catch(() => null);
-          if (!session || session.deleted) throw new StorageError('missing');
+          if (!session || session.deleted || session.archived) throw new StorageError('missing');
         }
         return create(identity, { requestId: randomUUID(), taskId: null, source: 'assistant',
           draft: { name: input.name, schedule: input.schedule, trigger: input.trigger, target } });
