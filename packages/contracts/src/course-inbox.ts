@@ -108,3 +108,25 @@ export function inboxNoticeKindForQuery(value: string): InboxNotice['kind'] | nu
   return (Object.keys(INBOX_NOTICE_LABELS) as InboxNotice['kind'][]).find(kind =>
     [INBOX_NOTICE_LABELS[kind], ...INBOX_NOTICE_SEARCH_ALIASES[kind]].some(alias => alias.toLowerCase() === needle)) ?? null;
 }
+
+/** Filter both inbox surfaces without changing the feed or the unread state. */
+export function searchCourseInbox(inbox: Pick<CourseInbox, 'role' | 'notices' | 'threads'>, query: string) {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return { notices: inbox.notices, threads: inbox.threads, kind: null };
+
+  const kind = inboxNoticeKindForQuery(needle);
+  const homework = inbox.role === 'student' && needle === '作业';
+  // Teacher-side aliases are not category filters on a student feed.
+  if (kind && (kind !== 'submitted' || inbox.role === 'teacher' || needle === INBOX_NOTICE_LABELS.submitted)) {
+    return { notices: inbox.notices.filter(notice => notice.kind === kind), threads: [], kind };
+  }
+
+  const matches = (fields: string[]) => fields.some(value => value.toLowerCase().includes(needle));
+  return {
+    kind: null,
+    notices: inbox.notices.filter(notice => (homework && (notice.kind === 'new' || notice.kind === 'updated'))
+      || matches([notice.title, notice.courseName, notice.studentName ?? '',
+        INBOX_NOTICE_LABELS[notice.kind], ...INBOX_NOTICE_SEARCH_ALIASES[notice.kind]])),
+    threads: inbox.threads.filter(thread => matches([thread.personName, thread.courseName, thread.preview])),
+  };
+}
