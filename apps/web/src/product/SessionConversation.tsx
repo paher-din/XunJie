@@ -406,64 +406,47 @@ function SessionTrace({ index, runId, inputId, renderTool }: Pick<SessionProps, 
  */
 export interface SessionFailureCopy { title: string; desc: string; code: string }
 
-const failureCopy = (title: string, desc: string, code: string): SessionFailureCopy => ({ title, desc, code })
+/** 一族失败：同一句话覆盖的失败码、给人看的族名，和两层文案。 */
+export interface SessionFailureFamily { label: string; codes: readonly string[]; title: string; desc: string }
 
-function failureCopyOf(run: { state?: string; reason?: string } | undefined): SessionFailureCopy | null {
+/**
+ * 分族表是唯一来源：判定、文案、开发预览页的失败剧本都读它，
+ * 新加失败码只改这里，不会出现「线上归了族、预览页还漏着」的偏差。
+ */
+export const SESSION_FAILURE_FAMILIES: readonly SessionFailureFamily[] = [
+  { label: '网络断开', codes: ['network', 'transport-ended-without-result'],
+    title: '连接在回答途中断开', desc: '网络恢复后把这个问法重新发一次；已经写出的部分保留在上面。' },
+  { label: '响应超时', codes: ['timeout', 'deadline-exceeded'],
+    title: '等待模型响应超时', desc: '这次没在时限内返回。稍后重发一次；连续超时就换个更短的问法。' },
+  { label: '服务端没跑完', codes: ['upstream-http', 'engine-error', 'host-restart', 'host-interrupted', 'host_shutdown',
+    'worker-restarted-after-dispatch', 'dispatch-unconfirmed', 'dispatch-not-started', 'native-dispatch-unconfirmed', 'missing-terminal'],
+    title: '服务端这次没跑完', desc: '不是你这边的问题，重新发送即可。反复出现时把下面的错误码一起反馈。' },
+  { label: '课程模型没就绪', codes: ['teacher-model-unavailable'],
+    title: '这个 Agent 的模型没有就绪', desc: '它绑定的模型当前不可用。到课程设置里确认模型连接，或先换成可用的模型。' },
+  { label: '所选模型不可用', codes: ['model-unavailable'],
+    title: '所选模型当前不可用', desc: '到设置里确认模型连接已启用、凭据有效，或换个模型再问。' },
+  { label: '正文为空', codes: ['empty-visible-output'],
+    title: '模型结束了回答，但正文是空的', desc: '重新发送一次；连续出现就换个模型。' },
+  { label: '用量上限', codes: ['budget_exhausted', 'budget-exhausted', 'quota', 'step-budget-exhausted', 'tool-budget-exhausted',
+    'input-budget-exhausted', 'output-budget-exhausted', 'max_output_tokens', 'length'],
+    title: '这次回答超出用量上限', desc: '单回合有步数与用量上限。把问题拆小、少带一些材料再问；已经写出的部分保留在上面。' },
+  { label: '材料超出上下文', codes: ['context-capacity-exceeded', 'context-capacity-preflight'],
+    title: '材料太多，模型装不下', desc: '这次引用的内容超出了上下文长度。少选几个文件，或只引用需要的段落。' },
+  { label: '权限或课程策略', codes: ['authorization-expired', 'membership_revoked', 'recovery-key-required', 'blocked',
+    'course-policy', 'skill-required', 'skill-limit', 'required_capability_unavailable'],
+    title: '当前没有执行这次操作的权利', desc: '课程或账号权限发生了变化。刷新页面再试；仍然不行就联系任课老师。' },
+  { label: '提问已结束', codes: ['question-closed', 'replaced_by_new_question'],
+    title: '这个问题已经结束', desc: '原来的提问被关闭或替换了。直接在输入框提新的问题。' },
+]
+
+/** 没归到任何一族的失败码：保留通用句，但把错误码交回给用户。 */
+const UNKNOWN_FAILURE = { title: '这次回答没有跑完', desc: '原因没有归到已知类型。重新发送试一次；反复出现时把下面的错误码一起反馈。' }
+
+export function failureCopyOf(run: { state?: string; reason?: string } | undefined): SessionFailureCopy | null {
   if (run?.state !== 'failed') return null
   const reason = (run.reason ?? '').trim()
-  const code = reason || 'unknown'
-  switch (reason) {
-    case 'network':
-    case 'transport-ended-without-result':
-      return failureCopy('连接在回答途中断开', '网络恢复后把这个问法重新发一次；已经写出的部分保留在上面。', code)
-    case 'timeout':
-    case 'deadline-exceeded':
-      return failureCopy('等待模型响应超时', '这次没在时限内返回。稍后重发一次；连续超时就换个更短的问法。', code)
-    case 'upstream-http':
-    case 'engine-error':
-    case 'host-restart':
-    case 'host-interrupted':
-    case 'host_shutdown':
-    case 'worker-restarted-after-dispatch':
-    case 'dispatch-unconfirmed':
-    case 'dispatch-not-started':
-    case 'native-dispatch-unconfirmed':
-    case 'missing-terminal':
-      return failureCopy('服务端这次没跑完', '不是你这边的问题，重新发送即可。反复出现时把下面的错误码一起反馈。', code)
-    case 'teacher-model-unavailable':
-      return failureCopy('这个 Agent 的模型没有就绪', '它绑定的模型当前不可用。到课程设置里确认模型连接，或先换成可用的模型。', code)
-    case 'model-unavailable':
-      return failureCopy('所选模型当前不可用', '到设置里确认模型连接已启用、凭据有效，或换个模型再问。', code)
-    case 'empty-visible-output':
-      return failureCopy('模型结束了回答，但正文是空的', '重新发送一次；连续出现就换个模型。', code)
-    case 'budget_exhausted':
-    case 'budget-exhausted':
-    case 'quota':
-    case 'step-budget-exhausted':
-    case 'tool-budget-exhausted':
-    case 'input-budget-exhausted':
-    case 'output-budget-exhausted':
-    case 'max_output_tokens':
-    case 'length':
-      return failureCopy('这次回答超出用量上限', '单回合有步数与用量上限。把问题拆小、少带一些材料再问；已经写出的部分保留在上面。', code)
-    case 'context-capacity-exceeded':
-    case 'context-capacity-preflight':
-      return failureCopy('材料太多，模型装不下', '这次引用的内容超出了上下文长度。少选几个文件，或只引用需要的段落。', code)
-    case 'authorization-expired':
-    case 'membership_revoked':
-    case 'recovery-key-required':
-    case 'blocked':
-    case 'course-policy':
-    case 'skill-required':
-    case 'skill-limit':
-    case 'required_capability_unavailable':
-      return failureCopy('当前没有执行这次操作的权利', '课程或账号权限发生了变化。刷新页面再试；仍然不行就联系任课老师。', code)
-    case 'question-closed':
-    case 'replaced_by_new_question':
-      return failureCopy('这个问题已经结束', '原来的提问被关闭或替换了。直接在输入框提新的问题。', code)
-    default:
-      return failureCopy('这次回答没有跑完', '原因没有归到已知类型。重新发送试一次；反复出现时把下面的错误码一起反馈。', code)
-  }
+  const family = SESSION_FAILURE_FAMILIES.find(item => item.codes.includes(reason))
+  return { ...(family ?? UNKNOWN_FAILURE), code: reason || 'unknown' }
 }
 
 /**
