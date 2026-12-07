@@ -27,6 +27,8 @@ import { WorkspaceResourceMenu } from '@xunjie/ui/workspace'
 import { ComponentView } from '../component-host/ComponentView'
 import type { ConversationScrollPosition } from '../product/conversation-scroll'
 import type { ModelSelectionController } from '../product/ModelSelection'
+import { ProductSidePanel, rememberSidePanelMode, storedSidePanelMode } from '../product/ProductSidePanel'
+import '../product/course-ui.css'
 import type { TeacherCourse } from './data'
 import { ComponentSyncDialog } from './ComponentSyncDialog'
 import { TeacherCourseAgent } from './TeacherCourseAgent'
@@ -41,6 +43,10 @@ import {
 import './component-designer.css'
 
 type DesignerTab = 'preview' | 'settings' | 'debug'
+
+const AGENT_PANEL_MODE_KEY = 'xj.component-designer-agent.v1'
+const PEEK_CLOSE_DELAY = 220
+const defaultAgentPinned = () => typeof window === 'undefined' || window.innerWidth >= 960
 
 const DEFAULT_SAMPLE_MATERIALS = [
   {
@@ -81,8 +87,61 @@ export function ComponentDesigner({
   const [tab, setTab] = useState<DesignerTab>('preview')
   const [narrowPreview, setNarrowPreview] = useState(false)
   const [showSampleMaterial, setShowSampleMaterial] = useState(false)
+  const [agentPinned, setAgentPinned] = useState(() => {
+    const stored = storedSidePanelMode(AGENT_PANEL_MODE_KEY)
+    return stored ? stored === 'pinned' : defaultAgentPinned()
+  })
+  const [agentPeeking, setAgentPeeking] = useState(false)
+  const agentMode = agentPinned ? 'pinned' : agentPeeking ? 'peek' : 'closed'
+  const agentOpen = agentMode !== 'closed'
+  const agentPeekTimer = useRef<number | null>(null)
+  const agentToggleRef = useRef<HTMLButtonElement>(null)
   const [selectedCourseId, setSelectedCourseId] = useState(() => returnToTask?.courseId ?? courses[0]?.courseId ?? '')
   const agentScroll = useRef<ConversationScrollPosition | null>(null)
+
+  const cancelAgentPeekClose = () => {
+    if (agentPeekTimer.current === null) return
+    window.clearTimeout(agentPeekTimer.current)
+    agentPeekTimer.current = null
+  }
+  const pinAgent = () => {
+    cancelAgentPeekClose()
+    setAgentPinned(true)
+    setAgentPeeking(false)
+    rememberSidePanelMode(AGENT_PANEL_MODE_KEY, 'pinned')
+  }
+  const closeAgent = () => {
+    cancelAgentPeekClose()
+    setAgentPinned(false)
+    setAgentPeeking(false)
+    rememberSidePanelMode(AGENT_PANEL_MODE_KEY, 'closed')
+  }
+  const toggleAgentPin = () => {
+    if (!agentPinned) {
+      pinAgent()
+      return
+    }
+    setAgentPinned(false)
+    setAgentPeeking(true)
+    rememberSidePanelMode(AGENT_PANEL_MODE_KEY, 'closed')
+  }
+  const openAgentPeek = () => {
+    if (agentPinned) return
+    cancelAgentPeekClose()
+    setAgentPeeking(true)
+  }
+  const scheduleAgentPeekClose = () => {
+    if (agentPinned) return
+    cancelAgentPeekClose()
+    agentPeekTimer.current = window.setTimeout(() => {
+      agentPeekTimer.current = null
+      setAgentPeeking(false)
+    }, PEEK_CLOSE_DELAY)
+  }
+
+  useEffect(() => () => {
+    if (agentPeekTimer.current !== null) window.clearTimeout(agentPeekTimer.current)
+  }, [])
 
   const [title, setTitle] = useState(detail.draft?.title ?? detail.item.title)
   const [summary, setSummary] = useState(detail.draft?.summary ?? detail.item.summary)
@@ -578,178 +637,133 @@ export function ComponentDesigner({
 
   return (
     <div className="cd-designer">
-      <header className="cd-designer-head">
-        <div className="cd-designer-left">
-          <button
-            type="button"
-            className="cd-back-btn"
-            aria-label="返回组件库"
-            title="返回组件库"
-            onClick={onBack}
-          >
-            <Icon name="arrow-left" size={16} />
-          </button>
-          {returnToTask && onReturnToTask && (
-            <Button type="button" variant="outline" onClick={onReturnToTask}>
-              返回任务{returnToTask.label ? ` · ${returnToTask.label}` : ''}
-            </Button>
-          )}
-          <span className="cd-title-wrap">
-            <span className="cd-title-sizer" aria-hidden="true">{title || '未命名组件'}</span>
-            <input
-              className="cd-title-input"
-              aria-label="组件名称"
-              value={title}
-              disabled={!detail.draft || readOnly}
-              onChange={e => setTitle(e.target.value)}
-            />
-          </span>
-          {detail.item.status === 'archived' ? (
-            <span className="cd-badge cd-badge--muted">已归档</span>
-          ) : detail.draft ? (
-            <span className="cd-badge cd-badge--draft">草稿</span>
-          ) : detail.item.latestVersion !== null ? (
-            <span className="cd-badge cd-badge--ready">v{detail.item.latestVersion}</span>
-          ) : null}
-          {devMode && (
-            <span className="cd-badge cd-badge--mono">
-              {detail.item.capabilityLevel} · format v{bundleState?.manifest.formatVersion ?? detail.item.formatVersion}
+      <SectionTabs
+        as="header"
+        className="cd-topbar"
+        ariaLabel="组件工作台视图"
+        activeId={tab}
+        onActivate={async next => {
+          if ((next !== 'preview' && next !== 'debug') || !detail.draft || (!authoredSource && bundleState?.manifest.formatVersion !== 4)) {
+            setTab(next as DesignerTab)
+            return
+          }
+          if (!busy) {
+            setBusy(true)
+            try {
+              const rebuilt = await rebuildWorkingBundle()
+              if (rebuilt) setBundleState(rebuilt)
+              setTab(next as DesignerTab)
+            } catch (reason) {
+              setError(libraryError(reason))
+            } finally {
+              setBusy(false)
+            }
+          }
+        }}
+        leading={(
+          <div className="cd-designer-left">
+            <button
+              type="button"
+              className="ui-tabs-back"
+              aria-label="返回组件库"
+              title="返回组件库"
+              onClick={onBack}
+            >
+              <Icon name="arrow-left" size={16} />
+            </button>
+            {returnToTask && onReturnToTask && (
+              <Button type="button" variant="outline" onClick={onReturnToTask}>
+                返回任务{returnToTask.label ? ` · ${returnToTask.label}` : ''}
+              </Button>
+            )}
+            <span className="cd-title-wrap">
+              <span className="cd-title-sizer" aria-hidden="true">{title || '未命名组件'}</span>
+              <input
+                className="cd-title-input"
+                aria-label="组件名称"
+                value={title}
+                disabled={!detail.draft || readOnly}
+                onChange={e => setTitle(e.target.value)}
+              />
             </span>
-          )}
-        </div>
-
-        <div className="cd-designer-right">
-          {detail.draft ? (
-            <>
-              <Button type="button" variant="outline" disabled={busy || readOnly} onClick={() => void handleSaveDraft()}>
-                保存
-              </Button>
-              <Button type="button" disabled={busy || !canPublish} onClick={() => setPublishConfirmOpen(true)}>
-                发布
-              </Button>
-            </>
-          ) : detail.item.latestVersion !== null && (
-            <>
-              <Button type="button" variant="outline" disabled={busy || readOnly} onClick={() => setSyncOpen(true)}>
-                同步到任务
-              </Button>
-              <Button type="button" disabled={busy || readOnly} onClick={() => void handleFork(false)}>
-                新建修改版
-              </Button>
-            </>
-          )}
-          <WorkspaceResourceMenu
-            name={title.trim() || detail.item.title}
-            disabled={busy}
-            items={overflowItems}
-          />
-        </div>
-      </header>
+            {detail.item.status === 'archived' ? (
+              <span className="cd-badge cd-badge--muted">已归档</span>
+            ) : detail.draft ? (
+              <span className="cd-badge cd-badge--draft">草稿</span>
+            ) : detail.item.latestVersion !== null ? (
+              <span className="cd-badge cd-badge--ready">v{detail.item.latestVersion}</span>
+            ) : null}
+            {devMode && (
+              <span className="cd-badge cd-badge--mono">
+                {detail.item.capabilityLevel} · format v{bundleState?.manifest.formatVersion ?? detail.item.formatVersion}
+              </span>
+            )}
+            <span className="cd-topbar-divider" aria-hidden="true" />
+          </div>
+        )}
+        items={[
+          { id: 'preview', label: '预览', tabId: previewTabId, panelId: previewPanelId },
+          {
+            id: 'settings',
+            label: report && !report.valid ? `设置 (${report.errors.length})` : '设置',
+            tabId: settingsTabId,
+            panelId: settingsPanelId,
+          },
+          ...(devMode
+            ? [{ id: 'debug', label: '高级调试', tabId: debugTabId, panelId: debugPanelId }]
+            : []),
+        ]}
+        actions={(
+          <div className="cd-designer-right">
+            {detail.draft ? (
+              <>
+                <Button type="button" variant="outline" disabled={busy || readOnly} onClick={() => void handleSaveDraft()}>
+                  保存
+                </Button>
+                <Button type="button" disabled={busy || !canPublish} onClick={() => setPublishConfirmOpen(true)}>
+                  发布
+                </Button>
+              </>
+            ) : detail.item.latestVersion !== null && (
+              <>
+                <Button type="button" variant="outline" disabled={busy || readOnly} onClick={() => setSyncOpen(true)}>
+                  同步到任务
+                </Button>
+                <Button type="button" disabled={busy || readOnly} onClick={() => void handleFork(false)}>
+                  新建修改版
+                </Button>
+              </>
+            )}
+            <button
+              ref={agentToggleRef}
+              type="button"
+              className="cd-agent-toggle"
+              aria-label={agentPinned ? '收起 AI 共创' : agentOpen ? '固定 AI 共创' : '打开 AI 共创'}
+              aria-expanded={agentOpen}
+              aria-controls="cd-agent-panel"
+              data-open={agentOpen ? 'true' : undefined}
+              title={agentPinned ? '收起 AI 共创' : agentOpen ? '固定 AI 共创' : '打开 AI 共创'}
+              onClick={() => {
+                if (agentOpen && agentPinned) closeAgent()
+                else pinAgent()
+              }}
+            >
+              <Icon name="sprout" size={15} />
+              <span className="cd-agent-toggle-label">AI 共创</span>
+            </button>
+            <WorkspaceResourceMenu
+              name={title.trim() || detail.item.title}
+              disabled={busy}
+              items={overflowItems}
+            />
+          </div>
+        )}
+      />
 
       {error && <div className="cd-banner cd-banner--danger cd-designer-alert" role="alert">{error}</div>}
 
-      <div className="cd-split">
-        <section className="cd-col cd-col--chat" aria-label="AI 共创">
-          <div className="cd-col-head">
-            <h2>AI 共创</h2>
-            {courses.length > 1 && (
-              <SelectField
-                label="关联课程"
-                className="cd-course-select"
-                value={selectedCourseId}
-                options={courses.map(course => ({ value: course.courseId, label: course.name }))}
-                onChange={setSelectedCourseId}
-              />
-            )}
-          </div>
-
-          {courses.length > 0 && selectedCourseId ? (
-            <div className="cd-agent-box">
-              <TeacherCourseAgent
-                subject={client.subject}
-                courseId={selectedCourseId}
-                selection={selection}
-                readOnly={readOnly}
-                seed={null}
-                onSeedApplied={() => {}}
-                onSettings={onOpenModelSettings}
-                scrollMemory={agentScroll}
-              />
-            </div>
-          ) : (
-            <p className="cd-muted-note">当前暂无关联课程，可直接在右侧预览和调整组件。</p>
-          )}
-        </section>
-
-        <section className="cd-col cd-col--work" aria-label="组件工作台">
-          <SectionTabs
-            ariaLabel="组件工作台视图"
-            activeId={tab}
-            onActivate={async next => {
-              if ((next !== 'preview' && next !== 'debug') || !detail.draft || (!authoredSource && bundleState?.manifest.formatVersion !== 4)) {
-                setTab(next as DesignerTab)
-                return
-              }
-              if (!busy) {
-                setBusy(true)
-                try {
-                  const rebuilt = await rebuildWorkingBundle()
-                  if (rebuilt) setBundleState(rebuilt)
-                  setTab(next as DesignerTab)
-                } catch (reason) {
-                  setError(libraryError(reason))
-                } finally {
-                  setBusy(false)
-                }
-              }
-            }}
-            items={[
-              { id: 'preview', label: '预览', tabId: previewTabId, panelId: previewPanelId },
-              {
-                id: 'settings',
-                label: report && !report.valid ? `设置 (${report.errors.length})` : '设置',
-                tabId: settingsTabId,
-                panelId: settingsPanelId,
-              },
-              ...(devMode
-                ? [{ id: 'debug', label: '高级调试', tabId: debugTabId, panelId: debugPanelId }]
-                : []),
-            ]}
-            actions={tab === 'preview' ? (
-              <div className="cd-preview-actions">
-                <div className="cd-seg" role="group" aria-label="预览宽度">
-                  <button
-                    type="button"
-                    className={`cd-seg-btn${!narrowPreview ? ' is-active' : ''}`}
-                    aria-pressed={!narrowPreview}
-                    onClick={() => setNarrowPreview(false)}
-                  >
-                    桌面
-                  </button>
-                  <button
-                    type="button"
-                    className={`cd-seg-btn${narrowPreview ? ' is-active' : ''}`}
-                    aria-pressed={narrowPreview}
-                    onClick={() => setNarrowPreview(true)}
-                  >
-                    窄屏
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  className={`cd-quiet-btn${showSampleMaterial ? ' is-active' : ''}`}
-                  aria-expanded={showSampleMaterial}
-                  onClick={() => setShowSampleMaterial(v => !v)}
-                >
-                  示例材料
-                </button>
-                <button type="button" className="cd-quiet-btn" onClick={resetPreview}>
-                  重置
-                </button>
-              </div>
-            ) : undefined}
-          />
-
+      <div className="cd-body" data-agent-open={agentOpen ? 'true' : undefined}>
+        <section className="cd-work" aria-label="组件工作台">
           <div
             id={previewPanelId}
             role="tabpanel"
@@ -772,6 +786,40 @@ export function ComponentDesigner({
             )}
 
             <div className="cd-preview-stage">
+              <div className="cd-preview-bar">
+                <div className="cd-seg" role="group" aria-label="预览宽度">
+                  <button
+                    type="button"
+                    className={`cd-seg-btn${!narrowPreview ? ' is-active' : ''}`}
+                    aria-pressed={!narrowPreview}
+                    onClick={() => setNarrowPreview(false)}
+                  >
+                    桌面
+                  </button>
+                  <button
+                    type="button"
+                    className={`cd-seg-btn${narrowPreview ? ' is-active' : ''}`}
+                    aria-pressed={narrowPreview}
+                    onClick={() => setNarrowPreview(true)}
+                  >
+                    窄屏
+                  </button>
+                </div>
+                <div className="cd-preview-bar-right">
+                  <button
+                    type="button"
+                    className={`cd-quiet-btn${showSampleMaterial ? ' is-active' : ''}`}
+                    aria-expanded={showSampleMaterial}
+                    onClick={() => setShowSampleMaterial(v => !v)}
+                  >
+                    示例材料
+                  </button>
+                  <button type="button" className="cd-quiet-btn" onClick={resetPreview}>
+                    重置
+                  </button>
+                </div>
+              </div>
+
               <div className={`cd-preview-frame${narrowPreview ? ' cd-preview-frame--narrow' : ''}`}>
                 {syntheticBinding && bundleState ? (
                   <ComponentView
@@ -1228,6 +1276,52 @@ export function ComponentDesigner({
             </div>
           )}
         </section>
+
+        <ProductSidePanel
+          side="right"
+          mode={agentMode}
+          open={agentOpen}
+          pinned={agentPinned}
+          id="cd-agent-panel"
+          label="AI 共创"
+          className="cd-agent-panel"
+          composerHost
+          resizable
+          onPin={toggleAgentPin}
+          onPeek={openAgentPeek}
+          onPeekClose={scheduleAgentPeekClose}
+          onPeekCancel={cancelAgentPeekClose}
+          onPeekDismiss={() => setAgentPeeking(false)}
+          onEscape={() => agentToggleRef.current?.focus()}
+        >
+          {courses.length > 1 && (
+            <div className="cd-agent-course-bar">
+              <SelectField
+                label="关联课程"
+                className="cd-course-select"
+                value={selectedCourseId}
+                options={courses.map(course => ({ value: course.courseId, label: course.name }))}
+                onChange={setSelectedCourseId}
+              />
+            </div>
+          )}
+          {courses.length > 0 && selectedCourseId ? (
+            <div className="cd-agent-box">
+              <TeacherCourseAgent
+                subject={client.subject}
+                courseId={selectedCourseId}
+                selection={selection}
+                readOnly={readOnly}
+                seed={null}
+                onSeedApplied={() => {}}
+                onSettings={onOpenModelSettings}
+                scrollMemory={agentScroll}
+              />
+            </div>
+          ) : (
+            <p className="cd-muted-note cd-agent-empty">当前暂无关联课程，可直接在左侧预览和调整组件。</p>
+          )}
+        </ProductSidePanel>
       </div>
 
       <ConfirmationDialog
