@@ -26,6 +26,10 @@
       "types": "./dist/teacher-agent.d.ts",
       "import": "./dist/teacher-agent.js"
     },
+    "./teacher-component-library": {
+      "types": "./dist/teacher-component-library.d.ts",
+      "import": "./dist/teacher-component-library.js"
+    },
     "./teacher-library": {
       "types": "./dist/teacher-library.d.ts",
       "import": "./dist/teacher-library.js"

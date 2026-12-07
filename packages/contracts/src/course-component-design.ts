@@ -58,6 +58,9 @@ export function requiresComponentReturnReview(version: string) {
   const [major = 0, minor = 0, patch = 0] = version.split('.').map(Number);
   return major > 5 || (major === 5 && (minor > 1 || (minor === 1 && patch >= 1)));
 }
+export function supportsComponentContracts(version: string) {
+  return Number(version.split('.')[0]) >= 6;
+}
 const planLine = z.string().trim().min(1).max(175);
 export const componentPlanSchema = z.strictObject({
   title: label, goal: planLine, activity: planLine, feedback: planLine, evidence: planLine,
@@ -83,7 +86,9 @@ export const componentStageViewSchema = z.discriminatedUnion('stage', [
   z.object({ stage: z.literal('plan'), plan: componentPlanSchema }),
   z.object({ stage: z.literal('detail'), title: label, goal: z.string().min(1).max(500),
     design: componentLayoutSchema, scenarios: z.array(label).min(1).max(6),
-    direction: sentence.optional(), coverage: componentCoverageSchema.optional() }),
+    direction: sentence.optional(), coverage: componentCoverageSchema.optional(),
+    semanticReferencesCount: z.number().int().nonnegative().optional(),
+    agentInterfaceSummary: z.string().max(400).optional() }),
 ]);
 export function supportsCourseComponentRevisions(version: string) {
   const [major = 0, minor = 0] = version.split('.').map(Number);

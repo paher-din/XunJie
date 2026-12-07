@@ -9,29 +9,80 @@ function openSurface(title, source, connect, attachWork) {
   surface.setAttribute('sandbox', 'allow-scripts');
   surface.referrerPolicy = 'no-referrer';
   surface.title = title;
+  let hostContext = { materials: [], configuration: {}, selectReference: null };
+  const locateWaiters = new Map();
   function syncTheme() {
     const style = document.documentElement.style;
     const colors = Object.fromEntries(Array.from(style).filter(key => key.startsWith('--'))
       .map(key => [key, style.getPropertyValue(key)]));
     surface.contentWindow?.postMessage({ type: 'course-appearance', colors }, '*');
   }
-  surface.addEventListener('load', syncTheme);
+  function syncHostContext() {
+    surface.contentWindow?.postMessage({
+      type: 'course-host-context',
+      materials: hostContext.materials,
+      configuration: hostContext.configuration,
+    }, '*');
+  }
+  surface.addEventListener('load', () => {
+    syncTheme();
+    syncHostContext();
+  });
   surface.srcdoc = source;
   document.querySelector('main').append(surface);
   const work = attachWork?.(surface);
+  window.addEventListener('message', async event => {
+    if (event.source !== surface.contentWindow) return;
+    if (event.data?.type === 'course-reference-locate-reply') {
+      const resolve = locateWaiters.get(event.data.requestId);
+      if (resolve) {
+        locateWaiters.delete(event.data.requestId);
+        resolve(event.data.located === true);
+      }
+      return;
+    }
+    if (event.data?.type === 'course-reference-select') {
+      const requestId = event.data.requestId;
+      try {
+        if (!hostContext.selectReference || (work && (!work.ready || work.readOnly))) {
+          surface.contentWindow?.postMessage({ type: 'course-reference-selected', requestId, ok: false, error: 'unavailable' }, '*');
+          return;
+        }
+        const expectedContentId = work?.getContentId?.() ?? event.data.value?.expectedContentId;
+        await hostContext.selectReference({ ...event.data.value, expectedContentId });
+        surface.contentWindow?.postMessage({ type: 'course-reference-selected', requestId, ok: true }, '*');
+      } catch (reason) {
+        surface.contentWindow?.postMessage({ type: 'course-reference-selected', requestId, ok: false, error: reason instanceof Error ? reason.message : 'failed' }, '*');
+      }
+    }
+  });
   connect(readOnly => {
     surface.inert = readOnly || !!(work && !work.ready);
     if (work) work.readOnly = readOnly;
     if (readOnly) surface.blur();
     syncTheme();
-  }, work?.open);
+  }, work?.open, {
+    onUpdate(next) {
+      hostContext = { materials: next.materials ?? [], configuration: next.configuration ?? {}, selectReference: next.selectReference ?? null };
+      syncHostContext();
+    },
+    onLocate(payload) {
+      if (!surface.contentWindow) return Promise.resolve(false);
+      const requestId = crypto.randomUUID();
+      return new Promise(resolve => {
+        const timer = setTimeout(() => { locateWaiters.delete(requestId); resolve(false); }, 1500);
+        locateWaiters.set(requestId, located => { clearTimeout(timer); resolve(located); });
+        surface.contentWindow.postMessage({ type: 'course-reference-locate', requestId, payload }, '*');
+      });
+    },
+  });
 }
 
 // The authored frame only exchanges its own semantic snapshot. The host owns the
 // instance identity, version checks, write receipts and conflict handling.
 function attachWorkspace(surface) {
   let owner, restored, contentId, pending, saving = false, failed = false;
-  const session = { ready: false, readOnly: true, open: async api => {
+  const session = { ready: false, readOnly: true, getContentId: () => contentId, open: async api => {
     owner = api;
     try {
       const value = await owner.read();
@@ -68,16 +119,43 @@ function attachWorkspace(surface) {
 }
 
 function installWorkClient() {
-  let listener, hasRestored = false, content;
+  let listener, locateHandler, hasRestored = false, content;
+  let materials = [], configuration = {};
+  const selectWaiters = new Map();
   window.courseWork = {
-    onRestore(callback) { listener = callback; if (hasRestored) callback(content); },
+    onRestore(callback) { listener = callback; if (hasRestored) callback(content, { materials: window.courseWork.materials, configuration: window.courseWork.configuration }); },
     save(value) { if (hasRestored) parent.postMessage({ type: 'course-work-save', value }, '*'); },
+    get materials() { return materials.map(item => ({ ...item })); },
+    get configuration() { return { ...configuration }; },
+    selectReference(input) {
+      const requestId = crypto.randomUUID();
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { selectWaiters.delete(requestId); reject(new Error('timeout')); }, 5000);
+        selectWaiters.set(requestId, reply => { clearTimeout(timer); if (reply.ok) resolve({ ok: true }); else reject(new Error(reply.error || 'failed')); });
+        parent.postMessage({ type: 'course-reference-select', requestId, value: input }, '*');
+      });
+    },
+    onLocate(handler) { locateHandler = handler; },
   };
-  window.addEventListener('message', event => {
+  window.addEventListener('message', async event => {
     if (event.source !== parent) return;
     if (event.data?.type === 'course-work-restore') {
-      hasRestored = true; content = event.data.value; listener?.(content);
-    } else if (event.data?.type === 'course-work-saved') window.dispatchEvent(new Event('courseworksaved'));
+      hasRestored = true; content = event.data.value;
+      listener?.(content, { materials: window.courseWork.materials, configuration: window.courseWork.configuration });
+    } else if (event.data?.type === 'course-work-saved') {
+      window.dispatchEvent(new Event('courseworksaved'));
+    } else if (event.data?.type === 'course-host-context') {
+      materials = Array.isArray(event.data.materials) ? event.data.materials : [];
+      configuration = event.data.configuration && typeof event.data.configuration === 'object' ? event.data.configuration : {};
+      window.dispatchEvent(new Event('coursehostcontext'));
+    } else if (event.data?.type === 'course-reference-selected') {
+      const resolve = selectWaiters.get(event.data.requestId);
+      if (resolve) { selectWaiters.delete(event.data.requestId); resolve(event.data); }
+    } else if (event.data?.type === 'course-reference-locate') {
+      let located = false;
+      try { located = Boolean(await locateHandler?.(event.data.payload)); } catch { located = false; }
+      parent.postMessage({ type: 'course-reference-locate-reply', requestId: event.data.requestId, located }, '*');
+    }
   });
 }
 
@@ -99,7 +177,7 @@ export function renderAuthoredComponent({ title, markup, css, script, work }) {
   const source = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<meta http-equiv="Content-Security-Policy" content="' + policy + '"><title>' + escaped + '</title><style>' +
     courseTheme + base + css + '</style></head><body><main>' + markup + '</main><script>addEventListener("message",' +
-    receiveAppearance.toString() + ');' + (work ? '(' + installWorkClient.toString() + ')();' : '') + '<\/script><script>' + script + '\n<\/script></body></html>';
+    receiveAppearance.toString() + ');(' + installWorkClient.toString() + ')();<\/script><script>' + script + '\n<\/script></body></html>';
   return courseDocument(title, '(' + openSurface.toString() + ')(' + scriptValue(title) + ',' +
     scriptValue(source) + ',' + connectCourseHost.toString() + (work ? ',' + attachWorkspace.toString() : '') + ')',
   'html,body,body>main{margin:0;padding:0;height:100%;max-width:none}iframe[data-course-surface]{display:block;width:100%;height:100%;border:0}');
