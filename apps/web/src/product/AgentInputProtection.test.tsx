@@ -91,6 +91,15 @@ async function expectDraft(text: string) {
   expect(host.querySelector('textarea')?.value).toBe(text)
 }
 async function type(text: string) {
+  // 有选项时提问卡默认停在选项上，先明确切到「用自己的话回答」才有输入框。
+  // 草稿就绪前整个 fieldset 是禁用的，input.disabled 读不出来，要用 :disabled 伪类判断。
+  if (!host.querySelector('textarea')) {
+    for (let i = 0; i < 40; i++) {
+      const own = [...host.querySelectorAll<HTMLInputElement>('.agent-question-option input')].at(-1)
+      if (own && !own.matches(':disabled')) { await act(async () => { own.click(); await settle() }); break }
+      await act(settle)
+    }
+  }
   const textarea = host.querySelector('textarea')!
   expect(textarea).not.toBeNull()
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, text)

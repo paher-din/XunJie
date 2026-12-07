@@ -661,12 +661,13 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       <ConversationUserMessage key={item.requestId} scope={client.scope} text={item.text} at={item.at} {...messageAttachments(item)} imageLoader={imageLoader}
         sendId={item.requestId} sendFlight={sendFlight?.requestId === item.requestId} sendState={item.state} busy />),
   ]
-  // 排队消息只占输入框上方一条提示：正文首行给出是哪条，条数说明还有多少在等。
+  // 排队消息只占输入框上方一条提示：先交代有几条、什么时候发，再把首条正文当引用片段给出。
+  // 正文放引号里，截断处的省略号和句内标点就不会跟后半句撞在一起。
   const queuedInputs = controller.conversation?.inputs.filter(input => input.state === 'deferred') ?? []
   const queuedPreview = queuedInputs[0]?.text.replace(/\s+/g, ' ').trim() ?? ''
-  const queueNotice = queuedInputs.length ? { message: `已加入队列 ${queuedInputs.length} 条${queuedPreview
-    ? `：${queuedPreview.slice(0, 24)}${queuedPreview.length > 24 ? '…' : ''}` : ''}${
-    controls.active ? '，本轮结束后按顺序发送' : '，下次发送时按顺序处理'}` } : undefined
+  const queueNotice = queuedInputs.length ? { message: `已加入队列 ${queuedInputs.length} 条，${
+    controls.active ? '本轮结束后按顺序发送' : '下次发送时按顺序处理'}${
+    queuedPreview ? `：「${queuedPreview.slice(0, 24)}${queuedPreview.length > 24 ? '…' : ''}」` : ''}` } : undefined
   const conversationPending = !!teacher && !!sessionId && !controller.conversation && !controller.error
   const directoryLoading = !!directoryPending && !sessionId && pendingMessages.length === 0
   const showSkeleton = !pendingMessages.length && (directoryLoading || conversationPending)

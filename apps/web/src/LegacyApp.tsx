@@ -19,6 +19,7 @@ const TeacherApp = lazy(() => import('./teacher/TeacherApp'))
 const TeacherPreview = import.meta.env.DEV ? lazy(() => import('./teacher/TeacherPreview')) : null
 const WorkspaceReferencesPreview = import.meta.env.DEV ? lazy(() => import('./pages/previews/WorkspaceReferencesPreview')) : null
 const GuidancePreview = import.meta.env.DEV ? lazy(() => import('./pages/previews/GuidancePreview')) : null
+const AgentStreamLab = import.meta.env.DEV ? lazy(() => import('./dev/agent-stream/AgentStreamLab')) : null
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
@@ -30,6 +31,7 @@ const router = createHashRouter([
   ...(!PREP_BUILD ? [{ path: 'agent/*', element: <LearningAppEntry /> }] : []),
   ...(WorkspaceReferencesPreview ? [{ path: 'dev/workspace-references', element: <Suspense fallback={<div>加载选区引用验收页…</div>}><WorkspaceReferencesPreview /></Suspense> }] : []),
   ...(GuidancePreview ? [{ path: 'dev/guidance', element: <Suspense fallback={<div>加载引导展示验收页…</div>}><GuidancePreview /></Suspense> }] : []),
+  ...(AgentStreamLab ? [{ path: 'dev/agent-stream', element: <Suspense fallback={<div>加载对话流模拟信息流…</div>}><AgentStreamLab /></Suspense> }] : []),
   ...(TeacherPreview ? [{ path: 'teacher/preview/*', element: <Suspense fallback={<div>加载教师预览…</div>}><TeacherPreview /></Suspense> }] : []),
   { path: 'teacher/*', element: <SessionEntry><Suspense fallback={<div>加载教师工作台…</div>}><TeacherApp /></Suspense></SessionEntry> },
   { path: 'icons', element: <Suspense fallback={<div>加载图标看板…</div>}><IconBoardPage /></Suspense> },

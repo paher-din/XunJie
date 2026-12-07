@@ -37,13 +37,23 @@ const toolLabels: Record<string, string> = {
   list_courses: '查看课程', read_course: '查看课程内容',
   read_course_task: '查看发布任务', list_design_materials: '查看公开材料列表', read_design_material: '阅读公开材料',
   schedule: '设置定时任务',
+  // 三个 Agent 各自新增的工具：没有中文名时学生会直接看到 snake_case 标识符。
+  list_learning_tasks: '查看学习任务', search_learning: '查找学习记录', search_workspace_history: '查找历史对话',
+  read_learning: '阅读学习资料', create_personal_project: '创建个人项目', inbox: '查看收件箱',
+  generate_teaching_artifact: '生成学习页面', revise_teaching_artifact: '修改学习页面',
+  save_task_design: '保存任务设计', create_design_proposal: '提交设计修改建议',
+  read_course_release_result: '查看发布结果',
 }
 
 function toolIcon(name: string): IconName {
   if (name === 'student_ask') return 'chat-round-dots'
   if (name.startsWith('skill_')) return 'skill'
   if (name === 'read_student_facts') return 'user-rounded'
-  if (name === 'search_materials' || name === 'search_workspace_index' || name === 'discover_tools' || name.startsWith('find_')) return 'minimalistic-magnifier'
+  if (name === 'inbox') return 'inbox'
+  if (name.startsWith('generate_') || name.startsWith('revise_') || name.startsWith('create_')) return 'add'
+  if (name.startsWith('save_')) return 'pen-new-square'
+  if (name === 'search_materials' || name === 'search_workspace_index' || name === 'discover_tools' || name === 'search_learning'
+    || name === 'search_workspace_history' || name.startsWith('find_')) return 'minimalistic-magnifier'
   if (name.startsWith('execution_') || name === 'course_operation') return 'code-square'
   return 'clipboard-text'
 }
@@ -96,11 +106,12 @@ function studentToolTitle(record: TeachingToolRecord) {
   return target ? `${label} · ${target}` : label
 }
 
+/**
+ * 行首只写学生读得懂的名字。原始工具名不放在这一行：展开后的「工具调用」面板里已经按原样给出，
+ * 行内再挂一个 snake_case 标识符只会让每一行都变宽、把注意力从结果上带走。
+ */
 function ToolTitle({ record }: { record: TeachingToolRecord }) {
-  const title = studentToolTitle(record)
-  return <span className="teaching-tool-title">{title}
-    {title !== record.name && <span className="teaching-tool-row-name">{record.name}</span>}
-  </span>
+  return <span className="teaching-tool-title">{studentToolTitle(record)}</span>
 }
 
 function cancelledRecord(record: TeachingToolRecord) {

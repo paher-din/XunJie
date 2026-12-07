@@ -10,7 +10,7 @@ export function teacherTargetKey(target?: NonNullable<z.input<typeof teacherChat
   return target?.kind === 'draft' ? `${target.draftId}:${target.revision}` : target?.releaseId
 }
 export interface SessionDraftValue {
-  text: string; editing: boolean; expectedVersion: number; optionId?: string; teacherTarget?: TeacherDraftTarget
+  text: string; editing: boolean; expectedVersion: number; optionId?: string; answerMode?: 'choice' | 'text'; teacherTarget?: TeacherDraftTarget
 }
 interface SessionDraftRecord { key: string; scope: string; value: SessionDraftValue }
 export const sessionDraftStore = new ReliableRecordStore<SessionDraftRecord>('agentControls')

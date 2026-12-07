@@ -136,7 +136,7 @@ it('shows deferred input state and a failed Turn reason from persisted conversat
   function View() { const current = useAgentSession(client, sessionId, true); controller = current; return <SessionConversation controller={current} /> }
   await act(async () => { root.render(<View />); await settle() })
   expect(controller.conversation!.inputs[0]!.state).toBe('deferred')
-  expect(host.textContent).toContain('本次回答已达到预算上限')
+  expect(host.textContent).toContain('这次回答超出用量上限')
   expect(host.textContent).not.toContain('回答尚未完成')
   await act(async () => root.unmount()); root = createRoot(host)
   await act(async () => { root.render(<View />); await settle() })
@@ -153,7 +153,7 @@ it('keeps the running Turn trace and its failure reason while another message wa
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(projection))))
   function View() { const current = useAgentSession(client, sessionId, true); controller = current; return <SessionConversation controller={current} /> }
   await act(async () => { root.render(<View />); await settle() })
-  expect(host.textContent).toContain('本次回答已达到预算上限')
+  expect(host.textContent).toContain('这次回答超出用量上限')
   expect(host.textContent).not.toContain('排队消息')
 })
 
@@ -206,9 +206,14 @@ it.each([
   expect(host.querySelector('.agent-question-record')).toBeNull()
   expect(host.querySelector('[data-tool-name="student_ask"]')).toBeNull()
   expect(host.textContent?.match(/接下来想怎样比较？/g)).toHaveLength(1)
-  expect(question?.querySelector('textarea')).not.toBeNull()
+  // 有选项时默认停在选项上：不先展开三行输入框，提交键就在首屏。
+  expect(question?.querySelector('textarea')).toBeNull()
   expect([...question!.querySelectorAll('button')].map(button => button.textContent)).toEqual(['提交回应', '跳过这次提问'])
   if (kind === 'text') {
+    await act(async () => {
+      ;[...question!.querySelectorAll<HTMLInputElement>('.agent-question-option input')].at(-1)!.click()
+      await settle()
+    })
     await act(async () => {
       const textarea = question!.querySelector('textarea')!
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, answer.text)

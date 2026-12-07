@@ -1,7 +1,7 @@
 .agent-trace { display: grid; gap: 1px; min-width: 0; margin: 10px 0; padding: 0; border: 0; background: transparent; }
 /* 整行与「思考过程」同一级灰：标题不再用 ink-soft 压过下面的明细行。
    无左侧图标，左内距归零——文字左缘与下面的正文列对齐；14px 略小于正文 15px。 */
-.agent-trace-group-trigger { display: flex; width: 100%; min-height: 30px; align-items: center; gap: 8px; padding: 5px 0; border: 0; background: transparent; color: var(--muted); font: 14px/1.5 var(--font-sans); text-align: left; cursor: pointer; transition: color .12s ease-out; }
+.agent-trace-group-trigger { display: flex; width: 100%; min-height: 30px; align-items: center; gap: 8px; padding: 5px 0; border: 0; background: transparent; color: var(--muted); font: 14px/1.5 var(--font-sans); text-align: left; cursor: pointer; transition: color 150ms var(--ease-s); }
 /* 悬停只加深文字，不铺底色矩形 */
 .agent-trace-group-trigger:hover { color: var(--ink); filter: none; }
 .agent-trace-group-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -9,14 +9,14 @@
 .agent-trace-group-copy { display: flex; min-width: 0; flex: 0 1 auto; align-items: baseline; gap: 8px; }
 .agent-trace-group-title { min-width: 0; overflow: hidden; color: inherit; text-overflow: ellipsis; white-space: nowrap; }
 .agent-trace-group-count { flex: none; color: var(--muted); font-size: 12px; }
-.agent-trace-group-chevron { flex: none; color: var(--muted); transition: transform .18s ease-out; }
+.agent-trace-group-chevron { flex: none; color: var(--muted); transition: transform 240ms var(--ease-s); }
 .agent-trace-group-trigger[aria-expanded='true'] > .agent-trace-group-chevron { transform: rotate(180deg); }
-.agent-trace-group-panel { min-width: 0; overflow: hidden; height: var(--collapsible-panel-height); transition: height .18s ease-out; }
+.agent-trace-group-panel { min-width: 0; overflow: hidden; height: var(--collapsible-panel-height); transition: height 240ms var(--ease-s); }
 .agent-trace-group-panel[data-starting-style], .agent-trace-group-panel[data-ending-style] { height: 0; }
 .agent-trace-group-list { display: grid; gap: 1px; padding: 3px 0 2px 18px; }
 .agent-trace-item { min-width: 0; font: 13px/1.5 var(--font-sans); color: var(--ink-soft); }
 /* 明细行与分组行同一套字：14px、muted、常规字重；悬停只把文字提到 ink，不铺底色 */
-.agent-trace-trigger { display: flex; width: 100%; min-height: 30px; align-items: center; gap: 8px; padding: 5px 4px; border: 0; background: transparent; color: var(--muted); font: 14px/1.5 var(--font-sans); text-align: left; cursor: pointer; border-radius: 6px; transition: color .12s ease-out; }
+.agent-trace-trigger { display: flex; width: 100%; min-height: 30px; align-items: center; gap: 8px; padding: 5px 4px; border: 0; background: transparent; color: var(--muted); font: 14px/1.5 var(--font-sans); text-align: left; cursor: pointer; border-radius: 6px; transition: color 150ms var(--ease-s); }
 .agent-trace-trigger:hover { color: var(--ink); filter: none; }
 .agent-trace-line { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; }
 .agent-trace-icon { display: grid; place-items: center; flex: none; width: 16px; height: 16px; color: var(--muted); }
@@ -26,12 +26,15 @@
 .agent-trace-title { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-trace-description { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .agent-trace-status { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; max-width: 42%; margin-left: auto; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.agent-trace-state-icon { display: flex; align-items: center; color: inherit; }
+.agent-trace-state-icon { display: flex; align-items: center; justify-content: center; flex: none; width: 14px; height: 14px; color: inherit; }
 .agent-trace-state-icon > .ui-icon { width: 14px; height: 14px; }
+/* 转圈和打钩并排出现，两个圆的直径、描边要一样粗。
+   Spinner 默认 md 是 14px 圈配 3px 描边，比 check-circle 的 0.9px 重了三倍，缩小到 12.5 圈 + 1px 描边才同族。 */
+.agent-trace-state-icon > * { --spinner-diameter: 12.5px; --spinner-stroke-width: 1px; }
 .agent-trace-item[data-tone='done'] .agent-trace-state-icon { color: var(--status-done-fg); }
 .agent-trace-item[data-tone='error'] .agent-trace-status { color: var(--status-overdue-fg); }
 .agent-trace-item[data-tone='running'] .agent-trace-state-icon { color: var(--accent); }
-.agent-trace-chevron { flex: none; color: var(--muted); transition: opacity .12s ease-out, transform .18s ease-out; }
+.agent-trace-chevron { flex: none; color: var(--muted); transition: opacity 150ms var(--ease-s), transform 150ms var(--ease-s); }
 /* 条目箭头平时不画出来，和文字高亮同一拍淡入；宽度一直占着，出现时不推动布局 */
 .agent-trace .agent-trace-chevron { opacity: 0; }
 .agent-trace .agent-trace-trigger:hover .agent-trace-chevron,
@@ -39,7 +42,7 @@
 /* 没有悬停能力的设备（触屏）直接常显，免得展开入口消失 */
 @media (hover: none) { .agent-trace .agent-trace-chevron { opacity: 1; } }
 .agent-trace-trigger[aria-expanded='true'] .agent-trace-chevron { transform: rotate(180deg); }
-.agent-trace-panel { min-width: 0; overflow: hidden; height: var(--collapsible-panel-height); transition: height .18s ease-out; }
+.agent-trace-panel { min-width: 0; overflow: hidden; height: var(--collapsible-panel-height); transition: height 240ms var(--ease-s); }
 .agent-trace-panel[data-starting-style], .agent-trace-panel[data-ending-style] { height: 0; }
 /* 工具结果自己带面板（.teaching-tool-panel），这里只留与行首图标对齐的缩进，不再画竖线 */
 .agent-trace-content { margin: 0 0 8px 28px; padding: 2px 0 0; overflow-wrap: anywhere; }
@@ -56,16 +59,16 @@
 .agent-skill-summary p { margin: 0; }
 .agent-skill-summary p + p { color: var(--muted); }
 .agent-thinking { min-width: 0; margin: 10px 0; color: var(--muted); }
-.agent-thinking-trigger { display: flex; align-items: center; gap: 8px; border: 0; background: transparent; color: inherit; padding: 5px 0; font: 14px/1.5 var(--font-sans); cursor: pointer; transition: color .12s ease-out; }
+.agent-thinking-trigger { display: flex; align-items: center; gap: 8px; border: 0; background: transparent; color: inherit; padding: 5px 0; font: 14px/1.5 var(--font-sans); cursor: pointer; transition: color 150ms var(--ease-s); }
 /* 与分组行、明细行同一套悬停：只有文字提到 ink，图标与箭头保持原色 */
 .agent-thinking-trigger:hover { filter: none; }
 .agent-thinking-trigger:hover > span { color: var(--ink); }
 /* 文字高亮与箭头同用 120ms，出现时不出现「字已变、箭头还在淡入」的错拍 */
-.agent-thinking-trigger > span { transition: color .12s ease-out; }
+.agent-thinking-trigger > span { transition: color 150ms var(--ease-s); }
 .agent-thinking-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .agent-thinking-trigger[aria-expanded='true'] > .ui-icon:last-child { transform: rotate(180deg); }
 /* 「思考过程」的箭头同一口径：悬停或键盘聚焦才出现 */
-.agent-thinking-trigger > .ui-icon:last-child { opacity: 0; transition: opacity .12s ease-out, transform .18s ease-out; }
+.agent-thinking-trigger > .ui-icon:last-child { opacity: 0; transition: opacity 150ms var(--ease-s), transform 150ms var(--ease-s); }
 .agent-thinking-trigger:hover > .ui-icon:last-child,
 .agent-thinking-trigger:focus-visible > .ui-icon:last-child { opacity: 1; }
 @media (hover: none) { .agent-thinking-trigger > .ui-icon:last-child { opacity: 1; } }

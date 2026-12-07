@@ -1,30 +1,45 @@
-import { Children, useEffect, useState, useId, type ComponentProps, type ReactNode } from 'react'
+import { Children, useEffect, useRef, useState, useId, type ComponentProps, type ReactNode } from 'react'
 import { Collapsible } from '@base-ui/react/collapsible'
 import { Spinner } from '@astryxdesign/core/Spinner'
 import { Icon, type IconName } from '../icons'
 import { MascotSvg } from '../brand'
 
-/** Compact execution rows; multi-step runs start collapsed like Astryx ChatToolCalls. */
+/**
+ * Compact execution rows; multi-step runs start collapsed like Astryx ChatToolCalls.
+ *
+ * 折叠口径：回合进行中跟随展开，结束那一刻自动收起成一行；用户自己开合过就不再自动接管。
+ * 这样现场看完的一轮和历史里读回来的一轮长得一样，长对话里不会每轮都留一堵工具墙。
+ * 「自己开合过」包含在面板里点过任何东西：正在读一条工具结果时回合落定，不能把人家正在看的内容收走。
+ */
 export function AgentTrace({ children, className = '', active = false, grouped = false, label = '执行记录', durationMs, ...props }:
   ComponentProps<'div'> & { active?: boolean; grouped?: boolean; label?: string; durationMs?: number }) {
   const items = Children.toArray(children)
   const [open, setOpen] = useState(active)
-  useEffect(() => { if (active) setOpen(true) }, [active])
+  const manual = useRef(false)
+  const wasActive = useRef(active)
+  useEffect(() => {
+    if (active === wasActive.current) return
+    wasActive.current = active
+    // 结束时自动收起；用户在这一轮里自己开合过，就尊重他的选择。
+    if (!active && !manual.current) setOpen(false)
+  }, [active])
   if (!grouped && items.length <= 1) return <div {...props} data-slot="trace" data-count={items.length}
     className={`agent-trace ${className}`.trim()}>{items}</div>
   const elapsed = durationMs === undefined ? null : formatDuration(durationMs)
-  return <div {...props} data-slot="trace" data-count={items.length} className={`agent-trace ${className}`.trim()}>
-    <Collapsible.Root open={open} onOpenChange={setOpen}>
-      {/* 有时间口径时行内只写「已执行 3m 12s」，不再报步数；无障碍名仍带上 label，读屏知道这是执行记录 */}
-      <Collapsible.Trigger className="agent-trace-group-trigger" aria-label={elapsed ? `${label}，已执行 ${elapsed}` : undefined}>
+  return <div {...props} data-slot="trace" data-count={items.length} data-active={active || undefined}
+    className={`agent-trace ${className}`.trim()}>
+    <Collapsible.Root open={open} onOpenChange={next => { manual.current = true; setOpen(next) }}>
+      {/* 有时间口径时行内只写「已执行 3m 12s」，不再报步数；进行中改口「正在执行」，落定才叫「已执行」。
+          无障碍名仍带上 label，读屏知道这是执行记录 */}
+      <Collapsible.Trigger className="agent-trace-group-trigger" aria-label={elapsed ? `${label}，${active ? '正在执行' : '已执行'} ${elapsed}` : undefined}>
         <span className="agent-trace-group-copy">
-          {elapsed ? <span className="agent-trace-group-title">已执行 {elapsed}</span>
+          {elapsed ? <span className="agent-trace-group-title">{active ? '正在执行' : '已执行'} {elapsed}</span>
             : <><span className="agent-trace-group-title">{label}</span>
               <span className="agent-trace-group-count">{items.length} 步</span></>}
         </span>
         <Icon name="alt-arrow-down" className="agent-trace-group-chevron" />
       </Collapsible.Trigger>
-      <Collapsible.Panel className="agent-trace-group-panel">
+      <Collapsible.Panel className="agent-trace-group-panel" onClickCapture={() => { manual.current = true }}>
         <div className="agent-trace-group-list">{items}</div>
       </Collapsible.Panel>
     </Collapsible.Root>
@@ -103,6 +118,6 @@ export function AgentQuestion({ prompt, options, allowText, mode, optionId, text
       <textarea id={id} disabled={disabled} value={text} maxLength={4000} rows={3} onChange={event => onText(event.target.value)} /></div>}
     <div className="agent-question-actions"><button type="submit" className="primary" disabled={disabled || !valid}>提交回应</button>
       {skippable && <button type="button" className="outline" disabled={disabled} onClick={() => onSubmit(true)}>跳过这次提问</button>}</div>
-    {pending && <p role="status" className="agent-question-hint">正在核对原回应，输入已保留。</p>}
+    {pending && <p role="status" className="agent-question-hint">正在提交你的回应，输入已保留。</p>}
   </form></div>
 }
