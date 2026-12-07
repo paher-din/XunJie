@@ -23,7 +23,7 @@ const step = z.discriminatedUnion('action', [
 export const authoredComponentSchema = z.strictObject({
   title: z.string().trim().min(1).max(100), goal: z.string().trim().min(1).max(500),
   markup: z.string().trim().min(1).max(60000).describe('main 内的完整 HTML 片段，含真实课堂材料和可定位的控件。'),
-  css: z.string().max(40000).describe('原生响应式 CSS，复用宿主设计变量。'),
+  css: z.string().max(40000).describe('沿用底座正文、标题和表单。button 默认主按钮，class="outline" 为次按钮。CSS 用于响应式布局和学科图形，保留控件原有的字体、边框、间距与配色。'),
   script: z.string().trim().min(1).max(80000).describe('独立浏览器 JS，绑定学生动作、更新状态、反馈与修订。'),
   work: z.strictObject({ shape: z.record(z.string(), z.unknown()), initial: z.unknown() }).optional().describe(
     '学生作品需要重新打开时恢复，就声明有界的状态结构及初值。脚本用 window.courseWork.onRestore(value => ...) 恢复，操作后用 window.courseWork.save(value) 保存完整语义状态。'),

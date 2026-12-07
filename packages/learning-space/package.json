@@ -120,6 +120,10 @@
     "./learning-data/teacher-component-library": {
       "types": "./dist/learning-data/teacher-component-library.d.ts",
       "import": "./dist/learning-data/teacher-component-library.js"
+    },
+    "./component-presentation": {
+      "types": "./dist/courses/component-presentation.d.ts",
+      "import": "./dist/courses/component-presentation.js"
     }
   },
   "scripts": {
@@ -134,7 +138,9 @@
     "pdfjs-dist": "6.5.438",
     "saxes": "6.0.0",
     "yaml": "2.8.2",
-    "zod": "4.6.5"
+    "zod": "4.6.5",
+    "@xunjie/ui": "0.1.0",
+    "playwright-core": "1.64.0"
   },
   "devDependencies": {
     "@types/node": "24.19.1",

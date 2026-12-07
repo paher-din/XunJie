@@ -1,0 +1,227 @@
+/// <reference lib="dom" />
+/// <reference lib="dom.iterable" />
+import { createHash } from 'node:crypto';
+import type { BrowserContext, Frame, Locator, Page } from 'playwright-core';
+import titleFontBase64 from '@xunjie/ui/course-component/title-font';
+import { renderAuthoredComponent } from '@xunjie/ui/course-component';
+import { manifestDependencies, componentImportSchema, type ComponentImport, type ComponentValidationReport } from '@xunjie/contracts/components';
+import { validateComponentPackage, type ValidateComponentOptions } from './component-validator.js';
+
+const titleFont = { base64: titleFontBase64, sha256: createHash('sha256').update(Buffer.from(titleFontBase64, 'base64')).digest('hex') };
+const widths = [760, 320, 360] as const;
+const schemes = ['light', 'dark'] as const;
+const sample = '<h1>标题</h1><h2>分组</h2><h3>小节</h3><p>说明</p><button>操作</button><button class="outline">复位</button><input><textarea></textarea><select><option>选择</option></select>';
+const referenceDocument = renderAuthoredComponent({ title: '循阶控件', markup: sample, css: '', script: '' });
+// A change to the shared stylesheet, theme or control adapter changes the receipt.
+const uiDigest = createHash('sha256').update(referenceDocument).update(titleFont.sha256).digest('hex');
+
+type Profiles = Record<string, Record<string, string>>;
+
+// Runs in Chrome. Reference values come from a separate, trusted document opened
+// in the same browser and theme. Subject-specific SVG/canvas pigments are not UI text.
+function inspect(root: HTMLElement, expected: Profiles | null) {
+  const profiles: Profiles = {};
+  const doc = root.ownerDocument;
+  const view = doc.defaultView!;
+  const overflow = doc.documentElement.scrollWidth - doc.documentElement.clientWidth;
+  if (overflow > 1) return { profiles, issue: '页面横向溢出 ' + overflow + 'px' };
+  for (const el of [root, ...root.querySelectorAll<HTMLElement>('*')]) {
+    if (el.namespaceURI !== 'http://www.w3.org/1999/xhtml' || el.closest('svg,canvas,pre,code,kbd,samp') || !el.getClientRects().length) continue;
+    const tag = el.localName;
+    const isButton = el.matches('button,[data-xunjie-button],input[type=submit],input[type=button]');
+    const field = el.matches('.st-input,textarea,select,input:not([type]),input:is([type=text],[type=number],[type=email],[type=search],[type=url],[type=password])');
+    const headingTag = el.closest('h1,h2,h3')?.localName;
+    const heading = Boolean(headingTag);
+    if (!heading && !isButton && !field && !Array.from(el.childNodes).some(n => n.nodeType === 3 && n.textContent?.trim())) continue;
+    const role = isButton ? (el.classList.contains('outline') ? 'secondary' : 'primary') : field ? (tag === 'input' ? 'input' : tag) : headingTag ?? 'body';
+    const style = view.getComputedStyle(el);
+    const props = ['font-family'];
+    if (expected && role === 'body' && ![11,12,13,15,17,20,22,28,34].includes(parseFloat(style.fontSize))) {
+      return { profiles, issue: tag + ' 的字号 ' + style.fontSize + ' 不在底座字号阶梯内' };
+    }
+    if (heading || field || isButton) props.push('font-size','font-weight');
+    if (field || isButton) props.push('border-top-left-radius','border-top-right-radius','border-bottom-left-radius','border-bottom-right-radius',
+      'background-color','color','padding-left','padding-right','box-shadow');
+    if (isButton) props.push('height','border-top-width','border-top-color');
+    const values: Record<string,string> = {};
+    for (const prop of props) {
+      const value = style.getPropertyValue(prop);
+      values[prop] = value;
+      if (expected && expected[role]?.[prop] !== value) return { profiles, issue:
+        (el.id ? '#' + el.id : tag) + ' 的 ' + prop + ' 为 ' + value + '，正式控件要求 ' + expected[role]?.[prop] };
+    }
+    profiles[role] = values;
+  }
+  return { profiles, issue: '' };
+}
+
+async function embeddedFrame(locator: Locator): Promise<Frame> {
+  const handle = await locator.elementHandle({ timeout: 3000 });
+  const frame = await handle?.contentFrame();
+  if (!frame) throw new Error('组件画面未就绪');
+  return frame;
+}
+
+async function mount(page: Page, html: string, bundle?: ComponentImport) {
+  await page.route('http://127.0.0.1/review', route => route.fulfill({ contentType:'text/html', body:'<meta charset=utf-8><style>*{box-sizing:border-box}body{margin:0}iframe{width:100vw;height:100vh;border:0;display:block}</style><iframe sandbox="allow-scripts"></iframe>' }));
+  await page.goto('http://127.0.0.1/review');
+  const surface = page.locator('iframe');
+  await surface.evaluate(async (el, source) => {
+    await new Promise<void>(resolve => {
+      el.addEventListener('load', () => resolve(), { once: true });
+      (el as HTMLIFrameElement).srcdoc = source;
+    });
+  }, html);
+  const outer = await embeddedFrame(surface);
+  const nested = outer.locator('iframe[data-course-surface]');
+  const frame = await nested.count() ? await embeddedFrame(nested) : outer;
+  if (frame !== outer) await frame.locator('body > main').first().waitFor({ state: 'attached' });
+  if (!bundle && frame !== outer) {
+    await outer.locator('iframe[data-course-surface]').evaluate((el, font) => {
+      (el as HTMLIFrameElement).contentWindow!.postMessage({type:'course-title-font',font}, '*');
+    }, titleFont);
+  }
+  if (bundle) {
+    const { manifest } = bundle;
+    const dependencies = manifestDependencies(manifest).map(dep => ({ dependencyId: dep.dependencyId,
+      scriptBase64: bundle.dependencies?.find(item => item.resourceId === dep.resourceId)?.contentBase64 }));
+    // Exercise the normal work-enabled startup without access to real student data.
+    await surface.evaluate((el, {manifest: m, dependencies, digest, titleFont}) => {
+      const connectionId = crypto.randomUUID();
+      const instanceId = crypto.randomUUID();
+      const loadId = crypto.randomUUID();
+      const message = { hostApiVersion:1, connectionId, instanceId };
+      const channel = new MessageChannel();
+      let content = m.initialState;
+      channel.port1.onmessage = ({data}) => {
+        if (data.replyTo === loadId) {
+          el.setAttribute('data-preparation', data.observation?.kind === 'loaded' && dependencies.every(d =>
+            data.observation.loaded?.some((item: {dependencyId:string}) => item.dependencyId === d.dependencyId)) ? 'ready' : 'failed');
+          return;
+        }
+        if (!data.messageId) return;
+        if (data.method === 'component.ready' && dependencies.length) {
+          channel.port1.postMessage({ preparationProtocolVersion:1, connectionId, instanceId, messageId:loadId,
+            request:{method:'preparation.load',payload:{dependencies}} });
+        }
+        if (data.method === 'workspace.change') content = data.payload.content;
+        channel.port1.postMessage({ ...message, messageId:crypto.randomUUID(), method:data.method, replyTo:data.messageId,
+          payload:{content, contentId:null} });
+      };
+      (el as HTMLIFrameElement).contentWindow!.postMessage({ ...message, messageId:crypto.randomUUID(), method:'host.initialize',
+        payload:{binding:{key:'preview', definition:{manifest:m,digest}, configuration:{title:m.title,placement:'step'},materialIds:[]},
+          theme:{}, titleFont, materials:[{title:'课堂材料',text:'在操作区观察并比较两次操作的结果。'}], readOnly:false,
+          preparation:{preparationProtocolVersion:1,mode:'production'}} }, '*', [channel.port2]);
+    }, {manifest,dependencies,titleFont,digest:createHash('sha256').update(JSON.stringify(manifest)).digest('hex')});
+    if (dependencies.length) {
+      await page.locator('iframe[data-preparation]').waitFor({state:'attached'});
+      if (await surface.getAttribute('data-preparation') !== 'ready') throw new Error('组件依赖未加载完成');
+    }
+    if (frame !== outer && manifest.requiredCapabilities.includes('workspace.read')) {
+      await outer.waitForFunction(() => !document.querySelector<HTMLElement>('iframe[data-course-surface]')?.inert);
+    }
+  }
+  if (frame !== outer && await frame.locator('html[data-title-font]').count() && await frame.locator('h1,h2,h3').count()) {
+    await frame.locator('html[data-title-font=ready]').waitFor({state:'attached'});
+  }
+  await frame.locator('body').waitFor({ state: 'attached' });
+  return frame;
+}
+
+const actionable = 'button:visible:enabled,[role=button]:visible,input[type=button]:visible:enabled,input[type=submit]:visible:enabled';
+
+async function reviewSize(context: BrowserContext, html: string, bundle: ComponentImport, expected: Profiles, width: number) {
+  const page = await context.newPage();
+  try {
+    await page.setViewportSize({ width, height: 720 });
+    let scriptError = '';
+    page.on('pageerror', error => { scriptError ||= error.message; });
+    const check = async (frame: Frame, state: string) => {
+      await frame.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+      if (scriptError) throw new Error(state + '，组件脚本错误：' + scriptError);
+      const { issue } = await frame.locator('body').evaluate(inspect, expected);
+      if (issue) throw new Error(state + '，' + issue);
+    };
+    // Replay a discovered path from a fresh state. Resolve by stable ID or accessible
+    // name on each click so rerendering a button doesn't terminate its scenario.
+    type Action = { id: string; label: string; occurrence: number };
+    const queue: Action[][] = [];
+    const seen = new Set<string>();
+    const discover = async (frame: Frame, path: Action[]) => {
+      const actions = await frame.locator(actionable).evaluateAll(elements => {
+        const counts = new Map<string, number>();
+        return elements.map(el => {
+          const label = (el.getAttribute('aria-label') || el.textContent || (el as HTMLInputElement).value || '').trim();
+          const occurrence = counts.get(label) ?? 0;
+          counts.set(label, occurrence + 1);
+          return { id: el.id, label, occurrence };
+        });
+      });
+      for (const action of actions) {
+        const key = action.id || JSON.stringify([action.label, action.occurrence]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        queue.push([...path, action]);
+      }
+    };
+    const buttonFor = (frame: Frame, action: Action) => action.id
+      ? frame.locator('[id=' + JSON.stringify(action.id) + ']').first()
+      : frame.getByRole('button', { name: action.label, exact: true }).nth(action.occurrence);
+    let frame = await mount(page, html, bundle);
+    await check(frame, '打开组件');
+    await discover(frame, []);
+    for (const [index, path] of queue.entries()) {
+      if (index) frame = await mount(page, html, bundle);
+      for (const previous of path.slice(0,-1)) await buttonFor(frame, previous).click();
+      const action = path.at(-1)!;
+      const button = buttonFor(frame, action);
+      for (let n = 1; n <= 10; n++) {
+        if (!await button.isVisible() || !await button.isEnabled()) {
+          if (n === 1) throw new Error('无法复现操作「' + action.label + '」');
+          break;
+        }
+        await button.click({ timeout: 1500 });
+        await check(frame, '「' + action.label + '」第 ' + n + ' 次');
+        await discover(frame, [...path.slice(0,-1), ...Array<Action>(n).fill(action)]);
+      }
+    }
+  } finally { await page.close(); }
+}
+
+export async function validateForPublication(input: unknown, options: ValidateComponentOptions = {}): Promise<ComponentValidationReport> {
+  const report = validateComponentPackage(input, options);
+  if (!report.valid) return report;
+  const bundle = componentImportSchema.parse(input);
+  const html = Buffer.from(bundle.contentBase64, 'base64').toString('utf8');
+  let phase = '启动 Chrome';
+  try {
+    const { chromium } = await import('playwright-core');
+    const browser = await chromium.launch({ channel:'chrome', chromiumSandbox:true, timeout:12000 });
+    const deadline = setTimeout(() => { void browser.close().catch(() => {}); }, 60000);
+    try {
+      for (const colorScheme of schemes) {
+        const context = await browser.newContext({ colorScheme, offline:true, serviceWorkers:'block', acceptDownloads:false, reducedMotion:'reduce' });
+        try {
+          context.setDefaultTimeout(4000);
+          await context.route('**/*', route => route.abort());
+          const page = await context.newPage();
+          const reference = await mount(page, referenceDocument);
+          const { profiles } = await reference.locator('body').evaluate(inspect, null);
+          if (["body","primary","secondary","input","textarea","select","h1","h2","h3"].some(role => !profiles[role])) throw new Error("底座控件参照未就绪");
+          await page.close();
+          for (const width of widths) {
+            phase = (colorScheme === 'light' ? '浅色' : '深色') + ' ' + width + 'px';
+            await reviewSize(context, html, bundle, profiles, width);
+          }
+        } finally { await context.close(); }
+      }
+    } finally { clearTimeout(deadline); await browser.close(); }
+    report.presentation = { entrySha256:bundle.manifest.entry.sha256, uiDigest };
+  } catch (error) {
+    report.valid = false;
+    report.errors.push({ severity:'error', category:'presentation', code:'PRESENTATION_REVIEW_FAILED', location:{ file:'entry.html' },
+      message:(phase + '：' + (error instanceof Error ? error.message : '实屏校验未完成')).slice(0,500),
+      fixHint:'请使用循阶正式控件和字体，检查窄屏与重复操作后的布局，再重新检验。' });
+  }
+  return report;
+}

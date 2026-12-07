@@ -387,7 +387,7 @@ export type ComponentAgentInterface = z.infer<typeof componentAgentInterfaceSche
 export const componentValidationDiagnosticSchema = z.object({
   severity: z.enum(['error', 'warning']),
   code: z.string().min(1).max(80),
-  category: z.enum(['schema', 'security', 'resource', 'self-test', 'semantic-ref', 'agent-interface', 'execution-plan']),
+  category: z.enum(['schema', 'security', 'resource', 'self-test', 'semantic-ref', 'agent-interface', 'execution-plan', 'presentation']),
   location: z.object({
     file: z.string().max(200).optional(),
     field: z.string().max(200).optional(),
@@ -400,6 +400,7 @@ export type ComponentValidationDiagnostic = z.infer<typeof componentValidationDi
 
 export const componentValidationReportSchema = z.object({
   valid: z.boolean(),
+  presentation: z.object({ entrySha256: digest, uiDigest: digest }).strict().optional(),
   capabilityLevel: z.enum(['C1', 'C2', 'C3', 'C4']),
   errors: z.array(componentValidationDiagnosticSchema).max(100),
   warnings: z.array(componentValidationDiagnosticSchema).max(100),

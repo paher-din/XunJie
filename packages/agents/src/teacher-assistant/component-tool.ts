@@ -4,6 +4,7 @@ import { acceptsState, componentImportSchema, validateStateShape, type Component
 import { calculateFormula as calculate, courseComponentDesignSchema, type CourseBrowserReview, type courseComponentReviewSchema } from '@xunjie/contracts/course-component-design';
 import { connectionDesignSchema, reviewConnectionDesign } from '@xunjie/contracts/course-connections';
 import { renderAuthoredComponent, renderConnectionComponent, renderCourseComponent } from '@xunjie/ui/course-component';
+import { validateForPublication } from '@xunjie/learning-space/component-presentation';
 import { operationId } from '@xunjie/storage/identity';
 import { z } from 'zod';
 import { completed, errored, json } from '../capabilities/tool-support.js';
@@ -159,6 +160,7 @@ export const legacyCourseComponentTool: AgentTool = {
 };
 
 export interface ComponentBuildContracts {
+  checkPresentation?: boolean;
   outputFormatVersion?: 1 | 4;
   summary?: string;
   tags?: string[];
@@ -219,7 +221,12 @@ async function finishAuthored(callId: string, design: AuthoredDesign, context: P
     if (design.work && !acceptsState(validateStateShape(design.work.shape), design.work.initial)) return errored('作品初值不符合声明的状态结构。');
     const receipt = await verifyAuthoredComponent(document, design, context.signal, options.requireDragEvidence, options.presentation,options.returnPaths);
     await context.assertActive();
-    return buildResult(callId, design.title, document, receipt.cases.length, undefined, receipt, options.revisedFrom, design.work, options.contracts);
+    const result = buildResult(callId, design.title, document, receipt.cases.length, undefined, receipt, options.revisedFrom, design.work, options.contracts);
+    if (options.contracts?.checkPresentation) {
+      const report = await validateForPublication(z.object({ bundle: componentImportSchema }).parse(result.data).bundle);
+      if (!report.valid) throw new Error(report.errors.map(issue => issue.message).join(" "));
+    }
+    return result;
   } catch (error) {
     if (context.signal.aborted) throw error;
     return errored('成品未通过浏览器验收：' + (error instanceof Error ? error.message.slice(0,options.presentation ? 1900 : 650) : '未完成。'));

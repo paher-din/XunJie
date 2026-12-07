@@ -20,7 +20,7 @@ export function connectCourseHost(setReadOnly, onWork, onContext) {
     function apply(message) {
       if (message?.method !== 'host.initialize' || message.connectionId !== init.connectionId || message.instanceId !== init.instanceId) return;
       const theme = message.payload?.theme ?? {};
-      for (const key of ['canvas','ink','ink-soft','muted','line','line-strong','hover','chip','primary','on-solid','accent-deep']) {
+      for (const key of ['canvas','ink','ink-soft','muted','line','line-strong','hover','chip','primary','on-solid','accent-deep','accent','raised','faint','focus-ring']) {
         if (typeof theme[key] === 'string' && CSS.supports('color', theme[key])) document.documentElement.style.setProperty('--' + key, theme[key]);
       }
       const readOnly = message.payload?.readOnly === true;
@@ -28,6 +28,7 @@ export function connectCourseHost(setReadOnly, onWork, onContext) {
       const update = typeof onContext === 'function' ? onContext : onContext?.onUpdate;
       update?.({
         readOnly,
+        titleFont: message.payload?.titleFont,
         materials: Array.isArray(message.payload?.materials) ? message.payload.materials : [],
         configuration: message.payload?.binding?.configuration ?? {},
         selectReference: payload => request('reference.select', payload),

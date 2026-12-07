@@ -79,7 +79,9 @@ export function ComponentImportDialog({ open, client, onOpenChange, onImported }
         return
       }
       if (publishImmediately && !checked.valid) {
-        setParseError('存在 L1 阻断错误，无法直接发布；请修正后再发布，或取消勾选直接发布后先存为草稿。')
+        setParseError(checked.errors.some(issue => issue.category === 'presentation')
+          ? '实屏检查未通过。请按下方提示修改组件，或先存为草稿。'
+          : '存在 L1 阻断错误，无法直接发布。请修正后再发布，或先存为草稿。')
         return
       }
       const tags = tagsText.split(/[,，]/).map(s => s.trim()).filter(Boolean).slice(0, 8)
@@ -108,7 +110,7 @@ export function ComponentImportDialog({ open, client, onOpenChange, onImported }
             <div>
               <Dialog.Title className="xj-confirm-title">导入组件包（开发者 / C1–C4）</Dialog.Title>
               <Dialog.Description className="xj-confirm-description">
-                支持 `ComponentImport` JSON（v1–v4，含 WASM 算法、受控依赖与原生仿真声明）。系统先执行静态契约与资源摘要校验。
+                支持 `ComponentImport` JSON（v1–v4，含 WASM 算法、受控依赖与原生仿真声明）。发布前会校验契约和资源，并在 Chrome 中检查控件和布局。
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -153,7 +155,7 @@ export function ComponentImportDialog({ open, client, onOpenChange, onImported }
                 checked={publishImmediately}
                 onChange={e => setPublishImmediately(e.target.checked)}
               />
-              <span>校验通过后直接发布为可用版本（存在 L1 阻断错误时自动拒绝）</span>
+              <span>校验通过后直接发布为可用版本</span>
             </label>
 
             {parseError && <p className="cd-banner cd-banner--danger" role="alert">{parseError}</p>}
@@ -163,7 +165,7 @@ export function ComponentImportDialog({ open, client, onOpenChange, onImported }
                 <div className="cd-pills">
                   <span className="cd-pill cd-pill--level">{report.capabilityLevel}</span>
                   <span className={`cd-pill ${report.valid ? 'cd-pill--ready' : 'cd-pill--invalid'}`}>
-                    {report.valid ? 'L1 静态校验通过' : `L1 阻断 ${report.errors.length} 项`}
+                    {report.valid ? '发布校验通过' : `${report.errors.some(issue => issue.category === 'presentation') ? '实屏' : 'L1'} 阻断 ${report.errors.length} 项`}
                   </span>
                   {report.warnings.length > 0 && (
                     <span className="cd-pill cd-pill--draft">L2 建议 {report.warnings.length} 项</span>

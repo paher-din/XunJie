@@ -57,7 +57,7 @@ function buildImportableV4Bundle(title = '导入实验计数器 v4') {
   const html = renderAuthoredComponent({
     title,
     markup: '<main><h1 id="title">' + title + '</h1><p id="count">0</p><button id="inc" type="button">增加一次</button></main>',
-    css: 'button{min-height:36px}',
+    css: '',
     script: [
       'let state = { count: 0 };',
       'const out = document.getElementById("count");',
@@ -254,7 +254,12 @@ test('teacher navigates to component library, blocks bad L1 import, imports vali
 
   await jsonInput.fill(JSON.stringify(validBundle))
   await importDialog.getByRole('button', { name: '校验并发布', exact: true }).click()
-  await expect(importDialog).toHaveCount(0)
+  await Promise.race([
+    importDialog.waitFor({ state: 'hidden', timeout: 60_000 }),
+    importDialog.getByRole('alert').waitFor({ timeout: 60_000 }).then(async () => {
+      throw new Error(await importDialog.locator('[role=alert],.cd-diag--error').allTextContents().then(messages => messages.join(' ')))
+    }),
+  ])
 
   await expect(page.getByLabel('组件名称', { exact: true })).toHaveValue('导入实验计数器 v4')
   await expect(page.locator('.cd-designer-left')).toContainText('v1')
@@ -269,6 +274,10 @@ test('teacher navigates to component library, blocks bad L1 import, imports vali
 
   const surface = page.frameLocator('.cd-preview-frame iframe').frameLocator('[data-course-surface]')
   await expect(surface.locator('#material-preview')).toContainText('示例课堂材料')
+  await expect(surface.locator('html')).toHaveAttribute('data-title-font', 'ready')
+  await expect(surface.locator('#add-card')).toHaveCSS('border-radius', '8px')
+  await expect(surface.locator('#add-card')).toHaveCSS('height', '32px')
+  await expect(surface.locator('#board-title')).toHaveCSS('font-size', '17px')
   await surface.locator('#add-card').click()
   await expect(surface.locator('#card-list')).toContainText('观点 1')
   await expect(page.locator('.cd-inspector')).toContainText('观点 1')
@@ -286,7 +295,7 @@ test('teacher navigates to component library, blocks bad L1 import, imports vali
   const confirmDialog = page.getByRole('dialog')
   await expect(confirmDialog).toBeVisible()
   await confirmDialog.getByRole('button', { name: '确认发布版本', exact: true }).click()
-  await expect(confirmDialog).toHaveCount(0)
+  await expect(confirmDialog).toHaveCount(0, { timeout: 45_000 })
 
   await expect(page.locator('.cd-designer-left')).toContainText('v1')
   await expect(page.locator('.cd-designer')).toContainText('当前查看已发布的不可变版本 v1')

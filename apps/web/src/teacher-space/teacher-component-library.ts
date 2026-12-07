@@ -148,24 +148,20 @@ export async function createStarterV4Component(title = '新建课堂学习组件
 }> {
   const authoredSource: TeacherComponentAuthoredSource = {
     markup: [
-      '<main class="card-board">',
+      '<section class="card-board">',
       '  <header class="board-head">',
       '    <h2 id="board-title">观点与依据梳理</h2>',
-      '    <button id="add-card" type="button">添加卡片</button>',
+      '    <button id="add-card" class="primary" type="button">添加卡片</button>',
       '  </header>',
       '  <p id="material-preview" class="board-hint">请先在右侧课堂材料区阅读背景材料。</p>',
       '  <ul id="card-list" class="card-list"></ul>',
-      '</main>',
+      '</section>',
     ].join('\n'),
     css: [
-      ':root { font-family: system-ui, sans-serif; color: var(--ink, #1f2328); background: var(--canvas, #ffffff); }',
-      'body { margin: 0; padding: 16px; }',
       '.board-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }',
-      '.board-head h2 { margin: 0; font-size: 16px; }',
-      '.board-hint { font-size: 13px; color: var(--muted, #656d76); margin: 0 0 12px; }',
-      'button { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line, #e8e8e6); background: var(--chip, #f1f1ef); color: var(--ink, #1f2328); cursor: pointer; }',
+      '.board-hint { font-size: 13px; color: var(--muted); margin: 0 0 12px; }',
       '.card-list { display: grid; gap: 8px; padding: 0; list-style: none; }',
-      '.card-item { border: 1px solid var(--line, #e8e8e6); border-radius: 10px; padding: 10px 12px; }',
+      '.card-item { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }',
     ].join('\n'),
     script: [
       'let state = { cards: [] };',
@@ -287,7 +283,7 @@ export class TeacherComponentLibraryClient {
       namespace,
       'teacher-component-library',
       command,
-      30000,
+      'action' in command && ['validate', 'publishVersion', 'importPackage'].includes(String(command.action)) ? 90000 : 30000,
       undefined,
       true,
     ) as T

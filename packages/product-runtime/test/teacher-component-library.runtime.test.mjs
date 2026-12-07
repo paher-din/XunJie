@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { renderAuthoredComponent } from '@xunjie/ui/course-component';
 import { createFileBackend, openStorage, provisionStorage, StorageError } from '@xunjie/storage';
 import {
   collectLearningSources,
@@ -34,7 +35,7 @@ function makeV4C1Bundle({
   title = '观点整理卡片',
   summary = '帮助学生提炼论点并关联阅读依据。',
   tags = ['阅读', '论证'],
-  html = '<!doctype html><html><body><div id="app">ready</div><script>window.courseWork&&window.courseWork.onRestore(()=>{});</script></body></html>',
+  html = renderAuthoredComponent({title:'组件', markup:'<div id="app">ready</div>', css:'', script:''}),
 } = {}) {
   const entry = packUtf8(html);
   return {
@@ -109,7 +110,23 @@ function makeV4C1Bundle({
 }
 
 function makeV4C2Bundle({ componentId = randomUUID(), title = '带依赖C2组件' } = {}) {
-  const entry = packUtf8('<!doctype html><html><body><p>c2</p></body></html>');
+  const entry = packUtf8(`<!doctype html><html><head><style>body{font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}</style></head><body><p>c2</p><script>
+    addEventListener('message', event => {
+      if (event.data.method !== 'host.initialize') return;
+      const port = event.ports[0], { connectionId, instanceId } = event.data;
+      port.onmessage = ({ data }) => {
+        if (data.request?.method !== 'preparation.load') return;
+        for (const dep of data.request.payload.dependencies) {
+          const script = document.createElement('script');
+          script.textContent = atob(dep.scriptBase64);
+          document.body.append(script);
+        }
+        port.postMessage({ preparationProtocolVersion:1, connectionId, instanceId, replyTo:data.messageId,
+          observation:{kind:'loaded',loaded:window.PinHelper?.ready ? [{dependencyId:'pin-helper',globals:['PinHelper']}] : []} });
+      };
+      port.postMessage({hostApiVersion:1,connectionId,instanceId,messageId:crypto.randomUUID(),method:'component.ready',payload:{}});
+    });
+    </script></body></html>`);
   const dep = packUtf8('window.PinHelper = { ready: true };');
   return {
     requestId: randomUUID(),
@@ -173,6 +190,44 @@ function makeV4C2Bundle({ componentId = randomUUID(), title = '带依赖C2组件
   };
 }
 
+test('印台实屏验收：草稿发布与直接导入对同一成品给出相同结论', async t => {
+  const { openDomain } = await setupPg(t);
+  const storage = await openDomain(learningMigrations);
+  const identity = { environmentId: storage.owner.environmentId, spaceId: randomUUID(), principalId: randomUUID(), kind: 'school', name: '教师' };
+  const library = createTeacherComponentLibrary(storage, { authorize: async () => {} });
+  const execute = command => library.execute(identity, { requestId: randomUUID(), ...command });
+  const markup = '<p>观察印迹</p><button id="print">盖印</button><div id="rack"></div><svg width="36" height="36"><circle id="ink" cx="18" cy="18" r="14"/></svg>';
+  const script = 'document.addEventListener("click",event=>{if(event.target.id!=="print")return;event.target.replaceWith(event.target.cloneNode(true));const stamp=document.createElement("span");stamp.textContent="印";document.querySelector("#rack").append(stamp)})';
+  for (const [name, css, issue] of [
+    ['按钮圆角', '#print{border-radius:999px}', /radius.*999px.*8px/],
+    ['正文字体', 'p{font-family:Georgia,serif}', /font-family.*Georgia/],
+    ['第十枚印迹', '@media(max-width:320px){#rack span:nth-child(10){display:block;width:520px;height:38px}}', /320px.*第 10 次.*横向溢出/],
+    ['仅改墨色', '#ink{fill:#ba312d}', null],
+  ]) await t.test(name, async () => {
+    const authoredSource = { markup, css, script };
+    const html = renderAuthoredComponent({ title:'印台', ...authoredSource });
+    const { entryMeta, ...bundle } = makeV4C1Bundle({ html });
+    const checked = await library.execute(identity, { action:'validate', bundle, authoredSource });
+    if (issue) assert.match(checked.errors.map(error => error.message).join(' '), issue);
+    else assert.equal(checked.presentation?.entrySha256, entryMeta.sha256, JSON.stringify(checked.errors));
+    const draft = await execute({ action:'createDraft', origin:'authored', title:'印台', authoredSource, bundle });
+    const publish = () => execute({ action:'publishVersion', componentId:draft.item.componentId, draftId:draft.draft.draftId });
+    const imported = () => execute({ action:'importPackage', bundle, publishImmediately:true });
+    for (const action of [publish, imported]) {
+      if (issue) await assert.rejects(action, err => err instanceof StorageError && err.code === 'invalid');
+      else {
+        const saved = await action();
+        assert.equal(saved.item.latestVersion, 1);
+        assert.deepEqual(saved.item.versions[0].presentation, checked.presentation);
+      }
+    }
+    if (issue) {
+      const { rows } = await storage.read('SELECT component_id FROM teacher_component_versions WHERE component_id IN ($1,$2)', [draft.item.componentId, bundle.manifest.componentId]);
+      assert.deepEqual(rows, []);
+    }
+  });
+});
+
 async function setupPg(t) {
   const pg = await nativeFixture();
   const handles = [];
@@ -195,10 +250,10 @@ async function setupPg(t) {
   return { pg, environmentId, openDomain };
 }
 
-test('teacher component library lifecycle: migration v45, L1 publish block, SHA-256 dedup, immutable versions, fork/archive/import & source-closure', async t => {
+test('teacher component library lifecycle: migration v46, L1 publish block, SHA-256 dedup, immutable versions, fork/archive/import & source-closure', async t => {
   const { openDomain } = await setupPg(t);
   const learningStorage = await openDomain(learningMigrations);
-  assert.equal(learningMigrations.at(-1)?.version, 45);
+  assert.equal(learningMigrations.at(-1)?.version, 46);
 
   const identity = {
     environmentId: learningStorage.owner.environmentId,
@@ -243,7 +298,7 @@ test('teacher component library lifecycle: migration v45, L1 publish block, SHA-
   );
 
   // 2. Fix draft via saveDraft -> publishVersion v1
-  const v1Pack = packUtf8('<!doctype html><html><body><div id="app">v1</div><script>window.courseWork.onRestore(s=>s);</script></body></html>');
+  const v1Pack = packUtf8(renderAuthoredComponent({title:'组件', markup:'<div id="app">v1</div>', css:'', script:''}));
   const v1Bundle = {
     ...badRawBundle,
     contentBase64: v1Pack.base64,
@@ -284,7 +339,7 @@ test('teacher component library lifecycle: migration v45, L1 publish block, SHA-
     sourceVersion: 1,
   });
   assert.ok(selfNextDraft.draft?.draftId);
-  const v2Html = '<!doctype html><html><body><div id="app">v2</div><script>window.courseWork.onRestore(s=>s);</script></body></html>';
+  const v2Html = renderAuthoredComponent({title:'组件', markup:'<div id="app">v2</div>', css:'', script:''});
   const v2Pack = packUtf8(v2Html);
   await library.execute(identity, {
     action: 'saveDraft',
@@ -312,8 +367,8 @@ test('teacher component library lifecycle: migration v45, L1 publish block, SHA-
 
   const v1Export = await library.readVersionBundle(identity, publishedV1.item.componentId, 1);
   const v2Export = await library.readVersionBundle(identity, publishedV1.item.componentId, 2);
-  assert.match(Buffer.from(v1Export.contentBase64, 'base64').toString('utf8'), />v1</);
-  assert.match(Buffer.from(v2Export.contentBase64, 'base64').toString('utf8'), />v2</);
+  assert.equal(v1Export.contentBase64, v1Pack.base64);
+  assert.equal(v2Export.contentBase64, v2Pack.base64);
 
   // 4. Import C2 package + collision reallocation + SHA-256 content dedup
   const c2Bundle = makeV4C2Bundle();

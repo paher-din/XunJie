@@ -3,11 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { assemblePluginTools, createAgentPluginStore, validatePluginPackage } from '../dist/agent-plugins.js';
 
 async function loadShippedPlugin(name) {
-  const root = join(process.cwd(), 'plugins', name);
+  const root = fileURLToPath(new URL('../../../plugins/' + name + '/', import.meta.url));
   const files = [];
   async function walk(dir, prefix = '') {
     const entries = await readdir(dir, { withFileTypes: true });

@@ -323,7 +323,8 @@
 }
 
 .cd-preview-frame--narrow {
-  max-width: 380px;
+  width: 100%;
+  max-width: 386px;
   margin-inline: auto;
 }
 

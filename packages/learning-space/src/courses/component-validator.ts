@@ -552,7 +552,8 @@ export function validateComponentPackage(
         });
       }
     }
-  } else if (entryBytes) {
+  }
+  if (entryBytes) {
     scanSecurityText(entryBytes.toString('utf8'), { file: 'entry.html', field: 'contentBase64' }, errors);
   }
 

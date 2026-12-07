@@ -459,6 +459,12 @@ export async function bundleApplication(app, { sourceRoot = root, platform = `${
     plugins: [{
       name: 'product-production-only',
       setup(plugin) {
+        plugin.onLoad({ filter: /[\\/]course-component[\\/]title-font\.mjs$/ }, async ({ path }) => ({
+          loader: 'js', contents: 'export default ' + JSON.stringify(await readFile(join(dirname(path), '../assets/fonts/lxgw-wenkai-regular.woff2'), 'base64')),
+        }));
+        plugin.onLoad({ filter: /[\\/]course-component[\\/]controls-node\.mjs$/ }, async ({ path }) => ({
+          loader: 'js', contents: 'export const tokensCss = ' + JSON.stringify(await readFile(join(dirname(path), '../styles/tokens.css'), 'utf8')) + '; export default ' + JSON.stringify(await readFile(join(dirname(path), 'controls.css'), 'utf8')),
+        }));
         plugin.onResolve({ filter: /^@xunjie\/(?:contracts|storage|learning-space|product-runtime|agent-runtime|agents|model-gateway)(?:\/.*)?$/ }, async args => {
           try { return { path: await workspaceSource(sourceRoot, args.path) }; }
           catch (error) { return { errors: [{ text: error.message }] }; }

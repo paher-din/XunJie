@@ -19,6 +19,19 @@ import './components.css'
 
 const hash = async (bytes: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>))].map(x => x.toString(16).padStart(2, '0')).join('')
 
+type TitleFont = { base64: string; sha256: string }
+let titleFontRequest: Promise<TitleFont> | undefined
+function loadTitleFont() {
+  return titleFontRequest ??= (async () => {
+    const response = await fetch(titleFontUrl)
+    if (!response.ok) throw new Error('resource-unavailable')
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    let binary = ''
+    for (const byte of bytes) binary += String.fromCharCode(byte)
+    return { base64: btoa(binary), sha256: await hash(bytes) }
+  })().catch(error => { titleFontRequest = undefined; throw error })
+}
+
 const reasonText: Record<string, string> = {
   'resource-missing': '依赖资源暂时取不到', 'resource-corrupt': '依赖资源校验未通过',
   'dependency-version-mismatch': '依赖版本与清单不符', 'dependency-load-failed': '依赖未能在组件中加载',
@@ -156,7 +169,7 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
       setPreparation(null)
     }
     const materials: { title: string; text: string }[] = []
-    let titleFont: { base64: string; sha256: string }
+    let titleFont: TitleFont | undefined
     let bridge: ReturnType<typeof createComponentBridge> | undefined
     let port: MessagePort | undefined
     let handshakeTimer: ReturnType<typeof setTimeout> | undefined
@@ -172,7 +185,7 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
       const root = window.document.documentElement
       const styles = getComputedStyle(root)
       const aliases: Record<string, string> = { canvas: 'paper', hover: 'hover-bg', chip: 'chip-bg', 'on-solid': 'on-primary' }
-      const theme = Object.fromEntries(['canvas', 'ink', 'ink-soft', 'muted', 'line', 'line-strong', 'hover', 'chip', 'primary', 'on-solid', 'accent', 'accent-deep']
+      const theme = Object.fromEntries(['canvas', 'ink', 'ink-soft', 'muted', 'line', 'line-strong', 'hover', 'chip', 'primary', 'on-solid', 'accent', 'accent-deep', 'raised', 'faint', 'focus-ring']
         .map(key => [key, styles.getPropertyValue('--' + (aliases[key] ?? key)).trim()]))
       return componentInitializeSchema.parse({ hostApiVersion: 1, connectionId: bridge.connectionId, instanceId: bridge.instanceId,
         messageId: crypto.randomUUID(), method: 'host.initialize',
@@ -313,13 +326,7 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
     observer.observe(window.document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
     setDocument(null); setError(''); setReady(false)
     void (async () => {
-      if (!localBundle) {
-        const fontResponse = await fetch(titleFontUrl)
-        if (!fontResponse.ok) throw new Error('resource-unavailable')
-        const fontBytes = new Uint8Array(await fontResponse.arrayBuffer())
-        let binary = ''; for (const value of fontBytes) binary += String.fromCharCode(value)
-        titleFont = { base64: btoa(binary), sha256: await hash(fontBytes) }
-      }
+      if (!prepared) titleFont = await (localBundle ? loadTitleFont().catch(() => undefined) : loadTitleFont())
       const preview = localBundle ? undefined : activity.lessonPreview
       const manifest = binding.definition.manifest
       const draftPackage = preview && teacherActivityPackageSchema.parse(await learningSubjectRequest(activity.identity, spaceKey, namespace,

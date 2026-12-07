@@ -36,6 +36,7 @@ import {
 } from '@xunjie/contracts/teacher-component-library';
 import { teacherDraftSchema } from '@xunjie/contracts/teacher-agent';
 import { contentResourceId, contentSha256 } from '../content-address.js';
+import { validateForPublication } from '../courses/component-presentation.js';
 import { validateComponentPackage } from '../courses/component-validator.js';
 
 export const teacherComponentLibraryMigration: Migration = {
@@ -96,6 +97,12 @@ export const teacherComponentLibraryMigration: Migration = {
       PRIMARY KEY(component_id,version)
     );
   `,
+};
+
+export const componentPresentationMigration: Migration = {
+  version: 46,
+  name: 'teacher-component-presentation-receipt',
+  sql: 'ALTER TABLE teacher_component_versions ADD COLUMN presentation jsonb',
 };
 
 const resourcePinSchema = z.object({
@@ -383,6 +390,7 @@ export function createTeacherComponentLibrary(
         resourceCount: pins.length,
         totalResourceBytes: pins.reduce((sum, pin) => sum + pin.byteLength, 0),
         ...(row.license ? { license: String(row.license) } : {}),
+        ...(row.presentation ? { presentation: row.presentation } : {}),
         publishedAt: iso(row.published_at),
       });
     });
@@ -659,7 +667,7 @@ export function createTeacherComponentLibrary(
     validation: ComponentValidationReport,
     draftIdToClear?: string,
   ) {
-    if (!validation.valid) fail('invalid');
+    if (!validation.valid || validation.presentation?.entrySha256 !== manifest.entry.sha256) fail('invalid');
     const finalManifest = withIdentityAndMetadata(manifest, componentId, version, title, summary, tags);
     const definitionDigest = manifestDigest(finalManifest);
     const license = finalManifest.formatVersion === 4 ? finalManifest.meta?.license : undefined;
@@ -668,8 +676,8 @@ export function createTeacherComponentLibrary(
     await tx.query(`
       INSERT INTO teacher_component_versions(
         component_id,version,format_version,title,summary,tags,capability_level,
-        definition_digest,manifest,resource_pins,license
-      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+        definition_digest,manifest,resource_pins,license,presentation
+      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
       ON CONFLICT(component_id,version) DO NOTHING
     `, [
       componentId,
@@ -683,6 +691,7 @@ export function createTeacherComponentLibrary(
       JSON.stringify(finalManifest),
       JSON.stringify(pins),
       license ?? null,
+      JSON.stringify(validation.presentation),
     ]);
     const { rows } = await tx.query('SELECT definition_digest FROM teacher_component_versions WHERE component_id=$1 AND version=$2',
       [componentId, version]);
@@ -742,7 +751,7 @@ export function createTeacherComponentLibrary(
     }
 
     if (input.action === 'validate') {
-      return validateComponentPackage(input.bundle, {
+      return validateForPublication(input.bundle, {
         ...(input.authoredSource ? { authoredSource: input.authoredSource } : {}),
       });
     }
@@ -829,7 +838,7 @@ export function createTeacherComponentLibrary(
       if (existing) return teacherComponentDetailSchema.parse(existing.result);
       const itemRow = await requireOwnedItem(identity, input.componentId);
       if (String(itemRow.active_draft_id) !== input.draftId) fail('conflict');
-      const { rows } = await storage.read('SELECT * FROM teacher_component_drafts WHERE draft_id=$1 AND component_id=$2',
+      const { rows } = await storage.read('SELECT *,updated_at::text AS revision FROM teacher_component_drafts WHERE draft_id=$1 AND component_id=$2',
         [input.draftId, input.componentId]);
       const draftRow = rows[0] ?? fail('missing');
       const nextVersion = (itemRow.latest_version === null ? 0 : Number(itemRow.latest_version)) + 1;
@@ -840,9 +849,13 @@ export function createTeacherComponentLibrary(
       const pins = z.array(resourcePinSchema).parse(draftRow.resource_pins);
       const bundle = await readBundleFromPins(storage, manifest, pins, operationId(`publish-validate:${input.requestId}`));
       const authoredSource = draftRow.authored_source ? teacherComponentAuthoredSourceSchema.parse(draftRow.authored_source) : undefined;
-      const validation = validateComponentPackage(bundle, { ...(authoredSource ? { authoredSource } : {}) });
+      const validation = await validateForPublication(bundle, { ...(authoredSource ? { authoredSource } : {}) });
       if (!validation.valid) fail('invalid');
       const receipt = await storage.request(key, async tx => {
+        // Browser review runs outside the transaction. A later edit must keep its draft.
+        const current = await tx.query('SELECT draft_id FROM teacher_component_drafts WHERE draft_id=$1 AND component_id=$2 AND updated_at=$3::timestamptz FOR UPDATE',
+          [input.draftId, input.componentId, draftRow.revision]);
+        if (!current.rows.length) fail('conflict');
         await publishFromBundleTx(tx, identity, input.componentId, nextVersion, title, summary, tags, manifest, pins, validation, input.draftId);
         return buildDetail(identity, input.componentId, nextVersion, tx);
       });
@@ -864,7 +877,7 @@ export function createTeacherComponentLibrary(
       const tags = input.tags ?? (input.bundle.manifest.formatVersion === 4 ? input.bundle.manifest.meta?.tags ?? [] : []);
       const manifest = withIdentityAndMetadata(input.bundle.manifest, componentId, 1, title, summary, tags);
       const fixedBundle = componentImportSchema.parse({ ...input.bundle, manifest });
-      const validation = validateComponentPackage(fixedBundle);
+      const validation = input.publishImmediately ? await validateForPublication(fixedBundle) : validateComponentPackage(fixedBundle);
       if (input.publishImmediately && !validation.valid) fail('invalid');
       const pins = await stageBundleResources(storage, fixedBundle);
       const draftId = operationId(`imported-draft:${input.requestId}`);

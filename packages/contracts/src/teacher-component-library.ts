@@ -81,6 +81,7 @@ export const teacherComponentVersionSummarySchema = z.object({
   resourceCount: z.number().int().positive(),
   totalResourceBytes: z.number().int().positive(),
   license: z.string().max(120).optional(),
+  presentation: componentValidationReportSchema.shape.presentation,
   publishedAt: z.string(),
 }).strict();
 export type TeacherComponentVersionSummary = z.infer<typeof teacherComponentVersionSummarySchema>;

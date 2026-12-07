@@ -295,8 +295,9 @@ export async function createComponentWorkflow(read: ReadComponentCall, revisionI
             throw new Error('失败稿属于另一份制作需求。请选用当前设计的失败稿。');
           code = json(draft.code);
         }
-        const contracts: ComponentBuildContracts | undefined = stage.outputFormatVersion || stage.semanticReferences?.length || stage.agentInterface || stage.summary || stage.tags?.length
+        const contracts: ComponentBuildContracts | undefined = extra?.contractAudit || stage.outputFormatVersion || stage.semanticReferences?.length || stage.agentInterface || stage.summary || stage.tags?.length
           ? {
+            checkPresentation: Boolean(extra?.contractAudit),
             ...(stage.outputFormatVersion ? { outputFormatVersion: stage.outputFormatVersion } : {}),
             ...(stage.summary ? { summary: stage.summary } : {}),
             ...(stage.tags ? { tags: stage.tags } : {}),

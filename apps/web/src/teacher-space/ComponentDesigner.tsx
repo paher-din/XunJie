@@ -293,7 +293,7 @@ export function ComponentDesigner({
       setManifestJson(JSON.stringify(next.manifest, null, 2))
       const checked = await client.validate(next, authoredSource)
       setReport(checked)
-      if (checked.valid) toast.success('静态校验与契约检查全部通过。')
+      if (checked.valid) toast.success('组件契约和实屏检查已通过。')
       else toast.error(`发现 ${checked.errors.length} 项阻断错误，请按提示修正。`)
     } catch (err) {
       setError(libraryError(err))
@@ -351,7 +351,15 @@ export function ComponentDesigner({
         setTab('contracts')
         return
       }
-      const published = await client.publishVersion(saved.item.componentId, detail.draft.draftId)
+      const published = await client.publishVersion(saved.item.componentId, detail.draft.draftId).catch(async reason => {
+        const checked = await client.validate(next, authoredSource)
+        if (!checked.valid) {
+          setReport(checked)
+          setTab('contracts')
+          setPublishConfirmOpen(false)
+        }
+        throw reason
+      })
       onUpdated(published)
       setPublishConfirmOpen(false)
       toast.success(`已发布不可变版本 v${published.item.latestVersion}。`)
@@ -558,7 +566,25 @@ export function ComponentDesigner({
           <SectionTabs
             ariaLabel="组件工作台视图"
             activeId={tab}
-            onActivate={next => setTab(next as DesignerTab)}
+            onActivate={async next => {
+              if (next !== 'preview' || !authoredSource) {
+                setTab(next as DesignerTab)
+                return
+              }
+              if (!busy) {
+                setBusy(true)
+                try {
+                  const rebuilt = await rebuildWorkingBundle()
+                  if (rebuilt) setBundleState(rebuilt)
+                  setTab('preview')
+                } catch (reason) {
+                  setError(libraryError(reason))
+                  return
+                } finally {
+                  setBusy(false)
+                }
+              }
+            }}
             items={[
               { id: 'preview', label: '实时预览' },
               {
@@ -647,7 +673,7 @@ export function ComponentDesigner({
             <>
               <div className="cd-pills">
                 <span className={`cd-pill ${report?.valid !== false ? 'cd-pill--ready' : 'cd-pill--invalid'}`}>
-                  {report ? (report.valid ? 'L1 校验通过' : `L1 错误 ${report.errors.length} 项`) : (detail.item.validationValid ? '校验通过' : '存在错误')}
+                  {report ? (report.valid ? (report.presentation ? 'L1 校验通过 · 实屏通过' : 'L1 校验通过') : `${report.errors.some(issue => issue.category === 'presentation') ? '实屏' : 'L1'} 错误 ${report.errors.length} 项`) : (detail.item.validationValid ? '校验通过' : '存在错误')}
                 </span>
                 {report && report.warnings.length > 0 && (
                   <span className="cd-pill cd-pill--draft">L2 建议 {report.warnings.length} 项</span>

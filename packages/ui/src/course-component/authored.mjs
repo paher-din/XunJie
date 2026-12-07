@@ -1,5 +1,32 @@
 import { connectCourseHost, courseDocument, scriptValue } from './document.mjs';
 import { courseTheme } from './styles.mjs';
+import controlsCss, { tokensCss } from '#course-controls-css';
+
+// Native elements keep their event handlers and accessible semantics. Apply the same
+// classes as foundation/Button and the product's form fields, also for later updates.
+function installControls() {
+  document.documentElement.dataset.titleFont = 'pending';
+  const appearance = window.matchMedia('(prefers-color-scheme: dark)');
+  const matchTheme = () => { document.documentElement.dataset.theme = appearance.matches ? 'dark' : 'light'; };
+  matchTheme();
+  appearance.addEventListener('change', matchTheme);
+  const fields = 'textarea,select,input:not([type]),input:is([type=text],[type=number],[type=email],[type=search],[type=url],[type=password])';
+  function apply(el) {
+    if (el.matches('button,input[type=submit],input[type=button]')) {
+      el.setAttribute('data-xunjie-button', '');
+      el.classList.add(el.classList.contains('outline') ? 'outline' : 'primary');
+    } else if (el.matches(fields)) el.classList.add('st-input');
+  }
+  const selector = 'button,input,select,textarea';
+  function scan(root) {
+    if (root.matches(selector)) apply(root);
+    root.querySelectorAll(selector).forEach(apply);
+  }
+  scan(document.body);
+  new MutationObserver(records => {
+    for (const record of records) for (const node of record.addedNodes) if (node.nodeType === 1) scan(node);
+  }).observe(document.body, { childList: true, subtree: true });
+}
 
 // Only this shell speaks to the course host. The authored page always runs in an opaque
 // child frame, including when the exported file is opened directly from disk.
@@ -9,6 +36,7 @@ function openSurface(title, source, connect, attachWork) {
   surface.setAttribute('sandbox', 'allow-scripts');
   surface.referrerPolicy = 'no-referrer';
   surface.title = title;
+  let titleFont;
   let hostContext = { materials: [], configuration: {}, selectReference: null };
   const locateWaiters = new Map();
   function syncTheme() {
@@ -27,6 +55,7 @@ function openSurface(title, source, connect, attachWork) {
   surface.addEventListener('load', () => {
     syncTheme();
     syncHostContext();
+    if (titleFont) surface.contentWindow.postMessage({type:'course-title-font',font:titleFont}, '*');
   });
   surface.srcdoc = source;
   document.querySelector('main').append(surface);
@@ -63,6 +92,10 @@ function openSurface(title, source, connect, attachWork) {
     syncTheme();
   }, work?.open, {
     onUpdate(next) {
+      if (next.titleFont && titleFont?.sha256 !== next.titleFont.sha256) {
+        titleFont = next.titleFont;
+        surface.contentWindow?.postMessage({type:'course-title-font',font:titleFont}, '*');
+      }
       hostContext = { materials: next.materials ?? [], configuration: next.configuration ?? {}, selectReference: next.selectReference ?? null };
       syncHostContext();
     },
@@ -160,7 +193,18 @@ function installWorkClient() {
 }
 
 function receiveAppearance(event) {
-  if (event.source !== parent || event.data?.type !== 'course-appearance') return;
+  if (event.source !== parent) return;
+  if (event.data?.type === 'course-title-font' && document.documentElement.dataset.titleFont === 'pending') {
+    const bytes = Uint8Array.from(atob(event.data.font.base64), c => c.charCodeAt(0));
+    const font = new FontFace('LXGW WenKai', bytes.buffer);
+    document.documentElement.dataset.titleFont = 'loading';
+    font.load().then(loaded => {
+      document.fonts.add(loaded);
+      document.documentElement.dataset.titleFont = 'ready';
+    }).catch(() => { document.documentElement.dataset.titleFont = 'failed'; });
+    return;
+  }
+  if (event.data?.type !== 'course-appearance') return;
   for (const [key, color] of Object.entries(event.data.colors)) {
     if (key.startsWith('--') && typeof color === 'string' && CSS.supports('color', color))
       document.documentElement.style.setProperty(key, color);
@@ -170,13 +214,13 @@ function receiveAppearance(event) {
 export function renderAuthoredComponent({ title, markup, css, script, work }) {
   const escaped = title.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
   const base = 'main{max-width:68rem;margin:auto;padding:clamp(14px,3vw,32px);overflow-wrap:anywhere}' +
-    'h1,h2,h3,p{margin:0}h1,h2{font-family:"LXGW WenKai","STKaiti","KaiTi",Georgia,serif}' +
-    'button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer}' +
-    ':focus-visible{outline:2px solid var(--accent-deep);outline-offset:2px}[hidden]{display:none!important}';
+    ':root{--on-primary:var(--on-solid);font:15px/1.5 var(--font-sans)}' +
+    'p{margin:0}select,textarea{font:inherit;color:inherit}[hidden]{display:none!important}';
   const policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'";
   const source = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<meta http-equiv="Content-Security-Policy" content="' + policy + '"><title>' + escaped + '</title><style>' +
-    courseTheme + base + css + '</style></head><body><main>' + markup + '</main><script>addEventListener("message",' +
+    '@layer foundation{' + courseTheme + tokensCss + base + controlsCss + '}' + css + '</style></head><body><main>' + markup + '</main><script>(' +
+    installControls.toString() + ')();addEventListener("message",' +
     receiveAppearance.toString() + ');(' + installWorkClient.toString() + ')();<\/script><script>' + script + '\n<\/script></body></html>';
   return courseDocument(title, '(' + openSurface.toString() + ')(' + scriptValue(title) + ',' +
     scriptValue(source) + ',' + connectCourseHost.toString() + (work ? ',' + attachWorkspace.toString() : '') + ')',
