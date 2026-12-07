@@ -8,7 +8,7 @@ import type { ComponentBinding } from '@xunjie/contracts/components';
 import { aluReferenceAdapters } from '@xunjie/contracts/alu-references';
 import { ALU_REFLECTION_MEDIA_TYPE, isAluCodeWork } from '@xunjie/contracts/alu-learning';
 import { semanticAdapters, semanticReferenceCopy, type QuestionReferenceInput } from '@xunjie/contracts/question-drafts';
-import type { LearningActivity, WorkFile } from '@xunjie/contracts/learning-data';
+import { activityComponentBindings, type LearningActivity, type WorkFile } from '@xunjie/contracts/learning-data';
 import { StorageError, type OwnedStorage } from '@xunjie/storage';
 import { readAluReflectionSource } from './alu-reflections.js';
 import { readExecutionSource } from './execution-source.js';
@@ -171,7 +171,7 @@ export async function verifySemanticReference(storage: OwnedStorage, activity: L
     catch { return fail(); }
     return;
   }
-  const binding = activity.course?.components?.find(item => item.key === source.bindingKey);
+  const binding = activityComponentBindings(activity).find(item => item.key === source.bindingKey);
   if (!binding || source.environmentId !== activity.identity.environmentId || source.spaceId !== activity.identity.spaceId
     || source.principalId !== activity.identity.principalId || source.activityId !== activity.activityId
     || source.instanceId !== componentInstanceId(activity.activityId, binding.key)

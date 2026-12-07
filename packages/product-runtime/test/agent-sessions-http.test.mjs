@@ -263,6 +263,34 @@ test('the product HTTP boundary rejects old Agent contracts and authenticates a 
   }
 });
 
+test('the connected teacher workbench can submit a response to its own pending design question', async t => {
+  const connectionId = randomUUID(), sessionId = randomUUID(), questionId = randomUUID(), requestId = randomUUID(), turnId = randomUUID();
+  const identity = { environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID(), kind: 'school', name: '教师' };
+  let entry, scenario = 'teacher-assistant', writes = 0;
+  const server = createServer((request, response) => void entry(request, response));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const endpoint = 'http://127.0.0.1:' + server.address().port;
+  const environment = { environmentId: randomUUID(), installationId: randomUUID(), clientNamespace: randomUUID(), profile: 'local', services: [{ endpoint }] };
+  const key = 'school:' + connectionId;
+  entry = createLearningEntry({ environment, administratorToken: 'test-only', client: { list: async () => [{ key, identity }] },
+    authorizeTeacher: async () => {}, async agentSessions() { return {
+      sessions: { async read(who, id) { assert.deepEqual(who, identity); assert.equal(id, sessionId); return { scenario }; } },
+      async agent() { return { async answerQuestion(who, id, input) {
+        assert.deepEqual(who, identity); assert.equal(id, sessionId); assert.equal(input.answer.text, '提交后提示');
+        writes++; return { requestId, questionId, questionVersion: 2, turnId, status: 'accepted', reason: 'answered' };
+      } }; },
+    }; } });
+  const headers = { 'content-type': 'application/json', 'x-xj-teacher-agent': '1', 'x-xj-agent-contract': '3', 'x-xj-space': key,
+    'x-xj-namespace': environment.clientNamespace, 'x-xj-expected-subject': [identity.environmentId, identity.spaceId, identity.principalId].join('.') };
+  const respond = () => fetch(endpoint + '/api/learning/agent-sessions/' + sessionId + '/waits/' + questionId + '/responses',
+    { headers, method: 'POST', body: JSON.stringify({ requestId, questionId, expectedVersion: 1, answer: { kind: 'text', text: '提交后提示' } }) });
+  assert.equal((await respond()).status, 200);
+  scenario = 'student-assistant';
+  assert.equal((await respond()).status, 403);
+  assert.equal(writes, 1);
+});
+
 test('the school honors explicit teacher course grants on its connected detail route', async t => {
   const root = await mkdtemp(join(tmpdir(), 'xj-teacher-grants-'));
   t.after(() => rm(root, { recursive: true, force: true }));

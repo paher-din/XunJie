@@ -740,6 +740,11 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     }
     return activity;
   }
+  async function createLessonPreview(identity: SpaceIdentity, title: string, preview: NonNullable<LearningActivity['lessonPreview']>) {
+    const connection = await deviceStudy(identity);
+    const owner = connection.localBinding ? localLearning(connection) : studyLearning(connection);
+    return owner.createLessonPreview(identity, title, preview);
+  }
   async function openActivity(identity: SpaceIdentity, activityId: string) {
     const connection = await identityConnection(identity);
     const expected = [identity.environmentId, identity.spaceId, identity.principalId].join('.');
@@ -2259,6 +2264,6 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
   }
   return { list, account, start, connect, complete, configureLocal, configureModel, configureAgent, forward, teacherCatalog, teacherPublished, teacherDesign, nativeChannelCall, workspaceIndexOwner,
     pollStudyDownloads, pauseDownloads: downloads.pause, resumeDownloads() { downloads.resume(); nextDownloadScan = 0; },
-    authorizeModel, authorizeModelDispatch, authorizePermit, inRemoteModelTask: () => !!modelTaskAuthorization.getStore() || !!pairedModelScope.getStore(), schoolModel, pollModelTasks, agentDependency, sessionDependency, sessionDirectory, sessionAgent, sessionSkills, learningSources, openActivity, confirmsCourseUpgrade, openDeviceStudy, authorizeDeviceStudy: async (identity: SpaceIdentity) => { await deviceStudy(identity); }, dependenciesForSession, querySource, identityForAgent, publishExecutionRecord, executionEnvironmentFor
+    authorizeModel, authorizeModelDispatch, authorizePermit, inRemoteModelTask: () => !!modelTaskAuthorization.getStore() || !!pairedModelScope.getStore(), schoolModel, pollModelTasks, agentDependency, sessionDependency, sessionDirectory, sessionAgent, sessionSkills, learningSources, openActivity, confirmsCourseUpgrade, openDeviceStudy, createLessonPreview, authorizeDeviceStudy: async (identity: SpaceIdentity) => { await deviceStudy(identity); }, dependenciesForSession, querySource, identityForAgent, publishExecutionRecord, executionEnvironmentFor
   };
 }

@@ -66,6 +66,9 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
       for (const input of snapshot.inputs) {
         inputTimes.set(input.inputId, input.createdAt);
         if (input.state !== 'removed' && !('questionId' in input.input.context)) editableInput = input.inputId;
+        // Teachers answer in the question control. Keep its plan card and eventual
+        // reply attached to the visible teacher request, even after several answers.
+        if (snapshot.session.scenario === 'teacher-assistant' && typeof input.input.context.questionId === 'string') continue;
         const group = turnInputs.get(input.turnId);
         if (group) group.push(input);
         else turnInputs.set(input.turnId, [input]);

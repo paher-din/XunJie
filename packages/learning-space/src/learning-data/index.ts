@@ -264,6 +264,19 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
     });
     return activitySchema.parse(receipt.result);
   }
+  async function createLessonPreview(identity: SpaceIdentity, goal: string, lessonPreview: NonNullable<LearningActivity['lessonPreview']>) {
+    const target = await access(identity);
+    const activityId = operationId(JSON.stringify(['lesson-preview', ...scope(identity), lessonPreview.courseId, lessonPreview.draftId, lessonPreview.revision]));
+    const existing = await storage.receipt('lesson-preview:' + activityId);
+    if (existing) return { activityId }; // A draft revision has one private workspace, also across host updates.
+    const receipt = await storage.request({ requestId: 'lesson-preview:' + activityId, fingerprint: fingerprint({ goal, lessonPreview }) }, async tx => {
+      const activity = activitySchema.parse({ activityId, identity, target, goal, question: '', references: [], status: 'open',
+        createdAt: new Date().toISOString(), purpose: 'preview', lessonPreview });
+      await tx.query('INSERT INTO activities VALUES ($1,$2,$3,$4,$5)', [activityId, ...scope(identity), JSON.stringify(activity)]);
+      return { activityId };
+    });
+    return receipt.result;
+  }
   async function markRejected(requestId: string, inputDigest: string, error: unknown) {
     const code = error instanceof StorageError ? error.code : 'unavailable';
     await storage.request({ requestId: `${requestId}:reject:${code}`, fingerprint: inputDigest }, async tx => {
@@ -436,7 +449,7 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
         await courses.verifyComponentReference(identity, { releaseId: activity.course.releaseId,
           key: action.execution.instance.key, definitionDigest: action.execution.instance.definitionDigest });
       } } } : {}) });
-  return { create, createCourse, courseResult, list, listForHome, open, readForInspection, confirmsCourseUpgrade, receipt, setStatus, setCourseProgress, artifacts: createTeachingArtifacts(storage, open, assertArtifactAdoption), works, pdf, materials, search, indexedPages, drafts, intents, executions, executionRecords,
+  return { create, createCourse, createLessonPreview, courseResult, list, listForHome, open, readForInspection, confirmsCourseUpgrade, receipt, setStatus, setCourseProgress, artifacts: createTeachingArtifacts(storage, open, assertArtifactAdoption), works, pdf, materials, search, indexedPages, drafts, intents, executions, executionRecords,
     studyCopies: createStudyCopies(storage, pdfIndex), schoolDeliveries: createSchoolDeliveries(storage, { activity: open }),
     agentPreferences: createAgentPreferences(storage, access),
     conversationArchives: createConversationArchives(storage, access),

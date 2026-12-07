@@ -1,8 +1,8 @@
-import { courseReviewSummarySchema, teacherDesignCommandSchema, teacherDesignProposalSchema, type TeacherAttachment } from '@xunjie/contracts/teacher-agent';
+import { courseReviewSummarySchema, teacherDesignCommandSchema, teacherDesignProposalSchema, teacherActivityPackageSchema, teacherDraftSchema, type TeacherAttachment } from '@xunjie/contracts/teacher-agent';
 import { teacherReviewListSchema } from '@xunjie/contracts/school-deliveries';
 import { courseCatalogSchema } from '@xunjie/contracts/courses';
 import { createSkillDescriptionTranslator } from '@xunjie/model-gateway/skill-description';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { createFileBackend, openStorage, provisionStorage, StorageError } from '@xunjie/storage';
@@ -57,7 +57,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { validateDeployment } from './deployment.js';
 import { createExecutionRouting, createSchoolExecutionHandler, executionRoutingRequestSchema } from './execution-routing.js';
 import { collectAgentRuntimeBoundary, collectAgentRuntimeReceiverBoundary, validateAgentRuntimeBoundary } from '@xunjie/agent-runtime/maintenance';
-import type { ScenarioInput } from '@xunjie/agent-runtime';
+import { readSessionToolCall, type ScenarioInput } from '@xunjie/agent-runtime';
 import { createAgentSessions } from '@xunjie/learning-space/learning-data/agent-sessions';
 import { createSessionMaterials } from '@xunjie/learning-space/learning-data/session-materials';
 import { createPersonalProjects } from '@xunjie/learning-space/learning-data/personal-projects';
@@ -902,7 +902,23 @@ export async function createProductLearningApplication(context: {
         : await courses.listTeacherCourses(identity));
     }
     async function teacherDesign(identity: SpaceIdentity, courseId: string, value: unknown) {
-      return teacherWorkspace ? teacherWorkspace.execute(identity, courseId, value) : delegateTeacherDesign(identity, courseId, value);
+      const command = teacherDesignCommandSchema.parse(value);
+      const execute = (input: unknown) => teacherWorkspace ? teacherWorkspace.execute(identity, courseId, input) : delegateTeacherDesign(identity, courseId, input);
+      if (command.action !== 'tryActivities') return execute(command);
+      const draft = teacherDraftSchema.parse(await execute({ action: 'read', draftId: command.draftId, revision: command.revision }));
+      const tools = draft.fields.activityTools;
+      if (!tools?.length) throw new StorageError('invalid');
+      const components = await Promise.all(tools.map(async tool => {
+        const { manifest } = teacherActivityPackageSchema.parse(await execute({ action: 'readActivityComponent', tool }));
+        return { key: tool.key, definition: { manifest, digest: createHash('sha256').update(JSON.stringify(manifest)).digest('hex') },
+          configuration: { title: tool.title, placement: tool.placement }, materialIds: [] };
+      }));
+      const preview = { courseId, draftId: draft.draftId, revision: draft.revision, components,
+        instructions: { taskContent: draft.fields.summary, requirements: draft.fields.requirements, objectives: draft.fields.objectives, checklist: draft.fields.checklist },
+        sourceReleases: Object.fromEntries(tools.flatMap(tool => tool.sourceReleaseId ? [[tool.key, tool.sourceReleaseId]] : [])) };
+      if (isBoundTeacher(identity)) return connectedSchool().createLessonPreview(identity, draft.fields.title, preview);
+      if (!learning) throw new StorageError('unavailable');
+      return learning.createLessonPreview(identity, draft.fields.title, preview);
     }
     async function teacherLibrary(identity: SpaceIdentity, courseId: string, value: unknown) {
       if (!teacherWorkspace) throw new StorageError('unavailable');
@@ -1221,6 +1237,7 @@ export async function createProductLearningApplication(context: {
             scope: { kind: 'session', sessionId: session.sessionId },
             source: { sourceId: 'local-personal', owner: { ...data!.storage.owner, version: 1 } } });
           return createTeacherAssistant({ course, documents, canSaveAttachmentEvidence: !isBoundTeacher(session.identity),
+            readComponentCall: callId => readSessionToolCall(agent.storage, session.sessionId, callId),
             design: command => teacherDesign(session.identity, session.courseId!, command),
             library: command => teacherLibrary(session.identity, session.courseId!, command),
             ...(sessionSkills ? { skills: { owner: { ...data!.storage.owner, version: 1 },

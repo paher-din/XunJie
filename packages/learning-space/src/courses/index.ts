@@ -919,6 +919,7 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
     readRelease: (identity: SpaceIdentity, releaseId: string) => readRelease(identity, releaseId),
     readMaterial: (identity: SpaceIdentity, releaseId: string, materialId: string) => readMaterial(identity, releaseId, materialId),
     teacherPublished, teacherDesign: createTeacherDesign(storage, {
+      registerComponent: components.register, componentBytes: components.bytes,
       async authorize(identity, courseId) {
         await spaces.authorize(identity);
         if (identity.kind !== 'school' || !await spaces.hasMemberPermission?.(identity, 'course.manage')

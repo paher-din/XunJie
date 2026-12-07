@@ -8,6 +8,7 @@ import { canonicalDigest } from '@xunjie/storage/identity';
 import { pluginManifestSchema, pluginPackageLimit, pluginPackageSchema, pluginReferencesSchema, pluginVersionSchema, type PluginCatalogEntry,
   type PluginPackage, type PluginReference } from '@xunjie/contracts/agent-plugins';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
+import { supportsComponentDesignAudit, supportsCourseComponentPlanning } from '@xunjie/contracts/course-component-design';
 import type { AgentTool, ScenarioInput } from '@xunjie/agent-runtime';
 import { parseTeachingSkillPackage } from '@xunjie/learning-space/skill-packages';
 import { createPluginObservationQueue } from './plugin-observations.js';
@@ -16,12 +17,20 @@ import { createPluginObservationQueue } from './plugin-observations.js';
 const pluginInfoTool = 'read_plugin_info';
 const contributionKeys = new Set([
   'read_course_task', 'read_design_material', 'create_design_proposal', 'preview_course_release', 'save_task_design',
-  'read_course_release_result', 'list_materials', 'read_personal_material', 'read_pdf_text', pluginInfoTool,
+  'read_course_release_result', 'design_course_component', 'build_course_component', 'build_connection_component', 'list_materials', 'read_personal_material', 'read_pdf_text', pluginInfoTool,
 ]);
 const installedSchema = z.object({
   manifest: pluginManifestSchema, digest: z.string(), enabled: z.boolean(), package: pluginPackageSchema,
 });
 type Installed = z.infer<typeof installedSchema>;
+function requiredSkills(key: string, version: string, mode?: unknown) {
+  if (mode === 'read' && supportsComponentDesignAudit(version) && (key === 'design_course_component' || key === 'build_course_component')) return [];
+  if (key === 'design_course_component') return mode === 'detail' ? ['course-component-design', 'component-design-review'] : ['course-component-design'];
+  if (key === 'save_task_design') return ['project-lesson-design'];
+  if (key === 'build_connection_component') return ['course-component-design', 'component-design-review'];
+  if (key !== 'build_course_component') return [];
+  return Number(version.split('.')[0]) >= 3 ? ['course-component-design', 'component-design-review'] : ['course-component-design'];
+}
 const digestSchema = z.string().regex(/^[0-9a-f]{64}$/);
 const pinnedPluginsSchema = z.record(z.string(), z.union([digestSchema,
   z.strictObject({ digest: digestSchema, version: pluginVersionSchema })]));
@@ -62,6 +71,14 @@ export function validatePluginPackage(value: unknown): Omit<Installed, 'enabled'
     manifest.scenarios.some(scene => scene !== 'teacher-assistant') || !manifest.skills.includes('project-lesson-design') ||
     !manifest.hooks.some(hook => hook.tool === 'save_task_design' && hook.event === 'PostToolUse' &&
       hook.handlerId === 'record-tool-outcome'))) throw new StorageError('invalid');
+  if (manifest.id === 'teacher-component-design' && supportsCourseComponentPlanning(manifest.version) &&
+    !['design_course_component', 'build_course_component'].every(key => manifest.tools.includes(key))) throw new StorageError('invalid');
+  for (const key of ['design_course_component', 'build_course_component', 'build_connection_component']) {
+    if (manifest.tools.includes(key) && (manifest.id !== 'teacher-component-design' ||
+      (key === 'design_course_component' && !supportsCourseComponentPlanning(manifest.version)) ||
+      manifest.scenarios.some(scene => scene !== 'teacher-assistant') ||
+      requiredSkills(key, manifest.version).some(skill => !manifest.skills.includes(skill)))) throw new StorageError('invalid');
+  }
   return { manifest, digest: canonicalDigest(files), package: { files } };
 }
 
@@ -180,9 +197,9 @@ const pluginSkillReadRange = z.object({
   byteLength: z.number().int().positive(), totalByteLength: z.number().int().positive(),
 });
 
-function hasReadTaskDesignSkill(input: ScenarioInput, item: Installed) {
+function hasReadPluginSkill(input: ScenarioInput, item: Installed, skillName: string) {
   const inputId = (input.originInput ?? input.resumedInput)?.inputId;
-  const file = item.package.files.find(file => file.path === 'skills/project-lesson-design/SKILL.md');
+  const file = item.package.files.find(file => file.path === 'skills/' + skillName + '/SKILL.md');
   if (!inputId || !file || !Array.isArray(input.sessionState.history)) return false;
   const total = Buffer.byteLength(file.text, 'utf8');
   const history = input.sessionState.history;
@@ -196,7 +213,7 @@ function hasReadTaskDesignSkill(input: ScenarioInput, item: Installed) {
       if (!read.success) return [];
       const { source, skill, offset, byteLength, totalByteLength } = read.data;
       return source.inputId === inputId && source.pluginId === item.manifest.id && source.version === item.manifest.version &&
-        skill === 'project-lesson-design' && totalByteLength === total && offset + byteLength <= total
+        skill === skillName && totalByteLength === total && offset + byteLength <= total
         ? [{ offset, end: offset + byteLength }] : [];
     } catch { return []; }
   }).sort((a, b) => a.offset - b.offset);
@@ -232,9 +249,11 @@ export async function assemblePluginTools(sceneTools: readonly AgentTool[], plug
       await context.assertActive();
       const granted = await Promise.all(owners.map(item => store.canRead(input.identity, item)));
       if (!granted.some(Boolean)) throw new StorageError('forbidden');
-      if (key === 'save_task_design' && !owners.some((item, index) => granted[index] && hasReadTaskDesignSkill(input, item))) {
+      const missing = owners.flatMap((item, index) => granted[index]
+        ? requiredSkills(key, item.manifest.version, call.input?.mode).filter(skill => !hasReadPluginSkill(input, item, skill)) : []);
+      if (missing.length) {
         const data = { reason: 'skill-required' };
-        return { kind: 'completed', outcome: 'error', summary: '先用 plugin_skill_read 读完本条消息选用的项目式备课 Skill，再保存草稿。', data };
+        return { kind: 'completed', outcome: 'error', summary: '先用 plugin_skill_read 读完本条消息选用的 ' + missing.join('、') + ' Skill。', data };
       }
       return tool.execute(call, context);
     } });
