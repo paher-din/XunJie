@@ -44,14 +44,55 @@ async function beforeDeadline<T>(task: Promise<T>, deadline: number, reason: Pre
   } finally { clearTimeout(timer) }
 }
 
-/** The v2 script-dependency preparation path; a format 3 runtime has its own resource protocol. */
+/** The v2/v4 script-dependency preparation path; a runtime has its own resource protocol. */
 export function preparedManifest(binding: ComponentBinding): ComponentPreparedManifest {
   const manifest = binding.definition.manifest
-  if (manifest.formatVersion !== 2) throw new Error('unsupported-version')
-  return manifest
+  if (manifest.formatVersion === 2) return manifest
+  if (manifest.formatVersion === 4 && manifest.dependencies?.length && manifest.environment && manifest.budget
+    && manifest.selfTest && 'steps' in manifest.selfTest) {
+    return {
+      formatVersion: 2,
+      componentId: manifest.componentId,
+      version: manifest.version,
+      hostApiVersion: 1,
+      preparationProtocolVersion: 1,
+      title: manifest.title,
+      entry: manifest.entry,
+      dependencies: manifest.dependencies,
+      environment: {
+        preparationType: 'browser',
+        preparationProtocolVersion: 1,
+        requiredFeatures: manifest.environment.requiredFeatures.filter((item): item is 'message-port' | 'crypto-subtle' | 'indexeddb' | 'sandboxed-iframe' =>
+          item === 'message-port' || item === 'crypto-subtle' || item === 'indexeddb' || item === 'sandboxed-iframe'),
+        selfTestVersion: manifest.environment.selfTestVersion,
+        capabilityDependencies: (manifest.environment.capabilityDependencies ?? [])
+          .filter((item): item is { capability: ComponentCapability; dependencyIds: string[] } => item.capability !== 'execution.submit'),
+      },
+      budget: {
+        resourceCount: manifest.budget.resourceCount,
+        totalResourceBytes: manifest.budget.totalResourceBytes,
+        messageBytes: manifest.budget.messageBytes ?? 1048576,
+        preparationTimeoutMs: manifest.budget.preparationTimeoutMs,
+        selfTestTimeoutMs: manifest.budget.selfTestTimeoutMs,
+        parallelism: manifest.budget.parallelism ?? 2,
+        cacheScope: 'device-local',
+      },
+      selfTest: manifest.selfTest,
+      stateVersion: manifest.stateVersion,
+      stateShape: manifest.stateShape,
+      initialState: manifest.initialState,
+      requiredCapabilities: manifest.requiredCapabilities.filter((item): item is ComponentCapability => item !== 'execution.submit'),
+    }
+  }
+  throw new Error('unsupported-version')
 }
-/** Preparation exists only for components that declare dependencies; a format 1 binding keeps its original path. */
-export function requiresPreparation(binding: ComponentBinding) { return binding.definition.manifest.formatVersion === 2 }
+/** Preparation exists only for components that declare script dependencies; C1/C3/C4 keep their own path. */
+export function requiresPreparation(binding: ComponentBinding) {
+  const manifest = binding.definition.manifest
+  if (manifest.formatVersion === 2) return true
+  return manifest.formatVersion === 4 && manifestDependencies(manifest).length > 0
+    && !!manifest.environment && !!manifest.budget && !!manifest.selfTest && 'steps' in manifest.selfTest
+}
 
 export function componentViewUrl(target: PreparationTarget) {
   const releaseId = target.activity.course?.releaseId

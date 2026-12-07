@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { CourseMaterial, CourseRelease } from '@xunjie/contracts/courses'
+import { runtimeAdapter } from '@xunjie/contracts/components'
 import { Icon } from '@xunjie/ui/icons'
 import {
   WorkspaceResourceEmpty, WorkspaceResourceLibrary, WorkspaceResourceList, WorkspaceResourceRow,
@@ -22,8 +23,7 @@ export function CourseTools({ capabilities, components }: Pick<CourseRelease, 'c
         binding.definition.manifest.componentId === item.objectId && binding.definition.manifest.version === item.version) : []
       const names = [...new Set(bindings.map(binding => binding.configuration.title.trim() || binding.definition.manifest.title))]
       const title = names.join('、') || (item.kind === 'component' ? '学习工具' : '运行工具')
-      const isAlu = bindings.some(binding => binding.definition.manifest.formatVersion === 3
-        && binding.definition.manifest.runtime.adapterId === 'icarus-alu')
+      const isAlu = bindings.some(binding => runtimeAdapter(binding.definition.manifest)?.adapterId === 'icarus-alu')
       const description = isAlu ? '用于观察运算结果和检查你的 ALU 实现。'
         : item.kind === 'executor' ? '用于执行本课程中的程序或检查任务。'
         : bindings.length > 0 ? '用于本课程的交互学习活动。' : '课程未提供工具名称，使用方式请查看任务要求。'

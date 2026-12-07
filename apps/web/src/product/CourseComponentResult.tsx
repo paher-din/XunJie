@@ -2,16 +2,25 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { componentImportSchema } from '@xunjie/contracts/components'
 import { componentReturnPaths, componentStageViewSchema, courseBrowserReviewSchema, courseComponentReviewSchema } from '@xunjie/contracts/course-component-design'
 import { Button } from '@xunjie/ui/foundation'
+import { toast } from '@xunjie/ui/feedback'
 import { z } from 'zod'
 import './file-preview/file-preview.css'
 import { AddActivityResult } from '../teacher-space/DraftActivities'
+import { TeacherComponentLibraryClient, libraryError } from '../teacher-space/teacher-component-library'
 import type { SessionSubject } from './agent-sessions'
 import type { TaskDraft } from '../teacher-space/task-design'
 
 const Preview = lazy(() => import('./file-preview/HtmlFilePreview').then(module => ({ default: module.HtmlFilePreview })))
 
-type ResultProps = { result: Record<string, unknown>; toolCallId: string; onExpand(): void; onRevise?(title: string): void; reviseDisabled?: boolean
-  task?: { subject: SessionSubject; courseId: string; onAdded(draft: TaskDraft): void } }
+type ResultProps = {
+  result: Record<string, unknown>
+  toolCallId: string
+  onExpand(): void
+  onRevise?(title: string): void
+  reviseDisabled?: boolean
+  task?: { subject: SessionSubject; courseId: string; onAdded(draft: TaskDraft): void }
+  library?: { subject: SessionSubject; onOpenDesigner?(componentId: string): void }
+}
 export function CourseComponentStage({ result, toolCallId, onExpand, onContinue, disabled }: {
   result: Record<string, unknown>; toolCallId: string; onExpand(): void; onContinue?(title: string): void; disabled: boolean
 }) {
@@ -53,10 +62,15 @@ export function CourseComponentStage({ result, toolCallId, onExpand, onContinue,
   </details>
 }
 
-export function CourseComponentResult({ result, toolCallId, onExpand, onRevise, reviseDisabled, task }: ResultProps) {
+export function CourseComponentResult({ result, toolCallId, onExpand, onRevise, reviseDisabled, task, library }: ResultProps) {
   const anchor = 'course-component-' + toolCallId
   const section = useRef<HTMLElement>(null)
   const [open, setOpen] = useState(() => location.hash === '#' + anchor)
+  const initialDraftId = (result.libraryDraft as { componentId?: string } | undefined)?.componentId
+  const [savedComponentId, setSavedComponentId] = useState<string | null>(() =>
+    z.uuid().safeParse(initialDraftId).data ?? null,
+  )
+  const [savingToLibrary, setSavingToLibrary] = useState(false)
   useEffect(() => {
     function reveal() {
       if (location.hash !== '#' + anchor) return
@@ -71,7 +85,7 @@ export function CourseComponentResult({ result, toolCallId, onExpand, onRevise, 
   // The parent keys completed results by tool call. Keep the same frame while the conversation polls.
   const [component] = useState(() => {
     const parsed = componentImportSchema.safeParse(result.bundle)
-    if (!parsed.success || parsed.data.manifest.formatVersion !== 1) return null
+    if (!parsed.success || (parsed.data.manifest.formatVersion !== 1 && parsed.data.manifest.formatVersion !== 4)) return null
     const { title } = parsed.data.manifest
     try {
       const bytes = Uint8Array.from(atob(parsed.data.contentBase64), character => character.charCodeAt(0))
@@ -105,6 +119,31 @@ export function CourseComponentResult({ result, toolCallId, onExpand, onRevise, 
     {browser && onRevise && <Button variant="outline" disabled={reviseDisabled} onClick={() => onRevise(component.title)}>修改这版</Button>}
     {browser && <Button variant="outline" onClick={() => download('html')}>下载 HTML</Button>}
     <Button variant="outline" onClick={() => download('bundle')}>导出组件包</Button>
+    {library && (savedComponentId ? (
+      library.onOpenDesigner ? (
+        <Button variant="outline" onClick={() => library.onOpenDesigner?.(savedComponentId)}>在设计器打开</Button>
+      ) : null
+    ) : (
+      <Button
+        variant="outline"
+        disabled={savingToLibrary}
+        onClick={() => {
+          if (savingToLibrary || !component) return
+          setSavingToLibrary(true)
+          const client = new TeacherComponentLibraryClient(library.subject)
+          void client.importPackage({ bundle: component.bundle }).then(detail => {
+            setSavedComponentId(detail.item.componentId)
+            toast.success('已存入教师组件库。')
+          }).catch(reason => {
+            toast.error(libraryError(reason))
+          }).finally(() => {
+            setSavingToLibrary(false)
+          })
+        }}
+      >
+        {savingToLibrary ? '正在存入…' : '存入组件库'}
+      </Button>
+    ))}
     {task && <AddActivityResult {...task} bundle={component.bundle} />}
     {component.designId && <a href={'#course-design-' + component.designId}
       onClick={() => document.getElementById('course-design-' + component.designId)?.setAttribute('open', '')}>查看详细设计</a>}

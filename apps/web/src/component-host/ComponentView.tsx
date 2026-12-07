@@ -1,18 +1,20 @@
 import { componentSource, useSemanticSource } from '../components/workspace/references/SemanticSource'
 import type { ReferenceSnapshot, LocateResult } from '../components/workspace/references/model'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useToastFeedback } from '@xunjie/ui/feedback'
 import { componentBundleSchema, componentHostMessageSchema, componentStateName, componentInitializeSchema, componentPreparationMessageSchema,
-  componentPreparationReplySchema, componentReply, type ComponentBinding } from '@xunjie/contracts/components'
+  componentPreparationReplySchema, componentReply, manifestDependencies, type ComponentBinding, type ComponentImport } from '@xunjie/contracts/components'
 import { z } from 'zod'
 import titleFontUrl from '@xunjie/ui/assets/fonts/lxgw-wenkai-regular.woff2?url'
-import type { LearningActivity } from '@xunjie/contracts/learning-data'
-import { useActivitySession } from '../product/ActivitySession'
+import type { LearningActivity, WorkFile } from '@xunjie/contracts/learning-data'
+import { ActivitySessionContext } from '../product/ActivitySession'
 import { learningRequest, learningSubjectRequest } from '../product/learningTransport'
 import { teacherActivityPackageSchema } from '@xunjie/contracts/teacher-agent'
 import { componentPreparation, componentViewUrl, requiresPreparation, type PreparationSnapshot } from '../component-preparation/preparation'
 import { observeExecutionDevice } from '../tool-execution/device'
 import { componentError, createComponentBridge } from './bridge'
+import { ComponentInteractions } from './interactions'
+import type { ReliableWorkspace, WorkspaceState } from '../reliable-workspace'
 import './components.css'
 
 const hash = async (bytes: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>))].map(x => x.toString(16).padStart(2, '0')).join('')
@@ -33,11 +35,85 @@ const stageText: Record<string, string> = {
 }
 const describe = (reason: string) => reasonText[reason] ?? '准备未完成'
 
+function createLocalPreviewWorkspace(
+  key: string,
+  onStateChange?: (content: unknown) => void,
+): ReliableWorkspace {
+  let state: WorkspaceState = { files: [], ready: true, error: '', conflictReady: true, editorEpoch: 0 }
+  const listeners = new Set<() => void>()
+  const ops = new Map<string, { inputDigest: string; receipt: unknown }>()
+  const emit = () => { for (const fn of listeners) fn() }
+  const notifyState = (files: WorkFile[]) => {
+    const file = files.find(item => item.mediaType === 'application/vnd.xunjie.component-state+json')
+    if (!file || !onStateChange) return
+    try {
+      const parsed = JSON.parse(file.value) as { content?: unknown }
+      onStateChange(parsed.content)
+    } catch { /* ignore malformed preview state */ }
+  }
+  const shim = {
+    key,
+    snapshot: () => state,
+    subscribe: (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn) } },
+    isReadOnly: () => false,
+    accessDenied: () => false,
+    leave: async () => {},
+    trackInput: <T,>(promise: Promise<T>) => promise,
+    retainInput: async <T,>(_k: string, input: T, write: (v: T) => Promise<unknown>) => { await write(input) },
+    retainConflict: (files: WorkFile[]) => { state = { ...state, files: structuredClone(files) }; emit() },
+    change: (files: WorkFile[]) => {
+      state = { ...state, files: structuredClone(files), editorEpoch: state.editorEpoch + 1 }
+      notifyState(state.files)
+      emit()
+    },
+    applyOperation: async (
+      operation: { scope: string; operationId: string; inputDigest: string; contentId: string },
+      apply: () => void,
+    ) => {
+      const opKey = `${operation.scope}:${operation.operationId}`
+      const existing = ops.get(opKey)
+      if (existing) {
+        if (existing.inputDigest !== operation.inputDigest) throw new Error('conflict')
+        return existing.receipt
+      }
+      const prevContentId = state.files.find(item => item.mediaType === 'application/vnd.xunjie.component-state+json')?.contentId ?? null
+      apply()
+      const receipt = {
+        inputDigest: operation.inputDigest,
+        confirmation: 'local-protected' as const,
+        contentId: prevContentId,
+        requestedContentId: operation.contentId,
+        superseded: false,
+      }
+      ops.set(opKey, { inputDigest: operation.inputDigest, receipt })
+      return receipt
+    },
+  }
+  return shim as unknown as ReliableWorkspace
+}
+
 /** Imported code has an opaque origin, no credentials or direct resource URLs, and a fixed bounded capability. */
-export function ComponentView({ activity, binding, spaceKey, namespace, authorized }: {
+export function ComponentView({ activity, binding, spaceKey, namespace, authorized, localBundle, localMaterials, onLocalStateChange, onLocalReferenceSelect }: {
   activity: LearningActivity; binding: ComponentBinding; spaceKey: string; namespace: string; authorized: boolean
+  localBundle?: ComponentImport
+  localMaterials?: { title: string; text: string }[]
+  onLocalStateChange?: (content: unknown) => void
+  onLocalReferenceSelect?: (selection: unknown) => void
 }) {
-  const { workspace, execution, interactions } = useActivitySession()
+  const session = useContext(ActivitySessionContext)
+  if (!session && !localBundle) throw new Error('ActivitySessionContext is required')
+  const localStateChangeRef = useRef(onLocalStateChange)
+  localStateChangeRef.current = onLocalStateChange
+  const localReferenceRef = useRef(onLocalReferenceSelect)
+  localReferenceRef.current = onLocalReferenceSelect
+  const previewWorkspace = useMemo(
+    () => (session ? null : createLocalPreviewWorkspace(`designer-preview:${activity.activityId}:${binding.key}`, content => localStateChangeRef.current?.(content))),
+    [session, activity.activityId, binding.key],
+  )
+  const previewInteractions = useMemo(() => new ComponentInteractions(), [])
+  const workspace = session?.workspace ?? previewWorkspace!
+  const execution = session?.execution
+  const interactions = session?.interactions ?? previewInteractions
   const readOnly = workspace.isReadOnly()
   const frame = useRef<HTMLIFrameElement>(null)
   const work = useSyncExternalStore(workspace.subscribe, workspace.snapshot)
@@ -51,7 +127,8 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
   const selection = useRef(selectReference); selection.current = selectReference
 
   const loaded = useRef<() => void>(() => {})
-  const [document, setDocument] = useState('')
+  const [document, setDocument] = useState<{ src: string; key: number } | null>(null)
+  const documentRevision = useRef(0)
   const [error, setError] = useState('')
   const [ready, setReady] = useState(false)
   const [preparation, setPreparation] = useState<PreparationSnapshot | null>(null)
@@ -64,7 +141,7 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
   const requestScope = useRef('')
   const allowed = useRef(authorized)
   allowed.current = authorized
-  const prepared = requiresPreparation(binding) && !readOnly
+  const prepared = requiresPreparation(binding) && !readOnly && !localBundle
   // The plan the activity was opened with, not the current release: an opening activity keeps the
   // arrangement the teacher reviewed even after a newer release exists.
   const plan = activity.course?.executionPlan
@@ -86,6 +163,8 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
     let dependencyTimer: ReturnType<typeof setTimeout> | undefined
     let dependencyRequestId: string | undefined
     let dependencies: { dependencyId: string; scriptBase64: string }[] = []
+    let inlineHtml: string | undefined
+    let previewDelivered = false
     const unsubscribe = prepared ? componentPreparation.subscribe(componentPreparation.scopeKey(target),
       snapshot => { if (live) setPreparation(snapshot) }) : () => {}
     const initialize = () => {
@@ -103,7 +182,12 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
     const failDependency = () => setPreparation(snapshot => snapshot && { ...snapshot,
       reason: 'dependency-load-failed', status: 'repairable', capabilities: snapshot.capabilities.map(item => {
         const manifest = binding.definition.manifest
-        const needsDependency = manifest.formatVersion === 2 && manifest.environment.capabilityDependencies
+        const capDeps = manifest.formatVersion === 2
+          ? manifest.environment.capabilityDependencies
+          : manifest.formatVersion === 4
+            ? (manifest.environment?.capabilityDependencies ?? [])
+            : []
+        const needsDependency = capDeps
           .some(declaration => declaration.capability === item.capability && declaration.dependencyIds.length > 0)
         return needsDependency ? { ...item, availability: 'unavailable', verification: 'failed', reason: 'dependency-load-failed' } : item
       }) })
@@ -111,14 +195,23 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
     const retire = () => { for (const settle of locations.values()) settle(false); locations.clear(); bridge?.close(); port?.close(); clearTimeout(handshakeTimer); clearTimeout(dependencyTimer); dependencyRequestId = undefined }
     loaded.current = () => {
       if (!live || !frame.current?.contentWindow) return
+      if (inlineHtml !== undefined) {
+        if (previewDelivered) return
+        previewDelivered = true
+        frame.current.contentWindow.postMessage({ kind: 'xunjie-file-preview', html: inlineHtml }, '*')
+      }
       retire()
       const mount = createComponentBridge(workspace, activity.activityId, binding,
         () => live && allowed.current && !workspace.accessDenied(),
-        { controller: execution, canRun: () => live && allowed.current && !readOnly && !workspace.accessDenied() && authorized },
+        execution ? { controller: execution, canRun: () => live && allowed.current && !readOnly && !workspace.accessDenied() && authorized } : undefined,
         event => interactions.accept({ instanceId: mount.instanceId, connectionId: mount.connectionId, event }), {
           select: async ({ expectedContentId, ...requested }, assertCurrent) => {
             await workspace.leave(); assertCurrent()
             if (workspace.snapshot().files.find(file => file.name === componentStateName(binding.key))?.contentId !== expectedContentId) throw new Error('conflict')
+            if (localBundle) {
+              localReferenceRef.current?.(requested)
+              return { selected: true as const }
+            }
             return selection.current({ kind: 'semantic', formatVersion: 1, ...requested, start: 0, end: 1 }, () => frame.current?.getBoundingClientRect() ?? null)
           },
           locate: async (reference, assertCurrent) => {
@@ -161,10 +254,15 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
           clearTimeout(dependencyTimer); dependencyRequestId = undefined
           const observation = reply.data.observation
           const manifest = binding.definition.manifest
+          const selfTestSteps = manifest.formatVersion === 2
+            ? manifest.selfTest.steps
+            : manifest.formatVersion === 4 && manifest.selfTest && 'steps' in manifest.selfTest
+              ? manifest.selfTest.steps
+              : []
           if (reply.data.error || observation?.kind !== 'loaded'
             || !dependencies.every(dependency => observation.loaded.some(item => item.dependencyId === dependency.dependencyId))
-            || (manifest.formatVersion === 2 && !manifest.selfTest.steps.every(step => step.kind !== 'dependency-loads'
-              || step.dependencyIds.every(id => observation.loaded.some(item => item.dependencyId === id && item.globals.includes(step.expect.globalName)))))) failDependency()
+            || !selfTestSteps.every(step => step.kind !== 'dependency-loads'
+              || step.dependencyIds.every(id => observation.loaded.some(item => item.dependencyId === id && item.globals.includes(step.expect.globalName))))) failDependency()
           return
         }
         if (!z.uuid().safeParse(raw.messageId).success) return
@@ -182,12 +280,18 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
                   preparationProtocolVersion: 1, connectionId: mount.connectionId, instanceId: mount.instanceId,
                   messageId: dependencyRequestId, request: { method: 'preparation.load', payload: { dependencies } } })
                 const manifest = binding.definition.manifest
-                if (manifest.formatVersion === 2 && new TextEncoder().encode(JSON.stringify(message)).byteLength > manifest.budget.messageBytes)
+                const msgBudget = manifest.formatVersion === 2
+                  ? manifest.budget.messageBytes
+                  : manifest.formatVersion === 4 ? manifest.budget?.messageBytes : undefined
+                if (msgBudget && new TextEncoder().encode(JSON.stringify(message)).byteLength > msgBudget)
                   throw new Error('budget-exceeded')
                 channel.port1.postMessage(message)
+                const selfTestTimeout = manifest.formatVersion === 2
+                  ? manifest.budget.selfTestTimeoutMs
+                  : manifest.formatVersion === 4 ? (manifest.budget?.selfTestTimeoutMs ?? 10000) : 10000
                 dependencyTimer = setTimeout(() => {
                   if (live && bridge === mount) { dependencyRequestId = undefined; failDependency() }
-                }, manifest.formatVersion === 2 ? manifest.budget.selfTestTimeoutMs : 10000)
+                }, selfTestTimeout)
               } catch {
                 // Never degrade silently: a delivery that cannot be built is a failed capability, not a passing one.
                 dependencyRequestId = undefined; failDependency()
@@ -207,33 +311,48 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
     }
     const observer = new MutationObserver(() => { const message = initialize(); if (message) port?.postMessage(message) })
     observer.observe(window.document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
-    setDocument(''); setError(''); setReady(false)
+    setDocument(null); setError(''); setReady(false)
     void (async () => {
-      const fontResponse = await fetch(titleFontUrl)
-      if (!fontResponse.ok) throw new Error('resource-unavailable')
-      const fontBytes = new Uint8Array(await fontResponse.arrayBuffer())
-      let binary = ''; for (const value of fontBytes) binary += String.fromCharCode(value)
-      titleFont = { base64: btoa(binary), sha256: await hash(fontBytes) }
-      const preview = activity.lessonPreview
+      if (!localBundle) {
+        const fontResponse = await fetch(titleFontUrl)
+        if (!fontResponse.ok) throw new Error('resource-unavailable')
+        const fontBytes = new Uint8Array(await fontResponse.arrayBuffer())
+        let binary = ''; for (const value of fontBytes) binary += String.fromCharCode(value)
+        titleFont = { base64: btoa(binary), sha256: await hash(fontBytes) }
+      }
+      const preview = localBundle ? undefined : activity.lessonPreview
       const manifest = binding.definition.manifest
       const draftPackage = preview && teacherActivityPackageSchema.parse(await learningSubjectRequest(activity.identity, spaceKey, namespace,
         'teacher-task-design', { courseId: preview.courseId, command: { action: 'readActivityComponent', tool: {
           key: binding.key, ...binding.configuration, componentId: manifest.componentId, version: manifest.version, sha256: manifest.entry.sha256,
           sourceReleaseId: preview.sourceReleases[binding.key],
         } } }, 30000, undefined, true))
-      const bundle = draftPackage ? { definition: { manifest: draftPackage.manifest, digest: binding.definition.digest }, contentBase64: draftPackage.contentBase64 }
+      const bundle = localBundle
+        ? { definition: { manifest: localBundle.manifest, digest: binding.definition.digest }, contentBase64: localBundle.contentBase64 }
+        : draftPackage ? { definition: { manifest: draftPackage.manifest, digest: binding.definition.digest }, contentBase64: draftPackage.contentBase64 }
         : componentBundleSchema.parse(await learningRequest(activity, spaceKey, namespace, `releases/${activity.course!.releaseId}/components/${binding.key}`))
       const text = new TextEncoder().encode(JSON.stringify(bundle.definition.manifest))
-      if (bundle.definition.digest !== binding.definition.digest || await hash(text) !== binding.definition.digest) throw new Error('组件版本校验未通过。')
+      if (!localBundle && (bundle.definition.digest !== binding.definition.digest || await hash(text) !== binding.definition.digest)) throw new Error('组件版本校验未通过。')
       const bytes = Uint8Array.from(atob(bundle.contentBase64), value => value.charCodeAt(0))
       if (bytes.length !== binding.definition.manifest.entry.byteLength || await hash(bytes) !== binding.definition.manifest.entry.sha256) throw new Error('组件资源校验未通过。')
       const html = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-      for (const id of binding.materialIds) {
-        const material = await learningRequest(activity, spaceKey, namespace, `releases/${activity.course!.releaseId}/materials/${id}`) as { title: string; contentBase64: string; sha256: string }
-        const expected = activity.course!.materials.find(item => item.materialId === id)
-        const content = Uint8Array.from(atob(material.contentBase64), char => char.charCodeAt(0))
-        if (!expected || content.length !== expected.byteLength || await hash(content) !== expected.sha256) throw new Error('resource-unavailable')
-        materials.push({ title: expected.title, text: new TextDecoder('utf-8', { fatal: true }).decode(content) })
+      if (localMaterials) {
+        materials.push(...localMaterials)
+      } else if (activity.course) {
+        for (const id of binding.materialIds) {
+          const material = await learningRequest(activity, spaceKey, namespace, `releases/${activity.course.releaseId}/materials/${id}`) as { title: string; contentBase64: string; sha256: string }
+          const expected = activity.course.materials.find(item => item.materialId === id)
+          const content = Uint8Array.from(atob(material.contentBase64), char => char.charCodeAt(0))
+          if (!expected || content.length !== expected.byteLength || await hash(content) !== expected.sha256) throw new Error('resource-unavailable')
+          materials.push({ title: expected.title, text: new TextDecoder('utf-8', { fatal: true }).decode(content) })
+        }
+      }
+      if (localBundle && localBundle.dependencies?.length) {
+        const depsByResId = new Map(localBundle.dependencies.map(item => [item.resourceId, item.contentBase64]))
+        dependencies = manifestDependencies(manifest).flatMap(dep => {
+          const scriptBase64 = depsByResId.get(dep.resourceId)
+          return scriptBase64 ? [{ dependencyId: dep.dependencyId, scriptBase64 }] : []
+        })
       }
       if (prepared) {
         try {
@@ -252,14 +371,18 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
           return
         }
       }
-      if (live) setDocument(preview ? '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; frame-src \'none\'; base-uri \'none\'; form-action \'none\'">' + html.replace(/^\s*<!doctype html>/i, '') : componentViewUrl(target))
+      if (live) {
+        inlineHtml = preview || localBundle ? html : undefined
+        previewDelivered = false
+        setDocument({ src: preview || localBundle ? '/file-preview-frame.html' : componentViewUrl(target), key: ++documentRevision.current })
+      }
     })().catch(failure => {
       if (!live) return
       setError(failure instanceof Error && failure.message.startsWith('组件') ? failure.message
         : '组件暂时无法打开。已有作品仍保留，可在「作品」中读取或导出后重试。')
     })
     return () => { live = false; retire(); loaded.current = () => {}; observer.disconnect(); unsubscribe() }
-  }, [activity, binding, namespace, spaceKey, workspace, execution, interactions, authorized, prepared, attempt, readOnly, waitingForWork])
+  }, [activity, binding, namespace, spaceKey, workspace, execution, interactions, authorized, prepared, attempt, readOnly, waitingForWork, localBundle, localMaterials])
   const blocked = prepared && !!preparation && !preparation.environmentId
   const working = blocked && (preparation.status === 'preparing' || preparation.status === 'unprepared')
   const degraded = prepared && !!preparation?.environmentId
@@ -288,9 +411,9 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
         <button type="button" className="ws-btn ghost" onClick={retry}>按原准备身份继续</button>
       </p>}
       {!ready && !blocked && <p role="status" className="ws-pane-note">正在打开{binding.configuration.title}…</p>}
-      {document && <iframe ref={frame} onLoad={() => loaded.current()} title={binding.configuration.title} sandbox="allow-scripts" referrerPolicy="no-referrer"
+      {document && <iframe key={document.key} ref={frame} onLoad={() => loaded.current()} title={binding.configuration.title} sandbox="allow-scripts" referrerPolicy="no-referrer"
         allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
-        {...(activity.lessonPreview ? { srcDoc: document } : { src: document })} />}
+        src={document.src} />}
     </>}
   </section>
 }

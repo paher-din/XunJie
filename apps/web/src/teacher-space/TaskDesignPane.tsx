@@ -75,12 +75,13 @@ const localDate = (value?: string) => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
 
-export function TaskDesignPane({ course, subject, readOnly, openId, agentPreview, refreshRevision, onOpen, onPublished, onDiscuss, onSaved }: {
+export function TaskDesignPane({ course, subject, readOnly, openId, agentPreview, refreshRevision, onOpen, onPublished, onDiscuss, onSaved, onOpenComponentLibrary }: {
   course: TeacherCourse; subject: SessionSubject; readOnly?: boolean; openId: string | null
   agentPreview?: TeacherDesignLink | undefined
   refreshRevision?: number
   onSaved?: () => void
   onOpen: (id: string | null) => void; onPublished: (task: TeacherTask) => void; onDiscuss: (seed: TeacherAgentSeed) => void
+  onOpenComponentLibrary?: (context: { taskId?: string; draftId?: string; label?: string }) => void
 }) {
   const client = useMemo(() => new TaskDesignClient(subject, course.courseId), [subject, course.courseId])
   // 有缓存就先画缓存；没有缓存才让骨架承接这段等待。
@@ -229,6 +230,7 @@ export function TaskDesignPane({ course, subject, readOnly, openId, agentPreview
   const showDetailSkeleton = useDelayedFlag(!!openId && !design && !error)
   if (openId && design && !showDetailSkeleton) return <DraftDesigner key={openId} client={client} course={course} initial={design}
     readOnly={readOnly} agentPreview={agentPreview} onBack={backToList} onDiscuss={onDiscuss}
+    {...(onOpenComponentLibrary ? { onOpenComponentLibrary } : {})}
     onSaved={draft => {
       onSaved?.()
       storeDesign(subject, course.courseId, openId, { ...design, draft })
@@ -516,11 +518,12 @@ function UnsavedDesignDialog({ open, taskTitle, busy, error, onSave, onDiscard, 
   </Dialog.Root>
 }
 
-function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack, onSaved, onPublished, onDiscuss }: {
+function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack, onSaved, onPublished, onDiscuss, onOpenComponentLibrary }: {
   course: TeacherCourse; initial: OpenedDesign; client: TaskDesignClient; readOnly?: boolean; onBack: () => void
   onSaved: (draft: TaskDraft) => void; onPublished: (result: Publication, fields: TeacherDraftFields) => void
   onDiscuss: (seed: TeacherAgentSeed) => void
   agentPreview?: TeacherDesignLink | undefined
+  onOpenComponentLibrary?: ((context: { taskId?: string; draftId?: string; label?: string }) => void) | undefined
 }) {
   const openedFields = initial.draft?.fields ?? initial.release?.fields ?? emptyDraftFields()
   const initialFields: TeacherDraftFields = { ...openedFields, helpPolicy: { ...openedFields.helpPolicy, scope: 'course' } }
@@ -839,7 +842,18 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
           <ChecklistEditor items={fields.checklist} disabled={locked} onChange={checklist => updateDraft({ checklist })} />
         </section>
         <DraftActivities course={course} client={client} tools={fields.activityTools ?? []} disabled={locked} onBusy={setUploadBusy}
-          onChange={activityTools => updateDraft({ activityTools })} onPreview={() => {
+          onChange={activityTools => updateDraft({ activityTools })}
+          {...(onOpenComponentLibrary ? {
+            onOpenComponentLibrary: () => {
+              const taskId = draft?.taskId ?? release?.taskId
+              onOpenComponentLibrary({
+                ...(taskId ? { taskId } : {}),
+                ...(draft?.draftId ? { draftId: draft.draftId } : {}),
+                label: fields.title.trim() || '当前任务',
+              })
+            },
+          } : {})}
+          onPreview={() => {
             if (active.current || locked) return
             active.current = true; setBusy(true); setError('')
             void save().then(async fixed => {
@@ -1020,6 +1034,9 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
               <ul>{preview.fields.checklist?.map(item => <li key={item.itemId}>{item.text}</li>)}</ul>
               {!!preview.visibleMaterialTitles?.length && <p>公开材料：{preview.visibleMaterialTitles.join('、')}</p>}
               <ActivityOrder tools={preview.fields.activityTools} />
+              {!!preview.componentPreparation?.length && <ul>
+                {preview.componentPreparation.map((prep, index) => <li key={index}>{prep.detail}</li>)}
+              </ul>}
               <p>{preview.scope === 'selected' ? `指定学生 · ${preview.studentIds?.length ?? settings.studentIds?.length ?? 0} 人` : '本课程全部学生'}{preview.deadlineAt ? ` · 截止 ${new Date(preview.deadlineAt).toLocaleString('zh-CN')}` : ' · 不设截止时间'}</p>
               {preview.blocking.map((message, index) => <p role="alert" className="t-design-error" key={index}>{message}</p>)}
             </section>}

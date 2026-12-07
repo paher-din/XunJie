@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
+import { renderAuthoredComponent } from '@xunjie/ui/course-component'
 import { buildAuthoredComponentTool, buildConnectionComponentTool, buildCourseComponentTool, createAuthoredComponentTool, reviseAuthoredComponentTool } from '@xunjie/agents/teacher-assistant/component-tool'
 import { createComponentWorkflow } from '@xunjie/agents/teacher-assistant/component-workflow'
 import { exhibitDesign } from '../../../packages/agents/test/fixtures/connection-display.mjs'
@@ -435,4 +436,152 @@ test('a quantity experiment recovers from invalid input and honors host theme an
   await page.evaluate(() => window.unlockCourseComponent())
   await expect(entry).toBeEditable()
   await expect(area).toHaveText('16')
+})
+
+test('dual-layer authored shell bridges materials, configuration, workspace saves, selectReference, and onLocate', async ({ page }) => {
+  const html = renderAuthoredComponent({
+    title: '双向材料沙箱测试',
+    markup: '<div id="mat"></div><div id="cfg"></div><div id="cnt">0</div><button id="save-btn" type="button">保存</button><button id="ref-btn" type="button">引用</button>',
+    css: 'button{min-height:36px}',
+    script: [
+      'let state = { count: 0 };',
+      'function syncContext(ctx) {',
+      '  const mats = ctx?.materials?.length ? ctx.materials : window.courseWork.materials;',
+      '  const cfg = ctx?.configuration && Object.keys(ctx.configuration).length ? ctx.configuration : window.courseWork.configuration;',
+      '  document.getElementById("mat").textContent = mats.map(m => m.title + ":" + m.text).join("|");',
+      '  document.getElementById("cfg").textContent = String(cfg.title || "");',
+      '}',
+      'window.addEventListener("coursehostcontext", () => syncContext());',
+      'window.courseWork.onRestore((saved, ctx) => {',
+      '  state = saved && typeof saved.count === "number" ? saved : { count: 0 };',
+      '  document.getElementById("cnt").textContent = String(state.count);',
+      '  syncContext(ctx);',
+      '});',
+      'window.courseWork.onLocate(payload => {',
+      '  const id = String(payload?.target?.id || "");',
+      '  document.body.setAttribute("data-located", id);',
+      '  return id === "card-1";',
+      '});',
+      'document.getElementById("save-btn").onclick = () => {',
+      '  state = { count: state.count + 1 };',
+      '  document.getElementById("cnt").textContent = String(state.count);',
+      '  window.courseWork.save(state);',
+      '};',
+      'document.getElementById("ref-btn").onclick = () => {',
+      '  void window.courseWork.selectReference({ typeId: "component-state-objects", version: 1, target: { id: "card-1" } });',
+      '};',
+    ].join('\n'),
+    work: {
+      shape: { type: 'object', properties: { count: { type: 'number' } } },
+      initial: { count: 0 },
+    },
+  })
+
+  const origin = 'http://127.0.0.1:18408'
+  await page.route(origin + '/**', route => route.fulfill({
+    contentType: 'text/html; charset=utf-8',
+    body: route.request().url().endsWith('/authored')
+      ? html
+      : '<!doctype html><meta name="viewport" content="width=device-width"><body style="margin:0"><iframe sandbox="allow-scripts" src="/authored" style="width:100%;height:96vh;border:0"></iframe></body>',
+  }))
+  await page.goto(origin + '/')
+
+  await expect(page.frameLocator('iframe').locator('[data-course-surface]')).toBeAttached()
+  const surface = page.frameLocator('iframe').frameLocator('[data-course-surface]')
+  await expect(surface.locator('#save-btn')).toBeVisible()
+
+  await page.locator('iframe').evaluate(iframe => new Promise(resolve => {
+    const channel = new MessageChannel()
+    const instanceId = crypto.randomUUID()
+    const connectionId = crypto.randomUUID()
+    const locateWaiters = new Map()
+    window.__bridgeEvents = []
+    window.__locateTarget = targetId => new Promise(done => {
+      const messageId = crypto.randomUUID()
+      locateWaiters.set(messageId, done)
+      channel.port1.postMessage({
+        method: 'reference.locate',
+        hostApiVersion: 1,
+        instanceId,
+        connectionId,
+        messageId,
+        payload: { target: { id: targetId } },
+      })
+    })
+    channel.port1.onmessage = ({ data }) => {
+      window.__bridgeEvents.push({ method: data.method, payload: data.payload, replyTo: data.replyTo ?? null })
+      if (data.replyTo && locateWaiters.has(data.replyTo)) {
+        locateWaiters.get(data.replyTo)(data.payload)
+        locateWaiters.delete(data.replyTo)
+        return
+      }
+      if (data.method === 'component.ready') {
+        resolve(data.method)
+      } else if (data.method === 'workspace.read') {
+        channel.port1.postMessage({
+          method: 'workspace.read',
+          hostApiVersion: 1,
+          instanceId,
+          connectionId,
+          messageId: crypto.randomUUID(),
+          replyTo: data.messageId,
+          payload: { contentId: 'c1', content: { count: 1 } },
+        })
+      } else if (data.method === 'workspace.change') {
+        channel.port1.postMessage({
+          method: 'workspace.change',
+          hostApiVersion: 1,
+          instanceId,
+          connectionId,
+          messageId: crypto.randomUUID(),
+          replyTo: data.messageId,
+          payload: { contentId: 'c2', superseded: false },
+        })
+      } else if (data.method === 'reference.select') {
+        channel.port1.postMessage({
+          method: 'reference.select',
+          hostApiVersion: 1,
+          instanceId,
+          connectionId,
+          messageId: crypto.randomUUID(),
+          replyTo: data.messageId,
+          payload: { selected: true },
+        })
+      }
+    }
+    iframe.contentWindow.postMessage({
+      method: 'host.initialize',
+      hostApiVersion: 1,
+      instanceId,
+      connectionId,
+      messageId: crypto.randomUUID(),
+      payload: {
+        readOnly: false,
+        theme: {},
+        materials: [{ title: '史料摘录', text: '一手记录' }],
+        binding: {
+          key: 'k1',
+          configuration: { title: '实验配置' },
+          definition: { manifest: { requiredCapabilities: ['workspace.read', 'workspace.change'] } },
+        },
+      },
+    }, '*', [channel.port2])
+  }))
+
+  await expect(surface.locator('#cnt')).toHaveText('1')
+  await expect(surface.locator('#mat')).toHaveText('史料摘录:一手记录')
+  await expect(surface.locator('#cfg')).toHaveText('实验配置')
+
+  await surface.locator('#save-btn').click()
+  await expect(surface.locator('#cnt')).toHaveText('2')
+  await expect.poll(async () => page.evaluate(() => window.__bridgeEvents.find(e => e.method === 'workspace.change')?.payload))
+    .toMatchObject({ expectedContentId: 'c1', content: { count: 2 } })
+
+  await surface.locator('#ref-btn').click()
+  await expect.poll(async () => page.evaluate(() => window.__bridgeEvents.find(e => e.method === 'reference.select')?.payload))
+    .toMatchObject({ typeId: 'component-state-objects', target: { id: 'card-1' }, expectedContentId: 'c2' })
+
+  const locateResult = await page.evaluate(() => window.__locateTarget('card-1'))
+  expect(locateResult).toEqual({ located: true })
+  await expect(surface.locator('body')).toHaveAttribute('data-located', 'card-1')
 })

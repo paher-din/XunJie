@@ -10,7 +10,7 @@ import { CenterToolArea, type ToolKey, type ToolSpec, type CenterToolAreaHandle 
 import { LessonActivities } from '@xunjie/ui/workspace'
 import { questionReferenceInputSchema, questionReferenceSchema, questionReferenceRangeSchema, questionReferenceSourceId, questionReferenceSourceSchema } from '@xunjie/contracts/question-drafts'
 import { executionQuerySchema } from '@xunjie/contracts/execution'
-import { componentStateName, type ComponentBinding } from '@xunjie/contracts/components'
+import { componentStateName, manifestSession, runtimeAdapter, type ComponentBinding } from '@xunjie/contracts/components'
 import type { TeachingToolLocator, TeachingToolRecordView } from './TeachingToolRecords'
 import type { CitationRecord } from '@xunjie/ui/chat'
 import { WorkspaceMaterialSearch } from './WorkspaceMaterialSearch'
@@ -445,7 +445,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
       await workspace.leave()
       let selector = requestId ? `[data-execution-request-id="${CSS.escape(requestId)}"]`
         : `[data-component-key="${CSS.escape(binding.key)}"]`
-      if (requestId && binding.definition.manifest.formatVersion === 1 && binding.definition.manifest.session) {
+      if (requestId && manifestSession(binding.definition.manifest)) {
         const current = await sessions.refresh(requestId)
         if (!current) return { ok: false, reason: '原会话当前无法读取，固定结果仍保留。' }
         const fixedQuery = executionQuerySchema.safeParse(record.result?.query)
@@ -455,7 +455,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
         if (seq && seq > 0) selector += ` [data-observation-seq="${seq}"]`
         await sessions.select(requestId)
       }
-      if (requestId && binding.definition.manifest.formatVersion === 3) {
+      if (requestId && runtimeAdapter(binding.definition.manifest)) {
         setComponentLocation({ key: binding.key, requestId, token: crypto.randomUUID(),
           ...(reference.success ? { range: reference.data.range } : {}) })
         if (reference.success && reference.data.range.kind === 'semantic' && reference.data.range.typeId === 'alu-counterexample'
@@ -768,7 +768,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
           if (value === PDF_TOOL) showResource()
           else setTool(value)
         }).catch(() => toast.error('当前输入尚未保护，请保留页面后继续。')) }} onToast={message => toast(message)} tabsSlot={tabsSlot}
-        designBody={<>{(activity.course?.components ?? []).filter(binding => binding.definition.manifest.formatVersion === 3).map(binding => courseTool(binding, true))}
+        designBody={<>{(activity.course?.components ?? []).filter(binding => !!runtimeAdapter(binding.definition.manifest)).map(binding => courseTool(binding, true))}
           <ActivityWorkspace activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized} location={workLocation} /></>} />}
       <ProductSidePanel side="right" mode={discussionMode} pinned={discussionPinned} open={discussionOpen}
         id="activity-discussion" label="问题与引用" className="product-discussion" composerHost resizable

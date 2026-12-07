@@ -27,6 +27,7 @@ export interface ReleasePreview extends ReleaseSettings {
   draftId: string; revision: number
   previewId: string; requestId: string; candidateReleaseId: string; blocking: string[]
   fields: TeacherDraftFields; visibleMaterialTitles?: string[]
+  componentPreparation?: { state: string; detail: string }[]
 }
 export interface Publication { taskId: string; releaseId: string; publishedAt: string }
 export interface DraftPublicationState { preview: ReleasePreview; result: Publication | null }

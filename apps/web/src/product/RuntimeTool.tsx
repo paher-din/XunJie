@@ -1,4 +1,4 @@
-import type { ComponentBinding } from '@xunjie/contracts/components'
+import { runtimeAdapter, type ComponentBinding } from '@xunjie/contracts/components'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import type { QuestionReferenceRange } from '@xunjie/contracts/question-drafts'
 import { AluExperimentTool } from '../course-tools/alu/AluExperimentTool'
@@ -20,7 +20,7 @@ export function RuntimeTool({ activity, binding, spaceKey, namespace, authorized
   compact?: boolean
   location?: ComponentResultLocation
 }) {
-  if (binding.definition.manifest.formatVersion !== 3) return null
+  if (!runtimeAdapter(binding.definition.manifest)) return null
   if (binding.definition.manifest.stateVersion === 1)
     return <LegacyAluExperimentTool {...{ activity, binding, spaceKey, namespace, authorized, compact }} />
   if (![2, 3].includes(binding.definition.manifest.stateVersion))

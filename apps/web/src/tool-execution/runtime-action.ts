@@ -1,5 +1,5 @@
 import { executionActionV3Schema, isCourseExecutionPlanV2 } from '@xunjie/contracts/execution'
-import { acceptsState, type ComponentBinding } from '@xunjie/contracts/components'
+import { acceptsState, runtimeAdapter, type ComponentBinding } from '@xunjie/contracts/components'
 import type { LearningActivity, WorkFile } from '@xunjie/contracts/learning-data'
 import type { ReliableWorkspace } from '../reliable-workspace'
 import { actionScopeFromWorkspaceKey } from '../reliable-workspace/actions'
@@ -29,9 +29,10 @@ export async function runtimeAction(workspace:ReliableWorkspace, activity:Learni
   receiverId:string, options:RuntimeActionOptions = {}) {
   const manifest=structuredClone(binding.definition.manifest), files=structuredClone(workspace.snapshot().files)
   const requestId=options.requestId??crypto.randomUUID()
-  if(manifest.formatVersion!==3 || !activity.course?.executionPlan) throw new Error('capability-unavailable')
-  const operationId=options.operationId??manifest.runtime.operations[0]?.operationId
-  const operation=manifest.runtime.operations.find(item=>item.operationId===operationId)
+  const runtime = runtimeAdapter(manifest)
+  if (!runtime || !activity.course?.executionPlan) throw new Error('capability-unavailable')
+  const operationId=options.operationId??runtime.operations[0]?.operationId
+  const operation=runtime.operations.find(item=>item.operationId===operationId)
   if(!operation) throw new Error('capability-unavailable')
   if (operationId !== 'run-single' && (!options.enabledBy || !options.basisWorks)) throw new Error('缺少成功运行的启用依据。')
   const instanceId=`${activity.activityId}:${binding.key}`, state=readComponentState(workspace,binding,instanceId)
@@ -60,12 +61,12 @@ export async function runtimeAction(workspace:ReliableWorkspace, activity:Learni
               activationRevision:stateContent.activationRevision})}:{})}})}
   } else if(options.caseDraft) throw new Error('unsupported-case-version')
   const works=[...citedCode,...(includeState&&stateFile?[stateFile]:[])]
-  if(works.some(file=>file.name===manifest.runtime.resources.find(resource=>resource.resourceId===operation.observation.scaffoldResourceId)?.path))
+  if(works.some(file=>file.name===runtime.resources.find(resource=>resource.resourceId===operation.observation.scaffoldResourceId)?.path))
     throw new Error('invalid-input')
   const scope=actionScopeFromWorkspaceKey(workspace.key)
   const plan = structuredClone(activity.course.executionPlan)
-  const limits = teacherExecutionLimits({ ...operation.budgets, concurrentJobs: manifest.budget.concurrentJobs,
-    queuedJobs: manifest.budget.queuedJobs }, binding, operation.operationId, plan)
+  const limits = teacherExecutionLimits({ ...operation.budgets, concurrentJobs: (manifest.formatVersion === 3 ? manifest.budget.concurrentJobs : manifest.formatVersion === 4 ? manifest.budget?.concurrentJobs : undefined) ?? 1,
+    queuedJobs: (manifest.formatVersion === 3 ? manifest.budget.queuedJobs : manifest.formatVersion === 4 ? manifest.budget?.queuedJobs : undefined) ?? 1 }, binding, operation.operationId, plan)
   if (isCourseExecutionPlanV2(plan)) {
     const decision = operationPlacement(binding, operation.operationId, 'job',
       { plan, device: observeExecutionDevice(), remoteAvailable: false })
@@ -77,8 +78,8 @@ export async function runtimeAction(workspace:ReliableWorkspace, activity:Learni
       instance:{instanceId,key:binding.key,componentId:manifest.componentId,componentVersion:manifest.version,
         definitionDigest:binding.definition.digest,hostApiVersion:1,stateVersion:manifest.stateVersion},
       operation:{operationId:operation.operationId,effect:'execute'},parameters,
-      basis:{works,...(options.enabledBy?{enabledBy:structuredClone(options.enabledBy)}:{}),runtime:manifest.runtime && {
-        adapterId:manifest.runtime.adapterId,adapterVersion:manifest.runtime.adapterVersion,bundleIdentity:manifest.runtime.bundleIdentity,resources:manifest.runtime.resources},
+      basis:{works,...(options.enabledBy?{enabledBy:structuredClone(options.enabledBy)}:{}),runtime:runtime && {
+        adapterId:runtime.adapterId,adapterVersion:runtime.adapterVersion,bundleIdentity:runtime.bundleIdentity,resources:runtime.resources},
         compile:operation.compile,observation:operation.observation,course:{releaseId:activity.course.releaseId,
           behaviorRuleDigest:await digestOf(activity.course.requirements),planDigest:plan.planDigest},
         expected:{stateContentId:includeState&&stateFile?stateFile.contentId:null}},

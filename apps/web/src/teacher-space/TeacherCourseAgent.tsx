@@ -12,12 +12,13 @@ type Directory = { client: AgentSessionsClient; session?: AgentSession; pending:
 const ready = (item: AgentSession) => item.state === 'ready' && !item.deleted && !item.archived
 const newest = (items: AgentSession[]) => items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.sessionId.localeCompare(a.sessionId))[0]
 
-export function TeacherCourseAgent({ subject, courseId, selection, readOnly, onSettings, seed, onSeedApplied, scrollMemory, onOpenDesign, onDesignSaved }: {
+export function TeacherCourseAgent({ subject, courseId, selection, readOnly, onSettings, seed = null, onSeedApplied, scrollMemory, onOpenDesign, onDesignSaved, onOpenComponentDesigner }: {
   subject: SessionSubject; courseId: string; selection: ModelSelectionController; readOnly: boolean
-  onSettings(): void; seed: TeacherAgentSeed | null
-  onSeedApplied(): void
+  onSettings(): void; seed?: TeacherAgentSeed | null
+  onSeedApplied?(): void
   onOpenDesign?(link: TeacherDesignLink): void
   onDesignSaved?(link: TeacherDesignLink, toolCallId: string): void
+  onOpenComponentDesigner?(componentId: string): void
   scrollMemory?: MutableRefObject<ConversationScrollPosition | null>
 }) {
   const scope = JSON.stringify([subject.namespace, subject.spaceKey, subject.identity.kind, subject.identity.environmentId,
@@ -76,6 +77,6 @@ export function TeacherCourseAgent({ subject, courseId, selection, readOnly, onS
   }, [client, courseId, attempt])
   return <ProductAgent key={client.scope} {...subject} sessionId={directory.session?.sessionId} session={directory.session}
     selection={selection} readOnly={readOnly} onSession={onSession} onSettings={onSettings}
-    teacher={{ courseId, seed, onSeedApplied, onOpenDesign, onDesignSaved }} directoryPending={directory.pending} directoryError={directory.error}
+    teacher={{ courseId, seed: seed ?? null, onSeedApplied: onSeedApplied ?? (() => {}), onOpenDesign, onDesignSaved, onOpenComponentDesigner }} directoryPending={directory.pending} directoryError={directory.error}
     onRetryDirectory={retry} onNewConversation={startNew} scrollMemory={scrollMemory} />
 }

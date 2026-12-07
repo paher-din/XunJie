@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@xunjie/ui/foundation'
-import { teacherActivityPackageSchema, type TeacherActivityTool } from '@xunjie/contracts/teacher-agent'
+import { teacherComponentPackageSchema, type TeacherActivityTool } from '@xunjie/contracts/teacher-agent'
 import type { ComponentImport } from '@xunjie/contracts/components'
+import type { TeacherComponentItem } from '@xunjie/contracts/teacher-component-library'
 import type { SessionSubject } from '../product/agent-sessions'
 import { designError, emptyDraftFields, TaskDesignClient, type ReleaseDesignResult, type TaskDraft } from './task-design'
 import { readTaskList } from './task-design-cache'
 import { latestReleaseOf, type TeacherCourse } from './data'
+import { TeacherComponentLibraryClient, libraryError } from './teacher-component-library'
 import './draft-activities.css'
 
 export function ActivityOrder({ tools }: { tools?: TeacherActivityTool[] }) {
@@ -99,18 +101,76 @@ function TaskActivityPicker({ course, client, disabled, choose }: {
   </div>
 }
 
-export function DraftActivities({ course, client, tools, disabled, onChange, onPreview, onBusy }: {
+function LibraryActivityPicker({ subject, disabled, defaultPlacement, choose }: {
+  subject: SessionSubject; disabled: boolean; defaultPlacement: TeacherActivityTool['placement']; choose(tool: TeacherActivityTool): void
+}) {
+  const libClient = useMemo(() => new TeacherComponentLibraryClient(subject), [subject])
+  const [items, setItems] = useState<TeacherComponentItem[] | null>(null)
+  const [selectedId, setSelectedId] = useState('')
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let live = true
+    void libClient.list({ status: 'active' }).then(res => {
+      if (!live) return
+      const active = res.items.filter(item => item.latestVersion !== null && item.versions.length > 0)
+      setItems(active)
+      setSelectedId(active[0]?.componentId ?? '')
+    }).catch(reason => {
+      if (live) setError(libraryError(reason))
+    })
+    return () => { live = false }
+  }, [libClient])
+
+  const selected = items?.find(item => item.componentId === selectedId)
+  const latest = selected?.versions.find(v => v.version === selected.latestVersion) ?? selected?.versions[0]
+
+  return <div className="t-activity-picker">
+    {items === null && !error && <span role="status">正在读取教师组件库…</span>}
+    {items?.length === 0 && <span role="status">组件库尚无已发布的可用版本，可先前往「组件库」创建并发布。</span>}
+    {!!items?.length && <>
+      <label>组件库可用版本 <select aria-label="组件库可用版本" disabled={disabled} value={selectedId} onChange={e => setSelectedId(e.target.value)}>
+        {items.map(item => <option key={item.componentId} value={item.componentId}>
+          {item.title}（{item.capabilityLevel} · v{item.latestVersion}）
+        </option>)}
+      </select></label>
+      <Button
+        variant="primary"
+        disabled={disabled || !selected || !latest}
+        onClick={() => {
+          if (!selected || !latest) return
+          choose({
+            key: 'tool-' + crypto.randomUUID(),
+            title: selected.title,
+            placement: defaultPlacement,
+            componentId: selected.componentId,
+            version: latest.version,
+            sha256: latest.entrySha256,
+            sourceKind: 'library',
+            formatVersion: latest.formatVersion,
+            materialIds: [],
+          })
+        }}
+      >
+        装配所选组件
+      </Button>
+    </>}
+    {error && <span role="alert">{error}</span>}
+  </div>
+}
+
+export function DraftActivities({ course, client, tools, disabled, onChange, onPreview, onBusy, onOpenComponentLibrary }: {
   course: TeacherCourse; client: TaskDesignClient; tools: TeacherActivityTool[]; disabled: boolean; onChange(value: TeacherActivityTool[]): void
-  onPreview(): void; onBusy(value: boolean): void
+  onPreview(): void; onBusy(value: boolean): void; onOpenComponentLibrary?(): void
 }) {
   const file = useRef<HTMLInputElement>(null)
   const [error, setError] = useState('')
-  const [picking, setPicking] = useState(false)
+  const [picking, setPicking] = useState<'none' | 'task' | 'library'>('none')
   async function copy(tool: TeacherActivityTool) {
     setError(''); onBusy(true)
     try {
       const bundle = await client.request<ComponentImport>({ action: 'readActivityComponent', tool })
-      update([...tools, { ...await storeTool(client, bundle), title: tool.title }]); setPicking(false)
+      update([...tools, { ...await storeTool(client, bundle), title: tool.title }]); setPicking('none')
     } catch (reason) { setError(designError(reason)) } finally { onBusy(false) }
   }
   function update(items: TeacherActivityTool[]) {
@@ -124,9 +184,9 @@ export function DraftActivities({ course, client, tools, disabled, onChange, onP
   async function add(input: File) {
     setError(''); onBusy(true)
     try {
-      if (input.size > 2000000) { setError('组件包过大。'); return }
-      const bundle = teacherActivityPackageSchema.safeParse(JSON.parse(await input.text()))
-      if (!bundle.success) { setError('请选择由课程组件设计导出的网页组件包。'); return }
+      if (input.size > 16000000) { setError('组件包过大。'); return }
+      const bundle = teacherComponentPackageSchema.safeParse(JSON.parse(await input.text()))
+      if (!bundle.success) { setError('请选择有效的课程组件包 JSON（支持 v1–v4）。'); return }
       update([...tools, await storeTool(client, bundle.data)])
     } catch (reason) { setError(reason instanceof SyntaxError ? '文件不是有效的 JSON 组件包。' : designError(reason)) }
     finally { onBusy(false) }
@@ -145,10 +205,13 @@ export function DraftActivities({ course, client, tools, disabled, onChange, onP
       </div></li>)}</ol>}
     <div className="t-activity-controls"><input type="file" hidden accept=".json,application/json" ref={file}
       onChange={event => { const chosen = event.target.files?.[0]; event.target.value = ''; if (chosen) void add(chosen) }} />
-      <Button variant="outline" disabled={disabled || tools.length >= 8} aria-expanded={picking} onClick={() => setPicking(value => !value)}>从已有任务选择</Button>
+      <Button variant="outline" disabled={disabled || tools.length >= 8} aria-expanded={picking === 'library'} onClick={() => setPicking(value => value === 'library' ? 'none' : 'library')}>从组件库装配</Button>
+      <Button variant="outline" disabled={disabled || tools.length >= 8} aria-expanded={picking === 'task'} onClick={() => setPicking(value => value === 'task' ? 'none' : 'task')}>从已有任务选择</Button>
       <Button variant="outline" disabled={disabled || tools.length >= 8} onClick={() => file.current?.click()}>导入组件包</Button>
+      {onOpenComponentLibrary && <Button variant="outline" disabled={disabled} onClick={onOpenComponentLibrary}>去组件库新建 / 微调</Button>}
       {tools.length > 0 && <Button variant="outline" disabled={disabled} onClick={onPreview}>学生视角试玩</Button>}</div>
-    {picking && <TaskActivityPicker course={course} client={client} disabled={disabled || tools.length >= 8} choose={tool => void copy(tool)} />}
+    {picking === 'library' && <LibraryActivityPicker subject={client.subject} disabled={disabled || tools.length >= 8} defaultPlacement={tools.length === 0 ? 'step' : 'companion'} choose={tool => { update([...tools, tool]); setPicking('none') }} />}
+    {picking === 'task' && <TaskActivityPicker course={course} client={client} disabled={disabled || tools.length >= 8} choose={tool => void copy(tool)} />}
     {error && <p role="alert">{error}</p>}
   </section>
 }

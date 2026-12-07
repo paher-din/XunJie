@@ -2,16 +2,17 @@ import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import type { ComponentBinding } from '@xunjie/contracts/components'
 import { useEffect, useRef } from 'react'
 import { questionReferenceSourceId, semanticReferenceCopy, normalizeSemanticRange, semanticAdapters, questionReferenceRangeSchema, type QuestionReferenceSource, type QuestionReferenceRange, type QuestionWorkBasis } from '@xunjie/contracts/question-drafts'
-import { useWorkspaceReferences } from './WorkspaceReferences'
+import { useOptionalWorkspaceReferences } from './WorkspaceReferences'
 import type { LocateResult, ReferenceSnapshot, SelectionRect } from './model'
 export type ComponentSource = Extract<QuestionReferenceSource, { kind: 'component' }>
 export function useSemanticSource(options: { source: ComponentSource | null; title: string; content: unknown; basis?: QuestionWorkBasis;
   locate(reference: ReferenceSnapshot): LocateResult | Promise<LocateResult> }) {
-  const references = useWorkspaceReferences(), latest = useRef(options); latest.current = options
+  const references = useOptionalWorkspaceReferences(), latest = useRef(options); latest.current = options
+  const register = references?.register
   const sourceId = options.source && questionReferenceSourceId(options.source)
   useEffect(() => {
-    if (!sourceId) return
-    return references.register({ sourceId, locate: reference => {
+    if (!sourceId || !register) return
+    return register({ sourceId, locate: reference => {
       const current = latest.current
       if (!current.source || reference.source?.kind !== 'component' || reference.source.contentId !== current.source.contentId)
         return { ok: false, reason: '来源已变化，选中时的副本仍保留。' }
@@ -23,10 +24,10 @@ export function useSemanticSource(options: { source: ComponentSource | null; tit
       } catch { return { ok: false, reason: '该引用类型暂不可操作，选中时的副本仍保留。' } }
       return current.locate(reference)
     } })
-  }, [sourceId, references.register])
+  }, [sourceId, register])
   return (range: Extract<QuestionReferenceRange, { kind: 'semantic' }>, anchor: () => SelectionRect | null, gesture: object = {}) => {
     const current = latest.current
-    if (!current.source || !sourceId) throw new Error('resource-unavailable')
+    if (!references || !current.source || !sourceId) throw new Error('resource-unavailable')
     const copy = semanticReferenceCopy(range, current.content)
     const fixedRange = { ...range, end: copy.length }
     references.select({ snapshot: { workspaceKey: references.workspaceKey, sourceId, sourceName: current.title,

@@ -104,7 +104,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   onWorkspace?(activityId: string, source?: Record<string, unknown>): void; onWorkspaceCreated?(): void
   onSettings(): void; selection: ModelSelectionController; readOnly: boolean; viewActive?: boolean
   teacher?: { courseId: string; seed: TeacherAgentSeed | null; onSeedApplied(): void; onOpenDesign?(link: TeacherDesignLink): void
-    onDesignSaved?(link: TeacherDesignLink, toolCallId: string): void }
+    onDesignSaved?(link: TeacherDesignLink, toolCallId: string): void; onOpenComponentDesigner?(componentId: string): void }
   directoryPending?: boolean; directoryError?: string; onRetryDirectory?(): void; onNewConversation?(): void
   /** 教师课程页签之间保留阅读位置；换课程时由父级换一个新的 ref。 */
   scrollMemory?: MutableRefObject<ConversationScrollPosition | null>
@@ -748,6 +748,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
               return <CourseComponentResult key={key} toolCallId={tool.toolCallId} result={result} onExpand={pauseFollowing}
                 task={writable && teacher.onOpenDesign ? { subject: client.subject, courseId: teacher.courseId,
                   onAdded: draft => teacher.onOpenDesign?.({ courseId: teacher.courseId, draftId: draft.draftId, revision: draft.revision }) } : undefined}
+                library={writable ? { subject: client.subject, onOpenDesigner: teacher.onOpenComponentDesigner } : undefined}
                 onRevise={componentPlugin && writable && !closingQuestion ? title => {
                   void composer.change({ ...composer.latest(), teacherTarget: { kind: 'component', toolCallId: tool.toolCallId, title } }).catch(() => {})
                   inputRef.current?.focus({ preventScroll: true })

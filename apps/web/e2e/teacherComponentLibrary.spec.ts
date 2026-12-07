@@ -1,0 +1,299 @@
+import { resolvePostgresBin, resolvePostgresVersion } from './postgres'
+import { test, expect } from '@playwright/test'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { openProductRuntime, createProductRuntimeHost, createProductLearningApplication, resolveCredential } from '@xunjie/product-runtime'
+import { renderAuthoredComponent } from '@xunjie/ui/course-component'
+import { controlledActionReceiver } from '../../server/tests/support/action-receiver.mjs'
+import { useEmbeddedSchoolFixture, useReturningStudent } from './support/product-ui'
+
+const postgresBin = resolvePostgresBin()
+if (!postgresBin) {
+  const message = '没有找到原生 PostgreSQL，教师组件库 E2E 无法在真实运行时上执行。设置 XUNJIE_PRODUCT_POSTGRES_BIN 或安装桌面端环境。'
+  if (process.env.XUNJIE_E2E_REQUIRE === '1') throw new Error(message)
+  console.warn(`[teacherComponentLibrary] ${message} 本次跳过，不算通过。`)
+}
+test.skip(!postgresBin, 'Requires the native PostgreSQL distribution')
+test.use({ trace: 'off' })
+test.beforeEach(async ({ page }) => useReturningStudent(page))
+
+const receiver = controlledActionReceiver('teacher-component-library-e2e')
+let root = '', endpoint = ''
+let runtime: ReturnType<typeof openProductRuntime>
+let host: Awaited<ReturnType<typeof createProductRuntimeHost>>
+
+test.beforeAll(async () => {
+  test.setTimeout(180_000)
+  root = await mkdtemp(join(tmpdir(), 'xj-tcl-e2e-'))
+  runtime = openProductRuntime({
+    root,
+    resources: {
+      nodePath: process.execPath,
+      nodeVersion: '24.21.0',
+      postgresBin,
+      postgresVersion: postgresBin ? resolvePostgresVersion(postgresBin) : '',
+      webRoot: process.env.XUNJIE_PRODUCT_WEB_ROOT ?? fileURLToPath(new URL('../dist-runtime', import.meta.url)),
+      windowsPrerequisitePath: fileURLToPath(new URL('../../../scripts/windows-prereq-prepare.ps1', import.meta.url)),
+    },
+  })
+  await runtime.install({ profile: 'local' })
+  host = await createProductRuntimeHost({
+    root,
+    createApplication: context => createProductLearningApplication(context, { receivers: [receiver] }),
+  })
+  endpoint = host.endpoint
+})
+
+test.afterAll(async () => {
+  await host?.stop()
+  await runtime?.stop()
+  if (root) await rm(root, { recursive: true, force: true })
+})
+
+function buildImportableV4Bundle(title = '导入实验计数器 v4') {
+  const html = renderAuthoredComponent({
+    title,
+    markup: '<main><h1 id="title">' + title + '</h1><p id="count">0</p><button id="inc" type="button">增加一次</button></main>',
+    css: 'button{min-height:36px}',
+    script: [
+      'let state = { count: 0 };',
+      'const out = document.getElementById("count");',
+      'window.courseWork.onRestore(saved => {',
+      '  state = saved && typeof saved.count === "number" ? saved : { count: 0 };',
+      '  if (out) out.textContent = String(state.count);',
+      '});',
+      'document.getElementById("inc")?.addEventListener("click", () => {',
+      '  state = { count: state.count + 1 };',
+      '  if (out) out.textContent = String(state.count);',
+      '  window.courseWork.save(state);',
+      '});',
+    ].join('\n'),
+    work: {
+      shape: {
+        type: 'object',
+        properties: {
+          count: { type: 'number' },
+          items: {
+            type: 'array',
+            maxItems: 20,
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', maxLength: 64 },
+                title: { type: 'string', maxLength: 120 },
+              },
+            },
+          },
+        },
+      },
+      initial: { count: 0, items: [] },
+    },
+  })
+  const bytes = Buffer.from(html, 'utf8')
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  return {
+    requestId: randomUUID(),
+    manifest: {
+      formatVersion: 4,
+      componentId: randomUUID(),
+      version: 1,
+      hostApiVersion: 1,
+      preparationProtocolVersion: 2,
+      title,
+      entry: {
+        resourceId: randomUUID(),
+        sha256,
+        byteLength: bytes.byteLength,
+        mediaType: 'text/html',
+      },
+      stateVersion: 1,
+      stateShape: {
+        type: 'object',
+        properties: {
+          count: { type: 'number' },
+          items: {
+            type: 'array',
+            maxItems: 20,
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', maxLength: 64 },
+                title: { type: 'string', maxLength: 120 },
+              },
+            },
+          },
+        },
+      },
+      initialState: { count: 0, items: [] },
+      requiredCapabilities: ['workspace.read', 'workspace.change'],
+      meta: {
+        summary: '用于 E2E 验证 v4 导入与跨课程复用的计数器组件。',
+        tags: ['E2E导入', '计数器'],
+      },
+      semanticReferences: [{
+        kind: 'state-objects',
+        typeId: 'component-state-objects',
+        version: 1,
+        origin: 'state',
+        listPath: 'items',
+        idField: 'id',
+        titleField: 'title',
+        summaryFields: ['title'],
+      }],
+      agentInterface: {
+        version: 1,
+        stateViews: [{
+          viewId: 'counter-view',
+          description: '读取当前计数状态与记录条目',
+          fields: [
+            { path: 'count', meaning: '计数数值', maxChars: 32 },
+            { path: 'items[].title', meaning: '条目标题', maxChars: 120 },
+          ],
+        }],
+        agentGuidance: {
+          summary: '供教师设计并复用的计数器组件。',
+          nonClaims: ['演示状态仅记录交互计数。'],
+        },
+      },
+      selfTest: {
+        selfTestVersion: 1,
+        kind: 'state-roundtrip',
+        checks: [
+          { checkId: 'ok', description: '接受合法数值', sampleState: { count: 2, items: [{ id: 'i1', title: '记录' }] }, expectValid: true },
+          { checkId: 'bad', description: '拒绝非数字计数', sampleState: { count: 'invalid', items: [] }, expectValid: false },
+        ],
+      },
+    },
+    contentBase64: bytes.toString('base64'),
+  }
+}
+
+test('teacher navigates to component library, blocks bad L1 import, imports valid v4, live-previews starter, and publishes immutable version', async ({ page }) => {
+  test.setTimeout(120_000)
+  const control = await resolveCredential(root, 'control')
+  const manage = async (path: string, data: unknown) => {
+    const response = await page.request.post(endpoint + '/api/learning/manage/' + path, {
+      headers: { authorization: 'Bearer ' + control },
+      data,
+    })
+    expect(response.status()).toBe(200)
+    return response.json()
+  }
+
+  const courseId = randomUUID()
+  await manage('course-import', {
+    formatVersion: 1,
+    requestId: randomUUID(),
+    course: { courseId, name: '课程组件验收课' },
+    task: { taskId: randomUUID(), title: '课前导学', summary: '验收课程基础任务' },
+    release: {
+      helpPolicy: { version: 1, questions: 'allowed', scope: 'course' },
+      releaseId: randomUUID(),
+      objectives: ['理解课程组件设计流程'],
+      requirements: '完成课堂交互观察。',
+      materials: [],
+      starterWorks: [],
+      capabilities: [],
+    },
+    resources: [],
+  })
+
+  const loginName = 'teacher-tcl-' + randomUUID()
+  const password = randomUUID()
+  const member = await manage('members', { requestId: randomUUID(), loginName, password })
+  await manage('member-permissions', {
+    requestId: randomUUID(),
+    principalId: member.principalId,
+    permission: 'course.manage',
+    enabled: true,
+  })
+  await manage('course-access', {
+    requestId: randomUUID(),
+    courseId,
+    principalId: member.principalId,
+    active: true,
+  })
+
+  await useEmbeddedSchoolFixture(page, endpoint, loginName, password)
+  await page.setViewportSize({ width: 1280, height: 840 })
+  await page.goto(endpoint + '/?teacher=overview')
+
+  const libraryNav = page.getByRole('button', { name: '组件库', exact: true })
+  await expect(libraryNav).toBeVisible()
+  await libraryNav.click()
+
+  await expect(page).toHaveURL(/\?teacher=components/)
+  await expect(page.getByRole('heading', { name: '课程组件库', level: 1 })).toBeVisible()
+
+  // 1. Open import dialog: reject tampered L1 SHA-256, then publish valid v4 bundle
+  await page.getByRole('button', { name: '导入组件包', exact: true }).first().click()
+  const importDialog = page.getByRole('dialog')
+  await expect(importDialog).toBeVisible()
+
+  const validBundle = buildImportableV4Bundle('导入实验计数器 v4')
+  const brokenBundle = {
+    ...validBundle,
+    manifest: {
+      ...validBundle.manifest,
+      entry: {
+        ...validBundle.manifest.entry,
+        sha256: '0'.repeat(64),
+      },
+    },
+  }
+
+  const jsonInput = importDialog.locator('#cd-import-json')
+  await jsonInput.fill(JSON.stringify(brokenBundle))
+  await importDialog.getByRole('button', { name: '先预检契约', exact: true }).click()
+  await expect(importDialog).toContainText('L1 阻断 1 项')
+  await importDialog.getByRole('button', { name: '校验并发布', exact: true }).click()
+  await expect(importDialog.getByRole('alert')).toContainText('存在 L1 阻断错误，无法直接发布')
+
+  await jsonInput.fill(JSON.stringify(validBundle))
+  await importDialog.getByRole('button', { name: '校验并发布', exact: true }).click()
+  await expect(importDialog).toHaveCount(0)
+
+  await expect(page.getByLabel('组件名称', { exact: true })).toHaveValue('导入实验计数器 v4')
+  await expect(page.locator('.cd-designer-left')).toContainText('v1')
+
+  // 2. Return to library, start co-creation starter draft, interact with live ComponentView sandbox
+  await page.getByRole('button', { name: '返回组件库', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '课程组件库', level: 1 })).toBeVisible()
+
+  await page.getByRole('button', { name: '新建组件（共创）', exact: true }).first().click()
+  await expect(page.getByLabel('组件名称', { exact: true })).toHaveValue('新建课堂学习组件')
+  await expect(page.locator('.cd-designer-left')).toContainText('编辑草稿中')
+
+  const surface = page.frameLocator('.cd-preview-frame iframe').frameLocator('[data-course-surface]')
+  await expect(surface.locator('#material-preview')).toContainText('示例课堂材料')
+  await surface.locator('#add-card').click()
+  await expect(surface.locator('#card-list')).toContainText('观点 1')
+  await expect(page.locator('.cd-inspector')).toContainText('观点 1')
+
+  // 3. Switch Teacher <-> Developer mode, run contract check, and publish immutable v1
+  await page.getByRole('button', { name: '开发者模式', exact: true }).click()
+  await expect(page.getByRole('tab', { name: '源码与资源' })).toBeVisible()
+  await page.getByRole('button', { name: '教学模式', exact: true }).click()
+
+  await page.getByRole('button', { name: '检验契约', exact: true }).click()
+  await page.getByRole('tab', { name: /契约与检验/ }).click()
+  await expect(page.locator('.cd-pane').nth(1)).toContainText('L1 校验通过')
+
+  await page.getByRole('button', { name: '发布新版本', exact: true }).click()
+  const confirmDialog = page.getByRole('dialog')
+  await expect(confirmDialog).toBeVisible()
+  await confirmDialog.getByRole('button', { name: '确认发布版本', exact: true }).click()
+  await expect(confirmDialog).toHaveCount(0)
+
+  await expect(page.locator('.cd-designer-left')).toContainText('v1')
+  await expect(page.locator('.cd-designer')).toContainText('当前查看已发布的不可变版本 v1')
+
+  // 4. Reload browser on ?teacher=components to verify PostgreSQL persistence
+  await page.reload()
+  await expect(page.getByRole('heading', { name: '课程组件库', level: 1 })).toBeVisible()
+  await expect(page.locator('.cd-grid')).toContainText('导入实验计数器 v4')
+  await expect(page.locator('.cd-grid')).toContainText('新建课堂学习组件')
+})

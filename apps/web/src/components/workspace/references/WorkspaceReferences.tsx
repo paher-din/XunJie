@@ -61,6 +61,9 @@ export interface DraftSkillsController {
 }
 export interface DraftReferenceContent { question: string; references: readonly WorkspaceReference[]; skills?: QuestionSkill[] }
 export const ReferencesContext = createContext<ReferencesController | null>(null)
+export function useOptionalWorkspaceReferences(): ReferencesController | null {
+  return useContext(ReferencesContext)
+}
 export function useWorkspaceReferences(): ReferencesController {
   const value = useContext(ReferencesContext)
   if (!value) throw new Error('WorkspaceReferencesProvider is required')
