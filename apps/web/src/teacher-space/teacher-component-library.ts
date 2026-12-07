@@ -2,15 +2,28 @@ import {
   componentImportSchema,
   componentValidationReportSchema,
   type ComponentAgentInterface,
+  type ComponentDependency,
   type ComponentImport,
   type ComponentSemanticReference,
+  type ComponentUnifiedCapability,
   type ComponentUnifiedManifest,
   type ComponentValidationReport,
   type StateShape,
 } from '@xunjie/contracts/components'
 import {
+  approvedComponentDependencySchema,
+  componentAgentDryRunTraceSchema,
+  componentTaskSyncResultSchema,
+  componentTaskUsageSchema,
+  extractableArtifactSummarySchema,
   teacherComponentDetailSchema,
   teacherComponentLibraryListSchema,
+  type ApprovedComponentDependency,
+  type ComponentAgentDryRunInput,
+  type ComponentAgentDryRunTrace,
+  type ComponentTaskSyncResult,
+  type ComponentTaskUsage,
+  type ExtractableArtifactSummary,
   type TeacherComponentAuthoredSource,
   type TeacherComponentCapabilityLevel,
   type TeacherComponentDetail,
@@ -52,6 +65,95 @@ export function libraryError(reason: unknown): string {
   return reason instanceof Error ? reason.message : '组件库请求未能完成，请重试。'
 }
 
+export function applyApprovedDependenciesToV4Bundle(
+  bundle: ComponentImport,
+  approvedDependencies: readonly ApprovedComponentDependency[],
+  managedDependencyIds: readonly string[] = approvedDependencies.map(dep => dep.dependencyId),
+): ComponentImport {
+  if (bundle.manifest.formatVersion !== 4) return bundle
+  const chosenSet = new Set(approvedDependencies.map(dep => dep.dependencyId))
+  const managedSet = new Set(managedDependencyIds)
+  const keptDeps = (bundle.manifest.dependencies ?? []).filter(dep => !managedSet.has(dep.dependencyId) && !chosenSet.has(dep.dependencyId))
+  const nextDeps: ComponentDependency[] = [
+    ...keptDeps,
+    ...approvedDependencies.map((dep, index) => ({
+      dependencyId: dep.dependencyId,
+      package: dep.package,
+      version: dep.version,
+      role: dep.role,
+      resourceId: dep.resourceId,
+      sha256: dep.sha256,
+      byteLength: dep.byteLength,
+      mediaType: dep.mediaType,
+      loadOrder: keptDeps.length + index,
+      preparationTypes: ['browser' as const],
+    })),
+  ]
+  const keptTopResources = (bundle.dependencies ?? []).filter(res => !nextDeps.some(d => d.resourceId === res.resourceId) && keptDeps.some(d => d.resourceId === res.resourceId))
+  const nextTopResources = [
+    ...keptTopResources,
+    ...approvedDependencies.map(dep => ({ resourceId: dep.resourceId, contentBase64: dep.contentBase64 })),
+  ]
+  const caps = new Set<ComponentUnifiedCapability>(bundle.manifest.requiredCapabilities)
+  if (nextDeps.length === 0 && bundle.manifest.dependencies?.length) {
+    caps.delete('material.highlight')
+  }
+  for (const dep of approvedDependencies) caps.add(dep.capability)
+  const entryBytes = bundle.manifest.entry.byteLength
+  const depsBytes = nextDeps.reduce((sum, dep) => sum + dep.byteLength, 0)
+  const capabilityDependencies = nextDeps.length
+    ? Array.from(
+      approvedDependencies.reduce((acc, dep) => {
+        const list = acc.get(dep.capability) ?? []
+        list.push(dep.dependencyId)
+        acc.set(dep.capability, list)
+        return acc
+      }, new Map<ComponentUnifiedCapability, string[]>()),
+    ).map(([capability, dependencyIds]) => ({ capability, dependencyIds }))
+    : undefined
+  const selfTest = approvedDependencies.length
+    ? {
+      selfTestVersion: 1,
+      material: {
+        title: '示例课堂材料',
+        text: '重点句子与概念需要核查原文证据。',
+      },
+      steps: approvedDependencies.flatMap(dep => dep.selfTestSteps),
+    }
+    : bundle.manifest.selfTest
+  const { dependencies: _dropDeps, environment: _dropEnv, budget: _dropBudget, ...restManifest } = bundle.manifest
+  const { dependencies: _dropBundleDeps, ...restBundle } = bundle
+  return componentImportSchema.parse({
+    ...restBundle,
+    manifest: {
+      ...restManifest,
+      requiredCapabilities: [...caps],
+      ...(nextDeps.length ? {
+        dependencies: nextDeps,
+        environment: {
+          preparationType: 'browser',
+          preparationProtocolVersion: 2,
+          requiredFeatures: ['sandboxed-iframe'],
+          selfTestVersion: 1,
+          capabilityDependencies,
+        },
+        budget: {
+          resourceCount: Math.max(4, nextDeps.length + 1),
+          totalResourceBytes: entryBytes + depsBytes + 2048,
+          preparationTimeoutMs: 15000,
+          selfTestTimeoutMs: 15000,
+          cacheScope: 'device-local',
+        },
+      } : {
+        ...(bundle.manifest.execution && _dropEnv ? { environment: _dropEnv } : {}),
+        ...(bundle.manifest.execution && _dropBudget ? { budget: _dropBudget } : {}),
+      }),
+      ...(selfTest ? { selfTest } : {}),
+    },
+    ...(nextTopResources.length ? { dependencies: nextTopResources } : {}),
+  })
+}
+
 export async function buildAuthoredV4Bundle(options: {
   componentId?: string
   version?: number
@@ -65,6 +167,7 @@ export async function buildAuthoredV4Bundle(options: {
   sampleConfiguration?: Record<string, unknown>
   previewPrompts?: string[]
   previousManifest?: ComponentImport['manifest']
+  approvedDependencies?: readonly ApprovedComponentDependency[]
 }): Promise<ComponentImport> {
   const html = renderAuthoredComponent({
     title: options.title,
@@ -101,7 +204,8 @@ export async function buildAuthoredV4Bundle(options: {
     ?? options.previousManifest?.initialState
     ?? { cards: [] }
 
-  return componentImportSchema.parse({
+  const approvedDeps = options.approvedDependencies ?? []
+  const baseBundle = componentImportSchema.parse({
     requestId: crypto.randomUUID(),
     manifest: {
       formatVersion: 4,
@@ -137,6 +241,7 @@ export async function buildAuthoredV4Bundle(options: {
     },
     contentBase64: utf8ToBase64(html),
   })
+  return approvedDeps.length ? applyApprovedDependenciesToV4Bundle(baseBundle, approvedDeps) : baseBundle
 }
 
 export async function createStarterV4Component(title = '新建课堂学习组件'): Promise<{
@@ -283,7 +388,7 @@ export class TeacherComponentLibraryClient {
       namespace,
       'teacher-component-library',
       command,
-      'action' in command && ['validate', 'publishVersion', 'importPackage'].includes(String(command.action)) ? 90000 : 30000,
+      'action' in command && ['validate', 'publishVersion', 'importPackage', 'extractFromArtifact'].includes(String(command.action)) ? 90000 : 30000,
       undefined,
       true,
     ) as T
@@ -380,5 +485,47 @@ export class TeacherComponentLibraryClient {
 
   async archive(componentId: string, archived: boolean): Promise<TeacherComponentDetail> {
     return teacherComponentDetailSchema.parse(await this.mutate({ action: 'archive', componentId, archived }))
+  }
+
+  async listApprovedDependencies(): Promise<ApprovedComponentDependency[]> {
+    const res = await this.request<unknown[]>({ action: 'listApprovedDependencies' })
+    return res.map(item => approvedComponentDependencySchema.parse(item))
+  }
+
+  async listExtractableArtifacts(): Promise<ExtractableArtifactSummary[]> {
+    const res = await this.request<unknown[]>({ action: 'listExtractableArtifacts' })
+    return res.map(item => extractableArtifactSummarySchema.parse(item))
+  }
+
+  async extractFromArtifact(input: {
+    artifactId?: string
+    revisionId?: string
+    payload?: unknown
+    title?: string
+    summary?: string
+    tags?: string[]
+  }): Promise<TeacherComponentDetail> {
+    return teacherComponentDetailSchema.parse(await this.mutate({ action: 'extractFromArtifact', ...input }))
+  }
+
+  async listTaskUsages(componentId: string): Promise<ComponentTaskUsage[]> {
+    const res = await this.request<unknown[]>({ action: 'listTaskUsages', componentId })
+    return res.map(item => componentTaskUsageSchema.parse(item))
+  }
+
+  async syncTaskDrafts(componentId: string, targetVersion: number, draftIds: string[]): Promise<ComponentTaskSyncResult> {
+    return componentTaskSyncResultSchema.parse(await this.mutate({
+      action: 'syncTaskDrafts',
+      componentId,
+      targetVersion,
+      draftIds,
+    }))
+  }
+
+  async simulateAgent(input: ComponentAgentDryRunInput): Promise<ComponentAgentDryRunTrace> {
+    return componentAgentDryRunTraceSchema.parse(await this.request({
+      action: 'simulateAgent',
+      ...input,
+    }))
   }
 }

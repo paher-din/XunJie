@@ -172,7 +172,7 @@ function buildImportableV4Bundle(title = '导入实验计数器 v4') {
 }
 
 test('teacher navigates to component library, blocks bad L1 import, imports valid v4, live-previews starter, and publishes immutable version', async ({ page }) => {
-  test.setTimeout(120_000)
+  test.setTimeout(180_000)
   const control = await resolveCredential(root, 'control')
   const manage = async (path: string, data: unknown) => {
     const response = await page.request.post(endpoint + '/api/learning/manage/' + path, {
@@ -305,4 +305,81 @@ test('teacher navigates to component library, blocks bad L1 import, imports vali
   await expect(page.getByRole('heading', { name: '课程组件库', level: 1 })).toBeVisible()
   await expect(page.locator('.cd-grid')).toContainText('导入实验计数器 v4')
   await expect(page.locator('.cd-grid')).toContainText('新建课堂学习组件')
+
+  // 5. Phase 2: Open published starter component, upgrade to C2 with mark.js, and verify Agent Dry-Run + Sync dialog
+  await page.locator('.cd-card', { hasText: '新建课堂学习组件' }).getByRole('button', { name: '打开设计器', exact: true }).click()
+  await expect(page.getByLabel('组件名称', { exact: true })).toHaveValue('新建课堂学习组件')
+
+  await page.getByRole('button', { name: /新建 v\d+ 草稿/ }).click()
+  await expect(page.locator('.cd-designer-left')).toContainText('编辑草稿中')
+
+  await page.getByRole('tab', { name: /契约与检验/ }).click()
+  const markToggle = page.locator('.cd-dep-card input[type="checkbox"]').first()
+  await expect(markToggle).toBeVisible()
+  await markToggle.check()
+
+  await page.getByRole('button', { name: '检验契约', exact: true }).click()
+  await expect(page.locator('.cd-pane').nth(1)).toContainText('L1 校验通过', { timeout: 45_000 })
+
+  await page.getByRole('button', { name: '发布新版本', exact: true }).click()
+  const publishC2Dialog = page.getByRole('dialog')
+  await expect(publishC2Dialog).toBeVisible()
+  await publishC2Dialog.getByRole('button', { name: '确认发布版本', exact: true }).click()
+  await expect(publishC2Dialog).toHaveCount(0, { timeout: 45_000 })
+  await expect(page.locator('.cd-designer-left')).toContainText('C2')
+  await expect(page.locator('.cd-designer-left')).toContainText('v2')
+
+  // Agent Dry-Run Trace tab
+  await page.getByRole('tab', { name: 'Agent 试跑与 Trace', exact: true }).click()
+  await page.locator('#cd-dryrun-state').fill('{"cards":[{"id":"1","title":"一手史料论点","note":"符合史料时间线"}]}')
+  await page.getByRole('button', { name: '运行 Agent 试跑', exact: true }).click()
+  await expect(page.locator('.cd-trace-section')).toContainText('一手史料论点', { timeout: 20_000 })
+
+  // Sync dialog
+  await page.getByRole('button', { name: '同步到任务草稿', exact: true }).click()
+  const syncDialog = page.getByRole('dialog')
+  await expect(syncDialog).toContainText('同步组件新版本到未发布任务草稿')
+  await syncDialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(syncDialog).toHaveCount(0)
+
+  // 6. Phase 2: Extract WP09 teaching artifact via JSON paste in ComponentExtractDialog
+  await page.getByRole('button', { name: '返回组件库', exact: true }).click()
+  await page.getByRole('button', { name: '从课堂产物提取', exact: true }).first().click()
+  const extractDialog = page.getByRole('dialog')
+  await expect(extractDialog).toContainText('从课堂产物提取为可复用组件')
+  await extractDialog.getByRole('button', { name: '粘贴产物 Payload JSON', exact: true }).click()
+  await extractDialog.locator('#cd-extract-json').fill(JSON.stringify({
+    formatVersion: 1,
+    title: '课堂讨论摘要卡',
+    display: 'card',
+    html: '<section data-root><h2>讨论摘要</h2></section>',
+    css: '[data-root]{font-size:15px;}',
+    javascript: 'window.xunjie.read().catch(() => {});',
+    hostApiVersion: 1,
+    stateVersion: 1,
+    stateShape: {
+      type: 'object',
+      properties: {
+        notes: {
+          type: 'array',
+          maxItems: 10,
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', maxLength: 40 },
+              quote: { type: 'string', maxLength: 200 },
+            },
+          },
+        },
+      },
+    },
+    initialState: { notes: [] },
+    semanticFields: [{ key: 'notes', meaning: '课堂笔记列表' }],
+    semanticObjects: [],
+    requiredCapabilities: ['workspace.read', 'workspace.change', 'student.respond', 'materials.read'],
+  }))
+  await extractDialog.getByRole('button', { name: '提取为 C1 组件草稿', exact: true }).click()
+  await expect(extractDialog).toHaveCount(0, { timeout: 30_000 })
+  await expect(page.getByLabel('组件名称', { exact: true })).toHaveValue('课堂讨论摘要卡')
+  await expect(page.locator('.cd-designer-left')).toContainText('C1')
 })

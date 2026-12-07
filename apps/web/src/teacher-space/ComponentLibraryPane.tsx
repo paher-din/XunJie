@@ -13,6 +13,7 @@ import type { SessionSubject } from '../product/agent-sessions'
 import type { ModelSelectionController } from '../product/ModelSelection'
 import type { TeacherCourse } from './data'
 import { ComponentDesigner } from './ComponentDesigner'
+import { ComponentExtractDialog } from './ComponentExtractDialog'
 import { ComponentImportDialog } from './ComponentImportDialog'
 import {
   TeacherComponentLibraryClient,
@@ -54,6 +55,7 @@ export function ComponentLibraryPane({
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
+  const [extractOpen, setExtractOpen] = useState(false)
   const [opened, setOpened] = useState<TeacherComponentDetail | null>(null)
 
   const reload = useCallback(async () => {
@@ -168,6 +170,9 @@ export function ComponentLibraryPane({
             <Icon name="upload-minimalistic" size={16} />
             导入组件包
           </Button>
+          <Button type="button" variant="outline" disabled={busy || readOnly} onClick={() => setExtractOpen(true)}>
+            从课堂产物提取
+          </Button>
           <Button type="button" disabled={busy || readOnly} onClick={() => void handleCreateStarter()}>
             <Icon name="add" size={16} />
             新建组件（共创）
@@ -221,6 +226,7 @@ export function ComponentLibraryPane({
           actions={readOnly ? undefined : (
             <div className="cd-head-actions">
               <Button type="button" variant="outline" onClick={() => setImportOpen(true)}>导入组件包</Button>
+              <Button type="button" variant="outline" onClick={() => setExtractOpen(true)}>从课堂产物提取</Button>
               <Button type="button" onClick={() => void handleCreateStarter()}>新建组件</Button>
             </div>
           )}
@@ -289,6 +295,15 @@ export function ComponentLibraryPane({
         client={client}
         onOpenChange={setImportOpen}
         onImported={detail => {
+          setOpened(detail)
+          void reload()
+        }}
+      />
+      <ComponentExtractDialog
+        open={extractOpen}
+        client={client}
+        onOpenChange={setExtractOpen}
+        onExtracted={detail => {
           setOpened(detail)
           void reload()
         }}

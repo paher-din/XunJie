@@ -1,11 +1,16 @@
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
-import type { ComponentBinding } from '@xunjie/contracts/components'
+import type { ComponentBinding, ComponentSemanticReference } from '@xunjie/contracts/components'
 import { useEffect, useRef } from 'react'
 import { questionReferenceSourceId, semanticReferenceCopy, normalizeSemanticRange, semanticAdapters, questionReferenceRangeSchema, type QuestionReferenceSource, type QuestionReferenceRange, type QuestionWorkBasis } from '@xunjie/contracts/question-drafts'
 import { useOptionalWorkspaceReferences } from './WorkspaceReferences'
 import type { LocateResult, ReferenceSnapshot, SelectionRect } from './model'
 export type ComponentSource = Extract<QuestionReferenceSource, { kind: 'component' }>
+export interface ComponentSemanticContext {
+  declarations?: readonly ComponentSemanticReference[]
+  openTexts?: readonly string[]
+}
 export function useSemanticSource(options: { source: ComponentSource | null; title: string; content: unknown; basis?: QuestionWorkBasis;
+  semanticContext?: ComponentSemanticContext
   locate(reference: ReferenceSnapshot): LocateResult | Promise<LocateResult> }) {
   const references = useOptionalWorkspaceReferences(), latest = useRef(options); latest.current = options
   const register = references?.register
@@ -28,7 +33,7 @@ export function useSemanticSource(options: { source: ComponentSource | null; tit
   return (range: Extract<QuestionReferenceRange, { kind: 'semantic' }>, anchor: () => SelectionRect | null, gesture: object = {}) => {
     const current = latest.current
     if (!references || !current.source || !sourceId) throw new Error('resource-unavailable')
-    const copy = semanticReferenceCopy(range, current.content)
+    const copy = semanticReferenceCopy(range, current.content, current.semanticContext)
     const fixedRange = { ...range, end: copy.length }
     references.select({ snapshot: { workspaceKey: references.workspaceKey, sourceId, sourceName: current.title,
       kind: 'semantic', text: copy, source: current.source, sourceText: copy, range: fixedRange, ...(current.basis ? { basis: current.basis } : {}) }, anchor }, gesture)

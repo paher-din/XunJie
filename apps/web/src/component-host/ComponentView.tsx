@@ -1,5 +1,6 @@
 import { componentSource, useSemanticSource } from '../components/workspace/references/SemanticSource'
 import type { ReferenceSnapshot, LocateResult } from '../components/workspace/references/model'
+import { teachingArtifactText } from '@xunjie/contracts/teaching-artifacts-reference'
 import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useToastFeedback } from '@xunjie/ui/feedback'
 import { componentBundleSchema, componentHostMessageSchema, componentStateName, componentInitializeSchema, componentPreparationMessageSchema,
@@ -134,8 +135,19 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
   let stateContent: unknown
   try { stateContent = JSON.parse(stateFile?.value ?? '{}').content } catch { stateContent = null }
   const locateReference = useRef<(reference: ReferenceSnapshot) => Promise<LocateResult>>(async () => ({ ok: false, reason: '组件当前无法定位，副本仍保留。' }))
+  const openTextsRef = useRef<string[]>([])
+  const semanticContext = useMemo(() => (
+    binding.definition.manifest.formatVersion === 4
+      ? {
+        declarations: binding.definition.manifest.semanticReferences ?? [],
+        openTexts: openTextsRef.current,
+      }
+      : undefined
+  ), [binding.definition.manifest])
   const selectReference = useSemanticSource({ source: stateFile && authorized ? componentSource(activity, binding, stateFile.objectId, stateFile.contentId) : null,
-    title: binding.configuration.title, content: stateContent, ...(stateFile ? { basis: stateFile as import('@xunjie/contracts/question-drafts').QuestionWorkBasis } : {}),
+    title: binding.configuration.title, content: stateContent,
+    ...(semanticContext ? { semanticContext } : {}),
+    ...(stateFile ? { basis: stateFile as import('@xunjie/contracts/question-drafts').QuestionWorkBasis } : {}),
     locate: reference => locateReference.current(reference) })
   const selection = useRef(selectReference); selection.current = selectReference
 
@@ -361,6 +373,7 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
           return scriptBase64 ? [{ dependencyId: dep.dependencyId, scriptBase64 }] : []
         })
       }
+      openTextsRef.current.splice(0, openTextsRef.current.length, teachingArtifactText(html), ...materials.map(item => item.text))
       if (prepared) {
         try {
           const result = attempt > 0 && preparationId.current

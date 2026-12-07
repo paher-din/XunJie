@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   componentAgentInterfaceSchema,
   componentAnyManifestSchema,
+  componentImportSchema,
   componentSemanticReferenceSchema,
   manifestResources,
   validateStateShape,
@@ -12,7 +13,10 @@ import {
   type ComponentValidationReport,
 } from '@xunjie/contracts/components'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
+import type { TeachingHelpPolicy } from '@xunjie/contracts/course-help'
 import type {
+  ApprovedComponentDependency,
+  ComponentAgentDryRunTrace,
   TeacherComponentAuthoredSource,
   TeacherComponentDetail,
 } from '@xunjie/contracts/teacher-component-library'
@@ -23,9 +27,11 @@ import { ComponentView } from '../component-host/ComponentView'
 import type { ConversationScrollPosition } from '../product/conversation-scroll'
 import type { ModelSelectionController } from '../product/ModelSelection'
 import type { TeacherCourse } from './data'
+import { ComponentSyncDialog } from './ComponentSyncDialog'
 import { TeacherCourseAgent } from './TeacherCourseAgent'
 import {
   TeacherComponentLibraryClient,
+  applyApprovedDependenciesToV4Bundle,
   buildAuthoredV4Bundle,
   downloadComponentJson,
   libraryError,
@@ -33,7 +39,7 @@ import {
 } from './teacher-component-library'
 import './component-designer.css'
 
-type DesignerTab = 'preview' | 'contracts' | 'source'
+type DesignerTab = 'preview' | 'contracts' | 'agent-dryrun' | 'source'
 type DesignerMode = 'teacher' | 'developer'
 
 const CO_CREATION_STAGES = ['盘点存量', '确认目标', '细化交互', '实测修正', '契约检验', '发布复用'] as const
@@ -113,7 +119,31 @@ export function ComponentDesigner({
   const [report, setReport] = useState<ComponentValidationReport | null>(() => detail.draft?.validation ?? null)
   const [busy, setBusy] = useState(false)
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false)
+  const [syncOpen, setSyncOpen] = useState(false)
+  const [approvedDeps, setApprovedDeps] = useState<ApprovedComponentDependency[]>([])
+  const [selectedDepIds, setSelectedDepIds] = useState<Set<string>>(() => new Set(
+    activeBundle?.manifest.formatVersion === 4
+      ? (activeBundle.manifest.dependencies ?? []).map(dep => dep.dependencyId)
+      : [],
+  ))
+  const [dryRunWorkspaceOps, setDryRunWorkspaceOps] = useState<'allowed' | 'disabled'>('allowed')
+  const [dryRunHidePrediction, setDryRunHidePrediction] = useState(false)
+  const [dryRunPredictionSubmitted, setDryRunPredictionSubmitted] = useState(false)
+  const [dryRunAnswerLevel, setDryRunAnswerLevel] = useState<'socratic' | 'concept' | 'steps' | 'example' | 'full'>('socratic')
+  const [dryRunStateJson, setDryRunStateJson] = useState(() => JSON.stringify(activeBundle?.manifest.initialState ?? {}, null, 2))
+  const [dryRunObsJson, setDryRunObsJson] = useState('[]')
+  const [dryRunOpId, setDryRunOpId] = useState('')
+  const [dryRunOpParamsJson, setDryRunOpParamsJson] = useState('{}')
+  const [dryRunTrace, setDryRunTrace] = useState<ComponentAgentDryRunTrace | null>(null)
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    void client.listApprovedDependencies().then(deps => {
+      if (active) setApprovedDeps(deps)
+    }).catch(() => {})
+    return () => { active = false }
+  }, [client])
 
   useEffect(() => {
     const nextBundle = detail.draft?.bundle ?? detail.latestBundle
@@ -127,12 +157,15 @@ export function ComponentDesigner({
       initial: nextBundle?.manifest.initialState ?? {},
     }, null, 2))
     const v4 = nextBundle?.manifest.formatVersion === 4 ? nextBundle.manifest : undefined
+    setSelectedDepIds(new Set((v4?.dependencies ?? []).map(dep => dep.dependencyId)))
     setSemanticRefsJson(JSON.stringify(v4?.semanticReferences ?? [], null, 2))
     setAgentIfaceJson(JSON.stringify(v4?.agentInterface ?? { version: 1, agentGuidance: { summary: detail.item.summary || detail.item.title, nonClaims: [] } }, null, 2))
     setGuidanceSummary(v4?.agentInterface?.agentGuidance?.summary ?? '')
     setNonClaimsText((v4?.agentInterface?.agentGuidance?.nonClaims ?? []).join('\n'))
     setManifestJson(nextBundle ? JSON.stringify(nextBundle.manifest, null, 2) : '')
     setLiveState(nextBundle?.manifest.initialState ?? {})
+    setDryRunStateJson(JSON.stringify(nextBundle?.manifest.initialState ?? {}, null, 2))
+    setDryRunTrace(null)
     setReport(detail.draft?.validation ?? null)
     setError('')
   }, [detail])
@@ -243,6 +276,7 @@ export function ComponentDesigner({
         semanticReferences: nextRefs,
         agentInterface: nextIface,
         previousManifest: bundleState.manifest,
+        approvedDependencies: approvedDeps.filter(dep => selectedDepIds.has(dep.dependencyId)),
       })
     }
 
@@ -265,7 +299,7 @@ export function ComponentDesigner({
     }
 
     if (bundleState.manifest.formatVersion === 4) {
-      return {
+      const rebuilt = componentImportSchema.parse({
         ...bundleState,
         requestId: crypto.randomUUID(),
         manifest: {
@@ -275,7 +309,11 @@ export function ComponentDesigner({
           ...(nextRefs ? { semanticReferences: nextRefs } : {}),
           ...(nextIface ? { agentInterface: nextIface } : {}),
         },
-      }
+      })
+      const chosenDeps = approvedDeps.filter(dep => selectedDepIds.has(dep.dependencyId))
+      return approvedDeps.length
+        ? applyApprovedDependenciesToV4Bundle(rebuilt, chosenDeps, approvedDeps.map(dep => dep.dependencyId))
+        : rebuilt
     }
     return {
       ...bundleState,
@@ -394,6 +432,55 @@ export function ComponentDesigner({
     }
   }
 
+  const toggleApprovedDep = (dependencyId: string) => {
+    setSelectedDepIds(prev => {
+      const next = new Set(prev)
+      if (next.has(dependencyId)) next.delete(dependencyId)
+      else next.add(dependencyId)
+      return next
+    })
+  }
+
+  const runDryRun = async () => {
+    setError('')
+    setBusy(true)
+    try {
+      const next = await rebuildWorkingBundle()
+      if (!next) return
+      setBundleState(next)
+      const sampleState = JSON.parse(dryRunStateJson) as unknown
+      const parsedObs = dryRunObsJson.trim() ? JSON.parse(dryRunObsJson) : []
+      const sampleObservations = Array.isArray(parsedObs) ? parsedObs : []
+      const helpPolicy: TeachingHelpPolicy = {
+        version: 1,
+        questions: 'allowed',
+        scope: 'course',
+        workspaceOps: dryRunWorkspaceOps,
+        answers: dryRunAnswerLevel,
+        ...(dryRunHidePrediction ? { predictionGate: { formatVersion: 1, hideResultsBeforePrediction: true } } : {}),
+      }
+      const invocation = dryRunOpId.trim()
+        ? {
+          operationId: dryRunOpId.trim(),
+          parameters: JSON.parse(dryRunOpParamsJson || '{}') as Record<string, unknown>,
+        }
+        : undefined
+      const trace = await client.simulateAgent({
+        bundle: next,
+        sampleState,
+        sampleObservations,
+        helpPolicy,
+        predictionSubmitted: dryRunPredictionSubmitted,
+        ...(invocation ? { invocation } : {}),
+      })
+      setDryRunTrace(trace)
+    } catch (err) {
+      setError(libraryError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const handleArchiveToggle = async () => {
     setError('')
     setBusy(true)
@@ -471,6 +558,11 @@ export function ComponentDesigner({
           {detail.draft && (
             <Button type="button" disabled={busy || !canPublish} onClick={() => setPublishConfirmOpen(true)}>
               发布新版本
+            </Button>
+          )}
+          {detail.item.latestVersion !== null && (
+            <Button type="button" variant="outline" disabled={busy || readOnly} onClick={() => setSyncOpen(true)}>
+              同步到任务草稿
             </Button>
           )}
           {bundleState && (
@@ -567,7 +659,7 @@ export function ComponentDesigner({
             ariaLabel="组件工作台视图"
             activeId={tab}
             onActivate={async next => {
-              if (next !== 'preview' || !authoredSource) {
+              if ((next !== 'preview' && next !== 'agent-dryrun') || !authoredSource || !detail.draft) {
                 setTab(next as DesignerTab)
                 return
               }
@@ -576,7 +668,7 @@ export function ComponentDesigner({
                 try {
                   const rebuilt = await rebuildWorkingBundle()
                   if (rebuilt) setBundleState(rebuilt)
-                  setTab('preview')
+                  setTab(next as DesignerTab)
                 } catch (reason) {
                   setError(libraryError(reason))
                   return
@@ -591,6 +683,7 @@ export function ComponentDesigner({
                 id: 'contracts',
                 label: report && !report.valid ? `契约与检验 (${report.errors.length})` : '契约与检验',
               },
+              { id: 'agent-dryrun', label: 'Agent 试跑与 Trace' },
               { id: 'source', label: mode === 'developer' ? '源码与资源' : '版本与资源' },
             ]}
           />
@@ -750,7 +843,162 @@ export function ComponentDesigner({
                   </div>
                 </>
               )}
+
+              {approvedDeps.length > 0 && detail.draft && bundleState?.manifest.formatVersion === 4 && (
+                <div className="cd-trace-section">
+                  <strong style={{ fontSize: 13 }}>平台安全白名单依赖（C2 校验通过）</strong>
+                  <ul className="cd-version-list">
+                    {approvedDeps.map(dep => (
+                      <li key={dep.dependencyId} className="cd-version-item cd-dep-card">
+                        <label className="cd-check-label">
+                          <input
+                            type="checkbox"
+                            disabled={readOnly || busy}
+                            checked={selectedDepIds.has(dep.dependencyId)}
+                            onChange={() => toggleApprovedDep(dep.dependencyId)}
+                          />
+                          <span>
+                            <strong>{dep.package} {dep.version}</strong>
+                            <small className="cd-inline-muted">
+                              能力 {dep.capability} · 全局对象 {dep.globalName} · {dep.license} · {dep.sha256.slice(0, 10)}…
+                            </small>
+                            <small className="cd-inline-muted">{dep.description}</small>
+                          </span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </>
+          )}
+
+          {tab === 'agent-dryrun' && (
+            <div className="cd-trace-grid">
+              <div className="cd-meta-bar">
+                <SelectField
+                  label="课程帮助策略：工作区操作权限"
+                  value={dryRunWorkspaceOps}
+                  options={[
+                    { value: 'allowed', label: '允许工作区操作（allowed）' },
+                    { value: 'disabled', label: '禁止工作区操作（disabled）' },
+                  ]}
+                  onChange={v => setDryRunWorkspaceOps(v as 'allowed' | 'disabled')}
+                />
+                <SelectField
+                  label="解答尺度（answers）"
+                  value={dryRunAnswerLevel}
+                  options={[
+                    { value: 'socratic', label: '苏格拉底追问（socratic）' },
+                    { value: 'concept', label: '概念提示（concept）' },
+                    { value: 'steps', label: '步骤指引（steps）' },
+                    { value: 'example', label: '相似示例（example）' },
+                    { value: 'full', label: '完整讲解（full）' },
+                  ]}
+                  onChange={v => setDryRunAnswerLevel(v as typeof dryRunAnswerLevel)}
+                />
+              </div>
+
+              <div className="cd-pills">
+                <label className="cd-check-label">
+                  <input
+                    type="checkbox"
+                    checked={dryRunHidePrediction}
+                    onChange={e => setDryRunHidePrediction(e.target.checked)}
+                  />
+                  <span>开启预测门控（hideResultsBeforePrediction）</span>
+                </label>
+                <label className="cd-check-label">
+                  <input
+                    type="checkbox"
+                    checked={dryRunPredictionSubmitted}
+                    onChange={e => setDryRunPredictionSubmitted(e.target.checked)}
+                  />
+                  <span>模拟学生已提交预测</span>
+                </label>
+              </div>
+
+              <div className="cd-field">
+                <label htmlFor="cd-dryrun-state">模拟学生状态 JSON（用于验证 stateViews 投影与门控脱敏）</label>
+                <textarea
+                  id="cd-dryrun-state"
+                  className="cd-code"
+                  rows={4}
+                  value={dryRunStateJson}
+                  onChange={e => setDryRunStateJson(e.target.value)}
+                />
+              </div>
+
+              <div className="cd-meta-bar">
+                <div className="cd-field">
+                  <label htmlFor="cd-dryrun-obs">模拟运行观察 JSON（observationViews 数组）</label>
+                  <textarea
+                    id="cd-dryrun-obs"
+                    className="cd-code"
+                    rows={3}
+                    value={dryRunObsJson}
+                    onChange={e => setDryRunObsJson(e.target.value)}
+                  />
+                </div>
+                <div className="cd-field">
+                  <label htmlFor="cd-dryrun-op">试调操作 ID（可选，检验封闭 JSON 参数校验）</label>
+                  <input
+                    id="cd-dryrun-op"
+                    value={dryRunOpId}
+                    onChange={e => setDryRunOpId(e.target.value)}
+                    placeholder="如 verify-case"
+                  />
+                  <label htmlFor="cd-dryrun-params" style={{ marginTop: 6 }}>试调参数 JSON</label>
+                  <textarea
+                    id="cd-dryrun-params"
+                    className="cd-code"
+                    rows={2}
+                    value={dryRunOpParamsJson}
+                    onChange={e => setDryRunOpParamsJson(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="cd-pills">
+                <Button type="button" disabled={busy || !bundleState} onClick={() => void runDryRun()}>
+                  运行 Agent 试跑
+                </Button>
+              </div>
+
+              {dryRunTrace && (
+                <div className="cd-trace-section" aria-live="polite">
+                  <div className="cd-pills">
+                    <span className={`cd-pill ${dryRunTrace.effectivePolicy.workspaceOpsAllowed ? 'cd-pill--ready' : 'cd-pill--invalid'}`}>
+                      workspaceOps: {dryRunTrace.effectivePolicy.workspaceOpsAllowed ? '允许' : '禁止'}
+                    </span>
+                    <span className={`cd-pill ${dryRunTrace.effectivePolicy.predictionHidden ? 'cd-pill--invalid' : 'cd-pill--ready'}`}>
+                      预测门控：{dryRunTrace.effectivePolicy.predictionHidden ? '隐藏中' : (dryRunTrace.effectivePolicy.predictionGateActive ? '已提交放行' : '未启用')}
+                    </span>
+                    <span className="cd-pill cd-pill--level">answers: {dryRunTrace.effectivePolicy.answerLevel}</span>
+                  </div>
+
+                  <div>
+                    <strong style={{ fontSize: 12 }}>状态视图投影 ({dryRunTrace.projectedStateViews.length})</strong>
+                    <pre className="cd-pre">{JSON.stringify(dryRunTrace.projectedStateViews, null, 2)}</pre>
+                  </div>
+                  <div className="cd-inspector">
+                    <div>
+                      <strong style={{ fontSize: 12 }}>观察视图投影 ({dryRunTrace.projectedObservations.length})</strong>
+                      <pre className="cd-pre">{JSON.stringify(dryRunTrace.projectedObservations, null, 2)}</pre>
+                    </div>
+                    <div>
+                      <strong style={{ fontSize: 12 }}>工具暴露结果（暴露 {dryRunTrace.exposedTools.length} / 屏蔽 {dryRunTrace.hiddenTools.length}）</strong>
+                      <pre className="cd-pre">{JSON.stringify({ exposedTools: dryRunTrace.exposedTools, hiddenTools: dryRunTrace.hiddenTools }, null, 2)}</pre>
+                    </div>
+                  </div>
+                  {(dryRunTrace.guidance || dryRunTrace.simulatedInvocation) && (
+                    <pre className="cd-pre">
+                      {JSON.stringify({ guidance: dryRunTrace.guidance, simulatedInvocation: dryRunTrace.simulatedInvocation }, null, 2)}
+                    </pre>
+                  )}
+                </div>
+              )}
+            </div>
           )}
 
           {tab === 'source' && (
@@ -879,6 +1127,16 @@ export function ComponentDesigner({
         onClose={() => setPublishConfirmOpen(false)}
         onConfirm={() => void handlePublish()}
       />
+      {detail.item.latestVersion !== null && (
+        <ComponentSyncDialog
+          open={syncOpen}
+          client={client}
+          componentId={detail.item.componentId}
+          componentTitle={detail.item.title}
+          latestVersion={detail.item.latestVersion}
+          onOpenChange={setSyncOpen}
+        />
+      )}
     </div>
   )
 }

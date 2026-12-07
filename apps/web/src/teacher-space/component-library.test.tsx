@@ -18,7 +18,10 @@ import { ComponentView } from '../component-host/ComponentView'
 import type { SessionSubject } from '../product/agent-sessions'
 import type { ModelSelectionController } from '../product/ModelSelection'
 import { ComponentImportDialog } from './ComponentImportDialog'
+import { ComponentExtractDialog } from './ComponentExtractDialog'
 import { ComponentLibraryPane } from './ComponentLibraryPane'
+import { ComponentDesigner } from './ComponentDesigner'
+import { ComponentSyncDialog } from './ComponentSyncDialog'
 import { readTeacherEntryRoute } from './TeacherEntrySkeleton'
 import {
   TeacherComponentLibraryClient,
@@ -436,4 +439,213 @@ it('renders ComponentView in isolated localBundle + localMaterials mode without 
     expect(iframe, `Rendered DOM: ${host.innerHTML}`).not.toBeNull()
     expect(iframe?.getAttribute('sandbox')).toBe('allow-scripts')
   }, { timeout: 3000 })
+})
+
+it('extracts WP09 artifacts in ComponentExtractDialog and syncs compatible drafts in ComponentSyncDialog', async () => {
+  const starter = await createStarterV4Component('从产物提取的组件')
+  const extractedDetail = makeDetail(starter, { origin: 'artifact-extracted', title: '史料摘录卡' })
+  extractedDetail.draft!.metadata = { extractedFromArtifact: { artifactId: '00000000-0000-4000-8000-000000000501', revisionId: '00000000-0000-4000-8000-000000000502', strippedCapabilities: ['student.respond'] } }
+  const commands: Record<string, unknown>[] = []
+
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+    const command = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    commands.push(command)
+    if (command.action === 'listExtractableArtifacts') {
+      return new Response(JSON.stringify([{
+        artifactId: '00000000-0000-4000-8000-000000000501',
+        activityId: '00000000-0000-4000-8000-000000000500',
+        revisionId: '00000000-0000-4000-8000-000000000502',
+        version: 1,
+        title: '史料摘录卡',
+        display: 'card',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        payload: {
+          formatVersion: 1,
+          title: '史料摘录卡',
+          display: 'card',
+          html: '<section>card</section>',
+          css: '',
+          javascript: '',
+          hostApiVersion: 1,
+          stateVersion: 1,
+          stateShape: { type: 'object', properties: {} },
+          initialState: {},
+          semanticFields: [],
+          semanticObjects: [],
+          requiredCapabilities: ['workspace.read', 'student.respond'],
+        },
+      }]), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (command.action === 'extractFromArtifact') {
+      return new Response(JSON.stringify(extractedDetail), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (command.action === 'listTaskUsages') {
+      return new Response(JSON.stringify([{
+        courseId: '00000000-0000-4000-8000-000000000601',
+        draftId: '00000000-0000-4000-8000-000000000602',
+        revision: 1,
+        taskTitle: '第一周任务草稿',
+        toolKey: 'tool-1',
+        toolTitle: '观点卡',
+        pinnedVersion: 1,
+        pinnedSha256: 'b'.repeat(64),
+        latestVersion: 2,
+        compatibility: 'compatible',
+        needsUpdate: true,
+      }]), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (command.action === 'syncTaskDrafts') {
+      return new Response(JSON.stringify({
+        componentId: command.componentId,
+        targetVersion: 2,
+        syncedDraftIds: command.draftIds,
+        skippedDraftIds: [],
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    throw new Error(`Unexpected action: ${String(command.action)}`)
+  }))
+
+  const client = new TeacherComponentLibraryClient(subject)
+  const onExtracted = vi.fn()
+  const onCloseExtract = vi.fn()
+
+  await act(async () => {
+    root.render(<ComponentExtractDialog open={true} client={client} onOpenChange={onCloseExtract} onExtracted={onExtracted} />)
+    await settle()
+  })
+  expect(document.body.textContent).toContain('史料摘录卡')
+  const extractBtn = Array.from(document.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '提取为 C1 组件草稿')
+  expect(extractBtn).toBeDefined()
+  await act(async () => {
+    extractBtn!.click()
+    await settle()
+  })
+  expect(commands.some(cmd => cmd.action === 'extractFromArtifact' && cmd.artifactId === '00000000-0000-4000-8000-000000000501')).toBe(true)
+  expect(onExtracted).toHaveBeenCalledTimes(1)
+
+  const onSynced = vi.fn()
+  await act(async () => {
+    root.render(
+      <ComponentSyncDialog
+        open={true}
+        client={client}
+        componentId="00000000-0000-4000-8000-000000000111"
+        componentTitle="观点卡"
+        latestVersion={2}
+        onOpenChange={vi.fn()}
+        onSynced={onSynced}
+      />,
+    )
+    await settle()
+  })
+  expect(document.body.textContent).toContain('第一周任务草稿')
+  expect(document.body.textContent).toContain('可兼容升级')
+  const syncBtn = Array.from(document.querySelectorAll('button')).find(btn => btn.textContent?.includes('同步所选草稿'))
+  await act(async () => {
+    syncBtn!.click()
+    await settle()
+  })
+  expect(commands.some(cmd => cmd.action === 'syncTaskDrafts' && Array.isArray(cmd.draftIds) && cmd.draftIds.length === 1)).toBe(true)
+  expect(onSynced).toHaveBeenCalledTimes(1)
+})
+
+it('supports C2 mark-js whitelist selection and Agent Dry-Run Trace in ComponentDesigner', async () => {
+  const starter = await createStarterV4Component('支持 C2 与 DryRun 的组件')
+  const detail = makeDetail(starter)
+  const markDep = {
+    dependencyId: 'mark-js',
+    package: 'mark.js',
+    version: '8.11.1',
+    role: 'script' as const,
+    mediaType: 'text/javascript' as const,
+    capability: 'material.highlight' as const,
+    globalName: 'Mark',
+    description: '在受限沙箱内高亮材料文本',
+    license: 'MIT',
+    resourceId: '0445d39b-51ce-4481-9a60-798b92d3a2e6',
+    sha256: await sha256Hex(new TextEncoder().encode('window.Mark=function(){};')),
+    byteLength: 25,
+    contentBase64: btoa('window.Mark=function(){};'),
+    selfTestSteps: [{ kind: 'dependency-loads' as const, checkId: 'loads-highlight-library', dependencyIds: ['mark-js'], expect: { globalName: 'Mark' } }],
+  }
+  const commands: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+    const command = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    commands.push(command)
+    if (command.action === 'listApprovedDependencies') {
+      return new Response(JSON.stringify([markDep]), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (command.action === 'saveDraft') {
+      return new Response(JSON.stringify({ ...detail, item: { ...detail.item, capabilityLevel: 'C2' } }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (command.action === 'simulateAgent') {
+      return new Response(JSON.stringify({
+        effectivePolicy: {
+          questionsAllowed: true,
+          workspaceOpsAllowed: false,
+          answerLevel: 'socratic',
+          predictionGateActive: true,
+          predictionSubmitted: false,
+          predictionHidden: true,
+        },
+        projectedStateViews: [{ viewId: 'cards-view', description: 'view', redacted: true, reason: '预测未提交', fields: [] }],
+        projectedObservations: [],
+        exposedTools: [],
+        hiddenTools: [{ operationId: 'verify-case', reason: 'helpPolicy disabled' }],
+        guidance: { role: 'source-data', summary: 'guidance', nonClaims: ['non-claim'] },
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    throw new Error(`Unexpected action: ${String(command.action)}`)
+  }))
+
+  const client = new TeacherComponentLibraryClient(subject)
+  await act(async () => {
+    root.render(
+      <ComponentDesigner
+        client={client}
+        detail={detail}
+        courses={[]}
+        selection={selectionStub}
+        onOpenModelSettings={vi.fn()}
+        onBack={vi.fn()}
+        onUpdated={vi.fn()}
+        onForked={vi.fn()}
+      />,
+    )
+    await settle()
+  })
+
+  const contractsTab = Array.from(host.querySelectorAll('[role="tab"]')).find(tab => tab.textContent?.includes('契约与检验')) as HTMLElement | undefined
+  await act(async () => {
+    contractsTab!.click()
+    await settle()
+  })
+  expect(host.textContent).toContain('mark.js 8.11.1')
+  const markCheckbox = host.querySelector<HTMLInputElement>('.cd-dep-card input[type="checkbox"]')
+  expect(markCheckbox).not.toBeNull()
+  await act(async () => {
+    markCheckbox!.click()
+    await settle()
+  })
+  const saveBtn = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '保存草稿')
+  await act(async () => {
+    saveBtn!.click()
+    await settle()
+  })
+  const saveCmd = commands.find(cmd => cmd.action === 'saveDraft') as { bundle?: ComponentImport } | undefined
+  expect(saveCmd?.bundle?.manifest.requiredCapabilities).toContain('material.highlight')
+
+  const dryRunTab = Array.from(host.querySelectorAll('[role="tab"]')).find(tab => tab.textContent?.includes('Agent 试跑与 Trace')) as HTMLElement | undefined
+  await act(async () => {
+    dryRunTab!.click()
+    await settle()
+  })
+  const runDryRunBtn = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '运行 Agent 试跑')
+  await act(async () => {
+    runDryRunBtn!.click()
+    await settle()
+  })
+  expect(commands.some(cmd => cmd.action === 'simulateAgent')).toBe(true)
+  expect(host.textContent).toContain('预测门控：隐藏中')
+  expect(host.textContent).toContain('状态视图投影 (1)')
 })
