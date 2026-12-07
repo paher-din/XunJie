@@ -1,6 +1,6 @@
 export { createAgentRuntime, type AgentRuntime, type AgentRuntimeOptions } from './runtime.js';
 export { AgentError, agentErrorCode } from './errors.js';
-export { agentRuntimeMigrations, createAgentStore, type AgentStore, type AgentSessionSnapshot, type AgentSessionInput } from './store.js';
+export { agentRuntimeMigrations, createAgentStore, readSessionToolCall, type AgentStore, type AgentSessionSnapshot, type AgentSessionInput } from './store.js';
 export { createModelAdapter, resolveGateway, type ModelAdapterOptions, type ModelGatewaySource } from './model.js';
 export { runTurn, type LoopDependencies, type TraceTurn, type TraceTurnInput } from './loop.js';
 export { createToolRegistry, executeTools, toToolCall, type ExecuteToolsOptions } from './tools.js';

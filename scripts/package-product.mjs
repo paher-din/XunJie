@@ -20,7 +20,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const catalogPath = join(root, 'scripts/product-resources.json');
 const slash = path => path.split(sep).join('/');
 const builtin = new Set(builtinModules.flatMap(name => [name, `node:${name.replace(/^node:/, '')}`]));
-const pdfExternals = new Set(['pdfjs-dist/legacy/build/pdf.mjs', '@napi-rs/canvas']);
+const stagedExternals = new Set(['pdfjs-dist/legacy/build/pdf.mjs', '@napi-rs/canvas', 'playwright-core']);
 const forbidden = /(?:^|\/)(?:tests?|__tests__|fixtures|__fixtures__|acceptance|验收宿主)(?:\/|$)|(?:\.test|\.spec|\.fixtures|test-child|test-host|acceptance-host|acceptance-runner|test-support)\.[^/]+$/i;
 
 async function exists(path) {
@@ -174,13 +174,13 @@ export function assertProductionGraph(metafile, sourceRoot = root, platform = `$
     if (forbidden.test(path) || /(?:^|\/)pg-native(?:\/|$)|node_modules\/pg\/lib\/native(?:\/|\.)/.test(path)) {
       throw new Error(`Non-production dependency in product bundle: ${path}`);
     }
-    if (!/^(?:(?:(?:apps\/local-runtime|packages\/(?:product-runtime|contracts|storage|learning-space|agent-runtime|agents|model-gateway))\/)?node_modules\/|apps\/local-runtime\/src\/|packages\/(?:product-runtime|storage|learning-space|agent-runtime|agents|model-gateway)\/src\/|packages\/contracts\/(?:src|dist)\/)/.test(path)) {
+    if (!path.startsWith('packages/ui/src/course-component/') && !/^(?:(?:(?:apps\/local-runtime|packages\/(?:product-runtime|contracts|storage|learning-space|agent-runtime|agents|model-gateway))\/)?node_modules\/|apps\/local-runtime\/src\/|packages\/(?:product-runtime|storage|learning-space|agent-runtime|agents|model-gateway)\/src\/|packages\/contracts\/(?:src|dist)\/)/.test(path)) {
       throw new Error(`Dependency outside the product production graph: ${path}`);
     }
   }
   for (const output of Object.values(metafile.outputs)) {
     for (const item of output.imports) {
-      if (item.external && !builtin.has(item.path) && !pdfExternals.has(item.path)) throw new Error(`Unbundled product dependency: ${item.path}`);
+      if (item.external && !builtin.has(item.path) && !stagedExternals.has(item.path)) throw new Error(`Unbundled product dependency: ${item.path}`);
     }
   }
 }
@@ -450,7 +450,7 @@ export async function bundleApplication(app, { sourceRoot = root, platform = `${
   const result = await build({
     absWorkingDir: sourceRoot, entryPoints,
     outdir: app, bundle: true, splitting: false, platform: 'node', target: 'node24', format: 'esm',
-    packages: 'bundle', external: [...builtin, ...pdfExternals], sourcemap: false, metafile: true, write: true,
+    packages: 'bundle', external: [...builtin, ...stagedExternals], sourcemap: false, metafile: true, write: true,
     legalComments: 'eof', logLevel: 'warning',
     banner: { js: "import { createRequire as __productCreateRequire } from 'node:module'; const require = __productCreateRequire(import.meta.url);" },
     define: { 'process.env.NODE_PG_FORCE_NATIVE': 'undefined',
@@ -497,6 +497,10 @@ export async function buildApplication(app, platform = `${process.platform}-${pr
   await json(join(app, 'metafile.json'), recordedMetafile);
   await assertNoWorkspacePath(join(app, 'metafile.json'));
   const pdfDirectories = await stagePdfRuntime(app, platform, cache);
+  // Playwright resolves its protocol data and browser launcher relative to its own package.
+  // Only the driver ships here. The authoring tool opens the teacher's installed Chrome.
+  const browserDriver = dirname(require.resolve('playwright-core/package.json'));
+  await cp(browserDriver, join(app, 'node_modules/playwright-core'), { recursive: true });
   const productionDirectories = await productionPackageDirectories();
   const projectLicenses = await copyProjectLicenses(app);
   return { driverVersion: driver.version,

@@ -1,0 +1,31 @@
+{
+  "title": "同一位型，两种读数",
+  "goal": "学生能用最高位的位权解释同一组 F 为什么可以读成两个不同的数。",
+  "instruction": "保持四个位值不动，切换读法。哪一个位权改变了？",
+  "inputs": [
+    { "id": "f", "label": "结果位型 F", "kind": "bits", "width": 4, "order": "msb-first", "initial": 8 },
+    { "id": "mode", "label": "读法", "kind": "choice", "initial": "unsigned", "options": [
+      { "id": "unsigned", "label": "无符号" }, { "id": "twos", "label": "补码" }
+    ] }
+  ],
+  "outputs": [{ "id": "decimal", "label": "十进制读数", "kind": "reading", "word": "f", "mode": "mode" }],
+  "snapshot": {
+    "source": "4 位加法", "timing": "取每组加法示例的最终 F，从第 3 位读到第 0 位。",
+    "ports": [{ "id": "f_out", "to": "f", "kind": "bits", "width": 4, "order": "msb-first" }],
+    "frames": [
+      { "label": "0111 + 0001", "values": { "f_out": "1000" } },
+      { "label": "0110 + 0001", "values": { "f_out": "0111" } },
+      { "label": "1110 + 0001", "values": { "f_out": "1111" } },
+      { "label": "1111 + 0001", "values": { "f_out": "0000" } }
+    ]
+  },
+  "contrast": { "input": "mode", "output": "decimal", "before": "eight", "after": "minus_eight", "effect": "changes" },
+  "checks": [
+    { "id": "eight", "inputs": { "f": 8, "mode": "unsigned" }, "expected": { "decimal": 8 } },
+    { "id": "minus_eight", "inputs": { "f": 8, "mode": "twos" }, "expected": { "decimal": -8 } },
+    { "id": "seven", "inputs": { "f": 7, "mode": "unsigned" }, "expected": { "decimal": 7 } },
+    { "id": "seven_twos", "inputs": { "f": 7, "mode": "twos" }, "expected": { "decimal": 7 } },
+    { "id": "minus_one", "inputs": { "f": 15, "mode": "twos" }, "expected": { "decimal": -1 } },
+    { "id": "wrap", "inputs": { "f": 0, "mode": "twos" }, "expected": { "decimal": 0 } }
+  ]
+}

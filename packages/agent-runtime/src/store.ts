@@ -235,6 +235,14 @@ export interface StoreOptions { budget?: TurnBudgetLimits | undefined; now?: (()
   /** The host's live lock fence; a closed/released host can never commit a late fact. */
   assertOwner?: (() => boolean) | undefined; }
 
+/** A product may reference one result from the caller's already authorized session. */
+export async function readSessionToolCall(storage: OwnedStorage, sessionId: string, callId: string) {
+  const { rows: [row] } = await storage.read(`SELECT c.* FROM agent_tool_calls c
+    JOIN agent_steps s USING(step_id) JOIN agent_turns t USING(turn_id)
+    WHERE t.session_id=$1 AND c.tool_call_id=$2`, [sessionId, callId]);
+  return row ? toolCallFromRow(row) : null;
+}
+
 export function createAgentStore(storage: OwnedStorage, options: StoreOptions) {
   const now = options.now ?? Date.now;
   const ownerInstanceId = options.ownerInstanceId;

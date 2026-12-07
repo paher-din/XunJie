@@ -9,6 +9,11 @@ import { teacherCourseChatInputContextSchema, type TeacherAttachment, teacherDes
 import { createSkillTools, selectedSkillInstruction } from '../capabilities/skills/index.js';
 import { createTeacherCourseTools, type TeacherPublishedCourse } from './course-tools.js';
 import { createTaskDesignSaveTool } from './task-design-tool.js';
+import { buildAuthoredComponentTool, createAuthoredComponentTool, reviseAuthoredComponentTool, buildConnectionComponentTool, buildCourseComponentTool, legacyCourseComponentTool } from './component-tool.js';
+import type { ReadComponentCall } from './component-revision.js';
+import { requiresComponentReturnReview, supportsComponentDesignAudit, supportsCourseComponentPlanning, supportsCourseComponentRevisions } from '@xunjie/contracts/course-component-design';
+import { createComponentWorkflow } from './component-workflow.js';
+import { validateTeachingAnswer } from '../capabilities/user-questions/index.js';
 
 const system = `你是循阶的任课教师助手。根据教师在本次课程对话中提供的信息，讨论教学问题，给出清楚、可操作的建议，并承接对话中的追问。
 区分教师提供的事实、工具实际读取的证据、你的建议和仍缺少的依据。仅在需要课程事实时读取本课任务或材料。用 read_course_task 的 list 模式列已发布任务，draft_list 列草稿；遇到多个候选请教师选择。课内材料用 read_design_material，会话附件按消息附带版本读取。依据具体资料回答时注明出处，并用 cite_source 引用实际工具回包。教师只询问建议时不写草稿。仅当本条消息选用了任务设计插件、已读包内 Skill 且教师明确要求新建或修改时，用 save_task_design 正式保存，按回包说明实际改动。未装配写入工具时，可讨论或保存待采纳提案。发现证据冲突时指出出处，暂缓有冲突的字段。教师在现有窗口确认发布，只有读到正式回执才报告已发布。
@@ -17,6 +22,7 @@ const system = `你是循阶的任课教师助手。根据教师在本次课程�
 
 interface TeacherAssistantOptions {
   course: TeacherPublishedCourse;
+  readComponentCall?: ReadComponentCall;
   documents?(attachments: readonly TeacherAttachment[]): readonly AgentTool[];
   canSaveAttachmentEvidence?: boolean;
   design?(command: object): Promise<unknown>;
@@ -80,11 +86,29 @@ export function createTeacherAssistant(options?: TeacherAssistantOptions): Agent
         sources: [], materials: inputMaterials({ ...input, inputs: input.originInput ? [input.originInput] : [] }, 'teacher'), ruleVersions: [{ kind: 'scene', id: 'teacher-assistant', version: 4 }] };
     },
     async tools(input) { return (await prepare(input)).tools; },
+    async validateAnswer(presentation, answer) { validateTeachingAnswer(presentation, answer); },
     async pluginTools(input, keys) {
       const origin = input.originInput ?? input.resumedInput;
       const refs = teacherCourseChatInputContextSchema.parse(origin?.context ?? {});
-      if (!keys.has('save_task_design') || !options?.design || !refs.pluginRefs?.some(ref => ref.pluginId === 'teacher-task-design')) return [];
-      return [createTaskDesignSaveTool(options.design, options.library, refs.teacherTarget)];
+      const tools: AgentTool[] = [];
+      const component = refs.pluginRefs?.find(ref => ref.pluginId === 'teacher-component-design');
+      if (options && component) {
+        const major = Number(component.version.split('.')[0]);
+        if (supportsCourseComponentPlanning(component.version)) {
+          if (options.readComponentCall) tools.push(...(await createComponentWorkflow(options.readComponentCall, refs.componentRevisionId, refs.componentStageId,
+            origin?.inputId, supportsComponentDesignAudit(component.version), requiresComponentReturnReview(component.version)))
+            .filter(tool => keys.has(tool.definition.name)));
+        } else if (keys.has('build_course_component')) {
+          if (supportsCourseComponentRevisions(component.version)) {
+            if (!refs.componentRevisionId) tools.push(createAuthoredComponentTool(true));
+            else if (options.readComponentCall) tools.push(reviseAuthoredComponentTool(refs.componentRevisionId, options.readComponentCall));
+          } else tools.push(major === 4 ? buildAuthoredComponentTool : major === 3 ? buildCourseComponentTool : legacyCourseComponentTool);
+        }
+        if (major === 3 && keys.has('build_connection_component')) tools.push(buildConnectionComponentTool);
+      }
+      if (options?.design && keys.has('save_task_design') && refs.pluginRefs?.some(ref => ref.pluginId === 'teacher-task-design'))
+        tools.push(createTaskDesignSaveTool(options.design, options.library, refs.teacherTarget));
+      return tools;
     },
     async authorizeHistory(input, history) {
       const selections = teacherSkillSelections(teacherCourseChatInputContextSchema.parse(input.originInput?.context ?? {}));
