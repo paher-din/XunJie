@@ -93,7 +93,8 @@ import { workFileSchema } from '@xunjie/contracts/learning-data';
 import type { AgentSession } from '@xunjie/contracts/agent-sessions';
 import { agentDependenciesCapability, isAgentDependencyRead, type AgentDependencyCall } from '@xunjie/contracts/agent-dependencies';
 import { createWorkspaceTools, resolveWorkspace, workspaceToolNames, type WorkspaceToolOptions } from '@xunjie/agents/workspace-assistant/index';
-import { createLearningTools, learningToolNames, type LearningToolsHost } from '@xunjie/agents/student-assistant/tools/learning-tools';
+import { createLearningTools, inboxToolName, learningToolNames, type LearningToolsHost } from '@xunjie/agents/student-assistant/tools/learning-tools';
+import { createStudentInbox } from './student-inbox.js';
 import { createUserQuestions } from '@xunjie/agents/capabilities/user-questions/index';
 import { createDocumentTools, attachedSearchDocuments } from '@xunjie/agents/capabilities/documents/index';
 import { createStudentFacts } from '@xunjie/agents/capabilities/student-facts/index';
@@ -1159,7 +1160,8 @@ export async function createProductLearningApplication(context: {
                 } catch (error) { if (error instanceof StorageError && error.code === 'missing') return null; throw error; }
               },
             }, materials: projectMaterials, historySource,
-            ...(taskService ? { tasks: (identity: SpaceIdentity, sessionId: string) => taskService.port(identity, sessionId) } : {}) };
+            ...(taskService ? { tasks: (identity: SpaceIdentity, sessionId: string) => taskService.port(identity, sessionId) } : {}),
+            ...(schoolClient ? { inbox: createStudentInbox(schoolClient) } : {}) };
     }
     const studentFacts = learning && directory ? createStudentFacts({ activity: workspaceOpen,
       async sources(identity) {
@@ -1294,8 +1296,9 @@ export async function createProductLearningApplication(context: {
           // Only names actually assembled for this scene, never a wildcard of all potential tools.
           const sceneNames = session.scenario === 'student-assistant' ? learningToolNames : workspaceToolNames;
           const scheduledName = session.scenario === 'student-assistant' && taskService ? 'schedule' : null;
+          const inboxName = session.scenario === 'student-assistant' && schoolClient ? inboxToolName : null;
           const toolNames = [...new Set([...sceneNames, ...documents.map(tool => tool.definition.name), 'student_ask',
-            ...(scheduledName ? [scheduledName] : [])])];
+            ...(scheduledName ? [scheduledName] : []), ...(inboxName ? [inboxName] : [])])];
           const skills = sessionSkills ? createSkillTools({ owner: { ...data!.storage.owner, version: 1 }, skills: sessionSkills,
             toolNames: async () => toolNames }) : undefined;
           const contextExtension = async (input: ScenarioInput) => {

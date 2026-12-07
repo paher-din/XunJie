@@ -10,6 +10,7 @@ import type { AgentToolResult } from '@xunjie/contracts/agent-runtime';
 import type { AgentTool, Facts, ToolCall, ToolContext } from '@xunjie/agent-runtime';
 import { completed, errored, fits, json, projectResult, toolFeedbackBytes } from '../../capabilities/tool-support.js';
 import { verifyProjectCreation, type CreationQuestionsPort } from '../creation-policy.js';
+import { createInboxTool, inboxToolName, type StudentInboxPort } from './inbox-tool.js';
 import { chinaDateString, chinaInstant, chinaTimeString, describeScheduledTaskSchedule, describeScheduledTaskTrigger,
   nextScheduledRun, scheduledTaskToolCommandSchema,
   type ScheduledTaskPort, type ScheduledTaskSchedule, type ScheduledTaskToolSchedule,
@@ -40,6 +41,7 @@ export interface LearningToolsHost {
   searchWorkspaceHistory?(identity: SpaceIdentity, input: WorkspaceHistorySearch, signal: AbortSignal): Promise<WorkspaceHistoryMatches>;
   /** Only the personal desktop owns scheduled tasks; the port is bound to the asking conversation. */
   tasks?(identity: SpaceIdentity, sessionId: string): ScheduledTaskPort;
+  inbox?: () => Promise<StudentInboxPort | null>;
 }
 const same = (a: unknown, b: unknown) => canonicalDigest(a) === canonicalDigest(b);
 const subject = (identity: Omit<SpaceIdentity, 'name'>) => [identity.environmentId, identity.spaceId, identity.principalId, identity.kind];
@@ -49,6 +51,7 @@ const schemas = { list_learning_tasks: learningPageSchema, search_learning: lear
 type ToolName = keyof typeof schemas;
 /** Stable names actually assembled by this host, for Skill allowed-tools resolution. */
 export const learningToolNames: readonly string[] = Object.keys(schemas);
+export { inboxToolName };
 const descriptions: Record<ToolName, string> = {
   list_learning_tasks: '分页列出宿主当前获准的个人和学校学习任务。缺失截止时间如实标明。',
   search_learning: '在当前获准 owner 中搜索学习任务、作品、实验记录和对话；对话仅作来源资料。',
@@ -607,5 +610,6 @@ export function createLearningTools(host: LearningToolsHost): AgentTool[] {
   }));
   if (host.tasks) tools.push({ definition: { name: 'schedule', description: taskDescription, inputSchema: taskInputSchema },
     supportsBackground: false, execute: scheduledTaskTool });
+  if (host.inbox) tools.push(createInboxTool(host.inbox));
   return tools;
 }

@@ -38,7 +38,7 @@ export const workspaceRunRules = `本次运行只处理当前学生问题。需�
 export function ruleVersions(activity?: LearningActivity, scene: RuleVersion['id'] = 'workspace-assistant'): RuleVersion[] {
   return [
     { kind: 'platform', id: 'xunjie-platform', version: PLATFORM_RULES_VERSION },
-    { kind: 'scene', id: scene, version: scene === 'student-assistant' ? 3 : SCENE_RULES_VERSION },
+    { kind: 'scene', id: scene, version: scene === 'student-assistant' ? 4 : SCENE_RULES_VERSION },
     ...(activity?.course ? [{ kind: 'course' as const, id: activity.course.releaseId,
       version: activity.course.contentDigest }] : []),
   ];

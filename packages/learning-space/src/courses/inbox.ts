@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { StorageError } from '@xunjie/storage';
 import type { Migration, OwnedStorage, OwnedTransaction } from '@xunjie/storage';
@@ -8,6 +8,14 @@ import type { InboxContact, InboxThread } from '@xunjie/contracts/course-inbox';
 
 /** Which column of the teaching roster the caller occupies. The roster row is the whole authorization. */
 export type InboxSide = 'teacher' | 'student';
+
+const FINGERPRINT_MAX = 200;
+
+export function inboxSendFingerprint(side: InboxSide, courseId: string, personId: string, body: string): string {
+  const raw = `inbox-send:${side}:${courseId}:${personId}:${body}`;
+  if (raw.length <= FINGERPRINT_MAX) return raw;
+  return `inbox-send:${side}:${courseId}:${personId}:${createHash('sha256').update(body).digest('hex')}`;
+}
 
 /**
  * A conversation exists only where a teaching relationship exists: the composite foreign key
@@ -133,7 +141,7 @@ export function createCourseInbox(storage: OwnedStorage) {
     [input.courseId, teacherId, studentId, identity.spaceId]);
     if (!self) fail('forbidden');
     const saved = await storage.request({ requestId: input.requestId,
-      fingerprint: `inbox-send:${side}:${input.courseId}:${input.personId}:${input.body}` }, async tx => {
+      fingerprint: inboxSendFingerprint(side, input.courseId, input.personId, input.body) }, async tx => {
       const threadId = await ensureThread(tx, input.courseId, teacherId, studentId);
       const { rows: [message] } = await tx.query(`INSERT INTO course_messages(message_id,thread_id,author_role,body)
         VALUES($1,$2,$3,$4) RETURNING message_id AS "messageId",author_role AS "authorRole",body,created_at AS "createdAt"`,

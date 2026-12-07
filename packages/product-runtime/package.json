@@ -52,6 +52,10 @@
     "./scheduled-tasks": {
       "types": "./dist/scheduled-tasks/index.d.ts",
       "import": "./dist/scheduled-tasks/index.js"
+    },
+    "./student-inbox": {
+      "types": "./dist/student-inbox.d.ts",
+      "import": "./dist/student-inbox.js"
     }
   },
   "scripts": {
