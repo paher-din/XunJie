@@ -91,3 +91,20 @@ export type InboxCommand = z.infer<typeof inboxCommandSchema>;
 export const INBOX_MESSAGE_MAX = 4000;
 export const INBOX_NOTICE_WINDOW_DAYS = 30;
 export const INBOX_SUBMISSION_LIMIT = 200;
+
+export const INBOX_NOTICE_LABELS: Record<InboxNotice['kind'], string> = {
+  new: '任务发布', updated: '任务更新', feedback: '教师反馈', submitted: '学生提交',
+};
+export const INBOX_NOTICE_SEARCH_ALIASES: Record<InboxNotice['kind'], readonly string[]> = {
+  new: ['发布', '新任务', '已发布'],
+  updated: ['更新', '已更新'],
+  feedback: ['反馈', '已反馈', '老师反馈'],
+  submitted: ['提交', '已提交', '作业'],
+};
+
+export function inboxNoticeKindForQuery(value: string): InboxNotice['kind'] | null {
+  const needle = value.trim().toLowerCase();
+  if (!needle) return null;
+  return (Object.keys(INBOX_NOTICE_LABELS) as InboxNotice['kind'][]).find(kind =>
+    [INBOX_NOTICE_LABELS[kind], ...INBOX_NOTICE_SEARCH_ALIASES[kind]].some(alias => alias.toLowerCase() === needle)) ?? null;
+}
