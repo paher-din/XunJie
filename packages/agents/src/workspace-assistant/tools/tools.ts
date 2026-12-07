@@ -19,6 +19,7 @@ import { verifyPlannedExecution } from '@xunjie/learning-space/learning-data/pla
 import type { TeachingToolHost, TeachingToolScope, TeachingToolCleanupScope, TeachingPreparedTool, TeachingToolOutcome } from '../../capabilities/tool-discovery/tool-types.js';
 import { teachingDefinitions } from './tools-schema.js';
 import { aluVerificationAction } from './alu-tools.js';
+import { prepareV4CourseOperation } from './component-agent-interface.js';
 import { imageRoute, retainWorkImage, type TeachingImageModels } from '../../capabilities/documents/tools-images.js';
 import { pdfReadingOutcome, pdfSearchOutcome, pdfTextInputSchema, pdfTextOutcome } from '../../capabilities/documents/tools-pdf.js';
 import { pdfReadInputSchema, pdfFindInputSchema } from '@xunjie/contracts/pdf-materials';
@@ -212,6 +213,21 @@ export function createTeachingTools(options: {
           location: 'browser' as const, conflictKey: conflictKey + ':component:' + binding.key,
           basis: { scope: scopeBasis(scope), binding, action, requestId: commandId } }));
       }
+      if (manifest.formatVersion === 4) {
+        const records = learning().executionRecords;
+        const predPhase = await authorizedPredictionPhase(scope.activity, scope.input,
+          records ? requestId => records.read(scope.identity, scope.activity.activityId, requestId) : undefined);
+        const v4 = await prepareV4CourseOperation(scope as HostScope, binding, commandId, args, {
+          learning,
+          predictionSubmitted: predPhase === 'submitted' || predPhase === 'free-observation',
+          ...(options.environment ? { environment: options.environment } : {}),
+          ...(options.device ? { device: options.device } : {}),
+        });
+        effect = v4.effect;
+        location = v4.location;
+        conflictKey += ':component:' + binding.key;
+        detail = v4.detail;
+      } else {
       if (manifest.formatVersion !== 1) fail('invalid');
       const fixedAction = fixed?.protocolVersion === 2 ? fixed : undefined;
       const native = !!manifest.session;
@@ -280,6 +296,7 @@ export function createTeachingTools(options: {
                 .map(key => [key, Math.min((manifest.session!.budgets as Record<string, number>)[key]!, teacherBudgets?.[key] ?? Infinity)])) } } : {}),
             ...(device ? { device } : {}), initiator: { kind: 'agent', principalId: scope.identity.principalId } } });
         detail = { binding, action, requestId: commandId };
+      }
       }
     } else {
       const reference = name !== 'execution_stop' ? scope.input.draft.references.find(item => item.source.kind === 'component'
@@ -629,7 +646,13 @@ export function createTeachingTools(options: {
     const records = learning().executionRecords;
     const read = records ? (requestId: string) => records.read(scope.identity, scope.activity.activityId, requestId) : undefined;
     const phase = await authorizedPredictionPhase(scope.activity, scope.input, read);
-    if (resultsHidden(phase) && call.name === 'course_operation')
+    const targetBinding = call.name === 'course_operation' && typeof call.input.componentKey === 'string'
+      ? scope.activity.course?.components?.find(item => item.key === call.input.componentKey) : undefined;
+    const v4AllowsPrePrediction = targetBinding?.definition.manifest.formatVersion === 4
+      && targetBinding.definition.manifest.agentInterface?.exposedOperations?.some(
+        op => op.operationId === call.input.operationId && op.respectsPredictionGate === false,
+      );
+    if (resultsHidden(phase) && call.name === 'course_operation' && !v4AllowsPrePrediction)
       return { kind: 'completed', outcome: 'error', summary: '课程要求先提交预测；提交前不能由 Agent 运行或读取实际结果。' };
     if (call.name === 'read_reference') {
       const reference = scope.input.draft.references.find(item => item.referenceId === call.input.referenceId);

@@ -15,6 +15,19 @@ function aluBindings(activity: LearningActivity): ComponentBinding[] {
     && binding.definition.manifest.runtime.adapterId === 'icarus-alu');
 }
 
+function v4PredictionBindings(activity: LearningActivity): ComponentBinding[] {
+  return (activity.course?.components ?? []).filter(binding => {
+    const manifest = binding.definition.manifest;
+    if (manifest.formatVersion !== 4 || !manifest.agentInterface) return false;
+    const iface = manifest.agentInterface;
+    return Boolean(
+      iface.stateViews?.some(view => view.redactInPredictionGate)
+      || iface.observationViews?.some(view => view.respectsPredictionGate)
+      || iface.exposedOperations?.some(op => op.respectsPredictionGate),
+    );
+  });
+}
+
 function fixedState(files: readonly WorkFile[], binding: ComponentBinding): WorkFile | undefined {
   const name = componentStateName(binding.key);
   return files.find(file => file.name === name && file.kind === 'state' && file.encoding === 'json');
@@ -27,10 +40,11 @@ function fixedState(files: readonly WorkFile[], binding: ComponentBinding): Work
  */
 export function predictionPhase(activity: LearningActivity, input: ActionInput): PredictionPhase {
   if (!predictionResultsHidden(activity.course?.helpPolicy)) return 'not-required';
-  const bindings = aluBindings(activity);
-  if (!bindings.length) return 'not-required';
+  const alu = aluBindings(activity);
+  const v4 = v4PredictionBindings(activity);
+  if (!alu.length && !v4.length) return 'not-required';
   const files = [...input.works, ...input.draft.bases];
-  for (const binding of bindings) {
+  for (const binding of alu) {
     const file = fixedState(files, binding);
     if (!file) continue;
     try {
@@ -41,6 +55,21 @@ export function predictionPhase(activity: LearningActivity, input: ActionInput):
         return 'submitted';
     } catch {
       // A damaged state is not evidence that a prediction was submitted.
+    }
+  }
+  for (const binding of v4) {
+    const file = fixedState(files, binding);
+    if (!file) continue;
+    try {
+      const state = JSON.parse(file.value) as { content?: Record<string, unknown> };
+      const content = state.content ?? {};
+      if (content.feedbackPolicy === 'live') return 'free-observation';
+      if (content.predictionSubmitted === true
+        || (content.feedbackPolicy === 'hold' && typeof content.caseRequestId === 'string' && content.caseRequestId)) {
+        return 'submitted';
+      }
+    } catch {
+      // Damaged component state leaves prediction unsubmitted.
     }
   }
   return 'pending';
@@ -80,20 +109,44 @@ export async function authorizedPredictionPhase(activity: LearningActivity, inpu
   read?: (requestId: string) => Promise<ExecutionRecord | null>): Promise<PredictionPhase> {
   const inferred = predictionPhase(activity, input);
   if (inferred !== 'submitted') return inferred;
+  if (!aluBindings(activity).length) return 'submitted';
   return read && await capturedPrediction(activity, input, read) ? 'submitted' : 'pending';
 }
 
 /** Result visibility is also bounded by the original command's stage. */
 export async function allowsExecutionResult(activity: LearningActivity, requestId: string,
   read?: (requestId: string) => Promise<ExecutionRecord | null>): Promise<boolean> {
-  if (!predictionResultsHidden(activity.course?.helpPolicy) || !aluBindings(activity).length) return true;
+  if (!predictionResultsHidden(activity.course?.helpPolicy)) return true;
+  const alu = aluBindings(activity);
+  const v4 = v4PredictionBindings(activity);
+  if (!alu.length && !v4.length) return true;
   if (!read) return false;
   try {
     const record = await read(requestId);
     if (!record || record.requestId !== requestId) return false;
     const action = anyExecutionActionSchema.parse(JSON.parse(record.actionText));
-    return action.requestId === requestId && action.scope.activityId === activity.activityId
-      && aluResultAllowedBeforeSubmission(action, activity.course?.helpPolicy);
+    if (action.requestId !== requestId || action.scope.activityId !== activity.activityId) return false;
+    if (action.protocolVersion === 3) {
+      return aluResultAllowedBeforeSubmission(action, activity.course?.helpPolicy);
+    }
+    const binding = v4.find(item => item.key === action.execution.instance.key);
+    if (!binding || binding.definition.manifest.formatVersion !== 4) {
+      return alu.length ? false : true;
+    }
+    const opId = action.execution.operation.operationId;
+    const iface = binding.definition.manifest.agentInterface;
+    const gated = Boolean(
+      iface?.observationViews?.some(view => view.operationIds.includes(opId) && view.respectsPredictionGate)
+      || iface?.exposedOperations?.some(op => op.operationId === opId && op.respectsPredictionGate),
+    );
+    if (!gated) return true;
+    const stateFile = action.execution.basis.works.find(w => w.name === componentStateName(binding.key));
+    if (!stateFile) return false;
+    const parsed = JSON.parse(stateFile.value) as { content?: Record<string, unknown> };
+    const content = parsed.content ?? {};
+    return content.predictionSubmitted === true
+      || content.feedbackPolicy === 'live'
+      || (content.feedbackPolicy === 'hold' && typeof content.caseRequestId === 'string' && !!content.caseRequestId);
   } catch { return false; }
 }
 

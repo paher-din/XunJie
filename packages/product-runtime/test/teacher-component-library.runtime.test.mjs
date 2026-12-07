@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { simulateComponentAgentRun } from '@xunjie/agents/workspace-assistant/index';
+import { componentInstanceId, componentStateName } from '@xunjie/contracts/components';
+import { semanticReferenceCopy } from '@xunjie/contracts/question-drafts';
 import { renderAuthoredComponent } from '@xunjie/ui/course-component';
 import { createFileBackend, openStorage, provisionStorage, StorageError } from '@xunjie/storage';
 import {
@@ -568,4 +571,396 @@ test('teacher workspace previews & publishes a course task assembled with a libr
   });
   assert.equal(activity.course.components.length, 1);
   assert.equal(activity.course.components[0].definition.manifest.formatVersion, 4);
+});
+
+test('WP10 Phase 2 real-postgres runtime: declarative semantic refs, WP09 extraction, C2 mark-js, simulateAgent & selective task draft sync', async t => {
+  const { openDomain } = await setupPg(t);
+  const schoolStorage = await openDomain(spaceCourseMigrations);
+  const learningStorage = await openDomain(learningMigrations);
+
+  const spaces = createSpaces(schoolStorage);
+  const courses = createCourses(schoolStorage, spaces);
+  const teacher = await spaces.createMember({ requestId: randomUUID(), loginName: 'p2-teacher', password: randomUUID() });
+  const student = await spaces.createMember({ requestId: randomUUID(), loginName: 'p2-student', password: randomUUID() });
+  await spaces.setMemberPermission({ requestId: randomUUID(), principalId: teacher.principalId, permission: 'course.manage', enabled: true });
+
+  const courseId = randomUUID();
+  const baseTaskId = randomUUID();
+  const baseReleaseId = randomUUID();
+  await courses.registerRelease({
+    formatVersion: 1,
+    requestId: randomUUID(),
+    course: { courseId, name: '论证与史料分析' },
+    task: { taskId: baseTaskId, title: '课前导入', summary: '' },
+    release: {
+      releaseId: baseReleaseId,
+      objectives: ['理解论证结构'],
+      requirements: '完成基础梳理',
+      materials: [],
+      starterWorks: [],
+      capabilities: [],
+      components: [],
+      helpPolicy: { version: 1, questions: 'allowed', scope: 'course' },
+    },
+    resources: [],
+  });
+  await courses.setAccess({ requestId: randomUUID(), courseId, principalId: student.principalId, active: true });
+  await courses.teacherPublications.setRoster({
+    requestId: randomUUID(),
+    courseId,
+    teacherId: teacher.principalId,
+    studentIds: [student.principalId],
+    active: true,
+  });
+
+  const target = { ...learningStorage.owner, version: 1 };
+  await spaces.bindMember(teacher, target);
+  await spaces.bindMember(student, target);
+
+  const library = createTeacherComponentLibrary(learningStorage, {
+    authorize: async () => {},
+    simulateAgent: simulateComponentAgentRun,
+  });
+  const learning = createLearningData(learningStorage, spaces, courses);
+  const workspace = createTeacherWorkspace(learningStorage, {
+    authorize: async () => {},
+    catalog: async id => ({ courses: await courses.listTeacherCourses(id) }),
+    readRelease: (id, _cid, releaseId) => courses.readRelease(id, releaseId),
+    readReleaseMaterial: (id, _cid, releaseId, materialId) => courses.readMaterial(id, releaseId, materialId),
+    readReleaseMaterialPart: (id, _cid, releaseId, materialId, offset) => courses.readMaterialPart(id, releaseId, materialId, offset),
+    roster: (_id, cid) => courses.teacherPublications.roster(teacher, cid),
+    delegate: (id, cid, cmd) => courses.teacherDesign(id, cid, cmd),
+    componentLibrary: library,
+  });
+
+  // 1. C2 platform-approved mark-js catalog + publish C2
+  const approvedDeps = await library.execute(teacher, { action: 'listApprovedDependencies' });
+  assert.equal(approvedDeps.length, 1);
+  const mark = approvedDeps[0];
+  assert.equal(mark.dependencyId, 'mark-js');
+  const c2Html = packUtf8(renderAuthoredComponent({ title: '高亮阅读器', markup: '<section data-root><h2>材料标注</h2></section>', css: '[data-root]{font-size:15px;}', script: '' }));
+  const c2Created = await library.execute(teacher, {
+    action: 'createDraft',
+    requestId: randomUUID(),
+    origin: 'authored',
+    title: '高亮阅读器',
+    bundle: {
+      requestId: randomUUID(),
+      manifest: {
+        formatVersion: 4,
+        componentId: randomUUID(),
+        version: 1,
+        hostApiVersion: 1,
+        preparationProtocolVersion: 2,
+        title: '高亮阅读器',
+        entry: { resourceId: c2Html.resourceId, sha256: c2Html.sha256, byteLength: c2Html.byteLength, mediaType: 'text/html' },
+        stateVersion: 1,
+        stateShape: { type: 'object', properties: {} },
+        initialState: {},
+        requiredCapabilities: ['workspace.read', 'material.highlight'],
+        dependencies: [{
+          dependencyId: mark.dependencyId,
+          package: mark.package,
+          version: mark.version,
+          role: mark.role,
+          resourceId: mark.resourceId,
+          sha256: mark.sha256,
+          byteLength: mark.byteLength,
+          mediaType: mark.mediaType,
+          loadOrder: 0,
+          preparationTypes: ['browser'],
+        }],
+        environment: {
+          preparationType: 'browser',
+          preparationProtocolVersion: 2,
+          requiredFeatures: ['sandboxed-iframe'],
+          selfTestVersion: 1,
+          capabilityDependencies: [{ capability: 'material.highlight', dependencyIds: ['mark-js'] }],
+        },
+        budget: {
+          resourceCount: 4,
+          totalResourceBytes: c2Html.byteLength + mark.byteLength + 1024,
+          preparationTimeoutMs: 15000,
+          selfTestTimeoutMs: 15000,
+          cacheScope: 'device-local',
+        },
+        selfTest: {
+          selfTestVersion: 1,
+          material: { title: '示例阅读材料', text: '论证必须由可靠证据支持。' },
+          steps: mark.selfTestSteps,
+        },
+      },
+      contentBase64: c2Html.base64,
+      dependencies: [{ resourceId: mark.resourceId, contentBase64: mark.contentBase64 }],
+    },
+  });
+  const c2Published = await library.execute(teacher, {
+    action: 'publishVersion',
+    requestId: randomUUID(),
+    componentId: c2Created.item.componentId,
+    draftId: c2Created.draft.draftId,
+  });
+  assert.equal(c2Published.item.capabilityLevel, 'C2');
+
+  // 2. WP09 artifact DB persistence -> listExtractableArtifacts -> extractFromArtifact -> publish C1
+  const teacherActivity = await learning.create(teacher, {
+    requestId: randomUUID(),
+    goal: '设计课堂论证分析卡片',
+    question: '请先产出一张可标注论据的卡片',
+    references: [],
+  });
+  await learning.artifacts.publish(teacher, teacherActivity.activityId, {
+    requestId: randomUUID(),
+    payload: {
+      formatVersion: 1,
+      title: '史料论据摘录卡',
+      display: 'card',
+      html: '<section data-root><h2>史料摘录</h2></section>',
+      css: '[data-root]{font-size:15px;}',
+      javascript: 'async function boot(){ await window.xunjie.read(); } boot();',
+      hostApiVersion: 1,
+      stateVersion: 1,
+      stateShape: {
+        type: 'object',
+        properties: {
+          items: {
+            type: 'array',
+            maxItems: 20,
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', maxLength: 64 },
+                quote: { type: 'string', maxLength: 300 },
+              },
+            },
+          },
+        },
+      },
+      initialState: { items: [] },
+      semanticFields: [{ key: 'items', meaning: '学生摘录的史料条目' }],
+      semanticObjects: [],
+      requiredCapabilities: ['workspace.read', 'workspace.change', 'student.respond', 'materials.read'],
+    },
+  });
+  const extractables = await library.execute(teacher, { action: 'listExtractableArtifacts' });
+  assert.equal(extractables.length, 1);
+  assert.equal(extractables[0].title, '史料论据摘录卡');
+  const extractedDetail = await library.execute(teacher, {
+    action: 'extractFromArtifact',
+    requestId: randomUUID(),
+    artifactId: extractables[0].artifactId,
+    revisionId: extractables[0].revisionId,
+  });
+  assert.equal(extractedDetail.item.origin, 'artifact-extracted');
+  assert.equal(extractedDetail.item.capabilityLevel, 'C1');
+  assert.deepEqual(extractedDetail.draft.metadata?.extractedFromArtifact?.strippedCapabilities, ['student.respond', 'materials.read']);
+  const extractedPublished = await library.execute(teacher, {
+    action: 'publishVersion',
+    requestId: randomUUID(),
+    componentId: extractedDetail.item.componentId,
+    draftId: extractedDetail.draft.draftId,
+  });
+  assert.equal(extractedPublished.item.latestVersion, 1);
+
+  // 3. simulateAgent under predictionGate hidden vs submitted
+  const { entryMeta: _em, ...argBase } = makeV4C1Bundle({ title: '可同步论证卡' });
+  const argBundleV1 = {
+    ...argBase,
+    manifest: {
+      ...argBase.manifest,
+      agentInterface: {
+        ...argBase.manifest.agentInterface,
+        stateViews: [{
+          viewId: 'cards-view',
+          description: '读取卡片标题',
+          fields: [{ path: 'cards[].title', meaning: '卡片标题', maxChars: 120 }],
+          redactInPredictionGate: true,
+        }],
+      },
+    },
+  };
+  const simHidden = await library.execute(teacher, {
+    action: 'simulateAgent',
+    bundle: argBundleV1,
+    sampleState: { cards: [{ id: 'c1', title: '隐藏标题' }] },
+    helpPolicy: {
+      version: 1,
+      questions: 'allowed',
+      scope: 'course',
+      workspaceOps: 'disabled',
+      answers: 'socratic',
+      predictionGate: { formatVersion: 1, hideResultsBeforePrediction: true },
+    },
+    predictionSubmitted: false,
+  });
+  assert.equal(simHidden.effectivePolicy.predictionHidden, true);
+  assert.equal(simHidden.projectedStateViews[0].redacted, true);
+
+  // 4. Task drafts v1, publish v2 (stateVersion 1 -> compatible), sync only Draft A, then publish v3 (stateVersion 2 -> state-version-changed)
+  const libCreated = await library.execute(teacher, {
+    action: 'createDraft',
+    requestId: randomUUID(),
+    origin: 'authored',
+    title: '可同步论证卡',
+    bundle: argBundleV1,
+  });
+  const libV1 = await library.execute(teacher, {
+    action: 'publishVersion',
+    requestId: randomUUID(),
+    componentId: libCreated.item.componentId,
+    draftId: libCreated.draft.draftId,
+  });
+  const toolV1 = {
+    key: 'arg-cards',
+    title: '可同步论证卡',
+    placement: 'step',
+    componentId: libV1.item.componentId,
+    version: 1,
+    sha256: libV1.item.versions[0].entrySha256,
+    sourceKind: 'library',
+    formatVersion: 4,
+    materialIds: [],
+  };
+  const draftFields = taskTitle => ({
+    title: taskTitle,
+    summary: '梳理证据',
+    requirements: '至少列出两条证据',
+    objectives: ['辨识论据'],
+    checklist: [],
+    publicMaterials: [],
+    assessment: '',
+    helpPolicy: { version: 1, questions: 'allowed', scope: 'course' },
+    activityTools: [toolV1],
+  });
+  const draftA = await workspace.execute(teacher, courseId, { action: 'create', requestId: randomUUID(), fields: draftFields('任务草稿 A') });
+  const draftB = await workspace.execute(teacher, courseId, { action: 'create', requestId: randomUUID(), fields: draftFields('任务已发布 B') });
+  const previewB = await workspace.execute(teacher, courseId, { action: 'preview', requestId: randomUUID(), draftId: draftB.draftId, revision: draftB.revision, scope: 'course' });
+  const releaseB = await workspace.execute(teacher, courseId, { action: 'confirm', requestId: previewB.requestId, previewId: previewB.previewId });
+  const draftC = await workspace.execute(teacher, courseId, { action: 'create', requestId: randomUUID(), fields: draftFields('任务草稿 C') });
+
+  // Student opens released task B (pinned at v1) and submits a declarative semantic reference (component-state-objects)
+  const studentAct = await learning.createCourse(student, { requestId: randomUUID(), releaseId: releaseB.releaseId });
+  const boundComp = studentAct.course.components[0];
+  const stateContent = { cards: [{ id: 'c1', title: '一手文献反驳' }] };
+  const stateValue = JSON.stringify({
+    formatVersion: 1,
+    instanceId: componentInstanceId(studentAct.activityId, boundComp.key),
+    componentId: boundComp.definition.manifest.componentId,
+    version: boundComp.definition.manifest.version,
+    definitionDigest: boundComp.definition.digest,
+    stateVersion: boundComp.definition.manifest.stateVersion,
+    operationId: randomUUID(),
+    content: stateContent,
+  });
+  const stateFile = {
+    objectId: randomUUID(),
+    contentId: randomUUID(),
+    name: componentStateName(boundComp.key),
+    kind: 'state',
+    encoding: 'json',
+    mediaType: 'application/vnd.xunjie.component-state+json',
+    value: stateValue,
+  };
+  await learning.works.sync(student, studentAct.activityId, { requestId: randomUUID(), baseRevision: 0, files: [stateFile] });
+
+  const semanticRange = { kind: 'semantic', formatVersion: 1, typeId: 'component-state-objects', version: 1, target: { objectIds: ['c1'] }, start: 0, end: 1 };
+  const validCopy = semanticReferenceCopy(semanticRange, stateContent, { declarations: boundComp.definition.manifest.semanticReferences });
+  const semanticSource = {
+    kind: 'component',
+    formatVersion: 1,
+    environmentId: student.environmentId,
+    spaceId: student.spaceId,
+    principalId: student.principalId,
+    activityId: studentAct.activityId,
+    instanceId: componentInstanceId(studentAct.activityId, boundComp.key),
+    componentId: boundComp.definition.manifest.componentId,
+    componentVersion: boundComp.definition.manifest.version,
+    definitionDigest: boundComp.definition.digest,
+    bindingKey: boundComp.key,
+    objectId: stateFile.objectId,
+    contentId: stateFile.contentId,
+    origin: 'state',
+    requestId: null,
+    executionRef: null,
+  };
+  const validRef = {
+    referenceId: randomUUID(),
+    sourceName: '可同步论证卡',
+    source: semanticSource,
+    range: { ...semanticRange, end: validCopy.length },
+    copy: validCopy,
+    copyDigest: createHash('sha256').update(validCopy, 'utf8').digest('hex'),
+  };
+  await learning.drafts.verifyReferences(student, studentAct.activityId, { bases: [], references: [validRef] });
+  const spoofCopy = '篡改的伪造卡片标题';
+  await assert.rejects(
+    learning.drafts.verifyReferences(student, studentAct.activityId, {
+      bases: [],
+      references: [{ ...validRef, range: { ...semanticRange, end: spoofCopy.length }, copy: spoofCopy, copyDigest: createHash('sha256').update(spoofCopy, 'utf8').digest('hex') }],
+    }),
+    err => err instanceof StorageError,
+  );
+
+  // Fork self next draft v2 (same stateVersion: 1) & publish
+  const forkedV2 = await library.execute(teacher, { action: 'forkVersion', requestId: randomUUID(), sourceComponentId: libV1.item.componentId, sourceVersion: 1 });
+  const v2Pack = packUtf8(renderAuthoredComponent({ title: '可同步论证卡', markup: '<div id="app">v2</div>', css: '', script: '' }));
+  const savedV2 = await library.execute(teacher, {
+    action: 'saveDraft',
+    requestId: randomUUID(),
+    componentId: libV1.item.componentId,
+    draftId: forkedV2.draft.draftId,
+    bundle: {
+      ...forkedV2.draft.bundle,
+      contentBase64: v2Pack.base64,
+      manifest: {
+        ...forkedV2.draft.bundle.manifest,
+        entry: { resourceId: v2Pack.resourceId, sha256: v2Pack.sha256, byteLength: v2Pack.byteLength, mediaType: 'text/html' },
+      },
+    },
+  });
+  await library.execute(teacher, { action: 'publishVersion', requestId: randomUUID(), componentId: libV1.item.componentId, draftId: savedV2.draft.draftId });
+
+  const usagesAtV2 = await library.execute(teacher, { action: 'listTaskUsages', componentId: libV1.item.componentId });
+  assert.equal(usagesAtV2.length, 2); // Only unpublished drafts A and C; never published draft B
+  assert.ok(usagesAtV2.every(u => u.compatibility === 'compatible' && u.needsUpdate === true));
+
+  const syncRes = await library.execute(teacher, {
+    action: 'syncTaskDrafts',
+    requestId: randomUUID(),
+    componentId: libV1.item.componentId,
+    targetVersion: 2,
+    draftIds: [draftA.draftId, draftB.draftId],
+  });
+  assert.deepEqual(syncRes.syncedDraftIds, [draftA.draftId]);
+  assert.deepEqual(syncRes.skippedDraftIds, [draftB.draftId]);
+
+  // Verify published release B still untouched at v1
+  const releaseBCheck = await courses.readRelease(student, releaseB.releaseId);
+  assert.equal(releaseBCheck.components[0].definition.manifest.version, 1);
+
+  // Publish v3 with stateVersion: 2 -> both Draft A (v2) and Draft C (v1) show state-version-changed
+  const forkedV3 = await library.execute(teacher, { action: 'forkVersion', requestId: randomUUID(), sourceComponentId: libV1.item.componentId, sourceVersion: 2 });
+  const savedV3 = await library.execute(teacher, {
+    action: 'saveDraft',
+    requestId: randomUUID(),
+    componentId: libV1.item.componentId,
+    draftId: forkedV3.draft.draftId,
+    bundle: {
+      ...forkedV3.draft.bundle,
+      manifest: { ...forkedV3.draft.bundle.manifest, stateVersion: 2 },
+    },
+  });
+  await library.execute(teacher, { action: 'publishVersion', requestId: randomUUID(), componentId: libV1.item.componentId, draftId: savedV3.draft.draftId });
+
+  const usagesAtV3 = await library.execute(teacher, { action: 'listTaskUsages', componentId: libV1.item.componentId });
+  const usageA = usagesAtV3.find(u => u.draftId === draftA.draftId);
+  const usageC = usagesAtV3.find(u => u.draftId === draftC.draftId);
+  assert.equal(usageA.pinnedVersion, 2);
+  assert.equal(usageA.revision, 2);
+  assert.equal(usageA.compatibility, 'state-version-changed');
+  assert.equal(usageC.pinnedVersion, 1);
+  assert.equal(usageC.compatibility, 'state-version-changed');
+
+  await validateTeacherComponentLibrary(learningStorage);
+  await validateLearningData(learningStorage);
 });

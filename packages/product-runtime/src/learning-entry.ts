@@ -90,7 +90,7 @@ import { createAgentDependencyChannel, createAgentDependencyClient, type AgentSe
 import { workFileSchema } from '@xunjie/contracts/learning-data';
 import type { AgentSession } from '@xunjie/contracts/agent-sessions';
 import { agentDependenciesCapability, isAgentDependencyRead, type AgentDependencyCall } from '@xunjie/contracts/agent-dependencies';
-import { createWorkspaceTools, resolveWorkspace, workspaceToolNames, type WorkspaceToolOptions } from '@xunjie/agents/workspace-assistant/index';
+import { createWorkspaceTools, resolveWorkspace, simulateComponentAgentRun, workspaceToolNames, type WorkspaceToolOptions } from '@xunjie/agents/workspace-assistant/index';
 import { createLearningTools, learningToolNames, type LearningToolsHost } from '@xunjie/agents/student-assistant/tools/learning-tools';
 import { createUserQuestions } from '@xunjie/agents/capabilities/user-questions/index';
 import { createDocumentTools, attachedSearchDocuments } from '@xunjie/agents/capabilities/documents/index';
@@ -921,7 +921,9 @@ export async function createProductLearningApplication(context: {
       if (!learning) throw new StorageError('unavailable');
       return learning.createLessonPreview(identity, draft.fields.title, preview);
     }
-    const teacherComponentLibrary = data ? createTeacherComponentLibrary(data.storage, { authorize: authorizeTeacher }) : undefined;
+    const teacherComponentLibrary = data
+      ? createTeacherComponentLibrary(data.storage, { authorize: authorizeTeacher, simulateAgent: simulateComponentAgentRun })
+      : undefined;
     async function teacherLibrary(identity: SpaceIdentity, courseId: string, value: unknown) {
       if (!teacherWorkspace) throw new StorageError('unavailable');
       return teacherWorkspace.library(identity, courseId, value);
