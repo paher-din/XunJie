@@ -1,4 +1,5 @@
 import type { AgentConversation } from '@xunjie/contracts/agent-service'
+import type { ModelMessageImage } from '@xunjie/contracts/model-connections'
 import type { SessionProjection } from '../../product/personal-history'
 
 /** 直接从投影类型取形状，脚本里的载荷跟线上契约不会各写一套。 */
@@ -10,10 +11,14 @@ type ProjectedWorkspace = AgentConversation['workspaces'][number]
  * 只喂 UI，不接模型、不发网络请求；字段与线上投影一致，SessionConversation 走的是同一条渲染路径。
  */
 export type Step =
-  | { kind: 'think'; ms: number; text: string }
-  | { kind: 'tool'; ms: number; name: string; args: NonNullable<ProjectedTool['arguments']>; summary: string; failed?: boolean }
-  | { kind: 'say'; chunks: string[]; gapMs: number }
-  | { kind: 'question'; prompt: string; options: { id: string; label: string }[]; skippable?: boolean }
+  /** hold：把这一拍停住（思考行保持进行中），等界面点继续。 */
+  | { kind: 'think'; ms: number; text: string; hold?: boolean }
+  | { kind: 'tool'; ms: number; name: string; args: NonNullable<ProjectedTool['arguments']>; summary: string; failed?: boolean
+      skill?: NonNullable<ProjectedTool['skill']>; hold?: boolean }
+  /** 提问：allowText 关掉「用自己的话回答」；malformed 让载荷解析失败，验证兜底。 */
+  /** holdAt：吐到第几个 chunk 停住，用来看半截正文与流式光标。 */
+  | { kind: 'say'; chunks: string[]; gapMs: number; holdAt?: number }
+  | { kind: 'question'; prompt: string; options: { id: string; label: string }[]; skippable?: boolean; allowText?: boolean; malformed?: boolean }
   | { kind: 'workspace'; workspace: ProjectedWorkspace['workspace'] }
   | { kind: 'cite'; label: string; claim: string; offset?: number }
   | { kind: 'end'; outcome: 'settled' | 'stopped' | 'failed'; reason?: string }
@@ -26,6 +31,14 @@ export interface TurnScript {
   queued?: string
   /** 首帧到第一个事件之间的等待；线上这段是网络与排队延迟。 */
   leadMs?: number
+  /** 这条输入带的附件名（pdf、图片等在消息里显示为附件条）。 */
+  attachments?: string[]
+  /** 图片附件：缩略图走本机预览仓，读不到时退化成名字。 */
+  images?: ModelMessageImage[]
+  /** 首帧就停住：等第一个输出之前的等待态。 */
+  holdLead?: boolean
+  /** 定时任务发来的输入：消息上方会有一条来源。 */
+  source?: AgentConversation['inputs'][number]['source']
 }
 
 export type ScenarioId = 'student' | 'workspace' | 'teacher'
@@ -84,18 +97,51 @@ export class StreamEngine {
   private running = false
   private speed = 1
   private pendingAnswer: { questionId: string; toolCallId: string; resume: () => void } | null = null
+  private pending: (() => void) | null = null
+  private held = false
+  private statusListeners = new Set<() => void>()
+  private options: EngineOptions
   readonly sessionId: string
 
   constructor(options: EngineOptions) {
+    this.options = options
     this.sessionId = options.sessionId
     this.conversation = this.seed(options)
   }
 
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
   snapshot = () => this.conversation
+  /** 播放器状态单独一条通道：停在哪一拍不需要重建整段投影。 */
+  subscribeStatus = (listener: () => void) => { this.statusListeners.add(listener); return () => { this.statusListeners.delete(listener) } }
+  statusSnapshot = () => this.held
   get active() { return this.running }
 
+  private setHeld(value: boolean, continuation?: () => void) {
+    this.held = value
+    if (continuation) this.pending = continuation
+    for (const listener of this.statusListeners) listener()
+  }
+
+  /** 停住的那一拍接着走。 */
+  resume() {
+    const next = this.pending
+    this.pending = null
+    this.running = true
+    this.setHeld(false)
+    next?.()
+  }
+
   setSpeed(value: number) { this.speed = value }
+  /** 回到初始历史：每条剧本都从干净会话开始，状态之间不互相污染。 */
+  reset() {
+    this.clear()
+    this.pendingAnswer = null
+    this.pending = null
+    this.running = false
+    this.setHeld(false)
+    this.conversation = { ...this.seed(this.options), lastSeq: this.seq++ }
+    for (const listener of this.listeners) listener()
+  }
   dispose() { this.clear(); this.listeners.clear() }
 
   private clear() {
@@ -147,9 +193,13 @@ export class StreamEngine {
       this.publish(draft => ({
         ...draft,
         turns: [...draft.turns, turn(turnId, this.sessionId, 'active', startedAt, null)],
-        inputs: [...draft.inputs, { inputId, turnId, version: 1, state: 'adopted', text: script.text, createdAt: startedAt },
+        inputs: [...draft.inputs, { inputId, turnId, version: 1, state: 'adopted', text: script.text, createdAt: startedAt,
+          ...(script.attachments?.length ? { attachmentNames: script.attachments } : {}),
+          ...(script.images?.length ? { images: script.images } : {}),
+          ...(script.source ? { source: script.source } : {}) },
           ...(script.queued ? [{ inputId: uuid(++clock + 6100), turnId, version: 1, state: 'deferred' as const, text: script.queued, createdAt: startedAt }] : [])],
-        messages: [...draft.messages, { messageId: `user:${inputId}`, turnId, inputId, role: 'user' as const, text: script.text, createdAt: startedAt, state: 'settled' as const }],
+        messages: [...draft.messages, { messageId: `user:${inputId}`, turnId, inputId, role: 'user' as const, text: script.text, createdAt: startedAt, state: 'settled' as const,
+          ...(script.source ? { source: script.source } : {}) }],
       }))
     }
 
@@ -170,11 +220,13 @@ export class StreamEngine {
           const at = new Date().toISOString()
           this.publish(draft => ({ ...draft, thinking: [...(draft.thinking ?? []),
             { messageId: thinkingId, turnId: ids.turnId, inputId: ids.inputId, stepId: ids.stepId, stepNo: 1, text: step.text, createdAt: at, active: true }] }))
-          wait(step.ms, () => {
+          const settle = () => {
             this.publish(draft => ({ ...draft, thinking: (draft.thinking ?? []).map(item => item.messageId === thinkingId
               ? { ...item, active: false, completedAt: new Date().toISOString() } : item) }))
             next()
-          })
+          }
+          if (step.hold) { this.running = false; this.setHeld(true, settle); return }
+          wait(step.ms, settle)
           return
         }
         case 'tool': {
@@ -182,30 +234,32 @@ export class StreamEngine {
           const at = new Date().toISOString()
           this.publish(draft => ({ ...draft, tools: [...draft.tools, { toolCallId, turnId: ids.turnId, stepId: ids.stepId, name: step.name,
             arguments: step.args, state: 'started', result: null, stepNo: 1, createdAt: at, inputId: ids.inputId }] }))
-          wait(step.ms, () => {
+          const settle = () => {
             this.publish(draft => ({ ...draft, tools: draft.tools.map(tool => tool.toolCallId === toolCallId
               ? { ...tool, state: 'closed', result: step.failed
                 ? { kind: 'completed', outcome: 'error', summary: step.summary }
                 : { kind: 'completed', outcome: 'success', summary: step.summary } } : tool) }))
             next()
-          })
+          }
+          if (step.hold) { this.running = false; this.setHeld(true, settle); return }
+          wait(step.ms, settle)
           return
         }
         case 'say': {
           let text = ''
           let at = 0
-          let created = false
+          // 先落一条空消息：真实流也是先开一条再补字。空 chunks 时就留一条空正文，
+          // 「还没写出正文就被叫停」才有承载物。
+          this.publish(draft => ({ ...draft, messages: [...draft.messages, { messageId: ids.assistantId, turnId: ids.turnId,
+            inputId: ids.inputId, stepId: ids.stepId, attemptId: ids.attemptId, role: 'assistant' as const, text, createdAt: new Date().toISOString(), state: 'streaming' as const }] }))
           const open = () => {
-            if (!created) {
-              created = true
-              this.publish(draft => ({ ...draft, messages: [...draft.messages, { messageId: ids.assistantId, turnId: ids.turnId,
-                inputId: ids.inputId, stepId: ids.stepId, attemptId: ids.attemptId, role: 'assistant' as const, text, createdAt: new Date().toISOString(), state: 'streaming' as const }] }))
-            } else this.publish(draft => ({ ...draft, messages: draft.messages.map(message => message.messageId === ids.assistantId ? { ...message, text } : message) }))
+            this.publish(draft => ({ ...draft, messages: draft.messages.map(message => message.messageId === ids.assistantId ? { ...message, text } : message) }))
           }
           const pump = () => {
             if (at >= step.chunks.length) { next(); return }
             text += step.chunks[at++]
             open()
+            if (step.holdAt === at) { this.running = false; this.setHeld(true, pump); return }
             // 真实供应商的吐字间隔带抖动；固定间隔会把平滑层的问题盖住。
             wait(step.gapMs * (0.6 + ((at * 37) % 10) / 12), pump)
           }
@@ -220,7 +274,10 @@ export class StreamEngine {
             tools: [...draft.tools, { toolCallId, turnId: ids.turnId, stepId: ids.stepId, name: 'student_ask', arguments: { prompt: step.prompt },
               state: 'started', result: null, stepNo: 1, createdAt: at, inputId: ids.inputId }],
             questions: [...draft.questions, { questionId, sessionId: this.sessionId, turnId: ids.turnId, stepId: ids.stepId,
-              toolCallId, version: 1, state: 'pending', presentation: { question: step.prompt, source: '开发模拟信息流', options: step.options, allowText: true, skippable: step.skippable ?? false },
+              toolCallId, version: 1, state: 'pending',
+              presentation: step.malformed
+                ? { question: 42, options: 'broken' } as never
+                : { question: step.prompt, source: '开发模拟信息流', options: step.options, allowText: step.allowText ?? true, skippable: step.skippable ?? false },
               answer: null, answerRequestId: null, deadline: null, createdAt: at, updatedAt: at }] }))
           // 提问会把这一轮挂住，等界面把答案送回来再继续。
           this.pendingAnswer = { questionId, toolCallId, resume: next }
@@ -259,13 +316,14 @@ export class StreamEngine {
     }
 
     open()
+    if (script.holdLead) { this.running = false; this.setHeld(true, next); return }
     const lead = script.leadMs ?? 450
     const timer = window.setTimeout(() => { this.timers.delete(timer); next() }, lead / this.speed)
     this.timers.add(timer)
   }
 
   /** 手动推进一步，用于逐帧检查。 */
-  stop() { this.clear(); this.running = false }
+  stop() { this.clear(); this.pending = null; this.running = false; this.setHeld(false) }
 
   /** 把界面上的选择送回剧本；提问挂起的那一轮从这一步继续。 */
   answerQuestion(questionId: string, answer: Record<string, string>) {
