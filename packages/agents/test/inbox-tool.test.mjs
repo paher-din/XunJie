@@ -3,8 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { AgentError } from '@xunjie/agent-runtime';
+import { citationToolDefinition } from '@xunjie/agent-runtime/citations';
 import { StorageError } from '@xunjie/storage';
 import { operationId } from '@xunjie/storage/identity';
+import { toolValidators } from '../../model-gateway/dist/chat-native.js';
+import { createDocumentTools } from '../dist/capabilities/documents/index.js';
+import { createSkillTools } from '../dist/capabilities/skills/index.js';
+import { createUserQuestions } from '../dist/capabilities/user-questions/index.js';
 import { createInboxTool } from '../dist/student-assistant/tools/inbox-tool.js';
 import { createLearningTools } from '../dist/student-assistant/tools/learning-tools.js';
 import { createStudentAssistant } from '../dist/student-assistant/index.js';
@@ -163,6 +168,25 @@ test('inbox 的描述和 schema 留在主页工具预算内', () => {
   assert.ok(Buffer.byteLength(tool.definition.description, 'utf8') <= fixture.budgets.description);
   assert.ok(Buffer.byteLength(JSON.stringify(tool.definition.inputSchema), 'utf8') <= fixture.budgets.schema);
   assert.equal(tool.definition.name, 'inbox');
+});
+
+test('主页实际工具名单能通过网关校验，超限名单会被拒绝', () => {
+  const { host } = hostIdentity();
+  const sessionId = randomUUID();
+  const learning = createLearningTools({ ...host, tasks: () => { throw new Error('unused'); }, inbox: async () => null });
+  const documents = createDocumentTools({ materials: {}, models: {}, source: { sourceId: 'local-personal', owner: host.localLearningTarget },
+    scope: { kind: 'session', sessionId } });
+  const skills = createSkillTools({ owner: host.localLearningTarget, skills: {
+    resolveSession: async () => { throw new Error('unused'); }, loadSession: async () => { throw new Error('unused'); } } });
+  const definitions = [...learning, createUserQuestions(), ...documents, ...skills].map(tool => tool.definition);
+  definitions.push(citationToolDefinition);
+  const names = definitions.map(tool => tool.name).sort();
+  assert.deepEqual(names, ['cite_source', 'create_personal_project', 'discover_skills', 'inbox', 'list_learning_tasks',
+    'list_materials', 'read_learning', 'read_pdf', 'read_pdf_images', 'read_pdf_text', 'read_personal_material',
+    'schedule', 'search_learning', 'search_materials', 'search_workspace_history', 'skill_load', 'skill_read', 'student_ask']);
+  assert.equal(toolValidators(definitions).size, definitions.length);
+  const oversized = [...definitions, { name: 'padding', description: 'x'.repeat(40000), inputSchema: { type: 'object', additionalProperties: false, properties: {} } }];
+  assert.throws(() => toolValidators(oversized), error => error instanceof StorageError && error.code === 'invalid');
 });
 
 test('没有学校端口时不装配 inbox，有端口时才出现在工具里', () => {

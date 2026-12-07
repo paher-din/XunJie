@@ -47,7 +47,7 @@ function toolValidator(schema: ModelTool['inputSchema']): ValidateFunction {
 }
 
 export function toolValidators(tools: ModelTool[]) {
-  if (new Set(tools.map(tool => tool.name)).size !== tools.length || Buffer.byteLength(JSON.stringify(tools)) > 24000) throw new StorageError('invalid');
+  if (new Set(tools.map(tool => tool.name)).size !== tools.length || Buffer.byteLength(JSON.stringify(tools)) > 32000) throw new StorageError('invalid');
   const compiled = new Map<string, ValidateFunction>();
   for (const tool of tools) {
     if (tool.inputSchema.type !== 'object') throw new StorageError('invalid');
