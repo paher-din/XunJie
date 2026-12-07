@@ -1,0 +1,52 @@
+import { styles } from './styles.mjs';
+
+export const scriptValue = value => JSON.stringify(value).replaceAll('<', '\\u003c');
+
+// Embedded by value in offline documents. All model-authored content stays in data arguments.
+export function connectCourseHost(setReadOnly, onWork) {
+  let connected = false;
+  window.addEventListener('message', event => {
+    const init = event.data, port = event.ports[0];
+    if (connected || event.source !== parent || !port || init?.method !== 'host.initialize' || init.hostApiVersion !== 1) return;
+    connected = true;
+    function apply(message) {
+      if (message?.method !== 'host.initialize' || message.connectionId !== init.connectionId || message.instanceId !== init.instanceId) return;
+      const theme = message.payload?.theme ?? {};
+      for (const key of ['canvas','ink','ink-soft','muted','line','line-strong','hover','chip','primary','on-solid','accent-deep']) {
+        if (typeof theme[key] === 'string' && CSS.supports('color', theme[key])) document.documentElement.style.setProperty('--' + key, theme[key]);
+      }
+      setReadOnly(message.payload?.readOnly === true);
+    }
+    apply(init);
+    const pending = new Map();
+    port.onmessage = event => {
+      const reply = event.data;
+      if (reply?.connectionId !== init.connectionId || reply.instanceId !== init.instanceId) return;
+      if (!reply.replyTo) { apply(reply); return; }
+      const waiter = pending.get(reply.replyTo);
+      if (!waiter) return;
+      pending.delete(reply.replyTo);
+      if (reply.error) waiter.reject(new Error(reply.error.code)); else waiter.resolve(reply.payload);
+    };
+    port.postMessage({ method:'component.ready', hostApiVersion:1, connectionId:init.connectionId,
+      instanceId:init.instanceId, messageId:crypto.randomUUID(), payload:{} });
+    if (onWork && init.payload?.binding?.definition?.manifest?.requiredCapabilities?.includes('workspace.read')) {
+      function request(method, payload) {
+        const messageId = crypto.randomUUID();
+        return new Promise((resolve, reject) => {
+          pending.set(messageId, { resolve, reject });
+          port.postMessage({ method, hostApiVersion: 1, connectionId: init.connectionId, instanceId: init.instanceId, messageId, payload });
+        });
+      }
+      onWork({ read: () => request('workspace.read', {}), write: (expectedContentId, content) => request('workspace.change',
+        { operationId: crypto.randomUUID(), expectedContentId, contentId: crypto.randomUUID(), content }) });
+    }
+  });
+}
+
+export function courseDocument(title, script, extraStyles = '') {
+  const safeTitle = title.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">' +
+    '<title>' + safeTitle + '</title><style>' + styles + extraStyles + '</style></head><body><main></main><script>' + script + '</script></body></html>';
+}

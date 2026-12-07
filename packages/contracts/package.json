@@ -10,6 +10,14 @@
     "dist"
   ],
   "exports": {
+    "./course-connections": {
+      "types": "./dist/course-connections.d.ts",
+      "import": "./dist/course-connections.js"
+    },
+    "./course-component-design": {
+      "types": "./dist/course-component-design.d.ts",
+      "import": "./dist/course-component-design.js"
+    },
     "./workspace-routing": {
       "types": "./dist/workspace-routing.d.ts",
       "import": "./dist/workspace-routing.js"
