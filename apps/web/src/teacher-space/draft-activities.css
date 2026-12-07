@@ -1,0 +1,6 @@
+.t-activity-list { padding: 0; margin: 0 0 12px; list-style: none; }
+.t-activity-list li, .t-activity-picker { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0; }
+.t-activity-list li + li { border-top: 1px solid var(--line); }
+.t-activity-list strong { flex: 1 1 10rem; font-size: 14px; color: var(--ink); }
+.t-activity-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.t-activity-list select, .t-activity-picker select { font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--line-strong); border-radius: 6px; padding: 5px 8px; }

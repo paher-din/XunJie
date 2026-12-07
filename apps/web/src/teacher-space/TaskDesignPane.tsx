@@ -19,6 +19,7 @@ import { registerDesignExitGuard, registerDesignExitHost, requestDesignExit } fr
 import { DraftMaterials } from './DraftMaterials'
 import { glyphOf } from './material-display'
 import { ChecklistEditor } from './ChecklistEditor'
+import { ActivityOrder, DraftActivities } from './DraftActivities'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
 
 type DesignFilter = 'all' | 'published' | 'draft'
@@ -837,6 +838,15 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
           <header className="t-editor-section-head"><h3>学习清单</h3></header>
           <ChecklistEditor items={fields.checklist} disabled={locked} onChange={checklist => updateDraft({ checklist })} />
         </section>
+        <DraftActivities course={course} client={client} tools={fields.activityTools ?? []} disabled={locked} onBusy={setUploadBusy}
+          onChange={activityTools => updateDraft({ activityTools })} onPreview={() => {
+            if (active.current || locked) return
+            active.current = true; setBusy(true); setError('')
+            void save().then(async fixed => {
+              const { activityId } = await client.request<{ activityId: string }>({ action: 'tryActivities', draftId: fixed.draftId, revision: fixed.revision })
+              location.assign('/?' + new URLSearchParams({ space: client.subject.spaceKey, activity: activityId, 'lesson-preview': '1' }))
+            }).catch(reason => setError(designError(reason))).finally(() => { active.current = false; setBusy(false) })
+          }} />
         <DraftMaterials course={course} client={client} targetTaskId={draft?.taskId ?? release?.taskId ?? designKey} ensureDraft={ensureDraftId}
           materials={fields.publicMaterials} disabled={busy || !!readOnly}
           onAppend={material => commitFields(current => ({
@@ -972,6 +982,7 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
               {!!release.fields.checklist.length && <ul>{release.fields.checklist.map(item =>
                 <li key={item.itemId}>{item.text}</li>)}</ul>}
               {!!release.fields.publicMaterials.length && <p>公开材料：{release.fields.publicMaterials.map(item => item.title).join('、')}</p>}
+              <ActivityOrder tools={release.fields.activityTools} />
             </section>
             <section className="t-release-status" aria-label="当前发布设置">
               <h3>发放设置</h3>
@@ -1008,6 +1019,7 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
               {preview.fields.requirements && <p>{preview.fields.requirements}</p>}
               <ul>{preview.fields.checklist?.map(item => <li key={item.itemId}>{item.text}</li>)}</ul>
               {!!preview.visibleMaterialTitles?.length && <p>公开材料：{preview.visibleMaterialTitles.join('、')}</p>}
+              <ActivityOrder tools={preview.fields.activityTools} />
               <p>{preview.scope === 'selected' ? `指定学生 · ${preview.studentIds?.length ?? settings.studentIds?.length ?? 0} 人` : '本课程全部学生'}{preview.deadlineAt ? ` · 截止 ${new Date(preview.deadlineAt).toLocaleString('zh-CN')}` : ' · 不设截止时间'}</p>
               {preview.blocking.map((message, index) => <p role="alert" className="t-design-error" key={index}>{message}</p>)}
             </section>}

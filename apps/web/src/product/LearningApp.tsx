@@ -453,7 +453,8 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
   const materialUrl = useRef('')
   const authorize = new URLSearchParams(route.search).get('authorize')
   // 只在开发预览生效：教师账号需要可进入个人 Agent 亲手验收发送动效，正式构建不暴露这个入口。
-  const studentPreview = import.meta.env.DEV && new URLSearchParams(location.search).get('student-preview') === '1'
+  const routeParams = new URLSearchParams(route.search)
+  const studentPreview = (routeParams.has('activity') && routeParams.has('lesson-preview')) || (import.meta.env.DEV && routeParams.get('student-preview') === '1')
   useEffect(() => {
     if (welcome !== 'unknown' || authorize) return
     if (!context) {
@@ -2026,6 +2027,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
               }}
               requirementsContent={requirements} />
           </>
+          : opened.lessonPreview?.instructions ? <CourseInstructions content={opened.lessonPreview.instructions} busy={busy} />
           : <><h2>学习目标</h2><p className="preserve-lines">{opened.goal || opened.question || '资料学习'}</p>
             {opened.question && opened.goal && <><h3>起始问题</h3><p className="preserve-lines">{opened.question}</p></>}
           </>}

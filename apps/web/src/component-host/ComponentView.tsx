@@ -8,7 +8,8 @@ import { z } from 'zod'
 import titleFontUrl from '@xunjie/ui/assets/fonts/lxgw-wenkai-regular.woff2?url'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { useActivitySession } from '../product/ActivitySession'
-import { learningRequest } from '../product/learningTransport'
+import { learningRequest, learningSubjectRequest } from '../product/learningTransport'
+import { teacherActivityPackageSchema } from '@xunjie/contracts/teacher-agent'
 import { componentPreparation, componentViewUrl, requiresPreparation, type PreparationSnapshot } from '../component-preparation/preparation'
 import { observeExecutionDevice } from '../tool-execution/device'
 import { componentError, createComponentBridge } from './bridge'
@@ -67,7 +68,9 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
   // The plan the activity was opened with, not the current release: an opening activity keeps the
   // arrangement the teacher reviewed even after a newer release exists.
   const plan = activity.course?.executionPlan
+  const waitingForWork = binding.definition.manifest.requiredCapabilities.some(value => value === 'workspace.read') && !work.ready
   useEffect(() => {
+    if (waitingForWork) return
     let live = true
     const target = { activity, binding, spaceKey, namespace }
     const scope = prepared ? componentPreparation.scopeKey(target) : `${namespace}:${activity.activityId}:${binding.key}`
@@ -211,13 +214,20 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
       const fontBytes = new Uint8Array(await fontResponse.arrayBuffer())
       let binary = ''; for (const value of fontBytes) binary += String.fromCharCode(value)
       titleFont = { base64: btoa(binary), sha256: await hash(fontBytes) }
-      const bundle = componentBundleSchema.parse(await learningRequest(activity, spaceKey, namespace,
-        `releases/${activity.course!.releaseId}/components/${binding.key}`))
+      const preview = activity.lessonPreview
+      const manifest = binding.definition.manifest
+      const draftPackage = preview && teacherActivityPackageSchema.parse(await learningSubjectRequest(activity.identity, spaceKey, namespace,
+        'teacher-task-design', { courseId: preview.courseId, command: { action: 'readActivityComponent', tool: {
+          key: binding.key, ...binding.configuration, componentId: manifest.componentId, version: manifest.version, sha256: manifest.entry.sha256,
+          sourceReleaseId: preview.sourceReleases[binding.key],
+        } } }, 30000, undefined, true))
+      const bundle = draftPackage ? { definition: { manifest: draftPackage.manifest, digest: binding.definition.digest }, contentBase64: draftPackage.contentBase64 }
+        : componentBundleSchema.parse(await learningRequest(activity, spaceKey, namespace, `releases/${activity.course!.releaseId}/components/${binding.key}`))
       const text = new TextEncoder().encode(JSON.stringify(bundle.definition.manifest))
       if (bundle.definition.digest !== binding.definition.digest || await hash(text) !== binding.definition.digest) throw new Error('组件版本校验未通过。')
       const bytes = Uint8Array.from(atob(bundle.contentBase64), value => value.charCodeAt(0))
       if (bytes.length !== binding.definition.manifest.entry.byteLength || await hash(bytes) !== binding.definition.manifest.entry.sha256) throw new Error('组件资源校验未通过。')
-      new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+      const html = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
       for (const id of binding.materialIds) {
         const material = await learningRequest(activity, spaceKey, namespace, `releases/${activity.course!.releaseId}/materials/${id}`) as { title: string; contentBase64: string; sha256: string }
         const expected = activity.course!.materials.find(item => item.materialId === id)
@@ -242,14 +252,14 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
           return
         }
       }
-      if (live) setDocument(componentViewUrl(target))
+      if (live) setDocument(preview ? '<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; frame-src \'none\'; base-uri \'none\'; form-action \'none\'">' + html.replace(/^\s*<!doctype html>/i, '') : componentViewUrl(target))
     })().catch(failure => {
       if (!live) return
       setError(failure instanceof Error && failure.message.startsWith('组件') ? failure.message
         : '组件暂时无法打开。已有作品仍保留，可在「作品」中读取或导出后重试。')
     })
     return () => { live = false; retire(); loaded.current = () => {}; observer.disconnect(); unsubscribe() }
-  }, [activity, binding, namespace, spaceKey, workspace, execution, interactions, authorized, prepared, attempt, readOnly])
+  }, [activity, binding, namespace, spaceKey, workspace, execution, interactions, authorized, prepared, attempt, readOnly, waitingForWork])
   const blocked = prepared && !!preparation && !preparation.environmentId
   const working = blocked && (preparation.status === 'preparing' || preparation.status === 'unprepared')
   const degraded = prepared && !!preparation?.environmentId
@@ -279,7 +289,8 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
       </p>}
       {!ready && !blocked && <p role="status" className="ws-pane-note">正在打开{binding.configuration.title}…</p>}
       {document && <iframe ref={frame} onLoad={() => loaded.current()} title={binding.configuration.title} sandbox="allow-scripts" referrerPolicy="no-referrer"
-        allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'" src={document} />}
+        allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
+        {...(activity.lessonPreview ? { srcDoc: document } : { src: document })} />}
     </>}
   </section>
 }
