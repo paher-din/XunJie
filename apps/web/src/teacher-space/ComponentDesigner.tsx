@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   componentAgentInterfaceSchema,
   componentAnyManifestSchema,
@@ -23,6 +23,7 @@ import type {
 import { Button, ConfirmationDialog, SectionTabs, SelectField } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
 import { Icon } from '@xunjie/ui/icons'
+import { WorkspaceResourceMenu } from '@xunjie/ui/workspace'
 import { ComponentView } from '../component-host/ComponentView'
 import type { ConversationScrollPosition } from '../product/conversation-scroll'
 import type { ModelSelectionController } from '../product/ModelSelection'
@@ -39,10 +40,7 @@ import {
 } from './teacher-component-library'
 import './component-designer.css'
 
-type DesignerTab = 'preview' | 'contracts' | 'agent-dryrun' | 'source'
-type DesignerMode = 'teacher' | 'developer'
-
-const CO_CREATION_STAGES = ['盘点存量', '确认目标', '细化交互', '实测修正', '契约检验', '发布复用'] as const
+type DesignerTab = 'preview' | 'settings' | 'debug'
 
 const DEFAULT_SAMPLE_MATERIALS = [
   {
@@ -77,9 +75,12 @@ export function ComponentDesigner({
   onForked: (detail: TeacherComponentDetail) => void
 }) {
   const activeBundle = detail.draft?.bundle ?? detail.latestBundle
-  const [mode, setMode] = useState<DesignerMode>('teacher')
+  const tabsId = useId().replace(/[^a-zA-Z0-9_-]/g, '')
+  const [devMode, setDevMode] = useState(false)
+  const [devJsonDirty, setDevJsonDirty] = useState(false)
   const [tab, setTab] = useState<DesignerTab>('preview')
   const [narrowPreview, setNarrowPreview] = useState(false)
+  const [showSampleMaterial, setShowSampleMaterial] = useState(false)
   const [selectedCourseId, setSelectedCourseId] = useState(() => returnToTask?.courseId ?? courses[0]?.courseId ?? '')
   const agentScroll = useRef<ConversationScrollPosition | null>(null)
 
@@ -93,7 +94,14 @@ export function ComponentDesigner({
     detail.draft?.authoredSource,
   )
   const [workJson, setWorkJson] = useState(() =>
-    JSON.stringify(detail.draft?.authoredSource?.work ?? { shape: activeBundle?.manifest.stateShape ?? { type: 'object', properties: {} }, initial: activeBundle?.manifest.initialState ?? {} }, null, 2),
+    JSON.stringify(
+      detail.draft?.authoredSource?.work ?? {
+        shape: activeBundle?.manifest.stateShape ?? { type: 'object', properties: {} },
+        initial: activeBundle?.manifest.initialState ?? {},
+      },
+      null,
+      2,
+    ),
   )
 
   const initialV4 = activeBundle?.manifest.formatVersion === 4 ? activeBundle.manifest : undefined
@@ -101,7 +109,11 @@ export function ComponentDesigner({
     JSON.stringify(initialV4?.semanticReferences ?? [], null, 2),
   )
   const [agentIfaceJson, setAgentIfaceJson] = useState(() =>
-    JSON.stringify(initialV4?.agentInterface ?? { version: 1, agentGuidance: { summary: summary || title, nonClaims: [] } }, null, 2),
+    JSON.stringify(
+      initialV4?.agentInterface ?? { version: 1, agentGuidance: { summary: summary || title, nonClaims: [] } },
+      null,
+      2,
+    ),
   )
   const [guidanceSummary, setGuidanceSummary] = useState(() => initialV4?.agentInterface?.agentGuidance?.summary ?? '')
   const [nonClaimsText, setNonClaimsText] = useState(() =>
@@ -159,10 +171,15 @@ export function ComponentDesigner({
     const v4 = nextBundle?.manifest.formatVersion === 4 ? nextBundle.manifest : undefined
     setSelectedDepIds(new Set((v4?.dependencies ?? []).map(dep => dep.dependencyId)))
     setSemanticRefsJson(JSON.stringify(v4?.semanticReferences ?? [], null, 2))
-    setAgentIfaceJson(JSON.stringify(v4?.agentInterface ?? { version: 1, agentGuidance: { summary: detail.item.summary || detail.item.title, nonClaims: [] } }, null, 2))
+    setAgentIfaceJson(JSON.stringify(
+      v4?.agentInterface ?? { version: 1, agentGuidance: { summary: detail.item.summary || detail.item.title, nonClaims: [] } },
+      null,
+      2,
+    ))
     setGuidanceSummary(v4?.agentInterface?.agentGuidance?.summary ?? '')
     setNonClaimsText((v4?.agentInterface?.agentGuidance?.nonClaims ?? []).join('\n'))
     setManifestJson(nextBundle ? JSON.stringify(nextBundle.manifest, null, 2) : '')
+    setDevJsonDirty(false)
     setLiveState(nextBundle?.manifest.initialState ?? {})
     setDryRunStateJson(JSON.stringify(nextBundle?.manifest.initialState ?? {}, null, 2))
     setDryRunTrace(null)
@@ -230,7 +247,7 @@ export function ComponentDesigner({
     let nextRefs: ComponentSemanticReference[] | undefined
     let nextIface: ComponentAgentInterface | undefined
     if (bundleState.manifest.formatVersion === 4) {
-      if (mode === 'developer') {
+      if (devMode && devJsonDirty) {
         const parsedRefs = JSON.parse(semanticRefsJson) as unknown[]
         nextRefs = parsedRefs.map(item => componentSemanticReferenceSchema.parse(item))
         nextIface = componentAgentInterfaceSchema.parse(JSON.parse(agentIfaceJson))
@@ -253,9 +270,12 @@ export function ComponentDesigner({
       }
     }
 
+    const chosenDeps = approvedDeps.filter(dep => selectedDepIds.has(dep.dependencyId))
+    const managedDepIds = approvedDeps.map(dep => dep.dependencyId)
+
     if (authoredSource) {
       let nextSource = authoredSource
-      if (mode === 'developer') {
+      if (devMode && devJsonDirty) {
         const parsedWork = JSON.parse(workJson) as { shape: unknown; initial: unknown }
         nextSource = {
           ...authoredSource,
@@ -276,11 +296,11 @@ export function ComponentDesigner({
         semanticReferences: nextRefs,
         agentInterface: nextIface,
         previousManifest: bundleState.manifest,
-        approvedDependencies: approvedDeps.filter(dep => selectedDepIds.has(dep.dependencyId)),
+        approvedDependencies: chosenDeps,
       })
     }
 
-    if (mode === 'developer' && manifestJson.trim()) {
+    if (devMode && devJsonDirty && manifestJson.trim()) {
       const parsedManifest = componentAnyManifestSchema.parse(JSON.parse(manifestJson))
       const updatedManifest = parsedManifest.formatVersion === 4
         ? {
@@ -291,11 +311,14 @@ export function ComponentDesigner({
           ...(nextIface ? { agentInterface: nextIface } : {}),
         }
         : { ...parsedManifest, title: title.trim() || parsedManifest.title }
-      return {
+      const rebuilt = componentImportSchema.parse({
         ...bundleState,
         requestId: crypto.randomUUID(),
         manifest: updatedManifest,
-      }
+      })
+      return rebuilt.manifest.formatVersion === 4 && approvedDeps.length
+        ? applyApprovedDependenciesToV4Bundle(rebuilt, chosenDeps, managedDepIds)
+        : rebuilt
     }
 
     if (bundleState.manifest.formatVersion === 4) {
@@ -310,15 +333,28 @@ export function ComponentDesigner({
           ...(nextIface ? { agentInterface: nextIface } : {}),
         },
       })
-      const chosenDeps = approvedDeps.filter(dep => selectedDepIds.has(dep.dependencyId))
       return approvedDeps.length
-        ? applyApprovedDependenciesToV4Bundle(rebuilt, chosenDeps, approvedDeps.map(dep => dep.dependencyId))
+        ? applyApprovedDependenciesToV4Bundle(rebuilt, chosenDeps, managedDepIds)
         : rebuilt
     }
+
     return {
       ...bundleState,
       manifest: { ...bundleState.manifest, title: title.trim() || bundleState.manifest.title },
     }
+  }
+
+  const syncJsonFieldsFromBundle = (next: ComponentImport) => {
+    setManifestJson(JSON.stringify(next.manifest, null, 2))
+    if (next.manifest.formatVersion === 4) {
+      setSemanticRefsJson(JSON.stringify(next.manifest.semanticReferences ?? [], null, 2))
+      setAgentIfaceJson(JSON.stringify(
+        next.manifest.agentInterface ?? { version: 1, agentGuidance: { summary: summary || title, nonClaims: [] } },
+        null,
+        2,
+      ))
+    }
+    setDevJsonDirty(false)
   }
 
   const runValidate = async () => {
@@ -328,11 +364,11 @@ export function ComponentDesigner({
       const next = await rebuildWorkingBundle()
       if (!next) return
       setBundleState(next)
-      setManifestJson(JSON.stringify(next.manifest, null, 2))
+      syncJsonFieldsFromBundle(next)
       const checked = await client.validate(next, authoredSource)
       setReport(checked)
-      if (checked.valid) toast.success('组件契约和实屏检查已通过。')
-      else toast.error(`发现 ${checked.errors.length} 项阻断错误，请按提示修正。`)
+      if (checked.valid) toast.success('检查已通过。')
+      else toast.error(`发现 ${checked.errors.length} 项待修正问题，请在「设置」中查看。`)
     } catch (err) {
       setError(libraryError(err))
     } finally {
@@ -348,6 +384,7 @@ export function ComponentDesigner({
       const next = await rebuildWorkingBundle()
       if (!next) return
       setBundleState(next)
+      syncJsonFieldsFromBundle(next)
       const updated = await client.saveDraft({
         componentId: detail.item.componentId,
         draftId: detail.draft.draftId,
@@ -358,7 +395,7 @@ export function ComponentDesigner({
         bundle: next,
       })
       onUpdated(updated)
-      toast.success('草稿与静态检验结果已保存。')
+      toast.success('草稿已保存。')
     } catch (err) {
       setError(libraryError(err))
     } finally {
@@ -384,23 +421,23 @@ export function ComponentDesigner({
       })
       if (!saved.item.validationValid) {
         onUpdated(saved)
-        setError('存在 L1 阻断错误，发布已拦截，请查看「契约与检验」页签。')
+        setError('存在待修正问题，请按「设置」中的提示修改后再发布。')
         setPublishConfirmOpen(false)
-        setTab('contracts')
+        setTab('settings')
         return
       }
       const published = await client.publishVersion(saved.item.componentId, detail.draft.draftId).catch(async reason => {
         const checked = await client.validate(next, authoredSource)
         if (!checked.valid) {
           setReport(checked)
-          setTab('contracts')
+          setTab('settings')
           setPublishConfirmOpen(false)
         }
         throw reason
       })
       onUpdated(published)
       setPublishConfirmOpen(false)
-      toast.success(`已发布不可变版本 v${published.item.latestVersion}。`)
+      toast.success(`已发布 v${published.item.latestVersion}。`)
     } catch (err) {
       setError(libraryError(err))
     } finally {
@@ -420,10 +457,10 @@ export function ComponentDesigner({
       )
       if (asNewComponent) {
         onForked(result)
-        toast.success('已派生出新组件草稿。')
+        toast.success('已复制为新组件草稿。')
       } else {
         onUpdated(result)
-        toast.success('已基于最新正式版开启下一版本草稿。')
+        toast.success('已创建新版本草稿。')
       }
     } catch (err) {
       setError(libraryError(err))
@@ -448,6 +485,7 @@ export function ComponentDesigner({
       const next = await rebuildWorkingBundle()
       if (!next) return
       setBundleState(next)
+      syncJsonFieldsFromBundle(next)
       const sampleState = JSON.parse(dryRunStateJson) as unknown
       const parsedObs = dryRunObsJson.trim() ? JSON.parse(dryRunObsJson) : []
       const sampleObservations = Array.isArray(parsedObs) ? parsedObs : []
@@ -487,7 +525,7 @@ export function ComponentDesigner({
     try {
       const next = await client.archive(detail.item.componentId, detail.item.status !== 'archived')
       onUpdated(next)
-      toast.success(next.item.status === 'archived' ? '组件已归档。' : '组件已恢复可用。')
+      toast.success(next.item.status === 'archived' ? '已归档组件。' : '已恢复组件。')
     } catch (err) {
       setError(libraryError(err))
     } finally {
@@ -502,17 +540,58 @@ export function ComponentDesigner({
 
   const canPublish = Boolean(detail.draft && (report ? report.valid : detail.item.validationValid) && !readOnly)
 
+  const overflowItems = [
+    ...(detail.draft && bundleState ? [{ label: '检查组件', onSelect: () => void runValidate() }] : []),
+    ...(detail.draft && detail.item.latestVersion !== null && !readOnly
+      ? [{ label: '同步到任务', onSelect: () => setSyncOpen(true) }]
+      : []),
+    ...(detail.item.latestVersion !== null && !readOnly
+      ? [{ label: '复制为新组件', onSelect: () => void handleFork(true) }]
+      : []),
+    ...(bundleState ? [{ label: '导出组件包', onSelect: () => downloadComponentJson(bundleState, title) }] : []),
+    ...(!readOnly
+      ? [{ label: detail.item.status === 'archived' ? '恢复组件' : '归档组件', onSelect: () => void handleArchiveToggle() }]
+      : []),
+    {
+      label: devMode ? '退出高级模式' : '开启高级模式',
+      onSelect: () => setDevMode(prev => {
+        if (prev && tab === 'debug') setTab('preview')
+        return !prev
+      }),
+    },
+  ]
+
+  const resetPreview = () => {
+    setLiveState(bundleState?.manifest.initialState ?? {})
+    setRefEvents([])
+    setPreviewResetKey(k => k + 1)
+  }
+
+  const previewTabId = `${tabsId}-tab-preview`
+  const settingsTabId = `${tabsId}-tab-settings`
+  const debugTabId = `${tabsId}-tab-debug`
+  const previewPanelId = `${tabsId}-panel-preview`
+  const settingsPanelId = `${tabsId}-panel-settings`
+  const debugPanelId = `${tabsId}-panel-debug`
+
+  const checkValid = report ? report.valid : detail.item.validationValid
+
   return (
     <div className="cd-designer">
-      <header className="cd-designer-bar">
+      <header className="cd-designer-head">
         <div className="cd-designer-left">
-          <Button type="button" variant="outline" onClick={onBack}>
-            <Icon name="alt-arrow-left" size={16} />
-            返回组件库
-          </Button>
+          <button
+            type="button"
+            className="cd-back-btn"
+            aria-label="返回组件库"
+            title="返回组件库"
+            onClick={onBack}
+          >
+            <Icon name="arrow-left" size={16} />
+          </button>
           {returnToTask && onReturnToTask && (
             <Button type="button" variant="outline" onClick={onReturnToTask}>
-              返回任务设计{returnToTask.label ? ` · ${returnToTask.label}` : ''}
+              返回任务{returnToTask.label ? ` · ${returnToTask.label}` : ''}
             </Button>
           )}
           <input
@@ -522,144 +601,88 @@ export function ComponentDesigner({
             disabled={!detail.draft || readOnly}
             onChange={e => setTitle(e.target.value)}
           />
-          <span className="cd-pill cd-pill--level">{detail.item.capabilityLevel}</span>
-          <span className="cd-pill">formatVersion {bundleState?.manifest.formatVersion ?? detail.item.formatVersion}</span>
-          {detail.item.latestVersion !== null && <span className="cd-pill cd-pill--ready">v{detail.item.latestVersion}</span>}
-          {detail.draft && <span className="cd-pill cd-pill--draft">编辑草稿中</span>}
+          {detail.item.status === 'archived' ? (
+            <span className="cd-badge cd-badge--muted">已归档</span>
+          ) : detail.draft ? (
+            <span className="cd-badge cd-badge--draft">草稿</span>
+          ) : detail.item.latestVersion !== null ? (
+            <span className="cd-badge cd-badge--ready">v{detail.item.latestVersion}</span>
+          ) : null}
+          {devMode && (
+            <span className="cd-badge cd-badge--mono">
+              {detail.item.capabilityLevel} · format v{bundleState?.manifest.formatVersion ?? detail.item.formatVersion}
+            </span>
+          )}
         </div>
 
         <div className="cd-designer-right">
-          <div className="cd-mode-switch" role="group" aria-label="设计器视图模式">
-            <button
-              type="button"
-              className={`cd-mode-btn${mode === 'teacher' ? ' is-active' : ''}`}
-              aria-pressed={mode === 'teacher'}
-              onClick={() => setMode('teacher')}
-            >
-              教学模式
-            </button>
-            <button
-              type="button"
-              className={`cd-mode-btn${mode === 'developer' ? ' is-active' : ''}`}
-              aria-pressed={mode === 'developer'}
-              onClick={() => setMode('developer')}
-            >
-              开发者模式
-            </button>
-          </div>
-          <Button type="button" variant="outline" disabled={busy || !bundleState} onClick={() => void runValidate()}>
-            检验契约
-          </Button>
-          {detail.draft && (
-            <Button type="button" variant="outline" disabled={busy || readOnly} onClick={() => void handleSaveDraft()}>
-              保存草稿
-            </Button>
+          {detail.draft ? (
+            <>
+              <Button type="button" variant="outline" disabled={busy || readOnly} onClick={() => void handleSaveDraft()}>
+                保存
+              </Button>
+              <Button type="button" disabled={busy || !canPublish} onClick={() => setPublishConfirmOpen(true)}>
+                发布
+              </Button>
+            </>
+          ) : detail.item.latestVersion !== null && (
+            <>
+              <Button type="button" variant="outline" disabled={busy || readOnly} onClick={() => setSyncOpen(true)}>
+                同步到任务
+              </Button>
+              <Button type="button" disabled={busy || readOnly} onClick={() => void handleFork(false)}>
+                新建修改版
+              </Button>
+            </>
           )}
-          {detail.draft && (
-            <Button type="button" disabled={busy || !canPublish} onClick={() => setPublishConfirmOpen(true)}>
-              发布新版本
-            </Button>
-          )}
-          {detail.item.latestVersion !== null && (
-            <Button type="button" variant="outline" disabled={busy || readOnly} onClick={() => setSyncOpen(true)}>
-              同步到任务草稿
-            </Button>
-          )}
-          {bundleState && (
-            <Button type="button" variant="outline" onClick={() => downloadComponentJson(bundleState, title)}>
-              导出 JSON
-            </Button>
-          )}
-          <Button type="button" variant="outline" disabled={busy || readOnly} onClick={() => void handleArchiveToggle()}>
-            {detail.item.status === 'archived' ? '恢复' : '归档'}
-          </Button>
+          <WorkspaceResourceMenu
+            name={title.trim() || detail.item.title}
+            disabled={busy}
+            items={overflowItems}
+          />
         </div>
       </header>
-
-      <div className="cd-meta-bar">
-        <div className="cd-field">
-          <label htmlFor="cd-summary-input">教学简介与适用场景</label>
-          <input
-            id="cd-summary-input"
-            value={summary}
-            disabled={!detail.draft || readOnly}
-            onChange={e => setSummary(e.target.value)}
-            placeholder="填写学生操作、适用学科与教学目标"
-          />
-        </div>
-        <div className="cd-field">
-          <label htmlFor="cd-tags-input">分类标签（逗号分隔）</label>
-          <input
-            id="cd-tags-input"
-            value={tagsText}
-            disabled={!detail.draft || readOnly}
-            onChange={e => setTagsText(e.target.value)}
-            placeholder="例如：论证, 阅读, 实验"
-          />
-        </div>
-      </div>
-
-      {!detail.draft && detail.item.latestVersion !== null && (
-        <div className="cd-banner" role="status">
-          <span>当前查看已发布的不可变版本 v{detail.item.latestVersion}。如需修改，请基于此版本开启下一版本草稿或派生为独立新组件。</span>
-          <div className="cd-card-actions" style={{ borderTop: 0, paddingTop: 0 }}>
-            <Button type="button" variant="outline" disabled={busy || readOnly} onClick={() => void handleFork(false)}>
-              新建 v{detail.item.latestVersion + 1} 草稿
-            </Button>
-            <Button type="button" variant="outline" disabled={busy || readOnly} onClick={() => void handleFork(true)}>
-              派生新组件
-            </Button>
-          </div>
-        </div>
-      )}
 
       {error && <div className="cd-banner cd-banner--danger" role="alert">{error}</div>}
 
       <div className="cd-split">
-        <section className="cd-pane" aria-label="Agent 对话共创">
-          <div className="cd-toolbar">
-            <strong>Agent 共创助手</strong>
-            <div className="cd-pills">
-              {CO_CREATION_STAGES.map(stage => <span key={stage} className="cd-pill">{stage}</span>)}
-            </div>
-          </div>
-
-          {courses.length > 0 ? (
-            <>
+        <section className="cd-col cd-col--chat" aria-label="AI 共创">
+          <div className="cd-col-head">
+            <h2>AI 共创</h2>
+            {courses.length > 1 && (
               <SelectField
-                label="关联对话课程上下文"
+                label="关联课程"
                 value={selectedCourseId}
                 options={courses.map(course => ({ value: course.courseId, label: course.name }))}
                 onChange={setSelectedCourseId}
               />
-              {selectedCourseId && (
-                <div className="cd-agent-box">
-                  <TeacherCourseAgent
-                    subject={client.subject}
-                    courseId={selectedCourseId}
-                    selection={selection}
-                    readOnly={readOnly}
-                    seed={null}
-                    onSeedApplied={() => {}}
-                    onSettings={onOpenModelSettings}
-                    scrollMemory={agentScroll}
-                  />
-                </div>
-              )}
-            </>
+            )}
+          </div>
+
+          {courses.length > 0 && selectedCourseId ? (
+            <div className="cd-agent-box">
+              <TeacherCourseAgent
+                subject={client.subject}
+                courseId={selectedCourseId}
+                selection={selection}
+                readOnly={readOnly}
+                seed={null}
+                onSeedApplied={() => {}}
+                onSettings={onOpenModelSettings}
+                scrollMemory={agentScroll}
+              />
+            </div>
           ) : (
-            <p className="cd-card-summary">
-              当前账号暂未分配关联课程，可使用右侧可视化预览、契约检验与开发者源码面板完成组件打磨与导入发布。
-            </p>
+            <p className="cd-muted-note">当前暂无关联课程，可直接在右侧预览和调整组件。</p>
           )}
         </section>
 
-        <section className="cd-pane" aria-label="组件设计工作台">
+        <section className="cd-col cd-col--work" aria-label="组件工作台">
           <SectionTabs
             ariaLabel="组件工作台视图"
             activeId={tab}
             onActivate={async next => {
-              if ((next !== 'preview' && next !== 'agent-dryrun') || !authoredSource || !detail.draft) {
+              if ((next !== 'preview' && next !== 'debug') || !detail.draft || (!authoredSource && bundleState?.manifest.formatVersion !== 4)) {
                 setTab(next as DesignerTab)
                 return
               }
@@ -671,76 +694,69 @@ export function ComponentDesigner({
                   setTab(next as DesignerTab)
                 } catch (reason) {
                   setError(libraryError(reason))
-                  return
                 } finally {
                   setBusy(false)
                 }
               }
             }}
             items={[
-              { id: 'preview', label: '实时预览' },
+              { id: 'preview', label: '预览', tabId: previewTabId, panelId: previewPanelId },
               {
-                id: 'contracts',
-                label: report && !report.valid ? `契约与检验 (${report.errors.length})` : '契约与检验',
+                id: 'settings',
+                label: report && !report.valid ? `设置 (${report.errors.length})` : '设置',
+                tabId: settingsTabId,
+                panelId: settingsPanelId,
               },
-              { id: 'agent-dryrun', label: 'Agent 试跑与 Trace' },
-              { id: 'source', label: mode === 'developer' ? '源码与资源' : '版本与资源' },
+              ...(devMode
+                ? [{ id: 'debug', label: '高级调试', tabId: debugTabId, panelId: debugPanelId }]
+                : []),
             ]}
           />
 
-          {tab === 'preview' && (
-            <>
-              <div className="cd-preview-controls">
-                <div className="cd-pills">
-                  <Button
-                    type="button"
-                    variant={narrowPreview ? 'outline' : 'primary'}
-                    onClick={() => setNarrowPreview(false)}
-                  >
-                    桌面宽屏
-                  </Button>
-                  <Button
-                    type="button"
-                    variant={narrowPreview ? 'primary' : 'outline'}
-                    onClick={() => setNarrowPreview(true)}
-                  >
-                    窄屏 360px
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => {
-                      setLiveState(bundleState?.manifest.initialState ?? {})
-                      setRefEvents([])
-                      setPreviewResetKey(k => k + 1)
-                    }}
-                  >
-                    重置试跑状态
-                  </Button>
-                </div>
+          <div
+            id={previewPanelId}
+            role="tabpanel"
+            aria-labelledby={previewTabId}
+            className="cd-tabpanel"
+            hidden={tab !== 'preview'}
+          >
+            <div className="cd-preview-bar">
+              <div className="cd-seg" role="group" aria-label="预览宽度">
+                <button
+                  type="button"
+                  className={`cd-seg-btn${!narrowPreview ? ' is-active' : ''}`}
+                  aria-pressed={!narrowPreview}
+                  onClick={() => setNarrowPreview(false)}
+                >
+                  桌面
+                </button>
+                <button
+                  type="button"
+                  className={`cd-seg-btn${narrowPreview ? ' is-active' : ''}`}
+                  aria-pressed={narrowPreview}
+                  onClick={() => setNarrowPreview(true)}
+                >
+                  窄屏
+                </button>
               </div>
-
-              <div className={`cd-preview-frame${narrowPreview ? ' cd-preview-frame--narrow' : ''}`}>
-                {syntheticBinding && bundleState ? (
-                  <ComponentView
-                    key={`${detail.item.componentId}:${previewResetKey}`}
-                    activity={syntheticActivity}
-                    binding={syntheticBinding}
-                    spaceKey={client.subject.spaceKey}
-                    namespace={client.subject.namespace}
-                    authorized={true}
-                    localBundle={bundleState}
-                    localMaterials={sampleMaterials}
-                    onLocalStateChange={setLiveState}
-                    onLocalReferenceSelect={sel => setRefEvents(prev => [...prev.slice(-19), sel])}
-                  />
-                ) : (
-                  <p className="cd-card-summary">暂无可预览的组件包资源。</p>
-                )}
+              <div className="cd-preview-bar-right">
+                <button
+                  type="button"
+                  className={`cd-quiet-btn${showSampleMaterial ? ' is-active' : ''}`}
+                  aria-expanded={showSampleMaterial}
+                  onClick={() => setShowSampleMaterial(v => !v)}
+                >
+                  示例材料
+                </button>
+                <button type="button" className="cd-quiet-btn" onClick={resetPreview}>
+                  重置
+                </button>
               </div>
+            </div>
 
+            {showSampleMaterial && (
               <div className="cd-field">
-                <label htmlFor="cd-sample-material">Dry-Run 模拟课堂材料（通过 window.courseWork.materials 注入）</label>
+                <label htmlFor="cd-sample-material">预览用课堂材料</label>
                 <textarea
                   id="cd-sample-material"
                   rows={2}
@@ -748,105 +764,119 @@ export function ComponentDesigner({
                   onChange={e => setSampleMaterialsText(e.target.value)}
                 />
               </div>
+            )}
 
-              <div className="cd-inspector">
-                <div>
-                  <strong style={{ fontSize: 12 }}>实时 State 快照</strong>
-                  <pre className="cd-pre">{JSON.stringify(liveState, null, 2)}</pre>
-                </div>
-                <div>
-                  <strong style={{ fontSize: 12 }}>语义引用事件 ({refEvents.length})</strong>
-                  <pre className="cd-pre">{refEvents.length ? JSON.stringify(refEvents, null, 2) : '尚未触发 reference.select'}</pre>
-                </div>
-              </div>
-            </>
-          )}
-
-          {tab === 'contracts' && (
-            <>
-              <div className="cd-pills">
-                <span className={`cd-pill ${report?.valid !== false ? 'cd-pill--ready' : 'cd-pill--invalid'}`}>
-                  {report ? (report.valid ? (report.presentation ? 'L1 校验通过 · 实屏通过' : 'L1 校验通过') : `${report.errors.some(issue => issue.category === 'presentation') ? '实屏' : 'L1'} 错误 ${report.errors.length} 项`) : (detail.item.validationValid ? '校验通过' : '存在错误')}
-                </span>
-                {report && report.warnings.length > 0 && (
-                  <span className="cd-pill cd-pill--draft">L2 建议 {report.warnings.length} 项</span>
-                )}
-                <Button type="button" variant="outline" disabled={busy || !bundleState} onClick={() => void runValidate()}>
-                  重新检验
-                </Button>
-              </div>
-
-              {report && (report.errors.length > 0 || report.warnings.length > 0) && (
-                <ul className="cd-diag-list">
-                  {report.errors.map((item, idx) => (
-                    <li key={`err-${idx}`} className="cd-diag cd-diag--error">
-                      <strong>[{item.code}] {item.message}</strong>
-                      <small>{item.location.field ?? item.location.file ?? item.category} · 建议：{item.fixHint}</small>
-                    </li>
-                  ))}
-                  {report.warnings.map((item, idx) => (
-                    <li key={`warn-${idx}`} className="cd-diag cd-diag--warning">
-                      <strong>[{item.code}] {item.message}</strong>
-                      <small>{item.location.field ?? item.location.file ?? item.category} · 建议：{item.fixHint}</small>
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              {mode === 'teacher' ? (
-                <>
-                  <div className="cd-field">
-                    <label htmlFor="cd-guidance-summary">工作区 Agent 教学说明（agentInterface.agentGuidance.summary）</label>
-                    <input
-                      id="cd-guidance-summary"
-                      value={guidanceSummary}
-                      disabled={!detail.draft || readOnly}
-                      onChange={e => setGuidanceSummary(e.target.value)}
-                      placeholder="说明组件向学生工作区 Agent 提供的观察边界"
-                    />
-                  </div>
-                  <div className="cd-field">
-                    <label htmlFor="cd-guidance-nonclaims">教学非声明边界（每行一条 nonClaims）</label>
-                    <textarea
-                      id="cd-guidance-nonclaims"
-                      rows={3}
-                      value={nonClaimsText}
-                      disabled={!detail.draft || readOnly}
-                      onChange={e => setNonClaimsText(e.target.value)}
-                      placeholder="例如：组件状态不代表教师最终评分判定。"
-                    />
-                  </div>
-                </>
+            <div className={`cd-preview-frame${narrowPreview ? ' cd-preview-frame--narrow' : ''}`}>
+              {syntheticBinding && bundleState ? (
+                <ComponentView
+                  key={`${detail.item.componentId}:${previewResetKey}`}
+                  activity={syntheticActivity}
+                  binding={syntheticBinding}
+                  spaceKey={client.subject.spaceKey}
+                  namespace={client.subject.namespace}
+                  authorized={true}
+                  localBundle={bundleState}
+                  localMaterials={sampleMaterials}
+                  onLocalStateChange={setLiveState}
+                  onLocalReferenceSelect={sel => setRefEvents(prev => [...prev.slice(-19), sel])}
+                />
               ) : (
-                <>
-                  <div className="cd-field">
-                    <label htmlFor="cd-refs-json">semanticReferences（JSON 数组）</label>
-                    <textarea
-                      id="cd-refs-json"
-                      className="cd-code"
-                      rows={5}
-                      value={semanticRefsJson}
-                      disabled={!detail.draft || readOnly}
-                      onChange={e => setSemanticRefsJson(e.target.value)}
-                    />
-                  </div>
-                  <div className="cd-field">
-                    <label htmlFor="cd-iface-json">agentInterface（JSON 对象，暴露操作须声明 prohibitsWorkMutation: true）</label>
-                    <textarea
-                      id="cd-iface-json"
-                      className="cd-code"
-                      rows={7}
-                      value={agentIfaceJson}
-                      disabled={!detail.draft || readOnly}
-                      onChange={e => setAgentIfaceJson(e.target.value)}
-                    />
-                  </div>
-                </>
+                <p className="cd-muted-note">暂无可预览的组件内容。</p>
               )}
+            </div>
+
+            {devMode && (
+              <details className="cd-disclosure">
+                <summary>实时状态与引用事件 ({refEvents.length})</summary>
+                <div className="cd-inspector">
+                  <div>
+                    <strong className="cd-inspector-label">实时 State</strong>
+                    <pre className="cd-pre">{JSON.stringify(liveState, null, 2)}</pre>
+                  </div>
+                  <div>
+                    <strong className="cd-inspector-label">引用事件 ({refEvents.length})</strong>
+                    <pre className="cd-pre">{refEvents.length ? JSON.stringify(refEvents, null, 2) : '尚未触发'}</pre>
+                  </div>
+                </div>
+              </details>
+            )}
+          </div>
+
+          <div
+            id={settingsPanelId}
+            role="tabpanel"
+            aria-labelledby={settingsTabId}
+            className="cd-tabpanel"
+            hidden={tab !== 'settings'}
+          >
+            <div className="cd-settings-flow">
+              <section className="cd-section">
+                <h3>基本信息</h3>
+                <div className="cd-field">
+                  <label htmlFor="cd-summary-input">组件简介</label>
+                  <textarea
+                    id="cd-summary-input"
+                    rows={2}
+                    value={summary}
+                    disabled={!detail.draft || readOnly}
+                    onChange={e => setSummary(e.target.value)}
+                    placeholder="填写适用课堂场景与学生操作说明"
+                  />
+                </div>
+                <div className="cd-field">
+                  <label htmlFor="cd-tags-input">标签（逗号分隔）</label>
+                  <input
+                    id="cd-tags-input"
+                    value={tagsText}
+                    disabled={!detail.draft || readOnly}
+                    onChange={e => setTagsText(e.target.value)}
+                    placeholder="例如：论证, 阅读, 实验"
+                  />
+                </div>
+              </section>
+
+              <section className="cd-section">
+                <h3>发布检查</h3>
+                <div className="cd-check-row">
+                  <span className={`cd-badge ${checkValid ? 'cd-badge--ready' : 'cd-badge--danger'}`}>
+                    {report
+                      ? (report.valid ? '已通过发布检查' : `发现 ${report.errors.length} 项待修正`)
+                      : (detail.item.validationValid ? '可发布' : '存在待修正项')}
+                  </span>
+                  <Button type="button" variant="outline" disabled={busy || !bundleState} onClick={() => void runValidate()}>
+                    重新检查
+                  </Button>
+                </div>
+
+                {report && report.errors.length > 0 && (
+                  <ul className="cd-diag-list">
+                    {report.errors.map((item, idx) => (
+                      <li key={`err-${idx}`} className="cd-diag cd-diag--error">
+                        <strong>{devMode ? `[${item.code}] ` : ''}{item.message}</strong>
+                        <small>建议：{item.fixHint}</small>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {report && report.warnings.length > 0 && (
+                  <details className="cd-disclosure">
+                    <summary>改进建议 ({report.warnings.length})</summary>
+                    <ul className="cd-diag-list">
+                      {report.warnings.map((item, idx) => (
+                        <li key={`warn-${idx}`} className="cd-diag cd-diag--warning">
+                          <strong>{devMode ? `[${item.code}] ` : ''}{item.message}</strong>
+                          <small>建议：{item.fixHint}</small>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </section>
 
               {approvedDeps.length > 0 && detail.draft && bundleState?.manifest.formatVersion === 4 && (
-                <div className="cd-trace-section">
-                  <strong style={{ fontSize: 13 }}>平台安全白名单依赖（C2 校验通过）</strong>
+                <section className="cd-section">
+                  <h3>扩展能力</h3>
                   <ul className="cd-version-list">
                     {approvedDeps.map(dep => (
                       <li key={dep.dependencyId} className="cd-version-item cd-dep-card">
@@ -858,271 +888,346 @@ export function ComponentDesigner({
                             onChange={() => toggleApprovedDep(dep.dependencyId)}
                           />
                           <span>
-                            <strong>{dep.package} {dep.version}</strong>
+                            <strong>{dep.dependencyId === 'mark-js' ? '原文高亮（mark.js）' : dep.package}</strong>
                             <small className="cd-inline-muted">
-                              能力 {dep.capability} · 全局对象 {dep.globalName} · {dep.license} · {dep.sha256.slice(0, 10)}…
+                              {dep.description}
+                              {devMode ? ` · ${dep.package} ${dep.version} (${dep.capability} · ${dep.globalName} · ${dep.sha256.slice(0, 10)}…)` : ''}
                             </small>
-                            <small className="cd-inline-muted">{dep.description}</small>
                           </span>
                         </label>
                       </li>
                     ))}
                   </ul>
-                </div>
+                </section>
               )}
-            </>
-          )}
 
-          {tab === 'agent-dryrun' && (
-            <div className="cd-trace-grid">
-              <div className="cd-meta-bar">
-                <SelectField
-                  label="课程帮助策略：工作区操作权限"
-                  value={dryRunWorkspaceOps}
-                  options={[
-                    { value: 'allowed', label: '允许工作区操作（allowed）' },
-                    { value: 'disabled', label: '禁止工作区操作（disabled）' },
-                  ]}
-                  onChange={v => setDryRunWorkspaceOps(v as 'allowed' | 'disabled')}
-                />
-                <SelectField
-                  label="解答尺度（answers）"
-                  value={dryRunAnswerLevel}
-                  options={[
-                    { value: 'socratic', label: '苏格拉底追问（socratic）' },
-                    { value: 'concept', label: '概念提示（concept）' },
-                    { value: 'steps', label: '步骤指引（steps）' },
-                    { value: 'example', label: '相似示例（example）' },
-                    { value: 'full', label: '完整讲解（full）' },
-                  ]}
-                  onChange={v => setDryRunAnswerLevel(v as typeof dryRunAnswerLevel)}
-                />
-              </div>
-
-              <div className="cd-pills">
-                <label className="cd-check-label">
-                  <input
-                    type="checkbox"
-                    checked={dryRunHidePrediction}
-                    onChange={e => setDryRunHidePrediction(e.target.checked)}
-                  />
-                  <span>开启预测门控（hideResultsBeforePrediction）</span>
-                </label>
-                <label className="cd-check-label">
-                  <input
-                    type="checkbox"
-                    checked={dryRunPredictionSubmitted}
-                    onChange={e => setDryRunPredictionSubmitted(e.target.checked)}
-                  />
-                  <span>模拟学生已提交预测</span>
-                </label>
-              </div>
-
-              <div className="cd-field">
-                <label htmlFor="cd-dryrun-state">模拟学生状态 JSON（用于验证 stateViews 投影与门控脱敏）</label>
-                <textarea
-                  id="cd-dryrun-state"
-                  className="cd-code"
-                  rows={4}
-                  value={dryRunStateJson}
-                  onChange={e => setDryRunStateJson(e.target.value)}
-                />
-              </div>
-
-              <div className="cd-meta-bar">
-                <div className="cd-field">
-                  <label htmlFor="cd-dryrun-obs">模拟运行观察 JSON（observationViews 数组）</label>
-                  <textarea
-                    id="cd-dryrun-obs"
-                    className="cd-code"
-                    rows={3}
-                    value={dryRunObsJson}
-                    onChange={e => setDryRunObsJson(e.target.value)}
-                  />
-                </div>
-                <div className="cd-field">
-                  <label htmlFor="cd-dryrun-op">试调操作 ID（可选，检验封闭 JSON 参数校验）</label>
-                  <input
-                    id="cd-dryrun-op"
-                    value={dryRunOpId}
-                    onChange={e => setDryRunOpId(e.target.value)}
-                    placeholder="如 verify-case"
-                  />
-                  <label htmlFor="cd-dryrun-params" style={{ marginTop: 6 }}>试调参数 JSON</label>
-                  <textarea
-                    id="cd-dryrun-params"
-                    className="cd-code"
-                    rows={2}
-                    value={dryRunOpParamsJson}
-                    onChange={e => setDryRunOpParamsJson(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="cd-pills">
-                <Button type="button" disabled={busy || !bundleState} onClick={() => void runDryRun()}>
-                  运行 Agent 试跑
-                </Button>
-              </div>
-
-              {dryRunTrace && (
-                <div className="cd-trace-section" aria-live="polite">
-                  <div className="cd-pills">
-                    <span className={`cd-pill ${dryRunTrace.effectivePolicy.workspaceOpsAllowed ? 'cd-pill--ready' : 'cd-pill--invalid'}`}>
-                      workspaceOps: {dryRunTrace.effectivePolicy.workspaceOpsAllowed ? '允许' : '禁止'}
-                    </span>
-                    <span className={`cd-pill ${dryRunTrace.effectivePolicy.predictionHidden ? 'cd-pill--invalid' : 'cd-pill--ready'}`}>
-                      预测门控：{dryRunTrace.effectivePolicy.predictionHidden ? '隐藏中' : (dryRunTrace.effectivePolicy.predictionGateActive ? '已提交放行' : '未启用')}
-                    </span>
-                    <span className="cd-pill cd-pill--level">answers: {dryRunTrace.effectivePolicy.answerLevel}</span>
+              {bundleState?.manifest.formatVersion === 4 && (
+                <section className="cd-section">
+                  <h3>助教提示</h3>
+                  <div className="cd-field">
+                    <label htmlFor="cd-guidance-summary">组件用途</label>
+                    <input
+                      id="cd-guidance-summary"
+                      value={guidanceSummary}
+                      disabled={!detail.draft || readOnly}
+                      onChange={e => setGuidanceSummary(e.target.value)}
+                      placeholder="向课堂助教说明这个组件的用途与观察重点"
+                    />
                   </div>
+                  <div className="cd-field">
+                    <label htmlFor="cd-guidance-nonclaims">辅导边界</label>
+                    <textarea
+                      id="cd-guidance-nonclaims"
+                      rows={2}
+                      value={nonClaimsText}
+                      disabled={!detail.draft || readOnly}
+                      onChange={e => setNonClaimsText(e.target.value)}
+                      placeholder="助教不应替学生做的事，每行一条"
+                    />
+                  </div>
+                </section>
+              )}
 
-                  <div>
-                    <strong style={{ fontSize: 12 }}>状态视图投影 ({dryRunTrace.projectedStateViews.length})</strong>
-                    <pre className="cd-pre">{JSON.stringify(dryRunTrace.projectedStateViews, null, 2)}</pre>
-                  </div>
-                  <div className="cd-inspector">
-                    <div>
-                      <strong style={{ fontSize: 12 }}>观察视图投影 ({dryRunTrace.projectedObservations.length})</strong>
-                      <pre className="cd-pre">{JSON.stringify(dryRunTrace.projectedObservations, null, 2)}</pre>
-                    </div>
-                    <div>
-                      <strong style={{ fontSize: 12 }}>工具暴露结果（暴露 {dryRunTrace.exposedTools.length} / 屏蔽 {dryRunTrace.hiddenTools.length}）</strong>
-                      <pre className="cd-pre">{JSON.stringify({ exposedTools: dryRunTrace.exposedTools, hiddenTools: dryRunTrace.hiddenTools }, null, 2)}</pre>
-                    </div>
-                  </div>
-                  {(dryRunTrace.guidance || dryRunTrace.simulatedInvocation) && (
-                    <pre className="cd-pre">
-                      {JSON.stringify({ guidance: dryRunTrace.guidance, simulatedInvocation: dryRunTrace.simulatedInvocation }, null, 2)}
-                    </pre>
-                  )}
-                </div>
+              {detail.item.versions.length > 0 && (
+                <section className="cd-section">
+                  <h3>历史版本</h3>
+                  <ul className="cd-version-list">
+                    {detail.item.versions.map(ver => (
+                      <li key={ver.version} className="cd-version-item">
+                        <strong>v{ver.version} · {ver.title}</strong>
+                        <div className="cd-version-actions">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={busy || readOnly}
+                            onClick={() => void client.forkVersion(ver.componentId, ver.version, `${ver.title}（基于 v${ver.version}）`).then(onForked).catch(e => setError(libraryError(e)))}
+                          >
+                            复制
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => void client.exportVersion(ver.componentId, ver.version).then(b => downloadComponentJson(b, ver.title)).catch(e => setError(libraryError(e)))}
+                          >
+                            导出
+                          </Button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
               )}
             </div>
-          )}
+          </div>
 
-          {tab === 'source' && (
-            <>
-              <strong style={{ fontSize: 13 }}>不可变版本历史 ({detail.item.versions.length})</strong>
-              {detail.item.versions.length > 0 ? (
-                <ul className="cd-version-list">
-                  {detail.item.versions.map(ver => (
-                    <li key={ver.version} className="cd-version-item">
-                      <div>
-                        <strong>v{ver.version} · {ver.title}</strong>
-                        <div className="cd-card-meta">
-                          {ver.capabilityLevel} · formatVersion {ver.formatVersion} · {ver.resourceCount} 个资源 ({ver.totalResourceBytes} B)
+          {devMode && (
+            <div
+              id={debugPanelId}
+              role="tabpanel"
+              aria-labelledby={debugTabId}
+              className="cd-tabpanel"
+              hidden={tab !== 'debug'}
+            >
+              <div className="cd-settings-flow">
+                <details className="cd-disclosure" open>
+                  <summary>助教权限试跑（Agent Dry-Run）</summary>
+                  <div className="cd-trace-grid">
+                    <div className="cd-options-grid">
+                      <SelectField
+                        label="工作区操作权限"
+                        value={dryRunWorkspaceOps}
+                        options={[
+                          { value: 'allowed', label: '允许（allowed）' },
+                          { value: 'disabled', label: '禁止（disabled）' },
+                        ]}
+                        onChange={v => setDryRunWorkspaceOps(v as 'allowed' | 'disabled')}
+                      />
+                      <SelectField
+                        label="解答尺度"
+                        value={dryRunAnswerLevel}
+                        options={[
+                          { value: 'socratic', label: '苏格拉底追问（socratic）' },
+                          { value: 'concept', label: '概念提示（concept）' },
+                          { value: 'steps', label: '步骤指引（steps）' },
+                          { value: 'example', label: '相似示例（example）' },
+                          { value: 'full', label: '完整讲解（full）' },
+                        ]}
+                        onChange={v => setDryRunAnswerLevel(v as typeof dryRunAnswerLevel)}
+                      />
+                    </div>
+
+                    <div className="cd-checks-inline">
+                      <label className="cd-check-label">
+                        <input
+                          type="checkbox"
+                          checked={dryRunHidePrediction}
+                          onChange={e => setDryRunHidePrediction(e.target.checked)}
+                        />
+                        <span>预测提交前隐藏结果</span>
+                      </label>
+                      <label className="cd-check-label">
+                        <input
+                          type="checkbox"
+                          checked={dryRunPredictionSubmitted}
+                          onChange={e => setDryRunPredictionSubmitted(e.target.checked)}
+                        />
+                        <span>模拟学生已提交预测</span>
+                      </label>
+                    </div>
+
+                    <div className="cd-field">
+                      <label htmlFor="cd-dryrun-state">模拟学生状态 JSON</label>
+                      <textarea
+                        id="cd-dryrun-state"
+                        className="cd-code"
+                        rows={4}
+                        value={dryRunStateJson}
+                        onChange={e => setDryRunStateJson(e.target.value)}
+                      />
+                    </div>
+
+                    <details className="cd-disclosure">
+                      <summary>运行观察与操作试调（可选）</summary>
+                      <div className="cd-options-stack">
+                        <div className="cd-field">
+                          <label htmlFor="cd-dryrun-obs">模拟运行观察 JSON</label>
+                          <textarea
+                            id="cd-dryrun-obs"
+                            className="cd-code"
+                            rows={3}
+                            value={dryRunObsJson}
+                            onChange={e => setDryRunObsJson(e.target.value)}
+                          />
+                        </div>
+                        <div className="cd-options-grid">
+                          <div className="cd-field">
+                            <label htmlFor="cd-dryrun-op">试调操作 ID</label>
+                            <input
+                              id="cd-dryrun-op"
+                              value={dryRunOpId}
+                              onChange={e => setDryRunOpId(e.target.value)}
+                              placeholder="如 verify-case"
+                            />
+                          </div>
+                          <div className="cd-field">
+                            <label htmlFor="cd-dryrun-params">试调参数 JSON</label>
+                            <textarea
+                              id="cd-dryrun-params"
+                              className="cd-code"
+                              rows={2}
+                              value={dryRunOpParamsJson}
+                              onChange={e => setDryRunOpParamsJson(e.target.value)}
+                            />
+                          </div>
                         </div>
                       </div>
-                      <div className="cd-pills">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          disabled={busy || readOnly}
-                          onClick={() => void client.forkVersion(ver.componentId, ver.version, `${ver.title}（基于 v${ver.version}）`).then(onForked).catch(e => setError(libraryError(e)))}
-                        >
-                          基于此派生
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={() => void client.exportVersion(ver.componentId, ver.version).then(b => downloadComponentJson(b, ver.title)).catch(e => setError(libraryError(e)))}
-                        >
-                          导出
-                        </Button>
+                    </details>
+
+                    <div>
+                      <Button type="button" disabled={busy || !bundleState} onClick={() => void runDryRun()}>
+                        运行试跑
+                      </Button>
+                    </div>
+
+                    {dryRunTrace && (
+                      <div className="cd-trace-section" aria-live="polite">
+                        <div className="cd-trace-badges">
+                          <span className={`cd-badge ${dryRunTrace.effectivePolicy.workspaceOpsAllowed ? 'cd-badge--ready' : 'cd-badge--danger'}`}>
+                            工作区操作：{dryRunTrace.effectivePolicy.workspaceOpsAllowed ? '允许' : '禁止'}
+                          </span>
+                          <span className={`cd-badge ${dryRunTrace.effectivePolicy.predictionHidden ? 'cd-badge--danger' : 'cd-badge--ready'}`}>
+                            预测门控：{dryRunTrace.effectivePolicy.predictionHidden ? '隐藏中' : (dryRunTrace.effectivePolicy.predictionGateActive ? '已放行' : '未启用')}
+                          </span>
+                          <span className="cd-badge cd-badge--mono">解答尺度：{dryRunTrace.effectivePolicy.answerLevel}</span>
+                        </div>
+
+                        <div>
+                          <strong className="cd-inspector-label">状态视图投影 ({dryRunTrace.projectedStateViews.length})</strong>
+                          <pre className="cd-pre">{JSON.stringify(dryRunTrace.projectedStateViews, null, 2)}</pre>
+                        </div>
+                        <div className="cd-inspector">
+                          <div>
+                            <strong className="cd-inspector-label">观察视图投影 ({dryRunTrace.projectedObservations.length})</strong>
+                            <pre className="cd-pre">{JSON.stringify(dryRunTrace.projectedObservations, null, 2)}</pre>
+                          </div>
+                          <div>
+                            <strong className="cd-inspector-label">工具暴露（暴露 {dryRunTrace.exposedTools.length} / 屏蔽 {dryRunTrace.hiddenTools.length}）</strong>
+                            <pre className="cd-pre">{JSON.stringify({ exposedTools: dryRunTrace.exposedTools, hiddenTools: dryRunTrace.hiddenTools }, null, 2)}</pre>
+                          </div>
+                        </div>
+                        {(dryRunTrace.guidance || dryRunTrace.simulatedInvocation) && (
+                          <pre className="cd-pre">
+                            {JSON.stringify({ guidance: dryRunTrace.guidance, simulatedInvocation: dryRunTrace.simulatedInvocation }, null, 2)}
+                          </pre>
+                        )}
                       </div>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="cd-card-summary">尚无已发布版本，请先验证通过后发布 v1。</p>
-              )}
+                    )}
+                  </div>
+                </details>
 
-              <strong style={{ fontSize: 13 }}>内容寻址资源清单 ({resourceRows.length})</strong>
-              <ul className="cd-version-list">
-                {resourceRows.map(res => (
-                  <li key={`${res.kind}:${res.resourceId}`} className="cd-version-item">
-                    <span>{res.kind} · <code>{res.resourceId.slice(0, 8)}</code></span>
-                    <code>{res.sha256.slice(0, 12)}… · {res.byteLength} B</code>
-                  </li>
-                ))}
-              </ul>
+                <details className="cd-disclosure">
+                  <summary>契约与清单 JSON</summary>
+                  <div className="cd-options-stack">
+                    {bundleState?.manifest.formatVersion === 4 && (
+                      <>
+                        <div className="cd-field">
+                          <label htmlFor="cd-refs-json">semanticReferences (JSON)</label>
+                          <textarea
+                            id="cd-refs-json"
+                            className="cd-code"
+                            rows={4}
+                            value={semanticRefsJson}
+                            disabled={!detail.draft || readOnly}
+                            onChange={e => { setSemanticRefsJson(e.target.value); setDevJsonDirty(true) }}
+                          />
+                        </div>
+                        <div className="cd-field">
+                          <label htmlFor="cd-iface-json">agentInterface (JSON)</label>
+                          <textarea
+                            id="cd-iface-json"
+                            className="cd-code"
+                            rows={6}
+                            value={agentIfaceJson}
+                            disabled={!detail.draft || readOnly}
+                            onChange={e => { setAgentIfaceJson(e.target.value); setDevJsonDirty(true) }}
+                          />
+                        </div>
+                      </>
+                    )}
+                    {!authoredSource && (
+                      <div className="cd-field">
+                        <label htmlFor="cd-manifest-json">Manifest JSON</label>
+                        <textarea
+                          id="cd-manifest-json"
+                          className="cd-code"
+                          rows={7}
+                          value={manifestJson}
+                          disabled={!detail.draft || readOnly}
+                          onChange={e => { setManifestJson(e.target.value); setDevJsonDirty(true) }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                </details>
 
-              {mode === 'developer' && authoredSource && (
-                <>
-                  <div className="cd-field">
-                    <label htmlFor="cd-src-markup">authoredSource.markup (HTML)</label>
-                    <textarea
-                      id="cd-src-markup"
-                      className="cd-code"
-                      rows={5}
-                      value={authoredSource.markup}
-                      disabled={!detail.draft || readOnly}
-                      onChange={e => setAuthoredSource({ ...authoredSource, markup: e.target.value })}
-                    />
-                  </div>
-                  <div className="cd-field">
-                    <label htmlFor="cd-src-css">authoredSource.css</label>
-                    <textarea
-                      id="cd-src-css"
-                      className="cd-code"
-                      rows={4}
-                      value={authoredSource.css}
-                      disabled={!detail.draft || readOnly}
-                      onChange={e => setAuthoredSource({ ...authoredSource, css: e.target.value })}
-                    />
-                  </div>
-                  <div className="cd-field">
-                    <label htmlFor="cd-src-script">authoredSource.script (JS)</label>
-                    <textarea
-                      id="cd-src-script"
-                      className="cd-code"
-                      rows={6}
-                      value={authoredSource.script}
-                      disabled={!detail.draft || readOnly}
-                      onChange={e => setAuthoredSource({ ...authoredSource, script: e.target.value })}
-                    />
-                  </div>
-                  <div className="cd-field">
-                    <label htmlFor="cd-src-work">authoredSource.work (shape & initial JSON)</label>
-                    <textarea
-                      id="cd-src-work"
-                      className="cd-code"
-                      rows={5}
-                      value={workJson}
-                      disabled={!detail.draft || readOnly}
-                      onChange={e => setWorkJson(e.target.value)}
-                    />
-                  </div>
-                  <Button type="button" disabled={busy || !detail.draft || readOnly} onClick={() => void runValidate()}>
-                    重新编译并校验
-                  </Button>
-                </>
-              )}
+                <details className="cd-disclosure">
+                  <summary>源码与资源清单</summary>
+                  <div className="cd-options-stack">
+                    {authoredSource && (
+                      <>
+                        <div className="cd-field">
+                          <label htmlFor="cd-src-markup">HTML (authoredSource.markup)</label>
+                          <textarea
+                            id="cd-src-markup"
+                            className="cd-code"
+                            rows={5}
+                            value={authoredSource.markup}
+                            disabled={!detail.draft || readOnly}
+                            onChange={e => setAuthoredSource({ ...authoredSource, markup: e.target.value })}
+                          />
+                        </div>
+                        <div className="cd-field">
+                          <label htmlFor="cd-src-css">CSS (authoredSource.css)</label>
+                          <textarea
+                            id="cd-src-css"
+                            className="cd-code"
+                            rows={4}
+                            value={authoredSource.css}
+                            disabled={!detail.draft || readOnly}
+                            onChange={e => setAuthoredSource({ ...authoredSource, css: e.target.value })}
+                          />
+                        </div>
+                        <div className="cd-field">
+                          <label htmlFor="cd-src-script">JS (authoredSource.script)</label>
+                          <textarea
+                            id="cd-src-script"
+                            className="cd-code"
+                            rows={5}
+                            value={authoredSource.script}
+                            disabled={!detail.draft || readOnly}
+                            onChange={e => setAuthoredSource({ ...authoredSource, script: e.target.value })}
+                          />
+                        </div>
+                        <div className="cd-field">
+                          <label htmlFor="cd-src-work">Work Schema & Initial State JSON</label>
+                          <textarea
+                            id="cd-src-work"
+                            className="cd-code"
+                            rows={4}
+                            value={workJson}
+                            disabled={!detail.draft || readOnly}
+                            onChange={e => { setWorkJson(e.target.value); setDevJsonDirty(true) }}
+                          />
+                        </div>
+                        <div>
+                          <Button type="button" variant="outline" disabled={busy || !detail.draft || readOnly} onClick={() => void runValidate()}>
+                            重新编译并检查
+                          </Button>
+                        </div>
+                      </>
+                    )}
 
-              {mode === 'developer' && !authoredSource && (
-                <div className="cd-field">
-                  <label htmlFor="cd-manifest-json">Manifest JSON（C1–C4 导入组件）</label>
-                  <textarea
-                    id="cd-manifest-json"
-                    className="cd-code"
-                    rows={8}
-                    value={manifestJson}
-                    disabled={!detail.draft || readOnly}
-                    onChange={e => setManifestJson(e.target.value)}
-                  />
-                </div>
-              )}
-            </>
+                    <ul className="cd-version-list">
+                      {resourceRows.map(res => (
+                        <li key={`${res.kind}:${res.resourceId}`} className="cd-version-item">
+                          <span>{res.kind} · <code>{res.resourceId.slice(0, 8)}</code></span>
+                          <code>{res.sha256.slice(0, 12)}… · {res.byteLength} B</code>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </details>
+              </div>
+            </div>
           )}
         </section>
       </div>
 
       <ConfirmationDialog
         open={publishConfirmOpen}
-        title="发布不可变新版本？"
-        description={<>发布后将锁定组件字节与契约摘要为不可变版本 <strong>v{(detail.item.latestVersion ?? 0) + 1}</strong>，已引用该版本的课程任务可稳定运行。</>}
-        confirmLabel="确认发布版本"
+        title="发布新版本？"
+        description={<>将发布为 <strong>v{(detail.item.latestVersion ?? 0) + 1}</strong>，已引用旧版本的任务不受影响。</>}
+        confirmLabel="确认发布"
         busy={busy}
         onClose={() => setPublishConfirmOpen(false)}
         onConfirm={() => void handlePublish()}

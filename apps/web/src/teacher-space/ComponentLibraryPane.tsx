@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type {
-  TeacherComponentCapabilityLevel,
   TeacherComponentDetail,
   TeacherComponentItem,
   TeacherComponentStatus,
 } from '@xunjie/contracts/teacher-component-library'
 import { EmptyState } from '@xunjie/ui/empty'
-import { Button, FilterRail, SearchField, SelectField } from '@xunjie/ui/foundation'
+import { Button, FilterRail, SearchField } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
 import { Icon } from '@xunjie/ui/icons'
+import { SettingsActionMenu } from '@xunjie/ui/settings'
+import { WorkspaceResourceMenu } from '@xunjie/ui/workspace'
 import type { SessionSubject } from '../product/agent-sessions'
 import type { ModelSelectionController } from '../product/ModelSelection'
 import type { TeacherCourse } from './data'
@@ -23,7 +24,6 @@ import {
 import './component-designer.css'
 
 type LibraryStatusFilter = 'all' | TeacherComponentStatus
-type CapabilityFilter = 'all' | TeacherComponentCapabilityLevel
 
 export function ComponentLibraryPane({
   subject,
@@ -51,7 +51,6 @@ export function ComponentLibraryPane({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [statusFilter, setStatusFilter] = useState<LibraryStatusFilter>('all')
-  const [capFilter, setCapFilter] = useState<CapabilityFilter>('all')
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
@@ -64,7 +63,6 @@ export function ComponentLibraryPane({
     try {
       const list = await client.list({
         status: statusFilter,
-        ...(capFilter !== 'all' ? { capabilityLevel: capFilter } : {}),
         ...(query.trim() ? { query: query.trim() } : {}),
       })
       setItems(list.items)
@@ -73,7 +71,7 @@ export function ComponentLibraryPane({
     } finally {
       setLoading(false)
     }
-  }, [client, statusFilter, capFilter, query])
+  }, [client, statusFilter, query])
 
   useEffect(() => {
     void reload()
@@ -112,8 +110,36 @@ export function ComponentLibraryPane({
         bundle: starter.bundle,
       })
       setOpened(detail)
-      toast.success('已创建组件共创草稿，可在右侧实时试跑并检验契约。')
+      toast.success('已创建组件草稿。')
       void reload()
+    } catch (reason) {
+      setError(libraryError(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleForkCard = async (item: TeacherComponentItem) => {
+    if (item.latestVersion === null) return
+    setBusy(true)
+    setError('')
+    try {
+      const detail = await client.forkVersion(item.componentId, item.latestVersion, `${item.title}（派生）`)
+      setOpened(detail)
+      void reload()
+    } catch (reason) {
+      setError(libraryError(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleArchiveCard = async (item: TeacherComponentItem) => {
+    setBusy(true)
+    setError('')
+    try {
+      await client.archive(item.componentId, item.status !== 'archived')
+      await reload()
     } catch (reason) {
       setError(libraryError(reason))
     } finally {
@@ -153,29 +179,30 @@ export function ComponentLibraryPane({
     )
   }
 
+  const hasFilter = statusFilter !== 'all' || Boolean(query.trim())
+
   return (
     <div className="cd-page">
       <header className="cd-head">
-        <div className="cd-head-copy">
-          <h1>课程组件库</h1>
-          <p>一次设计，跨课程复用。教师可通过对话共创起步模板，开发者可直接导入 C1–C4 组件包并检验四大契约。</p>
-        </div>
+        <h1>课程组件库</h1>
         <div className="cd-head-actions">
           {returnToTask && onReturnToTask && (
             <Button type="button" variant="outline" onClick={onReturnToTask}>
-              返回任务设计{returnToTask.label ? ` · ${returnToTask.label}` : ''}
+              返回任务{returnToTask.label ? ` · ${returnToTask.label}` : ''}
             </Button>
           )}
-          <Button type="button" variant="outline" disabled={busy || readOnly} onClick={() => setImportOpen(true)}>
-            <Icon name="upload-minimalistic" size={16} />
-            导入组件包
-          </Button>
-          <Button type="button" variant="outline" disabled={busy || readOnly} onClick={() => setExtractOpen(true)}>
-            从课堂产物提取
-          </Button>
+          <SettingsActionMenu
+            label="导入"
+            icon={<Icon name="upload-minimalistic" size={15} />}
+            disabled={busy || readOnly}
+            items={[
+              { id: 'extract', label: '从课堂产物提取', onSelect: () => setExtractOpen(true) },
+              { id: 'import', label: '导入组件包', onSelect: () => setImportOpen(true) },
+            ]}
+          />
           <Button type="button" disabled={busy || readOnly} onClick={() => void handleCreateStarter()}>
-            <Icon name="add" size={16} />
-            新建组件（共创）
+            <Icon name="add" size={15} />
+            新建组件
           </Button>
         </div>
       </header>
@@ -187,104 +214,91 @@ export function ComponentLibraryPane({
           onChange={setStatusFilter}
           items={[
             { id: 'all', label: '全部' },
+            { id: 'active', label: '已发布' },
             { id: 'draft', label: '草稿' },
-            { id: 'active', label: '可用版本' },
             { id: 'archived', label: '已归档' },
           ]}
         />
-        <div className="cd-toolbar-right">
-          <SelectField
-            label="能力等级"
-            className="cd-cap-select"
-            value={capFilter}
-            onChange={value => setCapFilter(value as CapabilityFilter)}
-            options={[
-              { value: 'all', label: '全部级别' },
-              { value: 'C1', label: 'C1 交互组件' },
-              { value: 'C2', label: 'C2 受控依赖' },
-              { value: 'C3', label: 'C3 沙箱算法' },
-              { value: 'C4', label: 'C4 原生仿真' },
-            ]}
-          />
-          <SearchField
-            ariaLabel="搜索组件"
-            placeholder="搜索标题、简介或标签"
-            value={query}
-            onChange={setQuery}
-          />
-        </div>
+        <SearchField
+          ariaLabel="搜索组件"
+          placeholder="搜索组件"
+          value={query}
+          onChange={setQuery}
+        />
       </div>
 
       {error && <div className="cd-banner cd-banner--danger" role="alert">{error}</div>}
 
       {loading ? (
-        <p role="status" className="t-loading">正在读取教师组件库…</p>
+        <p role="status" className="t-loading">正在读取组件库…</p>
       ) : items.length === 0 ? (
-        <EmptyState
-          title="组件库还没有符合条件的组件"
-          description="点击「新建组件（共创）」从起步模板开始，或点击「导入组件包」导入已有 ComponentImport JSON。"
-          actions={readOnly ? undefined : (
-            <div className="cd-head-actions">
-              <Button type="button" variant="outline" onClick={() => setImportOpen(true)}>导入组件包</Button>
-              <Button type="button" variant="outline" onClick={() => setExtractOpen(true)}>从课堂产物提取</Button>
-              <Button type="button" onClick={() => void handleCreateStarter()}>新建组件</Button>
-            </div>
-          )}
-        />
+        hasFilter ? (
+          <EmptyState
+            title={query.trim() ? `没有匹配「${query.trim()}」的组件` : '没有符合条件的组件'}
+            description="换个关键词，或切回「全部」查看。"
+            actions={(
+              <Button type="button" variant="outline" onClick={() => { setStatusFilter('all'); setQuery('') }}>
+                清除筛选
+              </Button>
+            )}
+          />
+        ) : (
+          <EmptyState
+            title="还没有课程组件"
+            description="新建一个可跨课程复用的课堂互动组件，或从已有产物提取。"
+            actions={readOnly ? undefined : (
+              <Button type="button" disabled={busy} onClick={() => void handleCreateStarter()}>
+                新建组件
+              </Button>
+            )}
+          />
+        )
       ) : (
         <div className="cd-grid">
           {items.map(item => (
             <article key={item.componentId} className="cd-card">
               <div className="cd-card-top">
                 <h2 className="cd-card-title">{item.title}</h2>
-                <div className="cd-pills">
-                  <span className="cd-pill cd-pill--level">{item.capabilityLevel}</span>
-                  {item.latestVersion !== null && <span className="cd-pill cd-pill--ready">v{item.latestVersion}</span>}
-                  {item.status === 'draft' && <span className="cd-pill cd-pill--draft">草稿</span>}
-                  {item.status === 'archived' && <span className="cd-pill">已归档</span>}
-                  {!item.validationValid && <span className="cd-pill cd-pill--invalid">待修正 ({item.errorCount})</span>}
+                <div className="cd-card-top-right">
+                  {item.status === 'archived' ? (
+                    <span className="cd-badge cd-badge--muted">已归档</span>
+                  ) : !item.validationValid ? (
+                    <span className="cd-badge cd-badge--danger">需修正</span>
+                  ) : item.status === 'draft' ? (
+                    <span className="cd-badge cd-badge--draft">草稿</span>
+                  ) : item.latestVersion !== null ? (
+                    <span className="cd-badge cd-badge--ready">v{item.latestVersion}</span>
+                  ) : null}
+                  <WorkspaceResourceMenu
+                    name={item.title}
+                    disabled={busy || readOnly}
+                    items={[
+                      ...(item.latestVersion !== null
+                        ? [{ label: '复制为新组件', onSelect: () => void handleForkCard(item) }]
+                        : []),
+                      {
+                        label: item.status === 'archived' ? '恢复' : '归档',
+                        onSelect: () => void handleArchiveCard(item),
+                      },
+                    ]}
+                  />
                 </div>
               </div>
 
-              <p className="cd-card-summary">{item.summary || '暂无教学简介'}</p>
-
-              {item.tags.length > 0 && (
-                <div className="cd-pills">
-                  {item.tags.map(tag => <span key={tag} className="cd-pill">{tag}</span>)}
-                </div>
-              )}
+              <p className="cd-card-summary">{item.summary || '暂无说明'}</p>
 
               <div className="cd-card-meta">
-                <span>formatVersion {item.formatVersion} · {item.origin}</span>
-                <span>跨任务引用 {item.usageCount} 次</span>
+                <span>{item.usageCount > 0 ? `已用于 ${item.usageCount} 个任务` : '暂未用于任务'}</span>
+                {item.tags.length > 0 && <span className="cd-card-tags">{item.tags.slice(0, 3).join(' · ')}</span>}
               </div>
 
-              <div className="cd-card-actions">
-                <Button type="button" disabled={busy} onClick={() => void openComponent(item.componentId)}>
-                  打开设计器
-                </Button>
-                {item.latestVersion !== null && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={busy || readOnly}
-                    onClick={() => void client.forkVersion(item.componentId, item.latestVersion!, `${item.title}（派生）`).then(detail => {
-                      setOpened(detail)
-                      void reload()
-                    }).catch(r => setError(libraryError(r)))}
-                  >
-                    派生
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={busy || readOnly}
-                  onClick={() => void client.archive(item.componentId, item.status !== 'archived').then(() => reload()).catch(r => setError(libraryError(r)))}
-                >
-                  {item.status === 'archived' ? '恢复' : '归档'}
-                </Button>
-              </div>
+              <button
+                type="button"
+                className="cd-card-hit"
+                disabled={busy}
+                aria-label={`打开组件：${item.title}`}
+                onClick={() => void openComponent(item.componentId)}
+              />
             </article>
           ))}
         </div>

@@ -228,8 +228,9 @@ test('teacher navigates to component library, blocks bad L1 import, imports vali
   await expect(page).toHaveURL(/\?teacher=components/)
   await expect(page.getByRole('heading', { name: '课程组件库', level: 1 })).toBeVisible()
 
-  // 1. Open import dialog: reject tampered L1 SHA-256, then publish valid v4 bundle
-  await page.getByRole('button', { name: '导入组件包', exact: true }).first().click()
+  // 1. Open import menu -> import dialog: reject tampered L1 SHA-256, then publish valid v4 bundle
+  await page.getByRole('button', { name: '导入', exact: true }).click()
+  await page.getByRole('menuitem', { name: '导入组件包', exact: true }).click()
   const importDialog = page.getByRole('dialog')
   await expect(importDialog).toBeVisible()
 
@@ -247,13 +248,13 @@ test('teacher navigates to component library, blocks bad L1 import, imports vali
 
   const jsonInput = importDialog.locator('#cd-import-json')
   await jsonInput.fill(JSON.stringify(brokenBundle))
-  await importDialog.getByRole('button', { name: '先预检契约', exact: true }).click()
-  await expect(importDialog).toContainText('L1 阻断 1 项')
-  await importDialog.getByRole('button', { name: '校验并发布', exact: true }).click()
-  await expect(importDialog.getByRole('alert')).toContainText('存在 L1 阻断错误，无法直接发布')
+  await importDialog.getByRole('button', { name: '预检', exact: true }).click()
+  await expect(importDialog).toContainText('发现 1 项错误')
+  await importDialog.getByRole('button', { name: '导入并发布', exact: true }).click()
+  await expect(importDialog.getByRole('alert')).toContainText('校验未通过，无法直接发布')
 
   await jsonInput.fill(JSON.stringify(validBundle))
-  await importDialog.getByRole('button', { name: '校验并发布', exact: true }).click()
+  await importDialog.getByRole('button', { name: '导入并发布', exact: true }).click()
   await Promise.race([
     importDialog.waitFor({ state: 'hidden', timeout: 60_000 }),
     importDialog.getByRole('alert').waitFor({ timeout: 60_000 }).then(async () => {
@@ -268,9 +269,10 @@ test('teacher navigates to component library, blocks bad L1 import, imports vali
   await page.getByRole('button', { name: '返回组件库', exact: true }).click()
   await expect(page.getByRole('heading', { name: '课程组件库', level: 1 })).toBeVisible()
 
-  await page.getByRole('button', { name: '新建组件（共创）', exact: true }).first().click()
+  await page.getByRole('button', { name: '新建组件', exact: true }).first().click()
   await expect(page.getByLabel('组件名称', { exact: true })).toHaveValue('新建课堂学习组件')
-  await expect(page.locator('.cd-designer-left')).toContainText('编辑草稿中')
+  await expect(page.locator('.cd-designer-left')).toContainText('草稿')
+  await expect(page.locator('.cd-inspector')).toHaveCount(0)
 
   const surface = page.frameLocator('.cd-preview-frame iframe').frameLocator('[data-course-surface]')
   await expect(surface.locator('#material-preview')).toContainText('示例课堂材料')
@@ -280,25 +282,30 @@ test('teacher navigates to component library, blocks bad L1 import, imports vali
   await expect(surface.locator('#board-title')).toHaveCSS('font-size', '17px')
   await surface.locator('#add-card').click()
   await expect(surface.locator('#card-list')).toContainText('观点 1')
+
+  // 3. Toggle Advanced Mode via overflow menu, inspect live state, exit back to clean teacher view, validate & publish v1
+  await page.getByRole('button', { name: /更多操作/ }).click()
+  await page.getByRole('menuitem', { name: '开启高级模式', exact: true }).click()
+  await expect(page.getByRole('tab', { name: '高级调试', exact: true })).toBeVisible()
+  await page.locator('.cd-tabpanel details summary', { hasText: '实时状态与引用事件' }).click()
   await expect(page.locator('.cd-inspector')).toContainText('观点 1')
 
-  // 3. Switch Teacher <-> Developer mode, run contract check, and publish immutable v1
-  await page.getByRole('button', { name: '开发者模式', exact: true }).click()
-  await expect(page.getByRole('tab', { name: '源码与资源' })).toBeVisible()
-  await page.getByRole('button', { name: '教学模式', exact: true }).click()
+  await page.getByRole('button', { name: /更多操作/ }).click()
+  await page.getByRole('menuitem', { name: '退出高级模式', exact: true }).click()
+  await expect(page.getByRole('tab', { name: '高级调试', exact: true })).toHaveCount(0)
 
-  await page.getByRole('button', { name: '检验契约', exact: true }).click()
-  await page.getByRole('tab', { name: /契约与检验/ }).click()
-  await expect(page.locator('.cd-pane').nth(1)).toContainText('L1 校验通过')
+  await page.getByRole('tab', { name: /设置/ }).click()
+  await page.getByRole('button', { name: '重新检查', exact: true }).click()
+  await expect(page.getByRole('tabpanel', { name: /设置/ })).toContainText('已通过发布检查')
 
-  await page.getByRole('button', { name: '发布新版本', exact: true }).click()
+  await page.getByRole('button', { name: '发布', exact: true }).click()
   const confirmDialog = page.getByRole('dialog')
   await expect(confirmDialog).toBeVisible()
-  await confirmDialog.getByRole('button', { name: '确认发布版本', exact: true }).click()
+  await confirmDialog.getByRole('button', { name: '确认发布', exact: true }).click()
   await expect(confirmDialog).toHaveCount(0, { timeout: 45_000 })
 
   await expect(page.locator('.cd-designer-left')).toContainText('v1')
-  await expect(page.locator('.cd-designer')).toContainText('当前查看已发布的不可变版本 v1')
+  await expect(page.getByRole('button', { name: '新建修改版', exact: true })).toBeVisible()
 
   // 4. Reload browser on ?teacher=components to verify PostgreSQL persistence
   await page.reload()
@@ -306,48 +313,50 @@ test('teacher navigates to component library, blocks bad L1 import, imports vali
   await expect(page.locator('.cd-grid')).toContainText('导入实验计数器 v4')
   await expect(page.locator('.cd-grid')).toContainText('新建课堂学习组件')
 
-  // 5. Phase 2: Open published starter component, upgrade to C2 with mark.js, and verify Agent Dry-Run + Sync dialog
-  await page.locator('.cd-card', { hasText: '新建课堂学习组件' }).getByRole('button', { name: '打开设计器', exact: true }).click()
+  // 5. Phase 2: Open published starter component via whole-card hit button, upgrade to C2 with mark.js, and verify Agent Dry-Run + Sync dialog
+  await page.getByRole('button', { name: '打开组件：新建课堂学习组件', exact: true }).click()
   await expect(page.getByLabel('组件名称', { exact: true })).toHaveValue('新建课堂学习组件')
 
-  await page.getByRole('button', { name: /新建 v\d+ 草稿/ }).click()
-  await expect(page.locator('.cd-designer-left')).toContainText('编辑草稿中')
+  await page.getByRole('button', { name: '新建修改版', exact: true }).click()
+  await expect(page.locator('.cd-designer-left')).toContainText('草稿')
 
-  await page.getByRole('tab', { name: /契约与检验/ }).click()
+  await page.getByRole('tab', { name: /设置/ }).click()
   const markToggle = page.locator('.cd-dep-card input[type="checkbox"]').first()
   await expect(markToggle).toBeVisible()
   await markToggle.check()
 
-  await page.getByRole('button', { name: '检验契约', exact: true }).click()
-  await expect(page.locator('.cd-pane').nth(1)).toContainText('L1 校验通过', { timeout: 45_000 })
+  await page.getByRole('button', { name: '重新检查', exact: true }).click()
+  await expect(page.getByRole('tabpanel', { name: /设置/ })).toContainText('已通过发布检查', { timeout: 45_000 })
 
-  await page.getByRole('button', { name: '发布新版本', exact: true }).click()
+  await page.getByRole('button', { name: '发布', exact: true }).click()
   const publishC2Dialog = page.getByRole('dialog')
   await expect(publishC2Dialog).toBeVisible()
-  await publishC2Dialog.getByRole('button', { name: '确认发布版本', exact: true }).click()
+  await publishC2Dialog.getByRole('button', { name: '确认发布', exact: true }).click()
   await expect(publishC2Dialog).toHaveCount(0, { timeout: 45_000 })
-  await expect(page.locator('.cd-designer-left')).toContainText('C2')
   await expect(page.locator('.cd-designer-left')).toContainText('v2')
 
-  // Agent Dry-Run Trace tab
-  await page.getByRole('tab', { name: 'Agent 试跑与 Trace', exact: true }).click()
+  await page.getByRole('button', { name: /更多操作/ }).click()
+  await page.getByRole('menuitem', { name: '开启高级模式', exact: true }).click()
+  await expect(page.locator('.cd-designer-left')).toContainText('C2')
+
+  await page.getByRole('tab', { name: '高级调试', exact: true }).click()
   await page.locator('#cd-dryrun-state').fill('{"cards":[{"id":"1","title":"一手史料论点","note":"符合史料时间线"}]}')
-  await page.getByRole('button', { name: '运行 Agent 试跑', exact: true }).click()
+  await page.getByRole('button', { name: '运行试跑', exact: true }).click()
   await expect(page.locator('.cd-trace-section')).toContainText('一手史料论点', { timeout: 20_000 })
 
-  // Sync dialog
-  await page.getByRole('button', { name: '同步到任务草稿', exact: true }).click()
+  await page.getByRole('button', { name: '同步到任务', exact: true }).click()
   const syncDialog = page.getByRole('dialog')
-  await expect(syncDialog).toContainText('同步组件新版本到未发布任务草稿')
+  await expect(syncDialog).toContainText('同步到未发布任务草稿')
   await syncDialog.getByRole('button', { name: '关闭', exact: true }).click()
   await expect(syncDialog).toHaveCount(0)
 
   // 6. Phase 2: Extract WP09 teaching artifact via JSON paste in ComponentExtractDialog
   await page.getByRole('button', { name: '返回组件库', exact: true }).click()
-  await page.getByRole('button', { name: '从课堂产物提取', exact: true }).first().click()
+  await page.getByRole('button', { name: '导入', exact: true }).click()
+  await page.getByRole('menuitem', { name: '从课堂产物提取', exact: true }).click()
   const extractDialog = page.getByRole('dialog')
-  await expect(extractDialog).toContainText('从课堂产物提取为可复用组件')
-  await extractDialog.getByRole('button', { name: '粘贴产物 Payload JSON', exact: true }).click()
+  await expect(extractDialog).toContainText('从课堂产物提取组件')
+  await extractDialog.getByRole('button', { name: '粘贴 JSON', exact: true }).click()
   await extractDialog.locator('#cd-extract-json').fill(JSON.stringify({
     formatVersion: 1,
     title: '课堂讨论摘要卡',
@@ -378,8 +387,8 @@ test('teacher navigates to component library, blocks bad L1 import, imports vali
     semanticObjects: [],
     requiredCapabilities: ['workspace.read', 'workspace.change', 'student.respond', 'materials.read'],
   }))
-  await extractDialog.getByRole('button', { name: '提取为 C1 组件草稿', exact: true }).click()
+  await extractDialog.getByRole('button', { name: '提取为组件草稿', exact: true }).click()
   await expect(extractDialog).toHaveCount(0, { timeout: 30_000 })
   await expect(page.getByLabel('组件名称', { exact: true })).toHaveValue('课堂讨论摘要卡')
-  await expect(page.locator('.cd-designer-left')).toContainText('C1')
+  await expect(page.locator('.cd-designer-left')).toContainText('草稿')
 })

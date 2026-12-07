@@ -166,7 +166,7 @@ it('parses ?teacher=components and ?teacher=overview entry routes', () => {
   expect(readTeacherEntryRoute('')).toEqual({ view: 'overview', courseId: null })
 })
 
-it('filters items in ComponentLibraryPane, opens import dialog, and launches starter co-creation draft', async () => {
+it('filters items in ComponentLibraryPane, opens import menu/dialog, and launches starter co-creation draft without engineering jargon', async () => {
   const starter = await createStarterV4Component('实验卡片模板')
   const starterDetail = makeDetail(starter)
   const commands: Record<string, unknown>[] = []
@@ -200,6 +200,9 @@ it('filters items in ComponentLibraryPane, opens import dialog, and launches sta
   })
 
   expect(host.textContent).toContain('观点与依据梳理卡')
+  expect(host.textContent).toContain('已用于 1 个任务')
+  expect(host.textContent).not.toContain('formatVersion')
+  expect(host.querySelector('button[role="combobox"]')).toBeNull()
   expect(commands.some(cmd => cmd.action === 'list' && cmd.status === 'all')).toBe(true)
 
   const draftFilterBtn = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '草稿')
@@ -210,21 +213,6 @@ it('filters items in ComponentLibraryPane, opens import dialog, and launches sta
   })
   expect(commands.some(cmd => cmd.action === 'list' && cmd.status === 'draft')).toBe(true)
 
-  const capSelect = host.querySelector<HTMLButtonElement>('button[role="combobox"]')
-  expect(capSelect).not.toBeNull()
-  await act(async () => {
-    capSelect!.click()
-    await settle()
-  })
-  const c2Option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(item => item.textContent?.includes('C2 受控依赖'))
-  expect(c2Option).toBeDefined()
-  await act(async () => {
-    c2Option!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }))
-    c2Option!.click()
-    await settle()
-  })
-  expect(commands.some(cmd => cmd.action === 'list' && cmd.capabilityLevel === 'C2')).toBe(true)
-
   const searchInput = host.querySelector('input[aria-label="搜索组件"]') as HTMLInputElement | null
   expect(searchInput).not.toBeNull()
   await act(async () => {
@@ -233,13 +221,19 @@ it('filters items in ComponentLibraryPane, opens import dialog, and launches sta
   })
   expect(commands.some(cmd => cmd.action === 'list' && cmd.query === '依据')).toBe(true)
 
-  const importBtn = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent?.includes('导入组件包'))
-  expect(importBtn).toBeDefined()
+  const importMenuTrigger = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '导入')
+  expect(importMenuTrigger).toBeDefined()
   await act(async () => {
-    importBtn!.click()
+    importMenuTrigger!.click()
     await settle()
   })
-  expect(document.body.textContent).toContain('导入组件包（开发者 / C1–C4）')
+  const importMenuItem = Array.from(host.querySelectorAll('[role="menuitem"]')).find(item => item.textContent?.trim() === '导入组件包') as HTMLElement | undefined
+  expect(importMenuItem).toBeDefined()
+  await act(async () => {
+    importMenuItem!.click()
+    await settle()
+  })
+  expect(document.body.textContent).toContain('导入组件包')
 
   const closeImportBtn = document.querySelector<HTMLButtonElement>('button[aria-label="关闭导入弹窗"]')
   expect(closeImportBtn).not.toBeNull()
@@ -248,18 +242,19 @@ it('filters items in ComponentLibraryPane, opens import dialog, and launches sta
     await settle()
   })
 
-  const createBtn = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent?.includes('新建组件（共创）'))
+  const createBtn = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '新建组件')
   expect(createBtn).toBeDefined()
   await act(async () => {
     createBtn!.click()
     await settle()
   })
   expect(commands.some(cmd => cmd.action === 'createDraft')).toBe(true)
-  expect(host.textContent).toContain('实时预览')
-  expect(host.textContent).toContain('契约与检验')
+  expect(host.textContent).toContain('预览')
+  expect(host.textContent).toContain('设置')
+  expect(host.textContent).not.toContain('高级调试')
 })
 
-it('shows L1 validation blockers in ComponentImportDialog and publishes valid v4 C1 bundles', async () => {
+it('shows validation blockers in ComponentImportDialog and publishes valid v4 C1 bundles', async () => {
   const starter = await createStarterV4Component('已校验的 v4 组件')
   const validBundle: ComponentImport = starter.bundle
   const brokenBundle: ComponentImport = {
@@ -351,24 +346,24 @@ it('shows L1 validation blockers in ComponentImportDialog and publishes valid v4
     await settle()
   })
 
-  const validateBtn = Array.from(document.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '先预检契约')
+  const validateBtn = Array.from(document.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '预检')
   expect(validateBtn).toBeDefined()
   await act(async () => {
     validateBtn!.click()
     await settle()
   })
 
-  expect(document.body.textContent).toContain('L1 阻断 1 项')
+  expect(document.body.textContent).toContain('发现 1 项错误')
   expect(document.body.textContent).toContain('RESOURCE_SHA256_MISMATCH')
 
-  const publishBtn = Array.from(document.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '校验并发布')
+  const publishBtn = Array.from(document.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '导入并发布')
   expect(publishBtn).toBeDefined()
   await act(async () => {
     publishBtn!.click()
     await settle()
   })
 
-  expect(document.body.textContent).toContain('存在 L1 阻断错误，无法直接发布')
+  expect(document.body.textContent).toContain('校验未通过，无法直接发布')
   expect(commands.some(cmd => cmd.action === 'importPackage')).toBe(false)
 
   await act(async () => {
@@ -514,7 +509,7 @@ it('extracts WP09 artifacts in ComponentExtractDialog and syncs compatible draft
     await settle()
   })
   expect(document.body.textContent).toContain('史料摘录卡')
-  const extractBtn = Array.from(document.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '提取为 C1 组件草稿')
+  const extractBtn = Array.from(document.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '提取为组件草稿')
   expect(extractBtn).toBeDefined()
   await act(async () => {
     extractBtn!.click()
@@ -539,8 +534,8 @@ it('extracts WP09 artifacts in ComponentExtractDialog and syncs compatible draft
     await settle()
   })
   expect(document.body.textContent).toContain('第一周任务草稿')
-  expect(document.body.textContent).toContain('可兼容升级')
-  const syncBtn = Array.from(document.querySelectorAll('button')).find(btn => btn.textContent?.includes('同步所选草稿'))
+  expect(document.body.textContent).toContain('可升级')
+  const syncBtn = Array.from(document.querySelectorAll('button')).find(btn => btn.textContent?.includes('同步所选'))
   await act(async () => {
     syncBtn!.click()
     await settle()
@@ -549,7 +544,7 @@ it('extracts WP09 artifacts in ComponentExtractDialog and syncs compatible draft
   expect(onSynced).toHaveBeenCalledTimes(1)
 })
 
-it('supports C2 mark-js whitelist selection and Agent Dry-Run Trace in ComponentDesigner', async () => {
+it('supports C2 mark-js whitelist selection in settings and Agent Dry-Run Trace in advanced mode', async () => {
   const starter = await createStarterV4Component('支持 C2 与 DryRun 的组件')
   const detail = makeDetail(starter)
   const markDep = {
@@ -615,19 +610,24 @@ it('supports C2 mark-js whitelist selection and Agent Dry-Run Trace in Component
     await settle()
   })
 
-  const contractsTab = Array.from(host.querySelectorAll('[role="tab"]')).find(tab => tab.textContent?.includes('契约与检验')) as HTMLElement | undefined
+  expect(host.querySelector('.cd-inspector')).toBeNull()
+  expect(host.textContent).not.toContain('高级调试')
+
+  const settingsTab = Array.from(host.querySelectorAll('[role="tab"]')).find(tab => tab.textContent?.includes('设置')) as HTMLElement | undefined
   await act(async () => {
-    contractsTab!.click()
+    settingsTab!.click()
     await settle()
   })
-  expect(host.textContent).toContain('mark.js 8.11.1')
+  expect(host.textContent).toContain('原文高亮（mark.js）')
+  expect(host.textContent).not.toContain('MIT')
+
   const markCheckbox = host.querySelector<HTMLInputElement>('.cd-dep-card input[type="checkbox"]')
   expect(markCheckbox).not.toBeNull()
   await act(async () => {
     markCheckbox!.click()
     await settle()
   })
-  const saveBtn = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '保存草稿')
+  const saveBtn = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '保存')
   await act(async () => {
     saveBtn!.click()
     await settle()
@@ -635,12 +635,27 @@ it('supports C2 mark-js whitelist selection and Agent Dry-Run Trace in Component
   const saveCmd = commands.find(cmd => cmd.action === 'saveDraft') as { bundle?: ComponentImport } | undefined
   expect(saveCmd?.bundle?.manifest.requiredCapabilities).toContain('material.highlight')
 
-  const dryRunTab = Array.from(host.querySelectorAll('[role="tab"]')).find(tab => tab.textContent?.includes('Agent 试跑与 Trace')) as HTMLElement | undefined
+  const moreBtn = host.querySelector<HTMLButtonElement>('button[aria-label*="更多操作"]')
+  expect(moreBtn).not.toBeNull()
   await act(async () => {
-    dryRunTab!.click()
+    moreBtn!.click()
     await settle()
   })
-  const runDryRunBtn = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '运行 Agent 试跑')
+  const enableDevItem = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+    .find(item => item.textContent?.trim() === '开启高级模式')
+  expect(enableDevItem).toBeDefined()
+  await act(async () => {
+    enableDevItem!.click()
+    await settle()
+  })
+
+  const debugTab = Array.from(host.querySelectorAll('[role="tab"]')).find(tab => tab.textContent?.includes('高级调试')) as HTMLElement | undefined
+  expect(debugTab).toBeDefined()
+  await act(async () => {
+    debugTab!.click()
+    await settle()
+  })
+  const runDryRunBtn = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '运行试跑')
   await act(async () => {
     runDryRunBtn!.click()
     await settle()

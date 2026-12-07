@@ -9,8 +9,8 @@ import './component-designer.css'
 
 const compatibilityLabel: Record<ComponentTaskUsage['compatibility'], string> = {
   'up-to-date': '已是最新',
-  compatible: '可兼容升级',
-  'state-version-changed': '状态版本变更',
+  compatible: '可升级',
+  'state-version-changed': '结构有变更',
 }
 
 export function ComponentSyncDialog({ open, client, componentId, componentTitle, latestVersion, onOpenChange, onSynced }: {
@@ -62,7 +62,7 @@ export function ComponentSyncDialog({ open, client, componentId, componentTitle,
     setError('')
     try {
       const result = await client.syncTaskDrafts(componentId, latestVersion, ids)
-      toast.success(`已同步 ${result.syncedDraftIds.length} 份任务草稿到 v${latestVersion}（已跳过 ${result.skippedDraftIds.length} 份）。`)
+      toast.success(`已更新 ${result.syncedDraftIds.length} 份任务草稿到 v${latestVersion}。`)
       await reload()
       onSynced?.()
     } catch (reason) {
@@ -79,9 +79,9 @@ export function ComponentSyncDialog({ open, client, componentId, componentTitle,
         <Dialog.Content className="xj-confirm-dialog cd-dialog">
           <div className="cd-dialog-head">
             <div>
-              <Dialog.Title className="xj-confirm-title">同步组件新版本到未发布任务草稿</Dialog.Title>
+              <Dialog.Title className="xj-confirm-title">同步到未发布任务草稿</Dialog.Title>
               <Dialog.Description className="xj-confirm-description">
-                仅更新勾选的未发布任务草稿（递增修订号），不会静默修改已发布课程版本或正在进行的学生学习活动。
+                仅更新勾选的未发布草稿，不影响已发布课程和正在进行的学生作业。
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -92,17 +92,14 @@ export function ComponentSyncDialog({ open, client, componentId, componentTitle,
           </div>
 
           <div className="cd-dialog-body">
-            <div className="cd-pills">
-              <span className="cd-pill cd-pill--level">{componentTitle}</span>
-              <span className="cd-pill cd-pill--ready">目标版本 v{latestVersion}</span>
-            </div>
+            <p className="cd-sync-meta">{componentTitle} · 目标版本 v{latestVersion}</p>
 
             {error && <p className="cd-banner cd-banner--danger" role="alert">{error}</p>}
 
             {loading ? (
-              <p role="status" className="t-loading">正在检查各课程任务草稿引用…</p>
+              <p role="status" className="t-loading">正在检查任务引用…</p>
             ) : usages.length === 0 ? (
-              <p className="cd-card-summary">当前没有未发布的任务设计草稿引用该组件。</p>
+              <p className="cd-muted-note">暂无未发布的任务草稿引用该组件。</p>
             ) : (
               <ul className="cd-version-list" aria-label="引用该组件的任务草稿">
                 {usages.map(item => {
@@ -117,19 +114,19 @@ export function ComponentSyncDialog({ open, client, componentId, componentTitle,
                           onChange={() => toggleDraft(item.draftId)}
                         />
                         <span>
-                          <strong>{item.taskTitle}</strong>（{item.toolTitle} · rev {item.revision}）
+                          <strong>{item.taskTitle}</strong>
                           <small className="cd-inline-muted">
-                            当前固定 v{item.pinnedVersion} → 目标 v{item.latestVersion}
+                            {item.toolTitle} · v{item.pinnedVersion} → v{item.latestVersion}
                           </small>
                         </span>
                       </label>
                       <span
-                        className={`cd-pill ${
+                        className={`cd-badge ${
                           item.compatibility === 'up-to-date'
-                            ? 'cd-pill--ready'
+                            ? 'cd-badge--ready'
                             : item.compatibility === 'state-version-changed'
-                              ? 'cd-pill--invalid'
-                              : 'cd-pill--draft'
+                              ? 'cd-badge--danger'
+                              : 'cd-badge--draft'
                         }`}
                       >
                         {compatibilityLabel[item.compatibility]}
@@ -145,7 +142,7 @@ export function ComponentSyncDialog({ open, client, componentId, componentTitle,
                 关闭
               </Button>
               <Button type="button" disabled={busy || selectedIds.size === 0} onClick={() => void handleSync()}>
-                同步所选草稿 ({selectedIds.size})
+                同步所选 ({selectedIds.size})
               </Button>
             </div>
           </div>

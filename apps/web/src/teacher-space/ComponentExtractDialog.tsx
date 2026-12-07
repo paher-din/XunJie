@@ -55,11 +55,11 @@ export function ComponentExtractDialog({ open, client, onOpenChange, onExtracted
       try {
         payload = JSON.parse(rawPayloadJson)
       } catch (reason) {
-        setError(reason instanceof Error ? `JSON 格式错误：${reason.message}` : '请输入合法的教学产物 Payload JSON。')
+        setError(reason instanceof Error ? `JSON 格式错误：${reason.message}` : '请输入合法 JSON。')
         return
       }
     } else if (!selectedArtifact) {
-      setError('请选择一个课堂教学产物，或切换为粘贴 JSON 提取。')
+      setError('请选择一个课堂产物，或切换为粘贴 JSON。')
       return
     }
 
@@ -74,12 +74,7 @@ export function ComponentExtractDialog({ open, client, onOpenChange, onExtracted
         ...(summary.trim() ? { summary: summary.trim() } : {}),
         ...(tags.length ? { tags } : {}),
       })
-      const stripped = detail.draft?.metadata?.extractedFromArtifact?.strippedCapabilities ?? []
-      toast.success(
-        stripped.length
-          ? `已提取为 C1 组件草稿，并剥离 ${stripped.length} 项课堂实例权限。`
-          : '已提取为 C1 可复用组件草稿。',
-      )
+      toast.success('已提取为组件草稿。')
       onExtracted(detail)
       onOpenChange(false)
     } catch (reason) {
@@ -96,9 +91,9 @@ export function ComponentExtractDialog({ open, client, onOpenChange, onExtracted
         <Dialog.Content className="xj-confirm-dialog cd-dialog">
           <div className="cd-dialog-head">
             <div>
-              <Dialog.Title className="xj-confirm-title">从课堂产物提取为可复用组件（WP09 → C1）</Dialog.Title>
+              <Dialog.Title className="xj-confirm-title">从课堂产物提取组件</Dialog.Title>
               <Dialog.Description className="xj-confirm-description">
-                自动剥离课堂活动实例状态与 <code>student.respond / materials.read / execution.submit</code> 等 WP09 专属权限，生成 <code>formatVersion: 4</code> 草稿。
+                将已有课堂产物转为可跨课程复用的组件草稿，并自动清理单次活动权限。
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -109,28 +104,30 @@ export function ComponentExtractDialog({ open, client, onOpenChange, onExtracted
           </div>
 
           <div className="cd-dialog-body">
-            <div className="cd-mode-switch" role="group" aria-label="提取来源方式">
+            <div className="cd-seg" role="group" aria-label="提取来源">
               <button
                 type="button"
-                className={`cd-mode-btn${sourceMode === 'library' ? ' is-active' : ''}`}
+                className={`cd-seg-btn${sourceMode === 'library' ? ' is-active' : ''}`}
+                aria-pressed={sourceMode === 'library'}
                 onClick={() => setSourceMode('library')}
               >
                 已有课堂产物 ({artifacts.length})
               </button>
               <button
                 type="button"
-                className={`cd-mode-btn${sourceMode === 'json' ? ' is-active' : ''}`}
+                className={`cd-seg-btn${sourceMode === 'json' ? ' is-active' : ''}`}
+                aria-pressed={sourceMode === 'json'}
                 onClick={() => setSourceMode('json')}
               >
-                粘贴产物 Payload JSON
+                粘贴 JSON
               </button>
             </div>
 
             {sourceMode === 'library' ? (
               loading ? (
-                <p role="status" className="t-loading">正在查找本账号可提取的课堂产物…</p>
+                <p role="status" className="t-loading">正在读取可提取的课堂产物…</p>
               ) : artifacts.length === 0 ? (
-                <p className="cd-card-summary">当前账号下暂无已保存的课堂产物，请切换为「粘贴产物 Payload JSON」或先在学习活动生成教学卡片。</p>
+                <p className="cd-muted-note">暂无可提取的课堂产物，可切换为「粘贴 JSON」。</p>
               ) : (
                 <ul className="cd-version-list" aria-label="可提取课堂产物列表">
                   {artifacts.map(item => {
@@ -147,7 +144,7 @@ export function ComponentExtractDialog({ open, client, onOpenChange, onExtracted
                           <span>
                             <strong>{item.title}</strong>
                             <small className="cd-inline-muted">
-                              {item.display === 'page' ? '整页' : '卡片'} · v{item.version} · {item.payload.requiredCapabilities.length} 项原权限
+                              {item.display === 'page' ? '整页' : '卡片'} · v{item.version}
                             </small>
                           </span>
                         </label>
@@ -158,33 +155,37 @@ export function ComponentExtractDialog({ open, client, onOpenChange, onExtracted
               )
             ) : (
               <div className="cd-field">
-                <label htmlFor="cd-extract-json">WP09 `TeachingArtifactPayload` JSON</label>
+                <label htmlFor="cd-extract-json">产物 JSON</label>
                 <textarea
                   id="cd-extract-json"
                   className="cd-code"
-                  rows={8}
-                  placeholder='{"formatVersion":1,"title":"...","display":"card","html":"...","stateShape":...}'
+                  rows={7}
+                  placeholder='{"formatVersion":1,"title":"...","display":"card","html":"..."}'
                   value={rawPayloadJson}
                   onChange={e => { setRawPayloadJson(e.target.value); setError('') }}
                 />
               </div>
             )}
 
-            <div className="cd-field">
-              <label htmlFor="cd-extract-title">新组件名称（可选，默认沿用原产物标题）</label>
-              <input id="cd-extract-title" value={title} onChange={e => setTitle(e.target.value)} placeholder="留空则使用原产物标题" />
-            </div>
-
-            <div className="cd-meta-bar">
-              <div className="cd-field">
-                <label htmlFor="cd-extract-summary">覆盖简介（可选）</label>
-                <input id="cd-extract-summary" value={summary} onChange={e => setSummary(e.target.value)} placeholder="简述适用课堂场景" />
+            <details className="cd-disclosure">
+              <summary>自定义名称与标签（可选）</summary>
+              <div className="cd-options-stack">
+                <div className="cd-field">
+                  <label htmlFor="cd-extract-title">组件名称</label>
+                  <input id="cd-extract-title" value={title} onChange={e => setTitle(e.target.value)} placeholder="留空则沿用原产物名称" />
+                </div>
+                <div className="cd-options-grid">
+                  <div className="cd-field">
+                    <label htmlFor="cd-extract-summary">简介</label>
+                    <input id="cd-extract-summary" value={summary} onChange={e => setSummary(e.target.value)} placeholder="简述适用课堂场景" />
+                  </div>
+                  <div className="cd-field">
+                    <label htmlFor="cd-extract-tags">标签（逗号分隔）</label>
+                    <input id="cd-extract-tags" value={tagsText} onChange={e => setTagsText(e.target.value)} placeholder="如：阅读, 讨论" />
+                  </div>
+                </div>
               </div>
-              <div className="cd-field">
-                <label htmlFor="cd-extract-tags">标签（逗号分隔，可选）</label>
-                <input id="cd-extract-tags" value={tagsText} onChange={e => setTagsText(e.target.value)} placeholder="如：论证, 产物提取" />
-              </div>
-            </div>
+            </details>
 
             {error && <p className="cd-banner cd-banner--danger" role="alert">{error}</p>}
 
@@ -197,7 +198,7 @@ export function ComponentExtractDialog({ open, client, onOpenChange, onExtracted
                 disabled={busy || (sourceMode === 'library' ? !selectedArtifact : !rawPayloadJson.trim())}
                 onClick={() => void handleExtract()}
               >
-                提取为 C1 组件草稿
+                提取为组件草稿
               </Button>
             </div>
           </div>
