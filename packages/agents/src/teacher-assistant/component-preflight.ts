@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import {
+  resolveStateShapePath,
+  type ComponentAgentInterface,
+  type ComponentSemanticReference,
+  type StateShape,
+} from '@xunjie/contracts/components';
 import { componentCoverageSchema, componentPresentationSchema, type ComponentReturnPath } from '@xunjie/contracts/course-component-design';
 import { type AuthoredDesign, isAssertion, returnObservations } from './component-browser.js';
 
@@ -62,4 +68,63 @@ export function preflight(checks: Checks, required: NonNullable<AuthoredDesign['
       errors.push('「' + path.promise + '」需在「' + path.scenario + '」对 #' + path.target + ' 观察原态、操作后改变态、再次操作后恢复同一原态。');
   }
   if (errors.length) throw new Error('写页面前请修正详细设计：\n' + [...new Set(errors)].slice(0,8).join('\n'));
+}
+
+export function preflightContracts(options: {
+  stateShape?: StateShape;
+  operations?: readonly string[];
+  semanticReferences?: readonly ComponentSemanticReference[];
+  agentInterface?: ComponentAgentInterface;
+}) {
+  const errors: string[] = [];
+  const declaredOps = new Set(options.operations ?? []);
+
+  for (const [index, ref] of (options.semanticReferences ?? []).entries()) {
+    if (ref.kind === 'state-objects') {
+      if (!options.stateShape) {
+        errors.push(`semanticReferences[${index}] 使用 state-objects，需先在 work 中声明 stateShape。`);
+        continue;
+      }
+      const listNode = resolveStateShapePath(options.stateShape, ref.listPath);
+      if (!listNode || listNode.type !== 'array' || listNode.items.type !== 'object') {
+        errors.push(`semanticReferences[${index}].listPath="${ref.listPath}" 在 stateShape 中不是对象数组。`);
+        continue;
+      }
+      const itemProps = listNode.items.properties;
+      for (const field of [ref.idField, ref.titleField, ...ref.summaryFields]) {
+        if (!Object.hasOwn(itemProps, field)) {
+          errors.push(`semanticReferences[${index}] 引用的字段 ${field} 不存在于 ${ref.listPath} 元素结构中。`);
+        }
+      }
+    } else if (ref.kind === 'observation-records' && !declaredOps.has(ref.operationId)) {
+      errors.push(`semanticReferences[${index}].operationId="${ref.operationId}" 未在组件操作中声明。`);
+    }
+  }
+
+  const iface = options.agentInterface;
+  if (iface) {
+    for (const view of iface.stateViews ?? []) {
+      for (const field of view.fields) {
+        if (!options.stateShape || !resolveStateShapePath(options.stateShape, field.path)) {
+          errors.push(`agentInterface.stateViews[${view.viewId}] 字段路径 "${field.path}" 不在 stateShape 中。`);
+        }
+      }
+    }
+    for (const view of iface.observationViews ?? []) {
+      for (const opId of view.operationIds) {
+        if (!declaredOps.has(opId)) {
+          errors.push(`agentInterface.observationViews[${view.viewId}] 引用了未声明的操作 "${opId}"。`);
+        }
+      }
+    }
+    for (const op of iface.exposedOperations ?? []) {
+      if (!declaredOps.has(op.operationId)) {
+        errors.push(`agentInterface.exposedOperations 引用了未声明的操作 "${op.operationId}"。`);
+      }
+    }
+  }
+
+  if (errors.length) {
+    throw new Error('写页面前请修正组件语义引用或 Agent 暴露契约：\n' + [...new Set(errors)].slice(0, 8).join('\n'));
+  }
 }

@@ -45,6 +45,7 @@ import { channelExecutionMigration, channelCheckpointMigration, validateChannelE
 import { sessionRecoveryMigration } from './session-checkpoints.js';
 import { teacherWorkspaceMigration, teacherWorkspaceRecoveryMigration, teacherWorkspaceSettingsMigration,
   validateTeacherWorkspace } from './teacher-workspace.js';
+import { createTeacherComponentLibrary, teacherComponentLibraryMigration, validateTeacherComponentLibrary } from './teacher-component-library.js';
 import type { NativeSessionHostOptions } from './native-sessions.js';
 export type { ActionIntentOptions } from './intents.js';
 export type { NativeSessionHostOptions } from './native-sessions.js';
@@ -54,6 +55,8 @@ export { createMaterialSearch } from './material-search.js';
 export { createSkills, learningSkillsMigration, validateSkills } from './skills.js';
 export { createTeacherWorkspace, teacherWorkspaceMigration, teacherWorkspaceRecoveryMigration,
   teacherWorkspaceSettingsMigration, validateTeacherWorkspace, type TeacherWorkspaceDependencies } from './teacher-workspace.js';
+export { createTeacherComponentLibrary, teacherComponentLibraryMigration, teacherComponentLibrarySourceSpecs,
+  validateTeacherComponentLibrary, type TeacherComponentLibrary } from './teacher-component-library.js';
 export type { SkillsOwner } from './skills.js';
 
 export const learningMigrations: readonly Migration[] = [{ version: 1, name: 'course-free-activities', sql: `
@@ -78,7 +81,7 @@ teacherWorkspaceMigration, { version: 37, name: 'shared-material-originals', sql
   ALTER TABLE pdf_documents ADD COLUMN resource_id uuid;
   ALTER TABLE study_copy_cache ADD COLUMN resource_id uuid;
 ` }, teacherWorkspaceSettingsMigration, teacherWorkspaceRecoveryMigration, pdfIndexMigration, submissionNoticeMigration,
-workspaceHistoryIndexMigration, workspaceIndexMigration, submissionFeedbackMigration];
+workspaceHistoryIndexMigration, workspaceIndexMigration, submissionFeedbackMigration, teacherComponentLibraryMigration];
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const scope = (identity: SpaceIdentity) => [identity.environmentId, identity.spaceId, identity.principalId];
 const fail = (code: 'missing' | 'forbidden' | 'identity-conflict' | 'invalid'): never => { throw new StorageError(code); };
@@ -98,6 +101,7 @@ function requestResult(row: Record<string, unknown>): CourseActivityResult {
 }
 
 export async function validateLearningData(storage: OwnedStorage) {
+  await validateTeacherComponentLibrary(storage);
   await validateTeacherWorkspace(storage);
   await validateSkills(storage);
   await validatePersonalProjects(storage);

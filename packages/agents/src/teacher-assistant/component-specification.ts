@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { componentAgentInterfaceSchema, componentSemanticReferenceSchema } from '@xunjie/contracts/components';
 import { componentPresentationSchema, componentReturnPaths, componentStageViewSchema } from '@xunjie/contracts/course-component-design';
 import { authoredComponentSchema } from './component-browser.js';
 import type { ReadComponentCall } from './component-revision.js';
@@ -8,6 +9,11 @@ const stageRecordSchema = z.object({
   turnId: z.uuid(), originId: z.uuid().nullable(), baseId: z.uuid().nullable(), planId: z.uuid().nullable(),
   view: componentStageViewSchema, acceptance: acceptanceSchema.optional(), pauseAfterPlan: z.boolean().optional(),
   presentation: componentPresentationSchema.optional(), returnPaths:componentReturnPaths.optional(),
+  summary: z.string().max(500).optional(),
+  tags: z.array(z.string().max(40)).max(8).optional(),
+  outputFormatVersion: z.union([z.literal(1), z.literal(4)]).optional(),
+  semanticReferences: z.array(componentSemanticReferenceSchema).max(16).optional(),
+  agentInterface: componentAgentInterfaceSchema.optional(),
 });
 export type ComponentStage = z.infer<typeof stageRecordSchema>;
 export async function readComponentStage(id: string, read: ReadComponentCall): Promise<ComponentStage> {

@@ -1,13 +1,24 @@
 import { z } from 'zod';
 import type { AgentTool, ToolContext } from '@xunjie/agent-runtime';
+import {
+  componentAgentInterfaceSchema,
+  componentImportSchema,
+  componentSemanticReferenceSchema,
+  validateStateShape,
+  type ComponentAgentInterface,
+  type ComponentImport,
+  type ComponentSemanticReference,
+  type StateShape,
+} from '@xunjie/contracts/components';
 import { componentCoverageSchema, componentElementId, componentLayoutSchema, componentPlanSchema, componentPresentationSchema, componentReturnPaths } from '@xunjie/contracts/course-component-design';
+import type { TeacherComponentAuthoredSource, TeacherComponentDraftMetadata, TeacherComponentLibraryList } from '@xunjie/contracts/teacher-component-library';
 import { teachingStudentAnswerSchema } from '@xunjie/contracts/student-questions';
 import { completed, errored, json } from '../capabilities/tool-support.js';
 import { authoredComponentSchema } from './component-browser.js';
 import { componentExcerpt, componentRevisionSchema, readComponentDesign, repairedSubmission, repairEdits, type ReadComponentCall } from './component-revision.js';
-import { mergeScenarios, preflight, targetIds } from './component-preflight.js';
+import { mergeScenarios, preflight, preflightContracts, targetIds } from './component-preflight.js';
 import { acceptanceSchema, readComponentStage, specificationOf, type ComponentStage } from './component-specification.js';
-import { createAuthoredComponentTool, reviseAuthoredComponentTool } from './component-tool.js';
+import { createAuthoredComponentTool, reviseAuthoredComponentTool, type ComponentBuildContracts } from './component-tool.js';
 
 // The model gateway accepts JSON Schema patterns without optional format validators.
 const reference = z.string().regex(/^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$/);
@@ -29,6 +40,33 @@ const auditedDetail = brief.options[3].extend({
 const auditedBrief = z.discriminatedUnion('mode', [
   brief.options[0].extend({field:z.enum(['view','checks','requiredActions','targets'])}), brief.options[1], brief.options[2], auditedDetail,
 ]);
+const contractDetail = auditedDetail.extend({
+  summary: z.string().trim().max(500).optional(),
+  tags: z.array(z.string().trim().min(1).max(40)).max(8).optional(),
+  outputFormatVersion: z.union([z.literal(1), z.literal(4)]).optional(),
+  stateShape: z.record(z.string(), z.unknown()).optional(),
+  semanticReferences: z.array(z.record(z.string(), z.unknown())).max(16).optional(),
+  agentInterface: z.record(z.string(), z.unknown()).optional(),
+});
+const contractBrief = z.discriminatedUnion('mode', [
+  brief.options[0].extend({ field: z.enum(['view', 'checks', 'requiredActions', 'targets']) }),
+  brief.options[1],
+  brief.options[2],
+  contractDetail,
+  z.strictObject({ mode: z.literal('inventory'), query: z.string().trim().max(200).optional() }),
+]);
+export interface ComponentWorkflowExtra {
+  contractAudit?: boolean;
+  listLibraryComponents?(query?: string): Promise<TeacherComponentLibraryList>;
+  onSavedComponent?(payload: {
+    toolCallId: string;
+    bundle: ComponentImport;
+    summary?: string;
+    tags?: string[];
+    authoredSource?: TeacherComponentAuthoredSource;
+    metadata?: TeacherComponentDraftMetadata;
+  }): Promise<{ componentId: string; draftId: string } | undefined>;
+}
 const newCode = authoredComponentSchema.pick({ markup: true, css: true, script: true, work: true }).extend({ designId: reference });
 const repairCode = z.strictObject({mode:z.literal('repair'), designId:reference, draftId:reference, edits:repairEdits});
 const [readSource, editSource] = componentRevisionSchema.options;
@@ -66,8 +104,9 @@ function allowedReference(id: string, record: ComponentStage, target: Target, tu
   return record.baseId === target.baseId && (id === target.stageId || sameRequest);
 }
 
-function planningTool(read: ReadComponentCall, target: Target, audit: boolean, reviewReturns: boolean): AgentTool {
-  const schema = audit ? auditedBrief : brief;
+function planningTool(read: ReadComponentCall, target: Target, audit: boolean, reviewReturns: boolean, extra?: ComponentWorkflowExtra): AgentTool {
+  const contractAudit = Boolean(extra?.contractAudit);
+  const schema = contractAudit ? contractBrief : audit ? auditedBrief : brief;
   async function baseDetail() {
     if (!audit || !target.baseId) return null;
     const call = await read(target.baseId), result = call?.result;
@@ -76,9 +115,11 @@ function planningTool(read: ReadComponentCall, target: Target, audit: boolean, r
     return id.success ? readComponentStage(id.data.designId, read) : null;
   }
   return { definition: { name: clarification,
-    description: 'ask 向教师询问影响学习活动的一项选择。confirm 展示功能方案等待教师确认。detail 保存材料、桌面/窄屏布局、反馈及浏览器情景。read 核对选中记录的 view 或验收，offset 续读。' +
+    description: (contractAudit ? '新建前先用 mode=inventory 盘点本机教师组件库中可复用或派生的已有组件。' : '') +
+      'ask 向教师询问影响学习活动的一项选择。confirm 展示功能方案等待教师确认。detail 保存材料、桌面/窄屏布局、反馈及浏览器情景。read 核对选中记录的 view 或验收，offset 续读。' +
       (audit ? 'detail 填 coverage 和 presentation，在制作前审查。修改作品可 read targets 查原名，checks 按同名更新，移除原情景用 retireScenarios。' : '') +
       (reviewReturns ? 'returnPaths 核对可逆承诺是否来回都可用，未约定可逆行为填 []。' : '') +
+      (contractAudit ? '跨课程复用的组件建议设 outputFormatVersion=4，并按需声明 summary、tags、stateShape、semanticReferences 与 agentInterface。' : '') +
       (target.selected ? '教师已选中' + (target.selected.view.stage === 'plan' ? '确认方案' : '详细设计') + '，先用 read 读取，省略 id。' :
         target.baseId ? '教师选中了已验收的作品，可直接 detail。' : '新活动先与教师确认方案。'),
     inputSchema: { ...z.toJSONSchema(schema, { io: 'input' }), type: 'object' } }, supportsBackground: false, timeoutPolicy: 'business',
@@ -86,7 +127,26 @@ function planningTool(read: ReadComponentCall, target: Target, audit: boolean, r
       await ctx.assertActive();
       const parsed = schema.safeParse(call.input);
       if (!parsed.success) return errored('设计参数有误。' + parsed.error.issues.map(issue => issue.path.join('.') + ' ' + issue.message).join('，').slice(0,500));
-      const request = parsed.data as z.infer<typeof auditedBrief>;
+      const request = parsed.data as z.infer<typeof contractBrief>;
+      if (request.mode === 'inventory') {
+        const list = extra?.listLibraryComponents
+          ? await extra.listLibraryComponents(request.query)
+          : { items: [] };
+        const items = list.items.map(item => ({
+          componentId: item.componentId,
+          title: item.title,
+          summary: item.summary,
+          tags: item.tags,
+          capabilityLevel: item.capabilityLevel,
+          status: item.status,
+          latestVersion: item.latestVersion,
+          usageCount: item.usageCount,
+        }));
+        const summary = items.length
+          ? `本机教师组件库共找到 ${items.length} 个组件：${items.slice(0, 6).map(item => `${item.title}（${item.capabilityLevel}${item.latestVersion ? ` v${item.latestVersion}` : ' 草稿'}）`).join('、')}。如有贴近项请优先建议教师直接复用或派生。`
+          : '本机教师组件库暂无匹配组件，可按流程继续设计新建组件。';
+        return completed(summary, json({ items }));
+      }
       if (request.mode === 'read') {
         const id = request.id ?? target.stageId;
         if (!id && target.baseId && request.field === 'view') return readField(target.baseId,'view',(await baseDetail())?.view,request.offset);
@@ -153,10 +213,48 @@ function planningTool(read: ReadComponentCall, target: Target, audit: boolean, r
           if (reviewReturns && !returnPaths) throw new Error('请回看确认方案，把能展开收起、撤回、重置或改回的承诺逐项列入 returnPaths，确无可逆要求可填 []。');
           preflight(checks, requiredActions, coverage, presentation, targetIds(inheritedChecks ?? []), request.newTargetIds, returnPaths);
         }
+        let validatedRefs: ComponentSemanticReference[] | undefined = inherited?.semanticReferences;
+        let validatedIface: ComponentAgentInterface | undefined = inherited?.agentInterface;
+        let resolvedSummary = inherited?.summary;
+        let resolvedTags = inherited?.tags;
+        let outputFormatVersion = inherited?.outputFormatVersion;
+        if (contractAudit) {
+          if (request.summary !== undefined) resolvedSummary = request.summary;
+          if (request.tags !== undefined) resolvedTags = request.tags;
+          if (request.outputFormatVersion !== undefined) outputFormatVersion = request.outputFormatVersion;
+          if (request.semanticReferences !== undefined) {
+            validatedRefs = z.array(componentSemanticReferenceSchema).max(16).parse(request.semanticReferences);
+          }
+          if (request.agentInterface !== undefined) {
+            validatedIface = componentAgentInterfaceSchema.parse(request.agentInterface);
+          }
+          let parsedStateShape: StateShape | undefined;
+          if (request.stateShape !== undefined) {
+            parsedStateShape = validateStateShape(request.stateShape);
+          } else if (base?.work?.shape) {
+            parsedStateShape = validateStateShape(base.work.shape);
+          }
+          if (validatedRefs?.length || validatedIface) {
+            preflightContracts({
+              ...(parsedStateShape ? { stateShape: parsedStateShape } : {}),
+              operations: [],
+              ...(validatedRefs ? { semanticReferences: validatedRefs } : {}),
+              ...(validatedIface ? { agentInterface: validatedIface } : {}),
+            });
+          }
+        }
         await ctx.assertActive();
         return stageResult(call.toolCallId, { turnId: ctx.turnId, originId: target.originId, baseId: target.baseId, planId, acceptance: acceptance.data,
-          presentation, returnPaths, view: { stage: 'detail', title: identity.title, goal: identity.goal, design: request.design,
-            scenarios: checks.map(c => c.name), coverage, direction:presentation?.direction } });
+          presentation, returnPaths,
+          ...(resolvedSummary ? { summary: resolvedSummary } : {}),
+          ...(resolvedTags ? { tags: resolvedTags } : {}),
+          ...(outputFormatVersion ? { outputFormatVersion } : {}),
+          ...(validatedRefs ? { semanticReferences: validatedRefs } : {}),
+          ...(validatedIface ? { agentInterface: validatedIface } : {}),
+          view: { stage: 'detail', title: identity.title, goal: identity.goal, design: request.design,
+            scenarios: checks.map(c => c.name), coverage, direction:presentation?.direction,
+            ...(validatedRefs?.length ? { semanticReferencesCount: validatedRefs.length } : {}),
+            ...(validatedIface?.agentGuidance?.summary ? { agentInterfaceSummary: validatedIface.agentGuidance.summary } : {}) } });
       } catch (error) {
         if (ctx.signal.aborted) throw error;
         return errored(error instanceof Error ? error.message : '无法保存详细设计。');
@@ -164,7 +262,7 @@ function planningTool(read: ReadComponentCall, target: Target, audit: boolean, r
     } };
 }
 
-export async function createComponentWorkflow(read: ReadComponentCall, revisionId?: string, stageId?: string, inputId?: string, audit = false, reviewReturns = false): Promise<AgentTool[]> {
+export async function createComponentWorkflow(read: ReadComponentCall, revisionId?: string, stageId?: string, inputId?: string, audit = false, reviewReturns = false, extra?: ComponentWorkflowExtra): Promise<AgentTool[]> {
   const selected = stageId ? await readComponentStage(stageId, read).catch(() => undefined) : undefined;
   const target = { baseId: selected?.baseId ?? revisionId ?? null, originId: inputId ?? null, stageId, selected };
   const core = target.baseId ? reviseAuthoredComponentTool(target.baseId, read) : createAuthoredComponentTool(true);
@@ -197,9 +295,18 @@ export async function createComponentWorkflow(read: ReadComponentCall, revisionI
             throw new Error('失败稿属于另一份制作需求。请选用当前设计的失败稿。');
           code = json(draft.code);
         }
+        const contracts: ComponentBuildContracts | undefined = stage.outputFormatVersion || stage.semanticReferences?.length || stage.agentInterface || stage.summary || stage.tags?.length
+          ? {
+            ...(stage.outputFormatVersion ? { outputFormatVersion: stage.outputFormatVersion } : {}),
+            ...(stage.summary ? { summary: stage.summary } : {}),
+            ...(stage.tags ? { tags: stage.tags } : {}),
+            ...(stage.semanticReferences ? { semanticReferences: stage.semanticReferences } : {}),
+            ...(stage.agentInterface ? { agentInterface: stage.agentInterface } : {}),
+          }
+          : undefined;
         const input = target.baseId ? { ...code, checks: spec.checks, requiredActions: spec.requiredActions } : { ...code, ...spec };
-        const writer = target.baseId ? reviseAuthoredComponentTool(target.baseId, read, spec, stage.presentation,stage.returnPaths) :
-          stage.presentation ? createAuthoredComponentTool(true, stage.presentation,stage.returnPaths) : core;
+        const writer = target.baseId ? reviseAuthoredComponentTool(target.baseId, read, spec, stage.presentation, stage.returnPaths, contracts) :
+          stage.presentation ? createAuthoredComponentTool(true, stage.presentation, stage.returnPaths, contracts) : core;
         const result = await writer.execute({ ...call, input: json(input) }, ctx);
         if (audit && result.kind === 'completed' && result.outcome === 'error' && result.summary.startsWith('成品未通过浏览器验收')) {
           const id = repair?.draftId ?? call.toolCallId;
@@ -207,13 +314,45 @@ export async function createComponentWorkflow(read: ReadComponentCall, revisionI
             json(repair ? {sourceDraftId:id} : {componentDraft:true,designId}));
         }
         if (result.kind !== 'completed' || result.outcome !== 'success') return result;
-        return { ...result, data: { ...json(result.data), designId, ...(repair ? {sourceDraftId:repair.draftId} : {}) } };
+        let libraryDraft: { componentId: string; draftId: string } | undefined;
+        if (extra?.onSavedComponent) {
+          const parsedBundle = componentImportSchema.safeParse((result.data as { bundle?: unknown } | undefined)?.bundle);
+          if (parsedBundle.success) {
+            const rawCode = code as Record<string, unknown>;
+            const authoredSource = typeof rawCode.markup === 'string' && typeof rawCode.css === 'string' && typeof rawCode.script === 'string'
+              ? {
+                markup: rawCode.markup,
+                css: rawCode.css,
+                script: rawCode.script,
+                ...(rawCode.work && typeof rawCode.work === 'object' ? { work: { shape: validateStateShape((rawCode.work as { shape: unknown }).shape), initial: (rawCode.work as { initial: unknown }).initial } } : {}),
+              }
+              : undefined;
+            libraryDraft = await extra.onSavedComponent({
+              toolCallId: call.toolCallId,
+              bundle: parsedBundle.data,
+              ...(stage.summary ? { summary: stage.summary } : {}),
+              ...(stage.tags ? { tags: stage.tags } : {}),
+              ...(authoredSource ? { authoredSource } : {}),
+              metadata: {
+                goal: spec.goal,
+                ...(stage.view.stage === 'detail' ? { design: stage.view.design } : {}),
+                ...(spec.requiredActions ? { requiredActions: spec.requiredActions } : {}),
+                ...(spec.checks ? { checks: spec.checks } : {}),
+                ...(stage.view.stage === 'detail' && stage.view.coverage ? { coverage: stage.view.coverage } : {}),
+                ...(stage.presentation ? { presentation: stage.presentation } : {}),
+                ...(stage.returnPaths ? { returnPaths: stage.returnPaths } : {}),
+                sourceToolCallId: call.toolCallId,
+              },
+            }).catch(() => undefined);
+          }
+        }
+        return { ...result, data: { ...json(result.data), designId, ...(repair ? {sourceDraftId:repair.draftId} : {}), ...(libraryDraft ? { libraryDraft } : {}) } };
       } catch (error) {
         if (ctx.signal.aborted) throw error;
         return errored(error instanceof Error ? error.message : '无法读取这次制作所用的详细设计。');
       }
     } };
-  const tools = [planningTool(read, target, audit, reviewReturns), build];
+  const tools = [planningTool(read, target, audit, reviewReturns, extra), build];
   if ((stageId && !selected) || (stageId && revisionId)) return tools.map(tool => ({ ...tool,
     async execute() { return errored('请从当前教师对话重新选择一份方案、设计或作品。'); } }));
   return tools;

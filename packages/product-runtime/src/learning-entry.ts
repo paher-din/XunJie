@@ -1,4 +1,5 @@
-import { courseReviewSummarySchema, teacherDesignCommandSchema, teacherDesignProposalSchema, teacherActivityPackageSchema, teacherDraftSchema, type TeacherAttachment } from '@xunjie/contracts/teacher-agent';
+import { courseReviewSummarySchema, teacherDesignCommandSchema, teacherDesignProposalSchema, teacherDraftSchema, type TeacherAttachment } from '@xunjie/contracts/teacher-agent';
+import { componentImportSchema, manifestSession } from '@xunjie/contracts/components';
 import { teacherReviewListSchema } from '@xunjie/contracts/school-deliveries';
 import { courseCatalogSchema } from '@xunjie/contracts/courses';
 import { createSkillDescriptionTranslator } from '@xunjie/model-gateway/skill-description';
@@ -9,7 +10,7 @@ import { createFileBackend, openStorage, provisionStorage, StorageError } from '
 import pg from 'pg';
 import { z } from 'zod';
 import type { OwnedStorage, StorageBinding, DatabaseConnection } from '@xunjie/storage';
-import { createSpaces, spaceMigrations, createLearningData, learningMigrations, validateLearningData, createCourses, spaceCourseMigrations, linuxSessionEntry, productNativeAdapters, createNativeChannel, collectExecutionBoundary, validateExecutionBoundary, collectLearningSources, validateLearningSources, createTeacherWorkspace } from '@xunjie/learning-space';
+import { createSpaces, spaceMigrations, createLearningData, learningMigrations, validateLearningData, createCourses, spaceCourseMigrations, linuxSessionEntry, productNativeAdapters, createNativeChannel, collectExecutionBoundary, validateExecutionBoundary, collectLearningSources, validateLearningSources, createTeacherWorkspace, createTeacherComponentLibrary } from '@xunjie/learning-space';
 import { createCourseInbox } from './course-inbox.js';
 import { createLearningEntry } from './learning-http/index.js';
 import { probeOnDeviceModel } from './on-device-model.js';
@@ -292,7 +293,7 @@ export async function createProductLearningApplication(context: {
           return { ready: false, detail: '本部署未提供学校执行模块。' };
         const isolation = await independentExecution.executions.linuxEntryIsolation();
         const manifest = binding.definition.manifest;
-        const declared = manifest.formatVersion === 1 ? manifest.session : undefined;
+        const declared = manifestSession(manifest);
         const ready = isolation !== null && new URL(environment.services[0]!.endpoint).protocol === 'https:';
         return { ready: !!declared && ready && planned.target === 'school-runtime'
           && productNativeAdapters.some(item => item.adapterId === declared.adapterId && item.adapterVersion === declared.adapterVersion),
@@ -909,9 +910,9 @@ export async function createProductLearningApplication(context: {
       const tools = draft.fields.activityTools;
       if (!tools?.length) throw new StorageError('invalid');
       const components = await Promise.all(tools.map(async tool => {
-        const { manifest } = teacherActivityPackageSchema.parse(await execute({ action: 'readActivityComponent', tool }));
+        const { manifest } = componentImportSchema.parse(await execute({ action: 'readActivityComponent', tool }));
         return { key: tool.key, definition: { manifest, digest: createHash('sha256').update(JSON.stringify(manifest)).digest('hex') },
-          configuration: { title: tool.title, placement: tool.placement }, materialIds: [] };
+          configuration: { title: tool.title, placement: tool.placement, ...(tool.parameters ? { parameters: tool.parameters } : {}) }, materialIds: [] };
       }));
       const preview = { courseId, draftId: draft.draftId, revision: draft.revision, components,
         instructions: { taskContent: draft.fields.summary, requirements: draft.fields.requirements, objectives: draft.fields.objectives, checklist: draft.fields.checklist },
@@ -920,6 +921,7 @@ export async function createProductLearningApplication(context: {
       if (!learning) throw new StorageError('unavailable');
       return learning.createLessonPreview(identity, draft.fields.title, preview);
     }
+    const teacherComponentLibrary = data ? createTeacherComponentLibrary(data.storage, { authorize: authorizeTeacher }) : undefined;
     async function teacherLibrary(identity: SpaceIdentity, courseId: string, value: unknown) {
       if (!teacherWorkspace) throw new StorageError('unavailable');
       return teacherWorkspace.library(identity, courseId, value);
@@ -940,6 +942,7 @@ export async function createProductLearningApplication(context: {
         .parse(await delegateTeacherDesign(identity, courseId, { action: 'roster' })),
       delegate: delegateTeacherDesign,
       verifyEvidence: verifyTeacherWorkspaceEvidence,
+      ...(teacherComponentLibrary ? { componentLibrary: teacherComponentLibrary } : {}),
     });
     const experimentGrantKey = (identity: SpaceIdentity, sessionId: string, originRequestId: string | null,
       { activityId, requestId, executionRef, inputDigest, source }: z.infer<typeof experimentReferenceSchema>) =>
@@ -1240,6 +1243,23 @@ export async function createProductLearningApplication(context: {
             readComponentCall: callId => readSessionToolCall(agent.storage, session.sessionId, callId),
             design: command => teacherDesign(session.identity, session.courseId!, command),
             library: command => teacherLibrary(session.identity, session.courseId!, command),
+            ...(teacherComponentLibrary ? { componentLibrary: {
+              list: query => teacherComponentLibrary.list(session.identity, { status: 'all', ...(query ? { query } : {}) }),
+              saveDraft: async payload => {
+                const detail = await teacherComponentLibrary.execute(session.identity, {
+                  action: 'createDraft',
+                  requestId: operationId(`chat-component-draft:${session.sessionId}:${payload.toolCallId}`),
+                  origin: 'authored',
+                  title: payload.bundle.manifest.title,
+                  ...(payload.summary ? { summary: payload.summary } : {}),
+                  ...(payload.tags ? { tags: payload.tags } : {}),
+                  ...(payload.authoredSource ? { authoredSource: payload.authoredSource } : {}),
+                  bundle: payload.bundle,
+                  ...(payload.metadata ? { metadata: payload.metadata } : {}),
+                }) as { item: { componentId: string }; draft: { draftId: string } | null };
+                return { componentId: detail.item.componentId, draftId: detail.draft?.draftId ?? detail.item.componentId };
+              },
+            } } : {}),
             ...(sessionSkills ? { skills: { owner: { ...data!.storage.owner, version: 1 },
               scope: selections => ({
                 resolveSession: (identity, sessionId, names) => sessionSkills.resolveSession(identity, sessionId, names, selections),
@@ -1737,6 +1757,7 @@ export async function createProductLearningApplication(context: {
         authorizeTeacher,
         teacherDesign,
         teacherLibrary,
+        ...(teacherComponentLibrary ? { teacherComponentLibrary: (identity: SpaceIdentity, command: unknown) => teacherComponentLibrary.execute(identity, command) } : {}),
         authorizeTeacherCourse: authorizeTeacherCourseAuthority,
         courseInbox,
         teacherCatalog,

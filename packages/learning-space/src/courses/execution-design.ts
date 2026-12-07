@@ -5,7 +5,7 @@ import { canonicalValue, courseExecutionPlanBasis, courseExecutionPlanV2Schema,
   type CourseExecutionPlanV2 } from '@xunjie/contracts/execution';
 import { courseExecutionDesignInputSchema, prepareCourseDeploymentSchema, courseDeploymentSchema,
   type CourseDeployment } from '@xunjie/contracts/courses';
-import { manifestResources, type ComponentBinding } from '@xunjie/contracts/components';
+import { manifestAlgorithm, manifestAlgorithmOperations, manifestOperations, manifestResources, manifestSession, runtimeAdapter, type ComponentBinding } from '@xunjie/contracts/components';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { createComponents } from './components.js';
 
@@ -29,38 +29,42 @@ export function verifyCourseExecutionDesign(plan: CourseExecutionPlanV2, binding
     const planned = plan.components.find(item => item.key === binding.key);
     if (!planned || planned.definitionDigest !== binding.definition.digest
       || hash(binding.configuration) !== planned.configurationDigest) fail();
-    const operations = manifest.formatVersion === 3 ? manifest.runtime.operations.map(item => item.operationId)
-      : manifest.formatVersion === 1 ? (manifest.operations?.map(item => item.operationId)
-        ?? (manifest.session ? [manifest.session.operation.operationId] : [])) : [];
+    const operations = manifestOperations(manifest);
     if (operations.length !== planned!.operations.length || operations.some(id => !planned!.operations.includes(id))) fail();
     const resources = [manifest.entry, ...manifestResources(manifest)].map(({ resourceId, sha256, byteLength }) =>
       ({ resourceId, sha256, byteLength }));
+    const runtime = runtimeAdapter(manifest);
+    const session = manifestSession(manifest);
+    const algorithm = manifestAlgorithm(manifest);
+    const algorithmOps = manifestAlgorithmOperations(manifest);
     for (const operationId of operations) {
       const placement = plan.placements.find(item => item.componentKey === binding.key && item.operationId === operationId) ?? fail();
       if (hash([...placement.resources].sort((a,b) => a.resourceId.localeCompare(b.resourceId)))
         !== hash([...resources].sort((a,b) => a.resourceId.localeCompare(b.resourceId)))) fail();
       let ceilings: Record<string, number>;
-      if (manifest.formatVersion === 3) {
+      if (runtime) {
         if (placement.target !== 'student-browser') fail();
-        ceilings = { ...manifest.runtime.operations.find(item => item.operationId === operationId)!.budgets,
-          concurrentJobs: manifest.budget.concurrentJobs, queuedJobs: manifest.budget.queuedJobs };
+        const concurrentJobs = manifest.formatVersion === 3 ? manifest.budget.concurrentJobs : (manifest.formatVersion === 4 ? manifest.budget?.concurrentJobs ?? 2 : 2);
+        const queuedJobs = manifest.formatVersion === 3 ? manifest.budget.queuedJobs : (manifest.formatVersion === 4 ? manifest.budget?.queuedJobs ?? 4 : 4);
+        ceilings = { ...runtime.operations.find(item => item.operationId === operationId)!.budgets,
+          concurrentJobs, queuedJobs };
         // This shipped adapter has a fixed WASM memory, not an enforceable lower heap allowance.
         // The manifest and the teacher's request must both match the actual v1 executor.
-        if (manifest.runtime.adapterId === 'icarus-alu' && manifest.runtime.adapterVersion === 1
+        if (runtime.adapterId === 'icarus-alu' && runtime.adapterVersion === 1
           && (ceilings.memoryMiB !== 256 || placement.budgets.memoryMiB !== 256)) fail();
-      } else if (manifest.formatVersion === 1 && manifest.session) {
+      } else if (session) {
         if (placement.target === 'student-browser') fail();
-        ceilings = { ...manifest.session.budgets };
-        nativeBudgets.push(manifest.session.budgets);
+        ceilings = { ...session.budgets };
+        nativeBudgets.push(session.budgets);
         const envelope = plan.resources.native ?? fail();
         if (placement.budgets.memoryMiB! > envelope.memoryMiB
           || placement.budgets.operationTimeoutMs! > envelope.operationTimeoutMs
           || placement.budgets.maxMs! > envelope.maxMs) fail();
-      } else if (manifest.formatVersion === 1) {
-        if (placement.target !== 'student-browser' || !manifest.algorithm) fail();
-        const operation = manifest.operations!.find(item => item.operationId === operationId)!;
+      } else if (algorithm && algorithmOps) {
+        if (placement.target !== 'student-browser') fail();
+        const operation = algorithmOps.find(item => item.operationId === operationId)!;
         ceilings = { timeMs: operation.budgets.timeMs, outputBytes: operation.budgets.outputBytes,
-          memoryPages: manifest.algorithm!.memoryPages, inputBytes: 1048576, concurrentJobs: 2, queuedJobs: 4 };
+          memoryPages: algorithm.memoryPages, inputBytes: 1048576, concurrentJobs: 2, queuedJobs: 4 };
       } else return fail();
       const minimums: Record<string,number> = { timeMs: 50, memoryPages: 1, inputBytes: 1,
         outputBytes: 1, concurrentJobs: 1, operationTimeoutMs: 50, idleMs: 1000, maxMs: 1000,

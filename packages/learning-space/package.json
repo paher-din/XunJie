@@ -17,6 +17,10 @@
       "types": "./dist/courses/index.d.ts",
       "import": "./dist/courses/index.js"
     },
+    "./courses/component-validator": {
+      "types": "./dist/courses/component-validator.d.ts",
+      "import": "./dist/courses/component-validator.js"
+    },
     "./courses/downloaded": {
       "types": "./dist/courses/downloaded.d.ts",
       "import": "./dist/courses/downloaded.js"
@@ -112,6 +116,10 @@
     "./learning-data/workspace-material-index": {
       "types": "./dist/learning-data/workspace-material-index.d.ts",
       "import": "./dist/learning-data/workspace-material-index.js"
+    },
+    "./learning-data/teacher-component-library": {
+      "types": "./dist/learning-data/teacher-component-library.d.ts",
+      "import": "./dist/learning-data/teacher-component-library.js"
     }
   },
   "scripts": {

@@ -11,7 +11,7 @@ import { activitySchema, courseActivityResultSchema, conversationArchiveStateSch
   conversationArchiveSetSchema, conversationArchiveImportSchema, type LearningActivity } from '@xunjie/contracts/learning-data';
 import { courseCatalogSchema, courseMaterialContentSchema, courseMaterialPartSchema, courseReleaseSchema } from '@xunjie/contracts/courses';
 import { courseCatalogTag } from './learning-http/course-catalog.js';
-import { manifestResources, componentAlgorithmBundleSchema, componentBundleSchema, componentDependencyContentSchema,
+import { manifestAlgorithm, manifestDependencies, manifestResources, componentAlgorithmBundleSchema, componentBundleSchema, componentDependencyContentSchema,
   componentRuntimeResourceContentSchema, componentPreparationReportsSchema,
   componentPreparationReportReceiptSchema, componentPreparationReportSubmissionSchema } from '@xunjie/contracts/components';
 import { executionQuerySchema, executionControlReceiptSchema, checkpointPageSchema, executionHistoryPageSchema, anyExecutionActionSchema, isCourseExecutionPlanV2, canonicalValue, executionDeviceSchema,
@@ -262,18 +262,19 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       await cacheSchoolRead(connection, path);
       await courses.readComponent(activity.identity, fixed.releaseId, binding.key);
       const manifest = binding.definition.manifest;
-      if (manifest.formatVersion === 1 && manifest.algorithm) {
+      if (manifestAlgorithm(manifest)) {
         await cacheSchoolRead(connection, path + '/algorithm');
         await courses.readComponentAlgorithm(activity.identity, fixed.releaseId, binding.key);
       }
+      const declaredDeps = manifestDependencies(manifest);
       for (const resource of manifestResources(manifest)) {
         let value: { resourceId: string; sha256: string; byteLength: number; mediaType: string; contentBase64: string } | undefined;
         if (resource.kind === 'runtime') {
           const content = componentRuntimeResourceContentSchema.parse(await cacheSchoolRead(connection, path + '/resources/' + resource.path));
           if (content.path !== resource.path || content.role !== resource.role) throw new StorageError('corrupt');
           value = content;
-        } else if (resource.kind === 'dependency' && manifest.formatVersion === 2) {
-          const dependency = manifest.dependencies.find(item => item.resourceId === resource.resourceId)!;
+        } else if (resource.kind === 'dependency') {
+          const dependency = declaredDeps.find(item => item.resourceId === resource.resourceId)!;
           const content = componentDependencyContentSchema.parse(await cacheSchoolRead(connection, path + '/dependencies/' + dependency.dependencyId));
           if (content.dependencyId !== dependency.dependencyId) throw new StorageError('corrupt');
           value = content;

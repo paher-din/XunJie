@@ -5,24 +5,19 @@ description: 为当前作品设计可见行为断言，用真实浏览器验证�
 
 # 组件制作审查
 
-首次打开、学生尝试、典型误解、得到反馈和主动改正应当在成品中可区分。提示指出需要重看的具体材料或操作。作答之前保留挑战，修订后清除过期的反馈。布局、对比度和键盘操作都要按实际使用方式核对。延迟判定的活动要检查「发生了移动」和「提交后才判定」这两种独立事实。
+初态、学生尝试、常见误解、反馈与改正须在成品中可区分；作答前保留挑战，修改后清除过期反馈。布局、对比度和键盘操作都要按真实用法核对；延迟判定须验证「发生移动」与「提交后判定」两个事实。通读题干与选项确保区分明确，反馈涉及的定位与重看须可在原材中找到并写进验收，窄屏按最长真实材料核对。
 
-通读题干与每个选项，确保学生能按同一条标准区分它们。反馈若提到某句、某列或某个端口，学生应在原材料上找得到；把定位与修改后清除标记写进验收。用最长的真实材料查看窄屏阅读顺序。
-
-让学科材料本身占据视觉重点。为最需要比较的两个对象选择对齐线、字号与留白，弱化次要动作；窄屏依阅读顺序堆叠。以 --canvas、--ink、--muted、--line、--accent-deep 为底。正文对比度至少 4.5:1，起步控件至少 32×32px，有操作角色、名称和 Tab 焦点。只出现一次标题和任务说明，去掉与学习无关的徽章。图表与端口共享几何基准。[设计方法](references/design-methods.md)
+让材料占视觉焦点，弱化次要动作，窄屏按阅读顺序堆叠。以 `--canvas`、`--ink`、`--muted`、`--line`、`--accent-deep` 为底，正文对比度≥4.5:1，起步控件≥32×32px、语义名称与 Tab 焦点齐全，去无关徽章、只保留一次标题说明，图表与端口共用基准。[设计方法](references/design-methods.md)
 
 ## 浏览器步骤
 
-在详细设计阶段把下面的操作和预期一起写入 detail。先确定学生能看见的变化，再编写页面。桌面与窄屏同时满足的几何约束可以共用断言。只在一个布局成立的约束，先设计两种布局共有的锚点或可观察条件。
+在 `detail` 写清操作与预期；跨宽成立的几何约束可共用断言，仅单宽成立则设共有锚点。`checks` 每项含 `name` 和 `steps`，各情景在 760px 和 320px 独立从头运行。`target` 和 `to` 写稳定唯一的 HTML id（字母开头，不带 `#`）：
 
-`checks` 是情景数组，每项有 name 和 steps。每个情景在 760px、320px 的新页面从头开始。步骤的 target 和 to 写成品中稳定、唯一的 HTML id（英文字母起头，不带 #）。目标是可见的真实控件、材料或反馈区域。可用步骤如下。
+- `{action:"drag",target:"…",to:"…"}` 拖拽并用 `inside`/`text` 验证落点、占位或互换变化。
+- `{action:"click",target:"…"}`、`{action:"press",target:"…",key:"Enter"}`、`{action:"fill",target:"…",value:"…"}`（press 支持 Space、Tab、Escape、方向键、Home、End）。
+- `{action:"text",target:"…",contains:"…"}`、`{action:"inside",target:"…",to:"…"}`、`{action:"hidden",target:"…"}`。
+- `{action:"enabled",target:"…",value:false}`、`checked`（布尔值）和 `value`；勿点击隐藏或禁用控件。
+- 每种 `requiredActions` 须在步骤中实测，拖放题至少在两种宽度分别验证结果改变。
+- `{action:"aligned",target:"…",to:"…",axis:"x"}`（`x`/`y`/`either`，中心差 ≤1 CSS px）。
 
-- `{action:"drag",target:"…",to:"…"}` 用鼠标把元素拖到另一元素；拖放题必须使用它。操作后通过 inside 或可见文字断言落点真的改变。位置互换、占位与重复放置的行为要一致。
-- `{action:"click",target:"…"}`、`{action:"press",target:"…",key:"Enter"}`、`{action:"fill",target:"…",value:"…"}`。press 也支持 Space、Tab、Escape、四个方向键、Home、End。
-- `{action:"text",target:"…",contains:"…"}` 核对学生看得到的文字；`{action:"inside",target:"…",to:"…"}` 核对可见对象确实在目标容器内；`{action:"hidden",target:"…"}` 核对目标未显示。
-- `{action:"enabled",target:"…",value:false}` 已证明控件禁用；先改变选择再点击。反馈在提交前后用 hidden/text 核对。不要尝试点击已经隐藏或禁用的控件。
-- 用 checked 核对单选、多选是否选中（value 为布尔值），用 value 核对输入框当前的实际文字。多个子任务在 coverage 中列出对应的情景名数组。
-- 每种 requiredActions 都要在实际步骤中出现。有效拖动后立即核对落点、读数或连线状态，再执行点击或按键；至少有一次拖动要在两种宽度下独立证明结果发生变化。无效拖放也可以作为单独情景保留。
-- `{action:"aligned",target:"…",to:"…",axis:"x"}` 在浏览器里比较两个可见元素的中心坐标，误差最多 1 个 CSS 像素。x 检查同一列，y 检查同一行，either 适合窄屏切换排列方向。对有明确对齐关系的标记、标签和目标使用这项检查。
-
-每个情景以可观察的断言收尾。可单列开场检查，整组须证明操作产生了变化。按需覆盖错做、反馈、修改后重查。移动对象保留稳定 id，窄屏要能拖到较远落点。根据浏览器报告的几何、脚本或步骤问题局部修正，在原路径重测。
+每个情景以可观察断言收尾；移动对象保留稳定 id。声明了 `semanticReferences` 与 `agentInterface` 时，同时复核 `listPath`/`stateViews` 路径准确落在 `stateShape` 内、不混入技术 ID、暴露操作声明 `prohibitsWorkMutation: true` 并写清 `nonClaims`。

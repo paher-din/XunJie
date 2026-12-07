@@ -11,7 +11,9 @@ import { createTeacherCourseTools, type TeacherPublishedCourse } from './course-
 import { createTaskDesignSaveTool } from './task-design-tool.js';
 import { buildAuthoredComponentTool, createAuthoredComponentTool, reviseAuthoredComponentTool, buildConnectionComponentTool, buildCourseComponentTool, legacyCourseComponentTool } from './component-tool.js';
 import type { ReadComponentCall } from './component-revision.js';
-import { requiresComponentReturnReview, supportsComponentDesignAudit, supportsCourseComponentPlanning, supportsCourseComponentRevisions } from '@xunjie/contracts/course-component-design';
+import { requiresComponentReturnReview, supportsComponentContracts, supportsComponentDesignAudit, supportsCourseComponentPlanning, supportsCourseComponentRevisions } from '@xunjie/contracts/course-component-design';
+import type { ComponentImport } from '@xunjie/contracts/components';
+import type { TeacherComponentAuthoredSource, TeacherComponentDraftMetadata, TeacherComponentLibraryList } from '@xunjie/contracts/teacher-component-library';
 import { createComponentWorkflow } from './component-workflow.js';
 import { validateTeachingAnswer } from '../capabilities/user-questions/index.js';
 
@@ -27,6 +29,17 @@ interface TeacherAssistantOptions {
   canSaveAttachmentEvidence?: boolean;
   design?(command: object): Promise<unknown>;
   library?(command: object): Promise<unknown>;
+  componentLibrary?: {
+    list(query?: string): Promise<TeacherComponentLibraryList>;
+    saveDraft?(payload: {
+      toolCallId: string;
+      bundle: ComponentImport;
+      summary?: string;
+      tags?: string[];
+      authoredSource?: TeacherComponentAuthoredSource;
+      metadata?: TeacherComponentDraftMetadata;
+    }): Promise<{ componentId: string; draftId: string } | undefined>;
+  };
   skills?: {
     owner: LearningTarget;
     scope(selections: TeachingSkillReference[]):
@@ -96,7 +109,11 @@ export function createTeacherAssistant(options?: TeacherAssistantOptions): Agent
         const major = Number(component.version.split('.')[0]);
         if (supportsCourseComponentPlanning(component.version)) {
           if (options.readComponentCall) tools.push(...(await createComponentWorkflow(options.readComponentCall, refs.componentRevisionId, refs.componentStageId,
-            origin?.inputId, supportsComponentDesignAudit(component.version), requiresComponentReturnReview(component.version)))
+            origin?.inputId, supportsComponentDesignAudit(component.version), requiresComponentReturnReview(component.version), {
+              contractAudit: supportsComponentContracts(component.version),
+              listLibraryComponents: query => options.componentLibrary?.list(query) ?? Promise.resolve({ items: [] }),
+              ...(options.componentLibrary?.saveDraft ? { onSavedComponent: options.componentLibrary.saveDraft } : {}),
+            }))
             .filter(tool => keys.has(tool.definition.name)));
         } else if (keys.has('build_course_component')) {
           if (supportsCourseComponentRevisions(component.version)) {

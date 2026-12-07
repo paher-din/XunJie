@@ -23,13 +23,51 @@ const installedSchema = z.object({
   manifest: pluginManifestSchema, digest: z.string(), enabled: z.boolean(), package: pluginPackageSchema,
 });
 type Installed = z.infer<typeof installedSchema>;
+type PluginToolPolicy = {
+  ownerPluginId: string;
+  allowedScenarios: readonly string[];
+  requiredHooks?: readonly { event: string; handlerId: string }[];
+  minMajorVersion?: number;
+  supportsManifest?(version: string): boolean;
+  requiredSkills(version: string, mode?: unknown): readonly string[];
+  extraToolsWhen?: (version: string) => readonly string[];
+};
+
+const PLUGIN_TOOL_POLICIES: Record<string, PluginToolPolicy> = {
+  save_task_design: {
+    ownerPluginId: 'teacher-task-design',
+    allowedScenarios: ['teacher-assistant'],
+    requiredHooks: [{ event: 'PostToolUse', handlerId: 'record-tool-outcome' }],
+    requiredSkills: () => ['project-lesson-design'],
+  },
+  design_course_component: {
+    ownerPluginId: 'teacher-component-design',
+    allowedScenarios: ['teacher-assistant'],
+    supportsManifest: version => supportsCourseComponentPlanning(version),
+    requiredSkills: (version, mode) => {
+      if ((mode === 'read' || mode === 'inventory') && supportsComponentDesignAudit(version)) return [];
+      return mode === 'detail' ? ['course-component-design', 'component-design-review'] : ['course-component-design'];
+    },
+    extraToolsWhen: () => ['build_course_component'],
+  },
+  build_course_component: {
+    ownerPluginId: 'teacher-component-design',
+    allowedScenarios: ['teacher-assistant'],
+    requiredSkills: (version, mode) => {
+      if (mode === 'read' && supportsComponentDesignAudit(version)) return [];
+      return Number(version.split('.')[0]) >= 3 ? ['course-component-design', 'component-design-review'] : ['course-component-design'];
+    },
+    extraToolsWhen: version => supportsCourseComponentPlanning(version) ? ['design_course_component'] : [],
+  },
+  build_connection_component: {
+    ownerPluginId: 'teacher-component-design',
+    allowedScenarios: ['teacher-assistant'],
+    requiredSkills: () => ['course-component-design', 'component-design-review'],
+  },
+};
+
 function requiredSkills(key: string, version: string, mode?: unknown) {
-  if (mode === 'read' && supportsComponentDesignAudit(version) && (key === 'design_course_component' || key === 'build_course_component')) return [];
-  if (key === 'design_course_component') return mode === 'detail' ? ['course-component-design', 'component-design-review'] : ['course-component-design'];
-  if (key === 'save_task_design') return ['project-lesson-design'];
-  if (key === 'build_connection_component') return ['course-component-design', 'component-design-review'];
-  if (key !== 'build_course_component') return [];
-  return Number(version.split('.')[0]) >= 3 ? ['course-component-design', 'component-design-review'] : ['course-component-design'];
+  return PLUGIN_TOOL_POLICIES[key]?.requiredSkills(version, mode) ?? [];
 }
 const digestSchema = z.string().regex(/^[0-9a-f]{64}$/);
 const pinnedPluginsSchema = z.record(z.string(), z.union([digestSchema,
@@ -67,17 +105,18 @@ export function validatePluginPackage(value: unknown): Omit<Installed, 'enabled'
   }
   if (manifest.tools.some(key => !contributionKeys.has(key)) ||
     manifest.hooks.some(hook => !manifest.tools.includes(hook.tool))) throw new StorageError('invalid');
-  if (manifest.tools.includes('save_task_design') && (manifest.id !== 'teacher-task-design' ||
-    manifest.scenarios.some(scene => scene !== 'teacher-assistant') || !manifest.skills.includes('project-lesson-design') ||
-    !manifest.hooks.some(hook => hook.tool === 'save_task_design' && hook.event === 'PostToolUse' &&
-      hook.handlerId === 'record-tool-outcome'))) throw new StorageError('invalid');
-  if (manifest.id === 'teacher-component-design' && supportsCourseComponentPlanning(manifest.version) &&
-    !['design_course_component', 'build_course_component'].every(key => manifest.tools.includes(key))) throw new StorageError('invalid');
-  for (const key of ['design_course_component', 'build_course_component', 'build_connection_component']) {
-    if (manifest.tools.includes(key) && (manifest.id !== 'teacher-component-design' ||
-      (key === 'design_course_component' && !supportsCourseComponentPlanning(manifest.version)) ||
-      manifest.scenarios.some(scene => scene !== 'teacher-assistant') ||
-      requiredSkills(key, manifest.version).some(skill => !manifest.skills.includes(skill)))) throw new StorageError('invalid');
+  for (const key of manifest.tools) {
+    const policy = PLUGIN_TOOL_POLICIES[key];
+    if (!policy) continue;
+    if (manifest.id !== policy.ownerPluginId
+      || (policy.supportsManifest && !policy.supportsManifest(manifest.version))
+      || manifest.scenarios.some(scene => !policy.allowedScenarios.includes(scene))
+      || policy.requiredSkills(manifest.version).some(skill => !manifest.skills.includes(skill))
+      || (policy.requiredHooks?.some(req => !manifest.hooks.some(hook =>
+        hook.tool === key && hook.event === req.event && hook.handlerId === req.handlerId)) ?? false)
+      || (policy.extraToolsWhen?.(manifest.version).some(dep => !manifest.tools.includes(dep)) ?? false)) {
+      throw new StorageError('invalid');
+    }
   }
   return { manifest, digest: canonicalDigest(files), package: { files } };
 }

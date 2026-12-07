@@ -2,6 +2,7 @@ export * from './spaces/index.js';
 export { createMemberAgentBindings } from './spaces/agent-bindings.js';
 export { createActivityAgentRoutes } from './learning-data/agent-routes.js';
 export * from './courses/index.js';
+export { validateComponentPackage, type ValidateComponentOptions } from './courses/component-validator.js';
 export { createDownloadedCourses } from './courses/downloaded.js';
 export * from './learning-data/index.js';
 export { studyCopyMigration, createStudyCopies, validateStudyCopies } from './learning-data/study-copies.js';

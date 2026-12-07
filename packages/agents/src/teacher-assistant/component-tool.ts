@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { AgentTool } from '@xunjie/agent-runtime';
-import { acceptsState, componentImportSchema, validateStateShape } from '@xunjie/contracts/components';
+import { acceptsState, componentImportSchema, validateStateShape, type ComponentAgentInterface, type ComponentSemanticReference } from '@xunjie/contracts/components';
 import { calculateFormula as calculate, courseComponentDesignSchema, type CourseBrowserReview, type courseComponentReviewSchema } from '@xunjie/contracts/course-component-design';
 import { connectionDesignSchema, reviewConnectionDesign } from '@xunjie/contracts/course-connections';
 import { renderAuthoredComponent, renderConnectionComponent, renderCourseComponent } from '@xunjie/ui/course-component';
@@ -158,15 +158,53 @@ export const legacyCourseComponentTool: AgentTool = {
   },
 };
 
+export interface ComponentBuildContracts {
+  outputFormatVersion?: 1 | 4;
+  summary?: string;
+  tags?: string[];
+  semanticReferences?: ComponentSemanticReference[];
+  agentInterface?: ComponentAgentInterface;
+}
+
 function buildResult(callId: string, title: string, document: string, checksPassed: number,
-  review?: z.infer<typeof courseComponentReviewSchema>, browserReview?: CourseBrowserReview, revisedFrom?: string, work?: AuthoredDesign['work']) {
+  review?: z.infer<typeof courseComponentReviewSchema>, browserReview?: CourseBrowserReview, revisedFrom?: string,
+  work?: AuthoredDesign['work'], contracts?: ComponentBuildContracts) {
   const html = Buffer.from(document, 'utf8');
   const digest = createHash('sha256').update(html).digest('hex');
-  const bundle = componentImportSchema.parse({ requestId: operationId('component-import:' + callId),
-    manifest: { formatVersion: 1, hostApiVersion: 1, componentId: operationId('course-component:' + callId),
-      version: 1, title, entry: { resourceId: operationId('component-html:' + digest),
-        sha256: digest, mediaType: 'text/html', byteLength: html.byteLength }, requiredCapabilities: work ? ['workspace.read', 'workspace.change'] : [],
-      stateVersion: 1, stateShape: work?.shape ?? { type: 'object', properties: {} }, initialState: work ? work.initial : {} }, contentBase64: html.toString('base64') });
+  const useV4 = contracts?.outputFormatVersion === 4 || !!contracts?.semanticReferences?.length || !!contracts?.agentInterface;
+  const manifest = useV4
+    ? {
+      formatVersion: 4 as const,
+      hostApiVersion: 1 as const,
+      preparationProtocolVersion: 2 as const,
+      componentId: operationId('course-component:' + callId),
+      version: 1,
+      title,
+      entry: { resourceId: operationId('component-html:' + digest), sha256: digest, mediaType: 'text/html' as const, byteLength: html.byteLength },
+      requiredCapabilities: work ? ['workspace.read' as const, 'workspace.change' as const] : [],
+      stateVersion: 1,
+      stateShape: work?.shape ?? { type: 'object', properties: {} },
+      initialState: work ? work.initial : {},
+      ...(contracts?.summary || contracts?.tags?.length ? { meta: {
+        ...(contracts.summary ? { summary: contracts.summary } : {}),
+        ...(contracts.tags?.length ? { tags: contracts.tags } : {}),
+      } } : {}),
+      ...(contracts?.semanticReferences?.length ? { semanticReferences: contracts.semanticReferences } : {}),
+      ...(contracts?.agentInterface ? { agentInterface: contracts.agentInterface } : {}),
+    }
+    : {
+      formatVersion: 1 as const,
+      hostApiVersion: 1 as const,
+      componentId: operationId('course-component:' + callId),
+      version: 1,
+      title,
+      entry: { resourceId: operationId('component-html:' + digest), sha256: digest, mediaType: 'text/html' as const, byteLength: html.byteLength },
+      requiredCapabilities: work ? ['workspace.read' as const, 'workspace.change' as const] : [],
+      stateVersion: 1,
+      stateShape: work?.shape ?? { type: 'object', properties: {} },
+      initialState: work ? work.initial : {},
+    };
+  const bundle = componentImportSchema.parse({ requestId: operationId('component-import:' + callId), manifest, contentBase64: html.toString('base64') });
   const verified = browserReview ? 'Chrome 已在 ' + browserReview.widths.join(' / ') + ' px 实操通过 ' + checksPassed + ' 个情景'
     : '通过 ' + checksPassed + ' 个样例';
   return completed('已制作「' + title + '」，' + verified + '。教师可在本条回复中打开预览。',
@@ -174,13 +212,14 @@ function buildResult(callId: string, title: string, document: string, checksPass
 }
 
 async function finishAuthored(callId: string, design: AuthoredDesign, context: Parameters<AgentTool['execute']>[1],
-  options: { requireDragEvidence: boolean; revisedFrom?: string; presentation?: ComponentPresentation | undefined; returnPaths?:ComponentReturnPath[] | undefined }) {
+  options: { requireDragEvidence: boolean; revisedFrom?: string; presentation?: ComponentPresentation | undefined;
+    returnPaths?: ComponentReturnPath[] | undefined; contracts?: ComponentBuildContracts | undefined }) {
   const document = renderAuthoredComponent(design);
   try {
     if (design.work && !acceptsState(validateStateShape(design.work.shape), design.work.initial)) return errored('作品初值不符合声明的状态结构。');
     const receipt = await verifyAuthoredComponent(document, design, context.signal, options.requireDragEvidence, options.presentation,options.returnPaths);
     await context.assertActive();
-    return buildResult(callId, design.title, document, receipt.cases.length, undefined, receipt, options.revisedFrom, design.work);
+    return buildResult(callId, design.title, document, receipt.cases.length, undefined, receipt, options.revisedFrom, design.work, options.contracts);
   } catch (error) {
     if (context.signal.aborted) throw error;
     return errored('成品未通过浏览器验收：' + (error instanceof Error ? error.message.slice(0,options.presentation ? 1900 : 650) : '未完成。'));
@@ -188,7 +227,7 @@ async function finishAuthored(callId: string, design: AuthoredDesign, context: P
 }
 
 const declaredActionsSchema = authoredComponentSchema.required({ requiredActions: true });
-export function createAuthoredComponentTool(requireActions: boolean, presentation?: ComponentPresentation, returnPaths?:ComponentReturnPath[]): AgentTool {
+export function createAuthoredComponentTool(requireActions: boolean, presentation?: ComponentPresentation, returnPaths?: ComponentReturnPath[], contracts?: ComponentBuildContracts): AgentTool {
   const schema = requireActions ? declaredActionsSchema : authoredComponentSchema;
   return {
     definition: { name: 'build_course_component', description: '本轮先读 course-component-design 和 component-design-review 两份插件 Skill，再编写页面与学生验收步骤。宿主在桌面及窄屏 Chrome 实测，成功返回同一文件的预览。',
@@ -198,14 +237,14 @@ export function createAuthoredComponentTool(requireActions: boolean, presentatio
       await context.assertActive();
       const parsed = schema.safeParse(call.input);
       if (!parsed.success) return errored('制作参数有误：' + parsed.error.issues.slice(0,5).map(i => i.path.join('.') + ' ' + i.message).join('；'));
-      return finishAuthored(call.toolCallId, parsed.data, context, { requireDragEvidence: requireActions, presentation,returnPaths });
+      return finishAuthored(call.toolCallId, parsed.data, context, { requireDragEvidence: requireActions, presentation, returnPaths, contracts });
     },
   };
 }
 export const buildAuthoredComponentTool = createAuthoredComponentTool(false);
 
 export function reviseAuthoredComponentTool(selectedId: string, read: ReadComponentCall,
-  approved?: Pick<AuthoredDesign, 'title' | 'goal'>, presentation?: ComponentPresentation, returnPaths?:ComponentReturnPath[]): AgentTool {
+  approved?: Pick<AuthoredDesign, 'title' | 'goal'>, presentation?: ComponentPresentation, returnPaths?: ComponentReturnPath[], contracts?: ComponentBuildContracts): AgentTool {
   return {
     definition: { name: 'build_course_component', description: '本轮先读 course-component-design 和 component-design-review 两份插件 Skill。教师已指定一版作品。read 读取字段，find 定位原文，offset 续读。edit 用唯一的 before、after 定点替换，默认沿用原验收，通过后交付新版。',
       inputSchema: { ...z.toJSONSchema(componentRevisionSchema, { io: 'input' }), type: 'object' } },
@@ -221,7 +260,7 @@ export function reviseAuthoredComponentTool(selectedId: string, read: ReadCompon
           const next = applyComponentEdits(base, request);
           if (approved && (next.title !== approved.title || next.goal !== approved.goal))
             return errored('请使修订后的 title 和 goal 与详细设计一致。' + JSON.stringify({ title: approved.title, goal: approved.goal }));
-          return await finishAuthored(call.toolCallId, next, context, { requireDragEvidence: true, revisedFrom: selectedId, presentation,returnPaths });
+          return await finishAuthored(call.toolCallId, next, context, { requireDragEvidence: true, revisedFrom: selectedId, presentation, returnPaths, contracts });
         }
         const field = base[request.field], text = typeof field === 'string' ? field : JSON.stringify(field ?? []);
         const match = request.find ? text.indexOf(request.find, request.offset ?? 0) : (request.offset ?? 0);

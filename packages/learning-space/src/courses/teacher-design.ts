@@ -14,7 +14,7 @@ import { createTeacherPublications, type TeacherPublication } from './teacher-pu
 import { contentResourceId, contentSha256 } from '../content-address.js';
 import { fixedTeacherComponent, readTeacherComponent, storeTeacherComponent } from './teacher-components.js';
 import { releasedActivityTools, type TeacherActivityTool } from '@xunjie/contracts/teacher-agent';
-import { componentBindingsSchema, type ComponentBinding, type ComponentImport } from '@xunjie/contracts/components';
+import { componentBindingsSchema, componentImportSchema, manifestAlgorithm, manifestDependencies, runtimeAdapter, type ComponentBinding, type ComponentImport } from '@xunjie/contracts/components';
 
 export const teacherDesignMigration: Migration = { version: 13, name: 'teacher-task-design', sql: `
   CREATE TABLE teacher_task_drafts (
@@ -40,6 +40,7 @@ export const teacherDesignMigration: Migration = { version: 13, name: 'teacher-t
 type CourseDesignDependencies = {
   registerComponent(value: ComponentImport): Promise<ComponentBinding['definition']>;
   componentBytes(definition: ComponentBinding['definition']): Promise<Buffer>;
+  componentResource?(reference: { resourceId: string; sha256: string; byteLength: number }): Promise<Buffer>;
   authorize(identity: SpaceIdentity, courseId: string): Promise<void>;
   verifyEvidence(identity: SpaceIdentity, courseId: string, evidence: Extract<z.infer<typeof teacherDesignProposalSchema>['proposal']['evidence'][number], { releaseId: string }>[]): Promise<void>;
   readRelease(identity: SpaceIdentity, courseId: string, releaseId: string): Promise<CourseRelease>;
@@ -71,16 +72,43 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
       const tool = input.tool;
       if (!tool.sourceReleaseId) return readTeacherComponent(storage, identity, courseId, tool);
       const { definition } = await fixedBinding(tool);
-      return { requestId: operationId('read-course-tool:' + definition.digest), manifest: definition.manifest,
-        contentBase64: (await deps.componentBytes(definition)).toString('base64') };
+      const manifest = definition.manifest;
+      const readResource = deps.componentResource;
+      const algo = manifestAlgorithm(manifest);
+      const algorithmBase64 = algo && readResource ? (await readResource(algo.resource)).toString('base64') : undefined;
+      const depsList = manifestDependencies(manifest);
+      const dependencies = depsList.length && readResource ? await Promise.all(depsList.map(async dep => ({
+        resourceId: dep.resourceId,
+        contentBase64: (await readResource(dep)).toString('base64'),
+      }))) : undefined;
+      const runtime = runtimeAdapter(manifest);
+      const runtimeResources = runtime && readResource ? await Promise.all(runtime.resources.map(async res => ({
+        resourceId: res.resourceId,
+        contentBase64: (await readResource(res)).toString('base64'),
+      }))) : undefined;
+      return componentImportSchema.parse({ requestId: operationId('read-course-tool:' + definition.digest), manifest,
+        contentBase64: (await deps.componentBytes(definition)).toString('base64'),
+        ...(algorithmBase64 !== undefined ? { algorithmBase64 } : {}),
+        ...(dependencies ? { dependencies } : {}),
+        ...(runtimeResources ? { runtimeResources } : {}) });
     }
-    async function selectedBindings(fields: TeacherDraftFields, template?: CourseRelease): Promise<ComponentBinding[]> {
+    async function selectedBindings(fields: TeacherDraftFields, template?: CourseRelease, allowedMaterialIds?: ReadonlySet<string>): Promise<ComponentBinding[]> {
       if (!fields.activityTools) return template?.components ?? [];
       const selected: ComponentBinding[] = [];
       for (const tool of fields.activityTools) {
         const ref = tool.sourceReleaseId ? await fixedBinding(tool) : undefined;
         const definition = ref?.definition ?? await deps.registerComponent(await readTeacherComponent(storage, identity, courseId, tool));
-        selected.push({ key: tool.key, configuration: { title: tool.title, placement: tool.placement }, definition, materialIds: ref?.materialIds ?? [] });
+        const configuredMaterials = tool.materialIds?.filter(id => !allowedMaterialIds || allowedMaterialIds.has(id));
+        selected.push({
+          key: tool.key,
+          configuration: {
+            title: tool.title,
+            placement: tool.placement,
+            ...(tool.parameters ? { parameters: tool.parameters } : {}),
+          },
+          definition,
+          materialIds: configuredMaterials?.length ? configuredMaterials : (ref?.materialIds ?? []),
+        });
       }
       return componentBindingsSchema.parse([...(template?.components ?? []).filter(item => !item.configuration.placement), ...selected]);
     }
@@ -475,7 +503,6 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
       }
       const template = draft.baseReleaseId ? await deps.readRelease(identity, courseId, draft.baseReleaseId)
         : fields.componentSource && await componentRelease(fields.componentSource);
-      const bindings = await selectedBindings(fields, template);
       if (template) for (const material of template.materials) {
         const required = template.starterWorks.some(work => work.materialId === material.materialId)
           || template.components?.some(component => component.materialIds.includes(material.materialId));
@@ -484,6 +511,8 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
           retainMaterial(material, resourceId);
         }
       }
+      const studentMaterialIds = new Set(materials.filter(item => item.access === 'student').map(item => item.materialId));
+      const bindings = await selectedBindings(fields, template, studentMaterialIds);
       return deps.register({ formatVersion: 1, requestId: input.requestId, course: { courseId, name: String(course.name) },
         task: { taskId, title: fields.title, summary: fields.summary },
         release: { releaseId: preview.candidateReleaseId,

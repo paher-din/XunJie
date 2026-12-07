@@ -50,7 +50,7 @@ export function applyComponentEdits(base: AuthoredDesign, change: Change): Autho
   return result;
 }
 
-const saved = z.object({ browserReview: z.object({}), bundle: z.object({ manifest: z.object({ formatVersion: z.literal(1) }) }),
+const saved = z.object({ browserReview: z.object({}), bundle: z.object({ manifest: z.object({ formatVersion: z.union([z.literal(1), z.literal(4)]) }) }),
   revisedFrom: z.uuid().optional(), designId: z.uuid().optional(), sourceDraftId: z.uuid().optional() });
 
 // Only browser-rejected submissions have a host-issued draft marker. A repair always
