@@ -38,6 +38,26 @@ export function connectCourseHost(setReadOnly, onWork, onContext) {
     port.onmessage = event => {
       const reply = event.data;
       if (reply?.connectionId !== init.connectionId || reply.instanceId !== init.instanceId) return;
+      if (reply?.preparationProtocolVersion === 1 && !reply.replyTo) {
+        const handlePrep = typeof onContext === 'object' ? onContext?.onPreparation : undefined;
+        Promise.resolve(handlePrep ? handlePrep(reply, init.payload?.binding?.definition?.manifest) : { error: { code: 'unsupported-version' } }).then(
+          res => port.postMessage({
+            preparationProtocolVersion: 1,
+            connectionId: init.connectionId,
+            instanceId: init.instanceId,
+            replyTo: reply.messageId,
+            ...(res?.error ? { error: res.error } : { observation: res?.observation ?? res }),
+          }),
+          err => port.postMessage({
+            preparationProtocolVersion: 1,
+            connectionId: init.connectionId,
+            instanceId: init.instanceId,
+            replyTo: reply.messageId,
+            error: { code: err instanceof Error ? err.message : 'invalid-input' },
+          }),
+        );
+        return;
+      }
       if (!reply.replyTo) {
         if (reply.method === 'reference.locate') {
           const locate = typeof onContext === 'object' ? onContext?.onLocate : undefined;

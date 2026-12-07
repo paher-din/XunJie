@@ -17,6 +17,18 @@ import {
   resolveStateShapePath,
   runtimeAdapter,
 } from '@xunjie/contracts/components';
+import {
+  declarativeComponentReferenceCopy,
+  declarativeSemanticAdapters,
+  normalizeSemanticRange,
+  semanticReferenceCopy,
+} from '@xunjie/contracts/question-drafts';
+import {
+  approvedComponentDependencySchema,
+  componentAgentDryRunTraceSchema,
+  componentTaskUsageSchema,
+  teacherComponentLibraryCommandSchema,
+} from '@xunjie/contracts/teacher-component-library';
 
 const uuid = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -372,4 +384,141 @@ test('semanticReferences, agentInterface, and resolveStateShapePath validate dec
   assert.equal(resolveStateShapePath(baseV4.stateShape, 'notes[].title')?.type, 'string');
   assert.equal(resolveStateShapePath(baseV4.stateShape, 'summary')?.type, 'string');
   assert.equal(resolveStateShapePath(baseV4.stateShape, 'notes[].missing'), null);
+});
+
+test('generic declarative semantic reference adapters derive deterministic copies and reject missing/spoofed inputs', () => {
+  assert.deepEqual(Object.keys(declarativeSemanticAdapters).sort(), [
+    'component-observation-records',
+    'component-state-objects',
+    'component-text-excerpt',
+  ]);
+  const declarations = [
+    { kind: 'state-objects' as const, typeId: 'component-state-objects' as const, version: 1 as const, origin: 'state' as const, listPath: 'notes', idField: 'id', titleField: 'title', summaryFields: ['score'] },
+    { kind: 'text-excerpt' as const, typeId: 'component-text-excerpt' as const, version: 1 as const, origin: 'state' as const, maxChars: 120 },
+    { kind: 'observation-records' as const, typeId: 'component-observation-records' as const, version: 1 as const, origin: 'execution-result' as const, operationId: 'verify-note', recordPath: 'items', idField: 'id', summaryFields: ['status', 'detail'] },
+  ];
+
+  const state = {
+    notes: [
+      { id: 'n-2', title: '论据卡片二', score: 4 },
+      { id: 'n-1', title: '论据卡片一', score: 5 },
+    ],
+  };
+
+  const normState = normalizeSemanticRange({
+    kind: 'semantic',
+    formatVersion: 1,
+    typeId: 'component-state-objects',
+    version: 1,
+    target: { objectIds: ['n-2', 'n-1', 'n-2'] },
+    start: 0,
+    end: 1,
+  });
+  assert.deepEqual(normState.target, { objectIds: ['n-1', 'n-2'] });
+
+  const stateCopy = semanticReferenceCopy(
+    { kind: 'semantic', formatVersion: 1, typeId: 'component-state-objects', version: 1, target: { objectIds: ['n-2', 'n-1'] }, start: 0, end: 1 },
+    state,
+    { declarations },
+  );
+  assert.equal(stateCopy, '论据卡片一\nscore：5\n\n论据卡片二\nscore：4');
+
+  assert.throws(() => declarativeComponentReferenceCopy(
+    { kind: 'semantic', formatVersion: 1, typeId: 'component-state-objects', version: 1, target: { objectIds: ['missing'] }, start: 0, end: 1 },
+    state,
+    declarations,
+  ), /invalid-input/);
+
+  const excerptCopy = semanticReferenceCopy(
+    { kind: 'semantic', formatVersion: 1, typeId: 'component-text-excerpt', version: 1, target: { text: '先辨别一手文献', sourceTitle: '史料阅读' }, start: 0, end: 1 },
+    state,
+    { declarations, openTexts: ['研究历史应先辨别一手文献与二手转述的可靠性。'] },
+  );
+  assert.equal(excerptCopy, '史料阅读\n先辨别一手文献');
+
+  assert.throws(() => semanticReferenceCopy(
+    { kind: 'semantic', formatVersion: 1, typeId: 'component-text-excerpt', version: 1, target: { text: '未出现的伪造摘录' }, start: 0, end: 1 },
+    state,
+    { declarations, openTexts: ['真实开放材料正文'] },
+  ), /invalid-input/);
+
+  const obsCopy = semanticReferenceCopy(
+    { kind: 'semantic', formatVersion: 1, typeId: 'component-observation-records', version: 1, target: { operationId: 'verify-note', recordIds: ['r1'] }, start: 0, end: 1 },
+    { items: [{ id: 'r1', status: 'passed', detail: '满足三条证据' }] },
+    { declarations },
+  );
+  assert.equal(obsCopy, '[verify-note] r1\nstatus：passed\ndetail：满足三条证据');
+});
+
+test('Phase 2 teacher component library schemas validate commands, dependencies, usages, and dry-run traces', () => {
+  const dep = approvedComponentDependencySchema.parse({
+    dependencyId: 'mark-js',
+    package: 'mark.js',
+    version: '8.11.1',
+    role: 'script',
+    mediaType: 'text/javascript',
+    capability: 'material.highlight',
+    globalName: 'Mark',
+    description: '在受限沙箱中执行文本高亮',
+    license: 'MIT',
+    resourceId: uuid(10),
+    sha256: shaOf('window.Mark = function(){};'),
+    byteLength: 27,
+    contentBase64: Buffer.from('window.Mark = function(){};', 'utf8').toString('base64'),
+    selfTestSteps: [{
+      kind: 'dependency-loads',
+      checkId: 'loads-mark',
+      dependencyIds: ['mark-js'],
+      expect: { globalName: 'Mark' },
+    }],
+  });
+  assert.equal(dep.capability, 'material.highlight');
+
+  const usage = componentTaskUsageSchema.parse({
+    courseId: uuid(1),
+    draftId: uuid(2),
+    revision: 3,
+    taskId: uuid(3),
+    taskTitle: '史料互证任务',
+    toolKey: 'evidence-board',
+    toolTitle: '证据整理板',
+    pinnedVersion: 1,
+    pinnedSha256: shaOf('v1'),
+    latestVersion: 2,
+    compatibility: 'compatible',
+    needsUpdate: true,
+  });
+  assert.equal(usage.needsUpdate, true);
+
+  assert.equal(teacherComponentLibraryCommandSchema.parse({
+    action: 'syncTaskDrafts',
+    requestId: uuid(9),
+    componentId: uuid(4),
+    targetVersion: 2,
+    draftIds: [uuid(2)],
+  }).action, 'syncTaskDrafts');
+
+  const trace = componentAgentDryRunTraceSchema.parse({
+    effectivePolicy: {
+      questionsAllowed: true,
+      workspaceOpsAllowed: false,
+      answerLevel: 'steps',
+      predictionGateActive: true,
+      predictionSubmitted: false,
+      predictionHidden: true,
+    },
+    projectedStateViews: [{
+      viewId: 'notes',
+      description: '已脱敏视图',
+      redacted: true,
+      reason: '预测门隐藏期间暂不展开内容',
+      fields: [],
+    }],
+    projectedObservations: [],
+    exposedTools: [],
+    hiddenTools: [{ operationId: 'verify-note', reason: '预测未提交前隐藏工具' }],
+    guidance: { role: 'source-data', summary: '教学提示', nonClaims: ['不代表评分'] },
+    simulatedInvocation: { allowed: false, initiator: 'agent', operationId: 'verify-note', reason: '预测门隐藏' },
+  });
+  assert.equal(trace.simulatedInvocation?.initiator, 'agent');
 });

@@ -1,4 +1,8 @@
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { StorageError, type Migration, type OwnedStorage, type OwnedTransaction } from '@xunjie/storage';
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
@@ -18,6 +22,10 @@ import {
 } from '@xunjie/contracts/components';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import {
+  approvedComponentDependencySchema,
+  componentAgentDryRunTraceSchema,
+  componentTaskSyncResultSchema,
+  componentTaskUsageSchema,
   teacherComponentAuthoredSourceSchema,
   teacherComponentDetailSchema,
   teacherComponentDraftMetadataSchema,
@@ -26,6 +34,9 @@ import {
   teacherComponentLibraryCommandSchema,
   teacherComponentLibraryListSchema,
   teacherComponentVersionSummarySchema,
+  type ComponentAgentDryRunInput,
+  type ComponentAgentDryRunTrace,
+  type ComponentTaskUsage,
   type TeacherComponentAuthoredSource,
   type TeacherComponentDetail,
   type TeacherComponentDraft,
@@ -38,6 +49,57 @@ import { teacherDraftSchema } from '@xunjie/contracts/teacher-agent';
 import { contentResourceId, contentSha256 } from '../content-address.js';
 import { validateForPublication } from '../courses/component-presentation.js';
 import { validateComponentPackage } from '../courses/component-validator.js';
+import {
+  extractComponentFromTeachingArtifact,
+  listExtractableArtifacts,
+  readExtractableArtifactPayload,
+} from './artifact-to-component.js';
+
+const MARK_JS_RESOURCE_ID = '0445d39b-51ce-4481-9a60-798b92d3a2e6';
+const MARK_JS_RELATIVE_PATH = 'components/material-annotation/vendor/mark.min.js';
+
+async function resolveApprovedDependencyBytes(relativePath: string): Promise<Buffer> {
+  const candidates = [dirname(fileURLToPath(import.meta.url)), process.cwd()];
+  for (const start of candidates) {
+    let cursor = start;
+    for (let depth = 0; depth < 8; depth++) {
+      const target = join(cursor, relativePath);
+      if (existsSync(target)) return readFile(target);
+      const parent = dirname(cursor);
+      if (parent === cursor) break;
+      cursor = parent;
+    }
+  }
+  return fail('missing');
+}
+
+export async function listApprovedDependencies() {
+  const bytes = await resolveApprovedDependencyBytes(MARK_JS_RELATIVE_PATH);
+  const sha256 = contentSha256(bytes);
+  return [
+    approvedComponentDependencySchema.parse({
+      dependencyId: 'mark-js',
+      package: 'mark.js',
+      version: '8.11.1',
+      role: 'script',
+      mediaType: 'text/javascript',
+      capability: 'material.highlight',
+      globalName: 'Mark',
+      description: '在受限沙箱内对课堂阅读材料与笔记进行高亮标记',
+      license: 'MIT',
+      resourceId: MARK_JS_RESOURCE_ID,
+      sha256,
+      byteLength: bytes.byteLength,
+      contentBase64: bytes.toString('base64'),
+      selfTestSteps: [{
+        kind: 'dependency-loads',
+        checkId: 'loads-highlight-library',
+        dependencyIds: ['mark-js'],
+        expect: { globalName: 'Mark' },
+      }],
+    }),
+  ];
+}
 
 export const teacherComponentLibraryMigration: Migration = {
   version: 45,
@@ -344,7 +406,10 @@ export async function validateTeacherComponentLibrary(storage: OwnedStorage): Pr
 
 export function createTeacherComponentLibrary(
   storage: OwnedStorage,
-  deps: { authorize(identity: SpaceIdentity): Promise<unknown> },
+  deps: {
+    authorize(identity: SpaceIdentity): Promise<unknown>;
+    simulateAgent?: (input: ComponentAgentDryRunInput) => ComponentAgentDryRunTrace;
+  },
 ) {
   async function loadUsageCounts(identity: SpaceIdentity): Promise<Map<string, number>> {
     const counts = new Map<string, number>();
@@ -982,6 +1047,204 @@ export function createTeacherComponentLibrary(
       return teacherComponentDetailSchema.parse(receipt.result);
     }
 
+    if (input.action === 'listApprovedDependencies') {
+      return listApprovedDependencies();
+    }
+
+    if (input.action === 'listExtractableArtifacts') {
+      return listExtractableArtifacts(storage, identity);
+    }
+
+    if (input.action === 'extractFromArtifact') {
+      const key = { requestId: requestKey(input.requestId), fingerprint: canonicalDigest([identity.environmentId, identity.spaceId, identity.principalId, input]) };
+      const existing = await storage.receipt(key.requestId, key.fingerprint);
+      if (existing) return teacherComponentDetailSchema.parse(existing.result);
+      const payload = input.artifactId
+        ? await readExtractableArtifactPayload(storage, identity, input.artifactId, input.revisionId)
+        : (input.payload ?? fail('invalid'));
+      const componentId = operationId(`extracted-component:${identity.environmentId}:${identity.spaceId}:${identity.principalId}:${input.requestId}`);
+      const draftId = operationId(`extracted-draft:${input.requestId}`);
+      const extracted = extractComponentFromTeachingArtifact({
+        payload,
+        componentId,
+        ...(input.title ? { title: input.title } : {}),
+        ...(input.summary ? { summary: input.summary } : {}),
+        ...(input.tags ? { tags: input.tags } : {}),
+      });
+      const validation = validateComponentPackage(extracted.bundle, { authoredSource: extracted.authoredSource });
+      const pins = await stageBundleResources(storage, extracted.bundle);
+      const receipt = await storage.request(key, async tx => {
+        await upsertDraftTx(tx, identity, {
+          componentId,
+          draftId,
+          origin: 'artifact-extracted',
+          baseVersion: null,
+          title: extracted.title,
+          summary: extracted.summary,
+          tags: extracted.tags,
+          authoredSource: extracted.authoredSource,
+          metadata: {
+            extractedFromArtifact: {
+              ...(input.artifactId ? { artifactId: input.artifactId } : {}),
+              ...(input.revisionId ? { revisionId: input.revisionId } : {}),
+              strippedCapabilities: extracted.strippedCapabilities,
+            },
+          },
+          manifest: extracted.bundle.manifest,
+          pins,
+          validation,
+          isCreate: true,
+        });
+        return buildDetail(identity, componentId, undefined, tx);
+      });
+      return teacherComponentDetailSchema.parse(receipt.result);
+    }
+
+    if (input.action === 'listTaskUsages') {
+      const itemRow = await requireOwnedItem(identity, input.componentId);
+      if (itemRow.latest_version === null) return [];
+      const latestVersion = Number(itemRow.latest_version);
+      const { rows: versionRows } = await storage.read(
+        'SELECT version, manifest FROM teacher_component_versions WHERE component_id=$1 ORDER BY version',
+        [input.componentId],
+      );
+      const versionStateMap = new Map<number, { stateVersion: number; entrySha256: string }>();
+      for (const verRow of versionRows) {
+        const manifest = componentAnyManifestSchema.parse(verRow.manifest);
+        versionStateMap.set(Number(verRow.version), {
+          stateVersion: manifest.stateVersion,
+          entrySha256: manifest.entry.sha256,
+        });
+      }
+      const latestInfo = versionStateMap.get(latestVersion);
+      if (!latestInfo) return [];
+      const { rows } = await storage.read(`
+        SELECT d.course_id, d.draft_id, d.revision, d.task_id, r.snapshot
+        FROM teacher_workspace_drafts d
+        JOIN teacher_workspace_draft_revisions r ON r.draft_id=d.draft_id AND r.revision=d.revision
+        WHERE d.author_id=$1 AND d.published_release_id IS NULL AND d.discarded_at IS NULL
+        ORDER BY r.snapshot->>'updatedAt' DESC, d.draft_id
+      `, [identity.principalId]);
+      const usages: ComponentTaskUsage[] = [];
+      for (const row of rows) {
+        const parsed = teacherDraftSchema.safeParse(row.snapshot);
+        if (!parsed.success) continue;
+        const draft = parsed.data;
+        for (const tool of draft.fields.activityTools ?? []) {
+          if (tool.componentId !== input.componentId) continue;
+          const pinnedInfo = versionStateMap.get(tool.version);
+          const upToDate = tool.version === latestVersion && tool.sha256 === latestInfo.entrySha256;
+          const compatibility: ComponentTaskUsage['compatibility'] = upToDate
+            ? 'up-to-date'
+            : (pinnedInfo && pinnedInfo.stateVersion !== latestInfo.stateVersion ? 'state-version-changed' : 'compatible');
+          usages.push(componentTaskUsageSchema.parse({
+            courseId: String(row.course_id),
+            draftId: String(row.draft_id),
+            revision: Number(row.revision),
+            ...(row.task_id ? { taskId: String(row.task_id) } : draft.taskId ? { taskId: draft.taskId } : {}),
+            taskTitle: draft.fields.title || '未命名任务',
+            toolKey: tool.key,
+            toolTitle: tool.title,
+            pinnedVersion: tool.version,
+            pinnedSha256: tool.sha256,
+            latestVersion,
+            compatibility,
+            needsUpdate: !upToDate,
+          }));
+        }
+      }
+      return usages;
+    }
+
+    if (input.action === 'syncTaskDrafts') {
+      const key = { requestId: requestKey(input.requestId), fingerprint: canonicalDigest([identity.environmentId, identity.spaceId, identity.principalId, input]) };
+      const existing = await storage.receipt(key.requestId, key.fingerprint);
+      if (existing) return componentTaskSyncResultSchema.parse(existing.result);
+      const itemRow = await requireOwnedItem(identity, input.componentId);
+      if (itemRow.status === 'archived') fail('conflict');
+      const { rows: [verRow] } = await storage.read(
+        'SELECT manifest FROM teacher_component_versions WHERE component_id=$1 AND version=$2',
+        [input.componentId, input.targetVersion],
+      );
+      const targetManifest = componentAnyManifestSchema.parse((verRow ?? fail('missing')).manifest);
+      const receipt = await storage.request(key, async tx => {
+        const syncedDraftIds: string[] = [];
+        const skippedDraftIds: string[] = [];
+        for (const draftId of [...new Set(input.draftIds)]) {
+          const { rows: [draftRow] } = await tx.query(`
+            SELECT draft_id, revision, published_release_id, discarded_at
+            FROM teacher_workspace_drafts
+            WHERE draft_id=$1 AND author_id=$2
+            FOR UPDATE
+          `, [draftId, identity.principalId]);
+          if (!draftRow || draftRow.published_release_id !== null || draftRow.discarded_at !== null) {
+            skippedDraftIds.push(draftId);
+            continue;
+          }
+          const currentRevision = Number(draftRow.revision);
+          const { rows: [revRow] } = await tx.query(
+            'SELECT snapshot FROM teacher_workspace_draft_revisions WHERE draft_id=$1 AND revision=$2',
+            [draftId, currentRevision],
+          );
+          const parsed = revRow ? teacherDraftSchema.safeParse(revRow.snapshot) : null;
+          if (!parsed || !parsed.success) {
+            skippedDraftIds.push(draftId);
+            continue;
+          }
+          let touched = false;
+          const nextTools = (parsed.data.fields.activityTools ?? []).map(tool => {
+            if (tool.componentId !== input.componentId) return tool;
+            if (tool.version === input.targetVersion && tool.sha256 === targetManifest.entry.sha256 && tool.formatVersion === targetManifest.formatVersion) {
+              return tool;
+            }
+            touched = true;
+            return {
+              ...tool,
+              version: input.targetVersion,
+              sha256: targetManifest.entry.sha256,
+              formatVersion: targetManifest.formatVersion,
+            };
+          });
+          if (!touched) {
+            skippedDraftIds.push(draftId);
+            continue;
+          }
+          const nextRevision = currentRevision + 1;
+          const nextSnapshot = teacherDraftSchema.parse({
+            ...parsed.data,
+            revision: nextRevision,
+            updatedAt: new Date().toISOString(),
+            fields: {
+              ...parsed.data.fields,
+              activityTools: nextTools,
+            },
+          });
+          await tx.query(
+            'UPDATE teacher_workspace_drafts SET revision=$2 WHERE draft_id=$1',
+            [draftId, nextRevision],
+          );
+          await tx.query(
+            'INSERT INTO teacher_workspace_draft_revisions(draft_id,revision,snapshot) VALUES($1,$2,$3)',
+            [draftId, nextRevision, JSON.stringify(nextSnapshot)],
+          );
+          syncedDraftIds.push(draftId);
+        }
+        return {
+          componentId: input.componentId,
+          targetVersion: input.targetVersion,
+          syncedDraftIds,
+          skippedDraftIds,
+        };
+      });
+      return componentTaskSyncResultSchema.parse(receipt.result);
+    }
+
+    if (input.action === 'simulateAgent') {
+      if (!deps.simulateAgent) throw new StorageError('unavailable');
+      const { action: _action, ...dryRunInput } = input;
+      return componentAgentDryRunTraceSchema.parse(deps.simulateAgent(dryRunInput));
+    }
+
     return fail('invalid');
   }
 
@@ -989,6 +1252,7 @@ export function createTeacherComponentLibrary(
     execute,
     list,
     readVersionBundle,
+    listApprovedDependencies,
     validate: () => validateTeacherComponentLibrary(storage),
   };
 }

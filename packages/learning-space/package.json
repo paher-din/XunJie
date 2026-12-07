@@ -121,6 +121,10 @@
       "types": "./dist/learning-data/teacher-component-library.d.ts",
       "import": "./dist/learning-data/teacher-component-library.js"
     },
+    "./learning-data/artifact-to-component": {
+      "types": "./dist/learning-data/artifact-to-component.d.ts",
+      "import": "./dist/learning-data/artifact-to-component.js"
+    },
     "./component-presentation": {
       "types": "./dist/courses/component-presentation.d.ts",
       "import": "./dist/courses/component-presentation.js"

@@ -13,6 +13,7 @@ export { createNativeChannel, nativeChannelNodeSchema, nativeChannelMigration, n
 export type { NativeChannelNode, NativeChannelCommand } from './learning-data/native-channel.js';
 export { createCourseExecutionDesign, courseDeploymentMigration } from './courses/execution-design.js';
 export type { CourseExecutionDesignOptions } from './courses/execution-design.js';
+export { extractComponentFromTeachingArtifact, listExtractableArtifacts } from './learning-data/artifact-to-component.js';
 export { SupervisedSession, productNativeAdapters, fourStateAccumulatorSource } from './learning-data/native-process.js';
 export type { NativeAdapter, NativeObservation, NativeSessionExit, NativeSessionLimits } from './learning-data/native-process.js';
 export { planSeatbelt, seatbeltLauncherPath, seatbeltProfileVersion, supervisorWatchdogSource } from './learning-data/native-sandbox.js';

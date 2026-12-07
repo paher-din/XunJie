@@ -39,6 +39,10 @@ function openSurface(title, source, connect, attachWork) {
   let titleFont;
   let hostContext = { materials: [], configuration: {}, selectReference: null };
   const locateWaiters = new Map();
+  const prepWaiters = new Map();
+  const loadedGlobals = new Map();
+  let markSurfaceReady;
+  const surfaceReady = new Promise(resolve => { markSurfaceReady = resolve; });
   function syncTheme() {
     const style = document.documentElement.style;
     const colors = Object.fromEntries(Array.from(style).filter(key => key.startsWith('--'))
@@ -53,6 +57,7 @@ function openSurface(title, source, connect, attachWork) {
     }, '*');
   }
   surface.addEventListener('load', () => {
+    markSurfaceReady();
     syncTheme();
     syncHostContext();
     if (titleFont) surface.contentWindow.postMessage({type:'course-title-font',font:titleFont}, '*');
@@ -62,6 +67,14 @@ function openSurface(title, source, connect, attachWork) {
   const work = attachWork?.(surface);
   window.addEventListener('message', async event => {
     if (event.source !== surface.contentWindow) return;
+    if (event.data?.type === 'course-preparation-loaded') {
+      const settle = prepWaiters.get(event.data.requestId);
+      if (settle) {
+        prepWaiters.delete(event.data.requestId);
+        settle(event.data);
+      }
+      return;
+    }
     if (event.data?.type === 'course-reference-locate-reply') {
       const resolve = locateWaiters.get(event.data.requestId);
       if (resolve) {
@@ -107,6 +120,49 @@ function openSurface(title, source, connect, attachWork) {
         locateWaiters.set(requestId, located => { clearTimeout(timer); resolve(located); });
         surface.contentWindow.postMessage({ type: 'course-reference-locate', requestId, payload }, '*');
       });
+    },
+    async onPreparation(message, manifest) {
+      const req = message?.request;
+      if (!req || typeof req.method !== 'string') return { error: { code: 'invalid-input' } };
+      if (req.method === 'preparation.reset') return { observation: { kind: 'reset', reset: true } };
+      if (req.method === 'preparation.step') {
+        const step = req.payload?.step;
+        if (step?.kind === 'dependency-loads' && Array.isArray(step.dependencyIds)) {
+          return {
+            observation: {
+              kind: 'loaded',
+              loaded: step.dependencyIds.map(id => ({ dependencyId: id, globals: loadedGlobals.get(id) ?? [] })),
+            },
+          };
+        }
+        return { error: { code: 'invalid-input' } };
+      }
+      if (req.method !== 'preparation.load') return { error: { code: 'invalid-input' } };
+      const reqDeps = Array.isArray(req.payload?.dependencies) ? req.payload.dependencies : [];
+      const declared = Array.isArray(manifest?.dependencies) ? manifest.dependencies : [];
+      const scripts = [];
+      for (const item of reqDeps) {
+        const decl = declared.find(entry => entry.dependencyId === item?.dependencyId);
+        if (!decl || typeof item.scriptBase64 !== 'string') return { error: { code: 'invalid-input' } };
+        const bytes = Uint8Array.from(atob(item.scriptBase64), ch => ch.charCodeAt(0));
+        if (bytes.length !== decl.byteLength) return { error: { code: 'resource-unavailable' } };
+        const rawDigest = await crypto.subtle.digest('SHA-256', bytes);
+        const hexDigest = [...new Uint8Array(rawDigest)].map(b => b.toString(16).padStart(2, '0')).join('');
+        if (hexDigest !== decl.sha256) return { error: { code: 'resource-unavailable' } };
+        scripts.push({ dependencyId: decl.dependencyId, code: new TextDecoder('utf-8', { fatal: true }).decode(bytes) });
+      }
+      await surfaceReady;
+      const requestId = crypto.randomUUID();
+      const loadedReply = await new Promise(resolve => {
+        const timer = setTimeout(() => { prepWaiters.delete(requestId); resolve({ error: 'outcome-unknown' }); }, 10000);
+        prepWaiters.set(requestId, reply => { clearTimeout(timer); resolve(reply); });
+        surface.contentWindow?.postMessage({ type: 'course-preparation-load', requestId, dependencies: scripts }, '*');
+      });
+      if (loadedReply?.error || !Array.isArray(loadedReply?.loaded)) {
+        return { error: { code: loadedReply?.error === 'outcome-unknown' ? 'outcome-unknown' : 'invalid-input' } };
+      }
+      for (const entry of loadedReply.loaded) loadedGlobals.set(entry.dependencyId, entry.globals ?? []);
+      return { observation: { kind: 'loaded', loaded: loadedReply.loaded } };
     },
   });
 }
@@ -188,6 +244,28 @@ function installWorkClient() {
       let located = false;
       try { located = Boolean(await locateHandler?.(event.data.payload)); } catch { located = false; }
       parent.postMessage({ type: 'course-reference-locate-reply', requestId: event.data.requestId, located }, '*');
+    } else if (event.data?.type === 'course-preparation-load') {
+      try {
+        const deps = Array.isArray(event.data.dependencies) ? event.data.dependencies : [];
+        const loaded = [];
+        for (const dep of deps) {
+          const before = new Set(Object.getOwnPropertyNames(window));
+          const scriptEl = document.createElement('script');
+          scriptEl.textContent = dep.code;
+          scriptEl.setAttribute('data-dependency', dep.dependencyId);
+          document.head.append(scriptEl);
+          const globals = Object.getOwnPropertyNames(window).filter(name => !before.has(name)).slice(0, 8);
+          loaded.push({ dependencyId: dep.dependencyId, globals });
+        }
+        window.dispatchEvent(new CustomEvent('coursedependenciesready', { detail: { loaded } }));
+        parent.postMessage({ type: 'course-preparation-loaded', requestId: event.data.requestId, loaded }, '*');
+      } catch (err) {
+        parent.postMessage({
+          type: 'course-preparation-loaded',
+          requestId: event.data.requestId,
+          error: err instanceof Error ? err.message : 'invalid-input',
+        }, '*');
+      }
     }
   });
 }

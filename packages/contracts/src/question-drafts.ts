@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ComponentSemanticReference } from './components.js';
 import { aluReferenceAdapters, aluReferenceCopy, normalizeAluReferenceTarget } from './alu-references.js';
 import { teachingSkillReferencesSchema } from './agent-skills.js';
 import { personalMaterialReferenceSourceSchema } from './personal-materials.js';
@@ -131,7 +132,29 @@ const arraySemanticAdapters = {
   'annotation-objects': { version: 1, origin: 'state', target: annotationTarget },
   'aggregation-groups': { version: 1, origin: 'execution-result', target: aggregationTarget },
 } as const;
-export const semanticAdapters = { ...arraySemanticAdapters, ...aluReferenceAdapters, ...teachingArtifactReferenceAdapters } as const;
+const stateObjectsTarget = z.object({
+  objectIds: z.array(z.string().trim().min(1).max(160)).min(1).max(64),
+  listPath: z.string().trim().min(1).max(160).optional(),
+}).strict();
+const textExcerptTarget = z.object({
+  text: z.string().min(1).max(2000),
+  sourceTitle: z.string().trim().min(1).max(200).optional(),
+}).strict();
+const observationRecordsTarget = z.object({
+  operationId: z.string().trim().min(1).max(64),
+  recordIds: z.array(z.string().trim().min(1).max(160)).min(1).max(64),
+}).strict();
+export const declarativeSemanticAdapters = {
+  'component-state-objects': { version: 1, origin: 'state', target: stateObjectsTarget },
+  'component-text-excerpt': { version: 1, origin: 'state', target: textExcerptTarget },
+  'component-observation-records': { version: 1, origin: 'execution-result', target: observationRecordsTarget },
+} as const;
+export const semanticAdapters = {
+  ...arraySemanticAdapters,
+  ...aluReferenceAdapters,
+  ...teachingArtifactReferenceAdapters,
+  ...declarativeSemanticAdapters,
+} as const;
 export function normalizeSemanticRange(range: z.infer<typeof semanticRangeSchema>): { typeId: string; version: number; target: Record<string, unknown> } {
   const adapter = semanticAdapters[range.typeId as keyof typeof semanticAdapters];
   if (!adapter || range.version !== adapter.version) throw new Error('unsupported-version');
@@ -139,14 +162,138 @@ export function normalizeSemanticRange(range: z.infer<typeof semanticRangeSchema
     return { typeId: range.typeId, version: range.version, target: normalizeTeachingArtifactReferenceTarget(range.typeId, range.target) };
   if (Object.hasOwn(aluReferenceAdapters, range.typeId))
     return { typeId: range.typeId, version: range.version, target: normalizeAluReferenceTarget(range.typeId, range.target) };
+  if (Object.hasOwn(declarativeSemanticAdapters, range.typeId)) {
+    if (range.typeId === 'component-state-objects') {
+      const target = stateObjectsTarget.parse(range.target);
+      return {
+        typeId: range.typeId,
+        version: range.version,
+        target: {
+          objectIds: [...new Set(target.objectIds)].sort(),
+          ...(target.listPath ? { listPath: target.listPath } : {}),
+        },
+      };
+    }
+    if (range.typeId === 'component-text-excerpt') {
+      const target = textExcerptTarget.parse(range.target);
+      const trimmed = target.text.trim();
+      if (!trimmed) throw new Error('invalid-input');
+      return {
+        typeId: range.typeId,
+        version: range.version,
+        target: {
+          text: trimmed,
+          ...(target.sourceTitle ? { sourceTitle: target.sourceTitle } : {}),
+        },
+      };
+    }
+    const target = observationRecordsTarget.parse(range.target);
+    return {
+      typeId: range.typeId,
+      version: range.version,
+      target: {
+        operationId: target.operationId,
+        recordIds: [...new Set(target.recordIds)].sort(),
+      },
+    };
+  }
   const target = arraySemanticAdapters[range.typeId as keyof typeof arraySemanticAdapters].target.parse(range.target);
   return { typeId: range.typeId, version: range.version, target: Object.fromEntries(Object.entries(target)
     .sort(([a], [b]) => a.localeCompare(b)).map(([key, values]) => [key, [...new Set(values)].sort()])) };
 }
-export function semanticReferenceCopy(range: z.infer<typeof semanticRangeSchema>, content: unknown): string {
+function resolveDataPath(value: unknown, dotPath: string): unknown {
+  const parts = dotPath.split('.').filter(Boolean);
+  let current: unknown = value;
+  for (const part of parts) {
+    if (part === '__proto__' || part === 'constructor' || part === 'prototype') return undefined;
+    if (!current || typeof current !== 'object' || Array.isArray(current)) return undefined;
+    const record = current as Record<string, unknown>;
+    if (!Object.hasOwn(record, part)) return undefined;
+    current = record[part];
+  }
+  return current;
+}
+function scalarText(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return JSON.stringify(value);
+}
+export function declarativeComponentReferenceCopy(
+  range: z.infer<typeof semanticRangeSchema>,
+  content: unknown,
+  declarations: readonly ComponentSemanticReference[],
+  options?: { openTexts?: readonly string[] },
+): string {
+  const { target } = normalizeSemanticRange(range);
+  if (range.typeId === 'component-state-objects') {
+    const listPath = typeof target.listPath === 'string' ? target.listPath : undefined;
+    const decl = declarations.find((item): item is Extract<ComponentSemanticReference, { kind: 'state-objects' }> =>
+      item.kind === 'state-objects' && (!listPath || item.listPath === listPath));
+    if (!decl) throw new Error('invalid-input');
+    const rawList = resolveDataPath(content, decl.listPath);
+    if (!Array.isArray(rawList)) throw new Error('invalid-input');
+    const selected = (target.objectIds as string[]).map(id => {
+      const item = rawList.find(entry => entry && typeof entry === 'object' && !Array.isArray(entry)
+        && Object.hasOwn(entry, decl.idField) && String((entry as Record<string, unknown>)[decl.idField]) === id) as Record<string, unknown> | undefined;
+      if (!item) throw new Error('invalid-input');
+      const title = Object.hasOwn(item, decl.titleField) ? scalarText(item[decl.titleField]).trim() : '';
+      const heading = title || id;
+      const details = decl.summaryFields.map(field => {
+        const text = Object.hasOwn(item, field) ? scalarText(item[field]).trim() : '';
+        return text ? `${field}：${text}` : '';
+      }).filter(Boolean);
+      return [heading, ...details].join('\n');
+    });
+    return selected.join('\n\n');
+  }
+  if (range.typeId === 'component-text-excerpt') {
+    const decl = declarations.find((item): item is Extract<ComponentSemanticReference, { kind: 'text-excerpt' }> =>
+      item.kind === 'text-excerpt');
+    if (!decl) throw new Error('invalid-input');
+    const text = target.text as string;
+    if (text.length > decl.maxChars) throw new Error('invalid-input');
+    const collapse = (raw: string) => raw.replace(/\s+/g, ' ').trim();
+    const expected = collapse(text);
+    const verifiedOpen = (options?.openTexts ?? []).some(candidate => collapse(candidate).includes(expected));
+    if (!expected || !verifiedOpen) throw new Error('invalid-input');
+    const sourceTitle = typeof target.sourceTitle === 'string' ? target.sourceTitle : undefined;
+    return sourceTitle ? `${sourceTitle}\n${text}` : text;
+  }
+  if (range.typeId === 'component-observation-records') {
+    const operationId = target.operationId as string;
+    const decl = declarations.find((item): item is Extract<ComponentSemanticReference, { kind: 'observation-records' }> =>
+      item.kind === 'observation-records' && item.operationId === operationId);
+    if (!decl) throw new Error('invalid-input');
+    const rawList = resolveDataPath(content, decl.recordPath);
+    if (!Array.isArray(rawList)) throw new Error('invalid-input');
+    const selected = (target.recordIds as string[]).map(id => {
+      const rec = rawList.find(entry => entry && typeof entry === 'object' && !Array.isArray(entry)
+        && Object.hasOwn(entry, decl.idField) && String((entry as Record<string, unknown>)[decl.idField]) === id) as Record<string, unknown> | undefined;
+      if (!rec) throw new Error('invalid-input');
+      const lines = decl.summaryFields.map(field => {
+        const text = Object.hasOwn(rec, field) ? scalarText(rec[field]).trim() : '';
+        return text ? `${field}：${text}` : '';
+      }).filter(Boolean);
+      return lines.length ? `[${operationId}] ${id}\n${lines.join('\n')}` : `[${operationId}] ${id}`;
+    });
+    return selected.join('\n\n');
+  }
+  throw new Error('unsupported-version');
+}
+export function semanticReferenceCopy(
+  range: z.infer<typeof semanticRangeSchema>,
+  content: unknown,
+  context?: { declarations?: readonly ComponentSemanticReference[]; openTexts?: readonly string[] },
+): string {
   const { target } = normalizeSemanticRange(range);
   if (Object.hasOwn(teachingArtifactReferenceAdapters, range.typeId)) return teachingArtifactReferenceCopy(range.typeId, target, content);
   if (Object.hasOwn(aluReferenceAdapters, range.typeId)) return aluReferenceCopy(range.typeId, target, content);
+  if (Object.hasOwn(declarativeSemanticAdapters, range.typeId)) {
+    if (!context?.declarations?.length) throw new Error('invalid-input');
+    return declarativeComponentReferenceCopy(range, content, context.declarations, {
+      ...(context.openTexts ? { openTexts: context.openTexts } : {}),
+    });
+  }
   if (range.typeId === 'annotation-objects') {
     const parsed = z.object({ annotations: z.array(z.object({ id: z.uuid(), quote: z.string().max(4000), note: z.string().max(4000) }).strict()).max(100) }).strict().parse(content);
     const selected = (target.objectIds as string[]).map(id => {

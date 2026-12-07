@@ -1,9 +1,14 @@
 import { z } from 'zod';
 import {
+  componentDependencySchema,
   componentImportSchema,
+  componentSelfTestStepSchema,
+  componentUnifiedCapabilities,
   componentValidationReportSchema,
   stateShapeSchema,
 } from './components.js';
+import { teachingHelpPolicySchema } from './course-help.js';
+import { teachingArtifactPayloadSchema } from './teaching-artifacts.js';
 import {
   componentCoverageSchema,
   componentLayoutSchema,
@@ -50,6 +55,11 @@ export const teacherComponentDraftMetadataSchema = z.object({
   returnPaths: componentReturnPaths.optional(),
   browserReview: courseBrowserReviewSchema.optional(),
   sourceToolCallId: z.uuid().optional(),
+  extractedFromArtifact: z.object({
+    artifactId: z.uuid().optional(),
+    revisionId: z.uuid().optional(),
+    strippedCapabilities: z.array(z.string().max(80)).max(32),
+  }).strict().optional(),
 }).strict();
 export type TeacherComponentDraftMetadata = z.infer<typeof teacherComponentDraftMetadataSchema>;
 
@@ -117,6 +127,136 @@ export const teacherComponentDetailSchema = z.object({
   latestBundle: componentImportSchema.nullable(),
 }).strict();
 export type TeacherComponentDetail = z.infer<typeof teacherComponentDetailSchema>;
+
+export const approvedComponentDependencySchema = z.object({
+  dependencyId: componentDependencySchema.shape.dependencyId,
+  package: componentDependencySchema.shape.package,
+  version: componentDependencySchema.shape.version,
+  role: componentDependencySchema.shape.role,
+  mediaType: componentDependencySchema.shape.mediaType,
+  capability: z.enum(componentUnifiedCapabilities),
+  globalName: z.string().min(1).max(80),
+  description: z.string().min(1).max(300),
+  license: z.string().min(1).max(80),
+  resourceId: z.uuid(),
+  sha256: digest,
+  byteLength: z.number().int().positive(),
+  contentBase64: z.string().min(1),
+  selfTestSteps: z.array(componentSelfTestStepSchema).min(1).max(16),
+}).strict();
+export type ApprovedComponentDependency = z.infer<typeof approvedComponentDependencySchema>;
+
+export const extractableArtifactSummarySchema = z.object({
+  artifactId: z.uuid(),
+  activityId: z.uuid(),
+  revisionId: z.uuid(),
+  version: z.number().int().positive(),
+  title: z.string().min(1).max(100),
+  display: z.enum(['card', 'page']),
+  createdAt: z.string(),
+  payload: teachingArtifactPayloadSchema,
+}).strict();
+export type ExtractableArtifactSummary = z.infer<typeof extractableArtifactSummarySchema>;
+
+export const componentTaskUsageSchema = z.object({
+  courseId: z.uuid(),
+  draftId: z.uuid(),
+  revision: z.number().int().positive(),
+  taskId: z.uuid().optional(),
+  taskTitle: z.string(),
+  toolKey: z.string(),
+  toolTitle: z.string(),
+  pinnedVersion: z.number().int().positive(),
+  pinnedSha256: digest,
+  latestVersion: z.number().int().positive(),
+  compatibility: z.enum(['up-to-date', 'compatible', 'state-version-changed']),
+  needsUpdate: z.boolean(),
+}).strict();
+export type ComponentTaskUsage = z.infer<typeof componentTaskUsageSchema>;
+
+export const componentTaskSyncResultSchema = z.object({
+  componentId: z.uuid(),
+  targetVersion: z.number().int().positive(),
+  syncedDraftIds: z.array(z.uuid()),
+  skippedDraftIds: z.array(z.uuid()),
+}).strict();
+export type ComponentTaskSyncResult = z.infer<typeof componentTaskSyncResultSchema>;
+
+export const componentAgentDryRunInputSchema = z.object({
+  bundle: componentImportSchema,
+  sampleState: z.unknown(),
+  sampleObservations: z.array(z.object({
+    operationId: z.string().min(1).max(64),
+    initiator: z.enum(['student', 'agent']).default('student'),
+    status: z.enum(['confirmed', 'running', 'failed']).default('confirmed'),
+    output: z.record(z.string(), z.unknown()),
+    diagnostics: z.array(z.string().max(400)).max(20).optional(),
+  }).strict()).max(8).optional(),
+  helpPolicy: teachingHelpPolicySchema,
+  predictionSubmitted: z.boolean().optional(),
+  invocation: z.object({
+    operationId: z.string().min(1).max(64),
+    parameters: z.record(z.string(), z.unknown()),
+  }).strict().optional(),
+}).strict();
+export type ComponentAgentDryRunInput = z.infer<typeof componentAgentDryRunInputSchema>;
+
+export const componentAgentDryRunTraceSchema = z.object({
+  effectivePolicy: z.object({
+    questionsAllowed: z.boolean(),
+    workspaceOpsAllowed: z.boolean(),
+    answerLevel: z.string(),
+    predictionGateActive: z.boolean(),
+    predictionSubmitted: z.boolean(),
+    predictionHidden: z.boolean(),
+  }).strict(),
+  projectedStateViews: z.array(z.object({
+    viewId: z.string(),
+    description: z.string(),
+    redacted: z.boolean(),
+    reason: z.string().optional(),
+    fields: z.array(z.object({
+      path: z.string(),
+      meaning: z.string(),
+      values: z.array(z.string()),
+    }).strict()),
+  }).strict()),
+  projectedObservations: z.array(z.object({
+    viewId: z.string(),
+    operationId: z.string(),
+    initiator: z.enum(['student', 'agent']),
+    statusOnly: z.boolean(),
+    status: z.string(),
+    output: z.record(z.string(), z.unknown()).nullable(),
+    diagnostics: z.array(z.string()),
+  }).strict()),
+  exposedTools: z.array(z.object({
+    operationId: z.string(),
+    effectClass: z.string(),
+    toolDescription: z.string(),
+    requiresWorkspaceOpsAllowed: z.boolean(),
+    respectsPredictionGate: z.boolean(),
+    prohibitsWorkMutation: z.literal(true),
+    inputSchema: z.record(z.string(), z.unknown()),
+  }).strict()),
+  hiddenTools: z.array(z.object({
+    operationId: z.string(),
+    reason: z.string(),
+  }).strict()),
+  guidance: z.object({
+    role: z.literal('source-data'),
+    summary: z.string(),
+    nonClaims: z.array(z.string()),
+  }).strict().nullable(),
+  simulatedInvocation: z.object({
+    allowed: z.boolean(),
+    initiator: z.literal('agent'),
+    operationId: z.string(),
+    reason: z.string().optional(),
+    normalizedParameters: z.record(z.string(), z.unknown()).optional(),
+  }).strict().optional(),
+}).strict();
+export type ComponentAgentDryRunTrace = z.infer<typeof componentAgentDryRunTraceSchema>;
 
 export const teacherComponentLibraryListSchema = z.object({
   items: z.array(teacherComponentItemSchema),
@@ -203,6 +343,42 @@ export const teacherComponentLibraryCommandSchema = z.discriminatedUnion('action
     action: z.literal('exportVersion'),
     componentId: z.uuid(),
     version: z.number().int().positive().optional(),
+  }),
+  z.strictObject({
+    action: z.literal('listApprovedDependencies'),
+  }),
+  z.strictObject({
+    action: z.literal('listExtractableArtifacts'),
+  }),
+  z.strictObject({
+    action: z.literal('extractFromArtifact'),
+    requestId: z.uuid(),
+    artifactId: z.uuid().optional(),
+    revisionId: z.uuid().optional(),
+    payload: teachingArtifactPayloadSchema.optional(),
+    title: z.string().trim().min(1).max(100).optional(),
+    summary: z.string().max(500).optional(),
+    tags: z.array(tagSchema).max(8).optional(),
+  }),
+  z.strictObject({
+    action: z.literal('listTaskUsages'),
+    componentId: z.uuid(),
+  }),
+  z.strictObject({
+    action: z.literal('syncTaskDrafts'),
+    requestId: z.uuid(),
+    componentId: z.uuid(),
+    targetVersion: z.number().int().positive(),
+    draftIds: z.array(z.uuid()).min(1).max(100),
+  }),
+  z.strictObject({
+    action: z.literal('simulateAgent'),
+    bundle: componentImportSchema,
+    sampleState: z.unknown(),
+    sampleObservations: componentAgentDryRunInputSchema.shape.sampleObservations,
+    helpPolicy: teachingHelpPolicySchema,
+    predictionSubmitted: z.boolean().optional(),
+    invocation: componentAgentDryRunInputSchema.shape.invocation,
   }),
 ]);
 export type TeacherComponentLibraryCommand = z.infer<typeof teacherComponentLibraryCommandSchema>;
