@@ -2,7 +2,7 @@ import { Fragment, lazy, memo, Suspense, useCallback, useContext, useEffect, use
 import { flushSync } from 'react-dom'
 import type { AgentConversation } from '@xunjie/contracts/agent-service'
 import { parseCitationText } from '@xunjie/contracts/agent-citations'
-import { AgentMessage, UserMessage, MessageRailHistoryContext, MessageTaskCard, WaitTail } from '@xunjie/ui/chat'
+import { AgentMessage, UserMessage, MessageRailHistoryContext, MessageTaskCard, StopLine, WaitTail } from '@xunjie/ui/chat'
 import { Button } from '@xunjie/ui/foundation'
 import { Icon } from '@xunjie/ui/icons'
 import { workspaceCard } from './agent-sessions'
@@ -295,6 +295,8 @@ const SessionMessages = memo(function SessionMessages({ conversation, client, se
           {(!input || index.latestInputs.get(message.turnId) === input.inputId || !index.latestInputs.has(message.turnId))
             && <SessionTrace index={index} runId={message.turnId} inputId={input?.inputId} renderTool={renderTool} />}
           {failure && noAssistantYet && <SessionFailure failure={failure} />}
+          {/* 一个字都没出就被叫停：这一轮没有助手消息可挂停止行，补一条同样的收尾，否则只剩半截轨迹。 */}
+          {noAssistantYet && index.turns.get(message.turnId)?.state === 'stopped' && <StopLine empty />}
         </> : <>
           {!index.userTurns.has(message.turnId) && index.firstAssistants.get(message.turnId) === message.messageId
             && <SessionTrace index={index} runId={message.turnId} renderTool={renderTool} />}
@@ -321,6 +323,7 @@ const SessionMessages = memo(function SessionMessages({ conversation, client, se
         return <Fragment key={run.turnId}>
           <SessionTrace index={index} runId={run.turnId} renderTool={renderTool} />
           {failed && <SessionFailure failure={failed} />}
+          {!failed && run.state === 'stopped' && <StopLine empty />}
         </Fragment>
       })}
     {[...index.workspaces.keys()].filter(turnId => !index.lastAssistants.has(turnId)).map(turnId => <div key={turnId}>{cards(turnId)}</div>)}
