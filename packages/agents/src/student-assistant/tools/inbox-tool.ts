@@ -4,7 +4,7 @@ import { operationId } from '@xunjie/storage/identity';
 import { AgentError, type AgentTool, type Facts, type ToolCall, type ToolContext } from '@xunjie/agent-runtime';
 import type { AgentToolResult } from '@xunjie/contracts/agent-runtime';
 import { chinaDateString, chinaTimeString } from '@xunjie/contracts/scheduled-tasks';
-import { INBOX_MESSAGE_MAX, INBOX_NOTICE_LABELS, INBOX_NOTICE_SEARCH_ALIASES, inboxNoticeKindForQuery,
+import { INBOX_MESSAGE_MAX, INBOX_NOTICE_LABELS, searchCourseInbox,
   type CourseInbox, type InboxContact, type InboxMessage, type InboxNotice, type InboxSendResult, type InboxThread,
   type InboxThreadView } from '@xunjie/contracts/course-inbox';
 import { completed, errored, json } from '../../capabilities/tool-support.js';
@@ -287,20 +287,11 @@ async function list(port: StudentInboxPort, input: InboxInput): Promise<AgentToo
 }
 
 function projectList(inbox: CourseInbox, input: InboxInput) {
-  const kind = input.query ? inboxNoticeKindForQuery(input.query) : null;
-  const needle = input.query?.trim().toLowerCase() ?? '';
+  const needle = input.query?.trim() ?? '';
   const view = input.view ?? 'all';
-  let notices = view === 'threads' ? [] : [...inbox.notices];
-  let threads = view === 'notices' || kind ? [] : [...inbox.threads];
-  if (kind) notices = inbox.notices.filter(notice => notice.kind === kind);
-  if (view === 'threads') notices = [];
-  if (view === 'notices') threads = [];
-  if (!kind && needle) {
-    const hit = (parts: string[]) => parts.some(part => part.toLowerCase().includes(needle));
-    notices = notices.filter(notice => hit([notice.title, notice.courseName, notice.studentName ?? '',
-      INBOX_NOTICE_LABELS[notice.kind], ...INBOX_NOTICE_SEARCH_ALIASES[notice.kind]]));
-    threads = threads.filter(thread => hit([thread.personName, thread.courseName, thread.preview]));
-  }
+  const matches = searchCourseInbox(inbox, needle);
+  const notices = view === 'threads' ? [] : matches.notices;
+  const threads = view === 'notices' ? [] : matches.threads;
   if (!inbox.notices.length && !inbox.threads.length && !needle) return { text: inboxCopy.empty, notices: [] as InboxNotice[], threads: [] as InboxThread[] };
   if (!notices.length && !threads.length) {
     const text = needle ? `没有匹配「${input.query!.trim()}」的条目。` : view === 'threads' ? '没有会话。' : '没有通知。';

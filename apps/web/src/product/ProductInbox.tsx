@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type K
 import { Button, FilterRail, SelectField } from '@xunjie/ui/foundation'
 import { Icon, type IconName } from '@xunjie/ui/icons'
 import { EmptyArt } from '@xunjie/ui/empty'
-import { inboxNoticeKindForQuery, INBOX_NOTICE_LABELS, INBOX_NOTICE_SEARCH_ALIASES,
+import { INBOX_NOTICE_LABELS, searchCourseInbox,
   type CourseInbox, type InboxContact, type InboxMessage, type InboxNotice, type InboxThread, type InboxThreadView } from '@xunjie/contracts/course-inbox'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
 import { personMark, personTone, type InboxTone } from './inbox-people'
@@ -214,25 +214,9 @@ export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts,
   const threadScroll = useRef<HTMLOListElement>(null)
   const detailRef = useRef<HTMLElement>(null)
 
-  const kindQuery = inboxNoticeKindForQuery(query)
-  const notices = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    return [...inbox.notices]
-      .sort((a, b) => b.at.localeCompare(a.at))
-      .filter(notice => {
-        if (!needle) return true
-        if (kindQuery) return notice.kind === kindQuery
-        return [notice.title, notice.courseName, notice.studentName ?? '', NOTICE_VISUAL[notice.kind].label, ...INBOX_NOTICE_SEARCH_ALIASES[notice.kind]]
-          .some(value => value.toLowerCase().includes(needle))
-      })
-  }, [inbox.notices, query, kindQuery])
-  const threads = useMemo(() => {
-    if (kindQuery) return []
-    const needle = query.trim().toLowerCase()
-    return [...inbox.threads]
-      .sort((a, b) => b.lastAt.localeCompare(a.lastAt))
-      .filter(thread => !needle || [thread.personName, thread.courseName, thread.preview].some(value => value.toLowerCase().includes(needle)))
-  }, [inbox.threads, query, kindQuery])
+  const results = useMemo(() => searchCourseInbox(inbox, query), [inbox, query])
+  const notices = useMemo(() => [...results.notices].sort((a, b) => b.at.localeCompare(a.at)), [results.notices])
+  const threads = useMemo(() => [...results.threads].sort((a, b) => b.lastAt.localeCompare(a.lastAt)), [results.threads])
   const unreadNotices = inbox.notices.filter(notice => !notice.read).length
   const unread = unreadNotices + inbox.threads.reduce((sum, thread) => sum + thread.unread, 0)
   const selectedThread = selection?.kind === 'thread'
@@ -384,7 +368,7 @@ export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts,
   const emptyFilterTitle = searched ? `没有匹配「${searched}」的结果`
     : filter === 'notices' ? '还没有通知' : '还没有消息'
   const emptyFilterNote = searched
-    ? (kindQuery
+    ? (results.kind
       ? (filter === 'threads' ? '类型筛选只作用于通知，切到「通知」查看。' : '当前收件箱没有这类通知，换个类型或清除搜索看全部。')
       : (filter === 'all' ? '试试更短的关键词，或清除搜索看全部。' : '换个关键词试试，也可以查看全部内容。'))
     : filter === 'notices'

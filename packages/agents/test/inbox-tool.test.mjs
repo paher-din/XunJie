@@ -23,7 +23,7 @@ const leaked = /Storage operation failed|Runtime connection|identity-conflict|co
 function tokens() {
   const id = () => randomUUID();
   return { course: id(), course2: id(), teacher: id(), teacher2: id(), task: id(), release: id(),
-    new: id(), feedback: id(), readNotice: id(), submitted: id(), thread: id(), threadRead: id(),
+    new: id(), feedback: id(), readNotice: id(), thread: id(), threadRead: id(),
     messageOld: id(), messageNew: id(), missing: id() };
 }
 
@@ -44,10 +44,12 @@ function preset(name, token) {
   const feedback = notice(token, { noticeId: token.feedback, kind: 'feedback', title: '反馈题', read: false,
     feedback: { text: '请补充边界。', state: 'feedback', revisionRequested: true, revision: 1, reviewedAt: at } });
   const read = notice(token, { noticeId: token.readNotice, kind: 'updated', title: '已读题', read: true });
-  const submitted = notice(token, { noticeId: token.submitted, kind: 'submitted', title: '提交题', read: true });
   const open = conversation(token);
   const quiet = conversation(token, { threadId: token.threadRead, courseId: token.course2, courseName: '课程丙',
     personId: token.teacher2, personName: '教师丙', unread: 0, preview: '已读预览' });
+  if (name === 'homework') return { role: 'student', contacts: [], messages: {},
+    notices: [published, read, feedback, notice(token, { noticeId: randomUUID(), kind: 'feedback', title: '作业批注', read: true })],
+    threads: [conversation(token, { preview: '请带上作业' }), quiet] };
   if (name === 'long-name') return { role: 'student', notices: [], contacts: [], messages: {},
     threads: [conversation(token, { courseName: '课程甲乙丙丁戊己庚辛壬癸', personName: '教师甲乙丙丁戊' })] };
   if (name === 'empty') return { role: 'student', notices: [], threads: [], contacts: [], messages: {} };
@@ -72,7 +74,7 @@ function preset(name, token) {
       preview: `预览${index}`, lastAt: new Date(Date.parse(at) - index * 60_000).toISOString() }));
     return { role: 'student', notices, threads, contacts: [], messages: {} };
   }
-  return { role: 'student', notices: [published, feedback, read, submitted], threads: [open, quiet],
+  return { role: 'student', notices: [published, feedback, read], threads: [open, quiet],
     contacts: [], messages: {
       [token.thread]: [
         { messageId: token.messageOld, authorRole: 'teacher', body: '更早的一句', createdAt: earlier },
