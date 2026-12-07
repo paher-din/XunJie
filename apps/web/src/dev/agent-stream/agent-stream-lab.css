@@ -1,0 +1,14 @@
+/* 开发模拟信息流的控制栏；对话区本身沿用正式样式，不在这里另起一套。 */
+.agent-stream-lab { display: grid; grid-template-columns: 300px minmax(0, 1fr); height: 100vh; background: var(--paper); }
+.agent-stream-lab-side { display: flex; flex-direction: column; gap: 14px; padding: 20px 16px; overflow-y: auto; border-right: 1px solid var(--line); background: var(--raised); }
+.agent-stream-lab-side h1 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
+.agent-stream-lab-side p { margin: 0; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.agent-stream-lab-hint { color: var(--faint) !important; }
+.agent-stream-lab-side fieldset { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; border: 0; }
+.agent-stream-lab-side legend { padding: 0 0 6px; font-size: 12px; color: var(--muted); }
+.agent-stream-lab-side button { padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink-soft); font: 12px/1.5 var(--font-sans); text-align: left; cursor: pointer; }
+.agent-stream-lab-side button[data-on] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-deep); }
+.agent-stream-lab-main { min-width: 0; height: 100vh; }
+/* 提问卡在正式产品里由 ProductAgent 浮在输入坞上方；这里给同一位置。 */
+.agent-stream-lab-question { position: absolute; left: 0; right: 0; bottom: 132px; z-index: 5; display: flex; justify-content: center; padding: 0 24px; pointer-events: none; }
+.agent-stream-lab-question > * { pointer-events: auto; width: min(780px, 100%); }

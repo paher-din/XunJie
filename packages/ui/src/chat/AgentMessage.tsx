@@ -147,22 +147,30 @@ export function AgentMessage({
       {phase === 'failed' && message.failure && (
         <FailureCard message={message} onRetry={onRetry} onSwitchModel={onSwitchModel} failureCopy={failureCopy} />
       )}
-      {phase === 'settled' && !revealing && (
-        <ActionBar text={message.text} at={message.at} onRetry={onRetry} />
+      {/* 落定与被叫停都给操作条：半截回答同样是用户要复制、要核对时间的内容。 */}
+      {(phase === 'settled' || phase === 'stopped') && !revealing && (
+        <ActionBar text={message.text} at={message.at} onRetry={phase === 'settled' ? onRetry : undefined} />
       )}
     </div>
   )
 }
 
-/** 等待首个模型输出时的呼吸点。 */
-export type WaitTailProps = Record<string, never>
+/**
+ * 等待首个模型输出时的呼吸点。
+ * 这一段对应网络与排队延迟（线上常见 0.3–3s），必须一眼可读：圆点用正文灰而不是发丝线灰，
+ * 并带一句状态词，和后面接上的「思考」行同字号同槽位，相位切换时不跳。
+ */
+export interface WaitTailProps { label?: string }
 
-export function WaitTail() {
+export function WaitTail({ label = '正在思考' }: WaitTailProps) {
   return (
-    <span className="turn-dots" aria-hidden="true">
-      <i />
-      <i />
-      <i />
+    <span className="turn-wait">
+      <span className="turn-dots" aria-hidden="true">
+        <i />
+        <i />
+        <i />
+      </span>
+      <span className="turn-wait-label">{label}</span>
     </span>
   )
 }
@@ -251,7 +259,8 @@ export function StopLine({
 }: StopLineProps) {
   return (
     <div className="turn-stopline">
-      <Icon name="stop" size={12} />
+      {/* 12px 的描边方块在这个尺寸下像一个未勾选的复选框，换成实心终止符 */}
+      <span className="turn-stop-mark" aria-hidden="true" />
       <span>{empty ? STOP_EMPTY : STOP_WITH_CONTENT}</span>
       {empty
         ? onRetry && <button onClick={onRetry}><IconText name="restart" size={14}>重新生成</IconText></button>

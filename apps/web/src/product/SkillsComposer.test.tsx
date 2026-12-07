@@ -218,9 +218,11 @@ it('shows the exact tool name and model arguments in the expanded execution trac
     result: { message: '已建好「提醒睡觉」', nextRunAt: '2026-12-06T16:17:00.000Z' }, source: null } as unknown as TeachingToolRecord
   await act(async () => { root.render(createElement(TeachingToolRecords, { records: [record] })); await settle() })
   expect(host.textContent).toContain('设置定时任务')
-  expect(host.textContent).toContain('schedule')
+  // 原始工具名不进折叠行：学生看中文名，需要排查的人展开「工具调用」再看。
+  expect(host.textContent).not.toContain('schedule')
   await act(async () => { host.querySelector<HTMLButtonElement>('.teaching-tool-record > .agent-trace-trigger')!.click(); await settle() })
   const detail = host.querySelector<HTMLElement>('.teaching-tool-call')!
+  expect(host.querySelector('.teaching-tool-call-name')!.textContent).toBe('schedule')
   expect(detail.textContent).toContain('"inMinutes": 1')
   expect(host.querySelector('.teaching-tool-record')!.textContent).toContain('已建好「提醒睡觉」')
 })

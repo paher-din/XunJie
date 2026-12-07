@@ -6565,7 +6565,6 @@ h3 {
 .turn-status {
   margin: 2px 0 14px;
 }
-/* 等待首个模型输出：呼吸点 */
 /* 等待/思考态的 IP 小图（2026-10-10 定稿 a2）：只在进行中出现，落定即消失。
    竖版形象（1000×1200）在水平状态行里微降 1px 补偿视觉重心 */
 .turn-ip {
@@ -6573,16 +6572,31 @@ h3 {
   flex: none;
   margin-top: 2px;
 }
+/* 等待首个模型输出：呼吸点 + 状态词。
+   圆点原来用发丝线灰（#c9cac8），在白底上几乎看不见；这一段是网络与排队延迟，
+   用户正盯着这里等，所以圆点提到正文灰并放大到 6px，状态词与后面的「思考」行同字号。 */
+.turn-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 22px;
+}
+.turn-wait-label {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
 .turn-dots {
   display: inline-flex;
-  gap: 4px;
+  align-items: center;
+  gap: 5px;
 }
 .turn-dots i {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--line-faint);
-  animation: turn-breathe 1.25s cubic-bezier(0.3, 1, 0.35, 1) infinite;
+  background: var(--muted);
+  animation: turn-breathe 1.25s var(--ease-s) infinite;
 }
 .turn-dots i:nth-child(2) {
   animation-delay: 0.16s;
@@ -6593,12 +6607,12 @@ h3 {
 @keyframes turn-breathe {
   0%,
   100% {
-    opacity: 0.32;
+    opacity: 0.28;
     transform: translateY(0);
   }
   50% {
     opacity: 1;
-    transform: translateY(-2px);
+    transform: translateY(-3px);
   }
 }
 /* 思考折叠行：进行中「正在思考」+ 秒数；落定后「已思考 N 秒」，可展开教学化摘要 */
@@ -6747,15 +6761,25 @@ h3 {
 }
 
 /* 已停止：保留已生成部分 */
+/* 被叫停的标记行：这条回答没写完，读者必须一眼看出来，不能和正常落定混在一起。
+   原来用 --faint + 12px，在正文末尾几乎读不到；提到 --muted + 13px，图标与文字同一基线。 */
 .turn-stopline {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   margin-top: 14px;
   padding-top: 12px;
   border-top: 1px dashed var(--line);
-  color: var(--faint);
-  font-size: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.turn-stop-mark {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--line-faint);
 }
 .turn-stopline .sq {
   width: 8px;

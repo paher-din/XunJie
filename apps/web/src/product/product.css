@@ -22,6 +22,15 @@
 .product-home .status.progress { background: var(--status-progress-bg); color: var(--status-progress-fg); }
 .product-home .status.pending { background: var(--status-pending-bg); color: var(--status-pending-fg); }
 .learning-error { padding: 12px 16px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--status-overdue-bg); color: var(--status-overdue-fg); font-size: 13px; }
+/* 对话流里的失败行：系统状态，不是 Agent 的正文。图标与标题同一基线，行宽跟正文列对齐。
+   三层：标题说事、正文说怎么办、错误码留给反馈。标题加重，引导字稍淡，扫一眼就能判断要不要自己动手。 */
+.session-failure { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0; line-height: 1.6; }
+.session-failure > .ui-icon { flex: none; width: 16px; height: 16px; margin-top: 3px; }
+.session-failure-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.session-failure-title { font-weight: 600; }
+.session-failure-desc { opacity: .86; }
+.session-failure-code { margin-top: 2px; font: 400 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: .02em; opacity: .58; }
 .product-workspace { height: 100dvh; min-height: 0; }
 /* 主卡有 1px 描边，100vh 的工作区会多出 2px 主卡滚动量；滚动内容时会带着顶栏一起走。
    工作区改为填满主卡内容高度，滚动只发生在各自的工具面板里。 */
