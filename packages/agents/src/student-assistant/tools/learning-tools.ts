@@ -509,8 +509,10 @@ export function createLearningTools(host: LearningToolsHost): AgentTool[] {
       rememberCreate(ctx.turnId, result.task.name, key); rememberMutation(ctx.turnId, 'create');
       const when = result.task.nextRunAt
         ? `${chinaDateString(new Date(result.task.nextRunAt))} ${chinaTimeString(new Date(result.task.nextRunAt))}` : '等触发';
-      const text = (result.duplicate ? `这条任务之前已经建过` : `已建好「${result.task.name}」`)
-        + `（taskId: ${result.task.taskId}），下次在 ${when}，${taskTarget(result.task)}。`
+      const text = (result.duplicate
+        ? `这条任务之前已经建过，没有新建。${taskClock(result.task)}；${taskTarget(result.task)}；${taskNext(result.task)}`
+        : `已建好「${result.task.name}」，下次在 ${when}，${taskTarget(result.task)}`)
+        + `（taskId: ${result.task.taskId}）。`
         + '这一步已完成；没有其他待办就直接回复用户，不要为了验证再调用 list/view/create。';
       const receipt = completed(text, json({ message: text, duplicate: result.duplicate, taskId: result.task.taskId,
         name: result.task.name, nextRunAt: result.task.nextRunAt, paused: result.task.paused }));

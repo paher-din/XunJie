@@ -116,3 +116,45 @@ test('a successful new reply does not hide a still-queued older reply', async ()
   assert.equal(pending.size, 1);
   assert.equal(binding.notice, '微信暂时发不出去，回复已排队。');
 });
+
+test('a reply queued for the current session still sends when an older session is also queued', async () => {
+  const binding = { bindingId: 'binding-1', identity, kind: 'wechat', state: 'connected', sessionId: 'session-new',
+    accountKey: 'account', accountName: '微信', credentials: { kind: 'wechat' }, notice: '微信暂时发不出去，回复已排队。' };
+  const pending = new Map([
+    ['outbox-old', { outboxId: 'outbox-old', bindingId: 'binding-1', sessionId: 'session-old', body: '旧会话的回复', runId: null }],
+    ['outbox-new', { outboxId: 'outbox-new', bindingId: 'binding-1', sessionId: 'session-new', body: '新会话的回复', runId: null }],
+  ]);
+  const sent = [];
+  const channels = {
+    list: async () => [binding],
+    readById: async () => binding,
+    update: async (_identity, _bindingId, change) => {
+      if (change.notice !== undefined) binding.notice = change.notice;
+      return binding;
+    },
+    pendingOutbox: async () => [...pending.values()],
+    markOutboxSent: async (_identity, outboxId) => { pending.delete(outboxId); },
+    failStaleOutbox: async (_identity, _bindingId, sessionId) => {
+      for (const [id, entry] of pending) if (entry.sessionId !== sessionId) pending.delete(id);
+      return 1;
+    },
+  };
+  const router = createChannelRouter({
+    channels,
+    sessions: { read: async () => ({ sessionId: 'session-new', title: '微信', deleted: false, archived: false }) },
+    agent: async () => { throw new Error('unused'); },
+    images: { upload: async () => { throw new Error('unused'); } },
+    identity: async () => identity,
+    authorize: async () => {},
+    log: () => {},
+    createAdapter: async () => ({
+      send: async text => { sent.push(text); },
+      stop: async () => {},
+    }),
+  });
+  await router.ensureStarted();
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.deepEqual(sent, ['新会话的回复']);
+  assert.equal(pending.has('outbox-old'), false);
+  assert.equal(pending.has('outbox-new'), false);
+});

@@ -439,11 +439,15 @@ export function createChannelRouter(options: {
       const pending: ChannelOutboxEntry[] = await options.channels.pendingOutbox(identity, bindingId);
       if (!pending.length) break;
       if (pending.some(entry => entry.sessionId !== binding.sessionId)) {
-        await options.channels.failOutbox(identity, bindingId, '原会话已更换，待补发回复作废。')
-          .catch(error => options.log('清理换会话待补发失败', error));
-        return;
+        await options.channels.failStaleOutbox(identity, bindingId, binding.sessionId,
+          '原会话已更换，待补发回复作废。').catch(error => options.log('清理换会话待补发失败', error));
       }
-      for (const entry of pending) {
+      const current = pending.filter(entry => entry.sessionId === binding.sessionId);
+      if (!current.length) {
+        if (pending.length < 20) break;
+        continue;
+      }
+      for (const entry of current) {
         try {
           await adapter.send(entry.body);
           await options.channels.markOutboxSent(identity, entry.outboxId);
@@ -453,7 +457,7 @@ export function createChannelRouter(options: {
           return;
         }
       }
-      if (pending.length < 20) break;
+      if (current.length < 20) break;
     }
     if (sentAny) {
       const remaining = await options.channels.pendingOutbox(identity, bindingId);

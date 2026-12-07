@@ -81,6 +81,41 @@ test('rebinding to another account fails queued replies and their runs', { timeo
   assert.match(failed.rows[0].note, /绑定账号已更换/);
 });
 
+test('replacing the channel session fails only the previous session queue', { timeout: 120000 }, async t => {
+  const { data } = await fixture(t);
+  const actor = identity();
+  const previousSession = randomUUID();
+  const currentSession = randomUUID();
+  const bindingId = randomUUID();
+  await data.assistantChannels.attach(actor, { bindingId, kind: 'wechat', accountKey: 'account',
+    accountName: '微信', sessionId: currentSession, credentials: { kind: 'wechat' } });
+  const previous = await data.scheduledTasks.create(actor, { draft: { name: '旧会话回复', schedule: { kind: 'daily', time: '09:00' },
+    trigger: null, target: { mode: 'session', sessionId: previousSession } }, nextRunAt: new Date(Date.now() + 3_600_000).toISOString() });
+  const current = await data.scheduledTasks.create(actor, { draft: { name: '新会话回复', schedule: { kind: 'daily', time: '10:00' },
+    trigger: null, target: { mode: 'session', sessionId: currentSession } }, nextRunAt: new Date(Date.now() + 3_600_000).toISOString() });
+  const previousRun = randomUUID();
+  const currentRun = randomUUID();
+  await data.scheduledTasks.claimRun(actor, { runId: previousRun, taskId: previous.task.taskId, reason: 'manual',
+    scheduledFor: new Date().toISOString(), sessionId: previousSession });
+  await data.scheduledTasks.claimRun(actor, { runId: currentRun, taskId: current.task.taskId, reason: 'manual',
+    scheduledFor: new Date().toISOString(), sessionId: currentSession });
+  await data.assistantChannels.enqueue(actor, { outboxId: randomUUID(), bindingId, sessionId: previousSession,
+    body: '不能再发到旧会话', runId: previousRun });
+  const currentOutbox = randomUUID();
+  await data.assistantChannels.enqueue(actor, { outboxId: currentOutbox, bindingId, sessionId: currentSession,
+    body: '新会话这条还要发', runId: currentRun });
+
+  assert.equal(await data.assistantChannels.failStaleOutbox(actor, bindingId, currentSession, '原会话已更换，待补发回复作废。'), 1);
+  const pending = await data.assistantChannels.pendingOutbox(actor, bindingId);
+  assert.deepEqual(pending.map(entry => entry.outboxId), [currentOutbox]);
+  const retired = (await data.scheduledTasks.runs(actor, previous.task.taskId)).find(item => item.runId === previousRun);
+  const kept = (await data.scheduledTasks.runs(actor, current.task.taskId)).find(item => item.runId === currentRun);
+  assert.equal(retired.delivery, 'failed');
+  assert.equal(retired.state, 'failed');
+  assert.equal(kept.delivery, 'none');
+  assert.equal(kept.state, 'running');
+});
+
 test('deleting a task removes the queued body that belonged to its run', { timeout: 120000 }, async t => {
   const { storage, data } = await fixture(t);
   const actor = identity();

@@ -68,7 +68,7 @@ function fixture() {
     assertActive: async () => {}, ask: async () => ({ kind: 'closed' }) };
   const run = input => tool.execute({ toolCallId: randomUUID(), nativeCallId: 'schedule', callIndex: 0,
     name: 'schedule', input, executionMode: 'foreground' }, ctx);
-  return { identity, sessionId, tasks, calls, tool, run };
+  return { identity, sessionId, tasks, calls, port, tool, run };
 }
 
 test('schedule description 和 schema 保持精简，且不冻结当前时间', () => {
@@ -102,6 +102,20 @@ test('create 相对时间绑定当前会话，且过去时间与双时钟不会�
   assert.equal(both.outcome, 'error');
   assert.equal(calls.length, 1);
   assert.equal(sessionId.length, 36);
+});
+
+test('重复创建会说明原任务已暂停，而不是说成新建', async () => {
+  const { port, tasks, run } = fixture();
+  const existing = tasks[0];
+  existing.paused = true;
+  existing.pausedReason = '绑定的会话已归档或删除，任务已停住。';
+  port.create = async () => ({ task: existing, duplicate: true });
+  const result = await run({ action: 'create', name: '另一条', schedule: { kind: 'daily', time: '10:00' } });
+  assert.equal(result.outcome, 'success');
+  assert.match(result.summary, /没有新建/);
+  assert.match(result.summary, /已暂停/);
+  assert.ok(result.summary.includes(existing.taskId));
+  assert.doesNotMatch(result.summary, /已建好/);
 });
 
 test('create 的 session 目标缺 sessionId 时落回当前会话', async () => {
