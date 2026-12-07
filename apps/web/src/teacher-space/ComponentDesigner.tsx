@@ -594,13 +594,16 @@ export function ComponentDesigner({
               返回任务{returnToTask.label ? ` · ${returnToTask.label}` : ''}
             </Button>
           )}
-          <input
-            className="cd-title-input"
-            aria-label="组件名称"
-            value={title}
-            disabled={!detail.draft || readOnly}
-            onChange={e => setTitle(e.target.value)}
-          />
+          <span className="cd-title-wrap">
+            <span className="cd-title-sizer" aria-hidden="true">{title || '未命名组件'}</span>
+            <input
+              className="cd-title-input"
+              aria-label="组件名称"
+              value={title}
+              disabled={!detail.draft || readOnly}
+              onChange={e => setTitle(e.target.value)}
+            />
+          </span>
           {detail.item.status === 'archived' ? (
             <span className="cd-badge cd-badge--muted">已归档</span>
           ) : detail.draft ? (
@@ -643,7 +646,7 @@ export function ComponentDesigner({
         </div>
       </header>
 
-      {error && <div className="cd-banner cd-banner--danger" role="alert">{error}</div>}
+      {error && <div className="cd-banner cd-banner--danger cd-designer-alert" role="alert">{error}</div>}
 
       <div className="cd-split">
         <section className="cd-col cd-col--chat" aria-label="AI 共创">
@@ -652,6 +655,7 @@ export function ComponentDesigner({
             {courses.length > 1 && (
               <SelectField
                 label="关联课程"
+                className="cd-course-select"
                 value={selectedCourseId}
                 options={courses.map(course => ({ value: course.courseId, label: course.name }))}
                 onChange={setSelectedCourseId}
@@ -711,35 +715,26 @@ export function ComponentDesigner({
                 ? [{ id: 'debug', label: '高级调试', tabId: debugTabId, panelId: debugPanelId }]
                 : []),
             ]}
-          />
-
-          <div
-            id={previewPanelId}
-            role="tabpanel"
-            aria-labelledby={previewTabId}
-            className="cd-tabpanel"
-            hidden={tab !== 'preview'}
-          >
-            <div className="cd-preview-bar">
-              <div className="cd-seg" role="group" aria-label="预览宽度">
-                <button
-                  type="button"
-                  className={`cd-seg-btn${!narrowPreview ? ' is-active' : ''}`}
-                  aria-pressed={!narrowPreview}
-                  onClick={() => setNarrowPreview(false)}
-                >
-                  桌面
-                </button>
-                <button
-                  type="button"
-                  className={`cd-seg-btn${narrowPreview ? ' is-active' : ''}`}
-                  aria-pressed={narrowPreview}
-                  onClick={() => setNarrowPreview(true)}
-                >
-                  窄屏
-                </button>
-              </div>
-              <div className="cd-preview-bar-right">
+            actions={tab === 'preview' ? (
+              <div className="cd-preview-actions">
+                <div className="cd-seg" role="group" aria-label="预览宽度">
+                  <button
+                    type="button"
+                    className={`cd-seg-btn${!narrowPreview ? ' is-active' : ''}`}
+                    aria-pressed={!narrowPreview}
+                    onClick={() => setNarrowPreview(false)}
+                  >
+                    桌面
+                  </button>
+                  <button
+                    type="button"
+                    className={`cd-seg-btn${narrowPreview ? ' is-active' : ''}`}
+                    aria-pressed={narrowPreview}
+                    onClick={() => setNarrowPreview(true)}
+                  >
+                    窄屏
+                  </button>
+                </div>
                 <button
                   type="button"
                   className={`cd-quiet-btn${showSampleMaterial ? ' is-active' : ''}`}
@@ -752,41 +747,53 @@ export function ComponentDesigner({
                   重置
                 </button>
               </div>
-            </div>
+            ) : undefined}
+          />
 
+          <div
+            id={previewPanelId}
+            role="tabpanel"
+            aria-labelledby={previewTabId}
+            className="cd-tabpanel cd-tabpanel--preview"
+            hidden={tab !== 'preview'}
+          >
             {showSampleMaterial && (
-              <div className="cd-field">
-                <label htmlFor="cd-sample-material">预览用课堂材料</label>
-                <textarea
-                  id="cd-sample-material"
-                  rows={2}
-                  value={sampleMaterialsText}
-                  onChange={e => setSampleMaterialsText(e.target.value)}
-                />
+              <div className="cd-sample-strip">
+                <div className="cd-field">
+                  <label htmlFor="cd-sample-material">预览用课堂材料</label>
+                  <textarea
+                    id="cd-sample-material"
+                    rows={2}
+                    value={sampleMaterialsText}
+                    onChange={e => setSampleMaterialsText(e.target.value)}
+                  />
+                </div>
               </div>
             )}
 
-            <div className={`cd-preview-frame${narrowPreview ? ' cd-preview-frame--narrow' : ''}`}>
-              {syntheticBinding && bundleState ? (
-                <ComponentView
-                  key={`${detail.item.componentId}:${previewResetKey}`}
-                  activity={syntheticActivity}
-                  binding={syntheticBinding}
-                  spaceKey={client.subject.spaceKey}
-                  namespace={client.subject.namespace}
-                  authorized={true}
-                  localBundle={bundleState}
-                  localMaterials={sampleMaterials}
-                  onLocalStateChange={setLiveState}
-                  onLocalReferenceSelect={sel => setRefEvents(prev => [...prev.slice(-19), sel])}
-                />
-              ) : (
-                <p className="cd-muted-note">暂无可预览的组件内容。</p>
-              )}
+            <div className="cd-preview-stage">
+              <div className={`cd-preview-frame${narrowPreview ? ' cd-preview-frame--narrow' : ''}`}>
+                {syntheticBinding && bundleState ? (
+                  <ComponentView
+                    key={`${detail.item.componentId}:${previewResetKey}`}
+                    activity={syntheticActivity}
+                    binding={syntheticBinding}
+                    spaceKey={client.subject.spaceKey}
+                    namespace={client.subject.namespace}
+                    authorized={true}
+                    localBundle={bundleState}
+                    localMaterials={sampleMaterials}
+                    onLocalStateChange={setLiveState}
+                    onLocalReferenceSelect={sel => setRefEvents(prev => [...prev.slice(-19), sel])}
+                  />
+                ) : (
+                  <p className="cd-muted-note">暂无可预览的组件内容。</p>
+                )}
+              </div>
             </div>
 
             {devMode && (
-              <details className="cd-disclosure">
+              <details className="cd-disclosure cd-preview-inspector">
                 <summary>实时状态与引用事件 ({refEvents.length})</summary>
                 <div className="cd-inspector">
                   <div>
@@ -806,7 +813,7 @@ export function ComponentDesigner({
             id={settingsPanelId}
             role="tabpanel"
             aria-labelledby={settingsTabId}
-            className="cd-tabpanel"
+            className="cd-tabpanel cd-tabpanel--doc"
             hidden={tab !== 'settings'}
           >
             <div className="cd-settings-flow">
@@ -965,7 +972,7 @@ export function ComponentDesigner({
               id={debugPanelId}
               role="tabpanel"
               aria-labelledby={debugTabId}
-              className="cd-tabpanel"
+              className="cd-tabpanel cd-tabpanel--doc"
               hidden={tab !== 'debug'}
             >
               <div className="cd-settings-flow">

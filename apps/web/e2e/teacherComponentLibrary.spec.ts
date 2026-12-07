@@ -274,6 +274,27 @@ test('teacher navigates to component library, blocks bad L1 import, imports vali
   await expect(page.locator('.cd-designer-left')).toContainText('草稿')
   await expect(page.locator('.cd-inspector')).toHaveCount(0)
 
+  const designerBox = await page.locator('.cd-designer').boundingBox()
+  expect(designerBox).not.toBeNull()
+  expect(designerBox!.width).toBeGreaterThanOrEqual(960)
+  expect(designerBox!.height).toBeGreaterThanOrEqual(760)
+
+  const aiHeadingBox = await page.locator('.cd-col-head h2').boundingBox()
+  expect(aiHeadingBox).not.toBeNull()
+  expect(aiHeadingBox!.height).toBeLessThanOrEqual(28)
+
+  const leftHeadBox = await page.locator('.cd-col-head').boundingBox()
+  const rightTabsBox = await page.locator('.cd-col--work > .ui-tabs').boundingBox()
+  expect(leftHeadBox).not.toBeNull()
+  expect(rightTabsBox).not.toBeNull()
+  expect(Math.abs((leftHeadBox!.y + leftHeadBox!.height) - (rightTabsBox!.y + rightTabsBox!.height))).toBeLessThanOrEqual(1.5)
+
+  const titleBox = await page.getByLabel('组件名称', { exact: true }).boundingBox()
+  const statusBadgeBox = await page.locator('.cd-designer-left .cd-badge').first().boundingBox()
+  expect(titleBox).not.toBeNull()
+  expect(statusBadgeBox).not.toBeNull()
+  expect(statusBadgeBox!.x - (titleBox!.x + titleBox!.width)).toBeLessThanOrEqual(24)
+
   const surface = page.frameLocator('.cd-preview-frame iframe').frameLocator('[data-course-surface]')
   await expect(surface.locator('#material-preview')).toContainText('示例课堂材料')
   await expect(surface.locator('html')).toHaveAttribute('data-title-font', 'ready')
