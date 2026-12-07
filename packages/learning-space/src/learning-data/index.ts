@@ -12,6 +12,9 @@ import { activityAgentRouteMigration, validateActivityAgentRoutes } from './agen
 import { agentPreferenceMigration, createAgentPreferences, validateAgentPreferences } from './agent-preferences.js';
 import { conversationArchiveMigration, createConversationArchives, validateConversationArchives } from './conversation-archives.js';
 import { conversationHistoryMigration, createConversationHistory, validateConversationHistory } from './conversation-history.js';
+import { assistantChannelMigration, assistantChannelOutboxMigration, createAssistantChannels,
+  validateAssistantChannels } from './assistant-channels.js';
+import { createScheduledTasks, validateScheduledTasks } from './scheduled-tasks.js';
 import { chunkChannelMigrationSql, createChunkChannel } from '@xunjie/storage/chunk-channel';
 import { z } from 'zod';
 import { StorageError } from '@xunjie/storage';
@@ -78,7 +81,8 @@ teacherWorkspaceMigration, { version: 37, name: 'shared-material-originals', sql
   ALTER TABLE pdf_documents ADD COLUMN resource_id uuid;
   ALTER TABLE study_copy_cache ADD COLUMN resource_id uuid;
 ` }, teacherWorkspaceSettingsMigration, teacherWorkspaceRecoveryMigration, pdfIndexMigration, submissionNoticeMigration,
-workspaceHistoryIndexMigration, workspaceIndexMigration, submissionFeedbackMigration];
+workspaceHistoryIndexMigration, workspaceIndexMigration, submissionFeedbackMigration, assistantChannelMigration,
+assistantChannelOutboxMigration];
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const scope = (identity: SpaceIdentity) => [identity.environmentId, identity.spaceId, identity.principalId];
 const fail = (code: 'missing' | 'forbidden' | 'identity-conflict' | 'invalid'): never => { throw new StorageError(code); };
@@ -108,6 +112,8 @@ export async function validateLearningData(storage: OwnedStorage) {
   await validateTeachingArtifacts(storage);
   await validateConversationArchives(storage);
   await validateConversationHistory(storage);
+  await validateAssistantChannels(storage);
+  await validateScheduledTasks(storage);
   await validatePdfMaterials(storage);
   await validatePersonalMaterials(storage);
   await validateAgentPreferences(storage);
@@ -441,5 +447,7 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
     agentPreferences: createAgentPreferences(storage, access),
     conversationArchives: createConversationArchives(storage, access),
     conversationHistory: createConversationHistory(storage, access),
+    assistantChannels: createAssistantChannels(storage),
+    scheduledTasks: createScheduledTasks(storage),
     validate: () => validateLearningData(storage) };
 }

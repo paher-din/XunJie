@@ -65,9 +65,10 @@ export async function executeTools(options: ExecuteToolsOptions): Promise<'done'
       try { tool.observe?.({ event, tool: call.name, callId: call.toolCallId, at: new Date().toISOString(), ...(status ? { status } : {}) }); }
       catch { /* Observation never controls dispatch or the persisted result. */ }
     };
-    const deadline = tool.timeoutPolicy === 'business' ? Date.parse(budget.deadline)
-      : Math.min(Date.now() + budget.maxCallMs, Date.parse(budget.deadline));
-    if (deadline <= Date.now()) {
+    const turnDeadline = budget.deadline ? Date.parse(budget.deadline) : Number.POSITIVE_INFINITY;
+    const deadline = tool.timeoutPolicy === 'business' ? turnDeadline
+      : budget.maxCallMs !== undefined ? Math.min(Date.now() + budget.maxCallMs, turnDeadline) : turnDeadline;
+    if (Number.isFinite(deadline) && deadline <= Date.now()) {
       await store.saveToolResult(call.toolCallId, { kind: 'not_started', reason: 'deadline-exceeded' }, null);
       continue;
     }
@@ -84,15 +85,17 @@ export async function executeTools(options: ExecuteToolsOptions): Promise<'done'
     const onStop = () => {
       const code = (signal.reason as { code?: string } | undefined)?.code;
       hostInterrupted = code === 'host-interrupted';
-      timedOut ||= code === 'deadline-exceeded' || (!hostInterrupted && code !== 'turn-stopped' && Date.now() >= deadline);
+      timedOut ||= code === 'deadline-exceeded' || (!hostInterrupted && code !== 'turn-stopped'
+        && Number.isFinite(deadline) && Date.now() >= deadline);
       cancellationRequired ||= timedOut;
       controller.abort(signal.reason);
     };
     signal.addEventListener('abort', onStop, { once: true });
     if (signal.aborted) onStop();
-    const timer = setTimeout(() => { timedOut = true; cancellationRequired = true; controller.abort(new AgentError('deadline-exceeded')); }, deadline - Date.now());
-    timer.unref?.();
-    const context: ToolContext = { ...base, signal: controller.signal, deadline: new Date(deadline).toISOString(),
+    const timer = Number.isFinite(deadline) ? setTimeout(() => { timedOut = true; cancellationRequired = true; controller.abort(new AgentError('deadline-exceeded')); }, deadline - Date.now()) : undefined;
+    timer?.unref?.();
+    const context: ToolContext = { ...base, signal: controller.signal,
+      ...(Number.isFinite(deadline) ? { deadline: new Date(deadline).toISOString() } : {}),
       async reportEffect(effect) {
         effectKnown ||= !!(effect.taskId || effect.requestRef);
         reference = { ...reference, ...effect };

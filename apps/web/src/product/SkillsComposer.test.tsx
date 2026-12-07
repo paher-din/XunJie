@@ -211,6 +211,20 @@ it.each(['skill_load', 'skill_read'])('explains %s in student language without e
   expect(onLocate).not.toHaveBeenCalled()
 })
 
+it('shows the exact tool name and model arguments in the expanded execution trace', async () => {
+  const record = { commandId: crypto.randomUUID(), runId: crypto.randomUUID(), name: 'schedule',
+    arguments: { action: 'create', name: '提醒睡觉', schedule: { kind: 'once', inMinutes: 1 } },
+    basis: {}, state: 'settled', outcome: 'completed', feedback: '已建好「提醒睡觉」，下次在 00:17。',
+    result: { message: '已建好「提醒睡觉」', nextRunAt: '2026-12-06T16:17:00.000Z' }, source: null } as unknown as TeachingToolRecord
+  await act(async () => { root.render(createElement(TeachingToolRecords, { records: [record] })); await settle() })
+  expect(host.textContent).toContain('设置定时任务')
+  expect(host.textContent).toContain('schedule')
+  await act(async () => { host.querySelector<HTMLButtonElement>('.teaching-tool-record > .agent-trace-trigger')!.click(); await settle() })
+  const detail = host.querySelector<HTMLElement>('.teaching-tool-call')!
+  expect(detail.textContent).toContain('"inMinutes": 1')
+  expect(host.querySelector('.teaching-tool-record')!.textContent).toContain('已建好「提醒睡觉」')
+})
+
 it('shows saved learning preferences as readable statements without exposing activity metadata', async () => {
   const record = { commandId: crypto.randomUUID(), runId: crypto.randomUUID(), name: 'read_student_facts',
     arguments: {}, basis: {}, state: 'settled', outcome: 'completed', feedback: '', source: null,

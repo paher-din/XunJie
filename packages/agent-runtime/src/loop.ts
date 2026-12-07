@@ -47,7 +47,7 @@ const asJson = (value: unknown): Json => JSON.parse(JSON.stringify(value)) as Js
 /** The single readable main loop: runTurn → runStep → generate → executeTools. */
 export async function runTurn(deps: LoopDependencies, turnId: string): Promise<void> {
   const { store } = deps;
-  deps.armTurn(turnId, (await store.budgetOf(turnId)).budget.deadline);
+  deps.armTurn(turnId, (await store.budgetOf(turnId)).budget.deadline ?? null);
   try {
     const execute = () => runTurnLoop(deps, turnId);
     if (deps.traceTurn) {
@@ -79,11 +79,12 @@ async function runTurnLoop(deps: LoopDependencies, turnId: string): Promise<void
   while (await deps.isActive(turnId)) {
     const turn = await store.turn(await turnSession(store, turnId), turnId);
     const { budget, usage, counts } = await store.budgetOf(turnId);
-    if (budgetExhausted(budget, usage, counts, Date.now())) { await store.finishTurn(turnId, 'failed', 'budget_exhausted'); return; }
+    const exhausted = budgetExhausted(budget, usage, counts, Date.now());
+    if (exhausted) { await store.finishTurn(turnId, 'failed', exhausted); return; }
     let opened;
     try { opened = await store.openStep(turnId, { budgetBasis: asJson(budget) }, force); }
     catch (error) {
-      if (error instanceof AgentError && error.code === 'budget-exhausted') { await store.finishTurn(turnId, 'failed', 'budget_exhausted'); return; }
+      if (error instanceof AgentError && error.code === 'step-budget-exhausted') { await store.finishTurn(turnId, 'failed', 'step-budget-exhausted'); return; }
       throw error;
     }
     if (opened.kind === 'none') { await store.finishTurn(turnId, 'completed', ''); return; }
@@ -98,9 +99,9 @@ async function runTurnLoop(deps: LoopDependencies, turnId: string): Promise<void
       if (deps.deadlineReached(turnId)) { await store.finishTurn(turnId, 'failed', 'deadline-exceeded'); return; }
       if (error instanceof AgentError && error.code === 'cancelled') return;
       const reason = error instanceof AgentError ? error.code : 'internal-error';
-      // Every hard budget reason is one structured category so automatic wake is blocked in the same commit.
-      const normalized = /^(budget-exhausted|(input|output|step|tool)-budget-exhausted)$/.test(reason) ? 'budget_exhausted' : reason;
-      await store.finishTurn(turnId, 'failed', normalized);
+      // Keep the exact budget dimension: the student UI and operators need to know
+      // whether the Turn stopped on Steps, tools, input or output.
+      await store.finishTurn(turnId, 'failed', reason);
       return;
     }
     if (hadTools) { force = true; continue; }
@@ -305,11 +306,11 @@ async function runStep(deps: LoopDependencies, turn: AgentTurn, step: AgentStep,
     toolCalls.push({ toolCallId: operationId('agent-tool:' + response.attemptId + ':' + intent.callId),
       nativeCallId: intent.callId, name: intent.name, input, executionMode: mode });
   }
-  if (counts.toolCalls + toolCalls.length > budget.maxToolCalls) {
+  if (budget.maxToolCalls !== undefined && counts.toolCalls + toolCalls.length > budget.maxToolCalls) {
     await store.saveResponse(step.stepId, response.attemptId, { text, toolIntents: asJson(intents) as never, resultRef: response.responseRef, ...(response.contextUsage ? { contextUsage: response.contextUsage } : {}) }, toolCalls);
     for (const call of toolCalls) await store.saveToolResult(call.toolCallId, { kind: 'not_started', reason: 'budget_exhausted' }, null);
     await store.completeStep(step.stepId);
-    throw new AgentError('budget-exhausted');
+    throw new AgentError('tool-budget-exhausted');
   }
   await store.saveResponse(step.stepId, response.attemptId, { text, toolIntents: asJson(intents) as never, resultRef: response.responseRef, ...(response.contextUsage ? { contextUsage: response.contextUsage } : {}) }, toolCalls);
   if (normalized.citations.length) await store.appendEvent(sessionId, 'inline-citations', {

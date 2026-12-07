@@ -176,7 +176,9 @@ export function createTeacherPublications(storage: OwnedStorage) {
           SELECT p.release_id,$2 ${from} WHERE ${visible} AND p.release_id=ANY($3::uuid[])
           ON CONFLICT DO NOTHING`, [identity.spaceId, identity.principalId, readIds]).then(() => ({ read: true })));
     }
-    const { rows } = await storage.read(`SELECT p.release_id AS "noticeId",p.release_id AS "releaseId",
+    type NoticeRow = { noticeId: string; releaseId: string; courseId: string; courseName: string; taskId: string;
+      title: string; kind: 'new' | 'updated'; at: Date; read: boolean };
+    const { rows } = await storage.read<NoticeRow>(`SELECT p.release_id AS "noticeId",p.release_id AS "releaseId",
       p.course_id AS "courseId",c.name AS "courseName",p.task_id AS "taskId",
       COALESCE(r.content->>'taskTitle',t.title) AS title,
       CASE WHEN p.previous_release_id IS NOT NULL AND (

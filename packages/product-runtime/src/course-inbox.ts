@@ -1,6 +1,6 @@
 import { StorageError } from '@xunjie/storage';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
-import { INBOX_NOTICE_LIMIT, INBOX_NOTICE_WINDOW_DAYS, INBOX_SUBMISSION_LIMIT, type InboxNotice } from '@xunjie/contracts/course-inbox';
+import { INBOX_NOTICE_LIMIT, INBOX_NOTICE_WINDOW_DAYS, INBOX_SUBMISSION_LIMIT, type CourseInbox, type InboxNotice } from '@xunjie/contracts/course-inbox';
 import type { createCourses } from '@xunjie/learning-space';
 
 export type InboxSide = 'teacher' | 'student';
@@ -58,7 +58,7 @@ export function createCourseInbox(options: {
     return { role: 'student' as const, notices, threads };
   }
 
-  async function read(identity: SpaceIdentity, side: InboxSide) {
+  async function read(identity: SpaceIdentity, side: InboxSide): Promise<CourseInbox> {
     if (side === 'student') return studentInbox(identity);
     const [{ notices }, threads] = await Promise.all([
       teacherNotices(identity, INBOX_NOTICE_WINDOW_DAYS, INBOX_SUBMISSION_LIMIT),

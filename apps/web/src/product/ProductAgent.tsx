@@ -22,7 +22,7 @@ import { toolResultData } from './workspace-conversation'
 import { readSessionMaterial, type SessionMaterialUpload } from './session-materials'
 import { useSessionAttachments } from './useSessionAttachments'
 import { clearStoredComposerDraft, migrateComposerDraft, teacherTargetKey, useSessionDraft, type TeacherDraftTarget } from './session-drafts'
-import { IMAGE_MODEL_HINT } from '../reliable-workspace/agent-images'
+import { IMAGE_MODEL_HINT, loadAgentImagePreview } from '../reliable-workspace/agent-images'
 import { ProductPromptInput, ProductComposerDock } from './ProductPromptInput'
 import { useDraftPlugins } from './plugins'
 import { sessionComposerActions } from './session-composer'
@@ -92,7 +92,7 @@ type PostedMessage = Pick<AgentInput, 'sessionId' | 'requestId' | 'text' | 'cont
 type SendFlightState = { requestId: string; source: SendFlightSource }
 
 export function ProductAgent({ identity, spaceKey, namespace, sessionId, session: directorySession, initialRead, studentDirectoryLoading, acceptedFirstMessage, onSession, onWorkspace, onWorkspaceCreated,
-  onSettings, selection, readOnly, viewActive = true, onOpenCourseMaterial, onWorkspaceMessage, teacher, directoryPending, directoryError, onRetryDirectory, onNewConversation, scrollMemory }: {
+  onSettings, selection, readOnly, viewActive = true, onOpenCourseMaterial, onWorkspaceMessage, onOpenScheduledTask, teacher, directoryPending, directoryError, onRetryDirectory, onNewConversation, scrollMemory }: {
   identity: SpaceIdentity; spaceKey: string; namespace: string; sessionId?: string; session?: AgentSession
   initialRead?: InitialSessionRead; studentDirectoryLoading?: boolean
   acceptedFirstMessage?: AcceptedFirstMessage
@@ -106,9 +106,12 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   scrollMemory?: MutableRefObject<ConversationScrollPosition | null>
   onOpenCourseMaterial?: (source: CourseCitationLocation) => Promise<CourseCitationDocument>
   onWorkspaceMessage?: (source: WorkspaceMessageSource) => Promise<void>
+  onOpenScheduledTask?: (taskId: string) => void
 }) {
   const scope = JSON.stringify([namespace, spaceKey, identity.environmentId, identity.spaceId, identity.principalId, ...(teacher ? [teacher.courseId] : [])])
   const client = useMemo(() => new AgentSessionsClient({ identity, spaceKey, namespace, teacherCourseId: teacher?.courseId }), [scope])
+  const imageLoader = useCallback((image: ModelMessageImage) => sessionId
+    ? loadAgentImagePreview(client.scope, client.subject, sessionId, image) : Promise.resolve(''), [client, sessionId])
   const outbox = useMemo(() => new SessionOutbox(client), [client])
   const [metadata, setMetadata] = useState<AgentSession | null>(null)
   const ownMetadata = directorySession?.sessionId === sessionId ? directorySession : metadata?.sessionId === sessionId ? metadata : null
@@ -649,13 +652,13 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     ...(firstMessage ? [<ConversationUserMessage key={firstMessage.id} scope={client.scope} text={firstMessage.text}
       sendId={firstMessage.requestId} sendFlight={sendFlight?.requestId === firstMessage.requestId}
       sendState={sendFlight?.requestId === firstMessage.requestId ? 'sending' : undefined}
-      attachmentNames={firstMessage.attachmentNames} imageReferences={firstMessage.imageReferences} busy />] : []),
+      attachmentNames={firstMessage.attachmentNames} imageReferences={firstMessage.imageReferences} imageLoader={imageLoader} busy />] : []),
     ...[...pendingSends.filter(input => !posted.some(item => item.requestId === input.requestId))
       .map(input => ({ ...input, at: undefined, first: false, inputId: undefined, state: undefined })), ...posted]
       .filter(item => item.sessionId === sessionId && !item.first
       // 真实消息已经被会话投影接住时，乐观气泡才撤；否则继续留着，不能出现空白帧。
       && (sendFlight?.requestId === item.requestId || !item.inputId || !alreadyPresented.has(item.inputId))).map(item =>
-      <ConversationUserMessage key={item.requestId} scope={client.scope} text={item.text} at={item.at} {...messageAttachments(item)}
+      <ConversationUserMessage key={item.requestId} scope={client.scope} text={item.text} at={item.at} {...messageAttachments(item)} imageLoader={imageLoader}
         sendId={item.requestId} sendFlight={sendFlight?.requestId === item.requestId} sendState={item.state} busy />),
   ]
   // 排队消息只占输入框上方一条提示：正文首行给出是哪条，条数说明还有多少在等。
@@ -710,7 +713,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       <Suspense fallback={pendingMessages.length ? <section className="session-conversation">{pendingMessages}</section> : <ConversationSkeleton />}>
       <SkeletonSwap loading={showSkeleton} label="正在读取对话" delay={150} minVisible={300} skeleton={<ConversationSkeleton />} onReveal={landConversation}>
         <SessionConversation controller={controller} readOnly={!writable} onOpenWorkspace={onWorkspace} onHistoryReady={setRenderedSession} progressiveHistory={!teacher}
-          onWorkspaceCreated={onWorkspaceCreated} onOpenCitation={openCitation}
+          onWorkspaceCreated={onWorkspaceCreated} onOpenCitation={openCitation} onOpenScheduledTask={onOpenScheduledTask}
           renderReplyTools={teacher ? tools => tools.map(tool => {
             const result = toolResultData(tool)
             const key = viewKey + ':' + tool.toolCallId

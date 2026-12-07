@@ -64,7 +64,8 @@ function browserTurn(turn: AgentTurn): AgentTurn {
 }
 /** Keep only the status categories the student UI already renders. */
 function browserTurnReason(reason: string) {
-  return ['budget-exhausted', 'budget_exhausted', 'input-budget-exhausted', 'output-budget-exhausted',
+  return ['budget-exhausted', 'budget_exhausted', 'step-budget-exhausted', 'tool-budget-exhausted',
+    'input-budget-exhausted', 'output-budget-exhausted',
     'context-capacity-exceeded', 'context-capacity-preflight', 'deadline-exceeded', 'cancelled',
     'model-unavailable', 'teacher-model-unavailable'].includes(reason)
     ? reason : '';

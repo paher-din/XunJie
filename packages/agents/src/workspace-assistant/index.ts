@@ -394,6 +394,7 @@ async function reauthorizeHistorySource(options: WorkspaceToolOptions, input: Sc
     const read = await options.learning.materials.readRange(input.identity, activityId, materialId, version, { start: 0, length: 1 });
     return read.materialId === materialId && read.version === version && read.sha256 === sha256;
   }
+  if (kind === 'tool-evidence') return true;
   if (kind === 'tool-call') {
     const nested = source.source;
     if (nested && typeof nested === 'object' && !Array.isArray(nested))

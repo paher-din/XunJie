@@ -1,7 +1,9 @@
 import { StorageError } from '@xunjie/storage';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
-import { modelGrantInputSchema, modelCheckInputSchema, modelChatInputSchema, readModelCredentialSchema } from '@xunjie/contracts/model-connections';
+import { modelGrantInputSchema, modelCheckInputSchema, modelChatInputSchema, readModelCredentialSchema,
+  modelImageAttachmentScopeSchema, modelImageRefSchema } from '@xunjie/contracts/model-connections';
 import type { createModelGateway } from './index.js';
+import { z } from 'zod';
 
 /** The same owner wire is consumed by school HTTP and an authenticated installed client. */
 export async function routeModels(models: Awaited<ReturnType<typeof createModelGateway>>, identity: SpaceIdentity,
@@ -24,6 +26,11 @@ export async function routeModels(models: Awaited<ReturnType<typeof createModelG
   if (credential && body !== undefined) return models.readCredential(identity, credential[1]!, readModelCredentialSchema.parse(body).version);
   if (route === 'models/capabilities' && body !== undefined) return models.segments.decideCapabilities(identity, body);
   if (route === 'models/images' && body !== undefined) return models.images.upload(identity, body);
+  if (route === 'models/images/read' && body !== undefined) {
+    const input = z.strictObject({ imageId: modelImageRefSchema.shape.imageId,
+      version: modelImageRefSchema.shape.version, scope: modelImageAttachmentScopeSchema }).parse(body);
+    return models.images.readAttachment(identity, { imageId: input.imageId, version: input.version }, input.scope);
+  }
   if (/^models\/results\/[^/]+$/.test(route) && body === undefined) return models.results.read(identity, route.split('/')[2]!);
   if (route === 'models/segments' && body !== undefined) return models.segments.create(identity, body);
   if (/^models\/segments\/[^/]+$/.test(route) && body === undefined) return models.segments.read(identity, route.split('/')[2]!);

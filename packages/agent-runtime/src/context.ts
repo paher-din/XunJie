@@ -366,13 +366,18 @@ async function runCompaction(options: BuildContextOptions, input: ScenarioInput,
   const used = await store.compactionCount(input.turnId);
   if (used >= compaction.maxPerTurn) return null;
   const live = await store.budgetOf(input.turnId);
-  const remainingInput = live.budget.maxInputTokens - live.usage.inputTokens;
+  const remainingInput = live.budget.maxInputTokens === undefined
+    ? Number.MAX_SAFE_INTEGER : live.budget.maxInputTokens - live.usage.inputTokens;
   if (remainingInput < 1) throw new AgentError('input-budget-exhausted');
   const inputReserve = Math.max(1, Math.min(remainingInput,
     Math.ceil(Buffer.byteLength(JSON.stringify(prompt) + JSON.stringify(source), 'utf8') / 3) + 4096));
-  const maxOutputTokens = Math.min(model.maxOutputTokens ?? 2048, source.policy.maxSummaryTokens, live.budget.maxOutputTokens - live.usage.outputTokens);
+  const remainingOutput = live.budget.maxOutputTokens === undefined
+    ? Number.MAX_SAFE_INTEGER : live.budget.maxOutputTokens - live.usage.outputTokens;
+  const maxOutputTokens = Math.min(model.maxOutputTokens ?? 2048, source.policy.maxSummaryTokens, remainingOutput);
   if (maxOutputTokens < 1) throw new AgentError('output-budget-exhausted');
-  const timeoutMs = Math.min(live.budget.maxCallMs, Math.max(250, Date.parse(live.budget.deadline) - Date.now()), 60_000);
+  const turnDeadline = live.budget.deadline ? Date.parse(live.budget.deadline) : Number.POSITIVE_INFINITY;
+  const timeoutMs = Math.min(live.budget.maxCallMs ?? 60_000, Math.max(250, turnDeadline - Date.now()), 60_000);
+  const admissionDeadline = Math.min(turnDeadline, Date.now() + timeoutMs);
   const requestId = operationId('agent-compaction:' + input.stepId);
   const segmentId = operationId('agent-compaction-segment:' + requestId);
   const attemptNo = 100 + used;
@@ -414,11 +419,11 @@ async function runCompaction(options: BuildContextOptions, input: ScenarioInput,
         return null;
       }
       fact = await dispatchWhenAvailable(gateway, input.identity, attemptId, { formatVersion: 1, permit }, options.signal,
-        Math.min(Date.parse(live.budget.deadline), Date.now() + timeoutMs), async () => {
+        admissionDeadline, async () => {
           if (!await stillAuthorized(source.messages)) throw new AgentError('context-changed');
         });
     }
-    const deadline = Math.min(Date.parse(live.budget.deadline), Date.now() + timeoutMs);
+    const deadline = admissionDeadline;
     while (!fact.physicalRequestEnded && fact.state !== 'accepted' && fact.state !== 'unknown' && Date.now() < deadline) {
       if (cancelled()) await fail('cancelled');
       await new Promise(resolve => setTimeout(resolve, 50));
