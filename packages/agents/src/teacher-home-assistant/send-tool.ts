@@ -71,9 +71,8 @@ export function createTeacherInboxBroadcast(port: () => TeacherHomePort, originT
       + '未点名、按条件、超 10 人、跨课程或成绩评价时，由工具展示名单和正文等确认，逐人回执。',
     matches: input => {
       if (input.action !== undefined && input.action !== 'send') return false;
-      if (['people', 'threadIds', 'all', 'condition'].some(key => input[key] !== undefined)) return true;
-      return (typeof input.person === 'string' && input.person.trim() !== '')
-        || (typeof input.threadId === 'string' && input.threadId.trim() !== '');
+      return ['people', 'threadIds', 'all', 'condition', 'person', 'threadId', 'course']
+        .some(key => input[key] !== undefined);
     },
     execute: (input, ctx) => execute(input, ctx, port(), originText),
   };

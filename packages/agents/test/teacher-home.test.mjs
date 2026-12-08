@@ -256,6 +256,19 @@ test('单数 threadId 未点名也要确认', async () => {
   assert.equal(sent.length, 0);
 });
 
+test('只给 course 或空白 person 不会落到旧路径直发', async () => {
+  const { port, sent } = portOf();
+  port.contacts = async () => [{ courseId: courseA, courseName: '数据结构',
+    personId: studentsA[0].principalId, personName: '学生1' }];
+  const tool = await teacherInbox(port, '发个通知。');
+  const courseOnly = await tool.execute(call({ action: 'send', course: '数据结构', body: '你的成绩不及格。' }), context());
+  assert.equal(sent.length, 0, '单联系人课程只给 course 不能直发');
+  assert.notEqual(courseOnly.data?.status, 'sent');
+  const blankPerson = await tool.execute(call({ action: 'send', person: '   ', body: '你的成绩不及格。' }), context());
+  assert.equal(sent.length, 0, '空白 person 不能当成无过滤直发');
+  assert.notEqual(blankPerson.data?.status, 'sent');
+});
+
 test('点名按最长匹配：提到学生11不算点名学生1', async () => {
   const { port, sent } = portOf();
   let asked = false;
