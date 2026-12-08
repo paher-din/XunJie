@@ -23,7 +23,7 @@ const stateLabels = {
   prepared: '准备中', dispatching: '进行中',
   waiting: '等待结果', settled: '结果已记录',
 }
-const toolLabels: Record<string, string> = {
+export const teachingToolLabels: Record<string, string> = {
   read_work: '查看作品', read_reference: '查看引用', read_material: '查看课程材料',
   read_personal_material: '查看个人笔记', read_result: '查看实验结果',
   course_operation: '运行课程实验', execution_stop: '停止课程实验',
@@ -42,6 +42,7 @@ const toolLabels: Record<string, string> = {
   read_learning: '阅读学习资料', create_personal_project: '创建个人项目', inbox: '查看收件箱',
   generate_teaching_artifact: '生成学习页面', revise_teaching_artifact: '修改学习页面',
   save_task_design: '保存任务设计', create_design_proposal: '提交设计修改建议',
+  preview_course_release: '预览发布',
   read_course_release_result: '查看发布结果',
 }
 
@@ -50,6 +51,7 @@ function toolIcon(name: string): IconName {
   if (name.startsWith('skill_')) return 'skill'
   if (name === 'read_student_facts') return 'user-rounded'
   if (name === 'inbox') return 'inbox'
+  if (name === 'preview_course_release') return 'eye'
   if (name.startsWith('generate_') || name.startsWith('revise_') || name.startsWith('create_')) return 'add'
   if (name.startsWith('save_')) return 'pen-new-square'
   if (name === 'search_materials' || name === 'search_workspace_index' || name === 'discover_tools' || name === 'search_learning'
@@ -101,7 +103,7 @@ function studentTarget(record: TeachingToolRecord) {
 }
 
 function studentToolTitle(record: TeachingToolRecord) {
-  const label = toolLabels[record.name] ?? record.name
+  const label = teachingToolLabels[record.name] ?? record.name
   const target = studentTarget(record)
   return target ? `${label} · ${target}` : label
 }
@@ -324,7 +326,7 @@ function RawResult({ text, defaultOpen = false }: { text: string; defaultOpen?: 
 function ToolCallDetails({ record }: { record: TeachingToolRecord }) {
   const input = displayValue(record.arguments), output = displayValue(record.result)
   // schedule and unknown tools already render their real summary in the body above.
-  const summary = record.name === 'schedule' || !toolLabels[record.name] ? '' : record.feedback?.trim()
+  const summary = record.name === 'schedule' || !teachingToolLabels[record.name] ? '' : record.feedback?.trim()
   return <section className="teaching-tool-call" aria-label="工具调用详情">
     <div className="teaching-tool-call-head">
       <span className="teaching-tool-call-label">工具调用</span>
@@ -336,7 +338,7 @@ function ToolCallDetails({ record }: { record: TeachingToolRecord }) {
     </div>
     {summary && <div className="teaching-tool-call-summary"><span className="teaching-tool-call-label">返回摘要</span>
       <p>{summary}</p></div>}
-    {output && <RawResult text={output} defaultOpen={record.name === 'schedule' || !toolLabels[record.name]} />}
+    {output && <RawResult text={output} defaultOpen={record.name === 'schedule' || !teachingToolLabels[record.name]} />}
   </section>
 }
 

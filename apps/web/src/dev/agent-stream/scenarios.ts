@@ -1,3 +1,4 @@
+import type { JSONType } from 'zod'
 import { chunk, type ScenarioId, type TurnScript } from './engine'
 import type { AgentConversation } from '@xunjie/contracts/agent-service'
 
@@ -10,7 +11,7 @@ import type { AgentConversation } from '@xunjie/contracts/agent-service'
  * 回合进行中（停住看） → 轨迹 → 落定 → 终止 → 提问 → 输入侧 → 会话级 → 本场景专属。
  * 失败不列死剧本，由分族表在预览页里生成，见 SESSION_FAILURE_FAMILIES。
  */
-const workspaceCard = (title: string, goal: string) => ({
+export const workspaceCard = (title: string, goal: string) => ({
   activityId: '00000000-4000-8000-8000-0000000000a1',
   title, goal,
   target: { environmentId: '00000000-4000-8000-8000-0000000000b1', serviceId: '00000000-4000-8000-8000-0000000000b2', version: 1 as const },
@@ -63,7 +64,7 @@ const teacherMarkdown = `这份任务的目标是让学生自己发现「采样�
 依据来自本课已发布的任务与讲义，具体出处见下面的引用。`
 
 type ToolStep = Extract<TurnScript['steps'][number], { kind: 'tool' }>
-interface ToolCall { name: string; args: ToolStep['args']; summary: string }
+interface ToolCall { name: string; args: ToolStep['args']; summary: string; data?: JSONType }
 
 /** 一个场景共用的素材与工具词：通用剧本靠它变成这一场景真实会出现的样子。 */
 export interface Recipe {
@@ -87,7 +88,7 @@ export interface ScriptCase { name: string; note: string; setup?: LabSetup; scri
   images?: 'ready' | 'missing' }
 export interface ScriptGroup { label: string; hint: string; cases: ScriptCase[] }
 
-const skillDocument = {
+export const skillDocument = {
   skillId: '00000000-4000-8000-8000-0000000000d1', source: '循阶 · 课程技能包', path: 'SKILL.md' as const, version: 3,
   packageVersion: '1.4.0', packageDigest: 'a'.repeat(64), encoding: 'utf8' as const, mediaType: 'text/markdown',
   byteLength: 812, totalByteLength: 812, complete: true, digest: 'b'.repeat(64), originalDigest: 'b'.repeat(64), offset: 0,
@@ -297,21 +298,25 @@ export function failureScript(reason: string, withBody: boolean): TurnScript {
 
 const studentRecipe: Recipe = {
   body: markdown, long: longMarkdown, citation: '第 3 章 寄存器 · 讲义',
-  read: { name: 'read_document', args: { page: 1 }, summary: '已读取第 1 页' },
-  list: { name: 'list_learning_tasks', args: { status: 'open' }, summary: '找到 1 个开放任务' },
+  read: { name: 'read_learning', args: { reference: { kind: 'course-material', objectId: '00000000-4000-8000-8000-0000000000f1', version: '3' }, page: 2 },
+    summary: '已读取第 2 页' },
+  list: { name: 'list_learning_tasks', args: { limit: 20 }, summary: '找到 1 个开放任务' },
 }
 
 const workspaceRecipe: Recipe = {
   body: markdown, long: longMarkdown, citation: '寄存器与计数器 · 作业讲评',
-  read: { name: 'read_course_material', args: { materialId: 'm1' }, summary: '已读取「第 3 章 寄存器」' },
-  list: { name: 'read_activity', args: { activityId: 'alu' }, summary: '已读取作业「寄存器与计数器」' },
+  read: { name: 'read_material', args: { materialId: '00000000-4000-8000-8000-0000000000f2' }, summary: '已读取「第 3 章 寄存器」',
+    data: { source: { name: '第 3 章 寄存器' }, text: '同步复位只在有效时钟边沿被采样。' } },
+  list: { name: 'read_learning_activity', args: { activityId: '00000000-4000-8000-8000-0000000000f3' }, summary: '已读取作业「寄存器与计数器」' },
 }
 
 const teacherRecipe: Recipe = {
   body: teacherMarkdown, long: Array.from({ length: 3 }, (_, i) => `## 第 ${i + 1} 版\n\n${teacherMarkdown}`).join('\n\n---\n\n'),
   citation: '已发布任务「寄存器与计数器」',
-  read: { name: 'read_course_task', args: { mode: 'single' }, summary: '已读取已发布任务「寄存器与计数器」' },
-  list: { name: 'read_course_task', args: { mode: 'list' }, summary: '已读取 2 个已发布任务' },
+  read: { name: 'read_course_task', args: { mode: 'detail', taskId: '00000000-4000-8000-8000-0000000000f4' }, summary: '已读取已发布任务「寄存器与计数器」',
+    data: { status: 'ok', taskTitle: '寄存器与计数器', requirements: { text: '用波形对照说明同步复位与异步复位的采样时机。' } } },
+  list: { name: 'read_course_task', args: { mode: 'list', limit: 3 }, summary: '已读取 2 个已发布任务',
+    data: { status: 'ok', tasks: [{ title: '寄存器与计数器' }, { title: '采样边沿' }] } },
 }
 
 export interface ScenarioDefinition { label: string; hint: string; recipe: Recipe; groups: ScriptGroup[] }

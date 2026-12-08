@@ -57,8 +57,16 @@ const snap = () => page.evaluate(() => {
 })
 
 async function settle(limit = 20000) {
+  /* 没有剧本的条目（空会话、读取失败、只读）不会开播：给一拍看它起没起，没起就直接返回。 */
+  await page.waitForTimeout(140)
+  const initial = await page.evaluate(() => ({
+    playing: !!document.querySelector('aside[data-playing]'),
+    held: !!document.querySelector('aside[data-held]'),
+    question: !!document.querySelector('.session-question-box:not(.is-closing)'),
+  }))
+  if (!initial.playing && !initial.held && !initial.question) return { ...initial, idle: true, ms: 140 }
   const started = Date.now()
-  let state = null
+  let state = initial
   while (Date.now() - started < limit) {
     state = await page.evaluate(() => ({
       playing: !!document.querySelector('aside[data-playing]'),
@@ -75,34 +83,63 @@ const rows = []
 const ONLY = process.env.ONLY ?? ''
 const SHOT = /等待首个输出|思考中|工具进行中|正文流式中|排队一条|空会话|读取失败|只读|叫停：还在等待|带引用/
 
+async function runCase(scene, key) {
+  await page.click(`[data-case="${key}"]`)
+  const first = await settle()
+  const mid = await snap()
+  const shotKey = `${OUT}/${scene}-${key.split('/').slice(1).join('-')}`
+  if (SHOT.test(key)) await page.screenshot({ path: `${shotKey}-${first.held ? 'mid' : first.question ? 'question' : 'end'}.png` })
+
+  let answered = null
+  if (first.question) {
+    const box = await page.$('.session-question-box:not(.is-closing)')
+    const input = await box.$('textarea, input[type="text"]')
+    if (input && !(await box.$$('.agent-question-option')).length) await input.fill('我卡在把预期写下来的这一步。')
+    else { const options = await box.$$('.agent-question-option'); if (options.length) await options[0].click() }
+    const submit = await box.$('button.primary')
+    if (submit) { await submit.click(); answered = await settle() }
+  } else if (first.held) {
+    await page.click('.agent-stream-lab-held button')
+    await settle()
+  }
+  const end = await snap()
+  /* 工具列验证的是「每个工具名都真的走到了这一行」：落定的轨迹是收起的，先点开再读 data-tool-name。 */
+  if (scene === 'tools') {
+    const trigger = page.locator('.agent-trace-group-trigger').last()
+    if (await trigger.count()) { await trigger.click(); await page.waitForTimeout(140) }
+    end.toolNames = await page.$$eval('.teaching-tool-record', nodes => nodes.map(node => node.getAttribute('data-tool-name')))
+    end.toolStatus = await page.$$eval('.teaching-tool-record', nodes => nodes.map(node => ({
+      name: node.getAttribute('data-tool-name'),
+      outcome: node.getAttribute('data-outcome'),
+      tone: node.getAttribute('data-tone'),
+      status: node.querySelector('.teaching-tool-status')?.textContent ?? '',
+    })))
+  }
+  rows.push({ scene, key, first, mid, end, answered })
+  console.log(scene, key, JSON.stringify({ held: first.held, q: first.question, ms: first.ms,
+    mid: { wait: mid.waiting, trace: mid.traceText.slice(0, 40), stream: mid.streaming },
+    end: { msgs: end.messages, trace: end.traces, trig: end.triggers, act: end.actions, att: end.attachmentNames, src: end.sources,
+      cite: end.citations, card: end.cards, rec: end.records, stop: end.stopped, fail: end.failureText.slice(0, 20),
+      tools: end.toolNames, toolStatus: end.toolStatus } }))
+}
+
 for (const [scene, label] of [['student', '学生主页 Agent'], ['workspace', '工作区 Agent'], ['teacher', '教师课程 Agent']]) {
   await page.click(`.agent-stream-lab-side fieldset button >> text=${label}`)
-  await page.evaluate(() => document.querySelectorAll('.agent-stream-lab-group').forEach(node => { node.open = true }))
+  await page.evaluate(() => document.querySelectorAll('.agent-stream-lab-side .agent-stream-lab-group, .agent-stream-lab-tools .agent-stream-lab-group').forEach(node => { node.open = true }))
   const keys = await page.$$eval('.agent-stream-lab-side [data-case]', nodes => nodes.map(node => node.getAttribute('data-case')))
   for (const key of keys) {
     if (ONLY && !key.includes(ONLY)) continue
-    await page.click(`[data-case="${key}"]`)
-    const first = await settle()
-    const mid = await snap()
-    const shotKey = `${OUT}/${scene}-${key.split('/').slice(1).join('-')}`
-    if (SHOT.test(key)) await page.screenshot({ path: `${shotKey}-${first.held ? 'mid' : first.question ? 'question' : 'end'}.png` })
-
-    let answered = null
-    if (first.question) {
-      const box = await page.$('.session-question-box:not(.is-closing)')
-      const input = await box.$('textarea, input[type="text"]')
-      if (input && !(await box.$$('.agent-question-option')).length) await input.fill('我卡在把预期写下来的这一步。')
-      else { const options = await box.$$('.agent-question-option'); if (options.length) await options[0].click() }
-      const submit = await box.$('button.primary')
-      if (submit) { await submit.click(); answered = await settle() }
-    } else if (first.held) {
-      await page.click('.agent-stream-lab-held button')
-      await settle()
-    }
-    const end = await snap()
-    rows.push({ scene, key, first, mid, end, answered })
-    console.log(scene, key, JSON.stringify({ held: first.held, q: first.question, ms: first.ms, mid: { wait: mid.waiting, trace: mid.traceText.slice(0, 40), stream: mid.streaming }, end: { msgs: end.messages, trace: end.traces, trig: end.triggers, act: end.actions, att: end.attachmentNames, src: end.sources, cite: end.citations, card: end.cards, rec: end.records, stop: end.stopped, fail: end.failureText.slice(0, 20) } }))
+    await runCase(scene, key)
   }
+}
+
+/* 工具列与场景无关：切回学生主页跑一遍，教师的回执由上面「保存设计」那一条覆盖。 */
+await page.click('.agent-stream-lab-side fieldset button >> text=学生主页 Agent')
+await page.evaluate(() => document.querySelectorAll('.agent-stream-lab-tools .agent-stream-lab-group').forEach(node => { node.open = true }))
+const toolKeys = await page.$$eval('.agent-stream-lab-tools [data-case]', nodes => nodes.map(node => node.getAttribute('data-case')))
+for (const key of toolKeys) {
+  if (ONLY && !key.includes(ONLY)) continue
+  await runCase('tools', key)
 }
 
 await writeFile(`${OUT}/sweep.json`, JSON.stringify({ rows, errors }, null, 2))

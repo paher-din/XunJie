@@ -1,5 +1,6 @@
 import type { AgentConversation } from '@xunjie/contracts/agent-service'
 import type { ModelMessageImage } from '@xunjie/contracts/model-connections'
+import type { JSONType } from 'zod'
 import type { SessionProjection } from '../../product/personal-history'
 
 /** 直接从投影类型取形状，脚本里的载荷跟线上契约不会各写一套。 */
@@ -14,7 +15,13 @@ export type Step =
   /** hold：把这一拍停住（思考行保持进行中），等界面点继续。 */
   | { kind: 'think'; ms: number; text: string; hold?: boolean }
   | { kind: 'tool'; ms: number; name: string; args: NonNullable<ProjectedTool['arguments']>; summary: string; failed?: boolean
-      skill?: NonNullable<ProjectedTool['skill']>; hold?: boolean }
+      skill?: NonNullable<ProjectedTool['skill']>; hold?: boolean
+      /** 工具回包的 data：结果面板按工具名分派，靠它喂出真实形状的结果。 */
+      data?: JSONType
+      /** 回包形态：除了正常完成，还有后台受理、中断、未开始、效果未知、没有回包。 */
+      result?: 'accepted' | 'interrupted' | 'not_started' | 'outcome_unknown' | 'none'
+      /** 调用刚派出、还没有回包（UI 的「准备中」）。 */
+      pending?: boolean }
   /** 提问：allowText 关掉「用自己的话回答」；malformed 让载荷解析失败，验证兜底。 */
   /** holdAt：吐到第几个 chunk 停住，用来看半截正文与流式光标。 */
   | { kind: 'say'; chunks: string[]; gapMs: number; holdAt?: number }
@@ -233,12 +240,15 @@ export class StreamEngine {
           const toolCallId = uuid(++clock + 8000)
           const at = new Date().toISOString()
           this.publish(draft => ({ ...draft, tools: [...draft.tools, { toolCallId, turnId: ids.turnId, stepId: ids.stepId, name: step.name,
-            arguments: step.args, state: 'started', result: null, stepNo: 1, createdAt: at, inputId: ids.inputId }] }))
+            arguments: step.args, state: step.pending ? 'pending' : 'started', result: null, stepNo: 1, createdAt: at, inputId: ids.inputId }] }))
           const settle = () => {
+            const result: JSONType = step.result === 'none' ? null
+              : step.result === 'accepted' ? { kind: 'accepted', taskId: uuid(++clock + 8500), summary: step.summary }
+                : step.result ? { kind: step.result, reason: step.summary }
+                  : { kind: 'completed', outcome: step.failed ? 'error' : 'success', summary: step.summary,
+                    ...(step.data !== undefined ? { data: step.data } : {}) }
             this.publish(draft => ({ ...draft, tools: draft.tools.map(tool => tool.toolCallId === toolCallId
-              ? { ...tool, state: 'closed', result: step.failed
-                ? { kind: 'completed', outcome: 'error', summary: step.summary }
-                : { kind: 'completed', outcome: 'success', summary: step.summary } } : tool) }))
+              ? { ...tool, state: 'closed', result } : tool) }))
             next()
           }
           if (step.hold) { this.running = false; this.setHeld(true, settle); return }

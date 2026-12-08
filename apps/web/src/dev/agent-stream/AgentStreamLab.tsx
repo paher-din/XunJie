@@ -9,6 +9,7 @@ import { useConversationScroll } from '../../product/conversation-scroll'
 import type { AgentSessionController } from '../../product/useAgentSession'
 import { SCENARIOS, coverage, failureScript, type LabSetup, type ScriptCase } from './scenarios'
 import { StreamEngine, type ScenarioId, type TurnScript } from './engine'
+import { TOOL_GROUPS, toolCoverage } from './tools'
 import { devImages } from './images'
 import '../../product/product.css'
 import '../../product/product-agent.css'
@@ -37,6 +38,7 @@ export default function AgentStreamLab() {
   const [pending, setPending] = useState<{ script: TurnScript; token: number } | null>(null)
   const [reason, setReason] = useState<string>(SESSION_FAILURE_FAMILIES[0].codes[0])
   const [action, setAction] = useState('')
+  const [toolFilter, setToolFilter] = useState('')
   const engine = useMemo(() => new StreamEngine({ sessionId: SESSION_ID, history: setup.history ?? 0, historyScale: setup.scale ?? 'short' }),
     [setup.history, setup.scale])
   const held = useSyncExternalStore(engine.subscribeStatus, engine.statusSnapshot)
@@ -72,10 +74,14 @@ export default function AgentStreamLab() {
     setPending({ script, token: run.current })
   }, [])
 
+  /** 点过的条目留一份：重放不必再按 key 回目录里找，工具列和场景列共用这一处。 */
+  const pickedCase = useRef<ScriptCase | null>(null)
+
   /** 点一条状态：先按它要求的会话形状重置，再放剧本；没有剧本的就只重置。
    *  带图片的条目要先把缩略图存进本机预览仓再放，否则消息渲染时读不到。 */
   const select = useCallback((key: string, item: ScriptCase) => {
     setPicked(key)
+    pickedCase.current = item
     setAction('')
     engine.stop()
     setPlaying(false)
@@ -95,14 +101,13 @@ export default function AgentStreamLab() {
   }, [engine])
 
   const replayPicked = useCallback(() => {
-    const group = definition.groups.find(item => item.cases.some(entry => item.label + '/' + entry.name === picked))
-    const item = group?.cases.find(entry => group.label + '/' + entry.name === picked)
-    if (item) select(picked, item)
-  }, [definition, picked, select])
+    if (pickedCase.current) select(picked, pickedCase.current)
+  }, [picked, select])
 
   // 换场景：目录不同，选中项回到第一条（不自动播放，避免一切换就跑起来）
   useEffect(() => {
     setPicked('')
+    pickedCase.current = null
     setPending(null)
     setSetup({ history: 6 })
   }, [scenario])
@@ -153,6 +158,8 @@ export default function AgentStreamLab() {
   const queue = queued.length ? { message: `已加入队列 ${queued.length} 条，本轮结束后按顺序发送：「${queued[0].text.slice(0, 24)}${queued[0].text.length > 24 ? '…' : ''}」` } : undefined
   const empty = !conversation.messages.length && !conversation.turns.length
   const stats = coverage()
+  const tools = toolCoverage()
+  const needle = toolFilter.trim().toLowerCase()
   const failureCount = FAILURE_CODES.reduce((sum, item) => sum + item.codes.length, 0)
   const readOnly = !!setup.readOnly
 
@@ -167,14 +174,14 @@ export default function AgentStreamLab() {
   return <div className="agent-stream-lab">
     <aside className="agent-stream-lab-side" aria-label="模拟信息流控制" data-playing={playing || undefined} data-held={held || undefined}>
       <h1>Agent 对话流 · 开发模拟</h1>
-      <p>不调用真实模型；对话区走正式的 SessionConversation 渲染路径。</p>
+      <p>不调用真实模型；对话区走正式的 SessionConversation 渲染路径。左边按处境挑，中间按工具挑。</p>
       <fieldset>
         <legend>场景</legend>
         {(Object.keys(SCENARIOS) as ScenarioId[]).map(id => <button key={id} type="button" data-on={scenario === id || undefined}
           onClick={() => setScenario(id)}>{SCENARIOS[id].label}</button>)}
       </fieldset>
       <p className="agent-stream-lab-hint">{definition.hint}</p>
-      <p className="agent-stream-lab-stat">{stats.groups} 类 · {stats.cases} 条 · 其中 {stats.scripts} 条会跑流 · 失败码 {failureCount} 个</p>
+      <p className="agent-stream-lab-stat">{stats.groups} 类 · {stats.cases} 条 · 跑流 {stats.scripts} · 失败码 {failureCount}</p>
 
       {held && <div className="agent-stream-lab-held" role="status">
         <span>已停在半路</span>
@@ -220,8 +227,37 @@ export default function AgentStreamLab() {
       <p className="agent-stream-lab-hint">上次动作：{action || '还没有点过页面里的东西'}</p>
     </aside>
 
+    <aside className="agent-stream-lab-tools" aria-label="工具调用目录">
+      <header>
+        <h2>工具调用</h2>
+        <p>{tools.tools} 个工具 · {tools.cases} 条调用</p>
+        <input value={toolFilter} onChange={event => setToolFilter(event.target.value)}
+          placeholder="筛选工具名或中文名" aria-label="筛选工具" spellCheck={false} />
+      </header>
+      {TOOL_GROUPS.map(group => {
+        const cases = needle
+          ? group.cases.filter(item => (group.label + ' ' + item.name + ' ' + item.note).toLowerCase().includes(needle))
+          : group.cases
+        if (!cases.length) return null
+        return <details key={group.label} className="agent-stream-lab-group"
+          ref={node => { if (!node) return
+            if (!node.dataset.ready) { node.dataset.ready = '1'; node.open = !['调用状态', '结果分支'].includes(group.label) }
+            if (needle) node.open = true }}>
+          <summary>{group.label}<span>{cases.length}</span></summary>
+          <p className="agent-stream-lab-hint">{group.hint}</p>
+          {cases.map(item => {
+            const key = '工具·' + group.label + '/' + item.name
+            return <button key={key} type="button" data-case={key} data-on={picked === key || undefined}
+              onClick={() => select(key, item)}>
+              <b>{item.name}</b><em>{item.note}</em>
+            </button>
+          })}
+        </details>
+      })}
+    </aside>
+
     <main className="agent-layout product-conversation product-agent agent-stream-lab-main" data-composer-host>
-      {empty && !setup.failLoad ? <div className="product-agent-body"><AgentEmptyState title="今天想探讨什么？" description="从左侧挑一条状态开始。" /></div>
+      {empty && !setup.failLoad ? <div className="product-agent-body"><AgentEmptyState title="今天想探讨什么？" description="从左边状态目录或工具列挑一条开始。" /></div>
         : <ChatViewport scrollerRef={scroller} onScroll={onScroll} onJump={onJump} readingHistory={!atBottom}
             phase={active ? 'streaming' : undefined} busy={active} padSuggestions={false} queued={false}>
           <SessionConversation controller={controller} readOnly={readOnly} progressiveHistory={scenario !== 'teacher'}
