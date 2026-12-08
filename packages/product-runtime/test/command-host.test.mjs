@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { commandKillMs } from '@xunjie/agents/capabilities/command';
-import { windowsCommandAccess } from '../src/command-windows.ts';
+import { settleCommandExit, windowsCommandAccess, withSealedProcessEnv } from '../src/command-windows.ts';
 import { commandHostKind, commandHostSupportsTool, hostCommandTool } from '../dist/command-host.js';
 import { planCommandSeatbelt, runSeatbeltCommand } from '../dist/command-seatbelt.js';
 
@@ -76,4 +77,41 @@ test('到点后进程组被杀掉，不必真的等满 600 秒', { skip: !darwin
   });
   assert.equal(result.timedOut, true);
   assert.ok(Date.now() - started < 5_000);
+});
+
+test('沙箱拉起期间宿主临时目录和用户路径不会交给库', async () => {
+  const previous = { PATH: process.env.PATH, PATHEXT: process.env.PATHEXT, TEMP: process.env.TEMP, TMP: process.env.TMP };
+  const homeBin = path.join(homedir(), `xj-not-on-path-${randomUUID()}`);
+  const hostTemp = path.join(homedir(), 'AppData', 'Local', 'Temp');
+  const session = 'D:\\data\\command-workspaces\\' + randomUUID();
+  process.env.PATH = `${previous.PATH ?? ''}${path.delimiter}${homeBin}`;
+  process.env.TEMP = hostTemp;
+  try {
+    let seen;
+    await withSealedProcessEnv(session, ['D:\\data', homedir()], async () => {
+      seen = { PATH: process.env.PATH, TEMP: process.env.TEMP, TMP: process.env.TMP };
+      throw new Error('library failed');
+    }).catch(error => { if (error.message !== 'library failed') throw error; });
+    assert.equal(seen.TEMP, session + '\\tmp');
+    assert.equal(seen.TMP, seen.TEMP);
+    assert.equal(seen.PATH.includes(homeBin), false);
+    assert.equal(process.env.TEMP, hostTemp);
+    assert.equal(process.env.PATH, `${previous.PATH ?? ''}${path.delimiter}${homeBin}`);
+  } finally {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
+test('命令进程没启动时不是一条已结束的命令', async () => {
+  const failed = new EventEmitter();
+  const pending = settleCommandExit(failed);
+  failed.emit('error', new Error('ENOENT'));
+  await assert.rejects(pending, { reason: 'spawn-failed' });
+  const exited = new EventEmitter();
+  const done = settleCommandExit(exited);
+  exited.emit('exit', 2, null);
+  assert.deepEqual(await done, { exitCode: 2, timedOut: false });
 });

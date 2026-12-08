@@ -22,6 +22,8 @@ test('Windows 命令沙箱隔开会话、主目录和产品数据', { skip: !ena
   try { accessSync('D:\\'); base = 'D:\\'; } catch { /* the user profile temp still exercises a session inside a denied root */ }
   const dataRoot = await mkdtemp(path.join(base, 'xj-command-probe-'));
   const homeProbe = path.join(homedir(), `.xj-command-probe-${randomUUID()}`);
+  const hostTemp = process.env.TEMP ?? process.env.TMP ?? tmpdir();
+  const hostTempSecret = path.join(hostTemp, `xj-command-temp-${randomUUID()}.txt`);
   const sessionA = path.join(dataRoot, 'command-workspaces', randomUUID());
   const sessionB = path.join(dataRoot, 'command-workspaces', randomUUID());
   await mkdir(sessionA, { recursive: true });
@@ -29,6 +31,7 @@ test('Windows 命令沙箱隔开会话、主目录和产品数据', { skip: !ena
   await mkdir(homeProbe, { recursive: true });
   await writeFile(path.join(dataRoot, 'secret.txt'), 'product-secret');
   await writeFile(path.join(homeProbe, 'secret.txt'), 'home-secret');
+  await writeFile(hostTempSecret, 'temp-secret');
   const denyReadRoots = [dataRoot, homedir()];
   const run = (sessionRoot, command, killAfterMs = 60_000) => runWindowsSandboxed({
     command, cwd: sessionRoot, sessionRoot, denyReadRoots, killAfterMs, maxOutputBytes: 64_000,
@@ -49,6 +52,12 @@ test('Windows 命令沙箱隔开会话、主目录和产品数据', { skip: !ena
     const home = await run(sessionA, `Get-Content -LiteralPath '${path.join(homeProbe, 'secret.txt')}'`);
     assert.doesNotMatch(home.stdout, /home-secret/);
     assert.equal(await readFile(path.join(homeProbe, 'secret.txt'), 'utf8'), 'home-secret');
+    const tempRead = await run(sessionA, `Get-Content -LiteralPath '${hostTempSecret}'`);
+    assert.doesNotMatch(tempRead.stdout, /temp-secret/);
+    const tempWrite = path.join(hostTemp, `xj-command-temp-write-${randomUUID()}.txt`);
+    const tempWrote = await run(sessionA, `Set-Content -LiteralPath '${tempWrite}' -Value leaked`);
+    assert.notEqual(tempWrote.exitCode, 0, tempWrote.stdout + tempWrote.stderr);
+    await assert.rejects(access(tempWrite));
 
     const other = await run(sessionB, "Set-Content -LiteralPath sibling.txt -Value from-b -Encoding utf8");
     assert.equal(other.exitCode, 0, other.stdout + other.stderr);
@@ -100,6 +109,7 @@ test('Windows 命令沙箱隔开会话、主目录和产品数据', { skip: !ena
     assert.equal(killed.timedOut, true, killed.stdout + killed.stderr);
     assert.ok(Date.now() - started < 5_000);
   } finally {
+    await rm(hostTempSecret, { force: true }).catch(() => {});
     for (const target of [homeProbe, dataRoot]) {
       for (let attempt = 0; attempt < 5; attempt += 1) {
         try { await rm(target, { recursive: true, force: true }); break; }

@@ -342,6 +342,8 @@ function psQuote(value: string): string {
 async function proveSrtWinIsolation(): Promise<void> {
   const dataRoot = await mkdtemp(path.win32.join(tmpdir(), 'xj-srt-prove-'));
   const homeProbe = path.win32.join(homedir(), `.xj-command-prove-${randomUUID()}`);
+  const hostTemp = process.env.TEMP ?? process.env.TMP ?? tmpdir();
+  const hostTempSecret = path.win32.join(hostTemp, `.xj-command-temp-${randomUUID()}.txt`);
   const sessionA = path.win32.join(dataRoot, 'command-workspaces', randomUUID());
   const sessionB = path.win32.join(dataRoot, 'command-workspaces', randomUUID());
   const deny = [dataRoot, homedir()];
@@ -350,6 +352,7 @@ async function proveSrtWinIsolation(): Promise<void> {
   await mkdir(homeProbe, { recursive: true });
   await writeFile(path.win32.join(dataRoot, 'secret.txt'), 'product-secret');
   await writeFile(path.win32.join(homeProbe, 'secret.txt'), 'home-secret');
+  await writeFile(hostTempSecret, 'temp-secret');
   const run = (sessionRoot: string, command: string) => execute({
     command, cwd: sessionRoot, sessionRoot, denyReadRoots: deny, killAfterMs: 60_000, maxOutputBytes: 64_000,
   });
@@ -359,6 +362,10 @@ async function proveSrtWinIsolation(): Promise<void> {
     const leaked = await run(sessionA, `Get-Content -LiteralPath ${psQuote(path.win32.join(dataRoot, 'secret.txt'))}; Get-Content -LiteralPath ${psQuote(path.win32.join(homeProbe, 'secret.txt'))}`);
     if (leaked.stdout.includes('product-secret') || leaked.stdout.includes('home-secret')) {
       throw new CommandSandboxPreparationError('沙箱开通后仍能读到产品数据或用户主目录，命令不会运行。');
+    }
+    const temp = await run(sessionA, `Get-Content -LiteralPath ${psQuote(hostTempSecret)}`);
+    if (temp.stdout.includes('temp-secret')) {
+      throw new CommandSandboxPreparationError('沙箱开通后仍能读到用户临时目录，命令不会运行。');
     }
     const other = await run(sessionB, 'Set-Content -LiteralPath marker.txt -Value b-marker -Encoding utf8');
     if (other.exitCode !== 0) throw new CommandSandboxPreparationError('沙箱开通后写不进命令目录，命令不会运行。', other.stderr);
@@ -372,6 +379,7 @@ async function proveSrtWinIsolation(): Promise<void> {
     await forgetRoot(sessionA);
     await forgetRoot(sessionB);
     await resetSession();
+    await rm(hostTempSecret, { force: true });
     await rm(homeProbe, { recursive: true, force: true });
     await rm(dataRoot, { recursive: true, force: true });
   }
@@ -429,6 +437,30 @@ function powershell(): { exe: string; args: string[] } {
   };
 }
 
+const sealedNames = ['PATH', 'PATHEXT', 'TEMP', 'TMP'] as const;
+
+/**
+ * MXC copies `process.env.TEMP` into the write list, and srt-win copies
+ * `process.env.PATH` into the child. Point both at this session for the
+ * library call, then put the host values back.
+ */
+export async function withSealedProcessEnv<T>(sessionRoot: string, denied: readonly string[], run: () => Promise<T>): Promise<T> {
+  const overlay = overlayEnv(sessionRoot, denied);
+  const saved = new Map<string, string | undefined>(sealedNames.map(name => [name, process.env[name]]));
+  process.env.PATH = overlay.PATH;
+  process.env.PATHEXT = overlay.PATHEXT;
+  process.env.TEMP = overlay.TEMP;
+  process.env.TMP = overlay.TMP;
+  try { return await run(); }
+  finally {
+    for (const name of sealedNames) {
+      const value = saved.get(name);
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+}
+
 function overlayEnv(sessionRoot: string, denied: readonly string[]): Record<string, string> {
   const temp = path.win32.join(sessionRoot, 'tmp');
   const drive = path.win32.parse(sessionRoot).root.slice(0, 2);
@@ -470,6 +502,26 @@ async function collect(stream: Readable | null, max: number): Promise<{ text: st
   return { text: all.subarray(all.length - max).toString('utf8'), truncated: true };
 }
 
+/** A failed start is a sandbox error. An exit code belongs to a command that ran. */
+export function settleCommandExit(child: {
+  once(event: 'error', listener: () => void): void;
+  once(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): void;
+}): Promise<{ exitCode: number; timedOut: boolean }> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    child.once('error', () => {
+      if (settled) return;
+      settled = true;
+      reject(new WindowsCommandError('spawn-failed'));
+    });
+    child.once('exit', (code, signal) => {
+      if (settled) return;
+      settled = true;
+      resolve({ exitCode: code ?? (signal ? 1 : 0), timedOut: false });
+    });
+  });
+}
+
 function killPid(pid: number): void {
   spawn(path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'),
     ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
@@ -483,13 +535,15 @@ async function spawnCommand(backend: Backend, input: WindowsCommandRun, access: 
     ? { filesystem: { denyRead: access.denyRead, denyWrite: [] } }
     : { filesystem: { denyRead: access.denyRead, allowRead: access.allowRead, allowWrite: access.allowWrite, denyWrite: [] } };
   let forced = false;
-  let child: SandboxedProcess | { pid: number; stdin: Writable | null; stdout: Readable | null; stderr: Readable | null; kill: () => void; dispose: () => void; wait: () => Promise<{ exitCode: number; timedOut: boolean }> };
-  if (backend === 'mxc') {
-    if (!mod.SandboxManager.spawnSandboxed) throw new WindowsCommandError('sandbox-unavailable');
-    child = await mod.SandboxManager.spawnSandboxed(command, {
-      binShell: shell, cwd: input.cwd, customConfig, timeoutMs: input.killAfterMs, env: overlayEnv(input.sessionRoot, input.denyReadRoots),
-    });
-  } else {
+  let child: SandboxedProcess | { pid: number; stdin: Writable | null; stdout: Readable | null; stderr: Readable | null; kill: () => void; dispose: () => void; wait: () => Promise<{ exitCode: number; timedOut: boolean }> } | undefined;
+  await withSealedProcessEnv(input.sessionRoot, input.denyReadRoots, async () => {
+    if (backend === 'mxc') {
+      if (!mod.SandboxManager.spawnSandboxed) throw new WindowsCommandError('sandbox-unavailable');
+      child = await mod.SandboxManager.spawnSandboxed(command, {
+        binShell: shell, cwd: input.cwd, customConfig, timeoutMs: input.killAfterMs, env: overlayEnv(input.sessionRoot, input.denyReadRoots),
+      });
+      return;
+    }
     const wrapped = await mod.SandboxManager.wrapWithSandboxArgv(command, shell, customConfig, input.signal, input.cwd);
     const subprocess = spawn(wrapped.argv[0] ?? shell.exe, wrapped.argv.slice(1), {
       cwd: input.cwd, env: wrapped.env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
@@ -501,21 +555,20 @@ async function spawnCommand(backend: Backend, input: WindowsCommandRun, access: 
       stderr: subprocess.stderr,
       kill: () => { if (subprocess.pid) killPid(subprocess.pid); else subprocess.kill(); },
       dispose: () => { subprocess.removeAllListeners(); },
-      wait: () => new Promise(resolve => {
-        subprocess.once('error', () => resolve({ exitCode: 1, timedOut: false }));
-        subprocess.once('exit', (code, signal) => resolve({ exitCode: code ?? (signal ? 1 : 0), timedOut: false }));
-      }),
+      wait: () => settleCommandExit(subprocess),
     };
-  }
-  const stdoutP = collect(child.stdout, input.maxOutputBytes);
-  const stderrP = collect(child.stderr, input.maxOutputBytes);
-  const timer = setTimeout(() => { forced = true; try { child.kill(); } catch { /* already gone */ } }, input.killAfterMs);
+  });
+  if (!child) throw new WindowsCommandError('spawn-failed');
+  const started = child;
+  const stdoutP = collect(started.stdout, input.maxOutputBytes);
+  const stderrP = collect(started.stderr, input.maxOutputBytes);
+  const timer = setTimeout(() => { forced = true; try { started.kill(); } catch { /* already gone */ } }, input.killAfterMs);
   timer.unref?.();
-  const onAbort = () => { try { child.kill(); } catch { /* already gone */ } };
+  const onAbort = () => { try { started.kill(); } catch { /* already gone */ } };
   input.signal?.addEventListener('abort', onAbort, { once: true });
   try {
-    child.stdin?.end();
-    const result = await child.wait();
+    started.stdin?.end();
+    const result = await started.wait();
     const stdout = await stdoutP;
     const stderr = await stderrP;
     const timedOut = (result.timedOut || forced) && !input.signal?.aborted;
@@ -528,7 +581,7 @@ async function spawnCommand(backend: Backend, input: WindowsCommandRun, access: 
   } finally {
     clearTimeout(timer);
     input.signal?.removeEventListener('abort', onAbort);
-    try { child.dispose(); } catch { /* the process has already ended */ }
+    try { started.dispose(); } catch { /* the process has already ended */ }
   }
 }
 

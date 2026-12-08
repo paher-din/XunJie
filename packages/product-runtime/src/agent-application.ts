@@ -21,6 +21,8 @@ import type { InstalledConfiguration } from './runtime.js';
 import { createStorageRecoveryOwner } from './storage-recovery.js';
 import { createAgentConnection } from './agent-connections.js';
 import { createDocumentTools, attachedSearchDocuments } from '@xunjie/agents/capabilities/documents/index';
+import { releaseCommandSandbox } from './command-host.js';
+import { removeCommandDirectory } from './command-directory.js';
 import { createProductAgent } from './product-agent.js';
 import { createAgentPluginStore } from './agent-plugins.js';
 import type { WorkspaceTaskOwner, WorkspaceTaskRecord } from './workspace-agent-tasks.js';
@@ -92,6 +94,10 @@ export function createStandaloneAgentApplication(options: {
     },
   };
   const agent = createProductAgent({ storage, directory, readOnly: true, commandRoot: root, taskOwner, taskPollMs: 2_000,
+    async deleted(session) {
+      await releaseCommandSandbox(root, session.sessionId);
+      await removeCommandDirectory(root, session.sessionId);
+    },
     plugins: createAgentPluginStore(join(root, 'agent-plugins')),
     models: options.models ?? ((identity, sessionId) => dependencies.forSession(identity, sessionId).models),
     async authorize(identity) { if (!admitted(identity)) await dependencies.source.describe(identity); },

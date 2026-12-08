@@ -161,7 +161,7 @@ OFL 允许嵌入和再分发，但保留字体名称，不得单独销售字体�
 - 检查脚本按生产依赖逐一校验许可证表达式；出现 AGPL、SSPL、CC BY-NC/ND 或没有宽松选项的 GPL/LGPL 时失败。
 
 <!-- npm-production:start -->
-_共 336 个生产依赖。许可证分布：MIT 242、Apache-2.0 54、BSD-3-Clause 17、ISC 14、BSD-2-Clause 2、Unlicense 2、(AFL-2.1 OR BSD-3-Clause) 1、(MIT AND Zlib) 1、(MIT OR GPL-3.0-or-later) 1、(MPL-2.0 OR Apache-2.0) 1、0BSD 1。_
+_共 365 个生产依赖。许可证分布：MIT 269、Apache-2.0 55、BSD-3-Clause 17、ISC 14、BSD-2-Clause 2、Unlicense 2、(AFL-2.1 OR BSD-3-Clause) 1、(BSD-3-Clause OR GPL-2.0) 1、(MIT AND Zlib) 1、(MIT OR GPL-3.0-or-later) 1、(MPL-2.0 OR Apache-2.0) 1、0BSD 1。_
 
 | 组件 | 版本 | 许可证 | 来源 |
 | --- | --- | --- | --- |
@@ -175,6 +175,9 @@ _共 336 个生产依赖。许可证分布：MIT 242、Apache-2.0 54、BSD-3-Cla
 | `@ai-sdk/otel/node_modules/ai` | 7.0.187 | Apache-2.0 | <https://www.npmjs.com/package/@ai-sdk/otel/node_modules/ai/v/7.0.187> |
 | `@ai-sdk/provider` | 4.0.26 | Apache-2.0 | <https://www.npmjs.com/package/@ai-sdk/provider/v/4.0.26> |
 | `@ai-sdk/provider-utils` | 5.0.58 | Apache-2.0 | <https://www.npmjs.com/package/@ai-sdk/provider-utils/v/5.0.58> |
+| `@anthropic-ai/sandbox-runtime` | 0.0.83 | Apache-2.0 | <https://www.npmjs.com/package/@anthropic-ai/sandbox-runtime/v/0.0.83> |
+| `@anthropic-ai/sandbox-runtime/node_modules/commander` | 12.1.0 | MIT | <https://www.npmjs.com/package/@anthropic-ai/sandbox-runtime/node_modules/commander/v/12.1.0> |
+| `@anthropic-ai/sandbox-runtime/node_modules/zod` | 3.25.76 | MIT | <https://www.npmjs.com/package/@anthropic-ai/sandbox-runtime/node_modules/zod/v/3.25.76> |
 | `@anthropic-ai/sdk` | 1.1.0 | Apache-2.0 | <https://www.npmjs.com/package/@anthropic-ai/sdk/v/1.1.0> |
 | `@arizeai/openinference-core` | 2.9.1 | Apache-2.0 | <https://www.npmjs.com/package/@arizeai/openinference-core/v/2.9.1> |
 | `@arizeai/openinference-core/node_modules/@opentelemetry/api` | 1.9.1 | Apache-2.0 | <https://www.npmjs.com/package/@arizeai/openinference-core/node_modules/@opentelemetry/api/v/1.9.1> |
@@ -224,6 +227,26 @@ _共 336 个生产依赖。许可证分布：MIT 242、Apache-2.0 54、BSD-3-Cla
 | `@formatjs/fast-memoize` | 3.1.7 | MIT | <https://www.npmjs.com/package/@formatjs/fast-memoize/v/3.1.7> |
 | `@formatjs/icu-messageformat-parser` | 3.5.18 | MIT | <https://www.npmjs.com/package/@formatjs/icu-messageformat-parser/v/3.5.18> |
 | `@formatjs/icu-skeleton-parser` | 2.1.11 | MIT | <https://www.npmjs.com/package/@formatjs/icu-skeleton-parser/v/2.1.11> |
+| `@koromix/koffi-android-arm64` | 3.4.1 | MIT | <https://www.npmjs.com/package/@koromix/koffi-android-arm64/v/3.4.1> |
+| `@koromix/koffi-android-x64` | 3.4.1 | MIT | <https://www.npmjs.com/package/@koromix/koffi-android-x64/v/3.4.1> |
+| `@koromix/koffi-darwin-arm64` | 3.4.1 | MIT | <https://www.npmjs.com/package/@koromix/koffi-darwin-arm64/v/3.4.1> |
+| `@koromix/koffi-darwin-x64` | 3.4.1 | MIT | <https://www.npmjs.com/package/@koromix/koffi-darwin-x64/v/3.4.1> |
+| `@koromix/koffi-freebsd-arm64` | 3.4.1 | MIT | <https://www.npmjs.com/package/@koromix/koffi-freebsd-arm64/v/3.4.1> |
+| `@koromix/koffi-freebsd-ia32` | 3.4.1 | MIT | <https://www.npmjs.com/package/@koromix/koffi-freebsd-ia32/v/3.4.1> |
+| `@koromix/koffi-freebsd-x64` | 3.4.1 | MIT | <https://www.npmjs.com/package/@koromix/koffi-freebsd-x64/v/3.4.1> |
+| `@koromix/koffi-linux-arm` | 3.4.1 | MIT | <https://www.npmjs.com/package/@koromix/koffi-linux-arm/v/3.4.1> |
+| `@koromix/koffi-linux-arm64` | 3.4.1 | MIT | <https://www.npmjs.com/package/@koromix/koffi-linux-arm64/v/3.4.1> |
+| `@koromix/koffi-linux-ia32` | 3.4.1 | MIT | <https://www.npmjs.com/package/@koromix/koffi-linux-ia32/v/3.4.1> |
+| `@koromix/koffi-linux-loong64` | 3.4.1 | MIT | <https://www.npmjs.com/package/@koromix/koffi-linux-loong64/v/3.4.1> |
+| `@koromix/koffi-linux-ppc64` | 3.4.1 | MIT | <https://www.npmjs.com/package/@koromix/koffi-linux-ppc64/v/3.4.1> |
+| `@koromix/koffi-linux-riscv64` | 3.4.1 | MIT | <https://www.npmjs.com/package/@koromix/koffi-linux-riscv64/v/3.4.1> |
+| `@koromix/koffi-linux-x64` | 3.4.1 | MIT | <https://www.npmjs.com/package/@koromix/koffi-linux-x64/v/3.4.1> |
+| `@koromix/koffi-openbsd-arm64` | 3.4.1 | MIT | <https://www.npmjs.com/package/@koromix/koffi-openbsd-arm64/v/3.4.1> |
+| `@koromix/koffi-openbsd-ia32` | 3.4.1 | MIT | <https://www.npmjs.com/package/@koromix/koffi-openbsd-ia32/v/3.4.1> |
+| `@koromix/koffi-openbsd-x64` | 3.4.1 | MIT | <https://www.npmjs.com/package/@koromix/koffi-openbsd-x64/v/3.4.1> |
+| `@koromix/koffi-win32-arm64` | 3.4.1 | MIT | <https://www.npmjs.com/package/@koromix/koffi-win32-arm64/v/3.4.1> |
+| `@koromix/koffi-win32-ia32` | 3.4.1 | MIT | <https://www.npmjs.com/package/@koromix/koffi-win32-ia32/v/3.4.1> |
+| `@koromix/koffi-win32-x64` | 3.4.1 | MIT | <https://www.npmjs.com/package/@koromix/koffi-win32-x64/v/3.4.1> |
 | `@larksuite/channel` | 0.7.1 | MIT | <https://www.npmjs.com/package/@larksuite/channel/v/0.7.1> |
 | `@larksuite/channel/node_modules/agent-base` | 9.0.0 | MIT | <https://www.npmjs.com/package/@larksuite/channel/node_modules/agent-base/v/9.0.0> |
 | `@larksuite/channel/node_modules/https-proxy-agent` | 9.1.0 | MIT | <https://www.npmjs.com/package/@larksuite/channel/node_modules/https-proxy-agent/v/9.1.0> |
@@ -232,6 +255,7 @@ _共 336 个生产依赖。许可证分布：MIT 242、Apache-2.0 54、BSD-3-Cla
 | `@lezer/highlight` | 1.2.5 | MIT | <https://www.npmjs.com/package/@lezer/highlight/v/1.2.5> |
 | `@lezer/lr` | 1.4.12 | MIT | <https://www.npmjs.com/package/@lezer/lr/v/1.4.12> |
 | `@marijn/find-cluster-break` | 1.0.4 | MIT | <https://www.npmjs.com/package/@marijn/find-cluster-break/v/1.0.4> |
+| `@microsoft/mxc-sdk` | 1.2.0 | MIT | <https://www.npmjs.com/package/@microsoft/mxc-sdk/v/1.2.0> |
 | `@napi-rs/canvas` | 1.1.0 | MIT | <https://www.npmjs.com/package/@napi-rs/canvas/v/1.1.0> |
 | `@napi-rs/canvas-android-arm64` | 1.1.0 | MIT | <https://www.npmjs.com/package/@napi-rs/canvas-android-arm64/v/1.1.0> |
 | `@napi-rs/canvas-darwin-arm64` | 1.1.0 | MIT | <https://www.npmjs.com/package/@napi-rs/canvas-darwin-arm64/v/1.1.0> |
@@ -257,6 +281,7 @@ _共 336 个生产依赖。许可证分布：MIT 242、Apache-2.0 54、BSD-3-Cla
 | `@opentelemetry/sdk-trace` | 3.1.1 | Apache-2.0 | <https://www.npmjs.com/package/@opentelemetry/sdk-trace/v/3.1.1> |
 | `@opentelemetry/semantic-conventions` | 1.45.0 | Apache-2.0 | <https://www.npmjs.com/package/@opentelemetry/semantic-conventions/v/1.45.0> |
 | `@pinojs/redact` | 0.4.0 | MIT | <https://www.npmjs.com/package/@pinojs/redact/v/0.4.0> |
+| `@pondwader/socks5-server` | 1.0.10 | MIT | <https://www.npmjs.com/package/@pondwader/socks5-server/v/1.0.10> |
 | `@protobufjs/aspromise` | 1.1.2 | BSD-3-Clause | <https://www.npmjs.com/package/@protobufjs/aspromise/v/1.1.2> |
 | `@protobufjs/base64` | 1.1.2 | BSD-3-Clause | <https://www.npmjs.com/package/@protobufjs/base64/v/1.1.2> |
 | `@protobufjs/codegen` | 2.0.5 | BSD-3-Clause | <https://www.npmjs.com/package/@protobufjs/codegen/v/2.0.5> |
@@ -378,6 +403,7 @@ _共 336 个生产依赖。许可证分布：MIT 242、Apache-2.0 54、BSD-3-Cla
 | `json-schema-traverse` | 1.0.0 | MIT | <https://www.npmjs.com/package/json-schema-traverse/v/1.0.0> |
 | `jszip` | 3.10.2 | (MIT OR GPL-3.0-or-later) | <https://www.npmjs.com/package/jszip/v/3.10.2> |
 | `katex` | 0.19.1 | MIT | <https://www.npmjs.com/package/katex/v/0.19.1> |
+| `koffi` | 3.4.1 | MIT | <https://www.npmjs.com/package/koffi/v/3.4.1> |
 | `lie` | 3.3.0 | MIT | <https://www.npmjs.com/package/lie/v/3.3.0> |
 | `light-my-request` | 6.6.0 | BSD-3-Clause | <https://www.npmjs.com/package/light-my-request/v/6.6.0> |
 | `light-my-request/node_modules/process-warning` | 4.0.1 | MIT | <https://www.npmjs.com/package/light-my-request/node_modules/process-warning/v/4.0.1> |
@@ -395,6 +421,9 @@ _共 336 个生产依赖。许可证分布：MIT 242、Apache-2.0 54、BSD-3-Cla
 | `monaco-editor/node_modules/marked` | 14.0.0 | MIT | <https://www.npmjs.com/package/monaco-editor/node_modules/marked/v/14.0.0> |
 | `ms` | 2.1.3 | MIT | <https://www.npmjs.com/package/ms/v/2.1.3> |
 | `node-addon-api` | 8.9.2 | MIT | <https://www.npmjs.com/package/node-addon-api/v/8.9.2> |
+| `node-forge` | 1.4.4 | (BSD-3-Clause OR GPL-2.0) | <https://www.npmjs.com/package/node-forge/v/1.4.4> |
+| `node-pty` | 1.1.0 | MIT | <https://www.npmjs.com/package/node-pty/v/1.1.0> |
+| `node-pty/node_modules/node-addon-api` | 7.1.1 | MIT | <https://www.npmjs.com/package/node-pty/node_modules/node-addon-api/v/7.1.1> |
 | `object-inspect` | 1.14.0 | MIT | <https://www.npmjs.com/package/object-inspect/v/1.14.0> |
 | `ogl` | 1.0.11 | Unlicense | <https://www.npmjs.com/package/ogl/v/1.0.11> |
 | `on-exit-leak-free` | 2.1.2 | MIT | <https://www.npmjs.com/package/on-exit-leak-free/v/2.1.2> |

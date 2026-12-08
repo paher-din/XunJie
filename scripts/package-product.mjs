@@ -488,6 +488,44 @@ export async function bundleApplication(app, { sourceRoot = root, platform = `${
   return result;
 }
 
+/**
+ * Files the win32-x64 command path never loads. MXC spawn uses
+ * `bin/x64/mxc_ffi.dll` through koffi. That library names `wxc-exec.exe`,
+ * `wslcsdk.dll`, and the WSL and Windows Sandbox helpers, so those stay.
+ * Older Windows uses `vendor/srt-win/x64/srt-win.exe`. `node-pty` loads only
+ * when something asks for a terminal, which this tool does not.
+ */
+export const commandSandboxUnusedPaths = [
+  '@microsoft/mxc-sdk/bin/arm64',
+  '@microsoft/mxc-sdk/bin/x64/libmxc_ffi.so',
+  '@microsoft/mxc-sdk/bin/x64/lxc-exec',
+  '@microsoft/mxc-sdk/bin/x64/unix-test-proxy',
+  '@microsoft/mxc-sdk/bin/x64/mxc-diagnostic-console.exe',
+  '@microsoft/mxc-sdk/bin/x64/wxc-test-proxy.exe',
+  '@anthropic-ai/sandbox-runtime/vendor/seccomp',
+  '@anthropic-ai/sandbox-runtime/vendor/srt-win/arm64',
+  'node-pty',
+];
+
+const unusedSandboxSuffix = /\.(?:map|pdb|d\.ts|spdx\.json)$/i;
+
+async function removeUnusedSandboxSuffixes(directory) {
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) await removeUnusedSandboxSuffixes(path);
+    else if (unusedSandboxSuffix.test(entry.name)) await rm(path, { force: true });
+  }
+}
+
+export async function pruneCommandSandbox(nodeModulesDir, packageDirectories) {
+  for (const relativePath of commandSandboxUnusedPaths) {
+    await rm(join(nodeModulesDir, relativePath), { recursive: true, force: true });
+  }
+  for (const directory of packageDirectories) {
+    if (await exists(directory)) await removeUnusedSandboxSuffixes(directory);
+  }
+}
+
 /** Windows command sandbox stays a real package so its native broker and MXC loader keep their own paths. */
 export async function stageCommandSandbox(app, platform) {
   if (platform !== 'win32-x64') return [];
@@ -505,12 +543,17 @@ export async function stageCommandSandbox(app, platform) {
     const installed = join(staging, 'node_modules');
     const destination = join(app, 'node_modules');
     await mkdir(destination, { recursive: true });
-    const packages = [];
+    const copied = [];
     for (const name of await readdir(installed)) {
       await cp(join(installed, name), join(destination, name), { recursive: true, dereference: true });
       if (name.startsWith('@')) {
-        for (const inner of await readdir(join(installed, name))) packages.push(join(destination, name, inner));
-      } else packages.push(join(destination, name));
+        for (const inner of await readdir(join(installed, name))) copied.push(join(destination, name, inner));
+      } else copied.push(join(destination, name));
+    }
+    await pruneCommandSandbox(destination, copied);
+    const packages = [];
+    for (const directory of copied) {
+      if (await exists(directory)) packages.push(directory);
     }
     await stat(join(destination, '@anthropic-ai', 'sandbox-runtime', 'package.json'));
     await stat(join(destination, '@anthropic-ai', 'sandbox-runtime', 'vendor', 'srt-win', 'x64', 'srt-win.exe'));
