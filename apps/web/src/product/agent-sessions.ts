@@ -7,7 +7,9 @@ import { agentInputSchema, agentInputReceiptSchema, agentEventSchema, agentTurnS
 import { agentAcceptedRequestSchema, agentConversationSchema, applyAgentConversationDelta, type AgentConversation } from '@xunjie/contracts/agent-service'
 import { learningTargetSchema, type LearningTarget, type SpaceIdentity } from '@xunjie/contracts/spaces'
 
-export interface SessionSubject { identity: SpaceIdentity; spaceKey: string; namespace: string; teacherCourseId?: string }
+export interface SessionSubject { identity: SpaceIdentity; spaceKey: string; namespace: string; teacherCourseId?: string
+  /** The teacher's own cross-course conversations; never true together with `teacherCourseId`. */
+  teacherHome?: boolean }
 
 /** One verified route visit can fetch its first projection while the reader module loads. */
 export interface InitialSessionRead {
@@ -54,7 +56,8 @@ export class AgentSessionsClient {
   readonly scope: string
   constructor(readonly subject: SessionSubject) {
     this.scope = JSON.stringify([subject.namespace, subject.spaceKey, subject.identity.kind, subject.identity.environmentId,
-      subject.identity.spaceId, subject.identity.principalId, ...(subject.teacherCourseId ? [subject.teacherCourseId] : [])])
+      subject.identity.spaceId, subject.identity.principalId,
+      ...(subject.teacherCourseId ? [subject.teacherCourseId] : []), ...(subject.teacherHome ? ['home'] : [])])
   }
   private endpoint(route: string) {
     return '/api/learning/agent-sessions' + (route && !route.startsWith('?') ? '/' + route : route)
@@ -62,15 +65,19 @@ export class AgentSessionsClient {
   private headers() {
     const { identity, spaceKey, namespace } = this.subject
     return { 'content-type': 'application/json', 'x-xj-agent-contract': '3', 'x-xj-space': spaceKey, 'x-xj-namespace': namespace,
-      ...(this.subject.teacherCourseId ? { 'x-xj-teacher-agent': '1' } : {}),
+      ...(this.teacher ? { 'x-xj-teacher-agent': '1' } : {}),
       'x-xj-expected-subject': [identity.environmentId, identity.spaceId, identity.principalId].join('.') }
   }
+  private get teacher() { return !!this.subject.teacherCourseId || this.subject.teacherHome === true }
   private failure(value: unknown, status: number) {
     const failure = z.object({ error: z.string() }).safeParse(value)
     const code = failure.success ? failure.data.error : 'unavailable'
-    return new AgentSessionRequestError(code, status, ({ incompatible: '对话服务版本不兼容，请更新后继续。', forbidden: this.subject.teacherCourseId ? '当前账号没有这门课程的教师 Agent 访问权限。' : '当前会话的访问资格已失效，请恢复原账号。',
+    const teacher = this.teacher
+    return new AgentSessionRequestError(code, status, ({ incompatible: '对话服务版本不兼容，请更新后继续。',
+      forbidden: this.subject.teacherCourseId ? '当前账号没有这门课程的教师 Agent 访问权限。'
+        : this.subject.teacherHome ? '当前账号没有教师助手的访问权限，请重新登录教师账号。' : '当前会话的访问资格已失效，请恢复原账号。',
       conflict: '会话或输入已变化，请刷新后再操作。', missing: '原会话或请求暂时无法读取。',
-      unavailable: this.subject.teacherCourseId ? '教师 Agent 暂时不可用，请检查本机服务或学校登录。' : '对话服务暂时不可用，请稍后重试。' } as Record<string, string>)[code] ?? '操作结果尚未确认，原请求已保留，请重试。')
+      unavailable: teacher ? '教师 Agent 暂时不可用，请检查本机服务或学校登录。' : '对话服务暂时不可用，请稍后重试。' } as Record<string, string>)[code] ?? '操作结果尚未确认，原请求已保留，请重试。')
   }
   async request(route = '', body?: unknown): Promise<unknown> {
     const url = this.endpoint(route)
@@ -78,7 +85,7 @@ export class AgentSessionsClient {
       method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
       headers: this.headers(), ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(60000),
     })
-    const response = await (body === undefined && !this.subject.teacherCourseId
+    const response = await (body === undefined && !this.teacher
       ? studentEntryReads.fetch(url.slice('/api/learning/'.length), this.subject, load) : load())
     const value = await response.json()
     if (!response.ok) throw this.failure(value, response.status)
@@ -118,9 +125,15 @@ export class AgentSessionsClient {
     if (subject(result.identity) !== subject(this.subject.identity)) throw fail('forbidden', '会话不属于当前身份。')
     if (this.subject.teacherCourseId && (result.scenario !== 'teacher-assistant' || result.courseId !== this.subject.teacherCourseId))
       throw fail('corrupt', '会话不属于当前任教课程。')
+    if (this.subject.teacherHome && (result.scenario !== 'teacher-home-assistant' || result.courseId !== undefined))
+      throw fail('corrupt', '会话不属于当前教师。')
     return result
   }
-  async list() { return z.object({ items: z.array(agentSessionSchema) }).strict().parse(await this.request()).items.map(item => this.session(item)) }
+  async list() {
+    const result = z.object({ items: z.array(agentSessionSchema) }).strict()
+      .parse(await this.request(this.subject.teacherHome ? '?home=1' : ''))
+    return result.items.map(item => this.session(item))
+  }
   async listTeacherCourse(courseId: string) {
     const course = z.uuid().parse(courseId)
     const result = z.object({ items: z.array(agentSessionSchema) }).strict()
@@ -208,7 +221,8 @@ export class SessionOutbox {
     const previous = this.start(); if (previous) return previous
     const sessionId = crypto.randomUUID()
     const courseId = this.client.subject.teacherCourseId
-    const scenario = courseId ? { scenario: 'teacher-assistant', courseId } : { scenario: 'student-assistant' }
+    const scenario = courseId ? { scenario: 'teacher-assistant', courseId }
+      : this.client.subject.teacherHome ? { scenario: 'teacher-home-assistant' } : { scenario: 'student-assistant' }
     const value = startSchema.parse({ version: 3, create: { sessionId, requestId: crypto.randomUUID(), ...scenario, title: text.trim().slice(0, 80) || null },
       input: { sessionId, requestId: crypto.randomUUID(), text, context } })
     this.storage.setItem(this.key + '.first', JSON.stringify(value))

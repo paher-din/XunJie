@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { StorageError } from '@xunjie/storage';
 import { courseInboxSchema, inboxContactsSchema, inboxSendResultSchema, inboxThreadViewSchema,
   type CourseInbox, type InboxContact, type InboxSendResult, type InboxThreadView } from '@xunjie/contracts/course-inbox';
-import type { StudentInboxPort } from '@xunjie/agents/student-assistant/tools/inbox-tool';
+import type { InboxPort } from '@xunjie/agents/student-assistant/tools/inbox-tool';
 
 export interface StudentInboxSchool {
   account(): Promise<{ key: string } | null>;
@@ -11,7 +11,8 @@ export interface StudentInboxSchool {
   forward(connectionId: string, route: string, body?: unknown, expectedSubject?: string, search?: string): Promise<unknown>;
 }
 
-export function createStudentInbox(client: StudentInboxSchool): () => Promise<StudentInboxPort | null> {
+/** One school inbox, read as either side of the same teacher/student relationship. */
+export function createSchoolInbox(client: StudentInboxSchool, side: 'student' | 'teacher'): () => Promise<InboxPort | null> {
   return async () => {
     let current: { key: string } | null;
     try { current = await client.account(); }
@@ -24,8 +25,9 @@ export function createStudentInbox(client: StudentInboxSchool): () => Promise<St
     const identity = listed.find(item => item.key === current!.key)?.identity;
     if (!identity) return null;
     const expectedSubject = [identity.environmentId, identity.spaceId, identity.principalId].join('.');
+    const search = side === 'teacher' ? '?role=teacher' : undefined;
     const call = async (route: string, body?: unknown) => {
-      try { return await client.forward(connectionId, route, body, expectedSubject); }
+      try { return await client.forward(connectionId, route, body, expectedSubject, search); }
       catch (error) { throw asStorage(error); }
     };
     return {
@@ -46,6 +48,10 @@ export function createStudentInbox(client: StudentInboxSchool): () => Promise<St
       },
     };
   };
+}
+
+export function createStudentInbox(client: StudentInboxSchool) {
+  return createSchoolInbox(client, 'student');
 }
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {

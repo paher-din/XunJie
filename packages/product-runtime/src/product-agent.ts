@@ -143,6 +143,7 @@ const capabilityGroups = {
   'student-assistant': [historySearch],
   'workspace-assistant': [pdfContinuation],
   'teacher-assistant': [pdfContinuation],
+  'teacher-home-assistant': [],
 } satisfies Record<AgentSession['scenario'], readonly ContextCapabilityGroup[]>;
 
 function hasFixedPdf(input: ScenarioInput) {
@@ -161,6 +162,11 @@ export function createProductAgent(options: ProductAgentOptions) {
   const factories = {
     async 'teacher-assistant'(session: AgentSession) {
       return options.teacherScene?.(session) ?? createTeacherAssistant();
+    },
+    async 'teacher-home-assistant'(session: AgentSession) {
+      // A home session has no course and no school data unless the host can supply the teacher port.
+      if (!options.teacherScene) throw new Error('missing-teacher-home-scene');
+      return options.teacherScene(session);
     },
     async 'student-assistant'(session: AgentSession) {
       const parts = await options.scene(session);
