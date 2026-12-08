@@ -53,6 +53,7 @@ import { channelExecutionMigration, channelCheckpointMigration, validateChannelE
 import { sessionRecoveryMigration } from './session-checkpoints.js';
 import { teacherWorkspaceMigration, teacherWorkspaceRecoveryMigration, teacherWorkspaceSettingsMigration,
   validateTeacherWorkspace } from './teacher-workspace.js';
+import { componentPresentationMigration, createTeacherComponentLibrary, teacherComponentLibraryMigration, validateTeacherComponentLibrary } from './teacher-component-library.js';
 import type { NativeSessionHostOptions } from './native-sessions.js';
 export type { ActionIntentOptions } from './intents.js';
 export type { NativeSessionHostOptions } from './native-sessions.js';
@@ -62,6 +63,8 @@ export { createMaterialSearch } from './material-search.js';
 export { createSkills, learningSkillsMigration, validateSkills } from './skills.js';
 export { createTeacherWorkspace, teacherWorkspaceMigration, teacherWorkspaceRecoveryMigration,
   teacherWorkspaceSettingsMigration, validateTeacherWorkspace, type TeacherWorkspaceDependencies } from './teacher-workspace.js';
+export { createTeacherComponentLibrary, teacherComponentLibraryMigration, teacherComponentLibrarySourceSpecs,
+  validateTeacherComponentLibrary, type TeacherComponentLibrary } from './teacher-component-library.js';
 export type { SkillsOwner } from './skills.js';
 
 export const learningMigrations: readonly Migration[] = [{ version: 1, name: 'course-free-activities', sql: `
@@ -87,7 +90,7 @@ teacherWorkspaceMigration, { version: 37, name: 'shared-material-originals', sql
   ALTER TABLE study_copy_cache ADD COLUMN resource_id uuid;
 ` }, teacherWorkspaceSettingsMigration, teacherWorkspaceRecoveryMigration, pdfIndexMigration, submissionNoticeMigration,
 workspaceHistoryIndexMigration, workspaceIndexMigration, submissionFeedbackMigration, assistantChannelMigration,
-assistantChannelOutboxMigration, submissionNumberMigration, studentProfileMigration];
+assistantChannelOutboxMigration, submissionNumberMigration, studentProfileMigration, teacherComponentLibraryMigration, componentPresentationMigration];
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const scope = (identity: SpaceIdentity) => [identity.environmentId, identity.spaceId, identity.principalId];
 const fail = (code: 'missing' | 'forbidden' | 'identity-conflict' | 'invalid'): never => { throw new StorageError(code); };
@@ -107,6 +110,7 @@ function requestResult(row: Record<string, unknown>): CourseActivityResult {
 }
 
 export async function validateLearningData(storage: OwnedStorage) {
+  await validateTeacherComponentLibrary(storage);
   await validateTeacherWorkspace(storage);
   await validateSkills(storage);
   await validatePersonalProjects(storage);
@@ -275,6 +279,19 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
       return activity;
     });
     return activitySchema.parse(receipt.result);
+  }
+  async function createLessonPreview(identity: SpaceIdentity, goal: string, lessonPreview: NonNullable<LearningActivity['lessonPreview']>) {
+    const target = await access(identity);
+    const activityId = operationId(JSON.stringify(['lesson-preview', ...scope(identity), lessonPreview.courseId, lessonPreview.draftId, lessonPreview.revision]));
+    const existing = await storage.receipt('lesson-preview:' + activityId);
+    if (existing) return { activityId }; // A draft revision has one private workspace, also across host updates.
+    const receipt = await storage.request({ requestId: 'lesson-preview:' + activityId, fingerprint: fingerprint({ goal, lessonPreview }) }, async tx => {
+      const activity = activitySchema.parse({ activityId, identity, target, goal, question: '', references: [], status: 'open',
+        createdAt: new Date().toISOString(), purpose: 'preview', lessonPreview });
+      await tx.query('INSERT INTO activities VALUES ($1,$2,$3,$4,$5)', [activityId, ...scope(identity), JSON.stringify(activity)]);
+      return { activityId };
+    });
+    return receipt.result;
   }
   async function markRejected(requestId: string, inputDigest: string, error: unknown) {
     const code = error instanceof StorageError ? error.code : 'unavailable';
@@ -448,7 +465,7 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
         await courses.verifyComponentReference(identity, { releaseId: activity.course.releaseId,
           key: action.execution.instance.key, definitionDigest: action.execution.instance.definitionDigest });
       } } } : {}) });
-  return { create, createCourse, courseResult, list, listForHome, open, readForInspection, confirmsCourseUpgrade, receipt, setStatus, setCourseProgress, artifacts: createTeachingArtifacts(storage, open, assertArtifactAdoption), works, pdf, materials, search, indexedPages, drafts, intents, executions, executionRecords,
+  return { create, createCourse, createLessonPreview, courseResult, list, listForHome, open, readForInspection, confirmsCourseUpgrade, receipt, setStatus, setCourseProgress, artifacts: createTeachingArtifacts(storage, open, assertArtifactAdoption), works, pdf, materials, search, indexedPages, drafts, intents, executions, executionRecords,
     studyCopies: createStudyCopies(storage, pdfIndex), schoolDeliveries: createSchoolDeliveries(storage, { activity: open }),
     agentPreferences: createAgentPreferences(storage, access),
     studentProfiles: createStudentProfiles(storage, open),

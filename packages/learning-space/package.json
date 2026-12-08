@@ -17,6 +17,10 @@
       "types": "./dist/courses/index.d.ts",
       "import": "./dist/courses/index.js"
     },
+    "./courses/component-validator": {
+      "types": "./dist/courses/component-validator.d.ts",
+      "import": "./dist/courses/component-validator.js"
+    },
     "./courses/downloaded": {
       "types": "./dist/courses/downloaded.d.ts",
       "import": "./dist/courses/downloaded.js"
@@ -112,6 +116,18 @@
     "./learning-data/workspace-material-index": {
       "types": "./dist/learning-data/workspace-material-index.d.ts",
       "import": "./dist/learning-data/workspace-material-index.js"
+    },
+    "./learning-data/teacher-component-library": {
+      "types": "./dist/learning-data/teacher-component-library.d.ts",
+      "import": "./dist/learning-data/teacher-component-library.js"
+    },
+    "./learning-data/artifact-to-component": {
+      "types": "./dist/learning-data/artifact-to-component.d.ts",
+      "import": "./dist/learning-data/artifact-to-component.js"
+    },
+    "./component-presentation": {
+      "types": "./dist/courses/component-presentation.d.ts",
+      "import": "./dist/courses/component-presentation.js"
     }
   },
   "scripts": {
@@ -126,7 +142,9 @@
     "pdfjs-dist": "6.5.438",
     "saxes": "6.0.0",
     "yaml": "2.8.2",
-    "zod": "4.6.5"
+    "zod": "4.6.5",
+    "@xunjie/ui": "0.1.0",
+    "playwright-core": "1.64.0"
   },
   "devDependencies": {
     "@types/node": "24.19.1",

@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import { courseActivityBindingSchema } from './courses.js';
+import { courseActivityBindingSchema, courseChecklistSchema } from './courses.js';
 import { standaloneActivitySchema, standaloneHomeActivityListSchema } from './activity-list.js';
+import { componentBindingsSchema } from './components.js';
 export { createActivitySchema, type CreateActivity } from './activity-list.js';
 
 /** UTF-8 text preserves original newline separators; binary and component state remain typed. */
@@ -25,12 +26,19 @@ export const courseProgressInputSchema = z.object({ requestId: z.uuid(), activit
 
 export const activitySchema = standaloneActivitySchema.extend({
   course: courseActivityBindingSchema.optional(),
+  lessonPreview: z.strictObject({ courseId: z.uuid(), draftId: z.uuid(), revision: z.number().int().positive(),
+    components: componentBindingsSchema, sourceReleases: z.record(z.string(), z.uuid()),
+    instructions: z.strictObject({ taskContent: z.string(), requirements: z.string(), objectives: z.array(z.string()), checklist: courseChecklistSchema.optional() }).optional() }).optional(),
   completedObjectives: z.array(courseObjectiveIndexSchema).max(20).refine(indexes => new Set(indexes).size === indexes.length).optional(),
 }).refine(activity => {
   const { completedObjectives, course, purpose } = activity;
-  return completedObjectives === undefined || (!!course && !purpose && completedObjectives.every(index => index < course.objectives.length));
+  return (!activity.lessonPreview || (purpose === 'preview' && !course))
+    && (completedObjectives === undefined || (!!course && !purpose && completedObjectives.every(index => index < course.objectives.length)));
 });
 export type LearningActivity = z.infer<typeof activitySchema>;
+export function activityComponentBindings(activity: LearningActivity) {
+  return activity.course?.components ?? activity.lessonPreview?.components ?? [];
+}
 
 const studentProfileTextSchema = z.object({
   markdown: z.string(),

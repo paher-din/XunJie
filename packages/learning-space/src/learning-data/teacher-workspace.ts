@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { componentImportSchema } from '@xunjie/contracts/components';
 import { StorageError, type Migration, type OwnedStorage, type OwnedTransaction } from '@xunjie/storage';
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import {
@@ -42,6 +43,10 @@ import type {
 } from '@xunjie/contracts/courses';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { contentResourceId, contentSha256 } from '../content-address.js';
+import { releasedActivityTools, type TeacherActivityTool } from '@xunjie/contracts/teacher-agent';
+import { fixedTeacherComponent, readTeacherComponent, storeTeacherComponent } from '../courses/teacher-components.js';
+import { validateComponentPackage } from '../courses/component-validator.js';
+import type { TeacherComponentLibrary } from './teacher-component-library.js';
 
 const uuid = z.uuid();
 const rowId = (value: unknown) => String(value);
@@ -53,6 +58,12 @@ const fail = (code: 'forbidden' | 'missing' | 'invalid' | 'conflict' | 'identity
 const sameIdentity = (a: SpaceIdentity, b: SpaceIdentity) => a.environmentId === b.environmentId
   && a.spaceId === b.spaceId && a.principalId === b.principalId && a.kind === b.kind;
 const requestKey = (requestId: string) => operationId('teacher-workspace:' + requestId);
+// A library selection is transferred as a pinned, course-owned resource. Its device
+// library lookup and cached format hint do not identify a library on the school.
+function schoolActivityTool(tool: TeacherActivityTool): TeacherActivityTool {
+  const { sourceKind: _origin, formatVersion: _format, materialIds, ...binding } = tool;
+  return { ...binding, ...(materialIds?.length ? { materialIds } : {}) };
+}
 const publicationResultSchema = courseRegistrationResultSchema;
 const releaseSettingsSchema = z.strictObject({
   scope: z.enum(['course', 'selected']),
@@ -251,6 +262,7 @@ export type TeacherWorkspaceDependencies = {
   roster(identity: SpaceIdentity, courseId: string): Promise<{ principalId: string; name: string }[]>;
   delegate(identity: SpaceIdentity, courseId: string, command: TeacherDesignCommand): Promise<unknown>;
   verifyEvidence?(identity: SpaceIdentity, courseId: string, evidence: z.infer<typeof teacherDesignProposalSchema>['proposal']['evidence']): Promise<void>;
+  componentLibrary?: TeacherComponentLibrary;
 };
 
 type VersionRow = {
@@ -887,6 +899,8 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
     }));
     return {
       title: release.taskTitle,
+      ...(release.components?.some(item => item.configuration.placement)
+        ? { activityTools: releasedActivityTools(release.releaseId, release.components) } : {}),
       summary: release.taskContent ?? summary ?? '',
       requirements: release.requirements.slice(0, 17000),
       objectives: checklist.map(item => item.text),
@@ -1652,6 +1666,24 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
     return receipt.result;
   }
 
+  async function resolveActivityComponent(identity: SpaceIdentity, courseId: string, tool: TeacherActivityTool) {
+    if (tool.sourceKind === 'library' && deps.componentLibrary) {
+      const bundle = await deps.componentLibrary.readVersionBundle(identity, tool.componentId, tool.version);
+      if (bundle.manifest.entry.sha256 !== tool.sha256) fail('conflict');
+      return bundle;
+    }
+    try {
+      return await readTeacherComponent(storage, identity, courseId, tool);
+    } catch (reason) {
+      if (deps.componentLibrary && reason instanceof StorageError && reason.code === 'missing') {
+        const bundle = await deps.componentLibrary.readVersionBundle(identity, tool.componentId, tool.version);
+        if (bundle.manifest.entry.sha256 !== tool.sha256) fail('conflict');
+        return bundle;
+      }
+      throw reason;
+    }
+  }
+
   async function previewLocalDraft(identity: SpaceIdentity, courseId: string, input: Extract<
     TeacherDesignCommand, { action: 'preview' }>) {
     const draft = await readDraft(identity, courseId, input.draftId, input.revision);
@@ -1685,11 +1717,58 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
       blocking.push('请从当前教学名单选择发布对象。');
     try { await assertDraftFiles(identity, courseId, draft.draftId, draft.fields); }
     catch { blocking.push('有学习材料的本机原件缺失或校验失败。'); }
+    const componentPreparation: { detail: string; state: string }[] = [];
+    for (const tool of draft.fields.activityTools ?? []) {
+      try {
+        if (tool.sourceReleaseId) {
+          const fixed = fixedTeacherComponent(await readCachedRelease(identity, courseId, tool.sourceReleaseId), tool);
+          componentPreparation.push({
+            state: 'ready',
+            detail: `组件「${tool.title}」（v${fixed.definition.manifest.version}）已关联课程发布版本。`,
+          });
+        } else {
+          const bundle = await resolveActivityComponent(identity, courseId, tool);
+          const report = validateComponentPackage(bundle);
+          if (!report.valid) {
+            blocking.push(`课堂活动「${tool.title}」静态校验未通过（${report.errors[0]?.message ?? '请检查组件包'}）。`);
+            componentPreparation.push({
+              state: 'blocked',
+              detail: `组件「${tool.title}」校验失败：${report.errors[0]?.message ?? '存在阻断错误'}`,
+            });
+          } else {
+            const schoolTool = schoolActivityTool(tool);
+            let step = '接收';
+            try {
+              await deps.delegate(identity, courseId, { action: 'storeActivityComponent', bundle });
+              step = '回读';
+              const stored = componentImportSchema.parse(await deps.delegate(identity, courseId, {
+                action: 'readActivityComponent', tool: schoolTool,
+              }));
+              if (digest(stored.manifest) !== digest(bundle.manifest) || !validateComponentPackage(stored).valid)
+                throw new StorageError('conflict');
+            } catch (error) {
+              const reason = error instanceof StorageError ? error.code : 'invalid-response';
+              const detail = `学校${step}课堂组件「${tool.title}」v${tool.version} 失败（${reason}）。请检查学校组件协议和该版本的资源。`;
+              blocking.push(detail);
+              componentPreparation.push({ state: 'blocked', detail });
+              continue;
+            }
+            componentPreparation.push({
+              state: 'ready',
+              detail: `组件「${tool.title}」已通过 ${report.capabilityLevel} 静态校验，学校已回读 v${bundle.manifest.version} 并核对资源。`,
+            });
+          }
+        }
+      } catch {
+        blocking.push('无法读取课堂活动「' + tool.title + '」的选定版本。');
+        componentPreparation.push({ state: 'blocked', detail: `无法读取组件「${tool.title}」的选定版本。` });
+      }
+    }
     const requestId = operationId('teacher-local-preview:' + requestIdKey(input.requestId));
     const candidateReleaseId = operationId('teacher-local-release:' + requestIdKey(input.requestId));
     const preview = teacherReleasePreviewSchema.parse({ draftId: draft.draftId, revision: draft.revision,
       fields: draft.fields, blocking, ...settings, previewId: operationId('teacher-local-preview-id:' + input.requestId),
-      requestId, candidateReleaseId, componentPreparation: [], visibleMaterialTitles: draft.fields.publicMaterials.map(item => item.title) });
+      requestId, candidateReleaseId, componentPreparation, visibleMaterialTitles: draft.fields.publicMaterials.map(item => item.title) });
     const receipt = await storage.request({ requestId: requestKey(input.requestId),
       fingerprint: digest({ identity: identity.principalId, courseId, input }) }, async tx => {
       await assertRevision(tx, identity, courseId, draft.draftId, draft.revision);
@@ -1734,6 +1813,10 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
     const publicationRow = prior!;
     if (rowId(publicationRow.draft_id) !== draft.draftId || rowId(publicationRow.preview_id) !== preview.previewId) fail('identity-conflict');
     if (publicationRow.result) return publicationResultSchema.parse(publicationRow.result);
+    for (const tool of preview.fields.activityTools ?? []) {
+      if (!tool.sourceReleaseId) await deps.delegate(identity, courseId, { action: 'storeActivityComponent',
+        bundle: await resolveActivityComponent(identity, courseId, tool) });
+    }
     let schoolDraftId = publicationRow.school_draft_id ? rowId(publicationRow.school_draft_id) : undefined;
     let schoolRevision = publicationRow.school_revision ? Number(publicationRow.school_revision) : undefined;
     const uploadedMaterials = z.array(z.strictObject({
@@ -1741,9 +1824,13 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
       material: teacherCourseFileSchema,
     })).parse(publicationRow.uploaded_materials ?? []);
     const replace = (command: TeacherDesignCommand) => ({ ...command });
-    const baseFields = {
+    const schoolFields = {
       ...preview.fields,
-      publicMaterials: preview.fields.publicMaterials.filter(material => !isFileMaterial(material)),
+      ...(preview.fields.activityTools ? { activityTools: preview.fields.activityTools.map(schoolActivityTool) } : {}),
+    };
+    const baseFields = {
+      ...schoolFields,
+      publicMaterials: schoolFields.publicMaterials.filter(material => !isFileMaterial(material)),
     };
     if (!schoolDraftId) {
       const command = draft.baseReleaseId
@@ -1796,7 +1883,7 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
           WHERE request_id=$1`, [preview.requestId, JSON.stringify(uploadedMaterials)]).then(() => ({ material: uploaded })));
       publishedMaterials.push(uploaded!);
     }
-    const desired = { ...preview.fields, publicMaterials: publishedMaterials };
+    const desired = { ...schoolFields, publicMaterials: publishedMaterials };
     const current = teacherDraftSchema.parse(await deps.delegate(identity, courseId,
       { action: 'read', draftId: schoolDraftId }));
     let revision = current.revision;
@@ -1897,6 +1984,10 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
   async function execute(identity: SpaceIdentity, courseId: string, value: unknown) {
     await authorizeCourse(identity, courseId);
     const input: TeacherDesignCommand = teacherDesignCommandSchema.parse(value);
+    if (input.action === 'storeActivityComponent') return storeTeacherComponent(storage, identity, courseId, input.bundle);
+    if (input.action === 'tryActivities') throw new StorageError('unavailable');
+    if (input.action === 'readActivityComponent') return input.tool.sourceReleaseId ? deps.delegate(identity, courseId, input)
+      : resolveActivityComponent(identity, courseId, input.tool);
     if (input.action === 'roster' || input.action === 'submissionReceipts' || input.action === 'courseReview'
       || input.action === 'reviewSubmissions' || input.action === 'reviewAttachment' || input.action === 'sendFeedback')
       return deps.delegate(identity, courseId, input);

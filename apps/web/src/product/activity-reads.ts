@@ -7,7 +7,7 @@ export function loadCourseActivities() {
 }
 
 function hasCourse(value: unknown) {
-  return typeof value === 'object' && value !== null && 'course' in value && value.course !== undefined
+  return typeof value === 'object' && value !== null && (('course' in value && value.course !== undefined) || 'lessonPreview' in value)
 }
 
 export async function parseActivity(value: unknown): Promise<LearningActivity> {

@@ -9,6 +9,8 @@
     "**/*.css"
   ],
   "exports": {
+    "./course-component/title-font": "./src/course-component/title-font.mjs",
+    "./course-component": "./src/course-component/index.mjs",
     ".": "./src/index.ts",
     "./foundation": "./src/foundation/index.ts",
     "./foundation/confirmation": "./src/foundation/ConfirmationDialog.tsx",
@@ -79,5 +81,11 @@
     "@types/react-dom": "^19.1.0",
     "typescript": "~5.9.2",
     "vite": "^7.1.0"
+  },
+  "imports": {
+    "#course-controls-css": {
+      "browser": "./src/course-component/controls-browser.mjs",
+      "default": "./src/course-component/controls-node.mjs"
+    }
   }
 }

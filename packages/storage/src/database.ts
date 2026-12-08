@@ -20,12 +20,13 @@ export function formerMigrationVersions(migration: Migration): readonly number[]
 }
 
 export function migrationPlan(migrations: readonly Migration[]) {
-  const formerVersions = new Set<number>();
+  const formerSignatures = new Set<string>();
   if (migrations.some((item, index) => {
     if (item.version !== index + 1 || !item.name || !item.sql.trim()) return true;
     for (const former of formerMigrationVersions(item)) {
-      if (!Number.isInteger(former) || former < 1 || former >= item.version || formerVersions.has(former)) return true;
-      formerVersions.add(former);
+      const signature = JSON.stringify([former, item.name, item.sql]);
+      if (!Number.isInteger(former) || former < 1 || former >= item.version || formerSignatures.has(signature)) return true;
+      formerSignatures.add(signature);
     }
     return false;
   })) throw new StorageError('incompatible');

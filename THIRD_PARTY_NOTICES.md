@@ -161,7 +161,7 @@ OFL 允许嵌入和再分发，但保留字体名称，不得单独销售字体�
 - 检查脚本按生产依赖逐一校验许可证表达式；出现 AGPL、SSPL、CC BY-NC/ND 或没有宽松选项的 GPL/LGPL 时失败。
 
 <!-- npm-production:start -->
-_共 336 个生产依赖。许可证分布：MIT 242、Apache-2.0 54、BSD-3-Clause 17、ISC 14、BSD-2-Clause 2、Unlicense 2、(AFL-2.1 OR BSD-3-Clause) 1、(MIT AND Zlib) 1、(MIT OR GPL-3.0-or-later) 1、(MPL-2.0 OR Apache-2.0) 1、0BSD 1。_
+_共 337 个生产依赖。许可证分布：MIT 242、Apache-2.0 55、BSD-3-Clause 17、ISC 14、BSD-2-Clause 2、Unlicense 2、(AFL-2.1 OR BSD-3-Clause) 1、(MIT AND Zlib) 1、(MIT OR GPL-3.0-or-later) 1、(MPL-2.0 OR Apache-2.0) 1、0BSD 1。_
 
 | 组件 | 版本 | 许可证 | 来源 |
 | --- | --- | --- | --- |
@@ -419,6 +419,7 @@ _共 336 个生产依赖。许可证分布：MIT 242、Apache-2.0 54、BSD-3-Cla
 | `pino` | 10.4.0 | MIT | <https://www.npmjs.com/package/pino/v/10.4.0> |
 | `pino-abstract-transport` | 3.0.0 | MIT | <https://www.npmjs.com/package/pino-abstract-transport/v/3.0.0> |
 | `pino-std-serializers` | 7.1.0 | MIT | <https://www.npmjs.com/package/pino-std-serializers/v/7.1.0> |
+| `playwright-core` | 1.64.0 | Apache-2.0 | <https://www.npmjs.com/package/playwright-core/v/1.64.0> |
 | `pngjs` | 7.0.0 | MIT | <https://www.npmjs.com/package/pngjs/v/7.0.0> |
 | `postgres-array` | 2.0.0 | MIT | <https://www.npmjs.com/package/postgres-array/v/2.0.0> |
 | `postgres-bytea` | 1.0.1 | MIT | <https://www.npmjs.com/package/postgres-bytea/v/1.0.1> |

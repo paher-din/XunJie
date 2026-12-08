@@ -15,7 +15,7 @@ const designPath = 'DESIGN.md';
 const tokensPath = 'packages/ui/src/styles/tokens.css';
 
 function frontmatter(source) {
-  const match = /^---\n([\s\S]*?)\n---\n/.exec(source);
+  const match = /^---\n([\s\S]*?)\n---\n/.exec(source.replaceAll('\r\n', '\n'));
   if (!match) throw new Error(`${designPath}: no frontmatter`);
   return match[1];
 }

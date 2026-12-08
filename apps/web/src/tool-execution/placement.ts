@@ -1,4 +1,4 @@
-import { manifestResources, type ComponentBinding } from '@xunjie/contracts/components'
+import { manifestResources, manifestSession, type ComponentBinding } from '@xunjie/contracts/components'
 import { courseExecutionPlanBasis, decideExecutionPlacement, isCourseExecutionPlanV2, plannedExecutionScope,
   type CourseExecutionPlan, type ExecutionDevice } from '@xunjie/contracts/execution'
 import { digestOf } from './identity'
@@ -15,7 +15,7 @@ export function operationPlacement(binding: ComponentBinding, operationId: strin
   if (plannedExecutionScope(placement.plan, { key: binding.key, definitionDigest: binding.definition.digest,
     operationId, location: kind === 'job' ? 'browser' : 'native' }) !== 'allowed') throw new Error('not-planned')
   const manifest = binding.definition.manifest
-  const session = manifest.formatVersion === 1 ? manifest.session : undefined
+  const session = manifestSession(manifest)
   return decideExecutionPlacement({ ...placement, componentKey: binding.key, operationId, kind,
     adapter: session ? { adapterId: session.adapterId, adapterVersion: session.adapterVersion } : null })
 }

@@ -1,12 +1,12 @@
 import { matchesComponentState, componentStateName } from '@xunjie/contracts/components';
-import type { LearningActivity, WorkFile } from '@xunjie/contracts/learning-data';
+import { activityComponentBindings, type LearningActivity, type WorkFile } from '@xunjie/contracts/learning-data';
 import { teachingArtifactRevisionSchema } from '@xunjie/contracts/teaching-artifacts';
 import { StorageError, type OwnedStorage } from '@xunjie/storage';
 
 /** The current binding gates writes; retained revisions validate immutable historical state. */
 export async function validateComponentFiles(activity: LearningActivity, files: WorkFile[], storage?: Pick<OwnedStorage, 'read'>, historical = false) {
   for (const file of files) {
-    let binding = activity.course?.components?.find(item => componentStateName(item.key) === file.name);
+    let binding = activityComponentBindings(activity).find(item => componentStateName(item.key) === file.name);
     if (!binding && storage && file.name.startsWith('components/artifact-')) {
       let state: { componentId?: string; version?: number };
       try { state = JSON.parse(file.value); } catch { throw new StorageError('invalid'); }

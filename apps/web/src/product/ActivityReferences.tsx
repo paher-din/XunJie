@@ -6,7 +6,7 @@ import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { DraftReferencesProvider, TextReferenceSource } from '../components/workspace/references'
 import { ReliableQuestionDraft } from '../reliable-workspace/draft'
 import { learningRequest, workspaceScope } from './learningTransport'
-import { workViewSchema } from '@xunjie/contracts/learning-data'
+import { activityComponentBindings, workViewSchema } from '@xunjie/contracts/learning-data'
 import { ReliableWorkspace } from '../reliable-workspace'
 import { ActivitySessionContext } from './ActivitySession'
 import { ComponentInteractions } from '../component-host/interactions'
@@ -82,7 +82,7 @@ export function ActivityReferences({ activity, spaceKey, namespace, authorized, 
       read, readInitial: () => takeFirstWorks?.(scope) ?? read(),
       receipt: async id => { const value = await request('/receipts/' + id); return value === null ? null : workViewSchema.parse(value) },
       sync: async body => workViewSchema.parse(await request('', body)),
-    }, { activityId: activity.activityId, bindings: activity.course?.components ?? [] }, readOnly)
+    }, { activityId: activity.activityId, bindings: activityComponentBindings(activity) }, readOnly)
   }, [scope, spaceKey, namespace, readOnly])
   const sessionOwner = useRef(agentSession); sessionOwner.current = agentSession
   const actions = useMemo(() => {

@@ -1,6 +1,7 @@
+import { UnsavedDesignDialog } from './UnsavedDesignDialog'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Button, DestructiveButton, FilterRail, SearchField, SelectField, anchorDialogToTrigger } from '@xunjie/ui/foundation'
+import { Button, FilterRail, SearchField, SelectField, anchorDialogToTrigger } from '@xunjie/ui/foundation'
 import { Toggle } from '@xunjie/ui/settings'
 import { answerLevel } from '@xunjie/contracts/course-help'
 import { answerLevelChoices, answerLevelText, isAnswerLevel } from '../lib/answer-levels'
@@ -19,6 +20,7 @@ import { registerDesignExitGuard, registerDesignExitHost, requestDesignExit } fr
 import { DraftMaterials } from './DraftMaterials'
 import { glyphOf } from './material-display'
 import { ChecklistEditor } from './ChecklistEditor'
+import { ActivityOrder, DraftActivities } from './DraftActivities'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
 
 type DesignFilter = 'all' | 'published' | 'draft'
@@ -74,12 +76,13 @@ const localDate = (value?: string) => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
 
-export function TaskDesignPane({ course, subject, readOnly, openId, agentPreview, refreshRevision, onOpen, onPublished, onDiscuss, onSaved }: {
+export function TaskDesignPane({ course, subject, readOnly, openId, agentPreview, refreshRevision, onOpen, onPublished, onDiscuss, onSaved, onOpenComponentLibrary }: {
   course: TeacherCourse; subject: SessionSubject; readOnly?: boolean; openId: string | null
   agentPreview?: TeacherDesignLink | undefined
   refreshRevision?: number
   onSaved?: () => void
   onOpen: (id: string | null) => void; onPublished: (task: TeacherTask) => void; onDiscuss: (seed: TeacherAgentSeed) => void
+  onOpenComponentLibrary?: (context: { taskId?: string; draftId?: string; label?: string }) => void
 }) {
   const client = useMemo(() => new TaskDesignClient(subject, course.courseId), [subject, course.courseId])
   // 有缓存就先画缓存；没有缓存才让骨架承接这段等待。
@@ -228,6 +231,7 @@ export function TaskDesignPane({ course, subject, readOnly, openId, agentPreview
   const showDetailSkeleton = useDelayedFlag(!!openId && !design && !error)
   if (openId && design && !showDetailSkeleton) return <DraftDesigner key={openId} client={client} course={course} initial={design}
     readOnly={readOnly} agentPreview={agentPreview} onBack={backToList} onDiscuss={onDiscuss}
+    {...(onOpenComponentLibrary ? { onOpenComponentLibrary } : {})}
     onSaved={draft => {
       onSaved?.()
       storeDesign(subject, course.courseId, openId, { ...design, draft })
@@ -484,42 +488,14 @@ const settingsSignature = (settings: ReleaseSettings) => JSON.stringify({
   deadlineAt: settings.deadlineAt ?? '',
 })
 
-/** 未保存离开的二选一：保存后再走，或明确放弃这次修改。 */
-function UnsavedDesignDialog({ open, taskTitle, busy, error, onSave, onDiscard, onClose }: {
-  open: boolean; taskTitle: string; busy: boolean; error: string
-  onSave: () => void; onDiscard: () => void; onClose: () => void
-}) {
-  const saveButton = useRef<HTMLButtonElement>(null)
-  const attachDialog = useCallback((node: HTMLDivElement | null) => {
-    if (node && open) anchorDialogToTrigger(node)
-  }, [open])
-  return <Dialog.Root open={open} onOpenChange={next => { if (!next && !busy) onClose() }}>
-    <Dialog.Portal>
-      <Dialog.Overlay className="xj-confirm-overlay" />
-      <Dialog.Content ref={attachDialog} className="xj-confirm-dialog" aria-busy={busy || undefined}
-        onOpenAutoFocus={event => { event.preventDefault(); saveButton.current?.focus() }}
-        onEscapeKeyDown={event => { if (busy) event.preventDefault() }}
-        onPointerDownOutside={event => { if (busy) event.preventDefault() }}>
-        <Dialog.Title className="xj-confirm-title">保存这次修改？</Dialog.Title>
-        <Dialog.Description className="xj-confirm-description">
-          「{taskTitle}」还有未保存的修改。直接退出会放弃它们，下次打开仍是上次保存的版本。
-        </Dialog.Description>
-        {error && <p className="xj-confirm-error" role="alert">{error}</p>}
-        <div className="xj-confirm-actions">
-          <DestructiveButton label="直接退出" disabled={busy} onClick={onDiscard} />
-          <Button ref={saveButton} type="button" variant="primary" disabled={busy}
-            aria-busy={busy || undefined} onClick={onSave}>{busy ? '正在保存…' : '保存后退出'}</Button>
-        </div>
-      </Dialog.Content>
-    </Dialog.Portal>
-  </Dialog.Root>
-}
 
-function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack, onSaved, onPublished, onDiscuss }: {
+
+function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack, onSaved, onPublished, onDiscuss, onOpenComponentLibrary }: {
   course: TeacherCourse; initial: OpenedDesign; client: TaskDesignClient; readOnly?: boolean; onBack: () => void
   onSaved: (draft: TaskDraft) => void; onPublished: (result: Publication, fields: TeacherDraftFields) => void
   onDiscuss: (seed: TeacherAgentSeed) => void
   agentPreview?: TeacherDesignLink | undefined
+  onOpenComponentLibrary?: ((context: { taskId?: string; draftId?: string; label?: string }) => void) | undefined
 }) {
   const openedFields = initial.draft?.fields ?? initial.release?.fields ?? emptyDraftFields()
   const initialFields: TeacherDraftFields = { ...openedFields, helpPolicy: { ...openedFields.helpPolicy, scope: 'course' } }
@@ -837,6 +813,26 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
           <header className="t-editor-section-head"><h3>学习清单</h3></header>
           <ChecklistEditor items={fields.checklist} disabled={locked} onChange={checklist => updateDraft({ checklist })} />
         </section>
+        <DraftActivities course={course} client={client} tools={fields.activityTools ?? []} disabled={locked} onBusy={setUploadBusy}
+          onChange={activityTools => updateDraft({ activityTools })}
+          {...(onOpenComponentLibrary ? {
+            onOpenComponentLibrary: () => {
+              const taskId = draft?.taskId ?? release?.taskId
+              onOpenComponentLibrary({
+                ...(taskId ? { taskId } : {}),
+                ...(draft?.draftId ? { draftId: draft.draftId } : {}),
+                label: fields.title.trim() || '当前任务',
+              })
+            },
+          } : {})}
+          onPreview={() => {
+            if (active.current || locked) return
+            active.current = true; setBusy(true); setError('')
+            void save().then(async fixed => {
+              const { activityId } = await client.request<{ activityId: string }>({ action: 'tryActivities', draftId: fixed.draftId, revision: fixed.revision })
+              location.assign('/?' + new URLSearchParams({ space: client.subject.spaceKey, activity: activityId, 'lesson-preview': '1' }))
+            }).catch(reason => setError(designError(reason))).finally(() => { active.current = false; setBusy(false) })
+          }} />
         <DraftMaterials course={course} client={client} targetTaskId={draft?.taskId ?? release?.taskId ?? designKey} ensureDraft={ensureDraftId}
           materials={fields.publicMaterials} disabled={busy || !!readOnly}
           onAppend={material => commitFields(current => ({
@@ -972,6 +968,7 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
               {!!release.fields.checklist.length && <ul>{release.fields.checklist.map(item =>
                 <li key={item.itemId}>{item.text}</li>)}</ul>}
               {!!release.fields.publicMaterials.length && <p>公开材料：{release.fields.publicMaterials.map(item => item.title).join('、')}</p>}
+              <ActivityOrder tools={release.fields.activityTools} />
             </section>
             <section className="t-release-status" aria-label="当前发布设置">
               <h3>发放设置</h3>
@@ -1008,6 +1005,10 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
               {preview.fields.requirements && <p>{preview.fields.requirements}</p>}
               <ul>{preview.fields.checklist?.map(item => <li key={item.itemId}>{item.text}</li>)}</ul>
               {!!preview.visibleMaterialTitles?.length && <p>公开材料：{preview.visibleMaterialTitles.join('、')}</p>}
+              <ActivityOrder tools={preview.fields.activityTools} />
+              {!!preview.componentPreparation?.length && <ul>
+                {preview.componentPreparation.map((prep, index) => <li key={index}>{prep.detail}</li>)}
+              </ul>}
               <p>{preview.scope === 'selected' ? `指定学生 · ${preview.studentIds?.length ?? settings.studentIds?.length ?? 0} 人` : '本课程全部学生'}{preview.deadlineAt ? ` · 截止 ${new Date(preview.deadlineAt).toLocaleString('zh-CN')}` : ' · 不设截止时间'}</p>
               {preview.blocking.map((message, index) => <p role="alert" className="t-design-error" key={index}>{message}</p>)}
             </section>}
@@ -1044,7 +1045,7 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
       </Dialog.Portal>
     </Dialog.Root>
     </div>
-    <UnsavedDesignDialog open={!!exitAsk} taskTitle={fields.title.trim() || '未命名任务'}
+    <UnsavedDesignDialog open={!!exitAsk} title={fields.title.trim() || '未命名任务'}
       busy={busy} error={exitError} onSave={() => void confirmSaveExit()}
       onDiscard={discardAndExit} onClose={() => { setExitAsk(null); setExitError('') }} />
   </>

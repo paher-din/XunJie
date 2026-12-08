@@ -30,6 +30,8 @@
   "dependencies": {
     "@xunjie/contracts": "0.1.0",
     "@xunjie/storage": "0.1.0",
+    "@xunjie/ui": "0.1.0",
+    "playwright-core": "1.64.0",
     "@xunjie/model-gateway": "0.1.0",
     "zod": "4.6.5",
     "@xunjie/agent-runtime": "0.1.0",

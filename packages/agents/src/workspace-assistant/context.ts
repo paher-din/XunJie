@@ -4,6 +4,7 @@ import { answerLevel } from '@xunjie/contracts/course-help';
 import { teachingExplanationRules } from './help-policy.js';
 import type { AgentDefinition, ResolvedAgent } from '@xunjie/contracts/teaching-agent';
 import { platformRules as sharedPlatformRules, workspaceDuties, workspaceRunRules } from '../rules.js';
+import { componentAgentGuidanceText } from './tools/component-agent-interface.js';
 
 export interface ContextMessage { role: 'student' | 'assistant'; text: string; source?: ContextSource;
   eventId?: string; eventSeq?: number }
@@ -124,7 +125,7 @@ export function buildContext(activity: LearningActivity, input: ActionInput, his
     { kind: 'platform', content: options.definition?.prompt.platform ?? platformRules },
     { kind: 'output-contract', content: options.definition?.outputContract.instructions ?? '回答先面对当前问题，按真实依据区分事实、推断与未知。' },
     { kind: 'runtime', content: options.definition?.prompt.runtime ?? runRules },
-    { kind: 'course-rules', content: [courseRules(activity), teachingExplanationRules(activity)].filter(Boolean).join('\n\n') },
+    { kind: 'course-rules', content: [courseRules(activity), teachingExplanationRules(activity), componentAgentGuidanceText(activity)].filter(Boolean).join('\n\n') },
   ];
   const system = layers.map(layer => layer.content).filter(Boolean).join('\n\n---\n\n');
   // Fixed works and citations belong to this request, not to the stable system prefix.

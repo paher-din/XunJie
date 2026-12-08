@@ -11,7 +11,7 @@ import { activitySchema, courseActivityResultSchema, conversationArchiveStateSch
   conversationArchiveSetSchema, conversationArchiveImportSchema, type LearningActivity } from '@xunjie/contracts/learning-data';
 import { courseCatalogSchema, courseMaterialContentSchema, courseMaterialPartSchema, courseReleaseSchema } from '@xunjie/contracts/courses';
 import { courseCatalogTag } from './learning-http/course-catalog.js';
-import { manifestResources, componentAlgorithmBundleSchema, componentBundleSchema, componentDependencyContentSchema,
+import { manifestAlgorithm, manifestDependencies, manifestResources, componentAlgorithmBundleSchema, componentBundleSchema, componentDependencyContentSchema,
   componentRuntimeResourceContentSchema, componentPreparationReportsSchema,
   componentPreparationReportReceiptSchema, componentPreparationReportSubmissionSchema } from '@xunjie/contracts/components';
 import { executionQuerySchema, executionControlReceiptSchema, checkpointPageSchema, executionHistoryPageSchema, anyExecutionActionSchema, isCourseExecutionPlanV2, canonicalValue, executionDeviceSchema,
@@ -264,18 +264,19 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       await cacheSchoolRead(connection, path);
       await courses.readComponent(activity.identity, fixed.releaseId, binding.key);
       const manifest = binding.definition.manifest;
-      if (manifest.formatVersion === 1 && manifest.algorithm) {
+      if (manifestAlgorithm(manifest)) {
         await cacheSchoolRead(connection, path + '/algorithm');
         await courses.readComponentAlgorithm(activity.identity, fixed.releaseId, binding.key);
       }
+      const declaredDeps = manifestDependencies(manifest);
       for (const resource of manifestResources(manifest)) {
         let value: { resourceId: string; sha256: string; byteLength: number; mediaType: string; contentBase64: string } | undefined;
         if (resource.kind === 'runtime') {
           const content = componentRuntimeResourceContentSchema.parse(await cacheSchoolRead(connection, path + '/resources/' + resource.path));
           if (content.path !== resource.path || content.role !== resource.role) throw new StorageError('corrupt');
           value = content;
-        } else if (resource.kind === 'dependency' && manifest.formatVersion === 2) {
-          const dependency = manifest.dependencies.find(item => item.resourceId === resource.resourceId)!;
+        } else if (resource.kind === 'dependency') {
+          const dependency = declaredDeps.find(item => item.resourceId === resource.resourceId)!;
           const content = componentDependencyContentSchema.parse(await cacheSchoolRead(connection, path + '/dependencies/' + dependency.dependencyId));
           if (content.dependencyId !== dependency.dependencyId) throw new StorageError('corrupt');
           value = content;
@@ -742,6 +743,11 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       }
     }
     return activity;
+  }
+  async function createLessonPreview(identity: SpaceIdentity, title: string, preview: NonNullable<LearningActivity['lessonPreview']>) {
+    const connection = await deviceStudy(identity);
+    const owner = connection.localBinding ? localLearning(connection) : studyLearning(connection);
+    return owner.createLessonPreview(identity, title, preview);
   }
   async function openActivity(identity: SpaceIdentity, activityId: string) {
     const connection = await identityConnection(identity);
@@ -2295,6 +2301,6 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
   }
   return { list, account, start, connect, complete, configureLocal, configureModel, configureAgent, forward, recoverProfileReceipt, teacherCatalog, teacherPublished, teacherDesign, nativeChannelCall, workspaceIndexOwner,
     pollStudyDownloads, pauseDownloads: downloads.pause, resumeDownloads() { downloads.resume(); nextDownloadScan = 0; },
-    authorizeModel, authorizeModelDispatch, authorizePermit, inRemoteModelTask: () => !!modelTaskAuthorization.getStore() || !!pairedModelScope.getStore(), schoolModel, pollModelTasks, agentDependency, sessionDependency, sessionDirectory, sessionAgent, sessionSkills, learningSources, openActivity, confirmsCourseUpgrade, openDeviceStudy, authorizeDeviceStudy: async (identity: SpaceIdentity) => { await deviceStudy(identity); }, dependenciesForSession, querySource, identityForAgent, publishExecutionRecord, executionEnvironmentFor
+    authorizeModel, authorizeModelDispatch, authorizePermit, inRemoteModelTask: () => !!modelTaskAuthorization.getStore() || !!pairedModelScope.getStore(), schoolModel, pollModelTasks, agentDependency, sessionDependency, sessionDirectory, sessionAgent, sessionSkills, learningSources, openActivity, confirmsCourseUpgrade, openDeviceStudy, createLessonPreview, authorizeDeviceStudy: async (identity: SpaceIdentity) => { await deviceStudy(identity); }, dependenciesForSession, querySource, identityForAgent, publishExecutionRecord, executionEnvironmentFor
   };
 }

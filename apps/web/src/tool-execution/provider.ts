@@ -1,4 +1,4 @@
-import { componentInstanceId, type ComponentBinding, type StateShape } from '@xunjie/contracts/components'
+import { componentInstanceId, manifestAlgorithm, manifestAlgorithmOperations, type ComponentBinding, type StateShape } from '@xunjie/contracts/components'
 import type { ExecutionAction } from '@xunjie/contracts/execution'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { learningRequest } from '../product/learningTransport'
@@ -20,10 +20,11 @@ export function createAlgorithmProvider(activity: LearningActivity, spaceKey: st
   return { async load(action: ExecutionAction) {
     const binding = bindingFor(activity, action.execution.instance.instanceId)
     const manifest = binding?.definition.manifest
-    const algorithm = manifest?.formatVersion === 1 ? manifest.algorithm : undefined
-    if (!binding || manifest?.formatVersion !== 1 || !algorithm || !activity.course)
+    const algorithm = manifest ? manifestAlgorithm(manifest) : undefined
+    const operations = manifest ? manifestAlgorithmOperations(manifest) : undefined
+    if (!binding || !algorithm || !operations || !activity.course)
       throw new AlgorithmError('capability-unavailable', '当前组件没有可用的受限算法资源。')
-    const operation = manifest.operations?.find(item => item.operationId === action.execution.operation.operationId)
+    const operation = operations.find(item => item.operationId === action.execution.operation.operationId)
     if (!operation) throw new AlgorithmError('capability-unavailable', '组件版本已变化，不能沿用原执行输入。')
     if (binding.definition.digest !== action.execution.instance.definitionDigest)
       throw new AlgorithmError('capability-unavailable', '组件版本已变化，不能沿用原执行输入。')

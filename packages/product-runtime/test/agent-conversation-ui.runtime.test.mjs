@@ -112,3 +112,22 @@ test('question answers stay in the question record and never become duplicate us
   assert.deepEqual(conversation.messages.map(message => message.text), ['normal question']);
   assert.ok(conversation.inputs.some(item => item.inputId === answerInput), 'the durable answer input remains available to replay');
 });
+
+test('teacher plan cards and replies keep the visible request across question answers and actual steering', async () => {
+  const sessionId = randomUUID(), turnId = randomUUID(), stepId = randomUUID();
+  const at = n => new Date(Date.UTC(2026, 1, 1, 0, 0, n)).toISOString();
+  const input = (n, text, context = {}) => ({ inputId: randomUUID(), turnId, version: 1, state: 'adopted', createdAt: at(n),
+    input: { requestId: randomUUID(), sessionId, text, context } });
+  const original = input(0, '做一个统计练习'), answer = input(1, '比较比例', { questionId: randomUUID() });
+  const confirmation = input(3, '确认方案', { questionId: randomUUID() }), next = input(5, '另讨论一个问题');
+  const reply = (seq, text) => ({ seq, kind: 'assistant', createdAt: at(seq), body: { turnId, attemptId: randomUUID(), text } });
+  const projection = createAgentConversationProjection({ events: async () => [reply(4, '方案已存'), reply(6, '收到新要求')],
+    sessionSnapshot: async () => ({ session: { sessionId, scenario: 'teacher-assistant' }, turns: [], attempts: [],
+      inputs: [original, answer, confirmation, next], steps: [{ stepId, turnId, stepNo: 2, createdAt: at(2) }],
+      toolCalls: [{ toolCallId: randomUUID(), stepId, state: 'closed', name: 'design_course_component', result: null, createdAt: at(2) }],
+      questions: [], notifications: [] }) });
+  const c = await projection.conversation({}, sessionId);
+  assert.equal(c.tools[0].inputId, original.inputId);
+  assert.deepEqual(c.messages.filter(m => m.role === 'assistant').map(m => m.inputId), [original.inputId, next.inputId]);
+  assert.equal(c.inputs.length, 4);
+});
