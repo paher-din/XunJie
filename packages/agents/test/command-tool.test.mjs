@@ -6,6 +6,7 @@ import { AgentError } from '@xunjie/agent-runtime';
 import {
   CommandRefusal, commandSandboxDenial, commandToolName, createCommandPolicy, createCommandTool, resolveCommandWorkdir,
 } from '../dist/capabilities/command/index.js';
+import { toolFeedbackBytes } from '../dist/capabilities/tool-support.js';
 
 const root = path.resolve('/tmp/xunjie-command-a');
 
@@ -39,6 +40,9 @@ test('run_command 只向模型暴露命令和相对工作目录', () => {
   assert.equal(tool.definition.inputSchema.additionalProperties, false);
   const names = Object.keys(tool.definition.inputSchema.properties);
   assert.deepEqual(names.sort(), ['command', 'workdir']);
+  assert.match(tool.definition.inputSchema.properties.workdir.description, /相对路径/);
+  assert.match(tool.definition.inputSchema.properties.command.description, /一条命令/);
+  assert.doesNotMatch(tool.definition.description, /绝对路径/);
 });
 
 test('相对工作目录留在命令目录内，绝对路径和越界路径在执行前拒绝', async () => {
@@ -60,6 +64,23 @@ test('相对工作目录留在命令目录内，绝对路径和越界路径在�
     assert.equal(refused.data.code, 'outside-root');
     assert.equal(calls.length, 0);
   }
+});
+
+test('模型只收到反馈上限内的输出尾部，完整输出留在记录里', async () => {
+  const head = 'HEAD-MARKER';
+  const tail = 'TAIL-MARKER';
+  const stdout = head + 'x'.repeat(20_000) + tail;
+  const result = await harness(async () => ({ exitCode: 0, stdout, stderr: '', truncated: false, cwd: root, sandboxDenied: false })).run({ command: 'yes' });
+  assert.equal(result.outcome, 'success');
+  assert.ok(Buffer.byteLength(result.summary) <= toolFeedbackBytes);
+  assert.match(result.summary, new RegExp(tail));
+  assert.doesNotMatch(result.summary, new RegExp(head));
+  assert.match(result.summary, /尾部/);
+  assert.equal(result.data.stdout, stdout);
+  const short = await harness(async () => ({ exitCode: 0, stdout: '391', stderr: '', truncated: false, cwd: root, sandboxDenied: false })).run({ command: 'expr' });
+  assert.match(short.summary, /391/);
+  assert.doesNotMatch(short.summary, /尾部/);
+  assert.equal(short.data.truncated, false);
 });
 
 test('非零退出码是命令结果，沙箱拒绝带上固定策略句', async () => {

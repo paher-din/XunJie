@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { AgentToolResult } from '@xunjie/contracts/agent-runtime';
 import { AgentError, type AgentTool, type ToolCall, type ToolContext } from '@xunjie/agent-runtime';
-import { completed, errored, json } from '../tool-support.js';
+import { completed, errored, json, toolFeedbackBytes } from '../tool-support.js';
 import {
   commandKillMs, commandOutputBytes, commandSandboxDenial, commandRelativeCwd, CommandRefusal,
   resolveCommandWorkdir, type CommandPolicy, type CommandRequest, type CommandResult,
@@ -10,18 +10,18 @@ import {
 export const commandToolName = 'run_command';
 
 const description = [
-  '在当前会话的命令目录执行一条命令。需要计算、跑脚本、安装依赖或写文件时用它。',
+  '在当前会话的命令目录执行一条命令。计算、跑脚本、安装依赖或写文件时用。',
   '跑什么由你决定。技能脚本、你写的脚本或其他程序都可以，没有单独的脚本许可。',
   'macOS 用 zsh -c，Windows 用 powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command。',
-  '每次调用都是新 shell，文件会保留。workdir 只能是命令目录内的相对路径，省略则为目录本身。不要传绝对路径，也不要用 cd 代替 workdir。',
+  '每次调用都是新 shell，文件会保留。结果含 exitCode 和输出尾部。exitCode 非零不是工具故障。',
   '用户主目录、产品数据和其他会话目录不可读也不可写。可以访问公网，不能监听端口。',
-  'exitCode 在结果里，非零不是工具故障。结果里的沙箱拒绝是策略：改用只访问命令目录的做法，不要换写法重试同一条越界命令。',
-  '沙箱未就绪时返回错误，命令没有运行。单条命令最长 600 秒。',
+  '沙箱拒绝是策略：改用只访问命令目录的做法，不要换写法重试同一条越界命令。',
+  '沙箱未就绪时返回错误，命令没有运行。单条最长 600 秒。输出超限时只返回尾部。',
 ].join('');
 
 const inputSchema = z.object({
-  command: z.string().min(1).max(100_000),
-  workdir: z.string().min(1).max(500).optional(),
+  command: z.string().min(1).max(100_000).describe('交给当前 shell 的一条命令。'),
+  workdir: z.string().min(1).max(500).optional().describe('命令目录内的相对路径，例如 out/result。省略则用目录本身。不要传绝对路径，也不要用 cd 代替。'),
 }).strict();
 
 const refusalText: Record<CommandRefusal['code'], string> = {
@@ -46,9 +46,53 @@ function refusal(error: CommandRefusal): AgentToolResult {
   return errored(refusalText[error.code], json({ code: error.code }));
 }
 
+const outputTailNote = '输出超过单次反馈上限，这里只保留尾部。需要其余内容时，让命令把结果写入命令目录里的文件，再只打印需要的片段。';
+
+function textTail(text: string, maxBytes: number): string {
+  if (maxBytes <= 0) return '';
+  const bytes = Buffer.from(text);
+  if (bytes.length <= maxBytes) return text;
+  let start = bytes.length - maxBytes;
+  while (start < bytes.length && (bytes[start]! & 0xc0) === 0x80) start++;
+  return bytes.subarray(start).toString('utf8');
+}
+
+function modelSummary(result: CommandResult, cwd: string): string {
+  const render = (stdout: string, stderr: string, trimmed: boolean) => {
+    const note = [result.sandboxDenied ? commandSandboxDenial : '', trimmed ? outputTailNote : ''].filter(Boolean).join(' ');
+    return JSON.stringify({
+      exitCode: result.exitCode,
+      cwd,
+      ...(stdout ? { stdout } : {}),
+      ...(stderr ? { stderr } : {}),
+      ...((trimmed || result.truncated) ? { truncated: true } : {}),
+      ...(result.sandboxDenied ? { sandboxDenied: true } : {}),
+      ...(note ? { note } : {}),
+    });
+  };
+  const whole = render(result.stdout, result.stderr, false);
+  if (Buffer.byteLength(whole) <= toolFeedbackBytes) return whole;
+  const stdoutBytes = Buffer.byteLength(result.stdout);
+  const stderrBytes = Buffer.byteLength(result.stderr);
+  let low = 0;
+  let high = stdoutBytes + stderrBytes;
+  let best = render('', '', true);
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const stderrTake = stdoutBytes === 0 ? Math.min(stderrBytes, mid) : Math.min(stderrBytes, Math.floor(mid * 0.25));
+    const stdoutTake = Math.min(stdoutBytes, mid - stderrTake);
+    const summary = render(textTail(result.stdout, stdoutTake), textTail(result.stderr, stderrTake), true);
+    if (Buffer.byteLength(summary) <= toolFeedbackBytes) {
+      best = summary;
+      low = mid + 1;
+    } else high = mid - 1;
+  }
+  return best;
+}
+
 function present(policy: CommandPolicy, result: CommandResult): AgentToolResult {
   const cwd = commandRelativeCwd(policy.sessionRoot, result.cwd);
-  const body = {
+  const record = {
     exitCode: result.exitCode,
     stdout: result.stdout,
     stderr: result.stderr,
@@ -56,7 +100,7 @@ function present(policy: CommandPolicy, result: CommandResult): AgentToolResult 
     cwd,
     ...(result.sandboxDenied ? { sandboxDenied: true, note: commandSandboxDenial } : {}),
   };
-  return completed(JSON.stringify(body), json(body));
+  return completed(modelSummary(result, cwd), json(record));
 }
 
 /** One shared terminal tool. Policy and the runner stay on the host. */
