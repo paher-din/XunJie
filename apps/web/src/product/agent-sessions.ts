@@ -7,7 +7,7 @@ import { agentInputSchema, agentInputReceiptSchema, agentEventSchema, agentTurnS
 import { agentAcceptedRequestSchema, agentConversationSchema, applyAgentConversationDelta, type AgentConversation } from '@xunjie/contracts/agent-service'
 import { learningTargetSchema, type LearningTarget, type SpaceIdentity } from '@xunjie/contracts/spaces'
 
-export interface SessionSubject { identity: SpaceIdentity; spaceKey: string; namespace: string; teacherCourseId?: string }
+export interface SessionSubject { identity: SpaceIdentity; spaceKey: string; namespace: string; teacherCourseId?: string; componentSessionKey?: string }
 
 /** One verified route visit can fetch its first projection while the reader module loads. */
 export interface InitialSessionRead {
@@ -54,7 +54,7 @@ export class AgentSessionsClient {
   readonly scope: string
   constructor(readonly subject: SessionSubject) {
     this.scope = JSON.stringify([subject.namespace, subject.spaceKey, subject.identity.kind, subject.identity.environmentId,
-      subject.identity.spaceId, subject.identity.principalId, ...(subject.teacherCourseId ? [subject.teacherCourseId] : [])])
+      subject.identity.spaceId, subject.identity.principalId, ...(subject.teacherCourseId ? [subject.teacherCourseId] : []), ...(subject.componentSessionKey ? [subject.componentSessionKey] : [])])
   }
   private endpoint(route: string) {
     return '/api/learning/agent-sessions' + (route && !route.startsWith('?') ? '/' + route : route)

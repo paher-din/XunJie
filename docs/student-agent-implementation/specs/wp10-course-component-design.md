@@ -1,6 +1,6 @@
 # WP10：课程组件设计流程规范与设计器整合实施方案
 
-日期：2026-12-07（Asia/Shanghai）。状态：**已确认方案，基于 `trae/course-component-plugin-test` 现有 v5.1.1 课程组件设计基线演进，尚不代表 Phase 1–3 已实现或已验收。**
+日期：2026-12-08（Asia/Shanghai）。状态：**WP10 Phase 1–3 实现、契约与工程门禁、四轨离线评测、PostgreSQL 18 运行时测试及桌面 Chrome 端到端验收（`teacherComponentLibrary.spec.ts` 与 `courseComponentDesign.spec.mjs`）均已于 `trae/course-component-plugin-test` 通过。**
 
 前置与上位依据：[产品定位](../../../PRODUCT.md)、[领域术语](../../../CONTEXT.md)、[设计系统](../../../DESIGN.md)、[ADR 0001（教师库本机化与发布）](../../adr/0001-local-teacher-library-and-publication.md)、[WP03（课程组件宿主与公共执行）](wp03-course-components-and-execution.md)、[WP03（依赖准备与独立自检）](wp03-component-preparation.md)、[课程组件与生成内容契约](../references/2026-10-26-course-tool-host-proposal.md)、[实施总览](../student-agent-implementation-overview.md)。
 

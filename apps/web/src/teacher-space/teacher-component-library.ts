@@ -13,6 +13,7 @@ import {
 import {
   approvedComponentDependencySchema,
   componentAgentDryRunTraceSchema,
+  componentPreparationDiagnosticsSummarySchema,
   componentTaskSyncResultSchema,
   componentTaskUsageSchema,
   extractableArtifactSummarySchema,
@@ -21,6 +22,7 @@ import {
   type ApprovedComponentDependency,
   type ComponentAgentDryRunInput,
   type ComponentAgentDryRunTrace,
+  type ComponentPreparationDiagnosticsSummary,
   type ComponentTaskSyncResult,
   type ComponentTaskUsage,
   type ExtractableArtifactSummary,
@@ -244,6 +246,12 @@ export async function buildAuthoredV4Bundle(options: {
   return approvedDeps.length ? applyApprovedDependenciesToV4Bundle(baseBundle, approvedDeps) : baseBundle
 }
 
+// Only the original bundled example is eligible for the optional editor upgrade.
+export async function isOriginalCardExample(source: TeacherComponentAuthoredSource) {
+  const bytes = new TextEncoder().encode([source.markup, source.css, source.script].join('\0'))
+  return await sha256Hex(bytes) === '2bb15329a28331861d63bcbba3fcbcd28b968277bca543769290bca21a210c9d'
+}
+
 export async function createStarterV4Component(title = '新建课堂学习组件'): Promise<{
   title: string
   summary: string
@@ -263,37 +271,44 @@ export async function createStarterV4Component(title = '新建课堂学习组件
       '</section>',
     ].join('\n'),
     css: [
-      '.board-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }',
-      '.board-hint { font-size: 13px; color: var(--muted); margin: 0 0 12px; }',
-      '.card-list { display: grid; gap: 8px; padding: 0; list-style: none; }',
-      '.card-item { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }',
+      '.card-board { max-width: 680px; margin-inline: auto; }',
+      '.board-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }',
+      '.board-hint { color: var(--muted); margin: 8px 0 20px; }',
+      '.card-list { display: grid; gap: 16px; padding: 0; list-style: none; }',
+      '.card-item { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-block: 12px; }',
+      '.card-item textarea { width: 100%; }',
     ].join('\n'),
     script: [
       'let state = { cards: [] };',
-      'const listEl = document.getElementById("card-list");',
-      'const hintEl = document.getElementById("material-preview");',
-      'function render() {',
-      '  if (!listEl) return;',
-      '  listEl.innerHTML = state.cards.map(c => `<li class="card-item"><strong>${c.title}</strong><div>${c.note}</div></li>`).join("");',
+      'const list = document.getElementById("card-list");',
+      'const add = document.getElementById("add-card");',
+      'function append(card) {',
+      '  const row = document.createElement("li"); row.className = "card-item";',
+      '  const position = list.children.length + 1;',
+      '  const heading = document.createElement("label"); heading.textContent = "观点 " + position;',
+      '  const title = document.createElement("input"); title.id = "title-" + card.id; heading.htmlFor = title.id;',
+      '  title.value = card.title; title.maxLength = 160; title.placeholder = "写下你的观点";',
+      '  title.addEventListener("input", () => { card.title = title.value; window.courseWork.save(state); });',
+      '  const label = document.createElement("label"); label.textContent = "支持观点 " + position + " 的依据";',
+      '  const note = document.createElement("textarea"); note.id = "note-" + card.id; label.htmlFor = note.id;',
+      '  note.value = card.note; note.maxLength = 500; note.placeholder = "写下支持这个观点的原文或理由";',
+      '  note.addEventListener("input", () => { card.note = note.value; window.courseWork.save(state); });',
+      '  row.append(heading, title, label, note); list.append(row); return title;',
       '}',
-      'function syncMaterials(mats) {',
-      '  if (Array.isArray(mats) && mats.length && hintEl) {',
-      '    hintEl.textContent = "关联材料：" + mats.map(m => m.title).join("、");',
-      '  }',
+      'function materials(items) {',
+      '  document.getElementById("material-preview").textContent = items?.length ? "关联材料：" + items.map(m => m.title).join("、") : "添加观点卡，记录你的依据。";',
       '}',
-      'window.addEventListener("coursehostcontext", () => {',
-      '  syncMaterials(window.courseWork.materials);',
-      '});',
+      'window.addEventListener("coursehostcontext", () => materials(window.courseWork.materials));',
       'window.courseWork.onRestore((saved, ctx) => {',
       '  state = saved && Array.isArray(saved.cards) ? saved : { cards: [] };',
-      '  syncMaterials(ctx?.materials?.length ? ctx.materials : window.courseWork.materials);',
-      '  render();',
+      '  list.replaceChildren(); state.cards.forEach(append); add.disabled = state.cards.length >= 24;',
+      '  materials(ctx?.materials ?? window.courseWork.materials);',
       '});',
-      'document.getElementById("add-card")?.addEventListener("click", () => {',
-      '  const next = { id: "c-" + (state.cards.length + 1), title: "观点 " + (state.cards.length + 1), note: "点击编辑补充依据" };',
-      '  state = { cards: [...state.cards, next] };',
-      '  render();',
-      '  window.courseWork.save(state);',
+      'add.addEventListener("click", () => {',
+      '  if (state.cards.length >= 24) return;',
+      '  const number = state.cards.length + 1;',
+      '  const card = { id: "c-" + number, title: "观点 " + number, note: "" };',
+      '  state.cards.push(card); append(card).focus(); add.disabled = number >= 24; window.courseWork.save(state);',
       '});',
     ].join('\n'),
     work: {
@@ -526,6 +541,14 @@ export class TeacherComponentLibraryClient {
     return componentAgentDryRunTraceSchema.parse(await this.request({
       action: 'simulateAgent',
       ...input,
+    }))
+  }
+
+  async readPreparationDiagnostics(componentId: string, version?: number): Promise<ComponentPreparationDiagnosticsSummary> {
+    return componentPreparationDiagnosticsSummarySchema.parse(await this.request({
+      action: 'readPreparationDiagnostics',
+      componentId,
+      ...(version !== undefined ? { version } : {}),
     }))
   }
 }

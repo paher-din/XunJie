@@ -154,6 +154,25 @@ export function createCourseExecutionDesign(storage: OwnedStorage, options: Cour
   return { compileExecutionDesign, prepareCourseDeployment, readCourseDeployment };
 }
 
+export async function listCourseDeploymentsByDigest(
+  storage: OwnedStorage,
+  definitionDigest: string,
+  limit = 20,
+): Promise<CourseDeployment[]> {
+  if (!/^[a-f0-9]{64}$/.test(definitionDigest)) fail();
+  const bounded = Math.max(1, Math.min(50, Math.floor(limit)));
+  const { rows } = await storage.read(
+    `SELECT * FROM course_execution_deployments
+     WHERE result->'plan'->'components' @> $1::jsonb
+     ORDER BY prepared_at DESC, request_id DESC
+     LIMIT $2`,
+    [JSON.stringify([{ definitionDigest }]), bounded],
+  );
+  return rows
+    .map(validatedDeployment)
+    .filter(dep => dep.plan.components.some(component => component.definitionDigest === definitionDigest));
+}
+
 /** Publication requires the exact prepared plan and the school targets' current readiness. */
 export async function assertCourseDeploymentPrepared(storage: OwnedStorage,
   input: { courseId: string; taskId: string; releaseId: string; plan: CourseExecutionPlanV2;

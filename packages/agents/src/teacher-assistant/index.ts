@@ -30,6 +30,7 @@ interface TeacherAssistantOptions {
   design?(command: object): Promise<unknown>;
   library?(command: object): Promise<unknown>;
   componentLibrary?: {
+    read?(componentId: string): Promise<import('@xunjie/contracts/teacher-component-library').TeacherComponentDetail>;
     list(query?: string): Promise<TeacherComponentLibraryList>;
     saveDraft?(payload: {
       toolCallId: string;
@@ -95,7 +96,9 @@ export function createTeacherAssistant(options?: TeacherAssistantOptions): Agent
       const evidenceRule = options?.canSaveAttachmentEvidence === false
         ? '\n连接学校时，会话附件可用于本轮讨论。需要把附件作为正式提案或冲突的出处时，在对话中提供建议和待核实项，并说明该附件出处无法由学校复核。不要把依赖附件的提案当作已保存。'
         : '';
-      return { system: system + evidenceRule, facts: { ...(teacherTarget ? { teacherTarget } : {}), ...(skillFacts ? { teacherSkills: skillFacts } : {}) },
+      const workspace = teacherCourseChatInputContextSchema.parse((input.originInput ?? input.resumedInput)?.context ?? {}).componentWorkspace;
+      const workspaceRule = workspace ? '\n教师正在课程组件设计器中。新建先询问教学需求并确认方案；微调先读取 workspaceSource 的 design 与当前源码，保留未要求变更的操作，制作可试玩的候选版本供教师采用。' : '';
+      return { system: system + evidenceRule + workspaceRule, facts: { ...(workspace ? { componentWorkspace: workspace } : {}), ...(teacherTarget ? { teacherTarget } : {}), ...(skillFacts ? { teacherSkills: skillFacts } : {}) },
         sources: [], materials: inputMaterials({ ...input, inputs: input.originInput ? [input.originInput] : [] }, 'teacher'), ruleVersions: [{ kind: 'scene', id: 'teacher-assistant', version: 4 }] };
     },
     async tools(input) { return (await prepare(input)).tools; },
@@ -111,6 +114,20 @@ export function createTeacherAssistant(options?: TeacherAssistantOptions): Agent
           if (options.readComponentCall) tools.push(...(await createComponentWorkflow(options.readComponentCall, refs.componentRevisionId, refs.componentStageId,
             origin?.inputId, supportsComponentDesignAudit(component.version), requiresComponentReturnReview(component.version), {
               contractAudit: supportsComponentContracts(component.version),
+              ...(refs.componentWorkspace?.mode === 'edit' && options.componentLibrary?.read ? {
+                workspaceSource: async (section: 'design' | 'markup' | 'css' | 'script' | 'html') => {
+                  const workspace = refs.componentWorkspace;
+                  if (workspace?.mode !== 'edit') throw new Error('未选中组件。');
+                  const detail = await options.componentLibrary!.read!(workspace.componentId);
+                  const bundle = detail.draft?.bundle ?? detail.latestBundle;
+                  if (!bundle || bundle.manifest.entry.sha256 !== workspace.entrySha256 || bundle.manifest.version !== workspace.version)
+                    throw new Error('组件版本已更新，请教师从设计器重新发起修改。');
+                  const source = detail.draft?.authoredSource;
+                  if (section === 'design') return JSON.stringify({ title: detail.item.title, summary: detail.item.summary, design: detail.draft?.metadata, manifest: bundle.manifest, sourceAvailable: !!source });
+                  if (section === 'html') return Buffer.from(bundle.contentBase64, 'base64').toString('utf8');
+                  return source?.[section] ?? '此组件仅提供成品，请读取 html。';
+                },
+              } : {}),
               listLibraryComponents: query => options.componentLibrary?.list(query) ?? Promise.resolve({ items: [] }),
               ...(options.componentLibrary?.saveDraft ? { onSavedComponent: options.componentLibrary.saveDraft } : {}),
             }))

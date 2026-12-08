@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import type { ExtractableArtifactSummary, TeacherComponentDetail } from '@xunjie/contracts/teacher-component-library'
+import { EmptyState } from '@xunjie/ui/empty'
 import { Button } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
 import { Icon } from '@xunjie/ui/icons'
@@ -88,22 +89,22 @@ export function ComponentExtractDialog({ open, client, onOpenChange, onExtracted
     <Dialog.Root open={open} onOpenChange={next => { if (!busy) onOpenChange(next) }}>
       <Dialog.Portal>
         <Dialog.Overlay className="xj-confirm-overlay" />
-        <Dialog.Content className="xj-confirm-dialog cd-dialog">
-          <div className="cd-dialog-head">
-            <div>
-              <Dialog.Title className="xj-confirm-title">从课堂产物提取组件</Dialog.Title>
-              <Dialog.Description className="xj-confirm-description">
-                将已有课堂产物转为可跨课程复用的组件草稿，并自动清理单次活动权限。
+        <Dialog.Content className="cd-modal">
+          <div className="cd-modal-head">
+            <div className="cd-modal-titles">
+              <Dialog.Title className="cd-modal-title">从课堂产物提取组件</Dialog.Title>
+              <Dialog.Description className="cd-modal-desc">
+                将已有课堂产物清洗为可跨课程复用的组件草稿，自动剥离单次活动权限。
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
-              <Button type="button" variant="outline" aria-label="关闭提取弹窗" disabled={busy}>
+              <button type="button" className="cd-modal-close" aria-label="关闭提取弹窗" disabled={busy}>
                 <Icon name="close" size={16} />
-              </Button>
+              </button>
             </Dialog.Close>
           </div>
 
-          <div className="cd-dialog-body">
+          <div className="cd-modal-body">
             <div className="cd-seg" role="group" aria-label="提取来源">
               <button
                 type="button"
@@ -125,15 +126,19 @@ export function ComponentExtractDialog({ open, client, onOpenChange, onExtracted
 
             {sourceMode === 'library' ? (
               loading ? (
-                <p role="status" className="t-loading">正在读取可提取的课堂产物…</p>
+                <p role="status" className="cd-muted-note">正在读取可提取的课堂产物…</p>
               ) : artifacts.length === 0 ? (
-                <p className="cd-muted-note">暂无可提取的课堂产物，可切换为「粘贴 JSON」。</p>
+                <EmptyState
+                  icon={<Icon name="folder-with-files" size={22} />}
+                  title="暂无可提取的课堂产物"
+                  description="在活动中生成过交互卡片后会自动汇总于此，也可直接切换「粘贴 JSON」。"
+                />
               ) : (
                 <ul className="cd-version-list" aria-label="可提取课堂产物列表">
                   {artifacts.map(item => {
                     const checked = item.artifactId === selectedId
                     return (
-                      <li key={item.revisionId} className="cd-version-item">
+                      <li key={item.revisionId} className="cd-version-item cd-selectable-item">
                         <label className="cd-check-label">
                           <input
                             type="radio"
@@ -144,7 +149,7 @@ export function ComponentExtractDialog({ open, client, onOpenChange, onExtracted
                           <span>
                             <strong>{item.title}</strong>
                             <small className="cd-inline-muted">
-                              {item.display === 'page' ? '整页' : '卡片'} · v{item.version}
+                              {item.display === 'page' ? '整页组件' : '交互卡片'} · v{item.version}
                             </small>
                           </span>
                         </label>
@@ -188,13 +193,16 @@ export function ComponentExtractDialog({ open, client, onOpenChange, onExtracted
             </details>
 
             {error && <p className="cd-banner cd-banner--danger" role="alert">{error}</p>}
+          </div>
 
-            <div className="cd-dialog-actions">
+          <div className="cd-modal-foot">
+            <div className="cd-modal-foot-actions">
               <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
                 取消
               </Button>
               <Button
                 type="button"
+                busy={busy}
                 disabled={busy || (sourceMode === 'library' ? !selectedArtifact : !rawPayloadJson.trim())}
                 onClick={() => void handleExtract()}
               >

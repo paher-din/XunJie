@@ -5,9 +5,13 @@ import {
   componentSelfTestStepSchema,
   componentUnifiedCapabilities,
   componentValidationReportSchema,
+  preparationReasonCodes,
+  preparationStageSchema,
+  preparationStatuses,
   stateShapeSchema,
 } from './components.js';
 import { teachingHelpPolicySchema } from './course-help.js';
+import { executionTargetSchema } from './execution-plan.js';
 import { teachingArtifactPayloadSchema } from './teaching-artifacts.js';
 import {
   componentCoverageSchema,
@@ -263,6 +267,77 @@ export const teacherComponentLibraryListSchema = z.object({
 }).strict();
 export type TeacherComponentLibraryList = z.infer<typeof teacherComponentLibraryListSchema>;
 
+export const componentPreparationDiagnosticsSummarySchema = z.object({
+  componentId: z.uuid(),
+  version: z.number().int().positive(),
+  definitionDigest: digest,
+  capabilityLevel: teacherComponentCapabilityLevelSchema,
+  executionKind: z.enum(['none', 'wasm-algorithm', 'browser-runtime', 'native-session']),
+  totalReports: z.number().int().nonnegative(),
+  classroomReports: z.number().int().nonnegative(),
+  previewReports: z.number().int().nonnegative(),
+  statusCounts: z.object({
+    unprepared: z.number().int().nonnegative(),
+    preparing: z.number().int().nonnegative(),
+    'permission-required': z.number().int().nonnegative(),
+    repairable: z.number().int().nonnegative(),
+    'unsupported-device': z.number().int().nonnegative(),
+    'self-test-failed': z.number().int().nonnegative(),
+    ready: z.number().int().nonnegative(),
+  }).strict(),
+  byPlatform: z.array(z.object({
+    platform: z.string().min(1).max(64),
+    browser: z.string().min(1).max(64),
+    total: z.number().int().nonnegative(),
+    ready: z.number().int().nonnegative(),
+    nonReady: z.number().int().nonnegative(),
+    medianDurationMs: z.number().int().nonnegative(),
+    cacheHitRate: z.number().min(0).max(1),
+  }).strict()).max(50),
+  failureHotspots: z.array(z.object({
+    stage: preparationStageSchema,
+    reason: z.enum(preparationReasonCodes),
+    count: z.number().int().positive(),
+    platforms: z.array(z.string().min(1).max(64)).max(20),
+    sampleNote: z.string().max(300).optional(),
+  }).strict()).max(30),
+  recentReports: z.array(z.object({
+    platform: z.string().min(1).max(64),
+    browser: z.string().min(1).max(64),
+    browserVersion: z.string().max(64),
+    hostVersion: z.string().min(1).max(64),
+    status: z.enum(preparationStatuses),
+    reason: z.enum(preparationReasonCodes),
+    stage: preparationStageSchema,
+    durationMs: z.number().int().nonnegative(),
+    cacheHit: z.boolean(),
+    preview: z.boolean(),
+    memoryNote: z.string().max(300).optional(),
+  }).strict()).max(20),
+  deploymentTargets: z.array(z.object({
+    courseId: z.uuid(),
+    taskId: z.uuid(),
+    releaseId: z.uuid(),
+    planDigest: digest,
+    preparedAt: z.string(),
+    state: z.enum(['ready', 'blocked']),
+    targets: z.array(z.object({
+      componentKey: z.string().min(1).max(80),
+      operationId: z.string().min(1).max(80),
+      target: executionTargetSchema,
+      state: z.enum(['ready', 'unavailable']),
+      detail: z.string().max(500),
+    }).strict()).max(32),
+  }).strict()).max(20),
+  targetSummary: z.array(z.object({
+    target: executionTargetSchema,
+    ready: z.number().int().nonnegative(),
+    unavailable: z.number().int().nonnegative(),
+  }).strict()).max(3),
+  advisoryNote: z.string().min(1).max(400),
+}).strict();
+export type ComponentPreparationDiagnosticsSummary = z.infer<typeof componentPreparationDiagnosticsSummarySchema>;
+
 export const teacherComponentLibraryCommandSchema = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('list'),
@@ -379,6 +454,11 @@ export const teacherComponentLibraryCommandSchema = z.discriminatedUnion('action
     helpPolicy: teachingHelpPolicySchema,
     predictionSubmitted: z.boolean().optional(),
     invocation: componentAgentDryRunInputSchema.shape.invocation,
+  }),
+  z.strictObject({
+    action: z.literal('readPreparationDiagnostics'),
+    componentId: z.uuid(),
+    version: z.number().int().positive().optional(),
   }),
 ]);
 export type TeacherComponentLibraryCommand = z.infer<typeof teacherComponentLibraryCommandSchema>;

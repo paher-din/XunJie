@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent } from 'react'
+import { useState, type ChangeEvent, type DragEvent } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { componentImportSchema, type ComponentValidationReport } from '@xunjie/contracts/components'
 import type { TeacherComponentDetail } from '@xunjie/contracts/teacher-component-library'
@@ -15,25 +15,40 @@ export function ComponentImportDialog({ open, client, onOpenChange, onImported }
   onImported: (detail: TeacherComponentDetail) => void
 }) {
   const [rawJson, setRawJson] = useState('')
+  const [fileLabel, setFileLabel] = useState('')
+  const [dragOver, setDragOver] = useState(false)
   const [summary, setSummary] = useState('')
   const [tagsText, setTagsText] = useState('')
   const [publishImmediately, setPublishImmediately] = useState(true)
   const [report, setReport] = useState<ComponentValidationReport | null>(null)
   const [parseError, setParseError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [busyAction, setBusyAction] = useState<'validate' | 'import' | null>(null)
+  const busy = busyAction !== null
 
-  const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-    event.target.value = ''
-    if (!file) return
+  const loadFile = async (file: File) => {
     try {
       const text = await file.text()
       setRawJson(text)
+      setFileLabel(`${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)`)
       setReport(null)
       setParseError('')
     } catch {
       setParseError('无法读取所选 JSON 文件。')
     }
+  }
+
+  const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    await loadFile(file)
+  }
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    setDragOver(false)
+    const file = event.dataTransfer.files?.[0]
+    if (file) void loadFile(file)
   }
 
   const runValidate = async (): Promise<unknown | null> => {
@@ -46,7 +61,7 @@ export function ComponentImportDialog({ open, client, onOpenChange, onImported }
       setParseError(err instanceof Error ? `JSON 格式错误：${err.message}` : '请输入合法 JSON。')
       return null
     }
-    setBusy(true)
+    setBusyAction('validate')
     try {
       const checked = await client.validate(parsedJson)
       setReport(checked)
@@ -55,7 +70,7 @@ export function ComponentImportDialog({ open, client, onOpenChange, onImported }
       setParseError(libraryError(err))
       return null
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
@@ -68,7 +83,7 @@ export function ComponentImportDialog({ open, client, onOpenChange, onImported }
       setParseError(err instanceof Error ? `JSON 格式错误：${err.message}` : '请输入合法 JSON。')
       return
     }
-    setBusy(true)
+    setBusyAction('import')
     try {
       const checked = await client.validate(parsedJson)
       setReport(checked)
@@ -99,7 +114,7 @@ export function ComponentImportDialog({ open, client, onOpenChange, onImported }
     } catch (err) {
       setParseError(libraryError(err))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
@@ -107,24 +122,35 @@ export function ComponentImportDialog({ open, client, onOpenChange, onImported }
     <Dialog.Root open={open} onOpenChange={next => { if (!busy) onOpenChange(next) }}>
       <Dialog.Portal>
         <Dialog.Overlay className="xj-confirm-overlay" />
-        <Dialog.Content className="xj-confirm-dialog cd-dialog">
-          <div className="cd-dialog-head">
-            <div>
-              <Dialog.Title className="xj-confirm-title">导入组件包</Dialog.Title>
-              <Dialog.Description className="xj-confirm-description">
-                选择或粘贴组件包 JSON 文件，发布前会自动检查结构与界面显示。
+        <Dialog.Content className="cd-modal">
+          <div className="cd-modal-head">
+            <div className="cd-modal-titles">
+              <Dialog.Title className="cd-modal-title">导入组件包</Dialog.Title>
+              <Dialog.Description className="cd-modal-desc">
+                选择或粘贴组件包 JSON，导入前会自动校验资源摘要、沙箱安全与界面显示。
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
-              <Button type="button" variant="outline" aria-label="关闭导入弹窗" disabled={busy}>
+              <button type="button" className="cd-modal-close" aria-label="关闭导入弹窗" disabled={busy}>
                 <Icon name="close" size={16} />
-              </Button>
+              </button>
             </Dialog.Close>
           </div>
 
-          <div className="cd-dialog-body">
-            <div className="cd-field">
-              <label htmlFor="cd-import-file">选择 JSON 文件</label>
+          <div className="cd-modal-body">
+            <div
+              className={`cd-dropzone${dragOver ? ' is-dragover' : ''}`}
+              onDragOver={event => { event.preventDefault(); setDragOver(true) }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={handleDrop}
+            >
+              <div className="cd-dropzone-icon" aria-hidden="true">
+                <Icon name="upload-minimalistic" size={16} />
+              </div>
+              <div className="cd-dropzone-copy">
+                <label htmlFor="cd-import-file">选择或拖入 JSON 文件</label>
+                <span>{fileLabel || '支持 formatVersion 1–4 组件包'}</span>
+              </div>
               <input id="cd-import-file" type="file" accept=".json,application/json" onChange={e => void handleFileChange(e)} />
             </div>
 
@@ -136,7 +162,7 @@ export function ComponentImportDialog({ open, client, onOpenChange, onImported }
                 rows={7}
                 placeholder='{"manifest":{...},"contentBase64":"..."}'
                 value={rawJson}
-                onChange={e => { setRawJson(e.target.value); setReport(null); setParseError('') }}
+                onChange={e => { setRawJson(e.target.value); setFileLabel(''); setReport(null); setParseError('') }}
               />
             </div>
 
@@ -153,15 +179,6 @@ export function ComponentImportDialog({ open, client, onOpenChange, onImported }
                 </div>
               </div>
             </details>
-
-            <label className="cd-check-label">
-              <input
-                type="checkbox"
-                checked={publishImmediately}
-                onChange={e => setPublishImmediately(e.target.checked)}
-              />
-              <span>校验通过后直接发布</span>
-            </label>
 
             {parseError && <p className="cd-banner cd-banner--danger" role="alert">{parseError}</p>}
 
@@ -193,12 +210,23 @@ export function ComponentImportDialog({ open, client, onOpenChange, onImported }
                 )}
               </div>
             )}
+          </div>
 
-            <div className="cd-dialog-actions">
-              <Button type="button" variant="outline" disabled={busy || !rawJson.trim()} onClick={() => void runValidate()}>
+          <div className="cd-modal-foot">
+            <label className="cd-check-label">
+              <input
+                type="checkbox"
+                checked={publishImmediately}
+                disabled={busy}
+                onChange={e => setPublishImmediately(e.target.checked)}
+              />
+              <span>校验通过后直接发布</span>
+            </label>
+            <div className="cd-modal-foot-actions">
+              <Button type="button" variant="outline" busy={busyAction === 'validate'} disabled={busy || !rawJson.trim()} onClick={() => void runValidate()}>
                 预检
               </Button>
-              <Button type="button" disabled={busy || !rawJson.trim()} onClick={() => void handleImport()}>
+              <Button type="button" busy={busyAction === 'import'} disabled={busy || !rawJson.trim()} onClick={() => void handleImport()}>
                 {publishImmediately ? '导入并发布' : '导入为草稿'}
               </Button>
             </div>

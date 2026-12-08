@@ -7,11 +7,10 @@ import { buildPreviewHtml, previewAssetPath } from './html-document'
 type Mode = 'preview' | 'source'
 const noAssets: RelativePreviewAsset[] = []
 
-export function HtmlFilePreview({ file, relativeAssets = noAssets, allowNarrowPreview = false }: {
-  file: PreviewFile; relativeAssets?: RelativePreviewAsset[]; allowNarrowPreview?: boolean
+export function HtmlFilePreview({ file, relativeAssets = noAssets }: {
+  file: PreviewFile; relativeAssets?: RelativePreviewAsset[]
 }) {
   const [mode, setMode] = useState<Mode>('preview')
-  const [narrow, setNarrow] = useState(false)
   const [source, setSource] = useState('')
   const [html, setHtml] = useState('')
   const [error, setError] = useState('')
@@ -50,14 +49,12 @@ export function HtmlFilePreview({ file, relativeAssets = noAssets, allowNarrowPr
     {showPending && <div className="file-preview-skeleton file-preview-skeleton--page" role="status" aria-label="正在准备网页预览" />}
   </div>
   if (status === 'error') return <div className="file-preview-error" role="alert"><p>{error}</p></div>
-  return <div className="file-html-preview" data-narrow-preview={allowNarrowPreview && narrow || undefined}>
+  return <div className="file-html-preview">
     <div className="file-preview-toolbar">
       <div className="file-preview-switch" role="group" aria-label="网页显示方式">
         <Button type="button" variant={mode === 'preview' ? 'primary' : 'outline'} onClick={() => setMode('preview')}>预览</Button>
         <Button type="button" variant={mode === 'source' ? 'primary' : 'outline'} onClick={() => setMode('source')}>源码</Button>
       </div>
-      {allowNarrowPreview && mode === 'preview' && <Button type="button" variant={narrow ? 'primary' : 'outline'}
-        aria-pressed={narrow} onClick={() => setNarrow(value => !value)}>窄屏试玩</Button>}
     </div>
     {mode === 'preview'
       ? <iframe className="file-html-frame" title={file.name} sandbox="allow-scripts" referrerPolicy="no-referrer"

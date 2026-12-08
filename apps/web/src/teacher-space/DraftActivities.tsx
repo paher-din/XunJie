@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@xunjie/ui/foundation'
+import { Icon } from '@xunjie/ui/icons'
+import { SettingsActionMenu } from '@xunjie/ui/settings'
+import { WorkspaceResourceMenu } from '@xunjie/ui/workspace'
 import { teacherComponentPackageSchema, type TeacherActivityTool } from '@xunjie/contracts/teacher-agent'
 import type { ComponentImport } from '@xunjie/contracts/components'
 import type { TeacherComponentItem } from '@xunjie/contracts/teacher-component-library'
@@ -191,27 +194,51 @@ export function DraftActivities({ course, client, tools, disabled, onChange, onP
     } catch (reason) { setError(reason instanceof SyntaxError ? '文件不是有效的 JSON 组件包。' : designError(reason)) }
     finally { onBusy(false) }
   }
-  return <section className="t-editor-section"><header className="t-editor-section-head"><h3>课堂活动</h3></header>
-    {tools.length > 0 && <ol className="t-activity-list">{tools.map((tool, index) => <li key={tool.key}>
-      <strong>{tool.title}</strong>
-      <select aria-label={tool.title + '的呈现方式'} disabled={disabled || index === 0} value={tool.placement}
-        onChange={event => update(tools.map((item, i) => i === index ? { ...item, placement: event.target.value as TeacherActivityTool['placement'] } : item))}>
-        <option value="step">独立步骤</option><option value="companion">与上一步一起看</option>
-      </select>
-      <div className="t-activity-controls">
-        <Button variant="outline" aria-label={'上移' + tool.title} disabled={disabled || index === 0} onClick={() => move(index, -1)}>上移</Button>
-        <Button variant="outline" aria-label={'下移' + tool.title} disabled={disabled || index === tools.length - 1} onClick={() => move(index, 1)}>下移</Button>
-        <Button variant="outline" aria-label={'移除' + tool.title} disabled={disabled} onClick={() => update(tools.filter((_, i) => i !== index))}>移除</Button>
-      </div></li>)}</ol>}
-    <div className="t-activity-controls"><input type="file" hidden accept=".json,application/json" ref={file}
+  const full = tools.length >= 8
+  const addItems = [
+    { id: 'library', label: '从组件库选择', disabled: full, onSelect: () => setPicking('library') },
+    { id: 'task', label: '从已有任务选择', disabled: full, onSelect: () => setPicking('task') },
+    { id: 'import', label: '导入组件包', disabled: full, onSelect: () => { setPicking('none'); file.current?.click() } },
+    ...(onOpenComponentLibrary ? [{ id: 'design', label: '去组件库新建 / 微调', onSelect: onOpenComponentLibrary }] : []),
+  ]
+  let step = 0
+  return <section className="t-editor-section t-activities">
+    <header className="t-editor-section-head t-activities-head">
+      <h3>课堂活动</h3>
+      <div className="t-activities-actions">
+        {tools.length > 0 && <button type="button" className="t-activity-preview" disabled={disabled} onClick={onPreview}>
+          <Icon name="eye" size={16} />学生视角试玩
+        </button>}
+        <SettingsActionMenu label="添加活动" icon={<Icon name="add" size={14} />} disabled={disabled || (full && !onOpenComponentLibrary)} items={addItems} />
+      </div>
+    </header>
+    {tools.length ? <ol className="t-activity-list" aria-label="课堂活动顺序">{tools.map((tool, index) => {
+      const companion = index > 0 && tool.placement === 'companion'
+      if (!companion) step++
+      return <li key={tool.key} className={companion ? 'is-companion' : undefined}>
+        {companion ? <span className="t-activity-branch" aria-hidden="true" /> : <span className="t-activity-step">步骤 {step}</span>}
+        <div className="t-activity-name">
+          <strong>{tool.title}</strong>
+          {companion && <small>与上一步一起看</small>}
+        </div>
+        <WorkspaceResourceMenu name={tool.title} disabled={disabled} items={[
+          ...(index > 0 ? [{
+            label: companion ? '改为独立步骤' : '与上一步一起看',
+            onSelect: () => update(tools.map((item, i) => i === index ? { ...item, placement: companion ? 'step' : 'companion' } : item)),
+          }, { label: '上移', onSelect: () => move(index, -1) }] : []),
+          ...(index < tools.length - 1 ? [{ label: '下移', onSelect: () => move(index, 1) }] : []),
+          { label: '移除', onSelect: () => update(tools.filter((_, i) => i !== index)) },
+        ]} />
+      </li>
+    })}</ol> : picking === 'none' && <p className="t-activity-empty">尚未添加课堂活动</p>}
+    <input type="file" hidden accept=".json,application/json" ref={file}
       onChange={event => { const chosen = event.target.files?.[0]; event.target.value = ''; if (chosen) void add(chosen) }} />
-      <Button variant="outline" disabled={disabled || tools.length >= 8} aria-expanded={picking === 'library'} onClick={() => setPicking(value => value === 'library' ? 'none' : 'library')}>从组件库装配</Button>
-      <Button variant="outline" disabled={disabled || tools.length >= 8} aria-expanded={picking === 'task'} onClick={() => setPicking(value => value === 'task' ? 'none' : 'task')}>从已有任务选择</Button>
-      <Button variant="outline" disabled={disabled || tools.length >= 8} onClick={() => file.current?.click()}>导入组件包</Button>
-      {onOpenComponentLibrary && <Button variant="outline" disabled={disabled} onClick={onOpenComponentLibrary}>去组件库新建 / 微调</Button>}
-      {tools.length > 0 && <Button variant="outline" disabled={disabled} onClick={onPreview}>学生视角试玩</Button>}</div>
-    {picking === 'library' && <LibraryActivityPicker subject={client.subject} disabled={disabled || tools.length >= 8} defaultPlacement={tools.length === 0 ? 'step' : 'companion'} choose={tool => { update([...tools, tool]); setPicking('none') }} />}
-    {picking === 'task' && <TaskActivityPicker course={course} client={client} disabled={disabled || tools.length >= 8} choose={tool => void copy(tool)} />}
+    {picking !== 'none' && <div className="t-activity-source">
+      {picking === 'library'
+        ? <LibraryActivityPicker subject={client.subject} disabled={disabled || full} defaultPlacement={tools.length === 0 ? 'step' : 'companion'} choose={tool => { update([...tools, tool]); setPicking('none') }} />
+        : <TaskActivityPicker course={course} client={client} disabled={disabled || full} choose={tool => void copy(tool)} />}
+      <button type="button" className="t-icon-btn" aria-label="关闭活动选择" onClick={() => setPicking('none')}><Icon name="close" size={14} /></button>
+    </div>}
     {error && <p role="alert">{error}</p>}
   </section>
 }

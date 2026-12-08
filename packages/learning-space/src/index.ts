@@ -11,8 +11,14 @@ export { createExecutionOwner, executionOwnerMigrations, validateExecutionOwner 
 export { collectLearningSources, validateLearningSources, learningSourceOwner } from './learning-data/source-closure.js';
 export { createNativeChannel, nativeChannelNodeSchema, nativeChannelMigration, nativeChannelTargetMigration, nativeChannelObservationMigration, validateNativeChannel } from './learning-data/native-channel.js';
 export type { NativeChannelNode, NativeChannelCommand } from './learning-data/native-channel.js';
-export { createCourseExecutionDesign, courseDeploymentMigration } from './courses/execution-design.js';
+export { createCourseExecutionDesign, courseDeploymentMigration, listCourseDeploymentsByDigest } from './courses/execution-design.js';
 export type { CourseExecutionDesignOptions } from './courses/execution-design.js';
+export {
+  aggregateComponentPreparationReports,
+  manifestExecutionKind,
+  PREPARATION_DIAGNOSTICS_ADVISORY_NOTE,
+} from './courses/component-preparation-diagnostics.js';
+export type { ComponentExecutionKind } from './courses/component-preparation-diagnostics.js';
 export { extractComponentFromTeachingArtifact, listExtractableArtifacts } from './learning-data/artifact-to-component.js';
 export { SupervisedSession, productNativeAdapters, fourStateAccumulatorSource } from './learning-data/native-process.js';
 export type { NativeAdapter, NativeObservation, NativeSessionExit, NativeSessionLimits } from './learning-data/native-process.js';

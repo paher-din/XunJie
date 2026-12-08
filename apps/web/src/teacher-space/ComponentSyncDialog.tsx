@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import type { ComponentTaskUsage } from '@xunjie/contracts/teacher-component-library'
+import { EmptyState } from '@xunjie/ui/empty'
 import { Button } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
 import { Icon } from '@xunjie/ui/icons'
@@ -55,6 +56,12 @@ export function ComponentSyncDialog({ open, client, componentId, componentTitle,
     })
   }
 
+  const updatableIds = usages.filter(item => item.needsUpdate).map(item => item.draftId)
+  const allUpdatableSelected = updatableIds.length > 0 && updatableIds.every(id => selectedIds.has(id))
+  const toggleAllUpdatable = () => {
+    setSelectedIds(allUpdatableSelected ? new Set() : new Set(updatableIds))
+  }
+
   const handleSync = async () => {
     const ids = [...selectedIds]
     if (!ids.length) return
@@ -76,36 +83,50 @@ export function ComponentSyncDialog({ open, client, componentId, componentTitle,
     <Dialog.Root open={open} onOpenChange={next => { if (!busy) onOpenChange(next) }}>
       <Dialog.Portal>
         <Dialog.Overlay className="xj-confirm-overlay" />
-        <Dialog.Content className="xj-confirm-dialog cd-dialog">
-          <div className="cd-dialog-head">
-            <div>
-              <Dialog.Title className="xj-confirm-title">同步到未发布任务草稿</Dialog.Title>
-              <Dialog.Description className="xj-confirm-description">
-                仅更新勾选的未发布草稿，不影响已发布课程和正在进行的学生作业。
+        <Dialog.Content className="cd-modal">
+          <div className="cd-modal-head">
+            <div className="cd-modal-titles">
+              <Dialog.Title className="cd-modal-title">同步到未发布任务草稿</Dialog.Title>
+              <Dialog.Description className="cd-modal-desc">
+                仅更新勾选的未发布草稿，已发布课程与正在进行的学生作业保持版本锁定。
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
-              <Button type="button" variant="outline" aria-label="关闭同步弹窗" disabled={busy}>
+              <button type="button" className="cd-modal-close" aria-label="关闭同步弹窗" disabled={busy}>
                 <Icon name="close" size={16} />
-              </Button>
+              </button>
             </Dialog.Close>
           </div>
 
-          <div className="cd-dialog-body">
-            <p className="cd-sync-meta">{componentTitle} · 目标版本 v{latestVersion}</p>
+          <div className="cd-modal-body">
+            <div className="cd-sync-meta">
+              <span>{componentTitle} · 目标版本 v{latestVersion}</span>
+              {updatableIds.length > 1 && (
+                <button type="button" className="cd-link-action" disabled={busy} onClick={toggleAllUpdatable}>
+                  {allUpdatableSelected ? '取消全选' : `全选可升级 (${updatableIds.length})`}
+                </button>
+              )}
+            </div>
 
             {error && <p className="cd-banner cd-banner--danger" role="alert">{error}</p>}
 
             {loading ? (
-              <p role="status" className="t-loading">正在检查任务引用…</p>
+              <p role="status" className="cd-muted-note">正在检查任务引用…</p>
             ) : usages.length === 0 ? (
-              <p className="cd-muted-note">暂无未发布的任务草稿引用该组件。</p>
+              <EmptyState
+                icon={<Icon name="check-circle" size={22} />}
+                title="暂无需要同步的任务草稿"
+                description="目前没有引用旧版本的未发布任务草稿。"
+              />
             ) : (
               <ul className="cd-version-list" aria-label="引用该组件的任务草稿">
                 {usages.map(item => {
                   const checked = selectedIds.has(item.draftId)
                   return (
-                    <li key={`${item.draftId}:${item.toolKey}`} className="cd-version-item">
+                    <li
+                      key={`${item.draftId}:${item.toolKey}`}
+                      className={`cd-version-item${item.needsUpdate ? ' cd-selectable-item' : ''}`}
+                    >
                       <label className="cd-check-label">
                         <input
                           type="checkbox"
@@ -136,12 +157,14 @@ export function ComponentSyncDialog({ open, client, componentId, componentTitle,
                 })}
               </ul>
             )}
+          </div>
 
-            <div className="cd-dialog-actions">
+          <div className="cd-modal-foot">
+            <div className="cd-modal-foot-actions">
               <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
                 关闭
               </Button>
-              <Button type="button" disabled={busy || selectedIds.size === 0} onClick={() => void handleSync()}>
+              <Button type="button" busy={busy} disabled={busy || selectedIds.size === 0} onClick={() => void handleSync()}>
                 同步所选 ({selectedIds.size})
               </Button>
             </div>

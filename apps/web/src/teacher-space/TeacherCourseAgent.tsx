@@ -3,7 +3,7 @@ import type { MutableRefObject } from 'react'
 import type { AgentSession } from '@xunjie/contracts/agent-sessions'
 import { AgentSessionsClient, SessionOutbox, type SessionSubject } from '../product/agent-sessions'
 import type { ModelSelectionController } from '../product/ModelSelection'
-import { ProductAgent, type TeacherAgentSeed, type TeacherDesignLink } from '../product/ProductAgent'
+import { ProductAgent, type ComponentDesignContext, type TeacherAgentSeed, type TeacherDesignLink } from '../product/ProductAgent'
 import { sessionError } from '../product/useAgentSession'
 import type { ConversationScrollPosition } from '../product/conversation-scroll'
 import { clearTeacherCourseSession, readTeacherCourseSession, writeTeacherCourseSession } from './teacher-course-session'
@@ -12,8 +12,9 @@ type Directory = { client: AgentSessionsClient; session?: AgentSession; pending:
 const ready = (item: AgentSession) => item.state === 'ready' && !item.deleted && !item.archived
 const newest = (items: AgentSession[]) => items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.sessionId.localeCompare(a.sessionId))[0]
 
-export function TeacherCourseAgent({ subject, courseId, selection, readOnly, onSettings, seed = null, onSeedApplied, scrollMemory, onOpenDesign, onDesignSaved, onOpenComponentDesigner }: {
+export function TeacherCourseAgent({ subject, courseId, selection, readOnly, onSettings, seed = null, onSeedApplied, scrollMemory, onOpenDesign, onDesignSaved, onOpenComponentDesigner, componentDesign }: {
   subject: SessionSubject; courseId: string; selection: ModelSelectionController; readOnly: boolean
+  componentDesign?: ComponentDesignContext
   onSettings(): void; seed?: TeacherAgentSeed | null
   onSeedApplied?(): void
   onOpenDesign?(link: TeacherDesignLink): void
@@ -22,8 +23,8 @@ export function TeacherCourseAgent({ subject, courseId, selection, readOnly, onS
   scrollMemory?: MutableRefObject<ConversationScrollPosition | null>
 }) {
   const scope = JSON.stringify([subject.namespace, subject.spaceKey, subject.identity.kind, subject.identity.environmentId,
-    subject.identity.spaceId, subject.identity.principalId, courseId])
-  const client = useMemo(() => new AgentSessionsClient({ ...subject, teacherCourseId: courseId }), [scope])
+    subject.identity.spaceId, subject.identity.principalId, courseId, componentDesign?.sessionKey])
+  const client = useMemo(() => new AgentSessionsClient({ ...subject, teacherCourseId: courseId, componentSessionKey: componentDesign?.sessionKey }), [scope])
   // 有未完成的首问时必须走新会话恢复，不能先把旧会话挂上来。
   const pendingStart = useMemo(() => new SessionOutbox(client).start(), [client])
   const cached = useMemo(() => pendingStart ? undefined : readTeacherCourseSession(client.scope), [client, pendingStart])
@@ -63,7 +64,7 @@ export function TeacherCourseAgent({ subject, courseId, selection, readOnly, onS
         const available = items.filter(ready)
         const previous = current.session
         const keep = previous && available.find(item => item.sessionId === previous.sessionId)
-        const next = pending ? undefined : selected.current === 'user' ? previous : keep ?? newest(available)
+        const next = pending ? undefined : selected.current === 'user' ? previous : keep ?? (componentDesign ? undefined : newest(available))
         if (next) writeTeacherCourseSession(client.scope, next)
         else if (!pending) clearTeacherCourseSession(client.scope)
         return { client, session: next, pending: false }
@@ -77,6 +78,6 @@ export function TeacherCourseAgent({ subject, courseId, selection, readOnly, onS
   }, [client, courseId, attempt])
   return <ProductAgent key={client.scope} {...subject} sessionId={directory.session?.sessionId} session={directory.session}
     selection={selection} readOnly={readOnly} onSession={onSession} onSettings={onSettings}
-    teacher={{ courseId, seed: seed ?? null, onSeedApplied: onSeedApplied ?? (() => {}), onOpenDesign, onDesignSaved, onOpenComponentDesigner }} directoryPending={directory.pending} directoryError={directory.error}
+    teacher={{ courseId, componentDesign, seed: seed ?? null, onSeedApplied: onSeedApplied ?? (() => {}), onOpenDesign, onDesignSaved, onOpenComponentDesigner }} directoryPending={directory.pending} directoryError={directory.error}
     onRetryDirectory={retry} onNewConversation={startNew} scrollMemory={scrollMemory} />
 }

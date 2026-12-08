@@ -30,19 +30,31 @@ import type { ModelSelectionController } from '../product/ModelSelection'
 import { ProductSidePanel, rememberSidePanelMode, storedSidePanelMode } from '../product/ProductSidePanel'
 import '../product/course-ui.css'
 import type { TeacherCourse } from './data'
+import { registerDesignExitGuard, registerDesignExitHost, requestDesignExit } from './design-exit'
+import { UnsavedDesignDialog } from './UnsavedDesignDialog'
 import { ComponentSyncDialog } from './ComponentSyncDialog'
+import { ComponentPreparationDiagnostics } from './ComponentPreparationDiagnostics'
 import { TeacherCourseAgent } from './TeacherCourseAgent'
 import {
   TeacherComponentLibraryClient,
   applyApprovedDependenciesToV4Bundle,
   buildAuthoredV4Bundle,
   downloadComponentJson,
+  createStarterV4Component,
+  isOriginalCardExample,
   libraryError,
   sha256Hex,
 } from './teacher-component-library'
 import './component-designer.css'
 
 type DesignerTab = 'preview' | 'settings' | 'debug'
+type BusyAction = 'save' | 'validate' | 'publish' | 'dryrun' | 'fork' | 'other' | null
+
+function formatPublishedDate(iso: string): string {
+  const date = new Date(iso)
+  if (!Number.isFinite(date.getTime())) return ''
+  return `${date.getMonth() + 1}月${date.getDate()}日 ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}
 
 const AGENT_PANEL_MODE_KEY = 'xj.component-designer-agent.v1'
 const PEEK_CLOSE_DELAY = 220
@@ -85,7 +97,6 @@ export function ComponentDesigner({
   const [devMode, setDevMode] = useState(false)
   const [devJsonDirty, setDevJsonDirty] = useState(false)
   const [tab, setTab] = useState<DesignerTab>('preview')
-  const [narrowPreview, setNarrowPreview] = useState(false)
   const [showSampleMaterial, setShowSampleMaterial] = useState(false)
   const [agentPinned, setAgentPinned] = useState(() => {
     const stored = storedSidePanelMode(AGENT_PANEL_MODE_KEY)
@@ -148,6 +159,31 @@ export function ComponentDesigner({
   const [tagsText, setTagsText] = useState((detail.draft?.tags ?? detail.item.tags).join(', '))
 
   const [bundleState, setBundleState] = useState<ComponentImport | null>(activeBundle)
+  const [candidate, setCandidate] = useState<{ bundle: ComponentImport; savedId?: string } | null>(null)
+  const renderedBundle = candidate?.bundle ?? bundleState
+  const [dirty, setDirty] = useState(false)
+  const [checkPending, setCheckPending] = useState(false)
+  function markEdited() {
+    setDirty(true)
+    setCheckPending(true)
+  }
+  const [exitAction, setExitAction] = useState<(() => void) | null>(null)
+  const [oldExample, setOldExample] = useState(false)
+  useEffect(() => {
+    let live = true
+    const source = detail.draft?.authoredSource
+    setOldExample(false)
+    if (source) void isOriginalCardExample(source).then(match => { if (live) setOldExample(match) }).catch(() => {})
+    return () => { live = false }
+  }, [detail])
+  useEffect(() => registerDesignExitGuard({ dirty }), [dirty])
+  useEffect(() => registerDesignExitHost(proceed => setExitAction(() => proceed)), [])
+  useEffect(() => {
+    if (!dirty) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
   const [bundleDigest, setBundleDigest] = useState('')
   const [authoredSource, setAuthoredSource] = useState<TeacherComponentAuthoredSource | undefined>(
     detail.draft?.authoredSource,
@@ -188,7 +224,8 @@ export function ComponentDesigner({
   const [refEvents, setRefEvents] = useState<unknown[]>([])
 
   const [report, setReport] = useState<ComponentValidationReport | null>(() => detail.draft?.validation ?? null)
-  const [busy, setBusy] = useState(false)
+  const [busyAction, setBusyAction] = useState<BusyAction>(null)
+  const busy = busyAction !== null
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false)
   const [syncOpen, setSyncOpen] = useState(false)
   const [approvedDeps, setApprovedDeps] = useState<ApprovedComponentDependency[]>([])
@@ -218,6 +255,7 @@ export function ComponentDesigner({
 
   useEffect(() => {
     const nextBundle = detail.draft?.bundle ?? detail.latestBundle
+    setDirty(false); setCheckPending(false)
     setTitle(detail.draft?.title ?? detail.item.title)
     setSummary(detail.draft?.summary ?? detail.item.summary)
     setTagsText((detail.draft?.tags ?? detail.item.tags).join(', '))
@@ -247,12 +285,12 @@ export function ComponentDesigner({
   }, [detail])
 
   useEffect(() => {
-    if (!bundleState) return
+    if (!renderedBundle) return
     let active = true
-    const encoded = new TextEncoder().encode(JSON.stringify(bundleState.manifest))
+    const encoded = new TextEncoder().encode(JSON.stringify(renderedBundle.manifest))
     void sha256Hex(encoded).then(hex => { if (active) setBundleDigest(hex) })
     return () => { active = false }
-  }, [bundleState])
+  }, [renderedBundle])
 
   useEffect(() => {
     if (!selectedCourseId && courses[0]?.courseId) {
@@ -286,22 +324,22 @@ export function ComponentDesigner({
   }), [detail.item.componentId, detail.item.createdAt, client.subject.identity, summary, title])
 
   const syntheticBinding = useMemo<ComponentBinding | null>(() => {
-    if (!bundleState || !bundleDigest) return null
+    if (!renderedBundle || !bundleDigest) return null
     return {
       key: 'preview',
       definition: {
-        manifest: bundleState.manifest,
+        manifest: renderedBundle.manifest,
         digest: bundleDigest,
       },
       configuration: {
-        title: title.trim() || bundleState.manifest.title,
+        title: candidate?.bundle.manifest.title || title.trim() || renderedBundle.manifest.title,
         placement: 'step',
       },
       materialIds: [],
     }
-  }, [bundleState, bundleDigest, title])
+  }, [renderedBundle, bundleDigest, title, candidate])
 
-  const rebuildWorkingBundle = async (): Promise<ComponentImport | null> => {
+  const rebuildWorkingBundle = async (source = authoredSource): Promise<ComponentImport | null> => {
     if (!bundleState) return null
     let nextRefs: ComponentSemanticReference[] | undefined
     let nextIface: ComponentAgentInterface | undefined
@@ -332,12 +370,12 @@ export function ComponentDesigner({
     const chosenDeps = approvedDeps.filter(dep => selectedDepIds.has(dep.dependencyId))
     const managedDepIds = approvedDeps.map(dep => dep.dependencyId)
 
-    if (authoredSource) {
-      let nextSource = authoredSource
+    if (source) {
+      let nextSource = source
       if (devMode && devJsonDirty) {
         const parsedWork = JSON.parse(workJson) as { shape: unknown; initial: unknown }
         nextSource = {
-          ...authoredSource,
+          ...source,
           work: {
             shape: validateStateShape(parsedWork.shape),
             initial: parsedWork.initial,
@@ -418,27 +456,27 @@ export function ComponentDesigner({
 
   const runValidate = async () => {
     setError('')
-    setBusy(true)
+    setBusyAction('validate')
     try {
       const next = await rebuildWorkingBundle()
       if (!next) return
       setBundleState(next)
       syncJsonFieldsFromBundle(next)
       const checked = await client.validate(next, authoredSource)
-      setReport(checked)
+      setReport(checked); setCheckPending(false)
       if (checked.valid) toast.success('检查已通过。')
       else toast.error(`发现 ${checked.errors.length} 项待修正问题，请在「设置」中查看。`)
     } catch (err) {
       setError(libraryError(err))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
   const handleSaveDraft = async () => {
     if (!detail.draft) return
     setError('')
-    setBusy(true)
+    setBusyAction('save')
     try {
       const next = await rebuildWorkingBundle()
       if (!next) return
@@ -450,22 +488,38 @@ export function ComponentDesigner({
         title: title.trim() || detail.item.title,
         summary,
         tags: parsedTags,
+        metadata: detail.draft.metadata,
         ...(authoredSource ? { authoredSource } : {}),
         bundle: next,
       })
       onUpdated(updated)
       toast.success('草稿已保存。')
+      return true
     } catch (err) {
       setError(libraryError(err))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
+
+  const saveDraftRef = useRef<() => Promise<boolean | undefined>>(handleSaveDraft)
+  saveDraftRef.current = handleSaveDraft
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 's') return
+      if (!detail.draft || readOnly || busy || !!candidate) return
+      event.preventDefault()
+      void saveDraftRef.current()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [busy, candidate, detail.draft, readOnly])
 
   const handlePublish = async () => {
     if (!detail.draft) return
     setError('')
-    setBusy(true)
+    setBusyAction('publish')
     try {
       const next = await rebuildWorkingBundle()
       if (!next) return
@@ -475,6 +529,7 @@ export function ComponentDesigner({
         title: title.trim() || detail.item.title,
         summary,
         tags: parsedTags,
+        metadata: detail.draft.metadata,
         ...(authoredSource ? { authoredSource } : {}),
         bundle: next,
       })
@@ -500,14 +555,14 @@ export function ComponentDesigner({
     } catch (err) {
       setError(libraryError(err))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
   const handleFork = async (asNewComponent: boolean) => {
     if (!detail.item.latestVersion) return
     setError('')
-    setBusy(true)
+    setBusyAction('fork')
     try {
       const result = await client.forkVersion(
         detail.item.componentId,
@@ -524,7 +579,7 @@ export function ComponentDesigner({
     } catch (err) {
       setError(libraryError(err))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
@@ -539,7 +594,7 @@ export function ComponentDesigner({
 
   const runDryRun = async () => {
     setError('')
-    setBusy(true)
+    setBusyAction('dryrun')
     try {
       const next = await rebuildWorkingBundle()
       if (!next) return
@@ -574,13 +629,55 @@ export function ComponentDesigner({
     } catch (err) {
       setError(libraryError(err))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
+  }
+
+  function tryCandidate(bundle: ComponentImport, savedId?: string) {
+    setCandidate({ bundle, savedId })
+    setTab('preview')
+    setPreviewResetKey(key => key + 1)
+    if (window.matchMedia('(max-width: 760px)').matches) closeAgent()
+  }
+
+  async function adoptCandidate() {
+    if (!candidate || readOnly || busy || dirty) return
+    setBusyAction('other'); setError('')
+    try {
+      const sourceDetail = candidate.savedId ? await client.read(candidate.savedId) : null
+      const source = sourceDetail?.draft?.bundle.manifest.entry.sha256 === candidate.bundle.manifest.entry.sha256
+        ? sourceDetail.draft : null
+      let target = detail
+      if (!target.draft && target.item.latestVersion !== null) {
+        target = await client.forkVersion(target.item.componentId, target.item.latestVersion)
+        onUpdated(target)
+      }
+      if (!target.draft) throw new Error('请先创建可编辑的草稿。')
+      const saved = await client.saveDraft({
+        draftId: target.draft.draftId, componentId: target.item.componentId,
+        title: target.draft.title, summary: source?.summary ?? summary, tags: source?.tags ?? parsedTags,
+        bundle: candidate.bundle, authoredSource: source?.authoredSource, metadata: source?.metadata,
+      })
+      onUpdated(saved); setCandidate(null)
+      toast.success('已采用并保存到当前草稿。')
+    } catch (reason) { setError(libraryError(reason)) } finally { setBusyAction(null) }
+  }
+
+  async function upgradeExample() {
+    setBusyAction('other'); setError('')
+    try {
+      const example = await createStarterV4Component(title)
+      const bundle = await rebuildWorkingBundle(example.authoredSource)
+      if (!bundle) return
+      setAuthoredSource(example.authoredSource)
+      setBundleState(bundle); setOldExample(false); markEdited(); setReport(null)
+      setPreviewResetKey(key => key + 1)
+    } catch (reason) { setError(libraryError(reason)) } finally { setBusyAction(null) }
   }
 
   const handleArchiveToggle = async () => {
     setError('')
-    setBusy(true)
+    setBusyAction('other')
     try {
       const next = await client.archive(detail.item.componentId, detail.item.status !== 'archived')
       onUpdated(next)
@@ -588,7 +685,7 @@ export function ComponentDesigner({
     } catch (err) {
       setError(libraryError(err))
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
@@ -605,11 +702,11 @@ export function ComponentDesigner({
       ? [{ label: '同步到任务', onSelect: () => setSyncOpen(true) }]
       : []),
     ...(detail.item.latestVersion !== null && !readOnly
-      ? [{ label: '复制为新组件', onSelect: () => void handleFork(true) }]
+      ? [{ label: '复制为新组件', onSelect: () => requestDesignExit(() => void handleFork(true)) }]
       : []),
     ...(bundleState ? [{ label: '导出组件包', onSelect: () => downloadComponentJson(bundleState, title) }] : []),
     ...(!readOnly
-      ? [{ label: detail.item.status === 'archived' ? '恢复组件' : '归档组件', onSelect: () => void handleArchiveToggle() }]
+      ? [{ label: detail.item.status === 'archived' ? '恢复组件' : '归档组件', onSelect: () => requestDesignExit(() => void handleArchiveToggle()) }]
       : []),
     {
       label: devMode ? '退出高级模式' : '开启高级模式',
@@ -636,19 +733,20 @@ export function ComponentDesigner({
   const checkValid = report ? report.valid : detail.item.validationValid
 
   return (
-    <div className="cd-designer">
+    <div className="cd-designer" aria-busy={busy || undefined}>
       <SectionTabs
         as="header"
         className="cd-topbar"
         ariaLabel="组件工作台视图"
         activeId={tab}
         onActivate={async next => {
+          if (agentOpen && window.matchMedia('(max-width: 760px)').matches) closeAgent()
           if ((next !== 'preview' && next !== 'debug') || !detail.draft || (!authoredSource && bundleState?.manifest.formatVersion !== 4)) {
             setTab(next as DesignerTab)
             return
           }
           if (!busy) {
-            setBusy(true)
+            setBusyAction('other')
             try {
               const rebuilt = await rebuildWorkingBundle()
               if (rebuilt) setBundleState(rebuilt)
@@ -656,7 +754,7 @@ export function ComponentDesigner({
             } catch (reason) {
               setError(libraryError(reason))
             } finally {
-              setBusy(false)
+              setBusyAction(null)
             }
           }
         }}
@@ -667,7 +765,7 @@ export function ComponentDesigner({
               className="ui-tabs-back"
               aria-label="返回组件库"
               title="返回组件库"
-              onClick={onBack}
+              disabled={busy} onClick={() => requestDesignExit(onBack)}
             >
               <Icon name="arrow-left" size={16} />
             </button>
@@ -682,14 +780,14 @@ export function ComponentDesigner({
                 className="cd-title-input"
                 aria-label="组件名称"
                 value={title}
-                disabled={!detail.draft || readOnly}
-                onChange={e => setTitle(e.target.value)}
+                disabled={busy || !detail.draft || readOnly}
+                maxLength={100} onChange={e => { setTitle(e.target.value); markEdited() }}
               />
             </span>
             {detail.item.status === 'archived' ? (
               <span className="cd-badge cd-badge--muted">已归档</span>
             ) : detail.draft ? (
-              <span className="cd-badge cd-badge--draft">草稿</span>
+              <span className="cd-badge cd-badge--draft">{dirty ? '未保存' : '草稿'}</span>
             ) : detail.item.latestVersion !== null ? (
               <span className="cd-badge cd-badge--ready">v{detail.item.latestVersion}</span>
             ) : null}
@@ -717,10 +815,10 @@ export function ComponentDesigner({
           <div className="cd-designer-right">
             {detail.draft ? (
               <>
-                <Button type="button" variant="outline" disabled={busy || readOnly} onClick={() => void handleSaveDraft()}>
+                <Button type="button" variant="outline" title="保存草稿 (Ctrl+S)" busy={busyAction === 'save'} disabled={busy || readOnly || !!candidate} onClick={() => void handleSaveDraft()}>
                   保存
                 </Button>
-                <Button type="button" disabled={busy || !canPublish} onClick={() => setPublishConfirmOpen(true)}>
+                <Button type="button" busy={busyAction === 'publish'} disabled={busy || !!candidate || !canPublish} onClick={() => setPublishConfirmOpen(true)}>
                   发布
                 </Button>
               </>
@@ -729,7 +827,7 @@ export function ComponentDesigner({
                 <Button type="button" variant="outline" disabled={busy || readOnly} onClick={() => setSyncOpen(true)}>
                   同步到任务
                 </Button>
-                <Button type="button" disabled={busy || readOnly} onClick={() => void handleFork(false)}>
+                <Button type="button" busy={busyAction === 'fork'} disabled={busy || readOnly} onClick={() => void handleFork(false)}>
                   新建修改版
                 </Button>
               </>
@@ -771,10 +869,47 @@ export function ComponentDesigner({
             className="cd-tabpanel cd-tabpanel--preview"
             hidden={tab !== 'preview'}
           >
+            {oldExample && !readOnly && !candidate && (
+              <div className="cd-version-strip">
+                <span>此示例已有可填写观点和依据的新版本。</span>
+                <div className="cd-version-strip-actions">
+                  <Button variant="outline" disabled={busy} onClick={() => void upgradeExample()}>更新示例</Button>
+                </div>
+              </div>
+            )}
+            {candidate && (
+              <div className="cd-version-strip cd-version-strip--candidate" aria-label="候选版本">
+                <Icon name="eye" size={15} />
+                <strong>试用中 · {candidate.bundle.manifest.title}</strong>
+                {dirty && <span className="cd-muted-note">请先返回当前版本保存修改，再采用这版。</span>}
+                <div className="cd-version-strip-actions">
+                  <Button variant="outline" disabled={busy} onClick={() => setCandidate(null)}>返回当前版本</Button>
+                  <Button disabled={busy || dirty || readOnly} onClick={() => void adoptCandidate()}>采用并保存</Button>
+                </div>
+              </div>
+            )}
             {showSampleMaterial && (
               <div className="cd-sample-strip">
-                <div className="cd-field">
+                <div className="cd-sample-head">
                   <label htmlFor="cd-sample-material">预览用课堂材料</label>
+                  <div className="cd-sample-actions">
+                    <button
+                      type="button"
+                      className="cd-link-action"
+                      onClick={() => setSampleMaterialsText(DEFAULT_SAMPLE_MATERIALS[0]!.text)}
+                    >
+                      恢复默认
+                    </button>
+                    <button
+                      type="button"
+                      className="cd-link-action"
+                      onClick={() => setShowSampleMaterial(false)}
+                    >
+                      收起
+                    </button>
+                  </div>
+                </div>
+                <div className="cd-field">
                   <textarea
                     id="cd-sample-material"
                     rows={2}
@@ -787,41 +922,27 @@ export function ComponentDesigner({
 
             <div className="cd-preview-stage">
               <div className="cd-preview-bar">
-                <div className="cd-seg" role="group" aria-label="预览宽度">
-                  <button
-                    type="button"
-                    className={`cd-seg-btn${!narrowPreview ? ' is-active' : ''}`}
-                    aria-pressed={!narrowPreview}
-                    onClick={() => setNarrowPreview(false)}
-                  >
-                    桌面
-                  </button>
-                  <button
-                    type="button"
-                    className={`cd-seg-btn${narrowPreview ? ' is-active' : ''}`}
-                    aria-pressed={narrowPreview}
-                    onClick={() => setNarrowPreview(true)}
-                  >
-                    窄屏
-                  </button>
+                <div className="cd-preview-meta">
+                  <span className={`cd-status-dot ${candidate ? 'cd-status-dot--warn' : 'cd-status-dot--ok'}`} aria-hidden="true" />
+                  <span>{candidate ? '正在试用共创候选版本' : '实时交互预览'}</span>
                 </div>
-                <div className="cd-preview-bar-right">
+                <div className="cd-preview-controls">
                   <button
                     type="button"
                     className={`cd-quiet-btn${showSampleMaterial ? ' is-active' : ''}`}
                     aria-expanded={showSampleMaterial}
                     onClick={() => setShowSampleMaterial(v => !v)}
                   >
-                    示例材料
+                    <Icon name="material-text" size={14} />示例材料
                   </button>
                   <button type="button" className="cd-quiet-btn" onClick={resetPreview}>
-                    重置
+                    <Icon name="restart" size={14} />重置
                   </button>
                 </div>
               </div>
 
-              <div className={`cd-preview-frame${narrowPreview ? ' cd-preview-frame--narrow' : ''}`}>
-                {syntheticBinding && bundleState ? (
+              <div className="cd-preview-frame">
+                {syntheticBinding && renderedBundle ? (
                   <ComponentView
                     key={`${detail.item.componentId}:${previewResetKey}`}
                     activity={syntheticActivity}
@@ -829,7 +950,7 @@ export function ComponentDesigner({
                     spaceKey={client.subject.spaceKey}
                     namespace={client.subject.namespace}
                     authorized={true}
-                    localBundle={bundleState}
+                    localBundle={renderedBundle}
                     localMaterials={sampleMaterials}
                     onLocalStateChange={setLiveState}
                     onLocalReferenceSelect={sel => setRefEvents(prev => [...prev.slice(-19), sel])}
@@ -857,7 +978,7 @@ export function ComponentDesigner({
             )}
           </div>
 
-          <div
+          <div onChangeCapture={() => { if (detail.draft && !readOnly) markEdited() }}
             id={settingsPanelId}
             role="tabpanel"
             aria-labelledby={settingsTabId}
@@ -866,14 +987,17 @@ export function ComponentDesigner({
           >
             <div className="cd-settings-flow">
               <section className="cd-section">
-                <h3>基本信息</h3>
+                <div className="cd-section-head">
+                  <h3>基本信息</h3>
+                  <p className="cd-section-sub">简介与标签将展示在组件库检索卡片中。</p>
+                </div>
                 <div className="cd-field">
                   <label htmlFor="cd-summary-input">组件简介</label>
                   <textarea
                     id="cd-summary-input"
                     rows={2}
                     value={summary}
-                    disabled={!detail.draft || readOnly}
+                    disabled={busy || !detail.draft || readOnly}
                     onChange={e => setSummary(e.target.value)}
                     placeholder="填写适用课堂场景与学生操作说明"
                   />
@@ -883,7 +1007,7 @@ export function ComponentDesigner({
                   <input
                     id="cd-tags-input"
                     value={tagsText}
-                    disabled={!detail.draft || readOnly}
+                    disabled={busy || !detail.draft || readOnly}
                     onChange={e => setTagsText(e.target.value)}
                     placeholder="例如：论证, 阅读, 实验"
                   />
@@ -891,19 +1015,26 @@ export function ComponentDesigner({
               </section>
 
               <section className="cd-section">
-                <h3>发布检查</h3>
+                <div className="cd-section-head">
+                  <h3>发布检查</h3>
+                  <p className="cd-section-sub">发布前自动核验沙箱安全、资源摘要与交互可用性。</p>
+                </div>
                 <div className="cd-check-row">
-                  <span className={`cd-badge ${checkValid ? 'cd-badge--ready' : 'cd-badge--danger'}`}>
-                    {report
+                  <span className={`cd-badge ${checkPending ? 'cd-badge--draft' : checkValid ? 'cd-badge--ready' : 'cd-badge--danger'}`}>
+                    <Icon
+                      name={checkPending ? 'clock-circle' : checkValid ? 'check-circle' : 'danger-triangle'}
+                      size={13}
+                    />
+                    {checkPending ? '修改待检查' : report
                       ? (report.valid ? '已通过发布检查' : `发现 ${report.errors.length} 项待修正`)
                       : (detail.item.validationValid ? '可发布' : '存在待修正项')}
                   </span>
-                  <Button type="button" variant="outline" disabled={busy || !bundleState} onClick={() => void runValidate()}>
+                  <Button type="button" variant="outline" busy={busyAction === 'validate'} disabled={busy || !bundleState} onClick={() => void runValidate()}>
                     重新检查
                   </Button>
                 </div>
 
-                {report && report.errors.length > 0 && (
+                {!checkPending && report && report.errors.length > 0 && (
                   <ul className="cd-diag-list">
                     {report.errors.map((item, idx) => (
                       <li key={`err-${idx}`} className="cd-diag cd-diag--error">
@@ -914,14 +1045,14 @@ export function ComponentDesigner({
                   </ul>
                 )}
 
-                {report && report.warnings.length > 0 && (
+                {!checkPending && report && report.warnings.length > 0 && (
                   <details className="cd-disclosure">
                     <summary>改进建议 ({report.warnings.length})</summary>
                     <ul className="cd-diag-list">
                       {report.warnings.map((item, idx) => (
                         <li key={`warn-${idx}`} className="cd-diag cd-diag--warning">
-                          <strong>{devMode ? `[${item.code}] ` : ''}{item.message}</strong>
-                          <small>建议：{item.fixHint}</small>
+                          <strong>{!devMode && item.code === 'MISSING_THEME_TOKENS' ? '检查深色模式下的可读性' : (devMode ? `[${item.code}] ` : '') + item.message}</strong>
+                          <small>{!devMode && item.code === 'MISSING_THEME_TOKENS' ? '切换外观，确认文字和控件在两种背景下都清楚。' : '建议：' + item.fixHint}</small>
                         </li>
                       ))}
                     </ul>
@@ -943,9 +1074,9 @@ export function ComponentDesigner({
                             onChange={() => toggleApprovedDep(dep.dependencyId)}
                           />
                           <span>
-                            <strong>{dep.dependencyId === 'mark-js' ? '原文高亮（mark.js）' : dep.package}</strong>
+                            <strong>{dep.dependencyId === 'mark-js' ? '原文高亮' : dep.package}</strong>
                             <small className="cd-inline-muted">
-                              {dep.description}
+                              {!devMode && dep.dependencyId === 'mark-js' ? '允许学生在阅读材料和笔记中标出重点。' : dep.description}
                               {devMode ? ` · ${dep.package} ${dep.version} (${dep.capability} · ${dep.globalName} · ${dep.sha256.slice(0, 10)}…)` : ''}
                             </small>
                           </span>
@@ -958,13 +1089,16 @@ export function ComponentDesigner({
 
               {bundleState?.manifest.formatVersion === 4 && (
                 <section className="cd-section">
-                  <h3>助教提示</h3>
+                  <div className="cd-section-head">
+                    <h3>助教提示</h3>
+                    <p className="cd-section-sub">帮助工作区 AI 助教理解组件定位并遵守教学克制边界。</p>
+                  </div>
                   <div className="cd-field">
                     <label htmlFor="cd-guidance-summary">组件用途</label>
                     <input
                       id="cd-guidance-summary"
                       value={guidanceSummary}
-                      disabled={!detail.draft || readOnly}
+                      disabled={busy || !detail.draft || readOnly}
                       onChange={e => setGuidanceSummary(e.target.value)}
                       placeholder="向课堂助教说明这个组件的用途与观察重点"
                     />
@@ -975,7 +1109,7 @@ export function ComponentDesigner({
                       id="cd-guidance-nonclaims"
                       rows={2}
                       value={nonClaimsText}
-                      disabled={!detail.draft || readOnly}
+                      disabled={busy || !detail.draft || readOnly}
                       onChange={e => setNonClaimsText(e.target.value)}
                       placeholder="助教不应替学生做的事，每行一条"
                     />
@@ -985,26 +1119,37 @@ export function ComponentDesigner({
 
               {detail.item.versions.length > 0 && (
                 <section className="cd-section">
-                  <h3>历史版本</h3>
+                  <div className="cd-section-head">
+                    <h3>历史版本</h3>
+                    <p className="cd-section-sub">已发布版本保持不可变，可随时派生草稿或导出备份。</p>
+                  </div>
                   <ul className="cd-version-list">
                     {detail.item.versions.map(ver => (
                       <li key={ver.version} className="cd-version-item">
-                        <strong>v{ver.version} · {ver.title}</strong>
+                        <div className="cd-version-main">
+                          <div className="cd-version-head">
+                            <span className="cd-badge cd-badge--ready">v{ver.version}</span>
+                            <strong>{ver.title}</strong>
+                          </div>
+                          <small className="cd-inline-muted">
+                            {formatPublishedDate(ver.publishedAt) ? `发布于 ${formatPublishedDate(ver.publishedAt)}` : `已发布 v${ver.version}`}
+                          </small>
+                        </div>
                         <div className="cd-version-actions">
                           <Button
                             type="button"
                             variant="outline"
                             disabled={busy || readOnly}
-                            onClick={() => void client.forkVersion(ver.componentId, ver.version, `${ver.title}（基于 v${ver.version}）`).then(onForked).catch(e => setError(libraryError(e)))}
+                            onClick={() => requestDesignExit(() => void client.forkVersion(ver.componentId, ver.version, `${ver.title}（基于 v${ver.version}）`).then(onForked).catch(e => setError(libraryError(e))))}
                           >
-                            复制
+                            <Icon name="copy" size={14} />复制
                           </Button>
                           <Button
                             type="button"
                             variant="outline"
                             onClick={() => void client.exportVersion(ver.componentId, ver.version).then(b => downloadComponentJson(b, ver.title)).catch(e => setError(libraryError(e)))}
                           >
-                            导出
+                            <Icon name="download-minimalistic" size={14} />导出
                           </Button>
                         </div>
                       </li>
@@ -1119,7 +1264,7 @@ export function ComponentDesigner({
                     </details>
 
                     <div>
-                      <Button type="button" disabled={busy || !bundleState} onClick={() => void runDryRun()}>
+                      <Button type="button" busy={busyAction === 'dryrun'} disabled={busy || !bundleState} onClick={() => void runDryRun()}>
                         运行试跑
                       </Button>
                     </div>
@@ -1160,6 +1305,12 @@ export function ComponentDesigner({
                   </div>
                 </details>
 
+                <ComponentPreparationDiagnostics
+                  client={client}
+                  componentId={detail.item.componentId}
+                  version={detail.item.latestVersion}
+                />
+
                 <details className="cd-disclosure">
                   <summary>契约与清单 JSON</summary>
                   <div className="cd-options-stack">
@@ -1172,8 +1323,8 @@ export function ComponentDesigner({
                             className="cd-code"
                             rows={4}
                             value={semanticRefsJson}
-                            disabled={!detail.draft || readOnly}
-                            onChange={e => { setSemanticRefsJson(e.target.value); setDevJsonDirty(true) }}
+                            disabled={busy || !detail.draft || readOnly}
+                            onChange={e => { setSemanticRefsJson(e.target.value); markEdited(); setDevJsonDirty(true) }}
                           />
                         </div>
                         <div className="cd-field">
@@ -1183,8 +1334,8 @@ export function ComponentDesigner({
                             className="cd-code"
                             rows={6}
                             value={agentIfaceJson}
-                            disabled={!detail.draft || readOnly}
-                            onChange={e => { setAgentIfaceJson(e.target.value); setDevJsonDirty(true) }}
+                            disabled={busy || !detail.draft || readOnly}
+                            onChange={e => { setAgentIfaceJson(e.target.value); markEdited(); setDevJsonDirty(true) }}
                           />
                         </div>
                       </>
@@ -1197,8 +1348,8 @@ export function ComponentDesigner({
                           className="cd-code"
                           rows={7}
                           value={manifestJson}
-                          disabled={!detail.draft || readOnly}
-                          onChange={e => { setManifestJson(e.target.value); setDevJsonDirty(true) }}
+                          disabled={busy || !detail.draft || readOnly}
+                          onChange={e => { setManifestJson(e.target.value); markEdited(); setDevJsonDirty(true) }}
                         />
                       </div>
                     )}
@@ -1217,8 +1368,8 @@ export function ComponentDesigner({
                             className="cd-code"
                             rows={5}
                             value={authoredSource.markup}
-                            disabled={!detail.draft || readOnly}
-                            onChange={e => setAuthoredSource({ ...authoredSource, markup: e.target.value })}
+                            disabled={busy || !detail.draft || readOnly}
+                            onChange={e => { setAuthoredSource({ ...authoredSource, markup: e.target.value }); markEdited() }}
                           />
                         </div>
                         <div className="cd-field">
@@ -1228,8 +1379,8 @@ export function ComponentDesigner({
                             className="cd-code"
                             rows={4}
                             value={authoredSource.css}
-                            disabled={!detail.draft || readOnly}
-                            onChange={e => setAuthoredSource({ ...authoredSource, css: e.target.value })}
+                            disabled={busy || !detail.draft || readOnly}
+                            onChange={e => { setAuthoredSource({ ...authoredSource, css: e.target.value }); markEdited() }}
                           />
                         </div>
                         <div className="cd-field">
@@ -1239,8 +1390,8 @@ export function ComponentDesigner({
                             className="cd-code"
                             rows={5}
                             value={authoredSource.script}
-                            disabled={!detail.draft || readOnly}
-                            onChange={e => setAuthoredSource({ ...authoredSource, script: e.target.value })}
+                            disabled={busy || !detail.draft || readOnly}
+                            onChange={e => { setAuthoredSource({ ...authoredSource, script: e.target.value }); markEdited() }}
                           />
                         </div>
                         <div className="cd-field">
@@ -1250,12 +1401,12 @@ export function ComponentDesigner({
                             className="cd-code"
                             rows={4}
                             value={workJson}
-                            disabled={!detail.draft || readOnly}
-                            onChange={e => { setWorkJson(e.target.value); setDevJsonDirty(true) }}
+                            disabled={busy || !detail.draft || readOnly}
+                            onChange={e => { setWorkJson(e.target.value); markEdited(); setDevJsonDirty(true) }}
                           />
                         </div>
                         <div>
-                          <Button type="button" variant="outline" disabled={busy || !detail.draft || readOnly} onClick={() => void runValidate()}>
+                          <Button type="button" variant="outline" busy={busyAction === 'validate'} disabled={busy || !detail.draft || readOnly} onClick={() => void runValidate()}>
                             重新编译并检查
                           </Button>
                         </div>
@@ -1294,6 +1445,12 @@ export function ComponentDesigner({
           onPeekDismiss={() => setAgentPeeking(false)}
           onEscape={() => agentToggleRef.current?.focus()}
         >
+          <div className="cd-agent-context">
+            <span className={`cd-badge ${detail.draft ? 'cd-badge--draft' : 'cd-badge--ready'}`}>
+              {detail.draft ? (dirty ? '未保存草稿' : '草稿共创') : `v${detail.item.latestVersion}`}
+            </span>
+            <strong title={detail.draft?.title ?? detail.item.title}>{detail.draft?.title ?? detail.item.title}</strong>
+          </div>
           {courses.length > 1 && (
             <div className="cd-agent-course-bar">
               <SelectField
@@ -1312,6 +1469,12 @@ export function ComponentDesigner({
                 courseId={selectedCourseId}
                 selection={selection}
                 readOnly={readOnly}
+                componentDesign={activeBundle ? {
+                  sessionKey: detail.item.componentId, workspace: { mode: 'edit', componentId: detail.item.componentId,
+                    title: detail.draft?.title ?? detail.item.title, version: activeBundle.manifest.version,
+                    entrySha256: activeBundle.manifest.entry.sha256 },
+                  onTry: tryCandidate,
+                } : undefined}
                 seed={null}
                 onSeedApplied={() => {}}
                 onSettings={onOpenModelSettings}
@@ -1324,6 +1487,9 @@ export function ComponentDesigner({
         </ProductSidePanel>
       </div>
 
+      <UnsavedDesignDialog open={!!exitAction} title={title} busy={busy} error={error}
+        onSave={() => { void handleSaveDraft().then(saved => { if (saved) { setExitAction(null); exitAction?.() } }) }}
+        onDiscard={() => { setExitAction(null); exitAction?.() }} onClose={() => setExitAction(null)} />
       <ConfirmationDialog
         open={publishConfirmOpen}
         title="发布新版本？"

@@ -95,8 +95,6 @@
 .course-component-preview--canvas { height: min(36rem, 72vh); }
 .course-component-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .course-component-actions a { color: var(--accent-deep); font-size: 13px; }
-.course-component-preview .file-html-preview[data-narrow-preview] { background: var(--sunken); }
-.course-component-preview [data-narrow-preview] .file-html-frame { width: min(320px, 100%); align-self: center; }
 .course-component-review summary { cursor: pointer; color: var(--ink); }
 .course-component-review dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; }
 .course-component-review dd { margin: 0; overflow-wrap: anywhere; }

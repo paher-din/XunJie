@@ -33,8 +33,16 @@ function inspect(root: HTMLElement, expected: Profiles | null) {
     const headingTag = el.closest('h1,h2,h3')?.localName;
     const heading = Boolean(headingTag);
     if (!heading && !isButton && !field && !Array.from(el.childNodes).some(n => n.nodeType === 3 && n.textContent?.trim())) continue;
-    const role = isButton ? (el.classList.contains('outline') ? 'secondary' : 'primary') : field ? (tag === 'input' ? 'input' : tag) : headingTag ?? 'body';
+    const role = isButton ? (el.classList.contains('outline') ? 'secondary' : 'primary') : field ? tag + (el.matches(':focus') ? ':focus' : '') : headingTag ?? 'body';
     const style = view.getComputedStyle(el);
+    // Sample the settled style. A newly focused field can be midway through the
+    // same foundation transition as its reference, at a different frame time.
+    if (field) {
+      void style.boxShadow;
+      for (const animation of el.getAnimations()) {
+        if (animation instanceof CSSTransition) animation.finish();
+      }
+    }
     const props = ['font-family'];
     if (expected && role === 'body' && ![11,12,13,15,17,20,22,28,34].includes(parseFloat(style.fontSize))) {
       return { profiles, issue: tag + ' 的字号 ' + style.fontSize + ' 不在底座字号阶梯内' };
@@ -208,6 +216,13 @@ export async function validateForPublication(input: unknown, options: ValidateCo
           const reference = await mount(page, referenceDocument);
           const { profiles } = await reference.locator('body').evaluate(inspect, null);
           if (["body","primary","secondary","input","textarea","select","h1","h2","h3"].some(role => !profiles[role])) throw new Error("底座控件参照未就绪");
+          for (const tag of ['input', 'textarea', 'select']) {
+            await reference.locator(tag).focus();
+            const sample = await reference.locator('body').evaluate(inspect, null);
+            const key = tag + ':focus';
+            if (!sample.profiles[key]) throw new Error('底座输入控件焦点参照未就绪');
+            profiles[key] = sample.profiles[key];
+          }
           await page.close();
           for (const width of widths) {
             phase = (colorScheme === 'light' ? '浅色' : '深色') + ' ' + width + 'px';

@@ -53,10 +53,12 @@ const contractBrief = z.discriminatedUnion('mode', [
   brief.options[1],
   brief.options[2],
   contractDetail,
+  z.strictObject({ mode: z.literal('workspaceSource'), section: z.enum(['design', 'markup', 'css', 'script', 'html']), offset: z.number().int().nonnegative().optional() }),
   z.strictObject({ mode: z.literal('inventory'), query: z.string().trim().max(200).optional() }),
 ]);
 export interface ComponentWorkflowExtra {
   contractAudit?: boolean;
+  workspaceSource?(section: 'design' | 'markup' | 'css' | 'script' | 'html'): Promise<string>;
   listLibraryComponents?(query?: string): Promise<TeacherComponentLibraryList>;
   onSavedComponent?(payload: {
     toolCallId: string;
@@ -115,7 +117,7 @@ function planningTool(read: ReadComponentCall, target: Target, audit: boolean, r
     return id.success ? readComponentStage(id.data.designId, read) : null;
   }
   return { definition: { name: clarification,
-    description: (contractAudit ? '新建前先用 mode=inventory 盘点本机教师组件库中可复用或派生的已有组件。' : '') +
+    description: (extra?.workspaceSource ? '修改当前组件前使用 workspaceSource 分段读取当前版本的 design 与源码，用 offset 续读。' : '') + (contractAudit ? '新建前先用 mode=inventory 盘点本机教师组件库中可复用或派生的已有组件。' : '') +
       'ask 向教师询问影响学习活动的一项选择。confirm 展示功能方案等待教师确认。detail 保存材料、桌面/窄屏布局、反馈及浏览器情景。read 核对选中记录的 view 或验收，offset 续读。' +
       (audit ? 'detail 填 coverage 和 presentation，在制作前审查。修改作品可 read targets 查原名，checks 按同名更新，移除原情景用 retireScenarios。' : '') +
       (reviewReturns ? 'returnPaths 核对可逆承诺是否来回都可用，未约定可逆行为填 []。' : '') +
@@ -128,6 +130,13 @@ function planningTool(read: ReadComponentCall, target: Target, audit: boolean, r
       const parsed = schema.safeParse(call.input);
       if (!parsed.success) return errored('设计参数有误。' + parsed.error.issues.map(issue => issue.path.join('.') + ' ' + issue.message).join('，').slice(0,500));
       const request = parsed.data as z.infer<typeof contractBrief>;
+      if (request.mode === 'workspaceSource') {
+        if (!extra?.workspaceSource) return errored('当前对话没有关联正在编辑的组件。');
+        const source = await extra.workspaceSource(request.section);
+        const offset = request.offset ?? 0;
+        const excerpt = source.slice(offset, offset + 6000);
+        return completed(excerpt || '这一段没有内容。', json({ section: request.section, excerpt, nextOffset: offset + excerpt.length < source.length ? offset + excerpt.length : null }));
+      }
       if (request.mode === 'inventory') {
         const list = extra?.listLibraryComponents
           ? await extra.listLibraryComponents(request.query)

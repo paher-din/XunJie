@@ -152,7 +152,7 @@ export async function createBuildTasks({ root = repository, env = process.env } 
     tasks[id] = {
       deps: ['web:src'], outputs: [`${workspaces.web}/${output}`, ...(id === 'web:runtime' ? [homeRenderer] : [])],
       requiredOutputs: [`${workspaces.web}/${output}/index.html`, ...(id === 'web:runtime' ? [homeRenderer + '/personal-home.cjs'] : [])],
-      fingerprint: fingerprint('web', ['.'], [['vite', 'vite'], ['esbuild', 'esbuild'], ['rollup', 'rollup']]),
+      fingerprint: fingerprint('web', ['.', '../../plugins/teacher-component-design'], [['vite', 'vite'], ['esbuild', 'esbuild'], ['rollup', 'rollup']]),
       async run({ run }) {
         await rm(join(root, workspaces.web, output), { recursive: true, force: true });
         await run(process.execPath, [(await tool('web', 'vite', 'vite')).path, 'build', ...args], { cwd: join(root, workspaces.web) });

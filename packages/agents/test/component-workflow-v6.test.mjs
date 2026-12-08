@@ -190,3 +190,18 @@ test('v6 component workflow supports inventory, contract detail preflight, and s
   assert.deepEqual(next.code.work.shape, baseAudit.stateShape);
   assert.equal(next.code.markup, '<p>观察材料</p>');
 });
+
+test('component design reads the selected workspace source in bounded pages', async () => {
+  const session = createMemorySession();
+  const source = 'a'.repeat(6100);
+  const tools = await createComponentWorkflow(session.read, undefined, undefined, randomUUID(), true, true, {
+    contractAudit: true,
+    workspaceSource: async section => { assert.equal(section, 'markup'); return source; },
+  });
+  const planner = tools.find(tool => tool.definition.name === 'design_course_component');
+  const first = await session.run(planner, { mode: 'workspaceSource', section: 'markup' });
+  const rest = await session.run(planner, { mode: 'workspaceSource', section: 'markup', offset: first.result.data.nextOffset });
+  assert.equal(first.result.data.excerpt.length, 6000);
+  assert.equal(rest.result.data.nextOffset, null);
+  assert.equal(first.result.data.excerpt + rest.result.data.excerpt, source);
+});

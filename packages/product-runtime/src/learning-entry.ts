@@ -922,7 +922,12 @@ export async function createProductLearningApplication(context: {
       return learning.createLessonPreview(identity, draft.fields.title, preview);
     }
     const teacherComponentLibrary = data
-      ? createTeacherComponentLibrary(data.storage, { authorize: authorizeTeacher, simulateAgent: simulateComponentAgentRun })
+      ? createTeacherComponentLibrary(data.storage, {
+        authorize: authorizeTeacher,
+        simulateAgent: simulateComponentAgentRun,
+        readPreparationReports: (_identity, componentId, version) => courses.readComponentReportsByVersion(componentId, version),
+        listDeployments: (_identity, definitionDigest) => courses.listComponentDeployments(definitionDigest),
+      })
       : undefined;
     async function teacherLibrary(identity: SpaceIdentity, courseId: string, value: unknown) {
       if (!teacherWorkspace) throw new StorageError('unavailable');
@@ -1246,6 +1251,7 @@ export async function createProductLearningApplication(context: {
             design: command => teacherDesign(session.identity, session.courseId!, command),
             library: command => teacherLibrary(session.identity, session.courseId!, command),
             ...(teacherComponentLibrary ? { componentLibrary: {
+              read: async componentId => (await teacherComponentLibrary.execute(session.identity, { action: 'read', componentId })) as import('@xunjie/contracts/teacher-component-library').TeacherComponentDetail,
               list: query => teacherComponentLibrary.list(session.identity, { status: 'all', ...(query ? { query } : {}) }),
               saveDraft: async payload => {
                 const detail = await teacherComponentLibrary.execute(session.identity, {

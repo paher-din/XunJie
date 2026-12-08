@@ -64,6 +64,11 @@ export function teacherSkillSelections(context: Pick<TeacherChatInputContext, 't
 }
 
 export const teacherCourseChatInputContextSchema = teacherChatInputContextSchema.extend({
+  componentWorkspace: z.discriminatedUnion('mode', [
+    z.strictObject({ mode: z.literal('new') }),
+    z.strictObject({ mode: z.literal('edit'), componentId: z.uuid(), title: z.string().max(100),
+      version: z.number().int().positive(), entrySha256: z.string().regex(/^[a-f0-9]{64}$/) }),
+  ]).optional(),
   componentRevisionId: z.uuid().optional(),
   componentStageId: z.uuid().optional(),
   pluginRefs: pluginReferencesSchema.optional(),

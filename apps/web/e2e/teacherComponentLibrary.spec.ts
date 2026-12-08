@@ -217,6 +217,10 @@ test('teacher navigates to component library, blocks bad L1 import, imports vali
     active: true,
   })
 
+  await manage('course-teaching-roster', {
+    requestId: randomUUID(), courseId, teacherId: member.principalId, studentIds: [], active: true,
+  })
+
   await useEmbeddedSchoolFixture(page, endpoint, loginName, password)
   await page.setViewportSize({ width: 1280, height: 840 })
   await page.goto(endpoint + '/?teacher=overview')
@@ -270,6 +274,12 @@ test('teacher navigates to component library, blocks bad L1 import, imports vali
   await expect(page.getByRole('heading', { name: '课程组件库', level: 1 })).toBeVisible()
 
   await page.getByRole('button', { name: '新建组件', exact: true }).first().click()
+  await expect(page.getByRole('heading', { name: '设计新组件' })).toBeVisible()
+  const setup = page.getByRole('button', { name: '安装并启用' })
+  await expect(setup).toBeVisible()
+  await setup.click()
+  await expect(page.locator('.cd-plugin-setup')).toHaveCount(0)
+  await page.getByRole('button', { name: '使用观点卡示例' }).click()
   await expect(page.getByLabel('组件名称', { exact: true })).toHaveValue('新建课堂学习组件')
   await expect(page.locator('.cd-designer-left')).toContainText('草稿')
   await expect(page.locator('.cd-inspector')).toHaveCount(0)
@@ -304,6 +314,18 @@ test('teacher navigates to component library, blocks bad L1 import, imports vali
   await agentToggle.click()
   await expect(agentToggle).toHaveAttribute('aria-expanded', 'true')
 
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(agentToggle).toBeInViewport()
+  expect((await agentPanel.boundingBox())!.height).toBeGreaterThan(200)
+  await page.getByRole('tab', { name: '预览', exact: true }).click()
+  await expect(page.locator('.cd-preview-frame iframe')).toBeInViewport()
+  await page.setViewportSize({ width: 1280, height: 840 })
+  await agentToggle.click()
+  const titleInput = page.getByLabel('组件名称', { exact: true })
+  await titleInput.fill('待保存的观点卡')
+  await page.getByRole('button', { name: '返回组件库', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '继续编辑' }).click()
+  await expect(titleInput).toHaveValue('待保存的观点卡')
   const surface = page.frameLocator('.cd-preview-frame iframe').frameLocator('[data-course-surface]')
   await expect(surface.locator('#material-preview')).toContainText('示例课堂材料')
   await expect(surface.locator('html')).toHaveAttribute('data-title-font', 'ready')
@@ -313,6 +335,9 @@ test('teacher navigates to component library, blocks bad L1 import, imports vali
   await surface.locator('#add-card').click()
   await expect(surface.locator('#card-list')).toContainText('观点 1')
 
+  await surface.getByLabel('支持观点 1 的依据').fill('材料第二段')
+  await expect(surface.getByLabel('支持观点 1 的依据')).toHaveValue('材料第二段')
+  await titleInput.fill('新建课堂学习组件')
   // 3. Toggle Advanced Mode via overflow menu, inspect live state, exit back to clean teacher view, validate & publish v1
   await page.getByRole('button', { name: /更多操作/ }).click()
   await page.getByRole('menuitem', { name: '开启高级模式', exact: true }).click()
@@ -325,7 +350,11 @@ test('teacher navigates to component library, blocks bad L1 import, imports vali
   await expect(page.getByRole('tab', { name: '高级调试', exact: true })).toHaveCount(0)
 
   await page.getByRole('tab', { name: /设置/ }).click()
+  const validation = page.waitForResponse(response => response.url().endsWith('/teacher-component-library')
+    && response.request().postDataJSON()?.action === 'validate')
   await page.getByRole('button', { name: '重新检查', exact: true }).click()
+  const checked = await (await validation).json()
+  expect(checked.errors).toEqual([])
   await expect(page.getByRole('tabpanel', { name: /设置/ })).toContainText('已通过发布检查')
 
   await page.getByRole('button', { name: '发布', exact: true }).click()
@@ -373,6 +402,33 @@ test('teacher navigates to component library, blocks bad L1 import, imports vali
   await page.locator('#cd-dryrun-state').fill('{"cards":[{"id":"1","title":"一手史料论点","note":"符合史料时间线"}]}')
   await page.getByRole('button', { name: '运行试跑', exact: true }).click()
   await expect(page.locator('.cd-trace-section')).toContainText('一手史料论点', { timeout: 20_000 })
+
+  // Phase 3: Expand cross-machine preparation diagnostics in Advanced Debug tab and verify real runtime roundtrip
+  const diagDetails = page.locator('.cd-tabpanel details').filter({ hasText: '跨机准备与执行诊断（C2–C4）' })
+  const diagSummary = diagDetails.locator('summary')
+  await expect(diagSummary).toBeVisible()
+  const diagResponsePromise = page.waitForResponse(
+    response => response.url().endsWith('/teacher-component-library')
+      && response.request().postDataJSON()?.action === 'readPreparationDiagnostics',
+  )
+  await diagSummary.click()
+  const diagPayload = await (await diagResponsePromise).json()
+  expect(diagPayload.capabilityLevel).toBe('C2')
+  expect(diagPayload.version).toBe(2)
+  expect(diagPayload.totalReports).toBe(0)
+  expect(diagPayload.advisoryNote).toContain('不构成任何新设备的就绪凭据')
+
+  await expect(diagDetails).toContainText('C2 · none')
+  await expect(diagDetails).toContainText('课堂实测 0')
+  await expect(diagDetails).toContainText('预览探测 0')
+  await expect(diagDetails).toContainText('不构成任何新设备的就绪凭据')
+
+  const refreshDiagPromise = page.waitForResponse(
+    response => response.url().endsWith('/teacher-component-library')
+      && response.request().postDataJSON()?.action === 'readPreparationDiagnostics',
+  )
+  await diagDetails.getByRole('button', { name: '刷新跨机诊断', exact: true }).click()
+  expect((await refreshDiagPromise).status()).toBe(200)
 
   await page.getByRole('button', { name: '同步到任务', exact: true }).click()
   const syncDialog = page.getByRole('dialog')

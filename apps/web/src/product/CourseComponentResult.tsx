@@ -16,6 +16,7 @@ type ResultProps = {
   result: Record<string, unknown>
   toolCallId: string
   onExpand(): void
+  onTry?(bundle: z.infer<typeof componentImportSchema>, savedId?: string): void
   onRevise?(title: string): void
   reviseDisabled?: boolean
   task?: { subject: SessionSubject; courseId: string; onAdded(draft: TaskDraft): void }
@@ -62,7 +63,7 @@ export function CourseComponentStage({ result, toolCallId, onExpand, onContinue,
   </details>
 }
 
-export function CourseComponentResult({ result, toolCallId, onExpand, onRevise, reviseDisabled, task, library }: ResultProps) {
+export function CourseComponentResult({ result, toolCallId, onExpand, onRevise, reviseDisabled, task, library, onTry }: ResultProps) {
   const anchor = 'course-component-' + toolCallId
   const section = useRef<HTMLElement>(null)
   const [open, setOpen] = useState(() => location.hash === '#' + anchor)
@@ -110,7 +111,7 @@ export function CourseComponentResult({ result, toolCallId, onExpand, onRevise, 
   const review = component.review
   const browser = component.browser
   return <section ref={section} id={anchor} aria-label={component.title}>
-    <div className="course-component-actions"><Button variant="outline" aria-expanded={open} onClick={() => {
+    <div className="course-component-actions">{onTry && <Button onClick={() => onTry(component.bundle, savedComponentId ?? undefined)}>在工作区试用这版</Button>}<Button variant="outline" aria-expanded={open} onClick={() => {
       if (!open) onExpand()
       setOpen(value => !value)
     }}>
@@ -168,7 +169,7 @@ export function CourseComponentResult({ result, toolCallId, onExpand, onRevise, 
           : '（拖拽 ' + item.drags + ' 次，其中 ' + item.verifiedDrags + ' 次单独核实了结果变化）')}，{item.assertions} 项结果核对</li>)}</ul>
     </details>}
     {open && <div className={'course-component-preview' + (browser || review?.layout ? ' course-component-preview--canvas' : '')}><Suspense fallback={<p role="status">正在打开组件…</p>}>
-      <Preview file={component.file} allowNarrowPreview={!!browser} />
+      <Preview file={component.file} />
     </Suspense></div>}
   </section>
 }

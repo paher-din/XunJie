@@ -18,8 +18,10 @@ import {
   runtimeAdapter,
   type ComponentAnyManifest,
   type ComponentImport,
+  type ComponentPreparationReport,
   type ComponentValidationReport,
 } from '@xunjie/contracts/components';
+import type { CourseDeployment } from '@xunjie/contracts/courses';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import {
   approvedComponentDependencySchema,
@@ -49,6 +51,10 @@ import { teacherDraftSchema } from '@xunjie/contracts/teacher-agent';
 import { contentResourceId, contentSha256 } from '../content-address.js';
 import { validateForPublication } from '../courses/component-presentation.js';
 import { validateComponentPackage } from '../courses/component-validator.js';
+import {
+  aggregateComponentPreparationReports,
+  manifestExecutionKind,
+} from '../courses/component-preparation-diagnostics.js';
 import {
   extractComponentFromTeachingArtifact,
   listExtractableArtifacts,
@@ -409,6 +415,8 @@ export function createTeacherComponentLibrary(
   deps: {
     authorize(identity: SpaceIdentity): Promise<unknown>;
     simulateAgent?: (input: ComponentAgentDryRunInput) => ComponentAgentDryRunTrace;
+    readPreparationReports?: (identity: SpaceIdentity, componentId: string, version: number) => Promise<ComponentPreparationReport[]>;
+    listDeployments?: (identity: SpaceIdentity, definitionDigest: string) => Promise<CourseDeployment[]>;
   },
 ) {
   async function loadUsageCounts(identity: SpaceIdentity): Promise<Map<string, number>> {
@@ -1243,6 +1251,36 @@ export function createTeacherComponentLibrary(
       if (!deps.simulateAgent) throw new StorageError('unavailable');
       const { action: _action, ...dryRunInput } = input;
       return componentAgentDryRunTraceSchema.parse(deps.simulateAgent(dryRunInput));
+    }
+
+    if (input.action === 'readPreparationDiagnostics') {
+      const itemRow = await requireOwnedItem(identity, input.componentId);
+      const rawVersion = input.version ?? (itemRow.latest_version === null ? null : Number(itemRow.latest_version));
+      const targetVersion = rawVersion === null ? fail('missing') : rawVersion;
+      const { rows } = await storage.read(
+        'SELECT version, definition_digest, capability_level, manifest FROM teacher_component_versions WHERE component_id=$1 AND version=$2',
+        [input.componentId, targetVersion],
+      );
+      const verRow = rows[0] ?? fail('missing');
+      const manifest = componentAnyManifestSchema.parse(verRow.manifest);
+      const definitionDigest = String(verRow.definition_digest);
+      const [reports, deployments] = await Promise.all([
+        deps.readPreparationReports
+          ? deps.readPreparationReports(identity, input.componentId, targetVersion)
+          : Promise.resolve([]),
+        deps.listDeployments
+          ? deps.listDeployments(identity, definitionDigest)
+          : Promise.resolve([]),
+      ]);
+      return aggregateComponentPreparationReports({
+        componentId: input.componentId,
+        version: targetVersion,
+        definitionDigest,
+        capabilityLevel: manifestCapabilityLevel(manifest),
+        executionKind: manifestExecutionKind(manifest),
+        reports,
+        deployments,
+      });
     }
 
     return fail('invalid');

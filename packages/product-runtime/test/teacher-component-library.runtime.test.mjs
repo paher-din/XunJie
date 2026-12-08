@@ -8,6 +8,7 @@ import { renderAuthoredComponent } from '@xunjie/ui/course-component';
 import { createFileBackend, openStorage, provisionStorage, StorageError } from '@xunjie/storage';
 import {
   collectLearningSources,
+  createCourseExecutionDesign,
   createCourses,
   createLearningData,
   createSpaces,
@@ -960,6 +961,294 @@ test('WP10 Phase 2 real-postgres runtime: declarative semantic refs, WP09 extrac
   assert.equal(usageA.compatibility, 'state-version-changed');
   assert.equal(usageC.pinnedVersion, 1);
   assert.equal(usageC.compatibility, 'state-version-changed');
+
+  await validateTeacherComponentLibrary(learningStorage);
+  await validateLearningData(learningStorage);
+});
+
+test('WP10 Phase 3 real-postgres runtime: cross-machine preparation reports & C4 deployment diagnostics aggregation', async t => {
+  const { openDomain } = await setupPg(t);
+  const schoolStorage = await openDomain(spaceCourseMigrations);
+  const learningStorage = await openDomain(learningMigrations);
+
+  const spaces = createSpaces(schoolStorage);
+  const courses = createCourses(schoolStorage, spaces);
+  const teacher = await spaces.createMember({ requestId: randomUUID(), loginName: 'p3-teacher', password: randomUUID() });
+  const student = await spaces.createMember({ requestId: randomUUID(), loginName: 'p3-student', password: randomUUID() });
+  await spaces.setMemberPermission({ requestId: randomUUID(), principalId: teacher.principalId, permission: 'course.manage', enabled: true });
+
+  const library = createTeacherComponentLibrary(learningStorage, {
+    authorize: async () => {},
+    simulateAgent: simulateComponentAgentRun,
+    readPreparationReports: (_id, componentId, version) => courses.readComponentReportsByVersion(componentId, version),
+    listDeployments: (_id, definitionDigest) => courses.listComponentDeployments(definitionDigest),
+  });
+
+  const c4Html = packUtf8(renderAuthoredComponent({ title: 'C4 受控累加器', markup: '<div id="app">ready</div>', css: '', script: '' }));
+  const draftCreated = await library.execute(teacher, {
+    action: 'createDraft',
+    requestId: randomUUID(),
+    origin: 'authored',
+    title: 'C4 受控累加器',
+    summary: '原生会话执行与跨机诊断验证组件',
+    tags: ['系统', 'C4'],
+    bundle: {
+      requestId: randomUUID(),
+      manifest: {
+        formatVersion: 4,
+        componentId: randomUUID(),
+        version: 1,
+        hostApiVersion: 1,
+        preparationProtocolVersion: 2,
+        title: 'C4 受控累加器',
+        entry: {
+          resourceId: c4Html.resourceId,
+          sha256: c4Html.sha256,
+          byteLength: c4Html.byteLength,
+          mediaType: 'text/html',
+        },
+        stateVersion: 1,
+        stateShape: { type: 'object', properties: { steps: { type: 'number' } } },
+        initialState: { steps: 0 },
+        requiredCapabilities: ['workspace.read', 'workspace.change', 'execution.submit'],
+        execution: {
+          kind: 'native-session',
+          session: {
+            adapterId: 'four-state-accumulator',
+            adapterVersion: 1,
+            parameters: { type: 'object', properties: {} },
+            operation: {
+              operationId: 'step',
+              parameters: { type: 'object', properties: { value: { type: 'number' } } },
+              result: { type: 'object', properties: { value: { type: 'number' } } },
+            },
+            budgets: {
+              operationTimeoutMs: 2000,
+              idleMs: 10000,
+              maxMs: 60000,
+              memoryMiB: 64,
+              inputBytes: 1024,
+              outputBytes: 4096,
+              concurrentSessions: 1,
+              queuedSessions: 2,
+            },
+          },
+        },
+        environment: {
+          preparationType: 'browser',
+          preparationProtocolVersion: 2,
+          requiredFeatures: ['sandboxed-iframe', 'message-port'],
+          selfTestVersion: 1,
+        },
+        selfTest: {
+          selfTestVersion: 1,
+          kind: 'state-roundtrip',
+          checks: [
+            { checkId: 'valid-init', description: 'valid state', sampleState: { steps: 0 }, expectValid: true },
+            { checkId: 'invalid-str', description: 'reject bad state', sampleState: { steps: 'bad' }, expectValid: false },
+          ],
+        },
+      },
+      contentBase64: c4Html.base64,
+    },
+  });
+  const published = await library.execute(teacher, {
+    action: 'publishVersion',
+    requestId: randomUUID(),
+    componentId: draftCreated.item.componentId,
+    draftId: draftCreated.draft.draftId,
+  });
+  assert.equal(published.item.capabilityLevel, 'C4');
+
+  // Calling diagnostics before school registration returns empty slices cleanly (never throws missing)
+  const emptyDiag = await library.execute(teacher, {
+    action: 'readPreparationDiagnostics',
+    componentId: published.item.componentId,
+    version: 1,
+  });
+  assert.equal(emptyDiag.totalReports, 0);
+  assert.deepEqual(emptyDiag.deploymentTargets, []);
+
+  // Register component on school & release course
+  const exported = await library.execute(teacher, {
+    action: 'exportVersion',
+    componentId: published.item.componentId,
+    version: 1,
+  });
+  await courses.components.register(exported);
+  await courses.components.setStatus({
+    requestId: randomUUID(),
+    componentId: exported.manifest.componentId,
+    version: 1,
+    enabled: true,
+  });
+
+  const definitionDigest = exported.digest
+    ? exported.digest
+    : sha256(Buffer.from(JSON.stringify(exported.manifest), 'utf8'));
+  const def = await courses.components.read(exported.manifest.componentId, 1);
+
+  const courseId = randomUUID();
+  const taskId = randomUUID();
+  const releaseId = randomUUID();
+  const bindings = [
+    {
+      key: 'acc-student',
+      definition: def,
+      configuration: { title: '本机累加器', placement: 'step' },
+      materialIds: [],
+    },
+    {
+      key: 'acc-school',
+      definition: def,
+      configuration: { title: '学校累加器', placement: 'companion' },
+      materialIds: [],
+    },
+  ];
+  await courses.registerRelease({
+    formatVersion: 1,
+    requestId: randomUUID(),
+    course: { courseId, name: '系统实验' },
+    task: { taskId, title: 'C4 受控会话任务', summary: '' },
+    release: {
+      releaseId,
+      objectives: ['理解状态转移'],
+      requirements: '完成实验并记录观测。',
+      materials: [],
+      starterWorks: [],
+      capabilities: [],
+      components: bindings,
+      helpPolicy: { version: 1, questions: 'allowed', scope: 'course' },
+    },
+    resources: [],
+  });
+  await courses.setAccess({ requestId: randomUUID(), courseId, principalId: student.principalId, active: true });
+
+  const executionDesign = createCourseExecutionDesign(schoolStorage, {
+    authorize: async () => {},
+    prepareSchoolRuntime: async () => ({ ready: false, detail: '学校算力节点尚未启用隔离沙箱' }),
+  });
+  const sharedBudgets = {
+    concurrentSessions: 1,
+    idleMs: 10000,
+    inputBytes: 1024,
+    maxMs: 60000,
+    memoryMiB: 64,
+    operationTimeoutMs: 2000,
+    outputBytes: 4096,
+    queuedSessions: 2,
+  };
+  await executionDesign.prepareCourseDeployment(teacher, {
+    requestId: randomUUID(),
+    courseId,
+    taskId,
+    releaseId,
+    components: bindings,
+    plan: {
+      version: 2,
+      planId: 'c4-runtime-plan',
+      planVersion: 1,
+      components: bindings.map(b => ({
+        key: b.key,
+        definitionDigest: def.digest,
+        configurationDigest: sha256(Buffer.from(JSON.stringify(Object.fromEntries(Object.entries(b.configuration).sort(([a], [z]) => a.localeCompare(z, 'en')))), 'utf8')),
+        operations: ['step'],
+      })),
+      placements: [
+        {
+          componentKey: 'acc-student',
+          operationId: 'step',
+          target: 'student-runtime',
+          resources: [{ resourceId: def.manifest.entry.resourceId, sha256: def.manifest.entry.sha256, byteLength: def.manifest.entry.byteLength }],
+          budgets: sharedBudgets,
+        },
+        {
+          componentKey: 'acc-school',
+          operationId: 'step',
+          target: 'school-runtime',
+          resources: [{ resourceId: def.manifest.entry.resourceId, sha256: def.manifest.entry.sha256, byteLength: def.manifest.entry.byteLength }],
+          budgets: sharedBudgets,
+        },
+      ],
+      capabilities: ['execution.submit', 'native-session'],
+      resources: { browser: null, native: { memoryMiB: 64, operationTimeoutMs: 2000, maxMs: 60000 } },
+      locations: ['native'],
+      remote: null,
+    },
+  });
+
+  const submitReport = async overrides => courses.submitComponentReport(student, releaseId, 'acc-student', {
+    reportId: randomUUID(),
+    requestId: randomUUID(),
+    report: {
+      formatVersion: 1,
+      componentId: exported.manifest.componentId,
+      version: 1,
+      definitionDigest: def.digest || definitionDigest,
+      preparationProtocolVersion: 2,
+      selfTestVersion: 1,
+      hostVersion: '1.0.0',
+      capabilities: [{ capability: 'execution.submit', availability: 'available', reason: 'none', verification: 'verified' }],
+      resourceBytes: def.manifest.entry.byteLength,
+      ...overrides,
+    },
+  });
+
+  await submitReport({
+    device: { platform: 'windows-x64', browser: 'chrome', browserVersion: '132', features: ['sandboxed-frame'], preparationImplementationVersion: 1 },
+    status: 'ready',
+    reason: 'none',
+    stage: 'activate',
+    durationMs: 120,
+    cacheHit: true,
+    preview: false,
+  });
+  await submitReport({
+    device: { platform: 'macos-arm64', browser: 'safari', browserVersion: '18', features: [], preparationImplementationVersion: 1 },
+    capabilities: [{ capability: 'execution.submit', availability: 'unavailable', reason: 'device-feature-missing', verification: 'failed' }],
+    status: 'unsupported-device',
+    reason: 'device-feature-missing',
+    stage: 'detect',
+    durationMs: 40,
+    cacheHit: false,
+    preview: false,
+    memoryNote: '缺少 WebAssembly SIMD',
+  });
+  await submitReport({
+    device: { platform: 'linux-x64', browser: 'chrome', browserVersion: '132', features: ['sandboxed-frame'], preparationImplementationVersion: 1 },
+    status: 'ready',
+    reason: 'none',
+    stage: 'activate',
+    durationMs: 95,
+    cacheHit: false,
+    preview: true,
+  });
+
+  const diag = await library.execute(teacher, {
+    action: 'readPreparationDiagnostics',
+    componentId: published.item.componentId,
+    version: 1,
+  });
+  assert.equal(diag.capabilityLevel, 'C4');
+  assert.equal(diag.executionKind, 'native-session');
+  assert.equal(diag.totalReports, 3);
+  assert.equal(diag.classroomReports, 2);
+  assert.equal(diag.previewReports, 1);
+  assert.equal(diag.statusCounts.ready, 1);
+  assert.equal(diag.statusCounts['unsupported-device'], 1);
+  assert.equal(diag.byPlatform.length, 2);
+  assert.equal(diag.failureHotspots.length, 1);
+  assert.equal(diag.failureHotspots[0].stage, 'detect');
+  assert.equal(diag.failureHotspots[0].reason, 'device-feature-missing');
+  assert.equal(diag.failureHotspots[0].sampleNote, '缺少 WebAssembly SIMD');
+  assert.equal(diag.recentReports.length, 3);
+  assert.equal(diag.deploymentTargets.length, 1);
+  assert.equal(diag.deploymentTargets[0].state, 'blocked');
+  assert.deepEqual(diag.targetSummary, [
+    { target: 'student-runtime', ready: 1, unavailable: 0 },
+    { target: 'school-runtime', ready: 0, unavailable: 1 },
+  ]);
+  assert.ok(diag.advisoryNote.includes('不构成任何新设备的就绪凭据'));
 
   await validateTeacherComponentLibrary(learningStorage);
   await validateLearningData(learningStorage);

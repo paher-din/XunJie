@@ -27,7 +27,7 @@ import { memberAgentBindingMigration } from '../spaces/agent-bindings.js';
 import { referenceTextSelection, referenceSelectionDigest } from '../reference-text.js';
 import { componentBindingsSchema, componentPreparationReportSubmissionSchema, manifestAlgorithm, manifestOperations, manifestSession } from '@xunjie/contracts/components';
 import type { ComponentBinding } from '@xunjie/contracts/components';
-import { createCourseExecutionDesign, courseDeploymentMigration, validateCourseDeployments, verifyCourseExecutionDesign, assertCourseDeploymentPrepared } from './execution-design.js';
+import { createCourseExecutionDesign, courseDeploymentMigration, validateCourseDeployments, verifyCourseExecutionDesign, assertCourseDeploymentPrepared, listCourseDeploymentsByDigest } from './execution-design.js';
 import type { CoursePublicationOptions } from './execution-design.js';
 export type { CoursePublicationOptions } from './execution-design.js';
 import { createComponents, componentMigration, componentStatusMigration, componentReportMigration } from './components.js';
@@ -905,6 +905,17 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
   }
   return { verifyComponentReference, components, readComponent, readComponentAlgorithm, readComponentDependency,
     readComponentRuntimeResource, submitComponentReport, readComponentReports,
+    async readComponentReportsByVersion(componentId: string, version: number) {
+      try {
+        return await components.readReports(componentId, version);
+      } catch (error) {
+        if (error instanceof StorageError && error.code === 'missing') return [];
+        throw error;
+      }
+    },
+    async listComponentDeployments(definitionDigest: string) {
+      return listCourseDeploymentsByDigest(storage, definitionDigest);
+    },
     registerRelease, registrationResult, listCourses, listTeacherCourses, teacherPublications, inbox,
     readMaterialPart, readTeacherMaterialPart,
     async latestEligibleRelease(identity: SpaceIdentity, binding: { taskId: string }) {

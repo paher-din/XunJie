@@ -20,6 +20,8 @@ import type { ModelSelectionController } from '../product/ModelSelection'
 import { ComponentImportDialog } from './ComponentImportDialog'
 import { ComponentExtractDialog } from './ComponentExtractDialog'
 import { ComponentLibraryPane } from './ComponentLibraryPane'
+import * as courseAgent from './TeacherCourseAgent'
+import { CourseComponentResult } from '../product/CourseComponentResult'
 import { ComponentDesigner } from './ComponentDesigner'
 import { ComponentSyncDialog } from './ComponentSyncDialog'
 import { readTeacherEntryRoute } from './TeacherEntrySkeleton'
@@ -248,8 +250,12 @@ it('filters items in ComponentLibraryPane, opens import menu/dialog, and launche
     createBtn!.click()
     await settle()
   })
+  expect(commands.some(cmd => cmd.action === 'createDraft')).toBe(false)
+  const sample = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent === '使用观点卡示例')
+  await act(async () => { sample!.click(); await settle() })
   expect(commands.some(cmd => cmd.action === 'createDraft')).toBe(true)
   expect(host.textContent).toContain('预览')
+  expect(host.textContent).not.toContain('窄屏')
   expect(host.textContent).toContain('设置')
   expect(host.textContent).not.toContain('高级调试')
 })
@@ -618,7 +624,7 @@ it('supports C2 mark-js whitelist selection in settings and Agent Dry-Run Trace 
     settingsTab!.click()
     await settle()
   })
-  expect(host.textContent).toContain('原文高亮（mark.js）')
+  expect(host.textContent).toContain('原文高亮')
   expect(host.textContent).not.toContain('MIT')
 
   const markCheckbox = host.querySelector<HTMLInputElement>('.cd-dep-card input[type="checkbox"]')
@@ -663,4 +669,42 @@ it('supports C2 mark-js whitelist selection in settings and Agent Dry-Run Trace 
   expect(commands.some(cmd => cmd.action === 'simulateAgent')).toBe(true)
   expect(host.textContent).toContain('预测门控：隐藏中')
   expect(host.textContent).toContain('状态视图投影 (1)')
+})
+
+it('tries a co-created result without changing the current component until adoption', async () => {
+  const detail = makeDetail(await createStarterV4Component('当前组件'))
+  const candidate = await createStarterV4Component('候选组件')
+  const client = new TeacherComponentLibraryClient(subject)
+  vi.spyOn(client, 'listApprovedDependencies').mockResolvedValue([])
+  const saved = vi.spyOn(client, 'saveDraft').mockResolvedValue(detail)
+  vi.spyOn(courseAgent, 'TeacherCourseAgent').mockImplementation(({ componentDesign }) => {
+    expect(componentDesign?.workspace).toMatchObject({ mode: 'edit', componentId: detail.item.componentId,
+      entrySha256: detail.draft!.bundle.manifest.entry.sha256 })
+    return <CourseComponentResult toolCallId="candidate-call" result={{ bundle: candidate.bundle }}
+      onExpand={() => {}} onTry={componentDesign?.onTry} />
+  })
+  const onUpdated = vi.fn()
+  await act(async () => {
+    root.render(<ComponentDesigner client={client} detail={detail} selection={selectionStub}
+      courses={[{ courseId: 'course', name: '课堂', tasks: [] }]} onOpenModelSettings={vi.fn()}
+      onBack={vi.fn()} onUpdated={onUpdated} onForked={vi.fn()} />)
+    await settle()
+  })
+  async function click(label: string) {
+    const button = Array.from(host.querySelectorAll('button')).find(item => item.textContent === label)
+    expect(button).toBeDefined()
+    await act(async () => { button!.click(); await settle() })
+  }
+  await click('在工作区试用这版')
+  expect(host.querySelector('.cd-version-strip')?.textContent).toContain('候选组件')
+  await click('返回当前版本')
+  expect(host.querySelector('.cd-version-strip')).toBeNull()
+  expect(saved).not.toHaveBeenCalled()
+  await click('在工作区试用这版')
+  await click('采用并保存')
+  expect(saved).toHaveBeenCalledTimes(1)
+  expect(saved).toHaveBeenCalledWith(expect.objectContaining({
+    componentId: detail.item.componentId, draftId: detail.draft!.draftId, bundle: candidate.bundle,
+  }))
+  expect(onUpdated).toHaveBeenCalledWith(detail)
 })
