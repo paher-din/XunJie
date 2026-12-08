@@ -76,6 +76,7 @@ const componentSessionSchema = z.object({
     queuedSessions: z.number().int().min(0).max(16),
   }).strict(),
 }).strict();
+const learningFieldNotes = z.record(z.string().min(1).max(120), z.string().min(1).max(1000)).refine(notes => Object.keys(notes).length <= 64);
 export const componentManifestSchema = z.object({
   formatVersion: z.literal(1), componentId: z.uuid(), version: z.number().int().positive(),
   hostApiVersion: z.literal(1), title: z.string().min(1).max(100),
@@ -85,6 +86,7 @@ export const componentManifestSchema = z.object({
   algorithm: componentAlgorithmSchema.optional(),
   operations: z.array(componentOperationSchema).max(4).optional(),
   session: componentSessionSchema.optional(),
+  learningFieldNotes: learningFieldNotes.optional(),
 }).strict()
   .refine(value => acceptsState(value.stateShape, value.initialState), 'Initial state does not match its declared structure')
   .refine(value => !value.operations || value.algorithm !== undefined, 'Declared operations require a restricted algorithm resource')
@@ -167,6 +169,7 @@ export const componentPreparedManifestSchema = z.object({
   environment: componentEnvironmentSchema, budget: componentBudgetSchema, selfTest: componentSelfTestSchema,
   stateVersion: z.number().int().positive(), stateShape: stateShapeSchema, initialState: z.unknown().transform(normalized),
   requiredCapabilities: z.array(z.enum(componentCapabilities)).max(3),
+  learningFieldNotes: learningFieldNotes.optional(),
 }).strict()
   .refine(value => acceptsState(value.stateShape, value.initialState), 'Initial state does not match its declared structure')
   .refine(value => value.environment.selfTestVersion === value.selfTest.selfTestVersion, 'Self-test version is declared twice with different values')
@@ -292,6 +295,7 @@ export const componentRuntimeManifestSchema = z.object({
   runtime: componentRuntimeSchema,
   environment: componentRuntimeEnvironmentSchema, budget: componentRuntimeBudgetSchema,
   selfTest: componentRuntimeSelfTestSchema,
+  learningFieldNotes: learningFieldNotes.optional(),
 }).strict()
   .refine(value => acceptsState(value.stateShape, value.initialState), 'Initial state does not match its declared structure')
   .refine(value => value.requiredCapabilities.includes('execution.submit'), 'A runtime component requires the execution capability')

@@ -10,6 +10,7 @@ import { completed, question, versionHeaders } from './support/installed-agent-v
 import { openProductRuntime, resolveCredential, restoreProductRecovery } from '@xunjie/product-runtime';
 import { openStorage, createFileBackend } from '@xunjie/storage';
 import { learningMigrations, validateLearningData } from '@xunjie/learning-space';
+import { createStudentProfiles } from '../../learning-space/dist/learning-data/student-profiles.js';
 
 const resources = { nodePath: process.execPath, nodeVersion: '24.21.0',
   postgresBin: process.env.XUNJIE_PRODUCT_POSTGRES_BIN, postgresVersion: '18.6',
@@ -45,13 +46,25 @@ test('school delivery leaves drafts, Agent inputs and unfinished works on the de
     upstream.on('error', () => { res.writeHead(503); res.end('{"error":"unavailable"}'); });
     req.pipe(upstream);
   });
-  let generations = 0, ledger;
+  let generations = 0, ledger, latestPrompt = '', beforeProfileRead = '', beforeHomeRead = '';
   const provider = createServer(async (request, response) => {
-    for await (const _ of request) { /* Synthetic local provider, no student input logs. */ }
+    const body = [];
+    for await (const part of request) body.push(part);
+    latestPrompt = Buffer.concat(body).toString('utf8');
     generations++;
     response.writeHead(200, { 'content-type': 'text/event-stream' });
-    response.end('data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: '仅保留在本机的回答' }, finish_reason: 'stop' }] })
-      + '\n\ndata: ' + JSON.stringify({ choices: [], usage: { prompt_tokens: 8, completion_tokens: 4, total_tokens: 12 } }) + '\n\ndata: [DONE]\n\n');
+    const send = value => response.write(`data: ${JSON.stringify(value)}\n\n`);
+    if (generations === 2 || generations === 4) {
+      if (generations === 2) beforeProfileRead = latestPrompt;
+      else beforeHomeRead = latestPrompt;
+      const scopes = generations === 2 ? ['course', 'platform'] : ['platform'];
+      send({ choices: [{ index: 0, delta: { role: 'assistant', tool_calls: scopes.map((scope, index) => ({
+        index, id: 'read-' + scope, type: 'function', function: { name: `read_student_${scope}_profile`, arguments: '{}' },
+      })) }, finish_reason: null }] });
+      send({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
+    } else send({ choices: [{ index: 0, delta: { content: '仅保留在本机的回答' }, finish_reason: 'stop' }] });
+    send({ choices: [], usage: { prompt_tokens: 8, completion_tokens: 4, total_tokens: 12 } });
+    response.end('data: [DONE]\n\n');
   });
   await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve));
   await new Promise(resolve => schoolLink.listen(0, '127.0.0.1', resolve));
@@ -201,12 +214,28 @@ test('school delivery leaves drafts, Agent inputs and unfinished works on the de
     assert.equal((await ledger.read('SELECT * FROM action_intents')).rows.length, 0);
     assert.equal((await ledger.read('SELECT * FROM question_drafts WHERE principal_id=$1', [identity.principalId])).rows.length, 0);
     const submission = { requestId: randomUUID(), works: [current], artifacts: [], evidence: [] };
+    assert.deepEqual((await deviceApi(`submissions/${copied.activityId}/fix`, { requestId: submission.requestId, releaseId }, connected)).value,
+      { tracked: true });
     const received = (await deviceApi(`submissions/${copied.activityId}`, submission, connected)).value;
     assert.equal(received.state, 'accepted');
     assert.deepEqual((await deviceApi(`submissions/${copied.activityId}`, submission, connected)).value, received);
     const fixed = (await deviceApi(`submissions/${copied.activityId}/${received.submissionId}`, undefined, connected)).value;
     assert.deepEqual(fixed.works, [current]);
     assert.equal((await ledger.read('SELECT * FROM school_submissions')).rows.length, 1);
+    const deviceData = deviceState.environment.services.find(item => item.unit === 'learning-data');
+    const deviceProfiles = await openStorage({ binding: JSON.parse(await resolveCredential(deviceRoot, 'storage-' + deviceData.serviceId)),
+      migrations: learningMigrations, backend: createFileBackend({ id: 'learning-data', root: join(deviceRoot, 'learning-resources', 'learning-data') }) });
+    try {
+      const profiles = createStudentProfiles(deviceProfiles, async () => copied);
+      const course = await profiles.pending(received.submissionId);
+      assert.equal(course?.state, 'course');
+      await profiles.publish(course, { agent: '## 独立尝试\n\n课程专业观察标记 [本机001/L001]',
+        student: '## 课程学习总览\n\n课程学生可见标记' });
+      const platform = await profiles.pending(received.submissionId);
+      assert.equal(platform?.state, 'platform');
+      await profiles.publish(platform, { agent: '## 验证能力\n\n平台专业观察标记 [本机001/L001]',
+        student: '## 学生平台画像总览\n\n平台学生可见标记' });
+    } finally { await deviceProfiles.close(); }
     const later = { ...current, contentId: randomUUID(), value: '提交后仍在本机继续编辑' };
     await school.stop();
     await deviceApi('workspaces/' + copied.activityId, { requestId: randomUUID(), baseRevision: 2, files: [later] }, connected);
@@ -215,7 +244,35 @@ test('school delivery leaves drafts, Agent inputs and unfinished works on the de
     const restoredConversation = (await deviceApi(`${sessionPath}/conversation`, undefined, connected)).value;
     assert.equal(restoredConversation.messages.filter(message => message.role === 'assistant').at(-1)?.text, '仅保留在本机的回答');
     await ask('学校断连后继续本机学习', later);
-    assert.equal(generations, 2);
+    assert.equal(generations, 3);
+    assert.match(beforeProfileRead, /read_student_course_profile/);
+    assert.match(beforeProfileRead, /read_student_platform_profile/);
+    assert.doesNotMatch(beforeProfileRead, /专业观察标记|学生可见标记/);
+    assert.match(latestPrompt, /课程专业观察标记/);
+    assert.match(latestPrompt, /平台专业观察标记/);
+    assert.match(latestPrompt, /课程学生可见标记/);
+    assert.match(latestPrompt, /平台学生可见标记/);
+    const afterProfileRead = (await deviceApi(`${sessionPath}/conversation`, undefined, connected)).value;
+    const profileTools = afterProfileRead.tools.filter(tool => /^read_student_(course|platform)_profile$/.test(tool.name));
+    assert.equal(profileTools.length, 2);
+    assert.ok(profileTools.every(tool => tool.result.outcome === 'success'));
+    assert.doesNotMatch(JSON.stringify(profileTools), /专业观察标记|学生可见标记/);
+    const personal = { 'x-xj-space': 'personal' };
+    await deviceApi('models/selection', { requestId: randomUUID(), expectedVersion: 0,
+      source: { kind: 'personal', connectionId: modelId, owner: 'self' } }, personal);
+    const home = (await deviceApi('agent-sessions', { requestId: randomUUID(), sessionId: randomUUID(),
+      scenario: 'student-assistant', title: '查看我的画像' }, personal)).value;
+    const { value: homeReceipt } = await deviceApi(`agent-sessions/${home.sessionId}/inputs`, {
+      requestId: randomUUID(), sessionId: home.sessionId, text: '你好，你看一下我的画像', context: {},
+    }, personal);
+    const homeConversation = await completed(async route => (await deviceApi(route, undefined, personal)).value, home.sessionId, homeReceipt.turnId);
+    assert.equal(generations, 5);
+    assert.match(beforeHomeRead, /「看一下我的画像」时先调用 read_student_platform_profile/);
+    assert.doesNotMatch(beforeHomeRead, /专业观察标记|学生可见标记/);
+    assert.match(latestPrompt, /平台专业观察标记/);
+    assert.match(latestPrompt, /平台学生可见标记/);
+    assert.doesNotMatch(latestPrompt, /课程专业观察标记|课程学生可见标记/);
+    assert.deepEqual(homeConversation.tools.map(tool => tool.name), ['read_student_platform_profile']);
     const deferred = { requestId: randomUUID(), works: [later], artifacts: [], evidence: [] };
     await deviceApi(`submissions/${copied.activityId}`, deferred, connected, 503);
     await school.start();
@@ -232,7 +289,7 @@ test('school delivery leaves drafts, Agent inputs and unfinished works on the de
     connected = { 'x-xj-space': 'school:' + rebound };
     assert.deepEqual((await deviceApi(`workspaces/${copied.activityId}`, undefined, connected)).value.files, [later]);
     assert.equal((await deviceApi('context')).value.account.accountName, loginName);
-    assert.equal(generations, 2, 'Migration, recovery, submission and rebind must not generate again');
+    assert.equal(generations, 5, 'Migration, recovery, submission and rebind must not generate again');
     assert.ok(secondIdentity.principalId !== identity.principalId);
     // Exercise the real encrypted backup/restore boundary, including the new copy manifest,
     // original WorkFile bytes, submission resources and their receipt identities.

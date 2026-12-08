@@ -8,6 +8,7 @@ import { createLearningTools, type LearningToolsHost } from './tools/learning-to
 import { ruleVersions, STUDENT_RULES_VERSION, studentInboxSystem, studentSystem } from '../rules.js';
 import { chinaDateString, chinaTimeString } from '@xunjie/contracts/scheduled-tasks';
 import { canonicalDigest } from '@xunjie/storage/identity';
+import { createHomeProfileTools, requestedStudentProfileMaterials, studentProfileGuidance, type HomeProfileReader } from '../workspace-assistant/tools/student-profile.js';
 
 export interface StudentAssistantOptions {
   /** Product host supplies real owner sources and the fixed local personal creation ports. */
@@ -22,6 +23,7 @@ export interface StudentAssistantOptions {
   /** Host-owned authorized context for this Step, such as explicit session Skill instructions. */
   contextExtension?(input: ScenarioInput): Promise<string | undefined>;
   experimentMaterials?(input: ScenarioInput): Promise<readonly import('@xunjie/agent-runtime').ContextMaterial[]>;
+  studentProfiles?: HomeProfileReader;
   compaction?: CompactionOptions | false;
 }
 
@@ -42,28 +44,43 @@ export function createStudentAssistant(options: StudentAssistantOptions): AgentS
       const selectedSkills = await options.contextExtension?.(input);
       const materials = [...inputMaterials(input), ...await options.experimentMaterials?.(input) ?? []];
       const now = new Date();
-      const system = options.learning?.inbox && !options.tools && !input.textOnlyModel ? studentInboxSystem : studentSystem;
+      const baseSystem = options.learning?.inbox && !options.tools && !input.textOnlyModel ? studentInboxSystem : studentSystem;
+      const profiles = options.studentProfiles;
+      const portraits = profiles ? await requestedStudentProfileMaterials(input, keys => profiles(input, keys)) : [];
+      const system = profiles && !input.textOnlyModel ? baseSystem + '\n\n' + studentProfileGuidance('home') : baseSystem;
       return { system, facts: {
         currentChinaTime: { date: chinaDateString(now), time: chinaTimeString(now), timeZone: 'Asia/Shanghai' },
         ...(selectedSkills ? { selectedSkills } : {}),
-      }, sources: [], materials, ruleVersions: ruleVersions(undefined, 'student-assistant') };
+      }, sources: [], materials: [...materials, ...portraits], ruleVersions: ruleVersions(undefined, 'student-assistant') };
     },
     async tools(input) {
       const documents = options.documentsForInput?.(input) ?? options.documents ?? [];
+      const profileTools = options.studentProfiles ? createHomeProfileTools(input, options.studentProfiles) : [];
       if (options.tools) {
         // Remote owner tools never include the kernel-local question: merge by unique name, local first-class capability.
         const remote = await options.tools(input);
-        const owned = [questions, ...documents, ...(options.skills ?? [])];
+        const owned = [questions, ...profileTools, ...documents, ...(options.skills ?? [])];
         return [...remote, ...owned.filter(tool => !remote.some(item => item.definition.name === tool.definition.name))];
       }
       if (!learning) throw new Error('missing-student-scene');
-      return [...learning, questions, ...documents, ...(options.skills ?? [])];
+      return [...profileTools, ...learning, questions, ...documents, ...(options.skills ?? [])];
     },
     async authorizeHistory(input, history) {
       const host = options.learning;
-      if (!host?.historySource && !options.materialSearchOwner) return [...history];
+      if (!host?.historySource && !options.materialSearchOwner && !options.studentProfiles) return [...history];
+      const profileSources = new Map<string, Promise<readonly import('@xunjie/agent-runtime').ContextMaterial[]>>();
       async function verify(source: Facts): Promise<boolean> {
         const nested = source.kind === 'tool-call' ? source.source : source;
+        if (nested && typeof nested === 'object' && !Array.isArray(nested) && nested.kind === 'student-profile') {
+          if (!options.studentProfiles || nested.sessionId !== input.sessionId || typeof nested.profileKey !== 'string') return false;
+          const key = nested.profileKey;
+          let permitted = profileSources.get(key);
+          if (!permitted) {
+            permitted = options.studentProfiles(input, [key]);
+            profileSources.set(key, permitted);
+          }
+          return (await permitted).some(item => item.source.profileKey === key && item.source.subject === nested.subject);
+        }
         if (nested && typeof nested === 'object' && !Array.isArray(nested) && nested.kind === 'material-search')
           return !!options.materialSearchOwner && verifySessionSearch(options.materialSearchOwner, input, nested);
         return host?.historySource ? host.historySource(input.identity, input.sessionId, source) : true;
@@ -81,6 +98,8 @@ export function createStudentAssistant(options: StudentAssistantOptions): AgentS
       const kept: HistoryEntry[] = [];
       const dropped: string[] = [];
       for (const entry of history) {
+        if (entry.id.startsWith('native-source:') && entry.sources?.some(({ source }) => source.kind === 'student-profile'
+          && source.turnId !== input.turnId)) continue;
         let permitted = true;
         for (const source of entry.sources ?? []) if (!await allowed(source.source)) {
           permitted = false;

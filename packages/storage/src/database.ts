@@ -34,18 +34,21 @@ export function migrationPlan(migrations: readonly Migration[]) {
 
 type PlannedMigration = ReturnType<typeof migrationPlan>[number];
 interface RecordedMigration { version: number; name: string; checksum: string; }
-/** Only a complete canonical prefix or a prefix with one explicitly displaced tail is a history. */
+/** After the canonical prefix, every remaining entry must be an exact, explicitly displaced migration. */
 function displacedTail(plan: readonly PlannedMigration[], recorded: readonly RecordedMigration[]) {
   const matches = (row: RecordedMigration, item: PlannedMigration | undefined) =>
     item !== undefined && row.version === item.version && row.name === item.name && row.checksum === item.checksum;
-  if (recorded.every((row, index) => matches(row, plan[index]))) return undefined;
-  const tail = recorded.at(-1);
-  if (!tail || tail.version !== recorded.length
-    || !recorded.slice(0, -1).every((row, index) => matches(row, plan[index]))) throw new StorageError('incompatible');
-  const alternatives = plan.filter(item => formerMigrationVersions(item).includes(tail.version) && item.name === tail.name
-    && digest(`${tail.version}\n${item.name}\n${item.sql}`) === tail.checksum);
-  if (alternatives.length !== 1) throw new StorageError('incompatible');
-  return { migration: alternatives[0]!, formerVersion: tail.version };
+  const firstDisplaced = recorded.findIndex((row, index) => !matches(row, plan[index]));
+  if (firstDisplaced === -1) return [];
+  const tail = recorded.slice(firstDisplaced).map((row, index) => {
+    if (row.version !== firstDisplaced + index + 1) throw new StorageError('incompatible');
+    const migration = plan.find(item => formerMigrationVersions(item).includes(row.version) && item.name === row.name
+      && digest(`${row.version}\n${item.name}\n${item.sql}`) === row.checksum);
+    if (!migration) throw new StorageError('incompatible');
+    return { migration, formerVersion: row.version };
+  });
+  if (new Set(tail.map(item => item.migration.version)).size !== tail.length) throw new StorageError('incompatible');
+  return tail.reverse();
 }
 
 export async function inspectPostgres(client: pg.Client | pg.PoolClient): Promise<void> {
@@ -145,12 +148,12 @@ export async function provisionStorage(options: {
     if (upgrading && (state.writes_open || state.dispatch_open)) throw new StorageError('maintenance');
     if (upgrading && (await client.query("SELECT 1 FROM _storage_resources WHERE state IN ('uploading','deleting') LIMIT 1")).rowCount) throw new StorageError('resource-busy');
     const applied = new Set(recorded.map(item => item.version));
-    if (displaced) {
+    for (const entry of displaced) {
       // Keep the original applied_at and all prior entries. The exact old checksum was
       // verified above; relocating and filling the missing prefix share this transaction.
       await client.query('UPDATE _storage_migrations SET version=$1,checksum=$2 WHERE version=$3',
-        [displaced.migration.version, displaced.migration.checksum, displaced.formerVersion]);
-      applied.delete(displaced.formerVersion); applied.add(displaced.migration.version);
+        [entry.migration.version, entry.migration.checksum, entry.formerVersion]);
+      applied.delete(entry.formerVersion); applied.add(entry.migration.version);
     }
     for (const item of plan.filter(item => !applied.has(item.version))) {
       await client.query(item.sql);

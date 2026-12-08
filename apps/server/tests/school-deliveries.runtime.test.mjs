@@ -9,7 +9,7 @@ import { activitySchema } from '@xunjie/contracts/learning-data';
 import { schoolAcquisitionInputSchema, schoolSubmissionInputSchema } from '@xunjie/contracts/school-deliveries';
 import { courseInboxSchema } from '@xunjie/contracts/course-inbox';
 import { createCourseInbox } from '../../../packages/product-runtime/dist/course-inbox.js';
-import { createSchoolDeliveries, schoolDeliveryMigration, submissionNoticeMigration, submissionFeedbackMigration, validateSchoolDeliveries } from '../../../packages/learning-space/dist/learning-data/school-deliveries.js';
+import { createSchoolDeliveries, schoolDeliveryMigration, submissionNoticeMigration, submissionFeedbackMigration, submissionNumberMigration, validateSchoolDeliveries } from '../../../packages/learning-space/dist/learning-data/school-deliveries.js';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const textWork = (value = 'original\r\n中文\n') => ({ objectId: randomUUID(), contentId: randomUUID(), name: 'answer.txt',
@@ -38,18 +38,19 @@ test('school deliveries retain only acquired versions and explicit immutable sub
         releaseId: randomUUID(), contentDigest: 'a'.repeat(64), objectives: ['Submit own work'], requirements: 'Complete the task',
         starterWorks: [], capabilities: [], materials: [], helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } } });
     const activity = makeActivity(), other = makeActivity(), foreign = makeActivity({ ...identity, principalId: randomUUID() });
+    const sameCourse = makeActivity(); sameCourse.course.courseId = activity.course.courseId;
     // The fixture renumbers production migrations, so it drops any formerVersion reference outside this history.
     const at = (migration, version) => ({ version, name: migration.name, sql: migration.sql });
     const migrations = [{ version: 1, name: 'test-activities', sql: `CREATE TABLE activities(id uuid PRIMARY KEY,
       space_environment_id uuid NOT NULL,space_id uuid NOT NULL,principal_id uuid NOT NULL,body jsonb NOT NULL);` },
-      at(schoolDeliveryMigration, 2), at(submissionNoticeMigration, 3), at(submissionFeedbackMigration, 4)];
+      at(schoolDeliveryMigration, 2), at(submissionNoticeMigration, 3), at(submissionFeedbackMigration, 4), at(submissionNumberMigration, 5)];
     const binding = await provisionStorage({ admin: pg.admin, owner, password: randomUUID(), migrations });
     const root = join(pg.root, owner.serviceId), backend = createFileBackend({ id: 'originals', root });
     const options = { binding, migrations, backend };
     let storage = await openStorage(options), authorized = true;
     t.after(() => storage.close());
     const mutate = effect => storage.request({ requestId: randomUUID(), fingerprint: randomUUID() }, effect);
-    for (const value of [activity, other, foreign]) await mutate(async tx => {
+    for (const value of [activity, sameCourse, other, foreign]) await mutate(async tx => {
       await tx.query('INSERT INTO activities VALUES($1,$2,$3,$4,$5)', [value.activityId, value.identity.environmentId,
         value.identity.spaceId, value.identity.principalId, JSON.stringify(value)]); return null;
     });
@@ -61,7 +62,7 @@ test('school deliveries retain only acquired versions and explicit immutable sub
       return activitySchema.parse(row.body);
     };
     let service = createSchoolDeliveries(storage, { activity: authorize });
-    return { identity, activity, other, foreign, root, storage: () => storage, service: () => service, mutate,
+    return { identity, activity, sameCourse, other, foreign, root, storage: () => storage, service: () => service, mutate,
       revoke: () => { authorized = false; },
       async reopen() { await storage.close(); storage = await openStorage(options); service = createSchoolDeliveries(storage, { activity: authorize }); },
       async updateActivity(value) { await mutate(async tx => {
@@ -117,7 +118,7 @@ test('school deliveries retain only acquired versions and explicit immutable sub
     const participant = f.storage().participant();
     await participant.closeWrites(); await participant.closeDispatch(); await participant.drain();
     await f.storage().snapshot(backupId, async ({ manifest }) => {
-      assert.deepEqual(manifest.owner, f.storage().owner); assert.equal(manifest.schemaVersion, 4);
+      assert.deepEqual(manifest.owner, f.storage().owner); assert.equal(manifest.schemaVersion, 5);
       assert.equal(manifest.resources.length, 5);
       const contents = await Promise.all(manifest.resources.map(resource => f.storage().readResource(resource.resourceId)));
       assert.ok(contents.some(value => Buffer.from(value).equals(Buffer.from([0, 255, 1, 128]))));
@@ -216,12 +217,28 @@ test('school deliveries retain only acquired versions and explicit immutable sub
       releaseId: f.activity.course.releaseId, contentDigest: f.activity.course.contentDigest }), { code: 'identity-conflict' });
     await validateSchoolDeliveries(f.storage());
   });
+  await t.test('school acceptance allocates one number per student and course across workspaces', async t => {
+    const f = await fixture(t);
+    const first = { requestId: randomUUID(), works: [textWork()] };
+    const second = { requestId: randomUUID(), works: [textWork()] };
+    const accepted = await Promise.all([
+      f.service().submit(f.identity, f.activity.activityId, first),
+      f.service().submit(f.identity, f.sameCourse.activityId, second),
+      f.service().submit(f.identity, f.activity.activityId, first),
+    ]);
+    assert.deepEqual(accepted[0], accepted[2]);
+    assert.deepEqual(accepted.slice(0, 2).map(receipt => receipt.courseSubmissionNumber).sort(), [1, 2]);
+    const other = await f.service().submit(f.identity, f.other.activityId, { requestId: randomUUID(), works: [textWork()] });
+    assert.equal(other.courseSubmissionNumber, 1);
+    await f.reopen();
+    assert.deepEqual(await f.service().receipt(f.identity, f.sameCourse.activityId, second.requestId), accepted[1]);
+  });
 });
 
 test('school delivery wire contracts reject question, conversation, model and caller-controlled receipt fields', () => {
   const input = { requestId: randomUUID(), works: [textWork()] };
   assert.deepEqual(schoolSubmissionInputSchema.parse(input), { ...input, artifacts: [], evidence: [] });
-  for (const field of ['question', 'conversation', 'model', 'scope', 'course', 'receivedAt', 'submissionId', 'contentDigest'])
+  for (const field of ['question', 'conversation', 'model', 'scope', 'course', 'receivedAt', 'submissionId', 'contentDigest', 'courseSubmissionNumber'])
     assert.equal(schoolSubmissionInputSchema.safeParse({ ...input, [field]: 'unexpected' }).success, false);
   assert.equal(schoolSubmissionInputSchema.safeParse({ ...input, works: [{ ...input.works[0], question: 'unexpected' }] }).success, false);
   assert.equal(schoolSubmissionInputSchema.safeParse({ ...input, artifacts: [{ ...artifact(), model: 'unexpected' }] }).success, false);

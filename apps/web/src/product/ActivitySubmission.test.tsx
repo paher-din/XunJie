@@ -160,6 +160,39 @@ it('recovers a lost POST response by querying its original receipt without creat
   expect((await f.readJournal())?.entries[0].receipt).toBeDefined()
 })
 
+it('starts local profile analysis after protecting the submission even when the school cannot return a receipt', async () => {
+  const f = await fixture()
+  const order: string[] = []
+  const fix = vi.fn(async (input: { requestId: string }) => {
+    const journal = await f.readJournal()
+    expect(journal?.entries[0].input.requestId).toBe(input.requestId)
+    order.push('local profile')
+    return { tracked: true }
+  })
+  vi.mocked(f.transport.receipt).mockImplementation(async () => {
+    order.push('school receipt')
+    throw new Error('offline')
+  })
+  await mount({ ...f.props, transport: { ...f.transport, fix } })
+  await click('提交作品')
+  expect(fix).not.toHaveBeenCalled()
+  await click('确认提交')
+  await waitFor(() => expect(document.body.textContent).toContain('学校尚未确认接收。'))
+  expect(order).toEqual(['local profile', 'school receipt'])
+  expect(f.transport.submit).not.toHaveBeenCalled()
+})
+
+it('still sends the school submission when the local portrait cutoff cannot be recorded', async () => {
+  const f = await fixture()
+  const fix = vi.fn(async () => { throw new Error('local portrait unavailable') })
+  await mount({ ...f.props, transport: { ...f.transport, fix } })
+  await click('提交作品'); await click('确认提交')
+  await waitFor(() => expect(document.body.textContent).toContain('学校已接收。'))
+  expect(fix).toHaveBeenCalledTimes(1)
+  expect(f.posts).toHaveLength(1)
+  expect((await f.readJournal())?.entries[0].receipt).toBeDefined()
+})
+
 it('uses cached accepted receipt, list and original payload while the school is offline without another POST', async () => {
   const f = await fixture(); f.failPost(true); await mount(f.props); await click('提交作品'); await click('确认提交')
   await waitFor(() => expect(document.body.textContent).toContain('学校尚未确认接收。'))

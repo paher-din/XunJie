@@ -16,6 +16,43 @@ import { historicalCourse, verifyReceiptCourse } from './course-upgrades.js';
 import { verifyRuntimeBasis, verifyEnabledRuntimeSource, verifyAluCasePriorSource } from './runtime-basis.js';
 import { aluCaseFromAction } from '@xunjie/contracts/alu-learning';
 import { executionReveal, type ExecutionReveal } from './execution-visibility.js';
+import { appendLearningEvents, appendWorkVersions, type LearningEvent } from './learning-events.js';
+
+function outputFields(output: unknown) {
+  if (!output || typeof output !== 'object' || Array.isArray(output)) return output;
+  const fields = { ...output } as Record<string, unknown>;
+  if (Array.isArray(fields.counterexamples)) {
+    fields.counterexamplesListed = fields.counterexamples.length;
+    delete fields.counterexamples;
+    delete fields.rounds;
+  }
+  return fields;
+}
+
+async function resultLearningEvent(storage: OwnedStorage, record: ExecutionRecord, query: ExecutionQuery, at: string): Promise<LearningEvent> {
+  const { operation, parameters, initiator, basis } = command(record.actionText).execution;
+  const source = `execution/${record.requestId}`;
+  const resources = record.result?.resources ?? [];
+  const read = async (contentId: string) => Buffer.from(await storage.readResource(contentId)).toString('utf8');
+  const json = async (contentId: string) => {
+    const text = await read(contentId);
+    try { return JSON.parse(text) as unknown; } catch { return undefined; }
+  };
+  const failure = resources.find(resource => resource.name === 'failure.json') ??
+    (record.result?.name === 'failure.json' ? record.result : undefined);
+  const failureFacts = failure && await json(failure.contentId);
+  const stage = failureFacts && typeof failureFacts === 'object' && 'stage' in failureFacts ? failureFacts.stage : undefined;
+  const batch = operation.operationId === 'check-all';
+  const buildFailed = query.state === 'failed' && (stage === 'compile' || stage === 'build' || stage === 'elaborate');
+  const diagnostics = resources.find(resource => resource.name === 'diagnostics.txt');
+  const report = batch && record.result?.mediaType === 'application/json' && !failure ? await json(record.result.contentId) : undefined;
+  return { key: `run-result:${record.requestId}`, at, kind: buildFailed ? '编译或构建失败' : batch ? '批量实验结果' : '实验结果',
+    fields: { initiator: initiator.kind, operation: operation.operationId, inputs: parameters, state: query.state,
+      reason: query.reason, works: basis.works.filter(file => file.kind === 'code').map(file => ({ file: file.name, version: file.contentId })),
+      ...(failureFacts ? { failure: failureFacts } : {}), ...(buildFailed && diagnostics ? { diagnostics: await read(diagnostics.contentId) } : {}),
+      ...(batch ? { report: outputFields(report ?? query.output?.output) } : { actual: query.output?.output }) },
+    sources: [source, ...(record.result ? [record.result, ...resources].map(item => `${source}/result/${item.contentId}`) : [])] };
+}
 
 /** Facts and resource replicas only. None of these tables is an executor's command queue. */
 export const executionRecordMigration: Migration = { version: 28, name: 'source-owned-execution-records', sql: `
@@ -243,6 +280,7 @@ export async function readSyncedExecutionArtifact(storage: OwnedStorage, record:
 export function createExecutionRecords(storage: OwnedStorage, options: {
   activity(identity: SpaceIdentity, activityId: string): Promise<LearningActivity>;
   works: Pick<ReturnType<typeof createWorks>, 'registerBasis' | 'read'>;
+  captureLearningEvents?: boolean;
 }) {
   async function activity(identity: SpaceIdentity, activityId: string) {
     const value = activitySchema.parse(await options.activity(identity, z.uuid().parse(activityId)));
@@ -378,12 +416,36 @@ export function createExecutionRecords(storage: OwnedStorage, options: {
         await tx.query('UPDATE execution_records SET query=$2 WHERE request_id=$1', [event.requestId, JSON.stringify(next)]);
         await tx.query('INSERT INTO execution_record_facts VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
           [event.requestId, hash(event.query), JSON.stringify(event.query)]);
+        if (options.captureLearningEvents) {
+          const action = command(saved.actionText), { initiator, instance, operation, parameters, basis } = action.execution;
+          const source = `execution/${saved.requestId}`;
+          const works = basis.works.filter(file => file.kind === 'code').map(file => ({ file: file.name, version: file.contentId }));
+          if (!row) {
+            await appendWorkVersions(tx, recordActivity, basis.works.filter(file => file.kind === 'code'), saved.createdAt);
+            const prediction = action.protocolVersion === 3 ? aluCaseFromAction(action) : null;
+            if (prediction) await appendLearningEvents(tx, recordActivity, [{ key: `prediction:${saved.requestId}`,
+              kind: '学生预测', at: saved.createdAt, fields: { inputs: prediction.inputs, prediction: prediction.draft,
+                initiator: prediction.origin, operation: operation.operationId }, sources: [source, `work/${prediction.stateFile.contentId}`] }]);
+            await appendLearningEvents(tx, recordActivity, [{ key: `run:${saved.requestId}`, kind: '发起实验', at: saved.createdAt,
+              fields: { initiator: initiator.kind, component: instance.key, componentVersion: instance.componentVersion,
+                operation: operation.operationId, inputs: parameters, works }, sources: [source] }]);
+          }
+          const at = new Date().toISOString();
+          await appendLearningEvents(tx, recordActivity, (next.session?.observations ?? []).map(observation => ({
+            key: `observation:${saved.requestId}:${observation.seq}`, kind: '会话实验采样', at: observation.at,
+            fields: { observation: observation.state, sequence: observation.seq }, sources: [`${source}/control/${observation.controlId}`],
+          })));
+          if (next.statusKnowledge === 'confirmed' && isTerminalExecutionState(next.state) && (!next.output?.artifact || saved.result))
+            await appendLearningEvents(tx, recordActivity, [await resultLearningEvent(storage, saved, next, at)]);
+        }
       } else {
         if (saved.result && !same(saved.result, resultMetadata)) fail('identity-conflict');
         assertResult(saved, resultMetadata!);
         await tx.query('UPDATE execution_records SET result=$2 WHERE request_id=$1', [event.requestId, JSON.stringify(resultMetadata)]);
         await tx.reference(`execution/${event.requestId}/result`, event.result.contentId);
         for (const ref of event.result.resources ?? []) await tx.reference(`execution/${event.requestId}/resource/${ref.contentId}`, ref.contentId);
+        if (options.captureLearningEvents && saved.query.statusKnowledge === 'confirmed' && isTerminalExecutionState(saved.query.state))
+          await appendLearningEvents(tx, recordActivity, [await resultLearningEvent(storage, { ...saved, result: resultMetadata }, saved.query, new Date().toISOString())]);
       }
       return null;
     });

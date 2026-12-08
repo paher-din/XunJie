@@ -19,9 +19,12 @@ import { teachingExplanationRules, workspaceOperationToolNames } from './help-po
 import { authorizedWorkspace, createWorkspaceTools, formatIndexExcerpt, resolveWorkspace, workspaceFacts, type WorkspaceToolOptions } from './tools/module.js';
 import { ruleVersions, SCENE_RULES_VERSION, workspaceSystem } from '../rules.js';
 import { allowsExecutionResult, authorizedPredictionPhase, capturedPrediction, predictionPhase, resultsHidden } from '../teaching-stage.js';
+import { createWorkspaceProfileTools, requestedStudentProfileMaterials, studentProfileAvailableIn, studentProfileGuidance,
+  type StudentProfileReader } from './tools/student-profile.js';
 
 export { createWorkspaceTools, resolveWorkspace, authorizedWorkspace, workspaceFacts, workspaceToolNames } from './tools/module.js';
 export type { WorkspaceToolOptions } from './tools/module.js';
+export { profileToolNames } from './tools/student-profile.js';
 export interface WorkspaceAssistantOptions extends WorkspaceToolOptions {
   project?(identity: SpaceIdentity, activityId: string): Promise<PersonalProject | null>;
   /** A dependency host supplies the Step's tool set from the data owner; questions come with it. */
@@ -30,6 +33,7 @@ export interface WorkspaceAssistantOptions extends WorkspaceToolOptions {
   skills?: readonly AgentTool[];
   /** Host-owned authorized context for this Step, such as explicit session Skill instructions. */
   contextExtension?(input: ScenarioInput): Promise<string | undefined>;
+  studentProfileMaterials?: StudentProfileReader;
   compaction?: CompactionOptions | false;
 }
 
@@ -79,6 +83,9 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
       const prediction = records ? await capturedPrediction(workspace.activity, workspace.action,
         requestId => records.read(input.identity, workspace.activity.activityId, requestId)) : null;
       const phase = inferredPhase === 'submitted' && !prediction ? 'pending' : inferredPhase;
+      const profileReader = options.studentProfileMaterials;
+      const allowProfiles = profileReader && studentProfileAvailableIn(workspace.activity) && !resultsHidden(phase);
+      const profileMaterials = allowProfiles ? await requestedStudentProfileMaterials(input, () => profileReader(workspace.activity)) : [];
       const allowedResults = new Map<string, boolean>();
       const adoptedIds = new Set(input.inputIds);
       const pastInputs = workspace.actions.filter(item => item.inputId !== workspace.inputId && adoptedIds.has(item.inputId));
@@ -123,7 +130,9 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
         });
       }
       const teachingBoundary = teachingExplanationRules(workspace.activity);
-      return { system: workspaceSystem,
+      const system = profileReader && !input.textOnlyModel && studentProfileAvailableIn(workspace.activity)
+        ? workspaceSystem + '\n\n' + studentProfileGuidance('workspace') : workspaceSystem;
+      return { system,
         facts: workspaceFacts({ workspace: workspace.activity,
           ...(project ? { project: { projectId: project.projectId, ...project.content } } : {}),
           ...(selectedSkills ? { selectedSkills } : {}),
@@ -141,7 +150,8 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
             objectId: file.objectId, contentId: file.contentId, label: file.name })),
           ...action.draft.references.map(reference => workspaceFacts({ kind: 'reference', referenceId: reference.referenceId,
             source: reference.source, label: reference.sourceName })),
-        ])], materials: [...additional, workspace].flatMap(item => workspaceMaterials(item, allowedResults)).concat(executionMaterials, indexedMaterials),
+        ])], materials: [...additional, workspace].flatMap(item => workspaceMaterials(item, allowedResults))
+          .concat(executionMaterials, indexedMaterials, profileMaterials),
         ruleVersions: ruleVersions(workspace.activity, 'workspace-assistant') };
     },
     async tools(input) {
@@ -156,6 +166,8 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
         return [...permitted, ...owned.filter(tool => !permitted.some(item => item.definition.name === tool.definition.name))];
       }
       const workspaceTools = await createWorkspaceTools(options, input);
+      if (options.studentProfileMaterials && studentProfileAvailableIn(await options.workspace(input.sessionId)))
+        workspaceTools.push(...createWorkspaceProfileTools(options, input, options.studentProfileMaterials));
       const names = new Set(workspaceTools.map(tool => tool.definition.name));
       return [...workspaceTools, questions, ...(options.documents ?? []).filter(tool => !names.has(tool.definition.name)), ...(options.skills ?? [])];
     },
@@ -253,7 +265,7 @@ async function fixedExecutionMaterials(options: WorkspaceToolOptions, input: Sce
   return materials;
 }
 
-async function authorizeWorkspaceHistory(options: WorkspaceToolOptions, input: ScenarioInput,
+async function authorizeWorkspaceHistory(options: WorkspaceAssistantOptions, input: ScenarioInput,
   history: readonly import('@xunjie/agent-runtime').HistoryEntry[]) {
   if (!history.some(entry => entry.sources?.length)) return [...history];
   const activity = await authorizedWorkspace(options, input.sessionId, input.identity);
@@ -275,8 +287,10 @@ async function authorizeWorkspaceHistory(options: WorkspaceToolOptions, input: S
   const dropped: string[] = [];
   for (const entry of history) {
     const sources = entry.sources ?? [];
+    if (entry.id.startsWith('native-source:') && sources.some(({ source }) => source.kind === 'student-profile'
+      && source.turnId !== input.turnId)) continue;
     let allowed = true;
-    for (const source of sources) if (!await authorize(source.source)) { allowed = false; break; }
+    for (const { source } of sources) if (!await authorize(source)) { allowed = false; break; }
     if (allowed) kept.push(entry); else dropped.push(entry.id);
   }
   if (!dropped.length) return kept;
@@ -287,12 +301,18 @@ async function authorizeWorkspaceHistory(options: WorkspaceToolOptions, input: S
   return kept;
 }
 
-async function reauthorizeHistorySource(options: WorkspaceToolOptions, input: ScenarioInput,
+async function reauthorizeHistorySource(options: WorkspaceAssistantOptions, input: ScenarioInput,
   activity: Awaited<ReturnType<typeof authorizedWorkspace>>, source: Facts,
   phase: ReturnType<typeof predictionPhase>, current: Awaited<ReturnType<typeof resolveWorkspace>> | null): Promise<boolean> {
   const activityId = activity.activityId;
   const string = (key: string) => typeof source[key] === 'string' ? source[key] as string : null;
   const kind = string('kind');
+  if (kind === 'student-profile') {
+    const courseId = activity.course?.courseId;
+    return !!(options.studentProfileMaterials && current && studentProfileAvailableIn(activity)
+      && !resultsHidden(phase) && source.activityId === activityId
+      && source.courseId === courseId && (source.profileKey === courseId || source.profileKey === 'platform'));
+  }
   if (kind === 'material-search') {
     const receipt = searchReceiptSchema.safeParse(source).data;
     if (!current || !receipt || receipt.turnId !== input.turnId || receipt.scope.kind !== 'workspace'
