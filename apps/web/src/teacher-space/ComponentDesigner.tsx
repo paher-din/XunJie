@@ -316,12 +316,12 @@ export function ComponentDesigner({
       serviceId: client.subject.identity.spaceId,
       version: 1,
     },
-    goal: summary || title,
-    question: summary || title,
+    goal: detail.item.title,
+    question: detail.item.title,
     references: [],
     status: 'open',
     createdAt: detail.item.createdAt,
-  }), [detail.item.componentId, detail.item.createdAt, client.subject.identity, summary, title])
+  }), [detail.item.componentId, detail.item.createdAt, detail.item.title, client.subject.identity])
 
   const syntheticBinding = useMemo<ComponentBinding | null>(() => {
     if (!renderedBundle || !bundleDigest) return null
@@ -332,12 +332,12 @@ export function ComponentDesigner({
         digest: bundleDigest,
       },
       configuration: {
-        title: candidate?.bundle.manifest.title || title.trim() || renderedBundle.manifest.title,
+        title: renderedBundle.manifest.title,
         placement: 'step',
       },
       materialIds: [],
     }
-  }, [renderedBundle, bundleDigest, title, candidate])
+  }, [renderedBundle, bundleDigest])
 
   const rebuildWorkingBundle = async (source = authoredSource): Promise<ComponentImport | null> => {
     if (!bundleState) return null
