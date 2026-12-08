@@ -1305,9 +1305,7 @@ test('teacher Agent uses the course conversation and preserves its reply on relo
     expect(requests).toHaveLength(1)
     expect(JSON.stringify(requests[0].messages.find(message => message.role === 'system')?.content)).toContain('任课教师助手')
     expect(JSON.stringify(requests[0].messages.filter(message => message.role === 'user'))).toContain(question)
-    // 教师助手不是入口路由，刷新回到教学概览；再次进入时应自动接上最近一段主页会话。
     await page.reload()
-    await page.getByRole('button', { name: '教师助手', exact: true }).click()
     await expect(page.getByText(answer, { exact: true })).toBeVisible()
     expect(requests).toHaveLength(1)
   } finally {
