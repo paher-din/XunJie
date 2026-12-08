@@ -16,6 +16,7 @@ import { createSessionRuntimeHost } from './session-runtime.js';
 import { createWorkspaceAgentTasks, type WorkspaceTaskOwner } from './workspace-agent-tasks.js';
 import { toolMaterial } from '@xunjie/agent-runtime/context';
 import { assemblePluginTools, type AgentPluginStore } from './agent-plugins.js';
+import { hostCommandTool } from './command-host.js';
 import { pluginReferencesSchema } from '@xunjie/contracts/agent-plugins';
 import { actionInputSchema } from '@xunjie/contracts/action-intents';
 import { sessionMessageMaterialSchema } from '@xunjie/contracts/session-materials';
@@ -135,6 +136,8 @@ export interface ProductAgentOptions {
   deleted?(session: AgentSession): Promise<void>;
   readOnly?: boolean;
   workspaceRequest?: AgentSessionApplicationHost['workspaceRequest'];
+  /** Data root for this host's command directories. The tool is omitted where no sandbox exists. */
+  commandRoot?: string;
 }
 
 const pdfContinuation = { id: 'pdf-continuation', description: '继续读取或定位 PDF 的文字与页面',
@@ -210,7 +213,11 @@ export function createProductAgent(options: ProductAgentOptions) {
   async function prepareTools(input: ScenarioInput) {
     const session = await options.directory.read(input.identity, input.sessionId);
     const scene = await build(session);
-    const tools = await scene.tools(input);
+    const tools = [...await scene.tools(input)];
+    if (!input.textOnlyModel && options.commandRoot) {
+      const command = hostCommandTool(options.commandRoot);
+      if (command) tools.push(command);
+    }
     const origin = input.originInput ?? input.resumedInput;
     if (!options.plugins || !origin?.context.pluginRefs) return { tools, plugins: [] };
     const plugins = await options.plugins.resolve(session.identity, origin.context.pluginRefs, session.scenario,

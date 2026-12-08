@@ -33,6 +33,7 @@ import { spaceIdentitySchema } from '@xunjie/contracts/spaces';
 import type { InstalledConfiguration } from './runtime.js';
 import { databaseBinding, resolveCredential, storeCredential } from './postgres.js';
 import { atomicJson, exists, alive, processIdentity, readJson } from './io.js';
+import { removeCommandDirectory } from './command-directory.js';
 import { createStorageRecoveryOwner } from './storage-recovery.js';
 import { createStorageRecoveryTarget } from './storage-recovery.js';
 import type { RuntimeResources } from './postgres.js';
@@ -90,6 +91,8 @@ import { createAgentSessionHandler } from './session-handler.js';
 import { createWorkspaceAgentAuthority } from './workspace-agent-authority.js';
 import { createSkills } from '@xunjie/learning-space/learning-data/skills';
 import { createSkillTools, selectedSkillInstruction } from '@xunjie/agents/capabilities/skills/index';
+import { commandToolName } from '@xunjie/agents/capabilities/command';
+import { commandHostSupportsTool, releaseCommandSandbox } from './command-host.js';
 import { createAgentSessionApplication, type AgentSessionDirectory } from './agent-sessions.js';
 import { readTeacherChatConfig, teacherChatGateway, teacherCourseGrants } from './teacher-chat.js';
 import { createTeacherAssistant } from '@xunjie/agents/teacher-assistant/index';
@@ -1321,6 +1324,7 @@ export async function createProductLearningApplication(context: {
             scope: { kind: 'session', sessionId: session.sessionId },
             source: { sourceId: 'local-personal', owner: { ...data!.storage.owner, version: 1 } } });
           return createTeacherAssistant({ course, documents, canSaveAttachmentEvidence: !isBoundTeacher(session.identity),
+            commandTool: commandHostSupportsTool(),
             verifyAttachment: attachment => verifyTeacherAttachment(session, attachment),
             design: command => teacherDesign(session.identity, session.courseId!, command),
             library: command => teacherLibrary(session.identity, session.courseId!, command),
@@ -1372,10 +1376,13 @@ export async function createProductLearningApplication(context: {
           }
         },
         workspaceRequest: projectWorkspaceRequest,
+        commandRoot: root,
         readOnly: true,
         remote: sessionRuntimeFor,
         async deleted(session) {
           await sessionMaterials.releaseDeleted(session.identity, { requestId: operationId('delete-session-materials:' + session.sessionId), sessionId: session.sessionId });
+          await releaseCommandSandbox(root, session.sessionId);
+          await removeCommandDirectory(root, session.sessionId);
         },
         async scene(session) {
           const gateway = await gatewayForSession(session.identity, session.sessionId);
@@ -1393,6 +1400,7 @@ export async function createProductLearningApplication(context: {
           const homeProfiles = session.scenario === 'student-assistant' && session.identity.kind === 'personal' && client ? profiles : undefined;
           const toolNames = [...new Set([...sceneNames, ...(tutoringProfiles || homeProfiles ? Object.values(profileToolNames) : []),
             ...documents.map(tool => tool.definition.name), 'student_ask',
+            ...(commandHostSupportsTool() ? [commandToolName] : []),
             ...(scheduledName ? [scheduledName] : []), ...(inboxName ? [inboxName] : [])])];
           const skills = sessionSkills ? createSkillTools({ owner: { ...data!.storage.owner, version: 1 }, skills: sessionSkills,
             toolNames: async () => toolNames }) : undefined;

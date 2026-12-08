@@ -19,6 +19,10 @@
     "./capabilities/skills": {
       "types": "./dist/capabilities/skills/index.d.ts",
       "import": "./dist/capabilities/skills/index.js"
+    },
+    "./capabilities/command": {
+      "types": "./dist/capabilities/command/index.d.ts",
+      "import": "./dist/capabilities/command/index.js"
     }
   },
   "scripts": {

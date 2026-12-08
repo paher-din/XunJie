@@ -91,7 +91,7 @@ export function createStandaloneAgentApplication(options: {
         sessionId: requester.sessionId, args: { method: 'cancel', taskId } });
     },
   };
-  const agent = createProductAgent({ storage, directory, readOnly: true, taskOwner, taskPollMs: 2_000,
+  const agent = createProductAgent({ storage, directory, readOnly: true, commandRoot: root, taskOwner, taskPollMs: 2_000,
     plugins: createAgentPluginStore(join(root, 'agent-plugins')),
     models: options.models ?? ((identity, sessionId) => dependencies.forSession(identity, sessionId).models),
     async authorize(identity) { if (!admitted(identity)) await dependencies.source.describe(identity); },

@@ -35,6 +35,8 @@
 - **originTurnId（来源 Turn）**：任务的来源追踪信息，不是阻止跨 Turn 查询的限制。任务可访问性由身份、任务持有人、所属 Session／工作区、目标环境和教学权限决定。
 - **executionMode（执行模式）**：支持长任务工具公开 schema 中的可选字段，缺省 `foreground`，可显式 `background`。不支持的工具传入 background 返回参数错误。注意：参考仓库 DSH 的同名 `executionMode` 指并行/独占，与此处前台/后台业务参数含义不同。
 - **宿主级独占 owner（host owner lock）**：对同一 Agent 存储 owner（environment/service/binding）用一条专用 PostgreSQL 连接持有稳定键的 `pg_try_advisory_lock`。未取得锁的进程不运行该存储的 Agent 循环，也不执行启动修复。
+- **命令目录（Command Directory）**：一次会话在持有宿主级独占 owner 的那台机器上的文件系统根。它只属于这次会话的命令。
+  _Avoid_：工作区、本地电脑
 
 ## 课程任务与发布
 

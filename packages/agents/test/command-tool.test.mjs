@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { test } from 'node:test';
+import { AgentError } from '@xunjie/agent-runtime';
+import {
+  CommandRefusal, commandSandboxDenial, commandToolName, createCommandPolicy, createCommandTool, resolveCommandWorkdir,
+} from '../dist/capabilities/command/index.js';
+
+const root = path.resolve('/tmp/xunjie-command-a');
+
+function context() {
+  return { identity: { actorId: randomUUID(), role: 'student' }, sessionId: randomUUID(), turnId: randomUUID(),
+    stepId: randomUUID(), toolCallId: randomUUID(), signal: new AbortController().signal, inputIds: [],
+    originInputId: null, visibleAnswerInputIds: [], assertActive: async () => {}, ask: async () => ({ kind: 'closed' }) };
+}
+
+function harness(runner) {
+  const calls = [];
+  const tool = createCommandTool({
+    policyFor: () => createCommandPolicy({ sessionRoot: root, platform: 'darwin' }),
+    runner: { async run(request, signal) { calls.push({ request, aborted: signal.aborted }); return runner(request, signal); } },
+  });
+  const run = input => tool.execute({ toolCallId: randomUUID(), nativeCallId: 'run_command', callIndex: 0,
+    name: commandToolName, input, executionMode: 'foreground' }, context());
+  return { tool, calls, run };
+}
+
+test('run_command 只向模型暴露命令和相对工作目录', () => {
+  const { tool } = harness(async () => { throw new Error('unused'); });
+  assert.equal(tool.definition.name, 'run_command');
+  assert.equal(tool.supportsBackground, false);
+  assert.equal(tool.timeoutPolicy, 'business');
+  assert.ok(tool.definition.description.length <= 1000);
+  assert.match(tool.definition.description, /命令目录/);
+  assert.match(tool.definition.description, /由你决定/);
+  assert.match(tool.definition.description, /exitCode/);
+  assert.doesNotMatch(tool.definition.description, /已授权/);
+  assert.equal(tool.definition.inputSchema.additionalProperties, false);
+  const names = Object.keys(tool.definition.inputSchema.properties);
+  assert.deepEqual(names.sort(), ['command', 'workdir']);
+});
+
+test('相对工作目录留在命令目录内，绝对路径和越界路径在执行前拒绝', async () => {
+  const { calls, run } = harness(async () => ({ exitCode: 0, stdout: '', stderr: '', truncated: false, cwd: root, sandboxDenied: false }));
+  assert.equal(resolveCommandWorkdir(root, 'out/result'), path.join(root, 'out', 'result'));
+  assert.equal(resolveCommandWorkdir(root), root);
+  const accepted = await run({ command: 'echo ok', workdir: 'out/result' });
+  assert.equal(accepted.outcome, 'success');
+  assert.equal(calls[0].request.cwd, path.join(root, 'out', 'result'));
+  assert.equal(calls[0].request.command, 'echo ok');
+  const empty = await run({ command: '' });
+  assert.equal(empty.outcome, 'error');
+  assert.equal(empty.data.code, 'empty-command');
+  assert.equal(calls.length, 1);
+  for (const workdir of ['/etc', '../etc', 'out/../../etc', 'C:\\Windows', '\\\\server\\share']) {
+    calls.length = 0;
+    const refused = await run({ command: 'echo no', workdir });
+    assert.equal(refused.outcome, 'error', workdir);
+    assert.equal(refused.data.code, 'outside-root');
+    assert.equal(calls.length, 0);
+  }
+});
+
+test('非零退出码是命令结果，沙箱拒绝带上固定策略句', async () => {
+  const failed = await harness(async () => ({ exitCode: 2, stdout: '', stderr: 'nope', truncated: false, cwd: root, sandboxDenied: false })).run({ command: 'false' });
+  assert.equal(failed.outcome, 'success');
+  assert.match(failed.summary, /"exitCode":2/);
+  const denied = await harness(async () => ({ exitCode: 1, stdout: '', stderr: '', truncated: false, cwd: root, sandboxDenied: true })).run({ command: 'cat /etc/passwd' });
+  assert.equal(denied.outcome, 'success');
+  assert.equal(denied.data.note, commandSandboxDenial);
+  assert.equal(denied.data.sandboxDenied, true);
+});
+
+test('沙箱没就绪或启动失败时命令没有成功结果，宿主异常原文不进模型', async () => {
+  const missing = await harness(async () => { throw new CommandRefusal('sandbox-unavailable'); }).run({ command: 'echo hi' });
+  assert.equal(missing.outcome, 'error');
+  assert.equal(missing.data.code, 'sandbox-unavailable');
+  assert.doesNotMatch(missing.summary, /sandbox-unavailable/);
+  const leaked = await harness(async () => { throw new Error('secret /Users/teacher/.ssh/id_rsa'); }).run({ command: 'echo hi' });
+  assert.equal(leaked.outcome, 'error');
+  assert.equal(leaked.data.code, 'spawn-failed');
+  assert.doesNotMatch(leaked.summary, /ssh/);
+});
+
+test('工作目录离开命令目录时丢弃结果', async () => {
+  const escaped = await harness(async () => ({ exitCode: 0, stdout: 'gone', stderr: '', truncated: false, cwd: '/etc', sandboxDenied: false })).run({ command: 'pwd' });
+  assert.equal(escaped.outcome, 'error');
+  assert.equal(escaped.data.code, 'escaped-cwd');
+  assert.doesNotMatch(escaped.summary, /gone/);
+});
+
+test('取消仍交给内核，不改写成命令失败', async () => {
+  const tool = createCommandTool({
+    policyFor: () => createCommandPolicy({ sessionRoot: root }),
+    runner: { async run() { return { exitCode: 0, stdout: '', stderr: '', truncated: false, cwd: root, sandboxDenied: false }; } },
+  });
+  const ctx = context();
+  ctx.assertActive = async () => { throw new AgentError('cancelled'); };
+  await assert.rejects(() => tool.execute({ toolCallId: randomUUID(), nativeCallId: 'run_command', callIndex: 0,
+    name: commandToolName, input: { command: 'echo hi' }, executionMode: 'foreground' }, ctx), AgentError);
+});

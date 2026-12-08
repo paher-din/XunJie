@@ -21,6 +21,7 @@ const catalogPath = join(root, 'scripts/product-resources.json');
 const slash = path => path.split(sep).join('/');
 const builtin = new Set(builtinModules.flatMap(name => [name, `node:${name.replace(/^node:/, '')}`]));
 const pdfExternals = new Set(['pdfjs-dist/legacy/build/pdf.mjs', '@napi-rs/canvas']);
+const commandSandboxExternals = new Set(['@anthropic-ai/sandbox-runtime', '@microsoft/mxc-sdk', '@microsoft/mxc-sdk/v1']);
 const forbidden = /(?:^|\/)(?:tests?|__tests__|fixtures|__fixtures__|acceptance|验收宿主)(?:\/|$)|(?:\.test|\.spec|\.fixtures|test-child|test-host|acceptance-host|acceptance-runner|test-support)\.[^/]+$/i;
 
 async function exists(path) {
@@ -180,7 +181,7 @@ export function assertProductionGraph(metafile, sourceRoot = root, platform = `$
   }
   for (const output of Object.values(metafile.outputs)) {
     for (const item of output.imports) {
-      if (item.external && !builtin.has(item.path) && !pdfExternals.has(item.path)) throw new Error(`Unbundled product dependency: ${item.path}`);
+      if (item.external && !builtin.has(item.path) && !pdfExternals.has(item.path) && !commandSandboxExternals.has(item.path)) throw new Error(`Unbundled product dependency: ${item.path}`);
     }
   }
 }
@@ -487,6 +488,40 @@ export async function bundleApplication(app, { sourceRoot = root, platform = `${
   return result;
 }
 
+/** Windows command sandbox stays a real package so its native broker and MXC loader keep their own paths. */
+export async function stageCommandSandbox(app, platform) {
+  if (platform !== 'win32-x64') return [];
+  const staging = await mkdtemp(join(tmpdir(), 'xj-command-sandbox-'));
+  try {
+    await writeFile(join(staging, 'package.json'), `${JSON.stringify({
+      private: true,
+      dependencies: { '@anthropic-ai/sandbox-runtime': '0.0.83', '@microsoft/mxc-sdk': '1.2.0' },
+    })}\n`);
+    // koffi's install script rebuilds for the machine running the package step.
+    // The Windows binary is the optional prebuild; compiling it here fails on macOS.
+    const command = await npmCommand(['install', '--omit=dev', '--ignore-scripts', '--os=win32', '--cpu=x64', '--prefix', staging]);
+    if (!command) throw new Error('打包 Windows 命令沙箱需要 npm。');
+    await run(command[0], command[1], { cwd: staging });
+    const installed = join(staging, 'node_modules');
+    const destination = join(app, 'node_modules');
+    await mkdir(destination, { recursive: true });
+    const packages = [];
+    for (const name of await readdir(installed)) {
+      await cp(join(installed, name), join(destination, name), { recursive: true, dereference: true });
+      if (name.startsWith('@')) {
+        for (const inner of await readdir(join(installed, name))) packages.push(join(destination, name, inner));
+      } else packages.push(join(destination, name));
+    }
+    await stat(join(destination, '@anthropic-ai', 'sandbox-runtime', 'package.json'));
+    await stat(join(destination, '@anthropic-ai', 'sandbox-runtime', 'vendor', 'srt-win', 'x64', 'srt-win.exe'));
+    await stat(join(destination, '@microsoft', 'mxc-sdk', 'package.json'));
+    await stat(join(destination, '@koromix', 'koffi-win32-x64', 'win32_x64', 'koffi.node'));
+    return packages;
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+}
+
 export async function buildApplication(app, platform = `${process.platform}-${process.arch}`, cache) {
   const require = createRequire(join(root, 'packages/product-runtime/package.json'));
   const driver = JSON.parse(await readFile(require.resolve('pg/package.json'), 'utf8'));
@@ -499,10 +534,11 @@ export async function buildApplication(app, platform = `${process.platform}-${pr
   await json(join(app, 'metafile.json'), recordedMetafile);
   await assertNoWorkspacePath(join(app, 'metafile.json'));
   const pdfDirectories = await stagePdfRuntime(app, platform, cache);
+  const commandSandboxDirectories = await stageCommandSandbox(app, platform);
   const productionDirectories = await productionPackageDirectories();
   const projectLicenses = await copyProjectLicenses(app);
   return { driverVersion: driver.version,
-    dependencies: await bundledLicenses(result.metafile, app, [...productionDirectories, ...pdfDirectories], projectLicenses),
+    dependencies: await bundledLicenses(result.metafile, app, [...productionDirectories, ...pdfDirectories, ...commandSandboxDirectories], projectLicenses),
     projectLicenses, pdfRuntime: 'app/pdf-runtime.json' };
 }
 
