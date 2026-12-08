@@ -2,12 +2,11 @@ import { z } from 'zod';
 import { StorageError } from '@xunjie/storage';
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import type { AgentToolResult } from '@xunjie/contracts/agent-runtime';
-import type { AgentTool, Facts, ToolCall, ToolContext } from '@xunjie/agent-runtime';
+import type { Facts, ToolContext } from '@xunjie/agent-runtime';
 import { INBOX_MESSAGE_MAX, type InboxContact } from '@xunjie/contracts/course-inbox';
 import { completed, errored, json } from '../capabilities/tool-support.js';
+import type { InboxBroadcast } from '../student-assistant/tools/inbox-tool.js';
 import type { TeacherHomePort } from './ports.js';
-
-export const teacherSendToolName = 'teacher_send';
 
 /** The plan's threshold: one course, at most ten people, an explicit reminder. Everything else confirms. */
 export const TEACHER_SEND_DIRECT_LIMIT = 10;
@@ -54,24 +53,20 @@ function sensitive(body: string) {
   return SENSITIVE.some(word => body.includes(word));
 }
 
-export function createTeacherSendTool(port: () => TeacherHomePort): AgentTool {
+/** The messaging half of inbox: only the teacher side offers it, and only for a send. */
+export function createTeacherInboxBroadcast(port: () => TeacherHomePort, originText: string): InboxBroadcast {
   return {
-    definition: { name: teacherSendToolName,
-      description: '按课程名单或已有会话给学生发学校私信，逐人回执。同一课程 10 人以内的普通提醒，在人员和正文都确定时直接发送；'
-        + '按条件选人（all、condition）、超过 10 人、跨课程或正文涉及个人成绩与敏感评价时，会展示完整名单和正文，等教师确认后只对这一次的名单发送。'
-        + '发送前会复核名单，只跳过已不再符合条件或失去权限的人，不自动加入新人。dryRun 只解析名单不发。'
-        + '不能删改已发消息；停止后不继续发剩余对象，重试沿用同一请求标识。',
-      inputSchema: teacherSendInputSchema },
-    supportsBackground: false,
-    timeoutPolicy: 'business',
-    async execute(call: ToolCall, ctx: ToolContext): Promise<AgentToolResult> {
-      return execute(call, ctx, port());
-    },
+    fields: teacherSendInputSchema.properties as Record<string, Facts>,
+    description: 'send 也可批量：people，或 all/condition 加 releaseId 发多人；未点名、按条件、超 10 人、跨课程或成绩评价时，由工具展示名单和正文等确认，逐人回执。',
+    matches: input => (input.action === undefined || input.action === 'send')
+      && ['people', 'threadIds', 'all', 'condition', 'dryRun'].some(key => input[key] !== undefined),
+    execute: (input, ctx) => execute(input, ctx, port(), originText),
   };
 }
 
-async function execute(call: ToolCall, ctx: ToolContext, port: TeacherHomePort): Promise<AgentToolResult> {
-  const parsed = inputSchema.safeParse(call.input ?? {});
+async function execute(raw: Record<string, unknown>, ctx: ToolContext, port: TeacherHomePort, originText: string): Promise<AgentToolResult> {
+  const { action: _action, ...rest } = raw;
+  const parsed = inputSchema.safeParse(rest);
   if (!parsed.success) return errored('参数不完整，请按工具说明补齐。');
   const input = parsed.data;
   const body = input.body.trim();
@@ -94,8 +89,10 @@ async function execute(call: ToolCall, ctx: ToolContext, port: TeacherHomePort):
   if (!unique.length) return errored('没有匹配的收件人，消息没有发出。');
 
   const courses = new Set(unique.map(item => item.courseId));
+  // 用户没有点名的人，即便由模型查名单后展开，也必须确认；条件、全班、跨课程、敏感正文同理。
+  const namedByTeacher = unique.every(item => fold(originText).includes(fold(item.personName)));
   const needsConfirmation = unique.length > TEACHER_SEND_DIRECT_LIMIT || courses.size > 1
-    || input.all === true || input.condition !== undefined || sensitive(body);
+    || input.all === true || input.condition !== undefined || sensitive(body) || !namedByTeacher;
   if (input.dryRun) return ok(unique, 'dry-run', `名单 ${unique.length} 人，未发送。`);
   if (ctx.signal.aborted) return errored('本轮已停止，消息没有发出。');
 

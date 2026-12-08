@@ -115,10 +115,9 @@ function submissionLine(item: TeacherHomeSubmission, names: ReadonlyMap<string, 
 export function createTeacherCoursesTool(port: () => TeacherHomePort): AgentTool {
   return {
     definition: { name: teacherCoursesToolName,
-      description: '教师有权管理的课程事实：courses 列课程与任务数量；tasks 按课程或关键词列已发布任务、截止时间与发布版本；'
-        + 'roster 列应交名单；submissions 列提交回执与反馈状态；submission 看一份提交的附件与反馈；'
-        + 'attachment 按 submissionId、objectId、offset 分段读附件正文；missing 按发布版本算未交名单。'
-        + '同名课程、任务或学生先定位再答，答案附 course、task、release、submission 标识。只读，不改发布、提交或反馈。',
+      description: '管理课程事实，只读：courses 课程与任务数；tasks 任务、截止与发布版本；roster 应交名单；'
+        + 'submissions 提交与反馈；submission 单份提交；attachment 按 offset 读附件；missing 按 releaseId 算未交。'
+        + '同名先定位；用返回的 course、task、release、submission 标识继续；标识只用于调用，不写进回答。不推断正文。',
       inputSchema: teacherCoursesInputSchema },
     supportsBackground: false,
     async execute(call: ToolCall, ctx: ToolContext): Promise<AgentToolResult> {

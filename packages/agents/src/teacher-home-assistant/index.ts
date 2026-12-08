@@ -9,7 +9,7 @@ import { ruleVersions, TEACHER_HOME_RULES_VERSION, teacherHomeSystem } from '../
 import { createTeacherCoursesTool } from './courses-tool.js';
 import { authorizeTeacherHomeHistory } from './history.js';
 import type { TeacherHomePort } from './ports.js';
-import { createTeacherSendTool } from './send-tool.js';
+import { createTeacherInboxBroadcast } from './send-tool.js';
 
 export interface TeacherHomeAssistantOptions {
   /** The host owns every read and write; the scene only decides when to ask for them. */
@@ -51,8 +51,9 @@ export function createTeacherHomeAssistant(options: TeacherHomeAssistantOptions)
       };
     },
     async tools(input: ScenarioInput): Promise<readonly AgentTool[]> {
-      return [createTeacherCoursesTool(() => port), createInboxTool(async () => inboxPort(port, input.identity), 'teacher'),
-        createTeacherSendTool(() => port)];
+      const inbox = createInboxTool(async () => inboxPort(port, input.identity), 'teacher',
+        createTeacherInboxBroadcast(() => port, input.originInput?.text ?? ''));
+      return [createTeacherCoursesTool(() => port), inbox];
     },
     async authorizeHistory(input, history) { return authorizeTeacherHomeHistory(input, history, port); },
     ...(compaction ? { compaction } : {}),

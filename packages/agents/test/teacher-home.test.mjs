@@ -3,9 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { StorageError } from '@xunjie/storage';
 import { createTeacherHomeAssistant } from '../dist/teacher-home-assistant/index.js';
-import { createTeacherCoursesTool } from '../dist/teacher-home-assistant/courses-tool.js';
-import { createTeacherSendTool } from '../dist/teacher-home-assistant/send-tool.js';
 import { createInboxTool } from '../dist/student-assistant/tools/inbox-tool.js';
+import { createTeacherCoursesTool } from '../dist/teacher-home-assistant/courses-tool.js';
 
 const identity = { kind: 'school', environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID(), name: '教师' };
 const courseA = randomUUID(), courseB = randomUUID();
@@ -69,6 +68,13 @@ function context(overrides = {}) {
 
 const call = input => ({ input });
 
+async function teacherInbox(port, originText = '') {
+  const scene = createTeacherHomeAssistant({ port });
+  const tools = await scene.tools({ identity, sessionId: randomUUID(), turnId: randomUUID(), stepId: randomUUID(), inputIds: [],
+    sessionState: {}, originInput: { inputId: randomUUID(), text: originText, context: {} } });
+  return tools.find(tool => tool.definition.name === 'inbox');
+}
+
 test('教师主页场景固定职责，规则版本带新场景', async () => {
   const { port } = portOf();
   const scene = createTeacherHomeAssistant({ port });
@@ -77,10 +83,10 @@ test('教师主页场景固定职责，规则版本带新场景', async () => {
   assert.equal(first.system, second.system);
   assert.match(first.system, /教师主页助手/);
   assert.deepEqual(first.ruleVersions.find(rule => rule.kind === 'scene'),
-    { kind: 'scene', id: 'teacher-home-assistant', version: 1 });
+    { kind: 'scene', id: 'teacher-home-assistant', version: 2 });
   assert.equal(first.facts.currentChinaTime.timeZone, 'Asia/Shanghai');
   const tools = await scene.tools({ identity, sessionId: randomUUID(), turnId: randomUUID(), stepId: randomUUID(), inputIds: [], sessionState: {} });
-  assert.deepEqual(tools.map(tool => tool.definition.name).sort(), ['inbox', 'teacher_courses', 'teacher_send']);
+  assert.deepEqual(tools.map(tool => tool.definition.name).sort(), ['inbox', 'teacher_courses']);
 });
 
 test('同名课程先定位，未交按发布版本的应交名单与回执计算', async () => {
@@ -122,8 +128,8 @@ test('提交详情与附件分段读取带上固定出处和续读偏移', async
 
 test('同一课程 10 人以内的普通提醒直接发送，逐人回执', async () => {
   const { port, sent } = portOf();
-  const tool = createTeacherSendTool(() => port);
-  const result = await tool.execute(call({ course: '数据结构', people: ['学生1', '学生2'],
+  const tool = await teacherInbox(port, '给学生1、学生2 发提醒：明天上课带电脑。');
+  const result = await tool.execute(call({ action: 'send', course: '数据结构', people: ['学生1', '学生2'],
     body: '明天上课带电脑。' }), context());
   assert.equal(result.outcome, 'success');
   assert.equal(result.data.status, 'sent');
@@ -133,7 +139,7 @@ test('同一课程 10 人以内的普通提醒直接发送，逐人回执', asyn
 
 test('超过 10 人先展示完整名单和正文，确认只对这一次的名单发送', async () => {
   const { port, sent } = portOf();
-  const tool = createTeacherSendTool(() => port);
+  const tool = await teacherInbox(port);
   let asked;
   const result = await tool.execute(call({ course: '操作系统', all: true, body: '请记得提交作业。' }),
     context({ ask: async input => { asked = input; return { kind: 'answered', questionId: randomUUID(), version: 1,
@@ -150,7 +156,7 @@ test('超过 10 人先展示完整名单和正文，确认只对这一次的名�
 
 test('取消或文字回答不发信', async () => {
   const { port, sent } = portOf();
-  const tool = createTeacherSendTool(() => port);
+  const tool = await teacherInbox(port);
   const cancelled = await tool.execute(call({ course: '操作系统', all: true, body: '请记得提交作业。' }),
     context({ ask: async () => ({ kind: 'answered', questionId: randomUUID(), version: 1,
       answer: { kind: 'choice', optionId: 'cancel' } }) }));
@@ -162,9 +168,38 @@ test('取消或文字回答不发信', async () => {
   assert.equal(sent.length, 0);
 });
 
+test('条件展开的名单没有点名时仍先确认，点名才直发', async () => {
+  const { port, sent } = portOf();
+  let asked = false;
+  const expanded = await (await teacherInbox(port, '给未交作业的同学发提醒：请在周五前提交。')).execute(
+    call({ action: 'send', course: '数据结构', people: ['学生1', '学生2'], body: '请在周五前提交。' }),
+    context({ ask: async () => { asked = true; return { kind: 'answered', questionId: randomUUID(), version: 1,
+      answer: { kind: 'choice', optionId: 'cancel' } }; } }));
+  assert.equal(asked, true, '用户没点名的人不能凭模型查到的名单直发');
+  assert.equal(expanded.data.status, 'cancelled');
+  assert.equal(sent.length, 0);
+
+  const direct = await (await teacherInbox(port, '给学生1、学生2 发提醒：请在周五前提交。')).execute(
+    call({ action: 'send', course: '数据结构', people: ['学生1', '学生2'], body: '请在周五前提交。' }), context());
+  assert.equal(direct.data.status, 'sent');
+  assert.equal(sent.length, 2);
+});
+
+test('文字“确认”不能替代工具确认，名单仍要展示一次', async () => {
+  const { port, sent } = portOf();
+  let asked = false;
+  const result = await (await teacherInbox(port, '确认')).execute(
+    call({ action: 'send', course: '数据结构', people: ['学生1', '学生2'], body: '请在周五前提交。' }),
+    context({ ask: async () => { asked = true; return { kind: 'answered', questionId: randomUUID(), version: 1,
+      answer: { kind: 'choice', optionId: 'cancel' } }; } }));
+  assert.equal(asked, true, '确认只对工具展示过的名单有效');
+  assert.equal(result.data.status, 'cancelled');
+  assert.equal(sent.length, 0);
+});
+
 test('个人成绩与敏感评价即使人少也要确认', async () => {
   const { port } = portOf();
-  const tool = createTeacherSendTool(() => port);
+  const tool = await teacherInbox(port);
   let asked = false;
   const result = await tool.execute(call({ course: '数据结构', people: ['学生1'], body: '你的成绩不及格，需要重修。' }),
     context({ ask: async () => { asked = true; return { kind: 'answered', questionId: randomUUID(), version: 1,
@@ -182,7 +217,7 @@ test('确认后复核名单：失去资格的人跳过，不自动加入新人',
     const all = await originalContacts(who);
     return calls === 1 ? all : all.filter(item => item.courseId !== courseB || item.personName !== '学生11');
   };
-  const tool = createTeacherSendTool(() => port);
+  const tool = await teacherInbox(port);
   const result = await tool.execute(call({ course: '操作系统', all: true, body: '请记得提交作业。' }),
     context({ ask: async () => ({ kind: 'answered', questionId: randomUUID(), version: 1,
       answer: { kind: 'choice', optionId: 'confirm' } }) }));
@@ -203,7 +238,7 @@ test('部分失败、停止与重试沿用原请求标识', async () => {
       personName: '学生', lastAt: '2026-12-05T02:00:00.000Z', preview: input.body, unread: 0 },
     message: { messageId: randomUUID(), authorRole: 'teacher', body: input.body, createdAt: '2026-12-05T02:00:00.000Z' } };
   };
-  const tool = createTeacherSendTool(() => port);
+  const tool = await teacherInbox(port, '给学生1、学生2 发提醒：请输入学号。');
   const session = context();
   const result = await tool.execute(call({ course: '数据结构', people: ['学生1', '学生2'], body: '请输入学号。' }), session);
   assert.deepEqual(result.data.receipts.map(item => item.status), ['uncertain', 'skipped']);
@@ -221,7 +256,7 @@ test('部分失败、停止与重试沿用原请求标识', async () => {
     stoppedController.abort();
     throw Object.assign(new Error('stopped'), { code: 'cancelled' });
   };
-  const stopped = await createTeacherSendTool(() => stoppedPort).execute(
+  const stopped = await (await teacherInbox(stoppedPort, '给学生1、学生2、学生3 发提醒：停一下。')).execute(
     call({ course: '数据结构', people: ['学生1', '学生2', '学生3'], body: '停一下。' }), context({ signal: stoppedController.signal }));
   assert.deepEqual(stopped.data.receipts.map(item => item.status), ['uncertain', 'skipped', 'skipped']);
   assert.equal(stoppedSent.length, 1);

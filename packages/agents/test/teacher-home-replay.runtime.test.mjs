@@ -112,8 +112,8 @@ test('教师主页回放：未交名单进确认问题，确认后逐人发信�
   const h = await harness([
     { text: '', toolIntents: [{ callId: 'c1', name: 'teacher_courses',
       arguments: { action: 'missing', course: '操作系统', releaseId } }] },
-    { text: '', toolIntents: [{ callId: 'c2', name: 'teacher_send',
-      arguments: { course: '操作系统', condition: 'missing', releaseId, body: '请尽快提交作业。' } }] },
+    { text: '', toolIntents: [{ callId: 'c2', name: 'inbox',
+      arguments: { action: 'send', course: '操作系统', condition: 'missing', releaseId, body: '请尽快提交作业。' } }] },
     { text: '名单已确认，消息按三人逐一发出。', toolIntents: [] },
   ], sent, requests);
   try {
@@ -132,7 +132,7 @@ test('教师主页回放：未交名单进确认问题，确认后逐人发信�
     assert.equal(sent.length, 3);
     assert.deepEqual(new Set(sent.map(item => item.personId)), new Set(roster.map(item => item.principalId)));
     const snapshot = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
-    const tool = snapshot.toolCalls.find(item => item.name === 'teacher_send');
+    const tool = snapshot.toolCalls.find(item => item.name === 'inbox' && item.result?.data?.status);
     assert.equal(tool.result.outcome, 'success');
     assert.match(tool.result.summary, /已发 3，跳过 0，失败 0，结果待核实 0/);
     // 证据确实进入了模型可见的分段记录：未交名单在确认前回灌，逐人回执在发送后回灌，
@@ -152,8 +152,8 @@ test('教师主页回放：未交名单进确认问题，确认后逐人发信�
 test('教师主页回放：取消确认时不发信，也不留下发送回执', async () => {
   const sent = [];
   const h = await harness([
-    { text: '', toolIntents: [{ callId: 'c1', name: 'teacher_send',
-      arguments: { course: '操作系统', all: true, body: '明天带电脑。' } }] },
+    { text: '', toolIntents: [{ callId: 'c1', name: 'inbox',
+      arguments: { action: 'send', course: '操作系统', all: true, body: '明天带电脑。' } }] },
     { text: '已取消，没有发出。', toolIntents: [] },
   ], sent);
   try {
@@ -165,7 +165,7 @@ test('教师主页回放：取消确认时不发信，也不留下发送回执',
       questionId: question.questionId, expectedVersion: question.version, answer: { kind: 'choice', optionId: 'cancel' } });
     await h.runtime.drain();
     assert.equal(sent.length, 0);
-    const tool = (await h.runtime.sessionSnapshot(h.identity, h.session.sessionId)).toolCalls.find(item => item.name === 'teacher_send');
+    const tool = (await h.runtime.sessionSnapshot(h.identity, h.session.sessionId)).toolCalls.find(item => item.name === 'inbox' && item.result?.data?.status);
     assert.match(tool.result.summary, /没有确认/);
   } finally { await h.close(); }
 });

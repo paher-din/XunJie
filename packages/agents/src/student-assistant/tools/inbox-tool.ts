@@ -20,6 +20,14 @@ export interface InboxPort {
 }
 /** The student and teacher surfaces read one owner; the side only decides who "I" am. */
 export type InboxSide = CourseInbox['role'];
+
+/** Teacher-only batch sending, offered as extra fields on the same messaging tool. */
+export interface InboxBroadcast {
+  fields: Record<string, Facts>;
+  description: string;
+  matches(input: Record<string, unknown>): boolean;
+  execute(input: Record<string, unknown>, ctx: ToolContext): Promise<AgentToolResult>;
+}
 export type StudentInboxPort = InboxPort;
 
 export const inboxCopy = {
@@ -186,7 +194,14 @@ async function live(ctx: ToolContext): Promise<AgentToolResult | null> {
   catch (error) { return stoppedResult(error) ?? (ctx.signal.aborted ? stopped : errored(inboxCopy.offline)); }
 }
 
-export function createInboxTool(resolve: () => Promise<InboxPort | null>, side: InboxSide = 'student'): AgentTool {
+export function createInboxTool(resolve: () => Promise<InboxPort | null>, side: InboxSide = 'student',
+  broadcast?: InboxBroadcast): AgentTool {
+  const definition = broadcast ? {
+    name: inboxToolName, description: description(side) + broadcast.description,
+    inputSchema: { type: 'object' as const, additionalProperties: false,
+      properties: { ...inboxInputSchema.properties as Record<string, Facts>, ...broadcast.fields },
+      required: ['action'] },
+  } : { name: inboxToolName, description: description(side), inputSchema: inboxInputSchema };
   const reads = new Map<string, { result: Success; replays: number }>();
   const sends = new Map<string, Success>();
   const trim = (map: Map<string, unknown>) => {
@@ -204,12 +219,14 @@ export function createInboxTool(resolve: () => Promise<InboxPort | null>, side: 
   }
 
   return {
-    definition: { name: inboxToolName, description: description(side), inputSchema: inboxInputSchema },
+    definition,
     supportsBackground: false,
+    timeoutPolicy: 'business',
     async execute(call: ToolCall, ctx: ToolContext): Promise<AgentToolResult> {
       if (call.executionMode === 'background') return errored('该工具不支持 background 模式');
       const raw = call.input && typeof call.input === 'object' && !Array.isArray(call.input)
         ? call.input as Record<string, unknown> : {};
+      if (broadcast?.matches(raw)) return broadcast.execute(raw, ctx);
       if (typeof raw.body === 'string' && raw.body.trim().length > INBOX_MESSAGE_MAX) return errored(inboxCopy.longBody);
       if (!['list', 'thread', 'notice', 'read', 'send'].includes(String(raw.action)))
         return errored('需要 action：list、thread、notice、read 或 send。');
