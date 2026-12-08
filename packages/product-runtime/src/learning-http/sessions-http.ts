@@ -17,6 +17,7 @@ import { sessionSkillSelectSchema, teachingSkillReferenceSchema, type SessionSki
 
 export interface SessionHttpPort {
   workspaceHistoryExit?(session: AgentSession): Promise<void>;
+  recordProfileConversation?(session: AgentSession, conversation: AgentConversation): Promise<void>;
   sessions: {
     list(identity: SpaceIdentity): Promise<AgentSession[]>;
     create(identity: SpaceIdentity, input: CreateAgentSession): Promise<AgentSession>;
@@ -208,13 +209,19 @@ export async function routeAgentSessions(host: SessionHttpPort, identity: SpaceI
     }
   }
   if (!call) throw new StorageError('missing');
+  const read = async (operation: BrowserAgentSessionCall) => {
+    const result = await callBrowserAgentSession(host, identity, sessionId, operation);
+    if (!teacher && operation.operation === 'conversation' && host.recordProfileConversation) {
+      await host.recordProfileConversation(await host.sessions.read(identity, sessionId), result as AgentConversation).catch(() => {});
+    }
+    return result;
+  };
   if (call.operation === 'conversation' && personalHistory && (await host.sessions.read(identity, sessionId)).scenario === 'student-assistant') {
-    const read = (operation: BrowserAgentSessionCall) => callBrowserAgentSession(host, identity, sessionId, operation);
     return personalHistory(identity, sessionId, new URLSearchParams(search),
       async after => await read(make(identity, sessionId, 'conversation', { after })) as AgentConversation,
       async after => (await read(make(identity, sessionId, 'events', { after })) as AgentEvent[]).length > 0);
   }
-  const result = await callBrowserAgentSession(host, identity, sessionId, call);
+  const result = await read(call);
   if (parts[2] === 'snapshots') return browserSessionSnapshot(result);
   if (parts[2] === 'events') return browserEvents(result);
   if (call.operation === 'turn' || call.operation === 'stop' || call.operation === 'continueSession')

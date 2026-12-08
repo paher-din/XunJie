@@ -66,7 +66,12 @@ import { createSessionMaterials } from '@xunjie/learning-space/learning-data/ses
 import { createPersonalProjects } from '@xunjie/learning-space/learning-data/personal-projects';
 import { createProjectMaterials } from '@xunjie/learning-space/learning-data/project-materials';
 import { createLearningQuery, learningObjectVersion, type LearningQuerySource, type LearningQuerySourceResult, type OwnerConversationRead, type OwnerConversation } from '@xunjie/learning-space/learning-data/learning-query';
-import { createWorkspaceHistoryIndex } from '@xunjie/learning-space/learning-data';
+import { createWorkspaceHistoryIndex, profileSettingsInput } from '@xunjie/learning-space/learning-data';
+import { createStudentProfileAnalyzer, ProfileInputOverLimit, profileModel } from './student-profile-analyzer.js';
+import { recordProfileConversation } from './student-profile-conversation.js';
+import { createLearningMarkdownFiles } from './student-profile-markdown.js';
+import { profileMaterials, studentProfileMaterials } from './student-profile-context.js';
+import type { AgentConversation } from '@xunjie/contracts/agent-service';
 import { createWorkspaceHistory, type HistoryWorkspace } from './workspace-history.js';
 import { workspaceHistoryModel } from './workspace-history-model.js';
 import { readFixedExperiment } from '@xunjie/learning-space/learning-data/execution-visibility';
@@ -94,7 +99,7 @@ import { createAgentDependencyChannel, createAgentDependencyClient, type AgentSe
 import { workFileSchema } from '@xunjie/contracts/learning-data';
 import type { AgentSession } from '@xunjie/contracts/agent-sessions';
 import { agentDependenciesCapability, isAgentDependencyRead, type AgentDependencyCall } from '@xunjie/contracts/agent-dependencies';
-import { createWorkspaceTools, resolveWorkspace, workspaceToolNames, type WorkspaceToolOptions } from '@xunjie/agents/workspace-assistant/index';
+import { createWorkspaceTools, profileToolNames, resolveWorkspace, workspaceToolNames, type WorkspaceToolOptions } from '@xunjie/agents/workspace-assistant/index';
 import { createLearningTools, inboxToolName, learningToolNames, type LearningToolsHost } from '@xunjie/agents/student-assistant/tools/learning-tools';
 import { createSchoolInbox, createStudentInbox } from './student-inbox.js';
 import { createUserQuestions } from '@xunjie/agents/capabilities/user-questions/index';
@@ -451,7 +456,14 @@ export async function createProductLearningApplication(context: {
     const receivers = [...(actions.receivers ?? [])];
     const assertArtifactAdoption = workspaceAuthority.assertArtifactAdoption;
     learning = data && enabled.has('learning-data') ? createLearningData(data.storage, spaces, courses,
-      { ...actions, receivers }, executionModule ? undefined : native, executionModule ? undefined : nativeChannel, assertArtifactAdoption, pdfIndexHooks) : undefined;
+      { ...actions, receivers }, executionModule ? undefined : native, executionModule ? undefined : nativeChannel, assertArtifactAdoption,
+      pdfIndexHooks, environment.profile === 'local') : undefined;
+    const profiles = environment.profile === 'local' && !isolatedAtStartup ? learning?.studentProfiles : undefined;
+    const profileAnalyzer = profiles && models ? createStudentProfileAnalyzer(profiles, {
+      personal: spaces.readPersonal, model: (identity, setting) => profileModel(models, identity, setting),
+    }) : undefined;
+    const profileMarkdown = profiles ? createLearningMarkdownFiles(root, profiles) : undefined;
+    let nextProfileRecovery = 0, profileRecovery: Promise<void> | undefined;
     const dataDescriptor = data ? environment.services.find(item => item.serviceId === data.storage.owner.serviceId)! : undefined;
     const sourceAuthority = dataDescriptor ? createConnectionAuthority({ root, service: { ...dataDescriptor,
       capabilities: [agentDependenciesCapability] }, handlers: {} }) : undefined;
@@ -680,6 +692,16 @@ export async function createProductLearningApplication(context: {
       if (conversation.sessionId !== session.sessionId) throw new StorageError('identity-conflict');
       const owner = { environmentId: session.owner.target.environmentId, serviceId: session.owner.target.serviceId, version: 1 as const };
       return { conversation, activity, provenance, owner, version: learningObjectVersion({ conversation, provenance }) };
+    }
+    async function captureProfileConversation(session: AgentSession, conversation: AgentConversation, activityId = session.workspace?.activityId) {
+      if (!profiles || session.scenario === 'teacher-assistant' || session.owner.target.environmentId !== environment.environmentId) return;
+      const activity = activityId ? await workspaceOpen(session.identity, activityId) : undefined;
+      if (activity && (!data || activity.target.environmentId !== data.storage.owner.environmentId
+        || activity.target.serviceId !== data.storage.owner.serviceId)) return;
+      const personal = await spaces.readPersonal();
+      await recordProfileConversation(profiles, session, conversation, activity,
+        personal && await profiles.settings(personal, 'preferences') ? personal : null);
+      profileAnalyzer?.wake();
     }
     async function conversationEntry(identity: SpaceIdentity, session: AgentSession): Promise<OwnerConversation> {
       const { conversation, provenance, owner, version } = await conversationSnapshot(identity, session);
@@ -1367,7 +1389,10 @@ export async function createProductLearningApplication(context: {
           const sceneNames = session.scenario === 'student-assistant' ? learningToolNames : workspaceToolNames;
           const scheduledName = session.scenario === 'student-assistant' && taskService ? 'schedule' : null;
           const inboxName = session.scenario === 'student-assistant' && schoolClient ? inboxToolName : null;
-          const toolNames = [...new Set([...sceneNames, ...documents.map(tool => tool.definition.name), 'student_ask',
+          const tutoringProfiles = session.scenario === 'workspace-assistant' && session.identity.kind === 'school' ? profiles : undefined;
+          const homeProfiles = session.scenario === 'student-assistant' && session.identity.kind === 'personal' && client ? profiles : undefined;
+          const toolNames = [...new Set([...sceneNames, ...(tutoringProfiles || homeProfiles ? Object.values(profileToolNames) : []),
+            ...documents.map(tool => tool.definition.name), 'student_ask',
             ...(scheduledName ? [scheduledName] : []), ...(inboxName ? [inboxName] : [])])];
           const skills = sessionSkills ? createSkillTools({ owner: { ...data!.storage.owner, version: 1 }, skills: sessionSkills,
             toolNames: async () => toolNames }) : undefined;
@@ -1381,10 +1406,28 @@ export async function createProductLearningApplication(context: {
           };
           if (session.scenario === 'student-assistant') {
             return { student: await studentToolsHost(), documentsForInput, materialSearchOwner: sessionMaterials, ...(skills ? { skills } : {}),
-              contextExtension, experimentMaterials };
+              contextExtension, experimentMaterials, ...(homeProfiles ? { async homeStudentProfiles(input, keys) {
+                if (input.sessionId !== session.sessionId || !sameAgentSubject(session.identity, input.identity)
+                  || !sameAgentSubject(input.identity, await spaces.readPersonal()) || await readOnly()) return [];
+                const [school] = await connectedSchool().list({ rememberCleanup: false });
+                if (school?.identity.kind !== 'school') return [];
+                const permitted = new Set(['platform']);
+                if (!keys || keys.some(key => key !== 'platform')) {
+                  const source = await connectedSchool().querySource(school.identity);
+                  for (const activity of await source.learning.list(school.identity)) {
+                    if (sameAgentSubject(activity.identity, school.identity) && activity.course && activity.purpose !== 'preview'
+                      && activity.course.helpPolicy?.questions !== 'disabled') permitted.add(activity.course.courseId);
+                  }
+                }
+                const selected = (keys ?? [...permitted]).filter(key => permitted.has(key));
+                return profileMaterials(homeProfiles, school.identity, { sessionId: session.sessionId }, selected);
+              } } : {}) };
           }
           const workspace = await workspaceOptions(session);
           return { workspace, documents, ...(skills ? { skills } : {}),
+            ...(tutoringProfiles ? {
+              studentProfileMaterials: activity => studentProfileMaterials(tutoringProfiles, activity),
+            } : {}),
             ...(session.identity.kind === 'personal' && session.identity.environmentId === environment.environmentId && (externalInference || localInstall) ? {
               selectTurnModel: (input, selection, signal) => selectWorkspaceTurnModel(input, selection, signal,
                 () => externalInference ?? localInstall!.inference(session.identity), () => resolveWorkspace(workspace, input)),
@@ -1420,6 +1463,7 @@ export async function createProductLearningApplication(context: {
     const baseSessions = (sessionAgent?.sessions ?? directoryApplication)!;
     const sessionHttp = directory && directoryApplication ? {
       authorizeTeacherCourse,
+      ...(profiles ? { recordProfileConversation: captureProfileConversation } : {}),
       ...(workspaceHistory ? { workspaceHistoryExit: (session: AgentSession) => workspaceHistory.leave(historyScope(session)) } : {}),
       sessions: baseSessions ? {
         ...baseSessions,
@@ -1617,8 +1661,16 @@ export async function createProductLearningApplication(context: {
     const localTarget = { ...targetOwner.storage.owner, version: 1 as const };
     schoolClient = environment.profile === 'school' ? undefined : createSchoolClient(root, environment, {
       target: localTarget, ...(model ? { modelTarget: { ...model.storage.owner, version: 1 as const } } : {}), ...(data ? { create: (authority, courseAuthority) => createLearningData(data.storage, authority, courseAuthority,
-        actions, undefined, undefined, assertArtifactAdoption, pdfIndexHooks)
+        actions, undefined, undefined, assertArtifactAdoption, pdfIndexHooks, environment.profile === 'local')
       } : {}),
+      ...(profiles && directory ? { async beforeProfileCutoff(identity, activityId) {
+        for (const session of await directory.list(identity)) {
+          if (session.deleted || session.state !== 'ready' || session.workspace?.activityId !== activityId
+            || session.owner.target.environmentId !== environment.environmentId) continue;
+          const port = await sessionRuntimeFor(session);
+          await captureProfileConversation(session, await port.conversation(identity, session.sessionId));
+        }
+      }, profileBatchQueued: () => profileAnalyzer?.wake() } : {}),
       ...(environment.profile === 'local' && learning ? { studyCopies: learning.studyCopies } : {}),
       ...(deviceIndex ? { forgetPdfIndex: deviceIndex.forget } : {}),
       models, personal: spaces.personal,
@@ -1762,7 +1814,8 @@ export async function createProductLearningApplication(context: {
       lifecycle: {
       async pause() {
         stopScheduler?.(); stopScheduler = undefined;
-        await Promise.all([workspaceHistory?.pause(), materialIndex?.pause(), schoolClient?.pauseDownloads()]);
+        await Promise.all([workspaceHistory?.pause(), materialIndex?.pause(), schoolClient?.pauseDownloads(),
+          profileAnalyzer?.pause(), profileMarkdown?.drain(), profileRecovery]);
         if (standaloneAgent) await standaloneAgent.lifecycle.pause(); else sessionAgent?.closeDispatch();
         await lifecycle?.pause();
       },
@@ -1770,13 +1823,15 @@ export async function createProductLearningApplication(context: {
         await lifecycle?.resume();
         schoolClient?.resumeDownloads();
         workspaceHistory?.resume();
+        profileAnalyzer?.resume();
         materialIndex?.resume();
         if (standaloneAgent) await standaloneAgent.lifecycle.resume(); else await sessionAgent?.resume();
         if (!isolatedAtStartup) startScheduler();
       },
       async close() {
         stopScheduler?.();
-        await Promise.all([workspaceHistory?.pause(), materialIndex?.close(), schoolClient?.pauseDownloads()]);
+        await Promise.all([workspaceHistory?.pause(), materialIndex?.close(), schoolClient?.pauseDownloads(),
+          profileAnalyzer?.pause(), profileMarkdown?.drain(), profileRecovery]);
         await deviceIndex?.close();
         await deviceOcr?.close();
         await localInstall?.close();
@@ -1801,7 +1856,23 @@ export async function createProductLearningApplication(context: {
           : models.deviceTasks.read(input.identity, input.binding, input.taskId);
       } } : {}),
       async poll(isOpen: () => boolean) {
-        if (isOpen()) workspaceHistory?.poll();
+        if (isOpen()) {
+          workspaceHistory?.poll();
+          profileMarkdown?.poll();
+          if (profiles && schoolClient && !profileRecovery && Date.now() >= nextProfileRecovery) {
+            nextProfileRecovery = Date.now() + 60_000;
+            const client = schoolClient;
+            profileRecovery = (async () => {
+              const unresolved = await profiles.outstandingReceipts();
+              // A receipt probe only confirms an original submission. It never resends the request.
+              for (const item of unresolved) {
+                if (!isOpen()) break;
+                await client.recoverProfileReceipt(item.identity, item.activityId, item.requestId).catch(() => {});
+              }
+            })().catch(() => {}).finally(() => { profileRecovery = undefined; });
+          }
+          profileAnalyzer?.poll();
+        }
         if (isOpen()) await schoolClient?.pollStudyDownloads();
         if (independentExecution && isOpen()) await independentExecution.poll(isOpen);
         // The host poll drives the only task observer; there is no unattended bridge timer.
@@ -1829,6 +1900,26 @@ export async function createProductLearningApplication(context: {
       },
       courseInbox,
       handle: withLearningRequestScope(createLearningEntry({ environment, spaces, ...(learning ? { learning, readCoursePdfCitation } : {}), courses,
+        ...(profiles ? { readStudentProfiles: profiles.view, studentProfileHistory: profiles.profileHistory,
+          restoreStudentProfile: profiles.restore } : {}),
+        ...(profiles && models ? { async studentProfileSettings(identity: SpaceIdentity, input?: unknown) {
+          if (input === undefined) return profiles.settings(identity);
+          const data = z.object({ requestId: z.uuid(), model: profileSettingsInput,
+            submissionId: z.uuid().optional(), includePreferences: z.boolean().optional() }).strict().parse(input);
+          if (data.submissionId) {
+            if (!data.model || !profileAnalyzer || data.includePreferences !== undefined) throw new StorageError('invalid');
+            try { await profileAnalyzer.runSubmission(identity, data.submissionId, data.model, data.requestId); }
+            catch (error) {
+              if (!(error instanceof ProfileInputOverLimit)) throw error;
+              return { submissionId: data.submissionId, state: 'input-over-limit' };
+            }
+            return { submissionId: data.submissionId, state: await profiles.submissionState(data.submissionId) };
+          }
+          if (data.model) await profileModel(models, identity, data.model);
+          const saved = await profiles.configure(identity, data.model, data.requestId, data.includePreferences);
+          profileAnalyzer?.reconfigure();
+          return saved;
+        } } : {}),
         ...(environment.profile === 'local' && directory ? { locateWorkspaceMessage } : {}),
         ...(materialIndex ? { workspaceMaterialsChanged: materialIndex.wake, async prepareWorkspaceIndex(who: SpaceIdentity, activityId: string) {
           const owner = who.environmentId === environment.environmentId ? learning! : await connectedSchool().workspaceIndexOwner(who);

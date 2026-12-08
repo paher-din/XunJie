@@ -9,6 +9,7 @@ import { activitySchema } from '@xunjie/contracts/learning-data';
 import { ALU_REFLECTION_MEDIA_TYPE } from '@xunjie/contracts/alu-learning';
 import { validateComponentFiles } from './component-state.js';
 import { validateAluReflectionFiles, validateAluReflectionRegistration, validateRetainedAluReflections } from './alu-reflections.js';
+import { appendLearningEvents, appendWorkVersions } from './learning-events.js';
 
 export const workMigration: Migration = { version: 2, name: 'reliable-activity-works', sql: `
   CREATE TABLE work_heads(activity_id uuid PRIMARY KEY REFERENCES activities(id),revision integer NOT NULL,files jsonb NOT NULL);
@@ -68,7 +69,7 @@ export async function validateWorks(storage: OwnedStorage) {
   catch { throw new StorageError('corrupt'); }
 }
 /** Whole-workspace optimistic revision; all files and their immutable resource references commit together. */
-export function createWorks(storage: OwnedStorage, authorize: (identity: SpaceIdentity, activityId: string) => Promise<unknown>) {
+export function createWorks(storage: OwnedStorage, authorize: (identity: SpaceIdentity, activityId: string) => Promise<unknown>, captureLearningEvents = false) {
   async function read(identity: SpaceIdentity, activityId: string) {
     z.uuid().parse(activityId); await authorize(identity, activityId);
     const { rows: [row] } = await storage.read('SELECT revision,files FROM work_heads WHERE activity_id=$1', [activityId]);
@@ -133,12 +134,26 @@ export function createWorks(storage: OwnedStorage, authorize: (identity: SpaceId
       // Leaving the head is scoped to the manifest this commit replaces: only an object carried by
       // the previous manifest is removed from it. A fixed basis registered for a pending action has
       // never entered a head, so an older list that omits it must not tombstone it.
-      const previousObjectIds = (head!.files as ManifestFile[]).map(f => f.objectId);
+      const previousFiles = head!.files as ManifestFile[];
+      const previousObjectIds = previousFiles.map(f => f.objectId);
       await tx.query('UPDATE work_objects SET deleted=true WHERE activity_id=$1 AND NOT(object_id=ANY($2::uuid[])) AND object_id=ANY($3::uuid[])',
         [activityId, files.map(f => f.objectId), previousObjectIds]);
       await tx.query('UPDATE work_heads SET revision=$2,files=$3 WHERE activity_id=$1', [activityId, revision, JSON.stringify(files)]);
       await tx.query('INSERT INTO work_versions VALUES ($1,$2,$3)', [activityId, revision, JSON.stringify(files)]);
       await tx.query('INSERT INTO work_receipts VALUES ($1,$2)', [input.requestId, activityId]);
+      if (captureLearningEvents) {
+        const currentActivity = activitySchema.parse(activity), at = new Date().toISOString();
+        const changes = input.files.flatMap(file => {
+          const previous = previousFiles.find(item => item.objectId === file.objectId);
+          if (previous?.name === file.name) return [];
+          return [{ action: previous ? 'rename' : 'create', from: previous?.name ?? null, file: file.name, version: file.contentId }];
+        });
+        for (const file of previousFiles) if (!files.some(item => item.objectId === file.objectId))
+          changes.push({ action: 'delete', from: file.name, file: file.name, version: file.contentId });
+        await appendLearningEvents(tx, currentActivity, changes.length ? [{ key: `sync-files:${revision}`, at, kind: '文件操作',
+          fields: { revision, changes }, sources: changes.map(change => `work/${change.version}`) }] : []);
+        await appendWorkVersions(tx, currentActivity, input.files, at);
+      }
       return { revision, files };
     });
     const saved = result.result as { revision: number; files: ManifestFile[] };

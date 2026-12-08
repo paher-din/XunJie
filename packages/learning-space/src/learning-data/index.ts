@@ -2,7 +2,12 @@ import { allowRegistrationUpdate, courseHistoryMigration, replaceCourse, sameTas
 import { createTeachingArtifacts, teachingArtifactMigration, validateTeachingArtifacts, type ArtifactAdoptionGuard } from './teaching-artifacts.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { studyCopyMigration, createStudyCopies, validateStudyCopies } from './study-copies.js';
-import { schoolDeliveryMigration, submissionNoticeMigration, submissionFeedbackMigration, createSchoolDeliveries, validateSchoolDeliveries } from './school-deliveries.js';
+import { schoolDeliveryMigration, submissionNoticeMigration, submissionFeedbackMigration, submissionNumberMigration, createSchoolDeliveries, validateSchoolDeliveries } from './school-deliveries.js';
+import { createStudentProfiles, studentProfileMigration } from './student-profiles.js';
+export type { StudentProfiles, ProfileBatch, ProfileVersion, ProfileSettings } from './student-profiles.js';
+export { profileSettingsInput } from './student-profiles.js';
+export { generalLearningFieldNotes } from './learning-events.js';
+export type { LearningEvent } from './learning-events.js';
 import { agentSessionMigration, validateAgentSessions } from './agent-sessions.js';
 import { sessionMaterialMigration, validateSessionMaterials } from './session-materials.js';
 import { personalProjectMigration, readPersonalProjectTitles, validatePersonalProjects } from './personal-projects.js';
@@ -82,7 +87,7 @@ teacherWorkspaceMigration, { version: 37, name: 'shared-material-originals', sql
   ALTER TABLE study_copy_cache ADD COLUMN resource_id uuid;
 ` }, teacherWorkspaceSettingsMigration, teacherWorkspaceRecoveryMigration, pdfIndexMigration, submissionNoticeMigration,
 workspaceHistoryIndexMigration, workspaceIndexMigration, submissionFeedbackMigration, assistantChannelMigration,
-assistantChannelOutboxMigration];
+assistantChannelOutboxMigration, submissionNumberMigration, studentProfileMigration];
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const scope = (identity: SpaceIdentity) => [identity.environmentId, identity.spaceId, identity.principalId];
 const fail = (code: 'missing' | 'forbidden' | 'identity-conflict' | 'invalid'): never => { throw new StorageError(code); };
@@ -161,7 +166,8 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
     latestEligibleRelease?(identity: SpaceIdentity, binding: CourseActivityBinding): Promise<string | null>;
   },
   actions: ActionIntentOptions = {}, native?: NativeSessionHostOptions, channel?: ReturnType<typeof createNativeChannel>,
-  assertArtifactAdoption?: ArtifactAdoptionGuard, pdfIndex?: { notice: PdfIndexNotice; lookup?: PdfPageLookup; wake(identity: SpaceIdentity): void }) {
+  assertArtifactAdoption?: ArtifactAdoptionGuard, pdfIndex?: { notice: PdfIndexNotice; lookup?: PdfPageLookup; wake(identity: SpaceIdentity): void },
+  captureLearningEvents = false) {
   async function access(identity: SpaceIdentity) {
     const target = await authority.resolveBinding(identity);
     if (target.environmentId !== storage.owner.environmentId || target.serviceId !== storage.owner.serviceId || target.version !== 1) fail('forbidden');
@@ -411,7 +417,7 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
     });
     return open(identity, input.activityId);
   }
-  const works = createWorks(storage, open);
+  const works = createWorks(storage, open, captureLearningEvents);
   const pdf = createPdfMaterials(storage, open, courses, pdfIndex?.notice);
   const materials = createPersonalMaterials(storage, open);
   const indexedPages = pdfIndex?.lookup ? createIndexedMaterialReader(pdfIndex.lookup, (who, scope, id) => {
@@ -434,7 +440,7 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
     } });
   const drafts = createQuestionDrafts(storage, { activity: open, works, courses });
   const intents = createActionIntents(storage, { activity: open, works, drafts, ...actions });
-  const executionRecords = createExecutionRecords(storage, { activity: open, works });
+  const executionRecords = createExecutionRecords(storage, { activity: open, works, captureLearningEvents });
   const executions = createExecutions(storage, { activity: open, works, ...(channel ? { channel } : {}),
     ...(native ? { native: { ...native, activity: open, works,
       authorizeComponent: async (identity, activity, action) => {
@@ -445,6 +451,7 @@ export function createLearningData(storage: OwnedStorage, authority: SpaceAuthor
   return { create, createCourse, courseResult, list, listForHome, open, readForInspection, confirmsCourseUpgrade, receipt, setStatus, setCourseProgress, artifacts: createTeachingArtifacts(storage, open, assertArtifactAdoption), works, pdf, materials, search, indexedPages, drafts, intents, executions, executionRecords,
     studyCopies: createStudyCopies(storage, pdfIndex), schoolDeliveries: createSchoolDeliveries(storage, { activity: open }),
     agentPreferences: createAgentPreferences(storage, access),
+    studentProfiles: createStudentProfiles(storage, open),
     conversationArchives: createConversationArchives(storage, access),
     conversationHistory: createConversationHistory(storage, access),
     assistantChannels: createAssistantChannels(storage),

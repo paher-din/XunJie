@@ -36,6 +36,7 @@ export interface ProductSettingsProps {
   accountState?: ProductSettingsAccountState
   schoolControls: ReactNode
   accountFeedback?: ReactNode
+  portraitSettings?: ReactNode
   modelSettings: ReactNode
   localModelSettings?: ReactNode
   ocrSettings?: ReactNode
@@ -64,7 +65,7 @@ const modelSubTabs: ReadonlyArray<{ id: ProductModelSubTab; label: string }> = [
 ]
 /** Business operations and identity changes remain owned by the caller. */
 export function ProductSettings({ accountName, schoolName, isLocal = false, readOnly = false, spaceLabel = '学习空间', accountState = { status: 'ready' },
-  schoolControls, accountFeedback, modelSettings, localModelSettings, ocrSettings, channelsSettings, initialTab = 'account', focusSchool = false, hiddenTabs, onTabChange, onReplayGuide }: ProductSettingsProps) {
+  schoolControls, accountFeedback, portraitSettings, modelSettings, localModelSettings, ocrSettings, channelsSettings, initialTab = 'account', focusSchool = false, hiddenTabs, onTabChange, onReplayGuide }: ProductSettingsProps) {
   const visibleTabs = tabs.filter(tab => !hiddenTabs?.includes(tab.id))
   const visibleKey = hiddenTabs?.join('|') ?? ''
   const initialVisible = visibleTabs.some(tab => tab.id === initialTab) ? initialTab : 'account'
@@ -151,7 +152,9 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
     <div className="st-body" ref={body}>
       <div className="st-body-in">
         <header className={showModelSubTabs ? 'product-settings-heading has-subtabs' : 'product-settings-heading'}>
-          <h1>{visibleTabs.find(tab => tab.id === active)?.label ?? visibleTabs[0]?.label}</h1>
+          <h1 tabIndex={active === 'portrait' ? -1 : undefined}>
+            <span>{visibleTabs.find(tab => tab.id === active)?.label ?? visibleTabs[0]?.label}</span>
+          </h1>
         </header>
         {showModelSubTabs && (
           <div className="product-settings-subtabs" role="tablist" aria-label="模型分类">
@@ -215,7 +218,7 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
             </>}
         </section>
         <section id={`${id}-portrait`} aria-labelledby={`${id}-portrait-nav`} hidden={active !== 'portrait'} inert={active !== 'portrait'} className="product-settings-pane">
-          <SettingsEmptyState icon={<Icon name="user-id" size={24} />} title="还没有形成学生画像" />
+          {active === 'portrait' && (portraitSettings ?? <SettingsEmptyState icon={<Icon name="user-id" size={24} />} title="还没有形成学生画像" />)}
         </section>
         <section id={`${id}-personal`} aria-labelledby={`${id}-${active === 'agent' ? 'agent' : 'models'}-nav`}
           hidden={active !== 'agent' && active !== 'models'} inert={active !== 'agent' && active !== 'models'}

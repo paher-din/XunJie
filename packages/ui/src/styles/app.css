@@ -6183,6 +6183,31 @@ h3 {
   min-width: 0;
   padding: 20px 22px;
 }
+.pc-portrait-openable { position: relative; }
+.pc-portrait-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.pc-portrait-trigger::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+.pc-portrait-openable:hover { background: var(--hover-bg); }
+.pc-portrait-trigger:focus-visible { outline: none; }
+.pc-portrait-trigger:focus-visible::after {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
 .pc-maint {
   display: flex;
   align-items: center;

@@ -10,7 +10,7 @@ import type { PersonalProject } from '@xunjie/contracts/student-learning';
 import { createStudentAssistant, type StudentAssistantOptions } from '@xunjie/agents/student-assistant/index';
 import { createTeacherAssistant } from '@xunjie/agents/teacher-assistant/index';
 import type { LearningToolsHost } from '@xunjie/agents/student-assistant/tools/learning-tools';
-import { createWorkspaceAssistant, type WorkspaceToolOptions } from '@xunjie/agents/workspace-assistant/index';
+import { createWorkspaceAssistant, type WorkspaceAssistantOptions, type WorkspaceToolOptions } from '@xunjie/agents/workspace-assistant/index';
 import type { AgentSessionApplicationHost, AgentSessionDirectory } from './agent-sessions.js';
 import { createSessionRuntimeHost } from './session-runtime.js';
 import { createWorkspaceAgentTasks, type WorkspaceTaskOwner } from './workspace-agent-tasks.js';
@@ -33,6 +33,8 @@ export interface ProductAgentScene {
   materialSearchOwner?: StudentAssistantOptions['materialSearchOwner'];
   skills?: readonly AgentTool[];
   contextExtension?(input: ScenarioInput): Promise<string | undefined>;
+  studentProfileMaterials?: WorkspaceAssistantOptions['studentProfileMaterials'];
+  homeStudentProfiles?: StudentAssistantOptions['studentProfiles'];
   experimentMaterials?(input: ScenarioInput): Promise<readonly import('@xunjie/agent-runtime').ContextMaterial[]>;
   project?(identity: SpaceIdentity, activityId: string): Promise<PersonalProject | null>;
 }
@@ -176,6 +178,7 @@ export function createProductAgent(options: ProductAgentOptions) {
         ...(parts.documentsForInput ? { documentsForInput: parts.documentsForInput } : {}),
         ...(parts.materialSearchOwner ? { materialSearchOwner: parts.materialSearchOwner } : {}),
         ...(parts.experimentMaterials ? { experimentMaterials: parts.experimentMaterials } : {}),
+        ...(parts.homeStudentProfiles ? { studentProfiles: parts.homeStudentProfiles } : {}),
         ...(parts.contextExtension ? { contextExtension: parts.contextExtension } : {}) });
       return { ...scene, ...(parts.pluginTools ? { pluginTools: parts.pluginTools.bind(parts) } : {}) };
     },
@@ -185,6 +188,7 @@ export function createProductAgent(options: ProductAgentOptions) {
       const scene = createWorkspaceAssistant({ ...parts.workspace, ...(parts.tools ? { tools: parts.tools } : {}),
         ...(parts.documents ? { documents: parts.documents } : {}), ...(parts.skills ? { skills: parts.skills } : {}),
         ...(parts.contextExtension ? { contextExtension: parts.contextExtension } : {}),
+        ...(parts.studentProfileMaterials ? { studentProfileMaterials: parts.studentProfileMaterials } : {}),
         ...(parts.project ? { project: parts.project } : {}) });
       return { ...scene, ...(parts.selectTurnModel ? { selectTurnModel: parts.selectTurnModel } : {}),
         ...(parts.pluginTools ? { pluginTools: parts.pluginTools.bind(parts) } : {}) };

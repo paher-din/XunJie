@@ -244,6 +244,17 @@ it('shows saved learning preferences as readable statements without exposing act
   expect(host.textContent).not.toContain('contentVersion')
 })
 
+it('labels course and platform profile reads by what was opened', async () => {
+  const records = ['read_student_course_profile', 'read_student_platform_profile', 'read_student_profile'].map(name => ({
+    commandId: crypto.randomUUID(), runId: crypto.randomUUID(), name, arguments: {}, basis: {}, state: 'settled',
+    outcome: 'completed', feedback: '已找到学生画像。', source: null, result: { source: { profileKey: 'platform' } },
+  } as unknown as TeachingToolRecord))
+  await act(async () => { root.render(createElement(TeachingToolRecords, { records, embedded: true })); await settle() })
+  const labels = Array.from(host.querySelectorAll('.teaching-tool-title')).map(item => item.textContent)
+  expect(labels).toEqual(['查看学生课程画像', '查看学生平台画像', '查看学生平台画像'])
+  expect(host.textContent).not.toContain('完成学习操作')
+})
+
 it('summarizes material search in student language and hides source internals', async () => {
   const record = { commandId: crypto.randomUUID(), runId: crypto.randomUUID(), name: 'search_materials',
     arguments: { query: 'Python' }, basis: {}, state: 'settled', outcome: 'completed', feedback: '', source: null,

@@ -176,6 +176,9 @@ export function resolveModelProfile(route: ReasoningRoute): ModelProfile {
   if (profile.encoding === 'mimo-toggle') return describe(profile);
   if (route.reasoningLevels === undefined) return describe(profile);
   const levels = [...new Set(route.reasoningLevels)];
+  // DeepSeek's official /models catalogue lists enabled thinking levels only.
+  if (profile.encoding === 'deepseek' && hostname(route.baseUrl) === 'api.deepseek.com' && profile.efforts.includes('none')
+    && levels.length === 3 && levels.includes('low') && levels.includes('high') && levels.includes('max')) levels.unshift('none');
   let encoding: Encoding = profile.encoding;
   // User/catalog declarations override this small reviewed fallback, including
   // alias models. For an unknown dialect use only the selected protocol's

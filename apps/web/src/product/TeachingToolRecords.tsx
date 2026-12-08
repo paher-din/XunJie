@@ -30,6 +30,7 @@ export const teachingToolLabels: Record<string, string> = {
   skill_load: '使用技能', skill_read: '查看技能资料', read_teaching_artifact: '查看学习页面',
   read_pdf: '查看 PDF', read_pdf_text: '继续阅读 PDF', find_pdf: '查找 PDF 内容',
   search_materials: '查找学习材料', search_workspace_index: '检索工作区资料', read_student_facts: '查看学习偏好',
+  read_student_course_profile: '查看学生课程画像', read_student_platform_profile: '查看学生平台画像', read_student_profile: '查看学生画像',
   discover_tools: '查找可用工具', load_tools: '准备工具', read_tool_result: '读取工具结果', execution_query: '查看实验状态',
   student_ask: '向你提问', discover_skills: '查找可用技能', list_materials: '查看资料列表',
   read_pdf_images: '查看 PDF 页面', create_workspace: '创建学习项目',
@@ -49,7 +50,7 @@ export const teachingToolLabels: Record<string, string> = {
 function toolIcon(name: string): IconName {
   if (name === 'student_ask') return 'chat-round-dots'
   if (name.startsWith('skill_')) return 'skill'
-  if (name === 'read_student_facts') return 'user-rounded'
+  if (['read_student_facts', 'read_student_profile', 'read_student_course_profile', 'read_student_platform_profile'].includes(name)) return 'user-rounded'
   if (name === 'inbox') return 'inbox'
   if (name === 'preview_course_release') return 'eye'
   if (name.startsWith('generate_') || name.startsWith('revise_') || name.startsWith('create_')) return 'add'
@@ -103,6 +104,11 @@ function studentTarget(record: TeachingToolRecord) {
 }
 
 function studentToolTitle(record: TeachingToolRecord) {
+  if (record.name === 'read_student_profile') {
+    const key = objectValue(record.result?.source)?.profileKey
+    if (record.arguments.scope === 'platform' || key === 'platform') return teachingToolLabels.read_student_platform_profile!
+    if (record.arguments.scope === 'course' || typeof key === 'string') return teachingToolLabels.read_student_course_profile!
+  }
   const label = teachingToolLabels[record.name] ?? record.name
   const target = studentTarget(record)
   return target ? `${label} · ${target}` : label

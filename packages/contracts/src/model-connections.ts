@@ -123,6 +123,13 @@ export const modelConnectionSchema = modelConfigurationSchema.safeExtend({ versi
     toolImageStrategy: z.enum(['paired-text-adjacent-user-image', 'native-function-output-image', 'native-tool-result-image', 'not-applicable']), limitations: z.array(z.string()) }).strict().optional() });
 export type ModelConfiguration = z.infer<typeof modelConfigurationSchema>;
 export type ModelConnection = z.infer<typeof modelConnectionSchema>;
+export const studentProfileModelSchema = z.object({ connectionId: z.uuid(), version: z.number().int().positive() }).strict();
+
+export function canAnalyzeStudentProfiles(model: ModelConnection): model is ModelConnection & { contextWindow: number; maxOutputTokens: number } {
+  return model.enabled && model.modelEnabled !== false && model.providerEnabled !== false && model.hasCredential
+    && model.adapterState === 'ready' && model.capabilities?.text !== 'unsupported' && model.baseUrl.startsWith('https://')
+    && model.contextWindow !== undefined && model.maxOutputTokens !== undefined;
+}
 /** The bundled model bridge has a reserved loopback route and two supported model IDs. */
 export function isOnDeviceModelBaseUrl(baseUrl: string) {
   return /^http:\/\/127\.0\.0\.1:\d+\/v1\/xunjie\/?$/.test(baseUrl);

@@ -25,6 +25,7 @@ import { ProductSettings, type ProductSettingsTab } from './ProductSettings'
 import { ChannelsTasksClient } from './channels-tasks'
 import { ProductChannelRail } from './ProductChannelRail'
 import { ProductTasksPage } from './ProductTasksPage'
+import { StudentProfileSettings } from './StudentProfileSettings'
 
 import { SettingsFailureBoundary } from './SettingsFailureBoundary'
 import { ProductProfile } from './ProductProfile'
@@ -278,6 +279,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
   const actionEpoch = useRef(0)
   const approvedSearch = useRef<string | null>(null)
   const [profileOpen, setProfileOpen] = useState(false)
+  const openingPortrait = useRef(false)
   const [notificationEvents, setNotificationEvents] = useState<InboxEvent[]>([])
   const [inboxFocus, setInboxFocus] = useState<{ threadId: string; nonce: number } | null>(null)
   const [historyQuery, setHistoryQuery] = useState('')
@@ -493,7 +495,8 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
   const personalKey = context?.identities.find(item => item.identity.kind === 'personal')?.key
   const schoolKey = context?.account?.key
   const roleCheckedContext = useRef<Context | null>(null)
-  const schoolIdentity = context?.identities.find(item => item.key === schoolKey)?.identity
+  const schoolConnection = context?.identities.find(item => item.key === schoolKey)
+  const schoolIdentity = schoolConnection?.identity
   const [pendingNotice, setPendingNotice] = useState<{ scope: string; notice: InboxNotice } | null>(null)
   useEffect(() => {
     if (welcome !== 'done' || !context?.account?.key || authorize || context.profile === 'school' || studentPreview || context === roleCheckedContext.current) return
@@ -1816,7 +1819,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     prepareAgent()
     changePage('agent', { experiment: reference })
   }
-  const openSettings = (tab: ProductSettingsTab | 'school' = 'account') => void action(async () => {
+  const openSettings = (tab: ProductSettingsTab | 'school' = 'account', fromPortrait = false) => action(async () => {
     if (tab === 'models' || tab === 'agent') void loadModelSettings().catch(() => {})
     // Open settings means both personal tabs are likely next; warm their reads in parallel.
     if (context && identity) void import('./personal-settings-prefetch').then(({ prefetchPersonalSettings }) =>
@@ -1826,8 +1829,30 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     const params = new URLSearchParams(currentSearch.current); params.set('settings', tab)
     const search = params.toString()
     approvedSearch.current = search ? '?' + search : ''
-    navigate({ pathname: route.pathname, search })
+    const destination = { pathname: route.pathname, search }
+    if (!fromPortrait) {
+      navigate(destination)
+      return
+    }
+    const showPortrait = async () => {
+      setProfileOpen(false)
+      await navigate(destination, { flushSync: true })
+      document.querySelector<HTMLElement>('.product-settings-heading h1')?.focus({ preventScroll: true })
+    }
+    if (typeof document.startViewTransition === 'function'
+      && CSS.supports('selector(:active-view-transition-type(portrait-navigation))')
+      && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      await document.startViewTransition({ update: showPortrait, types: ['portrait-navigation'] }).updateCallbackDone
+    } else {
+      await showPortrait()
+    }
   })
+  const openPortraitSettings = async () => {
+    if (openingPortrait.current) return
+    openingPortrait.current = true
+    try { await openSettings('portrait', true) }
+    finally { openingPortrait.current = false }
+  }
   const openModels = () => openSettings('models')
   const closeModels = () => {
     const params = new URLSearchParams(currentSearch.current); params.delete('settings')
@@ -1981,7 +2006,10 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
         })
       }} />
     {profileOpen && <ProductProfile accountName={accountName} schoolName={context?.account?.schoolName}
-      onClose={() => setProfileOpen(false)} onSettings={() => { setProfileOpen(false); openSettings() }} />}
+      profileSource={context?.profile === 'local' && !context.readOnly && schoolConnection?.key.startsWith('school:')
+        ? { ...schoolConnection, namespace: context.clientNamespace } : undefined}
+      onClose={() => setProfileOpen(false)} onSettings={() => { setProfileOpen(false); openSettings() }}
+      onOpenPortrait={openPortraitSettings} />}
     {modelsOpen && <ProductSettings accountName={accountName}
       accountState={context ? { status: 'ready' } : error
         ? { status: 'error', busy, message: error, onRetry: () => void action(async generation => { await refreshContext(undefined, generation) }) }
@@ -1989,6 +2017,13 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       accountFeedback={error && (schoolFormOpen || pendingConnection) ? <SettingsStatus tone="error"
         title="学校登录未完成" description={error} /> : undefined}
       initialTab={settingsTab} focusSchool={settingsPage === 'school'} onTabChange={selectSettingsTab}
+      portraitSettings={context?.profile === 'local' && !context.readOnly && personalIdentity
+        ? <StudentProfileSettings key={JSON.stringify([context.clientNamespace, personalIdentity.principalId, schoolKey,
+          schoolIdentity?.environmentId, schoolIdentity?.spaceId, schoolIdentity?.principalId])} personal={personalIdentity}
+            school={schoolConnection?.key.startsWith('school:') ? schoolConnection : undefined}
+            namespace={context.clientNamespace} onOpenModels={() => selectSettingsTab('models')} />
+        : context?.profile === 'school' ? <SettingsStatus title="请在循阶客户端查看学生画像"
+            description="平台画像和课程画像保存在生成它们的设备上。" /> : undefined}
       schoolName={context?.account?.schoolName} isLocal={!!context && !context.account}
       onReplayGuide={() => { closeModels(); replayFirstRunGuide() }}
       channelsSettings={channelsClient && personalKey && contextVerified && !context?.readOnly ? <ProductChannelRail client={channelsClient} scopeKey={personalKey}
