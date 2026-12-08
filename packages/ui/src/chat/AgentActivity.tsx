@@ -3,6 +3,8 @@ import { Collapsible } from '@base-ui/react/collapsible'
 import { Spinner } from '@astryxdesign/core/Spinner'
 import { Icon, type IconName } from '../icons'
 import { MascotSvg } from '../brand'
+import { formatDuration } from './duration'
+import { RunIndicator } from './RunIndicator'
 
 /**
  * Compact execution rows; multi-step runs start collapsed like Astryx ChatToolCalls.
@@ -11,8 +13,12 @@ import { MascotSvg } from '../brand'
  * 这样现场看完的一轮和历史里读回来的一轮长得一样，长对话里不会每轮都留一堵工具墙。
  * 「自己开合过」包含在面板里点过任何东西：正在读一条工具结果时回合落定，不能把人家正在看的内容收走。
  */
-export function AgentTrace({ children, className = '', active = false, grouped = false, label = '执行记录', durationMs, ...props }:
-  ComponentProps<'div'> & { active?: boolean; grouped?: boolean; label?: string; durationMs?: number }) {
+export function AgentTrace({ children, className = '', active = false, grouped = false, label = '执行记录', durationMs, phase, flowKey, ...props }:
+  ComponentProps<'div'> & { active?: boolean; grouped?: boolean; label?: string; durationMs?: number
+    /** 进行中当前在做的事：思考 / 执行工具；缺省按执行算。落定后一律「已执行」。 */
+    phase?: 'waiting' | 'thinking' | 'executing'
+    /** 回合身份，用来接上等待行的状态词。 */
+    flowKey?: string }) {
   const items = Children.toArray(children)
   const [open, setOpen] = useState(active)
   const manual = useRef(false)
@@ -27,13 +33,15 @@ export function AgentTrace({ children, className = '', active = false, grouped =
     className={`agent-trace ${className}`.trim()}>{items}</div>
   const elapsed = durationMs === undefined ? null : formatDuration(durationMs)
   return <div {...props} data-slot="trace" data-count={items.length} data-active={active || undefined}
+    data-run-header={durationMs === undefined ? undefined : active ? 'active' : 'settled'}
     className={`agent-trace ${className}`.trim()}>
     <Collapsible.Root open={open} onOpenChange={next => { manual.current = true; setOpen(next) }}>
       {/* 有时间口径时行内只写「已执行 3m 12s」，不再报步数；进行中改口「正在执行」，落定才叫「已执行」。
           无障碍名仍带上 label，读屏知道这是执行记录 */}
-      <Collapsible.Trigger className="agent-trace-group-trigger" aria-label={elapsed ? `${label}，${active ? '正在执行' : '已执行'} ${elapsed}` : undefined}>
+      <Collapsible.Trigger className="agent-trace-group-trigger"
+        aria-label={durationMs === undefined ? undefined : `${label}，${active ? (phase === 'thinking' ? '正在思考' : '正在执行') : '已执行'} ${elapsed}`}>
         <span className="agent-trace-group-copy">
-          {elapsed ? <span className="agent-trace-group-title">{active ? '正在执行' : '已执行'} {elapsed}</span>
+          {durationMs !== undefined ? <RunIndicator phase={active ? (phase ?? 'executing') : 'settled'} durationMs={durationMs} flowKey={flowKey} />
             : <><span className="agent-trace-group-title">{label}</span>
               <span className="agent-trace-group-count">{items.length} 步</span></>}
         </span>
@@ -46,13 +54,7 @@ export function AgentTrace({ children, className = '', active = false, grouped =
   </div>
 }
 
-/** 执行时长口径：分 + 两位秒（3m 12s）；不到一分钟只写秒（15s），不出现「0m」。不足一秒按 1s 计。 */
-export function formatDuration(ms: number) {
-  const total = Math.max(1, Math.round(Math.max(0, ms) / 1000))
-  const minutes = Math.floor(total / 60)
-  const seconds = total % 60
-  return minutes ? `${minutes}m ${String(seconds).padStart(2, '0')}s` : `${seconds}s`
-}
+export { formatDuration }
 
 export interface AgentTraceItemProps extends Omit<ComponentProps<typeof Collapsible.Root>, 'title' | 'className'> {
   title: ReactNode; description?: ReactNode; status?: ReactNode; className?: string; icon?: IconName | null

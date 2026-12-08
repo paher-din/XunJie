@@ -6572,19 +6572,21 @@ h3 {
   flex: none;
   margin-top: 2px;
 }
-/* 等待首个模型输出：呼吸点 + 状态词。
-   圆点原来用发丝线灰（#c9cac8），在白底上几乎看不见；这一段是网络与排队延迟，
-   用户正盯着这里等，所以圆点提到正文灰并放大到 6px，状态词与后面的「思考」行同字号。 */
+/* 等待首个模型输出：交给统一的回合指示器（变形字形 + 滚动状态词 + 秒数），
+   这里只留一个不收缩的外壳，相位换到执行记录行时行高与左缘都不动。 */
 .turn-wait {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  min-height: 22px;
+  min-height: 20px;
 }
-.turn-wait-label {
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.5;
+/* 等待行与执行记录行共用一个槽位：0 左内距、5px 上下内距、10px 外距，和 .agent-trace-group-trigger 对齐。
+   首个思考/工具出现时，这一行原地换成执行记录头，字形位置不跳。 */
+.turn-status.turn-waiting {
+  display: flex;
+  margin: 10px 0;
+  padding: 5px 0;
+  min-height: 30px;
+  border: 0;
 }
 .turn-dots {
   display: inline-flex;
@@ -6739,25 +6741,9 @@ h3 {
   }
 }
 
-/* 思考期标签的微光：字面上一条高光来回扫（循环动画按⑦豁免，与呼吸点 / 光标同档） */
+/* 思考折叠行的标签 */
 .turn-thinklabel {
   display: inline-block;
-}
-.turn-status .turn-thinklabel {
-  background: linear-gradient(90deg, var(--muted) 0%, var(--ink) 45%, var(--muted) 90%);
-  background-size: 220% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: turn-shimmer 2.4s linear infinite;
-}
-@keyframes turn-shimmer {
-  from {
-    background-position: 120% 0;
-  }
-  to {
-    background-position: -120% 0;
-  }
 }
 
 /* 已停止：保留已生成部分 */
