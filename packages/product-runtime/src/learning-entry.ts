@@ -1231,6 +1231,7 @@ export async function createProductLearningApplication(context: {
             scope: { kind: 'session', sessionId: session.sessionId },
             source: { sourceId: 'local-personal', owner: { ...data!.storage.owner, version: 1 } } });
           return createTeacherAssistant({ course, documents, canSaveAttachmentEvidence: !isBoundTeacher(session.identity),
+            verifyAttachment: attachment => verifyTeacherAttachment(session, attachment),
             design: command => teacherDesign(session.identity, session.courseId!, command),
             library: command => teacherLibrary(session.identity, session.courseId!, command),
             ...(sessionSkills ? { skills: { owner: { ...data!.storage.owner, version: 1 },

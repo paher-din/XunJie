@@ -580,7 +580,8 @@ export function createChecks(storage: OwnedStorage, owner: {
         ? { state: 'cancelled' as const, reason: 'cancelled-before-send', text: '', usage: { state: 'unknown' as const }, toolIntents: [], native: { chunks: [] } }
         : await runModel(attempt.connection, credential, payload, controller.signal, attempt.limits.timeoutMs ?? 2_147_483_647,
           !!attempt.segment, metadata?.applicationSchema, trackedFetch, onText, metadata?.tools, onTools,
-          sessionIdentity, onThinking, traceSessionIdentity);
+          sessionIdentity, onThinking, traceSessionIdentity, { attemptId: attempt.attemptId,
+            ...(attempt.authority ? { stepId: attempt.authority.permit.stepId, turnId: attempt.authority.permit.runId } : {}) });
       // A local abort, EOF without a terminal, or dispatcher death proves no upstream end.
       // A validated terminal or final usage does. HTTP rejection proves the call was refused.
       upstreamEnded = !openedUpstream || result.state === 'completed' || result.usage.state === 'final'

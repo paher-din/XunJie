@@ -1,3 +1,4 @@
+import { traced, type TraceSpan, type TraceMetadata } from './tracing.js';
 import { StorageError } from '@xunjie/storage';
 import { AgentError } from './errors.js';
 import type { AgentToolCall, AgentToolResult, AgentTurnBudget } from '@xunjie/contracts/agent-runtime';
@@ -17,6 +18,7 @@ export function toToolCall(call: AgentToolCall): ToolCall {
     name: call.name, input: call.input, executionMode: call.executionMode };
 }
 export interface ExecuteToolsOptions {
+  traceSpan?: TraceSpan | undefined;
   calls: readonly AgentToolCall[]; registry: ReadonlyMap<string, AgentTool>;
   store: AgentStore; signal: AbortSignal; budget: AgentTurnBudget;
   isActive(): Promise<boolean>;
@@ -107,7 +109,8 @@ export async function executeTools(options: ExecuteToolsOptions): Promise<'done'
         await base.assertActive();
         if (controller.signal.aborted) throw new AgentError('cancelled');
       } };
-    const run = (async (): Promise<{ result?: AgentToolResult; error?: unknown }> => {
+    let run: Promise<{ result?: AgentToolResult; error?: unknown }>;
+    const execute = async (): Promise<{ result?: AgentToolResult; error?: unknown }> => {
       try {
         await context.assertActive();
         dispatched = true;
@@ -122,9 +125,17 @@ export async function executeTools(options: ExecuteToolsOptions): Promise<'done'
         return { result };
       }
       catch (error) { return { error }; }
-    })();
+    };
     try {
-      const settled = await bounded(run, controller.signal);
+      const metadata: TraceMetadata = { 'tool.name': call.name, 'xunjie.tool.call_id': call.toolCallId,
+        'xunjie.tool.mode': call.executionMode, ...(call.attemptId ? { 'xunjie.attempt.id': call.attemptId } : {}) };
+      const settled = await traced(options.traceSpan, 'xunjie.tool', metadata, async () => {
+        run = execute();
+        const receipt = await bounded(run, controller.signal);
+        metadata['xunjie.tool.status'] = receipt === timeoutToken ? (timedOut ? 'timeout' : 'stopped')
+          : receipt.result?.kind === 'completed' ? receipt.result.outcome : receipt.result?.kind ?? 'error';
+        return receipt;
+      });
       async function saveLateAcceptance(result: AgentToolResult) {
         if (result.kind !== 'accepted' || timedOut || hostInterrupted) return;
         // The store alone decides whether this is a stopped Turn of the still-live owner.
@@ -136,7 +147,7 @@ export async function executeTools(options: ExecuteToolsOptions): Promise<'done'
       if (settled === timeoutToken) {
         // Keep observing the real executor. A timeout closes the ToolCall once; a late receipt
         // is cancellation evidence, never a second successful ToolResult.
-        void run.then(async late => {
+        void run!.then(async late => {
           const result = late.result;
           if (!result) return;
           if (result.kind === 'accepted') reference = { ...reference, taskId: result.taskId };

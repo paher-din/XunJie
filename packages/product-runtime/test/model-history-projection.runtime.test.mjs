@@ -131,6 +131,10 @@ test('Agent Step 和正式 read_work 向 Gateway 发送固定选区，工具结�
   assert.equal(payloads[0].split('SELECTED_MARKER').length - 1, 1);
   assert.ok(payloads.every(payload => !payload.includes('OUTSIDE_MARKER')));
   assert.equal(payloads[1].split('SELECTED_MARKER').length - 1, 1, 'the tool-only continuation keeps a single selection');
+  const nativeResult = JSON.parse(payloads[1]).messages.find(message =>
+    message.role === 'tool' && message.tool_call_id === 'fixed-work-call');
+  assert.match(nativeResult.content, /WORK_READ_TAIL/);
+  assert.doesNotMatch(payloads[1], /｜read_work｜tool｜/);
   // read_work 的 6 KiB 结果没有超过该工具自身的输出上限，因此在后续请求中原样可见；
   // 内核不再按 Step 年龄生成第二份摘要。
   for (const payload of payloads.slice(1, 4)) assert.equal(payload.split('WORK_READ_TAIL').length - 1, 1);

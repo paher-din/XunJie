@@ -101,8 +101,7 @@ export function portableContext(history: ContextMessage[], activity?: LearningAc
   });
 }
 
-export function buildContext(activity: LearningActivity, input: ActionInput, history: ContextMessage[],
-  options: { definition?: AgentDefinition }): BuiltContext {
+export function workspaceContextSources(activity: LearningActivity, input: ActionInput, history: ContextMessage[] = []) {
   const sources: ContextSource[] = [
     { kind: 'platform', label: '循阶平台指令' },
     { kind: 'run', label: '运行职责' },
@@ -115,7 +114,12 @@ export function buildContext(activity: LearningActivity, input: ActionInput, his
     for (const material of activity.course.materials) sources.push({ kind: 'material', id: material.materialId, label: material.title });
   }
   if (input.works.length) sources.push({ kind: 'input', label: '学生固定作品' });
+  return sources;
+}
 
+export function buildContext(activity: LearningActivity, input: ActionInput, history: ContextMessage[],
+  options: { definition?: AgentDefinition }): BuiltContext {
+  const sources = workspaceContextSources(activity, input, history);
   const layers: ResolvedAgent['prompt']['layers'] = [
     { kind: 'platform', content: options.definition?.prompt.platform ?? platformRules },
     { kind: 'output-contract', content: options.definition?.outputContract.instructions ?? '回答先面对当前问题，按真实依据区分事实、推断与未知。' },

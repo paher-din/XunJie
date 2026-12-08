@@ -1,3 +1,4 @@
+import { observeWork, traced, type TraceSpan } from './tracing.js';
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import { modelContextPressurePolicy } from '@xunjie/contracts/model-connections';
 import type { AgentTurn, AgentStep, AgentToolCall, AgentNotification, AgentRuntimeSession } from '@xunjie/contracts/agent-runtime';
@@ -29,6 +30,7 @@ export type TraceTurn = (input: TraceTurnInput, run: () => Promise<void>) => Pro
 export interface LoopDependencies {
   store: AgentStore; model: ModelPort; gateway: ModelGatewaySource; scenario: AgentScenario;
   traceTurn?: TraceTurn;
+  traceSpan?: TraceSpan | undefined;
   taskFacts?: TaskFactsPort | undefined;
   isActive(turnId: string): Promise<boolean>;
   signalFor(turnId: string): AbortSignal;
@@ -54,8 +56,14 @@ export async function runTurn(deps: LoopDependencies, turnId: string): Promise<v
       const sessionId = await turnSession(store, turnId);
       const session = await store.session(sessionId);
       const turn = await store.turn(sessionId, turnId);
-      await deps.traceTurn({ turnId, sessionId, identity: session.identity, trigger: turn.trigger,
-        scenario: { id: deps.scenario.id, version: deps.scenario.version } }, execute);
+      await observeWork(run => deps.traceTurn!({ turnId, sessionId, identity: session.identity, trigger: turn.trigger,
+        scenario: { id: deps.scenario.id, version: deps.scenario.version } }, async () => {
+        await run();
+        // The loop records expected failures instead of throwing; signal them only to
+        // the observer, without changing the business result or exposing the reason.
+        const outcome = await store.turn(sessionId, turnId).catch(() => undefined);
+        if (outcome?.state === 'failed') throw new Error('turn-failed');
+      }), execute);
     } else {
       await execute();
     }
@@ -89,7 +97,11 @@ async function runTurnLoop(deps: LoopDependencies, turnId: string): Promise<void
     }
     if (opened.kind === 'none') { await store.finishTurn(turnId, 'completed', ''); return; }
     let hadTools: boolean;
-    try { hadTools = await runStep(deps, turn, opened.step, opened.inputs, opened.notifications); }
+    try {
+      const { step, inputs, notifications } = opened;
+      hadTools = await traced(deps.traceSpan, 'xunjie.step', { 'step.id': step.stepId, 'xunjie.step.number': step.stepNo },
+        () => runStep(deps, turn, step, inputs, notifications));
+    }
     catch (error) {
       // A failed Step must also surrender any model ticket it still owns. Without
       // this, a Turn that dies while waiting in admission leaves an accepted
@@ -156,9 +168,8 @@ async function runStep(deps: LoopDependencies, turn: AgentTurn, step: AgentStep,
     }
   }
   const { budget, usage, counts } = await store.budgetOf(turn.turnId);
-  let plan = await buildContext({ store, gateway: deps.gateway, scenario, taskFacts: deps.taskFacts, budget, spent: usage, signal }, scenarioInput, { inputs, notifications });
-  // The tool definition is stable for the whole Turn. Adding or removing it between Steps
-  // would change the native prefix and force a second segment even when the route is fixed.
+  let plan = await buildContext({ store, gateway: deps.gateway, scenario, traceSpan: deps.traceSpan, taskFacts: deps.taskFacts, budget, spent: usage, signal }, scenarioInput, { inputs, notifications });
+  // Each Attempt and its eventual dispatch use the same Step tool definitions.
   const generate = async (options: { smallerThanBytes?: number; allowPressureCompaction?: boolean; enforcePressure?: boolean } = {}) => {
     await store.recordStepContext(step.stepId, {
       ruleVersions: asJson(plan.ruleVersions), materials: asJson(plan.materials.map(materialMetadata)),
@@ -192,6 +203,7 @@ async function runStep(deps: LoopDependencies, turn: AgentTurn, step: AgentStep,
       historySources: materialsAsHistorySources(plan.materials),
       rebuildHistorySources: materialsAsHistorySources(plan.rebuildMaterials),
       factsDigest: plan.factsDigest,
+      historyScope: plan.historyScope,
       segmentEpoch: plan.segmentEpoch,
       ...(scenario.authorizeHistory ? { async verifyContext({ rebuilt }) {
         const current = await store.sessionState(sessionId);
@@ -228,17 +240,30 @@ async function runStep(deps: LoopDependencies, turn: AgentTurn, step: AgentStep,
       revocationRetry = true;
       // The context assembled earlier in this Step can become stale before dispatch. Rebuild
       // once from current owner authorization; only the rebuilt, rechecked payload may send.
-      plan = await buildContext({ store, gateway: deps.gateway, scenario, taskFacts: deps.taskFacts,
+      plan = await buildContext({ store, gateway: deps.gateway, scenario, traceSpan: deps.traceSpan, taskFacts: deps.taskFacts,
         budget, spent: usage, signal }, scenarioInput, { inputs, notifications });
       response = await generate({ allowPressureCompaction: false });
     } else if (error instanceof ContextPressureError) {
       // DeepSeek Harness-style bounded retry: one initial compaction and at most one retry.
       const maxCompactions = 1 + modelContextPressurePolicy.compactionRetries;
       let pressureError = error;
-      for (;;) {
+      if (plan.rebuildMaterials.some(material => material.kind === 'student-work' && material.content)) {
+        const reduced = await buildContext({ store, gateway: deps.gateway, scenario, traceSpan: deps.traceSpan, taskFacts: deps.taskFacts,
+          budget, spent: usage, signal, compactionBasis: error.capacity, reduceMaterialsOnly: true }, scenarioInput,
+          { inputs, notifications });
+        if (reduced.text.length < plan.text.length || reduced.rebuildText.length < plan.rebuildText.length) {
+          plan = reduced;
+          try { response = await generate({ smallerThanBytes: error.capacity.bytes }); }
+          catch (reducedError) {
+            if (reducedError instanceof ContextPressureError) pressureError = reducedError;
+            else if (!(reducedError instanceof ContextCapacityError) || reducedError.sent) throw reducedError;
+          }
+        }
+      }
+      while (!response) {
         if (compactionsUsed >= maxCompactions) throw new AgentError('context-capacity-gap');
         compactionsUsed += 1;
-        plan = await buildContext({ store, gateway: deps.gateway, scenario, taskFacts: deps.taskFacts,
+        plan = await buildContext({ store, gateway: deps.gateway, scenario, traceSpan: deps.traceSpan, taskFacts: deps.taskFacts,
           budget, spent: usage, signal, compactionBasis: pressureError.capacity }, scenarioInput, { inputs, notifications });
         if (!plan.compacted) {
           // No safe closed interval or summary failed: retain the original context. It may still
@@ -256,7 +281,7 @@ async function runStep(deps: LoopDependencies, turn: AgentTurn, step: AgentStep,
           if (!retryPermitted && candidateError instanceof ContextCapacityError)
             throw new AgentError('context-capacity-gap');
           if (!plan.compacted || !(candidateError instanceof ContextCapacityError) || candidateError.sent) throw candidateError;
-          plan = await buildContext({ store, gateway: deps.gateway, scenario, taskFacts: deps.taskFacts,
+          plan = await buildContext({ store, gateway: deps.gateway, scenario, traceSpan: deps.traceSpan, taskFacts: deps.taskFacts,
             budget, spent: usage, signal }, scenarioInput, { inputs, notifications });
           response = await generate({ allowPressureCompaction: false });
           break;
@@ -267,7 +292,7 @@ async function runStep(deps: LoopDependencies, turn: AgentTurn, step: AgentStep,
       const rejectedCandidate = plan.compacted && error.code === 'context-capacity-preflight';
       if (plan.compacted && !rejectedCandidate) throw error;
       // One bounded retry, only after a real synchronous reduction. The provider never repeats the same payload.
-      plan = await buildContext({ store, gateway: deps.gateway, scenario, taskFacts: deps.taskFacts,
+      plan = await buildContext({ store, gateway: deps.gateway, scenario, traceSpan: deps.traceSpan, taskFacts: deps.taskFacts,
         budget, spent: usage, signal,
         ...(!rejectedCandidate && error instanceof ContextCapacityError && error.capacity ? { compactionBasis: error.capacity } : {}),
       }, scenarioInput, { inputs, notifications });
@@ -289,7 +314,7 @@ async function runStep(deps: LoopDependencies, turn: AgentTurn, step: AgentStep,
   const registry = createToolRegistry(plannedTools);
   const historySources = materialsAsHistorySources(dispatchedMaterials);
   const responseSources = [...new Map([...plan.history.flatMap(entry => entry.sources ?? []), ...historySources]
-    .map(source => [source.sourceId, source])).values()];
+    .map(source => [canonicalDigest(source), source])).values()];
   const normalized = normalizeInlineCitations(response.text, dispatchedMaterials);
   const text = normalized.text;
   const intents = response.toolIntents;
@@ -326,7 +351,7 @@ async function runStep(deps: LoopDependencies, turn: AgentTurn, step: AgentStep,
 
   const savedCalls = await store.toolCallsOf(step.stepId);
   if (savedCalls.length) {
-    await executeTools({ calls: savedCalls, registry, store, signal, budget,
+    await executeTools({ calls: savedCalls, registry, store, signal, budget, traceSpan: deps.traceSpan,
       isActive: () => deps.isActive(turn.turnId),
       ...(deps.onLateAcceptance ? { onLateAcceptance: () => deps.onLateAcceptance!(turn.turnId) } : {}),
       ...(deps.onCallTimeout ? { onCallTimeout: (call: AgentToolCall, reference: ToolEffectReference) => deps.onCallTimeout!(turn.turnId, call, reference) } : {}),
@@ -389,10 +414,12 @@ function normalizeInlineCitations(text: string, materials: readonly ContextMater
 }
 function materialsAsHistorySources(materials: readonly ContextMaterial[]) {
   const sources = new Map<string, NonNullable<HistoryEntry['sources']>[number]>();
-  for (const material of materials) if (material.readState === 'included' || material.readState === 'reference-only')
-    sources.set(material.sourceId, { sourceId: material.sourceId, label: material.label, source: material.source,
+  for (const material of materials) if (material.readState === 'included' || material.readState === 'reference-only') {
+    const receipt = { sourceId: material.sourceId, label: material.label, source: material.source,
       ...(material.readState === 'included' && material.content !== null ? { inlineDigest: material.digest } : {}),
-      ...(material.range ? { range: material.range } : {}) });
+      ...(material.range ? { range: material.range } : {}) };
+    sources.set(canonicalDigest(receipt), receipt);
+  }
   return [...sources.values()];
 }
 function toolContext(deps: LoopDependencies, identity: ScenarioInput['identity'], turn: AgentTurn, step: AgentStep, call: AgentToolCall,

@@ -83,6 +83,7 @@ const schemas = {
     .refine(pages => new Set(pages).size === pages.length).optional() }).strict(),
 };
 type Name = keyof typeof schemas;
+export const documentToolNames: readonly string[] = Object.keys(schemas);
 const descriptions: Record<Name, string> = {
   list_materials: '分页列出当前会话或真实工作区获准的文本和 PDF 资料，保留固定版本和摘要。每项 reference 可直接用于 create_personal_project 的 materialRefs。',
   read_personal_material: '按目录中的固定版本、SHA256 和 UTF-16 范围读取文本。nextStart 继续读取同一版本。',

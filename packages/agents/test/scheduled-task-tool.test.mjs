@@ -4,6 +4,15 @@ import { test } from 'node:test';
 import { StorageError } from '@xunjie/storage';
 import { createLearningTools } from '../dist/student-assistant/tools/learning-tools.js';
 
+/** A wall-clock-independent once schedule: these cases assert dedupe, so the date must stay ahead of the run. */
+function upcomingOnce() {
+  const day = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  const month = day.getMonth() + 1;
+  const dayOfMonth = day.getDate();
+  const date = `${day.getFullYear()}-${String(month).padStart(2, '0')}-${String(dayOfMonth).padStart(2, '0')}`;
+  return { schedule: { kind: 'once', date, time: '08:00' }, month, dayOfMonth };
+}
+
 function fixture() {
   const identity = { kind: 'personal', name: '学生', environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID() };
   const target = { environmentId: identity.environmentId, serviceId: randomUUID(), version: 1 };
@@ -144,10 +153,10 @@ test('同一回合重复 create 不再写入，换序名称也会被拦住', asy
 
 test('同一回合同一时刻的日期化名称仍视为重复创建', async () => {
   const { run, calls } = fixture();
-  const schedule = { kind: 'once', date: '2026-12-08', time: '08:00' };
+  const { schedule, month, dayOfMonth } = upcomingOnce();
   const first = await run({ action: 'create', name: '背单词提醒', schedule });
   assert.equal(first.outcome, 'success');
-  for (const name of ['12月8日早上8点背单词提醒', '背单词提醒（12月8日 8:00）']) {
+  for (const name of [`${month}月${dayOfMonth}日早上8点背单词提醒`, `背单词提醒（${month}月${dayOfMonth}日 8:00）`]) {
     const retry = await run({ action: 'create', name, schedule });
     assert.equal(retry.outcome, 'success');
     assert.match(retry.summary, /已经创建成功/);
@@ -220,7 +229,8 @@ test('换一个时间说法但同一核心名称的 create 回放原任务', asy
 
 test('成功更新后允许一次显式 list；重复 list 被拦住，重复 update 回放原结果', async () => {
   const { run } = fixture();
-  const updated = await run({ action: 'update', name: '学习提醒', changes: { schedule: { kind: 'once', date: '2026-12-08', time: '08:00' } } });
+  const { schedule } = upcomingOnce();
+  const updated = await run({ action: 'update', name: '学习提醒', changes: { schedule } });
   assert.equal(updated.outcome, 'success');
   assert.equal((await run({ action: 'list' })).outcome, 'success');
   const secondList = await run({ action: 'list' });
@@ -229,7 +239,7 @@ test('成功更新后允许一次显式 list；重复 list 被拦住，重复 up
   const thirdList = await run({ action: 'list' });
   assert.equal(thirdList.outcome, 'error');
   assert.match(thirdList.summary, /返回过两次/);
-  const again = await run({ action: 'update', name: '学习提醒', changes: { schedule: { kind: 'once', date: '2026-12-08', time: '08:00' } } });
+  const again = await run({ action: 'update', name: '学习提醒', changes: { schedule } });
   assert.equal(again.outcome, 'success');
   assert.match(again.summary, /已更新/);
   assert.equal(again.data.taskId, updated.data.taskId);

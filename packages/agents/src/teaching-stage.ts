@@ -96,9 +96,3 @@ export async function allowsExecutionResult(activity: LearningActivity, requestI
       && aluResultAllowedBeforeSubmission(action, activity.course?.helpPolicy);
   } catch { return false; }
 }
-
-export function stageNotice(phase: PredictionPhase): string {
-  if (phase !== 'pending') return '';
-  return '当前课程要求先提交预测再观察。本轮不要读取、转述或运行实际结果；只可说明执行状态、'
-    + '提示如何填写预测和下一步验证。学生提交预测并开启新一轮后，才读取对应输入和版本的结果。';
-}

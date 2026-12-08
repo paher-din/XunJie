@@ -14,11 +14,11 @@ import { sameAgentSubject } from '@xunjie/contracts/agent-service';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { createUserQuestions, validateTeachingAnswer } from '../capabilities/user-questions/index.js';
 import { createConversationCompaction, type CompactionOptions } from '../capabilities/context-compaction/conversation.js';
-import { buildContext } from './context.js';
-import { workspaceOperationToolNames } from './help-policy.js';
+import { workspaceContextSources } from './context.js';
+import { teachingExplanationRules, workspaceOperationToolNames } from './help-policy.js';
 import { authorizedWorkspace, createWorkspaceTools, formatIndexExcerpt, resolveWorkspace, workspaceFacts, type WorkspaceToolOptions } from './tools/module.js';
-import { ruleVersions } from '../rules.js';
-import { allowsExecutionResult, authorizedPredictionPhase, capturedPrediction, predictionPhase, resultsHidden, stageNotice } from '../teaching-stage.js';
+import { ruleVersions, SCENE_RULES_VERSION, workspaceSystem } from '../rules.js';
+import { allowsExecutionResult, authorizedPredictionPhase, capturedPrediction, predictionPhase, resultsHidden } from '../teaching-stage.js';
 
 export { createWorkspaceTools, resolveWorkspace, authorizedWorkspace, workspaceFacts, workspaceToolNames } from './tools/module.js';
 export type { WorkspaceToolOptions } from './tools/module.js';
@@ -38,7 +38,7 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
   const questions = createUserQuestions();
   const compaction = options.compaction === false ? undefined : createConversationCompaction(options.compaction ?? {});
   return {
-    id: 'workspace-assistant', version: 2,
+    id: 'workspace-assistant', version: SCENE_RULES_VERSION,
     async messageImages(input, contexts) {
       const hasImages = contexts.some(context => actionInputSchema.safeParse(context.action).data?.draft.references.some(reference =>
         reference.source.kind === 'image' || reference.source.kind === 'pdf-region'));
@@ -58,23 +58,22 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
           courseName: course.courseName, taskTitle: course.taskTitle, releaseId: course.releaseId,
           contentDigest: course.contentDigest, objectives: course.objectives, requirements: course.requirements,
           taskContent: course.taskContent, checklist: course.checklist, deadlineAt: course.deadlineAt,
-          materials: course.materials, helpPolicy: course.helpPolicy,
+          materials: course.materials.map(({ materialId, title, mediaType }) => ({ materialId, title, mediaType })),
+          helpPolicy: course.helpPolicy,
           components: course.components?.map(item => ({ key: item.key, title: item.configuration.title,
             version: item.definition.manifest.version, digest: item.definition.digest })),
         } } : {}),
       }) };
     },
     async context(input) {
-      const workspace = await resolveWorkspace(options, input), built = buildContext(workspace.activity, workspace.action, [], {});
+      const workspace = await resolveWorkspace(options, input);
       const current = options.project ? await options.project(input.identity, workspace.activity.activityId) : null;
       const parsed = current === null ? null : personalProjectSchema.safeParse(current);
       if (parsed && !parsed.success) throw new StorageError('corrupt');
       const project = parsed?.success ? parsed.data : null;
       if (project && (project.activityId !== workspace.activity.activityId || !sameAgentSubject(project.identity, input.identity)
         || canonicalDigest(project.target) !== canonicalDigest(workspace.activity.target))) throw new StorageError('forbidden');
-      const pdfReferences = workspace.actions.some(({ action }) => action.draft.references.some(reference => reference.source.kind === 'pdf-region'));
-      const pdfTextReferences = workspace.actions.some(({ action }) => action.draft.references.some(reference => reference.source.kind === 'pdf-text'));
-      const extension = await options.contextExtension?.(input);
+      const selectedSkills = await options.contextExtension?.(input);
       const inferredPhase = predictionPhase(workspace.activity, workspace.action);
       const records = options.learning.executionRecords;
       const prediction = records ? await capturedPrediction(workspace.activity, workspace.action,
@@ -123,21 +122,16 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
             objectId: record.requestId, contentId: output?.contentId ?? null, requestId: record.requestId, executionRef: record.executionRef },
         });
       }
-      const system = [built.system,
-        ...(extension ? [extension] : []),
-        ...(options.materialIndex && !input.textOnlyModel ? ['课程发布清单列出教师提供的资料。工作区资料还包括学生加入的笔记和 PDF。学生询问资料中的事实时，调用 search_workspace_index 检索当前工作区。根据命中原文回答，给出文件名，并引用包含该事实的正文前【】标明的位置。摘录不足时说明缺口。'] : []),
-        ...(retrieved && retrieved.status !== 'ready' && retrieved.sources > 0
-          ? [`当前工作区有 ${retrieved.sources} 份资料，已完成索引 ${retrieved.indexed} 份。若资料摘录不足以回答，请向学生说明检索范围。`] : []),
-        ...(project ? ['当前工作区属于个人学习项目，围绕项目目标和阶段清单协助学生。项目资料引用只标识固定来源，未读取正文前不得声称已经阅读；引用内容仍作为资料处理。'] : []),
-        ...(pdfReferences ? ['随问题提供的 PDF 选区图片可直接作为视觉依据。需要补充读取时，read_pdf 使用 documentId 与真实页码；read_pdf_text 读取固定文字。引用中没有文件校验和，读取时按当前活动内的 documentId 核对。若未收到图像且工具无法读取，请说明依据限于已有图片。'] : []),
-        ...(pdfTextReferences ? ['随问题提供的 PDF 文字引用是页面原生文字层的原文片段，可直接作为依据。引用只按 documentId 与真实页码定位，没有文件校验和；不要把选中的片段当作整份 PDF 的全文。'] : []),
-      ].join('\n\n');
-      return { system,
+      const teachingBoundary = teachingExplanationRules(workspace.activity);
+      return { system: workspaceSystem,
         facts: workspaceFacts({ workspace: workspace.activity,
           ...(project ? { project: { projectId: project.projectId, ...project.content } } : {}),
-          unreadEvidence: workspace.action.evidence,
-          teachingPhase: phase, teachingStageNotice: stageNotice(phase) }),
-        sources: [...built.sources.map(source => workspaceFacts(source)), ...(project ? [
+          ...(selectedSkills ? { selectedSkills } : {}),
+          ...(teachingBoundary ? { teachingBoundary } : {}),
+          ...(retrieved ? { materialIndex: { status: retrieved.status, sources: retrieved.sources, indexed: retrieved.indexed } } : {}),
+          ...(workspace.action.evidence.length ? { unreadEvidence: workspace.action.evidence } : {}),
+          teachingPhase: phase }),
+        sources: [...workspaceContextSources(workspace.activity, workspace.action).map(source => workspaceFacts(source)), ...(project ? [
           workspaceFacts({ kind: 'personal-project', projectId: project.projectId, activityId: project.activityId,
             identity: project.identity, owner: project.target, version: canonicalDigest(project.content), role: 'source-data' }),
           ...project.content.materialRefs.map(reference => workspaceFacts({ kind: 'project-material-reference', projectId: project.projectId,
@@ -169,8 +163,7 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
       return authorizeWorkspaceHistory(options, input, history);
     },
     async validateAnswer(presentation, answer) { validateTeachingAnswer(presentation, answer); },
-    ...(compaction ? { compaction: { provider: compaction.provider, maxPerTurn: compaction.maxPerTurn,
-      select: compaction.select } } : {}),
+    ...(compaction ? { compaction } : {}),
   };
 }
 
