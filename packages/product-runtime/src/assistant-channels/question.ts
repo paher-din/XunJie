@@ -1,5 +1,5 @@
+import { z } from 'zod';
 import type { AgentQuestion } from '@xunjie/contracts/agent-runtime';
-import { teachingStudentAskInputSchema } from '@xunjie/contracts/student-questions';
 
 export interface MatchedQuestionOption {
   question: AgentQuestion;
@@ -10,9 +10,14 @@ function comparable(value: string): string {
   return value.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
 }
 
+/** The phone only needs the prompt and the choices. Student and teacher cards carry different extra fields. */
+const channelQuestionSchema = z.object({
+  question: z.string(),
+  options: z.array(z.object({ id: z.string(), label: z.string() })),
+});
+
 function presentationOf(question: AgentQuestion) {
-  const { questionId: _questionId, sourceInputId: _sourceInputId, ...presentation } = question.presentation;
-  return teachingStudentAskInputSchema.safeParse(presentation);
+  return channelQuestionSchema.safeParse(question.presentation);
 }
 
 /** The phone has no question card; send the same prompt as a short text message. */

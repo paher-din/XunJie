@@ -20,12 +20,13 @@ const fail = (code: string, status: number) => Object.assign(new Error(({
   maintenance: '应用正在恢复数据，暂时不能修改。', unavailable: '服务暂时不可用，请稍后重试。',
 } as Record<string, string>)[code] ?? '操作结果尚未确认，请重试。'), { code, status })
 
-/** 通道与定时任务共用同一套本机身份头；两者都只属于当前个人空间。 */
+/** 学生通道只走个人空间。教师主页通道带 x-xj-teacher-agent。教师界面不调用任务方法。 */
 export class ChannelsTasksClient {
   constructor(readonly subject: SessionSubject) {}
   private headers() {
-    const { identity, spaceKey, namespace } = this.subject
+    const { identity, spaceKey, namespace, teacherHome } = this.subject
     return { 'content-type': 'application/json', 'x-xj-space': spaceKey, 'x-xj-namespace': namespace,
+      ...(teacherHome ? { 'x-xj-teacher-agent': '1' } : {}),
       'x-xj-expected-subject': [identity.environmentId, identity.spaceId, identity.principalId].join('.') }
   }
   private async request(scope: 'channels' | 'scheduled-tasks', route: string, body?: unknown): Promise<unknown> {

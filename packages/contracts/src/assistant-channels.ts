@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { spaceIdentitySchema } from './spaces.js';
 
-/** One computer carries at most one WeChat binding and one Feishu binding. */
+/** Each local identity carries at most one WeChat binding and one Feishu binding. */
 export const assistantChannelKindSchema = z.enum(['wechat', 'feishu']);
 export type AssistantChannelKind = z.infer<typeof assistantChannelKindSchema>;
 

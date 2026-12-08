@@ -40,7 +40,7 @@ export interface ProductSettingsProps {
   modelSettings: ReactNode
   localModelSettings?: ReactNode
   ocrSettings?: ReactNode
-  /** 账户页的「微信与飞书」绑定区；只有本机个人空间提供。 */
+  /** 账户页的「微信与飞书」绑定区。本机学生空间和本机教师主页传入。 */
   channelsSettings?: ReactNode
   /** Initial selection only; use "models" when opening from a learning activity. */
   initialTab?: ProductSettingsTab

@@ -105,16 +105,46 @@ async function drag(page: Page, from: Locator, to: Locator) {
   const start = await center(from);
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
+  let addedRoom = false;
   try {
-    // Begin the gesture before bringing a distant target into view. A second move over
-    // the target delivers dragover before release for native HTML drag and drop.
-    await page.mouse.move(start.x + 6, start.y + 3, { steps:4 });
-    await to.scrollIntoViewIfNeeded();
+    // A short move starts the native drag before a distant target is on screen. Chrome
+    // then stops delivering the drag near the bottom of the viewport, and the page often
+    // cannot scroll that target any higher. Temporary room below it lets the gesture
+    // bring the target up to where the pointer still moves. The room is gone before the
+    // result is read.
+    const anchor = { x:start.x + 6, y:start.y + 3 };
+    await page.mouse.move(anchor.x, anchor.y, { steps:4 });
+    const viewport = page.viewportSize() ?? { width:1280, height:720 };
+    const initial = await to.boundingBox();
+    const initialCenter = initial ? initial.y + initial.height / 2 : 0;
+    const reachable = !!initial && initialCenter > viewport.height * 0.2 && initialCenter < viewport.height * 0.72;
+    if (!reachable) {
+      await to.evaluate(el => {
+        const room = el.ownerDocument.createElement('div');
+        room.setAttribute('data-xj-drag-room', '');
+        room.style.height = '70vh';
+        el.ownerDocument.body.append(room);
+      });
+      addedRoom = true;
+      for (let step = 0; step < 40; step++) {
+        const box = await to.boundingBox();
+        if (!box) break;
+        const centerY = box.y + box.height / 2;
+        if (centerY > viewport.height * 0.28 && centerY < viewport.height * 0.62) break;
+        const delta = centerY - viewport.height * 0.45;
+        await to.evaluate((_, distance: number) => scrollBy(0, distance), Math.sign(delta) * Math.min(Math.abs(delta), 140));
+        await page.mouse.move(anchor.x + (step % 2), anchor.y);
+        await delay(16);
+      }
+    }
     const end = await center(to);
     await page.mouse.move(end.x, end.y, { steps:14 });
     const settled = await center(to);
     await page.mouse.move(settled.x + 1, settled.y);
-  } finally { await page.mouse.up(); }
+  } finally {
+    await page.mouse.up();
+    if (addedRoom) await to.evaluate(() => document.querySelector('[data-xj-drag-room]')?.remove()).catch(() => {});
+  }
 }
 
 async function mount(page: Page, document: string) {

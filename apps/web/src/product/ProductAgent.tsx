@@ -112,7 +112,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   onSettings(): void; selection: ModelSelectionController; readOnly: boolean; viewActive?: boolean
   teacher?: { componentDesign?: ComponentDesignContext; courseId: string; seed: TeacherAgentSeed | null; onSeedApplied(): void; onOpenDesign?(link: TeacherDesignLink): void
     onDesignSaved?(link: TeacherDesignLink, toolCallId: string): void; onOpenComponentDesigner?(componentId: string): void }
-  /** The teacher's own cross-course conversation: teacher model rules, no course target, no attachments. */
+  /** The teacher's own cross-course conversation: teacher model rules, no course target. */
   teacherHome?: boolean
   onOpenTeacherSource?: (target: { courseId: string; taskId?: string; submissionId?: string }) => void
   directoryPending?: boolean; directoryError?: string; onRetryDirectory?(): void; onNewConversation?(): void

@@ -12,7 +12,7 @@ import { z } from 'zod';
 import type { OwnedStorage, StorageBinding, DatabaseConnection } from '@xunjie/storage';
 import { createSpaces, spaceMigrations, createLearningData, learningMigrations, validateLearningData, createCourses, spaceCourseMigrations, linuxSessionEntry, productNativeAdapters, createNativeChannel, collectExecutionBoundary, validateExecutionBoundary, collectLearningSources, validateLearningSources, createTeacherWorkspace, createTeacherComponentLibrary } from '@xunjie/learning-space';
 import { createCourseInbox } from './course-inbox.js';
-import { createChannelRouter } from './assistant-channels/router.js';
+import { createChannelRouter, type ChannelRoster, type ChannelSubject } from './assistant-channels/router.js';
 import { createScheduledTaskService } from './scheduled-tasks/service.js';
 import { startScheduledTaskScheduler } from './scheduled-tasks/scheduler.js';
 import { createLearningEntry } from './learning-http/index.js';
@@ -1550,6 +1550,36 @@ export async function createProductLearningApplication(context: {
         return sessionSkills;
       } } : {}),
     } : undefined;
+    async function channelSubjects(): Promise<ChannelRoster> {
+      const active: ChannelSubject[] = [];
+      const unchecked: SpaceIdentity[] = [];
+      try {
+        const personal = await spaces.readPersonal();
+        if (personal.kind === 'personal') active.push({ identity: personal, scenario: 'student-assistant' });
+      } catch (error) {
+        if (!(error instanceof StorageError) || error.code !== 'missing') throw error;
+      }
+      if (!schoolClient) return { active, unchecked };
+      for (const item of await schoolClient.list({ rememberCleanup: false })) {
+        if (item.identity.kind !== 'school') continue;
+        try {
+          await authorizeTeacher(item.identity);
+          active.push({ identity: item.identity, scenario: 'teacher-home-assistant' });
+        } catch (error) {
+          if (error instanceof StorageError && error.code === 'forbidden') continue;
+          console.error('[channels]', '教师通道暂时无法核对权限', error instanceof Error ? error.message : error ?? '');
+          unchecked.push(item.identity);
+        }
+      }
+      return { active, unchecked };
+    }
+    async function authorizeChannel(identity: SpaceIdentity): Promise<void> {
+      if (identity.kind === 'personal') {
+        await spaces.authorize(identity);
+        return;
+      }
+      await authorizeTeacher(identity);
+    }
     channelRouter = learning && models && directory && sessionHttp ? createChannelRouter({
       channels: learning.assistantChannels,
       sessions: sessionHttp.sessions,
@@ -1559,8 +1589,8 @@ export async function createProductLearningApplication(context: {
         return sessionRuntimeFor(session);
       },
       images: models.images,
-      identity: () => spaces.readPersonal(),
-      authorize: identity => spaces.authorize(identity),
+      subjects: channelSubjects,
+      authorize: authorizeChannel,
       log: (message, error) => console.error('[channels]', message, error instanceof Error ? error.message : error ?? ''),
     }) : undefined;
     // Task facts can live at a different owner from their Agent Turns. Resolve the retained
@@ -2088,6 +2118,10 @@ export async function createProductLearningApplication(context: {
           : { name: 'native-sessions', required: false, state: 'unavailable' as const,
             detail: 'restricted-entry-not-measured' }];
       } } : {}) };
+    if (channelRouter && environment.profile === 'local') {
+      void channelRouter.sync().catch(error => console.error('[channels]', '通道恢复失败',
+        error instanceof Error ? error.message : error ?? ''));
+    }
     if (!isolatedAtStartup) startScheduler();
     return entry;
   } catch (error) {
