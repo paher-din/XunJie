@@ -1,6 +1,6 @@
 import { accessSync, constants } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { arch as osArch, homedir, platform as osPlatform } from 'node:os';
 import path from 'node:path';
 import { AgentError, type AgentTool } from '@xunjie/agent-runtime';
 import { CommandRefusal, createCommandPolicy, createCommandTool, type CommandRequest, type CommandResult } from '@xunjie/agents/capabilities/command';
@@ -10,8 +10,11 @@ import { prepareWindowsCommandSandbox, releaseWindowsCommandRoot, runWindowsSand
 
 export type CommandHostKind = 'seatbelt' | 'windows' | 'unsupported';
 
-/** Apple Silicon uses Seatbelt. Windows x64 uses MXC, or one elevated sandbox account when MXC is absent. */
-export function commandHostKind(platform: NodeJS.Platform = process.platform, arch: string = process.arch): CommandHostKind {
+/**
+ * Apple Silicon uses Seatbelt. Windows x64 uses MXC, or one elevated sandbox account when MXC is absent.
+ * Defaults read the real OS. The packaging CLI test replaces `process.platform` and must not start this sandbox.
+ */
+export function commandHostKind(platform: NodeJS.Platform = osPlatform(), arch: string = osArch()): CommandHostKind {
   if (platform === 'darwin' && arch === 'arm64') {
     try { accessSync(commandSeatbeltLauncher, constants.X_OK); return 'seatbelt'; } catch { return 'unsupported'; }
   }
