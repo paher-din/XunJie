@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useToastFeedback } from '@xunjie/ui/feedback'
 import { z } from 'zod'
-import { componentChangeSchema, componentStateName, componentReply, matchesComponentState } from '@xunjie/contracts/components'
+import { componentChangeSchema, componentStateName, componentReply, matchesComponentState, runtimeAdapter } from '@xunjie/contracts/components'
 import { actionInputSchema } from '@xunjie/contracts/action-intents'
 import { agentQuestionReceiptSchema } from '@xunjie/contracts/agent-runtime'
 import { teachingArtifactReferenceCopy } from '@xunjie/contracts/teaching-artifacts-reference'
@@ -85,8 +85,7 @@ export function ArtifactView({ revision, controller }: { revision: TeachingArtif
             payload = { capabilities: revision.payload.requiredCapabilities.filter(capability => !workspace.isReadOnly()
               || ['workspace.read', 'materials.read', 'observations.read'].includes(capability)), readOnly: !writable(),
               execution: active.current.activity.course?.components?.filter(binding => binding.definition.manifest.requiredCapabilities.includes('execution.submit' as never))
-                .map(binding => ({ componentKey: binding.key, operations: binding.definition.manifest.formatVersion === 3
-                  ? binding.definition.manifest.runtime.operations.map(operation => operation.operationId) : [] })) ?? [] }
+                .map(binding => ({ componentKey: binding.key, operations: runtimeAdapter(binding.definition.manifest)?.operations.map(operation => operation.operationId) ?? [] })) ?? [] }
           } else if (raw.method === 'artifact.reference') {
             requireCapability('reference.select'); if (!writable()) throw new Error('forbidden')
             const input = z.union([z.object({ text: z.string().min(1).max(20000) }).strict(), z.object({ objectId: z.string().max(48) }).strict()]).parse(raw.payload)

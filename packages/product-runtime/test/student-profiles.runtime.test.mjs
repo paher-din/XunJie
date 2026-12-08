@@ -97,7 +97,7 @@ test('profile batches freeze one workspace, resume their stage and send separate
   const root = join(pg.root, 'profiles');
   const provision = { admin: pg.admin, owner, password: randomUUID() };
   const prior = [...learningMigrations.filter(migration => migration.version < 45),
-    ...learningMigrations.slice(-2).map(({ formerVersion, ...migration }) => ({ ...migration, version: formerVersion }))];
+    ...learningMigrations.filter(item => item.version === 47 || item.version === 48).map(({ formerVersion, ...migration }) => ({ ...migration, version: formerVersion }))];
   const backend = createFileBackend({ id: 'profiles', root });
   const oldBinding = await provisionStorage({ ...provision, migrations: prior });
   const old = await openStorage({ binding: oldBinding, migrations: prior, backend });

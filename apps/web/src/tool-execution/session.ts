@@ -1,4 +1,4 @@
-import { acceptsState, type ComponentBinding, type StateShape } from '@xunjie/contracts/components'
+import { acceptsState, manifestSession, type ComponentBinding, type StateShape } from '@xunjie/contracts/components'
 import { executionActionSchema, type CheckpointResume, type ExecutionAction, type ExecutionLimits, type ExecutionPlan } from '@xunjie/contracts/execution'
 import { operationPlacement, teacherExecutionLimits, verifyTeacherExecutionPlan, type ExecutionPlacement } from './placement'
 import type { ReliableWorkspace } from '../reliable-workspace'
@@ -19,8 +19,7 @@ export interface DeclaredSession {
 
 /** The declared session, or null for a job/prepared component. */
 export function declaredSession(binding: ComponentBinding): DeclaredSession | null {
-  const manifest = binding.definition.manifest
-  return manifest.formatVersion === 1 && manifest.session ? manifest.session : null
+  return manifestSession(binding.definition.manifest) ?? null
 }
 
 /** The wire still speaks one fixed limit set; a session maps its own budgets onto it. */
@@ -60,7 +59,7 @@ export async function sessionAction(input: {
     resumeFromCheckpoint: input.resumeFromCheckpoint && structuredClone(input.resumeFromCheckpoint), placement: input.placement && structuredClone(input.placement) }
   const session = declaredSession(input.binding)
   const manifest = input.binding.definition.manifest
-  if (manifest.formatVersion !== 1 || !session) throw new Error('capability-unavailable')
+  if (!session) throw new Error('capability-unavailable')
   if (!acceptsState(session.parameters, input.parameters)) throw new Error('invalid-input')
   const decision = input.placement && sessionPlacement(input.binding, input.placement)
   if (decision && (!decision.location || !decision.owner)) throw new Error(decision.detail)

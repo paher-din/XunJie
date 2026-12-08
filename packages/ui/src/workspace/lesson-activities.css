@@ -1,0 +1,19 @@
+.ws-lesson-activities { container-type: inline-size; display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; background: var(--paper); color: var(--ink); }
+.ws-lesson-navigation { display: flex; flex: none; gap: 4px; align-items: center; padding: 7px 12px; overflow-x: auto; border-bottom: 1px solid var(--line); }
+.ws-lesson-navigation button { flex: none; border: 0; padding: 5px 10px; border-radius: var(--control-radius, 6px); background: transparent; color: var(--ink-soft); font: inherit; font-size: 13px; cursor: pointer; }
+.ws-lesson-navigation button:hover { background: var(--chip-bg); filter: none; }
+.ws-lesson-navigation button[aria-current] { background: var(--chip-bg); color: var(--ink); font-weight: 600; }
+.ws-lesson-navigation button:focus-visible { outline: 2px solid var(--accent-deep); outline-offset: 1px; }
+.ws-lesson-stage { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.ws-lesson-group { display: grid; min-height: 100%; grid-auto-rows: minmax(24rem, 1fr); }
+.ws-lesson-group[hidden] { display: none; }
+.ws-lesson-item { height: 100%; min-width: 0; min-height: 0; }
+.ws-lesson-item + .ws-lesson-item { border-top: 1px solid var(--line); }
+.ws-lesson-group[data-companions] .ws-lesson-item { height: max(28rem, 70vh); }
+@container (min-width: 890px) {
+  .ws-lesson-group[data-companions] { grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr); grid-auto-rows: minmax(18rem, auto); }
+  .ws-lesson-group[data-companions] .ws-lesson-item { height: auto; }
+  .ws-lesson-group[data-companions] .ws-lesson-item:first-child { grid-column: 1; grid-row: 1 / span var(--lesson-companions, 1); }
+  .ws-lesson-item[data-placement="companion"] { grid-column: 2; border-top: 0; border-inline-start: 1px solid var(--line); }
+  .ws-lesson-item[data-placement="companion"] + .ws-lesson-item { border-top: 1px solid var(--line); }
+}

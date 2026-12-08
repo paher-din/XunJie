@@ -44,10 +44,12 @@ export function usePluginCatalog(scope: PluginScope, active = true) {
     loading: active && state.key !== key, retry: () => setAttempt(value => value + 1) }
 }
 export function useDraftPlugins(scope: PluginScope, scenario: PluginCatalogEntry['manifest']['scenarios'][number], draftKey: string) {
-  const { key, entries } = usePluginCatalog(scope)
+  const catalog = usePluginCatalog(scope)
+  const { key, entries } = catalog
   const draft = key + ':' + draftKey
   const [selection, setSelection] = useState<{ draft: string; refs: PluginReference[] }>({ draft, refs: [] })
   return {
+    catalog,
     options: entries.filter(item => item.enabled && item.manifest.scenarios.includes(scenario)),
     selected: selection.draft === draft ? selection.refs : [],
     choose(refs: PluginReference[]) { setSelection({ draft, refs }) },

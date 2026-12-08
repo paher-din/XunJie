@@ -3,6 +3,7 @@ import { studentFactsReadInputSchema } from '@xunjie/contracts/student-facts';
 import { draftMaterialSelection } from './tools/tool-data.js';
 import { StorageError } from '@xunjie/storage';
 import { canonicalDigest } from '@xunjie/storage/identity';
+import { componentStateName, matchesComponentState } from '@xunjie/contracts/components';
 import type { AgentScenario, AgentTool, Facts, MessageImages, ScenarioInput } from '@xunjie/agent-runtime';
 import { activitySchema } from '@xunjie/contracts/learning-data';
 import { workspaceOperationsAllowed } from '@xunjie/contracts/course-help';
@@ -21,7 +22,14 @@ import { ruleVersions, SCENE_RULES_VERSION, workspaceSystem } from '../rules.js'
 import { allowsExecutionResult, authorizedPredictionPhase, capturedPrediction, predictionPhase, resultsHidden } from '../teaching-stage.js';
 import { createWorkspaceProfileTools, requestedStudentProfileMaterials, studentProfileAvailableIn, studentProfileGuidance,
   type StudentProfileReader } from './tools/student-profile.js';
+import {
+  projectComponentObservationViews,
+  projectComponentStateViews,
+  resolveComponentAgentPolicy,
+  simulateComponentAgentRun,
+} from './tools/component-agent-interface.js';
 
+export { simulateComponentAgentRun };
 export { createWorkspaceTools, resolveWorkspace, authorizedWorkspace, workspaceFacts, workspaceToolNames } from './tools/module.js';
 export type { WorkspaceToolOptions } from './tools/module.js';
 export { profileToolNames } from './tools/student-profile.js';
@@ -78,11 +86,10 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
       if (project && (project.activityId !== workspace.activity.activityId || !sameAgentSubject(project.identity, input.identity)
         || canonicalDigest(project.target) !== canonicalDigest(workspace.activity.target))) throw new StorageError('forbidden');
       const selectedSkills = await options.contextExtension?.(input);
-      const inferredPhase = predictionPhase(workspace.activity, workspace.action);
       const records = options.learning.executionRecords;
-      const prediction = records ? await capturedPrediction(workspace.activity, workspace.action,
-        requestId => records.read(input.identity, workspace.activity.activityId, requestId)) : null;
-      const phase = inferredPhase === 'submitted' && !prediction ? 'pending' : inferredPhase;
+      const readRecord = records ? (requestId: string) => records.read(input.identity, workspace.activity.activityId, requestId) : undefined;
+      const phase = await authorizedPredictionPhase(workspace.activity, workspace.action, readRecord);
+      const prediction = phase === 'submitted' && readRecord ? await capturedPrediction(workspace.activity, workspace.action, readRecord) : null;
       const profileReader = options.studentProfileMaterials;
       const allowProfiles = profileReader && studentProfileAvailableIn(workspace.activity) && !resultsHidden(phase);
       const profileMaterials = allowProfiles ? await requestedStudentProfileMaterials(input, () => profileReader(workspace.activity)) : [];
@@ -151,7 +158,7 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
           ...action.draft.references.map(reference => workspaceFacts({ kind: 'reference', referenceId: reference.referenceId,
             source: reference.source, label: reference.sourceName })),
         ])], materials: [...additional, workspace].flatMap(item => workspaceMaterials(item, allowedResults))
-          .concat(executionMaterials, indexedMaterials, profileMaterials),
+          .concat(v4StateViewMaterials(workspace), executionMaterials, indexedMaterials, profileMaterials),
         ruleVersions: ruleVersions(workspace.activity, 'workspace-assistant') };
     },
     async tools(input) {
@@ -177,6 +184,62 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
     async validateAnswer(presentation, answer) { validateTeachingAnswer(presentation, answer); },
     ...(compaction ? { compaction } : {}),
   };
+}
+
+function v4StateViewMaterials(
+  workspace: Awaited<ReturnType<typeof resolveWorkspace>>,
+): import('@xunjie/agent-runtime').ContextMaterial[] {
+  const original = workspace.actions.at(-1)!.action;
+  const files = [...original.works, ...original.draft.bases];
+  const materials: import('@xunjie/agent-runtime').ContextMaterial[] = [];
+  for (const binding of workspace.activity.course?.components ?? []) {
+    const manifest = binding.definition.manifest;
+    if (manifest.formatVersion !== 4 || !manifest.agentInterface?.stateViews?.length) continue;
+    const stateFile = files.find(item => item.name === componentStateName(binding.key) && item.kind === 'state');
+    let state: unknown = manifest.initialState;
+    if (stateFile) {
+      if (!matchesComponentState(binding, workspace.activity.activityId, stateFile)) continue;
+      try {
+        state = JSON.parse(stateFile.value)?.content ?? manifest.initialState;
+      } catch {
+        continue;
+      }
+    }
+    const submitted = Boolean(stateFile && state && typeof state === 'object' && 'predictionSubmitted' in state && state.predictionSubmitted === true);
+    const policy = resolveComponentAgentPolicy(manifest, workspace.activity.course?.helpPolicy, submitted);
+    const views = projectComponentStateViews(manifest, state, policy);
+    for (const view of views) {
+      const sourceId = `component-state-view:${binding.key}:${view.viewId}`;
+      const body = view.redacted ? null : JSON.stringify(view);
+      materials.push({
+        materialId: 'M-' + canonicalDigest(sourceId).slice(0, 24),
+        inputId: workspace.inputId,
+        sourceId,
+        kind: 'system-observation',
+        author: 'system',
+        label: `组件状态视图 · ${binding.configuration.title} · ${view.viewId}`,
+        version: stateFile?.contentId ?? null,
+        range: { kind: 'component-state-view', viewId: view.viewId },
+        digest: canonicalDigest(view),
+        content: body,
+        readState: view.redacted ? 'denied' : 'included',
+        ...(view.redacted ? { readReason: view.reason ?? '课程要求先提交预测，预测提交前隐藏该状态视图。' } : {}),
+        source: workspaceFacts({
+          kind: 'component',
+          origin: 'state',
+          bindingKey: binding.key,
+          componentId: manifest.componentId,
+          componentVersion: manifest.version,
+          definitionDigest: binding.definition.digest,
+          viewId: view.viewId,
+          objectId: stateFile?.objectId ?? binding.key,
+          ...(stateFile ? { contentId: stateFile.contentId } : {}),
+        }),
+        citationAllowed: !view.redacted,
+      });
+    }
+  }
+  return materials;
 }
 
 export function workspaceMaterials(workspace: Awaited<ReturnType<typeof resolveWorkspace>>,
@@ -246,12 +309,33 @@ async function fixedExecutionMaterials(options: WorkspaceToolOptions, input: Sce
       && (typeof expected.executionRef !== 'string' || record.executionRef === expected.executionRef)
       && (typeof expected.inputDigest !== 'string' || record.inputDigest === expected.inputDigest);
     const hidden = allowedResults.get(requestId) !== true;
+    const binding = activity.course?.components?.find(item => item.key === source.bindingKey);
+    const v4Observation = matches && binding?.definition.manifest.formatVersion === 4
+      && binding.definition.manifest.agentInterface?.observationViews?.length
+      ? (() => {
+        const policy = resolveComponentAgentPolicy(binding.definition.manifest, activity.course?.helpPolicy, !hidden);
+        const opId = typeof expected.operationId === 'string'
+          ? expected.operationId
+          : (binding.definition.manifest.execution?.kind === 'wasm-algorithm'
+            ? binding.definition.manifest.execution.operations[0]?.operationId
+            : binding.definition.manifest.execution?.kind === 'browser-runtime'
+              ? binding.definition.manifest.execution.runtime.operations[0]?.operationId
+              : binding.definition.manifest.execution?.session.operation.operationId) ?? '';
+        const output = (record!.output && typeof record!.output === 'object' ? record!.output : {}) as Record<string, unknown>;
+        return projectComponentObservationViews(
+          binding.definition.manifest,
+          [{ operationId: opId, initiator: 'student', status: String(record!.state ?? 'confirmed'), output, diagnostics: [] }],
+          { ...policy, predictionHidden: hidden },
+        )[0] ?? null;
+      })()
+      : null;
     const content = matches ? JSON.stringify({ executionRef: record!.executionRef, state: record!.state,
-      statusKnowledge: record.statusKnowledge, stopRequested: record.stopRequested,
-      ...(hidden ? { resultWithheld: 'prediction-required' } : { output: record.output,
-        session: record.session && typeof record.session === 'object' ? {
-          appliedSeq: (record.session as Record<string, unknown>).appliedSeq,
-          observation: (record.session as Record<string, unknown>).observation } : null }) })
+      statusKnowledge: record!.statusKnowledge, stopRequested: record!.stopRequested,
+      ...(v4Observation ? { observationView: v4Observation } : {}),
+      ...(hidden ? { resultWithheld: 'prediction-required' } : { output: record!.output,
+        session: record!.session && typeof record!.session === 'object' ? {
+          appliedSeq: (record!.session as Record<string, unknown>).appliedSeq,
+          observation: (record!.session as Record<string, unknown>).observation } : null }) })
       : record ? '固定执行引用与当前执行记录不一致；固定请求引用仍保留。'
         : '原执行状态当前无法读取；固定请求引用仍保留。';
     materials.push({ materialId: 'M-' + canonicalDigest('execution:' + requestId).slice(0, 24),

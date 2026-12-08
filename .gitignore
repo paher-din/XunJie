@@ -29,6 +29,7 @@ __pycache__/
 
 # Local content-addressed build preparation
 /.cache/xunjie-build/
+/packages/learning-space/.cache/publication-preview/
 
 # Generated Windows model archives and local release inputs
 /.local-models/

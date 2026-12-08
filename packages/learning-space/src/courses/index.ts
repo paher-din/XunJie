@@ -25,9 +25,9 @@ import { canonicalValue, courseExecutionPlanBasis, courseExecutionPlanSchema, is
 import { spaceMigrations, memberPermissionMigration } from '../spaces/index.js';
 import { memberAgentBindingMigration } from '../spaces/agent-bindings.js';
 import { referenceTextSelection, referenceSelectionDigest } from '../reference-text.js';
-import { componentBindingsSchema, componentPreparationReportSubmissionSchema } from '@xunjie/contracts/components';
+import { componentBindingsSchema, componentPreparationReportSubmissionSchema, manifestAlgorithm, manifestOperations, manifestSession } from '@xunjie/contracts/components';
 import type { ComponentBinding } from '@xunjie/contracts/components';
-import { createCourseExecutionDesign, courseDeploymentMigration, validateCourseDeployments, verifyCourseExecutionDesign, assertCourseDeploymentPrepared } from './execution-design.js';
+import { createCourseExecutionDesign, courseDeploymentMigration, validateCourseDeployments, verifyCourseExecutionDesign, assertCourseDeploymentPrepared, listCourseDeploymentsByDigest } from './execution-design.js';
 import type { CoursePublicationOptions } from './execution-design.js';
 export type { CoursePublicationOptions } from './execution-design.js';
 import { createComponents, componentMigration, componentStatusMigration, componentReportMigration } from './components.js';
@@ -118,9 +118,7 @@ const planDigest = (plan: Parameters<typeof courseExecutionPlanBasis>[0]) => dig
 
 /** The operations a bound component really declares, so a plan cannot hide or invent one. */
 function declaredOperations(manifest: ComponentBinding['definition']['manifest']): string[] {
-  if(manifest.formatVersion===3) return manifest.runtime.operations.map(item=>item.operationId);
-  if (manifest.formatVersion !== 1) return [];
-  return manifest.operations?.map(item => item.operationId) ?? (manifest.session ? [manifest.session.operation.operationId] : []);
+  return manifestOperations(manifest);
 }
 
 /**
@@ -150,27 +148,24 @@ function verifyExecutionPlan(content: StoredContent) {
   // A plan may narrow what the components declare; it may never grant itself a capability they lack.
   const declaredCapabilities = new Set(bindings.flatMap(item => [...item.definition.manifest.requiredCapabilities] as string[]));
   if (plan.capabilities.some(capability => capability !== 'native-session' && !declaredCapabilities.has(capability))) fail('invalid');
-  const sessions = bindings.filter(item => {
-    const manifest = item.definition.manifest;
-    return manifest.formatVersion === 1 && manifest.session !== undefined;
-  });
+  const sessions = bindings.filter(item => manifestSession(item.definition.manifest) !== undefined);
   const browser = bindings.filter(item => declaredOperations(item.definition.manifest).length > 0 && !sessions.includes(item));
   if (plan.locations.includes('browser') ? browser.length === 0 : browser.length > 0) fail('invalid');
   if (plan.locations.includes('native') ? sessions.length === 0 : sessions.length > 0) fail('invalid');
   const native = plan.resources.native;
   // A plan may ask for less than the adapter enforces, never for more than it can hold.
   for (const item of sessions) {
-    const manifest = item.definition.manifest;
-    if (manifest.formatVersion !== 1 || !manifest.session || !native) continue;
-    const budget = manifest.session.budgets;
+    const session = manifestSession(item.definition.manifest);
+    if (!session || !native) continue;
+    const budget = session.budgets;
     if (native.memoryMiB > budget.memoryMiB || native.operationTimeoutMs > budget.operationTimeoutMs
       || native.maxMs > budget.maxMs) fail('invalid');
   }
   if (plan.remote && !sessions.some(item => {
-    const manifest = item.definition.manifest;
-    if (manifest.formatVersion !== 1 || !manifest.session) return false;
-    return manifest.session.adapterId === plan.remote!.adapter.adapterId
-      && manifest.session.adapterVersion === plan.remote!.adapter.adapterVersion;
+    const session = manifestSession(item.definition.manifest);
+    if (!session) return false;
+    return session.adapterId === plan.remote!.adapter.adapterId
+      && session.adapterVersion === plan.remote!.adapter.adapterVersion;
   })) fail('invalid');
 }
 
@@ -819,7 +814,7 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
     if (!binding) return fail('missing');
     await components.assertEnabled(binding.definition.manifest.componentId, binding.definition.manifest.version);
     const definition = await components.verify(binding.definition);
-    const algorithm = definition.manifest.formatVersion === 1 ? definition.manifest.algorithm : undefined;
+    const algorithm = manifestAlgorithm(definition.manifest);
     if (!algorithm) return fail('missing');
     return { definition, mediaType: algorithm.mediaType, entry: algorithm.entry, memoryPages: algorithm.memoryPages,
       sha256: algorithm.resource.sha256, byteLength: algorithm.resource.byteLength,
@@ -910,6 +905,17 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
   }
   return { verifyComponentReference, components, readComponent, readComponentAlgorithm, readComponentDependency,
     readComponentRuntimeResource, submitComponentReport, readComponentReports,
+    async readComponentReportsByVersion(componentId: string, version: number) {
+      try {
+        return await components.readReports(componentId, version);
+      } catch (error) {
+        if (error instanceof StorageError && error.code === 'missing') return [];
+        throw error;
+      }
+    },
+    async listComponentDeployments(definitionDigest: string) {
+      return listCourseDeploymentsByDigest(storage, definitionDigest);
+    },
     registerRelease, registrationResult, listCourses, listTeacherCourses, teacherPublications, inbox,
     readMaterialPart, readTeacherMaterialPart,
     async latestEligibleRelease(identity: SpaceIdentity, binding: { taskId: string }) {
@@ -919,6 +925,7 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
     readRelease: (identity: SpaceIdentity, releaseId: string) => readRelease(identity, releaseId),
     readMaterial: (identity: SpaceIdentity, releaseId: string, materialId: string) => readMaterial(identity, releaseId, materialId),
     teacherPublished, teacherDesign: createTeacherDesign(storage, {
+      registerComponent: components.register, componentBytes: components.bytes, componentResource: components.resource,
       async authorize(identity, courseId) {
         await spaces.authorize(identity);
         if (identity.kind !== 'school' || !await spaces.hasMemberPermission?.(identity, 'course.manage')

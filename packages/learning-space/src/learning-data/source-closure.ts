@@ -6,6 +6,7 @@ import type { SourceSpec, SourceRow, SourceResourceFact, ReadSourceResource, Own
 import { personalMaterialResourceId } from './personal-materials.js';
 import { personalProjectSourceSpecs } from './personal-projects.js';
 import { skillSourceSpecs } from './skills.js';
+import { teacherComponentLibrarySourceSpecs } from './teacher-component-library.js';
 
 const sha256 = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 const asRow = (value: unknown): SourceRow =>
@@ -65,6 +66,7 @@ function learningSpecs(storage: OwnedStorage): readonly SourceSpec[] {
   { table: 'session_material_releases', kind: 'session_material_releases', id: ['session_id'], version: ['released_at'] },
   ...personalProjectSourceSpecs,
   ...skillSourceSpecs,
+  ...teacherComponentLibrarySourceSpecs,
   { table: 'study_copy_exports', kind: 'study_copy_exports', id: ['scope_key'], version: ['state', 'digest'] },
   { table: 'study_copy_imports', kind: 'study_copy_imports', id: ['scope_key', 'digest'] },
   { table: 'study_copy_sources', kind: 'study_copy_sources', id: ['activity_id'] },

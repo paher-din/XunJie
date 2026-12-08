@@ -1,4 +1,4 @@
-import { teachingArtifactReferenceCopy, teachingArtifactReferenceAdapters } from '@xunjie/contracts/teaching-artifacts-reference';
+import { teachingArtifactReferenceCopy, teachingArtifactReferenceAdapters, teachingArtifactText } from '@xunjie/contracts/teaching-artifacts-reference';
 import { teachingArtifactRevisionSchema } from '@xunjie/contracts/teaching-artifacts';
 import { z } from 'zod';
 import { executionActionSchema, executionRetainedResourceSchema, canonicalValue } from '@xunjie/contracts/execution';
@@ -7,8 +7,8 @@ import { componentInstanceId, componentStateName, matchesComponentState } from '
 import type { ComponentBinding } from '@xunjie/contracts/components';
 import { aluReferenceAdapters } from '@xunjie/contracts/alu-references';
 import { ALU_REFLECTION_MEDIA_TYPE, isAluCodeWork } from '@xunjie/contracts/alu-learning';
-import { semanticAdapters, semanticReferenceCopy, type QuestionReferenceInput } from '@xunjie/contracts/question-drafts';
-import type { LearningActivity, WorkFile } from '@xunjie/contracts/learning-data';
+import { declarativeSemanticAdapters, semanticAdapters, semanticReferenceCopy, type QuestionReferenceInput } from '@xunjie/contracts/question-drafts';
+import { activityComponentBindings, type LearningActivity, type WorkFile } from '@xunjie/contracts/learning-data';
 import { StorageError, type OwnedStorage } from '@xunjie/storage';
 import { readAluReflectionSource } from './alu-reflections.js';
 import { readExecutionSource } from './execution-source.js';
@@ -171,7 +171,7 @@ export async function verifySemanticReference(storage: OwnedStorage, activity: L
     catch { return fail(); }
     return;
   }
-  const binding = activity.course?.components?.find(item => item.key === source.bindingKey);
+  const binding = activityComponentBindings(activity).find(item => item.key === source.bindingKey);
   if (!binding || source.environmentId !== activity.identity.environmentId || source.spaceId !== activity.identity.spaceId
     || source.principalId !== activity.identity.principalId || source.activityId !== activity.activityId
     || source.instanceId !== componentInstanceId(activity.activityId, binding.key)
@@ -211,6 +211,7 @@ export async function verifySemanticReference(storage: OwnedStorage, activity: L
     throw error;
   }
   let content: unknown;
+  let executionOperationId: string | undefined;
   if (source.origin === 'state') {
     const { rows: [row] } = await storage.read(`SELECT c.object_id,c.activity_id,c.encoding,c.media_type,o.kind
       FROM work_contents c JOIN work_objects o ON o.object_id=c.object_id WHERE c.content_id=$1`, [source.contentId]);
@@ -227,10 +228,11 @@ export async function verifySemanticReference(storage: OwnedStorage, activity: L
     const recorded = await readSyncedExecutionRecord(storage, activity, source.requestId!);
     if (recorded) {
       if (!recorded.result) throw new StorageError('unavailable');
-      const action = JSON.parse(recorded.actionText) as { protocolVersion: number; execution: { instance: { key: string; definitionDigest: string } } };
+      const action = JSON.parse(recorded.actionText) as { protocolVersion: number; execution: { instance: { key: string; definitionDigest: string }; operation?: { operationId?: string } } };
       if (recorded.result?.contentId !== source.contentId || recorded.executionRef !== source.executionRef
         || source.objectId !== source.requestId || action.execution.instance.key !== binding.key
         || action.execution.instance.definitionDigest !== binding.definition.digest) return fail();
+      executionOperationId = action.execution.operation?.operationId;
       if (action.protocolVersion === 3) content = (await originalV3Result(storage, activity, binding, source, false)).output;
       else {
         const artifact = await readSyncedExecutionArtifact(storage, recorded);
@@ -248,9 +250,11 @@ export async function verifySemanticReference(storage: OwnedStorage, activity: L
         const original = await originalV3Result(storage, activity, binding, source, false);
         content = original.output;
       } else {
+        const parsedAction = executionActionSchema.parse(row.action);
         if (row.content_id !== source.contentId || row.execution_ref !== source.executionRef || source.objectId !== source.requestId
-          || executionActionSchema.parse(row.action).execution.instance.key !== binding.key || executionActionSchema.parse(row.action).execution.instance.definitionDigest !== binding.definition.digest
+          || parsedAction.execution.instance.key !== binding.key || parsedAction.execution.instance.definitionDigest !== binding.definition.digest
           || bytes.length !== Number(row.byte_length) || createHash('sha256').update(bytes).digest('hex') !== row.sha256) return fail();
+        executionOperationId = parsedAction.execution.operation.operationId;
         content = row.output;
       }
     }
@@ -260,5 +264,51 @@ export async function verifySemanticReference(storage: OwnedStorage, activity: L
     return; // Validated stored envelope/copy only; no unsupported adapter is executed.
   }
   if (adapter.origin !== source.origin) return fail();
+  if (Object.hasOwn(declarativeSemanticAdapters, range.typeId)) {
+    const manifest = binding.definition.manifest;
+    if (manifest.formatVersion !== 4 || !manifest.semanticReferences?.length) return fail();
+    if (range.typeId === 'component-observation-records' && executionOperationId
+      && range.target.operationId !== executionOperationId) return fail();
+    const openTexts: string[] = [];
+    if (range.typeId === 'component-text-excerpt') {
+      const collectStrings = (value: unknown) => {
+        if (typeof value === 'string') { if (value.trim()) openTexts.push(value); return; }
+        if (Array.isArray(value)) { for (const item of value) collectStrings(item); return; }
+        if (value && typeof value === 'object') for (const v of Object.values(value)) collectStrings(v);
+      };
+      collectStrings(content);
+      if (activity.course) {
+        const permittedIds = new Set(binding.materialIds);
+        for (const mat of activity.course.materials) {
+          if (permittedIds.size && !permittedIds.has(mat.materialId)) continue;
+          const { rows: matRows } = await storage.read(
+            `SELECT resource_id FROM _storage_references WHERE reference_id=$1`,
+            [`course-material/${activity.course.releaseId}/${mat.materialId}`],
+          );
+          if (matRows[0]?.resource_id) {
+            try {
+              const raw = await storage.readResource(String(matRows[0].resource_id));
+              openTexts.push(decode(raw));
+            } catch { /* ignore unavailable auxiliary resource */ }
+          }
+        }
+      }
+      const { rows: entryRows } = await storage.read(
+        `SELECT resource_id FROM _storage_references WHERE reference_id=$1`,
+        [`component/${binding.definition.manifest.componentId}/${binding.definition.manifest.version}/entry`],
+      );
+      if (entryRows[0]?.resource_id) {
+        try {
+          openTexts.push(teachingArtifactText(decode(await storage.readResource(String(entryRows[0].resource_id)))));
+        } catch { /* ignore unavailable auxiliary resource */ }
+      }
+    }
+    try {
+      if (semanticReferenceCopy(range, content, { declarations: manifest.semanticReferences, openTexts }) !== reference.copy) {
+        return fail();
+      }
+    } catch { return fail(); }
+    return;
+  }
   try { if (semanticReferenceCopy(range, content) !== reference.copy) return fail(); } catch { return fail(); }
 }

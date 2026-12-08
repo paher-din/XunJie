@@ -250,8 +250,14 @@ const SessionMessages = memo(function SessionMessages({ conversation, client, se
     for (const tool of conversation.tools) {
       const replies = (index.assistants.get(tool.turnId) ?? []).filter(message =>
         !tool.inputId || !message.inputId || tool.inputId === message.inputId)
-      const match = replies.filter(message => message.stepId === tool.stepId).at(-1) ??
+      let match = replies.filter(message => message.stepId === tool.stepId).at(-1) ??
         (tool.createdAt ? replies.find(message => tool.createdAt && message.createdAt >= tool.createdAt) : replies.at(-1))
+      // A tool can save a design before the run exhausts its budget. Preserve
+      // access to that record even if no subsequent assistant message was written.
+      if (!match && index.turns.get(tool.turnId)?.state === 'failed') {
+        match = index.messages.filter(message => message.turnId === tool.turnId && message.role === 'user'
+          && (!tool.inputId || message.inputId === tool.inputId)).at(-1)
+      }
       if (match) {
         const tools = replyTools.get(match.messageId) ?? []
         tools.push(tool)
@@ -297,6 +303,7 @@ const SessionMessages = memo(function SessionMessages({ conversation, client, se
           {failure && noAssistantYet && <SessionFailure failure={failure} />}
           {/* 一个字都没出就被叫停：这一轮没有助手消息可挂停止行，补一条同样的收尾，否则只剩半截轨迹。 */}
           {noAssistantYet && index.turns.get(message.turnId)?.state === 'stopped' && <StopLine empty />}
+          {replyTools.has(message.messageId) && renderReplyTools?.(replyTools.get(message.messageId)!)}
         </> : <>
           {!index.userTurns.has(message.turnId) && index.firstAssistants.get(message.turnId) === message.messageId
             && <SessionTrace index={index} runId={message.turnId} renderTool={renderTool} />}

@@ -1,4 +1,5 @@
-import { acceptsState, matchesComponentState, componentStateSchema, componentStateName, type ComponentBinding, type ComponentManifest } from '@xunjie/contracts/components'
+import { acceptsState, matchesComponentState, componentStateSchema, componentStateName, manifestAlgorithm, manifestAlgorithmOperations,
+  type ComponentBinding, type ComponentAnyManifest } from '@xunjie/contracts/components'
 import { executionActionSchema, defaultExecutionLimits, type ExecutionAction, type ExecutionLimits, type ExecutionPlan, type CourseExecutionPlan } from '@xunjie/contracts/execution'
 import { operationPlacement, teacherExecutionLimits, verifyTeacherExecutionPlan, type ExecutionPlacement } from './placement'
 import type { ReliableWorkspace } from '../reliable-workspace'
@@ -21,16 +22,18 @@ const inputActivityId = (instanceId: string, key: string) => instanceId.slice(0,
  * The one browser plan and limit set this adapter really honours. The component is told this and
  * the accepted command carries it, so what a view is promised cannot drift from what is enforced.
  */
-export async function browserPlan(manifest: ComponentManifest, operationId: string): Promise<ExecutionPlan> {
+export async function browserPlan(manifest: ComponentAnyManifest, operationId: string): Promise<ExecutionPlan> {
   return { planId: 'browser-job', planVersion: 1, location: 'browser', kind: 'job',
     planDigest: await digestOf({ planId: 'browser-job', planVersion: 1, componentId: manifest.componentId,
       componentVersion: manifest.version, operationId }) }
 }
 /** Declared ceiling, not a looser per-run guess: 5 s, 16 MiB algorithm memory, 1 MiB in/out,
  *  2 concurrent (queue 4). These are algorithm limits, not Chrome's total. */
-export function browserLimits(manifest: ComponentManifest,
+export function browserLimits(manifest: ComponentAnyManifest,
   operation: { budgets: { timeMs: number; outputBytes: number } }): ExecutionLimits {
-  return { timeMs: operation.budgets.timeMs, memoryPages: manifest.algorithm!.memoryPages,
+  const algorithm = manifestAlgorithm(manifest)
+  if (!algorithm) throw new Error('capability-unavailable')
+  return { timeMs: operation.budgets.timeMs, memoryPages: algorithm.memoryPages,
     inputBytes: defaultExecutionLimits.inputBytes, outputBytes: operation.budgets.outputBytes,
     concurrentJobs: defaultExecutionLimits.concurrentJobs, queuedJobs: defaultExecutionLimits.queuedJobs }
 }
@@ -38,7 +41,7 @@ export function browserLimits(manifest: ComponentManifest,
 export function browserExecutionLimits(binding: ComponentBinding,
   operation: { operationId: string; budgets: { timeMs: number; outputBytes: number } }, plan?: CourseExecutionPlan) {
   const manifest = binding.definition.manifest
-  if (manifest.formatVersion !== 1 || !manifest.algorithm) throw new Error('capability-unavailable')
+  if (!manifestAlgorithm(manifest)) throw new Error('capability-unavailable')
   return teacherExecutionLimits(browserLimits(manifest, operation), binding, operation.operationId, plan)
 }
 
@@ -54,8 +57,10 @@ export async function executionAction(input: {
   input = { ...input, binding: structuredClone(input.binding), receiver: structuredClone(input.receiver), parameters: structuredClone(input.parameters),
     placement: input.placement && structuredClone(input.placement) }
   const manifest = input.binding.definition.manifest
-  if (manifest.formatVersion !== 1 || !manifest.operations || !manifest.algorithm) throw new Error('capability-unavailable')
-  const operation = manifest.operations.find(item => item.operationId === input.operationId)
+  const algorithm = manifestAlgorithm(manifest)
+  const operations = manifestAlgorithmOperations(manifest)
+  if (!operations || !algorithm) throw new Error('capability-unavailable')
+  const operation = operations.find(item => item.operationId === input.operationId)
   if (!operation) throw new Error('capability-unavailable')
   if (!acceptsState(operation.parameters, input.parameters)) throw new Error('invalid-input')
   if (input.placement) {
@@ -66,9 +71,9 @@ export async function executionAction(input: {
   if (state.contentId !== input.expectedContentId) throw new Error('conflict')
   const resources = [{ kind: 'entry' as const, resourceId: manifest.entry.resourceId, sha256: manifest.entry.sha256,
     byteLength: manifest.entry.byteLength, mediaType: manifest.entry.mediaType },
-    { kind: 'algorithm' as const, resourceId: manifest.algorithm.resource.resourceId,
-      sha256: manifest.algorithm.resource.sha256, byteLength: manifest.algorithm.resource.byteLength,
-      mediaType: manifest.algorithm.resource.mediaType }]
+    { kind: 'algorithm' as const, resourceId: algorithm.resource.resourceId,
+      sha256: algorithm.resource.sha256, byteLength: algorithm.resource.byteLength,
+      mediaType: algorithm.resource.mediaType }]
   const scope = actionScopeFromWorkspaceKey(input.workspace.key)
   const limits = browserExecutionLimits(input.binding, operation, input.placement?.plan)
   await verifyTeacherExecutionPlan(input.binding, operation.operationId, 'browser', input.placement?.plan)

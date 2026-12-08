@@ -118,6 +118,7 @@ export function createLearningEntry(options: {
   teacherCourseQuery?(identity: SpaceIdentity, courseId: string, query: string | undefined, offset: number, limit: number): Promise<readonly TeacherTaskSummary[]>;
   teacherDesign?(identity: SpaceIdentity, courseId: string, command: unknown): Promise<unknown>;
   teacherLibrary?(identity: SpaceIdentity, courseId: string, command: unknown): Promise<unknown>;
+  teacherComponentLibrary?(identity: SpaceIdentity, command: unknown): Promise<unknown>;
   courseInbox?: ReturnType<typeof createCourseInbox>;
   authorizeTeacherCourse?(identity: SpaceIdentity, courseId: string): Promise<void>;
   teacherCatalog?(identity: SpaceIdentity): Promise<unknown>;
@@ -367,11 +368,12 @@ export function createLearningEntry(options: {
       }
       let boundTeacher: SpaceIdentity | undefined;
       if (teacher) {
-        const sessionRoute = route === 'agent-sessions/start' || /^agent-sessions\/[0-9a-f-]{36}\/(?:materials|pdf)(?:\/|$)/.test(route) || /^agent-sessions(?:\/[0-9a-f-]{36}(?:\/(?:skills|conversation|inputs(?:\/[0-9a-f-]{36}\/control)?|requests\/[0-9a-f-]{36}|runs\/[0-9a-f-]{36}\/(?:stop|continue)))?)?$/.test(route);
+        const questionResponse = method === 'POST' && /^agent-sessions\/[0-9a-f-]{36}\/waits\/[0-9a-f-]{36}\/responses$/.test(route);
+        const sessionRoute = questionResponse || route === 'agent-sessions/start' || /^agent-sessions\/[0-9a-f-]{36}\/(?:materials|pdf)(?:\/|$)/.test(route) || /^agent-sessions(?:\/[0-9a-f-]{36}(?:\/(?:skills|conversation|inputs(?:\/[0-9a-f-]{36}\/control)?|requests\/[0-9a-f-]{36}|runs\/[0-9a-f-]{36}\/(?:stop|continue)))?)?$/.test(route);
         const modelRoute = /^models\/(?:teacher-selection|images(?:\/read)?|connections(?:\/[0-9a-f-]{36}\/credential)?|providers(?:\/(?:test-connection|[0-9a-f-]{36}\/delete))?|profiles|directory|checks(?:\/[0-9a-f-]{36}(?:\/(?:dispatch|cancel))?)?|results\/[0-9a-f-]{36})$/.test(route);
         const skillRoute = /^skills(?:\/(?:import|document|disable|remove|github-package))?$/.test(route);
         if (!sessionRoute && !modelRoute && !skillRoute && !/^plugins(?:\/(?:preview|install|enable))?$/.test(route)
-          && !['teacher-task-design', 'teacher-library', 'teacher-course-query', 'course-inbox', 'course-inbox/contacts'].includes(route)
+          && !['teacher-task-design', 'teacher-library', 'teacher-component-library', 'teacher-course-query', 'course-inbox', 'course-inbox/contacts'].includes(route)
           || !['GET', 'POST'].includes(method ?? ''))
           throw new StorageError('missing');
         if (typeof remote === 'string' && remote.startsWith('school:')) {
@@ -478,6 +480,16 @@ export function createLearningEntry(options: {
           [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
         await options.authorizeTeacherCourse?.(identity, input.courseId);
         sendLearning(response, 200, await options.teacherLibrary(identity, input.courseId, input.command));
+        return true;
+      }
+      if (route === 'teacher-component-library' && method === 'POST' && teacher) {
+        if (!options.teacherComponentLibrary || readOnly) throw new StorageError('unavailable');
+        const command = await readLearningBody(request, 24 * 1024 * 1024);
+        const identity = boundTeacher ?? await current(request);
+        if (request.headers['x-xj-expected-subject'] !==
+          [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
+        if (!boundTeacher) await options.authorizeTeacher?.(identity);
+        sendLearning(response, 200, await options.teacherComponentLibrary(identity, command));
         return true;
       }
       if ((route === 'course-inbox' || route === 'course-inbox/contacts') && teacher) {

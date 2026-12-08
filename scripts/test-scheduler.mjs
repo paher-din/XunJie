@@ -112,7 +112,18 @@ export async function runVerification({ root, options, phases }) {
     writeFileSync(summaryFile, value);
     const temporary = join(logRoot, `latest-${process.pid}.tmp`);
     writeFileSync(temporary, value);
-    renameSync(temporary, join(logRoot, 'latest.json'));
+    const latest = join(logRoot, 'latest.json');
+    // A Windows reader can briefly deny replacement. Keep the previous complete
+    // snapshot readable and serialize writers until this snapshot is published.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(temporary, latest);
+        break;
+      } catch (error) {
+        if (process.platform !== 'win32' || !['EACCES', 'EPERM', 'EBUSY'].includes(error.code) || attempt >= 6) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 2 ** attempt);
+      }
+    }
   };
   const report = message => { if (logFile) appendFileSync(logFile, message + '\n'); console.log(message); };
   save();

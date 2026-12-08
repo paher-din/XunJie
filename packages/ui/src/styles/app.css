@@ -1,3 +1,5 @@
+@import '../course-component/controls.css';
+
 * {
   box-sizing: border-box;
 }
@@ -30,46 +32,6 @@ body {
 [hidden] {
   display: none !important;
 }
-button,
-input {
-  font: inherit;
-}
-button {
-  cursor: pointer;
-  color: inherit;
-  border: 0;
-  background: none;
-}
-button:hover {
-  filter: brightness(0.96);
-}
-/* 已是当前项的分段按钮（滑轨上的白色滑块、已选分段）不跟着压暗：brightness 会把白面
-   和它的投影一起弄脏，悬停时读起来像"选中项变灰"。悬停反馈只留给未选中项（文字转深）。
-   选中标记不止 aria-pressed：页签用 .active、会话用 .is-on、导航用 aria-current，
-   这里一次收全，任何「已选中」的按钮悬停都不再叠全局压暗。 */
-button[aria-pressed='true']:hover,
-button[aria-checked='true']:hover,
-button[aria-selected='true']:hover,
-button[aria-current]:hover,
-button.active:hover,
-button.is-active:hover,
-button.is-selected:hover,
-button.is-on:hover {
-  filter: none;
-}
-button:focus-visible,
-input:where([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color'], [type='submit'], [type='button'], [type='reset'], [type='image']):focus-visible {
-  outline: 3px solid var(--focus-ring);
-  outline-offset: 3px;
-}
-/* 文本字段的焦点必须落在控件自身。泛型输入收进边框内侧画 2px accent，
-   不再向控件外浮一圈（蓝环、白缝、灰边会读成第二张框）。
-   白底字段要柔光时由 .st-input 或组件自己叠 --focus-glow，口径见 DESIGN.md「焦点」。 */
-:where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']):not([type='submit']):not([type='button']):not([type='reset']):not([type='image']), textarea, select):focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
 /* ---------- 滚动条：细、半透明、轨道透明 ---------- */
 * {
   scrollbar-width: thin;
@@ -96,25 +58,6 @@ input:where([type='checkbox'], [type='radio'], [type='range'], [type='file'], [t
 ::-webkit-scrollbar-corner {
   background: transparent;
 }
-h1 {
-  font-size: 28px;
-  font-weight: 600;
-  letter-spacing: -0.4px;
-  margin: 8px 0;
-  font-family: 'LXGW WenKai', 'Kaiti SC', STKaiti, serif;
-}
-h2 {
-  font-size: 17px;
-  font-weight: 600;
-  margin: 0;
-  font-family: 'LXGW WenKai', 'Kaiti SC', STKaiti, serif;
-}
-h3 {
-  font-size: 17px;
-  margin: 0 0 8px;
-  font-family: 'LXGW WenKai', 'Kaiti SC', STKaiti, serif;
-}
-
 /* ---------- 外壳：inset 布局——透明侧栏 + 主区白卡片 ---------- */
 .shell {
   position: relative;
@@ -1015,29 +958,6 @@ h3 {
   font-size: 15px;
   font-weight: 500;
   color: var(--muted);
-}
-/* 主 / 次级按钮共用盒：吸附控件高度阶梯的 32px、文字 13px，区别只在填充 */
-.primary,
-.outline {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 16px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.primary {
-  background: var(--primary);
-  color: var(--on-primary);
-}
-.outline {
-  border: 1px solid var(--line-strong);
-  background: var(--raised);
-  color: var(--ink-soft);
 }
 .ui-button-busy {
   display: inline-grid;
@@ -7927,25 +7847,6 @@ h3 {
 }
 
 /* ---------- 控件 ---------- */
-.st-input {
-  width: 100%;
-  height: 36px;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  padding: 0 12px;
-  font-size: 13px;
-  color: var(--ink);
-  background: var(--raised);
-  transition: border-color 0.15s cubic-bezier(0.3, 1, 0.35, 1), box-shadow 0.15s cubic-bezier(0.3, 1, 0.35, 1);
-}
-.st-input::placeholder {
-  color: var(--faint);
-}
-.st-input:focus {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: var(--focus-glow);
-}
 @media (forced-colors: active) {
   .st-input:focus-visible,
   .user-edit:has(> .user-edit-field:focus-visible),

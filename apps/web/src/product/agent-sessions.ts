@@ -9,7 +9,7 @@ import { learningTargetSchema, type LearningTarget, type SpaceIdentity } from '@
 
 export interface SessionSubject { identity: SpaceIdentity; spaceKey: string; namespace: string; teacherCourseId?: string
   /** The teacher's own cross-course conversations; never true together with `teacherCourseId`. */
-  teacherHome?: boolean }
+  teacherHome?: boolean; componentSessionKey?: string }
 
 /** One verified route visit can fetch its first projection while the reader module loads. */
 export interface InitialSessionRead {
@@ -57,7 +57,7 @@ export class AgentSessionsClient {
   constructor(readonly subject: SessionSubject) {
     this.scope = JSON.stringify([subject.namespace, subject.spaceKey, subject.identity.kind, subject.identity.environmentId,
       subject.identity.spaceId, subject.identity.principalId,
-      ...(subject.teacherCourseId ? [subject.teacherCourseId] : []), ...(subject.teacherHome ? ['home'] : [])])
+      ...(subject.teacherCourseId ? [subject.teacherCourseId] : []), ...(subject.componentSessionKey ? [subject.componentSessionKey] : []), ...(subject.teacherHome ? ['home'] : [])])
   }
   private endpoint(route: string) {
     return '/api/learning/agent-sessions' + (route && !route.startsWith('?') ? '/' + route : route)

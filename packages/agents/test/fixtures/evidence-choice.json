@@ -1,0 +1,67 @@
+{
+  "title": "哪一句有原文支撑？",
+  "goal": "学生能区分材料直接支持的观察和需要补充证据的因果解释。",
+  "instruction": "读校刊启事，选出有原文支撑的判断。再看另一项需要补充什么证据。",
+  "material": {
+    "label": "校刊启事",
+    "text": "受持续降雨影响，本周的露天读书会改在图书馆报告厅举行。报名名单和活动内容按原计划执行。",
+    "source": "为本课拟写的校园材料"
+  },
+  "inputs": [
+    {
+      "id": "claim",
+      "label": "哪一句可以直接得出？",
+      "kind": "choice",
+      "initial": null,
+      "options": [
+        {
+          "id": "record",
+          "label": "持续降雨使读书会更换了场地。"
+        },
+        {
+          "id": "cause",
+          "label": "改址是因为报名人数超出了预期。"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "id": "reason",
+      "label": "判断依据",
+      "kind": "feedback",
+      "choice": "claim",
+      "responses": {
+        "record": "“受持续降雨影响”给出了改址原因，“改在图书馆报告厅”说明了结果。",
+        "cause": "启事只提到报名名单按原计划执行。要判断人数是否超出预期，还得核对报名表与原定容量。"
+      }
+    }
+  ],
+  "contrast": {
+    "input": "claim",
+    "output": "reason",
+    "before": "observed",
+    "after": "inferred",
+    "effect": "changes"
+  },
+  "checks": [
+    {
+      "id": "observed",
+      "inputs": {
+        "claim": "record"
+      },
+      "expected": {
+        "reason": "“受持续降雨影响”给出了改址原因，“改在图书馆报告厅”说明了结果。"
+      }
+    },
+    {
+      "id": "inferred",
+      "inputs": {
+        "claim": "cause"
+      },
+      "expected": {
+        "reason": "启事只提到报名名单按原计划执行。要判断人数是否超出预期，还得核对报名表与原定容量。"
+      }
+    }
+  ]
+}

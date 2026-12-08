@@ -7,7 +7,9 @@ import { buildPreviewHtml, previewAssetPath } from './html-document'
 type Mode = 'preview' | 'source'
 const noAssets: RelativePreviewAsset[] = []
 
-export function HtmlFilePreview({ file, relativeAssets = noAssets }: { file: PreviewFile; relativeAssets?: RelativePreviewAsset[] }) {
+export function HtmlFilePreview({ file, relativeAssets = noAssets }: {
+  file: PreviewFile; relativeAssets?: RelativePreviewAsset[]
+}) {
   const [mode, setMode] = useState<Mode>('preview')
   const [source, setSource] = useState('')
   const [html, setHtml] = useState('')

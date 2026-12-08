@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import { acceptsState, componentMessageSchema, componentChangeSchema, componentStateSchema,
   componentStateName, componentInstanceId, componentReferenceSelectionSchema, componentReferenceLocateSchema, componentExecutionSubmitSchema, componentExecutionQuerySchema,
-  componentExecutionStopSchema, componentEventSchema, type ComponentEvent, type ComponentBinding } from '@xunjie/contracts/components'
+  componentExecutionStopSchema, componentEventSchema, manifestAlgorithm, manifestAlgorithmOperations,
+  type ComponentEvent, type ComponentBinding } from '@xunjie/contracts/components'
 import { executionCapabilitiesSchema, type CourseExecutionPlan, type ExecutionDevice } from '@xunjie/contracts/execution'
 import type { ReliableWorkspace } from '../reliable-workspace'
 import { operationPlacement, verifyTeacherExecutionPlan } from '../tool-execution/placement'
@@ -29,7 +30,9 @@ export function createComponentBridge(workspace: ReliableWorkspace, activityId: 
   const manifest = binding.definition.manifest
   /** A published course plan answers per operation; an operation the plan does not pin gets no answer. */
   function decisionFor(operationId: string) {
-    if (!placement || manifest.formatVersion !== 1 || !manifest.operations || !manifest.algorithm) return undefined
+    const algorithm = manifestAlgorithm(manifest)
+    const operations = manifestAlgorithmOperations(manifest)
+    if (!placement || !operations || !algorithm) return undefined
     try {
       return operationPlacement(binding, operationId, 'job', placement)
     } catch { return undefined } // The release and its plan disagree, so this operation states nothing.
@@ -55,7 +58,7 @@ export function createComponentBridge(workspace: ReliableWorkspace, activityId: 
   /** The host, not the component, assembles the fixed basis, plan and limits from the manifest. */
   async function submitExecution(raw: unknown) {
     const input = componentExecutionSubmitSchema.parse(raw)
-    if (manifest.formatVersion !== 1 || !manifest.operations || !manifest.algorithm) throw new Error('capability-unavailable')
+    if (!manifestAlgorithmOperations(manifest) || !manifestAlgorithm(manifest)) throw new Error('capability-unavailable')
     if (!execution || !execution.canRun()) throw new Error('capability-unavailable')
     const decision = decisionFor(input.operationId)
     if (placement && (!decision || decision.location !== 'browser' || decision.owner !== 'device')) throw new Error('capability-unavailable')
@@ -125,15 +128,16 @@ export function createComponentBridge(workspace: ReliableWorkspace, activityId: 
     const capability = message.method
     if (capability === 'execution.capabilities') {
       z.object({}).strict().parse(message.payload)
-      if (manifest.formatVersion !== 1 || !manifest.operations || !manifest.algorithm) throw new Error('capability-unavailable')
+      const operations = manifestAlgorithmOperations(manifest)
+      if (!operations || !manifestAlgorithm(manifest)) throw new Error('capability-unavailable')
       const runnable = !!execution && execution.canRun()
       // Exactly the plan and limits the accepted command will carry, plus the executor's real counts.
       const counts = execution ? execution.controller.counts() : { running: 0, queued: 0 }
       // A published course plan answers per operation; an operation the plan does not pin gets no answer.
-      const decisions = manifest.operations.map(item => decisionFor(item.operationId))
+      const decisions = operations.map(item => decisionFor(item.operationId))
       return executionCapabilitiesSchema.parse({ plans: execution
-        ? await Promise.all(manifest.operations.map(item => browserPlan(manifest, item.operationId))) : [],
-      operations: await Promise.all(manifest.operations.map(async (item, index) => {
+        ? await Promise.all(operations.map(item => browserPlan(manifest, item.operationId))) : [],
+      operations: await Promise.all(operations.map(async (item, index) => {
         const decision = decisions[index]
         let blocked = !!placement && (!decision || decision.location !== 'browser' || decision.owner !== 'device')
         let limits = browserLimits(manifest, item)

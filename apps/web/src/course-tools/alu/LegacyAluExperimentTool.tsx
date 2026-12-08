@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { SelectField } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
 import type { ComponentBinding } from '@xunjie/contracts/components'
-import { componentStateName } from '@xunjie/contracts/components'
+import { componentStateName, runtimeAdapter } from '@xunjie/contracts/components'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { isTerminalExecutionState } from '@xunjie/contracts/execution'
 import { useActivitySession } from '../../product/ActivitySession'
@@ -39,7 +39,7 @@ export function LegacyAluExperimentTool({activity,binding,spaceKey,namespace,aut
     }).catch(error=>{if(active)setNote(`实验准备未完成：${error instanceof Error?error.message:'存储不可用'}`)})
     return()=>{active=false}
   },[activity,binding,spaceKey,namespace,authorized,workspace,attempt,compact])
-  if(manifest.formatVersion!==3) return null
+  if (!runtimeAdapter(manifest)) return null
   const instanceId=`${activity.activityId}:${binding.key}`,current=readComponentState(workspace,binding,instanceId)
   const values=current.content as Record<string,number>
   const running=executions.records.some(r=>r.action.execution.instance.instanceId===instanceId && r.query.statusKnowledge==='confirmed' && !isTerminalExecutionState(r.query.state))

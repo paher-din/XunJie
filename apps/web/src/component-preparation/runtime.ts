@@ -1,15 +1,30 @@
 import { componentBundleSchema, componentRuntimeResourceContentSchema, componentPreparationReportSchema,
-  type ComponentRuntimeManifest, type PreparationReasonCode } from '@xunjie/contracts/components'
+  runtimeAdapter, type PreparationReasonCode } from '@xunjie/contracts/components'
 import { learningRequest } from '../product/learningTransport'
 import { decodeBase64, detectDevice, fingerprint, hostVersion, missingFeatures, sha256 } from './device'
 import { preparationStore, withPreparationLock, type PreparationRecord, type PreparationStore } from './store'
 import type { PreparationTarget, PreparationSnapshot } from './preparation'
 import { selfCheckIcarus,icarusProfile,supportsIcarus } from '../tool-execution/icarus-runtime'
 
-function manifestOf(target: PreparationTarget): ComponentRuntimeManifest {
-  const manifest=target.binding.definition.manifest
-  if(manifest.formatVersion!==3) throw new Error('unsupported-version')
-  return manifest
+function manifestOf(target: PreparationTarget) {
+  const manifest = target.binding.definition.manifest
+  const runtime = runtimeAdapter(manifest)
+  if ((manifest.formatVersion !== 3 && manifest.formatVersion !== 4)
+    || !runtime || !manifest.environment || !manifest.budget || !manifest.selfTest || !('fixture' in manifest.selfTest))
+    throw new Error('unsupported-version')
+  return {
+    componentId: manifest.componentId,
+    version: manifest.version,
+    entry: manifest.entry,
+    requiredCapabilities: manifest.requiredCapabilities,
+    runtime,
+    environment: manifest.environment,
+    budget: {
+      ...manifest.budget,
+      preparationTimeoutMs: manifest.budget.preparationTimeoutMs,
+    },
+    selfTest: manifest.selfTest,
+  }
 }
 export function runtimeScope(target: PreparationTarget) {
   const m=manifestOf(target)
@@ -105,7 +120,7 @@ export function createRuntimePreparation(options: {store?:PreparationStore; chec
           || !supportsIcarus(m.runtime.bundleIdentity) || m.runtime.operations.some(operation=>
             !(icarusProfile.operationIds as readonly string[]).includes(operation.operationId)
             || operation.budgets.memoryMiB!==icarusProfile.memoryMiB))throw new Error('unsupported-version')
-        if(missingFeatures(device,m.environment.requiredFeatures).length) throw new Error('device-feature-missing')
+        if(missingFeatures(device,m.environment.requiredFeatures as Parameters<typeof missingFeatures>[1]).length) throw new Error('device-feature-missing')
         record.stage='fetch';record.status='preparing';await commit()
         let cacheHit=true, resourceBytes=0
         const refs=[{...m.entry,path:'$entry'},...m.runtime.resources]

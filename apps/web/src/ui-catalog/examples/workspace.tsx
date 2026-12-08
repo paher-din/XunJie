@@ -455,7 +455,20 @@ function GuideDemo({ card = false }: { card?: boolean }) {
     onIpClick={() => setEvent('本地打开学习助手')} /></div></Stage>
 }
 
+function LessonActivitiesDemo() {
+  const [selected, setSelected] = useState('source')
+  return <div style={{ height: 480 }}>
+    <W.LessonActivities selected={selected} onSelect={setSelected} items={[
+      { key: 'source', title: '阅读史料', placement: 'step', body: <p>阅读材料，找出与事件日期相关的原句。</p> },
+      { key: 'notes', title: '证据摘录', placement: 'companion', body: <textarea aria-label="摘录原句" /> },
+      { key: 'conclusion', title: '整理结论', placement: 'step', body: <textarea aria-label="写下判断依据" /> },
+    ]} />
+  </div>
+}
+
 export const workspaceEntries: CatalogEntry[] = [
+  entry('LessonActivities', 'LessonActivities', '按课堂步骤切换活动，并排展示随步材料与记录。', ['items', 'selected', 'onSelect'], [],
+    [state('steps', '阅读、记录与切换步骤', LessonActivitiesDemo)]),
   entry('TaskProgress', 'TaskPresentation', '受控进度环；每个实例的 gradient ID 独立。', ['percent/done/status', 'title/ariaLabel'], [], [state('progress', '进行中／可调进度', () => <TaskProgressDemo />), state('done', '已完成', () => <TaskProgressDemo done />)]),
   entry('TaskInfo', 'TaskPresentation', '任务展示字段由调用方提供，演示说明可省略。', ['name/status/goal', 'percent/done/currentProgress/stage/deadline/course', 'demoNotice?'], ['ProgressBar', '状态节点插槽'], [state('plain', '无演示标识', () => <TaskInfoDemo />), state('demo', '显式演示标识', () => <TaskInfoDemo demo />)]),
   entry('CompilerProblemsPanel', 'CompilerProblemsPanel', '编译问题列表与源码定位。',

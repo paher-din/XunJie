@@ -1,4 +1,4 @@
-import { componentStateName, type ComponentBinding } from '@xunjie/contracts/components'
+import { componentStateName, manifestAlgorithm, manifestAlgorithmOperations, type ComponentBinding } from '@xunjie/contracts/components'
 import { isTerminalExecutionState } from '@xunjie/contracts/execution'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { useRef, useSyncExternalStore } from 'react'
@@ -35,14 +35,17 @@ export function ExecutionPanel({ activity, binding, authorized, requestIds }: {
     && record.action.execution.instance.key === binding.key && (!requestIds || requestIds.has(record.requestId)))
   const running = records.some(record => !isTerminalExecutionState(record.query.state))
   const canRun = authorized && !workspace.isReadOnly() && !workspace.accessDenied() && !work.conflict && work.ready && !running
+  const manifest = binding.definition.manifest
+  const algorithmOps = manifestAlgorithm(manifest) ? manifestAlgorithmOperations(manifest) : undefined
+  const supported = !!algorithmOps?.length
   const rerun = async () => {
     try {
-      // Only a format 1 aggregate component re-runs from this panel; other families own their form.
-      if (binding.definition.manifest.formatVersion !== 1) { toast.info('这类组件从它自己的实验区发起运行。'); return }
+      // Only a WASM algorithm aggregate component re-runs from this panel; other families own their form.
+      if (!algorithmOps?.length) { toast.info('这类组件从它自己的实验区发起运行。'); return }
       const current = readComponentState(workspace, binding, instanceId)
       const action = await executionAction({ workspace, binding, instanceId,
         receiver: { receiverId: execution.receiver.identity.receiverId, location: 'local', kind: 'execution' },
-        operationId: binding.definition.manifest.operations?.[0]?.operationId ?? 'aggregate',
+        operationId: algorithmOps[0]?.operationId ?? 'aggregate',
         parameters: (current.content as { parameters: unknown }).parameters,
         expectedContentId: current.contentId, requestId: crypto.randomUUID(),
         placement: activity.course?.executionPlan ? { plan: activity.course.executionPlan,
@@ -78,7 +81,6 @@ export function ExecutionPanel({ activity, binding, authorized, requestIds }: {
     const anchor = document.createElement('a'); anchor.href = url; anchor.download = artifact.name; anchor.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
-  const supported = binding.definition.manifest.formatVersion === 1
   return <section className="execution-panel" aria-label="计算记录">
     <header>
       <h2>{supported ? '计算记录' : '运行记录'}</h2>

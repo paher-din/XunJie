@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { ComponentBinding } from '@xunjie/contracts/components'
+import { manifestSession, type ComponentBinding } from '@xunjie/contracts/components'
 import type { ExecutionPlacement } from './placement'
 import { executionDeviceSchema, executionPlatformSchema, isCourseExecutionPlanV2, type CourseExecutionPlan, type ExecutionDevice, type ExecutionPlatform } from '@xunjie/contracts/execution'
 
@@ -67,7 +67,7 @@ export function sessionExecutionDevice(environment: ExecutionEnvironment, platfo
 export function sessionPlacementFromEnvironment(binding: ComponentBinding, plan: CourseExecutionPlan,
   environment: ExecutionEnvironment | undefined, platform: ExecutionPlatform | null): ExecutionPlacement {
   const manifest = binding.definition.manifest
-  const session = manifest.formatVersion === 1 ? manifest.session : undefined
+  const session = manifestSession(manifest)
   if (!session) throw new Error('not-planned')
   const device = environment ? sessionExecutionDevice(environment, platform, session) : observeExecutionDevice()
   let remoteAvailable = environment?.secureTransport === true && environment.remoteAvailable
