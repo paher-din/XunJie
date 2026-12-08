@@ -5,7 +5,7 @@ import {
   ActionBar, AgentEmptyState, AgentMessage, AttachmentTile, BackToBottom, Block, Chars,
   ChatComposerDock, ChatError, ChatViewport, CodeBlock, ConceptBlock, ConceptCard, FailureCard,
   GenCard, GenFailCard, GenLiveCard, Inline, ListBlock, Markdown, MessageCitations, MessageRail, MessageTaskCard,
-  PromptInput, PromptModelPicker, QueueNotice, QuizCard, SendFlight, captureSendFlightSource, StepsBlock, StopLine, TableBlock, TaskPicker,
+  PromptInput, PromptModelPicker, QueueNotice, QuizCard, RunIndicator, SendFlight, captureSendFlightSource, StepsBlock, StopLine, TableBlock, TaskPicker,
   ThinkingSettled, ThinkTail, TurnAriaStatus, UserMessage, WaitTail, Waveform,
   type ChatMessageData, type ConceptCardData, type GenCardData, type GenHostFactory,
   type PromptAttachment, type SendFlightSource, type TileRect, type TurnPhase,
@@ -341,6 +341,14 @@ export const chatEntries: CatalogEntry[] = [
     source: 'packages/ui/src/chat/AgentThinking.tsx', exampleSource, props: ['text', 'active', 'truncated', 'durationMs'], dependencies: ['Markdown', 'Collapsible', 'Spinner'],
     states: [{ id: 'active', name: '正在思考', component: () => <Frame><AgentThinking text="先核对问题中的已知条件，再比较可行的解法。" active /></Frame>, height: 350 },
       { id: 'settled', name: '已完成，可重新展开', component: () => <Frame><AgentThinking text="已核对问题中的条件，下面给出解释。" active={false} /></Frame>, height: 350 }] },
+  { id: 'run-indicator', name: 'RunIndicator', description: '回合状态行：变形的圈⇄无穷字形、滚动的状态词与秒数，落定后字形收起。', importPath,
+    source: 'packages/ui/src/chat/RunIndicator.tsx', exampleSource, props: ['phase', 'durationMs', 'since', 'flowKey'], dependencies: ['XunJie tokens'],
+    states: [
+      { id: 'waiting', name: '等待响应', component: () => <Frame><RunIndicator phase="waiting" since={Date.now()} /></Frame>, height: 160 },
+      { id: 'thinking', name: '正在思考', component: () => <Frame><RunIndicator phase="thinking" since={Date.now()} /></Frame>, height: 160 },
+      { id: 'executing', name: '正在执行', component: () => <Frame><RunIndicator phase="executing" since={Date.now()} /></Frame>, height: 160 },
+      { id: 'settled', name: '已执行／字形收起', component: () => <Frame><RunIndicator phase="settled" durationMs={8000} /></Frame>, height: 160 },
+    ] },
   { id: 'prompt-model-picker', name: 'PromptModelPicker', description: '复用输入框的模型菜单；供应商分组、品牌图标和选用由调用方提供。', importPath,
     source: 'packages/ui/src/chat/PromptModelPicker.tsx', exampleSource, props: ['model/models/onChange/disabled', 'models[].group', 'open/onOpenChange', 'align'], dependencies: ['Icon', 'Base UI Menu'], states: [
       { id: 'ready', name: '选用模型／键盘操作', component: ModelPickerDemo }, { id: 'disabled', name: '不可切换', component: () => <ModelPickerDemo disabled /> },

@@ -32,7 +32,7 @@
 .agent-stream-lab-tools h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
 .agent-stream-lab-tools header p { margin: 0; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .agent-stream-lab-tools input { width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--ink); font: 12px/1.5 var(--font-sans); }
-.agent-stream-lab-tools input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+.agent-stream-lab-tools input:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus-glow); }
 .agent-stream-lab-tools .agent-stream-lab-group { padding-top: 8px; gap: 4px; }
 .agent-stream-lab-tools .agent-stream-lab-group summary { font-size: 11px; }
 .agent-stream-lab-tools .agent-stream-lab-group > p { margin: 0 0 2px; font-size: 10.5px; line-height: 1.5; color: var(--faint); }
