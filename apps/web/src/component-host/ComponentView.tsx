@@ -90,14 +90,14 @@ function createLocalPreviewWorkspace(
         if (existing.inputDigest !== operation.inputDigest) throw new Error('conflict')
         return existing.receipt
       }
-      const prevContentId = state.files.find(item => item.mediaType === 'application/vnd.xunjie.component-state+json')?.contentId ?? null
       apply()
+      const contentId = state.files.find(item => item.mediaType === 'application/vnd.xunjie.component-state+json')?.contentId ?? null
       const receipt = {
         inputDigest: operation.inputDigest,
         confirmation: 'local-protected' as const,
-        contentId: prevContentId,
+        contentId,
         requestedContentId: operation.contentId,
-        superseded: false,
+        superseded: contentId !== operation.contentId,
       }
       ops.set(opKey, { inputDigest: operation.inputDigest, receipt })
       return receipt
@@ -218,13 +218,17 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
       }) })
     const locations = new Map<string, (located: boolean) => void>()
     const retire = () => { for (const settle of locations.values()) settle(false); locations.clear(); bridge?.close(); port?.close(); clearTimeout(handshakeTimer); clearTimeout(dependencyTimer); dependencyRequestId = undefined }
-    loaded.current = () => {
+    let previewReadyListener: ((event: MessageEvent) => void) | null = null
+    let previewReadyTimer: ReturnType<typeof setTimeout> | undefined
+    const stopPreviewReady = () => {
+      if (previewReadyListener) window.removeEventListener('message', previewReadyListener)
+      previewReadyListener = null
+      clearTimeout(previewReadyTimer)
+      previewReadyTimer = undefined
+    }
+    const connectHost = () => {
       if (!live || !frame.current?.contentWindow) return
-      if (inlineHtml !== undefined) {
-        if (previewDelivered) return
-        previewDelivered = true
-        frame.current.contentWindow.postMessage({ kind: 'xunjie-file-preview', html: inlineHtml }, '*')
-      }
+      stopPreviewReady()
       retire()
       const mount = createComponentBridge(workspace, activity.activityId, binding,
         () => live && allowed.current && !workspace.accessDenied(),
@@ -334,6 +338,26 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
         if (live && bridge === mount) { retire(); setError('组件未能完成连接。已有作品仍保留，请切换回「作品」核对后重新打开。') }
       }, 10000)
     }
+    loaded.current = () => {
+      if (!live || !frame.current?.contentWindow) return
+      if (inlineHtml === undefined) { connectHost(); return }
+      if (previewDelivered) return
+      previewDelivered = true
+      const target = frame.current.contentWindow
+      // document.open replaces the preview document and neuters a port already queued for it.
+      // Wait until that document says it is listening, then transfer the port.
+      previewReadyListener = (event: MessageEvent) => {
+        if (event.source !== target || event.data?.kind !== 'xunjie-file-preview-ready') return
+        connectHost()
+      }
+      window.addEventListener('message', previewReadyListener)
+      previewReadyTimer = setTimeout(() => {
+        if (!live) return
+        stopPreviewReady()
+        setError('组件未能完成连接。已有作品仍保留，请切换回「作品」核对后重新打开。')
+      }, 10000)
+      target.postMessage({ kind: 'xunjie-file-preview', html: inlineHtml }, '*')
+    }
     const observer = new MutationObserver(() => { const message = initialize(); if (message) port?.postMessage(message) })
     observer.observe(window.document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
     setDocument(null); setError(''); setReady(false)
@@ -401,7 +425,7 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
       setError(failure instanceof Error && failure.message.startsWith('组件') ? failure.message
         : '组件暂时无法打开。已有作品仍保留，可在「作品」中读取或导出后重试。')
     })
-    return () => { live = false; retire(); loaded.current = () => {}; observer.disconnect(); unsubscribe() }
+    return () => { live = false; stopPreviewReady(); retire(); loaded.current = () => {}; observer.disconnect(); unsubscribe() }
   }, [activity, binding, namespace, spaceKey, workspace, execution, interactions, authorized, prepared, attempt, readOnly, waitingForWork, localBundle, localMaterials])
   const blocked = prepared && !!preparation && !preparation.environmentId
   const working = blocked && (preparation.status === 'preparing' || preparation.status === 'unprepared')

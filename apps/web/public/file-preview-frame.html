@@ -14,7 +14,11 @@
           || typeof event.data.html !== 'string') return
         window.removeEventListener('message', receivePreview)
         document.open()
-        document.write(event.data.html)
+        // Announce only from the replacement document, after its own listeners exist.
+        const marker = '</body>'
+        const announce = '<script>parent.postMessage({kind:"xunjie-file-preview-ready"},"*")<' + '/script>'
+        const html = event.data.html.includes(marker) ? event.data.html.replace(marker, announce + marker) : event.data.html + announce
+        document.write(html)
         document.close()
       }
       window.addEventListener('message', receivePreview)

@@ -7,6 +7,7 @@ import type { SessionSkillsPort, TeachingSkillReference } from '@xunjie/contract
 import type { LearningTarget } from '@xunjie/contracts/spaces';
 import { teacherCourseChatInputContextSchema, type TeacherAttachment, teacherDesignCommandSchema, teacherSkillSelections } from '@xunjie/contracts/teacher-agent';
 import { createSkillTools } from '../capabilities/skills/index.js';
+import { commandToolName } from '../capabilities/command/index.js';
 import { createTeacherCourseTools, type TeacherPublishedCourse } from './course-tools.js';
 import { createTaskDesignSaveTool } from './task-design-tool.js';
 import { createConversationCompaction, type CompactionOptions } from '../capabilities/context-compaction/conversation.js';
@@ -46,6 +47,8 @@ interface TeacherAssistantOptions {
     scope(selections: TeachingSkillReference[]):
       Pick<SessionSkillsPort, 'resolveSession' | 'loadSession'>;
   };
+  /** The host attaches `run_command` for this scene, so skill checks can see that name. */
+  commandTool?: boolean;
 }
 
 export function createTeacherAssistant(options?: TeacherAssistantOptions): AgentScenario {
@@ -70,7 +73,7 @@ export function createTeacherAssistant(options?: TeacherAssistantOptions): Agent
     const courseTools = options
       ? [...createTeacherCourseTools(options.course, teacherTarget, scopedDesign, options.library), ...attachmentTools]
       : [];
-    const names = courseTools.map(tool => tool.definition.name);
+    const names = [...courseTools.map(tool => tool.definition.name), ...(options?.commandTool ? [commandToolName] : [])];
     const skill = options?.skills;
     if (!selections.length || !skill || !input.originInput) return { context, materials, teacherTarget, tools: courseTools, availableSkills: [],
       skillFacts: selections.length ? { unavailable: selections } : undefined };

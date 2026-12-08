@@ -20,7 +20,10 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const catalogPath = join(root, 'scripts/product-resources.json');
 const slash = path => path.split(sep).join('/');
 const builtin = new Set(builtinModules.flatMap(name => [name, `node:${name.replace(/^node:/, '')}`]));
-const stagedExternals = new Set(['pdfjs-dist/legacy/build/pdf.mjs', '@napi-rs/canvas', 'playwright-core']);
+const stagedExternals = new Set([
+  'pdfjs-dist/legacy/build/pdf.mjs', '@napi-rs/canvas', 'playwright-core',
+  '@anthropic-ai/sandbox-runtime', '@microsoft/mxc-sdk', '@microsoft/mxc-sdk/v1',
+]);
 const forbidden = /(?:^|\/)(?:tests?|__tests__|fixtures|__fixtures__|acceptance|验收宿主)(?:\/|$)|(?:\.test|\.spec|\.fixtures|test-child|test-host|acceptance-host|acceptance-runner|test-support)\.[^/]+$/i;
 
 async function exists(path) {
@@ -493,6 +496,83 @@ export async function bundleApplication(app, { sourceRoot = root, platform = `${
   return result;
 }
 
+/**
+ * Files the win32-x64 command path never loads. MXC spawn uses
+ * `bin/x64/mxc_ffi.dll` through koffi. That library names `wxc-exec.exe`,
+ * `wslcsdk.dll`, and the WSL and Windows Sandbox helpers, so those stay.
+ * Older Windows uses `vendor/srt-win/x64/srt-win.exe`. `node-pty` loads only
+ * when something asks for a terminal, which this tool does not.
+ */
+export const commandSandboxUnusedPaths = [
+  '@microsoft/mxc-sdk/bin/arm64',
+  '@microsoft/mxc-sdk/bin/x64/libmxc_ffi.so',
+  '@microsoft/mxc-sdk/bin/x64/lxc-exec',
+  '@microsoft/mxc-sdk/bin/x64/unix-test-proxy',
+  '@microsoft/mxc-sdk/bin/x64/mxc-diagnostic-console.exe',
+  '@microsoft/mxc-sdk/bin/x64/wxc-test-proxy.exe',
+  '@anthropic-ai/sandbox-runtime/vendor/seccomp',
+  '@anthropic-ai/sandbox-runtime/vendor/srt-win/arm64',
+  'node-pty',
+];
+
+const unusedSandboxSuffix = /\.(?:map|pdb|d\.ts|spdx\.json)$/i;
+
+async function removeUnusedSandboxSuffixes(directory) {
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) await removeUnusedSandboxSuffixes(path);
+    else if (unusedSandboxSuffix.test(entry.name)) await rm(path, { force: true });
+  }
+}
+
+export async function pruneCommandSandbox(nodeModulesDir, packageDirectories) {
+  for (const relativePath of commandSandboxUnusedPaths) {
+    await rm(join(nodeModulesDir, relativePath), { recursive: true, force: true });
+  }
+  for (const directory of packageDirectories) {
+    if (await exists(directory)) await removeUnusedSandboxSuffixes(directory);
+  }
+}
+
+/** Windows command sandbox stays a real package so its native broker and MXC loader keep their own paths. */
+export async function stageCommandSandbox(app, platform) {
+  if (platform !== 'win32-x64') return [];
+  const staging = await mkdtemp(join(tmpdir(), 'xj-command-sandbox-'));
+  try {
+    await writeFile(join(staging, 'package.json'), `${JSON.stringify({
+      private: true,
+      dependencies: { '@anthropic-ai/sandbox-runtime': '0.0.83', '@microsoft/mxc-sdk': '1.2.0' },
+    })}\n`);
+    // koffi's install script rebuilds for the machine running the package step.
+    // The Windows binary is the optional prebuild; compiling it here fails on macOS.
+    const command = await npmCommand(['install', '--omit=dev', '--ignore-scripts', '--os=win32', '--cpu=x64', '--prefix', staging]);
+    if (!command) throw new Error('打包 Windows 命令沙箱需要 npm。');
+    await run(command[0], command[1], { cwd: staging });
+    const installed = join(staging, 'node_modules');
+    const destination = join(app, 'node_modules');
+    await mkdir(destination, { recursive: true });
+    const copied = [];
+    for (const name of await readdir(installed)) {
+      await cp(join(installed, name), join(destination, name), { recursive: true, dereference: true });
+      if (name.startsWith('@')) {
+        for (const inner of await readdir(join(installed, name))) copied.push(join(destination, name, inner));
+      } else copied.push(join(destination, name));
+    }
+    await pruneCommandSandbox(destination, copied);
+    const packages = [];
+    for (const directory of copied) {
+      if (await exists(directory)) packages.push(directory);
+    }
+    await stat(join(destination, '@anthropic-ai', 'sandbox-runtime', 'package.json'));
+    await stat(join(destination, '@anthropic-ai', 'sandbox-runtime', 'vendor', 'srt-win', 'x64', 'srt-win.exe'));
+    await stat(join(destination, '@microsoft', 'mxc-sdk', 'package.json'));
+    await stat(join(destination, '@koromix', 'koffi-win32-x64', 'win32_x64', 'koffi.node'));
+    return packages;
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+}
+
 export async function buildApplication(app, platform = `${process.platform}-${process.arch}`, cache) {
   const require = createRequire(join(root, 'packages/product-runtime/package.json'));
   const driver = JSON.parse(await readFile(require.resolve('pg/package.json'), 'utf8'));
@@ -510,6 +590,7 @@ export async function buildApplication(app, platform = `${process.platform}-${pr
   await mkdir(join(app, vendor), { recursive: true });
   for (const file of ['mark.min.js', 'LICENSE-mark.js']) await cp(join(root, vendor, file), join(app, vendor, file));
   const pdfDirectories = await stagePdfRuntime(app, platform, cache);
+  const commandSandboxDirectories = await stageCommandSandbox(app, platform);
   // Playwright resolves its protocol data and browser launcher relative to its own package.
   // Only the driver ships here. The authoring tool opens the teacher's installed Chrome.
   const browserDriver = dirname(require.resolve('playwright-core/package.json'));
@@ -517,7 +598,7 @@ export async function buildApplication(app, platform = `${process.platform}-${pr
   const productionDirectories = await productionPackageDirectories();
   const projectLicenses = await copyProjectLicenses(app);
   return { driverVersion: driver.version,
-    dependencies: await bundledLicenses(result.metafile, app, [...productionDirectories, ...pdfDirectories], projectLicenses),
+    dependencies: await bundledLicenses(result.metafile, app, [...productionDirectories, ...pdfDirectories, ...commandSandboxDirectories], projectLicenses),
     projectLicenses, pdfRuntime: 'app/pdf-runtime.json' };
 }
 

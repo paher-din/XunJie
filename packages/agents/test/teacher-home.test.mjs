@@ -82,6 +82,7 @@ test('教师主页场景固定职责，规则版本带新场景', async () => {
   const second = await scene.context({ sessionId: randomUUID(), turnId: randomUUID(), stepId: randomUUID(), identity, inputIds: [], sessionState: {} });
   assert.equal(first.system, second.system);
   assert.match(first.system, /教师主页助手/);
+  assert.doesNotMatch(first.system, /run_command/);
   assert.deepEqual(first.ruleVersions.find(rule => rule.kind === 'scene'),
     { kind: 'scene', id: 'teacher-home-assistant', version: 2 });
   assert.equal(first.facts.currentChinaTime.timeZone, 'Asia/Shanghai');

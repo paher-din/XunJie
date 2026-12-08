@@ -189,7 +189,7 @@ await buildApplication(${JSON.stringify(app)},'darwin-arm64',${JSON.stringify(ca
     // Exercise the production CLI's Windows branch on CI without running any
     // Windows installer. Only its OS-command boundary is a process fixture.
     await build({ entryPoints: [join(app, 'cli.js')], outfile: cli, bundle: true, platform: 'node', format: 'esm',
-      define: { 'process.platform': '"win32"' }, logLevel: 'silent' });
+      define: { 'process.platform': '"win32"' }, external: ['playwright-core'], logLevel: 'silent' });
     const systemRoot = join(directory, 'Windows');
     const executable = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     await mkdir(join(executable, '..'), { recursive: true });

@@ -65,7 +65,9 @@
     "test": "node ../../scripts/test.mjs product-runtime"
   },
   "dependencies": {
+    "@anthropic-ai/sandbox-runtime": "^0.0.83",
     "@larksuite/channel": "^0.7.1",
+    "@microsoft/mxc-sdk": "^1.2.0",
     "@xunjie/agent-runtime": "0.1.0",
     "@xunjie/agents": "0.1.0",
     "@xunjie/contracts": "0.1.0",
