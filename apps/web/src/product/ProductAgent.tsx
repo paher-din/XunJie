@@ -92,7 +92,7 @@ type PostedMessage = Pick<AgentInput, 'sessionId' | 'requestId' | 'text' | 'cont
 type SendFlightState = { requestId: string; source: SendFlightSource }
 
 export function ProductAgent({ identity, spaceKey, namespace, sessionId, session: directorySession, initialRead, studentDirectoryLoading, acceptedFirstMessage, onSession, onWorkspace, onWorkspaceCreated,
-  onSettings, selection, readOnly, viewActive = true, onOpenCourseMaterial, onWorkspaceMessage, onOpenScheduledTask, teacher, directoryPending, directoryError, onRetryDirectory, onNewConversation, scrollMemory }: {
+  onSettings, selection, readOnly, viewActive = true, onOpenCourseMaterial, onWorkspaceMessage, onOpenScheduledTask, teacher, teacherHome, onOpenTeacherSource, directoryPending, directoryError, onRetryDirectory, onNewConversation, scrollMemory }: {
   identity: SpaceIdentity; spaceKey: string; namespace: string; sessionId?: string; session?: AgentSession
   initialRead?: InitialSessionRead; studentDirectoryLoading?: boolean
   acceptedFirstMessage?: AcceptedFirstMessage
@@ -101,6 +101,9 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   onSettings(): void; selection: ModelSelectionController; readOnly: boolean; viewActive?: boolean
   teacher?: { courseId: string; seed: TeacherAgentSeed | null; onSeedApplied(): void; onOpenDesign?(link: TeacherDesignLink): void
     onDesignSaved?(link: TeacherDesignLink, toolCallId: string): void }
+  /** The teacher's own cross-course conversation: teacher model rules, no course target, no attachments. */
+  teacherHome?: boolean
+  onOpenTeacherSource?: (target: { courseId: string; taskId?: string; submissionId?: string }) => void
   directoryPending?: boolean; directoryError?: string; onRetryDirectory?(): void; onNewConversation?(): void
   /** 教师课程页签之间保留阅读位置；换课程时由父级换一个新的 ref。 */
   scrollMemory?: MutableRefObject<ConversationScrollPosition | null>
@@ -108,8 +111,11 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   onWorkspaceMessage?: (source: WorkspaceMessageSource) => Promise<void>
   onOpenScheduledTask?: (taskId: string) => void
 }) {
-  const scope = JSON.stringify([namespace, spaceKey, identity.environmentId, identity.spaceId, identity.principalId, ...(teacher ? [teacher.courseId] : [])])
-  const client = useMemo(() => new AgentSessionsClient({ identity, spaceKey, namespace, teacherCourseId: teacher?.courseId }), [scope])
+  const homeScene = teacherHome === true
+  const scope = JSON.stringify([namespace, spaceKey, identity.environmentId, identity.spaceId, identity.principalId,
+    ...(teacher ? [teacher.courseId] : []), ...(homeScene ? ['home'] : [])])
+  const client = useMemo(() => new AgentSessionsClient({ identity, spaceKey, namespace,
+    ...(teacher ? { teacherCourseId: teacher.courseId } : {}), ...(homeScene ? { teacherHome: true } : {}) }), [scope])
   const imageLoader = useCallback((image: ModelMessageImage) => sessionId
     ? loadAgentImagePreview(client.scope, client.subject, sessionId, image) : Promise.resolve(''), [client, sessionId])
   const outbox = useMemo(() => new SessionOutbox(client), [client])
@@ -140,7 +146,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const clearSkills = useCallback(async (id: string, input: { requestId: string }) => {
     sessionSkillStateSchema.parse(await client.request(id + '/skills/select', { requestId: input.requestId, skills: [] }))
   }, [client])
-  const canUseModel = !teacher || !!selection.selection?.selected && !selection.stale
+  const canUseModel = !(teacher || homeScene) || !!selection.selection?.selected && !selection.stale
   const draftKey = 'xj.agent-draft.' + scope + '.' + (sessionId ?? 'new')
   const composer = useSessionDraft(client.scope, sessionId, 'composer', { text: '', editing: true, expectedVersion: 1 }, draftKey)
   const text = composer.value.text
@@ -446,7 +452,8 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       const materials = attachments.references
       const attachmentNames = attachments.attachmentNames.slice(0, 64)
       const display = attachmentNames.length ? { attachmentNames } : {}
-      const context = teacher ? teacherCourseChatInputContextSchema.parse({
+      const context = homeScene ? { ...(images.length ? { messageImages: images } : {}), ...display }
+        : teacher ? teacherCourseChatInputContextSchema.parse({
         ...(target ? { teacherTarget: target.kind === 'draft'
           ? { kind: target.kind, draftId: target.draftId, revision: target.revision }
           : { kind: target.kind, taskId: target.taskId, releaseId: target.releaseId } } : {}),
@@ -730,6 +737,17 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
             return <Button key={key} variant="outline" onClick={() => teacher.onOpenDesign?.(link.data)}>
               {preview ? '打开发布窗口' : '打开任务草稿'}
             </Button>
+          }) : homeScene && onOpenTeacherSource ? tools => tools.map(tool => {
+            if (tool.name !== 'teacher_courses') return null
+            const result = toolResultData(tool)
+            const courseId = typeof result?.courseId === 'string' ? result.courseId : undefined
+            if (!courseId) return null
+            const taskId = typeof result?.taskId === 'string' ? result.taskId : undefined
+            const submissionId = typeof result?.submissionId === 'string' ? result.submissionId : undefined
+            const open = () => onOpenTeacherSource({ courseId, ...(taskId ? { taskId } : {}), ...(submissionId ? { submissionId } : {}) })
+            return <Button key={viewKey + ':' + tool.toolCallId} variant="outline" onClick={open}>
+              {submissionId ? '打开这份提交' : taskId ? '打开这个任务' : '打开这门课程'}
+            </Button>
           }) : undefined}
           pendingMessages={pendingMessages.length ? pendingMessages : undefined} sendFlightInputId={sendFlightInputId} />
       </SkeletonSwap>
@@ -745,8 +763,9 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         })))}>将此页添加为图片</Button>}
         {reading.pageCount > 1 && reading.record && <nav aria-label="PDF 翻页"><Button variant="outline" disabled={busy || reading.page === 1} onClick={() => void openMaterial(reading.record!, reading.page - 1)}>上一页</Button><span>{reading.page} / {reading.pageCount}</span><Button variant="outline" disabled={busy || reading.page === reading.pageCount} onClick={() => void openMaterial(reading.record!, reading.page + 1)}>下一页</Button></nav>}
         {reading.images.map((src, index) => <img key={index} src={src} alt={`${reading.name} 第 ${reading.page + index} 页`} />)}</section>}</Suspense>
-    </ChatViewport> : <div className="product-agent-body"><AgentEmptyState title="今天想探讨什么？"
-      description="直接提问就行，也可以附上文本或 PDF 一起发。" /></div>}
+    </ChatViewport> : <div className="product-agent-body"><AgentEmptyState title={homeScene ? '今天先看哪件事？' : '今天想探讨什么？'}
+      description={homeScene ? '可以直接问各门课程的提交、截止时间、名单或收件箱；跨课程也可以。'
+        : '直接提问就行，也可以附上文本或 PDF 一起发。'} /></div>}
     <div className="product-agent-notices">
       {directoryError && <p role="alert">{directoryError}{' '}
         {onRetryDirectory && <button type="button" className="product-agent-settings-link" onClick={onRetryDirectory}>重试</button>}</p>}
@@ -766,7 +785,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       {needsImageModel && <p role="status">{IMAGE_MODEL_HINT}</p>}
       {!hideComposerDraft && teacher && composer.value.teacherTarget && <p role="status">本条消息参考{composer.value.teacherTarget.kind === 'draft' ? '任务草稿' : '发布任务'}「{composer.value.teacherTarget.title}」。
         <button type="button" className="product-agent-settings-link" disabled={busy || !!pending} onClick={() => void composer.change({ ...composer.value, teacherTarget: undefined }).catch(() => {})}>移除任务引用</button></p>}
-      {teacher && selection.selection && !selection.selection.selected && <p role="status">当前教师模型不可用。
+      {(teacher || homeScene) && selection.selection && !selection.selection.selected && <p role="status">当前教师模型不可用。
         <button type="button" className="product-agent-settings-link" onClick={onSettings}>管理模型</button></p>}
       {!teacher && selection.selection?.options.length === 0 && !selection.selection.selected && !readOnly && !selection.stale && <p>尚未配置模型。<button type="button" className="product-agent-settings-link" onClick={onSettings}>打开设置</button></p>}
       {!writable && <p role="status">{ownMetadata?.archived ? '这段对话已归档，恢复后可以继续。' : '当前会话只读。'}</p>}
@@ -784,8 +803,8 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         busy={controls.active && !hasDraft && !sendInFlight} onStop={controls.stop}
         sendLabel={!controls.active ? undefined : interaction.mode === 'queue' ? '排队发送' : '补充当前任务'}
         onResume={controls.canResume && !hasDraft && canUseModel ? controls.resume : undefined} actionDisabled={controls.disabled} resumeLabel="继续生成"
-        files={files} pasteImages skills={skills} plugins={plugins} allowFiles
-        textareaProps={teacher ? { 'aria-label': '向教师 Agent 提问' } : undefined} selection={selection} modelLocked={controller.active} readOnly={!writable}
+        files={files} pasteImages {...(homeScene ? { allowFiles: false } : { skills, plugins, allowFiles: true })}
+        textareaProps={teacher ? { 'aria-label': '向教师 Agent 提问' } : homeScene ? { 'aria-label': '向教师助手提问' } : undefined} selection={selection} modelLocked={controller.active} readOnly={!writable}
         onModelSettings={onSettings} contextUsage={controller.conversation?.contextUsage} />}
     </ProductComposerDock>
     {sendFlight && <SendFlight source={sendFlight.source} targetId={sendFlight.requestId}

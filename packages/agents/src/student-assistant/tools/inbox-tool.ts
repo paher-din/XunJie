@@ -11,13 +11,24 @@ import { completed, errored, json } from '../../capabilities/tool-support.js';
 
 export const inboxToolName = 'inbox';
 
-export interface StudentInboxPort {
+export interface InboxPort {
   read(): Promise<CourseInbox>;
   markNoticesRead(noticeIds: string[]): Promise<CourseInbox>;
   openThread(threadId: string): Promise<InboxThreadView>;
   send(input: { requestId: string; courseId: string; personId: string; body: string }): Promise<InboxSendResult>;
   contacts(): Promise<InboxContact[]>;
 }
+/** The student and teacher surfaces read one owner; the side only decides who "I" am. */
+export type InboxSide = CourseInbox['role'];
+
+/** Teacher-only batch sending, offered as extra fields on the same messaging tool. */
+export interface InboxBroadcast {
+  fields: Record<string, Facts>;
+  description: string;
+  matches(input: Record<string, unknown>): boolean;
+  execute(input: Record<string, unknown>, ctx: ToolContext): Promise<AgentToolResult>;
+}
+export type StudentInboxPort = InboxPort;
 
 export const inboxCopy = {
   loggedOut: '还没有登录学校，收件箱不可用。',
@@ -44,7 +55,9 @@ export const inboxCopy = {
   stopRepeat: '同一结果已经返回过两次，不要继续重复调用；直接使用上面的结果回复用户。',
 } as const;
 
-const inboxDescription = '学校收件箱，与页面同一路径。list 可选 query、view=all|notices|threads，只读不改已读。只问有没有时只用 list，不要打开。'
+const description = (side: InboxSide) => (side === 'teacher'
+  ? '学校收件箱的教师一侧，学生提交与教师私信都在这里。' : '学校收件箱，与页面同一路径。')
+  + 'list 可选 query、view=all|notices|threads，只读不改已读。只问有没有时只用 list，不要打开。'
   + 'thread 加 threadId 打开并标已读，before 续读更早消息，offset 续读超长消息。'
   + 'notice 加 noticeId 读全文并标已读，offset 续读。read 标未读通知已读，带 noticeId 只标一条。'
   + 'send 要 body；回复用 threadId，新消息用 course 与 person，名字清楚就直接 send，不必先 list。对象或正文不清不要调用。'
@@ -181,7 +194,14 @@ async function live(ctx: ToolContext): Promise<AgentToolResult | null> {
   catch (error) { return stoppedResult(error) ?? (ctx.signal.aborted ? stopped : errored(inboxCopy.offline)); }
 }
 
-export function createInboxTool(resolve: () => Promise<StudentInboxPort | null>): AgentTool {
+export function createInboxTool(resolve: () => Promise<InboxPort | null>, side: InboxSide = 'student',
+  broadcast?: InboxBroadcast): AgentTool {
+  const definition = broadcast ? {
+    name: inboxToolName, description: description(side) + broadcast.description,
+    inputSchema: { type: 'object' as const, additionalProperties: false,
+      properties: { ...inboxInputSchema.properties as Record<string, Facts>, ...broadcast.fields },
+      required: ['action'] },
+  } : { name: inboxToolName, description: description(side), inputSchema: inboxInputSchema };
   const reads = new Map<string, { result: Success; replays: number }>();
   const sends = new Map<string, Success>();
   const trim = (map: Map<string, unknown>) => {
@@ -191,7 +211,7 @@ export function createInboxTool(resolve: () => Promise<StudentInboxPort | null>)
     for (const key of reads.keys()) if (key.startsWith(`${turnId}\0list\0`)) reads.delete(key);
   };
 
-  async function portOf(): Promise<StudentInboxPort | AgentToolResult> {
+  async function portOf(): Promise<InboxPort | AgentToolResult> {
     try {
       const port = await resolve();
       return port ?? errored(inboxCopy.loggedOut);
@@ -199,12 +219,14 @@ export function createInboxTool(resolve: () => Promise<StudentInboxPort | null>)
   }
 
   return {
-    definition: { name: inboxToolName, description: inboxDescription, inputSchema: inboxInputSchema },
+    definition,
     supportsBackground: false,
+    timeoutPolicy: 'business',
     async execute(call: ToolCall, ctx: ToolContext): Promise<AgentToolResult> {
       if (call.executionMode === 'background') return errored('该工具不支持 background 模式');
       const raw = call.input && typeof call.input === 'object' && !Array.isArray(call.input)
         ? call.input as Record<string, unknown> : {};
+      if (broadcast?.matches(raw)) return broadcast.execute(raw, ctx);
       if (typeof raw.body === 'string' && raw.body.trim().length > INBOX_MESSAGE_MAX) return errored(inboxCopy.longBody);
       if (!['list', 'thread', 'notice', 'read', 'send'].includes(String(raw.action)))
         return errored('需要 action：list、thread、notice、read 或 send。');
@@ -231,11 +253,11 @@ export function createInboxTool(resolve: () => Promise<StudentInboxPort | null>)
       if (!('read' in resolved)) return resolved;
       const port = resolved;
       try {
-        if (action === 'list') return remember(readKey, await list(port, input));
-        if (action === 'thread') return remember(readKey, await thread(port, ctx, input, forgetLists));
-        if (action === 'notice') return remember(readKey, await notice(port, ctx, input, forgetLists));
-        if (action === 'read') return remember(readKey, await read(port, ctx, input, forgetLists));
-        return await send(port, ctx, input, sends, forgetLists);
+        if (action === 'list') return remember(readKey, await list(port, input, side));
+        if (action === 'thread') return remember(readKey, await thread(port, ctx, input, forgetLists, side));
+        if (action === 'notice') return remember(readKey, await notice(port, ctx, input, forgetLists, side));
+        if (action === 'read') return remember(readKey, await read(port, ctx, input, forgetLists, side));
+        return await send(port, ctx, input, sends, forgetLists, side);
       } catch (error) {
         return failure(error, action, false);
       }
@@ -275,9 +297,9 @@ function stable(value: unknown): string {
   return JSON.stringify(value);
 }
 
-async function list(port: StudentInboxPort, input: InboxInput): Promise<AgentToolResult> {
+async function list(port: InboxPort, input: InboxInput, side: InboxSide): Promise<AgentToolResult> {
   const inbox = await port.read();
-  if (inbox.role !== 'student') return errored(inboxCopy.forbidden);
+  if (inbox.role !== side) return errored(inboxCopy.forbidden);
   const projected = projectList(inbox, input);
   return ok(projected.text, { action: 'list', notices: projected.notices.map(notice => ({
     noticeId: notice.noticeId, kind: notice.kind, title: notice.title, courseName: notice.courseName, read: notice.read,
@@ -333,10 +355,10 @@ function projectList(inbox: CourseInbox, input: InboxInput) {
   return projected;
 }
 
-async function thread(port: StudentInboxPort, ctx: ToolContext, input: InboxInput,
-  forgetLists: (turnId: string) => void): Promise<AgentToolResult> {
+async function thread(port: InboxPort, ctx: ToolContext, input: InboxInput,
+  forgetLists: (turnId: string) => void, side: InboxSide): Promise<AgentToolResult> {
   const inbox = await port.read();
-  if (inbox.role !== 'student') return errored(inboxCopy.forbidden);
+  if (inbox.role !== side) return errored(inboxCopy.forbidden);
   if (!inbox.threads.some(item => item.threadId === input.threadId)) return errored(inboxCopy.noThread);
   const halted = await live(ctx);
   if (halted) return halted;
@@ -345,7 +367,7 @@ async function thread(port: StudentInboxPort, ctx: ToolContext, input: InboxInpu
   catch (error) { return failure(error, 'thread', true); }
   forgetLists(ctx.turnId);
   const unread = view.thread.unread > 0;
-  const page = messagePage(view.messages, input.before, input.offset);
+  const page = messagePage(view.messages, input.before, input.offset, side);
   const head = unread ? '已打开，已标为已读。' : '已打开。';
   if (page.error) return errored(`${head}\n${page.error}`);
   return ok(`${head}\n${inboxCopy.source}\n${page.text}`, {
@@ -354,7 +376,11 @@ async function thread(port: StudentInboxPort, ctx: ToolContext, input: InboxInpu
   });
 }
 
-function messagePage(messages: readonly InboxMessage[], before?: string, offset?: number) {
+function speaker(side: InboxSide, role: InboxMessage['authorRole']) {
+  return role === (side === 'student' ? 'teacher' : 'student') ? (side === 'student' ? '老师' : '学生') : '我';
+}
+
+function messagePage(messages: readonly InboxMessage[], before: string | undefined, offset: number | undefined, side: InboxSide) {
   let pool = [...messages];
   if (before) {
     const index = pool.findIndex(message => message.messageId === before);
@@ -368,35 +394,35 @@ function messagePage(messages: readonly InboxMessage[], before?: string, offset?
     const slice = sliceText(newest.body, offset, TEXT_BYTES);
     if (!slice || !slice.text) return { error: inboxCopy.done, text: '', before: null, offset, nextOffset: null };
     const more = slice.nextOffset !== null ? `\n用 offset ${slice.nextOffset} 继续读取这条消息。` : `\n这条消息已读完。若要更早的消息，用 before ${newest.messageId}。`;
-    return { error: null, text: `${newest.authorRole === 'teacher' ? '老师' : '我'} ${when(newest.createdAt)}\n${slice.text}${more}`,
+    return { error: null, text: `${speaker(side, newest.authorRole)} ${when(newest.createdAt)}\n${slice.text}${more}`,
       before: null, offset: slice.offset, nextOffset: slice.nextOffset };
   }
   const chosen: InboxMessage[] = [];
   const header = `${inboxCopy.source}\n`;
   for (let index = pool.length - 1; index >= 0; index -= 1) {
     const message = pool[index]!;
-    const block = `${message.authorRole === 'teacher' ? '老师' : '我'} ${when(message.createdAt)}\n${message.body}`;
+    const block = `${speaker(side, message.authorRole)} ${when(message.createdAt)}\n${message.body}`;
     const draft = [...chosen, message];
-    const text = draft.slice().reverse().map(item => `${item.authorRole === 'teacher' ? '老师' : '我'} ${when(item.createdAt)}\n${item.body}`).join('\n\n');
+    const text = draft.slice().reverse().map(item => `${speaker(side, item.authorRole)} ${when(item.createdAt)}\n${item.body}`).join('\n\n');
     if (chosen.length && bytes(header + text) > TEXT_BYTES) break;
     if (!chosen.length && bytes(block) > TEXT_BYTES) {
       const slice = sliceText(message.body, 0, TEXT_BYTES);
-      return { error: null, text: `${message.authorRole === 'teacher' ? '老师' : '我'} ${when(message.createdAt)}\n${slice?.text ?? ''}\n这条消息只返回了前一段，用 offset ${slice?.nextOffset ?? 0} 继续。`,
+      return { error: null, text: `${speaker(side, message.authorRole)} ${when(message.createdAt)}\n${slice?.text ?? ''}\n这条消息只返回了前一段，用 offset ${slice?.nextOffset ?? 0} 继续。`,
         before: null, offset: 0, nextOffset: slice?.nextOffset ?? null };
     }
     chosen.push(message);
   }
   const oldest = chosen[chosen.length - 1]!;
   const older = pool.findIndex(message => message.messageId === oldest.messageId) > 0;
-  const text = chosen.slice().reverse().map(item => `${item.authorRole === 'teacher' ? '老师' : '我'} ${when(item.createdAt)}\n${item.body}`).join('\n\n');
+  const text = chosen.slice().reverse().map(item => `${speaker(side, item.authorRole)} ${when(item.createdAt)}\n${item.body}`).join('\n\n');
   const tail = older ? `\n用 before ${oldest.messageId} 继续读取更早的消息。` : '';
   return { error: null, text: text + tail, before: older ? oldest.messageId : null, offset: null, nextOffset: null };
 }
 
-async function notice(port: StudentInboxPort, ctx: ToolContext, input: InboxInput,
-  forgetLists: (turnId: string) => void): Promise<AgentToolResult> {
+async function notice(port: InboxPort, ctx: ToolContext, input: InboxInput,
+  forgetLists: (turnId: string) => void, side: InboxSide): Promise<AgentToolResult> {
   const inbox = await port.read();
-  if (inbox.role !== 'student') return errored(inboxCopy.forbidden);
+  if (inbox.role !== side) return errored(inboxCopy.forbidden);
   const found = inbox.notices.find(item => item.noticeId === input.noticeId);
   if (!found) return errored(inboxCopy.noNotice);
   let marked = false;
@@ -433,10 +459,10 @@ async function notice(port: StudentInboxPort, ctx: ToolContext, input: InboxInpu
   });
 }
 
-async function read(port: StudentInboxPort, ctx: ToolContext, input: InboxInput,
-  forgetLists: (turnId: string) => void): Promise<AgentToolResult> {
+async function read(port: InboxPort, ctx: ToolContext, input: InboxInput,
+  forgetLists: (turnId: string) => void, side: InboxSide): Promise<AgentToolResult> {
   const inbox = await port.read();
-  if (inbox.role !== 'student') return errored(inboxCopy.forbidden);
+  if (inbox.role !== side) return errored(inboxCopy.forbidden);
   if (input.noticeId) {
     const found = inbox.notices.find(item => item.noticeId === input.noticeId);
     if (!found) return errored(inboxCopy.noNotice);
@@ -455,8 +481,8 @@ async function read(port: StudentInboxPort, ctx: ToolContext, input: InboxInput,
   return ok(ids.length === 1 ? '已把这条通知标为已读。' : `已把 ${ids.length} 条未读通知标为已读。`, { action: 'read', marked: ids.length });
 }
 
-async function send(port: StudentInboxPort, ctx: ToolContext, input: InboxInput, sends: Map<string, Success>,
-  forgetLists: (turnId: string) => void): Promise<AgentToolResult> {
+async function send(port: InboxPort, ctx: ToolContext, input: InboxInput, sends: Map<string, Success>,
+  forgetLists: (turnId: string) => void, side: InboxSide): Promise<AgentToolResult> {
   const body = input.body!.trim();
   const earlyKey = `${ctx.turnId}\0${input.threadId ?? ''}\0${fold(input.course ?? '')}\0${fold(input.person ?? '')}\0${body}`;
   const priorEarly = sends.get(earlyKey);
@@ -464,7 +490,7 @@ async function send(port: StudentInboxPort, ctx: ToolContext, input: InboxInput,
   const halted = await live(ctx);
   if (halted) return halted;
   const inbox = await port.read();
-  if (inbox.role !== 'student') return errored(inboxCopy.forbidden);
+  if (inbox.role !== side) return errored(inboxCopy.forbidden);
   let target: Person | null = null;
   if (input.threadId) {
     const thread = inbox.threads.find(item => item.threadId === input.threadId);

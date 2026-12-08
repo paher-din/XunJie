@@ -5,6 +5,7 @@ import { Button, ConfirmationDialog, SectionTabs, SelectField, type SectionTabIt
 import { NotificationStack, toast } from '@xunjie/ui/feedback'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { LibraryPane } from './LibraryPane'
+import { TeacherHomeAgent } from './TeacherHomeAgent'
 import { ProductShell } from '../components/ProductShell'
 import { requestDesignExit } from './design-exit'
 import { DelayedSkeleton } from '../components/SkeletonGate'
@@ -51,7 +52,7 @@ const loadPersonalModelSettings = () => import('../product/PersonalModelSettings
 const preloadPersonalModelSettings = () => { void loadPersonalModelSettings().catch(() => {}) }
 const PersonalModelSettings = lazy(() => loadPersonalModelSettings().then(module => ({ default: module.PersonalModelSettings })))
 
-type TeacherView = 'overview' | 'inbox' | 'workbench'
+type TeacherView = 'overview' | 'assistant' | 'inbox' | 'workbench'
 type TeacherTab = 'agent' | 'review' | 'design' | 'library'
 type InboxKind = 'pending' | 'revised' | 'draft' | 'stalled'
 type InboxAction = 'review' | 'design' | 'workbench'
@@ -357,7 +358,7 @@ export function TeacherSpace() {
     clearTeacherCache(); resetTeacherContext(); setError(''); setContext(null); setCatalog(null)
     setAttempt(value => value + 1)
   }
-  const entryRoute = { view, courseId }
+  const entryRoute = { view: view === 'assistant' ? 'overview' as const : view, courseId }
   const errorContent = <div className="content teacher-page">
     <EmptyState tone="danger" role="alert" icon={<Icon name="danger-triangle" size={24} />}
       title="页面没有加载出来"
@@ -402,7 +403,14 @@ export function TeacherSpace() {
     : error ? errorContent
       : context && context.account && catalog && catalog.available
         ? <>{review?.error && <div className="t-inline-error" role="alert">{review.error} <button type="button" className="outline" onClick={() => setReviewRefresh(value => value + 1)}>重试</button></div>}
-          {view === 'inbox' ? inboxContent
+          {view === 'assistant' && agentSubject
+            ? <div className="content content--teacher-home"><TeacherHomeAgent subject={agentSubject} selection={selection}
+              readOnly={!!context.readOnly} onOpenSource={target => { setSettingsOpen(false); setCourseId(target.courseId)
+                setCourseTab('review'); setCourseTaskId(target.taskId ?? null); setView('workbench') }}
+              onSettings={() => requestDesignExit(() => {
+                preloadPersonalModelSettings(); setSettingsTab('models'); setSettingsOpen(true)
+              })} /></div>
+            : view === 'inbox' ? inboxContent
             : view === 'overview' && !courseId && !cohortReady
               ? !review?.error && <div role="status" aria-label="正在读取课程提交记录">{showCohortSkeleton && <TeacherContentSkeleton route={entryRoute} />}</div>
               : <TeacherWorkspace key={agentSubject?.spaceKey} catalog={catalog} cohort={cohort} cohortReady={cohortReady} view={view} courseId={courseId} courseTab={courseTab} courseTaskId={courseTaskId}
@@ -464,6 +472,7 @@ export function TeacherSpace() {
       })}
       onLogout={() => requestDesignExit(() => { setUnbindError(''); setUnbindOpen(true) })}
       navItems={[{ id: 'overview', label: '教学概览', icon: 'home-2', activeIcon: 'home-2' },
+        { id: 'assistant', label: '教师助手', icon: 'chat-round-dots', activeIcon: 'chat-round-dots' },
         { id: 'inbox', label: '收件箱', icon: 'inbox', activeIcon: 'inbox', badge: courseInbox.unread },
         { id: 'workbench', label: '工作台', icon: 'workbench', activeIcon: 'workbench' }]}
       onNavItem={id => requestDesignExit(() => {

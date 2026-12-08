@@ -36,6 +36,7 @@ export interface SessionInspectionPort {
   inspect(identity: SpaceIdentity, sessionId: string, target: { attemptId?: string; turnId?: string; stepId?: string }): Promise<unknown>;
 }
 const control = z.object({ requestId: z.uuid() }).strict();
+const teacherScenarios: readonly string[] = ['teacher-assistant', 'teacher-home-assistant'];
 const workspace = z.object({ activityId: z.uuid(), target: learningTargetSchema }).strict();
 const record = z.record(z.string(), z.unknown());
 
@@ -100,24 +101,31 @@ export async function routeAgentSessions(host: SessionHttpPort, identity: SpaceI
   if (parts[0] !== 'agent-sessions') throw new StorageError('missing');
   if (parts.length === 1) {
     if (method === 'GET') {
-      const requested = new URLSearchParams(search).get('courseId');
+      const params = new URLSearchParams(search);
+      const requested = params.get('courseId');
       const courseId = requested === null ? null : z.uuid().parse(requested);
-      if (teacher && courseId === null) throw new StorageError('invalid');
+      // `home=1` asks for the teacher's own cross-course sessions; a course id asks for that course's sessions.
+      const home = teacher && courseId === null && params.get('home') === '1';
+      if (teacher && courseId === null && !home) throw new StorageError('invalid');
       if (courseId) await host.authorizeTeacherCourse?.(identity, courseId);
       const sessions = await host.sessions.list(identity);
-      return { items: z.array(agentSessionSchema).parse(sessions.filter(session => courseId === null
-        ? session.scenario !== 'teacher-assistant' : session.scenario === 'teacher-assistant' && session.courseId === courseId)) };
+      return { items: z.array(agentSessionSchema).parse(sessions.filter(session => courseId !== null
+        ? session.scenario === 'teacher-assistant' && session.courseId === courseId
+        : home ? session.scenario === 'teacher-home-assistant'
+          : session.scenario !== 'teacher-assistant' && session.scenario !== 'teacher-home-assistant')) };
     }
     if (method === 'POST') {
       const input = createAgentSessionSchema.parse(body);
-      if (teacher && input.scenario !== 'teacher-assistant') throw new StorageError('forbidden');
+      if (teacher && !teacherScenarios.includes(input.scenario)) throw new StorageError('forbidden');
+      if (!teacher && input.scenario === 'teacher-home-assistant') throw new StorageError('forbidden');
       return agentSessionSchema.parse(await host.sessions.create(identity, input));
     }
     throw new StorageError('missing');
   }
   if (parts.length === 2 && parts[1] === 'start' && method === 'POST') {
     const { create, input } = startAgentSessionSchema.parse(body);
-    if (teacher && create.scenario !== 'teacher-assistant') throw new StorageError('forbidden');
+    if (teacher && !teacherScenarios.includes(create.scenario)) throw new StorageError('forbidden');
+    if (!teacher && create.scenario === 'teacher-home-assistant') throw new StorageError('forbidden');
     const selection = create.scenario === 'student-assistant' && Array.isArray(input.context.skills) && input.context.skills.length
       ? sessionSkillSelectSchema.parse({ requestId: input.requestId, skills: input.context.skills }) : null;
     const session = agentSessionSchema.parse(await host.sessions.create(identity, create));
@@ -137,7 +145,7 @@ export async function routeAgentSessions(host: SessionHttpPort, identity: SpaceI
     return agentSessionSchema.parse(await host.sessions.workspace(identity, input.activityId, input.target));
   }
   const sessionId = z.uuid().parse(parts[1]);
-  if (teacher && (await host.sessions.read(identity, sessionId)).scenario !== 'teacher-assistant')
+  if (teacher && !teacherScenarios.includes((await host.sessions.read(identity, sessionId)).scenario))
     throw new StorageError('forbidden');
   if (parts.length === 2 && method === 'GET') return agentSessionSchema.parse(await host.sessions.read(identity, sessionId));
   if (parts.length === 3 && parts[2] === 'leave' && method === 'POST') {

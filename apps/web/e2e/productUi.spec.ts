@@ -1315,6 +1315,83 @@ test('teacher Agent uses the course conversation and preserves its reply on relo
   }
 })
 
+test('教师助手：侧栏进入跨课程会话，与课程对话分开保存并保留回答', async ({ page }) => {
+  const control = await resolveCredential(root, 'control')
+  const api = async (path: string, data: unknown, headers: Record<string, string>) => {
+    const response = await page.request.post(endpoint + '/api/learning/' + path, { headers, data })
+    expect(response.status(), path).toBe(200)
+    return response.json()
+  }
+  const admin = { authorization: 'Bearer ' + control }
+  const courseId = randomUUID(), loginName = 'home-teacher-' + randomUUID().slice(0, 8), password = randomUUID()
+  const question = '我这几门课最近有什么要批的？'
+  const answer = '先看操作系统待审阅的提交，再处理数字逻辑的迟交。'
+  await api('manage/course-import', { formatVersion: 1, requestId: randomUUID(),
+    course: { courseId, name: '教师助手验收课程' }, task: { taskId: randomUUID(), title: '跨课程作业', summary: '' },
+    release: { releaseId: randomUUID(), objectives: ['理解跨课程协作'], requirements: '完成跨课程作业。',
+      materials: [], starterWorks: [], capabilities: [],
+      helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } }, resources: [] }, admin)
+  const teacher = await api('manage/members', { requestId: randomUUID(), loginName, password }, admin)
+  await api('manage/member-permissions', { requestId: randomUUID(), principalId: teacher.principalId,
+    permission: 'course.manage', enabled: true }, admin)
+  await api('manage/course-teaching-roster', { requestId: randomUUID(), courseId, teacherId: teacher.principalId,
+    studentIds: [], active: true }, admin)
+  await page.addInitScript(() => localStorage.setItem('xj.first-run.v1', JSON.stringify({
+    version: 1, status: 'complete', role: 'teacher', mode: 'school', updatedAt: Date.now(),
+  })))
+  await useEmbeddedSchoolFixture(page, endpoint, loginName, password)
+  const requests: { messages: { role: string; content: unknown }[] }[] = []
+  const provider = createServer(async (request, response) => {
+    const chunks: Buffer[] = []
+    for await (const chunk of request) chunks.push(Buffer.from(chunk))
+    requests.push(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    const id = 'teacher-home-browser'
+    for (const part of [
+      { id, choices: [{ index: 0, delta: { role: 'assistant', content: answer }, finish_reason: null }] },
+      { id, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] },
+      { id, choices: [], usage: { prompt_tokens: 180, completion_tokens: 24, total_tokens: 204 } },
+    ]) response.write('data: ' + JSON.stringify(part) + '\n\n')
+    response.end('data: [DONE]\n\n')
+  })
+  await new Promise<void>(resolve => provider.listen(0, '127.0.0.1', resolve))
+  try {
+    const address = provider.address()
+    if (!address || typeof address === 'string') throw new Error('Fixture model server did not start')
+    const teacherHeaders = { 'x-xj-space': 'school', 'x-xj-teacher-agent': '1' }, connectionId = randomUUID()
+    await api('models/connections', { requestId: randomUUID(), connectionId, expectedVersion: 0,
+      name: '教师助手验收模型', protocol: 'chat-completions', baseUrl: `http://127.0.0.1:${address.port}`,
+      path: '/chat/completions', modelId: 'teacher-home-fixture', dialect: 'standard', parameterMode: 'plain',
+      enabled: true, contextWindow: 64_000, maxOutputTokens: 1024,
+      credential: { action: 'replace', value: 'synthetic-teacher-home-model' } }, teacherHeaders)
+    await api('models/teacher-selection', { requestId: randomUUID(), expectedVersion: 0,
+      source: { kind: 'personal', owner: 'self', connectionId } }, teacherHeaders)
+    await page.goto(endpoint + '/?teacher=overview')
+    await page.getByRole('button', { name: '教师助手', exact: true }).click()
+    await page.getByRole('textbox', { name: '向教师助手提问' }).fill(question)
+    await page.getByRole('button', { name: '发送消息', exact: true }).click()
+    await expect(page.getByText(answer, { exact: true })).toBeVisible()
+    expect(requests).toHaveLength(1)
+    expect(JSON.stringify(requests[0].messages.find(message => message.role === 'system')?.content)).toContain('教师主页助手')
+    expect(JSON.stringify(requests[0].messages.filter(message => message.role === 'user'))).toContain(question)
+    const context = await (await page.request.get(endpoint + '/api/learning/context')).json() as { clientNamespace: string }
+    const list = await page.request.get(endpoint + '/api/learning/agent-sessions?home=1', { headers: {
+      'x-xj-space': 'school', 'x-xj-namespace': context.clientNamespace, 'x-xj-teacher-agent': '1', 'x-xj-agent-contract': '3' } })
+    expect(list.status()).toBe(200)
+    const home = await list.json() as { items: { scenario: string; courseId?: string }[] }
+    expect(home.items).toHaveLength(1)
+    expect(home.items[0]).toMatchObject({ scenario: 'teacher-home-assistant' })
+    expect(home.items[0].courseId).toBeUndefined()
+    await page.reload()
+    await page.getByRole('button', { name: '教师助手', exact: true }).click()
+    await expect(page.getByText(answer, { exact: true })).toBeVisible()
+    expect(requests).toHaveLength(1)
+  } finally {
+    provider.closeAllConnections()
+    await new Promise<void>(resolve => provider.close(() => resolve()))
+  }
+})
+
 test('retained ALU v4 runs after a new release and a home citation is revoked by local school logout', async ({ page }) => {
   test.setTimeout(180_000)
   const rootAdmin = { authorization: 'Bearer ' + await resolveCredential(root, 'control') }

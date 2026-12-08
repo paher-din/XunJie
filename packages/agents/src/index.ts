@@ -20,3 +20,6 @@ export { createStudentFacts } from './capabilities/student-facts/index.js';
 export type { StudentFactsOptions, StudentFactsSource, StudentFactsCorePort } from './capabilities/student-facts/index.js';
 export { createConversationCompaction, conversationCompactionPolicy } from './capabilities/context-compaction/conversation.js';
 export type { CompactionOptions, CompactionPolicy } from './capabilities/context-compaction/conversation.js';
+export { createTeacherHomeAssistant } from './teacher-home-assistant/index.js';
+export type { TeacherHomeAssistantOptions } from './teacher-home-assistant/index.js';
+export type { TeacherHomePort, TeacherHomeCourse, TeacherHomeTask, TeacherHomeSubmission, TeacherHomeAttachment } from './teacher-home-assistant/ports.js';

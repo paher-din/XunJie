@@ -1,5 +1,5 @@
 import { courseReviewSummarySchema, teacherDesignCommandSchema, teacherDesignProposalSchema, type TeacherAttachment } from '@xunjie/contracts/teacher-agent';
-import { teacherReviewListSchema } from '@xunjie/contracts/school-deliveries';
+import { teacherReviewFileSchema, teacherReviewListSchema } from '@xunjie/contracts/school-deliveries';
 import { courseCatalogSchema } from '@xunjie/contracts/courses';
 import { createSkillDescriptionTranslator } from '@xunjie/model-gateway/skill-description';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -88,13 +88,15 @@ import { createSkillTools, selectedSkillInstruction } from '@xunjie/agents/capab
 import { createAgentSessionApplication, type AgentSessionDirectory } from './agent-sessions.js';
 import { readTeacherChatConfig, teacherChatGateway, teacherCourseGrants } from './teacher-chat.js';
 import { createTeacherAssistant } from '@xunjie/agents/teacher-assistant/index';
+import { createTeacherHomeAssistant } from '@xunjie/agents/teacher-home-assistant/index';
+import type { TeacherHomePort } from '@xunjie/agents/teacher-home-assistant/ports';
 import { createAgentDependencyChannel, createAgentDependencyClient, type AgentSessionDependencies } from '@xunjie/agents/transport/session-dependencies';
 import { workFileSchema } from '@xunjie/contracts/learning-data';
 import type { AgentSession } from '@xunjie/contracts/agent-sessions';
 import { agentDependenciesCapability, isAgentDependencyRead, type AgentDependencyCall } from '@xunjie/contracts/agent-dependencies';
 import { createWorkspaceTools, resolveWorkspace, workspaceToolNames, type WorkspaceToolOptions } from '@xunjie/agents/workspace-assistant/index';
 import { createLearningTools, inboxToolName, learningToolNames, type LearningToolsHost } from '@xunjie/agents/student-assistant/tools/learning-tools';
-import { createStudentInbox } from './student-inbox.js';
+import { createSchoolInbox, createStudentInbox } from './student-inbox.js';
 import { createUserQuestions } from '@xunjie/agents/capabilities/user-questions/index';
 import { createDocumentTools, attachedSearchDocuments } from '@xunjie/agents/capabilities/documents/index';
 import { createStudentFacts } from '@xunjie/agents/capabilities/student-facts/index';
@@ -525,7 +527,8 @@ export async function createProductLearningApplication(context: {
       ? learning!.open(identity, activityId) : connectedSchool().openActivity(identity, activityId);
     async function resolveSessionOwner(identity: SpaceIdentity, scenario?: AgentSession['scenario']): Promise<AgentSession['owner']> {
 
-        const selected = scenario !== 'teacher-assistant' && identity.environmentId === environment.environmentId
+        const teacherScene = scenario === 'teacher-assistant' || scenario === 'teacher-home-assistant';
+        const selected = !teacherScene && identity.environmentId === environment.environmentId
           ? await agentBindings.read(identity) : null;
         if (selected) {
           if (agent && selected.target.environmentId === agent.storage.owner.environmentId && selected.target.serviceId === agent.storage.owner.serviceId)
@@ -590,13 +593,15 @@ export async function createProductLearningApplication(context: {
           if (error instanceof StorageError && error.code === 'missing') return null;
           throw error;
         });
-        if (session?.scenario === 'teacher-assistant' && sameAgentSubject(session.identity, identity)) return localDirectory;
+        if ((session?.scenario === 'teacher-assistant' || session?.scenario === 'teacher-home-assistant')
+          && sameAgentSubject(session.identity, identity)) return localDirectory;
       }
       return directoryFor(identity);
     }
     const directory: AgentSessionDirectory | undefined = localDirectory || client && agent ? {
       async create(identity, input) {
-        if (input.scenario === 'teacher-assistant' && localDirectory) return localDirectory.create(identity, input);
+        if ((input.scenario === 'teacher-assistant' || input.scenario === 'teacher-home-assistant') && localDirectory)
+          return localDirectory.create(identity, input);
         return (await directoryFor(identity)).create(identity, input);
       },
       read: async (identity, id) => (await directoryForSession(identity, id)).read(identity, id),
@@ -1205,7 +1210,8 @@ export async function createProductLearningApplication(context: {
     if (agent && models && directory && sessionMaterials && personalProjects && projectMaterials && enabled.has('teaching-agent')) {
       const gatewayForSession = async (identity: SpaceIdentity, sessionId: string) => {
         const session = await directory.read(identity, sessionId);
-        if (session.scenario !== 'teacher-assistant') return identity.environmentId === environment.environmentId
+        if (session.scenario !== 'teacher-assistant' && session.scenario !== 'teacher-home-assistant')
+          return identity.environmentId === environment.environmentId
           ? models : (await connectedSchool().dependenciesForSession(identity, sessionId)).models;
         const localOnly = isBoundTeacher(identity);
         const configured = localOnly ? undefined : (await readTeacherChatConfig(root))?.connectionId;
@@ -1214,12 +1220,74 @@ export async function createProductLearningApplication(context: {
           pin: (who, pinId, version) => models.selection.pinTeacher(who, pinId, version, configured, localOnly),
         });
       };
+      const teacherHomeInbox = schoolClient ? createSchoolInbox(schoolClient, 'teacher') : undefined;
+      const teacherInboxPort = async (identity: SpaceIdentity) => {
+        if (!isBoundTeacher(identity)) return undefined;
+        if (!teacherHomeInbox) throw new StorageError('unavailable');
+        const port = await teacherHomeInbox();
+        if (!port) throw new StorageError('forbidden');
+        return port;
+      };
+      const teacherHomePort: TeacherHomePort = {
+        async courses(identity) {
+          const catalog = courseCatalogSchema.parse(await teacherWorkspaceCatalog(identity));
+          return catalog.courses.map(course => ({ courseId: course.courseId, name: course.name,
+            tasks: course.tasks.map(task => ({ taskId: task.taskId, title: task.title, summary: task.summary,
+              releases: task.releases.map(release => ({ releaseId: release.releaseId, publishedAt: release.publishedAt,
+                ...(release.deadlineAt ? { deadlineAt: release.deadlineAt } : {}) })) })) }));
+        },
+        async review(identity, courseId) {
+          const summary = courseReviewSummarySchema.parse(
+            await delegateTeacherDesign(identity, courseId, { action: 'courseReview' }));
+          return { students: summary.students, receipts: summary.receipts.map(item => ({
+            submissionId: item.submissionId, studentId: item.studentId, taskId: item.taskId, releaseId: item.releaseId,
+            receivedAt: item.receivedAt, ...(item.feedback ? { feedback: item.feedback } : {}),
+            files: item.files.map(file => ({ name: file.name, kind: file.kind, bytes: file.bytes })) })) };
+        },
+        async reviewSubmissions(identity, courseId) {
+          const list = teacherReviewListSchema.parse(
+            await delegateTeacherDesign(identity, courseId, { action: 'reviewSubmissions' }));
+          return list.submissions.map(item => ({
+            submissionId: item.submissionId, studentId: item.studentId, taskId: item.taskId, releaseId: item.releaseId,
+            receivedAt: item.submittedAt, late: item.late, ...(item.feedback ? { feedback: item.feedback } : {}),
+            files: item.attachments.map(file => ({ name: file.name, kind: file.mediaType, bytes: file.byteLength ?? null })),
+            attachments: item.attachments.map(file => ({ objectId: file.objectId, name: file.name, mediaType: file.mediaType,
+              source: file.source ?? 'work', ...(file.evidenceId ? { evidenceId: file.evidenceId } : {}) })) }));
+        },
+        async attachment(identity, courseId, input) {
+          const file = teacherReviewFileSchema.parse(
+            await delegateTeacherDesign(identity, courseId, { action: 'reviewAttachment', ...input }));
+          return { objectId: file.objectId, name: file.name, mediaType: file.mediaType, value: file.value,
+            ...(file.encoding ? { encoding: file.encoding } : {}) };
+        },
+        async inbox(identity) {
+          const port = await teacherInboxPort(identity);
+          return port ? port.read() : courseInbox.read(identity, 'teacher');
+        },
+        async markNoticesRead(identity, noticeIds) {
+          const port = await teacherInboxPort(identity);
+          return port ? port.markNoticesRead(noticeIds) : courseInbox.markNoticesRead(identity, 'teacher', noticeIds);
+        },
+        async openThread(identity, threadId) {
+          const port = await teacherInboxPort(identity);
+          return port ? port.openThread(threadId) : courseInbox.openThread(identity, 'teacher', threadId);
+        },
+        async contacts(identity) {
+          const port = await teacherInboxPort(identity);
+          return port ? port.contacts() : courseInbox.contacts(identity, 'teacher');
+        },
+        async send(identity, input) {
+          const port = await teacherInboxPort(identity);
+          return port ? port.send(input) : courseInbox.send(identity, 'teacher', input);
+        },
+      };
       sessionAgent = createProductAgent({ storage: agent.storage, directory, plugins,
         models: gatewayForSession,
         async validateTeacherMaterials(session, references) {
           for (const item of references) await verifyTeacherAttachment(session, item);
         },
         async teacherScene(session) {
+          if (session.scenario === 'teacher-home-assistant') return createTeacherHomeAssistant({ port: teacherHomePort });
           if (!session.courseId) throw new StorageError('corrupt');
           const course = isBoundTeacher(session.identity) ? connectedSchool().teacherPublished(session.identity, session.courseId)
             : courses.teacherPublished(session.identity, session.courseId, async () => {
@@ -1244,7 +1312,8 @@ export async function createProductLearningApplication(context: {
           });
         },
         async budgetForSession(session) {
-          if (session.scenario === 'teacher-assistant') return (await readTeacherChatConfig(root))?.budget;
+          if (session.scenario === 'teacher-assistant' || session.scenario === 'teacher-home-assistant')
+            return (await readTeacherChatConfig(root))?.budget;
         },
         authorize: authorizeSessionIdentity,
         inspectSession: sessionId => localDirectory!.readForInspection(sessionId),

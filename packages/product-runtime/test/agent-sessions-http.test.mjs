@@ -349,3 +349,41 @@ test('the browser session snapshot projects away kernel assembly, source tracing
   assert.equal(projected.notifications[0].resultRef, null);
   assert.doesNotMatch(JSON.stringify(projected), /secret-/);
 });
+
+test('teacher home sessions stay apart from course and student conversations', async () => {
+  const identity = { kind: 'school', environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID(), name: '教师' };
+  const now = new Date().toISOString();
+  const owner = { version: 1, connectionId: randomUUID(), installationId: randomUUID(),
+    target: { environmentId: identity.environmentId, serviceId: randomUUID(), unit: 'teaching-agent', endpoint: 'http://127.0.0.1:1',
+      protocolVersion: 1, capabilities: ['agent.sessions.v3'] } };
+  const make = (scenario, courseId) => ({ sessionId: randomUUID(), requestId: randomUUID(), identity, scenario,
+    ...(courseId ? { courseId } : {}), title: null, pinned: false, archived: false, deleted: false, state: 'ready',
+    createdAt: now, updatedAt: now, readyAt: now, owner });
+  const courseId = randomUUID();
+  const home = make('teacher-home-assistant'), course = make('teacher-assistant', courseId), student = make('student-assistant');
+  const items = [home, course, student];
+  let created;
+  const host = {
+    sessions: { list: async () => items, create: async (_identity, input) => {
+      created = { ...make(input.scenario, input.courseId), sessionId: input.sessionId, requestId: input.requestId };
+      if (created.scenario === 'teacher-home-assistant' && created.courseId) throw new StorageError('invalid');
+      return created;
+    }, read: async (_identity, id) => items.find(item => item.sessionId === id) ?? (() => { throw new StorageError('missing') })(),
+    update: async () => { throw new Error('unused'); }, workspace: async () => { throw new Error('unused'); } },
+  };
+  const route = (search, method = 'GET', body) => routeAgentSessions(host, identity, 'agent-sessions', method, body, search, '3', true);
+  const listed = await route('?home=1');
+  assert.deepEqual(listed.items.map(item => item.sessionId), [home.sessionId]);
+  const perCourse = await route('?courseId=' + courseId);
+  assert.deepEqual(perCourse.items.map(item => item.sessionId), [course.sessionId]);
+  await assert.rejects(route(''), { code: 'invalid' });
+  await assert.rejects(route('', 'POST', { requestId: randomUUID(), sessionId: randomUUID(), scenario: 'student-assistant' }),
+    { code: 'forbidden' });
+  const session = randomUUID();
+  const accepted = await route('', 'POST', { requestId: randomUUID(), sessionId: session, scenario: 'teacher-home-assistant' });
+  assert.equal(accepted.scenario, 'teacher-home-assistant');
+  assert.equal(accepted.sessionId, session);
+  const read = id => routeAgentSessions(host, identity, 'agent-sessions/' + id, 'GET', undefined, '', '3', true);
+  assert.equal((await read(home.sessionId)).scenario, 'teacher-home-assistant');
+  await assert.rejects(read(student.sessionId), { code: 'forbidden' });
+});
