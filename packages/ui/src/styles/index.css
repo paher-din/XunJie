@@ -3,4 +3,5 @@
 @import './app.css';
 @import '../icons/icons.css';
 @import '../chat/agent-activity.css';
+@import '../chat/run-indicator.css';
 @import '../chat/message-bubble.css';

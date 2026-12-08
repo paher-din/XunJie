@@ -23,6 +23,7 @@ export * from './PromptInput'
 export * from './PromptModelPicker'
 export * from './ConversationSections'
 export * from './AgentActivity'
+export * from './RunIndicator'
 export * from './AgentSkillRead'
 export * from './AgentThinking'
 

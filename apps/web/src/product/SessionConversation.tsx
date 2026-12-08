@@ -390,7 +390,9 @@ function SessionTrace({ index, runId, inputId, renderTool }: Pick<SessionProps, 
   const waitingForReply = active && !thinking.length && !tools.length
     && !index.pendingQuestionTurns.has(runId)
     && !assistants.some(message => !inputId || !message.inputId || message.inputId === inputId)
-  if (waitingForReply) return <div className="turn-status workspace-waiting"><WaitTail /></div>
+  if (waitingForReply) return <div className="turn-status turn-waiting" role="status">
+    <WaitTail since={run?.createdAt} />
+  </div>
   if (!thinking.length && !tools.length) return null
   return <Suspense fallback={<div className="agent-trace" aria-hidden="true" />}>
     <SessionTraceDetails active={active} runId={runId} run={run} inputId={inputId} assistants={assistants}

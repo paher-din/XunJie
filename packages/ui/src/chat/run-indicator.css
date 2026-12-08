@@ -1,0 +1,113 @@
+/* 回合状态行：变形的圈⇄无穷 + 滚动状态词 + 秒数。
+   循环长度照 fluidfunctionalism 的 ThinkingIndicator：字形 6s 一圈、高光 1.5s 一次，
+   属于设计规范⑦的循环动画白名单（与呼吸点 / 光标同档），不是新增长动画。 */
+.run-indicator {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  color: var(--muted);
+  font: 14px/20px var(--font-sans);
+  white-space: nowrap;
+}
+
+/* 落定那一下字形收成 0 宽：留白与右距一起退，文字左移落到实处，不做一次跳变。 */
+.run-glyph-slot {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-right: 8px;
+}
+.run-indicator[data-entered] .run-glyph-slot {
+  transition: width 240ms var(--ease-s), margin-right 240ms var(--ease-s), opacity 160ms linear;
+}
+.run-indicator[data-settled] .run-glyph-slot {
+  width: 0;
+  margin-right: 0;
+  opacity: 0;
+}
+
+.run-glyph { display: block; overflow: visible; }
+.run-glyph path { animation: run-glyph 6s ease-in-out infinite; }
+
+/* 圆 → 无穷 → 反向圆 → 无穷 → 圆。三段命令数一致，逐点插值。 */
+@keyframes run-glyph {
+  0% { d: path("M 12 8 C 14.21 8 16 9.79 16 12 C 16 14.21 14.21 16 12 16 C 9.79 16 8 14.21 8 12 C 8 9.79 9.79 8 12 8 Z"); }
+  25% { d: path("M 12 12 C 14 8.5 19 8.5 19 12 C 19 15.5 14 15.5 12 12 C 10 8.5 5 8.5 5 12 C 5 15.5 10 15.5 12 12 Z"); }
+  50% { d: path("M 12 16 C 14.21 16 16 14.21 16 12 C 16 9.79 14.21 8 12 8 C 9.79 8 8 9.79 8 12 C 8 14.21 9.79 16 12 16 Z"); }
+  75% { d: path("M 12 12 C 14 8.5 19 8.5 19 12 C 19 15.5 14 15.5 12 12 C 10 8.5 5 8.5 5 12 C 5 15.5 10 15.5 12 12 Z"); }
+  100% { d: path("M 12 8 C 14.21 8 16 9.79 16 12 C 16 14.21 14.21 16 12 16 C 9.79 16 8 14.21 8 12 C 8 9.79 9.79 8 12 8 Z"); }
+}
+
+/* 一格放两个字：旧字上位、新字下位，各走各的进出。 */
+.run-word-slot {
+  display: inline-grid;
+  overflow: hidden;
+  min-width: 0;
+}
+.run-word { grid-area: 1 / 1; }
+.run-word.is-in { animation: run-word-in 240ms cubic-bezier(0.4, 0, 0.2, 1) both; }
+.run-word.is-out { animation: run-word-out 160ms cubic-bezier(0.4, 0, 0.2, 1) both; }
+.run-word-face { display: block; transition: color 150ms var(--ease-s); }
+
+@keyframes run-word-in {
+  from { transform: translateY(80%); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes run-word-out {
+  from { transform: none; opacity: 1; }
+  to { transform: translateY(-80%); opacity: 0; }
+}
+
+/* 高光：300% 宽的灰带每 1.5s 扫一遍，字面之外透明。落定后回到实色。 */
+.run-indicator:not([data-settled]) .run-word-face {
+  color: transparent;
+  background: linear-gradient(90deg, var(--faint) 0%, var(--faint) 35%, var(--muted) 50%, var(--faint) 65%, var(--faint) 100%);
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: run-shimmer 1.5s ease-in-out infinite;
+}
+@keyframes run-shimmer {
+  from { background-position: 0% 0; }
+  to { background-position: 100% 0; }
+}
+
+.run-time {
+  margin-left: 6px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  transition: color 150ms var(--ease-s);
+}
+/* 落定的执行记录头也是可点的折叠按钮：悬停时和「思考 1s」「read_document」一样把字提到 ink。
+   字形只在进行中出现，这里只需管词和秒数。 */
+.agent-trace-group-trigger:hover .run-indicator[data-settled] .run-word-face,
+.agent-trace-group-trigger:hover .run-indicator[data-settled] .run-time { color: var(--ink); }
+
+@media (prefers-reduced-motion: reduce) {
+  /* 减少动效时停在无穷字形：参考实现同样选它，比停成一只圆更像「一直在跑」。 */
+  .run-glyph path {
+    animation: none;
+    d: path("M 12 12 C 14 8.5 19 8.5 19 12 C 19 15.5 14 15.5 12 12 C 10 8.5 5 8.5 5 12 C 5 15.5 10 15.5 12 12 Z");
+  }
+  .run-word.is-in, .run-word.is-out { animation: none; }
+  .run-indicator .run-word-face {
+    color: inherit;
+    background: none;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+    animation: none;
+  }
+  .run-glyph-slot { transition: none; }
+}
+
+/* 产品里没有通用 .sr-only（只有教师端的 t-sr-only），这里自带一份，避免静态占位把指示器推偏。 */
+.run-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

@@ -99,7 +99,11 @@ it('keeps thinking and tool records together and leaves tool details available a
   expect(host.textContent).toContain('查找学习材料')
   act(() => root!.render(<AgentTrace grouped label="思考与执行"><AgentThinking text="分析输入" active={false} />
     <AgentTraceItem title="查找学习材料">已检查材料。</AgentTraceItem></AgentTrace>))
+  // 落定自动收起；明细仍然点得开，读历史时随时能翻。
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  act(() => trigger.click())
   expect(trigger.getAttribute('aria-expanded')).toBe('true')
+  expect(host.textContent).toContain('查找学习材料')
 })
 
 it('reports elapsed time in place of the step count once the run has a duration', () => {
@@ -109,7 +113,8 @@ it('reports elapsed time in place of the step count once the run has a duration'
     <AgentTraceItem title="查找学习材料">已检查材料。</AgentTraceItem>
   </AgentTrace>))
   const trigger = host.querySelector<HTMLButtonElement>('.agent-trace-group-trigger')!
-  expect(trigger.textContent).toContain('已执行 3m 12s')
+  expect(trigger.textContent).toContain('已执行')
+  expect(trigger.textContent).toContain('3m 12s')
   expect(trigger.textContent).not.toContain('步')
   expect(trigger.getAttribute('aria-label')).toBe('思考与执行，已执行 3m 12s')
 })
@@ -123,12 +128,26 @@ it('formats durations without a 0m prefix and never prints 0s', () => {
 
 it('writes sub-minute durations as seconds only, without a 0m prefix', () => {
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host)
-  act(() => root!.render(<AgentTrace grouped active label="思考与执行" durationMs={15000} aria-label="思考与执行记录">
+  act(() => root!.render(<AgentTrace grouped label="思考与执行" durationMs={15000} aria-label="思考与执行记录">
     <AgentThinking text="分析输入" active={false} durationMs={12000} />
     <AgentTraceItem title="查找学习材料">已检查材料。</AgentTraceItem>
   </AgentTrace>))
   const trigger = host.querySelector<HTMLButtonElement>('.agent-trace-group-trigger')!
-  expect(trigger.textContent).toContain('已执行 15s')
+  expect(trigger.textContent).toContain('已执行')
+  expect(trigger.textContent).toContain('15s')
   expect(trigger.textContent).not.toContain('0m')
+  act(() => trigger.click())
   expect(host.querySelector('.agent-thinking-trigger')!.textContent).toContain('思考 12s')
+})
+
+it('keeps the loader and says 正在执行 while the run is still going', () => {
+  const host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+  act(() => root!.render(<AgentTrace grouped active phase="executing" label="思考与执行" durationMs={15000} aria-label="思考与执行记录">
+    <AgentTraceItem title="查找学习材料">已检查材料。</AgentTraceItem>
+  </AgentTrace>))
+  const trigger = host.querySelector<HTMLButtonElement>('.agent-trace-group-trigger')!
+  expect(trigger.textContent).toContain('正在执行')
+  expect(trigger.textContent).toContain('15s')
+  expect(trigger.querySelector('.run-glyph')).not.toBeNull()
+  expect(trigger.getAttribute('aria-label')).toBe('思考与执行，正在执行 15s')
 })

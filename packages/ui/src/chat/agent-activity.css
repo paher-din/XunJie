@@ -1,4 +1,15 @@
-.agent-trace { display: grid; gap: 1px; min-width: 0; margin: 10px 0; padding: 0; border: 0; background: transparent; }
+.agent-trace { position: relative; display: grid; gap: 1px; min-width: 0; margin: 10px 0; padding: 0; border: 0; background: transparent; }
+/* 落定后，执行记录头与正文之间一条虚线。绝对定位，不新增高度——正文与「已执行」的距离不变。
+   比正中上移 5px，读作属于记录头的收边，而不是压着正文。 */
+.agent-trace[data-run-header='settled']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -8px;
+  border-top: 1px dashed var(--line);
+  pointer-events: none;
+}
 /* 整行与「思考过程」同一级灰：标题不再用 ink-soft 压过下面的明细行。
    无左侧图标，左内距归零——文字左缘与下面的正文列对齐；14px 略小于正文 15px。 */
 .agent-trace-group-trigger { display: flex; width: 100%; min-height: 30px; align-items: center; gap: 8px; padding: 5px 0; border: 0; background: transparent; color: var(--muted); font: 14px/1.5 var(--font-sans); text-align: left; cursor: pointer; transition: color 150ms var(--ease-s); }

@@ -41,7 +41,10 @@ export default function SessionTraceDetails({ active, runId, run, inputId, assis
         : answeredAt.find(at => at >= start) ?? endedAt ?? tick
     return Math.max(0, end - start)
   }
-  return <AgentTrace grouped active={active} durationMs={durationMs} label="思考与执行" aria-label="思考与执行记录" data-turn-id={runId}>
+  /* 进行中这一行要说清当下在干什么：工具在跑就是「正在执行」，只有思考在走就是「正在思考」。 */
+  const phase = tools.some(tool => tool.state !== 'closed') ? 'executing' as const
+    : thinking.some(item => item.active) ? 'thinking' as const : 'executing' as const
+  return <AgentTrace grouped active={active} phase={phase} durationMs={durationMs} flowKey={run?.createdAt} label="思考与执行" aria-label="思考与执行记录" data-turn-id={runId}>
     {ordered.map((entry, index) => {
       if (entry.kind === 'thinking') return <AgentThinking key={entry.item.messageId} text={entry.item.text} active={entry.item.active} durationMs={thinkingDuration(index)} />
       const tool = entry.item, question = questionsByTool.get(tool.toolCallId)
