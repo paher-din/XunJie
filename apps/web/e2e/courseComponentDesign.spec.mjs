@@ -228,9 +228,13 @@ test('editing a selected version preserves its original checks, siblings and ear
 
 async function dragWire(page, frame, from, to) {
   const jack = id => frame.locator('[data-port="' + id + '"] .jack')
-  const a = await jack(from).boundingBox(), b = await jack(to).boundingBox()
+  const source = jack(from)
+  // The first mouse event after a fresh frame can hit the outer document. Hover until the jack is the target.
+  await source.hover()
+  const a = await source.boundingBox(), b = await jack(to).boundingBox()
   await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2)
   await page.mouse.down()
+  await page.mouse.move(a.x + a.width / 2 + 8, a.y + a.height / 2 + 6, { steps: 3 })
   await page.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2, { steps: 5 })
   await expect(frame.locator('.draft-wire')).toHaveCount(1)
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 6 })
