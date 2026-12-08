@@ -12,6 +12,11 @@
 - 保留无关改动，不覆盖、回退、暂存或提交他人的工作
 - 涉及开发环境启动、数据基线或复现交接时，先读 [xunjie-development](skills/xunjie-development/SKILL.md)，据当前工具状态选择操作
 
+## Agent 工程
+- Agent 优化看三个指标：token 用量尽量少；Agent 操作正确率是否达预期；tool 本身执行是否符合预期
+- 调试分两级，先用低成本的一级：dry-run 不调用模型，在开发环境模拟输入、工具调用与状态流转，覆盖路由、参数和失败分支；需要验证模型行为时再真实调用，控制样本与轮次，不重复跑全量
+- 监控、调试、题目设置与评估走本地 Phoenix：用 [xunjie-phoenix](.agents/skills/xunjie-phoenix/SKILL.md) 及配套 `phoenix-*` 技能，服务没起先跑 `./.phoenix/bin/phoenix-start.sh`，UI 与 MCP 都在 `http://127.0.0.1:6006`
+
 ## UI
 - 改页面、组件、布局、配色、字体、间距或动效前读 [DESIGN.md](DESIGN.md) 的相关规范。配色与组件引用方式由门禁强制，这里只管布局、间距、动效的取舍
 - 组件入口与覆盖清单见 [packages/ui/README.md](packages/ui/README.md)。组件库的实现、样式和资源须能脱离旧页面使用，业务数据与操作由调用方接入
