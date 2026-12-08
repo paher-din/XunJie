@@ -160,11 +160,12 @@ test('long teacher task replies retain all three independent continuation paths'
 
 test('messages steer Skill facts, tools and history without rewriting the Turn rules', async () => {
   const projectSkill = { skillId: randomUUID(), version: 1 }, readSkill = { skillId: randomUUID(), version: 2 };
+  const packageDigest = 'd'.repeat(64);
   const scopes = [];
   const scene = createTeacherAssistant({ course: {}, skills: {
     owner: { environmentId: randomUUID(), serviceId: randomUUID(), version: 1 },
     scope: selections => { scopes.push(selections); return { resolveSession: async () => ({ catalog: selections.map(skill => ({
-      ...skill, name: '项目式备课', description: '', selected: true,
+      ...skill, digest: packageDigest, name: '项目式备课', description: '', selected: true,
     })) }) }; },
   } });
   const first = { turnId: randomUUID(), originInput: { inputId: randomUUID(),
@@ -173,16 +174,16 @@ test('messages steer Skill facts, tools and history without rewriting the Turn r
   const again = { ...next, originInput: { ...next.originInput, context: { teacherSkills: [readSkill] } } };
   const legacy = { ...first, originInput: { inputId: randomUUID(), context: { teacherSkill: projectSkill } } };
   assert.equal((await scene.context(first)).system, (await scene.context(next)).system);
-  assert.deepEqual((await scene.context(first)).facts.teacherSkills.skills, [projectSkill, readSkill]);
-  assert.equal((await scene.context(first)).facts.teacherSkills.status, 'selected');
+  const anyAvailable = (...skills) => ({ available: skills.map(skill => ({ ...skill, name: '项目式备课' })) });
+  assert.deepEqual((await scene.context(first)).facts.teacherSkills, anyAvailable(projectSkill, readSkill));
   assert.equal((await scene.context(next)).facts.teacherSkills, undefined);
-  assert.deepEqual((await scene.context(again)).facts.teacherSkills.skills, [readSkill]);
-  assert.deepEqual((await scene.context(legacy)).facts.teacherSkills.skills, [projectSkill]);
+  assert.deepEqual((await scene.context(again)).facts.teacherSkills, anyAvailable(readSkill));
+  assert.deepEqual((await scene.context(legacy)).facts.teacherSkills, anyAvailable(projectSkill));
   assert.ok(scopes.some(selections => selections.length === 2));
   assert.ok((await scene.tools(first)).some(tool => tool.definition.name === 'skill_load'));
   assert.ok(!(await scene.tools(next)).some(tool => tool.definition.name === 'skill_load'));
   const entry = { id: randomUUID(), turnId: first.turnId, toolName: 'skill_load', sources: [{ source:
-    { kind: 'tool-call', toolName: 'skill_load', source: { kind: 'teacher-skill', inputId: first.originInput.inputId, ...readSkill } },
+    { kind: 'tool-call', toolName: 'skill_load', source: { kind: 'teacher-skill', inputId: first.originInput.inputId, ...readSkill, packageDigest } },
   }] };
   assert.deepEqual(await scene.authorizeHistory(first, [entry]), [entry]);
   assert.deepEqual(await scene.authorizeHistory(again, [entry]), []);

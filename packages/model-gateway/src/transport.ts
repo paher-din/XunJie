@@ -5,7 +5,8 @@ import { checkPayload, runChat, type ChatPayload } from './chat.js';
 import { responsesCheckPayload, runResponses, type ResponsesPayload } from './responses.js';
 import { messagesCheckPayload, runMessages, unsupportedMessagesRoute, type MessagesPayload } from './messages.js';
 import { withTestPayload } from './test-payload.js';
-import { traceModelRun } from './tracing.js';
+import { modelSpanMetadataWriter, traceChainRun } from './tracing.js';
+import { nativePayloadMetadata } from './payload-tracing.js';
 
 export type NativePayload = ChatPayload | ResponsesPayload | MessagesPayload;
 function isKimiCode(configuration: ModelConfiguration) {
@@ -51,13 +52,19 @@ export function limitPayload(configuration: ModelConfiguration, payload: NativeP
 export async function runModel(configuration: ModelConfiguration, apiKey: string, payload: NativePayload,
   signal: AbortSignal, timeoutMs: number, segment: boolean, applicationSchema?: Record<string, unknown>,
   requestFetch: typeof fetch = fetch, onText?: (text: string) => void, applicationTools?: ModelTool[], onTools?: (tools: ModelToolProgress[]) => void,
-  sessionIdentity?: string, onThinking?: (text: string) => void, traceSessionIdentity?: string) {
+  sessionIdentity?: string, onThinking?: (text: string) => void, traceSessionIdentity?: string, attemptMetadata?: { attemptId: string; stepId?: string; turnId?: string }) {
   const dispatch = async () => {
     // Native payloads intentionally contain no application preview metadata.
     const definitions = (tools: ModelTool[] | undefined) => tools?.map(tool => {
       const progress = applicationTools?.find(item => item.name === tool.name)?.progress;
       return { ...tool, ...(progress ? { progress } : {}) };
     });
+    const record = modelSpanMetadataWriter();
+    const send: typeof fetch = record ? (input, init) => {
+      const body = init?.body;
+      if (typeof body === 'string') record(() => nativePayloadMetadata(body));
+      return requestFetch(input, init);
+    } : requestFetch;
     const requestHeaders = modelSessionHeaders(configuration, sessionIdentity);
     if (configuration.protocol === 'responses') {
       const request = payload as ResponsesPayload;
@@ -65,7 +72,7 @@ export async function runModel(configuration: ModelConfiguration, apiKey: string
         if (tool.type !== 'function') throw new StorageError('corrupt');
         return { name: tool.name, description: tool.description ?? '', inputSchema: tool.parameters ?? {} };
       }) ?? [] : undefined;
-      return runResponses(configuration, apiKey, request, signal, timeoutMs, definitions(tools), applicationSchema, requestFetch, onText, onTools, requestHeaders, onThinking);
+      return runResponses(configuration, apiKey, request, signal, timeoutMs, definitions(tools), applicationSchema, send, onText, onTools, requestHeaders, onThinking);
     }
     if (configuration.protocol === 'messages') {
       const request = payload as MessagesPayload;
@@ -73,7 +80,7 @@ export async function runModel(configuration: ModelConfiguration, apiKey: string
         if (!('input_schema' in tool)) throw new StorageError('corrupt');
         return { name: tool.name, description: tool.description ?? '', inputSchema: tool.input_schema };
       }) ?? [] : [];
-      return runMessages(configuration, apiKey, request, signal, timeoutMs, definitions(tools) ?? [], applicationSchema, requestFetch, onText, onTools, requestHeaders, onThinking);
+      return runMessages(configuration, apiKey, request, signal, timeoutMs, definitions(tools) ?? [], applicationSchema, send, onText, onTools, requestHeaders, onThinking);
     }
     if (configuration.protocol !== 'chat-completions') throw new StorageError('unavailable');
     const request = payload as ChatPayload;
@@ -81,12 +88,21 @@ export async function runModel(configuration: ModelConfiguration, apiKey: string
       if (tool.type !== 'function') throw new StorageError('corrupt');
       return { name: tool.function.name, description: tool.function.description ?? '', inputSchema: tool.function.parameters ?? {} };
     }) ?? [] : undefined;
-    return runChat(configuration, apiKey, request, signal, timeoutMs, definitions(tools), applicationSchema, requestFetch, onText, onTools, requestHeaders, onThinking);
+    return runChat(configuration, apiKey, request, signal, timeoutMs, definitions(tools), applicationSchema, send, onText, onTools, requestHeaders, onThinking);
   };
   const tracedSession = traceSessionIdentity ?? sessionIdentity;
-  return traceModelRun('xunjie.model.run', {
+  return traceChainRun('xunjie.model.run', {
     'xunjie.protocol': configuration.protocol, 'xunjie.model': configuration.modelId,
     'xunjie.connection': configuration.connectionId, 'xunjie.segment': segment,
+    ...(attemptMetadata ? { 'xunjie.attempt.id': attemptMetadata.attemptId } : {}),
+    ...(attemptMetadata?.stepId ? { 'step.id': attemptMetadata.stepId } : {}),
+    ...(attemptMetadata?.turnId ? { 'turn.id': attemptMetadata.turnId } : {}),
     ...(tracedSession ? { 'session.id': tracedSession } : {}),
-  }, dispatch);
+  }, async () => {
+    const result = await dispatch();
+    const cached = result.usage.cachedTokens;
+    modelSpanMetadataWriter()?.({ 'xunjie.response.state': result.state, 'xunjie.usage.state': result.usage.state,
+      ...(cached === undefined ? {} : { 'xunjie.usage.cached_tokens': cached }) });
+    return result;
+  });
 }

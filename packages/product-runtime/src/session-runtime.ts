@@ -43,12 +43,14 @@ export function createSessionRuntimeHost(options: SessionRuntimeHostOptions) {
   }
   const traceTurn: NonNullable<AgentRuntimeOptions['traceTurn']> | undefined = readModelTracingSettings().enabled
     ? async (input, run) => {
+        // Directory lookup is diagnostic here. A lookup failure must not cancel the Turn.
+        const session = await options.directory.read(input.identity, input.sessionId).catch(() => undefined);
         await traceChainRun('xunjie.turn', {
           'turn.id': input.turnId,
           'session.id': modelSessionIdentity(input.identity, input.sessionId),
           'xunjie.session.id': input.sessionId,
-          'xunjie.scenario': input.scenario.id,
-          'xunjie.scenario.version': input.scenario.version,
+          'xunjie.scenario': session?.scenario ?? 'unknown',
+          'xunjie.dispatcher.version': input.scenario.version,
           'turn.trigger': input.trigger,
         }, run);
       }
@@ -56,7 +58,7 @@ export function createSessionRuntimeHost(options: SessionRuntimeHostOptions) {
   const runtime = createAgentRuntime(options.storage, { authorize: options.authorize, scenario: options.scenario,
     gateway: options.gateway, budgetForSession: options.budgetForSession,
     ...(options.prepareInputContext ? { prepareInputContext: options.prepareInputContext } : {}),
-    ...(traceTurn ? { traceTurn } : {}),
+    ...(traceTurn ? { traceTurn, traceSpan: traceChainRun } : {}),
     ...(options.taskFacts ? { taskFacts: options.taskFacts } : {}),
     ...(options.taskCancellation ? { taskCancellation: options.taskCancellation } : {}),
     ...(options.readOnly ? { readOnly: options.readOnly } : {}) });

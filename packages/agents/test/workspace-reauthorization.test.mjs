@@ -53,3 +53,26 @@ test('旧版本不再保留时移除旧正文并留下可解释缺口', async ()
   assert.match(authorized[0].text, /原来源当前不可访问或无法核验/);
   assert.equal(authorized[0].sources, undefined);
 });
+
+test('工作区目标、Skill 和教学状态作为动态事实装载，系统提示词稳定', async () => {
+  let current = { ...activity };
+  let selectedSkills = '本轮固定 Skill：版本比较';
+  const original = options(true);
+  const scene = createWorkspaceAssistant({ ...original,
+    workspace: async () => current,
+    learning: { ...original.learning, open: async () => current },
+    contextExtension: async () => selectedSkills,
+  });
+  const first = await scene.context(input);
+  current = { ...current, goal: '验证新的学习目标' };
+  selectedSkills = undefined;
+  const next = await scene.context({ ...input, stepId: randomUUID() });
+  assert.equal(first.system, next.system);
+  assert.equal(first.facts.workspace.goal, activity.goal);
+  assert.equal(next.facts.workspace.goal, current.goal);
+  assert.equal(first.facts.selectedSkills, '本轮固定 Skill：版本比较');
+  assert.equal(next.facts.selectedSkills, undefined);
+  assert.equal(next.facts.teachingPhase, 'not-required');
+  assert.equal(first.system.includes(activity.goal), false);
+  assert.deepEqual(next.materials.map(item => item.source.contentId).filter(Boolean), [v8.contentId]);
+});

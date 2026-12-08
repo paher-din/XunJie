@@ -27,6 +27,8 @@ export interface ContextMaterial {
   content: string | null;
   readState: MaterialReadState;
   readReason?: string;
+  /** Fixed arguments for an existing reader. The user may determine ranges such as PDF pages. */
+  reader?: { tool: string; fixedArguments: Facts };
   /** The same fixed source is still present in this native segment's visible history. */
   visibleInHistory?: boolean;
   /** A fixed source ref (QuestionReferenceSource, LearningReference or tool record) for later opening. */
@@ -123,7 +125,19 @@ export interface ScenarioInput {
   resumedInput?: Pick<ScenarioInputEntry, 'inputId' | 'context' | 'hostContext'> & { text?: string };
 }
 export interface ScenarioContext { system: string; facts: Facts; sources: Facts[];
-  materials?: readonly ContextMaterial[]; ruleVersions?: readonly RuleVersion[]; }
+  materials?: readonly ContextMaterial[]; ruleVersions?: readonly RuleVersion[];
+  /** Host-derived scope of restricted facts carried by provider-native history. */
+  historyScope?: string;
+  capabilityGroups?: readonly ContextCapabilityGroup[];
+}
+export interface ContextCapabilityGroup {
+  id: string;
+  description: string;
+  toolNames: readonly string[];
+  eager?: boolean;
+  /** A successful current-Turn tool may return a fixed continuation for this group. */
+  afterTools?: readonly string[];
+}
 export interface MessageImageRoute { segmentId: string; includeRetained: boolean; }
 export interface MessageImages {
   scope: ModelImageAttachmentScope;
@@ -177,6 +191,7 @@ export interface GenerateInput {
   /** Text for a genuinely new native segment; may inline material omitted as a reference in text. */
   rebuildText?: string;
   factsDigest?: string;
+  historyScope?: string | null;
   messageImages?: {
     resolve(route: MessageImageRoute): Promise<MessageImages | undefined>;
     restore?(route: MessageImageRoute): Promise<MessageImages | undefined>;

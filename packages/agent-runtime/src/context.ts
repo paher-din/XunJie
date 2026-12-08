@@ -1,3 +1,4 @@
+import { traced, type TraceSpan, type TraceMetadata } from './tracing.js';
 import { StorageError } from '@xunjie/storage';
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import { modelCompactionBudget, modelLearningInputSchema, modelSegmentInputSchema, type ModelImageRef, type ModelTool } from '@xunjie/contracts/model-connections';
@@ -11,6 +12,7 @@ import { dispatchWhenAvailable, raceAbort, resolveGateway, type ModelGatewaySour
 import { AgentError, ModelAdmissionError } from './errors.js';
 import { measureAttemptCapacity } from './capacity.js';
 import { citationToolDefinition } from './citations.js';
+import { selectTools } from './context-capabilities.js';
 
 /** Latest task facts the scene/product can resolve for explicit references or unresolved effects. */
 export interface TaskFactsPort {
@@ -36,14 +38,17 @@ export interface ContextPlan {
   inputIds: string[]; notificationIds: string[];
   materials: ContextMaterial[]; ruleVersions: RuleVersion[];
   factsDigest: string;
+  historyScope: string | null;
   segmentEpoch: number; historyRebuilt: boolean; compacted: boolean;
   adoptCompaction?: () => Promise<void>;
 }
 export interface BuildContextOptions {
   store: AgentStore; gateway: ModelGatewaySource; scenario: AgentScenario;
+  traceSpan?: TraceSpan | undefined;
   taskFacts?: TaskFactsPort | undefined; budget: AgentTurnBudget;
   spent: { inputTokens: number; outputTokens: number; inputReserved: number; outputReserved: number };
   compactionBasis?: RequestCapacity;
+  reduceMaterialsOnly?: boolean;
   /** Stop/deadline abort the same signal; a compaction must never adopt after it fires. */
   signal: AbortSignal;
 }
@@ -55,11 +60,33 @@ function renderFact(item: { taskId: string; taskVersion: string; name?: string; 
 }
 /** Assemble the model-visible context: fixed system, current inputs, paired history, selected notifications/task facts. */
 export async function buildContext(options: BuildContextOptions, input: ScenarioInput, adopted: { inputs: { inputId: string; input: { text: string } }[]; notifications: AgentNotification[] }): Promise<ContextPlan> {
+  if (!options.traceSpan) return assembleContext(options, input, adopted);
+  const attributes: TraceMetadata = {};
+  return traced(options.traceSpan, 'xunjie.context', attributes, async () => {
+    const plan = await assembleContext(options, input, adopted);
+    attributes['xunjie.context.history_entries'] = plan.history.length;
+    attributes['xunjie.context.tools'] = plan.toolDefinitions.length;
+    attributes['xunjie.context.compacted'] = plan.compacted;
+    for (const [view, materials] of [['continued', plan.materials], ['rebuilt', plan.rebuildMaterials]] as const) {
+      const counts: Record<string, number> = {};
+      for (const item of materials) {
+        const decision = item.visibleInHistory ? 'already-visible' : item.readState;
+        const key = item.kind + '.' + decision;
+        counts[key] = (counts[key] ?? 0) + 1;
+      }
+      attributes['xunjie.context.materials.' + view] = JSON.stringify(counts);
+    }
+    return plan;
+  });
+}
+
+async function assembleContext(options: BuildContextOptions, input: ScenarioInput, adopted: Parameters<typeof buildContext>[2]): Promise<ContextPlan> {
   const { store, scenario } = options;
   const runtime = await store.turnRuntime(input.turnId);
   const textOnly = runtime?.model.connection.capabilities?.tools === 'unsupported';
   const prepared = await scenario.context(textOnly ? { ...input, textOnlyModel: true } : input);
-  const tools = textOnly ? [] : await scenario.tools(input);
+  const calls = await store.toolCallsForTurn(input.turnId);
+  const tools = textOnly ? [] : selectTools(await scenario.tools(input), prepared.capabilityGroups ?? [], calls);
   const toolDefinitions = textOnly ? [] : [...tools.map(tool => tool.definition), citationToolDefinition];
   const versions = prepared.ruleVersions?.length ? prepared.ruleVersions
     : [{ kind: 'scene' as const, id: scenario.id, version: scenario.version }];
@@ -80,6 +107,7 @@ export async function buildContext(options: BuildContextOptions, input: Scenario
     // Persist the same history the model saw; otherwise a later completion overwrites it and the request disappears.
     await store.setSessionState(input.sessionId, { ...state, history: JSON.parse(JSON.stringify(history)) as Facts }, input.turnId);
   }
+  const originalHistory = history;
   const beforeAuthorization = historyDigest(history);
   const recordedSources = Array.isArray(state.nativeHistorySources)
     ? state.nativeHistorySources as unknown as NonNullable<HistoryEntry['sources']> : [];
@@ -90,8 +118,11 @@ export async function buildContext(options: BuildContextOptions, input: Scenario
   if (scenario.authorizeHistory) {
     const authorized = await scenario.authorizeHistory(input, [...history, ...nativeReceipts]);
     const receiptIds = new Set(nativeReceipts.map(entry => entry.id));
-    const allowed = new Set(authorized.map(entry => entry.id));
-    rejectedNative = nativeReceipts.some(entry => !allowed.has(entry.id));
+    const allowed = new Map(authorized.map(entry => [entry.id, entry]));
+    rejectedNative = nativeReceipts.some(entry => {
+      const receipt = allowed.get(entry.id);
+      return !receipt || historyDigest([entry]) !== historyDigest([receipt]);
+    });
     history = authorized.filter(entry => !receiptIds.has(entry.id));
   }
   const afterAuthorizationDigest = historyDigest(history);
@@ -101,12 +132,16 @@ export async function buildContext(options: BuildContextOptions, input: Scenario
   // full history. New tool results are never summarized by history age.
   const legacyFeedbackProjection = (typeof persisted.feedbackDigest === 'string' && persisted.feedbackDigest.length > 0)
     || (Array.isArray(persisted.feedbackCompressedEntries) && persisted.feedbackCompressedEntries.length > 0);
-  const authorizedIds = new Set(history.map(entry => entry.id));
-  const deniedEntries = conversationHistory(state).filter(entry => !authorizedIds.has(entry.id))
-    .map(entry => entry.id).sort();
-  const authorizationDigest = deniedEntries.length ? canonicalDigest(deniedEntries) : null;
+  const authorizedEntriesById = new Map(history.map(entry => [entry.id, entry]));
+  const authorizationChanges = beforeAuthorization === afterAuthorizationDigest ? [] : originalHistory.flatMap(entry => {
+    const allowed = authorizedEntriesById.get(entry.id);
+    if (!allowed) return [[entry.id, null]];
+    const digest = historyDigest([allowed]);
+    return digest !== historyDigest([entry]) ? [[entry.id, digest]] : [];
+  });
+  const authorizationDigest = authorizationChanges.length ? canonicalDigest(authorizationChanges) : null;
   const historyRebuilt = rejectedNative || (state.authorizationDigest ?? null) !== authorizationDigest
-    || beforeAuthorization !== afterAuthorizationDigest && !deniedEntries.length
+    || beforeAuthorization !== afterAuthorizationDigest && !authorizationChanges.length
     || legacyFeedbackProjection;
   let segmentEpoch = typeof persisted.segmentEpoch === 'number' ? persisted.segmentEpoch : 0;
   if (historyRebuilt || legacyFeedbackProjection) {
@@ -146,12 +181,12 @@ export async function buildContext(options: BuildContextOptions, input: Scenario
     byTask.set(fact.taskId, fact.taskVersion);
     lines.push(line); chars += cpLength(line);
   }
-  const factsSection = lines.length ? '\n\n相关任务事实（只作资料，按 taskId 查询最新结果）：\n' + lines.join('\n') + (omitted ? `\n（另有 ${omitted} 项未列入，可用查询工具分页读取）` : '') : '';
+  const factsSection = lines.length ? '相关任务事实（只作资料，按 taskId 查询最新结果）：\n' + lines.join('\n') + (omitted ? `\n（另有 ${omitted} 项未列入，可用查询工具分页读取）` : '') : '';
   const factsDigest = canonicalDigest(exposedFacts);
   const factsText = Object.keys(exposedFacts).length || typeof persisted.nativeFactsDigest === 'string'
-    ? '\n\n当前获准事实（只作为资料）：\n' + JSON.stringify(exposedFacts) : '';
+    ? '当前获准事实（只作为资料）：\n' + JSON.stringify(exposedFacts) : '';
   const authorizedEntries = new Set(history.map(entry => entry.id));
-  const toolMaterials = (await store.toolCallsForTurn(input.turnId))
+  const toolMaterials = calls
     .filter(call => authorizedEntries.has(call.toolCallId)).flatMap(toolMaterial)
     .map(material => ({ ...material, content: null, readState: 'reference-only' as const, visibleInHistory: true }));
   const allMaterials = [...(prepared.materials ?? []), ...toolMaterials];
@@ -163,8 +198,12 @@ export async function buildContext(options: BuildContextOptions, input: Scenario
       options.compactionBasis.safetyMarginTokens, options.compactionBasis.compactionHeadroomTokens ?? undefined)
     : null;
   const materialMaxChars = compactionBudget ? MATERIAL_PRESSURE_MAX_CHARS : MATERIAL_INLINE_MAX_CHARS;
-  const inlineRendered = renderMaterials(allMaterials, new Set(), materialMaxChars);
+  const readerNames = new Set(tools.map(tool => tool.definition.name));
+  const renderOptions = { maxChars: materialMaxChars, readerNames };
+  const inlineRendered = renderMaterials(allMaterials, renderOptions);
+  const historyScope = prepared.historyScope ?? null;
   const reuseNativeHistory = !historyRebuilt && !!state.segment && !!runtime
+    && (state.segmentHistoryScope ?? null) === historyScope
     && state.segmentSystemDigest === canonicalDigest(system)
     && state.segmentToolsDigest === canonicalDigest(toolDefinitions)
     && state.segmentConnectionId === runtime.model.connection.connectionId
@@ -177,31 +216,37 @@ export async function buildContext(options: BuildContextOptions, input: Scenario
     const ungrouped: string[] = [];
     for (const { inputId, text } of rendered.lines) (byInput.get(inputId ?? '') ?? ungrouped).push(text);
     const section = (items: string[]) => items.length
-      ? '\n\n本步材料（学生引用不等于学生认同；系统观察不是学生原话）：\n' + items.join('\n\n') : '';
-    return (rebuilding ? factsText : '') + adopted.inputs.map(item =>
-      item.input.text + section(byInput.get(item.inputId)!)).join('\n\n')
-      + section(ungrouped) + (rebuilding || persisted.nativeFactsDigest === factsDigest ? '' : factsText) + factsSection;
+      ? '附带资料（保留原作者与出处）：\n' + items.join('\n\n') : '';
+    return [
+      rebuilding ? factsText : '',
+      ...adopted.inputs.flatMap(item => [item.input.text, section(byInput.get(item.inputId)!)]),
+      section(ungrouped),
+      rebuilding || persisted.nativeFactsDigest === factsDigest ? '' : factsText,
+      factsSection,
+    ].filter(Boolean).join('\n\n');
   };
-  let rendered = visibleSourceIds.size ? renderMaterials(allMaterials, visibleSourceIds, materialMaxChars) : inlineRendered;
+  let rendered = reuseNativeHistory && (visibleSourceIds.size || toolMaterials.length)
+    ? renderMaterials(allMaterials, { ...renderOptions, visibleSourceIds, nativeToolResults: true }) : inlineRendered;
 
-  const compaction = options.compactionBasis && (scenario.compactionFor ? await scenario.compactionFor(input) : scenario.compaction);
+  const compaction = options.compactionBasis && !options.reduceMaterialsOnly
+    && (scenario.compactionFor ? await scenario.compactionFor(input) : scenario.compaction);
   let compacted = false;
   let adoptCompaction: ContextPlan['adoptCompaction'];
   if (runtime && compaction && options.compactionBasis) {
     const { bytes } = options.compactionBasis;
     const recentTokens = options.compactionBasis.retainTokens ?? compactionBudget?.retainTokens ?? 0;
     const retainedContext = {
-      system: prepared.system,
-      facts: exposedFacts,
-      sources: prepared.sources,
-      ruleVersions: prepared.ruleVersions ?? [],
-      materials: (prepared.materials ?? []).map(({ content: _content, ...material }) => material),
+      ruleVersions: rules.versions,
+      factsDigest,
+      materialIds: rendered.materials.map(({ materialId }) => materialId),
     } as unknown as Facts;
     const source = compaction.select(history, [{ id: 'context', content: retainedContext }],
       recentTokens > 0 ? { recentTokens, currentInputTokens: Math.ceil(bytes / 3) } : undefined);
-    if (source) {
+    if (source && !source.messages.some(entry => entry.turnId === input.turnId)) {
       const beforeBytes = Buffer.byteLength(JSON.stringify(history), 'utf8');
-      const summary = await runCompaction(options, input, source, compaction, segmentEpoch + 1, rawHistoryDigest);
+      const summary = await traced(options.traceSpan, 'xunjie.compaction', { 'xunjie.generation.purpose': 'compaction',
+        'xunjie.compaction.source_entries': source.messages.length },
+        () => runCompaction(options, input, source, compaction, segmentEpoch + 1, rawHistoryDigest));
       if (summary && Buffer.byteLength(JSON.stringify(summary.history), 'utf8') < beforeBytes) {
         history = summary.history;
         adoptCompaction = summary.adopt;
@@ -214,7 +259,7 @@ export async function buildContext(options: BuildContextOptions, input: Scenario
   return { system, tools, toolDefinitions, history, text: assemble(rendered, false), rebuildText: assemble(inlineRendered, true),
     rebuildMaterials: inlineRendered.materials, images: [], inputIds: adopted.inputs.map(i => i.inputId),
     notificationIds: consumed.map(n => n.notificationId), materials: rendered.materials,
-    ruleVersions: rules.versions, factsDigest, segmentEpoch, historyRebuilt, compacted,
+    ruleVersions: rules.versions, factsDigest, historyScope, segmentEpoch, historyRebuilt, compacted,
     ...(adoptCompaction ? { adoptCompaction } : {}) };
 }
 
@@ -314,42 +359,53 @@ function toolSource(call: AgentToolCall, data: Facts): Facts {
   if (call.name === 'student_ask') return { kind: 'student-answer' };
   return { kind: 'tool-evidence', toolCallId: call.toolCallId, toolName: call.name };
 }
-function renderMaterials(input: readonly ContextMaterial[], visibleSourceIds: ReadonlySet<string> = new Set(),
-  maxChars = MATERIAL_INLINE_MAX_CHARS) {
+function renderMaterials(input: readonly ContextMaterial[], options: {
+  maxChars: number; readerNames: ReadonlySet<string>; visibleSourceIds?: ReadonlySet<string>; nativeToolResults?: boolean;
+}) {
   const ordered = dedupeMaterials(input);
   const materials: ContextMaterial[] = [];
   const lines: { inputId: string | undefined; text: string }[] = [];
-  const seenBodies = new Set(visibleSourceIds);
+  const seenBodies = new Set(options.visibleSourceIds);
   let used = 0;
   for (const item of ordered) {
+    // A native continuation already pairs the result with its call. Portable history on
+    // a fresh segment loses that pairing, so its provenance card is still rendered.
+    if (options.nativeToolResults && item.visibleInHistory && item.source.kind === 'tool-call') {
+      materials.push(item);
+      continue;
+    }
+    const workLocator = options.readerNames.has('read_work') && item.source.kind === 'work' && typeof item.source.objectId === 'string'
+      && typeof item.source.contentId === 'string';
+    const readback = workLocator && item.range?.kind === 'work-file';
+    const reader = item.reader ?? (workLocator ? { tool: 'read_work',
+      fixedArguments: { objectId: item.source.objectId, contentId: item.source.contentId } } : undefined);
     const header = `${item.materialId}｜${item.label}｜${item.author}`
       + `${item.version ? '｜版本 ' + item.version : ''}${item.range ? '｜范围 ' + JSON.stringify(item.range) : ''}`
-      + (item.source.kind === 'work' && (item.readState === 'included' || item.readState === 'reference-only')
-        ? '｜read_work ' + JSON.stringify({ objectId: item.source.objectId, contentId: item.source.contentId }) : '');
+      + (reader && options.readerNames.has(reader.tool) && (item.readState === 'included' || item.readState === 'reference-only')
+        ? '｜固定读取参数 ' + reader.tool + ' ' + JSON.stringify(reader.fixedArguments) : '');
     const identity = item.sourceId + ':' + item.digest;
     const alreadyVisible = seenBodies.has(identity)
       && (item.readState === 'included' || item.readState === 'reference-only');
     let content = item.content ?? '';
-    const room = Math.max(0, maxChars - used - header.length - 160);
+    const room = Math.max(0, options.maxChars - used - header.length - 160);
     if (item.readState !== 'included' && item.readState !== 'reference-only') content = '';
     if (alreadyVisible) {
-      const reason = '该固定版本已在本会话当前可见历史中发送，本步只保留引用和回读入口。';
+      const reason = '正文见本会话已读的同一固定版本。';
       materials.push({ ...item, content: null, readState: 'reference-only', visibleInHistory: true, readReason: reason });
       content = '';
-      lines.push({ inputId: item.inputId, text: `【${header}｜reference-only】\n正文未重复发出：${reason}` });
-    } else if (content.length > room) {
+      lines.push({ inputId: item.inputId, text: `【${header}｜已见正文】` });
+    } else if (readback && content.length > room) {
       materials.push({ ...item, content: null, readState: 'omitted',
-        readReason: item.readReason ?? '本步材料预算不足，只保留了可回读入口。' });
+        readReason: item.readReason ?? '本步材料预算不足，只保留了可回读入口。', citationAllowed: false });
       content = '';
       lines.push({ inputId: item.inputId, text: `【${header}｜omitted】\n正文未发出：本步材料预算不足，请按固定范围读取。` });
     } else {
       materials.push(item);
       if (item.readState === 'included' && content) seenBodies.add(identity);
-      lines.push({ inputId: item.inputId, text: `【${header}｜${item.readState}】${content ? '\n' + content : '\n正文未发出'
-        + (item.readReason ? '：' + item.readReason : '；可按固定来源读取。')}` });
+      const body = content || item.readReason || (item.visibleInHistory ? '回执见本轮历史。' : '');
+      lines.push({ inputId: item.inputId, text: `【${header}｜${item.readState}】${body ? '\n' + body : ''}` });
     }
     used += header.length + content.length + 4;
-    if (used >= maxChars) break;
   }
   return { materials, lines };
 }
@@ -378,9 +434,9 @@ async function runCompaction(options: BuildContextOptions, input: ScenarioInput,
   const turnDeadline = live.budget.deadline ? Date.parse(live.budget.deadline) : Number.POSITIVE_INFINITY;
   const timeoutMs = Math.min(live.budget.maxCallMs ?? 60_000, Math.max(250, turnDeadline - Date.now()), 60_000);
   const admissionDeadline = Math.min(turnDeadline, Date.now() + timeoutMs);
-  const requestId = operationId('agent-compaction:' + input.stepId);
-  const segmentId = operationId('agent-compaction-segment:' + requestId);
   const attemptNo = 100 + used;
+  const requestId = operationId('agent-compaction:' + input.stepId + ':' + attemptNo);
+  const segmentId = operationId('agent-compaction-segment:' + requestId);
   const attemptId = operationId('agent-compaction-attempt:' + requestId + ':' + attemptNo);
   const permit = { sessionId: input.sessionId, runId: input.turnId, stepId: input.stepId, operationId: attemptId, generation: 1 };
   await store.saveAttempt(input.stepId, { attemptId, attemptNo, requestRef: null, reserved: { inputTokens: inputReserve, outputTokens: maxOutputTokens } });
@@ -395,88 +451,93 @@ async function runCompaction(options: BuildContextOptions, input: ScenarioInput,
     throw new AgentError('cancelled');
   };
   try {
-    await store.recordStepContext(input.stepId, {
-      purpose: 'compaction', systemDigest: canonicalDigest(prompt.system), historyDigest: historyDigest(source.messages),
-      materials: [], historySources: JSON.parse(JSON.stringify(source.messages.flatMap(entry => entry.sources ?? []))),
-      summaryProvider: { id: compaction.provider.id, version: compaction.provider.version },
-      sourceDigest: source.sourceDigest, retainedDigest: source.retainedDigest, segmentEpoch,
-    });
-    const segment = await gateway.segments.create(input.identity, modelSegmentInputSchema.parse({ requestId, segmentId, sessionId: input.sessionId,
-      source: { selected: true, selectionVersion: runtime.model.selectionVersion, pinId: runtime.model.pinId },
-      purpose: 'learning', prefix: { system: prompt.system, tools: [] }, portable: [] }));
-    let fact = await raceAbort(gateway.checks.receive(input.identity, modelLearningInputSchema.parse({ attemptId, purpose: 'learning', segmentId,
-      expectedSequence: segment.sequence, input: { text: prompt.text, images: [], toolResults: [], observations: [] },
-      limits: { maxOutputTokens, timeoutMs }, authority: { formatVersion: 1, permit } })), options.signal);
-    if (fact.state === 'accepted') {
-      const capacity = await raceAbort(measureAttemptCapacity(gateway, { ...input, system: prompt.system,
-        tools: [], history: [], text: prompt.text, images: [], toolResults: [], budget: options.budget,
-        spent: options.spent, segmentEpoch, signal: options.signal }, model, attemptId, maxOutputTokens, remainingInput), options.signal);
-      await store.recordRequestCapacity(input.stepId, attemptId, capacity, fact.requestRef);
-      if (!capacity.dispatchable) {
-        await gateway.checks.cancel(input.identity, attemptId);
-        await store.finishAttempt(input.stepId, attemptId, { state: 'failed', usage: { state: 'final', inputTokens: 0, outputTokens: 0 },
-          responseRef: null, error: capacity.reason });
+    return await traced(options.traceSpan, 'xunjie.attempt', { 'xunjie.attempt.id': attemptId,
+      'xunjie.generation.purpose': 'compaction' }, async () => {
+      await store.recordStepContext(input.stepId, {
+        purpose: 'compaction', systemDigest: canonicalDigest(prompt.system), historyDigest: historyDigest(source.messages),
+        materials: [], historySources: JSON.parse(JSON.stringify(source.messages.flatMap(entry => entry.sources ?? []))),
+        summaryProvider: { id: compaction.provider.id, version: compaction.provider.version },
+        sourceDigest: source.sourceDigest, retainedDigest: source.retainedDigest, segmentEpoch,
+      });
+      const segment = await gateway.segments.create(input.identity, modelSegmentInputSchema.parse({ requestId, segmentId, sessionId: input.sessionId,
+        source: { selected: true, selectionVersion: runtime.model.selectionVersion, pinId: runtime.model.pinId },
+        purpose: 'learning', prefix: { system: prompt.system, tools: [] }, portable: [] }));
+      let fact = await raceAbort(gateway.checks.receive(input.identity, modelLearningInputSchema.parse({ attemptId, purpose: 'learning', segmentId,
+        expectedSequence: segment.sequence, input: { text: prompt.text, images: [], toolResults: [], observations: [] },
+        limits: { maxOutputTokens, timeoutMs }, authority: { formatVersion: 1, permit } })), options.signal);
+      if (fact.state === 'accepted') {
+        const capacity = await raceAbort(measureAttemptCapacity(gateway, { ...input, system: prompt.system,
+          tools: [], history: [], text: prompt.text, images: [], toolResults: [], budget: options.budget,
+          spent: options.spent, segmentEpoch, signal: options.signal }, model, attemptId, maxOutputTokens, remainingInput), options.signal);
+        await traced(options.traceSpan, 'xunjie.capacity', { 'xunjie.attempt.id': attemptId, 'xunjie.capacity.bytes': capacity.bytes,
+          'xunjie.capacity.decision': capacity.dispatchable ? 'dispatch' : capacity.reason },
+          () => store.recordRequestCapacity(input.stepId, attemptId, capacity, fact.requestRef));
+        if (!capacity.dispatchable) {
+          await gateway.checks.cancel(input.identity, attemptId);
+          await store.finishAttempt(input.stepId, attemptId, { state: 'failed', usage: { state: 'final', inputTokens: 0, outputTokens: 0 },
+            responseRef: null, error: capacity.reason });
+          return null;
+        }
+        fact = await dispatchWhenAvailable(gateway, input.identity, attemptId, { formatVersion: 1, permit }, options.signal,
+          admissionDeadline, async () => {
+            if (!await stillAuthorized(source.messages)) throw new AgentError('context-changed');
+          });
+      }
+      const deadline = admissionDeadline;
+      while (!fact.physicalRequestEnded && fact.state !== 'accepted' && fact.state !== 'unknown' && Date.now() < deadline) {
+        if (cancelled()) await fail('cancelled');
+        await new Promise(resolve => setTimeout(resolve, 50));
+        fact = await raceAbort(gateway.checks.read(input.identity, attemptId), options.signal);
+      }
+      if (fact.state !== 'completed') {
+        await store.finishAttempt(input.stepId, attemptId, { state: 'failed', usage: fact.usage, responseRef: fact.resultRef, error: fact.reason || fact.state });
         return null;
       }
-      fact = await dispatchWhenAvailable(gateway, input.identity, attemptId, { formatVersion: 1, permit }, options.signal,
-        admissionDeadline, async () => {
-          if (!await stillAuthorized(source.messages)) throw new AgentError('context-changed');
-        });
-    }
-    const deadline = admissionDeadline;
-    while (!fact.physicalRequestEnded && fact.state !== 'accepted' && fact.state !== 'unknown' && Date.now() < deadline) {
-      if (cancelled()) await fail('cancelled');
-      await new Promise(resolve => setTimeout(resolve, 50));
-      fact = await raceAbort(gateway.checks.read(input.identity, attemptId), options.signal);
-    }
-    if (fact.state !== 'completed') {
-      await store.finishAttempt(input.stepId, attemptId, { state: 'failed', usage: fact.usage, responseRef: fact.resultRef, error: fact.reason || fact.state });
-      return null;
-    }
-    // Finished parsing failures still bill the real call; the original history stays untouched.
-    let summary: Awaited<ReturnType<typeof compaction.provider.parse>>;
-    try { summary = compaction.provider.parse(fact.text, source); }
-    catch (error) {
-      await store.finishAttempt(input.stepId, attemptId, { state: 'completed', usage: fact.usage, responseRef: fact.resultRef, error: error instanceof Error ? error.message.slice(0, 500) : 'invalid-summary' });
-      return null;
-    }
-    await store.finishAttempt(input.stepId, attemptId, { state: 'completed', usage: fact.usage, responseRef: fact.resultRef, error: null });
-    if (cancelled()) throw new AgentError('cancelled');
-    const state = await store.sessionState(input.sessionId);
-    // Compare the raw persisted history, not the compacted projection used to build the summary.
-    if (historyDigest(conversationHistory(state)) !== rawHistoryDigest) return null;
-    if (!await stillAuthorized([...source.messages, ...source.remainder])) return null;
-    const retainedImages = source.messages.flatMap(entry => entry.images ?? []);
-    const retainedSources = new Map<string, HistorySource>();
-    for (const item of source.messages) for (const source of item.sources ?? [])
-      retainedSources.set(source.sourceId, source);
-    const history: HistoryEntry[] = [{ id: attemptId, version: 1, role: 'user',
-      text: '已核对来源的历史摘要（推断和未知仍保持原性质）：' + JSON.stringify(summary),
-      ...(retainedImages.length ? { images: retainedImages } : {}),
-      ...(retainedSources.size ? { sources: [...retainedSources.values()] } : {}) }, ...source.remainder];
-    let adopted = false;
-    return { history, async adopt() {
-      if (adopted) return;
+      // Finished parsing failures still bill the real call; the original history stays untouched.
+      let summary: Awaited<ReturnType<typeof compaction.provider.parse>>;
+      try { summary = compaction.provider.parse(fact.text, source); }
+      catch (error) {
+        await store.finishAttempt(input.stepId, attemptId, { state: 'completed', usage: fact.usage, responseRef: fact.resultRef, error: error instanceof Error ? error.message.slice(0, 500) : 'invalid-summary' });
+        return null;
+      }
+      await store.finishAttempt(input.stepId, attemptId, { state: 'completed', usage: fact.usage, responseRef: fact.resultRef, error: null });
       if (cancelled()) throw new AgentError('cancelled');
-      const current = await store.sessionState(input.sessionId);
-      if (historyDigest(conversationHistory(current)) !== rawHistoryDigest) throw new AgentError('context-changed');
-      if (!await stillAuthorized([...source.messages, ...source.remainder])) throw new AgentError('context-changed');
-      if (cancelled()) throw new AgentError('cancelled');
-      const summarized = new Set(source.messages.map(entry => entry.id));
-      const summaryEntry = history[0]!;
-      const raw = conversationHistory(current);
-      const insertion = raw.findIndex(entry => summarized.has(entry.id));
-      const durable = insertion < 0 ? [summaryEntry, ...raw]
-        : [...raw.slice(0, insertion), summaryEntry, ...raw.slice(insertion).filter(entry => !summarized.has(entry.id))];
-      await store.setSessionState(input.sessionId, { ...current, history: JSON.parse(JSON.stringify(durable)) as Facts,
-        compactedEntries: [...new Set([...(Array.isArray(current.compactedEntries) ? current.compactedEntries.map(String) : []),
-          ...source.messages.map(entry => entry.id)])],
-        segmentEpoch, compactionAdoption: { attemptId, resultRef: fact.resultRef, sourceDigest: source.sourceDigest } }, input.turnId);
-      adopted = true;
-      await store.appendEvent(input.sessionId, 'context-compacted', { turnId: input.turnId, stepId: input.stepId, attemptId,
-        resultRef: fact.resultRef, sourceDigest: source.sourceDigest,
-        retainedIds: (source.sourceVersions as { retainedIds?: string[] }).retainedIds ?? [] });
-    } };
+      const state = await store.sessionState(input.sessionId);
+      // Compare the raw persisted history, not the compacted projection used to build the summary.
+      if (historyDigest(conversationHistory(state)) !== rawHistoryDigest) return null;
+      if (!await stillAuthorized([...source.messages, ...source.remainder])) return null;
+      const retainedImages = source.messages.flatMap(entry => entry.images ?? []);
+      const retainedSources = new Map<string, HistorySource>();
+      for (const item of source.messages) for (const source of item.sources ?? [])
+        retainedSources.set(canonicalDigest(source), source);
+      const history: HistoryEntry[] = [{ id: attemptId, version: 1, role: 'user',
+        text: '已核对来源的历史摘要（推断和未知仍保持原性质）：' + JSON.stringify(summary),
+        ...(retainedImages.length ? { images: retainedImages } : {}),
+        ...(retainedSources.size ? { sources: [...retainedSources.values()] } : {}) }, ...source.remainder];
+      let adopted = false;
+      return { history, async adopt() {
+        if (adopted) return;
+        if (cancelled()) throw new AgentError('cancelled');
+        const current = await store.sessionState(input.sessionId);
+        if (historyDigest(conversationHistory(current)) !== rawHistoryDigest) throw new AgentError('context-changed');
+        if (!await stillAuthorized([...source.messages, ...source.remainder])) throw new AgentError('context-changed');
+        if (cancelled()) throw new AgentError('cancelled');
+        const summarized = new Set(source.messages.map(entry => entry.id));
+        const summaryEntry = history[0]!;
+        const raw = conversationHistory(current);
+        const insertion = raw.findIndex(entry => summarized.has(entry.id));
+        const durable = insertion < 0 ? [summaryEntry, ...raw]
+          : [...raw.slice(0, insertion), summaryEntry, ...raw.slice(insertion).filter(entry => !summarized.has(entry.id))];
+        await store.setSessionState(input.sessionId, { ...current, history: JSON.parse(JSON.stringify(durable)) as Facts,
+          compactedEntries: [...new Set([...(Array.isArray(current.compactedEntries) ? current.compactedEntries.map(String) : []),
+            ...source.messages.map(entry => entry.id)])],
+          segmentEpoch, compactionAdoption: { attemptId, resultRef: fact.resultRef, sourceDigest: source.sourceDigest } }, input.turnId);
+        adopted = true;
+        await store.appendEvent(input.sessionId, 'context-compacted', { turnId: input.turnId, stepId: input.stepId, attemptId,
+          resultRef: fact.resultRef, sourceDigest: source.sourceDigest,
+          retainedIds: (source.sourceVersions as { retainedIds?: string[] }).retainedIds ?? [] });
+      } };
+    });
   } catch (error) {
     if (options.signal.aborted || error instanceof AgentError && error.code === 'cancelled') return fail('cancelled');
     if (error instanceof ModelAdmissionError || error instanceof AgentError && error.code === 'context-changed') {

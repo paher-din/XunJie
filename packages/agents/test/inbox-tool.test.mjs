@@ -13,7 +13,7 @@ import { createUserQuestions } from '../dist/capabilities/user-questions/index.j
 import { createInboxTool } from '../dist/student-assistant/tools/inbox-tool.js';
 import { createLearningTools } from '../dist/student-assistant/tools/learning-tools.js';
 import { createStudentAssistant } from '../dist/student-assistant/index.js';
-import { ruleVersions } from '../dist/rules.js';
+import { ruleVersions, SCENE_RULES_VERSION, STUDENT_RULES_VERSION } from '../dist/rules.js';
 
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/inbox-tool-cases.json', import.meta.url), 'utf8'));
 const at = '2026-12-07T07:00:00.000Z';
@@ -198,23 +198,25 @@ test('没有学校端口时不装配 inbox，有端口时才出现在工具里',
   assert.equal(withInbox.filter(tool => tool.definition.name === 'inbox').length, 1);
 });
 
-test('学生场景说明要求只用 inbox，场景规则版本为 4', async () => {
+test('学生场景只在实际提供 inbox 时加入收件箱规则', async () => {
   const { identity, host } = hostIdentity();
   const scene = ruleVersions(undefined, 'student-assistant').find(item => item.kind === 'scene');
-  assert.equal(scene.version, 4);
-  assert.equal(ruleVersions().find(item => item.id === 'workspace-assistant').version, 2);
+  assert.equal(scene.version, STUDENT_RULES_VERSION);
+  assert.equal(ruleVersions().find(item => item.id === 'workspace-assistant').version, SCENE_RULES_VERSION);
   const absent = createStudentAssistant({ learning: host });
   const absentContext = await absent.context({ identity, sessionId: randomUUID(), turnId: randomUUID(), stepId: randomUUID(),
     inputIds: [], sessionState: {} });
   assert.doesNotMatch(absentContext.system, /只用 inbox/);
   const scenario = createStudentAssistant({ learning: { ...host, inbox: async () => null } });
-  const context = await scenario.context({ identity, sessionId: randomUUID(), turnId: randomUUID(), stepId: randomUUID(),
-    inputIds: [], sessionState: {} });
+  const input = { identity, sessionId: randomUUID(), turnId: randomUUID(), stepId: randomUUID(),
+    inputIds: [], sessionState: {} };
+  const context = await scenario.context(input);
   assert.match(context.system, /只用 inbox/);
   assert.match(context.system, /list 不改已读/);
   assert.match(context.system, /结果不确定/);
   assert.match(context.system, /不能替学生打开任务/);
-  assert.equal(context.ruleVersions.find(item => item.kind === 'scene').version, 4);
+  assert.equal(context.ruleVersions.find(item => item.kind === 'scene').version, scenario.version);
+  assert.doesNotMatch((await scenario.context({ ...input, textOnlyModel: true })).system, /只用 inbox/);
 });
 
 test('收件箱夹具覆盖副作用、错误种类和回执字节', async () => {
