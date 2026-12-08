@@ -135,11 +135,12 @@ export function createLearningEntry(options: {
   agentSessions?(identity: SpaceIdentity, teacher?: boolean): Promise<SessionHttpPort>;
   /** Phone channels: QR login, binding rows and the outbox that survives a closed app. */
   channels?: {
-    home(): Promise<AssistantChannelHome>;
+    home(identity: SpaceIdentity): Promise<AssistantChannelHome>;
     startLogin(identity: SpaceIdentity, input: { kind: AssistantChannelKind; rebind: 'continue' | 'archive' | 'delete' | null }): Promise<AssistantChannelLogin>;
     login(identity: SpaceIdentity, loginId: string): AssistantChannelLogin | Promise<AssistantChannelLogin>;
     cancelLogin(identity: SpaceIdentity, loginId: string): void | Promise<void>;
     unbind(identity: SpaceIdentity, kind: AssistantChannelKind): Promise<AssistantChannelBinding>;
+    sync(): Promise<void>;
   };
   /** Scheduled tasks share the page and the assistant tool; both write the same drafts. */
   tasks?: {
@@ -234,6 +235,12 @@ export function createLearningEntry(options: {
     const authorization = request.headers.authorization;
     return authorization?.startsWith('Bearer ')
       ? spaces.authenticate(authorization.slice(7), 'connection') : spaces.authenticate(session(request), 'session');
+  }
+  async function syncChannels() {
+    if (environment.profile !== 'local') return;
+    await options.channels?.sync().catch(error => {
+      console.error('[channels]', '通道同步失败', error instanceof Error ? error.message : error ?? '');
+    });
   }
   return async function handle(request: IncomingMessage, response: ServerResponse): Promise<boolean> {
     const pathname = new URL(request.url ?? '/', endpoint).pathname;
@@ -372,9 +379,13 @@ export function createLearningEntry(options: {
         const sessionRoute = questionResponse || route === 'agent-sessions/start' || /^agent-sessions\/[0-9a-f-]{36}\/(?:materials|pdf)(?:\/|$)/.test(route) || /^agent-sessions(?:\/[0-9a-f-]{36}(?:\/(?:skills|conversation|inputs(?:\/[0-9a-f-]{36}\/control)?|requests\/[0-9a-f-]{36}|runs\/[0-9a-f-]{36}\/(?:stop|continue)))?)?$/.test(route);
         const modelRoute = /^models\/(?:teacher-selection|images(?:\/read)?|connections(?:\/[0-9a-f-]{36}\/credential)?|providers(?:\/(?:test-connection|[0-9a-f-]{36}\/delete))?|profiles|directory|checks(?:\/[0-9a-f-]{36}(?:\/(?:dispatch|cancel))?)?|results\/[0-9a-f-]{36})$/.test(route);
         const skillRoute = /^skills(?:\/(?:import|document|disable|remove|github-package))?$/.test(route);
+        const channelRoute = /^channels(?:\/|$)/.test(route);
         if (!sessionRoute && !modelRoute && !skillRoute && !/^plugins(?:\/(?:preview|install|enable))?$/.test(route)
+          && !channelRoute
           && !['teacher-task-design', 'teacher-library', 'teacher-component-library', 'teacher-course-query', 'course-inbox', 'course-inbox/contacts'].includes(route)
           || !['GET', 'POST'].includes(method ?? ''))
+          throw new StorageError('missing');
+        if (channelRoute && (environment.profile !== 'local' || readOnly || !!request.headers.authorization))
           throw new StorageError('missing');
         if (typeof remote === 'string' && remote.startsWith('school:')) {
           const expected = request.headers['x-xj-expected-subject'];
@@ -600,7 +611,7 @@ export function createLearningEntry(options: {
         else sendLearning(response, 200, result);
         return true;
       }
-      if (/^(?:channels|scheduled-tasks)(?:\/|$)/.test(route)) {
+      if (/^scheduled-tasks(?:\/|$)/.test(route)) {
         if (!['GET', 'POST'].includes(method ?? '') || environment.profile !== 'local' || readOnly || teacher
           || request.headers.authorization) throw new StorageError('missing');
         if (remote !== 'personal') throw new StorageError('forbidden');
@@ -608,25 +619,7 @@ export function createLearningEntry(options: {
         if (identity.kind !== 'personal' || request.headers['x-xj-expected-subject'] !==
           [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
         const body = method === 'POST' ? await readLearningBody(request, 65536) : {};
-        if (route === 'channels') {
-          if (method !== 'GET' || !options.channels) throw new StorageError('missing');
-          sendLearning(response, 200, await options.channels.home());
-        } else if (route === 'channels/login' || route === 'channels/rebind') {
-          if (method !== 'POST' || !options.channels) throw new StorageError('missing');
-          const input = assistantChannelBindSchema.parse(body);
-          sendLearning(response, 200, await options.channels.startLogin(identity, { kind: input.kind, rebind: input.rebind }));
-        } else if (/^channels\/login\/[0-9a-f-]{36}$/.test(route)) {
-          if (method !== 'GET' || !options.channels) throw new StorageError('missing');
-          sendLearning(response, 200, await options.channels.login(identity, route.slice('channels/login/'.length)));
-        } else if (/^channels\/login\/[0-9a-f-]{36}\/cancel$/.test(route)) {
-          if (method !== 'POST' || !options.channels) throw new StorageError('missing');
-          await options.channels.cancelLogin(identity, route.slice('channels/login/'.length, -'/cancel'.length));
-          sendLearning(response, 200, { cancelled: true });
-        } else if (route === 'channels/unbind') {
-          if (method !== 'POST' || !options.channels) throw new StorageError('missing');
-          const input = z.strictObject({ requestId: z.uuid(), kind: assistantChannelKindSchema }).parse(body);
-          sendLearning(response, 200, await options.channels.unbind(identity, input.kind));
-        } else if (route === 'scheduled-tasks') {
+        if (route === 'scheduled-tasks') {
           if (!options.tasks) throw new StorageError('missing');
           if (method === 'GET') sendLearning(response, 200, await options.tasks.home(identity));
           else sendLearning(response, 200, await options.tasks.create(identity, scheduledTaskCreateSchema.parse(body)));
@@ -651,6 +644,41 @@ export function createLearningEntry(options: {
         } else throw new StorageError('missing');
         return true;
       }
+      if (/^channels(?:\/|$)/.test(route)) {
+        if (!['GET', 'POST'].includes(method ?? '') || environment.profile !== 'local' || readOnly
+          || request.headers.authorization) throw new StorageError('missing');
+        let identity: SpaceIdentity;
+        if (teacher) {
+          if (!boundTeacher) throw new StorageError('forbidden');
+          identity = boundTeacher;
+        } else {
+          if (remote !== 'personal') throw new StorageError('forbidden');
+          identity = await current(request);
+          if (identity.kind !== 'personal' || request.headers['x-xj-expected-subject'] !==
+            [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
+        }
+        const body = method === 'POST' ? await readLearningBody(request, 65536) : {};
+        if (route === 'channels') {
+          if (method !== 'GET' || !options.channels) throw new StorageError('missing');
+          sendLearning(response, 200, await options.channels.home(identity));
+        } else if (route === 'channels/login' || route === 'channels/rebind') {
+          if (method !== 'POST' || !options.channels) throw new StorageError('missing');
+          const input = assistantChannelBindSchema.parse(body);
+          sendLearning(response, 200, await options.channels.startLogin(identity, { kind: input.kind, rebind: input.rebind }));
+        } else if (/^channels\/login\/[0-9a-f-]{36}$/.test(route)) {
+          if (method !== 'GET' || !options.channels) throw new StorageError('missing');
+          sendLearning(response, 200, await options.channels.login(identity, route.slice('channels/login/'.length)));
+        } else if (/^channels\/login\/[0-9a-f-]{36}\/cancel$/.test(route)) {
+          if (method !== 'POST' || !options.channels) throw new StorageError('missing');
+          await options.channels.cancelLogin(identity, route.slice('channels/login/'.length, -'/cancel'.length));
+          sendLearning(response, 200, { cancelled: true });
+        } else if (route === 'channels/unbind') {
+          if (method !== 'POST' || !options.channels) throw new StorageError('missing');
+          const input = z.strictObject({ requestId: z.uuid(), kind: assistantChannelKindSchema }).parse(body);
+          sendLearning(response, 200, await options.channels.unbind(identity, input.kind));
+        } else throw new StorageError('missing');
+        return true;
+      }
       if (environment.profile === 'school' && learning && (/^(?:drafts|intents|materials|pdf|artifacts|executions|agent|agent-settings|conversation-archives|conversation-history)(?:\/|$)/.test(route)
         || route === 'activity-status' || route === 'course-progress' || route === 'activities' && method === 'POST')) {
         await learning.studyCopies.assertWritable(await current(request));
@@ -665,6 +693,7 @@ export function createLearningEntry(options: {
             : route.startsWith('intents/') || route.startsWith('executions/') ? 16000000
             : route.startsWith('workspaces/') || route.startsWith('drafts/')
               || /^agent\/[0-9a-f-]{36}\/skills\//.test(route) ? 8000000 : 65536) : undefined, expected, new URL(request.url!, endpoint).search);
+        if (route === 'connections/revoke') await syncChannels();
       } else if (route === 'client/start' && method === 'POST' && options.client) {
         result = await options.client.start(z.object({ requestId: z.uuid(), schoolEndpoint: z.url() }).strict().parse(await readLearningBody(request)));
       } else if (route === 'client/connect' && method === 'POST' && options.client?.connect) {
@@ -751,6 +780,7 @@ export function createLearningEntry(options: {
         else await spaces.logout(session(request), personalProfile ? 'local-school-account' : 'browser');
         response.setHeader('set-cookie', `${cookieName}=${cookieFlags}; Max-Age=0`);
         options.deviceOcr?.index?.reset();
+        if (environment.profile === 'local') await syncChannels();
         result = { loggedOut: true };
       } else if (route.startsWith('manage/') && method === 'POST') {
         const admin = request.headers.authorization === `Bearer ${options.administratorToken}`;
@@ -888,6 +918,7 @@ export function createLearningEntry(options: {
       } else if (route === 'connections/revoke' && method === 'POST') {
         const input = z.object({ connectionId: z.uuid() }).strict().parse(await readLearningBody(request));
         await spaces.revokeConnection(await current(request), input.connectionId); result = { revoked: true };
+        await syncChannels();
       } else if (route === 'courses' && method === 'GET') {
         if (!options.courses) throw new StorageError('forbidden');
         const identity = await current(request);
@@ -973,7 +1004,8 @@ export function createLearningEntry(options: {
             const scope = modelImageInputSchema.parse(body).attachmentScope;
             if (scope?.kind !== 'session' || !options.agentSessions) throw new StorageError('forbidden');
             const saved = await (await options.agentSessions(identity, !!boundTeacher)).sessions.read(identity, scope.sessionId);
-            if (saved.scenario !== 'teacher-assistant' || saved.archived || saved.deleted) throw new StorageError('forbidden');
+            if ((saved.scenario !== 'teacher-assistant' && saved.scenario !== 'teacher-home-assistant')
+              || saved.archived || saved.deleted) throw new StorageError('forbidden');
           }
           result = route === 'models/teacher-selection'
             ? await (options.teacherModelSelection ?? (() => { throw new StorageError('unavailable'); }))(identity,

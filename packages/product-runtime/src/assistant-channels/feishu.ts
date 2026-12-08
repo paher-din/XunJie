@@ -53,7 +53,7 @@ export async function startFeishuAdapter(credentials: FeishuCredentials,
 
   return {
     async send(text: string) {
-      if (!chatId) throw new Error('飞书还没有收到过这位同学的消息，无法主动发送。');
+      if (!chatId) throw new Error('飞书还没有收到过对方的消息，无法主动发送。');
       await channel.send(chatId, { text });
     },
     async stop() { await channel.disconnect(); },

@@ -46,7 +46,7 @@ test('a queued reply is replayed after the next inbound message refreshes the ch
     sessions: { read: async () => session() },
     agent: async () => answerPort(conversation),
     images: { upload: async () => { throw new Error('unused'); } },
-    identity: async () => identity,
+    subjects: async () => ({ active: [{ identity, scenario: 'student-assistant' }], unchecked: [] }),
     authorize: async () => {},
     log: () => {},
     createAdapter: async () => ({
@@ -58,7 +58,7 @@ test('a queued reply is replayed after the next inbound message refreshes the ch
     }),
   });
 
-  await router.ensureStarted();
+  await router.sync();
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.deepEqual(sent, [], 'the first flush fails while the token is stale');
 
@@ -94,7 +94,7 @@ test('a successful new reply does not hide a still-queued older reply', async ()
     sessions: { read: async () => session() },
     agent: async () => answerPort(conversation),
     images: { upload: async () => { throw new Error('unused'); } },
-    identity: async () => identity,
+    subjects: async () => ({ active: [{ identity, scenario: 'student-assistant' }], unchecked: [] }),
     authorize: async () => {},
     log: () => {},
     createAdapter: async () => ({
@@ -105,7 +105,7 @@ test('a successful new reply does not hide a still-queued older reply', async ()
       stop: async () => {},
     }),
   });
-  await router.ensureStarted();
+  await router.sync();
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(pending.size, 1);
 
@@ -144,7 +144,7 @@ test('a reply queued for the current session still sends when an older session i
     sessions: { read: async () => ({ sessionId: 'session-new', title: '微信', deleted: false, archived: false }) },
     agent: async () => { throw new Error('unused'); },
     images: { upload: async () => { throw new Error('unused'); } },
-    identity: async () => identity,
+    subjects: async () => ({ active: [{ identity, scenario: 'student-assistant' }], unchecked: [] }),
     authorize: async () => {},
     log: () => {},
     createAdapter: async () => ({
@@ -152,7 +152,7 @@ test('a reply queued for the current session still sends when an older session i
       stop: async () => {},
     }),
   });
-  await router.ensureStarted();
+  await router.sync();
   await new Promise(resolve => setTimeout(resolve, 30));
   assert.deepEqual(sent, ['新会话的回复']);
   assert.equal(pending.has('outbox-old'), false);

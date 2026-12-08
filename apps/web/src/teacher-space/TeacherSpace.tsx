@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { CourseTiles, HomeSectionHeading } from '@xunjie/ui/home'
 import { EmptyState } from '@xunjie/ui/empty'
 import { Button, ConfirmationDialog, SectionTabs, SelectField, type SectionTabItem } from '@xunjie/ui/foundation'
@@ -15,6 +15,8 @@ import { AnimatedSendIcon } from './AnimatedSendIcon'
 import { useViewPolling } from '../product/useViewPolling'
 import { FirstRunFlow } from '../first-run/FirstRunFlow'
 import { beginFirstRun, finishFirstRun, readFirstRun, type FirstRunRecord } from '../first-run/first-run'
+import { ChannelsTasksClient } from '../product/channels-tasks'
+import { ProductChannelRail } from '../product/ProductChannelRail'
 import { ProductSettings, type ProductSettingsTab } from '../product/ProductSettings'
 import { SchoolConnectionRow } from '../product/SchoolConnectionRows'
 import { SettingsFailureBoundary } from '../product/SettingsFailureBoundary'
@@ -240,6 +242,7 @@ export function TeacherSpace() {
   const [returnToTask, setReturnToTask] = useState<{ courseId: string; taskId?: string; draftId?: string; label?: string } | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState<ProductSettingsTab>('account')
+  const [requestedSessionId, setRequestedSessionId] = useState<string>()
   const [unbindOpen, setUnbindOpen] = useState(false)
   const [unbindBusy, setUnbindBusy] = useState(false)
   const [unbindError, setUnbindError] = useState('')
@@ -302,6 +305,9 @@ export function TeacherSpace() {
   const agentSubject = useMemo<SessionSubject | undefined>(() => schoolIdentity && context
     ? { identity: schoolIdentity.identity, spaceKey: schoolIdentity.key, namespace: context.clientNamespace }
     : undefined, [schoolIdentity, context?.clientNamespace])
+  const teacherChannels = useMemo(() => context?.profile === 'local' && !context.readOnly && agentSubject
+    ? new ChannelsTasksClient({ ...agentSubject, teacherHome: true })
+    : null, [context?.profile, context?.readOnly, agentSubject])
   const [notificationEvents, setNotificationEvents] = useState<InboxEvent[]>([])
   const [inboxFocus, setInboxFocus] = useState<{ threadId: string; nonce: number } | null>(null)
   const viewWasInbox = useRef(view === 'inbox')
@@ -408,7 +414,8 @@ export function TeacherSpace() {
         ? <>{review?.error && <div className="t-inline-error" role="alert">{review.error} <button type="button" className="outline" onClick={() => setReviewRefresh(value => value + 1)}>重试</button></div>}
           {view === 'assistant' && agentSubject
             ? <div className="content content--teacher-home"><TeacherHomeAgent subject={agentSubject} selection={selection}
-              readOnly={!!context.readOnly} onOpenSource={target => { setSettingsOpen(false); setCourseId(target.courseId)
+              readOnly={!!context.readOnly} channelClient={teacherChannels} requestedSessionId={requestedSessionId}
+              onOpenSource={target => { setSettingsOpen(false); setCourseId(target.courseId)
                 setCourseTab('review'); setCourseTaskId(target.taskId ?? null); setView('workbench') }}
               onSettings={() => requestDesignExit(() => {
                 preloadPersonalModelSettings(); setSettingsTab('models'); setSettingsOpen(true)
@@ -508,7 +515,11 @@ export function TeacherSpace() {
       activeNavItem={settingsOpen ? undefined : view}>
       {settingsOpen ? <TeacherSettingsPage context={context!} account={context!.account!} tab={settingsTab}
         onTab={setSettingsTab} onClose={() => setSettingsOpen(false)} identity={agentSubject?.identity} spaceKey={agentSubject?.spaceKey ?? ''}
-        selection={selection} cache={settingsCache} onReplayGuide={() => { setSettingsOpen(false); replayTeacherGuide() }} /> : content}
+        selection={selection} cache={settingsCache} onReplayGuide={() => { setSettingsOpen(false); replayTeacherGuide() }}
+        channelsSettings={teacherChannels && agentSubject ? <ProductChannelRail client={teacherChannels} scopeKey={agentSubject.spaceKey}
+          variant="settings" enabled readOnly={false} onOpenSession={id => {
+            setRequestedSessionId(id); setSettingsOpen(false); setView('assistant')
+          }} /> : undefined} /> : content}
     </ProductShell> : content}
     {showShell && <NotificationStack items={notificationItems} onDismiss={id => setNotificationEvents(previous => dismissInboxEvents(previous, id))}
       onClear={() => setNotificationEvents([])} onOpenCentre={openInbox} />}
@@ -1673,11 +1684,12 @@ async function revokeSchoolConnection(key: string, namespace: string) {
   }
 }
 
-function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, spaceKey, selection, cache, onReplayGuide }: {
+function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, spaceKey, selection, cache, onReplayGuide, channelsSettings }: {
   context: TeacherContext; account: { key: string; accountName: string; schoolName?: string }
   tab: ProductSettingsTab; onTab: (tab: ProductSettingsTab) => void; onClose: () => void
   identity?: SpaceIdentity; spaceKey: string; selection: ReturnType<typeof useModelSelection>; cache: LearningReadCache
   onReplayGuide: () => void
+  channelsSettings?: ReactNode
 }) {
   const settingsIdentity = identity
   const settingsKey = spaceKey
@@ -1713,6 +1725,7 @@ function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, 
   return <>
     <ProductSettings accountName={account.accountName} schoolName={school} readOnly={context.readOnly}
       spaceLabel="教学空间" accountState={{ status: 'ready' }} hiddenTabs={['portrait']} initialTab={tab} onTabChange={onTab} onReplayGuide={onReplayGuide}
+      channelsSettings={channelsSettings}
       schoolControls={<TeacherSchoolConnection school={school} busy={busy}
         onLogout={() => { setError(''); setLogoutOpen(true) }} />}
       modelSettings={settingsIdentity ? <SettingsFailureBoundary key={context.clientNamespace + settingsKey + settingsIdentity.principalId} onBack={onClose}><Suspense

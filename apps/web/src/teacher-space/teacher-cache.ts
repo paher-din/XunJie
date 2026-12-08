@@ -2,6 +2,8 @@ import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import type { TeacherCatalog } from './data'
 
 export interface TeacherContext {
+  /** 旧缓存没有 profile 时不显示通道，等这次读取带回。 */
+  profile?: 'local' | 'school' | 'remote' | 'model' | 'agent'
   clientNamespace: string
   account: { key: string; accountName: string; schoolName?: string } | null
   identities?: { key: string; identity: SpaceIdentity }[]

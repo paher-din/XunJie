@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { MutableRefObject } from 'react'
 import type { AgentSession } from '@xunjie/contracts/agent-sessions'
 import { ProductAgent } from '../product/ProductAgent'
+import { ProductChannelRail } from '../product/ProductChannelRail'
 import { ProductConversationHistory } from '../product/ProductConversationHistory'
+import type { ChannelsTasksClient } from '../product/channels-tasks'
 import { useAgentSessionHistory } from '../product/useAgentSession'
 import type { SessionSubject } from '../product/agent-sessions'
 import type { ModelSelectionController } from '../product/ModelSelection'
@@ -13,10 +15,12 @@ const ready = (item: AgentSession) => item.state === 'ready' && !item.deleted &&
 const newest = (items: readonly AgentSession[]) => [...items].sort((a, b) =>
   b.updatedAt.localeCompare(a.updatedAt) || b.sessionId.localeCompare(a.sessionId))[0]
 
-export function TeacherHomeAgent({ subject, selection, readOnly, onSettings, onOpenSource, scrollMemory }: {
+export function TeacherHomeAgent({ subject, selection, readOnly, onSettings, onOpenSource, scrollMemory, channelClient, requestedSessionId }: {
   subject: SessionSubject; selection: ModelSelectionController; readOnly: boolean
   onSettings(): void; onOpenSource?(target: { courseId: string; taskId?: string; submissionId?: string }): void
   scrollMemory?: MutableRefObject<ConversationScrollPosition | null>
+  channelClient?: ChannelsTasksClient | null
+  requestedSessionId?: string
 }) {
   const homeSubject = useMemo(() => ({ ...subject, teacherHome: true as const }), [subject])
   const history = useAgentSessionHistory(homeSubject)
@@ -39,6 +43,10 @@ export function TeacherHomeAgent({ subject, selection, readOnly, onSettings, onO
     setArchiveOpen(false)
     setActiveId(id)
   }, [])
+  useEffect(() => {
+    if (!requestedSessionId) return
+    open(requestedSessionId)
+  }, [requestedSessionId, open])
   const startNew = useCallback(() => {
     userPicked.current = false
     setArchiveOpen(false)
@@ -62,7 +70,9 @@ export function TeacherHomeAgent({ subject, selection, readOnly, onSettings, onO
           const done = await history.remove(id)
           if (done && id === activeId) setActiveId(undefined)
           return done
-        }} onRetry={() => void history.retry()} />
+        }} onRetry={() => void history.retry()}
+        channelRail={channelClient ? <ProductChannelRail client={channelClient} scopeKey={subject.spaceKey}
+          enabled={!readOnly} readOnly={readOnly} onOpenSession={open} /> : undefined} />
     </aside>
     <section className="teacher-home-chat" aria-label="教师助手对话">
       {history.ready && !visible && history.items.length > 0 && !activeId && <div className="teacher-home-new" role="status">

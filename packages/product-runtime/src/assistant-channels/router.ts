@@ -5,6 +5,7 @@ import { assistantChannelBindingSchema, type AssistantChannelBinding, type Assis
   type AssistantChannelKind, type AssistantChannelLogin } from '@xunjie/contracts/assistant-channels';
 import type { AgentSessionPort } from '@xunjie/contracts/agent-service';
 import type { AgentSession, CreateAgentSession, UpdateAgentSession } from '@xunjie/contracts/agent-sessions';
+import { sameAgentSubject } from '@xunjie/contracts/agent-service';
 import { modelMessageImageSchema } from '@xunjie/contracts/model-connections';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { createLearningData } from '@xunjie/learning-space/learning-data';
@@ -37,6 +38,21 @@ interface LoginRecord {
 
 const TITLES: Record<AssistantChannelKind, string> = { wechat: '微信', feishu: '飞书' };
 
+/** A channel subject is derived from who is logged in. It is not a stored column. */
+export interface ChannelSubject {
+  identity: SpaceIdentity;
+  scenario: 'student-assistant' | 'teacher-home-assistant';
+}
+
+/** Who may run a channel right now. `unchecked` means the permission read failed, so leave those adapters alone. */
+export interface ChannelRoster {
+  active: readonly ChannelSubject[];
+  unchecked: readonly SpaceIdentity[];
+}
+
+const identityKey = (identity: SpaceIdentity) =>
+  [identity.environmentId, identity.spaceId, identity.principalId, identity.kind].join('.');
+
 function publicBinding(binding: NonNullable<StoredBinding>): AssistantChannelBinding {
   const { credentials: _credentials, accountKey: _accountKey, ...rest } = binding;
   return assistantChannelBindingSchema.parse(rest);
@@ -46,49 +62,96 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 /**
  * The channel router is the only place a phone message becomes an Agent input.
- * It reuses the student's existing session service: a bound conversation is a normal
- * `student-assistant` session, so the web page, the history and the inputs stay one story.
+ * A bound conversation is that identity's home session, `student-assistant` or
+ * `teacher-home-assistant`, so the web page, the history and the inputs stay one story.
  */
 export function createChannelRouter(options: {
   channels: ChannelsOwner;
   sessions: ChannelSessionDirectory;
   agent(identity: SpaceIdentity, sessionId: string): Promise<AgentSessionPort>;
   images: { upload(identity: SpaceIdentity, body: unknown): Promise<unknown> };
-  identity(): Promise<SpaceIdentity>;
+  subjects(): Promise<ChannelRoster>;
   authorize(identity: SpaceIdentity): Promise<void>;
   log(message: string, error?: unknown): void;
   /** Test seam: production opens the real WeChat or Feishu adapter. */
   createAdapter?(binding: ChannelAdapterBinding, context: ChannelAdapterContext): Promise<ChannelAdapter>;
 }) {
   const adapters = new Map<string, ChannelAdapter>();
+  const adapterOwner = new Map<string, SpaceIdentity>();
   const logins = new Map<string, LoginRecord>();
   const announcedQuestions = new Set<string>();
   const flushing = new Map<string, Promise<void>>();
-  let started: Promise<void> | null = null;
+  let syncing: Promise<void> = Promise.resolve();
 
-  async function personal(): Promise<SpaceIdentity> {
-    const identity = await options.identity();
-    await options.authorize(identity);
-    return identity;
+  async function subjectFor(identity: SpaceIdentity): Promise<ChannelSubject> {
+    const match = (await options.subjects()).active.find(subject => sameAgentSubject(subject.identity, identity));
+    if (!match) throw new StorageError('forbidden');
+    return match;
   }
 
-  async function home(): Promise<AssistantChannelHome> {
-    const identity = await personal();
-    await ensureStarted(identity);
+  async function loadBinding(bindingId: string): Promise<NonNullable<StoredBinding> | null> {
+    const known = adapterOwner.get(bindingId);
+    if (known) {
+      const stored = await options.channels.readById(known, bindingId);
+      if (stored) return stored;
+    }
+    for (const subject of (await options.subjects()).active) {
+      const stored = await options.channels.readById(subject.identity, bindingId);
+      if (stored) return stored;
+    }
+    return null;
+  }
+
+  async function permit(identity: SpaceIdentity): Promise<boolean> {
+    try {
+      await options.authorize(identity);
+      return true;
+    } catch (error) {
+      options.log('通道身份已失效', error);
+      if (error instanceof StorageError && error.code === 'forbidden') await stopIdentity(identity);
+      return false;
+    }
+  }
+
+  async function home(identity: SpaceIdentity): Promise<AssistantChannelHome> {
+    await sync();
+    await options.authorize(identity);
     return { status: { available: true, reason: null }, bindings: await options.channels.list(identity) };
   }
 
-  async function ensureStarted(identity: SpaceIdentity): Promise<void> {
-    if (started) return started;
-    started = (async () => {
-      const bindings = await options.channels.list(identity);
+  /** Bring running adapters in line with the current subjects. Safe to call again. */
+  function sync(): Promise<void> {
+    const run = syncing.then(reconcile);
+    syncing = run.catch(() => {});
+    return run;
+  }
+
+  async function reconcile(): Promise<void> {
+    const roster = await options.subjects();
+    const wanted = new Set(roster.active.map(subject => identityKey(subject.identity)));
+    const held = new Set(roster.unchecked.map(identity => identityKey(identity)));
+    for (const [bindingId, owner] of [...adapterOwner.entries()]) {
+      const key = identityKey(owner);
+      if (!wanted.has(key) && !held.has(key)) await stopAdapter(bindingId);
+    }
+    for (const subject of roster.active) {
+      const bindings = await options.channels.list(subject.identity);
       for (const binding of bindings) {
-        if (binding.state !== 'connected') continue;
-        const stored = await options.channels.readById(identity, binding.bindingId);
+        if (binding.state !== 'connected') {
+          if (adapters.has(binding.bindingId)) await stopAdapter(binding.bindingId);
+          continue;
+        }
+        if (adapters.has(binding.bindingId)) continue;
+        const stored = await options.channels.readById(subject.identity, binding.bindingId);
         if (stored) await startAdapter(stored).catch(error => options.log('通道恢复连接失败', error));
       }
-    })().catch(error => { started = null; throw error; });
-    return started;
+    }
+  }
+
+  async function stopIdentity(identity: SpaceIdentity): Promise<void> {
+    const key = identityKey(identity);
+    const ids = [...adapterOwner.entries()].filter(([, owner]) => identityKey(owner) === key).map(([id]) => id);
+    await Promise.all(ids.map(id => stopAdapter(id)));
   }
 
   function credentialsOf(binding: NonNullable<StoredBinding>) {
@@ -120,6 +183,7 @@ export function createChannelRouter(options: {
       : credentials.kind === 'wechat'
         ? await startWechatAdapter(credentials as Parameters<typeof startWechatAdapter>[0], context)
         : await startFeishuAdapter(credentials as Parameters<typeof startFeishuAdapter>[0], context);
+    adapterOwner.set(binding.bindingId, binding.identity);
     adapters.set(binding.bindingId, adapter);
     void flushOutbox(binding.bindingId).catch(error => options.log('待补发消息补发失败', error));
   }
@@ -127,12 +191,14 @@ export function createChannelRouter(options: {
   async function stopAdapter(bindingId: string) {
     const adapter = adapters.get(bindingId);
     adapters.delete(bindingId);
+    adapterOwner.delete(bindingId);
     await adapter?.stop().catch(error => options.log('通道停止失败', error));
   }
 
   async function createChannelSession(identity: SpaceIdentity, kind: AssistantChannelKind): Promise<AgentSession> {
+    const { scenario } = await subjectFor(identity);
     return options.sessions.create(identity, { requestId: randomUUID(), sessionId: randomUUID(),
-      scenario: 'student-assistant', title: TITLES[kind] });
+      scenario, title: TITLES[kind] });
   }
 
   /** A different account may only take over after the previous conversation is put away. */
@@ -231,9 +297,13 @@ export function createChannelRouter(options: {
   }
 
   async function startFeishuLogin(record: LoginRecord) {
+    const { scenario } = await subjectFor(record.identity);
+    const desc = scenario === 'teacher-home-assistant'
+      ? '循阶教学助手，扫码后在飞书里直接和它说话。'
+      : '循阶学习助手，扫码后在飞书里直接和它说话。';
     const result = await registerApp({
       signal: record.controller.signal,
-      appPreset: { name: '循阶 · {user}', desc: '循阶学习助手，扫码后在飞书里直接和它说话。' },
+      appPreset: { name: '循阶 · {user}', desc },
       addons: { scopes: { tenant: ['im:message', 'im:message:send_as_bot', 'im:resource'] },
         events: { items: { tenant: ['im.message.receive_v1'] } } },
       onQRCodeReady: info => {
@@ -257,7 +327,7 @@ export function createChannelRouter(options: {
   async function startLogin(identity: SpaceIdentity, input: { kind: AssistantChannelKind;
     rebind: 'continue' | 'archive' | 'delete' | null }): Promise<AssistantChannelLogin> {
     for (const record of logins.values()) {
-      if (record.identity.principalId === identity.principalId && record.view.kind === input.kind
+      if (sameAgentSubject(record.identity, identity) && record.view.kind === input.kind
         && !['confirmed', 'failed'].includes(record.view.state)) record.controller.abort();
     }
     const loginId = randomUUID();
@@ -287,13 +357,13 @@ export function createChannelRouter(options: {
 
   function login(identity: SpaceIdentity, loginId: string): AssistantChannelLogin {
     const record = logins.get(loginId);
-    if (!record || record.identity.principalId !== identity.principalId) throw new StorageError('missing');
+    if (!record || !sameAgentSubject(record.identity, identity)) throw new StorageError('missing');
     return record.view;
   }
 
   function cancelLogin(identity: SpaceIdentity, loginId: string): void {
     const record = logins.get(loginId);
-    if (!record || record.identity.principalId !== identity.principalId) throw new StorageError('missing');
+    if (!record || !sameAgentSubject(record.identity, identity)) throw new StorageError('missing');
     record.controller.abort();
     clearTimeout(record.expires);
     logins.delete(loginId);
@@ -332,9 +402,10 @@ export function createChannelRouter(options: {
   }
 
   async function receive(bindingId: string, message: ChannelInbound): Promise<void> {
-    const identity = await personal();
-    const binding = await options.channels.readById(identity, bindingId);
+    const binding = await loadBinding(bindingId);
     if (!binding || binding.state !== 'connected') return;
+    const identity = binding.identity;
+    if (!await permit(identity)) return;
     const session = await sessionOf(binding);
     // A new inbound message is the first moment WeChat has a fresh context token and
     // Feishu has a fresh chat id. Replay older queued replies before this turn answers.
@@ -430,10 +501,10 @@ export function createChannelRouter(options: {
   }
 
   async function flushPending(bindingId: string): Promise<void> {
-    const identity = await personal();
-    const binding = await options.channels.readById(identity, bindingId);
+    const binding = await loadBinding(bindingId);
+    const identity = binding?.identity;
     const adapter = adapters.get(bindingId);
-    if (!binding || binding.state !== 'connected' || !adapter) return;
+    if (!binding || !identity || binding.state !== 'connected' || !adapter) return;
     let sentAny = false;
     for (let round = 0; round < 10; round++) {
       const pending: ChannelOutboxEntry[] = await options.channels.pendingOutbox(identity, bindingId);
@@ -476,7 +547,7 @@ export function createChannelRouter(options: {
     return deliver(stored, sessionId, text, runId);
   }
 
-  return { home, startLogin, login, cancelLogin, unbind, sessionClosed, push, receive, ensureStarted,
+  return { home, startLogin, login, cancelLogin, unbind, sessionClosed, push, receive, sync,
     /** Exposed for the scheduler: the adapter currently owns this binding. */
     adapterOf: (bindingId: string) => adapters.get(bindingId) };
 }

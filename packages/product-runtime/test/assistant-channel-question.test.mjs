@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createChannelRouter, matchQuestionOption, waitForChannelReply } from '@xunjie/product-runtime/assistant-channels';
+import { createChannelRouter, matchQuestionOption, questionPrompt, waitForChannelReply } from '@xunjie/product-runtime/assistant-channels';
 
 const presentation = {
   questionId: 'question-1',
@@ -67,7 +67,7 @@ test('an inbound phone option answers the pending question instead of creating a
     sessions: { read: async () => ({ sessionId: 'session-1', title: '微信', deleted: false, archived: false }) },
     agent: async () => port,
     images: { upload: async () => { throw new Error('unused'); } },
-    identity: async () => identity,
+    subjects: async () => ({ active: [{ identity, scenario: 'student-assistant' }], unchecked: [] }),
     authorize: async () => {},
     log: () => {},
   });
@@ -92,4 +92,120 @@ test('a pending question is sent to the phone with its option labels', async () 
   assert.match(event.text, /要创建这个项目吗/);
   assert.match(event.text, /创建项目/);
   assert.match(event.text, /暂不创建/);
+});
+
+test('a teacher send confirmation matches the option text without the student schema', () => {
+  const teacher = question({
+    presentation: {
+      questionId: 'question-1', sourceInputId: 'input-1',
+      question: '确认给以下 2 人发送这条消息？',
+      options: [{ id: 'confirm', label: '确认发送' }, { id: 'cancel', label: '取消发送' }],
+      allowText: true, skippable: true, purpose: 'confirm_teacher_send',
+    },
+  });
+  assert.equal(matchQuestionOption([teacher], '确认发送')?.optionId, 'confirm');
+  assert.equal(matchQuestionOption([teacher], '好的'), null);
+  assert.match(questionPrompt(teacher), /确认给以下 2 人发送这条消息/);
+  assert.match(questionPrompt(teacher), /确认发送/);
+  assert.match(questionPrompt(teacher), /取消发送/);
+});
+
+test('a message on the teacher binding is submitted as the teacher home assistant', async () => {
+  const student = { environmentId: 'env', spaceId: 'space', principalId: 'student', kind: 'personal' };
+  const teacher = { environmentId: 'school-env', spaceId: 'school', principalId: 'teacher', kind: 'school' };
+  const binding = {
+    bindingId: 'binding-teacher', identity: teacher, kind: 'wechat', state: 'connected', sessionId: 'old-session',
+    accountKey: 'account', accountName: '微信', credentials: { kind: 'wechat' }, notice: null,
+  };
+  const conversation = { sessionId: 'session-new', lastSeq: 0, messages: [], inputs: [], turns: [], questions: [], tools: [], workspaces: [] };
+  const created = [];
+  const submitted = [];
+  let teacherAllowed = true;
+  const router = createChannelRouter({
+    channels: {
+      readById: async (identity, bindingId) => identity.principalId === teacher.principalId && bindingId === binding.bindingId ? binding : null,
+      list: async identity => identity.principalId === teacher.principalId ? [binding] : [],
+      replaceSession: async () => {},
+      failOutbox: async () => {},
+    },
+    sessions: {
+      read: async () => null,
+      create: async (identity, input) => {
+        created.push({ identity, input });
+        return { sessionId: input.sessionId, deleted: false, archived: false };
+      },
+    },
+    agent: async () => ({
+      conversation: async () => conversation,
+      answerQuestion: async () => { throw new Error('unused'); },
+      submit: async (identity, input) => {
+        submitted.push({ identity, input });
+        conversation.inputs.push({ inputId: 'input-1', turnId: 'turn-1', state: 'adopted', text: input.text });
+        conversation.messages.push({ inputId: 'input-1', turnId: 'turn-1', role: 'user', state: 'settled', text: input.text });
+        conversation.messages.push({ inputId: 'input-1', turnId: 'turn-1', role: 'assistant', state: 'settled', text: '已收到' });
+        conversation.turns.push({ turnId: 'turn-1', state: 'completed' });
+        return { inputId: 'input-1', turnId: 'turn-1' };
+      },
+    }),
+    images: { upload: async () => { throw new Error('unused'); } },
+    subjects: async () => ({ active: [
+      { identity: student, scenario: 'student-assistant' },
+      { identity: teacher, scenario: 'teacher-home-assistant' },
+    ], unchecked: [] }),
+    authorize: async identity => {
+      if (identity.principalId === teacher.principalId && !teacherAllowed) throw new Error('logged out');
+    },
+    log: () => {},
+    createAdapter: async () => ({ send: async () => {}, stop: async () => {} }),
+  });
+  const inbound = text => router.receive(binding.bindingId, { peerId: 'peer', peerName: null, text, image: null,
+    externalMessageId: text, contextToken: null, at: new Date().toISOString() });
+
+  await inbound('请发这条消息');
+  assert.equal(submitted.length, 1);
+  assert.equal(submitted[0].identity.principalId, teacher.principalId);
+  assert.equal(submitted[0].identity.kind, 'school');
+  assert.equal(created.length, 1);
+  assert.equal(created[0].identity.principalId, teacher.principalId);
+  assert.equal(created[0].input.scenario, 'teacher-home-assistant');
+  assert.equal(created[0].input.courseId, undefined);
+
+  teacherAllowed = false;
+  await inbound('再发一条');
+  assert.equal(submitted.length, 1);
+});
+
+test('a teacher whose permission cannot be checked keeps the adapter already running', async () => {
+  const student = { environmentId: 'env', spaceId: 'space', principalId: 'student', kind: 'personal' };
+  const teacher = { environmentId: 'school-env', spaceId: 'school', principalId: 'teacher', kind: 'school' };
+  const binding = {
+    bindingId: 'binding-teacher', identity: teacher, kind: 'wechat', state: 'connected', sessionId: 'session-1',
+    accountKey: 'account', accountName: '微信', credentials: { kind: 'wechat' }, notice: null,
+  };
+  let phase = 'active';
+  const stopped = [];
+  const router = createChannelRouter({
+    channels: {
+      list: async identity => identity.principalId === teacher.principalId ? [binding] : [],
+      readById: async (identity, bindingId) => identity.principalId === teacher.principalId && bindingId === binding.bindingId ? binding : null,
+    },
+    sessions: { read: async () => { throw new Error('unused'); }, create: async () => { throw new Error('unused'); } },
+    agent: async () => { throw new Error('unused'); },
+    images: { upload: async () => { throw new Error('unused'); } },
+    subjects: async () => phase === 'active'
+      ? { active: [{ identity: teacher, scenario: 'teacher-home-assistant' }], unchecked: [] }
+      : phase === 'unchecked'
+        ? { active: [{ identity: student, scenario: 'student-assistant' }], unchecked: [teacher] }
+        : { active: [{ identity: student, scenario: 'student-assistant' }], unchecked: [] },
+    authorize: async () => {},
+    log: () => {},
+    createAdapter: async () => ({ send: async () => {}, stop: async () => { stopped.push('stop'); } }),
+  });
+  await router.sync();
+  phase = 'unchecked';
+  await router.sync();
+  assert.equal(stopped.length, 0);
+  phase = 'gone';
+  await router.sync();
+  assert.equal(stopped.length, 1);
 });

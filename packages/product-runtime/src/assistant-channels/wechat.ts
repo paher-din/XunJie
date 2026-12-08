@@ -69,7 +69,7 @@ export async function startWechatAdapter(credentials: WechatCredentials,
 
   return {
     async send(text: string) {
-      if (!peerId) throw new Error('微信还没有收到过这位同学的消息，无法主动发送。');
+      if (!peerId) throw new Error('微信还没有收到过对方的消息，无法主动发送。');
       await client.sendText(peerId, text, contextToken ?? undefined);
     },
     async stop() { client.stop(); },
