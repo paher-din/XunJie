@@ -103,7 +103,6 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     onDesignSaved?(link: TeacherDesignLink, toolCallId: string): void }
   /** The teacher's own cross-course conversation: teacher model rules, no course target, no attachments. */
   teacherHome?: boolean
-  /** 教师助手查到课程、任务或提交时，回到教师工作台打开对应出处。 */
   onOpenTeacherSource?: (target: { courseId: string; taskId?: string; submissionId?: string }) => void
   directoryPending?: boolean; directoryError?: string; onRetryDirectory?(): void; onNewConversation?(): void
   /** 教师课程页签之间保留阅读位置；换课程时由父级换一个新的 ref。 */

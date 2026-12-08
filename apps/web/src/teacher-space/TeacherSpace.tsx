@@ -358,7 +358,6 @@ export function TeacherSpace() {
     clearTeacherCache(); resetTeacherContext(); setError(''); setContext(null); setCatalog(null)
     setAttempt(value => value + 1)
   }
-  // 教师助手不进入首屏骨架与路由状态，只有三类工作视图参与入口恢复。
   const entryRoute = { view: view === 'assistant' ? 'overview' as const : view, courseId }
   const errorContent = <div className="content teacher-page">
     <EmptyState tone="danger" role="alert" icon={<Icon name="danger-triangle" size={24} />}

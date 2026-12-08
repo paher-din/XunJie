@@ -6,15 +6,13 @@ const object = (value: unknown): Facts | undefined =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Facts : undefined;
 
 /**
- * A revoked course or a removed roster must not keep answering through earlier tool receipts.
- * Every teacher-home source names the course it came from, and this pass drops any entry whose
- * courses are no longer in the teacher's current catalog.
+ * Drops entries whose source course left the teacher's current catalog. If the catalog cannot be
+ * read at all, no teacher-home source can be verified, so those entries are dropped too (fail closed).
  */
 export async function authorizeTeacherHomeHistory(input: ScenarioInput, history: readonly HistoryEntry[],
   port: TeacherHomePort): Promise<HistoryEntry[]> {
   const catalog = await port.courses(input.identity).catch(() => null);
-  if (!catalog) return [...history];
-  const allowed = new Set(catalog.map(course => course.courseId));
+  const allowed = catalog ? new Set(catalog.map(course => course.courseId)) : null;
   const checked = new Map<string, boolean>();
 
   function permits(source: Facts): boolean {
@@ -22,12 +20,11 @@ export async function authorizeTeacherHomeHistory(input: ScenarioInput, history:
       const nested = object(source.source);
       return nested ? permits(nested) : true;
     }
-    if (source.kind === 'teacher-home-course')
-      return typeof source.courseId === 'string' && allowed.has(source.courseId);
-    if (source.kind === 'teacher-home-submission')
-      return typeof source.courseId === 'string' && allowed.has(source.courseId);
+    if (source.kind === 'teacher-home-course' || source.kind === 'teacher-home-submission')
+      return allowed !== null && typeof source.courseId === 'string' && allowed.has(source.courseId);
     if (source.kind === 'teacher-home-catalog')
-      return Array.isArray(source.courseIds) && source.courseIds.every(id => typeof id === 'string' && allowed.has(id));
+      return allowed !== null && Array.isArray(source.courseIds)
+        && source.courseIds.every(id => typeof id === 'string' && allowed.has(id));
     return true;
   }
   function cached(source: Facts) {
@@ -48,7 +45,7 @@ export async function authorizeTeacherHomeHistory(input: ScenarioInput, history:
   }
   if (!dropped.length) return kept;
   kept.push({ id: 'authorization-notice:' + canonicalDigest([...dropped].sort()), version: 1, role: 'user',
-    text: `前文有 ${dropped.length} 条记录因来源课程或名单当前不可访问，已从本轮模型上下文移除。`
+    text: `前文有 ${dropped.length} 条记录因来源课程当前不可访问或无法核实，已从本轮模型上下文移除。`
       + '不得推断其正文、结果或学生表现；如问题依赖这些记录，请说明缺口并从其余获准材料继续。' });
   return kept;
 }

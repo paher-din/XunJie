@@ -13,7 +13,6 @@ const connection = { connectionId: randomUUID(), name: '脚本模型', routeId: 
   capabilities: { text: 'verified', images: 'unknown', tools: 'verified', strictSchema: 'unknown' },
   hasCredential: true, adapterState: 'ready' };
 
-/** A scripted gateway: each dispatch takes the next queued reply, so the run needs no model. */
 function scriptedGateway(replies, requests = []) {
   const queue = [...replies];
   const segments = new Map();
@@ -135,8 +134,6 @@ test('教师主页回放：未交名单进确认问题，确认后逐人发信�
     const tool = snapshot.toolCalls.find(item => item.name === 'inbox' && item.result?.data?.status);
     assert.equal(tool.result.outcome, 'success');
     assert.match(tool.result.summary, /已发 3，跳过 0，失败 0，结果待核实 0/);
-    // 证据确实进入了模型可见的分段记录：未交名单在确认前回灌，逐人回执在发送后回灌，
-    // 且回执之后还有一次真实派发，说明最终模型请求是从带证据的分段续接的。
     const settles = requests.filter(item => item.settle).map(item => item.settle)
     const missing = settles.findIndex(item => /未交 3 人/.test(JSON.stringify(item)) && /陈一/.test(JSON.stringify(item)))
     const receipt = settles.findIndex(item => /已发 3，跳过 0，失败 0，结果待核实 0/.test(JSON.stringify(item)))

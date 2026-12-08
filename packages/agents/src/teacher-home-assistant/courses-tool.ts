@@ -169,13 +169,14 @@ async function courses(identity: SpaceIdentityLike, port: TeacherHomePort, input
 }
 
 async function tasks(identity: SpaceIdentityLike, port: TeacherHomePort, catalog: readonly TeacherHomeCourse[], input: Input) {
-  const pool = input.course
-    ? (() => {
-      const selected = resolve(catalog, course => course.courseId, course => course.name, input.course);
-      return selected.kind === 'one' ? [selected.value] : [];
-    })()
-    : catalog;
-  if (input.course && !pool.length) return errored(teacherCoursesCopy.noCourse);
+  let pool: readonly TeacherHomeCourse[] = catalog;
+  if (input.course) {
+    const selected = resolve(catalog, course => course.courseId, course => course.name, input.course);
+    if (selected.kind === 'none') return errored(teacherCoursesCopy.noCourse);
+    if (selected.kind === 'many') return errored(`${teacherCoursesCopy.ambiguousCourse}\n${selected.values.slice(0, 6)
+      .map(course => `• ${course.name} course=${course.courseId}`).join('\n')}`);
+    pool = [selected.value];
+  }
   const needle = fold(input.query ?? '');
   const rows: { courseId: string; courseName: string; taskId: string; title: string; releaseId?: string; deadlineAt?: string }[] = [];
   const lines: string[] = [];
@@ -211,10 +212,11 @@ async function reviewAction(identity: SpaceIdentityLike, port: TeacherHomePort, 
   const { students, receipts } = await port.review(identity, course.courseId);
   const names = new Map(students.map(student => [student.principalId, student.name]));
   const title = (taskId: string) => course.tasks.find(task => task.taskId === taskId)?.title ?? '任务';
-  const task = input.task
-    ? course.tasks.find(item => item.taskId === input.task || fold(item.title) === fold(input.task!))
-    : undefined;
-  if (input.task && !task) return errored(teacherCoursesCopy.noTask);
+  const picked = input.task ? resolve(course.tasks, item => item.taskId, item => item.title, input.task) : undefined;
+  if (picked?.kind === 'none') return errored(teacherCoursesCopy.noTask);
+  if (picked?.kind === 'many') return errored(`${teacherCoursesCopy.ambiguousTask}\n${picked.values.slice(0, 6)
+    .map(item => `• ${item.title} task=${item.taskId}`).join('\n')}`);
+  const task = picked?.kind === 'one' ? picked.value : undefined;
   const releaseId = input.releaseId ?? (task ? currentRelease(task)?.releaseId : undefined);
   if (input.action === 'missing') {
     if (!releaseId) return errored('请给出 releaseId，或给出能定位发布版本的任务。');
@@ -260,10 +262,16 @@ async function reviewAction(identity: SpaceIdentityLike, port: TeacherHomePort, 
 
 async function attachment(identity: SpaceIdentityLike, port: TeacherHomePort, course: TeacherHomeCourse, input: Input) {
   if (!input.submissionId || !input.objectId) return errored('读取附件需要 submissionId 和 objectId。');
-  const file: TeacherHomeAttachment = await port.attachment(identity, course.courseId, {
-    submissionId: input.submissionId, objectId: input.objectId,
-    ...(input.source ? { source: input.source } : {}), ...(input.evidenceId ? { evidenceId: input.evidenceId } : {}),
-  });
+  let file: TeacherHomeAttachment;
+  try {
+    file = await port.attachment(identity, course.courseId, {
+      submissionId: input.submissionId, objectId: input.objectId,
+      ...(input.source ? { source: input.source } : {}), ...(input.evidenceId ? { evidenceId: input.evidenceId } : {}),
+    });
+  } catch (error) {
+    if (error instanceof StorageError && error.code === 'missing') return errored(teacherCoursesCopy.noFile);
+    throw error;
+  }
   const text = file.encoding === 'base64' ? (() => {
     try { return Buffer.from(file.value, 'base64').toString('utf8'); } catch { return ''; }
   })() : file.value;

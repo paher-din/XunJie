@@ -36,7 +36,6 @@ export interface SessionInspectionPort {
   inspect(identity: SpaceIdentity, sessionId: string, target: { attemptId?: string; turnId?: string; stepId?: string }): Promise<unknown>;
 }
 const control = z.object({ requestId: z.uuid() }).strict();
-/** Scenarios a bound teacher account may open; students never reach teacher home. */
 const teacherScenarios: readonly string[] = ['teacher-assistant', 'teacher-home-assistant'];
 const workspace = z.object({ activityId: z.uuid(), target: learningTargetSchema }).strict();
 const record = z.record(z.string(), z.unknown());
@@ -174,7 +173,6 @@ export async function routeAgentSessions(host: SessionHttpPort, identity: SpaceI
     if (!host.materials) throw new StorageError('unavailable');
     const session = await host.sessions.read(identity, sessionId);
     if (session.deleted || session.scenario !== (teacher ? 'teacher-assistant' : 'student-assistant')) throw new StorageError('missing');
-    // Teacher home has no attachments yet; its reads come from course tools, never uploaded material.
     if (method !== 'GET' && session.archived) throw new StorageError('conflict');
     return routeSessionMaterials(await host.materials(identity, sessionId), identity, sessionId, parts.slice(2), method, body);
   }

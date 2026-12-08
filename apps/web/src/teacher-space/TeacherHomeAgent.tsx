@@ -13,10 +13,6 @@ const ready = (item: AgentSession) => item.state === 'ready' && !item.deleted &&
 const newest = (items: readonly AgentSession[]) => [...items].sort((a, b) =>
   b.updatedAt.localeCompare(a.updatedAt) || b.sessionId.localeCompare(a.sessionId))[0]
 
-/**
- * The teacher's cross-course assistant: one conversation list for the whole school,
- * rendered through the same chat, question and history components the course tab uses.
- */
 export function TeacherHomeAgent({ subject, selection, readOnly, onSettings, onOpenSource, scrollMemory }: {
   subject: SessionSubject; selection: ModelSelectionController; readOnly: boolean
   onSettings(): void; onOpenSource?(target: { courseId: string; taskId?: string; submissionId?: string }): void
@@ -27,30 +23,29 @@ export function TeacherHomeAgent({ subject, selection, readOnly, onSettings, onO
   const [activeId, setActiveId] = useState<string>()
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const chosen = useRef(false)
+  const userPicked = useRef(false)
   const active = activeId ? history.items.find(item => item.sessionId === activeId) : undefined
 
-  // 首次进入或当前会话被归档后，落到最近一段可用对话；用户自己点过就不抢。
   useEffect(() => {
     if (!history.ready) return
     if (activeId && history.items.some(item => item.sessionId === activeId)) return
-    if (chosen.current) { setActiveId(undefined); return }
+    if (userPicked.current) { setActiveId(undefined); return }
     const next = newest(history.items.filter(ready))
     if (next) setActiveId(next.sessionId)
   }, [history.ready, history.items, activeId])
 
   const open = useCallback((id: string) => {
-    chosen.current = true
+    userPicked.current = true
     setArchiveOpen(false)
     setActiveId(id)
   }, [])
   const startNew = useCallback(() => {
-    chosen.current = false
+    userPicked.current = false
     setArchiveOpen(false)
     setActiveId(undefined)
   }, [])
   const onSession = useCallback((session: AgentSession) => {
-    chosen.current = true
+    userPicked.current = true
     setActiveId(session.sessionId)
     history.upsert(session)
   }, [history])

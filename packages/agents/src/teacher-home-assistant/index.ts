@@ -17,7 +17,6 @@ export interface TeacherHomeAssistantOptions {
   compaction?: CompactionOptions | false;
 }
 
-/** The teacher side of the one school inbox, bound to this Step's authenticated identity. */
 function inboxPort(port: TeacherHomePort, identity: SpaceIdentity): InboxPort {
   return {
     read: () => port.inbox(identity),

@@ -8,9 +8,7 @@ import { completed, errored, json } from '../capabilities/tool-support.js';
 import type { InboxBroadcast } from '../student-assistant/tools/inbox-tool.js';
 import type { TeacherHomePort } from './ports.js';
 
-/** The plan's threshold: one course, at most ten people, an explicit reminder. Everything else confirms. */
 export const TEACHER_SEND_DIRECT_LIMIT = 10;
-/** Bodies that carry a personal judgement about one student always confirm, even in a short batch. */
 const SENSITIVE = ['成绩', '分数', '得分', '排名', '不及格', '挂科', '绩点', '评价', '批评', '退课', '警告'];
 
 export const teacherSendInputSchema: Facts = {
@@ -49,23 +47,42 @@ type Receipt = { courseId: string; courseName: string; personId: string; personN
 const fold = (value: string) => value.trim().toLowerCase();
 const clip = (value: string, max: number) => value.length <= max ? value : value.slice(0, max) + '…';
 
+/** Maximal-match so a longer roster name ("学生11") never counts as naming its prefix ("学生1"). */
+function namedSet(originText: string, vocabulary: readonly string[]): Set<string> {
+  const text = fold(originText);
+  const names = [...new Set(vocabulary.map(fold).filter(Boolean))].sort((a, b) => b.length - a.length);
+  const named = new Set<string>();
+  for (let at = 0; at < text.length; at++) {
+    for (const name of names) {
+      if (text.startsWith(name, at)) { named.add(name); break; }
+    }
+  }
+  return named;
+}
+
 function sensitive(body: string) {
   return SENSITIVE.some(word => body.includes(word));
 }
 
-/** The messaging half of inbox: only the teacher side offers it, and only for a send. */
 export function createTeacherInboxBroadcast(port: () => TeacherHomePort, originText: string): InboxBroadcast {
   return {
     fields: teacherSendInputSchema.properties as Record<string, Facts>,
-    description: 'send 也可批量：people，或 all/condition 加 releaseId 发多人；未点名、按条件、超 10 人、跨课程或成绩评价时，由工具展示名单和正文等确认，逐人回执。',
-    matches: input => (input.action === undefined || input.action === 'send')
-      && ['people', 'threadIds', 'all', 'condition', 'dryRun'].some(key => input[key] !== undefined),
+    description: 'send 单人（course+person 或 threadId）与批量（people、all/condition 加 releaseId）走同一确认门：'
+      + '未点名、按条件、超 10 人、跨课程或成绩评价时，由工具展示名单和正文等确认，逐人回执。',
+    matches: input => {
+      if (input.action !== undefined && input.action !== 'send') return false;
+      if (['people', 'threadIds', 'all', 'condition'].some(key => input[key] !== undefined)) return true;
+      return (typeof input.person === 'string' && input.person.trim() !== '')
+        || (typeof input.threadId === 'string' && input.threadId.trim() !== '');
+    },
     execute: (input, ctx) => execute(input, ctx, port(), originText),
   };
 }
 
 async function execute(raw: Record<string, unknown>, ctx: ToolContext, port: TeacherHomePort, originText: string): Promise<AgentToolResult> {
-  const { action: _action, ...rest } = raw;
+  const { action: _action, person, threadId, ...rest } = raw;
+  if (rest.people === undefined && typeof person === 'string' && person.trim()) rest.people = [person];
+  if (rest.threadIds === undefined && typeof threadId === 'string' && threadId.trim()) rest.threadIds = [threadId];
   const parsed = inputSchema.safeParse(rest);
   if (!parsed.success) return errored('参数不完整，请按工具说明补齐。');
   const input = parsed.data;
@@ -77,7 +94,7 @@ async function execute(raw: Record<string, unknown>, ctx: ToolContext, port: Tea
   if (input.condition && (!input.course || !input.releaseId))
     return errored('按条件选人需要给出课程和发布版本 releaseId。');
 
-  let resolved: { recipients: Recipient[]; note?: string } | { error: string };
+  let resolved: { recipients: Recipient[]; names: string[] } | { error: string };
   try {
     resolved = await recipients(port, ctx.identity, input);
   } catch (error) {
@@ -89,8 +106,8 @@ async function execute(raw: Record<string, unknown>, ctx: ToolContext, port: Tea
   if (!unique.length) return errored('没有匹配的收件人，消息没有发出。');
 
   const courses = new Set(unique.map(item => item.courseId));
-  // 用户没有点名的人，即便由模型查名单后展开，也必须确认；条件、全班、跨课程、敏感正文同理。
-  const namedByTeacher = unique.every(item => fold(originText).includes(fold(item.personName)));
+  const named = namedSet(originText, resolved.names);
+  const namedByTeacher = unique.every(item => named.has(fold(item.personName)));
   const needsConfirmation = unique.length > TEACHER_SEND_DIRECT_LIMIT || courses.size > 1
     || input.all === true || input.condition !== undefined || sensitive(body) || !namedByTeacher;
   if (input.dryRun) return ok(unique, 'dry-run', `名单 ${unique.length} 人，未发送。`);
@@ -118,9 +135,7 @@ async function execute(raw: Record<string, unknown>, ctx: ToolContext, port: Tea
 
   const receipts: Receipt[] = [];
   let stopped = false;
-  // Once a recipient's delivery is failed or unresolved, the rest of this batch waits for the teacher.
   let halted: string | undefined;
-  // Recheck after confirmation: the roster is read again, never widened from the confirmed list.
   let current: Recipient[];
   try {
     const again = await recipients(port, ctx.identity, input);
@@ -199,16 +214,17 @@ function ok(recipients: readonly Recipient[], status: string, summary: string, r
 }
 
 async function recipients(port: TeacherHomePort, identity: Parameters<TeacherHomePort['inbox']>[0],
-  input: Input): Promise<{ recipients: Recipient[] } | { error: string }> {
+  input: Input): Promise<{ recipients: Recipient[]; names: string[] } | { error: string }> {
   const inbox = await port.inbox(identity);
   if (inbox.role !== 'teacher') return { error: '当前账号不能使用这所学校的教师收件箱，消息没有发出。' };
   if (input.threadIds?.length) {
     const found = input.threadIds.map(id => inbox.threads.find(thread => thread.threadId === id));
     if (found.some(item => !item)) return { error: '有会话不存在或不属于当前身份，消息没有发出。' };
     return { recipients: found.map(thread => ({ courseId: thread!.courseId, courseName: thread!.courseName,
-      personId: thread!.personId, personName: thread!.personName })) };
+      personId: thread!.personId, personName: thread!.personName })), names: inbox.threads.map(thread => thread.personName) };
   }
   const contacts = await port.contacts(identity);
+  const names = contacts.map(item => item.personName);
   const courses = new Map(contacts.map(item => [item.courseId, item.courseName]));
   if (input.course) {
     const needle = fold(input.course);
@@ -218,7 +234,7 @@ async function recipients(port: TeacherHomePort, identity: Parameters<TeacherHom
     if (near.length > 1) return { error: `有不止一门同名课程，消息没有发出。请指定：\n${near.map(([id, name]) => `• ${name} course=${id}`).join('\n')}` };
     const courseId = near[0]![0];
     const roster = contacts.filter(item => item.courseId === courseId);
-    if (input.all) return { recipients: roster.map(contact) };
+    if (input.all) return { recipients: roster.map(contact), names };
     if (input.condition) {
       if (!input.releaseId) return { error: '按条件选人需要 releaseId。' };
       const { students, receipts } = await port.review(identity, courseId);
@@ -230,7 +246,7 @@ async function recipients(port: TeacherHomePort, identity: Parameters<TeacherHom
         return !!receipt && !receipt.feedback;
       });
       return { recipients: selected.map(student => ({ courseId, courseName: courses.get(courseId)!,
-        personId: student.principalId, personName: student.name })) };
+        personId: student.principalId, personName: student.name })), names };
     }
     const wanted = input.people ?? [];
     const chosen: Recipient[] = [];
@@ -245,7 +261,7 @@ async function recipients(port: TeacherHomePort, identity: Parameters<TeacherHom
       chosen.push(contact(near[0]!));
     }
     if (missing.length) return { error: `没有找到：${missing.join('、')}。消息没有发出。` };
-    return { recipients: chosen };
+    return { recipients: chosen, names };
   }
   if (input.people?.length) {
     const chosen: Recipient[] = [];
@@ -258,7 +274,7 @@ async function recipients(port: TeacherHomePort, identity: Parameters<TeacherHom
         : `没有找到「${name}」，消息没有发出。` };
       chosen.push(contact(near[0]!));
     }
-    return { recipients: chosen };
+    return { recipients: chosen, names };
   }
   return { error: '请给出 threadIds、课程加 people、all 或 condition。消息没有发出。' };
 }

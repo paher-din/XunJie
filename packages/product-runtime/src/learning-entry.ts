@@ -1221,7 +1221,6 @@ export async function createProductLearningApplication(context: {
         });
       };
       const teacherHomeInbox = schoolClient ? createSchoolInbox(schoolClient, 'teacher') : undefined;
-      /** Teacher home reads the same owners as the course assistant; only the scope is the teacher, not a course. */
       const teacherInboxPort = async (identity: SpaceIdentity) => {
         if (!isBoundTeacher(identity)) return undefined;
         if (!teacherHomeInbox) throw new StorageError('unavailable');
@@ -1279,9 +1278,7 @@ export async function createProductLearningApplication(context: {
         },
         async send(identity, input) {
           const port = await teacherInboxPort(identity);
-          const result = port ? await port.send(input) : await courseInbox.send(identity, 'teacher', input);
-          // The local composition and the school echo carry the same fields under two declarations.
-          return result as unknown as Awaited<ReturnType<TeacherHomePort['send']>>;
+          return port ? port.send(input) : courseInbox.send(identity, 'teacher', input);
         },
       };
       sessionAgent = createProductAgent({ storage: agent.storage, directory, plugins,

@@ -208,6 +208,66 @@ test('个人成绩与敏感评价即使人少也要确认', async () => {
   assert.equal(result.data.status, 'cancelled');
 });
 
+test('单数 person 与复数 people 走同一确认门：未点名先确认', async () => {
+  const { port, sent } = portOf();
+  let asked = false;
+  const result = await (await teacherInbox(port, '提醒一下没交的同学。')).execute(
+    call({ action: 'send', course: '数据结构', person: '学生1', body: '请在周五前提交。' }),
+    context({ ask: async () => { asked = true; return { kind: 'answered', questionId: randomUUID(), version: 1,
+      answer: { kind: 'choice', optionId: 'cancel' } }; } }));
+  assert.equal(asked, true, '单数收件人不能绕过确认门');
+  assert.equal(result.data.status, 'cancelled');
+  assert.equal(sent.length, 0);
+});
+
+test('单数 person 点名且非敏感才直发', async () => {
+  const { port, sent } = portOf();
+  const result = await (await teacherInbox(port, '给学生1发提醒：请在周五前提交。')).execute(
+    call({ action: 'send', course: '数据结构', person: '学生1', body: '请在周五前提交。' }), context());
+  assert.equal(result.data.status, 'sent');
+  assert.equal(sent.length, 1);
+});
+
+test('单数 person 的敏感正文同样要确认', async () => {
+  const { port, sent } = portOf();
+  let asked = false;
+  const result = await (await teacherInbox(port, '给学生1发一下成绩。')).execute(
+    call({ action: 'send', course: '数据结构', person: '学生1', body: '你的成绩不及格，需要重修。' }),
+    context({ ask: async () => { asked = true; return { kind: 'answered', questionId: randomUUID(), version: 1,
+      answer: { kind: 'choice', optionId: 'cancel' } }; } }));
+  assert.equal(asked, true);
+  assert.equal(result.data.status, 'cancelled');
+  assert.equal(sent.length, 0);
+});
+
+test('单数 threadId 未点名也要确认', async () => {
+  const { port, sent } = portOf();
+  const threadId = randomUUID();
+  port.inbox = async () => ({ role: 'teacher', notices: [], threads: [{ threadId, courseId: courseA,
+    courseName: '数据结构', personId: studentsA[0].principalId, personName: '学生1',
+    lastAt: '2026-12-05T02:00:00.000Z', preview: '', unread: 0 }] });
+  let asked = false;
+  const result = await (await teacherInbox(port, '回复一下这条会话。')).execute(
+    call({ action: 'send', threadId, body: '请在周五前提交。' }),
+    context({ ask: async () => { asked = true; return { kind: 'answered', questionId: randomUUID(), version: 1,
+      answer: { kind: 'choice', optionId: 'cancel' } }; } }));
+  assert.equal(asked, true);
+  assert.equal(result.data.status, 'cancelled');
+  assert.equal(sent.length, 0);
+});
+
+test('点名按最长匹配：提到学生11不算点名学生1', async () => {
+  const { port, sent } = portOf();
+  let asked = false;
+  const result = await (await teacherInbox(port, '给学生11发提醒：请在周五前提交。')).execute(
+    call({ action: 'send', course: '数据结构', people: ['学生1'], body: '请在周五前提交。' }),
+    context({ ask: async () => { asked = true; return { kind: 'answered', questionId: randomUUID(), version: 1,
+      answer: { kind: 'choice', optionId: 'cancel' } }; } }));
+  assert.equal(asked, true, '前缀重名不能把未点名的人判成已点名');
+  assert.equal(result.data.status, 'cancelled');
+  assert.equal(sent.length, 0);
+});
+
 test('确认后复核名单：失去资格的人跳过，不自动加入新人', async () => {
   const { port, sent } = portOf();
   let calls = 0;
@@ -274,7 +334,19 @@ test('撤权课程从后续历史移除并留下缺口说明', async () => {
     inputIds: [], sessionState: {} }, [kept, revoked]);
   assert.deepEqual(history.map(item => item.id).slice(0, 1), ['a']);
   assert.equal(history.length, 2);
-  assert.match(history[1].text, /因来源课程或名单当前不可访问/);
+  assert.match(history[1].text, /因来源课程当前不可访问或无法核实/);
+});
+
+test('课程目录读不到时教师主页历史失败关闭', async () => {
+  const { port } = portOf();
+  const scene = createTeacherHomeAssistant({ port });
+  const kept = { id: 'a', version: 1, role: 'assistant', text: '数据结构有 3 人',
+    sources: [{ sourceId: 's1', label: '课程', source: { kind: 'teacher-home-course', courseId: courseA } }] };
+  port.courses = async () => { throw new StorageError('unavailable'); };
+  const history = await scene.authorizeHistory({ identity, sessionId: randomUUID(), turnId: randomUUID(), stepId: randomUUID(),
+    inputIds: [], sessionState: {} }, [kept]);
+  assert.equal(history.length, 1);
+  assert.match(history[0].text, /无法核实/);
 });
 
 test('教师收件箱按教师身份读、问与标已读', async () => {

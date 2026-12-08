@@ -1374,7 +1374,6 @@ test('教师助手：侧栏进入跨课程会话，与课程对话分开保存�
     expect(requests).toHaveLength(1)
     expect(JSON.stringify(requests[0].messages.find(message => message.role === 'system')?.content)).toContain('教师主页助手')
     expect(JSON.stringify(requests[0].messages.filter(message => message.role === 'user'))).toContain(question)
-    // 会话属于教师主页：home 列表能读到，且不带课程绑定。
     const context = await (await page.request.get(endpoint + '/api/learning/context')).json() as { clientNamespace: string }
     const list = await page.request.get(endpoint + '/api/learning/agent-sessions?home=1', { headers: {
       'x-xj-space': 'school', 'x-xj-namespace': context.clientNamespace, 'x-xj-teacher-agent': '1', 'x-xj-agent-contract': '3' } })
@@ -1383,7 +1382,6 @@ test('教师助手：侧栏进入跨课程会话，与课程对话分开保存�
     expect(home.items).toHaveLength(1)
     expect(home.items[0]).toMatchObject({ scenario: 'teacher-home-assistant' })
     expect(home.items[0].courseId).toBeUndefined()
-    // 教师助手不是入口路由，刷新回到教学概览；再次进入时应自动接上最近一段主页会话。
     await page.reload()
     await page.getByRole('button', { name: '教师助手', exact: true }).click()
     await expect(page.getByText(answer, { exact: true })).toBeVisible()

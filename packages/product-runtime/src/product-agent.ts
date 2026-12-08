@@ -164,7 +164,6 @@ export function createProductAgent(options: ProductAgentOptions) {
       return options.teacherScene?.(session) ?? createTeacherAssistant();
     },
     async 'teacher-home-assistant'(session: AgentSession) {
-      // A home session has no course and no school data unless the host can supply the teacher port.
       if (!options.teacherScene) throw new Error('missing-teacher-home-scene');
       return options.teacherScene(session);
     },

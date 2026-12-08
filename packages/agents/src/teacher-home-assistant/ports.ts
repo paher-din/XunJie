@@ -8,7 +8,6 @@ export interface TeacherHomeTask {
 }
 export interface TeacherHomeCourse { courseId: string; name: string; tasks: readonly TeacherHomeTask[] }
 
-/** A submission receipt as the teacher review surface already sees it. */
 export interface TeacherHomeSubmission {
   submissionId: string; studentId: string; taskId: string; releaseId: string;
   receivedAt: string; late?: boolean;
@@ -23,7 +22,7 @@ export interface TeacherHomeAttachment { objectId: string; name: string; mediaTy
 
 /**
  * Everything the teacher home scene reads goes through the host. The scene never picks an identity
- * and never reads a school directly, so a revoked course or roster simply stops answering.
+ * and never reads a school directly, so a course that leaves the teacher's catalog stops answering.
  */
 export interface TeacherHomePort {
   courses(identity: SpaceIdentity): Promise<readonly TeacherHomeCourse[]>;
