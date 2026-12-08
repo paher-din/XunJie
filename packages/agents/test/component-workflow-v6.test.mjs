@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { createComponentWorkflow } from '../dist/teacher-assistant/component-workflow.js';
+import { repairedSubmission } from '../dist/teacher-assistant/component-revision.js';
 
 function createMemorySession() {
   const calls = new Map();
@@ -173,4 +174,19 @@ test('v6 component workflow supports inventory, contract detail preflight, and s
   assert.equal(goodDetail.result.data.outputFormatVersion, 4);
   assert.equal(goodDetail.result.data.view.semanticReferencesCount, 1);
   assert.equal(goodDetail.result.data.view.agentInterfaceSummary, '展示学生整理的论点卡片。');
+  const builder = tools.find(tool => tool.definition.name === 'build_course_component');
+  const failed = await s.run(builder, {
+    designId: goodDetail.id, markup: '<p>阅读片段</p>', css: '', script: 'void 0;',
+    work: { shape: { type: 'object', properties: { cards: { type: 'array', maxItems: 5, items: {} } } }, initial: { cards: [] } },
+  });
+  assert.equal(failed.result.outcome, 'error');
+  assert.match(failed.result.summary, /work\.shape\.properties\.cards\.items\.type/);
+  assert.equal(failed.result.data.componentDraft, true);
+  const fixed = await s.run(builder, { mode: 'repair', designId: goodDetail.id, draftId: failed.id, edits: [],
+    work: { shape: baseAudit.stateShape, initial: { cards: 'wrong type' } } });
+  assert.match(fixed.result.summary, /work\.initial/);
+  assert.equal(fixed.result.data.sourceDraftId, failed.id);
+  const next = await repairedSubmission(fixed.id, [{field:'markup',before:'阅读片段',after:'观察材料'}], s.read);
+  assert.deepEqual(next.code.work.shape, baseAudit.stateShape);
+  assert.equal(next.code.markup, '<p>观察材料</p>');
 });

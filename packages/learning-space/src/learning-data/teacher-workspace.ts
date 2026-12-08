@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { componentImportSchema } from '@xunjie/contracts/components';
 import { StorageError, type Migration, type OwnedStorage, type OwnedTransaction } from '@xunjie/storage';
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import {
@@ -57,6 +58,12 @@ const fail = (code: 'forbidden' | 'missing' | 'invalid' | 'conflict' | 'identity
 const sameIdentity = (a: SpaceIdentity, b: SpaceIdentity) => a.environmentId === b.environmentId
   && a.spaceId === b.spaceId && a.principalId === b.principalId && a.kind === b.kind;
 const requestKey = (requestId: string) => operationId('teacher-workspace:' + requestId);
+// A library selection is transferred as a pinned, course-owned resource. Its device
+// library lookup and cached format hint do not identify a library on the school.
+function schoolActivityTool(tool: TeacherActivityTool): TeacherActivityTool {
+  const { sourceKind: _origin, formatVersion: _format, materialIds, ...binding } = tool;
+  return { ...binding, ...(materialIds?.length ? { materialIds } : {}) };
+}
 const publicationResultSchema = courseRegistrationResultSchema;
 const releaseSettingsSchema = z.strictObject({
   scope: z.enum(['course', 'selected']),
@@ -1729,9 +1736,26 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
               detail: `组件「${tool.title}」校验失败：${report.errors[0]?.message ?? '存在阻断错误'}`,
             });
           } else {
+            const schoolTool = schoolActivityTool(tool);
+            let step = '接收';
+            try {
+              await deps.delegate(identity, courseId, { action: 'storeActivityComponent', bundle });
+              step = '回读';
+              const stored = componentImportSchema.parse(await deps.delegate(identity, courseId, {
+                action: 'readActivityComponent', tool: schoolTool,
+              }));
+              if (digest(stored.manifest) !== digest(bundle.manifest) || !validateComponentPackage(stored).valid)
+                throw new StorageError('conflict');
+            } catch (error) {
+              const reason = error instanceof StorageError ? error.code : 'invalid-response';
+              const detail = `学校${step}课堂组件「${tool.title}」v${tool.version} 失败（${reason}）。请检查学校组件协议和该版本的资源。`;
+              blocking.push(detail);
+              componentPreparation.push({ state: 'blocked', detail });
+              continue;
+            }
             componentPreparation.push({
               state: 'ready',
-              detail: `组件「${tool.title}」已通过 ${report.capabilityLevel} 静态校验（v${bundle.manifest.version}，已锁定资源摘要）。`,
+              detail: `组件「${tool.title}」已通过 ${report.capabilityLevel} 静态校验，学校已回读 v${bundle.manifest.version} 并核对资源。`,
             });
           }
         }
@@ -1800,9 +1824,13 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
       material: teacherCourseFileSchema,
     })).parse(publicationRow.uploaded_materials ?? []);
     const replace = (command: TeacherDesignCommand) => ({ ...command });
-    const baseFields = {
+    const schoolFields = {
       ...preview.fields,
-      publicMaterials: preview.fields.publicMaterials.filter(material => !isFileMaterial(material)),
+      ...(preview.fields.activityTools ? { activityTools: preview.fields.activityTools.map(schoolActivityTool) } : {}),
+    };
+    const baseFields = {
+      ...schoolFields,
+      publicMaterials: schoolFields.publicMaterials.filter(material => !isFileMaterial(material)),
     };
     if (!schoolDraftId) {
       const command = draft.baseReleaseId
@@ -1855,7 +1883,7 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
           WHERE request_id=$1`, [preview.requestId, JSON.stringify(uploadedMaterials)]).then(() => ({ material: uploaded })));
       publishedMaterials.push(uploaded!);
     }
-    const desired = { ...preview.fields, publicMaterials: publishedMaterials };
+    const desired = { ...schoolFields, publicMaterials: publishedMaterials };
     const current = teacherDraftSchema.parse(await deps.delegate(identity, courseId,
       { action: 'read', draftId: schoolDraftId }));
     let revision = current.revision;

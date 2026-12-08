@@ -9,18 +9,26 @@ const digest = z.string().regex(/^[a-f0-9]{64}$/);
 export type StateShape = { type: 'string'; maxLength: number } | { type: 'number' } | { type: 'boolean' }
   | { type: 'array'; maxItems: number; items: StateShape }
   | { type: 'object'; properties: Record<string, StateShape> };
-export function validateStateShape(value: unknown, depth = 0): StateShape {
-  if (depth > 6) throw new Error('invalid-input');
-  const base = z.object({ type: z.string() }).passthrough().parse(value);
+export function validateStateShape(value: unknown, depth = 0, path = 'stateShape'): StateShape {
+  try {
+    return parseStateNode(value, depth, path);
+  } catch (error) {
+    if (!(error instanceof z.ZodError)) throw error;
+    throw new Error(error.issues.map(issue => [path, ...issue.path].join('.') + ' ' + issue.message).join('；'));
+  }
+}
+function parseStateNode(value: unknown, depth: number, path: string): StateShape {
+  if (depth > 6) throw new Error(path + ' 超过状态结构的 6 层嵌套上限');
+  const base = z.object({ type: z.enum(['object', 'array', 'string', 'number', 'boolean']) }).parse(value);
   if (base.type === 'string') return z.object({ type: z.literal('string'), maxLength: z.number().int().min(1).max(100000) }).strict().parse(value);
   if (base.type === 'number' || base.type === 'boolean') return z.object({ type: z.enum(['number', 'boolean']) }).strict().parse(value) as StateShape;
   if (base.type === 'array') {
     const item = z.object({ type: z.literal('array'), maxItems: z.number().int().min(1).max(1000), items: z.unknown() }).strict().parse(value);
-    return { ...item, items: validateStateShape(item.items, depth + 1) };
+    return { ...item, items: validateStateShape(item.items, depth + 1, path + '.items') };
   }
   const item = z.object({ type: z.literal('object'), properties: z.record(propertyKey, z.unknown()) }).strict().parse(value);
-  if (Object.keys(item.properties).length > 32) throw new Error('invalid-input');
-  return { type: 'object', properties: Object.fromEntries(Object.entries(item.properties).sort(([a], [b]) => a.localeCompare(b, 'en')).map(([key, shape]) => [key, validateStateShape(shape, depth + 1)])) };
+  if (Object.keys(item.properties).length > 32) throw new Error(path + '.properties 最多允许 32 个字段');
+  return { type: 'object', properties: Object.fromEntries(Object.entries(item.properties).sort(([a], [b]) => a.localeCompare(b, 'en')).map(([key, shape]) => [key, validateStateShape(shape, depth + 1, path + '.properties.' + key)])) };
 }
 function normalized(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(normalized);
@@ -28,14 +36,29 @@ function normalized(value: unknown): unknown {
   return value;
 }
 export function acceptsState(shape: StateShape, value: unknown): boolean {
-  if (shape.type === 'string') return typeof value === 'string' && value.length <= shape.maxLength;
-  if (shape.type === 'number') return typeof value === 'number' && Number.isFinite(value);
-  if (shape.type === 'boolean') return typeof value === 'boolean';
-  if (shape.type === 'array') return Array.isArray(value) && value.length <= shape.maxItems && value.every(item => acceptsState(shape.items, item));
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return stateMismatch(shape, value) === null;
+}
+export function stateMismatch(shape: StateShape, value: unknown, path = 'state'): string | null {
+  if (shape.type === 'string') return typeof value === 'string' && value.length <= shape.maxLength ? null : path + ' 应为字符串，最多 ' + shape.maxLength + ' 个字符';
+  if (shape.type === 'number') return typeof value === 'number' && Number.isFinite(value) ? null : path + ' 应为有限数值';
+  if (shape.type === 'boolean') return typeof value === 'boolean' ? null : path + ' 应为布尔值';
+  if (shape.type === 'array') {
+    if (!Array.isArray(value) || value.length > shape.maxItems) return path + ' 应为数组，最多 ' + shape.maxItems + ' 项';
+    for (const [i, item] of value.entries()) {
+      const issue = stateMismatch(shape.items, item, path + '[' + i + ']');
+      if (issue) return issue;
+    }
+    return null;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return path + ' 应为对象';
   const record = value as Record<string, unknown>;
-  return Object.keys(record).length === Object.keys(shape.properties).length
-    && Object.entries(shape.properties).every(([key, child]) => Object.hasOwn(record, key) && acceptsState(child, record[key]));
+  for (const [key, child] of Object.entries(shape.properties)) {
+    if (!Object.hasOwn(record, key)) return path + '.' + key + ' 缺少初值';
+    const issue = stateMismatch(child, record[key], path + '.' + key);
+    if (issue) return issue;
+  }
+  const extra = Object.keys(record).find(key => !Object.hasOwn(shape.properties, key));
+  return extra === undefined ? null : path + '.' + extra + ' 未声明';
 }
 export const stateShapeSchema = z.unknown().transform((value, ctx): StateShape => {
   try { return validateStateShape(value); } catch { ctx.addIssue({ code: 'custom', message: 'Unsupported or unbounded component state shape' }); return z.NEVER; }

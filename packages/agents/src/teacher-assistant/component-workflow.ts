@@ -68,7 +68,7 @@ export interface ComponentWorkflowExtra {
   }): Promise<{ componentId: string; draftId: string } | undefined>;
 }
 const newCode = authoredComponentSchema.pick({ markup: true, css: true, script: true, work: true }).extend({ designId: reference });
-const repairCode = z.strictObject({mode:z.literal('repair'), designId:reference, draftId:reference, edits:repairEdits});
+const repairCode = z.strictObject({mode:z.literal('repair'), designId:reference, draftId:reference, edits:repairEdits, work:authoredComponentSchema.shape.work});
 const [readSource, editSource] = componentRevisionSchema.options;
 const changeCode = z.discriminatedUnion('mode', [readSource, editSource.pick({ mode: true, edits: true, work: true }).extend({ designId: reference })]);
 const clarification = 'design_course_component';
@@ -288,7 +288,7 @@ export async function createComponentWorkflow(read: ReadComponentCall, revisionI
         const repair = 'mode' in request && request.mode === 'repair' ? request : null;
         let code = json(request);
         if (repair) {
-          const draft = await repairedSubmission(repair.draftId, repair.edits, read);
+          const draft = await repairedSubmission(repair.draftId, repair.edits, read, repair.work);
           const old = await readComponentStage(draft.designId, read);
           if (old.baseId !== stage.baseId || !(draft.designId === designId || draft.designId === target.stageId || (old.planId && old.planId === stage.planId) ||
             (old.originId ? old.originId === stage.originId : old.turnId === stage.turnId)))
@@ -309,10 +309,12 @@ export async function createComponentWorkflow(read: ReadComponentCall, revisionI
         const writer = target.baseId ? reviseAuthoredComponentTool(target.baseId, read, spec, stage.presentation, stage.returnPaths, contracts) :
           stage.presentation ? createAuthoredComponentTool(true, stage.presentation, stage.returnPaths, contracts) : core;
         const result = await writer.execute({ ...call, input: json(input) }, ctx);
-        if (audit && result.kind === 'completed' && result.outcome === 'error' && result.summary.startsWith('成品未通过浏览器验收')) {
-          const id = repair?.draftId ?? call.toolCallId;
-          return errored(result.summary + '\n可用 mode=repair，draftId=' + id + '，以该原稿为准提交所有局部修正。',
-            json(repair ? {sourceDraftId:id} : {componentDraft:true,designId}));
+        if (audit && result.kind === 'completed' && result.outcome === 'error' &&
+          (result.summary.startsWith('成品未通过浏览器验收') || result.summary.startsWith('作品契约校验失败'))) {
+          const id = call.toolCallId;
+          return errored(result.summary + '\n请直接调用 build_course_component 自行修正，mode=repair，designId=' + designId + '，draftId=' + id +
+            '。这份失败稿已保留此前修改，只提交本次 edits；作品契约有误时提交完整 work（shape 和 initial），只改契约时 edits=[]。沿用教师已确认的方案。',
+            json({componentDraft:true,designId,...(repair ? {sourceDraftId:repair.draftId} : {})}));
         }
         if (result.kind !== 'completed' || result.outcome !== 'success') return result;
         let libraryDraft: { componentId: string; draftId: string } | undefined;

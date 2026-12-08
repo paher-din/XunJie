@@ -32,6 +32,8 @@ async function fixture(t) {
   let visibleCourse = structuredClone(course);
   let resultUnavailable = true;
   const delegate = async (_identity, _courseId, command) => {
+    if (command.action === 'storeActivityComponent' && state.storeComponent) return state.storeComponent(command.bundle);
+    if (command.action === 'readActivityComponent' && state.readComponent) return state.readComponent(command.tool);
     if (command.action === 'legacyDrafts') return { drafts: legacy };
     if (command.action === 'readDraftMaterial') {
       const bytes = legacyBytes.get(command.assetId);
@@ -129,6 +131,37 @@ async function fixture(t) {
     setCatalogCourse: value => { visibleCourse = value; },
   };
 }
+
+test('publication preflight checks the exact component at the destination school', async t => {
+  const { workspace, state } = await fixture(t);
+  const execute = command => workspace().execute(identity, courseId, command);
+  const bytes = Buffer.from('<!doctype html><main>课堂活动</main>');
+  const manifest = { formatVersion: 4, preparationProtocolVersion: 2, hostApiVersion: 1,
+    componentId: randomUUID(), version: 1, title: '证据归类', requiredCapabilities: [],
+    entry: { resourceId: randomUUID(), mediaType: 'text/html', byteLength: bytes.length, sha256: sha(bytes) },
+    stateVersion: 1, initialState: {}, stateShape: { type: 'object', properties: {} } };
+  const bundle = { requestId: randomUUID(), manifest, contentBase64: bytes.toString('base64') };
+  await execute({ action: 'storeActivityComponent', bundle });
+  const tool = { key: 'evidence', title: manifest.title, placement: 'step', componentId: manifest.componentId,
+    version: 1, sha256: manifest.entry.sha256, sourceKind: 'library', formatVersion: 4 };
+  const draft = await execute({ action: 'create', requestId: randomUUID(), fields: { title: '课堂调查',
+    summary: '归类证据', requirements: '说明理由', checklist: [], objectives: [], publicMaterials: [],
+    assessment: '', helpPolicy: { version: 1, questions: 'allowed', scope: 'course' }, activityTools: [tool] } });
+  const preview = () => execute({ action: 'preview', draftId: draft.draftId, revision: draft.revision, requestId: randomUUID() });
+  state.storeComponent = () => { throw new StorageError('invalid'); };
+  const rejected = await preview();
+  assert.match(rejected.blocking[0], /学校接收.*证据归类.*invalid/);
+  await assert.rejects(execute({ action: 'confirm', requestId: rejected.requestId, previewId: rejected.previewId }), { code: 'conflict' });
+  state.storeComponent = imported => assert.deepEqual(imported.manifest, manifest);
+  state.readComponent = () => ({ ...bundle, manifest: { ...manifest, version: 2 } });
+  assert.match((await preview()).blocking[0], /学校回读.*conflict/);
+  state.readComponent = binding => {
+    assert.equal(binding.sourceKind, undefined);
+    assert.equal(binding.sha256, manifest.entry.sha256);
+    return bundle;
+  };
+  assert.deepEqual((await preview()).blocking, []);
+});
 
 test('teacher workspace preserves a save made while publication waits for the school', async t => {
   const { workspace, state } = await fixture(t);

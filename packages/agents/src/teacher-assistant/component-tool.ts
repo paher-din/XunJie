@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { AgentTool } from '@xunjie/agent-runtime';
-import { acceptsState, componentImportSchema, validateStateShape, type ComponentAgentInterface, type ComponentSemanticReference } from '@xunjie/contracts/components';
+import { stateMismatch, componentImportSchema, validateStateShape, type ComponentAgentInterface, type ComponentSemanticReference } from '@xunjie/contracts/components';
 import { calculateFormula as calculate, courseComponentDesignSchema, type CourseBrowserReview, type courseComponentReviewSchema } from '@xunjie/contracts/course-component-design';
 import { connectionDesignSchema, reviewConnectionDesign } from '@xunjie/contracts/course-connections';
 import { renderAuthoredComponent, renderConnectionComponent, renderCourseComponent } from '@xunjie/ui/course-component';
@@ -216,9 +216,17 @@ function buildResult(callId: string, title: string, document: string, checksPass
 async function finishAuthored(callId: string, design: AuthoredDesign, context: Parameters<AgentTool['execute']>[1],
   options: { requireDragEvidence: boolean; revisedFrom?: string; presentation?: ComponentPresentation | undefined;
     returnPaths?: ComponentReturnPath[] | undefined; contracts?: ComponentBuildContracts | undefined }) {
-  const document = renderAuthoredComponent(design);
+  if (design.work) {
+    try {
+      const shape = validateStateShape(design.work.shape, 0, 'work.shape');
+      const issue = stateMismatch(shape, design.work.initial, 'work.initial');
+      if (issue) return errored('作品契约校验失败：' + issue);
+    } catch (error) {
+      return errored('作品契约校验失败：' + (error instanceof Error ? error.message : '请核对 work.shape'));
+    }
+  }
   try {
-    if (design.work && !acceptsState(validateStateShape(design.work.shape), design.work.initial)) return errored('作品初值不符合声明的状态结构。');
+    const document = renderAuthoredComponent(design);
     const receipt = await verifyAuthoredComponent(document, design, context.signal, options.requireDragEvidence, options.presentation,options.returnPaths);
     await context.assertActive();
     const result = buildResult(callId, design.title, document, receipt.cases.length, undefined, receipt, options.revisedFrom, design.work, options.contracts);

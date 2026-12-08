@@ -26,7 +26,7 @@ export const authoredComponentSchema = z.strictObject({
   css: z.string().max(40000).describe('沿用底座正文、标题和表单。button 默认主按钮，class="outline" 为次按钮。CSS 用于响应式布局和学科图形，保留控件原有的字体、边框、间距与配色。'),
   script: z.string().trim().min(1).max(80000).describe('独立浏览器 JS，绑定学生动作、更新状态、反馈与修订。'),
   work: z.strictObject({ shape: z.record(z.string(), z.unknown()), initial: z.unknown() }).optional().describe(
-    '学生作品需要重新打开时恢复，就声明有界的状态结构及初值。脚本用 window.courseWork.onRestore(value => ...) 恢复，操作后用 window.courseWork.save(value) 保存完整语义状态。'),
+    '可恢复作品的 shape 每层都要写 type。object 用 properties，array 用 maxItems 和 items，string 用 maxLength。例：{"shape":{"type":"object","properties":{"note":{"type":"string","maxLength":500}}},"initial":{"note":""}}。用 window.courseWork.onRestore 和 window.courseWork.save 恢复、保存。'),
   requiredActions: z.array(operation).min(1).max(4).optional().describe('从教师需求提取的操作方式。每种都要实际执行；要求拖放时包含 drag。'),
   checks: z.array(z.strictObject({ name: z.string().trim().min(1).max(100),
     steps: z.array(step).min(1).max(48) })).min(1).max(6).describe('每个情景从新页面开始。可单列初始状态；整组必须验证学生实际操作引起的可见变化。'),
