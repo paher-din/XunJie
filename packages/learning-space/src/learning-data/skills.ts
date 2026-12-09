@@ -5,7 +5,7 @@ import { spaceIdentitySchema, type SpaceIdentity } from '@xunjie/contracts/space
 import type { LearningActivity } from '@xunjie/contracts/learning-data';
 import { teachingSkillImportSchema, teachingSkillSelectSchema, teachingSkillDisableSchema, teachingSkillReferencesSchema,
   teachingSkillReferenceSchema, teachingSkillRemoveSchema, type TeachingSkillDocument,
-  teachingSkillPathSchema, teachingSkillLoadSchema, teachingSkillLoadedSchema, courseSkillPackagesSchema, teachingSkillLimits,
+  teachingSkillPathSchema, teachingSkillLoadSchema, teachingSkillLoadedSchema, courseSkillPackagesSchema,
   type TeachingSkillImport, type TeachingSkillReference, type TeachingSkillVersion, type TeachingSkillCatalogEntry,
   type TeachingSkillState, type TeachingSkillLoaded, type TeachingSkillLoad, type CourseSkillPackage,
   type TeachingSkillUnavailable, type TeachingSkillRange } from '@xunjie/contracts/agent-skills';
@@ -311,9 +311,6 @@ export function createSkills(storage: OwnedStorage, options: {
       const primary = (await owners(identity))[0]!;
       await write(identity, input.requestId, { operation: 'adopt-library', input }, async tx => {
         const people = await subjects(identity);
-        const { rows: retained } = await tx.query(`SELECT skill_id FROM teaching_skills WHERE ${personalOwnerFilter} AND NOT removed`, [people]);
-        const active = new Set([...retained.map(row => String(row.skill_id)), ...input.library.packages.filter(item => !item.removed).map(item => item.skillId)]);
-        if (active.size > teachingSkillLimits.skills) throw new StorageError('invalid');
         for (const item of input.library.packages) {
           const versions = item.versions.map(validateTeachingSkillVersion);
           if (versions.length !== item.version || versions.some((version, index) => version.skillId !== item.skillId || version.version !== index + 1))
@@ -450,12 +447,7 @@ export function createSkills(storage: OwnedStorage, options: {
             // version so future updates stay monotonic and fixed references survive.
           }
         }
-        if (!prior) {
-          const { rows } = await tx.query(`SELECT skill_id FROM teaching_skills WHERE ${personalOwnerFilter} AND NOT removed`, [people]);
-          if (rows.length >= teachingSkillLimits.skills) throw new TeachingSkillImportError('skill-limit');
-        }
         const version = prior ? Number(prior.version) + 1 : 1;
-        if (version > teachingSkillLimits.versions) throw new StorageError('invalid');
         const fixed = { ...parsed, skillId, version };
         await tx.query(`INSERT INTO teaching_skills(owner_key,skill_id,version) VALUES($1,$2,$3)
           ON CONFLICT(owner_key,skill_id) DO UPDATE SET version=EXCLUDED.version`, [ownerKey, skillId, version]);

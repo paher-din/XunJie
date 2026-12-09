@@ -449,7 +449,7 @@ export const SESSION_FAILURE_FAMILIES: readonly SessionFailureFamily[] = [
   { label: '材料超出上下文', codes: ['context-capacity-exceeded', 'context-capacity-preflight'],
     title: '材料太多，模型装不下', desc: '这次引用的内容超出了上下文长度。少选几个文件，或只引用需要的段落。' },
   { label: '权限或课程策略', codes: ['authorization-expired', 'membership_revoked', 'recovery-key-required', 'blocked',
-    'course-policy', 'skill-required', 'skill-limit', 'required_capability_unavailable'],
+    'course-policy', 'skill-required', 'required_capability_unavailable'],
     title: '当前没有执行这次操作的权利', desc: '课程或账号权限发生了变化。刷新页面再试；仍然不行就联系任课老师。' },
   { label: '提问已结束', codes: ['question-closed', 'replaced_by_new_question'],
     title: '这个问题已经结束', desc: '原来的提问被关闭或替换了。直接在输入框提新的问题。' },

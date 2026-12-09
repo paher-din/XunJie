@@ -245,7 +245,7 @@ test('concurrent duplicate imports across associated owners publish one skill an
   await validateSkills(f.storage);
 });
 
-test('skill capacity reports an actionable failure and still permits existing files and a fresh retry', { timeout: 60000 }, async t => {
+test('skill imports beyond the former capacity remain available and can still update', { timeout: 60000 }, async t => {
   const f = await storageFixture(t), owner = identity();
   const api = await settingsServer(t, createSkills(f.storage, { authorize: async () => {}, assertWritable() {},
     activity: async () => { throw new StorageError('missing'); } }), owner);
@@ -254,17 +254,12 @@ test('skill capacity reports an actionable failure and still permits existing fi
     input.files[0].content = input.files[0].content.replace('settings-guidance', `capacity-${index}`);
     return input;
   };
-  const inputs = Array.from({ length: 32 }, (_, index) => inputFor(index));
-  const imported = [];
+  const inputs = Array.from({ length: 33 }, (_, index) => inputFor(index));
   for (const input of inputs) {
     const result = await api.raw('skills/import', input);
-    assert.equal(result.status, 200); imported.push(result.body);
+    assert.equal(result.status, 200);
   }
-  const pending = inputFor(32);
-  assert.deepEqual(await api.raw('skills/import', pending), { status: 400, body: { error: 'invalid-skill', reason: 'skill-limit' } });
-  assert.deepEqual(await api.raw('skills/import', { ...inputs[0], requestId: randomUUID(), packageVersion: 'existing' }),
-    { status: 200, body: imported[0] });
-  assert.equal((await api.raw('skills/remove', { requestId: randomUUID(), skillId: imported[0].skillId })).status, 200);
-  assert.equal((await api.raw('skills/import', { ...pending, requestId: randomUUID() })).status, 200);
-  assert.equal((await api.raw('skills')).body.skills.length, 32);
+  assert.equal((await api.raw('skills')).body.skills.length, 33);
+  assert.equal((await api.raw('skills/import', { ...inputs[0], requestId: randomUUID(), packageVersion: 'existing' })).status, 200);
+  assert.equal((await api.raw('skills')).body.skills.length, 33);
 });
