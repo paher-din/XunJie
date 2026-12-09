@@ -10,6 +10,20 @@ const suggestion = (before: TeacherDraftFields, fields: TeacherDraftFields): Tea
 const item = (id: string, text: string) => ({ itemId: id, text })
 
 describe('逐处审阅', () => {
+  it('重套未保存编辑时保留课堂活动，并识别对活动位置的并发修改', () => {
+    const activity = { key: 'alu', title: '进位实验', placement: 'step' as const,
+      componentId: '00000000-0000-4000-8000-000000000003', version: 1, sha256: 'a'.repeat(64) }
+    const before = { ...emptyDraftFields(), activityTools: [activity] }
+    const manual = suggestion(before, { ...before, activityTools: [{ ...activity, title: '观察进位实验' }] })
+    const latest = { ...before, summary: 'Agent 更新的任务内容' }
+    const review = buildDesignReview(manual, latest)
+    expect(review.activityTools.changes[0]?.conflict).toBe(false)
+    const merged = applyDesignReview(latest, review, new Set(review.activityTools.changes.map(change => change.id))).fields
+    expect(merged).toMatchObject({ summary: latest.summary, activityTools: manual.fields.activityTools })
+    const overlap = buildDesignReview(manual, { ...latest, activityTools: [{ ...activity, title: '另一端的实验名称' }] })
+    expect(overlap.activityTools.changes[0]?.conflict).toBe(true)
+  })
+
   it('保留一段并保存后，其他段仍在新基准上可独立处理', () => {
     const before = { ...emptyDraftFields(), summary: '旧开头\n共同内容\n旧结尾' }
     const proposal = suggestion(before, { ...before, summary: '新开头\n共同内容\n新结尾' })

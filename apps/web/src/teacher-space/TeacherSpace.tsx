@@ -27,8 +27,8 @@ import { SettingsFailureBoundary } from '../product/SettingsFailureBoundary'
 import type { TeacherAgentSeed, TeacherDesignLink, TeacherReviewJump, TeacherReviewOrigin, TeacherReviewSender } from '../product/ProductAgent'
 import type { TeacherDraftTarget } from '../product/session-drafts'
 import type { ConversationScrollPosition } from '../product/conversation-scroll'
-import { AgentSessionRequestError, AgentSessionsClient, type SessionSubject } from '../product/agent-sessions'
-import { writeTeacherCourseSession } from './teacher-course-session'
+import { AgentSessionRequestError, type SessionSubject } from '../product/agent-sessions'
+import type { AgentSession } from '@xunjie/contracts/agent-sessions'
 import { TeacherCourseAgent } from './TeacherCourseAgent'
 import { TaskDesignPane } from './TaskDesignPane'
 import { incorporateDesignPrefill, type ReviewState } from './design-review'
@@ -911,6 +911,7 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
     const target = restoredReview?.result.target
     return key ? { key, target: target && { ...target, title: restoredReview?.result.fields.title ?? '未命名任务' } } : undefined
   })
+  const [historySession, setHistorySession] = useState<AgentSession | null>()
   const [historyFilter, setHistoryFilter] = useState<'all' | 'task'>('all')
   const focusExpandedAgent = useRef(false)
   const activeAgentSlot = tab === 'agent' ? wideAgentSlot : tab === 'design' ? sideAgentSlot : null
@@ -1125,13 +1126,11 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
     </div>}
     {agentSubject && (tab === 'agent' || visitedTabs.has('agent') || activeAgentSlot || agentTask) && createPortal(
       <TeacherCourseAgent key={agentTask?.key ?? 'course'} subject={agentSubject} courseId={course.courseId} selection={selection}
-        taskKey={agentTask?.key} target={agentTask?.target} tasks={taskReferences} viewActive={!!activeAgentSlot}
+        taskKey={agentTask?.key} target={agentTask?.target} initialSession={historySession} tasks={taskReferences} viewActive={!!activeAgentSlot}
         wide={tab === 'agent'} compactHistoryHost={compactHistoryHost} historyFilter={historyFilter} onHistoryFilterChange={setHistoryFilter} onOpenHistoryTask={(target, session) => {
-          if (target) setAgentTask({ key: target.kind === 'draft' ? target.draftId : target.taskId, target })
-          else {
-            if (session) writeTeacherCourseSession(new AgentSessionsClient({ ...agentSubject, teacherCourseId: course.courseId }).scope, session)
-            setAgentTask(undefined)
-          }
+          const key = target ? target.kind === 'draft' ? target.draftId : target.taskId : session?.teacherTaskId
+          setHistorySession(session ?? null)
+          setAgentTask(key ? { key, target } : undefined)
         }}
         readOnly={!!readOnly} onSettings={onOpenModelSettings} seed={agentSeed}
         onOpenTask={target => {
@@ -1214,6 +1213,7 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
             ? { ...current, target: { kind: 'draft', draftId: draft.draftId, revision: draft.revision, title: draft.fields.title } } : current)
         }} onPublished={onPublished} onDiscuss={seed => {
           if (!designOpenId) return
+          if (agentTask?.key !== designOpenId) setHistorySession(undefined)
           setAgentTask({ key: designOpenId, target: seed.target })
           setAgentSeed(seed.text || seed.fields?.length ? seed : null)
         }} onOpenComponentLibrary={onOpenComponentLibrary} />

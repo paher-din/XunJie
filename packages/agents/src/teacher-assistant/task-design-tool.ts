@@ -80,8 +80,8 @@ export function createTaskDesignSaveTool(design: TeacherDesignPort, library?: Te
         await context.assertActive();
         const prefill = requested.mode === 'apply_prefill' ? await readPrefill?.(requested.prefillId) : undefined;
         if (requested.mode === 'apply_prefill' && !prefill) throw new StorageError('missing');
-        if (prefill) requestId = !prefill.target && !prefill.attachments?.length ? prefill.prefillId
-          : operationId('agent-task-apply-prefill:' + prefill.prefillId);
+        if (prefill) requestId = prefill.target
+          ? operationId('agent-task-apply-prefill:' + prefill.prefillId) : prefill.prefillId;
         const receipt = prefillCourseId ? null : await readReceipt();
         if (receipt) return recover(receipt);
         const fixed = prefill?.target;

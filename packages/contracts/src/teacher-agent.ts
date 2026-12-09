@@ -80,7 +80,7 @@ export const teacherReviewFeedbackHeader = 'x-xj-teacher-review-feedback';
 
 export const teacherReviewFeedbackSchema = z.strictObject({
   prefillId: z.uuid(), changeId: z.string().min(1).max(160),
-  field: z.enum(['title', 'summary', 'requirements', 'checklist', 'publicMaterials', 'componentSource', 'assessment', 'helpPolicy']),
+  field: z.enum(['title', 'summary', 'requirements', 'checklist', 'publicMaterials', 'activityTools', 'componentSource', 'assessment', 'helpPolicy']),
   label: z.string().min(1).max(120), before: z.string().max(4000), after: z.string().max(4000),
 });
 export type TeacherReviewFeedback = z.infer<typeof teacherReviewFeedbackSchema>;
@@ -88,6 +88,7 @@ export type TeacherReviewFeedback = z.infer<typeof teacherReviewFeedbackSchema>;
 const teacherWorkingFieldsSchema = z.array(z.strictObject({
   field: z.enum(['title', 'summary', 'requirements', 'checklist']),
   text: z.string().max(17000),
+  excerpt: z.literal(true).optional(),
 })).max(4);
 
 export const teacherComponentWorkspaceSchema = z.discriminatedUnion('mode', [
@@ -256,7 +257,8 @@ export function mergeTaskDesign(before: TeacherDraftFields, latest: TeacherDraft
 export function compareTeacherDraftSave(before: TeacherDraftFields, latest: TeacherDraftFields, proposed: TeacherDraftFields,
   workingFields: z.infer<typeof teacherWorkingFieldsSchema> = []) {
   const result = mergeTaskDesign(before, latest, proposed);
-  for (const { field, text } of workingFields) {
+  for (const { field, text, excerpt } of workingFields) {
+    if (excerpt) continue;
     const value = (fields: TeacherDraftFields) => field === 'checklist'
       ? (fields.checklist?.map(item => item.text) ?? fields.objectives).join('\n') : fields[field];
     if (value(before) !== value(proposed) && text !== value(before) && text !== value(proposed) && !result.conflicts.includes(field))

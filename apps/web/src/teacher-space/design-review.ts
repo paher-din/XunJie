@@ -3,7 +3,7 @@ import type { TeacherReviewSend } from '../product/ProductAgent'
 import type { TeacherDraftFields } from './task-design-types'
 
 export const reviewFieldOrder = ['title', 'summary', 'requirements', 'checklist', 'publicMaterials',
-  'componentSource', 'assessment', 'helpPolicy'] as const
+  'activityTools', 'componentSource', 'assessment', 'helpPolicy'] as const
 export type ReviewField = typeof reviewFieldOrder[number]
 export type ReviewDecision = { decision?: 'accept' | 'reject' | 'saved'; comment?: string; delivery?: { command: TeacherReviewSend; sent?: boolean } }
 export type ReviewState = Record<string, ReviewDecision>
@@ -154,6 +154,7 @@ export function buildDesignReview(prefill: TeacherDesignPrefill, current: Teache
     requirements: sequenceReview('requirements', lines(before.requirements), lines(after.requirements), lines(current.requirements)),
     checklist: checklistReview(checklist, checklistOf(after, checklist, prefill.prefillId, 64), current.checklist),
     publicMaterials: sequenceReview('publicMaterials', before.publicMaterials, after.publicMaterials, current.publicMaterials),
+    activityTools: sequenceReview('activityTools', before.activityTools ?? [], after.activityTools ?? [], current.activityTools ?? []),
     componentSource: sequenceReview('componentSource', [before.componentSource], [after.componentSource], [current.componentSource]),
     assessment: sequenceReview('assessment', lines(before.assessment), lines(after.assessment), lines(current.assessment)),
     helpPolicy: sequenceReview('helpPolicy', policy(before), policy(after), policy(current)),
@@ -187,6 +188,7 @@ export function applyDesignReview(current: TeacherDraftFields, review: Record<Re
     }
     if (field === 'checklist') next.checklist = result.flat() as ChecklistItem[]
     else if (field === 'publicMaterials') next.publicMaterials = result as typeof next.publicMaterials
+    else if (field === 'activityTools') next.activityTools = result as typeof next.activityTools
     else if (field === 'helpPolicy') next.helpPolicy = Object.fromEntries(result as [string, unknown][]) as typeof next.helpPolicy
     else if (field === 'componentSource') next.componentSource = result[0] as typeof next.componentSource
     else next[field] = result.join('')

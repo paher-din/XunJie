@@ -830,13 +830,12 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
       trackSave(null)
       return
     }
-    if (!agentPrefill) { await save(); return }
     const current = draftRef.current
     if (current) {
       const latest = normalizeDraft(await client.request<TaskDraft>({ action: 'read', draftId: current.draftId }))
       if (latest.revision !== current.revision) {
-        const manual = buildDesignReview({ ...agentPrefill, before: savedFieldsRef.current,
-          fields: fieldsRef.current, attachments: undefined }, latest.fields)
+        const manual = buildDesignReview({ status: 'prefilled', prefillId: current.draftId, courseId: course.courseId,
+          before: savedFieldsRef.current, fields: fieldsRef.current }, latest.fields)
         const edits = reviewFieldOrder.flatMap(field => manual[field].changes)
         if (edits.some(item => item.conflict)) throw Object.assign(new Error('教师的编辑与最新草稿重叠'), { code: 'conflict' })
         const merged = applyDesignReview(latest.fields, manual, new Set(edits.map(item => item.id))).fields
@@ -847,6 +846,7 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
         setFields(merged)
       }
     }
+    if (!agentPrefill) { await save(); return }
     const next = applyDesignReview(fieldsRef.current, buildDesignReview(agentPrefill, fieldsRef.current), accepted)
     await save(next.fields, next.attachments, next.applied)
     markReviewSaved(next.applied)
@@ -910,7 +910,7 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
   }
   const labels: Partial<Record<keyof TeacherDraftFields, string>> = {
     title: '任务标题', summary: '任务内容', requirements: '任务要求', checklist: '学习清单',
-    publicMaterials: '学习材料', helpPolicy: 'Agent 辅导规则', assessment: '评价说明', componentSource: '实验组件',
+    publicMaterials: '学习材料', activityTools: '课堂活动', helpPolicy: 'Agent 辅导规则', assessment: '评价说明', componentSource: '实验组件',
   }
   const describe = (value: TeacherDraftFields[keyof TeacherDraftFields]) =>
     Array.isArray(value) ? value.map(item => typeof item === 'string' ? item : 'text' in item && 'itemId' in item
@@ -921,10 +921,11 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
       const active = document.activeElement
       const editor = field === 'checklist' && form?.contains(active)
         ? active : document.getElementById(`t-draft-${field}-${designKey}`)
-      const text = (editor instanceof HTMLInputElement || editor instanceof HTMLTextAreaElement)
+      const excerpt = (editor instanceof HTMLInputElement || editor instanceof HTMLTextAreaElement)
         && editor.selectionStart !== null && editor.selectionEnd !== null && editor.selectionEnd > editor.selectionStart
-        ? editor.value.slice(editor.selectionStart, editor.selectionEnd) : describe(displayed[field])
-      openAssistant('', { field, text: text.slice(0, 17000) })
+        ? editor.value.slice(editor.selectionStart, editor.selectionEnd) : undefined
+      const text = excerpt ?? describe(displayed[field])
+      openAssistant('', { field, text: text.slice(0, 17000), ...(excerpt !== undefined ? { excerpt: true } : {}) })
     }} aria-label={`添加到对话 · ${labels[field]}`}><Icon name="chat-round-dots" size={15} /></button>
   const jumpReview = (id: string) => {
     setReviewFocus(id)
@@ -1321,13 +1322,14 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
               <Icon name="workbench" size={16} />
             </button>}
           </div>} />}
-        {rail === 'assistant' && <div className="t-design-assistant" role="tabpanel"
-          id={`t-rail-assistant-panel-${designKey}`} aria-labelledby={`t-rail-assistant-${designKey}`}>
-          <div ref={assistantSlot} className="t-design-assistant-chat" />
-        </div>}
-        {rail === 'publish' && <>
+        <div className="t-design-assistant" role={!readOnly && assistantSlot ? 'tabpanel' : undefined}
+          id={`t-rail-assistant-panel-${designKey}`} aria-labelledby={`t-rail-assistant-${designKey}`}
+          hidden={rail !== 'assistant'}>
+          <div ref={rail === 'assistant' ? assistantSlot : undefined} className="t-design-assistant-chat" />
+        </div>
         <section className={`t-readiness${ready ? ' is-ready' : ''}`} id={`t-rail-publish-panel-${designKey}`}
           role={!readOnly && assistantSlot ? 'tabpanel' : undefined}
+          hidden={rail !== 'publish'}
           aria-labelledby={`t-${!readOnly && assistantSlot ? 'rail-publish' : 'readiness-title'}-${designKey}`}>
           <header>
             <div className="t-readiness-heading">
@@ -1353,7 +1355,7 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
             : <p className="t-readiness-hint"><Icon name="publish-gate" size={13} />{readOnly ? '内容尚未完整' : completedCount === 0
               ? '完成后即可发布' : `还差${checks.filter(check => !check.done).map(check => `「${check.short}」`).join('')}`}</p>}
         </section>
-        <section className={`t-release-record${release ? ' is-published' : ''}`} aria-labelledby={`t-record-title-${designKey}`}>
+        <section className={`t-release-record${release ? ' is-published' : ''}`} aria-labelledby={`t-record-title-${designKey}`} hidden={rail !== 'publish'}>
           <h4 className="t-record-kicker" id={`t-record-title-${designKey}`}><Icon name="release-record" size={12} />发布记录</h4>
           <div className="t-record-body">
             <div className="t-record-date">
@@ -1378,7 +1380,6 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
           </div>
           <p className="t-record-course"><span className="t-record-course-label"><Icon name="release-course" size={12} />课程</span><span className="t-record-course-name">{course.name}</span></p>
         </section>
-        </>}
       </aside>
     </div>
     <Dialog.Root open={publishOpen} onOpenChange={open => { if (!busy) setPublishOpen(open) }}>

@@ -17,10 +17,11 @@ type Directory = { client: AgentSessionsClient; session?: AgentSession; pending:
 const ready = (item: AgentSession) => item.state === 'ready' && !item.deleted && !item.archived
 const newest = (items: AgentSession[]) => items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.sessionId.localeCompare(a.sessionId))[0]
 
-export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, viewActive, wide, compactHistoryHost, historyFilter, onHistoryFilterChange, onOpenHistoryTask, selection, readOnly, onSettings, seed, onSeedApplied, scrollMemory, onOpenDesign, onOpenTask, onOpenPrefill, onLivePrefill, annotationSender, visibleReviewIds, onUndoDesign, onDesignSaved, onOpenComponentDesigner, componentDesign }: {
+export function TeacherCourseAgent({ subject, courseId, taskKey, target, initialSession, tasks, viewActive, wide, compactHistoryHost, historyFilter, onHistoryFilterChange, onOpenHistoryTask, selection, readOnly, onSettings, seed, onSeedApplied, scrollMemory, onOpenDesign, onOpenTask, onOpenPrefill, onLivePrefill, annotationSender, visibleReviewIds, onUndoDesign, onDesignSaved, onOpenComponentDesigner, componentDesign }: {
   subject: SessionSubject; courseId: string; selection: ModelSelectionController; readOnly: boolean
   componentDesign?: ComponentDesignContext
   taskKey?: string; target?: TeacherDraftTarget; viewActive?: boolean
+  initialSession?: AgentSession | null
   tasks?: TeacherDraftTarget[]
   compactHistoryHost?: HTMLElement | null
   wide?: boolean; onOpenHistoryTask?(task?: TeacherDraftTarget, session?: AgentSession): void
@@ -44,18 +45,28 @@ export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, 
   const client = useMemo(() => new AgentSessionsClient({ ...subject, teacherCourseId: courseId, teacherTaskKey: taskKey, componentSessionKey: componentDesign?.sessionKey }), [scope])
   // 有未完成的首问时必须走新会话恢复，不能先把旧会话挂上来。
   const pendingStart = useMemo(() => new SessionOutbox(client).start(), [client])
-  const cached = useMemo(() => pendingStart ? undefined : readTeacherCourseSession(client.scope, !!taskKey), [client, pendingStart, taskKey])
-  const [directory, setDirectory] = useState<Directory>({ client, session: cached, pending: !cached })
+  const [directory, setDirectory] = useState<Directory>(() => {
+    const session = initialSession === undefined
+      ? pendingStart ? undefined : readTeacherCourseSession(client.scope, !!taskKey) : initialSession ?? undefined
+    return { client, session, pending: initialSession === undefined && !session }
+  })
   const [history, setHistory] = useState<AgentSession[]>([])
-  const selected = useRef<'cache' | 'user'>('cache')
+  const selected = useRef<'cache' | 'user'>(initialSession === undefined ? 'cache' : 'user')
   const [attempt, setAttempt] = useState(0)
   // subject 在页面初次装配后可能换成最终身份；client 变了就按新课程重读指针，不能沿用旧 client 的 pending。
   useEffect(() => {
+    if (initialSession !== undefined) {
+      selected.current = 'user'
+      if (initialSession) writeTeacherCourseSession(client.scope, initialSession, !!taskKey)
+      else clearTeacherCourseSession(client.scope, !!taskKey)
+      setDirectory({ client, session: initialSession ?? undefined, pending: false })
+      return
+    }
     const pending = new SessionOutbox(client).start()
     const session = pending ? undefined : readTeacherCourseSession(client.scope, !!taskKey)
     selected.current = 'cache'
     setDirectory({ client, session, pending: !session })
-  }, [client, taskKey])
+  }, [client, taskKey, initialSession])
   const retry = useCallback(() => {
     setDirectory(current => current.client === client ? { ...current, pending: !current.session, error: '' } : current)
     setAttempt(value => value + 1)
@@ -93,8 +104,8 @@ export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, 
         const previous = current.session
         const keep = previous && available.find(item => item.sessionId === previous.sessionId &&
           (item.teacherTaskId === taskKey || taskKey && !item.teacherTaskId))
-        const next = pending ? undefined : selected.current === 'user' ? previous : keep ?? (componentDesign ? undefined : newest(taskKey
-          ? available.filter(item => item.teacherTaskId === taskKey) : available))
+        const next = selected.current === 'user' ? previous : pending ? undefined
+          : keep ?? (componentDesign ? undefined : newest(available.filter(item => item.teacherTaskId === taskKey)))
         if (next) writeTeacherCourseSession(client.scope, next, !!taskKey)
         else if (!pending) clearTeacherCourseSession(client.scope, !!taskKey)
         return { client, session: next, pending: false }
@@ -114,15 +125,16 @@ export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, 
       ...(session ? [[session.sessionId, item] as const] : [])]
   }))
   const currentId = directory.session?.sessionId
-  const currentTitle = (currentId ? scopedHistory.get(currentId)?.title : undefined) ?? target?.title
-    ?? directory.session?.title ?? '未命名会话'
+  const currentTitle = directory.session?.title ?? (currentId ? scopedHistory.get(currentId)?.title : undefined)
+    ?? target?.title ?? '未命名会话'
   const taskOnly = historyFilter === 'task'
   const visibleHistory = taskOnly ? history.filter(item => scopedHistory.has(item.sessionId)) : history
   const openHistory = (item: AgentSession) => {
     if (item.sessionId === currentId) return
     const task = scopedHistory.get(item.sessionId)
-    if (task || taskKey) onOpenHistoryTask?.(task, item)
-    else onSession(item)
+    const key = task ? task.kind === 'draft' ? task.draftId : task.taskId : item.teacherTaskId
+    if (key === taskKey) onSession(item)
+    else onOpenHistoryTask?.(task, item)
   }
   return <>
     {wide && <div className="t-agent-course-history">
@@ -137,8 +149,9 @@ export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, 
         <div className="t-agent-history-list" role="group" aria-label="会话列表">
           {visibleHistory.map(item => {
             const task = scopedHistory.get(item.sessionId)
-            const title = task?.title ?? item.title ?? '未命名会话'
-            return <button key={item.sessionId} type="button" className="t-agent-history-row" title={title}
+            const title = item.title ?? task?.title ?? '未命名会话'
+            const label = task && task.title !== title ? `${title} · ${task.title}` : title
+            return <button key={item.sessionId} type="button" className="t-agent-history-row" title={label} aria-label={label}
               aria-current={item.sessionId === currentId ? 'true' : undefined} onClick={() => openHistory(item)}>
               <span>{title}</span>{task && <small>任务</small>}
               {item.sessionId === currentId && <Icon name="check-circle" size={14} />}

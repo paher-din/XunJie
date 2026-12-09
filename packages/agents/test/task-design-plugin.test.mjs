@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { StorageError } from '@xunjie/storage';
 import { createTaskDesignSaveTool } from '../dist/teacher-assistant/task-design-tool.js';
-import { mergeTaskDesign } from '@xunjie/contracts/teacher-agent';
+import { compareTeacherDraftSave, mergeTaskDesign } from '@xunjie/contracts/teacher-agent';
 import { createTeacherCourseTools } from '../dist/teacher-assistant/course-tools.js';
 import { teacherRequestsDraftSave } from '../dist/teacher-assistant/index.js';
 import { createDocumentTools } from '../dist/capabilities/documents/index.js';
@@ -38,6 +38,8 @@ test('task prefilling only reads the selected revision and does not save', async
   assert.equal(teacherRequestsDraftSave('等我确认后，保存草稿。'), false);
   assert.equal(teacherRequestsDraftSave('如果我点头，请保存草稿。'), false);
   assert.equal(teacherRequestsDraftSave('先修改任务，不保存草稿。'), false);
+  assert.equal(teacherRequestsDraftSave('保存草稿后会自动发布吗'), false);
+  assert.equal(teacherRequestsDraftSave('保存后会自动发布吗'), false);
   assert.equal(teacherRequestsDraftSave('请保存「进位实验」的任务设计'), true);
   assert.equal(teacherRequestsDraftSave('把它保存成草稿'), true);
   assert.equal(teacherRequestsDraftSave('更新任务并保存，然后预览'), true);
@@ -95,6 +97,29 @@ test('a saved prefill has a stable receipt and cannot overwrite a newer revision
   assert.equal(saved.fields.requirements, '先预测再验证');
   assert.equal((await save()).data.recovered, true);
   assert.equal(calls.filter(action => action === 'save').length, 1);
+});
+
+test('applying a new-task prefill with an attachment recovers the form save', async () => {
+  const prefillId = randomUUID(), sessionId = randomUUID(), digest = 'a'.repeat(64);
+  const prefill = { prefillId, before: base.fields, fields: base.fields,
+    attachments: [{ name: '实验要求.pdf', reference: { kind: 'pdf', scope: { kind: 'session', sessionId },
+      objectId: randomUUID(), requestId: randomUUID(), version: digest, sha256: digest } }] };
+  const tool = createTaskDesignSaveTool(async command => {
+    assert.deepEqual(command, { action: 'draftSaveResult', requestId: prefillId });
+    return base;
+  }, undefined, undefined, undefined, undefined, [], async () => prefill);
+  const result = await tool.execute({ toolCallId: randomUUID(), input: { mode: 'apply_prefill', prefillId } }, context);
+  assert.equal(result.data.recovered, true);
+  assert.equal(result.data.draftId, draftId);
+});
+
+test('an excerpt supplies context while a changed whole field still prevents an automatic save', () => {
+  const before = { ...base.fields, requirements: '提交预测并解释结果' };
+  const proposed = { ...before, requirements: '提交预测、证据和解释' };
+  const compare = workingFields => compareTeacherDraftSave(before, before, proposed, workingFields).conflicts;
+  assert.deepEqual(compare([{ field: 'requirements', text: '解释结果', excerpt: true }]), []);
+  assert.deepEqual(compare([{ field: 'requirements', text: '提交预测' }]), ['requirements']);
+  assert.deepEqual(compare([{ field: 'requirements', text: '' }]), ['requirements']);
 });
 
 test('task design applies only requested fields and saves with the expected revision', async () => {

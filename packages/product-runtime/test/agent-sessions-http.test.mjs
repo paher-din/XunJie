@@ -215,7 +215,7 @@ test('teacher continue restores the fixed draft, PDF reference and selected Skil
   const input = { sessionId, turnId, resumedInput: { inputId, context: { teacherTarget, materials: [pdf], teacherSkills: [skill] } } };
   const context = await scene.context(input);
   assert.deepEqual(context.facts.teacherTarget, teacherTarget);
-  assert.deepEqual(context.facts.teacherSkills.skills, [skill]);
+  assert.deepEqual(context.facts.teacherSkills.available, [{ ...skill, name: '项目式备课', description: '' }]);
   assert.ok(context.materials.some(item => item.inputId === inputId && item.source.objectId === pdf.objectId));
   const tools = (await scene.tools(input)).map(tool => tool.definition.name);
   assert.ok(tools.includes('read_pdf'));
