@@ -243,6 +243,26 @@ it('gives Agent and model panes a shape to hold while the account is still arriv
   expect(host.querySelector('.settings-skeleton--models')).not.toBeNull()
 })
 
+it('gives the IM channel bindings their own tab after Agent personalization', async () => {
+  await render({ channelsSettings: <div className="sample-channel-settings">通道绑定</div> })
+  const nav = host.querySelector('nav[aria-label="设置导航"]')!
+  expect([...nav.querySelectorAll('.st-nav-item')].map(item => item.textContent))
+    .toEqual(['账户', '学生画像', 'Agent 个性化', 'IM 通道', '模型', '关于'])
+  const tab = [...nav.querySelectorAll<HTMLButtonElement>('.st-nav-item')].find(item => item.textContent === 'IM 通道')!
+  const pane = host.querySelector<HTMLElement>('#' + tab.getAttribute('aria-controls'))!
+  expect(pane.hidden).toBe(true)
+  expect(host.querySelector<HTMLElement>('[aria-labelledby$="-account-nav"]')?.textContent).not.toContain('通道绑定')
+
+  await click('IM 通道')
+  expect(host.querySelector('.product-settings-heading h1')?.textContent).toBe('IM 通道')
+  expect(pane.hidden).toBe(false)
+  expect(pane.textContent).toContain('通道绑定')
+
+  await render({})
+  expect(host.querySelector('nav[aria-label="设置导航"]')?.textContent).not.toContain('IM 通道')
+  expect(host.querySelector('.product-settings-heading h1')?.textContent).toBe('账户')
+})
+
 it('keeps category headings concise and gives the portrait an empty state', async () => {
   await render()
   for (const label of ['账户', '学生画像', 'Agent 个性化', '模型', '关于']) {

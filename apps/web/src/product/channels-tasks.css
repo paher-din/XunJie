@@ -12,23 +12,6 @@
   margin-top: -2px;
   padding-top: 4px;
 }
-.agent-channel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 2px 10px 6px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--muted);
-}
-.agent-channel-desc {
-  margin: 0 0 12px;
-  max-width: 62ch;
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--muted);
-  text-wrap: pretty;
-}
 .channel-rail-list,
 .channel-settings-list {
   display: flex;
@@ -309,9 +292,6 @@
   border: 0;
   background: transparent;
 }
-.is-settings .agent-channel-desc {
-  margin-bottom: 12px;
-}
 .is-settings .channel-settings-list {
   overflow: hidden;
   border: 1px solid var(--line);
@@ -393,6 +373,17 @@
 }
 .is-settings .agent-channel-row.is-empty .agent-channel-icon {
   background: var(--sunken);
+  color: var(--faint);
+}
+/* 占位与最终两行同心同高：先落名称，账号位置写「正在读取」，读到的内容原地替换。 */
+.is-settings .channel-settings-list.is-loading .agent-channel-row:hover {
+  background: transparent;
+}
+.is-settings .channel-settings-list.is-loading .agent-channel-row .agent-channel-icon {
+  background: var(--sunken);
+  color: var(--faint);
+}
+.is-settings .channel-settings-list.is-loading .agent-channel-account {
   color: var(--faint);
 }
 

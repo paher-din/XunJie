@@ -4,7 +4,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import QRCode from 'qrcode'
 import { Icon } from '@xunjie/ui/icons'
 import { toast } from '@xunjie/ui/feedback'
-import { assistantChannelKindLabels, type AssistantChannelBinding, type AssistantChannelHome,
+import { assistantChannelKindLabels, assistantChannelHomeSchema, type AssistantChannelBinding, type AssistantChannelHome,
   type AssistantChannelKind, type AssistantChannelLogin } from '@xunjie/contracts/assistant-channels'
 import { chinaTimeString } from '@xunjie/contracts/scheduled-tasks'
 import type { ChannelsTasksClient } from './channels-tasks'
@@ -12,6 +12,20 @@ import './channels-tasks.css'
 
 const KINDS: readonly AssistantChannelKind[] = ['wechat', 'feishu']
 const ICONS: Record<AssistantChannelKind, 'chat-round-dots' | 'send'> = { wechat: 'chat-round-dots', feishu: 'send' }
+
+/** 最近一次通道状态：重新挂载先按它画出来，再静默核对。刷新失败只影响下一次核对，不打回骨架。 */
+const HOME_CACHE = 'xj.assistant-channels.v1'
+function readChannelHome(key: string): AssistantChannelHome | null {
+  try {
+    const raw = sessionStorage.getItem(`${HOME_CACHE}.${key}`)
+    if (!raw) return null
+    const parsed = assistantChannelHomeSchema.safeParse(JSON.parse(raw))
+    return parsed.success ? parsed.data : null
+  } catch { return null }
+}
+function cacheChannelHome(key: string, home: AssistantChannelHome) {
+  try { sessionStorage.setItem(`${HOME_CACHE}.${key}`, JSON.stringify(home)) } catch { /* 缓存只服务首帧 */ }
+}
 type Rebind = 'continue' | 'archive' | 'delete'
 type DialogState =
   | { step: 'choose' }
@@ -47,10 +61,12 @@ export function ProductChannelRail({ client, scopeKey, enabled, readOnly, onOpen
   enabled: boolean
   readOnly: boolean
   onOpenSession: (sessionId: string) => void
-  /** 侧栏是紧凑行；设置页同一套绑定操作放进「微信与飞书」分区。 */
+  /** 侧栏是紧凑行；设置页同一套绑定操作放进「IM 通道」页签。 */
   variant?: 'rail' | 'settings'
 }) {
-  const [home, setHome] = useState<AssistantChannelHome | null>(null)
+  /** 同一台电脑上的设置页与侧栏共用一份通道状态；缓存键带命名空间，换环境不会串号。 */
+  const cacheKey = `${client.subject.namespace}:${scopeKey}`
+  const [home, setHome] = useState<AssistantChannelHome | null>(() => readChannelHome(cacheKey))
   const [error, setError] = useState('')
   const [dialog, setDialog] = useState<DialogState | null>(null)
   const [login, setLogin] = useState<AssistantChannelLogin | null>(null)
@@ -67,10 +83,23 @@ export function ProductChannelRail({ client, scopeKey, enabled, readOnly, onOpen
 
   const load = useCallback(async () => {
     if (!enabled) return
-    try { setHome(await client.channels()); setError('') }
-    catch (cause) { setError(cause instanceof Error ? cause.message : '通道状态暂时无法读取。') }
-  }, [client, enabled])
-  useEffect(() => { setHome(null); setError(''); void load() }, [scopeKey, load])
+    try {
+      const next = await client.channels()
+      cacheChannelHome(cacheKey, next)
+      setHome(next); setError('')
+    } catch (cause) {
+      // 旧数据仍在时保留列表：核对失败不该把已画出来的绑定打回骨架。
+      setError(cause instanceof Error ? cause.message : '通道状态暂时无法读取。')
+    }
+  }, [client, enabled, cacheKey])
+  /** 换空间才换数据；重新核对（同一空间、新的客户端对象）不再清空已画出的绑定。 */
+  const scope = useRef(cacheKey)
+  useEffect(() => {
+    if (scope.current === cacheKey) return
+    scope.current = cacheKey
+    setHome(readChannelHome(cacheKey)); setError('')
+  }, [cacheKey])
+  useEffect(() => { void load() }, [load])
   useEffect(() => () => {
     window.clearInterval(poll.current)
     window.clearTimeout(successTimer.current)
@@ -240,9 +269,7 @@ export function ProductChannelRail({ client, scopeKey, enabled, readOnly, onOpen
               : ['等待扫码', `打开${dialog?.step === 'qr' ? assistantChannelKindLabels[dialog.kind] : '手机'}扫一扫，对准二维码。`]
 
   return <div className={'agent-channel-rail' + (variant === 'settings' ? ' is-settings' : '') + (bindings.length ? ' has-bindings' : '')}
-    aria-label={variant === 'settings' ? '微信与飞书绑定' : '手机通道'}>
-    {variant === 'rail' && <div className="agent-channel-head"><span>手机通道</span></div>}
-    {variant === 'settings' && <p className="agent-channel-desc">绑定后，手机上的私聊会成为一条主页对话。助手只回复你本人，解绑不影响原来的对话。</p>}
+    aria-label={variant === 'settings' ? 'IM 通道绑定' : '手机通道'}>
     {home ? <>
       {unavailable && <p className="agent-channel-notice" role="status">
         <Icon name="danger-triangle" size={14} />{home.status.reason ?? '这台电脑暂时不能连接手机通道。'}</p>}
@@ -259,9 +286,20 @@ export function ProductChannelRail({ client, scopeKey, enabled, readOnly, onOpen
     </> : error ? <p className="agent-channel-error" role="alert">
       <Icon name="danger-triangle" size={14} /><span>{error}</span>
       <button type="button" className="agent-side-clear" onClick={() => void load()}>重试</button>
-    </p> : <div className="agent-channel-loading" role="status" aria-label="正在读取通道">
-      <span /><span />
-    </div>}
+    </p> : variant === 'settings'
+      // 设置页的占位就是最终卡片的两行：名称先落位，读到的账号替换「正在读取」，面板高度不跳。
+      ? <div className="channel-settings-list is-loading" role="status" aria-busy="true" aria-label="正在读取通道">
+        {KINDS.map(kind => <div className="agent-channel-row is-loading" key={kind}>
+          <span className="agent-channel-icon" data-kind={kind}><Icon name={ICONS[kind]} size={16} /></span>
+          <span className="agent-channel-text">
+            <span className="agent-channel-title"><span className="agent-channel-name">{assistantChannelKindLabels[kind]}</span></span>
+            <span className="agent-channel-account">正在读取绑定…</span>
+          </span>
+        </div>)}
+      </div>
+      : <div className="agent-channel-loading" role="status" aria-label="正在读取通道">
+        <span /><span />
+      </div>}
 
     <Dialog.Root open={dialog !== null} onOpenChange={open => { if (!open) close() }}>
       <Dialog.Portal>
