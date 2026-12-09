@@ -30,7 +30,7 @@
 | 学生独立对话 | `student-assistant`。可选用适用插件，未显式选用时进入自动发现路径。 | 显式选用。 |
 | 学生任务工作区 | `workspace-assistant`。可在工作区选用适用插件，未显式选用时进入自动发现路径。 | 显式选用。 |
 | 教师课程对话与同页备课助手 | `teacher-assistant`。两处共享任务会话规则，支持手动引用及按需发现。 | 可显式选用。未停用的个人 Skill 可以进入候选，Agent 通过 `select_teacher_skill` 选用后再读。 |
-| 教师主页的跨课程助手 | 共用产品宿主，但当前清单枚举和对话选择器尚未开放 `teacher-home-assistant`。方案列入四场景验收，完整用法待接入后核实。 | 当前未接入独立 Skill 自动选用。 |
+| 教师主页的跨课程助手 | 清单场景为 `teacher-home-assistant`。已启用且匹配该场景的本地插件可自动发现，也可从对话输入区显式选用。 | 当前未接入独立 Skill 自动选用。 |
 
 **识别旧界面。** 已提交的 `6743e411` 仍使用独立的「允许 Agent 自动使用」设置。关闭项目式备课 Skill 自动使用后，旧版会出现「仅本次使用／总是允许自动使用／取消」。新版用启用状态判断候选资格。 [插件设置](../../../apps/web/src/product/PersonalPluginSettings.tsx) · [独立 Skill 设置](../../../apps/web/src/product/PersonalSkillsSettings.tsx) · [自动装配](../../../packages/product-runtime/src/automatic-plugins.ts)
 

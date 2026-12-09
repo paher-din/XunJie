@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type RefObject } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Icon, type IconName } from '../icons'
 
 export interface PromptContextItem {
@@ -16,6 +16,12 @@ export interface PromptContextItem {
   caret?: 'token' | 'preserve' | 'none'
   caretAt?: number
   remove?: () => void
+  /** Keep a separately selected reference when the text selection is replaced. */
+  preserveOnTextEdit?: boolean
+  /** 悬停详情弹层的可访问标签；存在 preview 时启用标签上的详情弹层。 */
+  popoverLabel?: string
+  /** 悬停详情弹层内容；缺省时标签维持原样，不包裹弹层。 */
+  preview?: ReactNode
 }
 
 export interface PromptAdditionsProps {
@@ -42,15 +48,16 @@ type PanelView = Exclude<PromptAdditionsProps['view'], null>
 const FILE_ITEM = '__files'
 
 /** 输入框左下角的加号：只负责开合，面板本身在输入框顶部展开。 */
-export function PromptAddTrigger({ view, allowFiles = true, disabled, listId, onClick, triggerRef }: {
+export function PromptAddTrigger({ view, allowFiles = true, hasPlugins = false, disabled, listId, onClick, triggerRef }: {
   view: PromptAdditionsProps['view']
   allowFiles?: boolean
+  hasPlugins?: boolean
   disabled?: boolean
   listId?: string
   onClick: () => void
   triggerRef: RefObject<HTMLButtonElement | null>
 }) {
-  return <button ref={triggerRef} type="button" className="prompt-attach" aria-label={view ? '关闭面板' : allowFiles ? '添加' : '选择技能'}
+  return <button ref={triggerRef} type="button" className="prompt-attach" aria-label={view ? '关闭面板' : allowFiles ? '添加' : hasPlugins ? '选择技能或插件' : '选择技能'}
     aria-haspopup={!allowFiles || view === 'skills' ? 'listbox' : 'menu'}
     aria-expanded={!!view} aria-controls={view ? listId : undefined} disabled={disabled}
     data-open={view === 'add'} data-view={view ?? undefined} onClick={onClick}><Icon name="add" size={18} /></button>

@@ -1,8 +1,7 @@
 import { useEffect, useId, useRef, useState, type InputHTMLAttributes } from 'react'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
-import { teachingSkillDisableSchema, teachingSkillCatalogEntrySchema, teachingSkillDocumentSchema, teachingSkillRemoveSchema, teachingSkillImportSchema, teachingSkillLimits,
-  builtinTaskDesignSkill, skillAutoUseCatalogSchema, skillAutoUseSchema } from '@xunjie/contracts/agent-skills'
-import { Row, Section, SettingsActionMenu, SettingsStatus, SkillListItem, SkillDocumentDialog, SkillImportFeedback, Toggle } from '@xunjie/ui/settings'
+import { teachingSkillDisableSchema, teachingSkillCatalogEntrySchema, teachingSkillDocumentSchema, teachingSkillRemoveSchema, teachingSkillImportSchema, teachingSkillLimits } from '@xunjie/contracts/agent-skills'
+import { Section, SettingsActionMenu, SettingsStatus, SkillListItem, SkillDocumentDialog, SkillImportFeedback } from '@xunjie/ui/settings'
 import { EmptyState, FailureArt } from '@xunjie/ui/empty'
 import { ConfirmationDialog } from '@xunjie/ui/foundation'
 import { Icon } from '@xunjie/ui/icons'
@@ -35,26 +34,6 @@ export function PersonalSkillsSettings(props: Props) {
 function SkillsSettingsBody({ identity, spaceKey, namespace, readOnly = false, active = true, cache, teacher = false }: Props) {
   const catalog = useSkillCatalog(identity, spaceKey, namespace, undefined, active, cache, teacher ? null : undefined)
   const [search, setSearch] = useState('')
-  const [skillAutomation, setSkillAutomation] = useState<Record<string, boolean> | null>(null)
-  const [automationBusy, setAutomationBusy] = useState(false)
-  const [automationError, setAutomationError] = useState('')
-  useEffect(() => {
-    if (!teacher || !active) return
-    let current = true
-    void learningSubjectRequest(identity, spaceKey, namespace, 'skills/auto-use', undefined, 30000, undefined, true).then(value => {
-      if (current) { setSkillAutomation(skillAutoUseCatalogSchema.parse(value)); setAutomationError('') }
-    }).catch(() => { if (current) setAutomationError('暂时无法读取 Skill 自动使用设置。') })
-    return () => { current = false }
-  }, [teacher, active, identity, spaceKey, namespace])
-  const changeAutomation = async (skillId: string, autoUse: boolean) => {
-    setAutomationBusy(true); setAutomationError('')
-    try {
-      const saved = skillAutoUseSchema.parse(await learningSubjectRequest(identity, spaceKey, namespace,
-        'skills/auto-use', { skillId, autoUse }, 30000, undefined, true))
-      setSkillAutomation(current => ({ ...current, [saved.skillId]: saved.autoUse }))
-    } catch { setAutomationError('Skill 自动使用设置未保存，请重试。') }
-    finally { setAutomationBusy(false) }
-  }
   const [githubOpen, setGithubOpen] = useState(false), [githubUrl, setGithubUrl] = useState('')
   const [githubReading, setGithubReading] = useState(false)
   const [importMenuOpen, setImportMenuOpen] = useState(false)
@@ -382,12 +361,6 @@ function SkillsSettingsBody({ identity, spaceKey, namespace, readOnly = false, a
         title={search.trim() ? `没有匹配「${search.trim()}」的技能` : '没有匹配的技能'}
         description="搜索匹配名称、简介和来源；清空搜索能看到全部技能。"
         actions={<button type="button" className="outline" onClick={() => { setSearch(''); searchInput.current?.focus() }}>清除搜索</button>} />}
-      {teacher && <Row label="任务设计 Skill" hint="课程备课时按需使用项目式备课 Skill">
-        <Toggle label="允许 Agent 自动使用任务设计 Skill" checked={skillAutomation?.[builtinTaskDesignSkill] ?? true}
-          disabled={readOnly || automationBusy || !skillAutomation}
-          onChange={value => void changeAutomation(builtinTaskDesignSkill, value)} />
-      </Row>}
-      {automationError && <p role="alert">{automationError}</p>}
       {visibleSkills.length > 0 && <div className="skill-list">{visibleSkills.map(skill => <SkillListItem key={`${skill.origin}:${skill.skillId}`}
         name={skill.name} description={skill.description} source={skillSourceLabel(skill)} sourceIcon={skillSourceIcon(skill)} checked={skill.origin === 'course' ? skill.selected : choices[skill.skillId] ?? !skill.disabled}
         disabled={disabled} readOnly={readOnly || skill.origin === 'course'}
@@ -395,11 +368,6 @@ function SkillsSettingsBody({ identity, spaceKey, namespace, readOnly = false, a
         onCheckedChange={checked => choose(skill, checked)}
         onOpen={trigger => { returnFocus.current = trigger; setDocumentRead({ content: null, loading: true, error: '' }); setOpened(skill) }}
         onRemove={skill.origin === 'personal' ? trigger => { returnFocus.current = trigger; setRemoving(skill) } : undefined}
-        extraSettings={teacher && skill.origin === 'personal' ? <Row label="允许 Agent 自动使用">
-          <Toggle label={`允许 Agent 自动使用 ${skill.name}`} checked={!!skillAutomation?.[skill.skillId]}
-            disabled={readOnly || disabled || automationBusy || !skillAutomation || skill.disabled}
-            onChange={value => void changeAutomation(skill.skillId, value)} />
-        </Row> : undefined}
       />)}</div>}
       <SkillDocumentDialog open={!!opened} name={opened?.name ?? ''} {...documentRead}
         onClose={() => setOpened(null)} onRetry={() => setDocumentAttempt(value => value + 1)} onReturnFocus={restoreFocus}

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Row, Section, SettingsActionMenu, SettingsStatus, SkillDocumentDialog, SkillListItem, Toggle } from '@xunjie/ui/settings'
+import { Section, SettingsActionMenu, SettingsStatus, SkillDocumentDialog, SkillListItem } from '@xunjie/ui/settings'
 import { EmptyState } from '@xunjie/ui/empty'
 import { Icon } from '@xunjie/ui/icons'
 import type { PluginCatalogEntry, PluginPackage } from '@xunjie/contracts/agent-plugins'
@@ -7,7 +7,7 @@ import { pluginPreview, pluginRequest, readPluginDirectory, usePluginCatalog, ty
 import { SettingsSkeleton } from '../components/settings/SettingsSkeleton'
 import { DelayedSkeleton } from '../components/SkeletonGate'
 
-const scenarioNames = { 'student-assistant': '学生助手', 'workspace-assistant': '工作区助手', 'teacher-assistant': '教师助手' }
+const scenarioNames = { 'student-assistant': '学生助手', 'workspace-assistant': '工作区助手', 'teacher-assistant': '教师助手', 'teacher-home-assistant': '教师主页助手' }
 
 function pluginDetails({ manifest }: PluginCatalogEntry) {
   return [
@@ -91,12 +91,7 @@ export function PersonalPluginSettings({ active, readOnly, ...scope }: PluginSco
             setOpened({ key: catalog.key, entry })
           }} onCheckedChange={next => void run(manifest.id, async () => {
             await pluginRequest(scope, 'plugins/enable', { pluginId: manifest.id, version: manifest.version, enabled: next })
-          })} extraSettings={<Row label="允许 Agent 自动使用">
-            <Toggle label={`允许 Agent 自动使用 ${manifest.name}`} checked={!!entry.autoUse}
-              disabled={disabled || !enabled} onChange={autoUse => void run(manifest.id, async () => {
-                await pluginRequest(scope, 'plugins/auto-use', { pluginId: manifest.id, version: manifest.version, autoUse })
-              })} />
-          </Row>} />
+          })} />
       })}</div>}
       <SkillDocumentDialog itemLabel="插件" open={!!detail} name={detail?.manifest.name ?? ''}
         content={detail ? pluginDetails(detail) : null} loading={false}

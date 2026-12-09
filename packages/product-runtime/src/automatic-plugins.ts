@@ -2,7 +2,6 @@ import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { StorageError } from '@xunjie/storage';
 import { pluginIdSchema, pluginVersionSchema, type PluginReference } from '@xunjie/contracts/agent-plugins';
-import { builtinTaskDesignSkill } from '@xunjie/contracts/agent-skills';
 import type { AgentTool, ScenarioInput } from '@xunjie/agent-runtime';
 import { assemblePluginTools, validatePluginPackage, type AgentPluginStore, type InstalledPlugin, type TurnPlugins } from './agent-plugins.js';
 
@@ -12,7 +11,7 @@ const readOnlyTools = new Set(['read_course_task', 'read_design_material', 'read
   'list_materials', 'read_personal_material', 'read_pdf_text', 'read_plugin_info']);
 const activationArgs = z.strictObject({ pluginId: pluginIdSchema });
 const activationSchema = z.strictObject({ inputId: z.uuid(), pluginId: pluginIdSchema, version: pluginVersionSchema,
-  digest: z.string().regex(/^[a-f0-9]{64}$/), source: z.enum(['builtin', 'local']), once: z.literal(true).optional() });
+  digest: z.string().regex(/^[a-f0-9]{64}$/), source: z.enum(['builtin', 'local']) });
 type Activation = z.infer<typeof activationSchema>;
 type Candidate = Omit<Activation, 'inputId'> & { name: string; description: string };
 
@@ -67,7 +66,6 @@ export async function prepareAutomaticPlugins(tools: readonly AgentTool[], input
   if (!inputId) return assembleManual(tools);
   const plugin = scenario === 'teacher-assistant' && input.identity.kind === 'school' && !manualIds.has(builtInId)
     ? await loadBuiltin() : undefined;
-  const builtinAllowed = async () => (await store.skillAutomation(input.identity))[builtinTaskDesignSkill];
 
   async function resolve(ref: PluginReference & Pick<Activation, 'source' | 'digest'>, allowPinned: boolean) {
     if (ref.source === 'local') return store.automatic(input.identity, ref, scenario, ref.digest, allowPinned);
@@ -79,8 +77,7 @@ export async function prepareAutomaticPlugins(tools: readonly AgentTool[], input
   if (activation) {
     const { pluginId, version } = activation;
     const ref = { pluginId, version };
-    const installed = activation.source === 'builtin' && !activation.once && !await builtinAllowed()
-      ? undefined : await resolve(activation, true);
+    const installed = await resolve(activation, true);
     const granted = new Set(tools.map(tool => tool.definition.name));
     const keys = [...(installed?.manifest.tools.filter(key => readOnlyTools.has(key) && (granted.has(key) || key === 'read_plugin_info')) ?? []),
       ...(activation.source === 'builtin' ? taskDesign?.keys ?? [] : [])];
@@ -91,13 +88,12 @@ export async function prepareAutomaticPlugins(tools: readonly AgentTool[], input
       { async canRead(identity, candidate) {
         if (candidate !== item) return store.canRead(identity, candidate);
         await authorize?.();
-        if (activation.source === 'builtin' && !activation.once && !await builtinAllowed()) return false;
         return !!await resolve(activation, true);
       } }, taskDesign?.provide);
     return { ...assembly, automatic: true };
   }
 
-  const installed = (await store.list(input.identity)).filter(item => item.enabled && item.autoUse &&
+  const installed = (await store.list(input.identity)).filter(item => item.enabled &&
     item.manifest.scenarios.some(value => value === scenario) && item.manifest.id !== plugin?.manifest.id &&
     !manualIds.has(item.manifest.id) &&
     (item.manifest.skills.length || item.manifest.tools.some(key => readOnlyTools.has(key) &&
@@ -124,26 +120,7 @@ export async function prepareAutomaticPlugins(tools: readonly AgentTool[], input
       if (activated) return { kind: 'completed', outcome: 'error', summary: '本条消息已启用一个插件。' };
       activated = true;
       const { pluginId, version, digest, source } = selected;
-      let once = false;
-      if (source === 'builtin' && !await builtinAllowed()) {
-        const reply = await context.ask({ presentation: {
-          question: '要为本条请求使用「项目式备课」Skill 吗？允许自动使用后，可在 Agent 个性化中关闭。', source: '任务设计插件',
-          options: [{ id: 'allow', label: '仅本次使用' },
-            { id: 'always', label: '总是允许自动使用' },
-            { id: 'decline', label: '取消' }],
-          allowText: false, skippable: false, sourceInputId: inputId,
-        }, deadline: context.deadline ?? null });
-        if (reply.kind !== 'answered' || reply.answer.kind !== 'choice' ||
-          (reply.answer.optionId !== 'allow' && reply.answer.optionId !== 'always'))
-          return { kind: 'completed', outcome: 'error', summary: reply.kind === 'expired'
-            ? '授权请求已过期。可继续原请求并重新选择。' : '教师这次未授权使用项目式备课 Skill。' };
-        await context.assertActive();
-        await authorize?.();
-        if (reply.answer.optionId === 'always') {
-          await store.setSkillAutomation(input.identity, { skillId: builtinTaskDesignSkill, autoUse: true });
-        } else once = true;
-      }
-      const receipt = { inputId, pluginId, version, digest, source, ...(once ? { once: true } : {}) };
+      const receipt = { inputId, pluginId, version, digest, source };
       return { kind: 'completed', outcome: 'success', summary: JSON.stringify(receipt), data: {
         pluginId, version, resultWithheld: true,
         source: { kind: 'plugin-activation', inputId, pluginId, version },

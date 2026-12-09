@@ -27,7 +27,7 @@ import { useSessionAttachments } from './useSessionAttachments'
 import { clearStoredComposerDraft, migrateComposerDraft, teacherTargetKey, useSessionDraft, type SessionDraftValue, type TeacherDraftTarget } from './session-drafts'
 import { IMAGE_MODEL_HINT, loadAgentImagePreview } from '../reliable-workspace/agent-images'
 import { ProductPromptInput, ProductComposerDock } from './ProductPromptInput'
-import { TeacherPromptReferences } from './TeacherPromptReferences'
+import { teacherPromptReferenceItems } from './TeacherPromptReferences'
 import { usePluginCatalog, type DraftPlugins } from './plugins'
 import { CourseComponentResult, CourseComponentStage } from './CourseComponentResult'
 import { supportsComponentContracts, supportsCourseComponentPlanning, supportsCourseComponentRevisions } from '@xunjie/contracts/course-component-design'
@@ -179,7 +179,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   /** 运行中发送方式与设置页同一个偏好：引导进当前轮，排队等本轮结束后再进下一轮。 */
   const interaction = useAgentInteraction(identity, spaceKey, namespace, writable, viewActive)
   const skills = useSessionDraftSkills(identity, spaceKey, namespace, sessionId, teacher?.courseId)
-  const pluginCatalog = usePluginCatalog({ identity, spaceKey, namespace, teacher: !!teacher }, viewActive)
+  const pluginCatalog = usePluginCatalog({ identity, spaceKey, namespace, teacher: !!teacher || homeScene }, viewActive)
   const selectSkills = useCallback(async (id: string, input: { requestId: string; context: Record<string, unknown> }) => {
     if (!Array.isArray(input.context.skills) || input.context.skills.length === 0) return
     sessionSkillStateSchema.parse(await client.request(id + '/skills/select', { requestId: input.requestId, skills: input.context.skills }))
@@ -193,7 +193,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const plugins: DraftPlugins = {
     catalog: pluginCatalog,
     options: pluginCatalog.entries.filter(({ enabled, manifest }) =>
-      enabled && manifest.scenarios.includes(teacher ? 'teacher-assistant' : 'student-assistant')),
+      enabled && manifest.scenarios.includes(homeScene ? 'teacher-home-assistant' : teacher ? 'teacher-assistant' : 'student-assistant')),
     selected: composer.value.pluginRefs ?? [],
     choose(refs) { void composer.change({ ...composer.latest(), pluginRefs: refs }).catch(() => {}) },
   }
@@ -545,7 +545,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       const materials = attachments.references
       const attachmentNames = attachments.attachmentNames.slice(0, 64)
       const display = attachmentNames.length ? { attachmentNames } : {}
-      const context = homeScene ? { ...(images.length ? { messageImages: images } : {}), ...display }
+      const context = homeScene ? { ...(pluginRefs.length ? { pluginRefs } : {}), ...(images.length ? { messageImages: images } : {}), ...display }
         : teacher ? teacherCourseChatInputContextSchema.parse({
         ...(target?.kind === 'component-stage' ? { componentStageId: target.toolCallId } : target?.kind === 'component'
           ? { componentRevisionId: target.toolCallId } : target
@@ -992,24 +992,25 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         busy={controls.active && !hasDraft && !sendInFlight} onStop={controls.stop}
         sendLabel={!controls.active ? undefined : interaction.mode === 'queue' ? '排队发送' : '补充当前任务'}
         onResume={controls.canResume && !hasDraft && canUseModel ? controls.resume : undefined} actionDisabled={controls.disabled} resumeLabel="继续生成"
-        files={files} pasteImages {...(homeScene ? { allowFiles: false } : { skills, plugins: composerPlugins, allowFiles: true })}
+        files={files} pasteImages plugins={composerPlugins} skills={homeScene ? undefined : skills} allowFiles={!homeScene}
         tasks={teacher?.tasks} compactToolbar={!!teacher}
         selectedTasks={teacher ? [...(selectedTeacherTarget ? [selectedTeacherTarget] : []), ...(composer.value.teacherTaskReferences ?? [])] : undefined}
-        referenceBar={teacher && !hideComposerDraft ? <TeacherPromptReferences
-          current={selectedTeacherTarget} bound={!!teacher.target}
-          references={composer.value.teacherTaskReferences} fields={composer.value.teacherFields}
-          disabled={busy || !writable} focusEditor={() => inputRef.current?.focus({ preventScroll: true })}
-          onOpenTask={teacher.onOpenTask}
-          onRemoveTask={target => {
+        teacherReferences={teacher && !hideComposerDraft ? teacherPromptReferenceItems({
+          current: selectedTeacherTarget, bound: !!teacher.target,
+          references: composer.value.teacherTaskReferences, fields: composer.value.teacherFields,
+          disabled: busy || sendInFlight || waitingForReceipt || !writable || !composer.ready,
+          focusEditor: () => inputRef.current?.focus({ preventScroll: true }),
+          onOpenTask: teacher.onOpenTask,
+          onRemoveTask: target => {
             const current = composer.latest()
             const teacherTarget = !teacher.target && sameTeacherTask(target, current.teacherTarget) ? undefined : current.teacherTarget
             void composer.change({ ...current, teacherTarget, teacherTaskReferences: current.teacherTaskReferences
               ?.filter(item => !sameTeacherTask(item, target)) }).catch(() => {})
-          }}
-          onRemoveField={field => {
+          },
+          onRemoveField: field => {
             const current = composer.latest()
             void composer.change({ ...current, teacherFields: current.teacherFields?.filter(item => item.field !== field) }).catch(() => {})
-          }} /> : undefined}
+          } }) : undefined}
         onTask={teacher ? (selected, text) => {
           const current = composer.latest()
           const target = teacher.target ?? current.teacherTarget

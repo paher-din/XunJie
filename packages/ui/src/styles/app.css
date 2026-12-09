@@ -3665,6 +3665,7 @@ body {
   pointer-events: none;
 }
 .prompt-inline-token[data-kind='skill'] { color: var(--accent-deep); background: var(--accent-soft); }
+.prompt-inline-token[data-kind='task'] { color: var(--accent-deep); background: var(--accent-soft); }
 .prompt-inline-token[data-kind='attachment'] {
   max-width: min(100%, 280px);
   color: var(--accent-deep);
@@ -3675,9 +3676,21 @@ body {
   from { opacity: 0; }
   to { opacity: 1; }
 }
-.prompt-inline-token [data-astryx-token] { min-width: 0; max-width: 100%; height: 24px; }
+.prompt-inline-token [data-astryx-token] { min-width: 0; max-width: 100%; height: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prompt-inline-token .astryx-badge { max-width: 100%; border-radius: var(--tag-radius); color: var(--accent-deep); background: var(--accent-soft); font: 500 13px/1.5 var(--font-sans); }
-.prompt-inline-token > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prompt-inline-token-trigger {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
 
 /* 量高镜像：绝对定位、零高、不可见，不参与页面布局，只读 scrollHeight。
    用它替代「把可见输入框压到 0」可以避免对话滚动区瞬时变高、scrollTop 被浏览器夹走。 */

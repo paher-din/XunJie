@@ -9,7 +9,7 @@ import type { TeacherDesignPrefill } from '@xunjie/contracts/teacher-agent'
 import { answerLevelChoices, answerLevelText, isAnswerLevel } from '../lib/answer-levels'
 import type { SessionSubject } from '../product/agent-sessions'
 import type { TeacherAgentSeed, TeacherDesignLink, TeacherReviewJump, TeacherReviewSend, TeacherReviewSender } from '../product/ProductAgent'
-import { Icon } from '@xunjie/ui/icons'
+import { Icon, IconText } from '@xunjie/ui/icons'
 import { EmptyState } from '@xunjie/ui/empty'
 import { latestReleaseOf, type TeacherCourse, type TeacherRelease, type TeacherTask } from './data'
 import { readSurface, runSurfaceMorph, type SurfaceHandoff } from './morph'
@@ -1045,9 +1045,10 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
                 <div className="t-objective-review-text">{difference}</div>
               </ChecklistRow> : difference}
               <div className="t-agent-review-actions">
-                <Button className="t-review-keep" variant="outline" disabled={item.conflict}
-                  onClick={() => resolveChange(item.id, field, 'accept')}>保留</Button>
-                <button className="t-review-secondary" type="button" onClick={() => resolveChange(item.id, field, 'reject')}>撤销</button>
+                <Button className="t-review-keep" variant="outline" disabled={item.conflict} title="保留" aria-label="保留"
+                  onClick={() => resolveChange(item.id, field, 'accept')}><Icon name="check-circle" size={15} /></Button>
+                <button className="t-review-secondary" type="button" title="撤销" aria-label="撤销"
+                  onClick={() => resolveChange(item.id, field, 'reject')}><Icon name="undo-left-round" size={15} /></button>
                 <details className="t-agent-inline-comment"><summary className="t-design-inline-icon" title="批注"
                   aria-label={state?.comment ? '编辑批注' : '批注'}><Icon name="chat-round-dots" size={15} /></summary>
                   <form className="t-review-comment-form" onSubmit={event => {
@@ -1155,21 +1156,21 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
             {pendingChanges.length > 0 && <div className="t-agent-review-navigation">
               <button type="button" className="t-design-inline-icon" aria-label="上一处改动" disabled={locked || !!pendingSave || pendingChanges.length === 1}
                 onClick={() => nextReview(-1)}><Icon name="alt-arrow-down" size={14} className="t-review-prev-icon" /></button>
-              <button type="button" className="t-review-position" aria-label={`${pendingChanges.length} 处待审阅，定位改动`}
+              <button type="button" className="t-review-position" title="定位改动" aria-label={`${pendingChanges.length} 处待审阅，定位改动`}
                 disabled={locked || !!pendingSave} onClick={() => jumpReview(pendingChanges[Math.max(0, reviewPosition)]!.id)}>
-                {Math.max(1, reviewPosition + 1)}/{pendingChanges.length}</button>
+                <Icon name="target" size={13} />{Math.max(1, reviewPosition + 1)}/{pendingChanges.length}</button>
               <button type="button" className="t-design-inline-icon" aria-label="下一处改动" disabled={locked || !!pendingSave}
                 onClick={() => nextReview(1)}><Icon name="alt-arrow-down" size={14} /></button>
             </div>}
             <WorkspacePopover label="审阅操作" accessibleLabel="审阅操作" triggerClassName="t-review-menu" align="end" closeOnAction
               triggerContent={<Icon name="menu-dots" size={15} />}>
-              {pendingChanges.length > 0 && <button type="button" className="ws-btn ghost" onClick={() => nextReview(1)}>定位待审阅改动</button>}
+              {pendingChanges.length > 0 && <button type="button" className="ws-btn ghost" onClick={() => nextReview(1)}><IconText name="target" size={14}>定位待审阅改动</IconText></button>}
               <button type="button" className="ws-btn ghost" disabled={locked || !!pendingSave || !pendingChanges.some(item => !item.conflict)}
                 onClick={() => changeReview({ ...review, ...Object.fromEntries(pendingChanges.filter(item => !item.conflict)
-                  .map(item => [item.id, { ...review[item.id], decision: 'accept' as const }])) })}>全部保留</button>
+                  .map(item => [item.id, { ...review[item.id], decision: 'accept' as const }])) })}><IconText name="checklist" size={14}>全部保留</IconText></button>
               <button type="button" className="ws-btn ghost" disabled={!reviewChanges.some(item => review[item.id]?.comment?.trim())}
                 onClick={() => openAssistant(`请根据我对备课建议 ${agentPrefill?.prefillId} 的批注给出新版建议。\n` + reviewChanges.flatMap(item =>
-                  hasUnsentComment(item.id) ? [`${labels[item.field]}（${item.after.map(reviewValueText).join(' ').slice(0, 100)}）：${review[item.id].comment}`] : []).join('\n'))}>汇总未发送批注</button>
+                  hasUnsentComment(item.id) ? [`${labels[item.field]}（${item.after.map(reviewValueText).join(' ').slice(0, 100)}）：${review[item.id].comment}`] : []).join('\n'))}><IconText name="chat-round-dots" size={14}>汇总未发送批注</IconText></button>
             </WorkspacePopover>
           </nav>}
         {!readOnly && <Button variant="outline" onClick={() => openAssistant()}><Icon name="chat-round-dots" size={15} />和 Agent 讨论</Button>}

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent as ReactChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type SyntheticEvent as ReactSyntheticEvent, type ComponentPropsWithoutRef, type RefObject } from 'react'
 import { ChatComposerTokenElement } from '@astryxdesign/core/Chat'
 import { Icon } from '../icons'
+import { WorkspacePopover } from '../workspace/WorkspacePopover'
 import { PromptModelPicker, type PromptModelOption } from './PromptModelPicker'
 export type { PromptModelOption } from './PromptModelPicker'
 import { AttachmentTile, type PromptAttachment, type TileRect } from './AttachmentTile'
 import { PromptAddPanel, PromptAddTrigger, type PromptAdditionsProps, type PromptContextItem } from './PromptAdditions'
+export type { PromptContextItem } from './PromptAdditions'
 import {
   buildPromptTokens, insertPromptToken, parsePromptTokens, plainCaretFromVisible,
   removePromptToken, resizePromptToken, visibleCaretFromPlain,
@@ -122,7 +124,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   const [scrollTop, setScrollTop] = useState(0)
   const [editorWidth, setEditorWidth] = useState(0)
   const [editorHeight, setEditorHeight] = useState(0)
-  const pendingCaret = useRef<{ serial?: number; at?: number; plainAt?: number } | null>(null)
+  const pendingCaret = useRef<{ serial?: number; at?: number; plainAt?: number; plainEnd?: number } | null>(null)
   const composing = useRef(false)
   const parsedText = useMemo(() => parsePromptTokens(text), [text])
   const tokens = parsedText.tokens
@@ -432,8 +434,9 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
       : pending.plainAt !== undefined ? visibleCaretFromPlain(textRef.current, pending.plainAt)
       : pending.at
     if (position === undefined) return
-    el.setSelectionRange(position, position)
-    onSelectionChange?.(plainCaretFromVisible(textRef.current, position), plainCaretFromVisible(textRef.current, position))
+    const end = pending.plainEnd === undefined ? position : visibleCaretFromPlain(textRef.current, pending.plainEnd)
+    el.setSelectionRange(position, end)
+    onSelectionChange?.(plainCaretFromVisible(textRef.current, position), plainCaretFromVisible(textRef.current, end))
   }, [text, onSelectionChange])
 
   // 标签实际宽度决定标记里放多少个不换行空格；量到宽度变化就原位替换标记，文字不会先跳一下。
@@ -541,24 +544,36 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   }
 
   const handleInput = (event: ReactChangeEvent<HTMLTextAreaElement>) => {
+    if (event.currentTarget.readOnly) return
     const next = event.currentTarget.value
     const parsed = parsePromptTokens(next)
     const previous = parsePromptTokens(textRef.current)
     const start = plainCaretFromVisible(next, event.currentTarget.selectionStart)
     const end = plainCaretFromVisible(next, event.currentTarget.selectionEnd)
-    textRef.current = next
-    setText(next)
-    onSelectionChange?.(start, end)
-    if (parsed.plain !== previous.plain) onChange(parsed.plain)
-    // 用户用选区或删除键整体删掉了标记：同步撤掉宿主里的技能。
+    const restored: { serial: number; n: number; offset: number }[] = []
+    const removed: (() => void)[] = []
     for (const token of previous.tokens) {
       if (parsed.tokens.some(item => item.serial === token.serial)) continue
       const entry = tokenStore.current.bySerial.get(token.serial)
       if (!entry) continue
+      const item = contextById.get(entry.id)
+      if (item?.preserveOnTextEdit) {
+        restored.push({ serial: token.serial, n: token.n, offset: item.offset ?? token.plainStart })
+        continue
+      }
       tokenStore.current.bySerial.delete(token.serial)
       tokenStore.current.serialById.delete(entry.id)
-      contextById.get(entry.id)?.remove?.()
+      if (item?.remove) removed.push(item.remove)
     }
+    const withReferences = restored.length ? buildPromptTokens(parsed.plain, [
+      ...parsed.tokens.map(token => ({ serial: token.serial, n: token.n, offset: token.plainStart })), ...restored,
+    ]) : next
+    if (restored.length) pendingCaret.current = { plainAt: start, plainEnd: end }
+    textRef.current = withReferences
+    setText(withReferences)
+    onSelectionChange?.(start, end)
+    if (parsed.plain !== previous.plain) onChange(parsed.plain)
+    for (const remove of removed) remove()
   }
 
   const handleSelect = (event: ReactSyntheticEvent<HTMLTextAreaElement>) => {
@@ -585,6 +600,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
     textareaProps?.onKeyDown?.(event)
     if (event.defaultPrevented) return
     const el = event.currentTarget
+    if (el.readOnly) return
     const parsed = parsePromptTokens(textRef.current)
     if (el.selectionStart === el.selectionEnd) {
       const caret = el.selectionStart
@@ -746,6 +762,10 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
         const item = entry ? contextById.get(entry.id) : undefined
         if (!item) return null
         const position = chipPositions[token.serial]
+        const element = item.kind === 'skill'
+          ? <ChatComposerTokenElement token={{ value: `/${item.label}`, label: item.label, variant: 'blue', icon: <Icon name="skill" size={13} /> }} />
+          : <ChatComposerTokenElement token={{ value: item.label, label: item.label, variant: 'blue',
+              icon: <Icon name={item.icon ?? 'paperclip'} size={13} /> }} />
         return <span
           key={`chip-${token.serial}`}
           ref={node => { if (node) chipRefs.current.set(token.serial, node); else chipRefs.current.delete(token.serial) }}
@@ -754,10 +774,12 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
           title={item.label}
           style={{ left: position?.left ?? 0, top: position?.top ?? 0, visibility: position?.visible ? 'visible' : 'hidden' }}
         >
-          {item.kind === 'skill'
-            ? <ChatComposerTokenElement token={{ value: `/${item.label}`, label: item.label, variant: 'blue', icon: <Icon name="skill" size={13} /> }} />
-            : <ChatComposerTokenElement token={{ value: item.label, label: item.label, variant: 'blue',
-                icon: <Icon name={item.icon ?? 'paperclip'} size={13} /> }} />}
+          {item.preview
+            ? <WorkspacePopover bare openOnHover closeOnAction label={item.popoverLabel ?? item.label} accessibleLabel={item.label}
+                triggerClassName="prompt-inline-token-trigger" triggerContent={element}>
+                {item.preview}
+              </WorkspacePopover>
+            : element}
         </span>
       })}
       <textarea
@@ -769,7 +791,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
       />
       </div>
       <div className="prompt-toolbar">
-        {additions ? <PromptAddTrigger view={additions.view} allowFiles={additions.allowFiles} disabled={additions.disabled}
+        {additions ? <PromptAddTrigger view={additions.view} allowFiles={additions.allowFiles} hasPlugins={!!additions.plugins} disabled={additions.disabled}
           listId={additions.listId} triggerRef={triggerRef}
           onClick={() => {
             const next = additions.view ? null : additions.allowFiles ? 'add' : 'skills'

@@ -29,24 +29,18 @@ export function ConversationUserMessage({ scope, imageReferences = [], imageLoad
     return { title: field?.label ?? (task ? label.replace(/ · (?:修订 \d+|发布版本)$/, '') : label),
       detail: field ? field.text : label, icon: task ? 'task-design' as const : 'student-quote' as const }
   })
-  const [first, ...rest] = refs
-  const preview = (item: (typeof refs)[number]) => <div className="teacher-prompt-reference-preview">
-    <strong>{item.title}</strong><pre>{item.detail || '空白'}</pre>
-  </div>
-  return <>{teacherReviewFeedback && <div className="teacher-prompt-references teacher-message-references">
-    <button type="button" className="teacher-reference-trigger" disabled={!locateFeedback}
+  const hasReferences = !!teacherReviewFeedback || !!pluginRefs?.length || !!refs.length
+  const references = hasReferences ? <span className="conversation-inline-references">
+    {teacherReviewFeedback && <button type="button" className="teacher-reference-trigger" disabled={!locateFeedback}
       onClick={() => locateFeedback?.(teacherReviewFeedback)}><Icon name="student-quote" size={14} />
-      <span>{teacherReviewFeedback.label}</span></button>
-  </div>}{!!pluginRefs?.length && <div className="conversation-plugin-references" aria-label="本条消息引用的插件">
-    {pluginRefs.map(ref => <span key={ref.pluginId}>{ref.pluginId} · {ref.version}</span>)}
-  </div>}{first && <div className="teacher-prompt-references teacher-message-references" role="group" aria-label="本条消息的任务和字段引用">
-    <WorkspacePopover label="消息引用详情" accessibleLabel={first.title} triggerClassName="teacher-reference-trigger"
-      triggerContent={<><Icon name={first.icon} size={14} /><span title={first.title}>{first.title}</span></>}>
-      {preview(first)}
-    </WorkspacePopover>
-    {!!rest.length && <WorkspacePopover label="消息的其他引用" accessibleLabel={`查看消息的其余 ${rest.length} 项引用`}
-      triggerClassName="teacher-reference-trigger teacher-prompt-more" triggerContent={<span>+{rest.length}</span>}>
-      {rest.map((item, index) => <div key={index} className="teacher-message-reference-entry">{preview(item)}</div>)}
-    </WorkspacePopover>}
-  </div>}<UserMessage {...message} images={images} unavailableImages={unavailableImages} /></>
+      <span>{teacherReviewFeedback.label}</span></button>}
+    {pluginRefs?.map(ref => <span key={ref.pluginId} className="teacher-reference-trigger">
+      <Icon name="emoji-puzzle-piece" size={14} /><span>{ref.pluginId} · {ref.version}</span></span>)}
+    {refs.map((item, index) => <WorkspacePopover key={`${item.icon}-${index}`} bare openOnHover label="消息引用详情"
+      accessibleLabel={item.title} triggerClassName="teacher-reference-trigger"
+      triggerContent={<><Icon name={item.icon} size={14} /><span title={item.title}>{item.title}</span></>}>
+      <div className="teacher-prompt-reference-preview"><strong>{item.title}</strong><pre>{item.detail || '空白'}</pre></div>
+    </WorkspacePopover>)}
+  </span> : undefined
+  return <UserMessage {...message} references={references} images={images} unavailableImages={unavailableImages} />
 }

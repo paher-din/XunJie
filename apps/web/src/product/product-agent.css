@@ -81,6 +81,32 @@
   font: inherit;
   white-space: pre-wrap;
 }
+.conversation-inline-references {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-right: 6px;
+  vertical-align: bottom;
+}
+.conversation-inline-references .teacher-reference-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  max-width: 100%;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 0;
+  background: var(--chip-active);
+  color: var(--accent-deep);
+  font-size: 12px;
+}
+.conversation-inline-references .teacher-reference-trigger > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conversation-inline-references .teacher-reference-trigger svg { flex: none; }
 .product-agent [data-compact-toolbar] .prompt-attachments-row { max-height: 160px; overflow-y: auto; padding-inline: 8px; }
 .product-agent .prompt-attachment-more {
   align-self: center;

@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { PromptInput } from '@xunjie/ui/chat'
 import { DraftReferencesProvider } from '../components/workspace/references/DraftReferences'
 import { WorkspaceReferenceComposer, type DraftSkillsController } from '../components/workspace/references/WorkspaceReferences'
 import { ReliableQuestionDraft } from '../reliable-workspace/draft'
@@ -25,6 +26,40 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => { root.unmount(); cleanup.splice(0).forEach(dispose => dispose()); await settle() })
   host.remove(); vi.useRealTimers(); vi.unstubAllGlobals()
+})
+
+it('preserves selected task references on text replacement and respects a read-only composer', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const remove = vi.fn()
+  const noop = () => {}
+  let value = '原正文'
+  const onChange = vi.fn((text: string) => { value = text; render(false) })
+  const render = (readOnly: boolean) => {
+    root.render(createElement(PromptInput, { value, onChange, onSend: noop, canSend: true, textareaProps: { readOnly },
+      attachments: [], onAddFiles: noop, onRemoveAttachment: noop, attachmentTitle: '添加附件',
+      model: { id: 'test', name: '测试模型', note: '', icon: 'skill' }, models: [], onModelChange: noop,
+      effort: '默认', efforts: [], onEffortChange: noop,
+      contextItems: [{ id: 'checklist', label: '学习清单', kind: 'task', offset: 0, caret: 'none', preserveOnTextEdit: true, remove }] }))
+  }
+  await act(async () => render(false))
+  const editor = host.querySelector('textarea')!
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+  await act(async () => {
+    setValue.call(editor, '新正文')
+    editor.setSelectionRange(3, 3)
+    editor.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('新正文')
+  expect(remove).not.toHaveBeenCalled()
+  expect(editor.value).not.toBe('新正文')
+  expect(editor.value.slice(editor.selectionStart)).toBe('')
+  await act(async () => render(true))
+  editor.setSelectionRange(editor.value.length - value.length, editor.value.length - value.length)
+  await act(async () => { editor.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Backspace' })) })
+  expect(remove).not.toHaveBeenCalled()
+  await act(async () => render(false))
+  await act(async () => { editor.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Backspace' })) })
+  expect(remove).toHaveBeenCalledTimes(1)
 })
 
 it('pins only the chosen version without treating global defaults or an empty pin list as disabled skills', async () => {

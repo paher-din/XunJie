@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ATTACHMENT_KIND_ICONS, ChatComposerDock, PromptInput, type PromptAttachment, type PromptAttachmentKind, type PromptInputProps, type PromptModelOption, type QueueNoticeProps } from '@xunjie/ui/chat'
+import { ATTACHMENT_KIND_ICONS, ChatComposerDock, PromptInput, type PromptAttachment, type PromptAttachmentKind, type PromptContextItem, type PromptInputProps, type PromptModelOption, type QueueNoticeProps } from '@xunjie/ui/chat'
 import { fileIconName, type IconName } from '@xunjie/ui/icons'
 import { ContextRing } from '@xunjie/ui/foundation'
 import { resolveModelProfile, type ModelReasoningEffort } from '@xunjie/contracts/model-connections'
@@ -115,7 +115,7 @@ const effortLabels = { auto: '默认', none: '关闭', enabled: '开启', minima
 import type { DraftPlugins } from './plugins'
 import { teacherTargetKey, type TeacherDraftTarget } from './session-drafts'
 
-export function ProductPromptInput({ selection, readOnly, onModelSettings, onModelSelected, applyingModel, modelLocked = false, contextUsage, files, skills, plugins, tasks, selectedTasks, onTask, allowFiles = true, ...input }:
+export function ProductPromptInput({ selection, readOnly, onModelSettings, onModelSelected, applyingModel, modelLocked = false, contextUsage, files, skills, plugins, tasks, selectedTasks, onTask, allowFiles = true, teacherReferences, ...input }:
   Pick<PromptInputProps, 'value' | 'onChange' | 'onSend' | 'canSend' | 'autoFocus' | 'submitting' | 'sending' | 'flight' | 'inputRef' | 'textareaProps' | 'sendLabel'
     | 'busy' | 'onStop' | 'onResume' | 'resumeLabel' | 'actionDisabled' | 'pasteImages' | 'referenceBar' | 'compactToolbar'> & {
   selection: ModelSelectionController; readOnly: boolean; onModelSettings?: () => void
@@ -124,6 +124,8 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
   modelLocked?: boolean
   files: PromptFiles; skills?: DraftSkillsController; plugins?: DraftPlugins; allowFiles?: boolean
   tasks?: TeacherDraftTarget[]; selectedTasks?: TeacherDraftTarget[]; onTask?(task: TeacherDraftTarget, text: string): void
+  /** 教师任务/字段引用：与正文一起以蓝色标签行内显示，带悬停详情弹层。 */
+  teacherReferences?: readonly PromptContextItem[]
 }) {
   const picker = useAgentModelPicker(selection)
   const [menu, setMenu] = useState<'add' | 'skills' | 'slash' | null>(null)
@@ -431,6 +433,8 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
         setFileChips(previous => previous.filter(item => item.id !== chip.id))
       },
     })),
+    // 教师任务/字段引用：没有正文锚点，统一贴在正文开头，与其它引用同套蓝色标签渲染。
+    ...(teacherReferences ?? []),
   ]
   const attachments: PromptAttachment[] = files.items.map(file => ({ id: file.id, name: file.name,
     size: file.size ?? 0, kind: file.attachmentKind ?? promptAttachmentKind(file.name), ...(file.src ? { src: file.src } : {}),
@@ -506,7 +510,7 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
     additions={{ allowFiles, view: disabled ? null : menu === 'slash' ? 'skills' : menu, disabled, skills: visibleSkills.map(option => ({ id: option.skillId,
       label: option.name, description: option.unavailable || option.description, selected: option.fixed || selectedSkills.some(item => item.skillId === option.skillId && item.version === option.version),
       disabled: !!(option.fixed || option.unavailable || disabled || skills?.loading || skills?.error) })),
-      plugins: (menu === 'slash' || menu === 'add') && plugins ? visiblePlugins.map(({ manifest }) => ({
+      plugins: plugins ? visiblePlugins.map(({ manifest }) => ({
         id: 'plugin-' + manifest.id, label: manifest.name, description: manifest.description,
         selected: plugins.selected.some(item => item.pluginId === manifest.id), disabled,
       })) : undefined,

@@ -1403,10 +1403,8 @@ export async function createProductLearningApplication(context: {
             } } : {}),
             ...(sessionSkills ? { skills: { owner: { ...data!.storage.owner, version: 1 },
               async automatic(identity) {
-                const preferences = await plugins.skillAutomation(identity);
-                if (!Object.keys(preferences).some(key => key !== 'builtin-task-design' && preferences[key])) return [];
                 return (await sessionSkills.list(identity)).skills.filter(item =>
-                  item.origin === 'personal' && !item.disabled && preferences[item.skillId]);
+                  item.origin === 'personal' && !item.disabled);
               },
               scope: selections => ({
                 resolveSession: (identity, sessionId, names) => sessionSkills.resolveSession(identity, sessionId, names, selections),
