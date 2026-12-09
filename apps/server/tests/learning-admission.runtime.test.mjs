@@ -554,3 +554,27 @@ for (const failure of ['unavailable', 'commit-unknown']) {
     } finally { await h.close(); }
   });
 }
+
+test('R9 default unbounded fee policy dispatches subsequent and large requests after unknown charges without fee budget errors', { timeout: 90000 }, async () => {
+  const h = await harness();
+  const largeLabel = 'large-' + 'x'.repeat(20_000);
+  try {
+    assert.equal(h.rules.feeBudgetTokens, null);
+    const a = actor(h.environmentId), b = actor(h.environmentId);
+    const first = await h.receive(a, 'unbilled-unknown');
+    await h.checks.dispatch(a, first);
+    await until(async () => h.sends, value => value === 1);
+    h.finish('unbilled-unknown', null);
+    await until(() => h.checks.read(a, first), fact => fact.state === 'completed');
+    const second = await h.receive(b, largeLabel);
+    await h.checks.dispatch(b, second);
+    await until(async () => h.sends, value => value === 2);
+    const fact = await h.checks.read(b, second);
+    assert.equal(fact.dispatched, true);
+    assert.notEqual(fact.reason, 'learning-fee-budget');
+    assert.notEqual(fact.reason, 'learning-request-exceeds-budget');
+    h.finish(largeLabel);
+    await until(() => h.checks.read(b, second), item => item.state === 'completed');
+    await h.checks.drain(); await h.checks.validate();
+  } finally { await h.close(); }
+});

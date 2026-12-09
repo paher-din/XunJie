@@ -185,9 +185,9 @@ Chat 先补齐同一组全部工具回复，再追加用户图片消息；每张
 
 ## Learning 共享准入（R9）
 
-`learning-admission.ts` 在模型 owner 的持久事务中按稳定 attempt 接收顺序保存队列、政策版本、费用来源、跨活动主体资格、费用预留及物理槽。默认 `learning-token-budget-v1` 为每费用来源滚动 24 小时 1000 万 token、owner 并发 8、费用来源并发 4、主体并发 1；可信宿主可通过 `learningAdmissionPolicy` 配置有限政策，新参数必须使用新版本。Learning 不消费探针每小时次数；其共享预算、物理并发与 Run 自身预算分别成立。
+`learning-admission.ts` 在模型 owner 的持久事务中按稳定 attempt 接收顺序保存队列、政策版本、费用来源、跨活动主体资格、费用预留及物理槽。默认政策 `learning-unbounded-fee-v3` 使用 `feeBudgetTokens: null`，按实际用量记账，允许所有费用来源继续请求。并发上限为 owner 8、每个费用来源 4、每个主体 4。可信宿主可通过 `learningAdmissionPolicy` 配置正整数 token 预算和滚动窗口，新参数须使用新的政策版本。Learning 不消费探针每小时次数；其共享预算、物理并发与 Run 自身预算分别成立。
 
-预留为原生请求 UTF-8 字节数、4096 token 帧开销余量及实际输出上限之和；最终费用按 input/output 总量核对，cache/reasoning 细项不重复累计。服务商报告的更高 total 以实际值结算，超出预留的差额保留在共享账中，后续请求继续受预算约束。最终 usage 和结果引用同事务结算一次，未知费用持续占预留，跨预算窗口也不退款。确认调用结束但 usage 未知只释放物理槽；取消、断流和旧 dispatcher 结束不会证明上游结束，继续保留费用与物理槽。`ModelAttempt.physicalRequestEnded` 保持本地 SDK 结束的原语义；ledger 的独立 `upstream_ended` 才授权释放 `physical_held`。本地结束后逻辑 stop、维护排空和备份可以完成，未知上游占用随账本恢复并继续限制新准入。确定外发前取消或未发送的 claim 才能撤销预留。
+预留为原生请求 UTF-8 字节数、4096 token 帧开销余量及实际输出上限之和；最终费用按 input/output 总量核对，cache/reasoning 细项不重复累计。服务商报告的更高 total 以实际值结算，超出预留的差额保留在共享账中，配置有限预算时，后续请求继续受该预算约束。最终 usage 和结果引用同事务结算一次，未知费用持续占预留，跨预算窗口也不退款。确认调用结束但 usage 未知只释放物理槽；取消、断流和旧 dispatcher 结束不会证明上游结束，继续保留费用与物理槽。`ModelAttempt.physicalRequestEnded` 保持本地 SDK 结束的原语义；ledger 的独立 `upstream_ended` 才授权释放 `physical_held`。本地结束后逻辑 stop、维护排空和备份可以完成，未知上游占用随账本恢复并继续限制新准入。确定外发前取消或未发送的 claim 才能撤销预留。
 
 缺少资格时 attempt 保持 `accepted` 和原输入，`reason` 分别说明主体并发、费用来源并发、owner 物理容量、费用预算、单请求超预算或公平队列等待。仅已请求派发的请求进入公平队列，按原接收顺序选取当前合格者。派发在慢预检前持久标记 ticket，资源等待保留 ticket；授权或预检失败时撤回未预留的 ticket，保留原 attempt 与输入。撤回事务失败或提交未知时向上传播存储错误，由 Run 沿原 attempt 重试确认后再报告原授权失败；ticket 身份防止旧失败回包撤回较新并发重试；尚未请求派发或已失去资格的旧请求不能阻塞其他主体。准入上限由政策和持久占用决定，迁移 19 保存这些准入事实。当前 session pipeline 按原 attempt 查询等待与结果；等待、唤醒和恢复由通用 Agent 内核及宿主生命周期负责，不保留旧教学 Run 扫描循环。
 
