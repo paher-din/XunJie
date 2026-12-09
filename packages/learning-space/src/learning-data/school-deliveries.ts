@@ -37,6 +37,14 @@ CREATE TABLE school_submission_feedback(
 );
 ` };
 
+export const submissionNumberMigration: Migration = { version: 47, formerVersion: 45, name: 'school-course-submission-numbers', sql: `
+  CREATE TABLE school_submission_numbers (
+    environment_id uuid NOT NULL, space_id uuid NOT NULL, principal_id uuid NOT NULL, course_id uuid NOT NULL,
+    last_number integer NOT NULL CHECK (last_number > 0),
+    PRIMARY KEY (environment_id, space_id, principal_id, course_id)
+  );
+` };
+
 const sha = (value: Uint8Array | string) => createHash('sha256').update(value).digest('hex');
 const json = (value: unknown) => JSON.stringify(canonicalValue(value));
 const hash = (value: unknown) => sha(json(value));
@@ -208,11 +216,17 @@ export function createSchoolDeliveries(storage: OwnedStorage, options: {
       await activity(identity, activityId, true); await guardActivity(storage, tx, current);
       for (const resource of resources) await tx.reference(pin(input.requestId, resource.key), resourceId(input.requestId, resource.key));
       const { requestId: _requestId, ...content } = originalInput;
+      const course = courseOf(current);
+      const { rows: [sequence] } = await tx.query(`INSERT INTO school_submission_numbers VALUES($1,$2,$3,$4,1)
+        ON CONFLICT (environment_id, space_id, principal_id, course_id) DO UPDATE
+        SET last_number=school_submission_numbers.last_number+1 RETURNING last_number`,
+      [identity.environmentId, identity.spaceId, identity.principalId, course.courseId]);
       const receivedAt = new Date().toISOString();
       const deadlineAt = current.course!.deadlineAt;
       const fixed = schoolSubmissionSchema.parse({ version: 1, state: 'accepted', requestId: input.requestId,
-        submissionId: resourceId(input.requestId, 'submission'), scope: scopeOf(current), course: courseOf(current),
-        receivedAt, late: !!deadlineAt && Date.parse(receivedAt) > Date.parse(deadlineAt), contentDigest: hash(content), ...content });
+        submissionId: resourceId(input.requestId, 'submission'), scope: scopeOf(current), course,
+        receivedAt, courseSubmissionNumber: sequence!.last_number,
+        late: !!deadlineAt && Date.parse(receivedAt) > Date.parse(deadlineAt), contentDigest: hash(content), ...content });
       await tx.query('INSERT INTO school_submissions VALUES($1,$2,$3,$4)', [fixed.submissionId, input.requestId, activityId, JSON.stringify(fixed)]);
       return submissionReceipt(fixed);
     });
@@ -235,11 +249,12 @@ export function createSchoolDeliveries(storage: OwnedStorage, options: {
   }
   /** The same authorization path returns fixed originals to the teacher's reviewer. */
   async function review(identity: SpaceIdentity, activityId: string, submissionId: string): Promise<SchoolSubmissionReview> {
-    return schoolSubmissionReviewSchema.parse(await read(identity, activityId, submissionId));
+    const { courseSubmissionNumber: _number, ...fixed } = await read(identity, activityId, submissionId);
+    return schoolSubmissionReviewSchema.parse(fixed);
   }
   /** Caller authorizes the teacher against the publisher of the requested task. */
   async function teacherTaskReceipts(identity: SpaceIdentity, courseId: string, taskId: string) {
-    const { rows } = await storage.read(`SELECT s.body - ARRAY['works','artifacts','evidence'] AS receipt
+    const { rows } = await storage.read(`SELECT s.body - ARRAY['works','artifacts','evidence','courseSubmissionNumber'] AS receipt
       FROM school_submissions s JOIN activities a ON a.id=s.activity_id
       WHERE a.space_environment_id=$1 AND a.space_id=$2
         AND s.body->'course'->>'courseId'=$3 AND s.body->'course'->>'taskId'=$4
@@ -267,7 +282,7 @@ export function createSchoolDeliveries(storage: OwnedStorage, options: {
 
   /** The caller has already authorized course review for the teacher. */
   async function reviewSubmissions(identity: SpaceIdentity, courseId: string, releaseIds: string[], studentIds: string[]) {
-    const { rows } = await storage.read(`SELECT s.body - ARRAY['works','artifacts','evidence'] AS receipt, f.feedback,
+    const { rows } = await storage.read(`SELECT s.body - ARRAY['works','artifacts','evidence','courseSubmissionNumber'] AS receipt, f.feedback,
       COALESCE((SELECT jsonb_agg(jsonb_build_object(
         'objectId', work->'objectId', 'name', work->'name', 'mediaType', work->'mediaType',
         'byteLength', CASE WHEN work->>'encoding'='base64'

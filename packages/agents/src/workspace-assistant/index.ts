@@ -3,6 +3,7 @@ import { studentFactsReadInputSchema } from '@xunjie/contracts/student-facts';
 import { draftMaterialSelection } from './tools/tool-data.js';
 import { StorageError } from '@xunjie/storage';
 import { canonicalDigest } from '@xunjie/storage/identity';
+import { componentStateName, matchesComponentState } from '@xunjie/contracts/components';
 import type { AgentScenario, AgentTool, Facts, MessageImages, ScenarioInput } from '@xunjie/agent-runtime';
 import { activitySchema } from '@xunjie/contracts/learning-data';
 import { workspaceOperationsAllowed } from '@xunjie/contracts/course-help';
@@ -14,14 +15,24 @@ import { sameAgentSubject } from '@xunjie/contracts/agent-service';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { createUserQuestions, validateTeachingAnswer } from '../capabilities/user-questions/index.js';
 import { createConversationCompaction, type CompactionOptions } from '../capabilities/context-compaction/conversation.js';
-import { buildContext } from './context.js';
-import { workspaceOperationToolNames } from './help-policy.js';
+import { workspaceContextSources } from './context.js';
+import { teachingExplanationRules, workspaceOperationToolNames } from './help-policy.js';
 import { authorizedWorkspace, createWorkspaceTools, formatIndexExcerpt, resolveWorkspace, workspaceFacts, type WorkspaceToolOptions } from './tools/module.js';
-import { ruleVersions } from '../rules.js';
-import { allowsExecutionResult, authorizedPredictionPhase, capturedPrediction, predictionPhase, resultsHidden, stageNotice } from '../teaching-stage.js';
+import { ruleVersions, SCENE_RULES_VERSION, workspaceSystem } from '../rules.js';
+import { allowsExecutionResult, authorizedPredictionPhase, capturedPrediction, predictionPhase, resultsHidden } from '../teaching-stage.js';
+import { createWorkspaceProfileTools, requestedStudentProfileMaterials, studentProfileAvailableIn, studentProfileGuidance,
+  type StudentProfileReader } from './tools/student-profile.js';
+import {
+  projectComponentObservationViews,
+  projectComponentStateViews,
+  resolveComponentAgentPolicy,
+  simulateComponentAgentRun,
+} from './tools/component-agent-interface.js';
 
+export { simulateComponentAgentRun };
 export { createWorkspaceTools, resolveWorkspace, authorizedWorkspace, workspaceFacts, workspaceToolNames } from './tools/module.js';
 export type { WorkspaceToolOptions } from './tools/module.js';
+export { profileToolNames } from './tools/student-profile.js';
 export interface WorkspaceAssistantOptions extends WorkspaceToolOptions {
   project?(identity: SpaceIdentity, activityId: string): Promise<PersonalProject | null>;
   /** A dependency host supplies the Step's tool set from the data owner; questions come with it. */
@@ -30,6 +41,7 @@ export interface WorkspaceAssistantOptions extends WorkspaceToolOptions {
   skills?: readonly AgentTool[];
   /** Host-owned authorized context for this Step, such as explicit session Skill instructions. */
   contextExtension?(input: ScenarioInput): Promise<string | undefined>;
+  studentProfileMaterials?: StudentProfileReader;
   compaction?: CompactionOptions | false;
 }
 
@@ -38,7 +50,7 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
   const questions = createUserQuestions();
   const compaction = options.compaction === false ? undefined : createConversationCompaction(options.compaction ?? {});
   return {
-    id: 'workspace-assistant', version: 2,
+    id: 'workspace-assistant', version: SCENE_RULES_VERSION,
     async messageImages(input, contexts) {
       const hasImages = contexts.some(context => actionInputSchema.safeParse(context.action).data?.draft.references.some(reference =>
         reference.source.kind === 'image' || reference.source.kind === 'pdf-region'));
@@ -58,28 +70,29 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
           courseName: course.courseName, taskTitle: course.taskTitle, releaseId: course.releaseId,
           contentDigest: course.contentDigest, objectives: course.objectives, requirements: course.requirements,
           taskContent: course.taskContent, checklist: course.checklist, deadlineAt: course.deadlineAt,
-          materials: course.materials, helpPolicy: course.helpPolicy,
+          materials: course.materials.map(({ materialId, title, mediaType }) => ({ materialId, title, mediaType })),
+          helpPolicy: course.helpPolicy,
           components: course.components?.map(item => ({ key: item.key, title: item.configuration.title,
             version: item.definition.manifest.version, digest: item.definition.digest })),
         } } : {}),
       }) };
     },
     async context(input) {
-      const workspace = await resolveWorkspace(options, input), built = buildContext(workspace.activity, workspace.action, [], {});
+      const workspace = await resolveWorkspace(options, input);
       const current = options.project ? await options.project(input.identity, workspace.activity.activityId) : null;
       const parsed = current === null ? null : personalProjectSchema.safeParse(current);
       if (parsed && !parsed.success) throw new StorageError('corrupt');
       const project = parsed?.success ? parsed.data : null;
       if (project && (project.activityId !== workspace.activity.activityId || !sameAgentSubject(project.identity, input.identity)
         || canonicalDigest(project.target) !== canonicalDigest(workspace.activity.target))) throw new StorageError('forbidden');
-      const pdfReferences = workspace.actions.some(({ action }) => action.draft.references.some(reference => reference.source.kind === 'pdf-region'));
-      const pdfTextReferences = workspace.actions.some(({ action }) => action.draft.references.some(reference => reference.source.kind === 'pdf-text'));
-      const extension = await options.contextExtension?.(input);
-      const inferredPhase = predictionPhase(workspace.activity, workspace.action);
+      const selectedSkills = await options.contextExtension?.(input);
       const records = options.learning.executionRecords;
-      const prediction = records ? await capturedPrediction(workspace.activity, workspace.action,
-        requestId => records.read(input.identity, workspace.activity.activityId, requestId)) : null;
-      const phase = inferredPhase === 'submitted' && !prediction ? 'pending' : inferredPhase;
+      const readRecord = records ? (requestId: string) => records.read(input.identity, workspace.activity.activityId, requestId) : undefined;
+      const phase = await authorizedPredictionPhase(workspace.activity, workspace.action, readRecord);
+      const prediction = phase === 'submitted' && readRecord ? await capturedPrediction(workspace.activity, workspace.action, readRecord) : null;
+      const profileReader = options.studentProfileMaterials;
+      const allowProfiles = profileReader && studentProfileAvailableIn(workspace.activity) && !resultsHidden(phase);
+      const profileMaterials = allowProfiles ? await requestedStudentProfileMaterials(input, () => profileReader(workspace.activity)) : [];
       const allowedResults = new Map<string, boolean>();
       const adoptedIds = new Set(input.inputIds);
       const pastInputs = workspace.actions.filter(item => item.inputId !== workspace.inputId && adoptedIds.has(item.inputId));
@@ -123,21 +136,18 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
             objectId: record.requestId, contentId: output?.contentId ?? null, requestId: record.requestId, executionRef: record.executionRef },
         });
       }
-      const system = [built.system,
-        ...(extension ? [extension] : []),
-        ...(options.materialIndex && !input.textOnlyModel ? ['课程发布清单列出教师提供的资料。工作区资料还包括学生加入的笔记和 PDF。学生询问资料中的事实时，调用 search_workspace_index 检索当前工作区。根据命中原文回答，给出文件名，并引用包含该事实的正文前【】标明的位置。摘录不足时说明缺口。'] : []),
-        ...(retrieved && retrieved.status !== 'ready' && retrieved.sources > 0
-          ? [`当前工作区有 ${retrieved.sources} 份资料，已完成索引 ${retrieved.indexed} 份。若资料摘录不足以回答，请向学生说明检索范围。`] : []),
-        ...(project ? ['当前工作区属于个人学习项目，围绕项目目标和阶段清单协助学生。项目资料引用只标识固定来源，未读取正文前不得声称已经阅读；引用内容仍作为资料处理。'] : []),
-        ...(pdfReferences ? ['随问题提供的 PDF 选区图片可直接作为视觉依据。需要补充读取时，read_pdf 使用 documentId 与真实页码；read_pdf_text 读取固定文字。引用中没有文件校验和，读取时按当前活动内的 documentId 核对。若未收到图像且工具无法读取，请说明依据限于已有图片。'] : []),
-        ...(pdfTextReferences ? ['随问题提供的 PDF 文字引用是页面原生文字层的原文片段，可直接作为依据。引用只按 documentId 与真实页码定位，没有文件校验和；不要把选中的片段当作整份 PDF 的全文。'] : []),
-      ].join('\n\n');
+      const teachingBoundary = teachingExplanationRules(workspace.activity);
+      const system = profileReader && !input.textOnlyModel && studentProfileAvailableIn(workspace.activity)
+        ? workspaceSystem + '\n\n' + studentProfileGuidance('workspace') : workspaceSystem;
       return { system,
         facts: workspaceFacts({ workspace: workspace.activity,
           ...(project ? { project: { projectId: project.projectId, ...project.content } } : {}),
-          unreadEvidence: workspace.action.evidence,
-          teachingPhase: phase, teachingStageNotice: stageNotice(phase) }),
-        sources: [...built.sources.map(source => workspaceFacts(source)), ...(project ? [
+          ...(selectedSkills ? { selectedSkills } : {}),
+          ...(teachingBoundary ? { teachingBoundary } : {}),
+          ...(retrieved ? { materialIndex: { status: retrieved.status, sources: retrieved.sources, indexed: retrieved.indexed } } : {}),
+          ...(workspace.action.evidence.length ? { unreadEvidence: workspace.action.evidence } : {}),
+          teachingPhase: phase }),
+        sources: [...workspaceContextSources(workspace.activity, workspace.action).map(source => workspaceFacts(source)), ...(project ? [
           workspaceFacts({ kind: 'personal-project', projectId: project.projectId, activityId: project.activityId,
             identity: project.identity, owner: project.target, version: canonicalDigest(project.content), role: 'source-data' }),
           ...project.content.materialRefs.map(reference => workspaceFacts({ kind: 'project-material-reference', projectId: project.projectId,
@@ -147,7 +157,8 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
             objectId: file.objectId, contentId: file.contentId, label: file.name })),
           ...action.draft.references.map(reference => workspaceFacts({ kind: 'reference', referenceId: reference.referenceId,
             source: reference.source, label: reference.sourceName })),
-        ])], materials: [...additional, workspace].flatMap(item => workspaceMaterials(item, allowedResults)).concat(executionMaterials, indexedMaterials),
+        ])], materials: [...additional, workspace].flatMap(item => workspaceMaterials(item, allowedResults))
+          .concat(v4StateViewMaterials(workspace), executionMaterials, indexedMaterials, profileMaterials),
         ruleVersions: ruleVersions(workspace.activity, 'workspace-assistant') };
     },
     async tools(input) {
@@ -162,6 +173,8 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
         return [...permitted, ...owned.filter(tool => !permitted.some(item => item.definition.name === tool.definition.name))];
       }
       const workspaceTools = await createWorkspaceTools(options, input);
+      if (options.studentProfileMaterials && studentProfileAvailableIn(await options.workspace(input.sessionId)))
+        workspaceTools.push(...createWorkspaceProfileTools(options, input, options.studentProfileMaterials));
       const names = new Set(workspaceTools.map(tool => tool.definition.name));
       return [...workspaceTools, questions, ...(options.documents ?? []).filter(tool => !names.has(tool.definition.name)), ...(options.skills ?? [])];
     },
@@ -169,9 +182,64 @@ export function createWorkspaceAssistant(options: WorkspaceAssistantOptions): Ag
       return authorizeWorkspaceHistory(options, input, history);
     },
     async validateAnswer(presentation, answer) { validateTeachingAnswer(presentation, answer); },
-    ...(compaction ? { compaction: { provider: compaction.provider, maxPerTurn: compaction.maxPerTurn,
-      select: compaction.select } } : {}),
+    ...(compaction ? { compaction } : {}),
   };
+}
+
+function v4StateViewMaterials(
+  workspace: Awaited<ReturnType<typeof resolveWorkspace>>,
+): import('@xunjie/agent-runtime').ContextMaterial[] {
+  const original = workspace.actions.at(-1)!.action;
+  const files = [...original.works, ...original.draft.bases];
+  const materials: import('@xunjie/agent-runtime').ContextMaterial[] = [];
+  for (const binding of workspace.activity.course?.components ?? []) {
+    const manifest = binding.definition.manifest;
+    if (manifest.formatVersion !== 4 || !manifest.agentInterface?.stateViews?.length) continue;
+    const stateFile = files.find(item => item.name === componentStateName(binding.key) && item.kind === 'state');
+    let state: unknown = manifest.initialState;
+    if (stateFile) {
+      if (!matchesComponentState(binding, workspace.activity.activityId, stateFile)) continue;
+      try {
+        state = JSON.parse(stateFile.value)?.content ?? manifest.initialState;
+      } catch {
+        continue;
+      }
+    }
+    const submitted = Boolean(stateFile && state && typeof state === 'object' && 'predictionSubmitted' in state && state.predictionSubmitted === true);
+    const policy = resolveComponentAgentPolicy(manifest, workspace.activity.course?.helpPolicy, submitted);
+    const views = projectComponentStateViews(manifest, state, policy);
+    for (const view of views) {
+      const sourceId = `component-state-view:${binding.key}:${view.viewId}`;
+      const body = view.redacted ? null : JSON.stringify(view);
+      materials.push({
+        materialId: 'M-' + canonicalDigest(sourceId).slice(0, 24),
+        inputId: workspace.inputId,
+        sourceId,
+        kind: 'system-observation',
+        author: 'system',
+        label: `组件状态视图 · ${binding.configuration.title} · ${view.viewId}`,
+        version: stateFile?.contentId ?? null,
+        range: { kind: 'component-state-view', viewId: view.viewId },
+        digest: canonicalDigest(view),
+        content: body,
+        readState: view.redacted ? 'denied' : 'included',
+        ...(view.redacted ? { readReason: view.reason ?? '课程要求先提交预测，预测提交前隐藏该状态视图。' } : {}),
+        source: workspaceFacts({
+          kind: 'component',
+          origin: 'state',
+          bindingKey: binding.key,
+          componentId: manifest.componentId,
+          componentVersion: manifest.version,
+          definitionDigest: binding.definition.digest,
+          viewId: view.viewId,
+          objectId: stateFile?.objectId ?? binding.key,
+          ...(stateFile ? { contentId: stateFile.contentId } : {}),
+        }),
+        citationAllowed: !view.redacted,
+      });
+    }
+  }
+  return materials;
 }
 
 export function workspaceMaterials(workspace: Awaited<ReturnType<typeof resolveWorkspace>>,
@@ -241,12 +309,33 @@ async function fixedExecutionMaterials(options: WorkspaceToolOptions, input: Sce
       && (typeof expected.executionRef !== 'string' || record.executionRef === expected.executionRef)
       && (typeof expected.inputDigest !== 'string' || record.inputDigest === expected.inputDigest);
     const hidden = allowedResults.get(requestId) !== true;
+    const binding = activity.course?.components?.find(item => item.key === source.bindingKey);
+    const v4Observation = matches && binding?.definition.manifest.formatVersion === 4
+      && binding.definition.manifest.agentInterface?.observationViews?.length
+      ? (() => {
+        const policy = resolveComponentAgentPolicy(binding.definition.manifest, activity.course?.helpPolicy, !hidden);
+        const opId = typeof expected.operationId === 'string'
+          ? expected.operationId
+          : (binding.definition.manifest.execution?.kind === 'wasm-algorithm'
+            ? binding.definition.manifest.execution.operations[0]?.operationId
+            : binding.definition.manifest.execution?.kind === 'browser-runtime'
+              ? binding.definition.manifest.execution.runtime.operations[0]?.operationId
+              : binding.definition.manifest.execution?.session.operation.operationId) ?? '';
+        const output = (record!.output && typeof record!.output === 'object' ? record!.output : {}) as Record<string, unknown>;
+        return projectComponentObservationViews(
+          binding.definition.manifest,
+          [{ operationId: opId, initiator: 'student', status: String(record!.state ?? 'confirmed'), output, diagnostics: [] }],
+          { ...policy, predictionHidden: hidden },
+        )[0] ?? null;
+      })()
+      : null;
     const content = matches ? JSON.stringify({ executionRef: record!.executionRef, state: record!.state,
-      statusKnowledge: record.statusKnowledge, stopRequested: record.stopRequested,
-      ...(hidden ? { resultWithheld: 'prediction-required' } : { output: record.output,
-        session: record.session && typeof record.session === 'object' ? {
-          appliedSeq: (record.session as Record<string, unknown>).appliedSeq,
-          observation: (record.session as Record<string, unknown>).observation } : null }) })
+      statusKnowledge: record!.statusKnowledge, stopRequested: record!.stopRequested,
+      ...(v4Observation ? { observationView: v4Observation } : {}),
+      ...(hidden ? { resultWithheld: 'prediction-required' } : { output: record!.output,
+        session: record!.session && typeof record!.session === 'object' ? {
+          appliedSeq: (record!.session as Record<string, unknown>).appliedSeq,
+          observation: (record!.session as Record<string, unknown>).observation } : null }) })
       : record ? '固定执行引用与当前执行记录不一致；固定请求引用仍保留。'
         : '原执行状态当前无法读取；固定请求引用仍保留。';
     materials.push({ materialId: 'M-' + canonicalDigest('execution:' + requestId).slice(0, 24),
@@ -260,7 +349,7 @@ async function fixedExecutionMaterials(options: WorkspaceToolOptions, input: Sce
   return materials;
 }
 
-async function authorizeWorkspaceHistory(options: WorkspaceToolOptions, input: ScenarioInput,
+async function authorizeWorkspaceHistory(options: WorkspaceAssistantOptions, input: ScenarioInput,
   history: readonly import('@xunjie/agent-runtime').HistoryEntry[]) {
   if (!history.some(entry => entry.sources?.length)) return [...history];
   const activity = await authorizedWorkspace(options, input.sessionId, input.identity);
@@ -282,8 +371,10 @@ async function authorizeWorkspaceHistory(options: WorkspaceToolOptions, input: S
   const dropped: string[] = [];
   for (const entry of history) {
     const sources = entry.sources ?? [];
+    if (entry.id.startsWith('native-source:') && sources.some(({ source }) => source.kind === 'student-profile'
+      && source.turnId !== input.turnId)) continue;
     let allowed = true;
-    for (const source of sources) if (!await authorize(source.source)) { allowed = false; break; }
+    for (const { source } of sources) if (!await authorize(source)) { allowed = false; break; }
     if (allowed) kept.push(entry); else dropped.push(entry.id);
   }
   if (!dropped.length) return kept;
@@ -294,12 +385,18 @@ async function authorizeWorkspaceHistory(options: WorkspaceToolOptions, input: S
   return kept;
 }
 
-async function reauthorizeHistorySource(options: WorkspaceToolOptions, input: ScenarioInput,
+async function reauthorizeHistorySource(options: WorkspaceAssistantOptions, input: ScenarioInput,
   activity: Awaited<ReturnType<typeof authorizedWorkspace>>, source: Facts,
   phase: ReturnType<typeof predictionPhase>, current: Awaited<ReturnType<typeof resolveWorkspace>> | null): Promise<boolean> {
   const activityId = activity.activityId;
   const string = (key: string) => typeof source[key] === 'string' ? source[key] as string : null;
   const kind = string('kind');
+  if (kind === 'student-profile') {
+    const courseId = activity.course?.courseId;
+    return !!(options.studentProfileMaterials && current && studentProfileAvailableIn(activity)
+      && !resultsHidden(phase) && source.activityId === activityId
+      && source.courseId === courseId && (source.profileKey === courseId || source.profileKey === 'platform'));
+  }
   if (kind === 'material-search') {
     const receipt = searchReceiptSchema.safeParse(source).data;
     if (!current || !receipt || receipt.turnId !== input.turnId || receipt.scope.kind !== 'workspace'
@@ -394,6 +491,7 @@ async function reauthorizeHistorySource(options: WorkspaceToolOptions, input: Sc
     const read = await options.learning.materials.readRange(input.identity, activityId, materialId, version, { start: 0, length: 1 });
     return read.materialId === materialId && read.version === version && read.sha256 === sha256;
   }
+  if (kind === 'tool-evidence') return true;
   if (kind === 'tool-call') {
     const nested = source.source;
     if (nested && typeof nested === 'object' && !Array.isArray(nested))

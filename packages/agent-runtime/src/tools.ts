@@ -1,3 +1,4 @@
+import { traced, type TraceSpan, type TraceMetadata } from './tracing.js';
 import { StorageError } from '@xunjie/storage';
 import { AgentError } from './errors.js';
 import type { AgentToolCall, AgentToolResult, AgentTurnBudget } from '@xunjie/contracts/agent-runtime';
@@ -17,6 +18,7 @@ export function toToolCall(call: AgentToolCall): ToolCall {
     name: call.name, input: call.input, executionMode: call.executionMode };
 }
 export interface ExecuteToolsOptions {
+  traceSpan?: TraceSpan | undefined;
   calls: readonly AgentToolCall[]; registry: ReadonlyMap<string, AgentTool>;
   store: AgentStore; signal: AbortSignal; budget: AgentTurnBudget;
   isActive(): Promise<boolean>;
@@ -65,9 +67,10 @@ export async function executeTools(options: ExecuteToolsOptions): Promise<'done'
       try { tool.observe?.({ event, tool: call.name, callId: call.toolCallId, at: new Date().toISOString(), ...(status ? { status } : {}) }); }
       catch { /* Observation never controls dispatch or the persisted result. */ }
     };
-    const deadline = tool.timeoutPolicy === 'business' ? Date.parse(budget.deadline)
-      : Math.min(Date.now() + budget.maxCallMs, Date.parse(budget.deadline));
-    if (deadline <= Date.now()) {
+    const turnDeadline = budget.deadline ? Date.parse(budget.deadline) : Number.POSITIVE_INFINITY;
+    const deadline = tool.timeoutPolicy === 'business' ? turnDeadline
+      : budget.maxCallMs !== undefined ? Math.min(Date.now() + budget.maxCallMs, turnDeadline) : turnDeadline;
+    if (Number.isFinite(deadline) && deadline <= Date.now()) {
       await store.saveToolResult(call.toolCallId, { kind: 'not_started', reason: 'deadline-exceeded' }, null);
       continue;
     }
@@ -84,15 +87,17 @@ export async function executeTools(options: ExecuteToolsOptions): Promise<'done'
     const onStop = () => {
       const code = (signal.reason as { code?: string } | undefined)?.code;
       hostInterrupted = code === 'host-interrupted';
-      timedOut ||= code === 'deadline-exceeded' || (!hostInterrupted && code !== 'turn-stopped' && Date.now() >= deadline);
+      timedOut ||= code === 'deadline-exceeded' || (!hostInterrupted && code !== 'turn-stopped'
+        && Number.isFinite(deadline) && Date.now() >= deadline);
       cancellationRequired ||= timedOut;
       controller.abort(signal.reason);
     };
     signal.addEventListener('abort', onStop, { once: true });
     if (signal.aborted) onStop();
-    const timer = setTimeout(() => { timedOut = true; cancellationRequired = true; controller.abort(new AgentError('deadline-exceeded')); }, deadline - Date.now());
-    timer.unref?.();
-    const context: ToolContext = { ...base, signal: controller.signal, deadline: new Date(deadline).toISOString(),
+    const timer = Number.isFinite(deadline) ? setTimeout(() => { timedOut = true; cancellationRequired = true; controller.abort(new AgentError('deadline-exceeded')); }, deadline - Date.now()) : undefined;
+    timer?.unref?.();
+    const context: ToolContext = { ...base, signal: controller.signal,
+      ...(Number.isFinite(deadline) ? { deadline: new Date(deadline).toISOString() } : {}),
       async reportEffect(effect) {
         effectKnown ||= !!(effect.taskId || effect.requestRef);
         reference = { ...reference, ...effect };
@@ -104,7 +109,8 @@ export async function executeTools(options: ExecuteToolsOptions): Promise<'done'
         await base.assertActive();
         if (controller.signal.aborted) throw new AgentError('cancelled');
       } };
-    const run = (async (): Promise<{ result?: AgentToolResult; error?: unknown }> => {
+    let run: Promise<{ result?: AgentToolResult; error?: unknown }>;
+    const execute = async (): Promise<{ result?: AgentToolResult; error?: unknown }> => {
       try {
         await context.assertActive();
         dispatched = true;
@@ -119,9 +125,17 @@ export async function executeTools(options: ExecuteToolsOptions): Promise<'done'
         return { result };
       }
       catch (error) { return { error }; }
-    })();
+    };
     try {
-      const settled = await bounded(run, controller.signal);
+      const metadata: TraceMetadata = { 'tool.name': call.name, 'xunjie.tool.call_id': call.toolCallId,
+        'xunjie.tool.mode': call.executionMode, ...(call.attemptId ? { 'xunjie.attempt.id': call.attemptId } : {}) };
+      const settled = await traced(options.traceSpan, 'xunjie.tool', metadata, async () => {
+        run = execute();
+        const receipt = await bounded(run, controller.signal);
+        metadata['xunjie.tool.status'] = receipt === timeoutToken ? (timedOut ? 'timeout' : 'stopped')
+          : receipt.result?.kind === 'completed' ? receipt.result.outcome : receipt.result?.kind ?? 'error';
+        return receipt;
+      });
       async function saveLateAcceptance(result: AgentToolResult) {
         if (result.kind !== 'accepted' || timedOut || hostInterrupted) return;
         // The store alone decides whether this is a stopped Turn of the still-live owner.
@@ -133,7 +147,7 @@ export async function executeTools(options: ExecuteToolsOptions): Promise<'done'
       if (settled === timeoutToken) {
         // Keep observing the real executor. A timeout closes the ToolCall once; a late receipt
         // is cancellation evidence, never a second successful ToolResult.
-        void run.then(async late => {
+        void run!.then(async late => {
           const result = late.result;
           if (!result) return;
           if (result.kind === 'accepted') reference = { ...reference, taskId: result.taskId };

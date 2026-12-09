@@ -13,6 +13,8 @@ export interface ProfileCardProps {
   accountFacts?: ReadonlyArray<readonly [string, string]>
   accountLabel?: string
   portrait?: { updatedAt: string; tags: readonly string[]; strengths: readonly string[]; growths: readonly string[]; prefs: readonly string[] } | null
+  portraitOverview?: ReactNode
+  onOpenPortrait?: () => void
   records?: ReadonlyArray<{ n: string; unit: string; label: readonly [string, string]; icon: IconName }>
   onClose: () => void
   onCloseAutoFocus?: (event: Event) => void
@@ -29,7 +31,7 @@ const PREF_ICONS: Record<string, IconName> = {
 }
 /** 个人资料：身份侧栏 + 学生画像，作品与交流独立呈现。画像与账户名随设置页实时联动。 */
 export function ProfileCard({ open, name, avatar, roleLabel, term, roleDetails = [], identity = [], accountFacts = [],
-  accountLabel, portrait, records = [], onClose, onCloseAutoFocus, onLogout, onAccountSettings, onEditProfile }: ProfileCardProps) {
+  accountLabel, portrait, portraitOverview, onOpenPortrait, records = [], onClose, onCloseAutoFocus, onLogout, onAccountSettings, onEditProfile }: ProfileCardProps) {
   return (
     <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
@@ -79,9 +81,13 @@ export function ProfileCard({ open, name, avatar, roleLabel, term, roleDetails =
                 </dl></>}
               </section>
 
-              <section className="pc-portrait" aria-labelledby="pc-portrait-title">
+              <section className={onOpenPortrait ? 'pc-portrait pc-portrait-openable' : 'pc-portrait'} aria-labelledby="pc-portrait-title">
                 <div className="pc-section-head">
-                  <h2 className="pc-section-title" id="pc-portrait-title">学生画像</h2>
+                  <h2 className="pc-section-title" id="pc-portrait-title">
+                    {onOpenPortrait ? <button type="button" className="pc-portrait-trigger" onClick={onOpenPortrait} aria-label="查看完整学生画像">
+                      <span className="pc-portrait-trigger-label">学生画像</span><Icon name="alt-arrow-right" size={16} />
+                    </button> : '学生画像'}
+                  </h2>
                   {portrait && <p className="pc-maint">
                     <Icon name="sprout" size={14} />
                     <span>由教学 Agent 维护</span>
@@ -89,7 +95,7 @@ export function ProfileCard({ open, name, avatar, roleLabel, term, roleDetails =
                     <time dateTime={portrait.updatedAt}>{Number(portrait.updatedAt.slice(5, 7))} 月 {Number(portrait.updatedAt.slice(8, 10))} 日更新</time>
                   </p>}
                 </div>
-                {portrait ? <>
+                {portraitOverview ?? (portrait ? <>
                 <div className="pc-tags">
                   {portrait.tags.map((t) => <span className="pc-tag" key={t}>{t}</span>)}
                 </div>
@@ -115,7 +121,7 @@ export function ProfileCard({ open, name, avatar, roleLabel, term, roleDetails =
                     ))}
                   </div>
                 </div>
-                </> : <p className="pc-empty">暂无画像信息</p>}
+                </> : <p className="pc-empty">暂无画像信息</p>)}
               </section>
             </div>
 

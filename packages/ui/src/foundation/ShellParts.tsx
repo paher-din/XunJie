@@ -11,15 +11,18 @@ export interface SidebarNavigationProps {
   onHome: boolean
   onInbox?: boolean
   onAgent: boolean
+  /** 定时任务只在个人本机空间出现，学校空间不画入口。 */
+  onTasks?: boolean
   inboxUnread?: number
   history: ReactNode
   openHome: () => void
   openInbox?: () => void
   openAgent: () => void
+  openTasks?: () => void
   prepareAgent?: () => void
 }
 
-export function SidebarNavigation({ onHome, onInbox = false, onAgent, inboxUnread = 0, history, openHome, openInbox, openAgent, prepareAgent }: SidebarNavigationProps) {
+export function SidebarNavigation({ onHome, onInbox = false, onAgent, onTasks = false, inboxUnread = 0, history, openHome, openInbox, openAgent, openTasks, prepareAgent }: SidebarNavigationProps) {
   return <nav className="side-nav">
     <button className={onHome ? 'sidebtn active' : 'sidebtn'} onClick={openHome}>
       <span className="navicon"><Icon name="home-2" size={20} variant={onHome ? 'bold' : 'linear'} /></span>首页
@@ -27,6 +30,9 @@ export function SidebarNavigation({ onHome, onInbox = false, onAgent, inboxUnrea
     {openInbox && <button className={onInbox ? 'sidebtn active' : 'sidebtn'} onClick={openInbox}>
       <span className="navicon"><Icon name="inbox" size={20} variant={onInbox ? 'bold' : 'linear'} /></span>收件箱
       {inboxUnread > 0 && <span className="nav-badge" aria-label={`${inboxUnread} 条未读`}>{inboxUnread > 99 ? '99+' : inboxUnread}</span>}
+    </button>}
+    {openTasks && <button className={onTasks ? 'sidebtn active' : 'sidebtn'} onClick={openTasks}>
+      <span className="navicon"><Icon name="clock-circle" size={20} variant={onTasks ? 'bold' : 'linear'} /></span>定时任务
     </button>}
     <div className="sideitem"><button className={onAgent ? 'sidebtn active' : 'sidebtn'} onClick={openAgent} aria-expanded={onAgent} onPointerEnter={prepareAgent} onFocus={prepareAgent}>
       <span className="navicon"><Icon name="sprout" size={20} variant={onAgent ? 'bold' : 'linear'} /></span>Agent 对话
@@ -99,6 +105,7 @@ export interface SidebarRailNavigationProps {
   /** 收件箱是产品壳的一级入口；旧版 AppShell 没有这一页，就不画这一行。 */
   onInbox?: boolean
   onAgent: boolean
+  onTasks?: boolean
   inboxUnread?: number
   panel: 'history' | 'search' | null
   archivedCount: number
@@ -107,14 +114,15 @@ export interface SidebarRailNavigationProps {
   openHome: () => void
   openInbox?: () => void
   openAgent: (anchor: HTMLButtonElement) => void
+  openTasks?: () => void
   prepareAgent?: () => void
   newConversation: () => void
   toggleArchive: (anchor: HTMLButtonElement) => void
   toggleSearch: (anchor: HTMLButtonElement) => void
 }
 
-export function SidebarRailNavigation({ onHome, onInbox = false, onAgent, inboxUnread = 0, panel, archivedCount, archiveOpen,
-  showEmptyArchive = false, openHome, openInbox, openAgent, newConversation, toggleArchive, toggleSearch, prepareAgent }: SidebarRailNavigationProps) {
+export function SidebarRailNavigation({ onHome, onInbox = false, onAgent, onTasks = false, inboxUnread = 0, panel, archivedCount, archiveOpen,
+  showEmptyArchive = false, openHome, openInbox, openAgent, openTasks, newConversation, toggleArchive, toggleSearch, prepareAgent }: SidebarRailNavigationProps) {
   const showArchive = onAgent && (showEmptyArchive || archivedCount > 0)
   return <>
     <button className={'railbtn r-home' + (onHome ? ' active' : '')} onClick={openHome} title="首页" aria-label="首页">
@@ -124,6 +132,8 @@ export function SidebarRailNavigation({ onHome, onInbox = false, onAgent, inboxU
       <Icon name="inbox" size={20} variant={onInbox ? 'bold' : 'linear'} />
       {inboxUnread > 0 && <span className="rail-dot" aria-label={`${inboxUnread} 条未读`} />}
     </button>}
+    {openTasks && <button className={'railbtn r-tasks' + (onTasks ? ' active' : '')} onClick={openTasks}
+      title="定时任务" aria-label="定时任务"><Icon name="clock-circle" size={20} variant={onTasks ? 'bold' : 'linear'} /></button>}
     <button className={'railbtn r-agent' + (onAgent ? ' active' : '')} onClick={event => openAgent(event.currentTarget)}
       onPointerEnter={prepareAgent} onFocus={prepareAgent}
       title="Agent 对话" aria-label="Agent 对话" aria-expanded={onAgent ? panel !== null : undefined}>

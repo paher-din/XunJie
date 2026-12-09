@@ -46,6 +46,7 @@ export const schoolSubmissionInputSchema = z.object({ requestId: z.uuid(), relea
 export type SchoolSubmissionInput = z.infer<typeof schoolSubmissionInputSchema>;
 export const schoolSubmissionReceiptSchema = z.object({
   ...receiptFields, submissionId: z.uuid(), contentDigest: digest, late: z.boolean().optional(),
+  courseSubmissionNumber: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
 }).strict();
 export type SchoolSubmissionReceipt = z.infer<typeof schoolSubmissionReceiptSchema>;
 export const schoolSubmissionSchema = schoolSubmissionReceiptSchema.extend(submissionFields);

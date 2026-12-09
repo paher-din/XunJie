@@ -1,5 +1,4 @@
 import { Icon, IconText } from '../icons'
-import { MascotSvg } from '../brand'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ChatMessageData as ChatMessage, ConceptCardData, GenCardData, QuizCardData } from './types'
@@ -11,6 +10,7 @@ import { Markdown } from './Markdown'
 import { QuizCard } from './QuizCard'
 import { StepsBlock } from './StepsBlock'
 import { useSmoothStreamText } from './useSmoothStreamText'
+import { RunIndicator } from './RunIndicator'
 import {
   FAILURE_ACTION_LABEL,
   FAILURE_COPY,
@@ -49,7 +49,6 @@ export interface AgentMessageProps {
   showStopActions?: boolean
   message: ChatMessage
   /** 默认使用正式品牌角色；宿主可覆盖状态图形。 */
-  statusIcon?: ReactNode
   renderGeneratedCard?: (card: GenCardData, slots?: GenCardSlots) => ReactNode
   quizRecordLabel?: (quiz: QuizCardData) => string
   failureCopy?: FailureCopy
@@ -84,7 +83,6 @@ export function AgentMessage({
   genCardSlots,
   sourceLabel,
   children,
-  statusIcon = <MascotSvg className="turn-ip" motion="think" />,
   renderGeneratedCard,
   quizRecordLabel,
   failureCopy = FAILURE_COPY,
@@ -99,10 +97,8 @@ export function AgentMessage({
     <div className="chat-message agent" data-at={message.at}>
       {sourceLabel && <div className="agentmark"><IconText name="sprout">{sourceLabel}</IconText></div>}
       {phase === 'waiting' || phase === 'thinking' ? (
-        /* 回合头：等待与正在思考共用同一行、同一只 IP 小图。
-           小图挂在相位切换之外——重挂会让它的骨骼动画从第 0 帧重来，每回合开头都会跳一下 */
-        <div className="turn-status">
-          {statusIcon}
+        /* 回合头：等待与正在思考共用同一只指示器；槽位与执行记录头一致，相位切换时不跳。 */
+        <div className="turn-status turn-waiting">
           {phase === 'waiting' ? <WaitTail /> : <ThinkTail thinking={message.thinking} />}
         </div>
       ) : (
@@ -147,27 +143,29 @@ export function AgentMessage({
       {phase === 'failed' && message.failure && (
         <FailureCard message={message} onRetry={onRetry} onSwitchModel={onSwitchModel} failureCopy={failureCopy} />
       )}
-      {phase === 'settled' && !revealing && (
-        <ActionBar text={message.text} at={message.at} onRetry={onRetry} />
+      {/* 落定与被叫停都给操作条：半截回答同样是用户要复制、要核对时间的内容。 */}
+      {(phase === 'settled' || phase === 'stopped') && !revealing && (
+        <ActionBar text={message.text} at={message.at} onRetry={phase === 'settled' ? onRetry : undefined} />
       )}
     </div>
   )
 }
 
-/** 等待首个模型输出时的呼吸点。 */
-export type WaitTailProps = Record<string, never>
+/** 等待首个模型输出：和「正在思考 / 正在执行」同一只指示器，只是词不同。
+ *  since 由调用方给（回合开始时间）；没有就按挂载时刻起表。 */
+export interface WaitTailProps { since?: string | number }
 
-export function WaitTail() {
+export function WaitTail({ since }: WaitTailProps) {
+  const mounted = useRef(Date.now())
   return (
-    <span className="turn-dots" aria-hidden="true">
-      <i />
-      <i />
-      <i />
+    <span className="turn-wait">
+      <span className="run-sr">等待响应</span>
+      <RunIndicator phase="waiting" since={since ?? mounted.current} />
     </span>
   )
 }
 
-/** 正在思考的尾段：走动秒数；摘要回来后换成可展开的落定态。 */
+/** 正在思考的尾段：同一只指示器，词是「正在思考」，秒数走同一个口径。 */
 export interface ThinkTailProps { thinking?: { summary: string; seconds: number } }
 
 export function ThinkTail({ thinking }: ThinkTailProps) {
@@ -177,13 +175,7 @@ export function ThinkTail({ thinking }: ThinkTailProps) {
     const t = window.setInterval(() => setElapsed(Date.now() - startRef.current), 200)
     return () => window.clearInterval(t)
   }, [])
-  const seconds = thinking?.seconds ?? Math.max(1, Math.round(elapsed / 1000))
-  return (
-    <>
-      <span className="turn-thinklabel">正在思考</span>
-      <span className="tm">{seconds} 秒</span>
-    </>
-  )
+  return <RunIndicator phase="thinking" durationMs={thinking?.seconds !== undefined ? thinking.seconds * 1000 : elapsed} />
 }
 
 /** 已思考（落定态）：静态 orb + 「已思考 N 秒」，可展开看教学化摘要。 */
@@ -251,7 +243,8 @@ export function StopLine({
 }: StopLineProps) {
   return (
     <div className="turn-stopline">
-      <Icon name="stop" size={12} />
+      {/* 12px 的描边方块在这个尺寸下像一个未勾选的复选框，换成实心终止符 */}
+      <span className="turn-stop-mark" aria-hidden="true" />
       <span>{empty ? STOP_EMPTY : STOP_WITH_CONTENT}</span>
       {empty
         ? onRetry && <button onClick={onRetry}><IconText name="restart" size={14}>重新生成</IconText></button>

@@ -11,7 +11,7 @@ import { activitySchema, courseActivityResultSchema, conversationArchiveStateSch
   conversationArchiveSetSchema, conversationArchiveImportSchema, type LearningActivity } from '@xunjie/contracts/learning-data';
 import { courseCatalogSchema, courseMaterialContentSchema, courseMaterialPartSchema, courseReleaseSchema } from '@xunjie/contracts/courses';
 import { courseCatalogTag } from './learning-http/course-catalog.js';
-import { manifestResources, componentAlgorithmBundleSchema, componentBundleSchema, componentDependencyContentSchema,
+import { manifestAlgorithm, manifestDependencies, manifestResources, componentAlgorithmBundleSchema, componentBundleSchema, componentDependencyContentSchema,
   componentRuntimeResourceContentSchema, componentPreparationReportsSchema,
   componentPreparationReportReceiptSchema, componentPreparationReportSubmissionSchema } from '@xunjie/contracts/components';
 import { executionQuerySchema, executionControlReceiptSchema, checkpointPageSchema, executionHistoryPageSchema, anyExecutionActionSchema, isCourseExecutionPlanV2, canonicalValue, executionDeviceSchema,
@@ -135,6 +135,8 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
   dispatchPermit?(): AgentDispatchPermit | undefined;
   withAuthority?<T>(permit: AgentDispatchPermit, work: () => Promise<T>): Promise<T>;
   executions?: ReturnType<typeof createLearningData>['executions'];
+  beforeProfileCutoff?(identity: SpaceIdentity, activityId: string): Promise<void>;
+  profileBatchQueued?(): void;
   executionEnvironment?(identity: SpaceIdentity): Promise<unknown>;
 }) {
   const ref = (id: string) => `school-client-${z.uuid().parse(id)}`;
@@ -262,18 +264,19 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       await cacheSchoolRead(connection, path);
       await courses.readComponent(activity.identity, fixed.releaseId, binding.key);
       const manifest = binding.definition.manifest;
-      if (manifest.formatVersion === 1 && manifest.algorithm) {
+      if (manifestAlgorithm(manifest)) {
         await cacheSchoolRead(connection, path + '/algorithm');
         await courses.readComponentAlgorithm(activity.identity, fixed.releaseId, binding.key);
       }
+      const declaredDeps = manifestDependencies(manifest);
       for (const resource of manifestResources(manifest)) {
         let value: { resourceId: string; sha256: string; byteLength: number; mediaType: string; contentBase64: string } | undefined;
         if (resource.kind === 'runtime') {
           const content = componentRuntimeResourceContentSchema.parse(await cacheSchoolRead(connection, path + '/resources/' + resource.path));
           if (content.path !== resource.path || content.role !== resource.role) throw new StorageError('corrupt');
           value = content;
-        } else if (resource.kind === 'dependency' && manifest.formatVersion === 2) {
-          const dependency = manifest.dependencies.find(item => item.resourceId === resource.resourceId)!;
+        } else if (resource.kind === 'dependency') {
+          const dependency = declaredDeps.find(item => item.resourceId === resource.resourceId)!;
           const content = componentDependencyContentSchema.parse(await cacheSchoolRead(connection, path + '/dependencies/' + dependency.dependencyId));
           if (content.dependencyId !== dependency.dependencyId) throw new StorageError('corrupt');
           value = content;
@@ -491,6 +494,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       const response = await fetch(new URL('/api/learning/' + route, connection.schoolEndpoint), {
         method: body === undefined ? 'GET' : 'POST', redirect: 'error', signal: scope ? AbortSignal.any([scope, signal]) : signal,
         headers: { 'content-type': 'application/json', ...(/^(?:agent-sessions(?:[/?]|$)|agent-sources$)/.test(route) ? { 'x-xj-agent-contract': '3' } : {}),
+          ...(route.startsWith('submissions/') ? { 'x-xj-course-submission-number': '1' } : {}),
           ...(authorized ? { authorization: `Bearer ${connection.grant!.token}` } : {}),
           ...(ifNoneMatch ? { 'if-none-match': ifNoneMatch } : {}) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -739,6 +743,11 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       }
     }
     return activity;
+  }
+  async function createLessonPreview(identity: SpaceIdentity, title: string, preview: NonNullable<LearningActivity['lessonPreview']>) {
+    const connection = await deviceStudy(identity);
+    const owner = connection.localBinding ? localLearning(connection) : studyLearning(connection);
+    return owner.createLessonPreview(identity, title, preview);
   }
   async function openActivity(identity: SpaceIdentity, activityId: string) {
     const connection = await identityConnection(identity);
@@ -1860,6 +1869,16 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
         const input = body === undefined ? undefined : schoolAcquisitionInputSchema.parse(body);
         return call(connection, route, input, true);
       }
+      if (parts[2] === 'fix' && body !== undefined) {
+        await local?.beforeProfileCutoff?.(identity, activityId).catch(() => {});
+        await learning.studentProfiles.submitLocally(identity, activityId, body);
+        local?.profileBatchQueued?.();
+        return { tracked: true };
+      }
+      async function registerProfileReceipt(receipt: ReturnType<typeof schoolSubmissionReceiptSchema.parse>) {
+        await learning.studentProfiles.accept(identity, activityId, receipt);
+        local?.profileBatchQueued?.();
+      }
       if (body !== undefined) {
         if (parts.length !== 2) throw new StorageError('invalid');
         const input = schoolSubmissionInputSchema.parse(body);
@@ -1868,7 +1887,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
         if (retained && JSON.stringify(canonicalValue(retained.input)) !== JSON.stringify(canonicalValue(input)))
           throw new StorageError('identity-conflict');
         await copies.cache(identity, key, { input, ...(retained?.receipt ? { receipt: retained.receipt } : {}) });
-        const known = schoolSubmissionReceiptSchema.nullable().parse(await call(connection,
+        const known = retained?.receipt ? schoolSubmissionReceiptSchema.parse(retained.receipt) : schoolSubmissionReceiptSchema.nullable().parse(await call(connection,
           `submissions/${activityId}/receipts/${input.requestId}`, undefined, true));
         const receipt = known ?? schoolSubmissionReceiptSchema.parse(await call(connection, route, input, true));
         const contentDigest = createHash('sha256').update(JSON.stringify(canonicalValue({ works: input.works,
@@ -1877,14 +1896,36 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
           || receipt.scope.principalId !== identity.principalId || receipt.scope.environmentId !== identity.environmentId
           || receipt.scope.spaceId !== identity.spaceId || receipt.contentDigest !== contentDigest) throw new StorageError('corrupt');
         await copies.cache(identity, key, { input, receipt });
+        await registerProfileReceipt(receipt).catch(() => {});
         return receipt;
       }
+      if (parts[2] === 'receipts') {
+        const cached = await copies.cached<{ receipt?: unknown }>(identity, `outbox/submission/${activityId}/${parts[3]}`);
+        if (cached?.receipt) {
+          const receipt = schoolSubmissionReceiptSchema.parse(cached.receipt);
+          await registerProfileReceipt(receipt).catch(() => {});
+          return receipt;
+        }
+      }
       const value = await cacheSchoolRead(connection, route, true);
-      if (parts.length === 2) return schoolSubmissionListSchema.parse(value);
-      if (parts[2] === 'receipts') return schoolSubmissionReceiptSchema.nullable().parse(value);
+      if (parts.length === 2) {
+        const list = schoolSubmissionListSchema.parse(value);
+        for (const { feedback: _feedback, ...receipt } of list.submissions) await registerProfileReceipt(receipt).catch(() => {});
+        return list;
+      }
+      if (parts[2] === 'receipts') {
+        const receipt = schoolSubmissionReceiptSchema.nullable().parse(value);
+        if (receipt) await registerProfileReceipt(receipt).catch(() => {});
+        return receipt;
+      }
       return schoolSubmissionSchema.parse(value);
     }
     return localForward(connection, route, body, learning);
+  }
+  async function recoverProfileReceipt(identity: SpaceIdentity, activityId: string, requestId: string) {
+    const connection = await identityConnection(identity, false);
+    if (!localStudyMode(connection)) return;
+    await studyForward(connection, `submissions/${activityId}/receipts/${requestId}`);
   }
   async function teacherCatalog(identity: SpaceIdentity) {
     const cache = local?.studyCopies;
@@ -1957,7 +1998,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
       `|agent-settings(?:/receipts/${id})?` +
       `|conversation-archives(?:/(?:set|import))?` +
       `|conversation-history(?:/update)?` +
-      `|activity-receipts/${id}(?:/${id})?|submissions/${id}(?:/${id}|/receipts/${id})?` +
+      `|activity-receipts/${id}(?:/${id})?|submissions/${id}(?:/${id}|/fix|/receipts/${id})?` +
       `|agent-sessions(?:/(?:update|workspace|${id}(?:/(?:conversation|events|skills(?:/select)?|materials(?:/.*)?|pdf(?:/.*)?|inputs(?:/${id}/control)?|runs/${id}(?:/(?:stop|continue))?|snapshots/${id}|requests/${id}|waits/${id}/responses))?))?` +
       `|pdf/${id}(?:/read|/find|/course|/(?:documents|reads|originals)/${id})?` +
       `|materials/${id}(?:/search|/requests/${id}|/${id}(?:/remove|/versions/[1-9][0-9]*(?:/read)?)?)?` +
@@ -2036,6 +2077,7 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     if (route === 'course-notifications') return call(connection, route, body, true);
     if (route === 'course-inbox' || route === 'course-inbox/contacts') return call(connection, route + search, body, true);
     if (localStudyMode(connection) && route !== 'connections/revoke' && !route.startsWith('manage/')) return studyForward(connection, route, body, search);
+    if (route.startsWith('submissions/') && route.endsWith('/fix') && body !== undefined) return { tracked: false };
     // The learning-data owner evaluates the prediction against the student's saved work,
     // including when the executor is on a different device.
     if (route.startsWith('executions/') && (route.endsWith('/visibility') || route.endsWith('/displayed'))) {
@@ -2257,8 +2299,8 @@ export function createSchoolClient(root: string, environment: RuntimeEnvironment
     await rememberCleanupDestination(connection);
     return call(connection, `native-channel/${operation}`, input, true);
   }
-  return { list, account, start, connect, complete, configureLocal, configureModel, configureAgent, forward, teacherCatalog, teacherPublished, teacherDesign, nativeChannelCall, workspaceIndexOwner,
+  return { list, account, start, connect, complete, configureLocal, configureModel, configureAgent, forward, recoverProfileReceipt, teacherCatalog, teacherPublished, teacherDesign, nativeChannelCall, workspaceIndexOwner,
     pollStudyDownloads, pauseDownloads: downloads.pause, resumeDownloads() { downloads.resume(); nextDownloadScan = 0; },
-    authorizeModel, authorizeModelDispatch, authorizePermit, inRemoteModelTask: () => !!modelTaskAuthorization.getStore() || !!pairedModelScope.getStore(), schoolModel, pollModelTasks, agentDependency, sessionDependency, sessionDirectory, sessionAgent, sessionSkills, learningSources, openActivity, confirmsCourseUpgrade, openDeviceStudy, authorizeDeviceStudy: async (identity: SpaceIdentity) => { await deviceStudy(identity); }, dependenciesForSession, querySource, identityForAgent, publishExecutionRecord, executionEnvironmentFor
+    authorizeModel, authorizeModelDispatch, authorizePermit, inRemoteModelTask: () => !!modelTaskAuthorization.getStore() || !!pairedModelScope.getStore(), schoolModel, pollModelTasks, agentDependency, sessionDependency, sessionDirectory, sessionAgent, sessionSkills, learningSources, openActivity, confirmsCourseUpgrade, openDeviceStudy, createLessonPreview, authorizeDeviceStudy: async (identity: SpaceIdentity) => { await deviceStudy(identity); }, dependenciesForSession, querySource, identityForAgent, publishExecutionRecord, executionEnvironmentFor
   };
 }

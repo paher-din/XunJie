@@ -10,6 +10,11 @@ import type { AgentToolResult } from '@xunjie/contracts/agent-runtime';
 import type { AgentTool, Facts, ToolCall, ToolContext } from '@xunjie/agent-runtime';
 import { completed, errored, fits, json, projectResult, toolFeedbackBytes } from '../../capabilities/tool-support.js';
 import { verifyProjectCreation, type CreationQuestionsPort } from '../creation-policy.js';
+import { createInboxTool, inboxToolName, type StudentInboxPort } from './inbox-tool.js';
+import { chinaDateString, chinaInstant, chinaTimeString, describeScheduledTaskSchedule, describeScheduledTaskTrigger,
+  nextScheduledRun, scheduledTaskToolCommandSchema,
+  type ScheduledTaskPort, type ScheduledTaskSchedule, type ScheduledTaskToolSchedule,
+  type ScheduledTaskView } from '@xunjie/contracts/scheduled-tasks';
 
 export interface WorkspaceSessionReceipt { sessionId: string; activityId: string; target: LearningTarget; ready: boolean; }
 export interface ProjectMaterialsReceipt { requestId: string; activityId: string; references: PersonalProjectMaterialReference[]; }
@@ -34,6 +39,9 @@ export interface LearningToolsHost {
   /** Reauthorize a historical source before it re-enters a home-session model request. */
   historySource?(identity: SpaceIdentity, sessionId: string, source: Facts): Promise<boolean>;
   searchWorkspaceHistory?(identity: SpaceIdentity, input: WorkspaceHistorySearch, signal: AbortSignal): Promise<WorkspaceHistoryMatches>;
+  /** Only the personal desktop owns scheduled tasks; the port is bound to the asking conversation. */
+  tasks?(identity: SpaceIdentity, sessionId: string): ScheduledTaskPort;
+  inbox?: () => Promise<StudentInboxPort | null>;
 }
 const same = (a: unknown, b: unknown) => canonicalDigest(a) === canonicalDigest(b);
 const subject = (identity: Omit<SpaceIdentity, 'name'>) => [identity.environmentId, identity.spaceId, identity.principalId, identity.kind];
@@ -43,6 +51,7 @@ const schemas = { list_learning_tasks: learningPageSchema, search_learning: lear
 type ToolName = keyof typeof schemas;
 /** Stable names actually assembled by this host, for Skill allowed-tools resolution. */
 export const learningToolNames: readonly string[] = Object.keys(schemas);
+export { inboxToolName };
 const descriptions: Record<ToolName, string> = {
   list_learning_tasks: '分页列出宿主当前获准的个人和学校学习任务。缺失截止时间如实标明。',
   search_learning: '在当前获准 owner 中搜索学习任务、作品、实验记录和对话；对话仅作来源资料。',
@@ -267,7 +276,317 @@ export function createLearningTools(host: LearningToolsHost): AgentTool[] {
     return projectResult(json({ operationId: project.operationId, ...summary }), JSON.stringify(summary));
   }
 
-  return (Object.keys(schemas) as ToolName[]).map(name => ({
+  // The model only needs the envelope; shapes live in the description and are validated by
+  // scheduledTaskToolCommandSchema. Keeping nested unions out of the wire schema keeps the
+  // whole tool set inside the model gateway's 24 KB request budget.
+  const taskToolSchema = z.object({
+    action: z.enum(['create', 'list', 'view', 'update', 'pause', 'resume', 'remove', 'run']),
+    name: z.string().max(2000).optional(),
+    schedule: z.unknown().optional(),
+    trigger: z.unknown().optional(),
+    target: z.unknown().optional(),
+    taskId: z.string().optional(),
+    changes: z.unknown().optional(),
+  }).strict();
+  const taskInputSchema = z.toJSONSchema(taskToolSchema, { io: 'input',
+    override({ jsonSchema }) { if (jsonSchema.format === 'uuid') delete jsonSchema.format; } });
+  const taskDescription = '定时任务：到点或以收件箱事件触发时，让本会话助手主动说一次话。'
+    + 'action=create 时给 name，以及 schedule 或 trigger（二选一）。时间都用中国时间：'
+    + 'schedule 支持 {"kind":"once","date":"2026-12-07","time":"09:00"}、{"kind":"once","inMinutes":1}、'
+    + '{"kind":"daily","time":"08:30"}、{"kind":"workdays","time":"08:30"}、'
+    + '{"kind":"weekly","time":"09:00","weekdays":[1,3]}、{"kind":"every-hours","hours":2}、'
+    + '{"kind":"dates","time":"09:00","dates":["2026-12-08"]}。“一分钟后”用 inMinutes:1，不要填当前这一分钟。'
+    + 'trigger 至少给 events 或 deadline：events 可取 new-task、task-update、teacher-feedback、teacher-message；'
+    + 'courseId 为空表示全部课程；deadline 如 {"advanceMinutes":720,"scope":{"kind":"all"}}。'
+    + 'target 省略时绑定当前会话；也可 continue（接续新会话）、new（每次新会话）或 session+sessionId。'
+    + '其他 action：list、view、update、pause、resume、remove、run；update 在 changes 里放要改的字段。'
+    + '用 taskId 或准确的 name 定位任务；同名多条会列出候选 taskId，直接用它重试。重复创建会返回原条目。这一步完成后，没有其他待办就直接回复；不要为了验证重复调用。';
+
+  const taskClock = (task: ScheduledTaskView) => task.schedule ? describeScheduledTaskSchedule(task.schedule)
+    : task.trigger ? describeScheduledTaskTrigger(task.trigger) : '未设置';
+  const taskTarget = (task: ScheduledTaskView) => task.target.mode === 'session' ? `会话「${task.sessionTitle ?? '已不存在的会话'}」`
+    : task.target.mode === 'new' ? '每次新会话' : `接续「${task.sessionTitle ?? '下一条新会话'}」`;
+  const taskNext = (task: ScheduledTaskView) => task.paused ? '已暂停' : !task.nextRunAt ? '等待触发'
+    : `下次 ${chinaDateString(new Date(task.nextRunAt))} ${chinaTimeString(new Date(task.nextRunAt))}`;
+  const taskLine = (task: ScheduledTaskView, withId = false) =>
+    `• ${task.name}${withId ? `（${task.taskId}）` : ''} — ${taskClock(task)}；${taskTarget(task)}；${taskNext(task)}`;
+  const runLabels = { schedule: '按时间', manual: '立即运行', inbox: '收件箱', deadline: '截止提醒' } as const;
+  const stateLabels = { waiting: '排队', running: '运行中', completed: '完成', failed: '失败', missed: '错过', skipped: '跳过' } as const;
+
+  function absoluteTaskSchedule(schedule: ScheduledTaskToolSchedule | null | undefined):
+    ScheduledTaskSchedule | null | undefined {
+    if (schedule === undefined || schedule === null || schedule.kind !== 'once' || !('inMinutes' in schedule))
+      return schedule;
+    const now = Date.now();
+    const at = new Date(now + schedule.inMinutes * 60_000);
+    at.setSeconds(0, 0);
+    if (at.getTime() <= now) at.setMinutes(at.getMinutes() + 1);
+    return { kind: 'once', date: chinaDateString(at), time: chinaTimeString(at) };
+  }
+
+  function noFuture(schedule: ScheduledTaskSchedule | null | undefined, at: Date): boolean {
+    if (!schedule) return false;
+    if (schedule.kind === 'once') return chinaInstant(schedule.date, schedule.time) <= at;
+    return nextScheduledRun(schedule, at) === null;
+  }
+
+  /** A model can retry the same create in one Turn with a reordered title. Keep that
+   * retry from becoming a second visible task; different clocks or triggers still pass. */
+  const turnCreates = new Map<string, { names: string[]; keys: Set<string> }>();
+  const nameCore = (name: string) => name
+    .replace(/提醒|任务|定时|每天|每日|每周|每次|一次|早上|上午|下午|晚上|凌晨|早晨|傍晚|中午|明天|今天|后天|大后天|早|晚|我|的|帮我|请/g, '')
+    .replace(/周|星期|礼拜|半/g, '')
+    .replace(/[\d一二三四五六七八九十两]+点/g, '')
+    .replace(/[一二三四五六七八九十两]/g, '')
+    .replace(/[\d:：]+/g, '')
+    .replace(/[年月日号时分秒]/g, '')
+    .replace(/[^\p{L}\p{N}]/gu, '');
+  const createKey = (name: string, schedule: ScheduledTaskSchedule | null, trigger: unknown) => {
+    const stripped = nameCore(name);
+    const nameKey = stripped || [...name.replace(/[^\p{L}\p{N}]/gu, '')].sort().join('');
+    return JSON.stringify({ nameKey, schedule, trigger });
+  };
+  function priorCreate(turnId: string, key: string): string | undefined {
+    const prior = turnCreates.get(turnId);
+    if (!prior || !prior.keys.has(key)) return undefined;
+    return prior.names[0];
+  }
+  function rememberCreate(turnId: string, name: string, key: string) {
+    if (turnCreates.size > 200) turnCreates.delete(turnCreates.keys().next().value!);
+    const prior = turnCreates.get(turnId);
+    if (prior) { prior.keys.add(key); prior.names.push(name); }
+    else turnCreates.set(turnId, { names: [name], keys: new Set([key]) });
+  }
+  const turnMutations = new Map<string, string>();
+  const mutationLabel: Record<string, string> = {
+    create: '创建', update: '更新', pause: '暂停', resume: '恢复', remove: '删除', run: '运行',
+  };
+  function rememberMutation(turnId: string, action: string) {
+    if (turnMutations.size > 200) turnMutations.delete(turnMutations.keys().next().value!);
+    turnMutations.set(turnId, action);
+  }
+
+  function taskFailure(error: unknown): AgentToolResult {
+    if (error instanceof StorageError && error.code === 'missing')
+      return errored('没有找到这条任务。请先用 list 或 view 按名称确认，再重试。');
+    if (error instanceof StorageError && error.code === 'invalid')
+      return errored('任务参数不符合要求：时间、触发条件或目标需要满足工具说明，并且必须留一个未来的时间或触发条件。');
+    if (error instanceof StorageError && error.code === 'forbidden')
+      return errored('当前空间不能操作这条定时任务。');
+    throw error;
+  }
+
+  const turnCalls = new Map<string, Map<string, number>>();
+  const turnResults = new Map<string, Extract<AgentToolResult, { kind: 'completed' }>>();
+  const turnResultReplays = new Map<string, number>();
+  const turnCreateResults = new Map<string, Extract<AgentToolResult, { kind: 'completed' }>>();
+  const stable = (value: unknown): string => {
+    if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
+    if (value && typeof value === 'object') return `{${Object.entries(value as Record<string, unknown>)
+      .sort(([left], [right]) => left.localeCompare(right)).map(([key, item]) => `${JSON.stringify(key)}:${stable(item)}`).join(',')}}`;
+    return JSON.stringify(value);
+  };
+  function repeated(turnId: string, signature: string, action: string): boolean {
+    if (turnCalls.size > 200) turnCalls.delete(turnCalls.keys().next().value!);
+    const calls = turnCalls.get(turnId) ?? new Map<string, number>();
+    const count = (calls.get(signature) ?? 0) + 1;
+    calls.set(signature, count);
+    turnCalls.set(turnId, calls);
+    return count > (['list', 'view', 'create', 'update', 'pause', 'resume', 'remove', 'run'].includes(action) ? 1 : 2);
+  }
+
+
+  async function scheduledTaskTool(call: ToolCall, ctx: ToolContext): Promise<AgentToolResult> {
+    const replayable = new Set(['create', 'list', 'view', 'update', 'pause', 'resume', 'remove']);
+    const remember = (signature: string, action: string,
+      result: Extract<AgentToolResult, { kind: 'completed' }>) => {
+      if (result.outcome === 'success' && replayable.has(action)) {
+        if (turnResults.size > 500) turnResults.delete(turnResults.keys().next().value!);
+        turnResults.set(`${ctx.turnId}\0${signature}`, result);
+      }
+      return result;
+    };
+    const replayNote = (action: string) => action === 'create'
+      ? '这条任务本回合已经创建成功，就是下面这一条，不要再次创建。'
+      : '这是本回合刚返回的同一份结果，直接使用，不要再次调用。';
+    const port = host.tasks?.(ctx.identity, ctx.sessionId);
+    if (!port) return errored('定时任务只在这台电脑的个人空间里可用。');
+
+    async function taskLocator(input: { taskId?: string | null | undefined; name?: string | null | undefined }):
+      Promise<{ taskId?: string; error?: string }> {
+      const explicit = typeof input.taskId === 'string' ? input.taskId.trim() : '';
+      if (explicit) return { taskId: explicit };
+      const name = typeof input.name === 'string' ? input.name.trim() : '';
+      if (!name) return { error: '请给 taskId 或任务名称。' };
+      const matches = (await port!.list()).filter(task => task.name === name);
+      if (matches.length === 1) return { taskId: matches[0]!.taskId };
+      if (matches.length > 1) {
+        const lines = matches.slice(0, 5).map(task => `${task.taskId}（${taskClock(task)}；${taskTarget(task)}）`);
+        return { error: `有 ${matches.length} 条任务都叫「${name}」，请直接用 taskId 指定：\n${lines.join('\n')}`
+          + `${matches.length > 5 ? '\n只列了前 5 条。' : ''}` };
+      }
+      return { error: `没有找到名为「${name}」的任务。请先用 list 查看。` };
+    }
+
+    const raw = call.input && typeof call.input === 'object' ? { ...call.input } as Record<string, unknown> : call.input;
+    if (raw && typeof raw === 'object') {
+      if (raw.action === 'create') {
+        const target = raw.target;
+        if (target && typeof target === 'object') {
+          const value = target as Record<string, unknown>;
+          if (value.mode === 'session' && !('sessionId' in value)) raw.target = null;
+        }
+        raw.schedule ??= null; raw.trigger ??= null; raw.target ??= null;
+      }
+      const normalizeTrigger = (value: unknown) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+        const trigger = { ...(value as Record<string, unknown>) };
+        if (trigger.events === undefined) trigger.events = [];
+        if (typeof trigger.events === 'string') trigger.events = [trigger.events];
+        const scope = trigger.scope as Record<string, unknown> | undefined;
+        if (scope && typeof scope === 'object') {
+          if (scope.kind === 'course' && typeof scope.courseId === 'string') trigger.courseId = scope.courseId;
+          if (scope.kind === 'all') trigger.courseId = null;
+          delete trigger.scope;
+        }
+        if (trigger.courseId === undefined || trigger.courseId === '') trigger.courseId = null;
+        if (trigger.deadline === undefined) trigger.deadline = null;
+        return trigger;
+      };
+      if (raw.trigger) raw.trigger = normalizeTrigger(raw.trigger);
+      if (raw.action === 'update' && raw.changes && typeof raw.changes === 'object') {
+        const changes = { ...raw.changes } as Record<string, unknown>;
+        if (changes.trigger) changes.trigger = normalizeTrigger(changes.trigger);
+        raw.changes = changes;
+      }
+      if (raw.action === 'update' && raw.changes && typeof raw.changes === 'object') {
+        const changes = { ...raw.changes } as Record<string, unknown>;
+        const target = changes.target;
+        if (target && typeof target === 'object') {
+          const value = target as Record<string, unknown>;
+          if (value.mode === 'session' && !('sessionId' in value))
+            changes.target = { mode: 'session', sessionId: ctx.sessionId };
+        }
+        raw.changes = changes;
+      }
+    }
+    const command = scheduledTaskToolCommandSchema.safeParse(raw);
+    if (!command.success) return errored('任务参数不完整或时间格式不对，请按工具说明补齐。');
+    const input = command.data;
+    const signature = stable(raw);
+    const cacheKey = `${ctx.turnId}\0${signature}`;
+    const cached = turnResults.get(cacheKey);
+    if (cached && replayable.has(input.action)) {
+      const replays = (turnResultReplays.get(cacheKey) ?? 0) + 1;
+      if (replays <= 1) {
+        if (turnResultReplays.size > 500) turnResultReplays.delete(turnResultReplays.keys().next().value!);
+        turnResultReplays.set(cacheKey, replays);
+        return completed(`${replayNote(input.action)}\n${cached.summary}`, cached.data === undefined ? undefined : json(cached.data));
+      }
+      return errored('同一结果已经返回过两次，不要继续重复调用；直接使用上面的结果回复用户。');
+    }
+    if (repeated(ctx.turnId, signature, input.action)) {
+      const done = turnMutations.get(ctx.turnId);
+      return errored(done === input.action
+        ? `本回合已经成功${mutationLabel[input.action] ?? '操作'}，不要重复；继续完成其他待办，没有就回复用户。`
+        : '同一个操作已经重复调用过，不要再来一遍；继续完成其他待办，没有就回复用户。');
+    }
+    if (input.action === 'create') {
+      const schedule = absoluteTaskSchedule(input.schedule) ?? null;
+      if ((schedule === null) === (input.trigger === null))
+        return errored('创建任务需要且只能提供 schedule 或 trigger 其中一个。');
+      if (noFuture(schedule, new Date()))
+        return errored('这个时间已经过去了，任务没有保存。请改成未来的时间；“一分钟后”可直接用 schedule: {"kind":"once","inMinutes":1}。');
+      const key = createKey(input.name, schedule, input.trigger);
+      const prior = priorCreate(ctx.turnId, key);
+      if (prior) {
+        const priorResult = turnCreateResults.get(`${ctx.turnId}\0${key}`);
+        return priorResult
+          ? completed(`这条任务本回合已经创建成功，就是下面这一条，不要再次创建。\n${priorResult.summary}`, priorResult.data === undefined ? undefined : json(priorResult.data))
+          : errored(`本回合已经创建过「${prior}」，不要再次创建；继续完成其他待办，没有就回复用户。`);
+      }
+      let result;
+      try {
+        result = await port.create({ name: input.name, schedule, trigger: input.trigger, target: input.target });
+      } catch (error) { return taskFailure(error); }
+      rememberCreate(ctx.turnId, result.task.name, key); rememberMutation(ctx.turnId, 'create');
+      const when = result.task.nextRunAt
+        ? `${chinaDateString(new Date(result.task.nextRunAt))} ${chinaTimeString(new Date(result.task.nextRunAt))}` : '等触发';
+      const text = (result.duplicate
+        ? `这条任务之前已经建过，没有新建。${taskClock(result.task)}；${taskTarget(result.task)}；${taskNext(result.task)}`
+        : `已建好「${result.task.name}」，下次在 ${when}，${taskTarget(result.task)}`)
+        + `（taskId: ${result.task.taskId}）。`
+        + '这一步已完成；没有其他待办就直接回复用户，不要为了验证再调用 list/view/create。';
+      const receipt = completed(text, json({ message: text, duplicate: result.duplicate, taskId: result.task.taskId,
+        name: result.task.name, nextRunAt: result.task.nextRunAt, paused: result.task.paused }));
+      if (turnCreateResults.size > 500) turnCreateResults.delete(turnCreateResults.keys().next().value!);
+      turnCreateResults.set(`${ctx.turnId}\0${key}`, receipt);
+      return remember(signature, input.action, receipt);
+    }
+    if (input.action === 'list') {
+      const tasks = await port.list();
+      const counts = new Map<string, number>();
+      for (const task of tasks) counts.set(task.name, (counts.get(task.name) ?? 0) + 1);
+      const visible = tasks.slice(0, 50);
+      const lines = visible.map(task => taskLine(task, (counts.get(task.name) ?? 0) > 1));
+      if (tasks.length > visible.length) lines.push(`另有 ${tasks.length - visible.length} 条未显示；可按名称用 view 查看。`);
+      return remember(signature, input.action, completed(lines.length ? lines.join('\n') : '目前没有定时任务。',
+        json({ tasks: visible, total: tasks.length, truncated: tasks.length > visible.length })));
+    }
+    if (input.action === 'view') {
+      const locator = await taskLocator(input);
+      if (locator.error) return errored(locator.error);
+      let detail;
+      try { detail = await port.read(locator.taskId!); } catch (error) { return taskFailure(error); }
+      const runs = detail.runs.slice(0, 3).map(run => `• ${chinaDateString(new Date(run.scheduledFor))} `
+        + `${chinaTimeString(new Date(run.scheduledFor))} ${runLabels[run.reason]} ${stateLabels[run.state]}`
+        + `${run.note ? `：${run.note}` : ''}`);
+      return remember(signature, input.action, completed(`${taskLine(detail.task)}${runs.length ? `\n最近运行：\n${runs.join('\n')}` : ''}`,
+        json({ taskId: detail.task.taskId, runs: detail.runs.slice(0, 3) })));
+    }
+    if (input.action === 'update') {
+      const locator = await taskLocator(input);
+      if (locator.error) return errored(locator.error);
+      const changes = input.changes ?? {};
+      const schedule = changes.schedule === undefined ? undefined : absoluteTaskSchedule(changes.schedule);
+      if (schedule !== undefined && noFuture(schedule, new Date()))
+        return errored('这个时间已经过去了，任务没有修改。请改成未来的时间。');
+      if (changes.schedule === null && changes.trigger === null)
+        return errored('任务必须保留一个时间或触发条件，不能同时清空。');
+      let task;
+      try {
+        task = await port.update(locator.taskId!, {
+          ...(changes.name !== undefined ? { name: changes.name } : {}),
+          ...(schedule !== undefined ? { schedule } : {}),
+          ...(changes.trigger !== undefined ? { trigger: changes.trigger } : {}),
+          ...(changes.target !== undefined ? { target: changes.target } : {}),
+        });
+      } catch (error) { return taskFailure(error); }
+      rememberMutation(ctx.turnId, 'update');
+      return remember(signature, input.action, completed(`已更新。没有其他待办就直接回复用户，不要再用 list/view 验证。\n${taskLine(task)}`, json({ message: `已更新：${task.name}`, taskId: task.taskId, name: task.name,
+        nextRunAt: task.nextRunAt, paused: task.paused, sessionTitle: task.sessionTitle })));
+    }
+    const locator = await taskLocator(input);
+    if (locator.error) return errored(locator.error);
+    try {
+      if (input.action === 'pause' || input.action === 'resume') {
+        const task = await port.setPaused(locator.taskId!, input.action === 'pause');
+        rememberMutation(ctx.turnId, input.action);
+        return remember(signature, input.action, completed(`${input.action === 'pause' ? '已暂停' : '已恢复'}。没有其他待办就直接回复用户，不要再用 list/view 验证。\n${taskLine(task)}`,
+          json({ message: input.action === 'pause' ? '已暂停' : '已恢复', taskId: task.taskId, paused: task.paused, nextRunAt: task.nextRunAt })));
+      }
+      if (input.action === 'remove') {
+        await port.remove(locator.taskId!);
+        rememberMutation(ctx.turnId, 'remove');
+        return remember(signature, input.action, completed('已删除这条任务。没有其他待办就直接回复用户，不要再用 list/view 验证。', json({ message: '已删除这条任务。', removed: locator.taskId! })));
+      }
+      const run = await port.run(locator.taskId!);
+      rememberMutation(ctx.turnId, 'run');
+      return completed('已开始运行，结果会写进这条任务绑定的会话。', json({ message: '已开始运行。', run }));
+    } catch (error) { return taskFailure(error); }
+  }
+
+  const tools: AgentTool[] = (Object.keys(schemas) as ToolName[]).map(name => ({
     definition: { name, description: descriptions[name], inputSchema: inputSchemaOf(name) },
     supportsBackground: false,
     async execute(call: ToolCall, ctx: ToolContext): Promise<AgentToolResult> {
@@ -289,4 +608,8 @@ export function createLearningTools(host: LearningToolsHost): AgentTool[] {
       return name === 'create_personal_project' ? createTool(call, ctx) : readTool(name, call);
     },
   }));
+  if (host.tasks) tools.push({ definition: { name: 'schedule', description: taskDescription, inputSchema: taskInputSchema },
+    supportsBackground: false, execute: scheduledTaskTool });
+  if (host.inbox) tools.push(createInboxTool(host.inbox));
+  return tools;
 }

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { ShellFrame } from '@xunjie/ui/foundation'
 import './teacher-entry-skeleton.css'
 
-export type TeacherEntryView = 'overview' | 'inbox' | 'workbench'
+export type TeacherEntryView = 'overview' | 'inbox' | 'workbench' | 'components'
 export interface TeacherEntryRoute {
   view: TeacherEntryView
   courseId: string | null
@@ -15,7 +15,7 @@ export function readTeacherEntryRoute(search?: string): TeacherEntryRoute {
   const params = new URLSearchParams(search ?? (typeof location === 'undefined' ? '' : location.search))
   const view = params.get('teacher')
   return {
-    view: params.has('course') ? 'workbench' : view === 'workbench' || view === 'inbox' ? view : 'overview',
+    view: params.has('course') ? 'workbench' : view === 'workbench' || view === 'inbox' || view === 'components' ? view : 'overview',
     courseId: params.get('course'),
   }
 }
@@ -35,6 +35,7 @@ export function TeacherEntrySkeleton({ label = '正在打开教学空间', brand
           <div className={'teacher-entry-nav-item' + (route.view === 'overview' ? ' is-active' : '')}><span className="teacher-entry-nav-icon" /><span className="teacher-entry-line" style={{ width: 58 }} /></div>
           <div className={'teacher-entry-nav-item' + (route.view === 'inbox' ? ' is-active' : '')}><span className="teacher-entry-nav-icon" /><span className="teacher-entry-line" style={{ width: 46 }} /></div>
           <div className={'teacher-entry-nav-item' + (route.view === 'workbench' ? ' is-active' : '')}><span className="teacher-entry-nav-icon" /><span className="teacher-entry-line" style={{ width: 42 }} /></div>
+          <div className={'teacher-entry-nav-item' + (route.view === 'components' ? ' is-active' : '')}><span className="teacher-entry-nav-icon" /><span className="teacher-entry-line" style={{ width: 46 }} /></div>
         </nav>}
         bottom={<div className="side-bottom teacher-entry-bottom">
           <div className="teacher-entry-account"><span className="teacher-entry-avatar" /><span className="teacher-entry-line" style={{ width: 66 }} /></div>
@@ -58,7 +59,7 @@ export function LearningEntrySkeleton({ content }: { content?: ReactNode } = {})
 export function TeacherContentSkeleton({ route = overviewRoute }: { route?: TeacherEntryRoute }) {
   if (route.courseId) return <CourseContentSkeleton />
   if (route.view === 'inbox') return <InboxContentSkeleton />
-  if (route.view === 'workbench') return <WorkbenchContentSkeleton />
+  if (route.view === 'workbench' || route.view === 'components') return <WorkbenchContentSkeleton />
   return <OverviewContentSkeleton />
 }
 

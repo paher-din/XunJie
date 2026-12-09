@@ -33,7 +33,7 @@
 | `copy.ts` 旧策略文案 | 旧演示额度与重置规则只在兼容层保留；正式 copy 不带这些模拟规则 |
 | `PromptInput` 旧适配器／页面控制 | 第二批已迁完整输入 UI、对话空态／视口／Dock 等，见 `../home/COVERAGE.md`；旧模型配置、文件资源、接纳／排队与网络／路由仍留旧层。会话历史由主 agent 负责 |
 
-正式 `AgentMessage` 的 `renderGeneratedCard` 由宿主接入生成内容，`quizRecordLabel` 与 `failureCopy` 提供实际记录和规则事实；品牌默认取正式 brand，可通过 `statusIcon` 覆盖。
+正式 `AgentMessage` 的 `renderGeneratedCard` 由宿主接入生成内容，`quizRecordLabel` 与 `failureCopy` 提供实际记录和规则事实；品牌默认取正式 brand；回合进行中的状态图标统一由 `RunIndicator` 承担，消息不再单独传 `statusIcon`。
 旧 ui/chat/AttachmentTile 兼容入口由主 agent 处理，本批未修改。
 
 ## 验证

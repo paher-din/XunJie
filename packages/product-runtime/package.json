@@ -44,6 +44,18 @@
     "./learning-http/github-skill": {
       "types": "./dist/learning-http/github-skill.d.ts",
       "import": "./dist/learning-http/github-skill.js"
+    },
+    "./assistant-channels": {
+      "types": "./dist/assistant-channels/index.d.ts",
+      "import": "./dist/assistant-channels/index.js"
+    },
+    "./scheduled-tasks": {
+      "types": "./dist/scheduled-tasks/index.d.ts",
+      "import": "./dist/scheduled-tasks/index.js"
+    },
+    "./student-inbox": {
+      "types": "./dist/student-inbox.d.ts",
+      "import": "./dist/student-inbox.js"
     }
   },
   "scripts": {
@@ -53,18 +65,25 @@
     "test": "node ../../scripts/test.mjs product-runtime"
   },
   "dependencies": {
+    "@anthropic-ai/sandbox-runtime": "^0.0.83",
+    "@larksuite/channel": "^0.7.1",
+    "@microsoft/mxc-sdk": "^1.2.0",
+    "@xunjie/agent-runtime": "0.1.0",
+    "@xunjie/agents": "0.1.0",
     "@xunjie/contracts": "0.1.0",
-    "@xunjie/storage": "0.1.0",
     "@xunjie/learning-space": "0.1.0",
     "@xunjie/model-gateway": "0.1.0",
+    "@xunjie/storage": "0.1.0",
+    "jpeg-js": "^0.4.4",
     "pg": "8.16.3",
-    "@xunjie/agents": "0.1.0",
-    "zod": "4.6.5",
-    "@xunjie/agent-runtime": "0.1.0"
+    "pngjs": "^7.0.0",
+    "wechat-ilink-client": "^0.1.0",
+    "zod": "4.6.5"
   },
   "devDependencies": {
     "@types/node": "24.19.1",
     "@types/pg": "8.15.6",
+    "@types/pngjs": "^6.0.5",
     "typescript": "~5.9.2"
   }
 }

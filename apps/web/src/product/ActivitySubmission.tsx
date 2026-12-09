@@ -25,6 +25,7 @@ export interface ActivitySubmissionTransport {
   list(): Promise<unknown>
   receipt(requestId: string): Promise<unknown>
   submit(input: SchoolSubmissionInput): Promise<unknown>
+  fix?(input: { requestId: string; releaseId: string }): Promise<unknown>
   read(submissionId: string): Promise<unknown>
   history(): Promise<ExecutionHistoryEntry[]>
   nativeSessions?(): Promise<ExecutionQuery[]>
@@ -76,7 +77,7 @@ function resultLabel(entry: ExecutionResult, activity: LearningActivity) {
 
 type Props = { activity: LearningActivity; spaceKey: string; namespace: string; authorized: boolean
   workspace: Pick<ReliableWorkspace, 'snapshot' | 'leave' | 'isReadOnly'>; artifacts: ArtifactEntry[]
-  execution?: Pick<ExecutionController, 'subscribe' | 'snapshot' | 'artifact'>
+  execution?: Pick<ExecutionController, 'subscribe' | 'snapshot' | 'artifact'> & Partial<Pick<ExecutionController, 'synchronize'>>
   beforeFreeze?: () => Promise<void>; isComposing?: () => boolean; transport?: ActivitySubmissionTransport }
 
 /** The account/target key also remounts every async lifetime, including late modal replies. */
@@ -97,6 +98,7 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
       receipt: id => learningRequest(activity, spaceKey, namespace, `${path}/receipts/${id}`),
       read: id => learningRequest(activity, spaceKey, namespace, `${path}/${id}`),
       submit: input => learningRequest(activity, spaceKey, namespace, path, input),
+      fix: input => learningRequest(activity, spaceKey, namespace, `${path}/fix`, input),
       history: () => executions.history!(), nativeSessions: () => createSessionTransport(activity, spaceKey, namespace).list(),
       artifact: id => executions.artifact!(id) }
   }, [provided, activity, spaceKey, namespace])
@@ -156,6 +158,8 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
     }))
   }
   async function deliver(input: SchoolSubmissionInput) {
+    if (!current()) return
+    if (writable() && input.releaseId) await transport.fix?.({ requestId: input.requestId, releaseId: input.releaseId }).catch(() => {})
     if (!current()) return
     const known = await transport.receipt(input.requestId)
     if (!current()) return
@@ -310,6 +314,7 @@ function SchoolSubmissionControl({ activity, spaceKey, namespace, authorized, wo
         prepared.current = structuredClone(parsed.data)
       }
       const input = prepared.current
+      await execution?.synchronize?.()
       protecting = true
       const saved = await records.change(journalKey, saved => {
         if (saved?.entries.some(entry => !entry.receipt)) return saved

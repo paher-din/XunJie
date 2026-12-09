@@ -16,7 +16,7 @@ const dependencies = {
   contracts: [], storage: ['contracts'],
   'agent-runtime': ['contracts', 'storage', 'model-gateway'], 'model-gateway': ['contracts', 'storage'],
   'learning-space': ['contracts', 'storage'],
-  agents: ['agent-runtime', 'model-gateway', 'learning-space', 'contracts', 'storage'],
+  agents: ['agent-runtime', 'model-gateway', 'learning-space', 'publication-preview', 'contracts', 'storage'],
   server: ['contracts', 'storage', 'agents', 'agent-runtime', 'model-gateway', 'learning-space'],
   'product-runtime': ['contracts', 'storage', 'agents', 'agent-runtime', 'model-gateway', 'learning-space'], ui: ['contracts'], web: ['contracts', 'ui'], 'local-runtime': ['product-runtime'],
 };
@@ -124,6 +124,15 @@ export async function createBuildTasks({ root = repository, env = process.env } 
       },
     };
   }
+  const previewOutput = 'packages/learning-space/.cache/publication-preview';
+  tasks['publication-preview'] = {
+    deps: ['contracts'], outputs: [previewOutput], requiredOutputs: [previewOutput + '/review.js'],
+    fingerprint: fingerprint('web', ['src/component-preparation', 'src/tool-execution', 'vite.publication.config.ts', '../../components/alu-icarus-runtime'],
+      [['vite', 'vite'], ['esbuild', 'esbuild'], ['rollup', 'rollup']]),
+    async run({ run }) {
+      await run(process.execPath, [(await tool('web', 'vite', 'vite')).path, 'build', '--config', 'vite.publication.config.ts'], { cwd: join(root, workspaces.web) });
+    },
+  };
   // UI is a source workspace consumed directly by Vite. Check every exported
   // component even when a particular application entry does not import it.
   tasks.ui = {
@@ -152,7 +161,7 @@ export async function createBuildTasks({ root = repository, env = process.env } 
     tasks[id] = {
       deps: ['web:src'], outputs: [`${workspaces.web}/${output}`, ...(id === 'web:runtime' ? [homeRenderer] : [])],
       requiredOutputs: [`${workspaces.web}/${output}/index.html`, ...(id === 'web:runtime' ? [homeRenderer + '/personal-home.cjs'] : [])],
-      fingerprint: fingerprint('web', ['.'], [['vite', 'vite'], ['esbuild', 'esbuild'], ['rollup', 'rollup']]),
+      fingerprint: fingerprint('web', ['.', '../../plugins/teacher-component-design'], [['vite', 'vite'], ['esbuild', 'esbuild'], ['rollup', 'rollup']]),
       async run({ run }) {
         await rm(join(root, workspaces.web, output), { recursive: true, force: true });
         await run(process.execPath, [(await tool('web', 'vite', 'vite')).path, 'build', ...args], { cwd: join(root, workspaces.web) });
@@ -179,7 +188,7 @@ export function expandTargets(targets = 'all') {
       if (name === 'learning-space') return ['product-runtime'];
       if (name in workspaces) return name === 'web' ? ['web', 'web:runtime'] : [name];
     }
-    if (target in workspaces || ['web:runtime', 'web:src', 'web:node'].includes(target)
+    if (target in workspaces || ['publication-preview', 'web:runtime', 'web:src', 'web:node'].includes(target)
       || (target.endsWith(':typecheck') && target.slice(0, -10) in workspaces)) return [target];
     throw new Error(`Unknown build target: ${value}`);
   }))];

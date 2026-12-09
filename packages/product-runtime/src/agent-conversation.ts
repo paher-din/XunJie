@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { teachingSkillLoadedSchema } from '@xunjie/contracts/agent-skills';
 import { pluginReferencesSchema } from '@xunjie/contracts/agent-plugins';
 import { agentConversationSchema, type AgentConversation, type AgentSessionPort } from '@xunjie/contracts/agent-service';
+import { scheduledTaskSourceSchema } from '@xunjie/contracts/scheduled-tasks';
 import { agentCitationSchema, parseCitationText } from '@xunjie/contracts/agent-citations';
 import { operationId } from '@xunjie/storage/identity';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
@@ -67,6 +68,9 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
       for (const input of snapshot.inputs) {
         inputTimes.set(input.inputId, input.createdAt);
         if (input.state !== 'removed' && !('questionId' in input.input.context)) editableInput = input.inputId;
+        // Teachers answer in the question control. Keep its plan card and eventual
+        // reply attached to the visible teacher request, even after several answers.
+        if (snapshot.session.scenario === 'teacher-assistant' && typeof input.input.context.questionId === 'string') continue;
         const group = turnInputs.get(input.turnId);
         if (group) group.push(input);
         else turnInputs.set(input.turnId, [input]);
@@ -188,7 +192,8 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
           && call.result?.kind === 'completed' && call.result.outcome === 'success')
           historySearches.set(call.toolCallId, record(call.result.data).items);
         tools.push({ toolCallId: call.toolCallId, turnId: step.turnId, stepId: call.stepId,
-          name: call.name, state: call.state, result: call.result, stepNo: step.stepNo, createdAt: call.createdAt,
+          name: call.name, arguments: call.input, state: call.state, result: call.result,
+          stepNo: step.stepNo, createdAt: call.createdAt,
           ...(inputId ? { inputId } : {}), ...(loaded.success ? { skill: loaded.data } : {}) });
         const workspace = record(record(call.result).data).workspace;
         const fixed = record(workspace);
@@ -261,6 +266,7 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
           const teacherReferenceLabels = input.state === 'removed' ? [] : teacherMessageReferenceLabels(input.input.context);
           const teacherFields = input.state === 'removed' ? [] : teacherMessageFields(input.input.context);
           const feedback = input.state === 'removed' ? undefined : teacherCourseChatInputContextSchema.safeParse(input.input.context).data?.teacherReviewFeedback;
+          const source = input.state === 'removed' ? null : scheduledTaskSourceSchema.safeParse(input.input.context.scheduledTask).data;
           return { inputId: input.inputId, turnId: input.turnId, version: input.version, state: input.state,
             text: input.input.text, createdAt: input.createdAt, canEdit: input.inputId === editableInput,
             ...(images.length ? { images } : {}), ...(attachmentNames.length ? { attachmentNames } : {}),
@@ -268,7 +274,7 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
             ...(feedback ? { teacherReviewFeedback: { prefillId: feedback.prefillId, changeId: feedback.changeId,
               field: feedback.field, label: feedback.label } } : {}),
             ...(teacherFields.length ? { teacherMessageFields: teacherFields } : {}),
-            ...(pluginRefs.length ? { pluginRefs } : {}) };
+            ...(pluginRefs.length ? { pluginRefs } : {}), ...(source ? { source } : {}) };
         })],
         questions: snapshot.questions.filter(question => !retired.has(question.turnId)), tools, workspaces,
         thinking: [...thinking.values()], ...(projectedCitations.length ? { citations: projectedCitations } : {}),

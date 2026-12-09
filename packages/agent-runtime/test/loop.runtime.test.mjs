@@ -99,6 +99,88 @@ async function harness(responses, tools = [echoTool()], faults = {}, budget = un
 }
 const input = (sessionId, text) => ({ requestId: randomUUID(), sessionId, text, context: {} });
 
+test('延迟装载在下一步同时提供工具名和 schema，下一回合重新选择', async () => {
+  const tool = echoTool('history_lookup');
+  const assistant = { ...scenario([tool]), async context() {
+    return { system: '测试助手', facts: {}, sources: [], capabilityGroups: [
+      { id: 'past-messages', description: '查找旧消息', toolNames: [tool.definition.name] },
+    ] };
+  } };
+  const h = await harness([{ text: '', toolIntents: [
+    { callId: 'load-past', name: 'load_capabilities', arguments: { groups: ['past-messages'] } },
+  ] }, { text: '准备完成' }, { text: '新的回合' }], [tool], {}, undefined, assistant);
+  try {
+    await h.runtime.submit(h.identity, input(h.session.sessionId, '查找旧消息'));
+    await h.settle();
+    const first = h.gateway.segmentInputs[0].prefix.tools;
+    const next = h.gateway.segmentInputs[1].prefix.tools;
+    assert.ok(first.some(tool => tool.name === 'load_capabilities'));
+    assert.doesNotMatch(JSON.stringify(first), /history_lookup/);
+    assert.deepEqual(next.find(item => item.name === tool.definition.name), tool.definition);
+    assert.equal(h.gateway.settles[0].results[0].callId, 'load-past');
+
+    await h.runtime.submit(h.identity, input(h.session.sessionId, '开始新问题'));
+    await h.settle();
+    assert.deepEqual(h.gateway.segmentInputs[2].prefix.tools, first);
+  } finally { await h.close(); }
+});
+
+test('受限资料范围变化重开原生段，另一会话从自己的空历史开始', async () => {
+  let historyScope = 'source-v1';
+  const assistant = { ...scenario([]), async context() {
+    return { system: '固定系统提示词', facts: {}, sources: [], historyScope };
+  } };
+  const h = await harness([{ text: '第一回合' }, { text: '第二回合' }, { text: '第三回合' },
+    { text: '独立会话' }], [], {}, undefined, assistant);
+  try {
+    await h.runtime.submit(h.identity, input(h.session.sessionId, '第一条消息'));
+    await h.settle();
+    await h.runtime.submit(h.identity, input(h.session.sessionId, '继续讨论'));
+    await h.settle();
+    assert.equal(h.gateway.segmentInputs.length, 1);
+    historyScope = 'source-v2';
+    await h.runtime.submit(h.identity, input(h.session.sessionId, '换资料'));
+    await h.settle();
+    assert.equal(h.gateway.segmentInputs.length, 2);
+    assert.match(JSON.stringify(h.gateway.segmentInputs[1].portable), /第一条消息/);
+
+    const other = { ...h.session, sessionId: randomUUID() };
+    await h.runtime.initialize(other);
+    await h.runtime.submit(h.identity, input(other.sessionId, '独立消息'));
+    await h.settle();
+    assert.deepEqual(h.gateway.segmentInputs[2].portable, []);
+    assert.doesNotMatch(JSON.stringify(h.gateway.receives.at(-1).input), /第一条消息|换资料/);
+  } finally { await h.close(); }
+});
+
+test('工具回执在换段时保留可引用的出处，工具只执行一次', async () => {
+  const tool = echoTool();
+  let scope = 'before-tool';
+  const tools = [{ ...tool, async execute(call) {
+    scope = 'after-tool';
+    return tool.execute(call);
+  } }];
+  const assistant = { ...scenario(tools), async context() {
+    return { system: '测试助手', facts: {}, sources: [], historyScope: scope };
+  } };
+  const reply = { text: '已取得回执', beforeReply() { reply.segmentId = h.gateway.segmentInputs.at(-1).segmentId; } };
+  const h = await harness([{ text: '', toolIntents: [{ callId: 'echo-call', name: 'echo', arguments: { value: '固定值' } }] },
+    reply], tools, {}, undefined, assistant);
+  try {
+    await h.runtime.submit(h.identity, input(h.session.sessionId, '请读取固定值'));
+    await h.settle();
+    const snapshot = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
+    assert.equal(snapshot.turns[0].state, 'completed');
+    assert.equal(snapshot.toolCalls.length, 1);
+    assert.equal(h.gateway.segmentInputs.length, 2);
+    assert.equal(h.gateway.segmentInputs[1].portable.filter(entry => entry.text === 'echo:固定值').length, 1);
+    const attemptId = snapshot.attempts.at(-1).attemptId;
+    const receipt = snapshot.steps.at(-1).snapshot.attemptContexts[attemptId].materials.find(item => item.label === 'echo');
+    assert.ok(receipt.citationAllowed && receipt.visibleInHistory);
+    assert.match(h.gateway.receives[1].input.text, new RegExp(receipt.materialId));
+  } finally { await h.close(); }
+});
+
 test('trusted input context is committed once and only exposed to the consuming scenario', async () => {
   const seen = [];
   let liveVersion = 1;
@@ -700,6 +782,37 @@ test('编辑提问前的消息会退休旧回应，不把旧回答重新带入�
   } finally { await h.close(); }
 });
 
+test('默认没有 Turn 预算：工具连续跟进超过 16 Steps 仍继续', async () => {
+  const rounds = 18;
+  const responses = Array.from({ length: rounds }, (_, index) => ({ text: `第 ${index + 1} 轮`,
+    toolIntents: [{ callId: `c${index + 1}`, name: 'echo', arguments: { value: String(index + 1) } }] }));
+  responses.push({ text: '全部完成', toolIntents: [] });
+  const h = await harness(responses);
+  try {
+    const receipt = await h.runtime.submit(h.identity, input(h.session.sessionId, '连续执行'));
+    await h.settle();
+    const snapshot = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
+    const turn = snapshot.turns.find(t => t.turnId === receipt.turnId);
+    assert.equal(turn.state, 'completed');
+    assert.equal(snapshot.steps.length, rounds + 1);
+  } finally { await h.close(); }
+});
+
+test('a Turn stopped by its Step budget keeps the exact budget dimension', async () => {
+  const h = await harness([
+    { text: '调用工具', toolIntents: [{ callId: 'c1', name: 'echo', arguments: { value: 'hi' } }] },
+    { text: '工具已完成', toolIntents: [] },
+  ], [echoTool()], {}, { maxSteps: 1 });
+  try {
+    const receipt = await h.runtime.submit(h.identity, input(h.session.sessionId, '请回显'));
+    await h.settle();
+    const snapshot = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
+    const turn = snapshot.turns.find(t => t.turnId === receipt.turnId);
+    assert.equal(turn.state, 'failed');
+    assert.equal(turn.reason, 'step-budget-exhausted');
+  } finally { await h.close(); }
+});
+
 test('一次响应含一个工具：1 Step 派发工具，结果后下一 Step 解释，Turn completed', async () => {
   const h = await harness([
     { text: '调用工具', toolIntents: [{ callId: 'c1', name: 'echo', arguments: { value: 'hi' } }] },
@@ -917,7 +1030,7 @@ test('同一 Turn 已发送的固定材料只保留引用，且仍可作为出�
     const sends = h.gateway.receives.map(receive => receive.input.text);
     assert.ok(sends[0].includes('MATERIAL_BODY_MARKER'));
     assert.equal(sends[1].includes('MATERIAL_BODY_MARKER'), false);
-    assert.match(sends[1], /正文未重复发出/);
+    assert.match(sends[1], /已见正文/);
   } finally { await h.close(); }
 });
 
@@ -939,7 +1052,7 @@ test('同一原生段的新 Turn 也不重复装入已可见的固定作品正�
     await h.settle();
     assert.ok(h.gateway.receives[0].input.text.includes('CROSS_TURN_BODY_MARKER'));
     assert.equal(h.gateway.receives[secondStart].input.text.includes('CROSS_TURN_BODY_MARKER'), false);
-    assert.match(h.gateway.receives[secondStart].input.text, /正文未重复发出/);
+    assert.match(h.gateway.receives[secondStart].input.text, /已见正文/);
     assert.equal(h.gateway.segmentInputs.length, 1, '相同模型、规则和工具应继续复用原生段');
   } finally { await h.close(); }
 });
@@ -1489,4 +1602,91 @@ test('T5：Stop 后迟到受理 accepted 重新打开持久取消意图，重启
     assert.equal(resumed.some(p => p.turnId === receipt.turnId), true);
     await validateAgentRuntime(next.storage);
   } finally { await h.storage.close(); await h.postgres.close(); }
+});
+
+// These integration checks exercise observable tracing boundaries with the real runtime.
+function tracingFixture() {
+  const spans = [];
+  let active;
+  const traceSpan = async (name, attributes, work) => {
+    const span = { name, attributes, parent: active, status: 'ok' };
+    spans.push(span);
+    const previous = active;
+    active = span;
+    try { return await work(); }
+    catch (error) { span.status = 'error'; throw error; }
+    finally { active = previous; }
+  };
+  return { spans, traceSpan, get active() { return active; },
+    traceTurn: (_input, run) => traceSpan('xunjie.turn', {}, run) };
+}
+
+test('tracing: failed Turn records error without changing its business outcome', async () => {
+  const trace = tracingFixture();
+  const broken = { ...scenario([]), async context() { throw new Error('private fixture error'); } };
+  const h = await harness([], [], {}, undefined, broken, trace);
+  try {
+    const receipt = await h.runtime.submit(h.identity, input(h.session.sessionId, 'failure fixture'));
+    await h.settle();
+    const snapshot = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
+    assert.equal(snapshot.turns.find(turn => turn.turnId === receipt.turnId).state, 'failed');
+    assert.equal(trace.spans.find(span => span.name === 'xunjie.turn').status, 'error');
+  } finally { await h.close(); }
+});
+
+test('tracing: tool execution starts inside its span and model attempts include polling', async () => {
+  const trace = tracingFixture();
+  let toolParent, pollParent;
+  const tool = { ...echoTool(), async execute() { toolParent = trace.active; return { kind: 'completed', outcome: 'success', summary: 'ok' }; } };
+  const h = await harness([{ text: '', toolIntents: [{ callId: 'trace-tool', name: 'echo', arguments: {} }] }, { text: 'done' }], [tool], {}, undefined, undefined, trace);
+  const dispatch = h.gateway.checks.dispatch;
+  let pollId;
+  h.gateway.checks.dispatch = async (...args) => {
+    const result = await dispatch(...args);
+    if (!pollId) { pollId = args[1]; return { ...result, state: 'running', physicalRequestEnded: false }; }
+    return result;
+  };
+  const read = h.gateway.checks.read;
+  h.gateway.checks.read = async (...args) => { pollParent = trace.active; return read(...args); };
+  try {
+    const receipt = await h.runtime.submit(h.identity, input(h.session.sessionId, 'tool fixture'));
+    await h.settle();
+    const snapshot = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
+    assert.equal(snapshot.turns.find(turn => turn.turnId === receipt.turnId).state, 'completed');
+    assert.equal(toolParent?.name, 'xunjie.tool');
+    assert.equal(pollParent?.name, 'xunjie.attempt');
+    assert.equal(pollParent?.attributes['xunjie.attempt.id'], pollId);
+    assert.ok(trace.spans.some(span => span.name === 'xunjie.capacity' && span.parent?.name === 'xunjie.attempt'));
+  } finally { await h.close(); }
+});
+
+test('tracing: rejected main attempt and compaction have their own linked attempt spans', async () => {
+  const trace = tracingFixture();
+  let count = 0;
+  const compact = { provider: { id: 'trace-fixture', version: 1, prompt: () => ({ system: 'summary', text: 'summary' }), parse: () => ({ facts: [] }) },
+    maxPerTurn: 1, select(history) {
+      if (!history.length) return null;
+      return { messages: history.slice(0, 1), remainder: history.slice(1), sourceDigest: 'a'.repeat(64), retainedDigest: 'b'.repeat(64),
+        sourceVersions: { retainedIds: ['context'] }, policy: { maxSummaryTokens: 64 } };
+    } };
+  const capacity = () => { count++; return { dispatchable: true, reason: 'ok', requestFingerprint: 'd'.repeat(64), bytes: count > 2 ? 900 : 1000,
+    inputEstimateTokens: 100, outputReserveTokens: 8000, safetyMarginTokens: 3200, pressure: count === 2 ? 0.8 : 0.5,
+    pressureState: count === 2 ? 'compact' : 'ok', contextWindow: 64000, transportLimitBytes: 1000000 }; };
+  const h = await harness([{ text: 'history' }, { text: 'summary' }, { text: 'done' }], [], { capacity }, undefined, { ...scenario([]), compaction: compact }, trace);
+  try {
+    await h.runtime.submit(h.identity, input(h.session.sessionId, 'first' + 'x'.repeat(2000)));
+    await h.settle();
+    const receipt = await h.runtime.submit(h.identity, input(h.session.sessionId, 'pressure'));
+    await h.settle();
+    const snapshot = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
+    assert.equal(snapshot.turns.find(turn => turn.turnId === receipt.turnId).state, 'completed');
+    const rejected = trace.spans.find(span => span.name === 'xunjie.capacity' && span.attributes['xunjie.capacity.decision'] === 'context-pressure');
+    assert.equal(rejected?.parent?.name, 'xunjie.attempt');
+    assert.equal(rejected.parent.status, 'error');
+    const summary = trace.spans.find(span => span.name === 'xunjie.attempt' && span.attributes['xunjie.generation.purpose'] === 'compaction');
+    assert.ok(summary);
+    assert.equal(summary.parent?.name, 'xunjie.compaction');
+    assert.ok(snapshot.attempts.some(attempt => attempt.attemptId === summary.attributes['xunjie.attempt.id'] && attempt.attemptNo >= 100));
+    assert.ok(trace.spans.some(span => span.name === 'xunjie.capacity' && span.parent === summary));
+  } finally { await h.close(); }
 });

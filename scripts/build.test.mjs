@@ -29,6 +29,10 @@ import { resolve, join } from 'node:path';
 const args=process.argv.slice(2),cwd=process.cwd();
 appendFileSync(resolve(cwd,'../../calls.log'),JSON.stringify({tool:'vite',workspace:'web',args})+'\\n');
 if(args.includes('--bad'))process.exit(2);
+if(args.includes('vite.publication.config.ts')){
+ const out=resolve(cwd,'../../packages/learning-space/.cache/publication-preview');
+ mkdirSync(out,{recursive:true});writeFileSync(join(out,'review.js'),'export function reviewPreparation() {}');process.exit(0);
+}
 const out=args.includes('--outDir')?args[args.indexOf('--outDir')+1]:args.includes('vite.runtime.config.ts')?'dist-runtime':'dist';
 mkdirSync(resolve(cwd,out),{recursive:true});writeFileSync(join(resolve(cwd,out),'index.html'),'<html>built</html>');`;
 async function put(root, path, value) { await mkdir(dirname(join(root,path)),{recursive:true}); await writeFile(join(root,path),value); }
@@ -163,7 +167,8 @@ test('DAG prepares both web outputs; src check is shared and correct compiler ve
   assert.equal(first.filter(c=>c.tool==='tsc'&&c.workspace==='ui'&&c.args.includes('tsconfig.json')).length,1);
   assert.equal(first.filter(c=>c.workspace==='server'&&c.args.includes('--noEmit')).length,1);
   assert.equal(first.filter(c=>c.tool==='tsc'&&c.workspace==='web'&&c.args.includes('tsconfig.node.json')).length,1);
-  assert.equal(first.filter(c=>c.tool==='vite').length,2);
+  assert.equal(first.filter(c=>c.tool==='vite' && c.args.includes('vite.publication.config.ts')).length,1);
+  assert.equal(first.filter(c=>c.tool==='vite' && !c.args.includes('vite.publication.config.ts')).length,2);
   assert.equal((await resolveTool(root,'server','typescript','tsc')).metadata.version,'7.0.2');
   assert.equal((await resolveTool(root,'storage','typescript','tsc')).metadata.version,'5.9.3');
   await ensureBuild(['typecheck','all'],{root,...quiet});

@@ -160,11 +160,12 @@ test('long teacher task replies retain all three independent continuation paths'
 
 test('messages steer Skill facts, tools and history without rewriting the Turn rules', async () => {
   const projectSkill = { skillId: randomUUID(), version: 1 }, readSkill = { skillId: randomUUID(), version: 2 };
+  const packageDigest = 'd'.repeat(64);
   const scopes = [];
   const scene = createTeacherAssistant({ course: {}, skills: {
     owner: { environmentId: randomUUID(), serviceId: randomUUID(), version: 1 },
     scope: selections => { scopes.push(selections); return { resolveSession: async () => ({ catalog: selections.map(skill => ({
-      ...skill, name: '项目式备课', description: '', selected: true,
+      ...skill, digest: packageDigest, name: '项目式备课', description: '', selected: true,
     })) }) }; },
   } });
   const first = { turnId: randomUUID(), originInput: { inputId: randomUUID(),
@@ -173,16 +174,16 @@ test('messages steer Skill facts, tools and history without rewriting the Turn r
   const again = { ...next, originInput: { ...next.originInput, context: { teacherSkills: [readSkill] } } };
   const legacy = { ...first, originInput: { inputId: randomUUID(), context: { teacherSkill: projectSkill } } };
   assert.equal((await scene.context(first)).system, (await scene.context(next)).system);
-  assert.deepEqual((await scene.context(first)).facts.teacherSkills.skills, [projectSkill, readSkill]);
-  assert.equal((await scene.context(first)).facts.teacherSkills.status, 'selected');
+  const anyAvailable = (...skills) => ({ available: skills.map(skill => ({ ...skill, name: '项目式备课' })) });
+  assert.deepEqual((await scene.context(first)).facts.teacherSkills, anyAvailable(projectSkill, readSkill));
   assert.equal((await scene.context(next)).facts.teacherSkills, undefined);
-  assert.deepEqual((await scene.context(again)).facts.teacherSkills.skills, [readSkill]);
-  assert.deepEqual((await scene.context(legacy)).facts.teacherSkills.skills, [projectSkill]);
+  assert.deepEqual((await scene.context(again)).facts.teacherSkills, anyAvailable(readSkill));
+  assert.deepEqual((await scene.context(legacy)).facts.teacherSkills, anyAvailable(projectSkill));
   assert.ok(scopes.some(selections => selections.length === 2));
   assert.ok((await scene.tools(first)).some(tool => tool.definition.name === 'skill_load'));
   assert.ok(!(await scene.tools(next)).some(tool => tool.definition.name === 'skill_load'));
   const entry = { id: randomUUID(), turnId: first.turnId, toolName: 'skill_load', sources: [{ source:
-    { kind: 'tool-call', toolName: 'skill_load', source: { kind: 'teacher-skill', inputId: first.originInput.inputId, ...readSkill } },
+    { kind: 'tool-call', toolName: 'skill_load', source: { kind: 'teacher-skill', inputId: first.originInput.inputId, ...readSkill, packageDigest } },
   }] };
   assert.deepEqual(await scene.authorizeHistory(first, [entry]), [entry]);
   assert.deepEqual(await scene.authorizeHistory(again, [entry]), []);
@@ -289,6 +290,34 @@ test('the product HTTP boundary rejects old Agent contracts and authenticates a 
   }
 });
 
+test('the connected teacher workbench can submit a response to its own pending design question', async t => {
+  const connectionId = randomUUID(), sessionId = randomUUID(), questionId = randomUUID(), requestId = randomUUID(), turnId = randomUUID();
+  const identity = { environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID(), kind: 'school', name: '教师' };
+  let entry, scenario = 'teacher-assistant', writes = 0;
+  const server = createServer((request, response) => void entry(request, response));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const endpoint = 'http://127.0.0.1:' + server.address().port;
+  const environment = { environmentId: randomUUID(), installationId: randomUUID(), clientNamespace: randomUUID(), profile: 'local', services: [{ endpoint }] };
+  const key = 'school:' + connectionId;
+  entry = createLearningEntry({ environment, administratorToken: 'test-only', client: { list: async () => [{ key, identity }] },
+    authorizeTeacher: async () => {}, async agentSessions() { return {
+      sessions: { async read(who, id) { assert.deepEqual(who, identity); assert.equal(id, sessionId); return { scenario }; } },
+      async agent() { return { async answerQuestion(who, id, input) {
+        assert.deepEqual(who, identity); assert.equal(id, sessionId); assert.equal(input.answer.text, '提交后提示');
+        writes++; return { requestId, questionId, questionVersion: 2, turnId, status: 'accepted', reason: 'answered' };
+      } }; },
+    }; } });
+  const headers = { 'content-type': 'application/json', 'x-xj-teacher-agent': '1', 'x-xj-agent-contract': '3', 'x-xj-space': key,
+    'x-xj-namespace': environment.clientNamespace, 'x-xj-expected-subject': [identity.environmentId, identity.spaceId, identity.principalId].join('.') };
+  const respond = () => fetch(endpoint + '/api/learning/agent-sessions/' + sessionId + '/waits/' + questionId + '/responses',
+    { headers, method: 'POST', body: JSON.stringify({ requestId, questionId, expectedVersion: 1, answer: { kind: 'text', text: '提交后提示' } }) });
+  assert.equal((await respond()).status, 200);
+  scenario = 'student-assistant';
+  assert.equal((await respond()).status, 403);
+  assert.equal(writes, 1);
+});
+
 test('the school honors explicit teacher course grants on its connected detail route', async t => {
   const root = await mkdtemp(join(tmpdir(), 'xj-teacher-grants-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -373,4 +402,42 @@ test('the browser session snapshot projects away kernel assembly, source tracing
   assert.equal(projected.toolCalls[0].result.data, undefined);
   assert.equal(projected.notifications[0].resultRef, null);
   assert.doesNotMatch(JSON.stringify(projected), /secret-/);
+});
+
+test('teacher home sessions stay apart from course and student conversations', async () => {
+  const identity = { kind: 'school', environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID(), name: '教师' };
+  const now = new Date().toISOString();
+  const owner = { version: 1, connectionId: randomUUID(), installationId: randomUUID(),
+    target: { environmentId: identity.environmentId, serviceId: randomUUID(), unit: 'teaching-agent', endpoint: 'http://127.0.0.1:1',
+      protocolVersion: 1, capabilities: ['agent.sessions.v3'] } };
+  const make = (scenario, courseId) => ({ sessionId: randomUUID(), requestId: randomUUID(), identity, scenario,
+    ...(courseId ? { courseId } : {}), title: null, pinned: false, archived: false, deleted: false, state: 'ready',
+    createdAt: now, updatedAt: now, readyAt: now, owner });
+  const courseId = randomUUID();
+  const home = make('teacher-home-assistant'), course = make('teacher-assistant', courseId), student = make('student-assistant');
+  const items = [home, course, student];
+  let created;
+  const host = {
+    sessions: { list: async () => items, create: async (_identity, input) => {
+      created = { ...make(input.scenario, input.courseId), sessionId: input.sessionId, requestId: input.requestId };
+      if (created.scenario === 'teacher-home-assistant' && created.courseId) throw new StorageError('invalid');
+      return created;
+    }, read: async (_identity, id) => items.find(item => item.sessionId === id) ?? (() => { throw new StorageError('missing') })(),
+    update: async () => { throw new Error('unused'); }, workspace: async () => { throw new Error('unused'); } },
+  };
+  const route = (search, method = 'GET', body) => routeAgentSessions(host, identity, 'agent-sessions', method, body, search, '3', true);
+  const listed = await route('?home=1');
+  assert.deepEqual(listed.items.map(item => item.sessionId), [home.sessionId]);
+  const perCourse = await route('?courseId=' + courseId);
+  assert.deepEqual(perCourse.items.map(item => item.sessionId), [course.sessionId]);
+  await assert.rejects(route(''), { code: 'invalid' });
+  await assert.rejects(route('', 'POST', { requestId: randomUUID(), sessionId: randomUUID(), scenario: 'student-assistant' }),
+    { code: 'forbidden' });
+  const session = randomUUID();
+  const accepted = await route('', 'POST', { requestId: randomUUID(), sessionId: session, scenario: 'teacher-home-assistant' });
+  assert.equal(accepted.scenario, 'teacher-home-assistant');
+  assert.equal(accepted.sessionId, session);
+  const read = id => routeAgentSessions(host, identity, 'agent-sessions/' + id, 'GET', undefined, '', '3', true);
+  assert.equal((await read(home.sessionId)).scenario, 'teacher-home-assistant');
+  await assert.rejects(read(student.sessionId), { code: 'forbidden' });
 });

@@ -23,10 +23,13 @@ export function SessionQuestionBox({ question, controller, readOnly, focusRef, c
   const draft = useSessionDraft(controller.client.scope, controller.sessionId, 'question:' + question.questionId + ':' + question.version,
     { text: '', editing: true, expectedVersion: question.version })
   if (!parsed.success) return <section ref={focusRef} tabIndex={focusRef ? -1 : undefined} className={'session-question-box' + (closing ? ' is-closing' : '')} aria-label="Agent 的问题">
-    <p role="status" className="session-question-status">正在等待原问题结果，请稍候。</p>
+    <p role="status" className="session-question-status">这个问题的内容暂时无法显示。</p>
   </section>
   const prompt = parsed.data
   const choice = prompt.options.find(option => option.id === draft.value.optionId)?.id ?? ''
+  // 有选项时默认停在选项上：点一下就能提交。只有明确选了「用自己的话回答」才展开输入框，
+  // 否则两选项的确认题一上来就撑出三行文本框，把提交按钮挤到屏外。
+  const mode = draft.value.answerMode ?? (prompt.options.length ? 'choice' : 'text')
   const answer = (value: Record<string, string>) => void draft.protect()
     .then(() => controller.respond(question.questionId, question.version, value)).catch(() => {})
   return <section ref={focusRef} tabIndex={focusRef ? -1 : undefined} className={'session-question-box' + (closing ? ' is-closing' : '')} data-question-id={question.questionId} aria-label="Agent 的问题">
@@ -35,12 +38,12 @@ export function SessionQuestionBox({ question, controller, readOnly, focusRef, c
       <span>Agent 向你提问</span>
     </header>
     <AgentQuestionControl prompt={prompt.question} options={prompt.options} allowText={prompt.allowText}
-      mode={choice ? 'choice' : 'text'} optionId={choice} text={draft.value.text}
+      mode={mode} optionId={choice} text={draft.value.text}
       disabled={readOnly || controller.busy || !draft.ready}
       valid={!!choice || prompt.allowText && !!draft.value.text.trim()}
       pending={controller.busy} skippable={prompt.skippable}
-      onMode={(mode, id) => { void draft.change({ ...draft.value, optionId: mode === 'choice' ? id ?? '' : '' }).catch(() => {}) }}
-      onText={text => { void draft.change({ ...draft.value, text, optionId: '' }).catch(() => {}) }}
+      onMode={(next, id) => { void draft.change({ ...draft.value, answerMode: next, optionId: next === 'choice' ? id ?? '' : '' }).catch(() => {}) }}
+      onText={text => { void draft.change({ ...draft.value, answerMode: 'text', text, optionId: '' }).catch(() => {}) }}
       onSubmit={skip => answer(skip ? { kind: 'skip' } : choice ? { kind: 'choice', optionId: choice } : { kind: 'text', text: draft.value.text })} />
     <DraftProtectionFeedback error={draft.error} retry={draft.protect} />
   </section>

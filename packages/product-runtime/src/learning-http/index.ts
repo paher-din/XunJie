@@ -29,6 +29,7 @@ import type { OnDeviceInference } from '../on-device-inference.js';
 import type { OnDeviceInstall } from '../on-device-install.js';
 import { courseCatalogSchema, courseUpgradeProofSchema } from '@xunjie/contracts/courses';
 import { schoolAcquisitionInputSchema, schoolSubmissionInputSchema } from '@xunjie/contracts/school-deliveries';
+import type { StudentProfileHistory, StudentProfileRestoreResult, StudentProfileTarget, StudentProfilesView } from '@xunjie/contracts/learning-data';
 import { teachingSkillImportSchema, teachingSkillSelectSchema, teachingSkillDisableSchema, teachingSkillTransportBytes,
   teachingSkillReferenceSchema, teachingSkillRemoveSchema, builtinTaskDesignSkill, skillAutoUseSchema, type SkillsLibraryPort } from '@xunjie/contracts/agent-skills';
 import type { createSpaces } from '@xunjie/learning-space/spaces';
@@ -45,6 +46,10 @@ import type { PersonalProjectsPort } from '@xunjie/contracts/student-learning';
 import { agentSourceDescriptionSchema } from '@xunjie/contracts/agent-dependencies';
 import type { AgentInput } from '@xunjie/contracts/agent-runtime';
 import { inboxCommandSchema } from '@xunjie/contracts/course-inbox';
+import { assistantChannelBindSchema, assistantChannelKindSchema,
+  type AssistantChannelBinding, type AssistantChannelHome, type AssistantChannelKind, type AssistantChannelLogin } from '@xunjie/contracts/assistant-channels';
+import { scheduledTaskCreateSchema, scheduledTaskUpdateSchema, type ScheduledTaskCreate, type ScheduledTaskCreateResult, type ScheduledTaskDraft,
+  type ScheduledTaskRun, type ScheduledTaskView } from '@xunjie/contracts/scheduled-tasks';
 import type { createCourseInbox } from '../course-inbox.js';
 
 const loadOcrRoute = process.env.XUNJIE_BUNDLED_OCR === '0' ? undefined : () => import('./ocr-http.js');
@@ -114,16 +119,40 @@ export function createLearningEntry(options: {
   teacherCourseQuery?(identity: SpaceIdentity, courseId: string, query: string | undefined, offset: number, limit: number): Promise<readonly TeacherTaskSummary[]>;
   teacherDesign?(identity: SpaceIdentity, courseId: string, command: unknown): Promise<unknown>;
   teacherLibrary?(identity: SpaceIdentity, courseId: string, command: unknown): Promise<unknown>;
+  teacherComponentLibrary?(identity: SpaceIdentity, command: unknown): Promise<unknown>;
   courseInbox?: ReturnType<typeof createCourseInbox>;
   authorizeTeacherCourse?(identity: SpaceIdentity, courseId: string): Promise<void>;
   teacherCatalog?(identity: SpaceIdentity): Promise<unknown>;
   teacherModelSelection?(identity: SpaceIdentity, input?: unknown): Promise<unknown>;
+  readStudentProfiles?(identity: SpaceIdentity): Promise<StudentProfilesView>;
+  studentProfileHistory?(identity: SpaceIdentity, target: StudentProfileTarget): Promise<StudentProfileHistory>;
+  restoreStudentProfile?(identity: SpaceIdentity, input: unknown): Promise<StudentProfileRestoreResult>;
+  studentProfileSettings?(identity: SpaceIdentity, input?: unknown): Promise<unknown>;
   skills?(identity: SpaceIdentity): Promise<SkillsLibraryPort>;
   plugins?: AgentPluginStore;
   assertAgentCommand?(identity: SpaceIdentity, activityId: string, association: AgentExecutionAssociation): Promise<void>;
   projects?: Pick<PersonalProjectsPort, 'readForActivity'>;
   agentSources?(identity: SpaceIdentity): Promise<z.infer<typeof agentSourceDescriptionSchema>>;
   agentSessions?(identity: SpaceIdentity, teacher?: boolean): Promise<SessionHttpPort>;
+  /** Phone channels: QR login, binding rows and the outbox that survives a closed app. */
+  channels?: {
+    home(identity: SpaceIdentity): Promise<AssistantChannelHome>;
+    startLogin(identity: SpaceIdentity, input: { kind: AssistantChannelKind; rebind: 'continue' | 'archive' | 'delete' | null }): Promise<AssistantChannelLogin>;
+    login(identity: SpaceIdentity, loginId: string): AssistantChannelLogin | Promise<AssistantChannelLogin>;
+    cancelLogin(identity: SpaceIdentity, loginId: string): void | Promise<void>;
+    unbind(identity: SpaceIdentity, kind: AssistantChannelKind): Promise<AssistantChannelBinding>;
+    sync(): Promise<void>;
+  };
+  /** Scheduled tasks share the page and the assistant tool; both write the same drafts. */
+  tasks?: {
+    home(identity: SpaceIdentity): Promise<{ tasks: ScheduledTaskView[]; runs: ScheduledTaskRun[] }>;
+    read(identity: SpaceIdentity, taskId: string): Promise<{ task: ScheduledTaskView; runs: ScheduledTaskRun[] }>;
+    create(identity: SpaceIdentity, input: ScheduledTaskCreate): Promise<ScheduledTaskCreateResult>;
+    update(identity: SpaceIdentity, taskId: string, draft: ScheduledTaskDraft): Promise<ScheduledTaskView>;
+    setPaused(identity: SpaceIdentity, taskId: string, paused: boolean): Promise<ScheduledTaskView>;
+    remove(identity: SpaceIdentity, taskId: string): Promise<void>;
+    runNow(identity: SpaceIdentity, taskId: string): Promise<ScheduledTaskRun>;
+  };
   /** Host-only technical inspection; no student session route reaches this port. */
   agentInspection?: SessionInspectionPort['inspect'];
   authorizeTeacher?(identity: SpaceIdentity): Promise<unknown>;
@@ -148,7 +177,7 @@ export function createLearningEntry(options: {
     secureTransport: boolean; remoteAvailable: boolean; device: ExecutionDevice;
     adapters: { adapterId: string; adapterVersion: number; platforms: readonly ExecutionPlatform[] }[] }>;
   client?: {
-    list(): Promise<{ key: string; identity: SpaceIdentity }[]>;
+    list(options?: { rememberCleanup?: boolean }): Promise<{ key: string; identity: SpaceIdentity }[]>;
     account?(): Promise<{ key: string; accountName: string; schoolName: string } | null>;
     start(input: { requestId: string; schoolEndpoint: string }): Promise<unknown>;
     connect?(input: { requestId: string; schoolEndpoint: string; loginName: string; password: string }): Promise<unknown>;
@@ -208,6 +237,12 @@ export function createLearningEntry(options: {
     return authorization?.startsWith('Bearer ')
       ? spaces.authenticate(authorization.slice(7), 'connection') : spaces.authenticate(session(request), 'session');
   }
+  async function syncChannels() {
+    if (environment.profile !== 'local') return;
+    await options.channels?.sync().catch(error => {
+      console.error('[channels]', '通道同步失败', error instanceof Error ? error.message : error ?? '');
+    });
+  }
   return async function handle(request: IncomingMessage, response: ServerResponse): Promise<boolean> {
     const pathname = new URL(request.url ?? '/', endpoint).pathname;
     if (!pathname.startsWith('/api/learning/')) return false;
@@ -216,7 +251,7 @@ export function createLearningEntry(options: {
       let route = pathname.slice('/api/learning/'.length);
       const readOnly = await isReadOnly();
       if (readOnly && (request.method !== 'GET' && !['login', 'logout'].includes(route)
-        || /^(?:native-channel|client|connections|manage)(?:\/|$)/.test(route)
+        || /^(?:native-channel|client|connections|manage|channels)(?:\/|$)/.test(route)
         || route === 'execution-environment' || /\/(?:algorithm|dependencies|resources)(?:\/|$)/.test(route)))
         throw new StorageError('maintenance');
       if (options.requiresNamespace && request.method === 'POST'
@@ -263,6 +298,55 @@ export function createLearningEntry(options: {
       if (readOnly && typeof remote === 'string' && remote.startsWith('school:')) throw new StorageError('forbidden');
       if (environment.profile === 'school' && (route.startsWith('client/') || typeof remote === 'string' && remote.startsWith('school:'))) throw new StorageError('forbidden');
       const teacher = request.headers['x-xj-teacher-agent'] === '1';
+      if (route === 'student-profiles') {
+        if (environment.profile !== 'local' || readOnly || teacher || method !== 'GET' || !options.readStudentProfiles
+          || typeof remote !== 'string' || !remote.startsWith('school:')
+          || request.headers['x-xj-namespace'] !== environment.clientNamespace) throw new StorageError('forbidden');
+        const bound = (await options.client?.list({ rememberCleanup: false }))?.find(item => item.key === remote);
+        const identity = bound?.identity;
+        if (identity?.kind !== 'school' || request.headers['x-xj-expected-subject'] !==
+          [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
+        await sendLearningList(request, response, await options.readStudentProfiles(identity));
+        return true;
+      }
+      if (route === 'student-profile-history') {
+        if (environment.profile !== 'local' || readOnly || teacher || method !== 'GET' || !options.studentProfileHistory
+          || typeof remote !== 'string' || !remote.startsWith('school:')
+          || request.headers['x-xj-namespace'] !== environment.clientNamespace) throw new StorageError('forbidden');
+        const bound = (await options.client?.list({ rememberCleanup: false }))?.find(item => item.key === remote);
+        const identity = bound?.identity;
+        if (identity?.kind !== 'school' || request.headers['x-xj-expected-subject'] !==
+          [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
+        const query = new URL(request.url!, endpoint).searchParams;
+        const scope = query.get('scope');
+        const target = scope === 'platform' ? { kind: 'platform' as const }
+          : scope === 'course' ? { kind: 'course' as const, courseId: z.uuid().parse(query.get('courseId')) }
+            : null;
+        if (!target) throw new StorageError('invalid');
+        sendLearning(response, 200, await options.studentProfileHistory(identity, target));
+        return true;
+      }
+      if (route === 'student-profile-restore') {
+        if (environment.profile !== 'local' || readOnly || teacher || method !== 'POST' || !options.restoreStudentProfile
+          || typeof remote !== 'string' || !remote.startsWith('school:')
+          || request.headers['x-xj-namespace'] !== environment.clientNamespace) throw new StorageError('forbidden');
+        const bound = (await options.client?.list({ rememberCleanup: false }))?.find(item => item.key === remote);
+        const identity = bound?.identity;
+        if (identity?.kind !== 'school' || request.headers['x-xj-expected-subject'] !==
+          [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
+        sendLearning(response, 200, await options.restoreStudentProfile(identity, await readLearningBody(request, 4096)));
+        return true;
+      }
+      if (route === 'student-profile-settings') {
+        if (environment.profile !== 'local' || readOnly || teacher || remote !== 'personal' || !options.studentProfileSettings
+          || request.headers['x-xj-namespace'] !== environment.clientNamespace || (method !== 'GET' && method !== 'POST')) throw new StorageError('forbidden');
+        const identity = await current(request);
+        if (identity.kind !== 'personal' || request.headers['x-xj-expected-subject'] !==
+          [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
+        const result = await options.studentProfileSettings(identity, method === 'POST' ? await readLearningBody(request, 4096) : undefined);
+        sendLearning(response, 200, result);
+        return true;
+      }
       if (/^materials\/[0-9a-f-]{36}\/search$/.test(route) && (method !== 'POST' || environment.profile !== 'local'
         || !options.deviceOcr || readOnly || teacher || request.headers.authorization || !request.headers['x-xj-expected-subject']
         || request.headers['x-xj-namespace'] !== environment.clientNamespace)) throw new StorageError('forbidden');
@@ -294,11 +378,15 @@ export function createLearningEntry(options: {
       if (teacher) {
         const questionResponse = method === 'POST' && /^agent-sessions\/[0-9a-f-]{36}\/waits\/[0-9a-f-]{36}\/responses$/.test(route);
         const sessionRoute = questionResponse || route === 'agent-sessions/start' || /^agent-sessions\/[0-9a-f-]{36}\/(?:materials|pdf)(?:\/|$)/.test(route) || /^agent-sessions(?:\/[0-9a-f-]{36}(?:\/(?:skills|conversation|inputs(?:\/[0-9a-f-]{36}\/control)?|requests\/[0-9a-f-]{36}|runs\/[0-9a-f-]{36}\/(?:stop|continue)))?)?$/.test(route);
-        const modelRoute = /^models\/(?:teacher-selection|images|connections(?:\/[0-9a-f-]{36}\/credential)?|providers(?:\/(?:test-connection|[0-9a-f-]{36}\/delete))?|profiles|directory|checks(?:\/[0-9a-f-]{36}(?:\/(?:dispatch|cancel))?)?|results\/[0-9a-f-]{36})$/.test(route);
+        const modelRoute = /^models\/(?:teacher-selection|images(?:\/read)?|connections(?:\/[0-9a-f-]{36}\/credential)?|providers(?:\/(?:test-connection|[0-9a-f-]{36}\/delete))?|profiles|directory|checks(?:\/[0-9a-f-]{36}(?:\/(?:dispatch|cancel))?)?|results\/[0-9a-f-]{36})$/.test(route);
         const skillRoute = /^skills(?:\/(?:import|document|disable|remove|github-package|auto-use))?$/.test(route);
+        const channelRoute = /^channels(?:\/|$)/.test(route);
         if (!sessionRoute && !modelRoute && !skillRoute && !/^plugins(?:\/(?:preview|install|enable|auto-use))?$/.test(route)
-          && !['teacher-task-design', 'teacher-library', 'teacher-course-query', 'course-inbox', 'course-inbox/contacts'].includes(route)
+          && !channelRoute
+          && !['teacher-task-design', 'teacher-library', 'teacher-component-library', 'teacher-course-query', 'course-inbox', 'course-inbox/contacts'].includes(route)
           || !['GET', 'POST'].includes(method ?? ''))
+          throw new StorageError('missing');
+        if (channelRoute && (environment.profile !== 'local' || readOnly || !!request.headers.authorization))
           throw new StorageError('missing');
         if (typeof remote === 'string' && remote.startsWith('school:')) {
           const expected = request.headers['x-xj-expected-subject'];
@@ -418,6 +506,16 @@ export function createLearningEntry(options: {
         sendLearning(response, 200, await options.teacherLibrary(identity, input.courseId, input.command));
         return true;
       }
+      if (route === 'teacher-component-library' && method === 'POST' && teacher) {
+        if (!options.teacherComponentLibrary || readOnly) throw new StorageError('unavailable');
+        const command = await readLearningBody(request, 24 * 1024 * 1024);
+        const identity = boundTeacher ?? await current(request);
+        if (request.headers['x-xj-expected-subject'] !==
+          [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
+        if (!boundTeacher) await options.authorizeTeacher?.(identity);
+        sendLearning(response, 200, await options.teacherComponentLibrary(identity, command));
+        return true;
+      }
       if ((route === 'course-inbox' || route === 'course-inbox/contacts') && teacher) {
         if (!options.courseInbox) throw new StorageError('unavailable');
         if (readOnly) throw new StorageError('unavailable');
@@ -527,6 +625,74 @@ export function createLearningEntry(options: {
         else sendLearning(response, 200, result);
         return true;
       }
+      if (/^scheduled-tasks(?:\/|$)/.test(route)) {
+        if (!['GET', 'POST'].includes(method ?? '') || environment.profile !== 'local' || readOnly || teacher
+          || request.headers.authorization) throw new StorageError('missing');
+        if (remote !== 'personal') throw new StorageError('forbidden');
+        const identity = await current(request);
+        if (identity.kind !== 'personal' || request.headers['x-xj-expected-subject'] !==
+          [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
+        const body = method === 'POST' ? await readLearningBody(request, 65536) : {};
+        if (route === 'scheduled-tasks') {
+          if (!options.tasks) throw new StorageError('missing');
+          if (method === 'GET') sendLearning(response, 200, await options.tasks.home(identity));
+          else sendLearning(response, 200, await options.tasks.create(identity, scheduledTaskCreateSchema.parse(body)));
+        } else if (/^scheduled-tasks\/[0-9a-f-]{36}$/.test(route)) {
+          if (method !== 'GET' || !options.tasks) throw new StorageError('missing');
+          sendLearning(response, 200, await options.tasks.read(identity, route.slice('scheduled-tasks/'.length)));
+        } else if (/^scheduled-tasks\/[0-9a-f-]{36}\/(?:update|pause|resume|remove|run)$/.test(route)) {
+          if (method !== 'POST' || !options.tasks) throw new StorageError('missing');
+          const taskId = route.slice('scheduled-tasks/'.length, -route.split('/').at(-1)!.length - 1);
+          const action = route.split('/').at(-1);
+          if (action === 'update') {
+            const input = scheduledTaskUpdateSchema.parse({ ...body, taskId });
+            sendLearning(response, 200, await options.tasks.update(identity, taskId, input.draft));
+          } else if (action === 'pause' || action === 'resume') {
+            sendLearning(response, 200, await options.tasks.setPaused(identity, taskId, action === 'pause'));
+          } else if (action === 'remove') {
+            await options.tasks.remove(identity, taskId);
+            sendLearning(response, 200, { removed: taskId });
+          } else {
+            sendLearning(response, 200, await options.tasks.runNow(identity, taskId));
+          }
+        } else throw new StorageError('missing');
+        return true;
+      }
+      if (/^channels(?:\/|$)/.test(route)) {
+        if (!['GET', 'POST'].includes(method ?? '') || environment.profile !== 'local' || readOnly
+          || request.headers.authorization) throw new StorageError('missing');
+        let identity: SpaceIdentity;
+        if (teacher) {
+          if (!boundTeacher) throw new StorageError('forbidden');
+          identity = boundTeacher;
+        } else {
+          if (remote !== 'personal') throw new StorageError('forbidden');
+          identity = await current(request);
+          if (identity.kind !== 'personal' || request.headers['x-xj-expected-subject'] !==
+            [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
+        }
+        const body = method === 'POST' ? await readLearningBody(request, 65536) : {};
+        if (route === 'channels') {
+          if (method !== 'GET' || !options.channels) throw new StorageError('missing');
+          sendLearning(response, 200, await options.channels.home(identity));
+        } else if (route === 'channels/login' || route === 'channels/rebind') {
+          if (method !== 'POST' || !options.channels) throw new StorageError('missing');
+          const input = assistantChannelBindSchema.parse(body);
+          sendLearning(response, 200, await options.channels.startLogin(identity, { kind: input.kind, rebind: input.rebind }));
+        } else if (/^channels\/login\/[0-9a-f-]{36}$/.test(route)) {
+          if (method !== 'GET' || !options.channels) throw new StorageError('missing');
+          sendLearning(response, 200, await options.channels.login(identity, route.slice('channels/login/'.length)));
+        } else if (/^channels\/login\/[0-9a-f-]{36}\/cancel$/.test(route)) {
+          if (method !== 'POST' || !options.channels) throw new StorageError('missing');
+          await options.channels.cancelLogin(identity, route.slice('channels/login/'.length, -'/cancel'.length));
+          sendLearning(response, 200, { cancelled: true });
+        } else if (route === 'channels/unbind') {
+          if (method !== 'POST' || !options.channels) throw new StorageError('missing');
+          const input = z.strictObject({ requestId: z.uuid(), kind: assistantChannelKindSchema }).parse(body);
+          sendLearning(response, 200, await options.channels.unbind(identity, input.kind));
+        } else throw new StorageError('missing');
+        return true;
+      }
       if (environment.profile === 'school' && learning && (/^(?:drafts|intents|materials|pdf|artifacts|executions|agent|agent-settings|conversation-archives|conversation-history)(?:\/|$)/.test(route)
         || route === 'activity-status' || route === 'course-progress' || route === 'activities' && method === 'POST')) {
         await learning.studyCopies.assertWritable(await current(request));
@@ -541,6 +707,7 @@ export function createLearningEntry(options: {
             : route.startsWith('intents/') || route.startsWith('executions/') ? 16000000
             : route.startsWith('workspaces/') || route.startsWith('drafts/')
               || /^agent\/[0-9a-f-]{36}\/skills\//.test(route) ? 8000000 : 65536) : undefined, expected, new URL(request.url!, endpoint).search);
+        if (route === 'connections/revoke') await syncChannels();
       } else if (route === 'client/start' && method === 'POST' && options.client) {
         result = await options.client.start(z.object({ requestId: z.uuid(), schoolEndpoint: z.url() }).strict().parse(await readLearningBody(request)));
       } else if (route === 'client/connect' && method === 'POST' && options.client?.connect) {
@@ -627,6 +794,7 @@ export function createLearningEntry(options: {
         else await spaces.logout(session(request), personalProfile ? 'local-school-account' : 'browser');
         response.setHeader('set-cookie', `${cookieName}=${cookieFlags}; Max-Age=0`);
         options.deviceOcr?.index?.reset();
+        if (environment.profile === 'local') await syncChannels();
         result = { loggedOut: true };
       } else if (route.startsWith('manage/') && method === 'POST') {
         const admin = request.headers.authorization === `Bearer ${options.administratorToken}`;
@@ -764,6 +932,7 @@ export function createLearningEntry(options: {
       } else if (route === 'connections/revoke' && method === 'POST') {
         const input = z.object({ connectionId: z.uuid() }).strict().parse(await readLearningBody(request));
         await spaces.revokeConnection(await current(request), input.connectionId); result = { revoked: true };
+        await syncChannels();
       } else if (route === 'courses' && method === 'GET') {
         if (!options.courses) throw new StorageError('forbidden');
         const identity = await current(request);
@@ -849,7 +1018,8 @@ export function createLearningEntry(options: {
             const scope = modelImageInputSchema.parse(body).attachmentScope;
             if (scope?.kind !== 'session' || !options.agentSessions) throw new StorageError('forbidden');
             const saved = await (await options.agentSessions(identity, !!boundTeacher)).sessions.read(identity, scope.sessionId);
-            if (saved.scenario !== 'teacher-assistant' || saved.archived || saved.deleted) throw new StorageError('forbidden');
+            if ((saved.scenario !== 'teacher-assistant' && saved.scenario !== 'teacher-home-assistant')
+              || saved.archived || saved.deleted) throw new StorageError('forbidden');
           }
           result = route === 'models/teacher-selection'
             ? await (options.teacherModelSelection ?? (() => { throw new StorageError('unavailable'); }))(identity,
@@ -875,16 +1045,26 @@ export function createLearningEntry(options: {
         if (expected !== undefined && expected !== [identity.environmentId, identity.spaceId, identity.principalId].join('.'))
           throw new StorageError('forbidden');
         const activityId = z.uuid().parse(parts[1]);
+        const receiptProjection = <T extends { courseSubmissionNumber?: number }>(receipt: T) => {
+          if (request.headers['x-xj-course-submission-number'] === '1') return receipt;
+          const { courseSubmissionNumber: _number, ...compatible } = receipt;
+          return compatible;
+        };
         if (parts[0] === 'activity-receipts') {
           if (parts.length === 2 && method === 'POST') result = await learning.schoolDeliveries.acquire(identity, activityId,
             schoolAcquisitionInputSchema.parse(await readLearningBody(request)));
           else if (parts.length === 3 && method === 'GET') result = await learning.schoolDeliveries.acquisitionReceipt(identity, activityId, z.uuid().parse(parts[2]));
           else throw new StorageError('missing');
-        } else if (parts.length === 2 && method === 'POST') result = await learning.schoolDeliveries.submit(identity, activityId,
-          schoolSubmissionInputSchema.parse(await readLearningBody(request, 32*1024*1024)));
-        else if (parts.length === 2 && method === 'GET') result = await learning.schoolDeliveries.list(identity, activityId);
-        else if (parts.length === 4 && parts[2] === 'receipts' && method === 'GET') result = await learning.schoolDeliveries.receipt(identity, activityId, z.uuid().parse(parts[3]));
-        else if (parts.length === 3 && method === 'GET') result = await learning.schoolDeliveries.read(identity, activityId, z.uuid().parse(parts[2]));
+        } else if (parts.length === 3 && parts[2] === 'fix' && method === 'POST') result = { tracked: false };
+        else if (parts.length === 2 && method === 'POST') result = receiptProjection(await learning.schoolDeliveries.submit(identity, activityId,
+          schoolSubmissionInputSchema.parse(await readLearningBody(request, 32*1024*1024))));
+        else if (parts.length === 2 && method === 'GET') {
+          const list = await learning.schoolDeliveries.list(identity, activityId);
+          result = { submissions: list.submissions.map(receiptProjection) };
+        } else if (parts.length === 4 && parts[2] === 'receipts' && method === 'GET') {
+          const receipt = await learning.schoolDeliveries.receipt(identity, activityId, z.uuid().parse(parts[3]));
+          result = receipt && receiptProjection(receipt);
+        } else if (parts.length === 3 && method === 'GET') result = receiptProjection(await learning.schoolDeliveries.read(identity, activityId, z.uuid().parse(parts[2])));
         else throw new StorageError('missing');
       }
       else if (route.startsWith('artifacts/')) {

@@ -112,6 +112,7 @@
 }
 .product-settings .st-section-title { font-family: 'LXGW WenKai', 'Kaiti SC', 'STKaiti', serif; font-size: 17px; font-weight: 600; }
 .product-settings .st-section-desc, .product-settings .detail { font-size: 13px; line-height: 1.7; color: var(--muted); overflow-wrap: anywhere; }
+.product-settings .product-profile-model-error { color: var(--danger-deep); }
 .product-settings p { text-wrap: pretty; }
 .product-settings button { max-width: 100%; }
 .product-settings .outline, .product-settings .primary { min-height: 36px; padding: 8px 12px; font-size: 13px; white-space: normal; }
@@ -268,6 +269,40 @@
   padding-top: 24px;
   padding-bottom: 32px;
 }
+
+.product-profile-overview,
+.product-profile-overview-status { margin: 20px 0; min-block-size: 20px; }
+.product-profile-overview-status { color: var(--muted); font-size: 13px; }
+.product-profile-overview .turn-body { font-size: 14px; overflow-wrap: anywhere; }
+.product-profile-overview .turn-body > :first-child { margin-top: 0; }
+.product-profile-overview .turn-body > :last-child { margin-bottom: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:active-view-transition-type(portrait-navigation) :is(
+    .pc-portrait-trigger-label,
+    .product-settings:has(.st-nav-item[aria-current="page"][aria-controls$="-portrait"]) .product-settings-heading h1 > span
+  ) {
+    display: inline-block;
+    view-transition-name: portrait-title;
+  }
+  :root:active-view-transition-type(portrait-navigation)::view-transition { pointer-events: none; }
+  :root:active-view-transition-type(portrait-navigation)::view-transition-old(root) {
+    z-index: 1;
+    animation: product-portrait-backdrop-out 150ms var(--ease-s) both;
+  }
+  :root:active-view-transition-type(portrait-navigation)::view-transition-new(root),
+  :root:active-view-transition-type(portrait-navigation)::view-transition-new(portrait-title) {
+    animation: none;
+    mix-blend-mode: normal;
+  }
+  :root:active-view-transition-type(portrait-navigation)::view-transition-old(portrait-title) { display: none; }
+  :root:active-view-transition-type(portrait-navigation)::view-transition-group(portrait-title) {
+    z-index: 2;
+    animation-duration: 350ms;
+    animation-timing-function: var(--ease-s);
+  }
+}
+@keyframes product-portrait-backdrop-out { to { opacity: 0; } }
 
 .product-settings .product-personal-model .skill-actions { margin-bottom: 16px; }
 .product-settings .personal-skills { gap: 16px; }

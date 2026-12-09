@@ -9,14 +9,15 @@ import type { PluginReference } from '@xunjie/contracts/agent-plugins'
 
 export const TeacherReviewNavigationContext = createContext<((feedback: Pick<TeacherReviewFeedback, 'prefillId' | 'changeId'>) => void) | undefined>(undefined)
 
-export function ConversationUserMessage({ scope, imageReferences = [], pluginRefs, teacherReferenceLabels, teacherMessageFields, teacherReviewFeedback, ...message }: Omit<ComponentProps<typeof UserMessage>, 'images' | 'unavailableImages'> & {
+export function ConversationUserMessage({ scope, imageReferences = [], imageLoader, pluginRefs, teacherReferenceLabels, teacherMessageFields, teacherReviewFeedback, ...message }: Omit<ComponentProps<typeof UserMessage>, 'images' | 'unavailableImages'> & {
   scope: string; imageReferences?: readonly ModelMessageImage[]; pluginRefs?: readonly PluginReference[]
+  imageLoader?: (image: ModelMessageImage) => Promise<string>
   teacherReferenceLabels?: readonly string[]
   teacherReviewFeedback?: Pick<TeacherReviewFeedback, 'prefillId' | 'changeId' | 'label'>
   teacherMessageFields?: readonly TeacherMessageFieldReference[]
 }) {
   const locateFeedback = useContext(TeacherReviewNavigationContext)
-  const previews = useAgentImagePreviews(scope, imageReferences)
+  const previews = useAgentImagePreviews(scope, imageReferences, imageLoader)
   const images = imageReferences.flatMap(image => {
     const dataUrl = previews[image.imageId]
     return dataUrl ? [{ name: image.name, dataUrl }] : []

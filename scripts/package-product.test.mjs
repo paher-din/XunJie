@@ -183,6 +183,48 @@ test('the current product source graph ships the v3 turn loop and chunk transpor
   assert.match(migrations[12].sql, /CREATE TABLE agent_chunk_parts/);
 });
 
+test('Windows command sandbox drops architectures and modules the product never loads', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'xunjie-command-sandbox-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const nodeModules = join(directory, 'node_modules');
+  const keep = [
+    '@anthropic-ai/sandbox-runtime/vendor/srt-win/x64/srt-win.exe',
+    '@microsoft/mxc-sdk/bin/x64/mxc_ffi.dll',
+    '@microsoft/mxc-sdk/bin/x64/wxc-exec.exe',
+    '@microsoft/mxc-sdk/bin/x64/wslcsdk.dll',
+    '@koromix/koffi-win32-x64/win32_x64/koffi.node',
+    'koffi/index.js',
+    'zod/index.js',
+    'other/index.d.ts',
+  ];
+  const drop = [
+    '@microsoft/mxc-sdk/bin/arm64/mxc_ffi.dll',
+    '@microsoft/mxc-sdk/bin/x64/libmxc_ffi.so',
+    '@microsoft/mxc-sdk/bin/x64/lxc-exec',
+    '@microsoft/mxc-sdk/bin/x64/unix-test-proxy',
+    '@microsoft/mxc-sdk/bin/x64/mxc-diagnostic-console.exe',
+    '@microsoft/mxc-sdk/bin/x64/wxc-test-proxy.exe',
+    '@anthropic-ai/sandbox-runtime/vendor/seccomp/x64/apply-seccomp',
+    '@anthropic-ai/sandbox-runtime/vendor/srt-win/arm64/srt-win.exe',
+    'node-pty/package.json',
+    '@microsoft/mxc-sdk/dist/index.js.map',
+    '@microsoft/mxc-sdk/dist/index.d.ts',
+    '@microsoft/mxc-sdk/bin/x64/mxc_ffi.dll.pdb',
+    '@microsoft/mxc-sdk/bin/x64/notice.spdx.json',
+    'zod/index.d.ts',
+  ];
+  for (const relative of [...keep, ...drop]) {
+    const path = join(nodeModules, relative);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, 'x');
+  }
+  const packages = ['@anthropic-ai/sandbox-runtime', '@microsoft/mxc-sdk', '@koromix/koffi-win32-x64', 'koffi', 'node-pty', 'zod']
+    .map(name => join(nodeModules, name));
+  await packaging.pruneCommandSandbox(nodeModules, packages);
+  for (const relative of keep) assert.equal(await readFile(join(nodeModules, relative), 'utf8'), 'x', relative);
+  for (const relative of drop) await assert.rejects(readFile(join(nodeModules, relative)));
+});
+
 test('product packaging carries the project license set beside dependency licenses', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'xunjie-product-licenses-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

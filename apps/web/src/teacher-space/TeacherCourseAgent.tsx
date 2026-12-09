@@ -4,7 +4,7 @@ import type { AgentSession } from '@xunjie/contracts/agent-sessions'
 import type { TeacherDesignPrefill, TeacherReviewFeedback } from '@xunjie/contracts/teacher-agent'
 import { AgentSessionsClient, SessionOutbox, type SessionSubject } from '../product/agent-sessions'
 import type { ModelSelectionController } from '../product/ModelSelection'
-import { ProductAgent, type TeacherAgentSeed, type TeacherDesignLink, type TeacherReviewOrigin, type TeacherReviewSender } from '../product/ProductAgent'
+import { ProductAgent, type ComponentDesignContext, type TeacherAgentSeed, type TeacherDesignLink, type TeacherReviewOrigin, type TeacherReviewSender } from '../product/ProductAgent'
 import { FilterRail } from '@xunjie/ui/foundation'
 import { WorkspacePopover } from '@xunjie/ui/workspace'
 import { Icon } from '@xunjie/ui/icons'
@@ -17,29 +17,31 @@ type Directory = { client: AgentSessionsClient; session?: AgentSession; pending:
 const ready = (item: AgentSession) => item.state === 'ready' && !item.deleted && !item.archived
 const newest = (items: AgentSession[]) => items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.sessionId.localeCompare(a.sessionId))[0]
 
-export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, viewActive, wide, compactHistoryHost, historyFilter, onHistoryFilterChange, onOpenHistoryTask, selection, readOnly, onSettings, seed, onSeedApplied, scrollMemory, onOpenDesign, onOpenTask, onOpenPrefill, onLivePrefill, annotationSender, visibleReviewIds, onUndoDesign, onDesignSaved }: {
+export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, viewActive, wide, compactHistoryHost, historyFilter, onHistoryFilterChange, onOpenHistoryTask, selection, readOnly, onSettings, seed, onSeedApplied, scrollMemory, onOpenDesign, onOpenTask, onOpenPrefill, onLivePrefill, annotationSender, visibleReviewIds, onUndoDesign, onDesignSaved, onOpenComponentDesigner, componentDesign }: {
   subject: SessionSubject; courseId: string; selection: ModelSelectionController; readOnly: boolean
+  componentDesign?: ComponentDesignContext
   taskKey?: string; target?: TeacherDraftTarget; viewActive?: boolean
   tasks?: TeacherDraftTarget[]
   compactHistoryHost?: HTMLElement | null
   wide?: boolean; onOpenHistoryTask?(task?: TeacherDraftTarget, session?: AgentSession): void
-  historyFilter: 'all' | 'task'
-  onHistoryFilterChange(value: 'all' | 'task'): void
-  onSettings(): void; seed: TeacherAgentSeed | null
-  onSeedApplied(): void
+  historyFilter?: 'all' | 'task'
+  onHistoryFilterChange?(value: 'all' | 'task'): void
+  onSettings(): void; seed?: TeacherAgentSeed | null
+  onSeedApplied?(): void
   onOpenDesign?(link: TeacherDesignLink): void
   onOpenTask?(target: TeacherDraftTarget): void
   onOpenPrefill?(result: TeacherDesignPrefill, changeId?: string, origin?: TeacherReviewOrigin): void
   onLivePrefill?(result: TeacherDesignPrefill, origin: TeacherReviewOrigin, feedback?: TeacherReviewFeedback): boolean
-  annotationSender: MutableRefObject<TeacherReviewSender | null>
+  annotationSender?: MutableRefObject<TeacherReviewSender | null>
   visibleReviewIds?: ReadonlySet<string>
   onUndoDesign?(link: TeacherDesignLink, id: string): Promise<void>
   onDesignSaved?(link: TeacherDesignLink, toolCallId: string): void
+  onOpenComponentDesigner?(componentId: string): void
   scrollMemory?: MutableRefObject<ConversationScrollPosition | null>
 }) {
   const scope = JSON.stringify([subject.namespace, subject.spaceKey, subject.identity.kind, subject.identity.environmentId,
-    subject.identity.spaceId, subject.identity.principalId, courseId, taskKey])
-  const client = useMemo(() => new AgentSessionsClient({ ...subject, teacherCourseId: courseId, teacherTaskKey: taskKey }), [scope])
+    subject.identity.spaceId, subject.identity.principalId, courseId, taskKey, componentDesign?.sessionKey])
+  const client = useMemo(() => new AgentSessionsClient({ ...subject, teacherCourseId: courseId, teacherTaskKey: taskKey, componentSessionKey: componentDesign?.sessionKey }), [scope])
   // 有未完成的首问时必须走新会话恢复，不能先把旧会话挂上来。
   const pendingStart = useMemo(() => new SessionOutbox(client).start(), [client])
   const cached = useMemo(() => pendingStart ? undefined : readTeacherCourseSession(client.scope, !!taskKey), [client, pendingStart, taskKey])
@@ -91,8 +93,8 @@ export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, 
         const previous = current.session
         const keep = previous && available.find(item => item.sessionId === previous.sessionId &&
           (item.teacherTaskId === taskKey || taskKey && !item.teacherTaskId))
-        const next = pending ? undefined : selected.current === 'user' ? previous : keep ?? newest(taskKey
-          ? available.filter(item => item.teacherTaskId === taskKey) : available)
+        const next = pending ? undefined : selected.current === 'user' ? previous : keep ?? (componentDesign ? undefined : newest(taskKey
+          ? available.filter(item => item.teacherTaskId === taskKey) : available))
         if (next) writeTeacherCourseSession(client.scope, next, !!taskKey)
         else if (!pending) clearTeacherCourseSession(client.scope, !!taskKey)
         return { client, session: next, pending: false }
@@ -103,7 +105,7 @@ export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, 
       setDirectory(current => current.client === client ? { ...current, pending: false, error: sessionError(cause) } : current)
     })
     return () => { live = false }
-  }, [client, courseId, taskKey, attempt])
+  }, [client, courseId, taskKey, componentDesign, attempt])
   const scopedHistory = new Map((tasks ?? []).flatMap(item => {
     const itemKey = item.kind === 'draft' ? item.draftId : item.taskId
     const itemScope = new AgentSessionsClient({ ...subject, teacherCourseId: courseId, teacherTaskKey: itemKey }).scope
@@ -129,7 +131,7 @@ export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, 
         triggerContent={<><span className="t-agent-history-title" title={currentTitle}>{currentTitle}</span>
           {taskOnly && <span className="t-agent-history-scope">仅任务</span>}</>}>
         <div className="t-agent-history-filter" data-ws-popover-keep-open="">
-          <FilterRail ariaLabel="会话范围" value={historyFilter} onChange={onHistoryFilterChange}
+          <FilterRail ariaLabel="会话范围" value={historyFilter ?? 'all'} onChange={onHistoryFilterChange ?? (() => {})}
             items={[{ id: 'all', label: '全部会话' }, { id: 'task', label: '任务会话' }]} />
         </div>
         <div className="t-agent-history-list" role="group" aria-label="会话列表">
@@ -149,7 +151,7 @@ export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, 
           </div>}
           {!directory.pending && !directory.error && !visibleHistory.length && <div data-ws-popover-keep-open="">
             <p>{taskOnly ? '暂无任务会话' : '暂无课程会话'}</p>
-            {taskOnly && <button type="button" className="t-agent-history-row" onClick={() => onHistoryFilterChange('all')}>查看全部会话</button>}
+            {taskOnly && <button type="button" className="t-agent-history-row" onClick={() => onHistoryFilterChange?.('all')}>查看全部会话</button>}
           </div>}
         </div>
         <button type="button" className="t-agent-history-row t-agent-history-new"
@@ -158,7 +160,7 @@ export function TeacherCourseAgent({ subject, courseId, taskKey, target, tasks, 
     </div>}
     <ProductAgent key={client.scope} {...subject} sessionId={directory.session?.sessionId} session={directory.session}
     selection={selection} readOnly={readOnly} viewActive={viewActive} onSession={onSession} onSettings={onSettings}
-    teacher={{ compact: !wide, compactHistoryHost, courseId, taskKey, target, tasks, seed, onSeedApplied, onOpenDesign, onOpenTask, onOpenPrefill, onLivePrefill, annotationSender, visibleReviewIds, onUndoDesign, onDesignSaved }} directoryPending={directory.pending} directoryError={directory.error}
+    teacher={{ compact: !wide && !componentDesign, componentDesign, onOpenComponentDesigner, compactHistoryHost, courseId, taskKey, target, tasks, seed: seed ?? null, onSeedApplied: onSeedApplied ?? (() => {}), onOpenDesign, onOpenTask, onOpenPrefill, onLivePrefill, annotationSender, visibleReviewIds, onUndoDesign, onDesignSaved }} directoryPending={directory.pending} directoryError={directory.error}
     onRetryDirectory={retry} onNewConversation={startNew} scrollMemory={scrollMemory} />
   </>
 }

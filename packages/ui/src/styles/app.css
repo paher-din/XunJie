@@ -1,3 +1,5 @@
+@import '../course-component/controls.css';
+
 * {
   box-sizing: border-box;
 }
@@ -30,46 +32,6 @@ body {
 [hidden] {
   display: none !important;
 }
-button,
-input {
-  font: inherit;
-}
-button {
-  cursor: pointer;
-  color: inherit;
-  border: 0;
-  background: none;
-}
-button:hover {
-  filter: brightness(0.96);
-}
-/* 已是当前项的分段按钮（滑轨上的白色滑块、已选分段）不跟着压暗：brightness 会把白面
-   和它的投影一起弄脏，悬停时读起来像"选中项变灰"。悬停反馈只留给未选中项（文字转深）。
-   选中标记不止 aria-pressed：页签用 .active、会话用 .is-on、导航用 aria-current，
-   这里一次收全，任何「已选中」的按钮悬停都不再叠全局压暗。 */
-button[aria-pressed='true']:hover,
-button[aria-checked='true']:hover,
-button[aria-selected='true']:hover,
-button[aria-current]:hover,
-button.active:hover,
-button.is-active:hover,
-button.is-selected:hover,
-button.is-on:hover {
-  filter: none;
-}
-button:focus-visible,
-input:where([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color'], [type='submit'], [type='button'], [type='reset'], [type='image']):focus-visible {
-  outline: 3px solid var(--focus-ring);
-  outline-offset: 3px;
-}
-/* 文本字段的焦点必须落在控件自身。泛型输入收进边框内侧画 2px accent，
-   不再向控件外浮一圈（蓝环、白缝、灰边会读成第二张框）。
-   白底字段要柔光时由 .st-input 或组件自己叠 --focus-glow，口径见 DESIGN.md「焦点」。 */
-:where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']):not([type='submit']):not([type='button']):not([type='reset']):not([type='image']), textarea, select):focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
 /* ---------- 滚动条：细、半透明、轨道透明 ---------- */
 * {
   scrollbar-width: thin;
@@ -96,25 +58,6 @@ input:where([type='checkbox'], [type='radio'], [type='range'], [type='file'], [t
 ::-webkit-scrollbar-corner {
   background: transparent;
 }
-h1 {
-  font-size: 28px;
-  font-weight: 600;
-  letter-spacing: -0.4px;
-  margin: 8px 0;
-  font-family: 'LXGW WenKai', 'Kaiti SC', STKaiti, serif;
-}
-h2 {
-  font-size: 17px;
-  font-weight: 600;
-  margin: 0;
-  font-family: 'LXGW WenKai', 'Kaiti SC', STKaiti, serif;
-}
-h3 {
-  font-size: 17px;
-  margin: 0 0 8px;
-  font-family: 'LXGW WenKai', 'Kaiti SC', STKaiti, serif;
-}
-
 /* ---------- 外壳：inset 布局——透明侧栏 + 主区白卡片 ---------- */
 .shell {
   position: relative;
@@ -287,30 +230,47 @@ h3 {
   top: 102px;
   --d: 0.12s;
 }
-.railbtn.r-agent {
+.railbtn.r-tasks {
   top: 102px;
   --d: 0.14s;
 }
+.railbtn.r-agent {
+  top: 102px;
+  --d: 0.18s;
+}
 .railbtn.r-new {
   top: 139.75px;
-  --d: 0.18s;
+  --d: 0.22s;
 }
 .railbtn.r-archive {
   top: 174.5px;
-  --d: 0.22s;
+  --d: 0.26s;
 }
 .railbtn.r-search {
   top: 208.5px;
-  --d: 0.26s;
+  --d: 0.3s;
 }
 /* 没有归档入口时，搜索行与展开态一样上移。 */
 .railbtn.r-archive.off + .railbtn.r-search { top: 174.5px; }
-/* 有收件箱入口时，它后面的每一行顺延 40px；旧版 AppShell 没有收件箱页，保持原坐标。 */
+/* 有定时任务入口时，Agent 及其后的行顺延 40px。 */
+.rail:has(.r-tasks) .railbtn.r-agent { top: 142px; }
+.rail:has(.r-tasks) .railbtn.r-new { top: 179.75px; }
+.rail:has(.r-tasks) .railbtn.r-archive { top: 214.5px; }
+.rail:has(.r-tasks) .railbtn.r-search { top: 248.5px; }
+.rail:has(.r-tasks) .railbtn.r-archive.off + .railbtn.r-search { top: 214.5px; }
+/* 有收件箱入口时，它后面的每一行再顺延 40px；旧版 AppShell 没有收件箱页，保持原坐标。 */
+.rail:has(.r-inbox) .railbtn.r-tasks { top: 142px; }
 .rail:has(.r-inbox) .railbtn.r-agent { top: 142px; }
 .rail:has(.r-inbox) .railbtn.r-new { top: 179.75px; }
 .rail:has(.r-inbox) .railbtn.r-archive { top: 214.5px; }
 .rail:has(.r-inbox) .railbtn.r-search { top: 248.5px; }
 .rail:has(.r-inbox) .railbtn.r-archive.off + .railbtn.r-search { top: 214.5px; }
+/* 收件箱与定时任务同时存在时，Agent 之后的每一行再加 40px。 */
+.rail:has(.r-inbox):has(.r-tasks) .railbtn.r-agent { top: 182px; }
+.rail:has(.r-inbox):has(.r-tasks) .railbtn.r-new { top: 219.75px; }
+.rail:has(.r-inbox):has(.r-tasks) .railbtn.r-archive { top: 254.5px; }
+.rail:has(.r-inbox):has(.r-tasks) .railbtn.r-search { top: 288.5px; }
+.rail:has(.r-inbox):has(.r-tasks) .railbtn.r-archive.off + .railbtn.r-search { top: 254.5px; }
 /* 收件箱未读：轨道态只留一枚 6px 点，不塞数字。 */
 .railbtn .rail-dot {
   position: absolute;
@@ -998,29 +958,6 @@ h3 {
   font-size: 15px;
   font-weight: 500;
   color: var(--muted);
-}
-/* 主 / 次级按钮共用盒：吸附控件高度阶梯的 32px、文字 13px，区别只在填充 */
-.primary,
-.outline {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 16px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.primary {
-  background: var(--primary);
-  color: var(--on-primary);
-}
-.outline {
-  border: 1px solid var(--line-strong);
-  background: var(--raised);
-  color: var(--ink-soft);
 }
 .ui-button-busy {
   display: inline-grid;
@@ -6209,6 +6146,31 @@ h3 {
   min-width: 0;
   padding: 20px 22px;
 }
+.pc-portrait-openable { position: relative; }
+.pc-portrait-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.pc-portrait-trigger::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+.pc-portrait-openable:hover { background: var(--hover-bg); }
+.pc-portrait-trigger:focus-visible { outline: none; }
+.pc-portrait-trigger:focus-visible::after {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
 .pc-maint {
   display: flex;
   align-items: center;
@@ -6591,7 +6553,6 @@ h3 {
 .turn-status {
   margin: 2px 0 14px;
 }
-/* 等待首个模型输出：呼吸点 */
 /* 等待/思考态的 IP 小图（2026-10-10 定稿 a2）：只在进行中出现，落定即消失。
    竖版形象（1000×1200）在水平状态行里微降 1px 补偿视觉重心 */
 .turn-ip {
@@ -6599,16 +6560,33 @@ h3 {
   flex: none;
   margin-top: 2px;
 }
+/* 等待首个模型输出：交给统一的回合指示器（变形字形 + 滚动状态词 + 秒数），
+   这里只留一个不收缩的外壳，相位换到执行记录行时行高与左缘都不动。 */
+.turn-wait {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+}
+/* 等待行与执行记录行共用一个槽位：0 左内距、5px 上下内距、10px 外距，和 .agent-trace-group-trigger 对齐。
+   首个思考/工具出现时，这一行原地换成执行记录头，字形位置不跳。 */
+.turn-status.turn-waiting {
+  display: flex;
+  margin: 10px 0;
+  padding: 5px 0;
+  min-height: 30px;
+  border: 0;
+}
 .turn-dots {
   display: inline-flex;
-  gap: 4px;
+  align-items: center;
+  gap: 5px;
 }
 .turn-dots i {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--line-faint);
-  animation: turn-breathe 1.25s cubic-bezier(0.3, 1, 0.35, 1) infinite;
+  background: var(--muted);
+  animation: turn-breathe 1.25s var(--ease-s) infinite;
 }
 .turn-dots i:nth-child(2) {
   animation-delay: 0.16s;
@@ -6619,12 +6597,12 @@ h3 {
 @keyframes turn-breathe {
   0%,
   100% {
-    opacity: 0.32;
+    opacity: 0.28;
     transform: translateY(0);
   }
   50% {
     opacity: 1;
-    transform: translateY(-2px);
+    transform: translateY(-3px);
   }
 }
 /* 思考折叠行：进行中「正在思考」+ 秒数；落定后「已思考 N 秒」，可展开教学化摘要 */
@@ -6751,37 +6729,31 @@ h3 {
   }
 }
 
-/* 思考期标签的微光：字面上一条高光来回扫（循环动画按⑦豁免，与呼吸点 / 光标同档） */
+/* 思考折叠行的标签 */
 .turn-thinklabel {
   display: inline-block;
 }
-.turn-status .turn-thinklabel {
-  background: linear-gradient(90deg, var(--muted) 0%, var(--ink) 45%, var(--muted) 90%);
-  background-size: 220% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: turn-shimmer 2.4s linear infinite;
-}
-@keyframes turn-shimmer {
-  from {
-    background-position: 120% 0;
-  }
-  to {
-    background-position: -120% 0;
-  }
-}
 
 /* 已停止：保留已生成部分 */
+/* 被叫停的标记行：这条回答没写完，读者必须一眼看出来，不能和正常落定混在一起。
+   原来用 --faint + 12px，在正文末尾几乎读不到；提到 --muted + 13px，图标与文字同一基线。 */
 .turn-stopline {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   margin-top: 14px;
   padding-top: 12px;
   border-top: 1px dashed var(--line);
-  color: var(--faint);
-  font-size: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.turn-stop-mark {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--line-faint);
 }
 .turn-stopline .sq {
   width: 8px;
@@ -7918,25 +7890,6 @@ h3 {
 }
 
 /* ---------- 控件 ---------- */
-.st-input {
-  width: 100%;
-  height: 36px;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  padding: 0 12px;
-  font-size: 13px;
-  color: var(--ink);
-  background: var(--raised);
-  transition: border-color 0.15s cubic-bezier(0.3, 1, 0.35, 1), box-shadow 0.15s cubic-bezier(0.3, 1, 0.35, 1);
-}
-.st-input::placeholder {
-  color: var(--faint);
-}
-.st-input:focus {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: var(--focus-glow);
-}
 @media (forced-colors: active) {
   .st-input:focus-visible,
   .user-edit:has(> .user-edit-field:focus-visible),

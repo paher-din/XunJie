@@ -105,7 +105,7 @@ test('relocation refuses edited SQL, prefix damage, mixed histories and ambiguou
       [base, addition, { ...canonical[2], formerVersion: 0 }],
       [base, addition, { ...canonical[2], formerVersion: 3 }],
       [base, addition, { ...canonical[2], formerVersion: 1.5 }],
-      [...canonical, { version: 4, name: 'ambiguous', sql: 'SELECT 1;', formerVersion: 2 }],
+      [...canonical, { version: 4, name: parallel.name, sql: parallel.sql, formerVersion: 2 }],
     ]) await assert.rejects(provisionStorage({ ...options, migrations: candidate }), { code: 'incompatible' });
     await admin.query(`UPDATE ${binding.schema}._storage_migrations SET checksum=$1 WHERE version=1`, ['0'.repeat(64)]);
     await assert.rejects(provisionStorage({ ...options, migrations: canonical }), { code: 'incompatible' });

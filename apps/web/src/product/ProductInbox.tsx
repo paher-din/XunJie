@@ -2,7 +2,8 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type K
 import { Button, FilterRail, SelectField } from '@xunjie/ui/foundation'
 import { Icon, type IconName } from '@xunjie/ui/icons'
 import { EmptyArt } from '@xunjie/ui/empty'
-import type { CourseInbox, InboxContact, InboxMessage, InboxNotice, InboxThread, InboxThreadView } from '@xunjie/contracts/course-inbox'
+import { INBOX_NOTICE_LABELS, searchCourseInbox,
+  type CourseInbox, type InboxContact, type InboxMessage, type InboxNotice, type InboxThread, type InboxThreadView } from '@xunjie/contracts/course-inbox'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
 import { personMark, personTone, type InboxTone } from './inbox-people'
 import './inbox.css'
@@ -12,26 +13,10 @@ type Filter = 'all' | 'notices' | 'threads'
 type Tone = InboxTone
 
 const NOTICE_VISUAL: Record<InboxNotice['kind'], { icon: IconName; tone: Tone; label: string }> = {
-  new: { icon: 'inbox-release', tone: 'blue', label: '任务发布' },
-  updated: { icon: 'inbox-updated', tone: 'amber', label: '任务更新' },
-  feedback: { icon: 'inbox-feedback', tone: 'green', label: '教师反馈' },
-  submitted: { icon: 'inbox-submitted', tone: 'violet', label: '学生提交' },
-}
-
-/** 搜索框接受类型全名，也接受日常短词；短词只在整段查询命中时作为类型筛选。 */
-const NOTICE_SEARCH_ALIASES: Record<InboxNotice['kind'], string[]> = {
-  new: ['发布', '新任务', '已发布'],
-  updated: ['更新', '已更新'],
-  feedback: ['反馈', '已反馈', '老师反馈'],
-  submitted: ['提交', '已提交', '作业'],
-}
-
-function noticeKindForQuery(value: string): InboxNotice['kind'] | null {
-  const needle = value.trim().toLowerCase()
-  if (!needle) return null
-  return (Object.keys(NOTICE_VISUAL) as InboxNotice['kind'][]).find(kind =>
-    [NOTICE_VISUAL[kind].label, ...NOTICE_SEARCH_ALIASES[kind]].some(alias => alias.toLowerCase() === needle)
-  ) ?? null
+  new: { icon: 'inbox-release', tone: 'blue', label: INBOX_NOTICE_LABELS.new },
+  updated: { icon: 'inbox-updated', tone: 'amber', label: INBOX_NOTICE_LABELS.updated },
+  feedback: { icon: 'inbox-feedback', tone: 'green', label: INBOX_NOTICE_LABELS.feedback },
+  submitted: { icon: 'inbox-submitted', tone: 'violet', label: INBOX_NOTICE_LABELS.submitted },
 }
 
 const pad = (value: number) => String(value).padStart(2, '0')
@@ -229,25 +214,9 @@ export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts,
   const threadScroll = useRef<HTMLOListElement>(null)
   const detailRef = useRef<HTMLElement>(null)
 
-  const kindQuery = noticeKindForQuery(query)
-  const notices = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    return [...inbox.notices]
-      .sort((a, b) => b.at.localeCompare(a.at))
-      .filter(notice => {
-        if (!needle) return true
-        if (kindQuery) return notice.kind === kindQuery
-        return [notice.title, notice.courseName, notice.studentName ?? '', NOTICE_VISUAL[notice.kind].label, ...NOTICE_SEARCH_ALIASES[notice.kind]]
-          .some(value => value.toLowerCase().includes(needle))
-      })
-  }, [inbox.notices, query, kindQuery])
-  const threads = useMemo(() => {
-    if (kindQuery) return []
-    const needle = query.trim().toLowerCase()
-    return [...inbox.threads]
-      .sort((a, b) => b.lastAt.localeCompare(a.lastAt))
-      .filter(thread => !needle || [thread.personName, thread.courseName, thread.preview].some(value => value.toLowerCase().includes(needle)))
-  }, [inbox.threads, query, kindQuery])
+  const results = useMemo(() => searchCourseInbox(inbox, query), [inbox, query])
+  const notices = useMemo(() => [...results.notices].sort((a, b) => b.at.localeCompare(a.at)), [results.notices])
+  const threads = useMemo(() => [...results.threads].sort((a, b) => b.lastAt.localeCompare(a.lastAt)), [results.threads])
   const unreadNotices = inbox.notices.filter(notice => !notice.read).length
   const unread = unreadNotices + inbox.threads.reduce((sum, thread) => sum + thread.unread, 0)
   const selectedThread = selection?.kind === 'thread'
@@ -399,7 +368,7 @@ export function InboxWorkspace({ role, inbox, ready, error, onRefresh, contacts,
   const emptyFilterTitle = searched ? `没有匹配「${searched}」的结果`
     : filter === 'notices' ? '还没有通知' : '还没有消息'
   const emptyFilterNote = searched
-    ? (kindQuery
+    ? (results.kind
       ? (filter === 'threads' ? '类型筛选只作用于通知，切到「通知」查看。' : '当前收件箱没有这类通知，换个类型或清除搜索看全部。')
       : (filter === 'all' ? '试试更短的关键词，或清除搜索看全部。' : '换个关键词试试，也可以查看全部内容。'))
     : filter === 'notices'

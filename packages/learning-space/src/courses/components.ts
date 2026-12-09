@@ -3,8 +3,8 @@ import { z } from 'zod';
 import { StorageError, type Migration, type OwnedStorage } from '@xunjie/storage';
 import { componentImportSchema, componentDefinitionSchema, componentDependencyContentSchema,
   componentPreparationReportSchema, componentPreparationReportSubmissionSchema, componentPreparationReportsSchema,
-  manifestDependencies, manifestResources, componentResourceReference, componentRuntimeResourceContentSchema,
-  type ComponentDefinition, type ComponentPreparedManifest, type ComponentRuntimeManifest } from '@xunjie/contracts/components';
+  manifestAlgorithm, manifestDependencies, manifestResources, componentResourceReference, componentRuntimeResourceContentSchema,
+  type ComponentAnyManifest, type ComponentDefinition } from '@xunjie/contracts/components';
 
 export const componentMigration: Migration = { version: 7, name: 'immutable-course-components', sql: `
   CREATE TABLE course_components(component_id uuid NOT NULL,version integer NOT NULL,definition jsonb NOT NULL,
@@ -42,10 +42,14 @@ function verifiedBytes(base64: string, expected: { sha256: string; byteLength: n
     || digestOf(data) !== expected.sha256) throw new StorageError('invalid');
   return data;
 }
-/** Reports only exist for prepared components; a format 1 definition declares no preparation protocol. */
-function prepared(manifest: ComponentDefinition['manifest']): ComponentPreparedManifest | ComponentRuntimeManifest {
+/** Reports only exist for prepared components; a plain C1 view declares no preparation protocol. */
+function prepared(manifest: ComponentAnyManifest) {
   if (manifest.formatVersion === 1) throw new StorageError('invalid');
-  return manifest;
+  if (manifest.formatVersion === 4) {
+    if (!manifest.environment || !manifest.selfTest) throw new StorageError('invalid');
+    return { selfTest: manifest.selfTest, environment: manifest.environment };
+  }
+  return { selfTest: manifest.selfTest, environment: manifest.environment };
 }
 /** Course-owned definitions, independent of any student state. Resources share this owner's maintenance gate. */
 export function createComponents(storage: OwnedStorage) {
@@ -106,8 +110,9 @@ export function createComponents(storage: OwnedStorage) {
     const input = componentImportSchema.parse(value), { manifest } = input;
     const definition = { manifest, digest: componentDigest(manifest) };
     const fingerprint = componentDigest(definition);
+    const algorithm = manifestAlgorithm(manifest);
     const uploads: { resource: { resourceId: string; sha256: string; byteLength: number; mediaType: string }; data: Buffer; encoding: string }[] = [{ resource: manifest.entry, data: Buffer.from(input.contentBase64, 'base64'), encoding: input.contentBase64 },
-      ...(manifest.formatVersion === 1 && manifest.algorithm && input.algorithmBase64 ? [{ resource: manifest.algorithm.resource,
+      ...(algorithm && input.algorithmBase64 ? [{ resource: algorithm.resource,
         data: Buffer.from(input.algorithmBase64, 'base64'), encoding: input.algorithmBase64 }] : [])];
     for (const upload of uploads) {
       if (upload.data.toString('base64') !== upload.encoding || upload.data.length !== upload.resource.byteLength

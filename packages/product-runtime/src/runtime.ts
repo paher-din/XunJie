@@ -15,6 +15,7 @@ import { acquireLock, assertRoot, atomicJson, exists, initializeRoot, ownsProces
 import type { ProcessOwner } from './io.js';
 import { verifyPostgresTools, databaseBinding, freePort, inspectDatabase, prepareDatabase, resolveCredential, stopDatabase, storeCredential } from './postgres.js';
 import type { DatabaseConfiguration, RuntimeResources } from './postgres.js';
+import { prepareCommandSandbox } from './command-host.js';
 import { checkWindowsSessionPrerequisite, prepareProductPrerequisites, ProductInstallationRequiredError } from './prerequisites.js';
 import { prerequisiteReadyRecently, rememberPrerequisite } from './prerequisite-cache.js';
 import { configureStartupTrace, startupAttempt, traceStage, traceStartup } from './startup-trace.js';
@@ -71,6 +72,7 @@ export function validateDesktopOwner(value: string): string {
 const ownedEnvironmentEntries = new Set([
   'pgdata', 'database.json', 'external-database.json', 'preparing-database.json', 'initdb-password',
   'credentials', 'private', 'logs', 'status.json', 'instance.json', 'launch.json', 'maintenance.json',
+  'desktop-session.json',
   'postgres.log', 'installation.json', 'environment.json', 'backup-policy.json', 'last-backup-settings.json',
   'recovery-boundary.json', 'recovery-state.json', 'recovery-operations', 'retired.json',
   'learning-resources', 'native-channel',
@@ -146,7 +148,9 @@ export function openProductRuntime(options: { root: string; resources?: RuntimeR
     // resources are never replaced, including during a reinstall.
     const helper = resources.windowsPrerequisitePath ?? options.windowsPrerequisitePath ?? options.resources?.windowsPrerequisitePath;
     if ((input?.profile ?? (await environment()).profile) === 'local') await checkWindowsSessionPrerequisite(resources);
-    return prepareProductPrerequisites(helper ? { ...resources, windowsPrerequisitePath: helper } : resources, database);
+    const result = await prepareProductPrerequisites(helper ? { ...resources, windowsPrerequisitePath: helper } : resources, database);
+    if (result.status === 'ready') await prepareCommandSandbox();
+    return result;
   }
   async function requirePrepared(input?: InstallOptions, reinstall = false): Promise<void> {
     const result = await prepare(input, reinstall);
@@ -434,6 +438,7 @@ export function openProductRuntime(options: { root: string; resources?: RuntimeR
         }
         if (!owner) {
           await requirePrepared();
+          await prepareCommandSandbox();
           return startProcess(config.resources, requested);
         }
         const candidate = options.resources;
@@ -476,6 +481,7 @@ export function openProductRuntime(options: { root: string; resources?: RuntimeR
         let child: ChildProcess | undefined;
         try {
           const launchId = attempt ?? randomUUID();
+          await prepareCommandSandbox();
           const running = await startProcess(candidate, requested, owner, launchId, launched => { child = launched; });
           if (!['ready', 'degraded'].includes(running.state)) throw new Error(running.reason ?? '桌面运行时未就绪。');
           // Publication follows the authenticated health and frontend checks.

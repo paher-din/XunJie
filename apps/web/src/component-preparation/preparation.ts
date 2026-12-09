@@ -3,6 +3,7 @@ import { componentDependencyContentSchema, componentPreparationReportSchema, com
   type ComponentPreparedManifest, type ComponentSelfTestStep, type PreparationCapability, type PreparationReasonCode,
   type PreparationStage, type PreparationStatus, type PreparationVerification } from '@xunjie/contracts/components'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
+import { preparedManifest } from './prepared-manifest'
 import { learningRequest } from '../product/learningTransport'
 import { decodeBase64, detectDevice, encodeBase64, fingerprint, hostVersion, missingFeatures,
   preparationImplementationVersion, sha256, type PreparationDeviceProbe } from './device'
@@ -44,14 +45,14 @@ async function beforeDeadline<T>(task: Promise<T>, deadline: number, reason: Pre
   } finally { clearTimeout(timer) }
 }
 
-/** The v2 script-dependency preparation path; a format 3 runtime has its own resource protocol. */
-export function preparedManifest(binding: ComponentBinding): ComponentPreparedManifest {
+export { preparedManifest } from './prepared-manifest'
+/** Preparation exists only for components that declare script dependencies; C1/C3/C4 keep their own path. */
+export function requiresPreparation(binding: ComponentBinding) {
   const manifest = binding.definition.manifest
-  if (manifest.formatVersion !== 2) throw new Error('unsupported-version')
-  return manifest
+  if (manifest.formatVersion === 2) return true
+  return manifest.formatVersion === 4 && manifestDependencies(manifest).length > 0
+    && !!manifest.environment && !!manifest.budget && !!manifest.selfTest && 'steps' in manifest.selfTest
 }
-/** Preparation exists only for components that declare dependencies; a format 1 binding keeps its original path. */
-export function requiresPreparation(binding: ComponentBinding) { return binding.definition.manifest.formatVersion === 2 }
 
 export function componentViewUrl(target: PreparationTarget) {
   const releaseId = target.activity.course?.releaseId

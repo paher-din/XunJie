@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { CourseTiles, HomeSectionHeading } from '@xunjie/ui/home'
 import { EmptyState } from '@xunjie/ui/empty'
@@ -7,6 +7,7 @@ import { NotificationStack, toast } from '@xunjie/ui/feedback'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { teacherDesignPrefillSchema, type TeacherDesignPrefill, type TeacherReviewFeedback } from '@xunjie/contracts/teacher-agent'
 import { LibraryPane } from './LibraryPane'
+import { TeacherHomeAgent } from './TeacherHomeAgent'
 import { ProductShell } from '../components/ProductShell'
 import { requestDesignExit } from './design-exit'
 import { DelayedSkeleton } from '../components/SkeletonGate'
@@ -16,6 +17,8 @@ import { AnimatedSendIcon } from './AnimatedSendIcon'
 import { useViewPolling } from '../product/useViewPolling'
 import { FirstRunFlow } from '../first-run/FirstRunFlow'
 import { beginFirstRun, finishFirstRun, readFirstRun, type FirstRunRecord } from '../first-run/first-run'
+import { ChannelsTasksClient } from '../product/channels-tasks'
+import { ProductChannelRail } from '../product/ProductChannelRail'
 import { ProductSettings, type ProductSettingsTab } from '../product/ProductSettings'
 import { SchoolConnectionRow } from '../product/SchoolConnectionRows'
 import { SettingsFailureBoundary } from '../product/SettingsFailureBoundary'
@@ -27,6 +30,7 @@ import { writeTeacherCourseSession } from './teacher-course-session'
 import { TeacherCourseAgent } from './TeacherCourseAgent'
 import { TaskDesignPane } from './TaskDesignPane'
 import { incorporateDesignPrefill, type ReviewState } from './design-review'
+import { ComponentLibraryPane } from './ComponentLibraryPane'
 import { invalidateTaskDesign, warmTaskList } from './task-design-cache'
 import { warmLibraryList } from './library-cache'
 import { StudentNote, studentNoteQuote } from './StudentNote'
@@ -56,7 +60,7 @@ const loadPersonalModelSettings = () => import('../product/PersonalModelSettings
 const preloadPersonalModelSettings = () => { void loadPersonalModelSettings().catch(() => {}) }
 const PersonalModelSettings = lazy(() => loadPersonalModelSettings().then(module => ({ default: module.PersonalModelSettings })))
 
-type TeacherView = 'overview' | 'inbox' | 'workbench'
+type TeacherView = 'overview' | 'assistant' | 'inbox' | 'workbench' | 'components'
 type TeacherTab = 'agent' | 'review' | 'design' | 'library'
 type InboxKind = 'pending' | 'revised' | 'draft' | 'stalled'
 type InboxAction = 'review' | 'design' | 'workbench'
@@ -239,8 +243,11 @@ export function TeacherSpace() {
   }, [courseId, view])
   const [courseTab, setCourseTab] = useState<TeacherTab>('agent')
   const [courseTaskId, setCourseTaskId] = useState<string | null>(null)
+  const [openComponentId, setOpenComponentId] = useState<string | null>(null)
+  const [returnToTask, setReturnToTask] = useState<{ courseId: string; taskId?: string; draftId?: string; label?: string } | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState<ProductSettingsTab>('account')
+  const [requestedSessionId, setRequestedSessionId] = useState<string>()
   const [unbindOpen, setUnbindOpen] = useState(false)
   const [unbindBusy, setUnbindBusy] = useState(false)
   const [unbindError, setUnbindError] = useState('')
@@ -303,6 +310,9 @@ export function TeacherSpace() {
   const agentSubject = useMemo<SessionSubject | undefined>(() => schoolIdentity && context
     ? { identity: schoolIdentity.identity, spaceKey: schoolIdentity.key, namespace: context.clientNamespace }
     : undefined, [schoolIdentity, context?.clientNamespace])
+  const teacherChannels = useMemo(() => context?.profile === 'local' && !context.readOnly && agentSubject
+    ? new ChannelsTasksClient({ ...agentSubject, teacherHome: true })
+    : null, [context?.profile, context?.readOnly, agentSubject])
   const [notificationEvents, setNotificationEvents] = useState<InboxEvent[]>([])
   const [inboxFocus, setInboxFocus] = useState<{ threadId: string; nonce: number } | null>(null)
   const viewWasInbox = useRef(view === 'inbox')
@@ -362,7 +372,7 @@ export function TeacherSpace() {
     clearTeacherCache(); resetTeacherContext(); setError(''); setContext(null); setCatalog(null)
     setAttempt(value => value + 1)
   }
-  const entryRoute = { view, courseId }
+  const entryRoute = { view: view === 'assistant' ? 'overview' as const : view, courseId }
   const errorContent = <div className="content teacher-page">
     <EmptyState tone="danger" role="alert" icon={<Icon name="danger-triangle" size={24} />}
       title="页面没有加载出来"
@@ -407,7 +417,31 @@ export function TeacherSpace() {
     : error ? errorContent
       : context && context.account && catalog && catalog.available
         ? <>{review?.error && <div className="t-inline-error" role="alert">{review.error} <button type="button" className="outline" onClick={() => setReviewRefresh(value => value + 1)}>重试</button></div>}
-          {view === 'inbox' ? inboxContent
+          {view === 'assistant' && agentSubject
+            ? <div className="content content--teacher-home"><TeacherHomeAgent subject={agentSubject} selection={selection}
+              readOnly={!!context.readOnly} channelClient={teacherChannels} requestedSessionId={requestedSessionId}
+              onOpenSource={target => { setSettingsOpen(false); setCourseId(target.courseId)
+                setCourseTab('review'); setCourseTaskId(target.taskId ?? null); setView('workbench') }}
+              onSettings={() => requestDesignExit(() => {
+                preloadPersonalModelSettings(); setSettingsTab('models'); setSettingsOpen(true)
+              })} /></div>
+            : view === 'inbox' ? inboxContent
+            : view === 'components' ? <div className="content teacher-page">
+              {agentSubject ? <ComponentLibraryPane subject={agentSubject} courses={catalog.courses}
+                selection={selection} onOpenModelSettings={() => requestDesignExit(() => {
+                  preloadPersonalModelSettings(); setSettingsTab('models'); setSettingsOpen(true)
+                })} readOnly={context.readOnly} initialComponentId={openComponentId}
+                onConsumeInitialComponent={() => setOpenComponentId(null)}
+                returnToTask={returnToTask}
+                onReturnToTask={returnToTask ? () => requestDesignExit(() => {
+                  const target = returnToTask
+                  setReturnToTask(null)
+                  setCourseId(target.courseId)
+                  setCourseTab('design')
+                  setCourseTaskId(target.taskId ?? target.draftId ?? null)
+                  setView('workbench')
+                }) : undefined} /> : <p role="alert" className="t-loading">无法确认当前学校账号，请重新登录学校。</p>}
+            </div>
             : view === 'overview' && !courseId && !cohortReady
               ? !review?.error && <div role="status" aria-label="正在读取课程提交记录">{showCohortSkeleton && <TeacherContentSkeleton route={entryRoute} />}</div>
               : <TeacherWorkspace key={agentSubject?.spaceKey} catalog={catalog} cohort={cohort} cohortReady={cohortReady} view={view} courseId={courseId} courseTab={courseTab} courseTaskId={courseTaskId}
@@ -426,7 +460,14 @@ export function TeacherSpace() {
               onCourse={(id, tab = 'agent', taskId = null) => requestDesignExit(() => {
                 setCourseId(id); setCourseTab(tab); setCourseTaskId(taskId); setView('workbench')
               })}
-              onBackToCourses={() => requestDesignExit(() => { setCourseId(null); setCourseTaskId(null) })} />}</>
+              onBackToCourses={() => requestDesignExit(() => { setCourseId(null); setCourseTaskId(null) })}
+              onOpenComponentLibrary={taskCtx => requestDesignExit(() => {
+                setReturnToTask(taskCtx); setOpenComponentId(null); setCourseId(null); setCourseTaskId(null); setView('components')
+              })}
+              onOpenComponentDesigner={componentId => requestDesignExit(() => {
+                setReturnToTask(courseId ? { courseId, taskId: courseTaskId ?? undefined } : null)
+                setOpenComponentId(componentId); setCourseId(null); setCourseTaskId(null); setView('components')
+              })} />}</>
         : errorContent
 
   // 身份一到就挂正式外壳；目录还在路上时只替换内容区，避免整个品牌行和侧栏再挂载一次。
@@ -469,15 +510,21 @@ export function TeacherSpace() {
       })}
       onLogout={() => requestDesignExit(() => { setUnbindError(''); setUnbindOpen(true) })}
       navItems={[{ id: 'overview', label: '教学概览', icon: 'home-2', activeIcon: 'home-2' },
+        { id: 'assistant', label: '教师助手', icon: 'chat-round-dots', activeIcon: 'chat-round-dots' },
         { id: 'inbox', label: '收件箱', icon: 'inbox', activeIcon: 'inbox', badge: courseInbox.unread },
-        { id: 'workbench', label: '工作台', icon: 'workbench', activeIcon: 'workbench' }]}
+        { id: 'workbench', label: '工作台', icon: 'workbench', activeIcon: 'workbench' },
+        { id: 'components', label: '组件库', icon: 'layers', activeIcon: 'layers' }]}
       onNavItem={id => requestDesignExit(() => {
-        setSettingsOpen(false); setView(id as TeacherView); setCourseId(null); setCourseTaskId(null)
+        setSettingsOpen(false); setOpenComponentId(null); setReturnToTask(null); setView(id as TeacherView); setCourseId(null); setCourseTaskId(null)
       })}
       activeNavItem={settingsOpen ? undefined : view}>
       {settingsOpen ? <TeacherSettingsPage context={context!} account={context!.account!} tab={settingsTab}
         onTab={setSettingsTab} onClose={() => setSettingsOpen(false)} identity={agentSubject?.identity} spaceKey={agentSubject?.spaceKey ?? ''}
-        selection={selection} cache={settingsCache} onReplayGuide={() => { setSettingsOpen(false); replayTeacherGuide() }} /> : content}
+        selection={selection} cache={settingsCache} onReplayGuide={() => { setSettingsOpen(false); replayTeacherGuide() }}
+        channelsSettings={teacherChannels && agentSubject ? <ProductChannelRail client={teacherChannels} scopeKey={agentSubject.spaceKey}
+          variant="settings" enabled readOnly={false} onOpenSession={id => {
+            setRequestedSessionId(id); setSettingsOpen(false); setView('assistant')
+          }} /> : undefined} /> : content}
     </ProductShell> : content}
     {showShell && <NotificationStack items={notificationItems} onDismiss={id => setNotificationEvents(previous => dismissInboxEvents(previous, id))}
       onClear={() => setNotificationEvents([])} onOpenCentre={openInbox} />}
@@ -489,17 +536,21 @@ export function TeacherSpace() {
   </>
 }
 
-function TeacherWorkspace({ catalog, cohort, cohortReady, view, courseId, courseTab, courseTaskId, agentSubject, readOnly, onPublished, selection, onOpenModelSettings, onView, onCourse, onBackToCourses }: {
+function TeacherWorkspace({ catalog, cohort, cohortReady, view, courseId, courseTab, courseTaskId, agentSubject, readOnly, onPublished, selection, onOpenModelSettings, onView, onCourse, onBackToCourses, onOpenComponentLibrary, onOpenComponentDesigner }: {
   agentSubject?: SessionSubject; readOnly?: boolean
   onPublished: (courseId: string, task: TeacherTask) => void
   catalog: TeacherCatalog; cohort: ReturnType<typeof teacherCohort>; cohortReady: boolean; selection: ModelSelectionController; onOpenModelSettings: () => void
   view: TeacherView; courseId: string | null; courseTab: TeacherTab; courseTaskId: string | null
   onView: (view: TeacherView) => void; onCourse: (id: string, tab?: TeacherTab, taskId?: string | null) => void; onBackToCourses: () => void
+  onOpenComponentLibrary: (taskContext: { courseId: string; taskId?: string; draftId?: string; label?: string }) => void
+  onOpenComponentDesigner: (componentId: string) => void
 }) {
   const course = catalog.courses.find(item => item.courseId === courseId)
   if (course) return <CourseWorkspace key={JSON.stringify([agentSubject?.namespace, agentSubject?.spaceKey, course.courseId, courseTaskId])}
     course={course} courses={catalog.courses}
-    agentSubject={agentSubject} readOnly={readOnly} onPublished={task => onPublished(course.courseId, task)} selection={selection} onOpenModelSettings={onOpenModelSettings} initialTab={courseTab} initialTaskId={courseTaskId} onBack={onBackToCourses} onSwitch={(id, tab) => onCourse(id, tab, null)} />
+    agentSubject={agentSubject} readOnly={readOnly} onPublished={task => onPublished(course.courseId, task)} selection={selection} onOpenModelSettings={onOpenModelSettings} initialTab={courseTab} initialTaskId={courseTaskId} onBack={onBackToCourses} onSwitch={(id, tab) => onCourse(id, tab, null)}
+    onOpenComponentLibrary={taskCtx => onOpenComponentLibrary({ courseId: course.courseId, ...taskCtx })}
+    onOpenComponentDesigner={onOpenComponentDesigner} />
   return view === 'overview'
     ? <Overview courses={catalog.courses} cohort={cohort} onCourse={onCourse} onWorkbench={() => onView('workbench')} />
     : <Workbench courses={catalog.courses} cohort={cohortReady ? cohort : undefined} onCourse={onCourse} />
@@ -780,13 +831,15 @@ function Workbench({ courses, cohort, onCourse }: { courses: TeacherCourse[]; co
   </div>
 }
 
-function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished, selection, onOpenModelSettings, initialTab, initialTaskId, onBack, onSwitch }: {
+function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished, selection, onOpenModelSettings, initialTab, initialTaskId, onBack, onSwitch, onOpenComponentLibrary, onOpenComponentDesigner }: {
   agentSubject?: SessionSubject; readOnly?: boolean
   onPublished: (task: TeacherTask) => void
   course: TeacherCourse; courses: TeacherCourse[]; selection: ModelSelectionController; onOpenModelSettings: () => void
   initialTab: TeacherTab; initialTaskId?: string | null
   onBack: () => void
   onSwitch: (id: string, tab: TeacherTab) => void
+  onOpenComponentLibrary?: (context: { taskId?: string; draftId?: string; label?: string }) => void
+  onOpenComponentDesigner?: (componentId: string) => void
 }) {
   const reviewStorageKey = JSON.stringify(['xj.teacher-pending-design', agentSubject?.namespace,
     agentSubject?.identity.environmentId, agentSubject?.identity.spaceId, agentSubject?.identity.principalId, course.courseId])
@@ -1057,6 +1110,7 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
             setTab('design')
           })
         }}
+        onOpenComponentDesigner={onOpenComponentDesigner}
         onDesignSaved={(link, toolCallId) => {
           if (link.courseId !== course.courseId || designSavesSeen.current.has(toolCallId)) return
           designSavesSeen.current.add(toolCallId)
@@ -1128,7 +1182,7 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
           if (!designOpenId) return
           setAgentTask({ key: designOpenId, target: seed.target })
           setAgentSeed(seed.text || seed.fields?.length ? seed : null)
-        }} />
+        }} onOpenComponentLibrary={onOpenComponentLibrary} />
         : <p role="alert" className="t-loading">无法确认当前学校账号，请重新登录学校。</p>}
     </div>}
     {tab === 'library' || visitedTabs.has('library') ? <div hidden={tab !== 'library'} id="t-panel-library" role="tabpanel" aria-labelledby="t-tab-library">
@@ -1792,11 +1846,12 @@ async function revokeSchoolConnection(key: string, namespace: string) {
   }
 }
 
-function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, spaceKey, selection, cache, onReplayGuide }: {
+function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, spaceKey, selection, cache, onReplayGuide, channelsSettings }: {
   context: TeacherContext; account: { key: string; accountName: string; schoolName?: string }
   tab: ProductSettingsTab; onTab: (tab: ProductSettingsTab) => void; onClose: () => void
   identity?: SpaceIdentity; spaceKey: string; selection: ReturnType<typeof useModelSelection>; cache: LearningReadCache
   onReplayGuide: () => void
+  channelsSettings?: ReactNode
 }) {
   const settingsIdentity = identity
   const settingsKey = spaceKey
@@ -1832,6 +1887,7 @@ function TeacherSettingsPage({ context, account, tab, onTab, onClose, identity, 
   return <>
     <ProductSettings accountName={account.accountName} schoolName={school} readOnly={context.readOnly}
       spaceLabel="教学空间" accountState={{ status: 'ready' }} hiddenTabs={['portrait']} initialTab={tab} onTabChange={onTab} onReplayGuide={onReplayGuide}
+      channelsSettings={channelsSettings}
       schoolControls={<TeacherSchoolConnection school={school} busy={busy}
         onLogout={() => { setError(''); setLogoutOpen(true) }} />}
       modelSettings={settingsIdentity ? <SettingsFailureBoundary key={context.clientNamespace + settingsKey + settingsIdentity.principalId} onBack={onClose}><Suspense

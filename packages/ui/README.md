@@ -10,11 +10,12 @@
 | --- | --- |
 | `@xunjie/ui/foundation` | 按钮、通用选择菜单、进度、账户、外壳、会话历史和通用交互 |
 | `@xunjie/ui/feedback` | Sonner 通知入口、通知宿主和操作反馈 |
+| `@xunjie/ui/course-component` | 在隔离页面中运行教学活动，支持宿主主题、只读呈现及离线文档。声明 `work` 的组件通过 `courseWork.onRestore` 恢复作品，通过 `courseWork.save` 保存完整状态 |
 | `@xunjie/ui/icons` / `@xunjie/ui/brand` | 图标、Logo、角色及其资源 |
 | `@xunjie/ui/home` / `@xunjie/ui/dashboard` | 课程任务与学习看板 |
 | `@xunjie/ui/chat` | 对话消息、卡片、Markdown、附件及相关状态 |
 | `@xunjie/ui/settings` | 设置布局、字段和设置视图 |
-| `@xunjie/ui/workspace` | 工作区工具、操作与展示 |
+| `@xunjie/ui/workspace` | 工作区工具、操作与展示。`LessonActivities` 按教学步骤和随步组件编排活动，随中心区域宽度调整布局 |
 | `@xunjie/ui/teacher`、`teacher-shell`、`teacher-design`、`teacher-review` | 教师端基础控件及具体教学界面 |
 
 完整导出以 [package.json](package.json) 和各组 `index.ts` 为准。迁移完成度和旧版来源见 [首页／对话／看板](src/home/COVERAGE.md)、[设置](src/settings/COVERAGE.md)、[工作区](src/workspace/COVERAGE.md)、[教师基础](src/teacher/COVERAGE.md)、[教师外壳](src/teacher-shell/COVERAGE.md)、[教师设计](src/teacher-design/COVERAGE.md) 和 [教师审阅／材料](src/teacher-review/COVERAGE.md)；未完成项不能因旧路径存在兼容导出而视为已迁入。

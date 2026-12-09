@@ -23,26 +23,40 @@ const stateLabels = {
   prepared: '准备中', dispatching: '进行中',
   waiting: '等待结果', settled: '结果已记录',
 }
-const toolLabels: Record<string, string> = {
+export const teachingToolLabels: Record<string, string> = {
   read_work: '查看作品', read_reference: '查看引用', read_material: '查看课程材料',
   read_personal_material: '查看个人笔记', read_result: '查看实验结果',
   course_operation: '运行课程实验', execution_stop: '停止课程实验',
   skill_load: '使用技能', skill_read: '查看技能资料', read_teaching_artifact: '查看学习页面',
   read_pdf: '查看 PDF', read_pdf_text: '继续阅读 PDF', find_pdf: '查找 PDF 内容',
   search_materials: '查找学习材料', search_workspace_index: '检索工作区资料', read_student_facts: '查看学习偏好',
+  read_student_course_profile: '查看学生课程画像', read_student_platform_profile: '查看学生平台画像', read_student_profile: '查看学生画像',
   discover_tools: '查找可用工具', load_tools: '准备工具', read_tool_result: '读取工具结果', execution_query: '查看实验状态',
   student_ask: '向你提问', discover_skills: '查找可用技能', list_materials: '查看资料列表',
   read_pdf_images: '查看 PDF 页面', create_workspace: '创建学习项目',
   list_learning_activities: '查看学习项目', read_learning_activity: '了解项目进展',
   list_courses: '查看课程', read_course: '查看课程内容',
   read_course_task: '查看发布任务', list_design_materials: '查看公开材料列表', read_design_material: '阅读公开材料',
+  schedule: '设置定时任务',
+  // 三个 Agent 各自新增的工具：没有中文名时学生会直接看到 snake_case 标识符。
+  list_learning_tasks: '查看学习任务', search_learning: '查找学习记录', search_workspace_history: '查找历史对话',
+  read_learning: '阅读学习资料', create_personal_project: '创建个人项目', inbox: '查看收件箱',
+  generate_teaching_artifact: '生成学习页面', revise_teaching_artifact: '修改学习页面',
+  save_task_design: '保存任务设计', create_design_proposal: '提交设计修改建议',
+  preview_course_release: '预览发布',
+  read_course_release_result: '查看发布结果',
 }
 
 function toolIcon(name: string): IconName {
   if (name === 'student_ask') return 'chat-round-dots'
   if (name.startsWith('skill_')) return 'skill'
-  if (name === 'read_student_facts') return 'user-rounded'
-  if (name === 'search_materials' || name === 'search_workspace_index' || name === 'discover_tools' || name.startsWith('find_')) return 'minimalistic-magnifier'
+  if (['read_student_facts', 'read_student_profile', 'read_student_course_profile', 'read_student_platform_profile'].includes(name)) return 'user-rounded'
+  if (name === 'inbox') return 'inbox'
+  if (name === 'preview_course_release') return 'eye'
+  if (name.startsWith('generate_') || name.startsWith('revise_') || name.startsWith('create_')) return 'add'
+  if (name.startsWith('save_')) return 'pen-new-square'
+  if (name === 'search_materials' || name === 'search_workspace_index' || name === 'discover_tools' || name === 'search_learning'
+    || name === 'search_workspace_history' || name.startsWith('find_')) return 'minimalistic-magnifier'
   if (name.startsWith('execution_') || name === 'course_operation') return 'code-square'
   return 'clipboard-text'
 }
@@ -83,15 +97,29 @@ function studentTarget(record: TeachingToolRecord) {
   if (record.name === 'read_personal_material' || record.name === 'read_reference') {
     return textValue(result.name) ?? textValue(reference?.sourceName)
   }
+  if (record.name === 'schedule') return textValue(result.name) ?? textValue(record.arguments.name)
   if (['read_pdf', 'read_pdf_text', 'find_pdf'].includes(record.name)) return textValue(reading?.documentName)
   if (record.name.startsWith('skill_')) return skillName(record)
   return undefined
 }
 
 function studentToolTitle(record: TeachingToolRecord) {
-  const label = toolLabels[record.name] ?? '完成学习操作'
+  if (record.name === 'read_student_profile') {
+    const key = objectValue(record.result?.source)?.profileKey
+    if (record.arguments.scope === 'platform' || key === 'platform') return teachingToolLabels.read_student_platform_profile!
+    if (record.arguments.scope === 'course' || typeof key === 'string') return teachingToolLabels.read_student_course_profile!
+  }
+  const label = teachingToolLabels[record.name] ?? record.name
   const target = studentTarget(record)
   return target ? `${label} · ${target}` : label
+}
+
+/**
+ * 行首只写学生读得懂的名字。原始工具名不放在这一行：展开后的「工具调用」面板里已经按原样给出，
+ * 行内再挂一个 snake_case 标识符只会让每一行都变宽、把注意力从结果上带走。
+ */
+function ToolTitle({ record }: { record: TeachingToolRecord }) {
+  return <span className="teaching-tool-title">{studentToolTitle(record)}</span>
 }
 
 function cancelledRecord(record: TeachingToolRecord) {
@@ -128,6 +156,8 @@ function failedStudentNote(record: TeachingToolRecord) {
 }
 
 function StudentToolResult({ record, openMatch, locating }: { record: TeachingToolRecord; openMatch?: (index: number) => void; locating?: boolean }) {
+  if (record.name === 'schedule') return <StudentNote>{record.feedback?.trim()
+    || (record.outcome === 'failed' ? '这次定时任务操作没有完成。' : '定时任务操作已完成。')}</StudentNote>
   if (record.outcome === 'failed') return <StudentNote>{failedStudentNote(record)}</StudentNote>
   if (record.name === 'read_course_task' && record.result?.status === 'missing') return <StudentNote>没有找到匹配的发布任务。</StudentNote>
   if (record.name === 'read_course_task' && record.result?.status === 'ambiguous') {
@@ -271,7 +301,51 @@ function StudentToolResult({ record, openMatch, locating }: { record: TeachingTo
   }
 
   if (record.outcome === 'unknown') return <StudentNote>暂时无法确认这项操作是否完成，可以稍后查看原记录。</StudentNote>
+  if (record.feedback?.trim()) return <StudentNote>{record.feedback}</StudentNote>
   return <StudentNote>这次学习操作已完成，相关内容已用于本次回答。</StudentNote>
+}
+
+const rawValueLimit = 6000
+
+function displayValue(value: unknown) {
+  if (value === undefined || value === null) return ''
+  if (typeof value === 'string') return value.trim() ? value : ''
+  if (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0) return ''
+  try { return JSON.stringify(value, null, 2) } catch { return String(value) }
+}
+
+function clippedValue(value: string) {
+  return value.length > rawValueLimit ? `${value.slice(0, rawValueLimit)}\n…（已截断）` : value
+}
+
+/** Raw payload is mounted only after opening, so internal fields never enter the closed DOM. */
+function RawResult({ text, defaultOpen = false }: { text: string; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen)
+  return <details className="teaching-tool-raw" open={open}
+    onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>原始返回</summary>
+    {open && <pre>{clippedValue(text)}</pre>}
+  </details>
+}
+
+/** Owner-facing call detail: exact tool name plus model arguments and returned summary. */
+function ToolCallDetails({ record }: { record: TeachingToolRecord }) {
+  const input = displayValue(record.arguments), output = displayValue(record.result)
+  // schedule and unknown tools already render their real summary in the body above.
+  const summary = record.name === 'schedule' || !teachingToolLabels[record.name] ? '' : record.feedback?.trim()
+  return <section className="teaching-tool-call" aria-label="工具调用详情">
+    <div className="teaching-tool-call-head">
+      <span className="teaching-tool-call-label">工具调用</span>
+      <code className="teaching-tool-call-name">{record.name}</code>
+    </div>
+    <div className="teaching-tool-call-block">
+      <span className="teaching-tool-call-label">输入</span>
+      <pre>{input ? clippedValue(input) : '（无参数）'}</pre>
+    </div>
+    {summary && <div className="teaching-tool-call-summary"><span className="teaching-tool-call-label">返回摘要</span>
+      <p>{summary}</p></div>}
+    {output && <RawResult text={output} defaultOpen={record.name === 'schedule' || !teachingToolLabels[record.name]} />}
+  </section>
 }
 
 function sourceActionLabel(record: TeachingToolRecord) {
@@ -303,7 +377,7 @@ const ToolRecord = memo(function ToolRecord({ record, onLocate }: { record: Teac
   return <AgentTraceItem className="teaching-tool-record" data-outcome={record.outcome ?? record.state}
     data-command-id={record.commandId} data-run-id={record.runId} data-tool-name={record.name} icon={toolIcon(record.name)}
     tone={cancelled ? 'neutral' : record.outcome === 'completed' ? 'done' : record.outcome === 'failed' ? 'error' : record.state === 'dispatching' ? 'running' : 'waiting'}
-    title={<span className="teaching-tool-title">{studentToolTitle(record)}</span>}
+    title={<ToolTitle record={record} />}
     status={<span className="teaching-tool-status">{label}</span>}>
     {/* 一次调用的返回内容框成独立面板：与上面的步骤条分层，读的时候一眼看出「这段是工具给的」 */}
     <div className="teaching-tool-panel">
@@ -311,6 +385,7 @@ const ToolRecord = memo(function ToolRecord({ record, onLocate }: { record: Teac
       <div className="teaching-tool-body">
         <StudentToolResult record={record} {...(onLocate ? { openMatch: (index: number) => void locate(index), locating } : {})} />
       </div>
+      <ToolCallDetails record={record} />
       {action && onLocate && <div className="teaching-tool-source">
         <button type="button" className="outline" disabled={locating} onClick={() => void locate()}>{action}</button>
       </div>}

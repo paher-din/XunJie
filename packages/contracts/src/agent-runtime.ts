@@ -137,18 +137,17 @@ export const agentDispatchPermitSchema = z.object({
 }).strict();
 export type AgentDispatchPermit = z.infer<typeof agentDispatchPermitSchema>;
 
-/** Frozen per-Turn budget. Attempt retries do not add Steps but their usage/reserve is billed. */
+/** Optional host policy. The Harness loop has no built-in Turn budget; an empty object means unbounded. */
 export const agentTurnBudgetSchema = z.object({
-  maxSteps: z.number().int().positive().max(2_147_483_647),
-  maxToolCalls: z.number().int().positive().max(2_147_483_647),
-  maxInputTokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-  maxOutputTokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-  maxCallMs: z.number().int().positive().max(2_147_483_647),
-  deadline: z.iso.datetime(),
+  maxSteps: z.number().int().positive().max(2_147_483_647).optional(),
+  maxToolCalls: z.number().int().positive().max(2_147_483_647).optional(),
+  maxInputTokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  maxOutputTokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  maxCallMs: z.number().int().positive().max(2_147_483_647).optional(),
+  deadline: z.iso.datetime().nullable().optional(),
 }).strict();
 export type AgentTurnBudget = z.infer<typeof agentTurnBudgetSchema>;
-export const defaultAgentTurnBudget = Object.freeze({ maxSteps: 16, maxToolCalls: 64,
-  maxInputTokens: 4_194_304, maxOutputTokens: 65_536, maxCallMs: 600_000, hardDeadlineMs: 86_400_000 });
+export const defaultAgentTurnBudget = Object.freeze({}) as Partial<AgentTurnBudget>;
 
 export const agentQuestionResponseSchema = z.object({
   requestId: z.uuid(), questionId: z.uuid(), expectedVersion: z.number().int().positive(),

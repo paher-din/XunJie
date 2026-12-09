@@ -10,6 +10,14 @@
     "dist"
   ],
   "exports": {
+    "./course-connections": {
+      "types": "./dist/course-connections.d.ts",
+      "import": "./dist/course-connections.js"
+    },
+    "./course-component-design": {
+      "types": "./dist/course-component-design.d.ts",
+      "import": "./dist/course-component-design.js"
+    },
     "./workspace-routing": {
       "types": "./dist/workspace-routing.d.ts",
       "import": "./dist/workspace-routing.js"
@@ -17,6 +25,10 @@
     "./teacher-agent": {
       "types": "./dist/teacher-agent.d.ts",
       "import": "./dist/teacher-agent.js"
+    },
+    "./teacher-component-library": {
+      "types": "./dist/teacher-component-library.d.ts",
+      "import": "./dist/teacher-component-library.js"
     },
     "./teacher-library": {
       "types": "./dist/teacher-library.d.ts",
@@ -149,6 +161,14 @@
     "./agent-runtime": {
       "types": "./dist/agent-runtime.d.ts",
       "import": "./dist/agent-runtime.js"
+    },
+    "./assistant-channels": {
+      "types": "./dist/assistant-channels.d.ts",
+      "import": "./dist/assistant-channels.js"
+    },
+    "./scheduled-tasks": {
+      "types": "./dist/scheduled-tasks.d.ts",
+      "import": "./dist/scheduled-tasks.js"
     },
     "./agent-sessions": {
       "types": "./dist/agent-sessions.d.ts",

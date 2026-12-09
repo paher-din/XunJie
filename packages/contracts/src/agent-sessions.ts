@@ -3,11 +3,13 @@ import { learningTargetSchema, spaceIdentitySchema } from './spaces.js';
 import { teachingAgentBindingSchema } from './teaching-agent.js';
 import { agentInputSchema } from './agent-runtime.js';
 
-export const agentSessionScenarioSchema = z.enum(['student-assistant', 'workspace-assistant', 'teacher-assistant']);
+export const agentSessionScenarioSchema = z.enum(['student-assistant', 'workspace-assistant', 'teacher-assistant',
+  'teacher-home-assistant']);
 export type AgentSessionScenario = z.infer<typeof agentSessionScenarioSchema>;
 export const agentSessionWorkspaceSchema = z.object({ activityId: z.uuid(), target: learningTargetSchema }).strict();
 export type AgentSessionWorkspace = z.infer<typeof agentSessionWorkspaceSchema>;
 const titleSchema = z.string().trim().min(1).max(200).nullable();
+/** A home session belongs to the teacher, not a course; a course assistant session belongs to exactly one course. */
 const placement = (value: { scenario: AgentSessionScenario; workspace?: AgentSessionWorkspace | undefined; courseId?: string | undefined; teacherTaskId?: string | undefined }) =>
   (value.scenario === 'workspace-assistant') === (value.workspace !== undefined)
   && (value.scenario === 'teacher-assistant') === (value.courseId !== undefined)

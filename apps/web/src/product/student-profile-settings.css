@@ -1,0 +1,239 @@
+.student-profile-settings {
+  --student-profile-expand-duration: 240ms;
+  min-width: 0;
+}
+
+.student-profile-report {
+  display: grid;
+  gap: 20px;
+}
+
+.student-profile-section {
+  min-width: 0;
+  overflow: clip;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--raised);
+  box-shadow: var(--panel-shadow);
+}
+
+.student-profile-section-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sunken);
+}
+
+.student-profile-section-title { min-width: 0; }
+
+.student-profile-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+
+.student-profile-section-heading h2 { font-size: 17px; line-height: 1.4; }
+
+.student-profile-section-heading p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.student-profile-section-body {
+  min-height: 48px;
+  padding: 20px 24px;
+  overflow-wrap: anywhere;
+}
+
+.student-profile-section-body > .st-status:not(:last-child) { margin-bottom: 12px; }
+
+.student-profile-course-frame { overflow: clip; }
+
+.student-profile-course-cards {
+  margin: 0;
+  list-style: none;
+}
+
+.student-profile-course-cards:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17.5rem), 1fr));
+  gap: 12px;
+}
+
+.student-profile-course-cards > li { display: flex; min-width: 0; }
+
+.student-profile-course-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  min-height: 64px;
+  padding: 12px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 600 15px/1.5 var(--font-sans);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.student-profile-course-card:hover { background: var(--hover-bg); filter: none; }
+.student-profile-course-card .ui-icon { flex: none; color: var(--muted); }
+.student-profile-course-card > span { display: block; }
+
+.student-profile-course-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+}
+
+.student-profile-course-name { min-width: 0; margin: 0; font-size: 17px; }
+.student-profile-course-name:focus { outline: none; }
+
+.student-profile-prose { font-size: 15px; line-height: 1.8; color: var(--ink); }
+.student-profile-prose .turn-body { max-inline-size: 44em; }
+.student-profile-prose .turn-body > :first-child { margin-top: 0; }
+.student-profile-prose .turn-body > :last-child { margin-bottom: 0; }
+
+.student-profile-chapter-details { margin-top: 16px; }
+
+.student-profile-chapter-rail {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.student-profile-chapter-rail::before,
+.student-profile-chapter-rail::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+
+.student-profile-chapter-toggle {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: var(--panel-shadow);
+  color: var(--ink-soft);
+}
+
+.student-profile-chapter-toggle:hover { background: var(--hover-bg); color: var(--ink); filter: none; }
+.student-profile-chapter-toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.student-profile-chapter-toggle .ui-icon { transition: transform var(--student-profile-expand-duration) var(--ease-s); }
+.student-profile-chapter-toggle[aria-expanded='true'] .ui-icon { transform: rotate(180deg); }
+
+.student-profile-chapter-panel {
+  height: var(--collapsible-panel-height);
+  overflow: hidden;
+  transition: height var(--student-profile-expand-duration) var(--ease-s);
+}
+
+.student-profile-chapter-panel[data-starting-style],
+.student-profile-chapter-panel[data-ending-style] {
+  height: 0;
+}
+
+.student-profile-chapters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 4px 16px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.student-profile-chapter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--sunken);
+  color: var(--ink);
+  font: 500 13px/1.5 var(--font-sans);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.student-profile-chapter:hover { background: var(--hover-bg); filter: none; }
+.student-profile-chapter .ui-icon { flex: none; color: var(--muted); }
+
+.st-dialog.student-profile-chapter-dialog {
+  width: min(720px, calc(100vw - 32px));
+  max-width: none;
+  max-height: min(800px, calc(100dvh - 48px));
+}
+
+.student-profile-chapter-dialog .st-dialog-title,
+.student-profile-chapter-dialog .student-profile-prose { min-width: 0; overflow-wrap: anywhere; }
+.student-profile-chapter-dialog .student-profile-prose:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -3px; }
+
+.student-profile-empty { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+
+.student-profile-skeleton { display: grid; gap: 8px; padding-block: 4px; }
+.student-profile-skeleton span { height: 8px; border-radius: 4px; background: var(--chip-bg); }
+.student-profile-skeleton span:last-child { width: 66%; }
+
+.student-profile-configuration {
+  margin-bottom: 20px;
+  padding: 16px 24px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--sunken);
+}
+
+.student-profile-toolbar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+
+.student-profile-toolbar > button { min-height: 36px; white-space: nowrap; }
+
+.student-profile-model-field {
+  display: grid;
+  flex: 0 1 16rem;
+  gap: 8px;
+  min-width: 0;
+}
+
+.student-profile-model-field > label { font-size: 13px; font-weight: 600; }
+.student-profile-model-field > [role='combobox'] { width: 100%; }
+.student-profile-model-recovery { display: flex; flex-wrap: wrap; gap: 8px; }
+
+@media (max-width: 640px) {
+  .student-profile-section-heading,
+  .student-profile-section-body,
+  .student-profile-configuration { padding: 16px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .student-profile-chapter-panel,
+  .student-profile-chapter-toggle .ui-icon { transition: none; }
+}

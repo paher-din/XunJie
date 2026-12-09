@@ -10,7 +10,7 @@ const configSchema = z.object({
   grants: z.array(z.object({ spaceId: z.uuid(), principalId: z.uuid(), courseId: z.uuid() }).strict()),
   connectionId: z.uuid().optional(),
   budget: z.object({ maxSteps: positive, maxToolCalls: positive, maxInputTokens: positive,
-    maxOutputTokens: positive, maxCallMs: positive, hardDeadlineMs: positive }).strict(),
+    maxOutputTokens: positive, maxCallMs: positive, hardDeadlineMs: positive }).strict().optional(),
 }).strict();
 
 /** Reload the host-owned grants so a removed grant revokes existing chats. */

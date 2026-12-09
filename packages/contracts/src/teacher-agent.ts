@@ -7,6 +7,34 @@ import { answerLevel, teachingHelpPolicySchema } from './course-help.js';
 import { courseChecklistSchema, courseRegistrationResultSchema } from './courses.js';
 import { sessionMessageAttachmentNamesSchema, sessionMessageMaterialSchema } from './session-materials.js';
 import { submissionFeedbackFields, submissionFeedbackSchema } from './school-deliveries.js';
+import { componentImportSchema, lessonPlacementSchema, manifestDependencies, type ComponentBinding } from './components.js';
+
+/** Only isolated single-document C1 activities can be added by a teacher through the legacy single-file picker. */
+export const teacherActivityPackageSchema = componentImportSchema.refine(({ manifest }) =>
+  manifest.requiredCapabilities.every(value => value === 'workspace.read' || value === 'workspace.change')
+  && ((manifest.formatVersion === 1 && !manifest.algorithm && !manifest.session && !manifest.operations?.length)
+    || (manifest.formatVersion === 4 && !manifest.execution && manifestDependencies(manifest).length === 0)),
+  '请选择可独立运行的课堂网页组件包。');
+export const teacherComponentPackageSchema = componentImportSchema;
+export const teacherActivityToolSchema = z.strictObject({
+  key: z.string().regex(/^[a-z][a-z0-9-]{0,47}$/), title: z.string().trim().min(1).max(200),
+  placement: lessonPlacementSchema, componentId: z.uuid(), version: z.number().int().positive(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/), sourceReleaseId: z.uuid().optional(),
+  sourceKind: z.enum(['course-activity', 'library', 'release']).optional(),
+  formatVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]).optional(),
+  materialIds: z.array(z.uuid()).max(20).optional(),
+  parameters: z.record(z.string(), z.unknown()).optional(),
+});
+export type TeacherActivityTool = z.infer<typeof teacherActivityToolSchema>;
+export function releasedActivityTools(releaseId: string, bindings: readonly ComponentBinding[] = []): TeacherActivityTool[] {
+  return bindings.flatMap(({ key, configuration, definition: { manifest }, materialIds }) => configuration.placement ? [{
+    key, title: configuration.title, placement: configuration.placement, componentId: manifest.componentId,
+    version: manifest.version, sha256: manifest.entry.sha256, sourceReleaseId: releaseId,
+    ...(manifest.formatVersion !== 1 ? { formatVersion: manifest.formatVersion } : {}),
+    ...(materialIds.length ? { materialIds } : {}),
+    ...(configuration.parameters ? { parameters: configuration.parameters } : {}),
+  }] : []);
+}
 
 export const teacherReleaseReferenceSchema = z.object({
   taskId: z.uuid(), releaseId: z.uuid(),
@@ -58,6 +86,13 @@ const teacherWorkingFieldsSchema = z.array(z.strictObject({
 })).max(4);
 
 export const teacherCourseChatInputContextSchema = teacherChatInputContextSchema.extend({
+  componentWorkspace: z.discriminatedUnion('mode', [
+    z.strictObject({ mode: z.literal('new') }),
+    z.strictObject({ mode: z.literal('edit'), componentId: z.uuid(), title: z.string().max(100),
+      version: z.number().int().positive(), entrySha256: z.string().regex(/^[a-f0-9]{64}$/) }),
+  ]).optional(),
+  componentRevisionId: z.uuid().optional(),
+  componentStageId: z.uuid().optional(),
   pluginRefs: pluginReferencesSchema.optional(),
   teacherTarget: teacherTargetSchema.optional(),
   teacherTargetTitle: z.string().max(240).optional(),
@@ -134,6 +169,9 @@ export const teacherDraftFieldsSchema = z.object({
     teacherDraftFileSchema,
   ])).default([]),
   componentSource: teacherReleaseReferenceSchema.optional(),
+  activityTools: z.array(teacherActivityToolSchema).max(8).refine(tools =>
+    new Set(tools.map(tool => tool.key)).size === tools.length && (!tools.length || tools[0]?.placement === 'step'),
+    '第一项必须是独立步骤，每项活动的标识须唯一。').optional(),
   assessment: z.string().trim().max(2500), helpPolicy: teachingHelpPolicySchema,
 }).strict();
 export const teacherDraftSchema = teacherDraftReferenceSchema.extend({
@@ -251,6 +289,7 @@ export function teacherDesignFieldsSignature(fields: TeacherDraftFields): string
     checklist,
     publicMaterials,
     componentSource: fields.componentSource ?? null,
+    activityTools: (fields.activityTools ?? []).map(({ sourceReleaseId: _release, sourceKind: _kind, formatVersion: _fv, ...tool }) => tool),
     assessment: trim(fields.assessment),
     helpPolicy: {
       version: fields.helpPolicy.version,
@@ -278,6 +317,7 @@ export function teacherDesignEditorSignature(fields: TeacherDraftFields): string
     checklist: (fields.checklist ?? []).map(item => ({ itemId: item.itemId, text: raw(item.text) })),
     publicMaterials: fields.publicMaterials.map(item => materialSignatureShape(item, raw)),
     componentSource: fields.componentSource ?? null,
+    activityTools: (fields.activityTools ?? []).map(({ sourceReleaseId: _release, sourceKind: _kind, formatVersion: _fv, ...tool }) => tool),
     assessment: raw(fields.assessment),
     helpPolicy: {
       version: fields.helpPolicy.version,
@@ -290,7 +330,7 @@ export function teacherDesignEditorSignature(fields: TeacherDraftFields): string
     },
   });
 }
-const proposalFields = teacherDraftFieldsSchema.omit({ publicMaterials: true, componentSource: true });
+const proposalFields = teacherDraftFieldsSchema.omit({ publicMaterials: true, componentSource: true, activityTools: true });
 export const teacherDraftFieldSchema = proposalFields.keyof();
 export const teacherEvidenceSchema = z.union([
   teacherReleaseReferenceSchema.extend({ materialId: z.uuid().optional() }),
@@ -336,6 +376,9 @@ export const teacherDesignCommandSchema = z.discriminatedUnion('action', [
     title: z.string().trim().min(1).max(300), contentBase64: z.string().min(1).max(Math.ceil(teacherCourseFileLimit / 3) * 4) }),
   teacherReleaseReferenceSchema.extend({ action: z.literal('release') }),
   z.object({ action: z.literal('read'), draftId: z.uuid(), revision: z.number().int().positive().optional() }).strict(),
+  z.strictObject({ action: z.literal('storeActivityComponent'), bundle: teacherComponentPackageSchema }),
+  z.strictObject({ action: z.literal('readActivityComponent'), tool: teacherActivityToolSchema }),
+  teacherDraftReferenceSchema.extend({ action: z.literal('tryActivities') }).strict(),
   z.object({ action: z.literal('create'), ...request, fields: teacherDraftFieldsSchema }).strict(),
   teacherDraftReferenceSchema.extend({ action: z.literal('save'), ...request, fields: teacherDraftFieldsSchema,
     merge: teacherDraftMergeSchema.optional() }),

@@ -24,23 +24,27 @@ interface StorageRecoveryData {
 }
 
 /** Authenticate a backup's SQL against the owner's registry before any restore-side DDL.
- * A former version is allowed only as the last entry after an unchanged canonical prefix.
+ * An unchanged canonical prefix may be followed by an exactly matching, explicitly relocated tail.
  * Use trusted SQL and discard backup-supplied compatibility metadata for strict finalization.
  */
 function restoreMigrations(source: readonly Migration[], target: readonly Migration[]): Migration[] {
   const same = (item: Migration, expected: Migration | undefined) => expected !== undefined
     && item.name === expected.name && item.sql === expected.sql;
   if (source.length > target.length) throw new RecoveryError('incompatible-schema');
+  let displaced = false;
+  const claimed = new Set<number>();
   return source.map((item, index) => {
     if (!item || item.version !== index + 1) throw new RecoveryError('incompatible-schema');
     let expected = target[index];
-    if (!same(item, expected) || expected?.version !== item.version) {
-      if (index !== source.length - 1) throw new RecoveryError('incompatible-schema');
+    if (displaced || !same(item, expected) || expected?.version !== item.version) {
+      displaced = true;
       const alternatives = target.filter(candidate => formerMigrationVersions(candidate).includes(item.version)
         && candidate.version > item.version && same(item, candidate));
       if (alternatives.length !== 1) throw new RecoveryError('incompatible-schema');
       expected = alternatives[0];
     }
+    if (claimed.has(expected!.version)) throw new RecoveryError('incompatible-schema');
+    claimed.add(expected!.version);
     return { version: item.version, name: expected!.name, sql: expected!.sql };
   });
 }

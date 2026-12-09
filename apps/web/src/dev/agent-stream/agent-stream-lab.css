@@ -1,0 +1,50 @@
+/* 开发模拟信息流的控制栏；对话区本身沿用正式样式，不在这里另起一套。 */
+.agent-stream-lab { display: grid; grid-template-columns: 300px 252px minmax(0, 1fr); height: 100vh; background: var(--paper); }
+.agent-stream-lab-side { display: flex; flex-direction: column; gap: 14px; padding: 20px 16px 40px; overflow-y: auto; border-right: 1px solid var(--line); background: var(--raised); }
+.agent-stream-lab-side h1 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
+.agent-stream-lab-side p { margin: 0; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.agent-stream-lab-hint { color: var(--faint) !important; }
+.agent-stream-lab-stat { padding: 6px 8px; border-radius: 8px; background: var(--accent-soft); color: var(--accent-deep) !important; font-variant-numeric: tabular-nums; }
+.agent-stream-lab-side fieldset { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; border: 0; }
+.agent-stream-lab-side legend { padding: 0 0 6px; font-size: 12px; color: var(--muted); }
+.agent-stream-lab-side button { padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink-soft); font: 12px/1.5 var(--font-sans); text-align: left; cursor: pointer; }
+.agent-stream-lab-side button[data-on] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-deep); }
+
+/* 状态目录：一类一组，标题带条数 */
+.agent-stream-lab-group { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
+.agent-stream-lab-group summary { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 500; color: var(--ink); cursor: pointer; list-style: none; }
+.agent-stream-lab-group summary::-webkit-details-marker { display: none; }
+.agent-stream-lab-group summary::before { content: '▸'; color: var(--faint); font-size: 10px; transition: transform .15s var(--ease-s); }
+.agent-stream-lab-group[open] summary::before { transform: rotate(90deg); }
+.agent-stream-lab-group summary span { margin-left: auto; color: var(--faint); font: 11px/1 var(--mono); font-weight: 400; }
+.agent-stream-lab-group > p { padding-left: 2px; }
+.agent-stream-lab-group button { display: flex; flex-direction: column; gap: 2px; }
+.agent-stream-lab-group button b { font-weight: 500; }
+.agent-stream-lab-group button em { font-style: normal; font-size: 11px; color: var(--faint); }
+.agent-stream-lab-group button[data-on] em { color: var(--accent-deep); opacity: .72; }
+.agent-stream-lab-group select { width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink-soft); font: 12px/1.5 var(--mono); }
+
+.agent-stream-lab-main { min-width: 0; height: 100vh; position: relative; }
+
+/* 工具目录：独立一列，按产品词表陈列每个工具和每种调用状态 */
+.agent-stream-lab-tools { display: flex; flex-direction: column; gap: 10px; padding: 0 12px 40px; overflow-y: auto; border-right: 1px solid var(--line); background: var(--paper); }
+.agent-stream-lab-tools header { position: sticky; top: 0; z-index: 1; display: flex; flex-direction: column; gap: 6px; margin: 0 -12px; padding: 20px 12px 10px; background: var(--paper); box-shadow: 0 1px 0 var(--line); }
+.agent-stream-lab-tools h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
+.agent-stream-lab-tools header p { margin: 0; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.agent-stream-lab-tools input { width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--ink); font: 12px/1.5 var(--font-sans); }
+.agent-stream-lab-tools input:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus-glow); }
+.agent-stream-lab-tools .agent-stream-lab-group { padding-top: 8px; gap: 4px; }
+.agent-stream-lab-tools .agent-stream-lab-group summary { font-size: 11px; }
+.agent-stream-lab-tools .agent-stream-lab-group > p { margin: 0 0 2px; font-size: 10.5px; line-height: 1.5; color: var(--faint); }
+.agent-stream-lab-tools button { display: flex; flex-direction: column; gap: 1px; padding: 4px 8px; border: 1px solid transparent; border-radius: 7px; background: none; color: var(--ink-soft); font: 12px/1.45 var(--font-sans); text-align: left; cursor: pointer; }
+.agent-stream-lab-tools button:hover { background: var(--raised); }
+.agent-stream-lab-tools button[data-on] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-deep); }
+.agent-stream-lab-tools button b { font-weight: 500; }
+.agent-stream-lab-tools button em { font-style: normal; font-family: var(--font-mono); font-size: 10.5px; color: var(--faint); }
+.agent-stream-lab-tools button[data-on] em { color: var(--accent-deep); opacity: .7; }
+
+/* 停住的那一拍：固定在目录顶部，滚动也能看到 */
+.agent-stream-lab-held { position: sticky; top: -20px; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: -4px 0; padding: 8px 10px; border: 1px solid var(--accent); border-radius: 10px; background: var(--accent-soft); color: var(--accent-deep); font-size: 12px; }
+.agent-stream-lab-held > span { font-weight: 500; }
+
+.agent-stream-lab-readonly { margin: 0 0 8px; padding-left: 14px; color: var(--muted); font-size: 12px; }

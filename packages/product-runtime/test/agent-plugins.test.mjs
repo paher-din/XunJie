@@ -171,6 +171,41 @@ test('the shipped task design plugin declares post-save observation and scopes i
   assert.equal(await execute(await toolsFor([read(complete)]), 'save_task_design'), 'saved');
 });
 
+test('building with the shipped component plugin requires both current-turn skills', async () => {
+  const root = new URL('../../../plugins/teacher-component-design/', import.meta.url);
+  const names = ['course-component-design', 'component-design-review'];
+  const files = await Promise.all(['plugin.json', ...names.map(name => 'skills/' + name + '/SKILL.md')].map(async path =>
+    ({ path, text: await readFile(new URL(path, root), 'utf8') })));
+  const item = validatePluginPackage({ files });
+  const withoutReview = { ...item.manifest, skills: names.slice(0, 1) };
+  assert.throws(() => validatePluginPackage({ files: [{ path:'plugin.json', text:JSON.stringify(withoutReview) }, files[1]] }));
+  const builders = ['design_course_component', 'build_course_component'];
+  assert.ok(!item.manifest.tools.includes('build_connection_component'));
+  const earlier = { ...withoutReview, version:'2.0.0', tools: withoutReview.tools.filter(key => key !== 'design_course_component') };
+  assert.equal(validatePluginPackage({ files: [{ path:'plugin.json', text:JSON.stringify(earlier) }, files[1]] }).manifest.version, '2.0.0');
+  assert.throws(() => validatePluginPackage(bundle({ tools: ['build_connection_component'] })));
+  assert.throws(() => validatePluginPackage(bundle({ tools: ['design_course_component'] })));
+  assert.throws(() => validatePluginPackage({ files: [{ path:'plugin.json', text: JSON.stringify({
+    ...item.manifest, tools: item.manifest.tools.filter(key => key !== 'design_course_component'),
+  }) }, ...files.slice(1)] }));
+  const selected = [{ ref:{pluginId:item.manifest.id, version:item.manifest.version}, item:{...item, enabled:true} }];
+  const turnId = randomUUID(), inputId = randomUUID(), history = [];
+  const scene = item.manifest.tools.filter(key => !builders.includes(key)).map(name => ({ definition:{name} }));
+  async function call(name, args = {}) {
+    const { tools } = await assemblePluginTools(scene, selected, { turnId, identity:teacher, originInput:{inputId}, sessionState:{history} },
+      { canRead: async () => true }, async () => builders.map(name => ({ definition:{name}, execute:async () => 'built' })));
+    return tools.find(tool => tool.definition.name === name).execute({ input:args }, { assertActive:async () => {} });
+  }
+  for (const name of builders) assert.equal(await call(name, {mode:'read'}), 'built');
+  for (const skill of names) {
+    for (const name of builders) assert.match((await call(name, { mode:'detail' })).summary, new RegExp(skill));
+    const result = await call('plugin_skill_read', { pluginId:item.manifest.id, skill });
+    history.push({ turnId, kind:'tool-result', toolName:'plugin_skill_read', toolOutcome:'success', text:result.summary });
+    assert.equal(await call('design_course_component', { mode:'ask' }), 'built');
+  }
+  for (const name of builders) assert.equal(await call(name), 'built');
+});
+
 test('plugin install pins exact content and isolates versions, principals and scenes', async t => {
   const root = await mkdtemp(join(tmpdir(), 'xj-plugins-'));
   t.after(() => rm(root, { recursive: true, force: true }));

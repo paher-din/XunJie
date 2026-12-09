@@ -187,3 +187,17 @@
 }
 .product-agent[data-teacher-prep] .turn-body :is(button, strong) { font-size: inherit; }
 .product-agent[data-teacher-prep] :is(pre, .md-table-wrap) { max-width: 100%; overflow-x: auto; }
+.course-component-preview {
+  height: min(26rem, 65vh);
+  margin-block: var(--space-3, 12px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md, 8px);
+  overflow: hidden;
+}
+.course-component-review { margin-block: 8px; font-size: 13px; color: var(--ink-soft); }
+.course-component-preview--canvas { height: min(36rem, 72vh); }
+.course-component-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.course-component-actions a { color: var(--accent-deep); font-size: 13px; }
+.course-component-review summary { cursor: pointer; color: var(--ink); }
+.course-component-review dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; }
+.course-component-review dd { margin: 0; overflow-wrap: anywhere; }

@@ -19,6 +19,10 @@
     "./capabilities/skills": {
       "types": "./dist/capabilities/skills/index.d.ts",
       "import": "./dist/capabilities/skills/index.js"
+    },
+    "./capabilities/command": {
+      "types": "./dist/capabilities/command/index.d.ts",
+      "import": "./dist/capabilities/command/index.js"
     }
   },
   "scripts": {
@@ -30,6 +34,8 @@
   "dependencies": {
     "@xunjie/contracts": "0.1.0",
     "@xunjie/storage": "0.1.0",
+    "@xunjie/ui": "0.1.0",
+    "playwright-core": "1.64.0",
     "@xunjie/model-gateway": "0.1.0",
     "zod": "4.6.5",
     "@xunjie/agent-runtime": "0.1.0",

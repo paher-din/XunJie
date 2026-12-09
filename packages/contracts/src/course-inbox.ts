@@ -91,3 +91,42 @@ export type InboxCommand = z.infer<typeof inboxCommandSchema>;
 export const INBOX_MESSAGE_MAX = 4000;
 export const INBOX_NOTICE_WINDOW_DAYS = 30;
 export const INBOX_SUBMISSION_LIMIT = 200;
+
+export const INBOX_NOTICE_LABELS: Record<InboxNotice['kind'], string> = {
+  new: '任务发布', updated: '任务更新', feedback: '教师反馈', submitted: '学生提交',
+};
+export const INBOX_NOTICE_SEARCH_ALIASES: Record<InboxNotice['kind'], readonly string[]> = {
+  new: ['发布', '新任务', '已发布'],
+  updated: ['更新', '已更新'],
+  feedback: ['反馈', '已反馈', '老师反馈'],
+  submitted: ['提交', '已提交', '作业'],
+};
+
+export function inboxNoticeKindForQuery(value: string): InboxNotice['kind'] | null {
+  const needle = value.trim().toLowerCase();
+  if (!needle) return null;
+  return (Object.keys(INBOX_NOTICE_LABELS) as InboxNotice['kind'][]).find(kind =>
+    [INBOX_NOTICE_LABELS[kind], ...INBOX_NOTICE_SEARCH_ALIASES[kind]].some(alias => alias.toLowerCase() === needle)) ?? null;
+}
+
+/** Filter both inbox surfaces without changing the feed or the unread state. */
+export function searchCourseInbox(inbox: Pick<CourseInbox, 'role' | 'notices' | 'threads'>, query: string) {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return { notices: inbox.notices, threads: inbox.threads, kind: null };
+
+  const kind = inboxNoticeKindForQuery(needle);
+  const homework = inbox.role === 'student' && needle === '作业';
+  // Teacher-side aliases are not category filters on a student feed.
+  if (kind && (kind !== 'submitted' || inbox.role === 'teacher' || needle === INBOX_NOTICE_LABELS.submitted)) {
+    return { notices: inbox.notices.filter(notice => notice.kind === kind), threads: [], kind };
+  }
+
+  const matches = (fields: string[]) => fields.some(value => value.toLowerCase().includes(needle));
+  return {
+    kind: null,
+    notices: inbox.notices.filter(notice => (homework && (notice.kind === 'new' || notice.kind === 'updated'))
+      || matches([notice.title, notice.courseName, notice.studentName ?? '',
+        INBOX_NOTICE_LABELS[notice.kind], ...INBOX_NOTICE_SEARCH_ALIASES[notice.kind]])),
+    threads: inbox.threads.filter(thread => matches([thread.personName, thread.courseName, thread.preview])),
+  };
+}

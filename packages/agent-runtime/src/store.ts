@@ -5,7 +5,7 @@ import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import {
   agentEventSchema, agentInputReceiptSchema, agentInputSchema, agentRuntimeSessionSchema, agentTurnSchema,
   agentStepSchema, agentAttemptSchema, agentToolCallSchema, agentQuestionSchema, agentNotificationSchema,
-  agentToolResultSchema, agentTurnBudgetSchema, defaultAgentTurnBudget, agentDispatchPermitSchema,
+  agentToolResultSchema, agentTurnBudgetSchema, agentDispatchPermitSchema,
   type AgentEvent, type AgentInput, type AgentInputReceipt, type AgentRuntimeSession, type AgentTurn,
   type AgentStep, type AgentAttempt, type AgentToolCall, type AgentQuestion, type AgentNotification,
   type AgentToolResult, type AgentTurnBudget, type AgentQuestionResponse, type AgentDispatchPermit,
@@ -229,18 +229,30 @@ function usageContribution(usage: AgentAttempt['usage'], reserved: { inputTokens
     outputTokens: exact ? usage.outputTokens ?? reserved.outputTokens : Math.max(reserved.outputTokens, usage.outputTokens ?? 0) };
 }
 
-export type TurnBudgetLimits = { [Key in keyof typeof defaultAgentTurnBudget]?: number | undefined };
+export type TurnBudgetLimits = {
+  maxSteps?: number | undefined; maxToolCalls?: number | undefined;
+  maxInputTokens?: number | undefined; maxOutputTokens?: number | undefined;
+  maxCallMs?: number | undefined; hardDeadlineMs?: number | undefined;
+};
 export interface StoreOptions { budget?: TurnBudgetLimits | undefined; now?: (() => number) | undefined; ownerInstanceId: string;
   budgetForSession?: ((session: AgentRuntimeSession) => Promise<TurnBudgetLimits | undefined>) | undefined;
   /** The host's live lock fence; a closed/released host can never commit a late fact. */
   assertOwner?: (() => boolean) | undefined; }
 
+/** A product may reference one result from the caller's already authorized session. */
+export async function readSessionToolCall(storage: OwnedStorage, sessionId: string, callId: string) {
+  const { rows: [row] } = await storage.read(`SELECT c.* FROM agent_tool_calls c
+    JOIN agent_steps s USING(step_id) JOIN agent_turns t USING(turn_id)
+    WHERE t.session_id=$1 AND c.tool_call_id=$2`, [sessionId, callId]);
+  return row ? toolCallFromRow(row) : null;
+}
+
 export function createAgentStore(storage: OwnedStorage, options: StoreOptions) {
   const now = options.now ?? Date.now;
   const ownerInstanceId = options.ownerInstanceId;
-  const limits = { ...defaultAgentTurnBudget };
+  const limits: TurnBudgetLimits = {};
   for (const [key, value] of Object.entries(options.budget ?? {})) if (value !== undefined) (limits as Record<string, number>)[key] = value;
-  if (Object.values(limits).some(value => !Number.isSafeInteger(value) || value < 1)) throw new StorageError('invalid');
+  if (Object.values(limits).some(value => value !== undefined && (!Number.isSafeInteger(value) || value < 1))) throw new StorageError('invalid');
 
   async function session(sessionId: string, query: OwnedTransaction['query'] = storage.read.bind(storage)): Promise<AgentRuntimeSession> {
     const { rows: [row] } = await query('SELECT body FROM agent_runtime_sessions WHERE session_id=$1', [sessionId]);
@@ -263,13 +275,14 @@ export function createAgentStore(storage: OwnedStorage, options: StoreOptions) {
     return { seq, eventId };
   }
   function freezeBudget(overrides?: TurnBudgetLimits): AgentTurnBudget {
-    const effective = { ...limits };
+    const effective: TurnBudgetLimits = { ...limits };
     for (const [key, value] of Object.entries(overrides ?? {})) {
       if (value !== undefined) (effective as Record<string, number>)[key] = value;
     }
-    if (Object.values(effective).some(value => !Number.isSafeInteger(value) || value < 1)) throw new StorageError('invalid');
+    if (Object.values(effective).some(value => value !== undefined && (!Number.isSafeInteger(value) || value < 1))) throw new StorageError('invalid');
     const { hardDeadlineMs, ...budget } = effective;
-    return agentTurnBudgetSchema.parse({ ...budget, deadline: new Date(now() + hardDeadlineMs).toISOString() });
+    return agentTurnBudgetSchema.parse({ ...budget,
+      deadline: hardDeadlineMs === undefined ? null : new Date(now() + hardDeadlineMs).toISOString() });
   }
   async function insertTurn(tx: OwnedTransaction, sessionId: string, requestId: string, trigger: AgentTurn['trigger'], originNotificationId: string | null) {
     const turnId = operationId('agent-turn:' + requestId);
@@ -590,7 +603,7 @@ export function createAgentStore(storage: OwnedStorage, options: StoreOptions) {
         const budget = await budgetRow(tx, turnId);
         const inputTokens = capacity.inputEstimateTokens;
         const next = usage.inputTokens - reserved.inputTokens + inputTokens;
-        if (next > budget.maxInputTokens) throw new AgentError('input-budget-exhausted');
+        if (budget.maxInputTokens !== undefined && next > budget.maxInputTokens) throw new AgentError('input-budget-exhausted');
         await tx.query('UPDATE agent_turns SET usage=$2, updated_at=clock_timestamp() WHERE turn_id=$1', [turnId, { ...usage, inputTokens: next }]);
         await tx.query('UPDATE agent_attempts SET reserved=$2,usage=$3 WHERE attempt_id=$1',
           [attemptId, { ...reserved, inputTokens }, { state: 'unknown', inputTokens, outputTokens: reserved.outputTokens }]);
@@ -713,7 +726,7 @@ export function createAgentStore(storage: OwnedStorage, options: StoreOptions) {
       if (!force && !pendingInputs.length && !notifications.length) return { kind: 'none' as const };
       const budget = agentTurnBudgetSchema.parse(row.budget);
       const counts = await countsOf(tx, turnId);
-      if (counts.steps >= budget.maxSteps) throw new AgentError('budget-exhausted');
+      if (budget.maxSteps !== undefined && counts.steps >= budget.maxSteps) throw new AgentError('step-budget-exhausted');
       const stepId = operationId('agent-step:' + turnId + ':' + (counts.steps + 1));
       const inputs = pendingInputs.map(inputFromRow);
       const snapshot = { ...snapshotBase, inputIds: inputs.map(i => i.inputId), notificationIds: notifications.map(n => n.notificationId) };
@@ -755,8 +768,8 @@ export function createAgentStore(storage: OwnedStorage, options: StoreOptions) {
       const budget = await budgetRow(tx, turnId);
       const next: TurnUsage = { inputTokens: usage.inputTokens + attempt.reserved.inputTokens,
         outputTokens: usage.outputTokens + attempt.reserved.outputTokens, inputReserved: 0, outputReserved: 0 };
-      if (next.inputTokens > budget.maxInputTokens) throw new AgentError('input-budget-exhausted');
-      if (next.outputTokens > budget.maxOutputTokens) throw new AgentError('output-budget-exhausted');
+      if (budget.maxInputTokens !== undefined && next.inputTokens > budget.maxInputTokens) throw new AgentError('input-budget-exhausted');
+      if (budget.maxOutputTokens !== undefined && next.outputTokens > budget.maxOutputTokens) throw new AgentError('output-budget-exhausted');
       await tx.query('UPDATE agent_turns SET usage=$2, updated_at=clock_timestamp() WHERE turn_id=$1', [turnId, next]);
     });
   }
@@ -874,7 +887,7 @@ export function createAgentStore(storage: OwnedStorage, options: StoreOptions) {
       }
       if (options.assertOwner && !options.assertOwner()) return false;
       await tx.query('UPDATE agent_turns SET state=$2, reason=$3, completed_at=clock_timestamp(), updated_at=clock_timestamp() WHERE turn_id=$1', [turnId, state, reason]);
-      if (state === 'failed' && reason === 'budget_exhausted')
+      if (state === 'failed' && (reason === 'budget_exhausted' || reason === 'budget-exhausted' || reason.endsWith('-budget-exhausted')))
         await tx.query("UPDATE agent_runtime_sessions SET automatic_wake_blocked='budget_exhausted' WHERE session_id=$1", [sessionId]);
       // A failed Turn closes its own Step/Attempt/ToolCall/Question facts in the same commit.
       if (state === 'failed') await closeTurnCalls(tx, sessionId, turnId, reason, 'failed');
@@ -1204,7 +1217,7 @@ function answerText(presentation: Facts, answer: Facts): string {
     [permit.sessionId, permit.runId, permit.stepId]);
     const deadline = row ? (row.budget as AgentTurnBudget).deadline : null;
     if (!row || row.turn_state !== 'active' || !['generating', 'executing'].includes(String(row.step_state))
-      || (deadline !== null && now() >= Date.parse(deadline))) throw new StorageError('stale-generation');
+      || (deadline !== null && deadline !== undefined && now() >= Date.parse(deadline))) throw new StorageError('stale-generation');
     return null;
   }
   /** Startup repair: only the lock holder closes a previous owner's active Turns to interrupted. */

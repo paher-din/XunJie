@@ -524,16 +524,24 @@ export const iconCatalog = {
         "group": "个人资料弹层",
         "scope": "现有",
         "reviewId": ""
+      },
+      {
+        "label": "全局导航：定时任务",
+        "group": "全局导航与账号",
+        "scope": "新增",
+        "reviewId": ""
       }
     ],
     "files": {
-      "linear": "clock-circle-linear.svg"
+      "linear": "clock-circle-linear.svg",
+      "bold": "clock-circle-bold.svg"
     },
     "source": "Solar",
     "author": "480 Design",
     "license": "CC-BY-4.0",
     "sourceUrl": "https://github.com/480-Design/Solar-Icon-Set",
-    "modified": false
+    "modified": true,
+    "notes": "2026-12-07 为导航「定时任务」选中态补绘 bold：沿用 24px 画布与圆环轮廓，整圆填实，时针与分针以同色底镂空，保持与首页、Agent 对话选中态一致的黑色填充；linear 未改。"
   },
   "clock": {
     "label": "提交时间",

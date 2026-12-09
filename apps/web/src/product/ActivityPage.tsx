@@ -4,12 +4,13 @@ import { toast } from '@xunjie/ui/feedback'
 import { FilterRail, SearchField, useOverflowingLabel } from '@xunjie/ui/foundation'
 import { GuidancePresentation, WorkspaceResourceEmpty, WorkspaceResourceLibrary } from '@xunjie/ui/workspace'
 import type { WorkspaceMessageLocation } from '@xunjie/contracts/student-learning'
-import { workFileSchema, type LearningActivity } from '@xunjie/contracts/learning-data'
+import { activityComponentBindings, workFileSchema, type LearningActivity } from '@xunjie/contracts/learning-data'
 import { Icon, IconText } from '@xunjie/ui/icons'
 import { CenterToolArea, type ToolKey, type ToolSpec, type CenterToolAreaHandle } from '../components/workspace/CenterToolArea'
+import { LessonActivities } from '@xunjie/ui/workspace'
 import { questionReferenceInputSchema, questionReferenceSchema, questionReferenceRangeSchema, questionReferenceSourceId, questionReferenceSourceSchema } from '@xunjie/contracts/question-drafts'
 import { executionQuerySchema } from '@xunjie/contracts/execution'
-import { componentStateName, type ComponentBinding } from '@xunjie/contracts/components'
+import { componentStateName, manifestSession, runtimeAdapter, type ComponentBinding } from '@xunjie/contracts/components'
 import type { TeachingToolLocator, TeachingToolRecordView } from './TeachingToolRecords'
 import type { CitationRecord } from '@xunjie/ui/chat'
 import { WorkspaceMaterialSearch } from './WorkspaceMaterialSearch'
@@ -123,11 +124,16 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
 }) {
   const project = usePersonalProject(activity, spaceKey, namespace, authorized)
   const course = activity.course
+  const bindings = activityComponentBindings(activity)
+  const lessonTools = bindings.filter(binding => binding.configuration.placement)
+  const lessonKey = 'component:lesson.activities' as const
+  const [lessonItem, setLessonItem] = useState(lessonTools[0]?.key ?? '')
   const requestedRun = requestedExperiment?.requestId, requestedBinding = requestedExperiment?.bindingKey
   const experimentTool = requestedBinding && requestedRun && /^[0-9a-f-]{36}$/i.test(requestedRun)
     && course?.components?.some(item => item.key === requestedBinding)
     ? `component:${requestedBinding}` as const : undefined
-  const [tool, setTool] = useState<ToolKey>(experimentTool ?? 'design')
+  const initialTool = experimentTool ?? (lessonTools.length ? lessonKey : undefined)
+  const [tool, setTool] = useState<ToolKey>(initialTool ?? 'design')
   const taskKey = namespace + ':' + activity.activityId
   const [detailsPinned, setDetailsPinned] = useState(() => (storedSidePanelMode(DETAILS_MODE_KEY + taskKey) ?? defaultDetailsMode()) === 'pinned')
   const [detailsPeeking, setDetailsPeeking] = useState(false)
@@ -431,7 +437,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     const local = requestId ? execution.snapshot().records.find(item => item.requestId === requestId) : null
     const componentKey = record.source?.componentKey ?? (fixed?.kind === 'component' ? fixed.bindingKey : null)
       ?? local?.action.execution.instance.key
-    const binding = activity.course?.components?.find(item => item.key === componentKey)
+    const binding = bindings.find(item => item.key === componentKey)
     if (binding) {
       if (fixed?.kind === 'component' && (fixed.definitionDigest !== binding.definition.digest
         || (fixed.origin === 'state' && workspace.snapshot().files.find(item => item.name === componentStateName(binding.key))?.contentId !== fixed.contentId)))
@@ -439,7 +445,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
       await workspace.leave()
       let selector = requestId ? `[data-execution-request-id="${CSS.escape(requestId)}"]`
         : `[data-component-key="${CSS.escape(binding.key)}"]`
-      if (requestId && binding.definition.manifest.formatVersion === 1 && binding.definition.manifest.session) {
+      if (requestId && manifestSession(binding.definition.manifest)) {
         const current = await sessions.refresh(requestId)
         if (!current) return { ok: false, reason: '原会话当前无法读取，固定结果仍保留。' }
         const fixedQuery = executionQuerySchema.safeParse(record.result?.query)
@@ -449,14 +455,15 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
         if (seq && seq > 0) selector += ` [data-observation-seq="${seq}"]`
         await sessions.select(requestId)
       }
-      if (requestId && binding.definition.manifest.formatVersion === 3) {
+      if (requestId && runtimeAdapter(binding.definition.manifest)) {
         setComponentLocation({ key: binding.key, requestId, token: crypto.randomUUID(),
           ...(reference.success ? { range: reference.data.range } : {}) })
         if (reference.success && reference.data.range.kind === 'semantic' && reference.data.range.typeId === 'alu-counterexample'
           && typeof reference.data.range.target.index === 'number')
           selector = `[data-check-request-id="${CSS.escape(requestId)}"] [data-alu-counterexample-index="${reference.data.range.target.index}"]`
       }
-      setTool(`component:${binding.key}`)
+      if (binding.configuration.placement) { setLessonItem(binding.key); setTool(lessonKey) }
+      else setTool(`component:${binding.key}`)
       return focusLocation(root.current, selector)
     }
     if (fixed?.kind === 'course-material') {
@@ -518,10 +525,11 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   }
   const tools: ToolSpec[] = [{ key: 'design', label: '作品', icon: 'code-square', tone: 'blue' },
     { key: PDF_TOOL, label: '学习资料', icon: 'file-text', tone: 'teal' },
-    ...(activity.course?.components ?? []).map(binding => ({ key: `component:${binding.key}` as const, label: binding.configuration.title, icon: 'clipboard-text' as const, tone: 'amber' as const,
+    ...(lessonTools.length ? [{ key: lessonKey, label: '课堂活动', icon: 'clipboard-text' as const, tone: 'amber' as const }] : []),
+    ...bindings.filter(binding => !binding.configuration.placement).map(binding => ({ key: `component:${binding.key}` as const, label: binding.configuration.title, icon: 'clipboard-text' as const, tone: 'amber' as const,
       prefetch: () => { void loadComponentTool().catch(() => {}) } }))]
   // 空闲时预热学科工具分块：真实鼠标从悬停到点击通常超过 200ms，够它先到。
-  const componentCount = activity.course?.components?.length ?? 0
+  const componentCount = bindings.length
   useEffect(() => {
     if (!componentCount) return
     const warm = () => { void loadComponentTool().catch(() => {}) }
@@ -541,7 +549,9 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
       <CourseComponentTool activity={activity} binding={binding} spaceKey={spaceKey} namespace={namespace} authorized={authorized}
         nativeAvailable={nativeAvailable} compact={compact} location={!compact && componentLocation?.key === binding.key ? componentLocation : undefined} />
     </Suspense>
-  const toolBodies = Object.fromEntries((activity.course?.components ?? []).map(binding => [`component:${binding.key}`, courseTool(binding)]))
+  const toolBodies = Object.fromEntries(bindings.filter(binding => !binding.configuration.placement).map(binding => [`component:${binding.key}`, courseTool(binding)]))
+  if (lessonTools.length) toolBodies[lessonKey] = <LessonActivities selected={lessonItem || lessonTools[0].key} onSelect={setLessonItem}
+    items={lessonTools.map(binding => ({ key: binding.key, title: binding.configuration.title, placement: binding.configuration.placement!, body: courseTool(binding) }))} />
   const resourceTerm = resourceQuery.trim()
   const normalizedTerm = resourceTerm.toLocaleLowerCase()
   const matchesTerm = (name: string) => !normalizedTerm || name.toLocaleLowerCase().includes(normalizedTerm)
@@ -668,7 +678,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
     return () => observer.disconnect()
   }, [titleRef, title, titleTruncated])
 
-  const detailsLabel = course ? '目标与要求' : '学习目标'
+  const detailsLabel = course || activity.lessonPreview?.instructions ? '目标与要求' : '学习目标'
   const detailsCovered = () => discussionOpen && window.matchMedia('(width < 1024px)').matches
   const openDetails = () => {
     if (detailsCovered()) dismissDiscussion()
@@ -714,7 +724,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
       <div className="ws-head-tabs" ref={setTabsSlot} />
       <div className="ws-topbar-right">
         <div className="ws-topbar-status">
-          <WorkspaceStatus hasTools={!!course?.components?.length} />
+          <WorkspaceStatus hasTools={!!bindings.length} />
         </div>
         <div className="ws-head-utilities">
           <ActivitySubmission activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized}
@@ -744,7 +754,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
         </div>
       </ProductSidePanel>
       {layoutReady && <CenterToolArea ref={center} taskId={namespace + ':' + activity.activityId} tools={tools} toolBodies={toolBodies}
-        {...(experimentTool ? { initialTool: experimentTool } : {})}
+        {...(initialTool ? { initialTool } : {})}
         genCards={artifacts.entries.flatMap(entry => entry.revision ? [{ cardId: entry.artifact.artifactId, title: entry.artifact.title,
           taskId: activity.activityId, claimSim: false, srcdoc: entry.revision.payload.html, version: entry.revision.version, collectedAt: entry.artifact.createdAt }] : [])}
         onGenTabsChange={ids => {
@@ -758,7 +768,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
           if (value === PDF_TOOL) showResource()
           else setTool(value)
         }).catch(() => toast.error('当前输入尚未保护，请保留页面后继续。')) }} onToast={message => toast(message)} tabsSlot={tabsSlot}
-        designBody={<>{(activity.course?.components ?? []).filter(binding => binding.definition.manifest.formatVersion === 3).map(binding => courseTool(binding, true))}
+        designBody={<>{(activity.course?.components ?? []).filter(binding => !!runtimeAdapter(binding.definition.manifest)).map(binding => courseTool(binding, true))}
           <ActivityWorkspace activity={activity} spaceKey={spaceKey} namespace={namespace} authorized={authorized} location={workLocation} /></>} />}
       <ProductSidePanel side="right" mode={discussionMode} pinned={discussionPinned} open={discussionOpen}
         id="activity-discussion" label="问题与引用" className="product-discussion" composerHost resizable

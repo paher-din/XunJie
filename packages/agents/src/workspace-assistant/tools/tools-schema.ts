@@ -2,7 +2,9 @@ import type { StateShape } from '@xunjie/contracts/components';
 import type { ModelTool } from '@xunjie/contracts/model-connections';
 import { plannedExecutionScope } from '@xunjie/contracts/execution';
 import type { TeachingToolScope } from '../../capabilities/tool-discovery/tool-types.js';
+import { predictionPhase } from '../../teaching-stage.js';
 import { aluVerificationSchema } from './alu-tools.js';
+import { componentExposedOperationSchemas } from './component-agent-interface.js';
 import { objectSchema, uuid } from '../../capabilities/tool-discovery/tool-json-schema.js';
 import { artifactToolDefinitions } from './tools-artifacts.js';
 export { objectSchema, uuid } from '../../capabilities/tool-discovery/tool-json-schema.js';
@@ -15,11 +17,17 @@ export function shapeSchema(shape: StateShape): Record<string, unknown> {
 export function teachingDefinitions(scope: TeachingToolScope): ModelTool[] {
   const tool = (name: string, description: string, inputSchema: Record<string, unknown>): ModelTool =>
     ({ name, description: `v1. ${description}`, inputSchema });
+  const predPhase = predictionPhase(scope.activity, scope.input);
+  const predictionSubmitted = predPhase === 'submitted' || predPhase === 'free-observation';
   const operations: Record<string, unknown>[] = [];
   for (const binding of scope.activity.course?.components ?? []) {
     const manifest = binding.definition.manifest;
     const alu = aluVerificationSchema(scope, binding);
     if (alu) operations.push(alu);
+    if (manifest.formatVersion === 4) {
+      operations.push(...componentExposedOperationSchemas(scope, binding, predictionSubmitted));
+      continue;
+    }
     if (manifest.formatVersion !== 1) continue;
     const base = { componentKey: { type: 'string', const: binding.key } };
     for (const op of manifest.operations ?? []) {

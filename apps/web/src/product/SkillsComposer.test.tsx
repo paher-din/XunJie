@@ -211,6 +211,22 @@ it.each(['skill_load', 'skill_read'])('explains %s in student language without e
   expect(onLocate).not.toHaveBeenCalled()
 })
 
+it('shows the exact tool name and model arguments in the expanded execution trace', async () => {
+  const record = { commandId: crypto.randomUUID(), runId: crypto.randomUUID(), name: 'schedule',
+    arguments: { action: 'create', name: '提醒睡觉', schedule: { kind: 'once', inMinutes: 1 } },
+    basis: {}, state: 'settled', outcome: 'completed', feedback: '已建好「提醒睡觉」，下次在 00:17。',
+    result: { message: '已建好「提醒睡觉」', nextRunAt: '2026-12-06T16:17:00.000Z' }, source: null } as unknown as TeachingToolRecord
+  await act(async () => { root.render(createElement(TeachingToolRecords, { records: [record] })); await settle() })
+  expect(host.textContent).toContain('设置定时任务')
+  // 原始工具名不进折叠行：学生看中文名，需要排查的人展开「工具调用」再看。
+  expect(host.textContent).not.toContain('schedule')
+  await act(async () => { host.querySelector<HTMLButtonElement>('.teaching-tool-record > .agent-trace-trigger')!.click(); await settle() })
+  const detail = host.querySelector<HTMLElement>('.teaching-tool-call')!
+  expect(host.querySelector('.teaching-tool-call-name')!.textContent).toBe('schedule')
+  expect(detail.textContent).toContain('"inMinutes": 1')
+  expect(host.querySelector('.teaching-tool-record')!.textContent).toContain('已建好「提醒睡觉」')
+})
+
 it('shows saved learning preferences as readable statements without exposing activity metadata', async () => {
   const record = { commandId: crypto.randomUUID(), runId: crypto.randomUUID(), name: 'read_student_facts',
     arguments: {}, basis: {}, state: 'settled', outcome: 'completed', feedback: '', source: null,
@@ -226,6 +242,17 @@ it('shows saved learning preferences as readable statements without exposing act
   expect(host.textContent).toContain('希望先看具体例子，再理解概念。')
   expect(host.textContent).not.toContain('same-activity')
   expect(host.textContent).not.toContain('contentVersion')
+})
+
+it('labels course and platform profile reads by what was opened', async () => {
+  const records = ['read_student_course_profile', 'read_student_platform_profile', 'read_student_profile'].map(name => ({
+    commandId: crypto.randomUUID(), runId: crypto.randomUUID(), name, arguments: {}, basis: {}, state: 'settled',
+    outcome: 'completed', feedback: '已找到学生画像。', source: null, result: { source: { profileKey: 'platform' } },
+  } as unknown as TeachingToolRecord))
+  await act(async () => { root.render(createElement(TeachingToolRecords, { records, embedded: true })); await settle() })
+  const labels = Array.from(host.querySelectorAll('.teaching-tool-title')).map(item => item.textContent)
+  expect(labels).toEqual(['查看学生课程画像', '查看学生平台画像', '查看学生平台画像'])
+  expect(host.textContent).not.toContain('完成学习操作')
 })
 
 it('summarizes material search in student language and hides source internals', async () => {

@@ -164,9 +164,21 @@ test('the formal inspection entry reads a student personal session for an author
       assert.ok(view.capacity);
       assert.ok(view.request);
       assert.equal(view.result.text, '固定作品支持这个判断。');
-      assert.ok(view.tools.some(tool => tool.name === 'read_work'));
-      assert.equal(view.citations.length, 1);
-      assert.equal(view.citations[0].claim, '固定作品支持这个判断');
+      assert.deepEqual(view.tools, []);
+      assert.deepEqual(view.citations, []);
+      const { rows: toolAttempts } = await agentStorage.read(`SELECT c.attempt_id, c.name FROM agent_tool_calls c
+        JOIN agent_steps s USING(step_id) WHERE s.turn_id=$1`, [receipt.turnId]);
+      const readAttempt = toolAttempts.find(row => row.name === 'read_work')?.attempt_id;
+      const citeAttempt = toolAttempts.find(row => row.name === 'cite_source')?.attempt_id;
+      assert.ok(readAttempt && citeAttempt);
+      const inspectAttempt = async attemptId => (await call('agent-inspections/' + session.sessionId + '?attemptId=' + attemptId,
+        undefined, { ...manager, 'x-xj-agent-contract': '3' })).value;
+      const readView = await inspectAttempt(readAttempt);
+      assert.deepEqual(readView.tools.map(tool => tool.name), ['read_work']);
+      const citeView = await inspectAttempt(citeAttempt);
+      assert.deepEqual(citeView.tools.map(tool => tool.name), ['cite_source']);
+      assert.equal(citeView.citations.length, 1);
+      assert.equal(citeView.citations[0].claim, '固定作品支持这个判断');
       assert.equal(requests, beforeRequests, 'inspection must not call the model');
       assert.deepEqual(await counts(), before, 'inspection must not add turns, attempts, tool calls or business records');
       // A normal student, a school member without course.manage and a logged-out manager are denied.

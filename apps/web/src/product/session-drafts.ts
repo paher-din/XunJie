@@ -6,12 +6,16 @@ import { ReliableRecordStore } from '../reliable-workspace/record-store'
 import { sessionInputProtection } from '../reliable-workspace/input-protection'
 import { ActivitySessionContext } from './ActivitySession'
 
-export type TeacherDraftTarget = NonNullable<z.input<typeof teacherChatInputContextSchema>['teacherTarget']> & { title: string }
-export function teacherTargetKey(target?: NonNullable<z.input<typeof teacherChatInputContextSchema>['teacherTarget']>) {
+type TeacherTarget = NonNullable<z.input<typeof teacherChatInputContextSchema>['teacherTarget']>
+  | { kind: 'component'; toolCallId: string } | { kind: 'component-stage'; toolCallId: string }
+export type TeacherDraftTarget = Extract<TeacherTarget, { kind: 'draft' | 'release' }> & { title: string }
+type ComposerTarget = TeacherTarget & { title: string }
+export function teacherTargetKey(target?: TeacherTarget) {
+  if (target?.kind === 'component' || target?.kind === 'component-stage') return target.kind + ':' + target.toolCallId
   return target?.kind === 'draft' ? `${target.draftId}:${target.revision}` : target?.releaseId
 }
 export interface SessionDraftValue {
-  text: string; editing: boolean; expectedVersion: number; optionId?: string; teacherTarget?: TeacherDraftTarget
+  text: string; editing: boolean; expectedVersion: number; optionId?: string; answerMode?: 'choice' | 'text'; teacherTarget?: ComposerTarget
   pluginRefs?: PluginReference[]
   teacherTaskReferences?: TeacherDraftTarget[]
   teacherFields?: z.input<typeof teacherCourseChatInputContextSchema>['teacherFields']

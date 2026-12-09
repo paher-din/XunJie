@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { act, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { composeStudentProfileDocument } from '@xunjie/contracts/learning-data'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ProductSettings, type ProductSettingsProps } from './ProductSettings'
 import { ProductProfile } from './ProductProfile'
+import { StudentProfileSettings } from './StudentProfileSettings'
 
 let root: Root, host: HTMLDivElement
 beforeEach(() => {
@@ -25,6 +27,79 @@ const click = async (label: string) => act(async () => {
 })
 const renderSettings = async (props: Partial<ProductSettingsProps> = {}) => act(async () => {
   root.render(<ProductSettings accountName="未登录" schoolControls={null} modelSettings={null} {...props} />)
+})
+
+it('shows only student-visible profile content on first load and after refresh', async () => {
+  const identity = { environmentId: crypto.randomUUID(), spaceId: crypto.randomUUID(), principalId: crypto.randomUUID(), name: '测试学生' }
+  const courseId = crypto.randomUUID()
+  const programmingId = crypto.randomUUID()
+  const versionedView = (version: number) => {
+    const metadata = { courseName: '数字逻辑', version, submissionLabel: '本机001' }
+    const agent = '## 代码实现\n\n专业版专用内容。'
+    const platform = `## 学生平台画像总览\n\n平台观察 ${version} [数字逻辑 本机001/L008]。\n\n## 能力主题 ${version}\n\n平台详情 ${version} [本机001/L009]。`
+    const course = `# 课程学习总览\n\n课程观察 ${version} [本机001/L010]。\n\n## 实践主题 ${version}\n\n课程详情 ${version} [本机001/L011、L012]。`
+    const withProfessional = (student: string) => version === 1
+      ? `${student}\n\n<!-- XUNJIE_AGENT_PROFILE_START -->\n\n${agent}`
+      : composeStudentProfileDocument({ agent, student })
+    return {
+      platform: { ...metadata, markdown: withProfessional(platform) },
+      courses: [{ ...metadata, courseId, markdown: withProfessional(course) },
+        ...(version === 1 ? [] : [{ ...metadata, courseId: programmingId, courseName: '程序设计', markdown: '# 课程学习总览\n\n能用测试验证边界条件。' }])],
+    }
+  }
+  let view = versionedView(1)
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/learning/student-profiles') return Response.json(view)
+    if (url === '/api/learning/student-profile-settings') return Response.json(null)
+    if (url === '/api/learning/models/connections') return Response.json([])
+    throw new Error(`Unexpected request: ${url}`)
+  }))
+  await renderSettings({ initialTab: 'portrait', portraitSettings: <StudentProfileSettings
+    personal={{ ...identity, kind: 'personal' }} school={{ key: 'school:' + crypto.randomUUID(), identity: { ...identity, kind: 'school' } }}
+    namespace="portrait-test" onOpenModels={() => {}} /> })
+
+  expect(host.textContent).toContain('平台观察 1。')
+  expect(host.textContent).not.toContain('从课程提交中回看你的学习方式')
+  const platformToggle = host.querySelector<HTMLButtonElement>('button[aria-label="平台画像分点"]')!
+  expect(platformToggle.textContent).toBe('')
+  expect(platformToggle.getAttribute('aria-expanded')).toBe('false')
+  await act(async () => platformToggle.click())
+  expect(platformToggle.getAttribute('aria-expanded')).toBe('true')
+  const cards = host.querySelector<HTMLUListElement>('[aria-label="有画像的课程"]')!
+  expect(cards.querySelectorAll('button')).toHaveLength(1)
+  expect(host.textContent).not.toContain('课程观察 1')
+  await click('数字逻辑')
+  expect(cards.hidden).toBe(true)
+  expect(document.activeElement?.textContent).toBe('数字逻辑')
+  expect(host.textContent).toContain('课程观察 1。')
+  const courseToggle = host.querySelector<HTMLButtonElement>('button[aria-label="课程画像分点"]')!
+  expect(courseToggle.textContent).toBe('')
+  expect(courseToggle.getAttribute('aria-expanded')).toBe('false')
+  expect(host.textContent).not.toContain('代码实现')
+  view = versionedView(2)
+  await click('刷新画像')
+  expect(host.textContent).toContain('平台观察 2。')
+  expect(host.textContent).toContain('课程观察 2。')
+  expect(host.textContent).not.toMatch(/观察 1|详情 2|专业版|学生可见版|代码实现|本机001\/L|第\s*\d+\s*版|自动生成画像|将本次学习日志和相关历史材料发送给所选模型/)
+  expect(host.querySelector('[role="combobox"][aria-label="画像分析模型"]')).not.toBeNull()
+  await act(async () => courseToggle.click())
+  expect(courseToggle.getAttribute('aria-expanded')).toBe('true')
+  await click('实践主题 2')
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('课程详情 2。')
+  expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('本机001/L011')
+  expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('专业版专用内容')
+  expect(view.courses[0]?.markdown).toContain('[本机001/L011、L012]')
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭画像详情"]')!.click())
+  await act(async () => courseToggle.click())
+  expect(courseToggle.getAttribute('aria-expanded')).toBe('false')
+  await click('返回课程列表')
+  expect(cards.hidden).toBe(false)
+  expect(cards.querySelectorAll('button')).toHaveLength(2)
+  expect(document.activeElement?.textContent).toBe('数字逻辑')
+  expect(host.textContent).not.toContain('课程观察 2')
+  await click('程序设计')
+  expect(host.textContent).toContain('能用测试验证边界条件。')
+  expect(host.textContent).not.toContain('课程观察 2')
 })
 
 it('keeps model drafts and pending operations mounted through category switches and parent updates', async () => {
@@ -90,6 +165,31 @@ it('shows only the supplied profile identity and restores focus after Escape', a
   expect(onClose).toHaveBeenCalledOnce()
   expect(document.activeElement).toBe(trigger)
   trigger.remove()
+})
+
+it('opens student portrait settings from the platform overview in personal profile', async () => {
+  const identity = { environmentId: crypto.randomUUID(), spaceId: crypto.randomUUID(),
+    principalId: crypto.randomUUID(), name: '测试学生', kind: 'school' as const }
+  const profileSource = { identity, key: 'school:' + crypto.randomUUID(), namespace: 'profile-test' }
+  const metadata = { courseName: '数字逻辑', version: 2, submissionLabel: '本机002' }
+  const request = vi.fn(async () => Response.json({
+    platform: { ...metadata, markdown: composeStudentProfileDocument({
+      agent: '## 学习观察\n\n专业版内容。',
+      student: '## 学生平台画像总览\n\n能结合反馈修正推导 [本机002/L013]。\n\n## 逻辑推理\n\n能力详情。',
+    }) },
+    courses: [{ ...metadata, courseId: crypto.randomUUID(), markdown: '## 课程学习总览\n\n课程观察。' }],
+  }))
+  vi.stubGlobal('fetch', request)
+  const openPortrait = vi.fn()
+  await act(async () => root.render(<ProductProfile accountName="测试学生" profileSource={profileSource}
+    onClose={() => {}} onSettings={() => {}} onOpenPortrait={openPortrait} />))
+
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+  expect(dialog.textContent).toContain('能结合反馈修正推导。')
+  expect(dialog.textContent).not.toMatch(/专业版内容|能力详情|课程观察|L013/)
+  expect(request).toHaveBeenCalledWith('/api/learning/student-profiles', expect.anything())
+  await act(async () => dialog.querySelector<HTMLButtonElement>('button[aria-label="查看完整学生画像"]')!.click())
+  expect(openPortrait).toHaveBeenCalledOnce()
 })
 
 it('hides tabs that do not belong to the current surface and falls back to account', async () => {

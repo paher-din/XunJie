@@ -1,4 +1,4 @@
-import type { ComponentBinding } from '@xunjie/contracts/components'
+import { manifestAlgorithmOperations, manifestSession, runtimeAdapter, type ComponentBinding } from '@xunjie/contracts/components'
 import type { LearningActivity } from '@xunjie/contracts/learning-data'
 import { ComponentView } from '../component-host/ComponentView'
 import { ExecutionPanel } from './ExecutionPanel'
@@ -11,9 +11,9 @@ export default function CourseComponentTool({ activity, binding, spaceKey, names
 }) {
   const manifest = binding.definition.manifest
   const viewProps = { activity, binding, spaceKey, namespace, authorized }
-  if (manifest.formatVersion === 3) return <RuntimeTool {...viewProps} compact={compact} location={location} />
-  const hasSession = manifest.formatVersion === 1 && !!manifest.session
-  const hasOperations = manifest.formatVersion === 1 && !!manifest.operations?.length
+  if (runtimeAdapter(manifest)) return <RuntimeTool {...viewProps} compact={compact} location={location} />
+  const hasSession = !!manifestSession(manifest)
+  const hasOperations = !!manifestAlgorithmOperations(manifest)?.length
   return <div className={hasSession || hasOperations ? 'component-tool' : undefined}
     style={hasSession || hasOperations ? undefined : { height: '100%' }} data-component-key={binding.key} tabIndex={-1}>
     <ComponentView {...viewProps} />

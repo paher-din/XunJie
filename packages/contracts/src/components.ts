@@ -9,18 +9,26 @@ const digest = z.string().regex(/^[a-f0-9]{64}$/);
 export type StateShape = { type: 'string'; maxLength: number } | { type: 'number' } | { type: 'boolean' }
   | { type: 'array'; maxItems: number; items: StateShape }
   | { type: 'object'; properties: Record<string, StateShape> };
-export function validateStateShape(value: unknown, depth = 0): StateShape {
-  if (depth > 6) throw new Error('invalid-input');
-  const base = z.object({ type: z.string() }).passthrough().parse(value);
+export function validateStateShape(value: unknown, depth = 0, path = 'stateShape'): StateShape {
+  try {
+    return parseStateNode(value, depth, path);
+  } catch (error) {
+    if (!(error instanceof z.ZodError)) throw error;
+    throw new Error(error.issues.map(issue => [path, ...issue.path].join('.') + ' ' + issue.message).join('；'));
+  }
+}
+function parseStateNode(value: unknown, depth: number, path: string): StateShape {
+  if (depth > 6) throw new Error(path + ' 超过状态结构的 6 层嵌套上限');
+  const base = z.object({ type: z.enum(['object', 'array', 'string', 'number', 'boolean']) }).parse(value);
   if (base.type === 'string') return z.object({ type: z.literal('string'), maxLength: z.number().int().min(1).max(100000) }).strict().parse(value);
   if (base.type === 'number' || base.type === 'boolean') return z.object({ type: z.enum(['number', 'boolean']) }).strict().parse(value) as StateShape;
   if (base.type === 'array') {
     const item = z.object({ type: z.literal('array'), maxItems: z.number().int().min(1).max(1000), items: z.unknown() }).strict().parse(value);
-    return { ...item, items: validateStateShape(item.items, depth + 1) };
+    return { ...item, items: validateStateShape(item.items, depth + 1, path + '.items') };
   }
   const item = z.object({ type: z.literal('object'), properties: z.record(propertyKey, z.unknown()) }).strict().parse(value);
-  if (Object.keys(item.properties).length > 32) throw new Error('invalid-input');
-  return { type: 'object', properties: Object.fromEntries(Object.entries(item.properties).sort(([a], [b]) => a.localeCompare(b, 'en')).map(([key, shape]) => [key, validateStateShape(shape, depth + 1)])) };
+  if (Object.keys(item.properties).length > 32) throw new Error(path + '.properties 最多允许 32 个字段');
+  return { type: 'object', properties: Object.fromEntries(Object.entries(item.properties).sort(([a], [b]) => a.localeCompare(b, 'en')).map(([key, shape]) => [key, validateStateShape(shape, depth + 1, path + '.properties.' + key)])) };
 }
 function normalized(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(normalized);
@@ -28,14 +36,29 @@ function normalized(value: unknown): unknown {
   return value;
 }
 export function acceptsState(shape: StateShape, value: unknown): boolean {
-  if (shape.type === 'string') return typeof value === 'string' && value.length <= shape.maxLength;
-  if (shape.type === 'number') return typeof value === 'number' && Number.isFinite(value);
-  if (shape.type === 'boolean') return typeof value === 'boolean';
-  if (shape.type === 'array') return Array.isArray(value) && value.length <= shape.maxItems && value.every(item => acceptsState(shape.items, item));
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return stateMismatch(shape, value) === null;
+}
+export function stateMismatch(shape: StateShape, value: unknown, path = 'state'): string | null {
+  if (shape.type === 'string') return typeof value === 'string' && value.length <= shape.maxLength ? null : path + ' 应为字符串，最多 ' + shape.maxLength + ' 个字符';
+  if (shape.type === 'number') return typeof value === 'number' && Number.isFinite(value) ? null : path + ' 应为有限数值';
+  if (shape.type === 'boolean') return typeof value === 'boolean' ? null : path + ' 应为布尔值';
+  if (shape.type === 'array') {
+    if (!Array.isArray(value) || value.length > shape.maxItems) return path + ' 应为数组，最多 ' + shape.maxItems + ' 项';
+    for (const [i, item] of value.entries()) {
+      const issue = stateMismatch(shape.items, item, path + '[' + i + ']');
+      if (issue) return issue;
+    }
+    return null;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return path + ' 应为对象';
   const record = value as Record<string, unknown>;
-  return Object.keys(record).length === Object.keys(shape.properties).length
-    && Object.entries(shape.properties).every(([key, child]) => Object.hasOwn(record, key) && acceptsState(child, record[key]));
+  for (const [key, child] of Object.entries(shape.properties)) {
+    if (!Object.hasOwn(record, key)) return path + '.' + key + ' 缺少初值';
+    const issue = stateMismatch(child, record[key], path + '.' + key);
+    if (issue) return issue;
+  }
+  const extra = Object.keys(record).find(key => !Object.hasOwn(shape.properties, key));
+  return extra === undefined ? null : path + '.' + extra + ' 未声明';
 }
 export const stateShapeSchema = z.unknown().transform((value, ctx): StateShape => {
   try { return validateStateShape(value); } catch { ctx.addIssue({ code: 'custom', message: 'Unsupported or unbounded component state shape' }); return z.NEVER; }
@@ -76,6 +99,7 @@ const componentSessionSchema = z.object({
     queuedSessions: z.number().int().min(0).max(16),
   }).strict(),
 }).strict();
+const learningFieldNotes = z.record(z.string().min(1).max(120), z.string().min(1).max(1000)).refine(notes => Object.keys(notes).length <= 64);
 export const componentManifestSchema = z.object({
   formatVersion: z.literal(1), componentId: z.uuid(), version: z.number().int().positive(),
   hostApiVersion: z.literal(1), title: z.string().min(1).max(100),
@@ -85,6 +109,7 @@ export const componentManifestSchema = z.object({
   algorithm: componentAlgorithmSchema.optional(),
   operations: z.array(componentOperationSchema).max(4).optional(),
   session: componentSessionSchema.optional(),
+  learningFieldNotes: learningFieldNotes.optional(),
 }).strict()
   .refine(value => acceptsState(value.stateShape, value.initialState), 'Initial state does not match its declared structure')
   .refine(value => !value.operations || value.algorithm !== undefined, 'Declared operations require a restricted algorithm resource')
@@ -167,6 +192,7 @@ export const componentPreparedManifestSchema = z.object({
   environment: componentEnvironmentSchema, budget: componentBudgetSchema, selfTest: componentSelfTestSchema,
   stateVersion: z.number().int().positive(), stateShape: stateShapeSchema, initialState: z.unknown().transform(normalized),
   requiredCapabilities: z.array(z.enum(componentCapabilities)).max(3),
+  learningFieldNotes: learningFieldNotes.optional(),
 }).strict()
   .refine(value => acceptsState(value.stateShape, value.initialState), 'Initial state does not match its declared structure')
   .refine(value => value.environment.selfTestVersion === value.selfTest.selfTestVersion, 'Self-test version is declared twice with different values')
@@ -292,6 +318,7 @@ export const componentRuntimeManifestSchema = z.object({
   runtime: componentRuntimeSchema,
   environment: componentRuntimeEnvironmentSchema, budget: componentRuntimeBudgetSchema,
   selfTest: componentRuntimeSelfTestSchema,
+  learningFieldNotes: learningFieldNotes.optional(),
 }).strict()
   .refine(value => acceptsState(value.stateShape, value.initialState), 'Initial state does not match its declared structure')
   .refine(value => value.requiredCapabilities.includes('execution.submit'), 'A runtime component requires the execution capability')
@@ -307,13 +334,287 @@ export const componentRuntimeManifestSchema = z.object({
     'A runtime resource cannot reuse the entry resource');
 export type ComponentRuntimeManifest = z.infer<typeof componentRuntimeManifestSchema>;
 
+export function resolveStateShapePath(shape: StateShape, path: string): StateShape | null {
+  const parts = path.split('.').filter(Boolean);
+  if (!parts.length) return null;
+  let current: StateShape = shape;
+  for (const part of parts) {
+    const arrayCount = (part.match(/(?:\[\])+$/)?.[0].length ?? 0) / 2;
+    const key = arrayCount > 0 ? part.slice(0, part.length - arrayCount * 2) : part;
+    if (key) {
+      if (current.type !== 'object' || !Object.hasOwn(current.properties, key)) return null;
+      current = current.properties[key]!;
+    }
+    for (let i = 0; i < arrayCount; i++) {
+      if (current.type !== 'array') return null;
+      current = current.items;
+    }
+  }
+  return current;
+}
+
+export const componentUnifiedCapabilities = ['workspace.read', 'workspace.change', 'material.highlight', 'execution.submit'] as const;
+export type ComponentUnifiedCapability = typeof componentUnifiedCapabilities[number];
+
+export const componentSemanticReferenceSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('state-objects'), typeId: z.literal('component-state-objects'), version: z.literal(1),
+    origin: z.literal('state'), listPath: z.string().min(1).max(160), idField: propertyKey, titleField: propertyKey,
+    summaryFields: z.array(propertyKey).max(8) }).strict(),
+  z.object({ kind: z.literal('text-excerpt'), typeId: z.literal('component-text-excerpt'), version: z.literal(1),
+    origin: z.literal('state'), maxChars: z.number().int().min(32).max(2000) }).strict(),
+  z.object({ kind: z.literal('observation-records'), typeId: z.literal('component-observation-records'), version: z.literal(1),
+    origin: z.literal('execution-result'), operationId: identifier, recordPath: z.string().min(1).max(160),
+    idField: propertyKey, summaryFields: z.array(propertyKey).max(8) }).strict(),
+  z.object({ kind: z.literal('registered'), typeId: identifier, version: z.number().int().positive(),
+    origin: z.enum(['state', 'execution-result']) }).strict(),
+]);
+export type ComponentSemanticReference = z.infer<typeof componentSemanticReferenceSchema>;
+
+export const componentAgentStateViewSchema = z.object({
+  viewId: identifier,
+  description: z.string().trim().min(1).max(300),
+  fields: z.array(z.object({
+    path: z.string().min(1).max(160),
+    meaning: z.string().trim().min(1).max(200),
+    maxChars: z.number().int().min(16).max(4000),
+  }).strict()).min(1).max(16),
+  redactInPredictionGate: z.boolean().optional(),
+}).strict();
+
+export const componentAgentObservationViewSchema = z.object({
+  viewId: identifier,
+  operationIds: z.array(identifier).min(1).max(4),
+  description: z.string().trim().min(1).max(300),
+  includeDiagnostics: z.boolean(),
+  respectsPredictionGate: z.boolean(),
+}).strict();
+
+export const componentAgentExposedOperationSchema = z.object({
+  operationId: identifier,
+  toolDescription: z.string().trim().min(1).max(400),
+  effectClass: z.enum(['read-only', 'verify-fixed-work', 'session-step']),
+  parameterShape: stateShapeSchema.optional(),
+  requiresWorkspaceOpsAllowed: z.boolean(),
+  respectsPredictionGate: z.boolean(),
+  prohibitsWorkMutation: z.literal(true),
+}).strict();
+
+export const componentAgentInterfaceSchema = z.object({
+  version: z.literal(1),
+  stateViews: z.array(componentAgentStateViewSchema).max(8).optional(),
+  observationViews: z.array(componentAgentObservationViewSchema).max(8).optional(),
+  exposedOperations: z.array(componentAgentExposedOperationSchema).max(8).optional(),
+  agentGuidance: z.object({
+    summary: z.string().trim().min(1).max(1000),
+    nonClaims: z.array(z.string().trim().min(1).max(240)).max(8),
+  }).strict().optional(),
+}).strict();
+export type ComponentAgentInterface = z.infer<typeof componentAgentInterfaceSchema>;
+
+export const componentValidationDiagnosticSchema = z.object({
+  severity: z.enum(['error', 'warning']),
+  code: z.string().min(1).max(80),
+  category: z.enum(['schema', 'security', 'resource', 'self-test', 'semantic-ref', 'agent-interface', 'execution-plan', 'presentation']),
+  location: z.object({
+    file: z.string().max(200).optional(),
+    field: z.string().max(200).optional(),
+    line: z.number().int().positive().optional(),
+  }).strict(),
+  message: z.string().min(1).max(500),
+  fixHint: z.string().min(1).max(500),
+}).strict();
+export type ComponentValidationDiagnostic = z.infer<typeof componentValidationDiagnosticSchema>;
+
+export const componentValidationReportSchema = z.object({
+  valid: z.boolean(),
+  presentation: z.object({ entrySha256: digest, uiDigest: digest }).strict().optional(),
+  capabilityLevel: z.enum(['C1', 'C2', 'C3', 'C4']),
+  errors: z.array(componentValidationDiagnosticSchema).max(100),
+  warnings: z.array(componentValidationDiagnosticSchema).max(100),
+}).strict();
+export type ComponentValidationReport = z.infer<typeof componentValidationReportSchema>;
+
+export const componentUnifiedExecutionSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('wasm-algorithm'), algorithm: componentAlgorithmSchema,
+    operations: z.array(componentOperationSchema).min(1).max(4) }).strict(),
+  z.object({ kind: z.literal('browser-runtime'), runtime: componentRuntimeSchema }).strict(),
+  z.object({ kind: z.literal('native-session'), session: componentSessionSchema }).strict(),
+]);
+export type ComponentUnifiedExecution = z.infer<typeof componentUnifiedExecutionSchema>;
+
+export const componentUnifiedEnvironmentSchema = z.object({
+  preparationType: z.literal('browser'),
+  preparationProtocolVersion: z.union([z.literal(1), z.literal(2)]),
+  requiredFeatures: z.array(z.enum(['message-port', 'crypto-subtle', 'indexeddb', 'sandboxed-iframe', 'worker', 'webassembly', 'web-locks'])).max(8),
+  selfTestVersion: z.number().int().positive(),
+  capabilityDependencies: z.array(z.object({
+    capability: z.enum(componentUnifiedCapabilities),
+    dependencyIds: z.array(identifier).max(8),
+  }).strict()).max(8).optional(),
+}).strict();
+
+export const componentUnifiedBudgetSchema = z.object({
+  resourceCount: z.number().int().min(1).max(32),
+  totalResourceBytes: z.number().int().min(1).max(16777216),
+  messageBytes: z.number().int().min(1024).max(2100000).optional(),
+  preparationTimeoutMs: z.number().int().min(1000).max(300000),
+  selfTestTimeoutMs: z.number().int().min(1000).max(120000),
+  parallelism: z.number().int().min(1).max(4).optional(),
+  concurrentJobs: z.number().int().min(1).max(2).optional(),
+  queuedJobs: z.number().int().min(0).max(4).optional(),
+  cacheScope: z.literal('device-local'),
+}).strict();
+
+export const componentUnifiedSelfTestSchema = z.union([
+  componentSelfTestSchema,
+  componentRuntimeSelfTestSchema,
+  z.object({
+    selfTestVersion: z.number().int().positive(),
+    kind: z.literal('state-roundtrip'),
+    checks: z.array(z.object({
+      checkId: identifier,
+      description: z.string().trim().min(1).max(200),
+      sampleState: z.unknown().transform(normalized),
+      expectValid: z.boolean(),
+    }).strict()).min(1).max(8),
+  }).strict(),
+]);
+
+export const componentUnifiedMetaSchema = z.object({
+  summary: z.string().trim().max(500).optional(),
+  tags: z.array(z.string().trim().min(1).max(40)).max(8).optional(),
+  license: z.string().trim().min(1).max(120).optional(),
+  sampleConfiguration: z.record(z.string(), z.unknown()).optional(),
+  previewPrompts: z.array(z.string().trim().min(1).max(240)).max(3).optional(),
+}).strict();
+
+function unifiedDeclaredOperations(execution?: ComponentUnifiedExecution): string[] {
+  if (!execution) return [];
+  if (execution.kind === 'wasm-algorithm') return execution.operations.map(item => item.operationId);
+  if (execution.kind === 'browser-runtime') return execution.runtime.operations.map(item => item.operationId);
+  return [execution.session.operation.operationId];
+}
+
+export const componentUnifiedManifestSchema = z.object({
+  formatVersion: z.literal(4),
+  componentId: z.uuid(),
+  version: z.number().int().positive(),
+  hostApiVersion: z.literal(1),
+  preparationProtocolVersion: z.literal(2),
+  title: z.string().min(1).max(100),
+  entry: z.object({ resourceId: z.uuid(), sha256: digest, byteLength: z.number().int().min(1).max(1000000),
+    mediaType: z.literal('text/html') }).strict(),
+  stateVersion: z.number().int().positive(),
+  stateShape: stateShapeSchema,
+  initialState: z.unknown().transform(normalized),
+  requiredCapabilities: z.array(z.enum(componentUnifiedCapabilities)).max(4),
+  learningFieldNotes: learningFieldNotes.optional(),
+  meta: componentUnifiedMetaSchema.optional(),
+  dependencies: z.array(componentDependencySchema).min(1).max(8).optional(),
+  execution: componentUnifiedExecutionSchema.optional(),
+  environment: componentUnifiedEnvironmentSchema.optional(),
+  budget: componentUnifiedBudgetSchema.optional(),
+  selfTest: componentUnifiedSelfTestSchema.optional(),
+  semanticReferences: z.array(componentSemanticReferenceSchema).max(16).optional(),
+  agentInterface: componentAgentInterfaceSchema.optional(),
+}).strict()
+  .refine(value => acceptsState(value.stateShape, value.initialState), 'Initial state does not match its declared structure')
+  .refine(value => new Set(value.requiredCapabilities).size === value.requiredCapabilities.length,
+    'Required capabilities must be unique')
+  .refine(value => value.execution ? value.requiredCapabilities.includes('execution.submit')
+    : !value.requiredCapabilities.includes('execution.submit'),
+  'The execution.submit capability must match the declared execution descriptor')
+  .refine(value => value.execution?.kind !== 'wasm-algorithm'
+    || (new Set(value.execution.operations.map(item => item.operationId)).size === value.execution.operations.length
+      && value.execution.algorithm.resource.mediaType === value.execution.algorithm.mediaType
+      && value.execution.algorithm.resource.resourceId !== value.entry.resourceId),
+  'Invalid wasm-algorithm declaration or resource reuse')
+  .refine(value => value.execution?.kind !== 'native-session'
+    || ((!value.execution.session.controls || new Set(value.execution.session.controls).size === value.execution.session.controls.length)
+      && !!value.execution.session.checkpointVersion === !!value.execution.session.controls?.includes('checkpoint')),
+  'Invalid native-session controls or checkpoint version')
+  .refine(value => value.execution?.kind !== 'browser-runtime'
+    || value.execution.runtime.resources.every(item => item.resourceId !== value.entry.resourceId),
+  'A runtime resource cannot reuse the entry resource')
+  .refine(value => !value.dependencies
+    || (new Set(value.dependencies.map(item => item.dependencyId)).size === value.dependencies.length
+      && new Set(value.dependencies.map(item => item.loadOrder)).size === value.dependencies.length
+      && new Set(value.dependencies.map(item => item.resourceId)).size === value.dependencies.length
+      && value.dependencies.every(item => item.resourceId !== value.entry.resourceId)),
+  'Invalid or duplicate dependency declarations')
+  .refine(value => !value.environment || !value.selfTest || value.environment.selfTestVersion === value.selfTest.selfTestVersion,
+    'Self-test version is declared twice with different values')
+  .refine(value => {
+    if (!value.budget) return true;
+    const extraResources = [
+      ...(value.dependencies ?? []),
+      ...(value.execution?.kind === 'wasm-algorithm' ? [value.execution.algorithm.resource] : []),
+      ...(value.execution?.kind === 'browser-runtime' ? value.execution.runtime.resources : []),
+    ];
+    const count = 1 + extraResources.length;
+    const totalBytes = extraResources.reduce((total, item) => total + item.byteLength, value.entry.byteLength);
+    return count <= value.budget.resourceCount && totalBytes <= value.budget.totalResourceBytes;
+  }, 'Declared resources exceed the component budget')
+  .refine(value => !value.environment?.capabilityDependencies || value.environment.capabilityDependencies.every(item =>
+    item.dependencyIds.every(id => (value.dependencies ?? []).some(entry => entry.dependencyId === id))),
+  'A capability depends on an undeclared dependency')
+  .refine(value => !value.selfTest || !('fixture' in value.selfTest)
+    || (value.execution?.kind === 'browser-runtime'
+      && value.execution.runtime.resources.some(item => item.resourceId === (value.selfTest as z.infer<typeof componentRuntimeSelfTestSchema>).fixture.resourceId)),
+  'The self-test fixture must be a declared runtime resource')
+  .refine(value => {
+    const ops = new Set(unifiedDeclaredOperations(value.execution));
+    const iface = value.agentInterface;
+    if (!iface) return true;
+    if (iface.stateViews && new Set(iface.stateViews.map(item => item.viewId)).size !== iface.stateViews.length) return false;
+    if (iface.observationViews && (new Set(iface.observationViews.map(item => item.viewId)).size !== iface.observationViews.length
+      || iface.observationViews.some(item => item.operationIds.some(id => !ops.has(id))))) return false;
+    if (iface.exposedOperations && (new Set(iface.exposedOperations.map(item => item.operationId)).size !== iface.exposedOperations.length
+      || iface.exposedOperations.some(item => !ops.has(item.operationId)))) return false;
+    return true;
+  }, 'Agent interface view identifiers or operation references are invalid');
+export type ComponentUnifiedManifest = z.infer<typeof componentUnifiedManifestSchema>;
+
 /** Format versions stay separate branches: a v1 definition must never gain defaulted v2/v3 fields, which would move its digest. */
-export const componentAnyManifestSchema = z.union([componentManifestSchema, componentPreparedManifestSchema, componentRuntimeManifestSchema]);
+export const componentAnyManifestSchema = z.union([
+  componentManifestSchema,
+  componentPreparedManifestSchema,
+  componentRuntimeManifestSchema,
+  componentUnifiedManifestSchema,
+]);
 export type ComponentAnyManifest = z.infer<typeof componentAnyManifestSchema>;
 export function manifestDependencies(manifest: ComponentAnyManifest): ComponentDependency[] {
-  // A format 3 runtime reads a fixed file set, not the v2 script-dependency list; it is not a dependency in that sense.
-  if (manifest.formatVersion !== 2) return [];
-  return [...manifest.dependencies].sort((a, b) => a.loadOrder - b.loadOrder);
+  if (manifest.formatVersion === 2) return [...manifest.dependencies].sort((a, b) => a.loadOrder - b.loadOrder);
+  if (manifest.formatVersion === 4 && manifest.dependencies) return [...manifest.dependencies].sort((a, b) => a.loadOrder - b.loadOrder);
+  return [];
+}
+export function manifestAlgorithm(manifest: ComponentAnyManifest) {
+  if (manifest.formatVersion === 1) return manifest.algorithm;
+  if (manifest.formatVersion === 4 && manifest.execution?.kind === 'wasm-algorithm') return manifest.execution.algorithm;
+  return undefined;
+}
+export function manifestAlgorithmOperations(manifest: ComponentAnyManifest) {
+  if (manifest.formatVersion === 1) return manifest.operations;
+  if (manifest.formatVersion === 4 && manifest.execution?.kind === 'wasm-algorithm') return manifest.execution.operations;
+  return undefined;
+}
+export function manifestSession(manifest: ComponentAnyManifest) {
+  if (manifest.formatVersion === 1) return manifest.session;
+  if (manifest.formatVersion === 4 && manifest.execution?.kind === 'native-session') return manifest.execution.session;
+  return undefined;
+}
+export function manifestOperations(manifest: ComponentAnyManifest): string[] {
+  if (manifest.formatVersion === 3) return manifest.runtime.operations.map(item => item.operationId);
+  if (manifest.formatVersion === 1) return manifest.operations?.map(item => item.operationId)
+    ?? (manifest.session ? [manifest.session.operation.operationId] : []);
+  if (manifest.formatVersion === 4) return unifiedDeclaredOperations(manifest.execution);
+  return [];
+}
+export function manifestCapabilityLevel(manifest: ComponentAnyManifest): 'C1' | 'C2' | 'C3' | 'C4' {
+  if (manifestSession(manifest)) return 'C4';
+  if (manifestAlgorithm(manifest) || runtimeAdapter(manifest)) return 'C3';
+  if (manifestDependencies(manifest).length > 0) return 'C2';
+  return 'C1';
 }
 /** Every resource a definition pins besides its entry, in a form the preparation/retention owners can iterate. */
 export type ComponentManifestResource = { kind: 'algorithm'; resourceId: string; sha256: string; byteLength: number
@@ -323,8 +624,16 @@ export function manifestResources(manifest: ComponentAnyManifest): ComponentMani
   if (manifest.formatVersion === 1) return manifest.algorithm ? [{ kind: 'algorithm' as const, ...manifest.algorithm.resource }] : [];
   if (manifest.formatVersion === 2) return manifest.dependencies.map(item => ({ kind: 'dependency' as const, resourceId: item.resourceId,
     sha256: item.sha256, byteLength: item.byteLength, mediaType: item.mediaType }));
-  return manifest.runtime.resources.map(item => ({ kind: 'runtime' as const, resourceId: item.resourceId, path: item.path,
+  if (manifest.formatVersion === 3) return manifest.runtime.resources.map(item => ({ kind: 'runtime' as const, resourceId: item.resourceId, path: item.path,
     role: item.role, sha256: item.sha256, byteLength: item.byteLength, mediaType: item.mediaType }));
+  const deps = (manifest.dependencies ?? []).map(item => ({ kind: 'dependency' as const, resourceId: item.resourceId,
+    sha256: item.sha256, byteLength: item.byteLength, mediaType: item.mediaType }));
+  const algo = manifest.execution?.kind === 'wasm-algorithm'
+    ? [{ kind: 'algorithm' as const, ...manifest.execution.algorithm.resource }] : [];
+  const runtime = manifest.execution?.kind === 'browser-runtime'
+    ? manifest.execution.runtime.resources.map(item => ({ kind: 'runtime' as const, resourceId: item.resourceId, path: item.path,
+      role: item.role, sha256: item.sha256, byteLength: item.byteLength, mediaType: item.mediaType })) : [];
+  return [...deps, ...algo, ...runtime];
 }
 /** The retained reference one non-entry resource is pinned under; the owner reads it by its own identity. */
 export function componentResourceReference(manifest: ComponentAnyManifest,
@@ -332,16 +641,17 @@ export function componentResourceReference(manifest: ComponentAnyManifest,
   const scope = `component/${manifest.componentId}/${manifest.version}`;
   if (item.kind === 'algorithm') return `${scope}/algorithm`;
   if (item.kind === 'dependency') {
-    const dependency = manifest.formatVersion === 2
-      ? manifest.dependencies.find(entry => entry.resourceId === item.resourceId) : undefined;
+    const dependency = manifestDependencies(manifest).find(entry => entry.resourceId === item.resourceId);
     return componentDependencyReference(manifest.componentId, manifest.version, dependency?.dependencyId ?? item.resourceId);
   }
   // Runtime resources are addressed by their declared relative path, so a reader never guesses order.
   return `${scope}/runtime/${item.path}`;
 }
-/** The runtime an entry-level host must already ship before a format 3 definition may be mounted. */
+/** The runtime an entry-level host must already ship before a format 3 (or v4 browser-runtime) definition may be mounted. */
 export function runtimeAdapter(manifest: ComponentAnyManifest) {
-  return manifest.formatVersion === 3 ? manifest.runtime : undefined;
+  if (manifest.formatVersion === 3) return manifest.runtime;
+  if (manifest.formatVersion === 4 && manifest.execution?.kind === 'browser-runtime') return manifest.execution.runtime;
+  return undefined;
 }
 
 
@@ -357,29 +667,33 @@ export const componentRuntimeUploadSchema = z.object({ resourceId: z.uuid(), con
 export const componentImportSchema = z.object({ requestId: z.uuid(), manifest: componentAnyManifestSchema,
   contentBase64: z.string().max(1400000), algorithmBase64: z.string().max(1400000).optional(),
   dependencies: z.array(componentResourceContentSchema).max(8).optional(),
-  /** Format 3 pins every runtime file; the upload must match it one-for-one. */
+  /** Format 3/4 browser-runtime pins every runtime file; the upload must match it one-for-one. */
   runtimeResources: z.array(componentRuntimeUploadSchema).max(32).optional() }).strict()
-  .refine(value => value.manifest.formatVersion !== 1 || !value.manifest.algorithm || value.algorithmBase64 !== undefined,
+  .refine(value => !manifestAlgorithm(value.manifest) || value.algorithmBase64 !== undefined,
     'A declared algorithm must be uploaded with the manifest that pins it')
-  .refine(value => value.manifest.formatVersion !== 2 || value.dependencies !== undefined, 'A prepared component must submit its dependency resources')
-  .refine(value => value.manifest.formatVersion !== 1 || !value.dependencies, 'A format 1 component carries no dependency resources')
-  .refine(value => value.manifest.formatVersion === 3 || !value.runtimeResources, 'Only a format 3 component carries runtime resources')
+  .refine(value => manifestAlgorithm(value.manifest) !== undefined || !value.algorithmBase64,
+    'An algorithm payload cannot be uploaded unless the manifest declares one')
+  .refine(value => manifestDependencies(value.manifest).length === 0 || value.dependencies !== undefined,
+    'A prepared component must submit its dependency resources')
+  .refine(value => manifestDependencies(value.manifest).length > 0 || !value.dependencies,
+    'A component without declared dependencies carries no dependency resources')
+  .refine(value => runtimeAdapter(value.manifest) !== undefined || !value.runtimeResources,
+    'Only a runtime component carries runtime resources')
   .refine(value => {
-    // Total on every branch: a missing list is reported above, never thrown from here as a non-validation error.
-    if (value.manifest.formatVersion !== 2 || !value.dependencies) return true
-    const submitted = value.dependencies
+    const deps = manifestDependencies(value.manifest);
+    if (!deps.length || !value.dependencies) return true;
+    const submitted = value.dependencies;
     return new Set(submitted.map(item => item.resourceId)).size === submitted.length
-      && submitted.length === value.manifest.dependencies.length
-      && manifestDependencies(value.manifest).every(item => submitted.some(content => content.resourceId === item.resourceId))
+      && submitted.length === deps.length
+      && deps.every(item => submitted.some(content => content.resourceId === item.resourceId));
   }, 'Dependency resources must match the manifest exactly')
   .refine(value => {
-    if (value.manifest.formatVersion !== 3) return true
-    // Every pinned runtime file is uploaded, and the product-shipped Adapter is deliberately not among
-    // them: it is not a runtime resource, so no course can hand the host its own executor.
-    const submitted = value.runtimeResources ?? []
+    const runtime = runtimeAdapter(value.manifest);
+    if (!runtime) return true;
+    const submitted = value.runtimeResources ?? [];
     return new Set(submitted.map(item => item.resourceId)).size === submitted.length
-      && submitted.length === value.manifest.runtime.resources.length
-      && value.manifest.runtime.resources.every(item => submitted.some(content => content.resourceId === item.resourceId))
+      && submitted.length === runtime.resources.length
+      && runtime.resources.every(item => submitted.some(content => content.resourceId === item.resourceId));
   }, 'Runtime resources must match the manifest exactly')
   .refine(value => value.manifest.componentId === value.manifest.componentId.toLowerCase(),
     'New component registrations require canonical lowercase UUIDs');
@@ -410,9 +724,12 @@ export type ComponentAlgorithmBundle = z.infer<typeof componentAlgorithmBundleSc
 /** Fixed declarative instrument wiring. Signal names/widths are validated by the course adapter. */
 const boardPinsSchema = z.record(z.string().min(1).max(32), z.array(z.number().int().min(0).max(255)).min(1).max(32))
   .refine(value => Object.keys(value).length <= 32);
+export const lessonPlacementSchema = z.enum(['step', 'companion']);
 export const componentBindingSchema = z.object({ key: identifier, definition: componentDefinitionSchema,
-  configuration: z.object({ title: z.string().min(1).max(200), boardMapping: z.object({ version: z.literal(1),
-    inputs: boardPinsSchema, outputs: boardPinsSchema }).strict().optional() }).strict(), materialIds: z.array(z.uuid()).max(20) }).strict();
+  configuration: z.object({ title: z.string().min(1).max(200), placement: lessonPlacementSchema.optional(),
+    parameters: z.record(z.string(), z.unknown()).optional(),
+    boardMapping: z.object({ version: z.literal(1),
+      inputs: boardPinsSchema, outputs: boardPinsSchema }).strict().optional() }).strict(), materialIds: z.array(z.uuid()).max(20) }).strict();
 export type ComponentBinding = z.infer<typeof componentBindingSchema>;
 export const componentBindingsSchema = z.array(componentBindingSchema).max(8)
   .refine(items => new Set(items.map(item => item.key)).size === items.length);
@@ -442,8 +759,12 @@ export const componentInitializeSchema = z.object({
     preparation: z.object({ preparationProtocolVersion: z.literal(1), mode: z.enum(['production', 'preparation']) }).strict().optional(),
   }).strict(),
 }).strict()
-  .refine(value => value.payload.binding.definition.manifest.formatVersion === 1 || value.payload.preparation !== undefined,
-    'A prepared component must be initialized with an explicit preparation mode');
+  .refine(value => {
+    const manifest = value.payload.binding.definition.manifest;
+    return manifest.formatVersion === 1
+      || (manifest.formatVersion === 4 && manifestDependencies(manifest).length === 0 && !runtimeAdapter(manifest))
+      || value.payload.preparation !== undefined;
+  }, 'A prepared component must be initialized with an explicit preparation mode');
 export type ComponentInitialize = z.infer<typeof componentInitializeSchema>;
 /** Preparation is its own protocol version, so a v1 host refuses these messages instead of ignoring them and writing on. */
 export const componentPreparationRequestSchema = z.discriminatedUnion('method', [

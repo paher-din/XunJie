@@ -1,3 +1,4 @@
+import { traced, type TraceSpan } from './tracing.js';
 import { StorageError } from '@xunjie/storage';
 import { ZodError } from 'zod';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -24,7 +25,7 @@ export function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<
   void promise.catch(() => {});
   return Promise.race([promise, aborted]).finally(() => signal.removeEventListener('abort', onAbort));
 }
-export interface ModelAdapterOptions { maxAttempts?: number | undefined; retryBackoffMs?: readonly number[] | undefined; pollMs?: number | undefined; }
+export interface ModelAdapterOptions { traceSpan?: TraceSpan | undefined; maxAttempts?: number | undefined; retryBackoffMs?: readonly number[] | undefined; pollMs?: number | undefined; }
 const capacityWaits = new Set(['learning-session-concurrency', 'learning-principal-concurrency', 'learning-fee-source-concurrency',
   'learning-physical-capacity', 'learning-fair-queue']);
 
@@ -105,11 +106,13 @@ export function createModelAdapter(source: ModelGatewaySource, store: AgentStore
         || state.segmentToolsDigest !== canonicalDigest(input.tools)
         || state.segmentConnectionId !== runtime?.model.connection.connectionId
         || state.segmentConnectionVersion !== runtime?.model.connection.version
+        || (state.segmentHistoryScope ?? null) !== (input.historyScope ?? null)
         || state.segmentEpoch !== input.segmentEpoch) {
         await store.setSessionState(input.sessionId, { ...state,
           segmentSystemDigest: canonicalDigest(input.system), segmentToolsDigest: canonicalDigest(input.tools),
           segmentConnectionId: runtime.model.connection.connectionId,
-          segmentConnectionVersion: runtime.model.connection.version, segmentEpoch: input.segmentEpoch }, input.turnId);
+          segmentConnectionVersion: runtime.model.connection.version, segmentHistoryScope: input.historyScope ?? null,
+          segmentEpoch: input.segmentEpoch }, input.turnId);
       }
       return { segment: actual, fresh: false };
     }
@@ -131,7 +134,7 @@ export function createModelAdapter(source: ModelGatewaySource, store: AgentStore
       segment: { segmentId: segment.segmentId, sequence: segment.sequence, closed: false },
       nativeHistorySources: [],
       prefixDigest, segmentSystemDigest: canonicalDigest(input.system), segmentToolsDigest: canonicalDigest(input.tools),
-      segmentConnectionId: runtime.model.connection.connectionId,
+      segmentConnectionId: runtime.model.connection.connectionId, segmentHistoryScope: input.historyScope ?? null,
       segmentConnectionVersion: runtime.model.connection.version, segmentEpoch: input.segmentEpoch }, input.turnId);
     return { segment, fresh: true };
   }
@@ -152,7 +155,8 @@ export function createModelAdapter(source: ModelGatewaySource, store: AgentStore
       throw new AgentError('model-unavailable');
     if (!connection.maxOutputTokens) throw new AgentError('max-output-missing');
     const prefixDigest = canonicalDigest({ system: input.system, tools: input.tools,
-      route: connection.routeId, version: connection.version, segmentEpoch: input.segmentEpoch });
+      route: connection.routeId, version: connection.version, segmentEpoch: input.segmentEpoch,
+      ...(input.historyScope ? { historyScope: input.historyScope } : {}) });
     const prepareSegment = (round: number) => ensureSegment(input, prefixDigest, gateway, round).catch((error: unknown) => {
       if (error instanceof AgentError) throw error;
       console.warn(JSON.stringify({ kind: 'agent-model-segment-prepare-failed',
@@ -171,12 +175,15 @@ export function createModelAdapter(source: ModelGatewaySource, store: AgentStore
       if (input.signal.aborted) throw new AgentError('cancelled');
       // Re-read the live ledger before every real dispatch; earlier Attempts may already have consumed it.
       const live = await store.budgetOf(input.turnId);
-      const remainingInput = live.budget.maxInputTokens - live.usage.inputTokens;
+      const remainingInput = live.budget.maxInputTokens === undefined
+        ? Number.MAX_SAFE_INTEGER : live.budget.maxInputTokens - live.usage.inputTokens;
       if (remainingInput < 1) throw new AgentError('input-budget-exhausted');
       const estimate = Math.ceil(Buffer.byteLength(JSON.stringify({ system: input.system, tools: input.tools,
         history: input.history, text: input.text, images: input.images }), 'utf8') / 3) + 4096;
       const attemptInputReserve = Math.max(1, Math.min(estimate, remainingInput));
-      const attemptMaxOutput = Math.min(connection.maxOutputTokens, live.budget.maxOutputTokens - live.usage.outputTokens);
+      const remainingOutput = live.budget.maxOutputTokens === undefined
+        ? Number.MAX_SAFE_INTEGER : live.budget.maxOutputTokens - live.usage.outputTokens;
+      const attemptMaxOutput = Math.min(connection.maxOutputTokens, remainingOutput);
       if (attemptMaxOutput < 1) throw new AgentError('output-budget-exhausted');
       // A failed publish may close the old segment; every retry starts from a fresh legal boundary.
       // The first attempt already resolved the segment before entering this loop; re-resolving it
@@ -196,75 +203,85 @@ export function createModelAdapter(source: ModelGatewaySource, store: AgentStore
       await store.saveAttempt(input.stepId, { attemptId, attemptNo: attemptNoActual, requestRef: null,
         reserved: { inputTokens: attemptInputReserve, outputTokens: attemptMaxOutput } });
       const permit = { sessionId: input.sessionId, runId: input.turnId, stepId: input.stepId, operationId: attemptId, generation: 1 };
-      const timeoutMs = Math.min(input.budget.maxCallMs, Math.max(250, Date.parse(input.budget.deadline) - Date.now()));
+      const turnDeadline = live.budget.deadline ? Date.parse(live.budget.deadline) : Number.POSITIVE_INFINITY;
+      const timeoutMs = live.budget.maxCallMs ?? (Number.isFinite(turnDeadline) ? Math.max(250, turnDeadline - Date.now()) : undefined);
+      const admissionDeadline = timeoutMs === undefined ? Number.POSITIVE_INFINITY : Date.now() + timeoutMs;
       const text = rebuilt ? input.rebuildText ?? input.text : input.text;
       const historySources = rebuilt ? input.rebuildHistorySources ?? input.historySources : input.historySources;
       let fact: ModelAttempt;
       let measured: Awaited<ReturnType<typeof measureAttemptCapacity>> | undefined;
       try {
-        fact = await raceAbort(gateway.checks.receive(input.identity, modelLearningInputSchema.parse({
-          attemptId, purpose: 'learning', segmentId: segment.segmentId, expectedSequence: segment.sequence,
-          input: { text,
-            images: allImages, toolResults: input.toolResults, observations: [] },
-          limits: { maxOutputTokens: attemptMaxOutput, timeoutMs }, authority: { formatVersion: 1, permit },
-        })), input.signal);
-        if (fact.state === 'accepted') {
-          const capacity = await raceAbort(measureAttemptCapacity(gateway, { ...input, text, images: allImages }, connection, attemptId,
-            attemptMaxOutput, remainingInput), input.signal);
-          measured = capacity;
-          await store.recordRequestCapacity(input.stepId, attemptId, capacity, fact.requestRef, rebuilt);
-          const notSmaller = input.smallerThanBytes !== undefined && capacity.bytes >= input.smallerThanBytes;
-          // Pressure is a planning signal and is handled before hard admission: the budget may
-          // still be physically dispatchable but must first use its bounded compaction retries.
-          if (capacity.pressureState === 'compact' && input.allowPressureCompaction) {
-            await gateway.checks.cancel(input.identity, attemptId);
-            await store.finishAttempt(input.stepId, attemptId, { state: 'failed',
-              usage: { state: 'final', inputTokens: 0, outputTokens: 0 },
-              responseRef: null, error: 'context-pressure' });
-            throw new ContextPressureError(capacity);
-          }
-          if (!capacity.dispatchable || notSmaller || (capacity.pressureState === 'compact' && input.enforcePressure)) {
-            const reason = notSmaller ? 'request-not-smaller' : capacity.pressureState === 'compact' && input.enforcePressure
-              ? 'context-pressure' : capacity.reason;
-            await gateway.checks.cancel(input.identity, attemptId);
-            await store.finishAttempt(input.stepId, attemptId, { state: 'failed',
-              usage: { state: 'final', inputTokens: 0, outputTokens: 0 },
-              responseRef: null, error: reason });
-            throw new ContextCapacityError(capacity.bytes, false, reason, capacity);
-          }
-          await input.verifyContext?.({ rebuilt });
-          await input.adoptContext?.();
-          // Persist the source bindings before dispatch, including requests whose reply is lost.
-          if (historySources?.length || input.factsDigest) {
-            const state = await store.sessionState(input.sessionId);
-            const prior = (state.nativeHistorySources ?? []) as unknown as NonNullable<GenerateInput['historySources']>;
-            const sources = [...new Map([...prior, ...(historySources ?? [])]
-              .map(source => [canonicalDigest(source), source])).values()];
-            await store.setSessionState(input.sessionId, { ...state,
-              nativeHistorySources: JSON.parse(JSON.stringify(sources)),
-              ...(input.factsDigest ? { nativeFactsDigest: input.factsDigest } : {}) }, input.turnId);
-          }
-          // Recheck after the durable source binding and immediately before the
-          // irreversible gateway dispatch. The earlier check covers assembly,
-          // while this check closes the intervening persistence window.
-          fact = await dispatchWhenAvailable(gateway, input.identity, attemptId, { formatVersion: 1, permit }, input.signal,
-            Math.min(Date.parse(input.budget.deadline), Date.now() + timeoutMs), () => input.verifyContext?.({ rebuilt }));
-        }
-        const deadline = Math.min(Date.parse(input.budget.deadline), Date.now() + timeoutMs);
-        let progressRevision = 0;
-        while (!fact.physicalRequestEnded && fact.state !== 'accepted' && fact.state !== 'unknown' && Date.now() < deadline) {
-          // 取消统一由下方 catch 处理，避免轮询起点观察到 abort 后又重复取消上游。
-          if (input.signal.aborted) throw new AgentError('cancelled');
-          if (input.onProgress) {
-            const progress = await raceAbort(gateway.checks.progress(input.identity, attemptId), input.signal);
-            if (progress && progress.revision > progressRevision) {
-              await input.onProgress({ attemptId, text: progress.text, revision: progress.revision, ...(progress.thinking ? { thinking: progress.thinking } : {}), ...(progress.tools ? { tools: progress.tools as unknown as Json[] } : {}) });
-              progressRevision = progress.revision;
+        fact = await traced(options.traceSpan, 'xunjie.attempt', { 'xunjie.attempt.id': attemptId,
+          'xunjie.generation.purpose': 'main', 'xunjie.segment.mode': rebuilt ? 'rebuilt' : 'continued' }, async () => {
+          let fact = await raceAbort(gateway.checks.receive(input.identity, modelLearningInputSchema.parse({
+            attemptId, purpose: 'learning', segmentId: segment.segmentId, expectedSequence: segment.sequence,
+            input: { text,
+              images: allImages, toolResults: input.toolResults, observations: [] },
+            limits: { maxOutputTokens: attemptMaxOutput, ...(timeoutMs === undefined ? {} : { timeoutMs }) }, authority: { formatVersion: 1, permit },
+          })), input.signal);
+          if (fact.state === 'accepted') {
+            const capacity = await raceAbort(measureAttemptCapacity(gateway, { ...input, text, images: allImages }, connection, attemptId,
+              attemptMaxOutput, remainingInput), input.signal);
+            measured = capacity;
+            const notSmaller = input.smallerThanBytes !== undefined && capacity.bytes >= input.smallerThanBytes;
+            const pressureRejection = capacity.pressureState === 'compact' && (input.allowPressureCompaction || input.enforcePressure);
+            await traced(options.traceSpan, 'xunjie.capacity', { 'xunjie.attempt.id': attemptId, 'xunjie.generation.purpose': 'main',
+              'xunjie.segment.mode': rebuilt ? 'rebuilt' : 'continued', 'xunjie.capacity.bytes': capacity.bytes,
+              'xunjie.capacity.decision': pressureRejection ? 'context-pressure' : notSmaller ? 'request-not-smaller' : capacity.reason },
+              () => store.recordRequestCapacity(input.stepId, attemptId, capacity, fact.requestRef, rebuilt));
+            // Pressure is a planning signal and is handled before hard admission: the budget may
+            // still be physically dispatchable but must first use its bounded compaction retries.
+            if (capacity.pressureState === 'compact' && input.allowPressureCompaction) {
+              await gateway.checks.cancel(input.identity, attemptId);
+              await store.finishAttempt(input.stepId, attemptId, { state: 'failed',
+                usage: { state: 'final', inputTokens: 0, outputTokens: 0 },
+                responseRef: null, error: 'context-pressure' });
+              throw new ContextPressureError(capacity);
             }
+            if (!capacity.dispatchable || notSmaller || (capacity.pressureState === 'compact' && input.enforcePressure)) {
+              const reason = notSmaller ? 'request-not-smaller' : capacity.pressureState === 'compact' && input.enforcePressure
+                ? 'context-pressure' : capacity.reason;
+              await gateway.checks.cancel(input.identity, attemptId);
+              await store.finishAttempt(input.stepId, attemptId, { state: 'failed',
+                usage: { state: 'final', inputTokens: 0, outputTokens: 0 },
+                responseRef: null, error: reason });
+              throw new ContextCapacityError(capacity.bytes, false, reason, capacity);
+            }
+            await input.verifyContext?.({ rebuilt });
+            await input.adoptContext?.();
+            // Persist the source bindings before dispatch, including requests whose reply is lost.
+            if (historySources?.length || input.factsDigest) {
+              const state = await store.sessionState(input.sessionId);
+              const prior = (state.nativeHistorySources ?? []) as unknown as NonNullable<GenerateInput['historySources']>;
+              const sources = [...new Map([...prior, ...(historySources ?? [])]
+                .map(source => [canonicalDigest(source), source])).values()];
+              await store.setSessionState(input.sessionId, { ...state,
+                nativeHistorySources: JSON.parse(JSON.stringify(sources)),
+                ...(input.factsDigest ? { nativeFactsDigest: input.factsDigest } : {}) }, input.turnId);
+            }
+            // Recheck after the durable source binding and immediately before the
+            // irreversible gateway dispatch. The earlier check covers assembly,
+            // while this check closes the intervening persistence window.
+            fact = await dispatchWhenAvailable(gateway, input.identity, attemptId, { formatVersion: 1, permit }, input.signal,
+              admissionDeadline, () => input.verifyContext?.({ rebuilt }));
           }
-          await delay(pollMs, input.signal);
-          fact = await raceAbort(gateway.checks.read(input.identity, attemptId), input.signal);
-        }
+          const deadline = admissionDeadline;
+          let progressRevision = 0;
+          while (!fact.physicalRequestEnded && fact.state !== 'accepted' && fact.state !== 'unknown' && Date.now() < deadline) {
+            // 取消统一由下方 catch 处理，避免轮询起点观察到 abort 后又重复取消上游。
+            if (input.signal.aborted) throw new AgentError('cancelled');
+            if (input.onProgress) {
+              const progress = await raceAbort(gateway.checks.progress(input.identity, attemptId), input.signal);
+              if (progress && progress.revision > progressRevision) {
+                await input.onProgress({ attemptId, text: progress.text, revision: progress.revision, ...(progress.thinking ? { thinking: progress.thinking } : {}), ...(progress.tools ? { tools: progress.tools as unknown as Json[] } : {}) });
+                progressRevision = progress.revision;
+              }
+            }
+            await delay(pollMs, input.signal);
+            fact = await raceAbort(gateway.checks.read(input.identity, attemptId), input.signal);
+          }
+          return fact;
+        });
       } catch (error) {
         if (error instanceof AgentError && (error.code === 'context-capacity-preflight' || error.code === 'context-pressure')) throw error;
         if (error instanceof ModelAdmissionError) {

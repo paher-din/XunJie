@@ -81,11 +81,11 @@ export function workspaceConversation(conversation: Pick<AgentConversation, 'ses
   }
   const records = new Map<string, TeachingToolRecordView>()
   for (const tool of conversation?.tools ?? []) {
-    const result = toolResultData(tool), fixedWork = workIdentity.safeParse(result?.file)
+    const result = toolResultData(tool)
     records.set(tool.toolCallId, { commandId: tool.toolCallId, runId: tool.turnId, name: tool.name,
       state: tool.state === 'closed' ? 'settled' : tool.state === 'started' ? 'dispatching' : 'prepared',
       outcome: toolOutcome(tool), feedback: toolDetail(tool), result,
-      arguments: fixedWork.success ? fixedWork.data : {}, basis: {}, source: toolSource(result) })
+      arguments: record(tool.arguments), basis: {}, source: toolSource(result) })
   }
   const previews = [...progress.values()].filter(item => {
     const turn = turns.get(item.turnId)

@@ -1,9 +1,10 @@
-import { lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import type { AgentConversation } from '@xunjie/contracts/agent-service'
 import { parseCitationText } from '@xunjie/contracts/agent-citations'
-import { AgentMessage, UserMessage, MessageRailHistoryContext, MessageTaskCard, WaitTail } from '@xunjie/ui/chat'
+import { AgentMessage, UserMessage, MessageRailHistoryContext, MessageTaskCard, StopLine, WaitTail } from '@xunjie/ui/chat'
 import { Button } from '@xunjie/ui/foundation'
+import { Icon } from '@xunjie/ui/icons'
 import { workspaceCard } from './agent-sessions'
 import type { AgentSessionController } from './useAgentSession'
 import type { SessionProjection } from './personal-history'
@@ -11,15 +12,22 @@ import { toolResultData } from './workspace-conversation'
 import { useSessionDraft } from './session-drafts'
 import { ConversationUserMessage } from './ConversationUserMessage'
 export { ConversationUserMessage } from './ConversationUserMessage'
+import { loadAgentImagePreview } from '../reliable-workspace/agent-images'
 import { MessageCitations, type CitationRecord } from '@xunjie/ui/chat'
 
 const SessionTraceDetails = lazy(() => import('./SessionTraceDetails'))
+/**
+ * 轨迹明细是每个会话第一轮就会用到的东西：等用户看到第一条工具行再按需加载，
+ * 那一拍会先闪一句「正在读取执行记录…」占在思考行的位置上。挂载即预热，首帧就不必等。
+ */
+export function preloadSessionTrace() { void import('./SessionTraceDetails') }
 
 type SessionProps = {
   renderTool?: (tool: AgentConversation['tools'][number]) => ReactNode
   renderReplyTools?: (tools: AgentConversation['tools']) => ReactNode
   controller: AgentSessionController; readOnly?: boolean; onOpenWorkspace?: (activityId: string) => void; onWorkspaceCreated?: () => void
   onOpenCitation?: (citation: CitationRecord) => void | Promise<void>
+  onOpenScheduledTask?: (taskId: string) => void
   onHistoryReady?: (sessionId: string) => void
   progressiveHistory?: boolean
   revealMessageId?: string
@@ -30,13 +38,14 @@ type SessionProps = {
   sendFlightInputId?: string
 }
 
-export function SessionConversation({ controller, readOnly = false, onOpenWorkspace, onWorkspaceCreated, renderTool, renderReplyTools, onOpenCitation, onHistoryReady, pendingMessages, sendFlightInputId, progressiveHistory = true, revealMessageId, showError = true }: SessionProps) {
+export function SessionConversation({ controller, readOnly = false, onOpenWorkspace, onWorkspaceCreated, renderTool, renderReplyTools, onOpenCitation, onOpenScheduledTask, onHistoryReady, pendingMessages, sendFlightInputId, progressiveHistory = true, revealMessageId, showError = true }: SessionProps) {
   const { conversation, busy, error } = controller
   const visibleError = showError ? error : ''
   const cardsSeen = useRef(new Set<string>())
   const actions = useRef({ controller, onOpenCitation, onOpenWorkspace })
   useLayoutEffect(() => { actions.current = { controller, onOpenCitation, onOpenWorkspace } })
   const currentController = useCallback(() => actions.current.controller, [])
+  useEffect(preloadSessionTrace, [])
   useLayoutEffect(() => {
     if (conversation) onHistoryReady?.(conversation.sessionId)
   }, [conversation?.sessionId, onHistoryReady])
@@ -53,7 +62,8 @@ export function SessionConversation({ controller, readOnly = false, onOpenWorksp
     <SessionMessages key={conversation.sessionId} conversation={conversation} client={controller.client} sessionId={controller.sessionId}
       currentController={currentController} busy={busy} readOnly={readOnly} onOpenWorkspace={openWorkspace} progressiveHistory={progressiveHistory}
       sendFlightInputId={sendFlightInputId}
-      renderTool={renderTool} renderReplyTools={renderReplyTools} onOpenCitation={onOpenCitation ? openCitation : undefined} revealMessageId={revealMessageId} />
+      renderTool={renderTool} renderReplyTools={renderReplyTools} onOpenCitation={onOpenCitation ? openCitation : undefined}
+      onOpenScheduledTask={onOpenScheduledTask} revealMessageId={revealMessageId} />
     {pendingMessages}
     {visibleError && <p role="alert" className="learning-error">{visibleError} <button type="button" onClick={() => void (readOnly ? controller.refresh() : controller.replay())}>{readOnly ? '重新读取' : '核对并重试'}</button></p>}
   </section>
@@ -225,8 +235,8 @@ function ProgressiveHistory({ messages, initial, render, earlierRoles = '', curr
 
 type MessageActions = Pick<AgentSessionController, 'client' | 'sessionId' | 'busy'> & { currentController(): AgentSessionController }
 const SessionMessages = memo(function SessionMessages({ conversation, client, sessionId, currentController, busy, readOnly, onOpenWorkspace,
-  onOpenCitation, renderTool, renderReplyTools, progressiveHistory, revealMessageId, sendFlightInputId }: MessageActions &
-    Pick<SessionProps, 'renderTool' | 'renderReplyTools' | 'onOpenCitation' | 'progressiveHistory' | 'revealMessageId' | 'sendFlightInputId'> & {
+  onOpenCitation, onOpenScheduledTask, renderTool, renderReplyTools, progressiveHistory, revealMessageId, sendFlightInputId }: MessageActions &
+    Pick<SessionProps, 'renderTool' | 'renderReplyTools' | 'onOpenCitation' | 'onOpenScheduledTask' | 'progressiveHistory' | 'revealMessageId' | 'sendFlightInputId'> & {
     conversation: SessionProjection; readOnly: boolean; onOpenWorkspace(id: string): void
   }) {
   const index = useMemo(() => indexConversation(conversation, sendFlightInputId), [conversation, sendFlightInputId])
@@ -240,8 +250,14 @@ const SessionMessages = memo(function SessionMessages({ conversation, client, se
     for (const tool of conversation.tools) {
       const replies = (index.assistants.get(tool.turnId) ?? []).filter(message =>
         !tool.inputId || !message.inputId || tool.inputId === message.inputId)
-      const match = replies.filter(message => message.stepId === tool.stepId).at(-1) ??
+      let match = replies.filter(message => message.stepId === tool.stepId).at(-1) ??
         (tool.createdAt ? replies.find(message => tool.createdAt && message.createdAt >= tool.createdAt) : replies.at(-1))
+      // A tool can save a design before the run exhausts its budget. Preserve
+      // access to that record even if no subsequent assistant message was written.
+      if (!match && index.turns.get(tool.turnId)?.state === 'failed') {
+        match = index.messages.filter(message => message.turnId === tool.turnId && message.role === 'user'
+          && (!tool.inputId || message.inputId === tool.inputId)).at(-1)
+      }
       if (match) {
         const tools = replyTools.get(match.messageId) ?? []
         tools.push(tool)
@@ -273,14 +289,21 @@ const SessionMessages = memo(function SessionMessages({ conversation, client, se
       const input = message.inputId ? index.inputs.get(message.inputId) : undefined
       const lastAssistant = index.lastAssistants.get(message.turnId) === message.messageId
       const messageCitations = citationsFor(message)
+      // 失败说明跟在这一轮最后一屏内容后面：先让读者看到 Agent 已经写出了什么，再说它停在哪。
+      const failure = failureCopyOf(index.turns.get(message.turnId))
+      const noAssistantYet = !(index.assistants.get(message.turnId)?.length)
       return <div key={message.messageId} className={initial.has(message.messageId) ? 'message-history' : undefined} data-message-id={message.messageId} data-turn-id={message.turnId} data-state={message.state}>
         {message.role === 'user' ? <>
           {input ? <SessionUserMessage input={input} at={message.editedAt ?? message.createdAt} currentController={currentController}
               client={client} sessionId={sessionId} busy={busy} editable={!readOnly && (input.canEdit ?? input === index.lastInput)}
-              sendFlight={sendFlightInputId === input.inputId} />
+              onOpenScheduledTask={onOpenScheduledTask} sendFlight={sendFlightInputId === input.inputId} />
             : <UserMessage text={message.text} at={message.editedAt ?? message.createdAt} busy={busy || readOnly} />}
           {(!input || index.latestInputs.get(message.turnId) === input.inputId || !index.latestInputs.has(message.turnId))
             && <SessionTrace index={index} runId={message.turnId} inputId={input?.inputId} renderTool={renderTool} />}
+          {failure && noAssistantYet && <SessionFailure failure={failure} />}
+          {/* 一个字都没出就被叫停：这一轮没有助手消息可挂停止行，补一条同样的收尾，否则只剩半截轨迹。 */}
+          {noAssistantYet && index.turns.get(message.turnId)?.state === 'stopped' && <StopLine empty />}
+          {replyTools.has(message.messageId) && renderReplyTools?.(replyTools.get(message.messageId)!)}
         </> : <>
           {!index.userTurns.has(message.turnId) && index.firstAssistants.get(message.turnId) === message.messageId
             && <SessionTrace index={index} runId={message.turnId} renderTool={renderTool} />}
@@ -288,11 +311,12 @@ const SessionMessages = memo(function SessionMessages({ conversation, client, se
             inlineCitations={messageCitations.flatMap(item => item.citation.source.kind === 'workspace-message'
               && typeof item.citation.range?.answerOffset === 'number' && onOpenCitation ? [{
                 offset: item.citation.range.answerOffset, text: item.citation.claim, label: item.citation.label, open: () => void onOpenCitation(item),
-              }] : [])} markdownVariant="astryx" showStopActions={false}>
+              }] : [])} markdownVariant="astryx">
             {lastAssistant ? cards(message.turnId) : null}
             {renderReplyTools?.(replyTools.get(message.messageId) ?? [])}
             {messageCitations.length ? <MessageCitations citations={messageCitations} onOpen={onOpenCitation} /> : null}
           </AgentMessage>
+          {failure && lastAssistant && <SessionFailure failure={failure} />}
         </>}
       </div>
   }
@@ -301,18 +325,28 @@ const SessionMessages = memo(function SessionMessages({ conversation, client, se
       ? <ProgressiveHistory messages={index.messages} initial={initial} render={renderMessage} earlierRoles={conversation.earlierRoles} currentController={currentController} revealMessageId={revealMessageId} />
       : index.messages.map(renderMessage)}
     {conversation.turns.filter(run => run.turnId !== index.flightTurnId && !index.userTurns.has(run.turnId) && !index.firstAssistants.has(run.turnId))
-      .map(run => <SessionTrace key={run.turnId} index={index} runId={run.turnId} renderTool={renderTool} />)}
+      .map(run => {
+        const failed = failureCopyOf(run)
+        return <Fragment key={run.turnId}>
+          <SessionTrace index={index} runId={run.turnId} renderTool={renderTool} />
+          {failed && <SessionFailure failure={failed} />}
+          {!failed && run.state === 'stopped' && <StopLine empty />}
+        </Fragment>
+      })}
     {[...index.workspaces.keys()].filter(turnId => !index.lastAssistants.has(turnId)).map(turnId => <div key={turnId}>{cards(turnId)}</div>)}
   </>
 })
 function DraftProtectionFeedback({ error, retry }: { error: string; retry: () => Promise<void> }) {
   return error ? <p role="alert" className="learning-error">{error} <button type="button" onClick={() => void retry().catch(() => {})}>重试保留输入</button></p> : null
 }
-const SessionUserMessage = memo(function SessionUserMessage({ input, at, client, sessionId, currentController, busy, editable, sendFlight }:
-  MessageActions & { input: AgentConversation['inputs'][number]; at: string; editable: boolean; sendFlight: boolean }) {
+const SessionUserMessage = memo(function SessionUserMessage({ input, at, client, sessionId, currentController, busy, editable, sendFlight, onOpenScheduledTask }:
+  MessageActions & { input: AgentConversation['inputs'][number]; at: string; editable: boolean; sendFlight: boolean
+    onOpenScheduledTask?: (taskId: string) => void }) {
   const draft = useSessionDraft(client.scope, sessionId, 'input:' + input.inputId,
     { text: input.text, editing: false, expectedVersion: input.version })
   const [stopping, setStopping] = useState(false), [error, setError] = useState('')
+  const imageLoader = useCallback((image: Parameters<typeof loadAgentImagePreview>[3]) => sessionId
+    ? loadAgentImagePreview(client.scope, client.subject, sessionId, image) : Promise.resolve(''), [client, sessionId])
   const stopForEdit = async () => {
     const controller = currentController()
     const activeRuns = controller.conversation?.turns.filter(run => run.state === 'active') ?? []
@@ -329,10 +363,15 @@ const SessionUserMessage = memo(function SessionUserMessage({ input, at, client,
     } catch (cause) { setError(cause instanceof Error ? cause.message : '停止尚未确认。'); throw cause }
     finally { setStopping(false) }
   }
-  return <><ConversationUserMessage scope={client.scope} text={input.text} at={at}
+  return <>{input.source && <div className="conversation-task-source">
+    <button type="button" onClick={() => onOpenScheduledTask?.(input.source!.taskId)}
+      aria-label={`打开定时任务：${input.source.name}`}>
+      <Icon name="clock-circle" size={12} /><span>定时任务</span>
+      <strong>{input.source.name}</strong><Icon name="arrow-right" size={12} /></button>
+  </div>}<ConversationUserMessage scope={client.scope} text={input.text} at={at}
     sendId={input.inputId} sendFlight={sendFlight}
     sendState={input.state === 'pending' ? 'sending' : undefined}
-    imageReferences={input.images} attachmentNames={input.attachmentNames} pluginRefs={input.pluginRefs}
+    imageReferences={input.images} imageLoader={imageLoader} attachmentNames={input.attachmentNames} pluginRefs={input.pluginRefs}
     teacherReferenceLabels={input.teacherReferenceLabels} teacherMessageFields={input.teacherMessageFields} teacherReviewFeedback={input.teacherReviewFeedback} busy={busy || stopping || !draft.ready}
     editDraft={draft.value} onRequestEdit={stopForEdit} onEditDraftChange={value => {
       void draft.change({ ...value, expectedVersion: value.editing && !draft.value.editing ? input.version : draft.value.expectedVersion }).catch(() => {})
@@ -359,22 +398,79 @@ function SessionTrace({ index, runId, inputId, renderTool }: Pick<SessionProps, 
   const waitingForReply = active && !thinking.length && !tools.length
     && !index.pendingQuestionTurns.has(runId)
     && !assistants.some(message => !inputId || !message.inputId || message.inputId === inputId)
-  const failure = run?.state === 'failed' ? run.reason === 'teacher-model-unavailable'
-    ? '当前教师模型不可用，请切换或重新配置模型。原问题仍保留。'
-    : run.reason === 'model-unavailable' ? '所选模型当前不可用。请在设置中确认连接已启用且凭据有效，或切换模型后重试。'
-    : ['budget_exhausted', 'budget-exhausted', 'input-budget-exhausted', 'output-budget-exhausted'].includes(run.reason)
-    ? '本次回答已达到预算上限，原问题和内容已保留。'
-    : ['context-capacity-exceeded', 'context-capacity-preflight'].includes(run.reason)
-      ? '当前模型容纳不了这次回答所需的上下文。可以缩小引用范围，或换用上下文更大的模型。'
-    : run.reason === 'model-segment-prepare-failed'
-      ? '这次未能准备好模型请求。原问题和附件已保留，可以点击继续。'
-      : run.reason === 'image-source-unavailable'
-        ? '本条消息的图片暂时无法读取，请核对附件后再试。'
-        : '这次回答未能完成，原问题和内容已保留，可以稍后继续。' : ''
-  if (waitingForReply) return <div className="turn-status workspace-waiting"><WaitTail /></div>
-  if (!thinking.length && !tools.length) return failure ? <p role="status" className="learning-error">{failure}</p> : null
-  return <><Suspense fallback={<div role="status">正在读取执行记录…</div>}>
+  if (waitingForReply) return <div className="turn-status turn-waiting" role="status">
+    <WaitTail since={run?.createdAt} />
+  </div>
+  if (!thinking.length && !tools.length) return null
+  return <Suspense fallback={<div className="agent-trace" aria-hidden="true" />}>
     <SessionTraceDetails active={active} runId={runId} run={run} inputId={inputId} assistants={assistants}
       thinking={thinking} tools={tools} questionsByTool={questionsByTool} renderTool={renderTool} />
-  </Suspense>{failure && <p role="status" className="learning-error">{failure}</p>}</>
+  </Suspense>
+}
+
+/**
+ * 回合失败原因 → 两句话：出了什么事、现在该做什么。
+ * 失败码有五十来个，逐个写文案既写不完也对不上；按「谁能修」归族：用户自己能修的（网络、模型选择、材料太多）
+ * 直接给动作，只有服务端能修的（引擎、派发、超时）明确说清不是用户的问题，剩下的留一个可反馈的错误码。
+ * 错误码原样显示，学生反馈时抄得下来，排查时也对得上日志。
+ */
+export interface SessionFailureCopy { title: string; desc: string; code: string }
+
+/** 一族失败：同一句话覆盖的失败码、给人看的族名，和两层文案。 */
+export interface SessionFailureFamily { label: string; codes: readonly string[]; title: string; desc: string }
+
+/**
+ * 分族表是唯一来源：判定、文案、开发预览页的失败剧本都读它，
+ * 新加失败码只改这里，不会出现「线上归了族、预览页还漏着」的偏差。
+ */
+export const SESSION_FAILURE_FAMILIES: readonly SessionFailureFamily[] = [
+  { label: '网络断开', codes: ['network', 'transport-ended-without-result'],
+    title: '连接在回答途中断开', desc: '网络恢复后把这个问法重新发一次；已经写出的部分保留在上面。' },
+  { label: '响应超时', codes: ['timeout', 'deadline-exceeded'],
+    title: '等待模型响应超时', desc: '这次没在时限内返回。稍后重发一次；连续超时就换个更短的问法。' },
+  { label: '服务端没跑完', codes: ['upstream-http', 'engine-error', 'host-restart', 'host-interrupted', 'host_shutdown',
+    'worker-restarted-after-dispatch', 'dispatch-unconfirmed', 'dispatch-not-started', 'native-dispatch-unconfirmed', 'missing-terminal'],
+    title: '服务端这次没跑完', desc: '不是你这边的问题，重新发送即可。反复出现时把下面的错误码一起反馈。' },
+  { label: '课程模型没就绪', codes: ['teacher-model-unavailable'],
+    title: '这个 Agent 的模型没有就绪', desc: '它绑定的模型当前不可用。到课程设置里确认模型连接，或先换成可用的模型。' },
+  { label: '所选模型不可用', codes: ['model-unavailable'],
+    title: '所选模型当前不可用', desc: '到设置里确认模型连接已启用、凭据有效，或换个模型再问。' },
+  { label: '正文为空', codes: ['empty-visible-output'],
+    title: '模型结束了回答，但正文是空的', desc: '重新发送一次；连续出现就换个模型。' },
+  { label: '用量上限', codes: ['budget_exhausted', 'budget-exhausted', 'quota', 'step-budget-exhausted', 'tool-budget-exhausted',
+    'input-budget-exhausted', 'output-budget-exhausted', 'max_output_tokens', 'length'],
+    title: '这次回答超出用量上限', desc: '单回合有步数与用量上限。把问题拆小、少带一些材料再问；已经写出的部分保留在上面。' },
+  { label: '材料超出上下文', codes: ['context-capacity-exceeded', 'context-capacity-preflight'],
+    title: '材料太多，模型装不下', desc: '这次引用的内容超出了上下文长度。少选几个文件，或只引用需要的段落。' },
+  { label: '权限或课程策略', codes: ['authorization-expired', 'membership_revoked', 'recovery-key-required', 'blocked',
+    'course-policy', 'skill-required', 'skill-limit', 'required_capability_unavailable'],
+    title: '当前没有执行这次操作的权利', desc: '课程或账号权限发生了变化。刷新页面再试；仍然不行就联系任课老师。' },
+  { label: '提问已结束', codes: ['question-closed', 'replaced_by_new_question'],
+    title: '这个问题已经结束', desc: '原来的提问被关闭或替换了。直接在输入框提新的问题。' },
+]
+
+/** 没归到任何一族的失败码：保留通用句，但把错误码交回给用户。 */
+const UNKNOWN_FAILURE = { title: '这次回答没有跑完', desc: '原因没有归到已知类型。重新发送试一次；反复出现时把下面的错误码一起反馈。' }
+
+export function failureCopyOf(run: { state?: string; reason?: string } | undefined): SessionFailureCopy | null {
+  if (run?.state !== 'failed') return null
+  const reason = (run.reason ?? '').trim()
+  const family = SESSION_FAILURE_FAMILIES.find(item => item.codes.includes(reason))
+  return { ...(family ?? UNKNOWN_FAILURE), code: reason || 'unknown' }
+}
+
+/**
+ * 回合失败是系统状态，不是 Agent 说的话：单独一行、带图标、与正文区分开，
+ * 不然「这次回答未能完成」读起来像是回答本身的一部分。
+ * 标题说事、正文说怎么办、错误码留给反馈，三层都在同一行块里，扫一眼就能判断要不要自己动手。
+ */
+function SessionFailure({ failure }: { failure: SessionFailureCopy }) {
+  return <div role="status" className="learning-error session-failure">
+    <Icon name="info-circle" tone="neutral" aria-hidden="true" />
+    <span className="session-failure-body">
+      <span className="session-failure-title">{failure.title}</span>
+      <span className="session-failure-desc">{failure.desc}</span>
+      <span className="session-failure-code">错误码 {failure.code}</span>
+    </span>
+  </div>
 }

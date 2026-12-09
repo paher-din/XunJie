@@ -4,7 +4,7 @@ import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { courseReleaseSchema, courseMaterialContentSchema, courseMaterialPartSchema, courseReferenceTextSourceSchema,
   courseReferenceVerificationSchema, courseComponentReferenceVerificationSchema } from '@xunjie/contracts/courses';
 import type { CourseBindingAuthority } from '@xunjie/contracts/courses';
-import { componentBundleSchema, componentAlgorithmBundleSchema } from '@xunjie/contracts/components';
+import { componentBundleSchema, componentAlgorithmBundleSchema, manifestAlgorithm } from '@xunjie/contracts/components';
 import { canonicalValue } from '@xunjie/contracts/execution';
 import { referenceSelectionDigest, referenceTextSelection } from '../reference-text.js';
 
@@ -122,13 +122,14 @@ authorizeRelease?: (identity: SpaceIdentity, releaseId: string) => Promise<void>
   return { ...authority, readMaterial, verifyComponentReference, referenceText, readComponent,
     readComponentAlgorithm: async (identity: SpaceIdentity, releaseId: string, key: string) => {
       const component = await readComponent(identity, releaseId, key), manifest = component.definition.manifest;
-      if (manifest.formatVersion !== 1 || !manifest.algorithm) throw new StorageError('forbidden');
+      const algo = manifestAlgorithm(manifest);
+      if (!algo) throw new StorageError('forbidden');
       const algorithm = componentAlgorithmBundleSchema.parse(await read(identity, `releases/${releaseId}/components/${key}/algorithm`));
-      if (!same(algorithm.definition, component.definition) || algorithm.entry !== manifest.algorithm.entry
-        || algorithm.memoryPages !== manifest.algorithm.memoryPages || algorithm.sha256 !== manifest.algorithm.resource.sha256
-        || algorithm.byteLength !== manifest.algorithm.resource.byteLength || algorithm.mediaType !== manifest.algorithm.resource.mediaType)
+      if (!same(algorithm.definition, component.definition) || algorithm.entry !== algo.entry
+        || algorithm.memoryPages !== algo.memoryPages || algorithm.sha256 !== algo.resource.sha256
+        || algorithm.byteLength !== algo.resource.byteLength || algorithm.mediaType !== algo.resource.mediaType)
         throw new StorageError('corrupt');
-      verified(algorithm.contentBase64, manifest.algorithm.resource);
+      verified(algorithm.contentBase64, algo.resource);
       return algorithm;
     } };
 }

@@ -84,6 +84,7 @@ const schemas = {
     .refine(pages => new Set(pages).size === pages.length).optional() }).strict(),
 };
 type Name = keyof typeof schemas;
+export const documentToolNames: readonly string[] = Object.keys(schemas);
 const descriptions: Record<Name, string> = {
   list_materials: '分页列出当前会话或工作区获准的文本、PDF 和 PowerPoint 资料，保留固定版本和摘要。',
   read_personal_material: '按固定版本和 SHA256 读取文本。PPTX 用 page 指定页码，从第 1 页起。nextStart 续读同页，pageCount 给出总页数。旧版 PPT 仅保留原件。',

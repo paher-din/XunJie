@@ -62,7 +62,9 @@ export function readModelTracingSettings(): TracingSettings {
 }
 
 let initialization: Promise<void> | undefined;
-let chainModule: Promise<typeof import('@arizeai/openinference-core')> | undefined;
+type Metadata = Record<string, string | number | boolean>;
+type Phoenix = typeof import('@arizeai/phoenix-otel');
+let telemetry: Phoenix | undefined;
 
 /** Registers Phoenix once per process. Never throws: tracing must not break model calls. */
 export function setupModelTracing(): Promise<void> {
@@ -71,32 +73,45 @@ export function setupModelTracing(): Promise<void> {
 }
 
 /**
- * Wraps one model dispatch in a CHAIN span so the LLM span below it shares a trace
- * and the product-session `session.id`. Runs the work untouched when tracing is off.
+ * Only explicit metadata crosses this boundary, including on rejection. The
+ * callback can return a model result or throw a private tool error.
  */
-export async function traceModelRun<T>(name: string, attributes: Record<string, string | number | boolean>,
-  run: () => Promise<T>): Promise<T> {
-  return traceChainRun(name, attributes, run);
+export async function traceChainRun<T>(name: string, attributes: Metadata, run: () => Promise<T>): Promise<T> {
+  if (!readModelTracingSettings().enabled) return run();
+  await setupModelTracing();
+  const sdk = telemetry;
+  if (!sdk) return run();
+  let execution: Promise<T> | undefined;
+  const once = () => execution ??= Promise.resolve().then(run);
+  try {
+    const parent = sdk.context.active();
+    const inherited = { ...sdk.getAttributes(parent), ...attributes };
+    const context = sdk.setAttributes(parent, inherited);
+    await sdk.trace.getTracer('xunjie').startActiveSpan(name, { attributes: {
+      ...inherited, 'openinference.span.kind': name === 'xunjie.tool' ? 'TOOL' : 'CHAIN',
+    } }, context, async span => {
+      try {
+        await once();
+        span.setStatus({ code: sdk.SpanStatusCode.OK });
+      } catch (error) {
+        span.setStatus({ code: sdk.SpanStatusCode.ERROR });
+        throw error;
+      } finally {
+        try { span.setAttributes(attributes); } finally { span.end(); }
+      }
+    });
+  } catch { /* A tracer failure cannot replace a business result or cause a retry. */ }
+  return once();
 }
 
-/**
- * Generic CHAIN span for callers that need a higher-level trace boundary, such as one
- * Agent Turn. Falls back to the plain callback when tracing is off or the span cannot
- * be opened before the callback starts; never runs the callback twice.
- */
-export async function traceChainRun<T>(name: string, attributes: Record<string, string | number | boolean>,
-  run: () => Promise<T>): Promise<T> {
-  if (!readModelTracingSettings().enabled) return run();
-  let started = false;
-  const tracedRun = async () => { started = true; return run(); };
-  try {
-    chainModule ??= import('@arizeai/openinference-core');
-    const { traceChain } = await chainModule;
-    return await traceChain(tracedRun, { name, attributes })();
-  } catch (error) {
-    if (!started) return run();
-    throw error;
-  }
+/** Bind the owning model span before the SDK opens its own LLM span. */
+export function modelSpanMetadataWriter() {
+  const span = telemetry?.trace.getActiveSpan();
+  if (span?.isRecording()) return (metadata: Metadata | (() => Metadata)) => {
+    try { span.setAttributes(typeof metadata === 'function' ? metadata() : metadata); }
+    catch { /* Diagnostics never prevent an SDK request from being sent. */ }
+  };
+  return undefined;
 }
 
 async function initialize(): Promise<void> {
@@ -110,16 +125,38 @@ async function initialize(): Promise<void> {
       import('openai'),
       import('@anthropic-ai/sdk'),
     ]);
-    phoenix.register({ projectName: settings.project, batch: false });
-    const traceConfig = settings.capture ? {} : { hideInputs: true, hideOutputs: true, hideInputImages: true };
+    const processor = phoenix.getDefaultSpanProcessor({ batch: false });
+    phoenix.register({ projectName: settings.project, spanProcessors: [settings.capture ? processor : metadataOnly(processor)] });
+    const traceConfig = settings.capture ? {} : { hideInputs: true, hideOutputs: true, hideInputImages: true, hideLLMTools: true };
     const openaiInstrumentation = new openaiTracing.OpenAIInstrumentation({ traceConfig });
     openaiInstrumentation.manuallyInstrument(openai.default);
     const anthropicInstrumentation = new anthropicTracing.AnthropicInstrumentation({ traceConfig });
     anthropicInstrumentation.manuallyInstrument(anthropic.default);
     phoenix.registerInstrumentations({ instrumentations: [openaiInstrumentation, anthropicInstrumentation] });
+    telemetry = phoenix;
     process.stderr.write(`[phoenix] tracing ${settings.project} (content ${settings.capture ? 'on' : 'hidden'})\n`);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'unknown error';
     process.stderr.write(`[phoenix] tracing unavailable: ${message}\n`);
   }
+}
+
+/** SDK error events and invocation parameters can contain content even with hideInputs/hideOutputs. */
+function metadataOnly(delegate: import('@arizeai/phoenix-otel').SpanProcessor): typeof delegate {
+  return {
+    onStart: (span, context) => delegate.onStart(span, context),
+    onEnd(span) {
+      const attributes = Object.fromEntries(Object.entries(span.attributes).filter(([key]) =>
+        key.startsWith('xunjie.') || key.startsWith('llm.token_count.') ||
+        ['openinference.span.kind', 'session.id', 'turn.id', 'turn.trigger', 'step.id', 'attempt.id', 'tool.name',
+          'llm.provider', 'llm.system', 'llm.model_name', 'llm.response.model_name', 'llm.finish_reason'].includes(key)));
+      // Forward the public ReadableSpan fields, replacing every content-bearing SDK field.
+      delegate.onEnd({ name: span.name, kind: span.kind, spanContext: () => span.spanContext(),
+        ...(span.parentSpanContext ? { parentSpanContext: span.parentSpanContext } : {}), startTime: span.startTime, endTime: span.endTime,
+        duration: span.duration, ended: span.ended, resource: span.resource, instrumentationScope: span.instrumentationScope,
+        droppedAttributesCount: span.droppedAttributesCount, droppedEventsCount: span.droppedEventsCount,
+        droppedLinksCount: span.droppedLinksCount, status: { code: span.status.code }, links: [], events: [], attributes });
+    },
+    shutdown: () => delegate.shutdown(), forceFlush: () => delegate.forceFlush(),
+  };
 }

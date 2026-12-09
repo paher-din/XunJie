@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Collapsible } from '@base-ui/react/collapsible'
-import { Spinner } from '@astryxdesign/core/Spinner'
 import { Icon } from '../icons'
 import { Markdown } from './Markdown'
 import { formatDuration } from './AgentActivity'
@@ -21,7 +20,7 @@ export function AgentThinking({ text, active, truncated = false, durationMs }: {
   const label = durationMs === undefined ? (active ? '正在思考' : '思考过程') : `思考 ${formatDuration(durationMs)}`
   return <Collapsible.Root open={open} onOpenChange={setOpen} className="agent-thinking" data-active={active}>
     <Collapsible.Trigger className="agent-thinking-trigger">
-      {active ? <Spinner size="sm" shade="subtle" /> : <Icon name="brain" size={16} tone="neutral" />}
+      <Icon name="brain" size={16} tone="neutral" />
       <span>{label}{truncated ? '（节选）' : ''}</span>
       <Icon name="alt-arrow-down" size={14} />
     </Collapsible.Trigger>

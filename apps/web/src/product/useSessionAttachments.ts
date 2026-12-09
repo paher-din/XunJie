@@ -54,7 +54,7 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
   skills: ReturnType<typeof useSessionDraftSkills>
   onSession(session: AgentSession): void
 }) {
-  const { identity, spaceKey, namespace, teacherCourseId } = client.subject
+  const { identity, spaceKey, namespace, teacherCourseId, teacherHome } = client.subject
   const viewKey = scope + ':' + sessionId
   const route = useRef(viewKey); route.current = viewKey
   const lastSession = useRef(sessionId)
@@ -141,7 +141,8 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
     if (sessionId) return sessionId
     const key = 'xj.agent-material-session.' + scope
     const raw = localStorage.getItem(key), input = raw ? JSON.parse(raw) : { requestId: crypto.randomUUID(), sessionId: crypto.randomUUID(),
-      ...(teacherCourseId ? { scenario: 'teacher-assistant', courseId: teacherCourseId, teacherTaskId: client.subject.teacherTaskKey } : { scenario: 'student-assistant' }) }
+      ...(teacherCourseId ? { scenario: 'teacher-assistant', courseId: teacherCourseId, teacherTaskId: client.subject.teacherTaskKey }
+        : teacherHome ? { scenario: 'teacher-home-assistant' } : { scenario: 'student-assistant' }) }
     localStorage.setItem(key, JSON.stringify(input))
     let value: AgentSession
     try { value = await client.read(input.sessionId) } catch (cause) { if ((cause as { code?: string }).code !== 'missing') throw cause; value = await client.create(input) }
@@ -203,7 +204,8 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
         try {
           if ('dataBase64' in file || isAgentImage(file)) {
             const image = await uploadAgentImage(client.scope, { kind: 'session', sessionId: id }, file,
-              body => learningSubjectRequest(identity, spaceKey, namespace, 'models/images', body, 30000, undefined, !!teacherCourseId))
+              body => learningSubjectRequest(identity, spaceKey, namespace, 'models/images', body, 30000, undefined,
+                !!teacherCourseId || teacherHome === true))
             imageStableIds.current.set(image.imageId, item.id)
             if (!draftImages.some(saved => saved.sha256 === image.sha256 && saved.name === image.name)) {
               draftImages.push(image)

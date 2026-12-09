@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { componentStateName } from '@xunjie/contracts/components';
 import { aluCaseFromAction, aluResultAllowedBeforeSubmission } from '@xunjie/contracts/alu-learning';
 import { anyExecutionActionSchema } from '@xunjie/contracts/execution';
-import { authorizedPredictionPhase, capturedPrediction, predictionPhase } from '../dist/teaching-stage.js';
+import { allowsExecutionResult, authorizedPredictionPhase, capturedPrediction, predictionPhase } from '../dist/teaching-stage.js';
 import { cLanguageCase, digitalLogicCase } from './fixtures/context-engineering-cases.mjs';
 import { createConversationCompaction } from '../dist/capabilities/context-compaction/conversation.js';
 
@@ -24,6 +24,18 @@ test('预测门只隐藏未提交的实际结果，并保留自由实验与其�
   assert.equal(predictionPhase(activity(), action(stateFile({ feedbackPolicy: 'hold', caseRequestId: 'exec-1' }))), 'submitted');
   assert.equal(predictionPhase(activity(), action(stateFile({ feedbackPolicy: 'live' }))), 'free-observation');
   assert.equal(predictionPhase(activity(false), action(stateFile({ feedbackPolicy: 'hold', caseRequestId: '' }))), 'not-required');
+});
+
+test('v4 execution observations obey the course gate even without opt-in flags', async () => {
+  const course = activity();
+  course.course.components[0].definition.manifest = { formatVersion: 4, execution: { kind: 'wasm-algorithm' },
+    agentInterface: { observationViews: [{ operationIds: ['check'], respectsPredictionGate: false }] } };
+  assert.equal(await authorizedPredictionPhase(course, action(stateFile({ predictionSubmitted: false }))), 'pending');
+  assert.equal(await authorizedPredictionPhase(course, action(stateFile({ feedbackPolicy: 'live' }))), 'pending');
+  assert.equal(await allowsExecutionResult(course, 'missing-record'), false);
+  assert.equal(await authorizedPredictionPhase(course, action(stateFile({ predictionSubmitted: true }))), 'submitted');
+  course.course.components.push({ ...activity().course.components[0], key: 'second-alu' });
+  assert.equal(await authorizedPredictionPhase(course, action(stateFile({ predictionSubmitted: true }))), 'submitted');
 });
 
 test('课程预测门覆盖 run-single 与 check-all，不把运行状态当成观察结果', () => {

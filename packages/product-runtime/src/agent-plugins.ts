@@ -8,6 +8,7 @@ import { canonicalDigest } from '@xunjie/storage/identity';
 import { pluginManifestSchema, pluginPackageLimit, pluginPackageSchema, pluginReferencesSchema, pluginVersionSchema, type PluginCatalogEntry,
   type PluginPackage, type PluginReference } from '@xunjie/contracts/agent-plugins';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
+import { supportsComponentDesignAudit, supportsCourseComponentPlanning } from '@xunjie/contracts/course-component-design';
 import type { AgentTool, ScenarioInput } from '@xunjie/agent-runtime';
 import { parseTeachingSkillPackage } from '@xunjie/learning-space/skill-packages';
 import { createPluginObservationQueue } from './plugin-observations.js';
@@ -17,7 +18,7 @@ import { builtinTaskDesignSkill, skillAutoUseSchema, skillAutoUseKeySchema } fro
 const pluginInfoTool = 'read_plugin_info';
 const contributionKeys = new Set([
   'read_course_task', 'read_design_material', 'create_design_proposal', 'preview_course_release', 'save_task_design',
-  'read_course_release_result', 'list_materials', 'read_personal_material', 'read_pdf_text', pluginInfoTool,
+  'read_course_release_result', 'design_course_component', 'build_course_component', 'build_connection_component', 'list_materials', 'read_personal_material', 'read_pdf_text', pluginInfoTool,
 ]);
 const installedSchema = z.object({
   manifest: pluginManifestSchema, digest: z.string(), enabled: z.boolean(), package: pluginPackageSchema,
@@ -25,6 +26,57 @@ const installedSchema = z.object({
 });
 type Installed = z.infer<typeof installedSchema>;
 export type InstalledPlugin = Installed;
+type PluginToolPolicy = {
+  ownerPluginId: string;
+  allowedScenarios: readonly string[];
+  requiredHooks?: readonly { event: string; handlerId: string }[];
+  minMajorVersion?: number;
+  supportsManifest?(version: string): boolean;
+  requiredSkills(version: string, mode?: unknown): readonly string[];
+  extraToolsWhen?: (version: string) => readonly string[];
+};
+
+const PLUGIN_TOOL_POLICIES: Record<string, PluginToolPolicy> = {
+  save_task_design: {
+    ownerPluginId: 'teacher-task-design',
+    allowedScenarios: ['teacher-assistant'],
+    requiredHooks: [{ event: 'PostToolUse', handlerId: 'record-tool-outcome' }],
+    requiredSkills: () => ['project-lesson-design'],
+  },
+  prefill_task_design: {
+    ownerPluginId: 'teacher-task-design',
+    allowedScenarios: ['teacher-assistant'],
+    requiredSkills: () => ['project-lesson-design'],
+  },
+  design_course_component: {
+    ownerPluginId: 'teacher-component-design',
+    allowedScenarios: ['teacher-assistant'],
+    supportsManifest: version => supportsCourseComponentPlanning(version),
+    requiredSkills: (version, mode) => {
+      if ((mode === 'read' || mode === 'inventory') && supportsComponentDesignAudit(version)) return [];
+      return mode === 'detail' ? ['course-component-design', 'component-design-review'] : ['course-component-design'];
+    },
+    extraToolsWhen: () => ['build_course_component'],
+  },
+  build_course_component: {
+    ownerPluginId: 'teacher-component-design',
+    allowedScenarios: ['teacher-assistant'],
+    requiredSkills: (version, mode) => {
+      if (mode === 'read' && supportsComponentDesignAudit(version)) return [];
+      return Number(version.split('.')[0]) >= 3 ? ['course-component-design', 'component-design-review'] : ['course-component-design'];
+    },
+    extraToolsWhen: version => supportsCourseComponentPlanning(version) ? ['design_course_component'] : [],
+  },
+  build_connection_component: {
+    ownerPluginId: 'teacher-component-design',
+    allowedScenarios: ['teacher-assistant'],
+    requiredSkills: () => ['course-component-design', 'component-design-review'],
+  },
+};
+
+function requiredSkills(key: string, version: string, mode?: unknown) {
+  return PLUGIN_TOOL_POLICIES[key]?.requiredSkills(version, mode) ?? [];
+}
 const digestSchema = z.string().regex(/^[0-9a-f]{64}$/);
 const pinnedPluginsSchema = z.record(z.string(), z.union([digestSchema,
   z.strictObject({ digest: digestSchema, version: pluginVersionSchema })]));
@@ -61,10 +113,19 @@ export function validatePluginPackage(value: unknown): Omit<Installed, 'enabled'
   }
   if (manifest.tools.some(key => !contributionKeys.has(key)) ||
     manifest.hooks.some(hook => !manifest.tools.includes(hook.tool))) throw new StorageError('invalid');
-  if (manifest.tools.includes('save_task_design') && (manifest.id !== 'teacher-task-design' ||
-    manifest.scenarios.some(scene => scene !== 'teacher-assistant') || !manifest.skills.includes('project-lesson-design') ||
-    !manifest.hooks.some(hook => hook.tool === 'save_task_design' && hook.event === 'PostToolUse' &&
-      hook.handlerId === 'record-tool-outcome'))) throw new StorageError('invalid');
+  for (const key of manifest.tools) {
+    const policy = PLUGIN_TOOL_POLICIES[key];
+    if (!policy) continue;
+    if (manifest.id !== policy.ownerPluginId
+      || (policy.supportsManifest && !policy.supportsManifest(manifest.version))
+      || manifest.scenarios.some(scene => !policy.allowedScenarios.includes(scene))
+      || policy.requiredSkills(manifest.version).some(skill => !manifest.skills.includes(skill))
+      || (policy.requiredHooks?.some(req => !manifest.hooks.some(hook =>
+        hook.tool === key && hook.event === req.event && hook.handlerId === req.handlerId)) ?? false)
+      || (policy.extraToolsWhen?.(manifest.version).some(dep => !manifest.tools.includes(dep)) ?? false)) {
+      throw new StorageError('invalid');
+    }
+  }
   return { manifest, digest: canonicalDigest(files), package: { files } };
 }
 
@@ -221,9 +282,9 @@ const pluginSkillReadRange = z.object({
   byteLength: z.number().int().positive(), totalByteLength: z.number().int().positive(),
 });
 
-function hasReadTaskDesignSkill(input: ScenarioInput, item: Installed) {
+function hasReadPluginSkill(input: ScenarioInput, item: Installed, skillName: string) {
   const inputId = (input.originInput ?? input.resumedInput)?.inputId;
-  const file = item.package.files.find(file => file.path === 'skills/project-lesson-design/SKILL.md');
+  const file = item.package.files.find(file => file.path === 'skills/' + skillName + '/SKILL.md');
   if (!inputId || !file || !Array.isArray(input.sessionState.history)) return false;
   const total = Buffer.byteLength(file.text, 'utf8');
   const history = input.sessionState.history;
@@ -237,7 +298,7 @@ function hasReadTaskDesignSkill(input: ScenarioInput, item: Installed) {
       if (!read.success) return [];
       const { source, skill, offset, byteLength, totalByteLength } = read.data;
       return source.inputId === inputId && source.pluginId === item.manifest.id && source.version === item.manifest.version &&
-        skill === 'project-lesson-design' && totalByteLength === total && offset + byteLength <= total
+        skill === skillName && totalByteLength === total && offset + byteLength <= total
         ? [{ offset, end: offset + byteLength }] : [];
     } catch { return []; }
   }).sort((a, b) => a.offset - b.offset);
@@ -273,10 +334,11 @@ export async function assemblePluginTools(sceneTools: readonly AgentTool[], plug
       await context.assertActive();
       const granted = await Promise.all(owners.map(item => store.canRead(input.identity, item)));
       if (!granted.some(Boolean)) throw new StorageError('forbidden');
-      if ((key === 'save_task_design' || key === 'prefill_task_design') &&
-        !owners.some((item, index) => granted[index] && hasReadTaskDesignSkill(input, item))) {
+      const missing = owners.flatMap((item, index) => granted[index]
+        ? requiredSkills(key, item.manifest.version, call.input?.mode).filter(skill => !hasReadPluginSkill(input, item, skill)) : []);
+      if (missing.length) {
         const data = { reason: 'skill-required' };
-        return { kind: 'completed', outcome: 'error', summary: '先用 plugin_skill_read 读完本条消息选用的项目式备课 Skill，再继续任务设计。', data };
+        return { kind: 'completed', outcome: 'error', summary: '先用 plugin_skill_read 读完本条消息选用的 ' + missing.join('、') + ' Skill。', data };
       }
       return tool.execute(call, context);
     } });

@@ -5,6 +5,7 @@ import { teachingSkillLoadedSchema } from './agent-skills.js';
 import { agentCitationSchema } from './agent-citations.js';
 import { modelMessageImagesSchema } from './model-connections.js';
 import { conversationAttachmentNamesSchema } from './session-materials.js';
+import { scheduledTaskSourceSchema } from './scheduled-tasks.js';
 import { spaceIdentitySchema, type SpaceIdentity } from './spaces.js';
 import { agentInputSchema, agentRuntimeSessionSchema, agentTurnSchema, agentEventSchema, agentInputReceiptSchema,
   agentQuestionSchema, agentQuestionResponseSchema, agentQuestionReceiptSchema, agentToolCallSchema, agentStepSchema,
@@ -88,6 +89,8 @@ export const agentConversationMessageSchema = z.object({
   /** Assistant messages keep the Step/Attempt that produced this exact answer, never a Turn aggregate. */
   stepId: z.uuid().optional(), attemptId: z.uuid().optional(),
   role: z.enum(['user', 'assistant']), text: z.string(), createdAt: z.iso.datetime(), editedAt: z.iso.datetime().optional(),
+  /** Present on a user message a scheduled task sent, so the feed can point back at that task. */
+  source: scheduledTaskSourceSchema.optional(),
   state: z.enum(['streaming', 'settled', 'failed', 'stopped']),
 }).strict();
 export const agentConversationInputSchema = z.object({
@@ -100,9 +103,13 @@ export const agentConversationInputSchema = z.object({
   teacherReviewFeedback: teacherReviewFeedbackSchema.omit({ before: true, after: true }).optional(),
   teacherReferenceLabels: z.array(z.string().max(360)).max(9).optional(),
   pluginRefs: pluginReferencesSchema.optional(),
+  /** A user input a scheduled task sent; the feed links back to that task. */
+  source: scheduledTaskSourceSchema.optional(),
 }).strict();
 export const agentConversationToolSchema = z.object({
   toolCallId: z.uuid(), turnId: z.uuid(), stepId: z.uuid(), name: z.string().min(1).max(200),
+  /** The exact model-authored arguments, shown in the owner's execution trace. */
+  arguments: z.record(z.string(), z.json()).nullable().optional(),
   state: z.enum(['pending', 'started', 'closed']), result: z.json().nullable(),
   stepNo: z.number().int().positive().optional(), createdAt: z.iso.datetime().optional(),
   inputId: z.uuid().optional(), skill: teachingSkillLoadedSchema.optional(),

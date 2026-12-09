@@ -23,8 +23,15 @@ console.log(JSON.stringify({status:'downloaded-and-verified-not-installed',signa
     process.env.SystemRoot = join(dir, 'Windows'); process.env.PREREQ_TEST_LOG = log;
     const entry = join(dir, 'api.mjs');
     // Keep Node's CJS dependency resolution in this lifecycle fixture; the shipped bundle has its own require bridge.
-    await build({ entryPoints: [fileURLToPath(new URL('../src/index.ts', import.meta.url))], outfile: entry, bundle: true, platform: 'node', format: 'esm', external: ['pg', 'yaml'], logLevel: 'silent',
-      plugins: [{ name: 'windows-prerequisite-host-only', setup(b) { b.onLoad({ filter: /[\\/]prerequisites\.ts$/ }, async ({ path }) => ({ contents: (await readFile(path, 'utf8')).replace('platform: process.platform', 'platform: "win32"'), loader: 'ts' })); } }] });
+    await build({ entryPoints: [fileURLToPath(new URL('../src/index.ts', import.meta.url))], outfile: entry, bundle: true, platform: 'node', format: 'esm', external: ['pg', 'yaml', 'playwright-core'], logLevel: 'silent', banner: { js: "import { createRequire as __t } from 'node:module'; import { fileURLToPath as __f } from 'node:url'; import { dirname as __d } from 'node:path'; const require = __t(import.meta.url); const __filename = __f(import.meta.url); const __dirname = __d(__filename);" },
+      plugins: [
+        { name: 'windows-prerequisite-host-only', setup(b) { b.onLoad({ filter: /[\\/]prerequisites\.ts$/ }, async ({ path }) => ({ contents: (await readFile(path, 'utf8')).replace('platform: process.platform', 'platform: "win32"'), loader: 'ts' })); } },
+        // The product bundle inlines these authoring assets; keep this fixture on the same footing.
+        { name: 'product-authoring-assets', setup(b) {
+          b.onLoad({ filter: /[\\/]course-component[\\/]title-font\.mjs$/ }, async ({ path }) => ({ loader: 'js', contents: 'export default ' + JSON.stringify(await readFile(join(path, '..', '..', 'assets/fonts/lxgw-wenkai-regular.woff2'), 'base64')) }));
+          b.onLoad({ filter: /[\\/]course-component[\\/]controls-node\.mjs$/ }, async ({ path }) => ({ loader: 'js', contents: 'export const tokensCss = ' + JSON.stringify(await readFile(join(path, '..', '..', 'styles/tokens.css'), 'utf8')) + '; export default ' + JSON.stringify(await readFile(join(path, '..', 'controls.css'), 'utf8')) }));
+        } },
+      ] });
     const { openProductRuntime } = await import(pathToFileURL(entry).href);
     const helper = join(dir, 'helper.ps1'); await writeFile(helper, '# fixture');
     await writeFile(join(dir, 'index.html'), 'product');
