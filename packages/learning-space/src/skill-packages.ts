@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { parseDocument } from 'yaml';
 import { StorageError } from '@xunjie/storage';
 import { teachingSkillImportSchema, teachingSkillMetadataSchema, teachingSkillVersionSchema,
-  teachingSkillLimits, teachingSkillLoadedSchema, type TeachingSkillImport, type TeachingSkillImportFailure, type TeachingSkillVersion } from '@xunjie/contracts/agent-skills';
+  teachingSkillLoadedSchema, type TeachingSkillImport, type TeachingSkillImportFailure, type TeachingSkillVersion } from '@xunjie/contracts/agent-skills';
 import { canonicalDigest } from '@xunjie/storage/identity';
 
 const hash = (value: Uint8Array) => createHash('sha256').update(value).digest('hex');
@@ -34,22 +34,19 @@ export function skillFileBytes(file: TeachingSkillImport['files'][number]): Buff
 export function parseTeachingSkillPackage(value: TeachingSkillImport) {
   const input = teachingSkillImportSchema.parse(value);
   const paths = new Set(input.files.map(file => file.path.toLowerCase()));
-  let total = 0;
   const files = [...input.files].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   const attachments = files.map(file => {
     // A path cannot simultaneously be a file and a directory (including case aliases).
     const parts = file.path.toLowerCase().split('/');
     for (let i = 1; i < parts.length; i++) if (paths.has(parts.slice(0, i).join('/'))) throw new StorageError('invalid');
     const bytes = skillFileBytes(file);
-    total += bytes.length;
-    if (bytes.length > teachingSkillLimits.fileBytes || total > teachingSkillLimits.packageBytes) throw new StorageError('invalid');
     return { path: file.path, encoding: file.encoding, mediaType: file.mediaType ?? (file.encoding === 'utf8'
       ? 'text/plain; charset=utf-8' : 'application/octet-stream'), byteLength: bytes.length, digest: hash(bytes) };
   });
   const skill = files.find(file => file.path === 'SKILL.md');
-  if (!skill || skill.encoding !== 'utf8' || Buffer.byteLength(skill.content) > teachingSkillLimits.bodyBytes) throw new StorageError('invalid');
+  if (!skill || skill.encoding !== 'utf8') throw new StorageError('invalid');
   const frontmatter = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(skill.content);
-  if (!frontmatter || !frontmatter[1] || frontmatter[1].length > 32768) throw new TeachingSkillImportError('frontmatter');
+  if (!frontmatter || !frontmatter[1]) throw new TeachingSkillImportError('frontmatter');
   let raw: unknown;
   try {
     const doc = parseDocument(frontmatter[1], { uniqueKeys: true, strict: true });

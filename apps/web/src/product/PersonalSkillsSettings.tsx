@@ -221,7 +221,7 @@ function SkillsSettingsBody({ identity, spaceKey, namespace, readOnly = false, a
         'github-invalid-url': '请输入 GitHub 公开仓库或技能文件夹的链接。',
         'github-not-found': latest ? '原仓库中已找不到这个技能，请检查是否已移动或删除。' : '未找到这个仓库或技能，请检查链接。',
         'github-invalid-package': '所选文件夹中没有有效的 SKILL.md，请检查链接。',
-        'github-too-large': '这个技能的文件过多或过大，请选择更小的文件夹。',
+        'github-too-large': 'GitHub 返回的内容无法完整读取，请稍后重试。',
         'github-rate-limit': 'GitHub 暂时限制了读取，请稍后重试。',
         'github-timeout': '读取 GitHub 超时，请检查网络后重试。',
       }

@@ -1,6 +1,5 @@
 import { expect, it } from 'vitest'
 import { readSkillPackage } from './skills'
-import { teachingSkillLimits } from '@xunjie/contracts/agent-skills'
 
 function file(path: string, value: BlobPart, mediaType = '') {
   const result = new File([value], path.split('/').at(-1)!, { type: mediaType })
@@ -41,19 +40,7 @@ it('reads packages beyond the former file, file-size, body and total-size ceilin
   expect(atob(packed[1].content).charCodeAt(0)).toBe(255)
 })
 
-it('rejects packages beyond the enlarged limits before reading any bytes', async () => {
-  function declared(path: string, size: number) {
-    return { name: path.split('/').at(-1)!, webkitRelativePath: path, size,
-      arrayBuffer() { throw new Error('must not read'); } } as unknown as File
-  }
-  const root = declared('SKILL.md', 1)
-  await expect(readSkillPackage([root, declared('large.bin', teachingSkillLimits.fileBytes + 1)])).rejects.toThrow('大小限制')
-  await expect(readSkillPackage([root, ...Array.from({ length: 3 }, (_, index) => declared(`${index}.bin`, teachingSkillLimits.fileBytes))])).rejects.toThrow('大小限制')
-  await expect(readSkillPackage([declared('SKILL.md', teachingSkillLimits.bodyBytes + 1)])).rejects.toThrow('SKILL.md 最多')
-  await expect(readSkillPackage([root, ...Array.from({ length: teachingSkillLimits.files }, (_, index) => declared(`${index}.txt`, 0))])).rejects.toThrow(String(teachingSkillLimits.files))
-})
-
-it('excludes repository history before package size checks and never reads its bytes', async () => {
+it('excludes repository history before packaging and never reads its bytes', async () => {
   const content = '---\nname: repository-skill\ndescription: 原始技能\n---\n正文'
   const history = { name: 'history.pack', webkitRelativePath: 'repository-skill/.git/objects/pack/history.pack',
     size: 71 * 1024 * 1024, arrayBuffer() { throw new Error('must not read repository history') } } as unknown as File

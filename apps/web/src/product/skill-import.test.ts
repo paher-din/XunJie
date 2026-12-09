@@ -107,25 +107,6 @@ it('confirms an uncertain request before retrying earlier definite failures', as
   expect(writes[3]!.requestId).not.toBe(writes[0]!.requestId)
 })
 
-it('pauses at capacity and retries that package with a new ID before continuing', async () => {
-  const writes: TeachingSkillImport[] = []
-  let full = true
-  const request = async (input: TeachingSkillImport) => {
-    writes.push(input)
-    if (nameOf(input) === 'beta' && full) throw rejected('skill-limit')
-    return entry(nameOf(input))
-  }
-  const batch = new LocalSkillImportBatch(['alpha', 'beta', 'gamma'].map(skillFile), [])
-  const paused = await batch.run(options(request))
-  expect(paused).toMatchObject({ remaining: 2, uncertain: false, pauseReason: 'capacity' })
-  expect(paused.failures[0]?.message).toContain('32')
-  expect(writes.map(nameOf)).toEqual(['alpha', 'beta'])
-  full = false
-  expect(await batch.run(options(request))).toMatchObject({ remaining: 0, imported: 3 })
-  expect(writes.map(nameOf)).toEqual(['alpha', 'beta', 'beta', 'gamma'])
-  expect(writes[2]!.requestId).not.toBe(writes[1]!.requestId)
-})
-
 it.each(['stop', 'inactive'])('sends no subsequent requests after %s and can resume later', async mode => {
   const batch = new LocalSkillImportBatch(['alpha', 'beta', 'gamma'].map(skillFile), [])
   let complete!: () => void, started!: () => void, active = true

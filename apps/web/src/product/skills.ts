@@ -119,10 +119,7 @@ const textExtensions = /\.(?:md|txt|json|ya?ml|toml|csv|tsv|html?|css|[cm]?js|ts
 /** A package is transported intact; directory prefixes never become server filesystem paths. */
 export async function readSkillPackage(selectedFiles: readonly File[]): Promise<TeachingSkillImport['files']> {
   const files = selectedFiles.filter(file => !(file.webkitRelativePath || file.name).split('/').some(part => part.toLowerCase() === '.git'))
-  if (!files.length || files.length > teachingSkillLimits.files) throw new Error(`请选择含 SKILL.md 的技能文件夹，最多 ${teachingSkillLimits.files} 个文件。`)
-  if (files.some(file => file.size > teachingSkillLimits.fileBytes)
-    || files.reduce((total, file) => total + file.size, 0) > teachingSkillLimits.packageBytes)
-    throw new Error(`技能文件超出大小限制：单文件 ${teachingSkillLimits.fileBytes / 1048576} MiB，总计 ${teachingSkillLimits.packageBytes / 1048576} MiB。`)
+  if (!files.length) throw new Error('请选择含 SKILL.md 的技能文件夹。')
   const paths = files.map(file => file.webkitRelativePath || file.name)
   const roots = paths.filter(path => path === 'SKILL.md' || path.endsWith('/SKILL.md'))
   // A skill may bundle other SKILL.md documents as references or examples.
@@ -137,8 +134,6 @@ export async function readSkillPackage(selectedFiles: readonly File[]): Promise<
     return result.data
   })
   if (new Set(normalized.map(path => path.toLowerCase())).size !== normalized.length) throw new Error('文件中存在重名项，请整理后重新导入。')
-  if (files[normalized.indexOf('SKILL.md')].size > teachingSkillLimits.bodyBytes)
-    throw new Error(`SKILL.md 最多 ${teachingSkillLimits.bodyBytes / 1048576} MiB。`)
   return Promise.all(files.map(async (file, index) => {
     const bytes = new Uint8Array(await file.arrayBuffer())
     const path = normalized[index]
@@ -165,9 +160,8 @@ export function skillImportErrorMessage(cause: unknown) {
   if (!parsed.success) return undefined
   return {
     frontmatter: 'SKILL.md 开头的配置格式有误，请检查两行 --- 之间的内容。',
-    name: `请在 SKILL.md 开头填写 name，使用中英文、数字和连字符，最多 ${teachingSkillLimits.nameChars} 个字符。`,
-    description: `请在 SKILL.md 开头填写 description（技能说明），最多 ${teachingSkillLimits.descriptionChars} 个字符。`,
+    name: '请在 SKILL.md 开头填写 name，使用中英文、数字和连字符。',
+    description: '请在 SKILL.md 开头填写 description（技能说明）。',
     metadata: 'SKILL.md 的可选配置格式有误，请检查 allowed-tools、dependencies 等字段。',
-    'skill-limit': `技能数量已达 ${teachingSkillLimits.skills} 个，请移除不再使用的技能后继续导入。`,
   }[parsed.data.reason]
 }

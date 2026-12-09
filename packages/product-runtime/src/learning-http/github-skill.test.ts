@@ -251,29 +251,12 @@ test('requires a single SKILL.md in the selected package root', async t => {
   });
 });
 
-test('enforces file count, per-file, SKILL.md and aggregate byte limits before downloading files', async t => {
-  for (const kind of ['count', 'file', 'body', 'aggregate', 'missingSize']) await t.test(kind, async t => {
-    const f = fixture(t, { files: { 'SKILL.md': skillText } });
-    if (kind === 'count') for (let i = 0; i < teachingSkillLimits.files; i++) f.entries.push({ path: `${i}.txt`, sha: 'd'.repeat(40), type: 'blob', mode: '100644', size: 0 });
-    if (kind === 'file') f.entries.push({ path: 'large.bin', sha: 'd'.repeat(40), type: 'blob', mode: '100644', size: teachingSkillLimits.fileBytes + 1 });
-    if (kind === 'body') f.entries[0]!.size = teachingSkillLimits.bodyBytes + 1;
-    if (kind === 'aggregate') for (let i = 0; i < 4; i++) f.entries.push({ path: `${i}.bin`, sha: 'd'.repeat(40), type: 'blob', mode: '100644', size: teachingSkillLimits.fileBytes });
-    if (kind === 'missingSize') delete f.entries[0]!.size;
-    await assert.rejects(fetchGithubSkill(f.url), code(kind === 'missingSize' ? 'upstream' : 'too-large'));
-    assert.ok(!f.calls.some(path => path.startsWith('raw:')));
-  });
-});
-
-test('accepts the full enlarged file and byte budgets without charging an API call for each file', async t => {
+test('imports packages beyond the former file-count ceiling', async t => {
   const files: Record<string, string | Buffer> = { 'SKILL.md': skillText };
-  files['assets/large.bin'] = Buffer.alloc(teachingSkillLimits.fileBytes, 255);
-  files['assets/remainder.bin'] = Buffer.alloc(teachingSkillLimits.packageBytes - teachingSkillLimits.fileBytes - Buffer.byteLength(skillText), 254);
-  for (let i = 0; i < teachingSkillLimits.files - 3; i++) files[`references/empty-${i}.txt`] = '';
+  for (let i = 0; i < 4_100; i++) files[`references/empty-${i}.txt`] = '';
   const f = fixture(t, { files });
   const result = await fetchGithubSkill(f.url);
-  assert.equal(result.files.length, teachingSkillLimits.files);
-  assert.equal(result.files.reduce((total, file) => total + Buffer.from(file.content, file.encoding === 'utf8' ? 'utf8' : 'base64').length, 0),
-    teachingSkillLimits.packageBytes);
+  assert.equal(result.files.length, 4_101);
   assert.equal(f.calls.filter(path => !path.startsWith('raw:')).length, 3);
   assert.ok(teachingSkillImportSchema.safeParse({ requestId: '00000000-0000-4000-8000-000000000001', ...result }).success);
 });
