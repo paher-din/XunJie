@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest'
+import type { ModelConfiguration } from '@xunjie/contracts/model-connections'
+import { runChat } from './chat'
 import { createThinkingProgress } from './thinking-progress'
 
 it('keeps split credentials out of live and final thinking', () => {
@@ -18,4 +20,42 @@ it('bounds thinking and flushes short final text without generating placeholders
   expect(received.at(-1)).toBe('检查条件')
   thinking.append('更多'.repeat(10000)); thinking.finish()
   expect(received.at(-1)!.length).toBeLessThanOrEqual(16000)
+})
+
+it('streams command-code reasoning and reasoning_details without duplicate fragments', async () => {
+  const config: ModelConfiguration = {
+    connectionId: crypto.randomUUID(),
+    name: 'CommandCode Test',
+    protocol: 'chat-completions',
+    baseUrl: 'https://api.commandcode.ai/provider/v1',
+    path: '/chat/completions',
+    modelId: 'deepseek/deepseek-v4.1-flash',
+    dialect: 'command-code',
+    parameterMode: 'thinking',
+    enabled: true,
+  }
+  const thinkingUpdates: string[] = []
+  const sse = [
+    { choices: [{ index: 0, delta: { role: 'assistant', reasoning: '先查组件库。', reasoning_details: [{ type: 'reasoning.text', text: '先查组件库。', format: 'unknown', index: 0 }] }, finish_reason: null }] },
+    { choices: [{ index: 0, delta: { reasoning_details: [{ type: 'reasoning.text', text: '再定方案。', format: 'unknown', index: 0 }] }, finish_reason: null }] },
+    { choices: [{ index: 0, delta: { content: '好的' }, finish_reason: 'stop' }] },
+  ].map(chunk => `data: ${JSON.stringify(chunk)}\n\n`).join('') + 'data: [DONE]\n\n'
+  const mockFetch = (async () => new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } })) as unknown as typeof fetch
+  const result = await runChat(
+    config,
+    'synthetic-command-key',
+    { model: config.modelId, messages: [{ role: 'user', content: 'hi' }], stream: true },
+    new AbortController().signal,
+    10_000,
+    undefined,
+    undefined,
+    mockFetch,
+    undefined,
+    undefined,
+    undefined,
+    text => thinkingUpdates.push(text),
+  )
+  expect(result.state).toBe('completed')
+  expect(result.text).toBe('好的')
+  expect(thinkingUpdates.at(-1)).toBe('先查组件库。再定方案。')
 })

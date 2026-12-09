@@ -131,6 +131,15 @@ export function applyAgentConversationDelta(previous: AgentConversation | null, 
   if (!previous || previous.sessionId !== next.sessionId) return next
   if (next.reset) return next
   if (previous.lastSeq > next.lastSeq) return previous
+  const merged = <T,>(before: T[], incoming: T[], key: (item: T) => string) => {
+    if (!incoming.length) return before
+    const values = new Map(before.map(item => [key(item), item]))
+    for (const item of incoming) values.set(key(item), item)
+    return [...values.values()]
+  }
+  const turns = merged(previous.turns, next.turns, item => item.turnId)
+  const turnMap = new Map(turns.map(turn => [turn.turnId, turn]))
+  const tools = merged(previous.tools, next.tools, item => item.toolCallId)
   const mergeMessages = () => {
     if (!next.messages.length && !next.turns.some(turn => turn.state !== 'active')) return previous.messages
     const messages = new Map(previous.messages.map(message => [message.messageId, message]))
@@ -139,25 +148,54 @@ export function applyAgentConversationDelta(previous: AgentConversation | null, 
       messages.set(message.messageId, before ? { ...message, createdAt: before.createdAt,
         ...(message.editedAt ?? before.editedAt ? { editedAt: message.editedAt ?? before.editedAt } : {}) } : message)
     }
-    const turns = new Map(next.turns.map(turn => [turn.turnId, turn]))
     for (const [id, message] of messages) {
       if (message.state !== 'streaming') continue
-      const turn = turns.get(message.turnId)
+      const turn = turnMap.get(message.turnId)
       if (!turn || !['completed', 'stopped', 'interrupted', 'failed'].includes(turn.state)) continue
       messages.set(id, { ...message, state: turn.state === 'stopped' ? 'stopped' : turn.state === 'failed' ? 'failed' : 'settled' })
     }
     return [...messages.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
   }
-  const merged = <T,>(before: T[], incoming: T[], key: (item: T) => string) => {
-    if (!incoming.length) return before
-    const values = new Map(before.map(item => [key(item), item]))
-    for (const item of incoming) values.set(key(item), item)
-    return [...values.values()]
+  const messages = mergeMessages()
+  const mergeThinking = () => {
+    const incoming = next.thinking ?? []
+    const items = new Map((previous.thinking ?? []).map(item => [item.messageId, item]))
+    for (const item of incoming) {
+      const before = items.get(item.messageId)
+      items.set(item.messageId, before ? {
+        ...item,
+        createdAt: before.createdAt,
+        ...(item.completedAt ?? before.completedAt ? { completedAt: item.completedAt ?? before.completedAt } : {}),
+      } : item)
+    }
+    const earliest = (candidates: Array<string | undefined>) =>
+      candidates.filter((value): value is string => typeof value === 'string').sort()[0]
+    for (const [id, item] of items) {
+      if (!item.active && item.completedAt) continue
+      const turn = turnMap.get(item.turnId)
+      const toolAt = earliest(tools
+        .filter(tool => tool.stepId === item.stepId && tool.createdAt && tool.createdAt >= item.createdAt)
+        .map(tool => tool.createdAt))
+      const answerAt = earliest(messages
+        .filter(message => message.role === 'assistant' && message.turnId === item.turnId
+          && (!item.stepId || message.stepId === item.stepId) && message.createdAt >= item.createdAt)
+        .map(message => message.createdAt))
+      const completedAt = item.completedAt ?? earliest([toolAt, answerAt, turn?.completedAt ?? undefined])
+      const settled = !!completedAt || (!!turn && turn.state !== 'active')
+      if (settled) {
+        items.set(id, {
+          ...item,
+          active: false,
+          ...(completedAt ? { completedAt } : {}),
+        })
+      }
+    }
+    return [...items.values()]
   }
-  return { ...next, messages: mergeMessages(),
-    thinking: merged(previous.thinking ?? [], next.thinking ?? [], item => item.messageId), contextUsage: next.contextUsage ?? previous.contextUsage,
-    turns: merged(previous.turns, next.turns, item => item.turnId), inputs: merged(previous.inputs, next.inputs, item => item.inputId),
-    questions: merged(previous.questions, next.questions, item => item.questionId), tools: merged(previous.tools, next.tools, item => item.toolCallId),
+  return { ...next, messages,
+    thinking: mergeThinking(), contextUsage: next.contextUsage ?? previous.contextUsage,
+    turns, inputs: merged(previous.inputs, next.inputs, item => item.inputId),
+    questions: merged(previous.questions, next.questions, item => item.questionId), tools,
     workspaces: merged(previous.workspaces, next.workspaces, item => item.toolCallId),
     citations: merged(previous.citations ?? [], next.citations ?? [], item => item.citation.citationId) }
 }

@@ -15,9 +15,10 @@ const ready = (item: AgentSession) => item.state === 'ready' && !item.deleted &&
 const newest = (items: readonly AgentSession[]) => [...items].sort((a, b) =>
   b.updatedAt.localeCompare(a.updatedAt) || b.sessionId.localeCompare(a.sessionId))[0]
 
-export function TeacherHomeAgent({ subject, selection, readOnly, onSettings, onOpenSource, scrollMemory, channelClient, requestedSessionId }: {
+export function TeacherHomeAgent({ subject, selection, readOnly, onSettings, onOpenSource, onOpenComponentDesigner, scrollMemory, channelClient, requestedSessionId }: {
   subject: SessionSubject; selection: ModelSelectionController; readOnly: boolean
   onSettings(): void; onOpenSource?(target: { courseId: string; taskId?: string; submissionId?: string }): void
+  onOpenComponentDesigner?(componentId: string): void
   scrollMemory?: MutableRefObject<ConversationScrollPosition | null>
   channelClient?: ChannelsTasksClient | null
   requestedSessionId?: string
@@ -83,7 +84,7 @@ export function TeacherHomeAgent({ subject, selection, readOnly, onSettings, onO
       </div>}
       <ProductAgent identity={subject.identity} spaceKey={subject.spaceKey} namespace={subject.namespace}
         sessionId={active?.sessionId} session={active} selection={selection} readOnly={readOnly}
-        onSettings={onSettings} onSession={onSession} teacherHome onOpenTeacherSource={onOpenSource}
+        onSettings={onSettings} onSession={onSession} teacherHome onOpenTeacherSource={onOpenSource} onOpenComponentDesigner={onOpenComponentDesigner}
         onNewConversation={startNew} directoryPending={!history.ready && !!history.client}
         directoryError={history.ready || !history.error ? undefined : history.error}
         onRetryDirectory={() => void history.retry()} scrollMemory={scrollMemory} />

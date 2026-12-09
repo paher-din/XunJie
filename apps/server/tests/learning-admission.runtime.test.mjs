@@ -42,6 +42,7 @@ async function harness(policy = {}, storageWrapper = storage => storage) {
   const feeSources = new Map(), streams = new Map(), identities = new Map(), preflights = new Map(), authorizations = new Map(), inputs = new Map();
   const connectionFailures = new Map();
   const transportHolds = new Map();
+  const sessionIds = new Map();
   let sends = 0;
   const rules = { ...defaultLearningAdmissionPolicy, version: 'r9-test-v1', ...policy };
   function owner(dispatcher = { id: 'live', hasEnded: async () => false }) {
@@ -49,6 +50,7 @@ async function harness(policy = {}, storageWrapper = storage => storage) {
       credential: async () => 'synthetic-r9-secret', learningAdmissionPolicy: rules,
       snapshot: async () => { throw new Error('learning must not use the probe snapshot'); },
       prepareChat: async (identity, input) => ({ connection, credentialRef: randomUUID(),
+        ...(sessionIds.has(input.attemptId) ? { segment: { segmentId: input.segmentId, sequence: 0, sessionId: sessionIds.get(input.attemptId) } } : {}),
         source: { kind: 'personal', ownerScope: 'shared-owner', feeSource: feeSources.get(identity.principalId) ?? 'shared-fee' },
         payload: { model: 'fixture', messages: [{ role: 'user', content: input.input.text }], max_tokens: input.limits.maxOutputTokens,
           stream: true, stream_options: { include_usage: true } } }),
@@ -89,7 +91,7 @@ async function harness(policy = {}, storageWrapper = storage => storage) {
       choices: [{ index: 0, delta: { role: 'assistant', content: '完成' }, finish_reason: 'stop' }], usage }) + '\n\ndata: [DONE]\n\n'));
     controller.close();
   }
-  return { fixture, environmentId, binding, backend, feeSources, preflights, authorizations, connectionFailures, transportHolds, rules, owner, receive, finish,
+  return { fixture, environmentId, binding, backend, feeSources, preflights, authorizations, connectionFailures, transportHolds, sessionIds, rules, owner, receive, finish,
     get storage() { return storage; }, get checks() { return checks; }, get sends() { return sends; },
     async reopen(dispatcher) { await storage.close(); storage = await openStorage({ binding, migrations, backend }); checks = createChecks(storage, owner(dispatcher)); },
     async close() {
@@ -172,7 +174,7 @@ test('R9 real PG atomically limits shared fees and physical/principal slots, byp
 });
 
 test('R9 a logical cancellation cannot release a transport that has not actually returned', { timeout: 90000 }, async () => {
-  const h = await harness();
+  const h = await harness({ maxPrincipalPhysical: 1 });
   let release;
   const held = new Promise(resolve => { release = resolve; });
   try {
@@ -281,7 +283,7 @@ test('R9 a confirmed terminal without final usage releases only physical capacit
 });
 
 test('R9 more than twenty blocked requests neither cap owner capacity nor hide an eligible later subject', { timeout: 90000 }, async () => {
-  const h = await harness({ maxPhysical: 32, maxFeeSourcePhysical: 32 });
+  const h = await harness({ maxPhysical: 32, maxFeeSourcePhysical: 32, maxPrincipalPhysical: 1 });
   try {
     const a = actor(h.environmentId);
     const first = await h.receive(a, 'a-active');
@@ -554,3 +556,54 @@ for (const failure of ['unavailable', 'commit-unknown']) {
     } finally { await h.close(); }
   });
 }
+
+test('one named session serializes its calls while another session of the same principal can dispatch', { timeout: 90000 }, async () => {
+  const h = await harness();
+  try {
+    const identity = actor(h.environmentId), sessionId = randomUUID();
+    const first = randomUUID(), next = randomUUID(), independent = randomUUID();
+    h.sessionIds.set(first, sessionId);
+    h.sessionIds.set(next, sessionId);
+    h.sessionIds.set(independent, randomUUID());
+    await h.receive(identity, 'first', first);
+    await h.receive(identity, 'next', next);
+    await h.receive(identity, 'independent', independent);
+    await h.checks.dispatch(identity, first);
+    await until(async () => h.sends, value => value === 1);
+    await h.checks.dispatch(identity, next);
+    assert.equal((await h.checks.read(identity, next)).reason, 'learning-session-concurrency');
+    await h.checks.dispatch(identity, independent);
+    await until(async () => h.sends, value => value === 2);
+    h.finish('first'); h.finish('independent');
+    await until(() => h.checks.read(identity, first), fact => fact.state === 'completed');
+    await h.checks.dispatch(identity, next);
+    await until(async () => h.sends, value => value === 3);
+    h.finish('next');
+    await h.checks.drain();
+    await h.checks.validate();
+  } finally { await h.close(); }
+});
+
+test('R9 default unbounded fee policy dispatches subsequent and large requests after unknown charges without fee budget errors', { timeout: 90000 }, async () => {
+  const h = await harness();
+  const largeLabel = 'large-' + 'x'.repeat(20_000);
+  try {
+    assert.equal(h.rules.feeBudgetTokens, null);
+    const a = actor(h.environmentId), b = actor(h.environmentId);
+    const first = await h.receive(a, 'unbilled-unknown');
+    await h.checks.dispatch(a, first);
+    await until(async () => h.sends, value => value === 1);
+    h.finish('unbilled-unknown', null);
+    await until(() => h.checks.read(a, first), fact => fact.state === 'completed');
+    const second = await h.receive(b, largeLabel);
+    await h.checks.dispatch(b, second);
+    await until(async () => h.sends, value => value === 2);
+    const fact = await h.checks.read(b, second);
+    assert.equal(fact.dispatched, true);
+    assert.notEqual(fact.reason, 'learning-fee-budget');
+    assert.notEqual(fact.reason, 'learning-request-exceeds-budget');
+    h.finish(largeLabel);
+    await until(() => h.checks.read(b, second), item => item.state === 'completed');
+    await h.checks.drain(); await h.checks.validate();
+  } finally { await h.close(); }
+});

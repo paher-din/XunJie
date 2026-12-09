@@ -42,7 +42,7 @@ const PLUGIN_TOOL_POLICIES: Record<string, PluginToolPolicy> = {
   },
   design_course_component: {
     ownerPluginId: 'teacher-component-design',
-    allowedScenarios: ['teacher-assistant'],
+    allowedScenarios: ['teacher-assistant', 'teacher-home-assistant'],
     supportsManifest: version => supportsCourseComponentPlanning(version),
     requiredSkills: (version, mode) => {
       if ((mode === 'read' || mode === 'inventory') && supportsComponentDesignAudit(version)) return [];
@@ -52,7 +52,7 @@ const PLUGIN_TOOL_POLICIES: Record<string, PluginToolPolicy> = {
   },
   build_course_component: {
     ownerPluginId: 'teacher-component-design',
-    allowedScenarios: ['teacher-assistant'],
+    allowedScenarios: ['teacher-assistant', 'teacher-home-assistant'],
     requiredSkills: (version, mode) => {
       if (mode === 'read' && supportsComponentDesignAudit(version)) return [];
       return Number(version.split('.')[0]) >= 3 ? ['course-component-design', 'component-design-review'] : ['course-component-design'];
@@ -61,7 +61,7 @@ const PLUGIN_TOOL_POLICIES: Record<string, PluginToolPolicy> = {
   },
   build_connection_component: {
     ownerPluginId: 'teacher-component-design',
-    allowedScenarios: ['teacher-assistant'],
+    allowedScenarios: ['teacher-assistant', 'teacher-home-assistant'],
     requiredSkills: () => ['course-component-design', 'component-design-review'],
   },
 };

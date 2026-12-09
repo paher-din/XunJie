@@ -4,10 +4,10 @@ import type { AgentConversation } from '@xunjie/contracts/agent-service'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { beforeEach, afterEach, it, expect, vi } from 'vitest'
-import { SessionConversation } from './SessionConversation'
+import { SessionConversation, failureCopyOf } from './SessionConversation'
 import { SessionQuestionBox } from './SessionQuestion'
 import { AgentSessionsClient } from './agent-sessions'
-import { useAgentSession, type AgentSessionController } from './useAgentSession'
+import { useAgentSession, useAgentSessionHistory, type AgentSessionController } from './useAgentSession'
 const id = () => crypto.randomUUID()
 const identity = { kind: 'personal' as const, environmentId: id(), spaceId: id(), principalId: id(), name: '个人' }
 const client = new AgentSessionsClient({ identity, spaceKey: 'personal', namespace: 'test' })
@@ -299,4 +299,114 @@ it('an ambiguous HTTP failure preserves the original mutation and prevents anoth
   await act(async () => { root.render(<View sessionId={sessionId} />); await settle() })
   expect(writes).toHaveLength(2)
   expect(writes[1]).toEqual(writes[0])
+})
+
+it.each(['poll only', 'newer retry wins', 'older poll fails'] as const)('keeps the newly created session when an earlier list poll finishes late (%s)', async scenario => {
+  const homeSubject = { identity: { ...identity, kind: 'school' as const }, spaceKey: 'personal', namespace: 'test', teacherHome: true as const }
+  const reads: Array<(response: Response) => void> = []
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { reads.push(resolve) })))
+  let historyState!: ReturnType<typeof useAgentSessionHistory>
+  function HistoryView() {
+    historyState = useAgentSessionHistory(homeSubject)
+    return <div>{historyState.items.map(item => item.sessionId).join(',')}</div>
+  }
+  await act(async () => { root.render(<HistoryView />); await settle() })
+  const createdSession = {
+    sessionId: id(),
+    requestId: id(),
+    identity: homeSubject.identity,
+    scenario: 'teacher-home-assistant' as const,
+    state: 'ready' as const,
+    title: '新创建的主页对话',
+    archived: false,
+    deleted: false,
+    pinned: false,
+    owner: {
+      version: 1 as const,
+      connectionId: id(),
+      installationId: id(),
+      target: {
+        environmentId: homeSubject.identity.environmentId,
+        serviceId: id(),
+        unit: 'teaching-agent' as const,
+        endpoint: 'http://127.0.0.1:0',
+        protocolVersion: 1 as const,
+        capabilities: ['agent.sessions.v3'],
+      },
+    },
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    readyAt: new Date().toISOString(),
+  }
+  await act(async () => { historyState.upsert(createdSession); await settle() })
+  expect(host.textContent).toContain(createdSession.sessionId)
+  if (scenario !== 'poll only') {
+    await act(async () => {
+      const retry = historyState.retry()
+      await settle()
+      reads[1]!(new Response(JSON.stringify({ items: [createdSession] })))
+      await retry
+    })
+  }
+  await act(async () => {
+    reads[0]!(scenario === 'older poll fails' ? new Response(null, { status: 503 }) : new Response(JSON.stringify({ items: [] })))
+    await settle()
+  })
+  expect(host.textContent).toContain(createdSession.sessionId)
+  expect(historyState.items.some(item => item.sessionId === createdSession.sessionId)).toBe(true)
+  expect(historyState.error).toBe('')
+})
+
+it('SessionConversation keeps thinking, tools, and waiting indicator visible when synthetic question answers exist in inputs', async () => {
+  const sessionId = id(), turnId = id(), stepId = id(), visibleInputId = id(), syntheticAnswerInputId = id(), toolCallId = id()
+  const now = new Date().toISOString()
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+  const projection: AgentConversation = {
+    sessionId,
+    lastSeq: 3,
+    messages: [{ messageId: 'input:' + visibleInputId, inputId: visibleInputId, turnId, role: 'user', text: '帮我新建组件', state: 'settled', createdAt: now }],
+    turns: [{ turnId, sessionId, requestId: id(), trigger: 'user', originNotificationId: null, state: 'active', reason: '', ownerInstanceId: 'test', createdAt: now, updatedAt: now, completedAt: null }],
+    inputs: [
+      { inputId: visibleInputId, turnId, version: 1, state: 'adopted', text: '帮我新建组件', createdAt: now },
+      { inputId: syntheticAnswerInputId, turnId, version: 1, state: 'adopted', text: '确认方案', createdAt: now },
+    ],
+    questions: [],
+    tools: [{ toolCallId, turnId, stepId, inputId: visibleInputId, name: 'teacher_courses', state: 'closed', result: { kind: 'completed', outcome: 'success', summary: '已查询课程目录' }, stepNo: 1, createdAt: now }],
+    workspaces: [],
+    thinking: [{ messageId: 'thinking:' + id(), turnId, inputId: visibleInputId, stepId, stepNo: 1, text: '正在排查线索', createdAt: now, active: true }],
+  }
+  let currentProjection: AgentConversation = { ...projection, lastSeq: 2, tools: [], thinking: [] }
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(currentProjection))))
+  function TraceView() {
+    const current = useAgentSession(client, sessionId, true)
+    controller = current
+    return <SessionConversation controller={current} />
+  }
+  await act(async () => { root.render(<TraceView />); await settle() })
+  expect(host.querySelector('.turn-waiting')).not.toBeNull()
+  currentProjection = { ...projection, lastSeq: 3, tools: [] }
+  await act(async () => { await controller.refresh(); await settle() })
+  expect(host.querySelector('.turn-waiting')).toBeNull()
+  expect(host.querySelector('.agent-trace-group-trigger')).not.toBeNull()
+  expect(host.textContent).toContain('正在排查线索')
+  currentProjection = { ...projection, lastSeq: 4 }
+  await act(async () => { await controller.refresh(); await settle() })
+  expect(host.querySelector(`[data-command-id="${toolCallId}"]`)).not.toBeNull()
+  const thinkingTrigger = host.querySelector<HTMLButtonElement>('.agent-thinking-trigger')
+  expect(thinkingTrigger).not.toBeNull()
+  if (thinkingTrigger!.getAttribute('aria-expanded') !== 'true') {
+    await act(async () => { thinkingTrigger!.click(); await settle() })
+  }
+  expect(host.textContent).toContain('正在排查线索')
+})
+
+it('failureCopyOf maps learning fee budget codes to the usage limit family', () => {
+  expect(failureCopyOf({ state: 'failed', reason: 'learning-fee-budget' })).toMatchObject({
+    title: '这次回答超出用量上限',
+    code: 'learning-fee-budget',
+  })
+  expect(failureCopyOf({ state: 'failed', reason: 'learning-request-exceeds-budget' })).toMatchObject({
+    title: '这次回答超出用量上限',
+    code: 'learning-request-exceeds-budget',
+  })
 })

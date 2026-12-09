@@ -5,7 +5,7 @@ import type {
   TeacherComponentStatus,
 } from '@xunjie/contracts/teacher-component-library'
 import { EmptyState } from '@xunjie/ui/empty'
-import { Button, FilterRail, SearchField, SelectField } from '@xunjie/ui/foundation'
+import { Button, FilterRail, SearchField } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
 import { Icon } from '@xunjie/ui/icons'
 import { SettingsActionMenu } from '@xunjie/ui/settings'
@@ -14,7 +14,7 @@ import { useDelayedFlag } from '../lib/useDelayedFlag'
 import type { SessionSubject } from '../product/agent-sessions'
 import type { ModelSelectionController } from '../product/ModelSelection'
 import type { TeacherCourse } from './data'
-import { TeacherCourseAgent } from './TeacherCourseAgent'
+import { TeacherComponentHomeAgent } from './TeacherComponentHomeAgent'
 import { ComponentDesigner } from './ComponentDesigner'
 import { ComponentExtractDialog } from './ComponentExtractDialog'
 import { ComponentImportDialog } from './ComponentImportDialog'
@@ -73,7 +73,7 @@ function renderCardBadge(item: TeacherComponentItem) {
 
 export function ComponentLibraryPane({
   subject,
-  courses,
+  courses = [],
   selection,
   onOpenModelSettings,
   readOnly = false,
@@ -81,9 +81,10 @@ export function ComponentLibraryPane({
   onConsumeInitialComponent,
   returnToTask,
   onReturnToTask,
+  onOpenTeacherSource,
 }: {
   subject: SessionSubject
-  courses: TeacherCourse[]
+  courses?: TeacherCourse[]
   selection: ModelSelectionController
   onOpenModelSettings: () => void
   readOnly?: boolean
@@ -91,6 +92,7 @@ export function ComponentLibraryPane({
   onConsumeInitialComponent?: () => void
   returnToTask?: { courseId: string; taskId?: string; draftId?: string; label?: string } | null
   onReturnToTask?: () => void
+  onOpenTeacherSource?: (target: { courseId: string; taskId?: string; submissionId?: string }) => void
 }) {
   const client = useMemo(() => new TeacherComponentLibraryClient(subject), [subject])
   const [items, setItems] = useState<TeacherComponentItem[]>([])
@@ -102,8 +104,6 @@ export function ComponentLibraryPane({
   const [importOpen, setImportOpen] = useState(false)
   const [extractOpen, setExtractOpen] = useState(false)
   const [newSession, setNewSession] = useState('')
-  const [courseChoice, setCourseChoice] = useState(returnToTask?.courseId ?? '')
-  const selectedCourse = courseChoice || courses[0]?.courseId || ''
   const [opened, setOpened] = useState<TeacherComponentDetail | null>(null)
   const showSkeleton = useDelayedFlag(loading && items.length === 0)
 
@@ -210,6 +210,8 @@ export function ComponentLibraryPane({
         courses={courses}
         selection={selection}
         onOpenModelSettings={onOpenModelSettings}
+        onOpenComponentDesigner={id => void openComponent(id)}
+        onOpenTeacherSource={onOpenTeacherSource}
         readOnly={readOnly}
         returnToTask={returnToTask}
         onBack={() => {
@@ -248,45 +250,21 @@ export function ComponentLibraryPane({
             <Icon name="arrow-left" size={16} />
           </button>
           <h1>设计新组件</h1>
-          {courses.length > 1 && (
-            <SelectField
-              label="关联课程"
-              className="cd-course-select"
-              value={selectedCourse}
-              options={courses.map(course => ({ value: course.courseId, label: course.name }))}
-              onChange={setCourseChoice}
-            />
-          )}
           <Button variant="outline" busy={busy} disabled={busy || readOnly} onClick={() => void handleCreateStarter()}>
             <Icon name="layers" size={14} />使用观点卡示例
           </Button>
         </header>
         {error && <p className="cd-banner cd-banner--danger cd-designer-alert" role="alert">{error}</p>}
-        {selectedCourse ? (
-          <TeacherCourseAgent
-            key={selectedCourse}
-            subject={subject}
-            courseId={selectedCourse}
-            selection={selection}
-            readOnly={readOnly}
-            onSettings={onOpenModelSettings}
-            componentDesign={{ sessionKey: newSession, workspace: { mode: 'new' } }}
-            onOpenComponentDesigner={id => void openComponent(id)}
-          />
-        ) : (
-          <div className="cd-brief-empty">
-            <EmptyState
-              icon={<Icon name="book-2" size={24} />}
-              title="共创需要关联一门课程"
-              description="当前账号下暂无可用课程，也可以先从观点卡示例起步并按需求调整。"
-              actions={readOnly ? undefined : (
-                <Button type="button" busy={busy} disabled={busy} onClick={() => void handleCreateStarter()}>
-                  使用观点卡示例
-                </Button>
-              )}
-            />
-          </div>
-        )}
+        <TeacherComponentHomeAgent
+          key={newSession}
+          subject={subject}
+          selection={selection}
+          readOnly={readOnly}
+          onSettings={onOpenModelSettings}
+          onOpenSource={onOpenTeacherSource}
+          componentDesign={{ sessionKey: newSession, workspace: { mode: 'new' } }}
+          onOpenComponentDesigner={id => void openComponent(id)}
+        />
       </section>
     )
   }

@@ -81,11 +81,14 @@ function byTurn<T extends { turnId: string }>(items: readonly T[]) {
 
 function indexConversation(conversation: AgentConversation, sendFlightInputId?: string) {
   const inputs = new Map(conversation.inputs.map(input => [input.inputId, input]))
+  const visibleUserInputs = new Set(
+    conversation.messages.flatMap(message => (message.role === 'user' && message.inputId ? [message.inputId] : [])),
+  )
   const latestInputs = new Map<string, string>()
   let lastInput: AgentConversation['inputs'][number] | undefined
-  // A deferred input belongs to the Turn that will open next, so it must not become the Turn's
-  // "latest input": that would hide the current Turn's trace while the message waits in the queue.
-  for (const input of conversation.inputs) if (input.state !== 'removed' && input.state !== 'deferred') {
+  // A deferred input belongs to the Turn that will open next, and synthetic question answers
+  // have no user bubble: neither may overwrite `latestInputs` or hide the visible request trace.
+  for (const input of conversation.inputs) if (input.state !== 'removed' && input.state !== 'deferred' && visibleUserInputs.has(input.inputId)) {
     latestInputs.set(input.turnId, input.inputId)
     lastInput = input
   }
@@ -437,7 +440,8 @@ export const SESSION_FAILURE_FAMILIES: readonly SessionFailureFamily[] = [
   { label: '正文为空', codes: ['empty-visible-output'],
     title: '模型结束了回答，但正文是空的', desc: '重新发送一次；连续出现就换个模型。' },
   { label: '用量上限', codes: ['budget_exhausted', 'budget-exhausted', 'quota', 'step-budget-exhausted', 'tool-budget-exhausted',
-    'input-budget-exhausted', 'output-budget-exhausted', 'max_output_tokens', 'length'],
+    'input-budget-exhausted', 'output-budget-exhausted', 'max_output_tokens', 'length',
+    'learning-fee-budget', 'learning-request-exceeds-budget'],
     title: '这次回答超出用量上限', desc: '单回合有步数与用量上限。把问题拆小、少带一些材料再问；已经写出的部分保留在上面。' },
   { label: '材料超出上下文', codes: ['context-capacity-exceeded', 'context-capacity-preflight'],
     title: '材料太多，模型装不下', desc: '这次引用的内容超出了上下文长度。少选几个文件，或只引用需要的段落。' },

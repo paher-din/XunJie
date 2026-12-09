@@ -1338,41 +1338,60 @@ export async function createProductLearningApplication(context: {
           for (const item of references) await verifyTeacherAttachment(session, item);
         },
         async teacherScene(session) {
-          if (session.scenario === 'teacher-home-assistant') return createTeacherHomeAssistant({ port: teacherHomePort });
+          const gateway = await gatewayForSession(session.identity, session.sessionId);
+          const documents = (attachments: readonly import('@xunjie/contracts/teacher-agent').TeacherAttachment[]) =>
+            createDocumentTools({ materials: sessionMaterials, models: gateway, attachments,
+              scope: { kind: 'session', sessionId: session.sessionId },
+              source: { sourceId: 'local-personal', owner: { ...data!.storage.owner, version: 1 } } });
+          const componentLibrary = teacherComponentLibrary ? {
+            read: async (componentId: string) => (await teacherComponentLibrary.execute(session.identity, { action: 'read', componentId })) as import('@xunjie/contracts/teacher-component-library').TeacherComponentDetail,
+            list: (query?: string) => teacherComponentLibrary.list(session.identity, { status: 'all', ...(query ? { query } : {}) }),
+            saveDraft: async (payload: {
+              toolCallId: string;
+              bundle: import('@xunjie/contracts/components').ComponentImport;
+              summary?: string;
+              tags?: string[];
+              authoredSource?: import('@xunjie/contracts/teacher-component-library').TeacherComponentAuthoredSource;
+              metadata?: import('@xunjie/contracts/teacher-component-library').TeacherComponentDraftMetadata;
+            }) => {
+              const detail = await teacherComponentLibrary.execute(session.identity, {
+                action: 'createDraft',
+                requestId: operationId(`chat-component-draft:${session.sessionId}:${payload.toolCallId}`),
+                origin: 'authored',
+                title: payload.bundle.manifest.title,
+                ...(payload.summary ? { summary: payload.summary } : {}),
+                ...(payload.tags ? { tags: payload.tags } : {}),
+                ...(payload.authoredSource ? { authoredSource: payload.authoredSource } : {}),
+                bundle: payload.bundle,
+                ...(payload.metadata ? { metadata: payload.metadata } : {}),
+              }) as { item: { componentId: string }; draft: { draftId: string } | null };
+              return { componentId: detail.item.componentId, draftId: detail.draft?.draftId ?? detail.item.componentId };
+            },
+          } : undefined;
+          const readComponentCall = (callId: string) => readSessionToolCall(agent.storage, session.sessionId, callId);
+          const verifyAttachment = (attachment: import('@xunjie/contracts/teacher-agent').TeacherAttachment) =>
+            verifyTeacherAttachment(session, attachment);
+          if (session.scenario === 'teacher-home-assistant') {
+            return createTeacherHomeAssistant({
+              port: teacherHomePort,
+              documents,
+              verifyAttachment,
+              readComponentCall,
+              ...(componentLibrary ? { componentLibrary } : {}),
+            });
+          }
           if (!session.courseId) throw new StorageError('corrupt');
           const course = isBoundTeacher(session.identity) ? connectedSchool().teacherPublished(session.identity, session.courseId)
             : courses.teacherPublished(session.identity, session.courseId, async () => {
               await directory.read(session.identity, session.sessionId);
             });
-          const gateway = await gatewayForSession(session.identity, session.sessionId);
-          const documents = (attachments: readonly import('@xunjie/contracts/teacher-agent').TeacherAttachment[]) =>
-            createDocumentTools({ materials: sessionMaterials, models: gateway, attachments,
-            scope: { kind: 'session', sessionId: session.sessionId },
-            source: { sourceId: 'local-personal', owner: { ...data!.storage.owner, version: 1 } } });
           return createTeacherAssistant({ course, documents, canSaveAttachmentEvidence: !isBoundTeacher(session.identity),
             commandTool: commandHostSupportsTool(),
-            verifyAttachment: attachment => verifyTeacherAttachment(session, attachment),
-            readComponentCall: callId => readSessionToolCall(agent.storage, session.sessionId, callId),
+            verifyAttachment,
+            readComponentCall,
             design: command => teacherDesign(session.identity, session.courseId!, command),
             library: command => teacherLibrary(session.identity, session.courseId!, command),
-            ...(teacherComponentLibrary ? { componentLibrary: {
-              read: async componentId => (await teacherComponentLibrary.execute(session.identity, { action: 'read', componentId })) as import('@xunjie/contracts/teacher-component-library').TeacherComponentDetail,
-              list: query => teacherComponentLibrary.list(session.identity, { status: 'all', ...(query ? { query } : {}) }),
-              saveDraft: async payload => {
-                const detail = await teacherComponentLibrary.execute(session.identity, {
-                  action: 'createDraft',
-                  requestId: operationId(`chat-component-draft:${session.sessionId}:${payload.toolCallId}`),
-                  origin: 'authored',
-                  title: payload.bundle.manifest.title,
-                  ...(payload.summary ? { summary: payload.summary } : {}),
-                  ...(payload.tags ? { tags: payload.tags } : {}),
-                  ...(payload.authoredSource ? { authoredSource: payload.authoredSource } : {}),
-                  bundle: payload.bundle,
-                  ...(payload.metadata ? { metadata: payload.metadata } : {}),
-                }) as { item: { componentId: string }; draft: { draftId: string } | null };
-                return { componentId: detail.item.componentId, draftId: detail.draft?.draftId ?? detail.item.componentId };
-              },
-            } } : {}),
+            ...(componentLibrary ? { componentLibrary } : {}),
             ...(sessionSkills ? { skills: { owner: { ...data!.storage.owner, version: 1 },
               scope: selections => ({
                 resolveSession: (identity, sessionId, names) => sessionSkills.resolveSession(identity, sessionId, names, selections),

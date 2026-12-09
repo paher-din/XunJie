@@ -750,11 +750,12 @@ export async function runComponentDesignEvals(): Promise<ComponentDesignEvalRepo
   cases.push(await runCase(
     'plugin-v6-workflow-parity',
     'positive-cross-disciplinary',
-    '插件 v6.0.0 与三阶段创作工作流（inventory -> ask -> confirm -> detail）回归',
+    '插件 v6.1.0 与三阶段创作工作流（inventory -> ask -> confirm -> detail）回归',
     async () => {
       const pluginRaw = await resolveWorkspaceRelativeFile('plugins/teacher-component-design/plugin.json');
-      const pluginJson = JSON.parse(pluginRaw) as { version?: string; skills?: string[] };
-      assertCondition(pluginJson.version === '6.0.0', `Expected plugin version 6.0.0, got ${pluginJson.version}`);
+      const pluginJson = JSON.parse(pluginRaw) as { version?: string; scenarios?: string[]; skills?: string[] };
+      assertCondition(pluginJson.version === '6.1.0', `Expected plugin version 6.1.0, got ${pluginJson.version}`);
+      assertCondition(Array.isArray(pluginJson.scenarios) && pluginJson.scenarios.includes('teacher-home-assistant'), 'Missing teacher-home-assistant scenario in plugin.json');
       assertCondition(Array.isArray(pluginJson.skills) && pluginJson.skills.includes('course-component-design'), 'Missing required skill in plugin.json');
 
       const calls = new Map<string, { toolCallId: string; name: string; state: 'closed'; input: unknown; result: unknown }>();
@@ -884,7 +885,7 @@ export async function runComponentDesignEvals(): Promise<ComponentDesignEvalRepo
         detail.result.kind === 'completed' && detail.result.outcome === 'success',
         `detail failed: ${detail.result.kind === 'completed' ? detail.result.summary : detail.result.kind}`,
       );
-      return 'plugin v6.0.0 与 v4 创作工作流契约 preflight 通过';
+      return 'plugin v6.1.0 与 v4 创作工作流契约 preflight 通过';
     },
   ));
 

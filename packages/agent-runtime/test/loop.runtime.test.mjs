@@ -1690,3 +1690,44 @@ test('tracing: rejected main attempt and compaction have their own linked attemp
     assert.ok(trace.spans.some(span => span.name === 'xunjie.capacity' && span.parent === summary));
   } finally { await h.close(); }
 });
+
+test('快速结束的模型请求在退出前冲刷最终 thinking 进度事件', async () => {
+  const h = await harness([{ text: '收到' }], []);
+  let dispatchedAttemptId = null;
+  const dispatch = h.gateway.checks.dispatch;
+  h.gateway.checks.dispatch = async (...args) => {
+    dispatchedAttemptId = args[1];
+    return dispatch(...args);
+  };
+  h.gateway.checks.progress = async (_identity, attemptId) => {
+    if (attemptId === dispatchedAttemptId) {
+      return { revision: 1, text: '收到', thinking: '先核对条件，再给结论。' };
+    }
+    return null;
+  };
+  try {
+    const receipt = await h.runtime.submit(h.identity, input(h.session.sessionId, '快速提问'));
+    await h.settle();
+    const events = await h.runtime.events(h.identity, h.session.sessionId);
+    const progress = events.find(event => event.kind === 'model-progress' && event.body.turnId === receipt.turnId);
+    assert.ok(progress);
+    assert.equal(progress.body.thinking, '先核对条件，再给结论。');
+    await validateAgentRuntime(h.storage);
+  } finally { await h.close(); }
+});
+
+test('非工具回合模型正文为空时按 empty-visible-output 失败并推进段纪元', async () => {
+  const h = await harness([{ text: '   ', toolIntents: [] }], []);
+  try {
+    const receipt = await h.runtime.submit(h.identity, input(h.session.sessionId, '请继续回答'));
+    await h.settle();
+    const snapshot = await h.runtime.sessionSnapshot(h.identity, h.session.sessionId);
+    const turn = snapshot.turns.find(item => item.turnId === receipt.turnId);
+    assert.equal(turn.state, 'failed');
+    assert.equal(turn.reason, 'empty-visible-output');
+    const { rows: [row] } = await h.storage.read('SELECT state FROM agent_runtime_sessions WHERE session_id=$1', [h.session.sessionId]);
+    assert.equal(row.state.segmentEpoch, 1);
+    assert.equal(row.state.history.some(entry => entry.role === 'assistant'), false);
+    await validateAgentRuntime(h.storage);
+  } finally { await h.close(); }
+});

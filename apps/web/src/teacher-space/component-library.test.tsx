@@ -20,7 +20,8 @@ import type { ModelSelectionController } from '../product/ModelSelection'
 import { ComponentImportDialog } from './ComponentImportDialog'
 import { ComponentExtractDialog } from './ComponentExtractDialog'
 import { ComponentLibraryPane } from './ComponentLibraryPane'
-import * as courseAgent from './TeacherCourseAgent'
+import * as componentHomeAgent from './TeacherComponentHomeAgent'
+import { TeacherComponentHomeAgent } from './TeacherComponentHomeAgent'
 import { CourseComponentResult } from '../product/CourseComponentResult'
 import { ComponentDesigner } from './ComponentDesigner'
 import { ComponentSyncDialog } from './ComponentSyncDialog'
@@ -177,6 +178,15 @@ it('filters items in ComponentLibraryPane, opens import menu/dialog, and launche
   }
 
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.startsWith('/api/learning/agent-sessions?home=1')) {
+      return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.startsWith('/api/learning/plugins')) {
+      return new Response(JSON.stringify([]), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.startsWith('/api/learning/agent-settings')) {
+      return new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
     expect(url).toBe('/api/learning/teacher-component-library')
     const command = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
     commands.push(command)
@@ -251,6 +261,8 @@ it('filters items in ComponentLibraryPane, opens import menu/dialog, and launche
     await settle()
   })
   expect(commands.some(cmd => cmd.action === 'createDraft')).toBe(false)
+  expect(host.textContent).not.toContain('共创需要关联一门课程')
+  expect(host.textContent).toContain('想让学生动手做什么？')
   const sample = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent === '使用观点卡示例')
   await act(async () => { sample!.click(); await settle() })
   expect(commands.some(cmd => cmd.action === 'createDraft')).toBe(true)
@@ -309,7 +321,16 @@ it('shows validation blockers in ComponentImportDialog and publishes valid v4 C1
   const l1PassReport = makeReport({ valid: true, errors: [], warnings: [] })
 
   const commands: Record<string, unknown>[] = []
-  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.startsWith('/api/learning/agent-sessions?home=1')) {
+      return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.startsWith('/api/learning/plugins')) {
+      return new Response(JSON.stringify([]), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.startsWith('/api/learning/agent-settings')) {
+      return new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
     const command = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
     commands.push(command)
     if (command.action === 'validate') {
@@ -448,7 +469,16 @@ it('extracts WP09 artifacts in ComponentExtractDialog and syncs compatible draft
   extractedDetail.draft!.metadata = { extractedFromArtifact: { artifactId: '00000000-0000-4000-8000-000000000501', revisionId: '00000000-0000-4000-8000-000000000502', strippedCapabilities: ['student.respond'] } }
   const commands: Record<string, unknown>[] = []
 
-  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.startsWith('/api/learning/agent-sessions?home=1')) {
+      return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.startsWith('/api/learning/plugins')) {
+      return new Response(JSON.stringify([]), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.startsWith('/api/learning/agent-settings')) {
+      return new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
     const command = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
     commands.push(command)
     if (command.action === 'listExtractableArtifacts') {
@@ -570,7 +600,16 @@ it('supports C2 mark-js whitelist selection in settings and Agent Dry-Run Trace 
     selfTestSteps: [{ kind: 'dependency-loads' as const, checkId: 'loads-highlight-library', dependencyIds: ['mark-js'], expect: { globalName: 'Mark' } }],
   }
   const commands: Record<string, unknown>[] = []
-  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.startsWith('/api/learning/agent-sessions?home=1')) {
+      return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.startsWith('/api/learning/plugins')) {
+      return new Response(JSON.stringify([]), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.startsWith('/api/learning/agent-settings')) {
+      return new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
     const command = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
     commands.push(command)
     if (command.action === 'listApprovedDependencies') {
@@ -671,13 +710,44 @@ it('supports C2 mark-js whitelist selection in settings and Agent Dry-Run Trace 
   expect(host.textContent).toContain('状态视图投影 (1)')
 })
 
+it('protects unsaved edits when opening another component from the conversation', async () => {
+  const detail = makeDetail(await createStarterV4Component('当前组件'))
+  const client = new TeacherComponentLibraryClient(subject)
+  vi.spyOn(client, 'listApprovedDependencies').mockResolvedValue([])
+  const openDesigner = vi.fn()
+  const otherId = '00000000-0000-4000-8000-000000000112'
+  vi.spyOn(componentHomeAgent, 'TeacherComponentHomeAgent').mockImplementation(({ onOpenComponentDesigner }) =>
+    <button onClick={() => onOpenComponentDesigner?.(otherId)}>在设计器打开</button>)
+  await act(async () => {
+    root.render(<ComponentDesigner client={client} detail={detail} selection={selectionStub}
+      courses={[]} readOnly={false} onOpenModelSettings={vi.fn()} onBack={vi.fn()}
+      onUpdated={vi.fn()} onForked={vi.fn()} onOpenComponentDesigner={openDesigner} />)
+    await settle()
+  })
+  const title = host.querySelector<HTMLInputElement>('input[aria-label="组件名称"]')!
+  await act(async () => { setFormValue(title, '待保存名称') })
+  async function click(label: string) {
+    const button = Array.from(document.querySelectorAll('button')).find(item => item.textContent === label)
+    expect(button).toBeDefined()
+    await act(async () => { button!.click(); await settle() })
+  }
+  await click('在设计器打开')
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('待保存名称')
+  await click('继续编辑')
+  expect(openDesigner).not.toHaveBeenCalled()
+  expect(title.value).toBe('待保存名称')
+  await click('在设计器打开')
+  await click('直接退出')
+  expect(openDesigner).toHaveBeenCalledExactlyOnceWith(otherId)
+})
+
 it('tries a co-created result without changing the current component until adoption', async () => {
   const detail = makeDetail(await createStarterV4Component('当前组件'))
   const candidate = await createStarterV4Component('候选组件')
   const client = new TeacherComponentLibraryClient(subject)
   vi.spyOn(client, 'listApprovedDependencies').mockResolvedValue([])
   const saved = vi.spyOn(client, 'saveDraft').mockResolvedValue(detail)
-  vi.spyOn(courseAgent, 'TeacherCourseAgent').mockImplementation(({ componentDesign }) => {
+  vi.spyOn(componentHomeAgent, 'TeacherComponentHomeAgent').mockImplementation(({ componentDesign }) => {
     expect(componentDesign?.workspace).toMatchObject({ mode: 'edit', componentId: detail.item.componentId,
       entrySha256: detail.draft!.bundle.manifest.entry.sha256 })
     return <CourseComponentResult toolCallId="candidate-call" result={{ bundle: candidate.bundle }}
@@ -686,7 +756,7 @@ it('tries a co-created result without changing the current component until adopt
   const onUpdated = vi.fn()
   await act(async () => {
     root.render(<ComponentDesigner client={client} detail={detail} selection={selectionStub}
-      courses={[{ courseId: 'course', name: '课堂', tasks: [] }]} onOpenModelSettings={vi.fn()}
+      courses={[]} onOpenModelSettings={vi.fn()}
       onBack={vi.fn()} onUpdated={onUpdated} onForked={vi.fn()} />)
     await settle()
   })
@@ -707,4 +777,93 @@ it('tries a co-created result without changing the current component until adopt
     componentId: detail.item.componentId, draftId: detail.draft!.draftId, bundle: candidate.bundle,
   }))
   expect(onUpdated).toHaveBeenCalledWith(detail)
+})
+
+it('defaults component co-creation to an isolated Home Agent session and supports switching existing home sessions', async () => {
+  const existingSessionId = '00000000-0000-4000-8000-000000000888'
+  const now = '2026-12-09T01:00:00.000Z'
+  const owner = {
+    version: 1,
+    connectionId: '00000000-0000-4000-8000-000000000010',
+    installationId: '00000000-0000-4000-8000-000000000011',
+    target: {
+      environmentId: subject.identity.environmentId,
+      serviceId: '00000000-0000-4000-8000-000000000012',
+      unit: 'teaching-agent' as const,
+      endpoint: 'http://127.0.0.1:1',
+      protocolVersion: 1,
+      capabilities: ['agent.sessions.v3'],
+    },
+  }
+  const existingSession = {
+    sessionId: existingSessionId,
+    requestId: '00000000-0000-4000-8000-000000000889',
+    identity: subject.identity,
+    scenario: 'teacher-home-assistant' as const,
+    title: '历史教学规划对话',
+    pinned: false,
+    archived: false,
+    deleted: false,
+    state: 'ready' as const,
+    createdAt: now,
+    updatedAt: now,
+    readyAt: now,
+    owner,
+  }
+  const requestedUrls: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    requestedUrls.push(url)
+    if (url.startsWith('/api/learning/agent-sessions?home=1')) {
+      return new Response(JSON.stringify({ items: [existingSession] }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.endsWith(`/${existingSessionId}/conversation?after=0`) || url.includes(`/${existingSessionId}/conversation`)) {
+      return new Response(JSON.stringify({
+        session: existingSession,
+        messages: [],
+        inputs: [],
+        turns: [],
+        tools: [],
+        questions: [],
+        cursor: 0,
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.startsWith('/api/learning/plugins')) {
+      return new Response(JSON.stringify([]), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    return new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } })
+  }))
+
+  await act(async () => {
+    root.render(
+      <TeacherComponentHomeAgent
+        subject={subject}
+        selection={selectionStub}
+        readOnly={false}
+        componentDesign={{ sessionKey: 'session-switcher-test', workspace: { mode: 'new' } }}
+        onSettings={vi.fn()}
+      />,
+    )
+    await settle()
+  })
+
+  const selector = host.querySelector<HTMLSelectElement>('select[aria-label="主页会话"]')
+  expect(selector).not.toBeNull()
+  expect(selector!.value).toBe('')
+  expect(host.textContent).toContain('想让学生动手做什么？')
+  expect(requestedUrls.some(url => url.includes(`/${existingSessionId}/conversation`))).toBe(false)
+
+  await act(async () => {
+    setFormValue(selector!, existingSessionId)
+    await settle()
+  })
+  expect(selector!.value).toBe(existingSessionId)
+  expect(requestedUrls.some(url => url.includes(`/${existingSessionId}/conversation`))).toBe(true)
+
+  const newBtn = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '新对话')
+  expect(newBtn).toBeDefined()
+  await act(async () => {
+    newBtn!.click()
+    await settle()
+  })
+  expect(selector!.value).toBe('')
 })

@@ -73,7 +73,7 @@ function controlledOwner() {
 }
 const tool = (name, execute) => ({ definition: { name, description: name, inputSchema: { type: 'object', properties: {} } }, supportsBackground: true, execute });
 const intent = (name, background = false) => ({ callId: 'native-' + name, name, arguments: background ? { executionMode: 'background' } : {} });
-const reply = (...toolIntents) => ({ text: '', toolIntents });
+const reply = (...toolIntents) => ({ text: toolIntents.length ? '' : '已处理。', toolIntents });
 const accepted = taskId => ({ kind: 'accepted', taskId, summary: 'controlled owner accepted ' + taskId });
 
 async function fixture(responses, tools, owner) {
