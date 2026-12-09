@@ -120,9 +120,11 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         const stepHasTools = !!step && toolSteps.has(step.stepId);
         if (event.kind === 'assistant' && step && finalAttempts.get(step.stepId) === operation && typeof body.text === 'string') {
           // 过程发言是这一轮的旁白，不是回答；它不再进入消息流，也不参与引用的回答绑定。
-          const hasAnswer = !!body.text.trim() && !stepHasTools;
-          savedResponses.set(step.stepId, hasAnswer);
-          if (hasAnswer) {
+          // 但引用绑定仍按「这一步自己有没有正文」判断：带工具的正文是旁白，却仍是本次
+          // cite_source 的回执归属，不能把它推给后面的回答。
+          const hasText = !!body.text.trim();
+          savedResponses.set(step.stepId, hasText);
+          if (hasText && !stepHasTools) {
             const answers = answersByTurn.get(step.turnId) ?? [];
             answers.push(step);
             answersByTurn.set(step.turnId, answers);
