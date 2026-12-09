@@ -52,6 +52,13 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
       const messages = new Map<string, Message>();
       const rawAnswers = new Map<string, string>();
       const thinking = new Map<string, NonNullable<AgentConversation['thinking']>[number]>();
+      const commentary = new Map<string, NonNullable<AgentConversation['commentary']>[number]>();
+      // A Step that dispatches tools uses its text as process narration, never as the reply.
+      const toolSteps = new Set(snapshot.toolCalls.map(call => call.stepId));
+      const latestAttemptNo = new Map<string, number>();
+      for (const attempt of snapshot.attempts)
+        latestAttemptNo.set(attempt.stepId, Math.max(latestAttemptNo.get(attempt.stepId) ?? 0, attempt.attemptNo));
+      const retracted = new Set<string>();
       const archiveEvent = events.find(event => event.kind === 'history-imported');
       const archive = archiveEvent ? importedAgentConversation(sessionId, archiveEvent.body) : undefined;
       for (const message of archive?.messages ?? []) messages.set(message.messageId, message.role === 'assistant'
@@ -110,16 +117,27 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         const operation = String(body.attemptId);
         const priorThinking = thinking.get(operation);
         const step = steps.get(String(body.stepId));
+        const stepHasTools = !!step && toolSteps.has(step.stepId);
         if (event.kind === 'assistant' && step && finalAttempts.get(step.stepId) === operation && typeof body.text === 'string') {
-          const hasAnswer = !!body.text.trim();
-          savedResponses.set(step.stepId, hasAnswer);
-          if (hasAnswer) {
+          // 过程发言是这一轮的旁白，不是回答；它不再进入消息流，也不参与引用的回答绑定。
+          // 但引用绑定仍按「这一步自己有没有正文」判断：带工具的正文是旁白，却仍是本次
+          // cite_source 的回执归属，不能把它推给后面的回答。
+          const hasText = !!body.text.trim();
+          savedResponses.set(step.stepId, hasText);
+          if (hasText && !stepHasTools) {
             const answers = answersByTurn.get(step.turnId) ?? [];
             answers.push(step);
             answersByTurn.set(step.turnId, answers);
           }
         }
         const inputId = inputAt(eventTurnId, step?.createdAt ?? event.createdAt);
+        // 先落进消息流的流式草稿，在这一步确认要调工具后撤回：它属于过程，不属于回复。
+        const draftId = 'assistant:' + operation;
+        const draft = messages.get(draftId);
+        if (event.kind === 'assistant' && stepHasTools) {
+          messages.delete(draftId);
+          retracted.add(draftId);
+        }
         const thinkingStepId = step?.stepId ?? priorThinking?.stepId;
         const thinkingStepNo = step?.stepNo ?? priorThinking?.stepNo;
         if (typeof body.thinking === 'string' && body.thinking || priorThinking) thinking.set(operation, {
@@ -136,6 +154,13 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         const turnId = uuid.parse(String(body.turnId));
         const attemptId = uuid.parse(String(body.attemptId));
         const turn = turns.get(turnId);
+        if (event.kind === 'assistant' && step && stepHasTools) {
+          const messageId = 'commentary:' + attemptId;
+          commentary.set(messageId, { messageId, turnId, ...(inputId ? { inputId } : {}), stepId: step.stepId,
+            ...(step.stepNo ? { stepNo: step.stepNo } : {}), attemptId,
+            text: parseCitationText(body.text, false).text, createdAt: draft?.createdAt ?? event.createdAt });
+          continue;
+        }
         const messageId = 'assistant:' + attemptId;
         const prior = messages.get(messageId);
         const state = turn?.state === 'stopped' ? 'stopped' : turn?.state === 'failed' ? 'failed'
@@ -143,6 +168,16 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         if (event.kind === 'assistant') rawAnswers.set(attemptId, body.text);
         messages.set(messageId, { messageId, turnId, ...(step ? { stepId: step.stepId } : {}), ...(inputId ? { inputId } : {}), attemptId,
           role: 'assistant', text: parseCitationText(body.text, event.kind === 'model-progress').text, createdAt: prior?.createdAt ?? event.createdAt, state });
+      }
+      // 同一 Step 重试后，旧尝试留下的草稿是废弃分支：从消息流撤回，不让它挂成第二条「回复」。
+      for (const attempt of snapshot.attempts) {
+        const latest = latestAttemptNo.get(attempt.stepId);
+        if (latest === undefined || attempt.attemptNo >= latest) continue;
+        const supersededId = 'assistant:' + attempt.attemptId;
+        messages.delete(supersededId);
+        if (after) retracted.add(supersededId);
+        const supersededCommentary = 'commentary:' + attempt.attemptId;
+        if (commentary.delete(supersededCommentary) && after) retracted.add(supersededCommentary);
       }
       // 思考的落定时刻：同一 Step 在思考之后派发的工具调用、本 Step 回答落地、回合结束，取最早的一个。
       // 三者都还没有，说明这一轮仍在思考，completedAt 留空，界面按逐秒推进。
@@ -152,10 +187,14 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         if (item.completedAt) continue;
         const toolAt = earliest(snapshot.toolCalls
           .filter(call => call.stepId === item.stepId && call.createdAt >= item.createdAt).map(call => call.createdAt));
-        const answerAt = earliest([...messages.values()]
-          .filter(message => message.role === 'assistant' && message.turnId === item.turnId
-            && (!item.stepId || message.stepId === item.stepId) && message.createdAt >= item.createdAt)
-          .map(message => message.createdAt));
+        const answerAt = earliest([
+          ...[...messages.values()]
+            .filter(message => message.role === 'assistant' && message.turnId === item.turnId
+              && (!item.stepId || message.stepId === item.stepId) && message.createdAt >= item.createdAt),
+          ...[...commentary.values()]
+            .filter(entry => entry.turnId === item.turnId && (!item.stepId || entry.stepId === item.stepId)
+              && entry.createdAt >= item.createdAt),
+        ].map(entry => entry.createdAt));
         const completedAt = earliest([toolAt, answerAt, turns.get(item.turnId)?.completedAt ?? undefined]);
         if (completedAt) thinking.set(messageId, { ...item, completedAt });
       }
@@ -269,7 +308,11 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
             ...(pluginRefs.length ? { pluginRefs } : {}), ...(source ? { source } : {}) };
         })],
         questions: snapshot.questions.filter(question => !retired.has(question.turnId)), tools, workspaces,
-        thinking: [...thinking.values()], ...(projectedCitations.length ? { citations: projectedCitations } : {}),
+        thinking: [...thinking.values()],
+        ...(commentary.size ? { commentary: [...commentary.values()]
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.messageId.localeCompare(b.messageId)) } : {}),
+        ...(after && retracted.size ? { retractedMessageIds: [...retracted] } : {}),
+        ...(projectedCitations.length ? { citations: projectedCitations } : {}),
         ...(contextUsage ? { contextUsage } : {}), ...(after === 0 ? { reset: true } : {}) });
     },
   };

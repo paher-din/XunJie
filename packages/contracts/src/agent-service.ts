@@ -110,12 +110,24 @@ export const agentConversationToolSchema = z.object({
   stepNo: z.number().int().positive().optional(), createdAt: z.iso.datetime().optional(),
   inputId: z.uuid().optional(), skill: teachingSkillLoadedSchema.optional(),
 }).strict();
+/**
+ * 模型在工具调用之前说的话：属于这一轮的执行过程，不是一条回复。
+ * 它和 thinking、tools 一起按 Step 时间线渲染，不带复制与时间戳。
+ */
+export const agentConversationCommentarySchema = z.object({
+  messageId: z.string().min(1).max(300), turnId: z.uuid(), inputId: z.uuid().optional(),
+  stepId: z.uuid(), stepNo: z.number().int().positive().optional(), attemptId: z.uuid().optional(),
+  text: z.string(), createdAt: z.iso.datetime(),
+}).strict();
 /** Product projection, independent of debug snapshots and provider SDK response shapes. */
 export const agentConversationSchema = z.object({
   reset: z.boolean().optional(),
   thinking: z.array(z.object({ messageId: z.string(), turnId: z.uuid(), inputId: z.uuid().optional(),
     stepId: z.uuid().optional(), stepNo: z.number().int().positive().optional(),
     text: z.string(), createdAt: z.iso.datetime(), completedAt: z.iso.datetime().optional(), active: z.boolean() })).optional(),
+  commentary: z.array(agentConversationCommentarySchema).optional(),
+  /** Delta-only: messages the client must drop because the Step turned out to be process narration. */
+  retractedMessageIds: z.array(z.string().min(1).max(300)).optional(),
   contextUsage: z.object({ model: z.object({ connectionId: z.uuid(), version: z.number().int().positive() }), tokens: z.number().int().nonnegative(), lowerBound: z.boolean() }).optional(),
   sessionId: z.uuid(), lastSeq: z.number().int().nonnegative(), messages: z.array(agentConversationMessageSchema),
   turns: z.array(agentTurnSchema), inputs: z.array(agentConversationInputSchema), questions: z.array(agentQuestionSchema),
@@ -140,9 +152,13 @@ export function applyAgentConversationDelta(previous: AgentConversation | null, 
   const turns = merged(previous.turns, next.turns, item => item.turnId)
   const turnMap = new Map(turns.map(turn => [turn.turnId, turn]))
   const tools = merged(previous.tools, next.tools, item => item.toolCallId)
+  const retracted = new Set(next.retractedMessageIds ?? [])
+  const commentary = merged(previous.commentary ?? [], next.commentary ?? [], item => item.messageId)
+    .filter(item => !retracted.has(item.messageId))
   const mergeMessages = () => {
-    if (!next.messages.length && !next.turns.some(turn => turn.state !== 'active')) return previous.messages
-    const messages = new Map(previous.messages.map(message => [message.messageId, message]))
+    const base = retracted.size ? previous.messages.filter(message => !retracted.has(message.messageId)) : previous.messages
+    if (!next.messages.length && !retracted.size && !next.turns.some(turn => turn.state !== 'active')) return base
+    const messages = new Map(base.map(message => [message.messageId, message]))
     for (const message of next.messages) {
       const before = messages.get(message.messageId)
       messages.set(message.messageId, before ? { ...message, createdAt: before.createdAt,
@@ -176,10 +192,10 @@ export function applyAgentConversationDelta(previous: AgentConversation | null, 
       const toolAt = earliest(tools
         .filter(tool => tool.stepId === item.stepId && tool.createdAt && tool.createdAt >= item.createdAt)
         .map(tool => tool.createdAt))
-      const answerAt = earliest(messages
-        .filter(message => message.role === 'assistant' && message.turnId === item.turnId
-          && (!item.stepId || message.stepId === item.stepId) && message.createdAt >= item.createdAt)
-        .map(message => message.createdAt))
+      const answerAt = earliest([...messages, ...commentary]
+        .filter(entry => entry.turnId === item.turnId && (!item.stepId || entry.stepId === item.stepId)
+          && entry.createdAt >= item.createdAt)
+        .map(entry => entry.createdAt))
       const completedAt = item.completedAt ?? earliest([toolAt, answerAt, turn?.completedAt ?? undefined])
       const settled = !!completedAt || (!!turn && turn.state !== 'active')
       if (settled) {
@@ -192,7 +208,7 @@ export function applyAgentConversationDelta(previous: AgentConversation | null, 
     }
     return [...items.values()]
   }
-  return { ...next, messages,
+  return { ...next, messages, ...(commentary.length ? { commentary } : {}),
     thinking: mergeThinking(), contextUsage: next.contextUsage ?? previous.contextUsage,
     turns, inputs: merged(previous.inputs, next.inputs, item => item.inputId),
     questions: merged(previous.questions, next.questions, item => item.questionId), tools,

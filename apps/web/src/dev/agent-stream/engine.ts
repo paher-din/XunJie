@@ -25,6 +25,8 @@ export type Step =
   /** 提问：allowText 关掉「用自己的话回答」；malformed 让载荷解析失败，验证兜底。 */
   /** holdAt：吐到第几个 chunk 停住，用来看半截正文与流式光标。 */
   | { kind: 'say'; chunks: string[]; gapMs: number; holdAt?: number }
+  /** 下一段模型发言：真实链路里每个 step 各自一条 assistant 消息，工具调用前的那句话就是这么来的。 */
+  | { kind: 'round'; chunks: string[]; gapMs: number }
   | { kind: 'question'; prompt: string; options: { id: string; label: string }[]; skippable?: boolean; allowText?: boolean; malformed?: boolean }
   | { kind: 'workspace'; workspace: ProjectedWorkspace['workspace'] }
   | { kind: 'cite'; label: string; claim: string; offset?: number }
@@ -190,11 +192,17 @@ export class StreamEngine {
     this.clear()
     this.pendingAnswer = null
     this.running = true
-    const turnId = uuid(++clock + 5000), inputId = uuid(++clock + 6000), stepId = uuid(++clock + 7000), attemptId = uuid(++clock + 7100)
+    const turnId = uuid(++clock + 5000), inputId = uuid(++clock + 6000)
     const startedAt = new Date().toISOString()
-    const assistantId = `assistant:${stepId}`
+    let stepId = '', attemptId = '', assistantId = ''
     let index = 0
-    const ids = { turnId, inputId, stepId, assistantId, attemptId }
+    const ids = { turnId, inputId, get stepId() { return stepId }, get assistantId() { return assistantId }, get attemptId() { return attemptId } }
+    // 每段模型发言 = 一个新的 step / attempt / assistant 消息，和真实 loop 的落库形状一致。
+    const beginStep = () => {
+      stepId = uuid(++clock + 7000)
+      attemptId = uuid(++clock + 7100)
+      assistantId = `assistant:${stepId}`
+    }
 
     const open = () => {
       this.publish(draft => ({
@@ -213,14 +221,60 @@ export class StreamEngine {
     const next = () => {
       const step = script.steps[index++]
       if (!step) { this.running = false; onDone?.(); return }
-      apply(step, ids)
+      apply(step)
     }
 
-    const apply = (step: Step, ids: { turnId: string; inputId: string; stepId: string; assistantId: string; attemptId: string }) => {
-      const wait = (ms: number, run: () => void) => {
-        const timer = window.setTimeout(() => { this.timers.delete(timer); run() }, Math.max(0, ms / this.speed))
-        this.timers.add(timer)
+    const wait = (ms: number, run: () => void) => {
+      const timer = window.setTimeout(() => { this.timers.delete(timer); run() }, Math.max(0, ms / this.speed))
+      this.timers.add(timer)
+    }
+
+    /** 一段模型发言：先开一条空消息，再逐片补字；吐完就落定，和 assistant 事件落库的时机一致。
+     *  后面紧跟工具/提问的发言属于过程旁白：落定时从消息流移进执行轨迹，不再作为一条回复。 */
+    const streamSay = (chunks: string[], gapMs: number, holdAt: number | undefined, commentary: boolean) => {
+      let text = ''
+      let at = 0
+      const messageId = assistantId
+      this.publish(draft => ({ ...draft, messages: [...draft.messages, { messageId, turnId, inputId,
+        stepId, attemptId, role: 'assistant' as const, text, createdAt: new Date().toISOString(), state: 'streaming' as const }] }))
+      const open = () => {
+        this.publish(draft => ({ ...draft, messages: draft.messages.map(message => message.messageId === messageId ? { ...message, text } : message) }))
       }
+      const settle = () => {
+        if (commentary) {
+          const createdAt = this.conversation.messages.find(message => message.messageId === messageId)?.createdAt ?? new Date().toISOString()
+          this.publish(draft => ({ ...draft,
+            messages: draft.messages.filter(message => message.messageId !== messageId),
+            commentary: [...(draft.commentary ?? []), { messageId: 'commentary:' + attemptId, turnId, inputId,
+              stepId, stepNo: 1, attemptId, text, createdAt }] }))
+        } else {
+          this.publish(draft => ({ ...draft, messages: draft.messages.map(message => message.messageId === messageId && message.state === 'streaming'
+            ? { ...message, state: 'settled' as const } : message) }))
+        }
+        next()
+      }
+      const pump = () => {
+        if (at >= chunks.length) { settle(); return }
+        text += chunks[at++]
+        open()
+        if (holdAt === at) { this.running = false; this.setHeld(true, pump); return }
+        // 真实供应商的吐字间隔带抖动；固定间隔会把平滑层的问题盖住。
+        wait(gapMs * (0.6 + ((at * 37) % 10) / 12), pump)
+      }
+      pump()
+    }
+
+    /** 这一段发言之后、下一段发言之前是否派发工具：是就属于过程旁白。 */
+    const commentaryStep = () => {
+      for (let i = index; i < script.steps.length; i++) {
+        const next = script.steps[i]
+        if (next.kind === 'tool' || next.kind === 'question') return true
+        if (next.kind === 'say' || next.kind === 'round' || next.kind === 'end') return false
+      }
+      return false
+    }
+
+    const apply = (step: Step) => {
       switch (step.kind) {
         case 'think': {
           const thinkingId = `thinking:${ids.stepId}`
@@ -256,24 +310,15 @@ export class StreamEngine {
           return
         }
         case 'say': {
-          let text = ''
-          let at = 0
           // 先落一条空消息：真实流也是先开一条再补字。空 chunks 时就留一条空正文，
           // 「还没写出正文就被叫停」才有承载物。
-          this.publish(draft => ({ ...draft, messages: [...draft.messages, { messageId: ids.assistantId, turnId: ids.turnId,
-            inputId: ids.inputId, stepId: ids.stepId, attemptId: ids.attemptId, role: 'assistant' as const, text, createdAt: new Date().toISOString(), state: 'streaming' as const }] }))
-          const open = () => {
-            this.publish(draft => ({ ...draft, messages: draft.messages.map(message => message.messageId === ids.assistantId ? { ...message, text } : message) }))
-          }
-          const pump = () => {
-            if (at >= step.chunks.length) { next(); return }
-            text += step.chunks[at++]
-            open()
-            if (step.holdAt === at) { this.running = false; this.setHeld(true, pump); return }
-            // 真实供应商的吐字间隔带抖动；固定间隔会把平滑层的问题盖住。
-            wait(step.gapMs * (0.6 + ((at * 37) % 10) / 12), pump)
-          }
-          pump()
+          streamSay(step.chunks, step.gapMs, step.holdAt, commentaryStep())
+          return
+        }
+        case 'round': {
+          // 模型在工具之后再开一段：新 step、新 attempt、新消息，工具前的发言因此各成一条。
+          beginStep()
+          streamSay(step.chunks, step.gapMs, undefined, commentaryStep())
           return
         }
         case 'question': {
@@ -325,6 +370,7 @@ export class StreamEngine {
       }
     }
 
+    beginStep()
     open()
     if (script.holdLead) { this.running = false; this.setHeld(true, next); return }
     const lead = script.leadMs ?? 450

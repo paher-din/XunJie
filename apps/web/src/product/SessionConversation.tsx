@@ -114,13 +114,16 @@ function indexConversation(conversation: AgentConversation, sendFlightInputId?: 
   for (const item of conversation.workspaces) {
     if (!workspaces.has(item.toolCallId) && workspaceCard(item.workspace)) workspaces.set(item.toolCallId, item)
   }
+  // 旧会话的 commentary 没有 stepNo：从同一 Step 的工具补回来，保证它插在工具之前。
+  const stepNos = new Map(conversation.tools.map(tool => [tool.stepId, tool.stepNo]))
+  const commentary = (conversation.commentary ?? []).map(item => item.stepNo ? item : { ...item, stepNo: stepNos.get(item.stepId) })
   return { inputs, latestInputs, lastInput, messages, flightTurnId, userTurns, firstAssistants, lastAssistants,
     turns: new Map(conversation.turns.map(run => [run.turnId, run])),
     toolsById: new Map(conversation.tools.map(tool => [tool.toolCallId, tool])),
     questionsByTool: new Map(conversation.questions.map(question => [question.toolCallId, question])),
     pendingQuestionTurns: new Set(conversation.questions.filter(q => q.state === 'pending').map(q => q.turnId)),
     assistants: byTurn(conversation.messages.filter(item => item.role === 'assistant')),
-    thinking: byTurn(conversation.thinking ?? []), tools: byTurn(conversation.tools),
+    commentary: byTurn(commentary), thinking: byTurn(conversation.thinking ?? []), tools: byTurn(conversation.tools),
     workspaces: byTurn([...workspaces.values()]), citations: byTurn(conversation.citations ?? []) }
 }
 
@@ -393,20 +396,21 @@ function SessionTrace({ index, runId, inputId, renderTool }: Pick<SessionProps, 
   const assistants = index.assistants.get(runId) ?? []
   const thinking = (index.thinking.get(runId) ?? []).filter(item => shared || !item.inputId || item.inputId === inputId)
     .map(item => ({ ...item, active: item.active && !assistants.some(message => message.createdAt >= item.createdAt) }))
+  const commentary = (index.commentary.get(runId) ?? []).filter(item => shared || !item.inputId || item.inputId === inputId)
   const { questionsByTool } = index
   const tools = (index.tools.get(runId) ?? []).filter(item => (shared || !item.inputId || item.inputId === inputId)
     && questionsByTool.get(item.toolCallId)?.state !== 'pending')
   const active = shared && run?.state === 'active'
-  const waitingForReply = active && !thinking.length && !tools.length
+  const waitingForReply = active && !thinking.length && !commentary.length && !tools.length
     && !index.pendingQuestionTurns.has(runId)
     && !assistants.some(message => !inputId || !message.inputId || message.inputId === inputId)
   if (waitingForReply) return <div className="turn-status turn-waiting" role="status">
     <WaitTail since={run?.createdAt} />
   </div>
-  if (!thinking.length && !tools.length) return null
+  if (!thinking.length && !commentary.length && !tools.length) return null
   return <Suspense fallback={<div className="agent-trace" aria-hidden="true" />}>
     <SessionTraceDetails active={active} runId={runId} run={run} inputId={inputId} assistants={assistants}
-      thinking={thinking} tools={tools} questionsByTool={questionsByTool} renderTool={renderTool} />
+      thinking={thinking} commentary={commentary} tools={tools} questionsByTool={questionsByTool} renderTool={renderTool} />
   </Suspense>
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { lexer, type Tokens } from 'marked'
 import {
-  AgentTrace, AgentTraceItem, AgentRunStatus, AgentSkillRead, AgentThinking, ReferenceAttachment, AgentQuestion,
+  AgentTrace, AgentTraceItem, AgentRunStatus, AgentSkillRead, AgentThinking, AgentCommentary, ReferenceAttachment, AgentQuestion,
   ActionBar, AgentEmptyState, AgentMessage, AttachmentTile, BackToBottom, Block, Chars,
   ChatComposerDock, ChatError, ChatViewport, CodeBlock, ConceptBlock, ConceptCard, FailureCard,
   GenCard, GenFailCard, GenLiveCard, Inline, ListBlock, Markdown, MessageCitations, MessageRail, MessageTaskCard,
@@ -341,6 +341,13 @@ export const chatEntries: CatalogEntry[] = [
     source: 'packages/ui/src/chat/AgentThinking.tsx', exampleSource, props: ['text', 'active', 'truncated', 'durationMs'], dependencies: ['Markdown', 'Collapsible', 'Spinner'],
     states: [{ id: 'active', name: '正在思考', component: () => <Frame><AgentThinking text="先核对问题中的已知条件，再比较可行的解法。" active /></Frame>, height: 350 },
       { id: 'settled', name: '已完成，可重新展开', component: () => <Frame><AgentThinking text="已核对问题中的条件，下面给出解释。" active={false} /></Frame>, height: 350 }] },
+  { id: 'agent-commentary', name: 'AgentCommentary', description: '工具调用前的纯文本过程发言：与思考、工具同列，不带复制与时间。', importPath,
+    source: 'packages/ui/src/chat/AgentActivity.tsx', exampleSource, props: ['text'], dependencies: ['Markdown'],
+    states: [{ id: 'in-trace', name: '思考与工具之间', component: () => <Frame><AgentTrace grouped active label="思考与执行">
+      <AgentThinking text="先核对任务列表。" active={false} />
+      <AgentCommentary text="我先看一下任务列表。" />
+      <AgentTraceItem title="查看学习任务" status="已完成" tone="done">读取结果由宿主提供。</AgentTraceItem>
+    </AgentTrace></Frame>, height: 360 }] },
   { id: 'run-indicator', name: 'RunIndicator', description: '回合状态行：变形的圈⇄无穷字形、滚动的状态词与秒数，落定后字形收起。', importPath,
     source: 'packages/ui/src/chat/RunIndicator.tsx', exampleSource, props: ['phase', 'durationMs', 'since', 'flowKey'], dependencies: ['XunJie tokens'],
     states: [
