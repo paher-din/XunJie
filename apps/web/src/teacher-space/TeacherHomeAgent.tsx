@@ -58,7 +58,6 @@ export function TeacherHomeAgent({ subject, selection, readOnly, onSettings, onO
     setActiveId(session.sessionId)
     history.upsert(session)
   }, [history])
-  const visible = !!activeId && !!active
 
   return <div className="teacher-home">
     <aside className="teacher-home-history" aria-label="教师助手会话">
@@ -76,12 +75,6 @@ export function TeacherHomeAgent({ subject, selection, readOnly, onSettings, onO
           enabled={!readOnly} readOnly={readOnly} onOpenSession={open} /> : undefined} />
     </aside>
     <section className="teacher-home-chat" aria-label="教师助手对话">
-      {history.ready && !visible && history.items.length > 0 && !activeId && <div className="teacher-home-new" role="status">
-        <p>开始一段新对话。</p>
-        <button type="button" className="outline" onClick={() => { const next = newest(history.items.filter(ready)); if (next) open(next.sessionId) }}>
-          回到最近一段
-        </button>
-      </div>}
       <ProductAgent identity={subject.identity} spaceKey={subject.spaceKey} namespace={subject.namespace}
         sessionId={active?.sessionId} session={active} selection={selection} readOnly={readOnly}
         onSettings={onSettings} onSession={onSession} teacherHome onOpenTeacherSource={onOpenSource} onOpenComponentDesigner={onOpenComponentDesigner}

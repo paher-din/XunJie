@@ -25,20 +25,6 @@
   min-height: 0;
 }
 
-.teacher-home-new {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 16px 24px 0;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  font-size: 13px;
-  color: var(--text-2);
-}
-
-.teacher-home-new p { margin: 0; }
 
 @media (max-width: 960px) {
   .product-shell .content.content--teacher-home {
