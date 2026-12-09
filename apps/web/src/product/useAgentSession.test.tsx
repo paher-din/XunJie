@@ -357,6 +357,37 @@ it.each(['poll only', 'newer retry wins', 'older poll fails'] as const)('keeps t
   expect(historyState.error).toBe('')
 })
 
+it('keeps a live thought open when an older assistant row carries a later wall clock', async () => {
+  const sessionId = id(), turnId = id(), inputId = id(), stepId = id(), previousStepId = id()
+  const startedAt = new Date('2026-12-10T10:00:00.000Z').toISOString()
+  const laterClock = new Date('2026-12-10T10:00:09.000Z').toISOString()
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+  const projection: AgentConversation = {
+    sessionId, lastSeq: 12,
+    messages: [
+      { messageId: 'input:' + inputId, inputId, turnId, role: 'user', text: '继续排查', state: 'settled', createdAt: startedAt, sequence: 1 },
+      { messageId: 'assistant:previous', inputId, turnId, stepId: previousStepId, role: 'assistant', text: '上一步的结论',
+        state: 'settled', createdAt: laterClock, sequence: 5 },
+    ],
+    turns: [{ turnId, sessionId, requestId: id(), trigger: 'user', originNotificationId: null, state: 'active', reason: '',
+      ownerInstanceId: 'test', createdAt: startedAt, updatedAt: laterClock, completedAt: null }],
+    inputs: [{ inputId, turnId, version: 1, state: 'adopted', text: '继续排查', createdAt: startedAt }],
+    questions: [], tools: [], workspaces: [],
+    thinking: [{ messageId: 'thinking:live', turnId, inputId, stepId, stepNo: 2, text: '正在核对第二条线索',
+      createdAt: startedAt, sequence: 10, active: true }],
+  }
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(projection))))
+  function TraceView() {
+    const current = useAgentSession(client, sessionId, true)
+    return <SessionConversation controller={current} />
+  }
+  await act(async () => { root.render(<TraceView />); await settle() })
+  await act(() => vi.dynamicImportSettled())
+  const trigger = host.querySelector<HTMLButtonElement>('.agent-thinking-trigger')
+  expect(trigger).not.toBeNull()
+  expect(trigger!.getAttribute('aria-expanded')).toBe('true')
+})
+
 it('SessionConversation keeps thinking, tools, and waiting indicator visible when synthetic question answers exist in inputs', async () => {
   const sessionId = id(), turnId = id(), stepId = id(), visibleInputId = id(), syntheticAnswerInputId = id(), toolCallId = id()
   const now = new Date().toISOString()

@@ -20,6 +20,7 @@ it('bounds thinking and flushes short final text without generating placeholders
   expect(received.at(-1)).toBe('检查条件')
   thinking.append('更多'.repeat(10000)); thinking.finish()
   expect(received.at(-1)!.length).toBeLessThanOrEqual(16000)
+  expect(received.at(-1)).toContain('思考内容过长')
 })
 
 it('streams command-code reasoning and reasoning_details without duplicate fragments', async () => {

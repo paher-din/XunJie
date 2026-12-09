@@ -395,7 +395,6 @@ function SessionTrace({ index, runId, inputId, renderTool }: Pick<SessionProps, 
   const shared = !inputId || index.latestInputs.get(runId) === inputId
   const assistants = index.assistants.get(runId) ?? []
   const thinking = (index.thinking.get(runId) ?? []).filter(item => shared || !item.inputId || item.inputId === inputId)
-    .map(item => ({ ...item, active: item.active && !assistants.some(message => message.createdAt >= item.createdAt) }))
   const commentary = (index.commentary.get(runId) ?? []).filter(item => shared || !item.inputId || item.inputId === inputId)
   const { questionsByTool } = index
   const tools = (index.tools.get(runId) ?? []).filter(item => (shared || !item.inputId || item.inputId === inputId)

@@ -90,9 +90,191 @@ test('conversation projection keeps Step order and tool timestamps for one chron
   ]);
   // 思考落到同一 Step 派发的工具调用为止，界面据此算「思考 xm xs」，不再靠相邻记录猜。
   assert.deepEqual(conversation.thinking.map(item => item.completedAt), [at(2), at(5)]);
+  assert.deepEqual(conversation.thinking.map(item => item.active), [false, false]);
   assert.deepEqual(conversation.tools.map(item => ({ stepNo: item.stepNo, createdAt: item.createdAt })), [
     { stepNo: 2, createdAt: at(5) }, { stepNo: 1, createdAt: at(2) },
   ]);
+});
+
+test('a streamed draft is moved into commentary as soon as its Step has a tool', async () => {
+  const sessionId = randomUUID(), turnId = randomUUID(), stepId = randomUUID(), attemptId = randomUUID();
+  const identity = { environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID(), kind: 'personal', name: 'student' };
+  const at = n => new Date(Date.UTC(2026, 1, 1, 0, 0, n)).toISOString();
+  const runtime = {
+    events: async () => [
+      { sessionId, seq: 1, eventId: randomUUID(), kind: 'model-progress', version: 1, createdAt: at(1),
+        body: { turnId, stepId, attemptId, revision: 1, text: '我先读一下材料。', thinking: '' } },
+      { sessionId, seq: 2, eventId: randomUUID(), kind: 'assistant', version: 1, createdAt: at(2),
+        body: { turnId, stepId, attemptId, revision: 1, text: '我再补充一句。', thinking: '' } },
+    ],
+    sessionSnapshot: async () => ({ session: { sessionId, identity, scenario: 'student-assistant', createdAt: at(0) }, automaticWakeBlocked: null,
+      turns: [{ turnId, sessionId, requestId: randomUUID(), trigger: 'user', originNotificationId: null, state: 'active', reason: '',
+        ownerInstanceId: 'fixture', createdAt: at(0), updatedAt: at(1), completedAt: null }],
+      inputs: [], steps: [{ stepId, turnId, stepNo: 1, state: 'executing', snapshot: {}, createdAt: at(0), updatedAt: at(1), completedAt: null }],
+      attempts: [], toolCalls: [{ toolCallId: randomUUID(), stepId, callIndex: 1, nativeCallId: randomUUID(), name: 'read_material',
+        input: {}, executionMode: 'foreground', state: 'pending', result: null, taskId: null, createdAt: at(1), updatedAt: at(1) }],
+      questions: [], notifications: [] }),
+  };
+  const conversation = await createAgentConversationProjection(runtime).conversation(identity, sessionId);
+  assert.deepEqual(conversation.messages.filter(message => message.role === 'assistant'), []);
+  assert.deepEqual(conversation.commentary.map(item => ({ text: item.text, sequence: item.sequence, createdAt: item.createdAt })), [
+    { text: '我再补充一句。', sequence: 1, createdAt: at(1) },
+  ]);
+});
+
+test('conversation projection closes a thought when the next process row begins', async () => {
+  const sessionId = randomUUID(), turnId = randomUUID(), firstStep = randomUUID(), secondStep = randomUUID();
+  const identity = { environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID(), kind: 'personal', name: 'student' };
+  const at = second => new Date(Date.UTC(2026, 10, 16, 0, 0, second)).toISOString();
+  const turn = { turnId, sessionId, requestId: randomUUID(), trigger: 'user', originNotificationId: null, state: 'completed', reason: '',
+    ownerInstanceId: 'fixture', createdAt: at(0), updatedAt: at(6), completedAt: at(6) };
+  const step = (stepId, stepNo, createdAt) => ({ stepId, turnId, stepNo, state: 'completed', snapshot: {}, createdAt,
+    updatedAt: createdAt, completedAt: createdAt });
+  const firstAttempt = randomUUID(), secondAttempt = randomUUID();
+  const runtime = {
+    events: async () => [
+      { sessionId, seq: 1, eventId: randomUUID(), kind: 'model-progress', version: 1, createdAt: at(1),
+        body: { turnId, stepId: firstStep, attemptId: firstAttempt, revision: 1, text: '', thinking: 'first thinking' } },
+      { sessionId, seq: 2, eventId: randomUUID(), kind: 'model-progress', version: 1, createdAt: at(4),
+        body: { turnId, stepId: secondStep, attemptId: secondAttempt, revision: 1, text: '', thinking: 'second thinking' } },
+    ],
+    sessionSnapshot: async () => ({ session: { sessionId, identity, scenario: 'fixture', createdAt: at(0) }, automaticWakeBlocked: null,
+      turns: [turn], inputs: [], steps: [step(firstStep, 1, at(0)), step(secondStep, 2, at(3))], attempts: [],
+      toolCalls: [{ toolCallId: randomUUID(), stepId: secondStep, callIndex: 1, nativeCallId: randomUUID(), name: 'skill_load',
+        input: {}, executionMode: 'foreground', state: 'closed', result: { kind: 'completed', summary: 'read', data: {} },
+        taskId: null, createdAt: at(5), updatedAt: at(5) }], questions: [], notifications: [] }),
+  };
+  const conversation = await createAgentConversationProjection(runtime).conversation(identity, sessionId);
+  const first = conversation.thinking.find(item => item.stepNo === 1);
+  assert.equal(first.completedAt, at(4));
+  assert.equal(first.active, false);
+});
+
+test('a wall clock from an earlier process row never closes a later live thought', async () => {
+  const sessionId = randomUUID(), turnId = randomUUID(), priorStep = randomUUID(), liveStep = randomUUID(), priorToolId = randomUUID();
+  const identity = { environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID(), kind: 'personal', name: 'student' };
+  const at = second => new Date(Date.UTC(2026, 10, 16, 0, 0, second)).toISOString();
+  const step = (stepId, stepNo, createdAt) => ({ stepId, turnId, stepNo, state: 'executing', snapshot: {}, createdAt,
+    updatedAt: createdAt, completedAt: null });
+  const runtime = {
+    events: async () => [
+      { sessionId, seq: 1, eventId: randomUUID(), kind: 'tool-prepared', version: 1, createdAt: at(2),
+        body: { turnId, stepId: priorStep, toolCallId: priorToolId, callId: 'call-prior' } },
+      { sessionId, seq: 2, eventId: randomUUID(), kind: 'assistant', version: 1, createdAt: at(9),
+        body: { turnId, stepId: priorStep, attemptId: randomUUID(), text: '上一步的过程说明' } },
+      { sessionId, seq: 3, eventId: randomUUID(), kind: 'model-progress', version: 1, createdAt: at(1),
+        body: { turnId, stepId: liveStep, attemptId: randomUUID(), revision: 1, text: '', thinking: '这一段仍在输出' } },
+    ],
+    sessionSnapshot: async () => ({ session: { sessionId, identity, scenario: 'student-assistant', createdAt: at(0) },
+      automaticWakeBlocked: null,
+      turns: [{ turnId, sessionId, requestId: randomUUID(), trigger: 'user', originNotificationId: null, state: 'active',
+        reason: '', ownerInstanceId: 'fixture', createdAt: at(0), updatedAt: at(9), completedAt: null }],
+      inputs: [], steps: [step(priorStep, 1, at(0)), step(liveStep, 2, at(1))],
+      attempts: [], questions: [], notifications: [],
+      toolCalls: [{ toolCallId: priorToolId, stepId: priorStep, callIndex: 1, nativeCallId: 'call-prior', name: 'skill_load',
+        input: {}, executionMode: 'foreground', state: 'closed', result: { kind: 'completed', summary: 'read', data: {} },
+        taskId: null, createdAt: at(2), updatedAt: at(2) }] }),
+  };
+  const conversation = await createAgentConversationProjection(runtime).conversation(identity, sessionId);
+  const live = conversation.thinking.find(item => item.stepNo === 2);
+  assert.equal(live.active, true);
+  assert.equal(live.completedAt, undefined);
+});
+
+test('conversation projection keeps event sequence when timestamps are skewed across a question answer', async () => {
+  const sessionId = randomUUID(), turnId = randomUUID(), firstStep = randomUUID(), secondStep = randomUUID();
+  const identity = { environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID(), kind: 'personal', name: 'student' };
+  const at = second => new Date(Date.UTC(2026, 10, 16, 0, 0, second)).toISOString();
+  const step = (stepId, stepNo, createdAt) => ({ stepId, turnId, stepNo, state: 'completed', snapshot: {}, createdAt,
+    updatedAt: createdAt, completedAt: createdAt });
+  const runtime = {
+    events: async () => [
+      { sessionId, seq: 1, eventId: randomUUID(), kind: 'assistant', version: 1, createdAt: at(9),
+        body: { turnId, stepId: firstStep, attemptId: randomUUID(), text: '先输出的内容' } },
+      { sessionId, seq: 2, eventId: randomUUID(), kind: 'assistant', version: 1, createdAt: at(1),
+        body: { turnId, stepId: secondStep, attemptId: randomUUID(), text: '提问回答后的内容' } },
+    ],
+    sessionSnapshot: async () => ({ session: { sessionId, identity, scenario: 'student-assistant', createdAt: at(0) },
+      automaticWakeBlocked: null,
+      turns: [{ turnId, sessionId, requestId: randomUUID(), trigger: 'user', originNotificationId: null, state: 'completed',
+        reason: '', ownerInstanceId: 'fixture', createdAt: at(0), updatedAt: at(9), completedAt: at(9) }],
+      inputs: [], steps: [step(firstStep, 1, at(0)), step(secondStep, 2, at(0))], attempts: [], toolCalls: [],
+      questions: [], notifications: [] }),
+  };
+  const conversation = await createAgentConversationProjection(runtime).conversation(identity, sessionId);
+  assert.deepEqual(conversation.messages.map(message => message.text), ['先输出的内容', '提问回答后的内容']);
+  assert.deepEqual(conversation.messages.map(message => message.sequence), [1, 2]);
+});
+
+test('applyAgentConversationDelta keeps event sequence when a poll carries an update without its first event', () => {
+  const sessionId = randomUUID(), turnId = randomUUID(), stepId = randomUUID(), attemptId = randomUUID();
+  const at = n => new Date(Date.UTC(2026, 1, 1, 0, 0, n)).toISOString();
+  const turn = { turnId, sessionId, requestId: randomUUID(), trigger: 'user', originNotificationId: null, state: 'active', reason: '', ownerInstanceId: 'test', createdAt: at(0), updatedAt: at(1), completedAt: null };
+  const initial = {
+    sessionId, lastSeq: 5,
+    messages: [{ messageId: 'assistant:' + attemptId, turnId, stepId, attemptId, role: 'assistant', text: '先输出的内容',
+      createdAt: at(1), sequence: 5, state: 'streaming' }],
+    commentary: [{ messageId: 'commentary:' + attemptId, turnId, stepId, stepNo: 1, attemptId, text: '过程发言',
+      createdAt: at(1), sequence: 5 }],
+    turns: [turn], inputs: [], questions: [], tools: [], workspaces: [], thinking: [],
+  };
+  const delta = {
+    sessionId, lastSeq: 9,
+    messages: [
+      { messageId: 'assistant:' + attemptId, turnId, stepId, attemptId, role: 'assistant', text: '先输出的内容，后续更新',
+        createdAt: at(9), sequence: 9, state: 'settled' },
+      { messageId: 'assistant:later', turnId, stepId, attemptId: randomUUID(), role: 'assistant', text: '提问回答后的内容',
+        createdAt: at(0), sequence: 8, state: 'settled' },
+    ],
+    commentary: [{ messageId: 'commentary:' + attemptId, turnId, stepId, stepNo: 1, attemptId, text: '过程发言，后续更新',
+      createdAt: at(9), sequence: 9 }],
+    turns: [turn], inputs: [], questions: [], tools: [], workspaces: [], thinking: [],
+  };
+  const merged = applyAgentConversationDelta(initial, delta);
+  assert.deepEqual(merged.messages.map(item => item.text), ['先输出的内容，后续更新', '提问回答后的内容']);
+  assert.equal(merged.messages[0].sequence, 5);
+  assert.equal(merged.commentary[0].createdAt, at(1));
+  assert.equal(merged.commentary[0].sequence, 5);
+});
+
+test('applyAgentConversationDelta uses sequence when a later wall clock belongs to an earlier process row', () => {
+  const sessionId = randomUUID(), turnId = randomUUID(), stepId = randomUUID(), attemptId = randomUUID();
+  const at = n => new Date(Date.UTC(2026, 1, 1, 0, 0, n)).toISOString();
+  const turn = { turnId, sessionId, requestId: randomUUID(), trigger: 'user', originNotificationId: null, state: 'active', reason: '',
+    ownerInstanceId: 'test', createdAt: at(0), updatedAt: at(9), completedAt: null };
+  const initial = {
+    sessionId, lastSeq: 10,
+    messages: [], commentary: [{ messageId: 'commentary:prior', turnId, stepId, stepNo: 1, attemptId, text: '上一步的过程说明',
+      createdAt: at(9), sequence: 1 }],
+    turns: [turn], inputs: [], questions: [], tools: [], workspaces: [],
+    thinking: [{ messageId: 'thinking:live', turnId, stepId, stepNo: 2, text: '这一段仍在输出',
+      createdAt: at(1), sequence: 10, active: true }],
+  };
+  const delta = { sessionId, lastSeq: 11, messages: [], commentary: [], turns: [turn], inputs: [], questions: [], tools: [], workspaces: [], thinking: [] };
+  const merged = applyAgentConversationDelta(initial, delta);
+  assert.equal(merged.thinking[0].active, true);
+  assert.equal(merged.thinking[0].completedAt, undefined);
+});
+
+test('applyAgentConversationDelta lets a newer active update reopen a previously closed thought', () => {
+  const sessionId = randomUUID(), turnId = randomUUID(), stepId = randomUUID();
+  const at = n => new Date(Date.UTC(2026, 1, 1, 0, 0, n)).toISOString();
+  const turn = { turnId, sessionId, requestId: randomUUID(), trigger: 'user', originNotificationId: null, state: 'active', reason: '',
+    ownerInstanceId: 'test', createdAt: at(0), updatedAt: at(9), completedAt: null };
+  const initial = {
+    sessionId, lastSeq: 10, messages: [], commentary: [], turns: [turn], inputs: [], questions: [], tools: [], workspaces: [],
+    thinking: [{ messageId: 'thinking:live', turnId, stepId, stepNo: 1, text: '前半段', createdAt: at(1), sequence: 10,
+      completedAt: at(2), active: false }],
+  };
+  const delta = {
+    sessionId, lastSeq: 12, messages: [], commentary: [], turns: [turn], inputs: [], questions: [], tools: [], workspaces: [],
+    thinking: [{ messageId: 'thinking:live', turnId, stepId, stepNo: 1, text: '前半段后半段', createdAt: at(3), sequence: 10,
+      active: true }],
+  };
+  const merged = applyAgentConversationDelta(initial, delta);
+  assert.equal(merged.thinking[0].active, true);
+  assert.equal(merged.thinking[0].completedAt, undefined);
+  assert.equal(merged.thinking[0].text, '前半段后半段');
 });
 
 test('question answers stay in the question record and never become duplicate user bubbles', async () => {
