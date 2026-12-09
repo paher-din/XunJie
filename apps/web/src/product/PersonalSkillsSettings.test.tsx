@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import type { TeachingSkillCatalogEntry } from '@xunjie/contracts/agent-skills'
-import { PersonalSkillsSettings } from './PersonalSkillsSettings'
+import { PersonalSkillsPane } from './PersonalSkillsSettings'
 import { Toaster, toast } from '@xunjie/ui/feedback'
 
 let root: Root, host: HTMLDivElement
@@ -28,7 +28,7 @@ afterEach(async () => { await act(async () => { toast.dismiss(); root.unmount();
 const activityScopes = [undefined, crypto.randomUUID()]
 const skillsRoute = (_activityId?: string) => '/api/learning/skills'
 const mount = async (activityId?: string) => act(async () => {
-  root.render(createElement('div', null, createElement(Toaster), createElement(PersonalSkillsSettings, { identity, spaceKey: 'personal', namespace: 'test', activityId }))); await settle()
+  root.render(createElement('div', null, createElement(Toaster), createElement(PersonalSkillsPane, { identity, spaceKey: 'personal', namespace: 'test', activityId }))); await settle()
 })
 
 it('allows retrying a failed catalog read and restores the skills', async () => {

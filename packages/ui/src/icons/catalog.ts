@@ -2459,6 +2459,28 @@ export const iconCatalog = {
     "modified": true,
     "notes": "2026-12-04 设置页「关于」入口改用 Kubai line badge-info：信息徽章比通用 info-circle 更有造型；路径未改，仅将描边与填充改为 currentColor。"
   },
+  "hash": {
+    "label": "IM 通道",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "设置页：IM 通道",
+        "group": "设置页",
+        "scope": "新增",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "hash-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": true,
+    "notes": "2026-12-09 设置页「IM 通道」改用 Kubai line hash：频道符号比通用聊天气泡更能表达“通道”，17px 下轮廓更清楚；图形路径未改，仅将描边改为 currentColor，并合并为 1.5px 单组描边。"
+  },
   "sprout": {
     "label": "Agent",
     "tone": "neutral",

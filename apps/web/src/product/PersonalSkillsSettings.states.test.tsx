@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import type { TeachingSkillCatalogEntry } from '@xunjie/contracts/agent-skills'
-import { PersonalSkillsSettings } from './PersonalSkillsSettings'
+import { PersonalSkillsPane } from './PersonalSkillsSettings'
 import { LearningReadCache } from './learning-read-cache'
 
 const identity: SpaceIdentity = {
@@ -34,7 +34,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 const mount = async (readOnly = false) => act(async () => {
-  root.render(createElement(PersonalSkillsSettings, { identity, spaceKey: 'personal', namespace: 'test', readOnly }))
+  root.render(createElement(PersonalSkillsPane, { identity, spaceKey: 'personal', namespace: 'test', readOnly }))
   await settle()
 })
 
@@ -97,7 +97,7 @@ it('reopens from the shared read cache without blanking the list or naming the r
     return reads === 1 ? Promise.resolve(response({ skills: [skill], selections: [] }))
       : new Promise<Response>(resolve => { finish = resolve })
   }))
-  const view = (key: string) => createElement(PersonalSkillsSettings, { key, identity, spaceKey: 'personal', namespace: 'test', cache })
+  const view = (key: string) => createElement(PersonalSkillsPane, { key, identity, spaceKey: 'personal', namespace: 'test', cache })
   await act(async () => { root.render(view('first')); await settle() })
   expect(host.textContent).toContain('分析思路')
   await act(async () => { root.render(view('second')); await settle() })

@@ -251,7 +251,7 @@ function WorkspaceDraftSkills({ inputRef }: { inputRef: RefObject<HTMLTextAreaEl
     <summary>本次问题的 Skills{pinned.length ? ` · 已固定 ${pinned.length} 个版本` : ' · 使用已启用技能'}</summary>
     {skills.loading && <p className="wr-hint" role="status">正在读取 Skills…</p>}
     {skills.error && <p className="wr-notice" role="alert">{skills.error}</p>}
-    {!skills.loading && !skills.error && !skills.options.length && !unknown.length && <p className="wr-hint">尚无可用 Skill，可在 Agent 个性化中导入并启用。</p>}
+    {!skills.loading && !skills.error && !skills.options.length && !unknown.length && <p className="wr-hint">尚无可用 Skill，可在智能体中导入并启用。</p>}
     {skills.options.length > 0 && <p className="wr-hint">勾选可固定本次使用的版本，其他已启用技能仍可按需使用。</p>}
     {skills.options.map(option => {
       const checked = option.fixed || pinned.some(item => item.skillId === option.skillId && item.version === option.version)

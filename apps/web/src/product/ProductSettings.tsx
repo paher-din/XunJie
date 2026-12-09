@@ -55,8 +55,8 @@ export interface ProductSettingsProps {
 const tabs: ReadonlyArray<{ id: ProductSettingsTab; label: string; icon: IconName }> = [
   { id: 'account', label: '账户', icon: 'user-rounded' },
   { id: 'portrait', label: '学生画像', icon: 'user-id' },
-  { id: 'agent', label: 'Agent 个性化', icon: 'sprout' },
-  { id: 'channels', label: 'IM 通道', icon: 'chat-round-dots' },
+  { id: 'agent', label: '智能体', icon: 'sprout' },
+  { id: 'channels', label: 'IM 通道', icon: 'hash' },
   { id: 'models', label: '模型', icon: 'model' },
   { id: 'about', label: '关于', icon: 'badge-info' },
 ]

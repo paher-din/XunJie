@@ -33,6 +33,7 @@
 - `release-record-linear.svg`、`release-audience-linear.svg`、`release-deadline-linear.svg`、`release-course-linear.svg` 分别取自 Kubai line `receipt`、`users`、`alarm-clock`、`graduation-cap`；路径未改，用于发布记录、发放范围、截止时间与所属课程。
 - `publish-gate-linear.svg` 取自 Kubai line `lock-keyhole`；路径未改，用于发布准备未完成时的闸口提示。
 - `badge-info-linear.svg` 取自 Kubai line `badge-info`；路径未改，仅将描边与填充改为 currentColor，用于设置页「关于」入口。
+- `hash-linear.svg` 取自 Kubai line `hash`；路径未改，仅将描边改为 currentColor 并合并为 1.5px 单组描边，用于设置页「IM 通道」入口。
 - `sprout-linear.svg` 取自 Kubai line `sprout`；路径与 1.5px 描边未改，仅将描边改为 currentColor，并把 viewBox 收紧到 `1.5 1.5 21 21`，让小尺寸与 Solar 图标视觉等大。`sprout-bold.svg` 为同一轮廓的项目补绘实心变体：两片叶的闭合轮廓填实，茎改为 2.6px 圆头条，用于导航选中态的黑色填充。两者共同承担 Agent 对话、Agent 个性化、对话来源、输入框与学习助手标识。
 - `guide-compass-linear.svg` 取自 Kubai line `compass`；仅补动画 class，图形路径未改。悬停时指针绕中心阻尼摆动后归北，动画参考 Kubai `fx` 的 wiggle（MIT），用于设置页「使用引导」入口。
 - `inbox-release-duotone.svg`、`inbox-updated-duotone.svg`、`inbox-feedback-duotone.svg`、`inbox-submitted-duotone.svg`、`inbox-tray-duotone.svg` 依次取自 Kubai duotone `clipboard-plus`、`rotate-cw`、`notebook-pen`、`clipboard-check`、`inbox`；沿用 16px 双色网格。主副色改为 `currentColor`、副色 32% 透明度，保留 `data-l` 图层并补 hover 动效 class，用于收件箱通知类型与空态；图形路径未改。

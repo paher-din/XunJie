@@ -9,7 +9,7 @@ import { DraftReferencesProvider } from '../components/workspace/references/Draf
 import { WorkspaceReferenceComposer } from '../components/workspace/references/WorkspaceReferences'
 import { ReliableQuestionDraft } from '../reliable-workspace/draft'
 import type { ReliableActions } from '../reliable-workspace/actions'
-import { PersonalSkillsSettings } from './PersonalSkillsSettings'
+import { PersonalSkillsPane } from './PersonalSkillsSettings'
 import { useSkillCatalog, draftSkillOption } from './skills'
 
 let root: Root, host: HTMLDivElement
@@ -73,7 +73,7 @@ it.each([false, true])('refreshes an activity after a global toggle while retain
     const [settings, setSettings] = useState(false)
     return createElement('div', null,
       createElement('button', { onClick: () => setSettings(true) }, '打开设置'),
-      settings && createElement('div', null, createElement(PersonalSkillsSettings, { identity, spaceKey: 'personal', namespace }),
+      settings && createElement('div', null, createElement(PersonalSkillsPane, { identity, spaceKey: 'personal', namespace }),
         createElement('button', { onClick: () => setSettings(false) }, '返回活动')),
       createElement(Activity, { visible: !settings }))
   }

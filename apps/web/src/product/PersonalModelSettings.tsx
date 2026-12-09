@@ -11,8 +11,7 @@ import { ConfirmationDialog } from '@xunjie/ui/foundation'
 import { z } from 'zod'
 import { type ModelSelectionController } from './ModelSelection'
 import { AgentInteractionSettings, useAgentInteraction } from './AgentInteraction'
-import { PersonalSkillsSettings } from './PersonalSkillsSettings'
-import { PersonalPluginSettings } from './PersonalPluginSettings'
+import { PersonalExtensionsSettings } from './PersonalExtensionsSettings'
 import type { ReadModelDirectory } from '../components/settings/useModelDirectory'
 import { useModelConfigurationTests, type ModelCheckOptions } from '../components/settings/useModelConfigurationTests'
 import type { LearningReadCache } from './learning-read-cache'
@@ -346,8 +345,7 @@ function PersonalModelSettingsBody({ identity, spaceKey, namespace, selection, a
   }
   return <div ref={rootElement} className="content product-model-settings">
     <div className="st-body-in"><div className="product-personal-agent"><AgentInteractionSettings controller={interaction} />
-      <PersonalSkillsSettings identity={identity} spaceKey={spaceKey} namespace={namespace} activityId={activityId} courseId={courseId} readOnly={readOnly} active={agentVisible} cache={cache} teacher={teacher} />
-      <PersonalPluginSettings identity={identity} spaceKey={spaceKey} namespace={namespace} readOnly={readOnly} active={agentVisible} teacher={teacher} /></div>
+      <PersonalExtensionsSettings identity={identity} spaceKey={spaceKey} namespace={namespace} activityId={activityId} courseId={courseId} readOnly={readOnly} active={agentVisible} cache={cache} teacher={teacher} /></div>
       <div className="product-personal-model" role="region" aria-label="个人连接配置">{providerList('cloud')}</div>
     </div>
     {localProvidersPanel && createPortal(providerList('local'), localProvidersPanel)}
