@@ -86,6 +86,30 @@
   gap: 8px;
 }
 
+/* 「拓展」的首帧也要有滑轨形状：轨道 32px，白色滑块落在第一项。 */
+.settings-skeleton-rail {
+  display: flex;
+  gap: 2px;
+  box-sizing: border-box;
+  width: 102px;
+  height: 32px;
+  margin-bottom: 4px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--chip-bg);
+}
+
+.settings-skeleton-rail > span {
+  flex: 1;
+  border-radius: 6px;
+  background: var(--line);
+}
+
+.settings-skeleton-rail > span:first-child {
+  background: var(--raised);
+  box-shadow: var(--panel-shadow);
+}
+
 .settings-skeleton-search {
   display: flex;
   align-items: center;

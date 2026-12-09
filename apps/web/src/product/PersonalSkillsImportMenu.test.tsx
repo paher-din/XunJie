@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { Toaster, toast } from '@xunjie/ui/feedback'
-import { PersonalSkillsSettings } from './PersonalSkillsSettings'
+import { PersonalSkillsPane } from './PersonalSkillsSettings'
 
 const identity: SpaceIdentity = { environmentId: crypto.randomUUID(), spaceId: crypto.randomUUID(),
   principalId: crypto.randomUUID(), name: '测试者', kind: 'personal' }
@@ -18,7 +18,7 @@ const render = async () => {
   const host = document.createElement('div'); document.body.append(host)
   const root = createRoot(host)
   await act(async () => {
-    root.render(createElement('div', null, createElement(Toaster), createElement(PersonalSkillsSettings, { identity, spaceKey: 'personal', namespace: 'test' }))); await settle()
+    root.render(createElement('div', null, createElement(Toaster), createElement(PersonalSkillsPane, { identity, spaceKey: 'personal', namespace: 'test' }))); await settle()
   })
   return { host, root }
 }

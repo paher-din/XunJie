@@ -101,6 +101,8 @@ const scheduledSource: NonNullable<AgentConversation['inputs'][number]['source']
 
 type Step = TurnScript['steps'][number]
 const say = (text: string, gapMs = 50): Step => ({ kind: 'say', chunks: chunk(text), gapMs })
+/** 工具之后的下一段模型发言：新 step、新 assistant 消息，和真实 loop 一致。 */
+const round = (text: string, gapMs = 40): Step => ({ kind: 'round', chunks: chunk(text), gapMs })
 
 /** 通用剧本：三个场景都跑同一套结构，工具与素材按 Recipe 换成这一场景的说法。 */
 function commonGroups(recipe: Recipe): ScriptGroup[] {
@@ -321,6 +323,18 @@ const teacherRecipe: Recipe = {
 
 export interface ScenarioDefinition { label: string; hint: string; recipe: Recipe; groups: ScriptGroup[] }
 
+/** 长回合里的逐段发言：每段后面都跟一次工具调用，因此每段都单独落一条 assistant 消息。 */
+const commentary = [
+  '我先读取组件设计技能说明，并盘点本机组件库。',
+  '组件库盘点结果：没有可派生的现成组件，需要新建。需求已经足够明确，我先给出短方案供你确认。',
+  '方案收到。我先把设计审查方法里的跨课程字段格式核对一下，再写详细设计。',
+  '设计方法参考文件读取失败，存储里没有这份文件，我按技能主文档和审查规范继续。',
+  '验收规则要求撤回与重置情景先显式观察原态，我补齐这两段原始断言后重新提交。',
+  '提交前的字段校验还有两处类型不匹配，我改成跨课程语义引用要求的形状再保存。',
+  '草稿已经落盘，但预览渲染还没跑过，我先渲染一遍确认没有缺字段。',
+  '预览通过。最后再对一次发布任务的字段顺序，然后给出完整说明。',
+]
+
 export const SCENARIOS: Record<ScenarioId, ScenarioDefinition> = {
   student: {
     label: '学生主页 Agent',
@@ -344,6 +358,18 @@ export const SCENARIOS: Record<ScenarioId, ScenarioDefinition> = {
             { kind: 'tool', ms: 800, ...studentRecipe.list },
             { kind: 'tool', ms: 900, name: 'search_learning', args: { query: '未提交' }, summary: '命中 1 条学习记录' },
             { kind: 'say', chunks: chunk('你这门课还有 1 个任务没提交：**寄存器与计数器**。\n\n它目前是开放状态，可以在工作区继续做。提交是独立动作，保存和运行都不等于提交。'), gapMs: 50 },
+            { kind: 'end', outcome: 'settled' }] } },
+      ],
+    }, {
+      label: '过程发言',
+      hint: '工具之前的一句是执行记录里的旁白：纯文本，没有复制与时间，消息流只留最后一段正文。',
+      cases: [
+        { name: '工具前说明', note: '旁白排在工具之前，正文只有最后一段', script: {
+          text: '先看看我还有什么没交，再给我结论。',
+          steps: [{ kind: 'think', ms: 500, text: '先列任务，再回答。' },
+            say('我先看一下任务列表。'),
+            { kind: 'tool', ms: 700, ...studentRecipe.list },
+            round('任务列表读完了。你现在只有一项开放任务，没有逾期项；具体处理方式我在下面说明。'),
             { kind: 'end', outcome: 'settled' }] } },
       ],
     }],
@@ -370,6 +396,18 @@ export const SCENARIOS: Record<ScenarioId, ScenarioDefinition> = {
             { kind: 'cite', label: '第 3 章 寄存器 · 讲义', claim: '同步复位只在有效时钟边沿被采样', offset: 40 },
             say('讲评里说的和你讲义里的是一件事：采样时机。\n\n' + workspaceRecipe.body), { kind: 'end', outcome: 'settled' }] } },
       ],
+    }, {
+      label: '过程发言',
+      hint: '读作业前的一句话属于执行过程：排进轨迹、落在工具之前，正文仍只有最后一段。',
+      cases: [
+        { name: '读作业前说明', note: '旁白不占消息气泡，也不带复制与时间', script: {
+          text: '先看我的作业，再讲复位。',
+          steps: [{ kind: 'think', ms: 500, text: '先读作业，再解释。' },
+            say('我先把这份作业和材料读出来。'),
+            { kind: 'tool', ms: 800, ...workspaceRecipe.read },
+            round(workspaceRecipe.body),
+            { kind: 'end', outcome: 'settled' }] } },
+      ],
     }],
   },
   teacher: {
@@ -377,6 +415,35 @@ export const SCENARIOS: Record<ScenarioId, ScenarioDefinition> = {
     hint: '读取已发布任务、保存任务设计；不做渐进式历史，回复工具回执单独渲染',
     recipe: teacherRecipe,
     groups: [...commonGroups(teacherRecipe), {
+      label: '过程发言',
+      hint: '模型在工具之前说的话属于执行过程：它们插在对应工具调用之前，是纯文本，没有复制与时间；消息流里只剩最后一段正文。',
+      cases: [
+        { name: '工具之间：五段发言', note: '五段发言都在执行记录里，各自排在它引出的工具之前，最后才是正文', script: {
+          text: '按设计规范把这个组件补齐，先盘点现有组件再给方案。',
+          steps: [{ kind: 'think', ms: 600, text: '先读组件设计技能，再盘点组件库。' },
+            say('我先读取组件设计技能说明，并盘点本机组件库。'),
+            { kind: 'tool', ms: 700, name: 'skill_load', args: { path: 'SKILL.md' }, summary: '已读取 812 字节', skill: skillDocument },
+            round('组件库盘点结果：没有匹配或可派生的现成组件，需要新建。需求已经足够明确，我先给出短方案供你确认，同时读取设计审查规范。'),
+            { kind: 'tool', ms: 700, ...teacherRecipe.read },
+            round('方案收到。我先把设计审查方法里的跨课程字段格式核对一下，再写详细设计。'),
+            { kind: 'tool', ms: 600, ...teacherRecipe.list },
+            round('设计方法参考文件读取失败，存储里没有这份文件，我按技能主文档和审查规范继续。'),
+            { kind: 'tool', ms: 700, ...teacherRecipe.read, summary: '读取失败：文件不可用', failed: true },
+            round('验收规则要求撤回与重置情景先显式观察原态，我补齐这两段原始断言后重新提交。'),
+            { kind: 'tool', ms: 800, name: 'save_task_design', args: { draftId: '00000000-4000-8000-8000-0000000000c1' }, summary: '草稿已保存（第 2 版）' },
+            round(teacherMarkdown),
+            { kind: 'end', outcome: 'settled' }] } },
+        { name: '长回合：八段发言', note: '八段发言全部进执行记录，消息流里只有最后一条完整正文', script: {
+          text: '把这份设计从字段核对跑到预览，再给我完整说明。',
+          steps: [{ kind: 'think', ms: 500, text: '逐份核对材料，最后再写说明。' },
+            ...['逐份核对材料，先从第一份发布任务开始。', ...commentary.slice(1)].flatMap((line, index) => [
+              index === 0 ? say(line, 30) : round(line, 30),
+              { kind: 'tool', ms: 240, ...teacherRecipe.read, summary: `已核对第 ${index + 1} 项` } as Step,
+            ]),
+            round(teacherMarkdown, 45),
+            { kind: 'end', outcome: 'settled' }] } },
+      ],
+    }, {
       label: '本场景专属',
       hint: '教师课程的回执与草稿链接。',
       cases: [

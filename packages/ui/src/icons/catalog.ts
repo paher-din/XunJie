@@ -6,6 +6,14 @@ export const iconCatalog = {
     "files": { "linear": "inbox-linear.svg", "bold": "inbox-bold.svg" }, "source": "Project", "author": "学习空间项目",
     "license": "Project", "sourceUrl": "", "modified": false
   },
+  "bell": {
+    "label": "通知", "tone": "neutral", "variant": "linear",
+    "usages": [{ "label": "教师端主导航：收件箱", "group": "全局导航与账号", "scope": "新增", "reviewId": "" }],
+    "files": { "linear": "bell-linear.svg", "bold": "bell-bold.svg" }, "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors", "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons", "modified": false,
+    "notes": "取自 Kubai line bell：24px 画布、1.5px 描边，路径未改；bold 为同库 line 的 fill 变体，铃身与铃舌填实、横杆保持线稿。"
+  },
   "minus-circle": {
     "label": "已停用", "tone": "neutral", "variant": "linear",
     "usages": [{ "label": "技能停用通知", "group": "设置页", "scope": "现有", "reviewId": "" }],
@@ -578,14 +586,15 @@ export const iconCatalog = {
       }
     ],
     "files": {
-      "linear": "layers-linear.svg"
+      "linear": "layers-linear.svg",
+      "bold": "layers-bold.svg"
     },
     "source": "Kubai Icons",
     "author": "Kubai087 与 Kubai Icons contributors",
     "license": "MIT",
     "sourceUrl": "https://github.com/kubai087/kubai-icons",
     "modified": false,
-    "notes": "取自 Kubai line layers：三层叠放，表示同一任务的多次提交版本；24px 画布、1.5px 圆润线条，路径未改。"
+    "notes": "取自 Kubai line layers：三层叠放，表示同一任务的多次提交版本；24px 画布、1.5px 圆润线条，路径未改。bold 为同库 line 的 fill 变体：只把顶部闭合菱形填实，下面两层 chevron 仍为 1.5px 线稿。"
   },
   "target": {
     "label": "目标进度",
@@ -2458,6 +2467,28 @@ export const iconCatalog = {
     "sourceUrl": "https://github.com/kubai087/kubai-icons",
     "modified": true,
     "notes": "2026-12-04 设置页「关于」入口改用 Kubai line badge-info：信息徽章比通用 info-circle 更有造型；路径未改，仅将描边与填充改为 currentColor。"
+  },
+  "hash": {
+    "label": "IM 通道",
+    "tone": "neutral",
+    "variant": "linear",
+    "usages": [
+      {
+        "label": "设置页：IM 通道",
+        "group": "设置页",
+        "scope": "新增",
+        "reviewId": ""
+      }
+    ],
+    "files": {
+      "linear": "hash-linear.svg"
+    },
+    "source": "Kubai Icons",
+    "author": "Kubai087 与 Kubai Icons contributors",
+    "license": "MIT",
+    "sourceUrl": "https://github.com/kubai087/kubai-icons",
+    "modified": true,
+    "notes": "2026-12-09 设置页「IM 通道」改用 Kubai line hash：频道符号比通用聊天气泡更能表达“通道”，17px 下轮廓更清楚；图形路径未改，仅将描边改为 currentColor，并合并为 1.5px 单组描边。"
   },
   "sprout": {
     "label": "Agent",

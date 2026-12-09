@@ -68,8 +68,9 @@ function browserTurn(turn: AgentTurn): AgentTurn {
 function browserTurnReason(reason: string) {
   return ['budget-exhausted', 'budget_exhausted', 'step-budget-exhausted', 'tool-budget-exhausted',
     'input-budget-exhausted', 'output-budget-exhausted',
+    'learning-fee-budget', 'learning-request-exceeds-budget',
     'context-capacity-exceeded', 'context-capacity-preflight', 'deadline-exceeded', 'cancelled',
-    'model-unavailable', 'teacher-model-unavailable', 'model-segment-prepare-failed', 'image-source-unavailable'].includes(reason)
+    'model-unavailable', 'teacher-model-unavailable', 'model-segment-prepare-failed', 'image-source-unavailable', 'empty-visible-output'].includes(reason)
     ? reason : '';
 }
 
@@ -173,7 +174,8 @@ export async function routeAgentSessions(host: SessionHttpPort, identity: SpaceI
   if (parts[2] === 'materials' || parts[2] === 'pdf') {
     if (!host.materials) throw new StorageError('unavailable');
     const session = await host.sessions.read(identity, sessionId);
-    if (session.deleted || session.scenario !== (teacher ? 'teacher-assistant' : 'student-assistant')) throw new StorageError('missing');
+    if (session.deleted || (teacher ? !teacherScenarios.includes(session.scenario) : session.scenario !== 'student-assistant'))
+      throw new StorageError('missing');
     if (method !== 'GET' && session.archived) throw new StorageError('conflict');
     return routeSessionMaterials(await host.materials(identity, sessionId), identity, sessionId, parts.slice(2), method, body);
   }

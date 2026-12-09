@@ -15,6 +15,13 @@ const activationSchema = z.strictObject({ inputId: z.uuid(), pluginId: pluginIdS
 type Activation = z.infer<typeof activationSchema>;
 type Candidate = Omit<Activation, 'inputId'> & { name: string; description: string };
 
+export interface AutomaticPluginAssembly extends Awaited<ReturnType<typeof assemblePluginTools>> {
+  skillOnly: readonly InstalledPlugin[];
+  candidates?: Pick<Candidate, 'pluginId' | 'name' | 'description'>[];
+  automatic?: true;
+  canReadAutomatic?: AgentPluginStore['canRead'];
+}
+
 let builtin: Promise<InstalledPlugin> | undefined;
 function loadBuiltin() {
   builtin ??= (async () => {
@@ -58,10 +65,10 @@ function priorActivation(input: ScenarioInput, inputId: string): Activation | un
 export async function prepareAutomaticPlugins(tools: readonly AgentTool[], input: ScenarioInput,
   scenario: string, store: AgentPluginStore, authorize?: () => Promise<void>,
   taskDesign?: { keys: readonly string[]; provide: ((keys: ReadonlySet<string>) => Promise<readonly AgentTool[]>) | undefined },
-  manual: TurnPlugins = []) {
+  manual: TurnPlugins = [], skillOnly: readonly InstalledPlugin[] = []): Promise<AutomaticPluginAssembly> {
   const manualIds = new Set(manual.map(item => item.ref.pluginId));
-  const assembleManual = (available: readonly AgentTool[]) =>
-    assemblePluginTools(available, manual, input, store, taskDesign?.provide);
+  const assembleManual = async (available: readonly AgentTool[]) =>
+    ({ ...await assemblePluginTools(available, manual, input, store, taskDesign?.provide, { skillOnly }), skillOnly });
   const inputId = (input.originInput ?? input.resumedInput)?.inputId;
   if (!inputId) return assembleManual(tools);
   const plugin = scenario === 'teacher-assistant' && input.identity.kind === 'school' && !manualIds.has(builtInId)
@@ -84,13 +91,15 @@ export async function prepareAutomaticPlugins(tools: readonly AgentTool[], input
     const item = installed && { ...installed, manifest: { ...installed.manifest,
       tools: keys, hooks: activation.source === 'builtin' ? installed.manifest.hooks.filter(hook => keys.includes(hook.tool)) : [],
     } };
+    const canReadAutomatic: AgentPluginStore['canRead'] = async (identity, candidate) => {
+      if (candidate !== item) return store.canRead(identity, candidate);
+      await authorize?.();
+      return !!await resolve(activation, true);
+    };
+    const remainingSkills = skillOnly.filter(entry => entry.manifest.id !== pluginId);
     const assembly = await assemblePluginTools(tools, [...manual, { ref, ...(item ? { item } : {}) }], input,
-      { async canRead(identity, candidate) {
-        if (candidate !== item) return store.canRead(identity, candidate);
-        await authorize?.();
-        return !!await resolve(activation, true);
-      } }, taskDesign?.provide);
-    return { ...assembly, automatic: true };
+      { canRead: canReadAutomatic }, taskDesign?.provide, { skillOnly: remainingSkills });
+    return { ...assembly, skillOnly: remainingSkills, automatic: true, canReadAutomatic };
   }
 
   const installed = (await store.list(input.identity)).filter(item => item.enabled &&

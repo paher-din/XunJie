@@ -81,11 +81,14 @@ function byTurn<T extends { turnId: string }>(items: readonly T[]) {
 
 function indexConversation(conversation: AgentConversation, sendFlightInputId?: string) {
   const inputs = new Map(conversation.inputs.map(input => [input.inputId, input]))
+  const visibleUserInputs = new Set(
+    conversation.messages.flatMap(message => (message.role === 'user' && message.inputId ? [message.inputId] : [])),
+  )
   const latestInputs = new Map<string, string>()
   let lastInput: AgentConversation['inputs'][number] | undefined
-  // A deferred input belongs to the Turn that will open next, so it must not become the Turn's
-  // "latest input": that would hide the current Turn's trace while the message waits in the queue.
-  for (const input of conversation.inputs) if (input.state !== 'removed' && input.state !== 'deferred') {
+  // A deferred input belongs to the Turn that will open next, and synthetic question answers
+  // have no user bubble: neither may overwrite `latestInputs` or hide the visible request trace.
+  for (const input of conversation.inputs) if (input.state !== 'removed' && input.state !== 'deferred' && visibleUserInputs.has(input.inputId)) {
     latestInputs.set(input.turnId, input.inputId)
     lastInput = input
   }
@@ -111,13 +114,16 @@ function indexConversation(conversation: AgentConversation, sendFlightInputId?: 
   for (const item of conversation.workspaces) {
     if (!workspaces.has(item.toolCallId) && workspaceCard(item.workspace)) workspaces.set(item.toolCallId, item)
   }
+  // 旧会话的 commentary 没有 stepNo：从同一 Step 的工具补回来，保证它插在工具之前。
+  const stepNos = new Map(conversation.tools.map(tool => [tool.stepId, tool.stepNo]))
+  const commentary = (conversation.commentary ?? []).map(item => item.stepNo ? item : { ...item, stepNo: stepNos.get(item.stepId) })
   return { inputs, latestInputs, lastInput, messages, flightTurnId, userTurns, firstAssistants, lastAssistants,
     turns: new Map(conversation.turns.map(run => [run.turnId, run])),
     toolsById: new Map(conversation.tools.map(tool => [tool.toolCallId, tool])),
     questionsByTool: new Map(conversation.questions.map(question => [question.toolCallId, question])),
     pendingQuestionTurns: new Set(conversation.questions.filter(q => q.state === 'pending').map(q => q.turnId)),
     assistants: byTurn(conversation.messages.filter(item => item.role === 'assistant')),
-    thinking: byTurn(conversation.thinking ?? []), tools: byTurn(conversation.tools),
+    commentary: byTurn(commentary), thinking: byTurn(conversation.thinking ?? []), tools: byTurn(conversation.tools),
     workspaces: byTurn([...workspaces.values()]), citations: byTurn(conversation.citations ?? []) }
 }
 
@@ -391,20 +397,21 @@ function SessionTrace({ index, runId, inputId, renderTool }: Pick<SessionProps, 
   const assistants = index.assistants.get(runId) ?? []
   const thinking = (index.thinking.get(runId) ?? []).filter(item => shared || !item.inputId || item.inputId === inputId)
     .map(item => ({ ...item, active: item.active && !assistants.some(message => message.createdAt >= item.createdAt) }))
+  const commentary = (index.commentary.get(runId) ?? []).filter(item => shared || !item.inputId || item.inputId === inputId)
   const { questionsByTool } = index
   const tools = (index.tools.get(runId) ?? []).filter(item => (shared || !item.inputId || item.inputId === inputId)
     && questionsByTool.get(item.toolCallId)?.state !== 'pending')
   const active = shared && run?.state === 'active'
-  const waitingForReply = active && !thinking.length && !tools.length
+  const waitingForReply = active && !thinking.length && !commentary.length && !tools.length
     && !index.pendingQuestionTurns.has(runId)
     && !assistants.some(message => !inputId || !message.inputId || message.inputId === inputId)
   if (waitingForReply) return <div className="turn-status turn-waiting" role="status">
     <WaitTail since={run?.createdAt} />
   </div>
-  if (!thinking.length && !tools.length) return null
+  if (!thinking.length && !commentary.length && !tools.length) return null
   return <Suspense fallback={<div className="agent-trace" aria-hidden="true" />}>
     <SessionTraceDetails active={active} runId={runId} run={run} inputId={inputId} assistants={assistants}
-      thinking={thinking} tools={tools} questionsByTool={questionsByTool} renderTool={renderTool} />
+      thinking={thinking} commentary={commentary} tools={tools} questionsByTool={questionsByTool} renderTool={renderTool} />
   </Suspense>
 }
 
@@ -438,7 +445,8 @@ export const SESSION_FAILURE_FAMILIES: readonly SessionFailureFamily[] = [
   { label: '正文为空', codes: ['empty-visible-output'],
     title: '模型结束了回答，但正文是空的', desc: '重新发送一次；连续出现就换个模型。' },
   { label: '用量上限', codes: ['budget_exhausted', 'budget-exhausted', 'quota', 'step-budget-exhausted', 'tool-budget-exhausted',
-    'input-budget-exhausted', 'output-budget-exhausted', 'max_output_tokens', 'length'],
+    'input-budget-exhausted', 'output-budget-exhausted', 'max_output_tokens', 'length',
+    'learning-fee-budget', 'learning-request-exceeds-budget'],
     title: '这次回答超出用量上限', desc: '单回合有步数与用量上限。把问题拆小、少带一些材料再问；已经写出的部分保留在上面。' },
   { label: '材料超出上下文', codes: ['context-capacity-exceeded', 'context-capacity-preflight'],
     title: '材料太多，模型装不下', desc: '这次引用的内容超出了上下文长度。少选几个文件，或只引用需要的段落。' },

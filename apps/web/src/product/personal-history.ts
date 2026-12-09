@@ -65,6 +65,7 @@ export class PersonalHistoryReader {
     }).concat(recent.messages)
     parts.push(recent)
     return { ...recent, messages, earlierRoles: head.roles.slice(0, start),
+      commentary: distinct(parts.map(p => p.commentary ?? []), x => x.messageId),
       inputs: distinct(parts.map(p => p.inputs), x => x.inputId), turns: distinct(parts.map(p => p.turns), x => x.turnId),
       tools: distinct(parts.map(p => p.tools), x => x.toolCallId), questions: distinct(parts.map(p => p.questions), x => x.questionId),
       thinking: distinct(parts.map(p => p.thinking ?? []), x => x.messageId), workspaces: distinct(parts.map(p => p.workspaces), x => x.toolCallId),

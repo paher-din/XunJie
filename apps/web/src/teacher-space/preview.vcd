@@ -1,0 +1,21 @@
+$timescale 1 ns $end
+$scope module experiment $end
+$var wire 4 ! F [3:0] $end
+$var wire 1 " Cout $end
+$var reg 4 # A [3:0] $end
+$var reg 4 % B [3:0] $end
+$upscope $end
+$enddefinitions $end
+#0
+b0111 #
+b0000 %
+b0111 !
+0"
+#5
+b0001 %
+b1000 !
+#10
+b1111 #
+b0000 !
+1"
+#15

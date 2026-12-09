@@ -86,7 +86,7 @@ export async function aluCoursePackage() {
     materials.push({materialId:resourceId(60+index),title:name,path:name,mediaType:'text/plain',access:'student',sha256:hash(bytes),byteLength:bytes.length});
     resources.push({path:name,contentBase64:bytes.toString('base64')});
   }
-  const configuration={title:'ALU 实验',boardMapping:{version:1,inputs:{A:[3,2,1,0],B:[7,6,5,4],M:[8],S:[10,9],Cin:[11]},outputs:{F:[3,2,1,0],Cout:[4]}}};
+  const configuration={title:'ALU 实验',boardMapping:JSON.parse(await readFile(new URL('board-mapping.json',import.meta.url),'utf8'))};
   const executionPlan={planId:'alu-browser',planVersion:3,planDigest:'0'.repeat(64),components:[{key:'alu',definitionDigest:definition.digest,
     configurationDigest:hash(JSON.stringify(canonicalValue(configuration))),operations:['run-single','observe-enabled','check-all']}],
     capabilities:['workspace.read','workspace.change','execution.submit'],resources:{browser:{features:['worker','webassembly','sandboxed-frame']},native:null},

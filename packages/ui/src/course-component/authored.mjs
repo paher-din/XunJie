@@ -1,4 +1,5 @@
 import { connectCourseHost, courseDocument, scriptValue } from './document.mjs';
+import { authoredStyles } from './authored-styles.mjs';
 import { courseTheme } from './styles.mjs';
 import controlsCss, { tokensCss } from '#course-controls-css';
 
@@ -7,14 +8,19 @@ import controlsCss, { tokensCss } from '#course-controls-css';
 function installControls() {
   document.documentElement.dataset.titleFont = 'pending';
   const appearance = window.matchMedia('(prefers-color-scheme: dark)');
-  const matchTheme = () => { document.documentElement.dataset.theme = appearance.matches ? 'dark' : 'light'; };
+  const matchTheme = () => {
+    if (document.documentElement.dataset.themeSource === 'host') return;
+    document.documentElement.dataset.theme = appearance.matches ? 'dark' : 'light';
+  };
   matchTheme();
   appearance.addEventListener('change', matchTheme);
   const fields = 'textarea,select,input:not([type]),input:is([type=text],[type=number],[type=email],[type=search],[type=url],[type=password])';
   function apply(el) {
     if (el.matches('button,input[type=submit],input[type=button]')) {
       el.setAttribute('data-xunjie-button', '');
-      el.classList.add(el.classList.contains('outline') ? 'outline' : 'primary');
+      if (!['outline', 'ghost', 'chip', 'choice', 'seg'].some(name => el.classList.contains(name))) {
+        el.classList.add('primary');
+      }
     } else if (el.matches(fields)) el.classList.add('st-input');
   }
   const selector = 'button,input,select,textarea';
@@ -47,7 +53,8 @@ function openSurface(title, source, connect, attachWork) {
     const style = document.documentElement.style;
     const colors = Object.fromEntries(Array.from(style).filter(key => key.startsWith('--'))
       .map(key => [key, style.getPropertyValue(key)]));
-    surface.contentWindow?.postMessage({ type: 'course-appearance', colors }, '*');
+    const themeMode = document.documentElement.dataset.theme || '';
+    surface.contentWindow?.postMessage({ type: 'course-appearance', colors, themeMode }, '*');
   }
   function syncHostContext() {
     surface.contentWindow?.postMessage({
@@ -283,7 +290,11 @@ function receiveAppearance(event) {
     return;
   }
   if (event.data?.type !== 'course-appearance') return;
-  for (const [key, color] of Object.entries(event.data.colors)) {
+  if (event.data.themeMode === 'dark' || event.data.themeMode === 'light') {
+    document.documentElement.dataset.themeSource = 'host';
+    document.documentElement.dataset.theme = event.data.themeMode;
+  }
+  for (const [key, color] of Object.entries(event.data.colors ?? {})) {
     if (key.startsWith('--') && typeof color === 'string' && CSS.supports('color', color))
       document.documentElement.style.setProperty(key, color);
   }
@@ -297,7 +308,7 @@ export function renderAuthoredComponent({ title, markup, css, script, work }) {
   const policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'";
   const source = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<meta http-equiv="Content-Security-Policy" content="' + policy + '"><title>' + escaped + '</title><style>' +
-    '@layer foundation{' + courseTheme + tokensCss + base + controlsCss + '}' + css + '</style></head><body><main>' + markup + '</main><script>(' +
+    '@layer foundation{' + courseTheme + tokensCss + base + controlsCss + authoredStyles + '}' + css + '</style></head><body><main>' + markup + '</main><script>(' +
     installControls.toString() + ')();addEventListener("message",' +
     receiveAppearance.toString() + ');(' + installWorkClient.toString() + ')();<\/script><script>' + script + '\n<\/script></body></html>';
   return courseDocument(title, '(' + openSurface.toString() + ')(' + scriptValue(title) + ',' +

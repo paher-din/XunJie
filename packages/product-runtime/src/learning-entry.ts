@@ -92,7 +92,9 @@ import { agentServiceMigrations, validateAgentServiceStorage, collectAgentServic
 import { createAgentSessionHandler } from './session-handler.js';
 import { createWorkspaceAgentAuthority } from './workspace-agent-authority.js';
 import { createSkills } from '@xunjie/learning-space/learning-data/skills';
-import { createSkillTools, selectedSkillInstruction } from '@xunjie/agents/capabilities/skills/index';
+import { teachingSkillReferencesSchema, type TeachingSkillReference } from '@xunjie/contracts/agent-skills';
+import { actionInputSchema } from '@xunjie/contracts/action-intents';
+import { createSkillTools, selectedSkillInstruction, skillToolNames } from '@xunjie/agents/capabilities/skills/index';
 import { commandToolName } from '@xunjie/agents/capabilities/command';
 import { commandHostSupportsTool, releaseCommandSandbox } from './command-host.js';
 import { createAgentSessionApplication, type AgentSessionDirectory } from './agent-sessions.js';
@@ -121,6 +123,19 @@ const modelTaskRequest = z.discriminatedUnion('operation', [
   z.object({ ...modelTaskContext, operation: z.literal('enqueue'), task: modelDeviceTaskSchema }).strict(),
   z.object({ ...modelTaskContext, operation: z.literal('read'), taskId: z.uuid() }).strict(),
 ]);
+
+/** The Turn's pins: student messages carry them in `skills`, workspace actions in `draft.skills`. */
+function explicitSkillReferencesFor(scenario: AgentSession['scenario'], origin?: ScenarioInput['originInput']): TeachingSkillReference[] {
+  if (!origin) return [];
+  if (scenario === 'workspace-assistant') {
+    const parsed = actionInputSchema.safeParse(origin.context.action);
+    return parsed.success ? parsed.data.draft.skills ?? [] : [];
+  }
+  // Course chat names the request-scoped pins `teacherSkills`; home and student chats use `skills`.
+  const parsed = teachingSkillReferencesSchema.safeParse(scenario === 'teacher-assistant'
+    ? origin.context.teacherSkills : origin.context.skills);
+  return parsed.success ? parsed.data : [];
+}
 
 /** Normal product composition; no test hosts, account fixtures or legacy SQLite dependencies. */
 export async function createProductLearningApplication(context: {
@@ -162,7 +177,6 @@ export async function createProductLearningApplication(context: {
   const isolatedAtStartup = await readOnly();
   const requiresNamespace = await exists(join(root, 'recovery-state.json'));
   const modelOnly = environment.profile === 'model';
-  const plugins = createAgentPluginStore(join(root, 'agent-plugins'));
   const client = environment.profile === 'school' || environment.profile === 'agent' ? undefined : createSchoolClient(root, environment);
   let schoolClient: ReturnType<typeof createSchoolClient> | undefined;
   const lifecycle = client && enabled.has('tool-execution') ? await createNativeChannelClients({ root, environment, resources: configuration.resources,
@@ -263,6 +277,17 @@ export async function createProductLearningApplication(context: {
       && (await readJson<{ phase: string }>(join(root, 'recovery-state.json'))).phase !== 'active';
     const model = deferModel || !retained('model-connection') ? undefined : await owner('model-connection', modelMigrations);
     const spaces = createSpaces(space.storage, { credentialNamespace: environment.installationId });
+    /** One person's plugin library spans the personal space and connected school spaces. */
+    const plugins = createAgentPluginStore(join(root, 'agent-plugins'), {
+      async owners(identity) {
+        if (environment.profile === 'school' || identity.kind === 'school' && identity.environmentId === environment.environmentId)
+          return [identity];
+        const personal = await spaces.readPersonal().catch(() => null);
+        if (!personal) return [identity];
+        const connected = client ? await (schoolClient ?? client).list({ rememberCleanup: false }).catch(() => []) : [];
+        return [identity, personal, ...connected.map(item => item.identity)];
+      },
+    });
     const agentBindings = createMemberAgentBindings(space.storage, spaces.authorize);
     let materialIndex: ReturnType<typeof createWorkspaceMaterialIndex> | undefined;
     const modelGateway = model ? await createModelGateway(model.storage, {
@@ -671,10 +696,9 @@ export async function createProductLearningApplication(context: {
       async assertWritable() { if (!enabled.has('learning-data') || await readOnly()) throw new StorageError('maintenance'); },
       async personalOwners(identity) {
         if (environment.profile === 'school' || identity.kind === 'school' && identity.environmentId === environment.environmentId) return [identity];
-        const personal = await spaces.readPersonal();
-        if (!personal) throw new StorageError('unavailable');
-        const connected = client ? await (schoolClient ?? client).list({ rememberCleanup: false }) : [];
-        return [personal, ...connected.map(item => item.identity)];
+        const personal = await spaces.readPersonal().catch(() => null);
+        const connected = client ? await (schoolClient ?? client).list({ rememberCleanup: false }).catch(() => []) : [];
+        return [identity, ...(personal ? [personal] : []), ...connected.map(item => item.identity)];
       },
     }) : undefined;
     const personalProjects = data && learning ? createPersonalProjects(data.storage, { authorize: spaces.authorize, learning }) : undefined;
@@ -1357,21 +1381,67 @@ export async function createProductLearningApplication(context: {
           for (const item of references) await verifyTeacherAttachment(session, item);
         },
         async teacherScene(session) {
-          if (session.scenario === 'teacher-home-assistant') return createTeacherHomeAssistant({ port: teacherHomePort });
+          const gateway = await gatewayForSession(session.identity, session.sessionId);
+          const documents = (attachments: readonly import('@xunjie/contracts/teacher-agent').TeacherAttachment[]) =>
+            createDocumentTools({ materials: sessionMaterials, models: gateway, attachments,
+              scope: { kind: 'session', sessionId: session.sessionId },
+              source: { sourceId: 'local-personal', owner: { ...data!.storage.owner, version: 1 } } });
+          const componentLibrary = teacherComponentLibrary ? {
+            read: async (componentId: string) => (await teacherComponentLibrary.execute(session.identity, { action: 'read', componentId })) as import('@xunjie/contracts/teacher-component-library').TeacherComponentDetail,
+            list: (query?: string) => teacherComponentLibrary.list(session.identity, { status: 'all', ...(query ? { query } : {}) }),
+            saveDraft: async (payload: {
+              toolCallId: string;
+              bundle: import('@xunjie/contracts/components').ComponentImport;
+              summary?: string;
+              tags?: string[];
+              authoredSource?: import('@xunjie/contracts/teacher-component-library').TeacherComponentAuthoredSource;
+              metadata?: import('@xunjie/contracts/teacher-component-library').TeacherComponentDraftMetadata;
+            }) => {
+              const detail = await teacherComponentLibrary.execute(session.identity, {
+                action: 'createDraft',
+                requestId: operationId(`chat-component-draft:${session.sessionId}:${payload.toolCallId}`),
+                origin: 'authored',
+                title: payload.bundle.manifest.title,
+                ...(payload.summary ? { summary: payload.summary } : {}),
+                ...(payload.tags ? { tags: payload.tags } : {}),
+                ...(payload.authoredSource ? { authoredSource: payload.authoredSource } : {}),
+                bundle: payload.bundle,
+                ...(payload.metadata ? { metadata: payload.metadata } : {}),
+              }) as { item: { componentId: string }; draft: { draftId: string } | null };
+              return { componentId: detail.item.componentId, draftId: detail.draft?.draftId ?? detail.item.componentId };
+            },
+          } : undefined;
+          const readComponentCall = (callId: string) => readSessionToolCall(agent.storage, session.sessionId, callId);
+          const verifyAttachment = (attachment: import('@xunjie/contracts/teacher-agent').TeacherAttachment) =>
+            verifyTeacherAttachment(session, attachment);
+          if (session.scenario === 'teacher-home-assistant') {
+            const homeToolNames = ['teacher_courses', inboxToolName,
+              ...(commandHostSupportsTool() ? [commandToolName] : [])];
+            const skills = sessionSkills ? createSkillTools({ owner: { ...data!.storage.owner, version: 1 },
+              skills: sessionSkills, toolNames: async () => homeToolNames }) : undefined;
+            const contextExtension = async (input: ScenarioInput) => sessionSkills
+              ? selectedSkillInstruction(await sessionSkills.resolveSession(input.identity, input.sessionId,
+                [...homeToolNames, ...skillToolNames]), '教师', explicitSkillReferencesFor(session.scenario, input.originInput))
+              : undefined;
+            return createTeacherHomeAssistant({
+              port: teacherHomePort,
+              documents,
+              verifyAttachment,
+              readComponentCall,
+              ...(componentLibrary ? { componentLibrary } : {}),
+              ...(skills ? { skills } : {}),
+              ...(skills ? { contextExtension } : {}),
+            });
+          }
           if (!session.courseId) throw new StorageError('corrupt');
           const course = isBoundTeacher(session.identity) ? connectedSchool().teacherPublished(session.identity, session.courseId)
             : courses.teacherPublished(session.identity, session.courseId, async () => {
               await directory.read(session.identity, session.sessionId);
             });
-          const gateway = await gatewayForSession(session.identity, session.sessionId);
-          const documents = (attachments: readonly import('@xunjie/contracts/teacher-agent').TeacherAttachment[]) =>
-            createDocumentTools({ materials: sessionMaterials, models: gateway, attachments,
-            scope: { kind: 'session', sessionId: session.sessionId },
-            source: { sourceId: 'local-personal', owner: { ...data!.storage.owner, version: 1 } } });
           return createTeacherAssistant({ course, courseId: session.courseId, documents, canSaveAttachmentEvidence: !isBoundTeacher(session.identity),
             commandTool: commandHostSupportsTool(),
-            verifyAttachment: attachment => verifyTeacherAttachment(session, attachment),
-            readComponentCall: callId => readSessionToolCall(agent.storage, session.sessionId, callId),
+            verifyAttachment,
+            readComponentCall,
             design: command => teacherDesign(session.identity, session.courseId!, command),
             library: command => teacherLibrary(session.identity, session.courseId!, command),
             async readPrefill(id) {
@@ -1383,29 +1453,8 @@ export async function createProductLearningApplication(context: {
               const result = teacherDesignPrefillSchema.safeParse(row?.data).data;
               return result?.courseId === session.courseId ? result : undefined;
             },
-            ...(teacherComponentLibrary ? { componentLibrary: {
-              read: async componentId => (await teacherComponentLibrary.execute(session.identity, { action: 'read', componentId })) as import('@xunjie/contracts/teacher-component-library').TeacherComponentDetail,
-              list: query => teacherComponentLibrary.list(session.identity, { status: 'all', ...(query ? { query } : {}) }),
-              saveDraft: async payload => {
-                const detail = await teacherComponentLibrary.execute(session.identity, {
-                  action: 'createDraft',
-                  requestId: operationId(`chat-component-draft:${session.sessionId}:${payload.toolCallId}`),
-                  origin: 'authored',
-                  title: payload.bundle.manifest.title,
-                  ...(payload.summary ? { summary: payload.summary } : {}),
-                  ...(payload.tags ? { tags: payload.tags } : {}),
-                  ...(payload.authoredSource ? { authoredSource: payload.authoredSource } : {}),
-                  bundle: payload.bundle,
-                  ...(payload.metadata ? { metadata: payload.metadata } : {}),
-                }) as { item: { componentId: string }; draft: { draftId: string } | null };
-                return { componentId: detail.item.componentId, draftId: detail.draft?.draftId ?? detail.item.componentId };
-              },
-            } } : {}),
+            ...(componentLibrary ? { componentLibrary } : {}),
             ...(sessionSkills ? { skills: { owner: { ...data!.storage.owner, version: 1 },
-              async automatic(identity) {
-                return (await sessionSkills.list(identity)).skills.filter(item =>
-                  item.origin === 'personal' && !item.disabled);
-              },
               scope: selections => ({
                 resolveSession: (identity, sessionId, names) => sessionSkills.resolveSession(identity, sessionId, names, selections),
                 loadSession: (identity, sessionId, value, guard) =>
@@ -1475,7 +1524,7 @@ export async function createProductLearningApplication(context: {
           const inboxName = session.scenario === 'student-assistant' && schoolClient ? inboxToolName : null;
           const tutoringProfiles = session.scenario === 'workspace-assistant' && session.identity.kind === 'school' ? profiles : undefined;
           const homeProfiles = session.scenario === 'student-assistant' && session.identity.kind === 'personal' && client ? profiles : undefined;
-          const toolNames = [...new Set([...sceneNames, ...(tutoringProfiles || homeProfiles ? Object.values(profileToolNames) : []),
+          const toolNames = [...new Set([...sceneNames, ...skillToolNames, ...(tutoringProfiles || homeProfiles ? Object.values(profileToolNames) : []),
             ...documents.map(tool => tool.definition.name), 'student_ask',
             ...(commandHostSupportsTool() ? [commandToolName] : []),
             ...(scheduledName ? [scheduledName] : []), ...(inboxName ? [inboxName] : [])])];
@@ -1484,7 +1533,8 @@ export async function createProductLearningApplication(context: {
           const contextExtension = async (input: ScenarioInput) => {
             const parts: string[] = [];
             if (sessionSkills) {
-              const skill = selectedSkillInstruction(await sessionSkills.resolveSession(input.identity, input.sessionId, toolNames));
+              const skill = selectedSkillInstruction(await sessionSkills.resolveSession(input.identity, input.sessionId, toolNames),
+                '学生', explicitSkillReferencesFor(session.scenario, input.originInput));
               if (skill) parts.push(skill);
             }
             return parts.length ? parts.join('\n\n') : undefined;

@@ -20,7 +20,7 @@ export type SettingsTabId = 'account' | 'portrait' | 'agent' | 'model' | 'privac
 const TABS: Array<{ id: SettingsTabId; label: string; icon: IconName }> = [
   { id: 'account', label: '账户', icon: 'user-rounded' },
   { id: 'portrait', label: '学生画像', icon: 'user-id' },
-  { id: 'agent', label: 'Agent 个性化', icon: 'sprout' },
+  { id: 'agent', label: '智能体', icon: 'sprout' },
   { id: 'model', label: '模型', icon: 'model' },
   { id: 'privacy', label: '数据与隐私', icon: 'shield-check' },
   { id: 'about', label: '关于', icon: 'info-circle' },

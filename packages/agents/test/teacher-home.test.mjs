@@ -84,10 +84,23 @@ test('教师主页场景固定职责，规则版本带新场景', async () => {
   assert.match(first.system, /教师主页助手/);
   assert.doesNotMatch(first.system, /run_command/);
   assert.deepEqual(first.ruleVersions.find(rule => rule.kind === 'scene'),
-    { kind: 'scene', id: 'teacher-home-assistant', version: 2 });
+    { kind: 'scene', id: 'teacher-home-assistant', version: 3 });
   assert.equal(first.facts.currentChinaTime.timeZone, 'Asia/Shanghai');
   const tools = await scene.tools({ identity, sessionId: randomUUID(), turnId: randomUUID(), stepId: randomUUID(), inputIds: [], sessionState: {} });
   assert.deepEqual(tools.map(tool => tool.definition.name).sort(), ['inbox', 'teacher_courses']);
+});
+
+test('教师主页场景与课程场景共用技能工具和可用技能说明', async () => {
+  const { port } = portOf();
+  const scene = createTeacherHomeAssistant({ port,
+    skills: [{ definition: { name: 'skill_load' }, supportsBackground: false,
+      async execute() { return { kind: 'completed', outcome: 'success', summary: '', data: {} }; } }],
+    contextExtension: async () => '已启用技能：教学检查' });
+  const input = { identity, sessionId: randomUUID(), turnId: randomUUID(), stepId: randomUUID(), inputIds: [], sessionState: {} };
+  const context = await scene.context(input);
+  assert.equal(context.facts.selectedSkills, '已启用技能：教学检查');
+  const tools = await scene.tools(input);
+  assert.deepEqual(tools.map(tool => tool.definition.name).sort(), ['inbox', 'skill_load', 'teacher_courses']);
 });
 
 test('同名课程先定位，未交按发布版本的应交名单与回执计算', async () => {
@@ -385,4 +398,164 @@ test('教师收件箱按教师身份读、问与标已读', async () => {
     openThread: id => port.openThread(identity, id), contacts: () => port.contacts(identity), send: input => port.send(identity, input) }), 'student');
   const refused = await studentTool.execute(call({ action: 'list' }), context());
   assert.equal(refused.outcome, 'error');
+});
+
+test('教师主页助手在组件设计工作区支持插件工具、源码读取、附件校验与提问验证', async () => {
+  const { port } = portOf();
+  const componentId = randomUUID();
+  const sha256 = 'a'.repeat(64);
+  const scene = createTeacherHomeAssistant({
+    port,
+    readComponentCall: async () => null,
+    componentLibrary: {
+      list: async () => ({
+        items: [{
+          componentId,
+          origin: 'authored',
+          title: '已有观点卡',
+          summary: '梳理观点',
+          tags: ['写作'],
+          formatVersion: 4,
+          capabilityLevel: 'C1',
+          status: 'draft',
+          latestVersion: null,
+          activeDraftId: randomUUID(),
+          validationValid: true,
+          errorCount: 0,
+          warningCount: 0,
+          usageCount: 0,
+          versions: [],
+          createdAt: '2026-12-09T00:00:00.000Z',
+          updatedAt: '2026-12-09T00:00:00.000Z',
+        }],
+      }),
+      read: async () => ({
+        item: {
+          componentId,
+          origin: 'authored',
+          title: '已有观点卡',
+          summary: '梳理观点',
+          tags: ['写作'],
+          formatVersion: 4,
+          capabilityLevel: 'C1',
+          status: 'draft',
+          latestVersion: null,
+          activeDraftId: randomUUID(),
+          validationValid: true,
+          errorCount: 0,
+          warningCount: 0,
+          usageCount: 0,
+          versions: [],
+          createdAt: '2026-12-09T00:00:00.000Z',
+          updatedAt: '2026-12-09T00:00:00.000Z',
+        },
+        draft: {
+          draftId: randomUUID(),
+          componentId,
+          title: '已有观点卡',
+          summary: '梳理观点',
+          tags: ['写作'],
+          metadata: {},
+          authoredSource: { markup: '<main>原组件</main>', css: '', script: '', work: { shape: {}, initial: {} } },
+          bundle: {
+            formatVersion: 4,
+            manifest: {
+              formatVersion: 4,
+              componentId,
+              version: 1,
+              title: '已有观点卡',
+              entry: { path: 'index.html', sha256, byteLength: 10 },
+              resources: [],
+              requiredCapabilities: [],
+              stateShape: { type: 'object', properties: {} },
+              initialState: {},
+            },
+            contentBase64: Buffer.from('<main>原组件</main>').toString('base64'),
+          },
+          validation: { valid: true, capabilityLevel: 'C1', errors: [], warnings: [] },
+          updatedAt: '2026-12-09T00:00:00.000Z',
+        },
+        latestBundle: null,
+      }),
+    },
+  });
+
+  const sessionId = randomUUID();
+  const originInput = {
+    inputId: randomUUID(),
+    text: '微调组件',
+    context: {
+      componentWorkspace: { mode: 'edit', componentId, title: '已有观点卡', version: 1, entrySha256: sha256 },
+      pluginRefs: [{ pluginId: 'teacher-component-design', version: '6.2.0' }],
+    },
+  };
+  const ctx = await scene.context({
+    sessionId,
+    turnId: randomUUID(),
+    stepId: randomUUID(),
+    identity,
+    inputIds: [originInput.inputId],
+    originInput,
+    sessionState: {},
+  });
+  assert.match(ctx.system, /教师正在课程组件设计器中/);
+  assert.deepEqual(ctx.facts.componentWorkspace, originInput.context.componentWorkspace);
+  assert.ok(ctx.historyScope);
+
+  const pluginTools = await scene.pluginTools(
+    { sessionId, turnId: randomUUID(), stepId: randomUUID(), identity, inputIds: [], originInput, sessionState: {} },
+    new Set(['design_course_component', 'build_course_component']),
+  );
+  const designer = pluginTools.find(tool => tool.definition.name === 'design_course_component');
+  assert.ok(designer);
+  assert.ok(pluginTools.some(tool => tool.definition.name === 'build_course_component'));
+
+  const inv = await designer.execute(call({ mode: 'inventory' }), context());
+  assert.equal(inv.outcome, 'success');
+  assert.match(inv.summary, /已有观点卡/);
+
+  const src = await designer.execute(call({ mode: 'workspaceSource', section: 'markup' }), context());
+  assert.equal(src.outcome, 'success');
+  assert.match(src.summary, /原组件/);
+
+  await scene.validateAnswer(
+    { question: '教学目标？', source: '课程组件设计', options: [{ id: 'confirm', label: '确认' }], allowText: true, skippable: true },
+    { kind: 'choice', optionId: 'confirm' },
+  );
+});
+
+test('教师主页助手在 continueSession 的 resumedInput 回合保留组件工作区、附件、图片和工具', async () => {
+  const { port } = portOf();
+  const sessionId = randomUUID();
+  const imageId = randomUUID();
+  const objectId = randomUUID();
+  const sha256 = 'b'.repeat(64);
+  const scene = createTeacherHomeAssistant({
+    port,
+    readComponentCall: async () => null,
+    documents: attachments => [{
+      definition: { name: 'doc_read', description: '读附件', inputSchema: { type: 'object', properties: {} } },
+      supportsBackground: false,
+      async execute() { return { kind: 'completed', outcome: 'success', summary: 'ok:' + attachments.length }; },
+    }],
+  });
+  const resumedInput = {
+    inputId: randomUUID(),
+    text: '继续生成',
+    context: {
+      componentWorkspace: { mode: 'new' },
+      pluginRefs: [{ pluginId: 'teacher-component-design', version: '6.2.0' }],
+      materials: [{ kind: 'personal-material', scope: { kind: 'session', sessionId }, requestId: randomUUID(), objectId, version: 1, sha256 }],
+      messageImages: [{ imageId, version: 1, sha256, name: 'sketch.png' }],
+    },
+  };
+  const input = { sessionId, turnId: randomUUID(), stepId: randomUUID(), identity, inputIds: [], inputs: [], resumedInput, sessionState: {} };
+  const ctx = await scene.context(input);
+  assert.match(ctx.system, /教师正在课程组件设计器中/);
+  assert.deepEqual(ctx.facts.componentWorkspace, { mode: 'new' });
+  assert.equal(ctx.materials.length, 2);
+  const imgs = await scene.messageImages(input);
+  assert.equal(imgs?.images.length, 1);
+  const tools = await scene.tools(input);
+  assert.ok(tools.some(t => t.definition.name === 'doc_read'));
 });

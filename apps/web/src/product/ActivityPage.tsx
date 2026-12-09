@@ -8,6 +8,7 @@ import { activityComponentBindings, workFileSchema, type LearningActivity } from
 import { Icon, IconText } from '@xunjie/ui/icons'
 import { CenterToolArea, type ToolKey, type ToolSpec, type CenterToolAreaHandle } from '../components/workspace/CenterToolArea'
 import { LessonActivities } from '@xunjie/ui/workspace'
+import { PreviewTraces } from '../course-tools/alu/PreviewTraces'
 import { questionReferenceInputSchema, questionReferenceSchema, questionReferenceRangeSchema, questionReferenceSourceId, questionReferenceSourceSchema } from '@xunjie/contracts/question-drafts'
 import { executionQuerySchema } from '@xunjie/contracts/execution'
 import { componentStateName, manifestSession, runtimeAdapter, type ComponentBinding } from '@xunjie/contracts/components'
@@ -127,7 +128,10 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
   const bindings = activityComponentBindings(activity)
   const lessonTools = bindings.filter(binding => binding.configuration.placement)
   const lessonKey = 'component:lesson.activities' as const
-  const [lessonItem, setLessonItem] = useState(lessonTools[0]?.key ?? '')
+  const [lessonItem, setLessonItem] = useState(() => {
+    const requested = activity.lessonPreview && new URLSearchParams(window.location.search).get('lesson-item')
+    return lessonTools.find(item => item.key === requested)?.key ?? lessonTools[0]?.key ?? ''
+  })
   const requestedRun = requestedExperiment?.requestId, requestedBinding = requestedExperiment?.bindingKey
   const experimentTool = requestedBinding && requestedRun && /^[0-9a-f-]{36}$/i.test(requestedRun)
     && course?.components?.some(item => item.key === requestedBinding)
@@ -550,8 +554,8 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
         nativeAvailable={nativeAvailable} compact={compact} location={!compact && componentLocation?.key === binding.key ? componentLocation : undefined} />
     </Suspense>
   const toolBodies = Object.fromEntries(bindings.filter(binding => !binding.configuration.placement).map(binding => [`component:${binding.key}`, courseTool(binding)]))
-  if (lessonTools.length) toolBodies[lessonKey] = <LessonActivities selected={lessonItem || lessonTools[0].key} onSelect={setLessonItem}
-    items={lessonTools.map(binding => ({ key: binding.key, title: binding.configuration.title, placement: binding.configuration.placement!, body: courseTool(binding) }))} />
+  if (lessonTools.length) toolBodies[lessonKey] = <PreviewTraces key={activity.activityId}><LessonActivities selected={lessonItem || lessonTools[0].key} onSelect={setLessonItem}
+    items={lessonTools.map(binding => ({ key: binding.key, title: binding.configuration.title, placement: binding.configuration.placement!, body: courseTool(binding) }))} /></PreviewTraces>
   const resourceTerm = resourceQuery.trim()
   const normalizedTerm = resourceTerm.toLocaleLowerCase()
   const matchesTerm = (name: string) => !normalizedTerm || name.toLocaleLowerCase().includes(normalizedTerm)

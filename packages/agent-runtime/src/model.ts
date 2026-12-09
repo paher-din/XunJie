@@ -267,18 +267,31 @@ export function createModelAdapter(source: ModelGatewaySource, store: AgentStore
           }
           const deadline = admissionDeadline;
           let progressRevision = 0;
+          const syncProgress = async () => {
+            if (!input.onProgress) return;
+            const progress = await raceAbort(gateway.checks.progress(input.identity, attemptId), input.signal);
+            if (progress && progress.revision > progressRevision) {
+              await input.onProgress({
+                attemptId,
+                text: progress.text,
+                revision: progress.revision,
+                ...(progress.thinking ? { thinking: progress.thinking } : {}),
+                ...(progress.tools ? { tools: progress.tools as unknown as Json[] } : {}),
+              });
+              progressRevision = progress.revision;
+            }
+          };
           while (!fact.physicalRequestEnded && fact.state !== 'accepted' && fact.state !== 'unknown' && Date.now() < deadline) {
             // 取消统一由下方 catch 处理，避免轮询起点观察到 abort 后又重复取消上游。
             if (input.signal.aborted) throw new AgentError('cancelled');
-            if (input.onProgress) {
-              const progress = await raceAbort(gateway.checks.progress(input.identity, attemptId), input.signal);
-              if (progress && progress.revision > progressRevision) {
-                await input.onProgress({ attemptId, text: progress.text, revision: progress.revision, ...(progress.thinking ? { thinking: progress.thinking } : {}), ...(progress.tools ? { tools: progress.tools as unknown as Json[] } : {}) });
-                progressRevision = progress.revision;
-              }
-            }
+            await syncProgress();
             await delay(pollMs, input.signal);
             fact = await raceAbort(gateway.checks.read(input.identity, attemptId), input.signal);
+          }
+          if (fact.physicalRequestEnded && !input.signal.aborted) {
+            await syncProgress().catch(error => {
+              if (error instanceof AgentError && error.code === 'cancelled') throw error;
+            });
           }
           return fact;
         });

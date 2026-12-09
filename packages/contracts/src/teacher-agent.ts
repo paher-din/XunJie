@@ -26,6 +26,11 @@ export const teacherActivityToolSchema = z.strictObject({
   parameters: z.record(z.string(), z.unknown()).optional(),
 });
 export type TeacherActivityTool = z.infer<typeof teacherActivityToolSchema>;
+export function useLibraryActivityVersion(tool: TeacherActivityTool, version: number, sha256: string,
+  formatVersion: NonNullable<TeacherActivityTool['formatVersion']>): TeacherActivityTool {
+  const { sourceReleaseId: _sourceReleaseId, ...binding } = tool;
+  return { ...binding, sourceKind: 'library', version, sha256, formatVersion };
+}
 export function releasedActivityTools(releaseId: string, bindings: readonly ComponentBinding[] = []): TeacherActivityTool[] {
   return bindings.flatMap(({ key, configuration, definition: { manifest }, materialIds }) => configuration.placement ? [{
     key, title: configuration.title, placement: configuration.placement, componentId: manifest.componentId,
@@ -85,12 +90,26 @@ const teacherWorkingFieldsSchema = z.array(z.strictObject({
   text: z.string().max(17000),
 })).max(4);
 
+export const teacherComponentWorkspaceSchema = z.discriminatedUnion('mode', [
+  z.strictObject({ mode: z.literal('new') }),
+  z.strictObject({ mode: z.literal('edit'), componentId: z.uuid(), title: z.string().max(100),
+    version: z.number().int().positive(), entrySha256: z.string().regex(/^[a-f0-9]{64}$/) }),
+]);
+
+export const teacherHomeChatInputContextSchema = z.strictObject({
+  componentWorkspace: teacherComponentWorkspaceSchema.optional(),
+  componentRevisionId: z.uuid().optional(),
+  componentStageId: z.uuid().optional(),
+  skills: teachingSkillReferencesSchema.optional(),
+  pluginRefs: pluginReferencesSchema.optional(),
+  materials: z.array(teacherAttachmentSchema).max(64).optional(),
+  attachmentNames: sessionMessageAttachmentNamesSchema.optional(),
+  messageImages: modelMessageImagesSchema.optional(),
+});
+export type TeacherHomeChatInputContext = z.infer<typeof teacherHomeChatInputContextSchema>;
+
 export const teacherCourseChatInputContextSchema = teacherChatInputContextSchema.extend({
-  componentWorkspace: z.discriminatedUnion('mode', [
-    z.strictObject({ mode: z.literal('new') }),
-    z.strictObject({ mode: z.literal('edit'), componentId: z.uuid(), title: z.string().max(100),
-      version: z.number().int().positive(), entrySha256: z.string().regex(/^[a-f0-9]{64}$/) }),
-  ]).optional(),
+  componentWorkspace: teacherComponentWorkspaceSchema.optional(),
   componentRevisionId: z.uuid().optional(),
   componentStageId: z.uuid().optional(),
   pluginRefs: pluginReferencesSchema.optional(),

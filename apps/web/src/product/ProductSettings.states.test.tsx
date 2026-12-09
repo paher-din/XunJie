@@ -233,7 +233,7 @@ it('keeps the account recovery action explainable while a retry is in flight', a
 
 it('gives Agent and model panes a shape to hold while the account is still arriving', async () => {
   await render({ accountState: { status: 'loading' } })
-  await click('Agent 个性化')
+  await click('智能体')
   expect(host.textContent).not.toContain('正在读取个人设置')
   expect(host.querySelector('.settings-skeleton--agent')).toBeNull()
   await wait(320)
@@ -243,9 +243,29 @@ it('gives Agent and model panes a shape to hold while the account is still arriv
   expect(host.querySelector('.settings-skeleton--models')).not.toBeNull()
 })
 
+it('gives the IM channel bindings their own tab after Agent personalization', async () => {
+  await render({ channelsSettings: <div className="sample-channel-settings">通道绑定</div> })
+  const nav = host.querySelector('nav[aria-label="设置导航"]')!
+  expect([...nav.querySelectorAll('.st-nav-item')].map(item => item.textContent))
+    .toEqual(['账户', '学生画像', '智能体', 'IM 通道', '模型', '关于'])
+  const tab = [...nav.querySelectorAll<HTMLButtonElement>('.st-nav-item')].find(item => item.textContent === 'IM 通道')!
+  const pane = host.querySelector<HTMLElement>('#' + tab.getAttribute('aria-controls'))!
+  expect(pane.hidden).toBe(true)
+  expect(host.querySelector<HTMLElement>('[aria-labelledby$="-account-nav"]')?.textContent).not.toContain('通道绑定')
+
+  await click('IM 通道')
+  expect(host.querySelector('.product-settings-heading h1')?.textContent).toBe('IM 通道')
+  expect(pane.hidden).toBe(false)
+  expect(pane.textContent).toContain('通道绑定')
+
+  await render({})
+  expect(host.querySelector('nav[aria-label="设置导航"]')?.textContent).not.toContain('IM 通道')
+  expect(host.querySelector('.product-settings-heading h1')?.textContent).toBe('账户')
+})
+
 it('keeps category headings concise and gives the portrait an empty state', async () => {
   await render()
-  for (const label of ['账户', '学生画像', 'Agent 个性化', '模型', '关于']) {
+  for (const label of ['账户', '学生画像', '智能体', '模型', '关于']) {
     await click(label)
     expect(host.querySelector('.product-settings-heading h1')?.textContent).toBe(label)
     expect(host.querySelector('.product-settings-heading p')).toBeNull()

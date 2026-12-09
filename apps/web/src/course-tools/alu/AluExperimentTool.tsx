@@ -2,7 +2,8 @@ import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } fro
 import { Button } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
 import { Icon } from '@xunjie/ui/icons'
-import { componentStateName, type ComponentBinding } from '@xunjie/contracts/components'
+import { componentStateName, courseWorkspaceTool, type ComponentBinding } from '@xunjie/contracts/components'
+import exampleMapping from '../../../../../components/alu-experiment/board-mapping.json'
 import { isExecutionAction, isTerminalExecutionState } from '@xunjie/contracts/execution'
 import type { ExecutionRetainedResource } from '@xunjie/contracts/execution'
 import type { LearningActivity, WorkFile } from '@xunjie/contracts/learning-data'
@@ -143,7 +144,7 @@ function useRecordLookup(execution: ExecutionController, requestId: string) {
   return { problem, retrying: !!problem && result?.attempt !== attempt, retry: () => setAttempt(value => value + 1) }
 }
 
-export function AluExperimentTool({ activity, binding, spaceKey, namespace, authorized, compact = false, location }: {
+export function AluExperimentTool({ activity, binding, spaceKey, namespace, authorized, compact = false, location, waveformOnly = false }: {
   activity: LearningActivity
   binding: ComponentBinding
   spaceKey: string
@@ -151,6 +152,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
   authorized: boolean
   compact?: boolean
   location?: ComponentResultLocation
+  waveformOnly?: boolean
 }) {
   const { workspace, execution, actions } = useActivitySession()
   const work = useSyncExternalStore(workspace.subscribe, workspace.snapshot)
@@ -171,7 +173,8 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
   const instanceId = `${activity.activityId}:${binding.key}`
   const admission = useMemo(() => aluAdmission(workspace, instanceId), [workspace, instanceId])
   const admitting = useSyncExternalStore(admission.subscribe, admission.isBusy)
-  const mapping = useMemo(() => parseAluBoardMapping(binding.configuration.boardMapping), [binding.configuration])
+  const standaloneBoard = courseWorkspaceTool(manifest) === 'board'
+  const mapping = useMemo(() => parseAluBoardMapping(binding.configuration.boardMapping ?? (standaloneBoard ? exampleMapping : undefined)), [binding.configuration, standaloneBoard])
   const [ready, setReady] = useState(false)
   const [preparationSettled, setPreparationSettled] = useState(false)
   const preparingInFlight = !ready && !preparationSettled && authorized && !workspace.isReadOnly()
@@ -206,7 +209,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
     setPreparationSettled(false)
     setPreparationNote('正在准备实验环境…')
     setPreparationDetails('')
-    if (!authorized || workspace.isReadOnly()) return
+    if (waveformOnly || !authorized || workspace.isReadOnly()) return
     const target = { activity, binding, spaceKey, namespace }
     void runtimePreparation.prepare(target, crypto.randomUUID()).then(result => {
       if (!active) return
@@ -221,7 +224,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
       setPreparationNote(`实验准备未完成：${errorText(error)}`)
     })
     return () => { active = false }
-  }, [activity, binding, spaceKey, namespace, authorized, workspace, attempt])
+  }, [activity, binding, spaceKey, namespace, authorized, workspace, attempt, waveformOnly])
 
   const current = useMemo(() => {
     try {
@@ -388,10 +391,10 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
   // Published definitions are immutable. Start a fresh workspace in prediction mode once,
   // including when the compact editor and the lab mount together.
   useEffect(() => {
-    if (canWrite && newExperiment && !workspace.snapshot().files.some(file => file.name === componentStateName(binding.key))) {
+    if (!waveformOnly && canWrite && newExperiment && !workspace.snapshot().files.some(file => file.name === componentStateName(binding.key))) {
       writeState(previous => editCase(previous), true)
     }
-  }, [canWrite, newExperiment, workspace, binding.key])
+  }, [canWrite, newExperiment, workspace, binding.key, waveformOnly])
   const chooseMode = (mode: AluState['feedbackPolicy']) => {
     if (!canWrite) return
     writeState(previous => {
@@ -440,6 +443,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
     }
   }
   useEffect(() => {
+    if (waveformOnly) return
     if (!canObserve || admitting) { admission.candidateSince = null; return }
     const now = Date.now()
     if (admission.candidateSince === null) admission.candidateSince = now
@@ -447,11 +451,11 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
     const timer = setTimeout(() => { admission.candidateSince = null; void dispatchRef.current() }, delay)
     return () => clearTimeout(timer)
   }, [canObserve, admitting, alu.inputRevision, alu.selectedObservationRevision, alu.enabledBasis, alu.feedbackPolicy,
-    activeCheck?.requestId, activeRun?.requestId, activeObservation?.requestId, ready, canWrite, observeTick])
+    activeCheck?.requestId, activeRun?.requestId, activeObservation?.requestId, ready, canWrite, observeTick, waveformOnly])
 
   // Finish a pending activation only after the accepted result is really succeeded and retained.
   useEffect(() => {
-    if (!alu.pendingActivation) return
+    if (waveformOnly || !alu.pendingActivation) return
     const record = records.find(item => item.requestId === alu.pendingActivation)
     if (!record) return
     if (!settled(record)) return
@@ -486,11 +490,12 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
         setNote(`本次未启用：${reason.replace(/[。\s]+$/u, '')}。${previous}`)
       }
     }
-  }, [alu.pendingActivation, alu.pendingActivationBase, alu.pendingActivationRevision, records, binding.definition.digest])
+  }, [waveformOnly, alu.pendingActivation, alu.pendingActivationBase, alu.pendingActivationRevision, records, binding.definition.digest])
 
   // A rejected candidate never acquired an execution identity. Keep accepted/unknown requests fixed,
   // while allowing a later live candidate to proceed after a real pre-acceptance rejection.
   useEffect(() => {
+    if (waveformOnly) return
     for (const requestId of [alu.selectedObservation, alu.pendingActivation].filter(Boolean)) {
       if (records.some(record => record.requestId === requestId)) continue
       const fact = actionFacts.items.find(item => item.input.requestId === requestId)
@@ -500,7 +505,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
         ...(previous.pendingActivation === requestId ? { pendingActivation: '', pendingActivationBase: 0, pendingActivationRevision: 0 } : {}),
       }), true)
     }
-  }, [alu.selectedObservation, alu.pendingActivation, actionFacts.items, records])
+  }, [waveformOnly, alu.selectedObservation, alu.pendingActivation, actionFacts.items, records])
 
   const run = async () => {
     if (!canAct || busy || admission.isBusy()) return
@@ -817,6 +822,10 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
     }} />
   const revealComparison = () => { setRulesOpen(false); setActiveTab('workbench') }
 
+  if (waveformOnly) return <AluCaseResults activity={activity} binding={binding} mapping={mapping} state={alu} records={records}
+    observationTarget={observationTarget} record={comparisonRecord} suppressed={suppressComparison} canWrite={canWrite}
+    writeState={writeState} selectState={selectState} waveformOnly />
+
   return <section ref={toolHost} className={`execution-panel runtime-tool alu-tool ${compact ? 'runtime-tool-compact' : 'runtime-tool-full'}`}
     aria-label="ALU 实验" data-component-key={binding.key} data-folded={folded || undefined} tabIndex={-1}>
     {compact ? <header className="alu-tool-head">
@@ -998,7 +1007,7 @@ export function AluExperimentTool({ activity, binding, spaceKey, namespace, auth
               {hasPredictions && <div className="alu-result-card" hidden={feedbackHeld && !locatedObservation}>
                 <AluCaseResults activity={activity} binding={binding} mapping={mapping} state={alu} records={records} observationTarget={observationTarget}
                   record={comparisonRecord} locatedRange={resultLocation?.range}
-                  suppressed={suppressComparison}
+                  suppressed={suppressComparison} hideWaveform={standaloneBoard}
                   canWrite={canWrite} writeState={writeState} selectState={selectState}
                   onReveal={revealComparison} />
               </div>}

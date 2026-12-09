@@ -114,12 +114,24 @@ export const agentConversationToolSchema = z.object({
   stepNo: z.number().int().positive().optional(), createdAt: z.iso.datetime().optional(),
   inputId: z.uuid().optional(), skill: teachingSkillLoadedSchema.optional(),
 }).strict();
+/**
+ * 模型在工具调用之前说的话：属于这一轮的执行过程，不是一条回复。
+ * 它和 thinking、tools 一起按 Step 时间线渲染，不带复制与时间戳。
+ */
+export const agentConversationCommentarySchema = z.object({
+  messageId: z.string().min(1).max(300), turnId: z.uuid(), inputId: z.uuid().optional(),
+  stepId: z.uuid(), stepNo: z.number().int().positive().optional(), attemptId: z.uuid().optional(),
+  text: z.string(), createdAt: z.iso.datetime(),
+}).strict();
 /** Product projection, independent of debug snapshots and provider SDK response shapes. */
 export const agentConversationSchema = z.object({
   reset: z.boolean().optional(),
   thinking: z.array(z.object({ messageId: z.string(), turnId: z.uuid(), inputId: z.uuid().optional(),
     stepId: z.uuid().optional(), stepNo: z.number().int().positive().optional(),
     text: z.string(), createdAt: z.iso.datetime(), completedAt: z.iso.datetime().optional(), active: z.boolean() })).optional(),
+  commentary: z.array(agentConversationCommentarySchema).optional(),
+  /** Delta-only: messages the client must drop because the Step turned out to be process narration. */
+  retractedMessageIds: z.array(z.string().min(1).max(300)).optional(),
   contextUsage: z.object({ model: z.object({ connectionId: z.uuid(), version: z.number().int().positive() }), tokens: z.number().int().nonnegative(), lowerBound: z.boolean() }).optional(),
   sessionId: z.uuid(), lastSeq: z.number().int().nonnegative(), messages: z.array(agentConversationMessageSchema),
   turns: z.array(agentTurnSchema), inputs: z.array(agentConversationInputSchema), questions: z.array(agentQuestionSchema),
@@ -135,33 +147,75 @@ export function applyAgentConversationDelta(previous: AgentConversation | null, 
   if (!previous || previous.sessionId !== next.sessionId) return next
   if (next.reset) return next
   if (previous.lastSeq > next.lastSeq) return previous
-  const mergeMessages = () => {
-    if (!next.messages.length && !next.turns.some(turn => turn.state !== 'active')) return previous.messages
-    const messages = new Map(previous.messages.map(message => [message.messageId, message]))
-    for (const message of next.messages) {
-      const before = messages.get(message.messageId)
-      messages.set(message.messageId, before ? { ...message, createdAt: before.createdAt,
-        ...(message.editedAt ?? before.editedAt ? { editedAt: message.editedAt ?? before.editedAt } : {}) } : message)
-    }
-    const turns = new Map(next.turns.map(turn => [turn.turnId, turn]))
-    for (const [id, message] of messages) {
-      if (message.state !== 'streaming') continue
-      const turn = turns.get(message.turnId)
-      if (!turn || !['completed', 'stopped', 'interrupted', 'failed'].includes(turn.state)) continue
-      messages.set(id, { ...message, state: turn.state === 'stopped' ? 'stopped' : turn.state === 'failed' ? 'failed' : 'settled' })
-    }
-    return [...messages.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
-  }
   const merged = <T,>(before: T[], incoming: T[], key: (item: T) => string) => {
     if (!incoming.length) return before
     const values = new Map(before.map(item => [key(item), item]))
     for (const item of incoming) values.set(key(item), item)
     return [...values.values()]
   }
-  return { ...next, messages: mergeMessages(),
-    thinking: merged(previous.thinking ?? [], next.thinking ?? [], item => item.messageId), contextUsage: next.contextUsage ?? previous.contextUsage,
-    turns: merged(previous.turns, next.turns, item => item.turnId), inputs: merged(previous.inputs, next.inputs, item => item.inputId),
-    questions: merged(previous.questions, next.questions, item => item.questionId), tools: merged(previous.tools, next.tools, item => item.toolCallId),
+  const turns = merged(previous.turns, next.turns, item => item.turnId)
+  const turnMap = new Map(turns.map(turn => [turn.turnId, turn]))
+  const tools = merged(previous.tools, next.tools, item => item.toolCallId)
+  const retracted = new Set(next.retractedMessageIds ?? [])
+  const commentary = merged(previous.commentary ?? [], next.commentary ?? [], item => item.messageId)
+    .filter(item => !retracted.has(item.messageId))
+  const mergeMessages = () => {
+    const base = retracted.size ? previous.messages.filter(message => !retracted.has(message.messageId)) : previous.messages
+    if (!next.messages.length && !retracted.size && !next.turns.some(turn => turn.state !== 'active')) return base
+    const messages = new Map(base.map(message => [message.messageId, message]))
+    for (const message of next.messages) {
+      const before = messages.get(message.messageId)
+      messages.set(message.messageId, before ? { ...message, createdAt: before.createdAt,
+        ...(message.editedAt ?? before.editedAt ? { editedAt: message.editedAt ?? before.editedAt } : {}) } : message)
+    }
+    for (const [id, message] of messages) {
+      if (message.state !== 'streaming') continue
+      const turn = turnMap.get(message.turnId)
+      if (!turn || !['completed', 'stopped', 'interrupted', 'failed'].includes(turn.state)) continue
+      messages.set(id, { ...message, state: turn.state === 'stopped' ? 'stopped' : turn.state === 'failed' ? 'failed' : 'settled' })
+    }
+    return [...messages.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+  }
+  const messages = mergeMessages()
+  const mergeThinking = () => {
+    const incoming = next.thinking ?? []
+    const items = new Map((previous.thinking ?? []).map(item => [item.messageId, item]))
+    for (const item of incoming) {
+      const before = items.get(item.messageId)
+      items.set(item.messageId, before ? {
+        ...item,
+        createdAt: before.createdAt,
+        ...(item.completedAt ?? before.completedAt ? { completedAt: item.completedAt ?? before.completedAt } : {}),
+      } : item)
+    }
+    const earliest = (candidates: Array<string | undefined>) =>
+      candidates.filter((value): value is string => typeof value === 'string').sort()[0]
+    for (const [id, item] of items) {
+      if (!item.active && item.completedAt) continue
+      const turn = turnMap.get(item.turnId)
+      const toolAt = earliest(tools
+        .filter(tool => tool.stepId === item.stepId && tool.createdAt && tool.createdAt >= item.createdAt)
+        .map(tool => tool.createdAt))
+      const answerAt = earliest([...messages, ...commentary]
+        .filter(entry => entry.turnId === item.turnId && (!item.stepId || entry.stepId === item.stepId)
+          && entry.createdAt >= item.createdAt)
+        .map(entry => entry.createdAt))
+      const completedAt = item.completedAt ?? earliest([toolAt, answerAt, turn?.completedAt ?? undefined])
+      const settled = !!completedAt || (!!turn && turn.state !== 'active')
+      if (settled) {
+        items.set(id, {
+          ...item,
+          active: false,
+          ...(completedAt ? { completedAt } : {}),
+        })
+      }
+    }
+    return [...items.values()]
+  }
+  return { ...next, messages, ...(commentary.length ? { commentary } : {}),
+    thinking: mergeThinking(), contextUsage: next.contextUsage ?? previous.contextUsage,
+    turns, inputs: merged(previous.inputs, next.inputs, item => item.inputId),
+    questions: merged(previous.questions, next.questions, item => item.questionId), tools,
     workspaces: merged(previous.workspaces, next.workspaces, item => item.toolCallId),
     citations: merged(previous.citations ?? [], next.citations ?? [], item => item.citation.citationId) }
 }

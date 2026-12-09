@@ -583,6 +583,20 @@ export const componentAnyManifestSchema = z.union([
   componentUnifiedManifestSchema,
 ]);
 export type ComponentAnyManifest = z.infer<typeof componentAnyManifestSchema>;
+
+// Fixed product-owned entry points. Copies may change componentId, title or placement.
+// The host supplies these views itself and never injects package HTML into them.
+export const courseWorkspaceEntries = {
+  board: '19200000-0000-4000-8000-000000009101',
+  waveform: '19200000-0000-4000-8000-000000009102',
+  editor: '19200000-0000-4000-8000-000000009103',
+} as const;
+export function courseWorkspaceTool(manifest: ComponentAnyManifest): keyof typeof courseWorkspaceEntries | undefined {
+  if (manifest.entry.resourceId === courseWorkspaceEntries.board && runtimeAdapter(manifest)?.adapterId === 'icarus-alu') return 'board';
+  if (manifest.formatVersion !== 1 || manifest.algorithm || manifest.session || !manifest.requiredCapabilities.includes('workspace.read')) return;
+  if (manifest.entry.resourceId === courseWorkspaceEntries.waveform) return 'waveform';
+  if (manifest.entry.resourceId === courseWorkspaceEntries.editor && manifest.requiredCapabilities.includes('workspace.change')) return 'editor';
+}
 export function manifestDependencies(manifest: ComponentAnyManifest): ComponentDependency[] {
   if (manifest.formatVersion === 2) return [...manifest.dependencies].sort((a, b) => a.loadOrder - b.loadOrder);
   if (manifest.formatVersion === 4 && manifest.dependencies) return [...manifest.dependencies].sort((a, b) => a.loadOrder - b.loadOrder);

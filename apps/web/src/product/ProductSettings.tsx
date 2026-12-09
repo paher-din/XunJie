@@ -8,7 +8,7 @@ import { SkeletonSwap } from '../components/SkeletonGate'
 import { checkAppUpdate, desktopAppAvailable, readAppVersion } from './app-update'
 import './product-settings.css'
 
-export type ProductSettingsTab = 'account' | 'portrait' | 'agent' | 'models' | 'about'
+export type ProductSettingsTab = 'account' | 'portrait' | 'agent' | 'channels' | 'models' | 'about'
 type ProductModelSubTab = 'cloud' | 'local'
 type UpdateCheckState =
   | { state: 'idle' }
@@ -40,7 +40,7 @@ export interface ProductSettingsProps {
   modelSettings: ReactNode
   localModelSettings?: ReactNode
   ocrSettings?: ReactNode
-  /** 账户页的「微信与飞书」绑定区。本机学生空间和本机教师主页传入。 */
+  /** 「IM 通道」页签的绑定区。本机学生空间和本机教师主页传入。 */
   channelsSettings?: ReactNode
   /** Initial selection only; use "models" when opening from a learning activity. */
   initialTab?: ProductSettingsTab
@@ -55,10 +55,13 @@ export interface ProductSettingsProps {
 const tabs: ReadonlyArray<{ id: ProductSettingsTab; label: string; icon: IconName }> = [
   { id: 'account', label: '账户', icon: 'user-rounded' },
   { id: 'portrait', label: '学生画像', icon: 'user-id' },
-  { id: 'agent', label: 'Agent 个性化', icon: 'sprout' },
+  { id: 'agent', label: '智能体', icon: 'sprout' },
+  { id: 'channels', label: 'IM 通道', icon: 'hash' },
   { id: 'models', label: '模型', icon: 'model' },
   { id: 'about', label: '关于', icon: 'badge-info' },
 ]
+/** Agent 与模型共用一块个人设置画布，其余页签各自一块。 */
+const paneOf = (tab: ProductSettingsTab) => tab === 'agent' || tab === 'models' ? 'personal' : tab
 const modelSubTabs: ReadonlyArray<{ id: ProductModelSubTab; label: string }> = [
   { id: 'cloud', label: '云端模型' },
   { id: 'local', label: '本地模型' },
@@ -66,8 +69,11 @@ const modelSubTabs: ReadonlyArray<{ id: ProductModelSubTab; label: string }> = [
 /** Business operations and identity changes remain owned by the caller. */
 export function ProductSettings({ accountName, schoolName, isLocal = false, readOnly = false, spaceLabel = '学习空间', accountState = { status: 'ready' },
   schoolControls, accountFeedback, portraitSettings, modelSettings, localModelSettings, ocrSettings, channelsSettings, initialTab = 'account', focusSchool = false, hiddenTabs, onTabChange, onReplayGuide }: ProductSettingsProps) {
-  const visibleTabs = tabs.filter(tab => !hiddenTabs?.includes(tab.id))
-  const visibleKey = hiddenTabs?.join('|') ?? ''
+  const visibleTabs = tabs.filter(tab => !hiddenTabs?.includes(tab.id)
+    // 没有通道客户端（学校空间、只读空间）时就不出现这个页签，而不是给一页空设置。
+    && (tab.id !== 'channels' || !!channelsSettings))
+  // 通道区随空间切换出现或消失；页签集合变了就把选择收回当前 URL 指向的页签。
+  const visibleKey = `${hiddenTabs?.join('|') ?? ''}|${channelsSettings ? 'channels' : ''}`
   const initialVisible = visibleTabs.some(tab => tab.id === initialTab) ? initialTab : 'account'
   const [active, setActive] = useState<ProductSettingsTab>(initialVisible)
   const [personalVisited, setPersonalVisited] = useState(initialVisible === 'agent' || initialVisible === 'models')
@@ -137,7 +143,7 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
         {visibleTabs.map(tab => <button key={tab.id} type="button" id={`${id}-${tab.id}-nav`}
           className={active === tab.id ? 'st-nav-item active' : 'st-nav-item'}
           aria-current={active === tab.id ? 'page' : undefined}
-          aria-controls={`${id}-${tab.id === 'agent' || tab.id === 'models' ? 'personal' : tab.id}`} onClick={() => select(tab.id)}>
+          aria-controls={`${id}-${paneOf(tab.id)}`} onClick={() => select(tab.id)}>
           <IconText name={tab.icon} size={17}>{tab.label}</IconText>
         </button>)}
         {onReplayGuide && <>
@@ -207,7 +213,6 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
                   </div>
                 </div>
               </Section>
-              {channelsSettings && <Section title="微信与飞书">{channelsSettings}</Section>}
               {readOnly && <SettingsStatus tone="neutral" title={`当前${spaceLabel}为只读`} />}
               <div className="product-settings-school" ref={school} tabIndex={-1} role="region" aria-label="学校登录">
                 {accountFeedback}
@@ -263,6 +268,9 @@ export function ProductSettings({ accountName, schoolName, isLocal = false, read
             </div>
           )}
           </LocalModelPresence.Provider>
+        </section>
+        <section id={`${id}-channels`} aria-labelledby={`${id}-channels-nav`} hidden={active !== 'channels'} inert={active !== 'channels'} className="product-settings-pane">
+          {channelsSettings}
         </section>
         <section id={`${id}-about`} aria-labelledby={`${id}-about-nav`} hidden={active !== 'about'} inert={active !== 'about'} className="product-settings-pane">
           <div className="st-brand"><XunjieLogo format="stacked" className="st-brand-logo" label="循阶" /></div>

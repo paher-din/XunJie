@@ -410,6 +410,11 @@ export const teacherComponentLibraryCommandSchema = z.discriminatedUnion('action
     title: z.string().trim().min(1).max(100).optional(),
   }),
   z.strictObject({
+    action: z.literal('delete'),
+    requestId: z.uuid(),
+    componentId: z.uuid(),
+  }),
+  z.strictObject({
     action: z.literal('archive'),
     requestId: z.uuid(),
     componentId: z.uuid(),

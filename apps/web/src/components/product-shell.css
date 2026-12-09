@@ -36,19 +36,32 @@
   transform-origin: left bottom;
 }
 
-/* Custom primary navigation keeps the collapsed rail on the same vertical rhythm. */
-.product-shell .rail .rail-nav-custom .railbtn {
+/* 自定义一级导航按 40px 行距从 62px 起排，和学生端轨道同一条基线；
+   项目数量由导航自己决定，不再逐个写死 top，增删入口都不会叠在一起。 */
+.product-shell .rail .rail-nav-custom {
   position: absolute;
-  left: 15px;
-}
-.product-shell .rail .rail-nav-custom .railbtn:nth-child(1) {
   top: 62px;
+  left: 15px;
+  display: flex;
+  flex-direction: column;
 }
-.product-shell .rail .rail-nav-custom .railbtn:nth-child(2) {
-  top: 102px;
+.product-shell .rail .rail-nav-custom .rail-primary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
-.product-shell .rail .rail-nav-custom .railbtn:nth-child(3) {
-  top: 142px;
+/* 助手页的三枚次要动作沿用学生端 37.75 / 72.5 / 106.5 的落点节奏。 */
+.product-shell .rail .rail-nav-custom .rail-assistant-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 5.75px;
+}
+.product-shell .rail .rail-nav-custom .rail-assistant-actions .r-archive {
+  margin-top: 0.75px;
+}
+.product-shell .rail .rail-nav-custom .railbtn {
+  position: static;
 }
 
 /* 教师角色胶囊：字面高 18px，上沿与横排字标「循阶」的墨迹上沿对齐（28.6px）。 */

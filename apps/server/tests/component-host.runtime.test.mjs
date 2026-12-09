@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openProductRuntime, resolveCredential } from '@xunjie/product-runtime';
+import { contentResourceId } from '@xunjie/storage/identity';
 import { annotationPackage, legacyAnnotationPackage, preparedAnnotationPackage } from '../../../components/material-annotation/package.mjs';
 
 const postgresBin = process.env.XUNJIE_PRODUCT_POSTGRES_BIN;
@@ -112,7 +113,8 @@ test('component import, fixed course binding and typed state use real product ow
     assert.equal((await api(works, undefined, headers)).value.files[0].value, file.value);
     const environment = JSON.parse(await readFile(join(root, 'environment.json'), 'utf8'));
     const owner = environment.services.find(service => service.unit === 'space-course');
-    const resourcePath = join(root, 'learning-resources', 'space-course', environment.environmentId, owner.serviceId, input.manifest.entry.resourceId);
+    const resourcePath = join(root, 'learning-resources', 'space-course', environment.environmentId, owner.serviceId,
+      contentResourceId(input.manifest.entry.sha256, input.manifest.entry.byteLength));
     const original = await readFile(resourcePath);
     await writeFile(resourcePath, 'corrupt');
     assert.equal((await api(path, undefined, headers)).status, 503);
@@ -273,7 +275,8 @@ test('prepared component import, fixed dependency resources and preparation repo
 
     const environment = JSON.parse(await readFile(join(root, 'environment.json'), 'utf8'));
     const owner = environment.services.find(service => service.unit === 'space-course');
-    const resourcePath = join(root, 'learning-resources', 'space-course', environment.environmentId, owner.serviceId, dependency.resourceId);
+    const resourcePath = join(root, 'learning-resources', 'space-course', environment.environmentId, owner.serviceId,
+      contentResourceId(dependency.sha256, dependency.byteLength));
     const original = await readFile(resourcePath);
     await writeFile(resourcePath, 'corrupt');
     assert.equal((await api(dependencyRoute, undefined, headers)).status, 503, 'a corrupt retained resource is refused, not served');

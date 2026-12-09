@@ -401,10 +401,15 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
   const workspace = useRef<ActivityWorkspaceHandle>(null)
   const reopenAfterReconnect = useRef<string | null>(null)
   async function protectActivity() {
-    await sessionInputProtection.leave()
-    if (!currentView.current.opened) return
-    if (!workspace.current) throw new Error('活动仍在准备，暂时无法保护当前内容。')
-    await workspace.current.leave()
+    try {
+      await sessionInputProtection.leave()
+      if (!currentView.current.opened) return
+      if (!workspace.current) throw new Error('活动仍在准备，暂时无法保护当前内容。')
+      await workspace.current.leave()
+    } catch (cause) {
+      // 保护失败时不能让底层事务错误（配额、事务中止）直接出现在提示里：用户要的是“停在原地别关”。
+      throw new Error('本机内容尚未得到保护，请保留当前页面并复制或导出作品。', { cause })
+    }
   }
   const returnFocus = useRef<{ key: string; activityId: string; scrollTop: number } | null>(null)
   const blocker = useBlocker(({ currentLocation, nextLocation }) => {
@@ -414,8 +419,8 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
   useEffect(() => {
     if (blocker.state !== 'blocked') return
     let active = true
-    void protectActivity().then(() => { if (active) blocker.proceed() }).catch(() => {
-      if (active) { setError('本机内容尚未得到保护，请保留当前页面并复制或导出作品。'); blocker.reset() }
+    void protectActivity().then(() => { if (active) blocker.proceed() }).catch(cause => {
+      if (active) { setError(errorText(cause)); blocker.reset() }
     })
     return () => { active = false }
   }, [blocker])
@@ -1871,7 +1876,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     navigate({ pathname: route.pathname, search })
   }
   const settingsTab: ProductSettingsTab = settingsPage === 'privacy' ? 'about'
-    : settingsPage === 'models' || settingsPage === 'agent'
+    : settingsPage === 'models' || settingsPage === 'agent' || settingsPage === 'channels'
       || settingsPage === 'portrait' || settingsPage === 'about' ? settingsPage : 'account'
   const conversationOpen = false
   const studentSessions = useMemo(() => conversationHistory.items.filter(item => item.scenario === 'student-assistant'), [conversationHistory.items])

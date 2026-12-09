@@ -1,10 +1,12 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   componentAgentInterfaceSchema,
   componentAnyManifestSchema,
   componentImportSchema,
   componentSemanticReferenceSchema,
   manifestResources,
+  runtimeAdapter,
+  courseWorkspaceTool,
   validateStateShape,
   type ComponentAgentInterface,
   type ComponentBinding,
@@ -34,7 +36,7 @@ import { registerDesignExitGuard, registerDesignExitHost, requestDesignExit } fr
 import { UnsavedDesignDialog } from './UnsavedDesignDialog'
 import { ComponentSyncDialog } from './ComponentSyncDialog'
 import { ComponentPreparationDiagnostics } from './ComponentPreparationDiagnostics'
-import { TeacherCourseAgent } from './TeacherCourseAgent'
+import { TeacherComponentHomeAgent } from './TeacherComponentHomeAgent'
 import {
   TeacherComponentLibraryClient,
   applyApprovedDependenciesToV4Bundle,
@@ -49,6 +51,9 @@ import './component-designer.css'
 
 type DesignerTab = 'preview' | 'settings' | 'debug'
 type BusyAction = 'save' | 'validate' | 'publish' | 'dryrun' | 'fork' | 'other' | null
+
+const AluLibraryPreview = lazy(() => import('./AluLibraryPreview').then(module => ({ default: module.AluLibraryPreview })))
+const WorkspaceToolPreview = lazy(() => import('./WorkspaceToolPreview').then(module => ({ default: module.WorkspaceToolPreview })))
 
 function formatPublishedDate(iso: string): string {
   const date = new Date(iso)
@@ -70,25 +75,33 @@ const DEFAULT_SAMPLE_MATERIALS = [
 export function ComponentDesigner({
   client,
   detail,
-  courses,
+  courses: _courses = [],
   selection,
   onOpenModelSettings,
+  onOpenComponentDesigner,
+  onOpenTeacherSource,
   readOnly = false,
   returnToTask,
   onBack,
   onReturnToTask,
+  onReviewTaskUpdate,
+  onDelete,
   onUpdated,
   onForked,
 }: {
   client: TeacherComponentLibraryClient
   detail: TeacherComponentDetail
-  courses: TeacherCourse[]
+  courses?: TeacherCourse[]
   selection: ModelSelectionController
   onOpenModelSettings: () => void
+  onOpenComponentDesigner?: (componentId: string) => void
+  onOpenTeacherSource?: (target: { courseId: string; taskId?: string; submissionId?: string }) => void
   readOnly?: boolean
   returnToTask?: { courseId: string; taskId?: string; draftId?: string; label?: string } | null
   onBack: () => void
   onReturnToTask?: () => void
+  onReviewTaskUpdate?: (courseId: string, taskId: string) => void
+  onDelete?: () => void
   onUpdated: (detail: TeacherComponentDetail) => void
   onForked: (detail: TeacherComponentDetail) => void
 }) {
@@ -107,7 +120,6 @@ export function ComponentDesigner({
   const agentOpen = agentMode !== 'closed'
   const agentPeekTimer = useRef<number | null>(null)
   const agentToggleRef = useRef<HTMLButtonElement>(null)
-  const [selectedCourseId, setSelectedCourseId] = useState(() => returnToTask?.courseId ?? courses[0]?.courseId ?? '')
   const agentScroll = useRef<ConversationScrollPosition | null>(null)
 
   const cancelAgentPeekClose = () => {
@@ -161,6 +173,8 @@ export function ComponentDesigner({
   const [bundleState, setBundleState] = useState<ComponentImport | null>(activeBundle)
   const [candidate, setCandidate] = useState<{ bundle: ComponentImport; savedId?: string } | null>(null)
   const renderedBundle = candidate?.bundle ?? bundleState
+  const previewRuntime = renderedBundle && runtimeAdapter(renderedBundle.manifest)
+  const workspaceTool = renderedBundle && courseWorkspaceTool(renderedBundle.manifest)
   const [dirty, setDirty] = useState(false)
   const [checkPending, setCheckPending] = useState(false)
   function markEdited() {
@@ -228,6 +242,19 @@ export function ComponentDesigner({
   const busy = busyAction !== null
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false)
   const [syncOpen, setSyncOpen] = useState(false)
+  const [outdatedTaskCount, setOutdatedTaskCount] = useState<number | null>(0)
+  const publishedVersion = detail.draft ? null : detail.item.latestVersion
+  useEffect(() => {
+    let active = true
+    setOutdatedTaskCount(0)
+    if (publishedVersion && publishedVersion > 1 && !readOnly) {
+      void client.listTaskUsages(detail.item.componentId).then(usages => {
+        const affected = usages.filter(usage => usage.published && usage.needsUpdate)
+        if (active) setOutdatedTaskCount(new Set(affected.map(usage => usage.taskId ?? usage.draftId)).size)
+      }).catch(() => { if (active) setOutdatedTaskCount(null) })
+    }
+    return () => { active = false }
+  }, [client, detail.item.componentId, publishedVersion, readOnly])
   const [approvedDeps, setApprovedDeps] = useState<ApprovedComponentDependency[]>([])
   const [selectedDepIds, setSelectedDepIds] = useState<Set<string>>(() => new Set(
     activeBundle?.manifest.formatVersion === 4
@@ -291,12 +318,6 @@ export function ComponentDesigner({
     void sha256Hex(encoded).then(hex => { if (active) setBundleDigest(hex) })
     return () => { active = false }
   }, [renderedBundle])
-
-  useEffect(() => {
-    if (!selectedCourseId && courses[0]?.courseId) {
-      setSelectedCourseId(courses[0].courseId)
-    }
-  }, [courses, selectedCourseId])
 
   const parsedTags = useMemo(
     () => tagsText.split(/[,，]/).map(item => item.trim()).filter(Boolean).slice(0, 8),
@@ -708,6 +729,7 @@ export function ComponentDesigner({
     ...(!readOnly
       ? [{ label: detail.item.status === 'archived' ? '恢复组件' : '归档组件', onSelect: () => requestDesignExit(() => void handleArchiveToggle()) }]
       : []),
+    ...(!readOnly && onDelete ? [{ label: '删除组件', onSelect: onDelete }] : []),
     {
       label: devMode ? '退出高级模式' : '开启高级模式',
       onSelect: () => setDevMode(prev => {
@@ -859,6 +881,10 @@ export function ComponentDesigner({
       />
 
       {error && <div className="cd-banner cd-banner--danger cd-designer-alert" role="alert">{error}</div>}
+      {outdatedTaskCount !== 0 && <div className="cd-banner cd-designer-alert" role="status">
+        {outdatedTaskCount === null ? '暂时无法检查已发布任务的组件版本。' : `${outdatedTaskCount} 个已发布任务仍在使用旧版组件。`}
+        <Button type="button" variant="outline" onClick={() => setSyncOpen(true)}>{outdatedTaskCount === null ? '重新检查任务' : '查看任务更新'}</Button>
+      </div>}
 
       <div className="cd-body" data-agent-open={agentOpen ? 'true' : undefined}>
         <section className="cd-work" aria-label="组件工作台">
@@ -888,7 +914,7 @@ export function ComponentDesigner({
                 </div>
               </div>
             )}
-            {showSampleMaterial && (
+            {showSampleMaterial && !previewRuntime && !workspaceTool && (
               <div className="cd-sample-strip">
                 <div className="cd-sample-head">
                   <label htmlFor="cd-sample-material">预览用课堂材料</label>
@@ -927,14 +953,14 @@ export function ComponentDesigner({
                   <span>{candidate ? '正在试用共创候选版本' : '实时交互预览'}</span>
                 </div>
                 <div className="cd-preview-controls">
-                  <button
+                  {!previewRuntime && !workspaceTool && <button
                     type="button"
                     className={`cd-quiet-btn${showSampleMaterial ? ' is-active' : ''}`}
                     aria-expanded={showSampleMaterial}
                     onClick={() => setShowSampleMaterial(v => !v)}
                   >
                     <Icon name="material-text" size={14} />示例材料
-                  </button>
+                  </button>}
                   <button type="button" className="cd-quiet-btn" onClick={resetPreview}>
                     <Icon name="restart" size={14} />重置
                   </button>
@@ -942,7 +968,17 @@ export function ComponentDesigner({
               </div>
 
               <div className="cd-preview-frame">
-                {syntheticBinding && renderedBundle ? (
+                {workspaceTool === 'editor' || workspaceTool === 'waveform' ? (
+                  <Suspense fallback={<p role="status">正在打开组件…</p>}>
+                    <WorkspaceToolPreview kind={workspaceTool} key={`${bundleDigest}:${previewResetKey}`} />
+                  </Suspense>
+                ) : previewRuntime && syntheticBinding && renderedBundle ? (
+                  previewRuntime.adapterId === 'icarus-alu' && previewRuntime.adapterVersion === 1
+                    ? <Suspense fallback={<p role="status">正在加载实验板…</p>}>
+                        <AluLibraryPreview key={`${bundleDigest}:${previewResetKey}`} bundle={renderedBundle} onStateChange={setLiveState} />
+                      </Suspense>
+                    : <p role="alert">当前组件库无法预览这个运行时版本。</p>
+                ) : syntheticBinding && renderedBundle ? (
                   <ComponentView
                     key={`${detail.item.componentId}:${previewResetKey}`}
                     activity={syntheticActivity}
@@ -1451,39 +1487,23 @@ export function ComponentDesigner({
             </span>
             <strong title={detail.draft?.title ?? detail.item.title}>{detail.draft?.title ?? detail.item.title}</strong>
           </div>
-          {courses.length > 1 && (
-            <div className="cd-agent-course-bar">
-              <SelectField
-                label="关联课程"
-                className="cd-course-select"
-                value={selectedCourseId}
-                options={courses.map(course => ({ value: course.courseId, label: course.name }))}
-                onChange={setSelectedCourseId}
-              />
-            </div>
-          )}
-          {courses.length > 0 && selectedCourseId ? (
-            <div className="cd-agent-box">
-              <TeacherCourseAgent
-                subject={client.subject}
-                courseId={selectedCourseId}
-                selection={selection}
-                readOnly={readOnly}
-                componentDesign={activeBundle ? {
-                  sessionKey: detail.item.componentId, workspace: { mode: 'edit', componentId: detail.item.componentId,
-                    title: detail.draft?.title ?? detail.item.title, version: activeBundle.manifest.version,
-                    entrySha256: activeBundle.manifest.entry.sha256 },
-                  onTry: tryCandidate,
-                } : undefined}
-                seed={null}
-                onSeedApplied={() => {}}
-                onSettings={onOpenModelSettings}
-                scrollMemory={agentScroll}
-              />
-            </div>
-          ) : (
-            <p className="cd-muted-note cd-agent-empty">当前暂无关联课程，可直接在左侧预览和调整组件。</p>
-          )}
+          <div className="cd-agent-box">
+            <TeacherComponentHomeAgent
+              subject={client.subject}
+              selection={selection}
+              readOnly={readOnly}
+              componentDesign={activeBundle ? {
+                sessionKey: detail.item.componentId, workspace: { mode: 'edit', componentId: detail.item.componentId,
+                  title: detail.draft?.title ?? detail.item.title, version: activeBundle.manifest.version,
+                  entrySha256: activeBundle.manifest.entry.sha256 },
+                onTry: tryCandidate,
+              } : { sessionKey: detail.item.componentId, workspace: { mode: 'new' } }}
+              onSettings={onOpenModelSettings}
+              onOpenComponentDesigner={onOpenComponentDesigner && (id => requestDesignExit(() => onOpenComponentDesigner(id)))}
+              onOpenSource={onOpenTeacherSource}
+              scrollMemory={agentScroll}
+            />
+          </div>
         </ProductSidePanel>
       </div>
 
@@ -1507,6 +1527,7 @@ export function ComponentDesigner({
           componentTitle={detail.item.title}
           latestVersion={detail.item.latestVersion}
           onOpenChange={setSyncOpen}
+          onReviewTaskUpdate={onReviewTaskUpdate}
         />
       )}
     </div>

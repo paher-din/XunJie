@@ -10,7 +10,7 @@ import type { ModelAttempt, ModelUsage } from '@xunjie/contracts/model-connectio
  */
 export const learningAdmissionPolicySchema = z.object({
   version: z.string().min(1).max(100),
-  feeBudgetTokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  feeBudgetTokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable(),
   feeWindowMs: z.number().int().min(1000).max(31 * 86400000),
   maxPhysical: z.number().int().min(1).max(1024),
   maxFeeSourcePhysical: z.number().int().min(1).max(1024),
@@ -30,7 +30,12 @@ const sessionQueueLearningAdmissionPolicy: Readonly<LearningAdmissionPolicy> = O
   version: 'learning-session-queues-v2', feeBudgetTokens: 10_000_000, feeWindowMs: 86400000,
   maxPhysical: 8, maxFeeSourcePhysical: 4, maxPrincipalPhysical: 4,
 });
-export const defaultLearningAdmissionPolicy = sessionQueueLearningAdmissionPolicy;
+/** Default policy with token fee budget disabled while preserving concurrency bounds. */
+const unboundedFeeLearningAdmissionPolicy: Readonly<LearningAdmissionPolicy> = Object.freeze({
+  version: 'learning-unbounded-fee-v3', feeBudgetTokens: null, feeWindowMs: 86400000,
+  maxPhysical: 8, maxFeeSourcePhysical: 4, maxPrincipalPhysical: 4,
+});
+export const defaultLearningAdmissionPolicy = unboundedFeeLearningAdmissionPolicy;
 export const learningAdmissionMigration: Migration = { version: 19, name: 'learning-shared-admission', sql: `
   CREATE TABLE model_learning_policies(version text PRIMARY KEY,body jsonb NOT NULL);
   CREATE TABLE model_learning_admissions(
@@ -187,15 +192,18 @@ export function createLearningAdmission(storage: OwnedStorage, configured?: Lear
       // A Session's own Turns stay ordered even though its queue is independent of
       // other Sessions. The principal/fee limits can be higher, but one Session
       // never gets two simultaneous model calls.
-      if (physical.filter(row => row.session_id === item.session_id).length >= 1) return 'learning-session-concurrency';
+      if (item.session_id !== null && physical.some(row => row.session_id === item.session_id)) return 'learning-session-concurrency';
       if (physical.filter(row => row.principal === item.principal).length >= rules.maxPrincipalPhysical) return 'learning-principal-concurrency';
       if (physical.filter(row => row.fee_source === item.fee_source).length >= rules.maxFeeSourcePhysical) return 'learning-fee-source-concurrency';
       if (physical.length >= rules.maxPhysical) return 'learning-physical-capacity';
-      const used = charges.filter(row => row.fee_source === item.fee_source && row.settlement !== 'not-sent'
-        && (row.settled_units === null || new Date(row.charged_at!).getTime() >= now - rules.feeWindowMs))
-        .reduce((sum, row) => sum + BigInt(row.settled_units ?? row.reserved_units), 0n);
-      if (BigInt(item.reserved_units) > BigInt(rules.feeBudgetTokens)) return 'learning-request-exceeds-budget';
-      return used + BigInt(item.reserved_units) > BigInt(rules.feeBudgetTokens) ? 'learning-fee-budget' : null;
+      if (rules.feeBudgetTokens !== null) {
+        const used = charges.filter(row => row.fee_source === item.fee_source && row.settlement !== 'not-sent'
+          && (row.settled_units === null || new Date(row.charged_at!).getTime() >= now - rules.feeWindowMs))
+          .reduce((sum, row) => sum + BigInt(row.settled_units ?? row.reserved_units), 0n);
+        if (BigInt(item.reserved_units) > BigInt(rules.feeBudgetTokens)) return 'learning-request-exceeds-budget';
+        if (used + BigInt(item.reserved_units) > BigInt(rules.feeBudgetTokens)) return 'learning-fee-budget';
+      }
+      return null;
     }
     const reason = eligibility(own);
     // All requested dispatches join before preflight, retaining original receipt

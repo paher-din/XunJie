@@ -27,7 +27,7 @@ export const personalMaterialMigration: Migration = { version: 24, name: 'person
     sha256 text NOT NULL,byte_length integer NOT NULL CHECK(byte_length>0),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),PRIMARY KEY(material_id,version));
 ` };
-export const sessionPresentationsMigration: Migration = { version: 51, formerVersion: 45, name: 'session-presentation-originals', sql: `
+export const sessionPresentationsMigration: Migration = { version: 52, formerVersion: [45, 51], name: 'session-presentation-originals', sql: `
   ALTER TABLE personal_material_versions DROP CONSTRAINT personal_material_versions_media_type_check;
   ALTER TABLE personal_material_versions ADD CHECK
     (media_type IN ('text/plain','text/markdown','${powerPointMediaTypes.ppt}','${powerPointMediaTypes.pptx}'));

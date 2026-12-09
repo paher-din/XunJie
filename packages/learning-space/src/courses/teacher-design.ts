@@ -15,7 +15,26 @@ import { contentResourceId, contentSha256 } from '../content-address.js';
 import { mergeTeacherDraftSave } from '../teacher-draft-merge.js';
 import { fixedTeacherComponent, readTeacherComponent, storeTeacherComponent } from './teacher-components.js';
 import { releasedActivityTools, type TeacherActivityTool } from '@xunjie/contracts/teacher-agent';
-import { componentBindingsSchema, componentImportSchema, manifestAlgorithm, manifestDependencies, runtimeAdapter, type ComponentBinding, type ComponentImport } from '@xunjie/contracts/components';
+import { componentBindingsSchema, componentImportSchema, courseWorkspaceTool, manifestAlgorithm, manifestDependencies, manifestOperations, runtimeAdapter, type ComponentBinding, type ComponentImport } from '@xunjie/contracts/components';
+import { canonicalValue, courseExecutionPlanBasis, isCourseExecutionPlanV2, type CourseExecutionPlan } from '@xunjie/contracts/execution';
+
+function activityExecutionPlan(bindings: ComponentBinding[], template?: CourseRelease): CourseExecutionPlan | undefined {
+  const original = template?.executionPlan;
+  if (!bindings.some(binding => courseWorkspaceTool(binding.definition.manifest) === 'board')) return original;
+  // Explicit placements and native/remote budgets always go through their original design review.
+  if (original && (isCourseExecutionPlanV2(original) || original.locations.some(location => location !== 'browser'))) return original;
+  if (bindings.some(({ definition: { manifest } }) => manifestOperations(manifest).length && runtimeAdapter(manifest)?.adapterId !== 'icarus-alu')) return original;
+  const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const plan: CourseExecutionPlan = {
+    planId: original?.planId ?? 'alu-browser', planVersion: original?.planVersion ?? 1, planDigest: '',
+    components: bindings.map(({ key, definition, configuration }) => ({ key, definitionDigest: definition.digest,
+      configurationDigest: hash(canonicalValue(configuration)), operations: manifestOperations(definition.manifest) })),
+    capabilities: original?.capabilities ?? ['workspace.read', 'workspace.change', 'execution.submit'],
+    locations: ['browser'], remote: null, resources: original?.resources ?? { browser: { features: ['worker','webassembly','sandboxed-frame'] }, native: null },
+  };
+  plan.planDigest = hash(courseExecutionPlanBasis(plan));
+  return plan;
+}
 
 export const teacherDesignMigration: Migration = { version: 13, name: 'teacher-task-design', sql: `
   CREATE TABLE teacher_task_drafts (
@@ -41,7 +60,7 @@ export const teacherDesignMigration: Migration = { version: 13, name: 'teacher-t
 type CourseDesignDependencies = {
   registerComponent(value: ComponentImport): Promise<ComponentBinding['definition']>;
   componentBytes(definition: ComponentBinding['definition']): Promise<Buffer>;
-  componentResource?(reference: { resourceId: string; sha256: string; byteLength: number }): Promise<Buffer>;
+  componentResource?(reference: { resourceId: string; sha256: string; byteLength: number }, manifest: ComponentImport['manifest']): Promise<Buffer>;
   authorize(identity: SpaceIdentity, courseId: string): Promise<void>;
   verifyEvidence(identity: SpaceIdentity, courseId: string, evidence: Extract<z.infer<typeof teacherDesignProposalSchema>['proposal']['evidence'][number], { releaseId: string }>[]): Promise<void>;
   readRelease(identity: SpaceIdentity, courseId: string, releaseId: string): Promise<CourseRelease>;
@@ -76,16 +95,16 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
       const manifest = definition.manifest;
       const readResource = deps.componentResource;
       const algo = manifestAlgorithm(manifest);
-      const algorithmBase64 = algo && readResource ? (await readResource(algo.resource)).toString('base64') : undefined;
+      const algorithmBase64 = algo && readResource ? (await readResource(algo.resource, manifest)).toString('base64') : undefined;
       const depsList = manifestDependencies(manifest);
       const dependencies = depsList.length && readResource ? await Promise.all(depsList.map(async dep => ({
         resourceId: dep.resourceId,
-        contentBase64: (await readResource(dep)).toString('base64'),
+        contentBase64: (await readResource(dep, manifest)).toString('base64'),
       }))) : undefined;
       const runtime = runtimeAdapter(manifest);
       const runtimeResources = runtime && readResource ? await Promise.all(runtime.resources.map(async res => ({
         resourceId: res.resourceId,
-        contentBase64: (await readResource(res)).toString('base64'),
+        contentBase64: (await readResource(res, manifest)).toString('base64'),
       }))) : undefined;
       return componentImportSchema.parse({ requestId: operationId('read-course-tool:' + definition.digest), manifest,
         contentBase64: (await deps.componentBytes(definition)).toString('base64'),
@@ -103,6 +122,7 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
         selected.push({
           key: tool.key,
           configuration: {
+            ...ref?.configuration,
             title: tool.title,
             placement: tool.placement,
             ...(tool.parameters ? { parameters: tool.parameters } : {}),
@@ -517,6 +537,7 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
       }
       const studentMaterialIds = new Set(materials.filter(item => item.access === 'student').map(item => item.materialId));
       const bindings = await selectedBindings(fields, template, studentMaterialIds);
+      const executionPlan = activityExecutionPlan(bindings, template);
       return deps.register({ formatVersion: 1, requestId: input.requestId, course: { courseId, name: String(course.name) },
         task: { taskId, title: fields.title, summary: fields.summary },
         release: { releaseId: preview.candidateReleaseId,
@@ -527,7 +548,7 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
           helpPolicy: fields.helpPolicy, materials, starterWorks: template?.starterWorks ?? [], capabilities: template?.capabilities ?? [],
           ...(bindings.length ? { components: bindings } : {}),
           ...(template?.skills ? { skills: template.skills } : {}),
-          ...(template?.executionPlan ? { executionPlan: template.executionPlan } : {}) }, resources },
+          ...(executionPlan ? { executionPlan } : {}) }, resources },
       async tx => {
         await assertRevision(tx, preview.draftId, preview.revision);
         if ((await blockedFields(tx, preview.draftId)).size) throw new StorageError('conflict');
@@ -716,7 +737,7 @@ export function createTeacherDesign(storage: OwnedStorage, deps: CourseDesignDep
         const bindings = await selectedBindings(draft.fields, template);
         if (!bindings.length) return { titles };
         const targets = await deps.prepare(identity, { requestId: operationId('teacher-deployment:' + requestId),
-          courseId, taskId: draft.taskId ?? draftId, releaseId: candidateReleaseId, components: bindings, executionPlan: template?.executionPlan });
+          courseId, taskId: draft.taskId ?? draftId, releaseId: candidateReleaseId, components: bindings, executionPlan: activityExecutionPlan(bindings, template) });
         const visible = draft.baseReleaseId ? titles : [...titles, ...(template?.materials ?? []).map(item => item.title)];
         return { titles: visible, targets, blocking: targets.filter(item => item.state !== 'ready').map(item => item.detail) };
       } catch (error) {

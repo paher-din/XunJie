@@ -4,6 +4,7 @@ import { Spinner } from '@astryxdesign/core/Spinner'
 import { Icon, type IconName } from '../icons'
 import { MascotSvg } from '../brand'
 import { formatDuration } from './duration'
+import { Markdown } from './Markdown'
 import { RunIndicator } from './RunIndicator'
 
 /**
@@ -55,6 +56,14 @@ export function AgentTrace({ children, className = '', active = false, grouped =
 }
 
 export { formatDuration }
+
+/**
+ * 工具调用之前的一句过程发言：属于这一轮的执行记录，不是回复。
+ * 因此没有复制、没有时间戳，也不占消息气泡；与思考/工具图标左对齐，字号同「思考」、颜色同正文。
+ */
+export function AgentCommentary({ text }: { text: string }) {
+  return <div className="agent-commentary"><Markdown text={text} variant="astryx" /></div>
+}
 
 export interface AgentTraceItemProps extends Omit<ComponentProps<typeof Collapsible.Root>, 'title' | 'className'> {
   title: ReactNode; description?: ReactNode; status?: ReactNode; className?: string; icon?: IconName | null

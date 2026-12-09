@@ -50,7 +50,8 @@ function AgentSkeleton() {
 
 function SkillsSkeleton({ showTitle = true }: { showTitle?: boolean }) {
   return <section className="settings-skeleton-section">
-    {showTitle && <Line width="44px" height={13} />}
+    {showTitle && <><Line width="44px" height={13} />
+      <div className="settings-skeleton-rail"><span /><span /></div></>}
     <div className="settings-skeleton-toolbar">
       <div className="settings-skeleton-search"><span className="settings-skeleton-search-icon" /><Line width="42%" height={8} faint /></div>
       <span className="settings-skeleton-button"><Line width="48px" height={8} faint /></span>

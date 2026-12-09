@@ -23,7 +23,7 @@ type SkillVersion = { skillId: string; version: number; digest?: string };
 export async function authorizeTeacherHistory(input: ScenarioInput, history: readonly HistoryEntry[],
   availableSkills: () => Promise<readonly SkillVersion[]>,
   verifyAttachment?: (attachment: TeacherAttachment) => Promise<void>): Promise<HistoryEntry[]> {
-  const origin = input.originInput;
+  const origin = input.originInput ?? input.resumedInput;
   const context = teacherCourseChatInputContextSchema.parse(origin?.context ?? {});
   const attachments = await authorizedTeacherAttachments(input.sessionId, context.materials ?? [], verifyAttachment);
   const selections = teacherSkillSelections(context);

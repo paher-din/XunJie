@@ -9,7 +9,7 @@ import { collectLearningSources, validateLearningSources } from '../dist/learnin
 import { createAgentSessions } from '../dist/learning-data/agent-sessions.js';
 import { createSkills, validateSkills, collectSkillSources, validateSkillSources } from '../dist/learning-data/skills.js';
 
-test('teacher Skill reads are limited to the references supplied for the accepted input', { timeout: 60000 }, async t => {
+test('teacher Skill reads use the enabled library and honor the references supplied for the accepted input', { timeout: 60000 }, async t => {
   const f = await skillFixture(t), identity = { ...f.identity, kind: 'school' }, courseId = randomUUID();
   const session = { ...f.session, identity, scenario: 'teacher-assistant', courseId };
   let allowed = true;
@@ -23,8 +23,11 @@ test('teacher Skill reads are limited to the references supplied for the accepte
     moduleId: 'skills', moduleVersion: 1, packageDigest: first.digest, selectionDigest: selected.selectionDigest,
     path: 'references/example.md', offset: 0, length: 100 };
   assert.equal((await skills.loadSession(identity, session.sessionId, command, { references: [ref] })).content, 'An inert attachment.');
-  assert.equal((await skills.resolveSession(identity, session.sessionId)).catalog.some(item => item.selected), false);
-  await assert.rejects(skills.loadSession(identity, session.sessionId, { ...command, commandId: randomUUID() }));
+  // Enabled personal Skills are available without a per-message reference; the pin only fixes a version.
+  const baseline = await skills.resolveSession(identity, session.sessionId);
+  assert.equal(baseline.catalog.find(item => item.skillId === ref.skillId).selected, true);
+  assert.equal((await skills.loadSession(identity, session.sessionId, { ...command, commandId: randomUUID(),
+    selectionDigest: baseline.selectionDigest })).content, 'An inert attachment.');
   await skills.remove(identity, { requestId: randomUUID(), skillId: ref.skillId });
   const removed = await skills.resolveSession(identity, session.sessionId, undefined, [ref]);
   assert.ok(removed.catalog.find(item => item.skillId === ref.skillId).unavailable);
@@ -32,19 +35,23 @@ test('teacher Skill reads are limited to the references supplied for the accepte
   await assert.rejects(skills.loadSession(identity, session.sessionId, command, { references: [ref] }), /course revoked/);
 });
 
-test('ordinary sessions expose personal metadata without implicitly selecting it and choose fixed versions without manufacturing an activity', { timeout: 60000 }, async t => {
+test('enabled personal Skills are selected in every session; disabling removes them while pins stay scoped', { timeout: 60000 }, async t => {
   const f = await skillFixture(t), input = packageInput('sorting'), imported = await f.skills.import(f.identity, input);
   const state = await f.skills.resolveSession(f.identity, f.session.sessionId);
   assert.equal(state.catalog[0].skillId, imported.skillId);
-  assert.equal(state.catalog[0].selected, false);
+  assert.equal(state.catalog[0].selected, true);
   assert.equal('files' in state.catalog[0], false);
   assert.deepEqual(state.loaded, []);
+  const other = await f.sessions.create(f.identity, { requestId: randomUUID(), sessionId: randomUUID(), scenario: 'student-assistant' });
+  assert.equal((await f.skills.resolveSession(f.identity, other.sessionId)).catalog[0].selected, true);
   await f.skills.selectSession(f.identity, f.session.sessionId, { requestId: randomUUID(), skills: [{ skillId: imported.skillId, version: 1 }] });
   assert.equal((await f.skills.resolveSession(f.identity, f.session.sessionId)).catalog[0].selected, true);
-  const other = await f.sessions.create(f.identity, { requestId: randomUUID(), sessionId: randomUUID(), scenario: 'student-assistant' });
-  assert.equal((await f.skills.resolveSession(f.identity, other.sessionId)).catalog[0].selected, false);
   await f.skills.selectSession(f.identity, f.session.sessionId, { requestId: randomUUID(), skills: [] });
+  assert.equal((await f.skills.resolveSession(f.identity, f.session.sessionId)).catalog[0].selected, true,
+    'an empty pin list no longer opts out of the enabled library');
+  await f.skills.disable(f.identity, { requestId: randomUUID(), skillId: imported.skillId, disabled: true });
   assert.equal((await f.skills.resolveSession(f.identity, f.session.sessionId)).catalog[0].selected, false);
+  assert.equal((await f.skills.resolveSession(f.identity, other.sessionId)).catalog[0].selected, false);
   assert.deepEqual(await f.data.list(f.identity), []);
 });
 

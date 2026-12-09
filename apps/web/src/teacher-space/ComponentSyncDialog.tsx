@@ -14,7 +14,7 @@ const compatibilityLabel: Record<ComponentTaskUsage['compatibility'], string> = 
   'state-version-changed': '结构有变更',
 }
 
-export function ComponentSyncDialog({ open, client, componentId, componentTitle, latestVersion, onOpenChange, onSynced }: {
+export function ComponentSyncDialog({ open, client, componentId, componentTitle, latestVersion, onOpenChange, onSynced, onReviewTaskUpdate }: {
   open: boolean
   client: TeacherComponentLibraryClient
   componentId: string
@@ -22,6 +22,7 @@ export function ComponentSyncDialog({ open, client, componentId, componentTitle,
   latestVersion: number
   onOpenChange: (open: boolean) => void
   onSynced?: () => void
+  onReviewTaskUpdate?: (courseId: string, taskId: string) => void
 }) {
   const [usages, setUsages] = useState<ComponentTaskUsage[]>([])
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
@@ -86,9 +87,9 @@ export function ComponentSyncDialog({ open, client, componentId, componentTitle,
         <Dialog.Content className="cd-modal">
           <div className="cd-modal-head">
             <div className="cd-modal-titles">
-              <Dialog.Title className="cd-modal-title">同步到未发布任务草稿</Dialog.Title>
+              <Dialog.Title className="cd-modal-title">任务组件更新</Dialog.Title>
               <Dialog.Description className="cd-modal-desc">
-                仅更新勾选的未发布草稿，已发布课程与正在进行的学生作业保持版本锁定。
+                可勾选草稿批量更新。已发布任务请逐个打开，选择组件版本并发布任务更新。
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -128,12 +129,12 @@ export function ComponentSyncDialog({ open, client, componentId, componentTitle,
                       className={`cd-version-item${item.needsUpdate && !item.published ? ' cd-selectable-item' : ''}`}
                     >
                       <label className="cd-check-label">
-                        <input
+                        {!item.published && <input
                           type="checkbox"
                           disabled={item.published || !item.needsUpdate || busy}
                           checked={checked}
                           onChange={() => toggleDraft(item.draftId)}
-                        />
+                        />}
                         <span>
                           <strong>{item.taskTitle}</strong>
                           <small className="cd-inline-muted">
@@ -152,6 +153,11 @@ export function ComponentSyncDialog({ open, client, componentId, componentTitle,
                       >
                         {compatibilityLabel[item.compatibility]}
                       </span>
+                      {item.published && item.needsUpdate && item.taskId && onReviewTaskUpdate &&
+                        <Button type="button" variant="outline" disabled={busy} onClick={() => {
+                          onOpenChange(false)
+                          onReviewTaskUpdate(item.courseId, item.taskId!)
+                        }}>前往任务</Button>}
                     </li>
                   )
                 })}

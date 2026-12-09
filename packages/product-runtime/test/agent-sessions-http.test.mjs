@@ -174,7 +174,7 @@ test('messages steer Skill facts, tools and history without rewriting the Turn r
   const again = { ...next, originInput: { ...next.originInput, context: { teacherSkills: [readSkill] } } };
   const legacy = { ...first, originInput: { inputId: randomUUID(), context: { teacherSkill: projectSkill } } };
   assert.equal((await scene.context(first)).system, (await scene.context(next)).system);
-  const anyAvailable = (...skills) => ({ available: skills.map(skill => ({ ...skill, name: '项目式备课' })) });
+  const anyAvailable = (...skills) => ({ available: skills.map(skill => ({ ...skill, name: '项目式备课', description: '' })) });
   assert.deepEqual((await scene.context(first)).facts.teacherSkills, anyAvailable(projectSkill, readSkill));
   assert.equal((await scene.context(next)).facts.teacherSkills, undefined);
   assert.deepEqual((await scene.context(again)).facts.teacherSkills, anyAvailable(readSkill));
@@ -418,6 +418,10 @@ test('teacher home sessions stay apart from course and student conversations', a
   const items = [home, course, student];
   let created;
   const host = {
+    materials: async () => ({
+      personal: { list: async (_who, scope) => [{ scope, kind: 'text' }] },
+      pdf: { list: async () => [] },
+    }),
     sessions: { list: async () => items, create: async (_identity, input) => {
       created = { ...make(input.scenario, input.courseId), sessionId: input.sessionId, requestId: input.requestId };
       if (created.scenario === 'teacher-home-assistant' && created.courseId) throw new StorageError('invalid');
@@ -440,4 +444,6 @@ test('teacher home sessions stay apart from course and student conversations', a
   const read = id => routeAgentSessions(host, identity, 'agent-sessions/' + id, 'GET', undefined, '', '3', true);
   assert.equal((await read(home.sessionId)).scenario, 'teacher-home-assistant');
   await assert.rejects(read(student.sessionId), { code: 'forbidden' });
+  const listedMaterials = await routeAgentSessions(host, identity, `agent-sessions/${home.sessionId}/materials`, 'GET', undefined, '', '3', true);
+  assert.deepEqual(listedMaterials, [{ scope: { kind: 'session', sessionId: home.sessionId }, kind: 'text' }]);
 });
