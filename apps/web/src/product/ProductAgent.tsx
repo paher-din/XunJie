@@ -965,8 +965,15 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       {!busy && attachments.hasUnreadablePdf &&
         <p role="alert">部分 PDF 无法读取，请移除对应附件并重新选择可打开的文件。</p>}
       {teacher?.componentDesign && !componentPlugin && <ComponentPluginSetup scope={{ identity, spaceKey, namespace, teacher: true }} catalog={plugins.catalog} readOnly={readOnly} />}
-        {needsImageModel && <p role="status">{IMAGE_MODEL_HINT}</p>}
-        ? (componentTarget.kind === 'component-stage' ? '继续设计「' : '正在修改「') + componentTarget.title + '」。' + (componentPlugin ? '' : '请启用相应版本的课程组件设计插件。')
+      {needsImageModel && <p role="status">{IMAGE_MODEL_HINT}</p>}
+      {!hideComposerDraft && componentTarget && <p role="status">
+        {(componentTarget.kind === 'component-stage' ? '继续设计「' : '正在修改「') + componentTarget.title + '」。'}
+        {!componentPlugin && '请启用相应版本的课程组件设计插件。'}
+        <button type="button" className="product-agent-settings-link" disabled={busy || !!pending}
+          onClick={() => void composer.change({ ...composer.latest(), teacherTarget: undefined }).catch(() => {})}>
+          {componentTarget.kind === 'component-stage' ? '移除设计引用' : '取消修改'}
+        </button>
+      </p>}
       {(teacher || homeScene) && selection.selection && !selection.selection.selected && <p role="status">当前教师模型不可用。
         <button type="button" className="product-agent-settings-link" onClick={onSettings}>管理模型</button></p>}
       {!teacher && selection.selection?.options.length === 0 && !selection.selection.selected && !readOnly && !selection.stale && <p>尚未配置模型。<button type="button" className="product-agent-settings-link" onClick={onSettings}>打开设置</button></p>}
