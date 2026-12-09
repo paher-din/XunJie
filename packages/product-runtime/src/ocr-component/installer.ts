@@ -26,6 +26,7 @@ export function createOcrInstaller({
   const halt = new AbortController();
   let automatic: Promise<void> | undefined, download: AbortController | undefined;
   let timer: NodeJS.Timeout | undefined, failures = 0;
+  let queuedRetry = false;
   const listeners = new Set<() => void>();
   async function runtime() {
     const current = await active();
@@ -181,9 +182,18 @@ export function createOcrInstaller({
   }
 
   function prepare(forceRetry = false) {
-    if (halt.signal.aborted || automatic || imports.size || timer && !forceRetry) return;
+    if (halt.signal.aborted || imports.size || timer && !forceRetry) return;
+    if (automatic) {
+      if (forceRetry) queuedRetry = true;
+      return;
+    }
     cancelRetry();
-    automatic = install().then(result => { if (result.phase === 'ready') listeners.forEach(listener => listener()); }, () => { scheduleRetry(); }).finally(() => { automatic = undefined; });
+    automatic = install().then(result => {
+      if (result.phase === 'ready') { queuedRetry = false; listeners.forEach(listener => listener()); }
+    }, () => { scheduleRetry(); }).finally(() => {
+      automatic = undefined;
+      if (queuedRetry) { queuedRetry = false; prepare(); }
+    });
   }
   async function importArchive(input: Source) {
     if (halt.signal.aborted) throw new InstallFailure('storage');
