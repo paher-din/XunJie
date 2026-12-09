@@ -212,7 +212,11 @@ it('the ordinary composer retains failed local drafts and blocks formal navigati
     await reload()
     await waitFor(async () => { await act(settle); expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="向 Agent 提问"]')?.value).toBe(text) })
     fail = false
-    await click('首页'); expect(new URLSearchParams(location.search).get('view')).not.toBe('agent')
+    await click('首页')
+    await waitFor(() => {
+      expect(sessionInputProtection.hasPending()).toBe(false)
+      expect(new URLSearchParams(location.search).get('view')).toBeNull()
+    })
     await click('Agent 对话')
     await waitFor(async () => { await act(settle); expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="向 Agent 提问"]')?.value).toBe(text) })
     expect(writes.filter(write => /\/inputs$/.test(write.path))).toHaveLength(0)
