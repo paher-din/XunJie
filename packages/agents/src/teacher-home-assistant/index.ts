@@ -25,6 +25,9 @@ import { createTeacherInboxBroadcast } from './send-tool.js';
 export interface TeacherHomeAssistantOptions {
   /** The host owns every read and write; the scene only decides when to ask for them. */
   port: TeacherHomePort;
+  /** Enabled personal Skills and the same capability wiring the course scene uses. */
+  skills?: readonly AgentTool[];
+  contextExtension?(input: ScenarioInput): Promise<string | undefined>;
   compaction?: CompactionOptions | false;
   readComponentCall?: ReadComponentCall;
   documents?(attachments: readonly TeacherAttachment[]): readonly AgentTool[];
@@ -59,6 +62,7 @@ export function createTeacherHomeAssistant(options: TeacherHomeAssistantOptions)
     async context(input): Promise<{ system: string; facts: Facts; sources: Facts[]; materials: ContextMaterial[];
       ruleVersions: ReturnType<typeof ruleVersions>; historyScope?: string }> {
       const now = new Date();
+      const skills = options.contextExtension ? await options.contextExtension(input) : undefined;
       const origin = input.originInput ?? input.resumedInput;
       const context = teacherHomeChatInputContextSchema.parse(origin?.context ?? {});
       const materials = await authorizedTeacherAttachments(input.sessionId, context.materials ?? [], options.verifyAttachment);
@@ -108,6 +112,7 @@ export function createTeacherHomeAssistant(options: TeacherHomeAssistantOptions)
           currentChinaTime: { date: chinaDateString(now), time: chinaTimeString(now), timeZone: 'Asia/Shanghai' },
           ...(workspace ? { componentWorkspace: workspace } : {}),
           ...((context.materials?.length ?? 0) > materials.length ? { unavailableAttachments: true } : {}),
+          ...(skills ? { selectedSkills: skills } : {}),
         },
         sources: [],
         materials: [...attachments, ...images],
@@ -131,7 +136,7 @@ export function createTeacherHomeAssistant(options: TeacherHomeAssistantOptions)
       const attachmentTools = origin && materials.length
         ? scopeAttachmentTools(options.documents?.(materials) ?? [], origin.inputId)
         : [];
-      return [createTeacherCoursesTool(() => port), inbox, ...attachmentTools];
+      return [createTeacherCoursesTool(() => port), inbox, ...attachmentTools, ...(options.skills ?? [])];
     },
     async validateAnswer(presentation, answer) {
       validateTeachingAnswer(presentation, answer);

@@ -6,7 +6,7 @@ import type { AgentScenario, AgentTool, ContextMaterial, Facts, ScenarioInput } 
 import type { SessionSkillsPort, TeachingSkillReference } from '@xunjie/contracts/agent-skills';
 import type { LearningTarget } from '@xunjie/contracts/spaces';
 import { teacherCourseChatInputContextSchema, type TeacherAttachment, teacherDesignCommandSchema, teacherSkillSelections } from '@xunjie/contracts/teacher-agent';
-import { createSkillTools } from '../capabilities/skills/index.js';
+import { createSkillTools, skillToolNames } from '../capabilities/skills/index.js';
 import { commandToolName } from '../capabilities/command/index.js';
 import { createTeacherCourseTools, type TeacherPublishedCourse } from './course-tools.js';
 import { createTaskDesignSaveTool } from './task-design-tool.js';
@@ -62,14 +62,14 @@ export function createTeacherAssistant(options?: TeacherAssistantOptions): Agent
     const courseTools = options
       ? [...createTeacherCourseTools(options.course, teacherTarget, scopedDesign, options.library), ...attachmentTools]
       : [];
-    const names = [...courseTools.map(tool => tool.definition.name), ...(options?.commandTool ? [commandToolName] : [])];
+    const names = [...courseTools.map(tool => tool.definition.name), ...skillToolNames, ...(options?.commandTool ? [commandToolName] : [])];
     const skill = options?.skills;
-    if (!selections.length || !skill || !input.originInput) return { context, materials, teacherTarget, tools: courseTools, availableSkills: [],
+    if (!skill || !input.originInput) return { context, materials, teacherTarget, tools: courseTools, availableSkills: [],
       skillFacts: selections.length ? { unavailable: selections } : undefined };
     const scoped = skill.scope(selections);
     const inputId = input.originInput.inputId;
     // 每个读取结果按它自己加载的固定版本打源，多个 Skill 的历史来源不会互相顶替。
-    const skillTools = createSkillTools({ owner: skill.owner, skills: scoped, discover: false, toolNames: async () => names })
+    const skillTools = createSkillTools({ owner: skill.owner, skills: scoped, toolNames: async () => names })
       .map(tool => ({ ...tool, async execute(...args: Parameters<typeof tool.execute>) {
         const result = await tool.execute(...args);
         if (result.kind !== 'completed' || result.outcome !== 'success') return result;
@@ -84,15 +84,16 @@ export function createTeacherAssistant(options?: TeacherAssistantOptions): Agent
         if (!(error instanceof StorageError) || !['missing', 'forbidden', 'unavailable', 'resource-gone'].includes(error.code)) throw error;
         return { catalog: [] };
       });
-    const availableSkills = catalog.catalog.filter(item => item.selected && !item.disabled && !item.unavailable
-      && selections.some(ref => ref.skillId === item.skillId && ref.version === item.version));
-    const unavailable = selections.filter(ref => !availableSkills.some(item =>
-      item.skillId === ref.skillId && item.version === ref.version));
+    // 设置页启用的个人 Skill 是本会话的可用集；本条消息明确选择的只是其中的强制读取项。
+    const availableSkills = catalog.catalog.filter(item => item.selected && !item.disabled && !item.unavailable);
+    const unavailable = selections.filter(ref => !catalog.catalog.some(item =>
+      item.skillId === ref.skillId && item.version === ref.version && !item.disabled && !item.unavailable));
     return { context, materials, teacherTarget, tools: availableSkills.length ? [...courseTools, ...skillTools] : courseTools, availableSkills,
-      skillFacts: availableSkills.length
-        ? { available: availableSkills.map(({ skillId, version, name }) => ({ skillId, version, name })),
+      skillFacts: availableSkills.length || unavailable.length
+        ? { ...(availableSkills.length ? { available: availableSkills.map(({ skillId, version, name, description }) =>
+          ({ skillId, version, name, description: description.slice(0, 160) })) } : {}),
           ...(unavailable.length ? { unavailable } : {}) }
-        : { unavailable } };
+        : undefined };
   }
   return {
     id: 'teacher-assistant', version: TEACHER_RULES_VERSION,

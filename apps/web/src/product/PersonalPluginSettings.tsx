@@ -84,7 +84,7 @@ export function PersonalPluginPane({ active, readOnly, ...scope }: PluginScope &
         {installMenu()}
       </div>}
       {!catalog.loading && !catalog.error && !catalog.entries.length && !preview && <EmptyState icon={<Icon name="skill" size={24} />}
-        title="还没有插件" description="安装的插件会进入个人库，可在对话输入框中按消息选用。"
+        title="还没有插件" description="启用的插件会进入个人库；Skill 说明随场景直接可用，操作工具仍在对话中按消息选用。"
         actions={!readOnly ? installMenu(true) : undefined} />}
       {!!catalog.entries.length && !visiblePlugins.length && <EmptyState icon={<Icon name="minimalistic-magnifier" size={24} />}
         title={`没有匹配「${search.trim()}」的插件`}

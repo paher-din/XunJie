@@ -36,7 +36,7 @@ function makeScene({ available = () => true, documentOutcome = 'success', verify
     }],
     skills: { owner: { environmentId: randomUUID(), serviceId: randomUUID(), version: 1 },
       scope: () => ({ resolveSession: async () => ({ catalog: available()
-        ? [{ ...skill, selected: true, digest: skillDigest, name: '教学检查' }] : [] }) }),
+        ? [{ ...skill, selected: true, digest: skillDigest, name: '教学检查', description: '检查教学证据' }] : [] }) }),
     },
   });
 }
@@ -53,13 +53,14 @@ test('教师提示词稳定，受限资料和任务目标变化只更新事实�
   assert.equal(first.system, latest.system);
   assert.equal(first.system, updatedDraft.system);
   assert.deepEqual(first.facts.teacherTarget, target);
-  assert.deepEqual(first.facts.teacherSkills, { available: [{ ...skill, name: '教学检查' }] });
+  assert.deepEqual(first.facts.teacherSkills, { available: [{ ...skill, name: '教学检查', description: '检查教学证据' }] });
   assert.equal(first.facts.canSaveAttachmentEvidence, false);
   assert.deepEqual(first.materials.map(item => item.source.kind), ['personal-material', 'teacher-image']);
-  assert.equal(latest.facts.teacherSkills, undefined);
+  assert.deepEqual(latest.facts.teacherSkills, { available: [{ ...skill, name: '教学检查', description: '检查教学证据' }] });
   assert.deepEqual(latest.materials, []);
   assert.ok(first.historyScope);
-  assert.equal(latest.historyScope, undefined);
+  assert.ok(latest.historyScope);
+  assert.notEqual(latest.historyScope, first.historyScope);
   assert.notEqual(first.historyScope, updatedDraft.historyScope);
   assert.equal(scene.compaction.provider.id, createConversationCompaction().provider.id);
   assert.equal(createTeacherAssistant({ course: {}, compaction: false }).compaction, undefined);
@@ -162,8 +163,8 @@ test('带部分附件来源的失败回包仍绑定原消息，不改变工具�
 test('多 Skill 回执分别按各自固定包校验；撤回一个不保留混合摘要', async () => {
   const secondSkill = { skillId: randomUUID(), version: 2 };
   const secondDigest = 'f'.repeat(64);
-  let catalog = [{ ...skill, selected: true, digest: skillDigest, name: '证据检查' },
-    { ...secondSkill, selected: true, digest: secondDigest, name: '教学步骤' }];
+  let catalog = [{ ...skill, selected: true, digest: skillDigest, name: '证据检查', description: '核对证据链' },
+    { ...secondSkill, selected: true, digest: secondDigest, name: '教学步骤', description: '安排教学步骤' }];
   const scene = createTeacherAssistant({ course: {}, skills: {
     owner: { environmentId: randomUUID(), serviceId: randomUUID(), version: 1 },
     scope: () => ({ resolveSession: async () => ({ catalog }) }),
@@ -179,7 +180,7 @@ test('多 Skill 回执分别按各自固定包校验；撤回一个不保留混�
   assert.deepEqual(await scene.authorizeHistory(selected, history), history.slice(0, 3));
   catalog = catalog.slice(0, 1);
   const context = await scene.context(selected);
-  assert.deepEqual(context.facts.teacherSkills.available, [{ ...skill, name: '证据检查' }]);
+  assert.deepEqual(context.facts.teacherSkills.available, [{ ...skill, name: '证据检查', description: '核对证据链' }]);
   assert.deepEqual(context.facts.teacherSkills.unavailable, [secondSkill]);
   assert.deepEqual(await scene.authorizeHistory(selected, history), [history[0]]);
 });

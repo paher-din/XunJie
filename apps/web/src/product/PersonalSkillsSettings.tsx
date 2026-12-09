@@ -355,7 +355,7 @@ function SkillsSettingsBody({ identity, spaceKey, namespace, readOnly = false, a
         } } : {})} />}
       {catalog.data?.skills.length === 0 && <EmptyState icon={<Icon name="skill" size={24} />}
         title="还没有技能"
-        description="导入的技能会进你的个人库，对话输入框里可以选用。"
+        description="导入并启用的技能会进你的个人库，主页助手、课程与工作区对话都能直接按需使用。"
         actions={!readOnly ? importMenu(true) : undefined} />}
       {catalog.data && catalog.data.skills.length > 0 && !visibleSkills.length && <EmptyState
         icon={<Icon name="minimalistic-magnifier" size={24} />}

@@ -174,7 +174,7 @@ test('messages steer Skill facts, tools and history without rewriting the Turn r
   const again = { ...next, originInput: { ...next.originInput, context: { teacherSkills: [readSkill] } } };
   const legacy = { ...first, originInput: { inputId: randomUUID(), context: { teacherSkill: projectSkill } } };
   assert.equal((await scene.context(first)).system, (await scene.context(next)).system);
-  const anyAvailable = (...skills) => ({ available: skills.map(skill => ({ ...skill, name: '项目式备课' })) });
+  const anyAvailable = (...skills) => ({ available: skills.map(skill => ({ ...skill, name: '项目式备课', description: '' })) });
   assert.deepEqual((await scene.context(first)).facts.teacherSkills, anyAvailable(projectSkill, readSkill));
   assert.equal((await scene.context(next)).facts.teacherSkills, undefined);
   assert.deepEqual((await scene.context(again)).facts.teacherSkills, anyAvailable(readSkill));

@@ -148,9 +148,10 @@ export function createSkills(storage: OwnedStorage, options: {
       if (!(error instanceof StorageError) || !['missing', 'unavailable'].includes(error.code)) throw error;
       ownerUnavailable = true;
     }
-    // Imports are enabled globally. A question pin fixes that skill's version, without hiding
-    // other enabled personal skills; an empty question selection is not a global opt-out.
-    const selected: TeachingSkillReference[] = [...explicit, ...versions.filter(item => scope.selection === undefined && !item.disabled
+    // Importing is enabled globally. The settings library's enabled state is the availability
+    // baseline in every scope: a pin fixes a version for this question, while an empty pin list
+    // no longer opts out of the enabled library. Disabling a skill is the only opt-out.
+    const selected: TeachingSkillReference[] = [...explicit, ...versions.filter(item => !item.disabled
       && item.fixed.version === item.current && !explicit.some(ref => ref.skillId === item.fixed.skillId))
       .map(item => ({ skillId: item.fixed.skillId, version: item.fixed.version }))];
     for (const item of versions) {
@@ -229,9 +230,9 @@ export function createSkills(storage: OwnedStorage, options: {
     const { rows } = await storage.read('SELECT range_key,body FROM teaching_skill_selections WHERE owner_key=$1 AND range_key=ANY($2::text[])',
       [key(identity), ranges]);
     const row = ranges.map(range => rows.find(row => row.range_key === range)).find(Boolean);
-    // A conversation starts with no personal Skills selected. An explicit session selection,
-    // including the empty list after a consumed turn, is authoritative for that conversation.
-    // Required course Skills remain selected independently in build().
+    // Enabled personal Skills are available in every conversation. A session selection only
+    // pins extra versions for this conversation, including the empty list after a consumed
+    // turn; build() keeps the enabled library selected independently.
     const selection = row ? teachingSkillSelectSchema.parse(row.body).skills : [];
     return { identity, ...(current ? { activity: current } : {}), selection };
   }
