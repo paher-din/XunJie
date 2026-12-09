@@ -1,18 +1,19 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { AgentConversation } from '@xunjie/contracts/agent-service'
-import { AgentSkillRead, AgentThinking, AgentTrace } from '@xunjie/ui/chat'
+import { AgentCommentary, AgentSkillRead, AgentThinking, AgentTrace } from '@xunjie/ui/chat'
 import { AgentQuestionRecord } from './SessionQuestion'
 import { TeachingToolRecords } from './TeachingToolRecords'
 import { orderedAgentTrace } from './trace-order'
 import { toolDetail, toolFailed, toolResultData } from './workspace-conversation'
 
-export default function SessionTraceDetails({ active, runId, run, inputId, assistants, thinking, tools, questionsByTool, renderTool }: {
+export default function SessionTraceDetails({ active, runId, run, inputId, assistants, thinking, commentary, tools, questionsByTool, renderTool }: {
   active: boolean; runId: string; thinking: NonNullable<AgentConversation['thinking']>; tools: AgentConversation['tools']
+  commentary: NonNullable<AgentConversation['commentary']>
   run?: AgentConversation['turns'][number]; inputId?: string; assistants: AgentConversation['messages']
   questionsByTool: ReadonlyMap<string, AgentConversation['questions'][number]>
   renderTool?: (tool: AgentConversation['tools'][number]) => ReactNode
 }) {
-  const ordered = orderedAgentTrace(thinking, tools)
+  const ordered = orderedAgentTrace(thinking, commentary, tools)
   /* 「已执行」口径：本轮开始 → 结束；还没结束时每秒走一格，行宽按秒位补零不跳 */
   const [tick, setTick] = useState(() => Date.now())
   useEffect(() => {
@@ -47,6 +48,7 @@ export default function SessionTraceDetails({ active, runId, run, inputId, assis
   return <AgentTrace grouped active={active} phase={phase} durationMs={durationMs} flowKey={run?.createdAt} label="思考与执行" aria-label="思考与执行记录" data-turn-id={runId}>
     {ordered.map((entry, index) => {
       if (entry.kind === 'thinking') return <AgentThinking key={entry.item.messageId} text={entry.item.text} active={entry.item.active} durationMs={thinkingDuration(index)} />
+      if (entry.kind === 'commentary') return <AgentCommentary key={entry.item.messageId} text={entry.item.text} />
       const tool = entry.item, question = questionsByTool.get(tool.toolCallId)
       return <div key={tool.toolCallId}>{question ? <AgentQuestionRecord question={question} />
         : tool.skill?.path === 'SKILL.md' ? <AgentSkillRead document={tool.skill} />
