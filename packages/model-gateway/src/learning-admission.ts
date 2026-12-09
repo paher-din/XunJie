@@ -192,7 +192,7 @@ export function createLearningAdmission(storage: OwnedStorage, configured?: Lear
       // A Session's own Turns stay ordered even though its queue is independent of
       // other Sessions. The principal/fee limits can be higher, but one Session
       // never gets two simultaneous model calls.
-      if (physical.filter(row => row.session_id === item.session_id).length >= 1) return 'learning-session-concurrency';
+      if (item.session_id !== null && physical.some(row => row.session_id === item.session_id)) return 'learning-session-concurrency';
       if (physical.filter(row => row.principal === item.principal).length >= rules.maxPrincipalPhysical) return 'learning-principal-concurrency';
       if (physical.filter(row => row.fee_source === item.fee_source).length >= rules.maxFeeSourcePhysical) return 'learning-fee-source-concurrency';
       if (physical.length >= rules.maxPhysical) return 'learning-physical-capacity';
