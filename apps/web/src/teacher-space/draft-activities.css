@@ -31,6 +31,7 @@
 .t-activity-step { font-variant-numeric: tabular-nums; }
 .t-activity-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; min-width: 0; }
 .t-activity-name strong { color: var(--ink); font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
+.t-activity-upgrade { flex-basis: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
 .t-activity-branch {
   width: 18px;
   height: 16px;

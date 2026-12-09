@@ -20,6 +20,9 @@ export function connectCourseHost(setReadOnly, onWork, onContext) {
     function apply(message) {
       if (message?.method !== 'host.initialize' || message.connectionId !== init.connectionId || message.instanceId !== init.instanceId) return;
       const theme = message.payload?.theme ?? {};
+      if (theme['theme-mode'] === 'dark' || theme['theme-mode'] === 'light') {
+        document.documentElement.dataset.theme = theme['theme-mode'];
+      }
       for (const key of ['canvas','ink','ink-soft','muted','line','line-strong','hover','chip','primary','on-solid','accent-deep','accent','raised','faint','focus-ring']) {
         if (typeof theme[key] === 'string' && CSS.supports('color', theme[key])) document.documentElement.style.setProperty('--' + key, theme[key]);
       }

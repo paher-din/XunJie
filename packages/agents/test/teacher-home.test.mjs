@@ -486,7 +486,7 @@ test('教师主页助手在组件设计工作区支持插件工具、源码读�
     text: '微调组件',
     context: {
       componentWorkspace: { mode: 'edit', componentId, title: '已有观点卡', version: 1, entrySha256: sha256 },
-      pluginRefs: [{ pluginId: 'teacher-component-design', version: '6.1.0' }],
+      pluginRefs: [{ pluginId: 'teacher-component-design', version: '6.2.0' }],
     },
   };
   const ctx = await scene.context({
@@ -544,7 +544,7 @@ test('教师主页助手在 continueSession 的 resumedInput 回合保留组件�
     text: '继续生成',
     context: {
       componentWorkspace: { mode: 'new' },
-      pluginRefs: [{ pluginId: 'teacher-component-design', version: '6.1.0' }],
+      pluginRefs: [{ pluginId: 'teacher-component-design', version: '6.2.0' }],
       materials: [{ kind: 'personal-material', scope: { kind: 'session', sessionId }, requestId: randomUUID(), objectId, version: 1, sha256 }],
       messageImages: [{ imageId, version: 1, sha256, name: 'sketch.png' }],
     },

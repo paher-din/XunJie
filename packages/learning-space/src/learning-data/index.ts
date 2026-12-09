@@ -53,7 +53,7 @@ import { channelExecutionMigration, channelCheckpointMigration, validateChannelE
 import { sessionRecoveryMigration } from './session-checkpoints.js';
 import { teacherWorkspaceMigration, teacherWorkspaceRecoveryMigration, teacherWorkspaceSettingsMigration,
   validateTeacherWorkspace } from './teacher-workspace.js';
-import { componentPresentationMigration, createTeacherComponentLibrary, teacherComponentLibraryMigration, validateTeacherComponentLibrary } from './teacher-component-library.js';
+import { componentDeletionMigration, componentPresentationMigration, createTeacherComponentLibrary, teacherComponentLibraryMigration, validateTeacherComponentLibrary } from './teacher-component-library.js';
 import type { NativeSessionHostOptions } from './native-sessions.js';
 export type { ActionIntentOptions } from './intents.js';
 export type { NativeSessionHostOptions } from './native-sessions.js';
@@ -90,7 +90,7 @@ teacherWorkspaceMigration, { version: 37, name: 'shared-material-originals', sql
   ALTER TABLE study_copy_cache ADD COLUMN resource_id uuid;
 ` }, teacherWorkspaceSettingsMigration, teacherWorkspaceRecoveryMigration, pdfIndexMigration, submissionNoticeMigration,
 workspaceHistoryIndexMigration, workspaceIndexMigration, submissionFeedbackMigration, assistantChannelMigration,
-assistantChannelOutboxMigration, submissionNumberMigration, studentProfileMigration, teacherComponentLibraryMigration, componentPresentationMigration];
+assistantChannelOutboxMigration, submissionNumberMigration, studentProfileMigration, teacherComponentLibraryMigration, componentPresentationMigration, componentDeletionMigration];
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const scope = (identity: SpaceIdentity) => [identity.environmentId, identity.spaceId, identity.principalId];
 const fail = (code: 'missing' | 'forbidden' | 'identity-conflict' | 'invalid'): never => { throw new StorageError(code); };

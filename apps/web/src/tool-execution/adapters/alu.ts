@@ -216,6 +216,17 @@ async function runSingle(action:ExecutionActionV3, context:AdapterContext, load:
   })
 }
 
+export async function sampleAluRound(runtime: IcarusRuntime, artifact: CompiledCheck['compiled']['artifact'],
+  spec: typeof CHECK_ROUNDS[number], indices: number[], signal: AbortSignal, timeoutMs: number): Promise<CheckRoundResult> {
+  const start = performance.now()
+  const result = await runtime.simulate({ artifact,
+    plusargs: [`+ROUND=${spec.precursor === 'P1' ? 1 : 0}`, `+SAMPLE=${spec.sampleTime}`], expectedIndices: indices },
+    { signal, timeoutMs })
+  return { ...spec, status: result.status, durationMs: Math.round(performance.now() - start), diagnostics: logsOf(result),
+    observationState: result.status === 'completed' ? result.observationState : 'unavailable',
+    rows: result.status === 'completed' ? result.observations : [], vcd: result.status === 'completed' ? result.vcd : null }
+}
+
 async function runCheck(action:ExecutionActionV3, context:AdapterContext, load:RuntimeResourceLoader) {
   return underBudget(action,context,async(signal,expired)=>{
     const compiled=await compileAction(action,context,load,signal,expired)
@@ -223,14 +234,9 @@ async function runCheck(action:ExecutionActionV3, context:AdapterContext, load:R
     const rounds:CheckRoundResult[]=[]
     for(const spec of CHECK_ROUNDS) {
       await context.checkpoint()
-      const started=performance.now()
-      const result=await compiled.runtime.simulate({artifact:compiled.compiled.artifact,
-        plusargs:[`+ROUND=${spec.precursor==='P1'?1:0}`,`+SAMPLE=${spec.sampleTime}`],expectedIndices:indices},
-        {signal,timeoutMs:limits.simulateTimeoutMs})
+      const result=await sampleAluRound(compiled.runtime, compiled.compiled.artifact, spec, indices, signal, limits.simulateTimeoutMs)
+      rounds.push(result)
       if(result.status!=='completed') {
-        rounds.push({round:spec.round,precursor:spec.precursor,sampleTime:spec.sampleTime,status:result.status,
-          observationState:'unavailable',rows:[],diagnostics:logsOf(result),
-          durationMs:Math.round(performance.now()-started),vcd:null})
         const analysis=analyzeCheck(rounds)
         const partial:ResultResource[]=[
           {name:'check-report.json',mediaType:'application/json',text:JSON.stringify({...reportOf({action,compiled,rounds,analysis,
@@ -241,11 +247,8 @@ async function runCheck(action:ExecutionActionV3, context:AdapterContext, load:R
           {name:'diagnostics.txt',mediaType:'text/plain',text:failureLog([diagnosticsOf(compiled,rounds,analysis)],limits.textBytes)},
         ]
         throw new ExecutionError(statusError(result.status,expired()),
-          [`第 ${spec.round+1} 轮未完成`,...logsOf(result)].join('\n'),partial)
+          [`第 ${spec.round+1} 轮未完成`,...result.diagnostics].join('\n'),partial)
       }
-      rounds.push({round:spec.round,precursor:spec.precursor,sampleTime:spec.sampleTime,status:'completed',
-        observationState:result.observationState,rows:result.observations as CheckRoundResult['rows'],
-        diagnostics:logsOf(result),durationMs:Math.round(performance.now()-started),vcd:result.vcd})
     }
     const analysis=analyzeCheck(rounds)
     const workDigests=await Promise.all(codeOf(action).map(async file=>({name:file.name,contentId:file.contentId,sha256:await sha256Text(file.value)})))

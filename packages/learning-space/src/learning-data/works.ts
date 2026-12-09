@@ -38,7 +38,7 @@ export async function validateWorks(storage: OwnedStorage) {
   for (const row of rows) {
     const view = await materialize(storage, Number(row.revision), row.files as ManifestFile[]);
     const { rows: [activity] } = await storage.read('SELECT body FROM activities WHERE id=$1', [row.activity_id]);
-    await validateComponentFiles(activitySchema.parse(activity?.body), view.files, storage, true);
+    await validateComponentFiles(activitySchema.parse(activity?.body), view.files, storage, 'revision');
     try { await validateAluReflectionFiles(storage, activitySchema.parse(activity?.body), view.files); }
     catch { throw new StorageError('corrupt'); }
     for (const f of view.files) {
@@ -51,7 +51,7 @@ export async function validateWorks(storage: OwnedStorage) {
   for (const h of heads) {
     const { rows: [activity] } = await storage.read('SELECT body FROM activities WHERE id=$1', [h.activity_id]);
     const current = await materialize(storage, Number(h.revision), h.files as ManifestFile[]);
-    await validateComponentFiles(activitySchema.parse(activity?.body), current.files, storage);
+    await validateComponentFiles(activitySchema.parse(activity?.body), current.files, storage, 'head');
     if (JSON.stringify(h.files) !== JSON.stringify(h.version_files)) throw new StorageError('corrupt');
     for (const f of h.files as ManifestFile[]) {
       const { rows: [object] } = await storage.read('SELECT activity_id,kind,deleted FROM work_objects WHERE object_id=$1', [f.objectId]);

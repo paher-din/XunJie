@@ -22,11 +22,17 @@ async function loadShippedPlugin(name) {
   return { files };
 }
 
-test('shipped teacher-component-design v6.1.0 validates and lets mode=inventory skip skill_read while detail requires both skills', async () => {
+test('shipped teacher-component-design v6.2.0 validates and lets mode=inventory skip skill_read while detail requires both skills', async () => {
   const pkg = await loadShippedPlugin('teacher-component-design');
   const validated = validatePluginPackage(pkg);
   assert.equal(validated.manifest.id, 'teacher-component-design');
-  assert.equal(validated.manifest.version, '6.1.0');
+  assert.equal(validated.manifest.version, '6.2.0');
+  assert.ok(pkg.files.some(file => file.path === 'skills/course-component-design/references/visual-craft.md'));
+  for (const skillPath of ['skills/course-component-design/SKILL.md', 'skills/component-design-review/SKILL.md']) {
+    const skill = pkg.files.find(file => file.path === skillPath);
+    assert.ok(skill, `missing ${skillPath}`);
+    assert.ok(Buffer.byteLength(skill.text, 'utf8') <= 4000, `${skillPath} exceeds single plugin_skill_read buffer`);
+  }
   assert.ok(validated.manifest.scenarios.includes('teacher-assistant'));
   assert.ok(validated.manifest.scenarios.includes('teacher-home-assistant'));
 

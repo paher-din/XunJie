@@ -47,7 +47,7 @@ import {
   type TeacherComponentLibraryList,
   type TeacherComponentVersionSummary,
 } from '@xunjie/contracts/teacher-component-library';
-import { teacherDraftSchema } from '@xunjie/contracts/teacher-agent';
+import { teacherDraftSchema, useLibraryActivityVersion } from '@xunjie/contracts/teacher-agent';
 import { contentResourceId, contentSha256 } from '../content-address.js';
 import { validateForPublication } from '../courses/component-presentation.js';
 import { validateComponentPackage } from '../courses/component-validator.js';
@@ -173,6 +173,12 @@ export const componentPresentationMigration: Migration = {
   formerVersion: 46,
   name: 'teacher-component-presentation-receipt',
   sql: 'ALTER TABLE teacher_component_versions ADD COLUMN presentation jsonb',
+};
+
+export const componentDeletionMigration: Migration = {
+  version: 51,
+  name: 'teacher-component-deletion',
+  sql: 'ALTER TABLE teacher_component_items ADD COLUMN deleted_at timestamptz',
 };
 
 const resourcePinSchema = z.object({
@@ -500,7 +506,8 @@ export function createTeacherComponentLibrary(
     const query = tx ? tx.query.bind(tx) : storage.read.bind(storage);
     const { rows: [row] } = await query(`
       SELECT * FROM teacher_component_items
-      WHERE component_id=$1 AND environment_id=$2 AND space_id=$3 AND principal_id=$4
+      WHERE component_id=$1 AND environment_id=$2 AND space_id=$3 AND principal_id=$4 AND deleted_at IS NULL
+      ${tx ? 'FOR UPDATE' : ''}
     `, [componentId, identity.environmentId, identity.spaceId, identity.principalId]);
     if (!row) return fail('missing');
     return row;
@@ -560,11 +567,12 @@ export function createTeacherComponentLibrary(
 
   async function readVersionBundle(identity: SpaceIdentity, componentId: string, version: number): Promise<ComponentImport> {
     await deps.authorize(identity);
-    await requireOwnedItem(identity, componentId);
-    const { rows } = await storage.read(
-      'SELECT manifest,resource_pins,definition_digest FROM teacher_component_versions WHERE component_id=$1 AND version=$2',
-      [componentId, version],
-    );
+    // Task drafts resolve immutable pins even after their library entry has been removed.
+    const { rows } = await storage.read(`
+      SELECT v.manifest,v.resource_pins,v.definition_digest FROM teacher_component_versions v
+      JOIN teacher_component_items i USING(component_id)
+      WHERE v.component_id=$1 AND v.version=$2 AND i.environment_id=$3 AND i.space_id=$4 AND i.principal_id=$5
+    `, [componentId, version, identity.environmentId, identity.spaceId, identity.principalId]);
     const verRow = rows[0] ?? fail('missing');
     const manifest = componentAnyManifestSchema.parse(verRow.manifest);
     if (manifestDigest(manifest) !== String(verRow.definition_digest)) fail('corrupt');
@@ -579,7 +587,7 @@ export function createTeacherComponentLibrary(
     await deps.authorize(identity);
     const { rows } = await storage.read(`
       SELECT * FROM teacher_component_items
-      WHERE environment_id=$1 AND space_id=$2 AND principal_id=$3
+      WHERE environment_id=$1 AND space_id=$2 AND principal_id=$3 AND deleted_at IS NULL
       ORDER BY updated_at DESC, created_at DESC
     `, [identity.environmentId, identity.spaceId, identity.principalId]);
     const usageCounts = await loadUsageCounts(identity);
@@ -665,6 +673,7 @@ export function createTeacherComponentLibrary(
         JSON.stringify(params.validation),
       ]);
     } else {
+      await requireOwnedItem(identity, params.componentId, tx);
       const { rows: [existingDraft] } = await tx.query('SELECT resource_pins FROM teacher_component_drafts WHERE draft_id=$1 AND component_id=$2 FOR UPDATE',
         [params.draftId, params.componentId]);
       if (existingDraft) {
@@ -928,6 +937,7 @@ export function createTeacherComponentLibrary(
       if (!validation.valid) fail('invalid');
       const receipt = await storage.request(key, async tx => {
         // Browser review runs outside the transaction. A later edit must keep its draft.
+        await requireOwnedItem(identity, input.componentId, tx);
         const current = await tx.query('SELECT draft_id FROM teacher_component_drafts WHERE draft_id=$1 AND component_id=$2 AND updated_at=$3::timestamptz FOR UPDATE',
           [input.draftId, input.componentId, draftRow.revision]);
         if (!current.rows.length) fail('conflict');
@@ -1043,6 +1053,25 @@ export function createTeacherComponentLibrary(
       return teacherComponentDetailSchema.parse(receipt.result);
     }
 
+    if (input.action === 'delete') {
+      const key = { requestId: requestKey(input.requestId), fingerprint: canonicalDigest([identity.environmentId, identity.spaceId, identity.principalId, input]) };
+      const receipt = await storage.request(key, async tx => {
+        const item = await requireOwnedItem(identity, input.componentId, tx);
+        const { rows } = await tx.query('DELETE FROM teacher_component_drafts WHERE component_id=$1 RETURNING draft_id,resource_pins', [input.componentId]);
+        for (const draft of rows) {
+          for (const pin of z.array(resourcePinSchema).parse(draft.resource_pins))
+            await tx.unreference(draftPinRef(String(draft.draft_id), pin.slot));
+        }
+        if (item.latest_version === null) {
+          await tx.query('DELETE FROM teacher_component_items WHERE component_id=$1', [input.componentId]);
+        } else {
+          await tx.query('UPDATE teacher_component_items SET deleted_at=now(),updated_at=now(),active_draft_id=NULL WHERE component_id=$1', [input.componentId]);
+        }
+        return { componentId: input.componentId };
+      });
+      return receipt.result;
+    }
+
     if (input.action === 'archive') {
       const key = { requestId: requestKey(input.requestId), fingerprint: canonicalDigest([identity.environmentId, identity.spaceId, identity.principalId, input]) };
       const existing = await storage.receipt(key.requestId, key.fingerprint);
@@ -1133,6 +1162,12 @@ export function createTeacherComponentLibrary(
         FROM teacher_workspace_drafts d
         JOIN teacher_workspace_draft_revisions r ON r.draft_id=d.draft_id AND r.revision=d.revision
         WHERE d.author_id=$1 AND d.discarded_at IS NULL
+          AND (d.published_release_id IS NULL OR d.published_release_id::text = COALESCE((
+            SELECT p.result->>'releaseId' FROM teacher_workspace_publications p
+            WHERE p.author_id=d.author_id AND p.course_id=d.course_id
+              AND p.state='published' AND p.result->>'taskId'=d.task_id::text
+            ORDER BY (p.result->>'publishedAt')::timestamptz DESC, p.updated_at DESC LIMIT 1
+          ), d.published_release_id::text))
         ORDER BY r.snapshot->>'updatedAt' DESC, d.draft_id
       `, [identity.principalId]);
       const usages: ComponentTaskUsage[] = [];
@@ -1143,6 +1178,7 @@ export function createTeacherComponentLibrary(
         for (const tool of draft.fields.activityTools ?? []) {
           if (tool.componentId !== input.componentId) continue;
           const pinnedInfo = versionStateMap.get(tool.version);
+          if (pinnedInfo?.entrySha256 !== tool.sha256) continue;
           const upToDate = tool.version === latestVersion && tool.sha256 === latestInfo.entrySha256;
           const compatibility: ComponentTaskUsage['compatibility'] = upToDate
             ? 'up-to-date'
@@ -1178,8 +1214,14 @@ export function createTeacherComponentLibrary(
         [input.componentId, input.targetVersion],
       );
       const targetManifest = componentAnyManifestSchema.parse((verRow ?? fail('missing')).manifest);
+      const { rows: previousVersions } = await storage.read(
+        "SELECT version, manifest->'entry'->>'sha256' AS sha FROM teacher_component_versions WHERE component_id=$1 AND version<$2",
+        [input.componentId, input.targetVersion],
+      );
+      const previousHashes = new Map(previousVersions.map(row => [Number(row.version), row.sha]));
       const receipt = await storage.request(key, async tx => {
         const syncedDraftIds: string[] = [];
+        await requireOwnedItem(identity, input.componentId, tx);
         const skippedDraftIds: string[] = [];
         for (const draftId of [...new Set(input.draftIds)]) {
           const { rows: [draftRow] } = await tx.query(`
@@ -1204,17 +1246,9 @@ export function createTeacherComponentLibrary(
           }
           let touched = false;
           const nextTools = (parsed.data.fields.activityTools ?? []).map(tool => {
-            if (tool.componentId !== input.componentId) return tool;
-            if (tool.version === input.targetVersion && tool.sha256 === targetManifest.entry.sha256 && tool.formatVersion === targetManifest.formatVersion) {
-              return tool;
-            }
+            if (tool.componentId !== input.componentId || previousHashes.get(tool.version) !== tool.sha256) return tool;
             touched = true;
-            return {
-              ...tool,
-              version: input.targetVersion,
-              sha256: targetManifest.entry.sha256,
-              formatVersion: targetManifest.formatVersion,
-            };
+            return useLibraryActivityVersion(tool, input.targetVersion, targetManifest.entry.sha256, targetManifest.formatVersion);
           });
           if (!touched) {
             skippedDraftIds.push(draftId);

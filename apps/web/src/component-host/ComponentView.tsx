@@ -197,8 +197,11 @@ export function ComponentView({ activity, binding, spaceKey, namespace, authoriz
       const root = window.document.documentElement
       const styles = getComputedStyle(root)
       const aliases: Record<string, string> = { canvas: 'paper', hover: 'hover-bg', chip: 'chip-bg', 'on-solid': 'on-primary' }
-      const theme = Object.fromEntries(['canvas', 'ink', 'ink-soft', 'muted', 'line', 'line-strong', 'hover', 'chip', 'primary', 'on-solid', 'accent', 'accent-deep', 'raised', 'faint', 'focus-ring']
-        .map(key => [key, styles.getPropertyValue('--' + (aliases[key] ?? key)).trim()]))
+      const theme = {
+        ...Object.fromEntries(['canvas', 'ink', 'ink-soft', 'muted', 'line', 'line-strong', 'hover', 'chip', 'primary', 'on-solid', 'accent', 'accent-deep', 'raised', 'faint', 'focus-ring']
+          .map(key => [key, styles.getPropertyValue('--' + (aliases[key] ?? key)).trim()])),
+        'theme-mode': root.dataset.theme === 'dark' ? 'dark' : 'light',
+      }
       return componentInitializeSchema.parse({ hostApiVersion: 1, connectionId: bridge.connectionId, instanceId: bridge.instanceId,
         messageId: crypto.randomUUID(), method: 'host.initialize',
         payload: { binding, theme, materials, ...(prepared ? {} : { titleFont }), readOnly: readOnly || !allowed.current,

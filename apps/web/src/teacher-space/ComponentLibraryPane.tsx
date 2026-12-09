@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   TeacherComponentDetail,
   TeacherComponentItem,
   TeacherComponentStatus,
 } from '@xunjie/contracts/teacher-component-library'
 import { EmptyState } from '@xunjie/ui/empty'
-import { Button, FilterRail, SearchField } from '@xunjie/ui/foundation'
+import { Button, ConfirmationDialog, FilterRail, SearchField } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
 import { Icon } from '@xunjie/ui/icons'
 import { SettingsActionMenu } from '@xunjie/ui/settings'
@@ -81,6 +81,7 @@ export function ComponentLibraryPane({
   onConsumeInitialComponent,
   returnToTask,
   onReturnToTask,
+  onReviewTaskUpdate,
   onOpenTeacherSource,
 }: {
   subject: SessionSubject
@@ -92,6 +93,7 @@ export function ComponentLibraryPane({
   onConsumeInitialComponent?: () => void
   returnToTask?: { courseId: string; taskId?: string; draftId?: string; label?: string } | null
   onReturnToTask?: () => void
+  onReviewTaskUpdate?: (courseId: string, taskId: string) => void
   onOpenTeacherSource?: (target: { courseId: string; taskId?: string; submissionId?: string }) => void
 }) {
   const client = useMemo(() => new TeacherComponentLibraryClient(subject), [subject])
@@ -105,9 +107,13 @@ export function ComponentLibraryPane({
   const [extractOpen, setExtractOpen] = useState(false)
   const [newSession, setNewSession] = useState('')
   const [opened, setOpened] = useState<TeacherComponentDetail | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<TeacherComponentItem | null>(null)
+  const [deleteError, setDeleteError] = useState('')
+  const listRequest = useRef(0)
   const showSkeleton = useDelayedFlag(loading && items.length === 0)
 
   const reload = useCallback(async () => {
+    const request = ++listRequest.current
     setLoading(true)
     setError('')
     try {
@@ -115,11 +121,11 @@ export function ComponentLibraryPane({
         status: statusFilter,
         ...(query.trim() ? { query: query.trim() } : {}),
       })
-      setItems(list.items)
+      if (request === listRequest.current) setItems(list.items)
     } catch (reason) {
-      setError(libraryError(reason))
+      if (request === listRequest.current) setError(libraryError(reason))
     } finally {
-      setLoading(false)
+      if (request === listRequest.current) setLoading(false)
     }
   }, [client, statusFilter, query])
 
@@ -202,9 +208,35 @@ export function ComponentLibraryPane({
     }
   }
 
+  function askDelete(item: TeacherComponentItem) {
+    setDeleteError('')
+    setDeleteTarget(item)
+  }
+  async function confirmDelete() {
+    if (!deleteTarget || busy || readOnly) return
+    setBusy(true)
+    setDeleteError('')
+    try {
+      await client.deleteComponent(deleteTarget.componentId)
+      setItems(current => current.filter(item => item.componentId !== deleteTarget.componentId))
+      setOpened(null)
+      setDeleteTarget(null)
+      toast.success('已删除组件。')
+      await reload()
+    } catch (reason) {
+      setDeleteError(libraryError(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const deleteDialog = <ConfirmationDialog open={!!deleteTarget} title={`删除「${deleteTarget?.title ?? ''}」？`}
+    description={deleteTarget?.latestVersion == null ? '删除后无法恢复这份组件草稿。'
+      : '删除后，组件将从你的组件库移除，未发布的修改也会丢弃。已有任务可以继续使用原版本。'}
+    confirmLabel="删除组件" error={deleteError} busy={busy} onClose={() => setDeleteTarget(null)} onConfirm={() => void confirmDelete()} />
+
   if (opened) {
     return (
-      <ComponentDesigner key={opened.item.componentId}
+      <><ComponentDesigner key={opened.item.componentId}
         client={client}
         detail={opened}
         courses={courses}
@@ -219,6 +251,8 @@ export function ComponentLibraryPane({
           void reload()
         }}
         onReturnToTask={onReturnToTask}
+        onReviewTaskUpdate={onReviewTaskUpdate}
+        onDelete={() => askDelete(opened.item)}
         onUpdated={next => {
           setOpened(next)
           setItems(prev => {
@@ -232,7 +266,7 @@ export function ComponentLibraryPane({
           setOpened(forked)
           void reload()
         }}
-      />
+      />{deleteDialog}</>
     )
   }
 
@@ -392,6 +426,7 @@ export function ComponentLibraryPane({
                           label: item.status === 'archived' ? '恢复' : '归档',
                           onSelect: () => void handleArchiveCard(item),
                         },
+                        { label: '删除组件', onSelect: () => askDelete(item) },
                       ]}
                     />
                   </div>
@@ -431,6 +466,7 @@ export function ComponentLibraryPane({
         </div>
       )}
 
+      {deleteDialog}
       <ComponentImportDialog
         open={importOpen}
         client={client}

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "teacher-component-design",
-  "version": "6.1.0",
+  "version": "6.2.0",
   "name": "课程组件设计",
   "description": "新建前先盘点组件库存量，围绕教学目标确认方案、结构化设计四大契约（状态、能力、语义引用与 Agent 暴露边界），再在桌面与窄屏实测后沉淀为跨课程可复用版本。",
   "scenarios": ["teacher-assistant", "teacher-home-assistant"],

@@ -80,9 +80,11 @@ export function AluComparisonTable({ record }: { record: ExecutionRecord }) {
 }
 
 export function AluCaseResults({ activity, binding, mapping, state, records, record, locatedRange, suppressed, observationTarget,
-  canWrite, writeState, selectState, onReveal }: CaseProps & {
+  canWrite, writeState, selectState, onReveal, waveformOnly, hideWaveform }: CaseProps & {
   mapping: AluBoardMapping | null; record?: ExecutionRecord; locatedRange?: ReferenceSnapshot['range']; suppressed: boolean; observationTarget: RefObject<HTMLElement | null>;
   selectState: WriteState; onReveal?: () => void
+  waveformOnly?: boolean
+  hideWaveform?: boolean
 }) {
   const { execution, workspace } = useActivitySession(), references = useWorkspaceReferences()
   const works = useSyncExternalStore(workspace.subscribe, workspace.snapshot)
@@ -235,6 +237,15 @@ export function AluCaseResults({ activity, binding, mapping, state, records, rec
   const initiatorLabel = record?.action.protocolVersion === 3
     ? { student: '学生发起', agent: 'Agent 验证', 'self-check': '独立自检', 'teacher-preview': '教师预览' }[record.action.execution.initiator.kind]
     : undefined
+  const waveform = <AluWaveform key={record?.requestId} mapping={mapping} vcdText={artifact?.resources?.find(resource => resource.name === 'trace.vcd')?.text ?? null}
+        selection={selection} onChange={range => selectState(previous => ({ ...previous,
+          waveSelection: range && record ? JSON.stringify({ requestId: record.requestId, range }) : '' }), true)}
+        onReference={canWrite && source ? (range, anchor) => add('alu-waveform', anchor, range) : undefined}
+        sourceLabel={record ? `${recordLabel} · ${describeInputs(record.action.execution.parameters)}` : '原仿真波形'}
+        loading={loaded.requestId === record?.requestId && loaded.loading} error={loaded.requestId === record?.requestId ? loaded.error : ''}
+        incomplete={!!record && (record.query.statusKnowledge !== 'confirmed' || record.query.state !== 'succeeded'
+          || output?.observationState !== 'complete' && output?.observationState !== 'complete-with-unknown')} />
+  if (waveformOnly) return suppressed ? <p role="status">完成预测并运行后查看波形。</p> : waveform
   return <section ref={host} className="alu-case-results" aria-label="比较与解释" data-execution-request-id={record?.requestId} tabIndex={-1}>
     {records.filter(item => isAluObservationAction(item.action) && item.query.statusKnowledge === 'confirmed' && item.query.output
       && (!source || item.requestId !== record?.requestId)).map(item => <RetainedSource key={item.requestId}
@@ -277,14 +288,7 @@ export function AluCaseResults({ activity, binding, mapping, state, records, rec
             caseDraft: JSON.stringify(capture.draft) }))}>以该用例继续编辑</button>}
         </div>
       </> : <p className="alu-hint">运行或比较后，在这里查看实际值与解释。</p>}
-      <AluWaveform key={record?.requestId} mapping={mapping} vcdText={artifact?.resources?.find(resource => resource.name === 'trace.vcd')?.text ?? null}
-        selection={selection} onChange={range => selectState(previous => ({ ...previous,
-          waveSelection: range && record ? JSON.stringify({ requestId: record.requestId, range }) : '' }), true)}
-        onReference={canWrite && source ? (range, anchor) => add('alu-waveform', anchor, range) : undefined}
-        sourceLabel={record ? `${recordLabel} · ${describeInputs(record.action.execution.parameters)}` : '原仿真波形'}
-        loading={loaded.requestId === record?.requestId && loaded.loading} error={loaded.requestId === record?.requestId ? loaded.error : ''}
-        incomplete={!!record && (record.query.statusKnowledge !== 'confirmed' || record.query.state !== 'succeeded'
-          || output?.observationState !== 'complete' && output?.observationState !== 'complete-with-unknown')} />
+      {!hideWaveform && waveform}
       {(selectedNotes.length > 0 || showReflectionEditor) && <div className={selectedNotes.length > 0 && observation ? 'alu-reflection-grid alu-reflection-grid--split' : 'alu-reflection-grid'}>
         {selectedNotes.length > 0 && <div className="alu-reflection-list">
           {selectedNotes.map((item, index) => <Reflection key={item.note.noteId} {...{ activity, binding }} {...item}

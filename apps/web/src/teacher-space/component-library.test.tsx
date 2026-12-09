@@ -23,6 +23,7 @@ import { ComponentLibraryPane } from './ComponentLibraryPane'
 import * as componentHomeAgent from './TeacherComponentHomeAgent'
 import { TeacherComponentHomeAgent } from './TeacherComponentHomeAgent'
 import { CourseComponentResult } from '../product/CourseComponentResult'
+import { ComponentPluginSetup, isBundledComponentPluginOutdated } from '../product/ComponentPluginSetup'
 import { ComponentDesigner } from './ComponentDesigner'
 import { ComponentSyncDialog } from './ComponentSyncDialog'
 import { readTeacherEntryRoute } from './TeacherEntrySkeleton'
@@ -866,4 +867,48 @@ it('defaults component co-creation to an isolated Home Agent session and support
     await settle()
   })
   expect(selector!.value).toBe('')
+})
+
+it('ComponentPluginSetup detects outdated 6.1.0 installation and offers one-click update to 6.2.0', async () => {
+  expect(isBundledComponentPluginOutdated('6.1.0')).toBe(true)
+  expect(isBundledComponentPluginOutdated('6.2.0')).toBe(false)
+
+  await act(async () => {
+    root.render(
+      <ComponentPluginSetup
+        scope={{ identity: subject.identity, spaceKey: subject.spaceKey, namespace: subject.namespace, teacher: true }}
+        readOnly={false}
+        scenario="teacher-home-assistant"
+        catalog={{
+          key: 'test-catalog',
+          loading: false,
+          error: false,
+          entries: [
+            {
+              manifest: {
+                schemaVersion: 1,
+                id: 'teacher-component-design',
+                version: '6.1.0',
+                name: '课程组件设计',
+                description: 'old',
+                scenarios: ['teacher-assistant', 'teacher-home-assistant'],
+                skills: ['course-component-design', 'component-design-review'],
+                tools: ['design_course_component', 'build_course_component'],
+                hooks: [],
+              },
+              digest: 'a'.repeat(64),
+              enabled: true,
+            },
+          ],
+          retry: vi.fn(),
+        }}
+      />,
+    )
+    await settle()
+  })
+
+  expect(host.textContent).toContain('v6.1.0')
+  expect(host.textContent).toContain('v6.2.0')
+  const updateBtn = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '更新到 6.2.0')
+  expect(updateBtn).toBeDefined()
 })

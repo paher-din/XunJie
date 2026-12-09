@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { StorageError, type Migration, type OwnedStorage } from '@xunjie/storage';
+import { contentResourceId } from '../content-address.js';
 import { componentImportSchema, componentDefinitionSchema, componentDependencyContentSchema,
   componentPreparationReportSchema, componentPreparationReportSubmissionSchema, componentPreparationReportsSchema,
   manifestAlgorithm, manifestDependencies, manifestResources, componentResourceReference, componentRuntimeResourceContentSchema,
@@ -61,23 +62,30 @@ export function createComponents(storage: OwnedStorage) {
     if (result.digest !== componentDigest(result.manifest) || result.manifest.componentId.toLowerCase() !== componentId.toLowerCase() || result.manifest.version !== version) throw new StorageError('corrupt');
     return result;
   }
-  async function resource(reference: { resourceId: string; sha256: string; byteLength: number }) {
-    const data = Buffer.from(await storage.readResource(reference.resourceId));
+  async function resource(reference: { resourceId: string; sha256: string; byteLength: number }, manifest: ComponentAnyManifest) {
+    const slot = reference.resourceId === manifest.entry.resourceId ? `component/${manifest.componentId}/${manifest.version}`
+      : componentResourceReference(manifest, declaredResource(manifest, { resourceId: reference.resourceId }));
+    const { rows } = await storage.read('SELECT resource_id FROM _storage_references WHERE reference_id=$1', [slot]);
+    const stored = rows[0]?.resource_id;
+    // Older registrations pinned the package's declared ID directly.
+    if (rows.length !== 1 || (stored !== contentResourceId(reference.sha256, reference.byteLength) && stored !== reference.resourceId))
+      throw new StorageError('corrupt');
+    const data = Buffer.from(await storage.readResource(String(stored)));
     if (data.length !== reference.byteLength || createHash('sha256').update(data).digest('hex') !== reference.sha256)
       throw new StorageError('corrupt');
     return data;
   }
-  async function resourceBytes(resourceId: string, expected: { sha256: string; byteLength: number }) {
-    const data = await resource({ resourceId, ...expected });
+  async function resourceBytes(reference: { resourceId: string; sha256: string; byteLength: number }, manifest: ComponentAnyManifest) {
+    const data = await resource(reference, manifest);
     if (Buffer.from(data.toString('utf8')).compare(data) !== 0) throw new StorageError('corrupt');
     return data;
   }
-  async function bytes(definition: ComponentDefinition) { return resourceBytes(definition.manifest.entry.resourceId, definition.manifest.entry); }
+  async function bytes(definition: ComponentDefinition) { return resourceBytes(definition.manifest.entry, definition.manifest); }
   /** Dependency bytes come from this owner's retained resource, re-verified per read; never from a client-supplied URL. */
   async function dependencyBytes(definition: ComponentDefinition, dependencyId: string) {
     const dependency = manifestDependencies(definition.manifest).find(item => item.dependencyId === dependencyId);
     if (!dependency) throw new StorageError('missing');
-    return resourceBytes(dependency.resourceId, dependency);
+    return resourceBytes(dependency, definition.manifest);
   }
   async function dependencyContent(definition: ComponentDefinition, dependencyId: string) {
     const dependency = manifestDependencies(definition.manifest).find(item => item.dependencyId === dependencyId);
@@ -91,17 +99,17 @@ export function createComponents(storage: OwnedStorage) {
    * format 3 runtime is read this way: the host never fetches a course resource from a URL, and a
    * file whose digest no longer matches is refused instead of being run.
    */
-  function declaredResource(definition: ComponentDefinition, selector: { path?: string; resourceId?: string }) {
-    const found = manifestResources(definition.manifest).find(item => selector.path !== undefined
+  function declaredResource(manifest: ComponentAnyManifest, selector: { path?: string; resourceId?: string }) {
+    const found = manifestResources(manifest).find(item => selector.path !== undefined
       ? 'path' in item && item.path === selector.path : item.resourceId === selector.resourceId);
     if (!found) throw new StorageError('missing');
     return found;
   }
   async function resourceContent(definition: ComponentDefinition, selector: { path?: string; resourceId?: string }) {
-    const declared = declaredResource(definition, selector);
+    const declared = declaredResource(definition.manifest, selector);
     // Only a format 3 runtime file reaches this reader; the v1/v2 dependency protocol has its own.
     if (declared.kind !== 'runtime') throw new StorageError('missing');
-    const data = await resource(declared);
+    const data = await resource(declared, definition.manifest);
     return componentRuntimeResourceContentSchema.parse({ resourceId: declared.resourceId, path: declared.path,
       role: declared.role, sha256: declared.sha256, byteLength: declared.byteLength, mediaType: declared.mediaType,
       contentBase64: data.toString('base64') });
@@ -139,18 +147,19 @@ export function createComponents(storage: OwnedStorage) {
     if (previous) return componentDefinitionSchema.parse(previous.result);
     const scope = `component/${manifest.componentId}/${manifest.version}`;
     for (const upload of uploads) {
-      const staged = await storage.stageResource({ uploadId: upload.resource.resourceId, scope,
-        bytes: upload.data, mediaType: upload.resource.mediaType, contentVersion: 1 });
+      const staged = await storage.stageResource({ uploadId: contentResourceId(upload.resource.sha256, upload.resource.byteLength), scope,
+        bytes: upload.data, mediaType: 'application/octet-stream', contentVersion: 1 });
       if (staged.sha256 !== upload.resource.sha256 || staged.byteLength !== upload.resource.byteLength) throw new StorageError('invalid');
     }
     const receipt = await storage.request({ requestId: input.requestId, fingerprint }, async tx => {
-      await tx.query('INSERT INTO course_components VALUES($1,$2,$3) ON CONFLICT DO NOTHING', [manifest.componentId, manifest.version, JSON.stringify(definition)]);
+      const inserted = await tx.query('INSERT INTO course_components VALUES($1,$2,$3) ON CONFLICT DO NOTHING', [manifest.componentId, manifest.version, JSON.stringify(definition)]);
       const { rows: [row] } = await tx.query('SELECT definition FROM course_components WHERE component_id=$1 AND version=$2', [manifest.componentId, manifest.version]);
       if (!row || componentDefinitionSchema.parse(row.definition).digest !== definition.digest) throw new StorageError('identity-conflict');
-      await tx.reference(scope, manifest.entry.resourceId);
+      if (!inserted.rowCount) return definition;
+      await tx.reference(scope, contentResourceId(manifest.entry.sha256, manifest.entry.byteLength));
       // Every resource of one version is retained together; a partial set is an unusable definition.
       for (const item of manifestResources(manifest))
-        await tx.reference(componentResourceReference(manifest, item), item.resourceId);
+        await tx.reference(componentResourceReference(manifest, item), contentResourceId(item.sha256, item.byteLength));
       return definition;
     });
     return componentDefinitionSchema.parse(receipt.result);
@@ -160,12 +169,7 @@ export function createComponents(storage: OwnedStorage) {
     if (actual.digest !== expected.digest || componentDigest(expected.manifest) !== expected.digest) throw new StorageError('identity-conflict');
     await bytes(actual);
     // Every pinned file must still be the exact bytes its digest names, and still be bound to this version.
-    for (const item of manifestResources(actual.manifest)) {
-      await resource(item);
-      const { rows: retained } = await storage.read('SELECT resource_id FROM _storage_references WHERE reference_id=$1',
-        [componentResourceReference(actual.manifest, item)]);
-      if (retained.length !== 1 || retained[0]!.resource_id !== item.resourceId) throw new StorageError('corrupt');
-    }
+    for (const item of manifestResources(actual.manifest)) await resource(item, actual.manifest);
     return actual;
   }
   async function assertEnabled(componentId: string, version: number) {
@@ -214,16 +218,7 @@ export function createComponents(storage: OwnedStorage) {
     const { rows } = await storage.read('SELECT component_id,version FROM course_components');
     for (const row of rows) {
       const definition = await read(String(row.component_id), Number(row.version));
-      await bytes(definition);
-      const scope = `component/${definition.manifest.componentId}/${row.version}`;
-      const expected = [{ reference: scope, resource: definition.manifest.entry },
-        ...manifestResources(definition.manifest).map(item => ({ reference: componentResourceReference(definition.manifest, item),
-          resource: item }))];
-      for (const item of expected) {
-        const { rows: links } = await storage.read('SELECT resource_id FROM _storage_references WHERE reference_id=$1', [item.reference]);
-        if (links.length !== 1 || links[0]!.resource_id !== item.resource.resourceId) throw new StorageError('corrupt');
-        await resource(item.resource);
-      }
+      await verify(definition);
     }
     const { rows: reports } = await storage.read(`SELECT report_id,component_id,version,preparation_protocol_version,self_test_version,fingerprint,report
       FROM component_preparation_reports`);

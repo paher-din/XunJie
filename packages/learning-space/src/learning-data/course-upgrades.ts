@@ -36,7 +36,7 @@ export async function replaceCourse(tx: OwnedTransaction, activity: LearningActi
   return result;
 }
 
-export async function historicalCourse(storage: OwnedStorage, activity: LearningActivity,
+export async function historicalCourse(storage: Pick<OwnedStorage, 'read'>, activity: LearningActivity,
   matches: (binding: CourseActivityBinding) => boolean, missing = new StorageError('corrupt')) {
   if (activity.course && matches(activity.course)) return activity;
   const { rows } = await storage.read(`SELECT value FROM activities a CROSS JOIN LATERAL jsonb_each(a.course_history)
