@@ -498,6 +498,10 @@ export class TeacherComponentLibraryClient {
     }))
   }
 
+  async deleteComponent(componentId: string): Promise<void> {
+    await this.mutate({ action: 'delete', componentId })
+  }
+
   async archive(componentId: string, archived: boolean): Promise<TeacherComponentDetail> {
     return teacherComponentDetailSchema.parse(await this.mutate({ action: 'archive', componentId, archived }))
   }

@@ -3,6 +3,7 @@
 | 需要了解什么 | 阅读入口 |
 | --- | --- |
 | 整个产品项目的 ideation 来源 | [最初产品想法](<基于个性化学生画像的引导式项目制教学测验 Agent 系统.md>) |
+| 产品能力概念、Agent 插件体系与课程组件设计插件机制速览 | [product](product/README.md) · [插件体系](product/插件/plugin.md) · [课程组件设计插件](product/插件/teacher-component-design.md) |
 | 学生端 Agent 的设计、Wayfinder 决议、研究材料与实施工作包 | [student-agent-implementation](student-agent-implementation/README.md) |
 | 产品模块部署、学校与本机组合、设备接入及教师执行方案的准备与发布 | [可组合部署与课程执行位置](deployment.md) |
 | 本地全栈、数据基线与独立复现环境 | [开发协作](development-collaboration.md) |

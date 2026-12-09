@@ -818,7 +818,7 @@ export function createCourses(storage: OwnedStorage, spaces: { authorize(identit
     if (!algorithm) return fail('missing');
     return { definition, mediaType: algorithm.mediaType, entry: algorithm.entry, memoryPages: algorithm.memoryPages,
       sha256: algorithm.resource.sha256, byteLength: algorithm.resource.byteLength,
-      contentBase64: (await components.resource(algorithm.resource)).toString('base64') };
+      contentBase64: (await components.resource(algorithm.resource, definition.manifest)).toString('base64') };
   }
   /** Fixed dependency bytes for an already-eligible caller; the id must be declared by the bound version. */
   async function readComponentDependency(identity: SpaceIdentity, releaseId: string, key: string, dependencyId: string) {

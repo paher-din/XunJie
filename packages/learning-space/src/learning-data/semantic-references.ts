@@ -12,6 +12,7 @@ import { activityComponentBindings, type LearningActivity, type WorkFile } from 
 import { StorageError, type OwnedStorage } from '@xunjie/storage';
 import { readAluReflectionSource } from './alu-reflections.js';
 import { readExecutionSource } from './execution-source.js';
+import { historicalCourse } from './course-upgrades.js';
 import { readStudyExecution } from './study-copies.js';
 import { readSyncedExecutionRecord, readSyncedExecutionArtifact } from './execution-records.js';
 const fail = (): never => { throw new StorageError('invalid'); };
@@ -170,6 +171,10 @@ export async function verifySemanticReference(storage: OwnedStorage, activity: L
     try { if (teachingArtifactReferenceCopy(range.typeId, range.target, fixed.payload) !== reference.copy) return fail(); }
     catch { return fail(); }
     return;
+  }
+  if (historical && activity.course && !source.bindingKey.startsWith('artifact-')) {
+    activity = await historicalCourse(storage, activity, course => !!course.components?.some(item =>
+      item.key === source.bindingKey && item.definition.digest === source.definitionDigest), new StorageError('invalid'));
   }
   const binding = activityComponentBindings(activity).find(item => item.key === source.bindingKey);
   if (!binding || source.environmentId !== activity.identity.environmentId || source.spaceId !== activity.identity.spaceId

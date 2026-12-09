@@ -2,9 +2,12 @@ import { matchesComponentState, componentStateName } from '@xunjie/contracts/com
 import { activityComponentBindings, type LearningActivity, type WorkFile } from '@xunjie/contracts/learning-data';
 import { teachingArtifactRevisionSchema } from '@xunjie/contracts/teaching-artifacts';
 import { StorageError, type OwnedStorage } from '@xunjie/storage';
+import { historicalCourse } from './course-upgrades.js';
 
 /** The current binding gates writes; retained revisions validate immutable historical state. */
-export async function validateComponentFiles(activity: LearningActivity, files: WorkFile[], storage?: Pick<OwnedStorage, 'read'>, historical = false) {
+export async function validateComponentFiles(activity: LearningActivity, files: WorkFile[], storage?: Pick<OwnedStorage, 'read'>,
+  mode: 'write' | 'basis' | 'revision' | 'head' = 'write') {
+  const historical = mode === 'basis' || mode === 'revision';
   for (const file of files) {
     let binding = activityComponentBindings(activity).find(item => componentStateName(item.key) === file.name);
     if (!binding && storage && file.name.startsWith('components/artifact-')) {
@@ -19,7 +22,11 @@ export async function validateComponentFiles(activity: LearningActivity, files: 
       }
     }
     if (file.mediaType !== 'application/vnd.xunjie.component-state+json' && !binding) continue;
-    if (!binding || !matchesComponentState(binding, activity.activityId, file)) throw new StorageError('invalid');
+    if (binding && matchesComponentState(binding, activity.activityId, file)) continue;
+    if (storage && activity.course && (mode === 'revision' || mode === 'head') && !file.name.startsWith('components/artifact-')) {
+      await historicalCourse(storage, activity, course => !!course.components?.some(item =>
+        componentStateName(item.key) === file.name && matchesComponentState(item, activity.activityId, file)), new StorageError('invalid'));
+    } else throw new StorageError('invalid');
   }
   if (storage && !historical) {
     const { rows } = await storage.read("SELECT body FROM teaching_artifacts WHERE activity_id=$1 AND body->>'activeRevisionId' IS NOT NULL", [activity.activityId]);

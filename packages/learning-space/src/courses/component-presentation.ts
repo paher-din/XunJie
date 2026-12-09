@@ -15,7 +15,15 @@ const previewAssets = new URL(typeof XUNJIE_PACKAGED_APPLICATION !== 'undefined'
 const titleFont = { base64: titleFontBase64, sha256: createHash('sha256').update(Buffer.from(titleFontBase64, 'base64')).digest('hex') };
 const widths = [760, 320, 360] as const;
 const schemes = ['light', 'dark'] as const;
-const sample = '<h1>标题</h1><h2>分组</h2><h3>小节</h3><p>说明</p><button>操作</button><button class="outline">复位</button><input><textarea></textarea><select><option>选择</option></select>';
+const sample =
+  '<h1>标题</h1><h2>分组</h2><h3>小节</h3><p>说明</p><span class="xj-mono">0</span>' +
+  '<button>操作</button>' +
+  '<button class="outline">复位</button><button class="outline" aria-pressed="true">已选复位</button>' +
+  '<button class="ghost">收起</button><button class="ghost" aria-pressed="true">已选收起</button>' +
+  '<button class="chip">标签</button><button class="chip" aria-pressed="true">已选标签</button>' +
+  '<button class="choice">可选陈述项</button><button class="choice" aria-pressed="true">已选陈述项</button>' +
+  '<div class="xj-seg"><button class="seg">分段</button><button class="seg" aria-pressed="true">当前分段</button></div>' +
+  '<input><textarea></textarea><select><option>选择</option></select>';
 const referenceDocument = renderAuthoredComponent({ title: '循阶控件', markup: sample, css: '', script: '' });
 // A change to the shared stylesheet, theme or control adapter changes the receipt.
 const uiDigest = createHash('sha256').update(referenceDocument).update(titleFont.sha256).digest('hex');
@@ -38,24 +46,49 @@ function inspect(root: HTMLElement, expected: Profiles | null) {
     const headingTag = el.closest('h1,h2,h3')?.localName;
     const heading = Boolean(headingTag);
     if (!heading && !isButton && !field && !Array.from(el.childNodes).some(n => n.nodeType === 3 && n.textContent?.trim())) continue;
-    const role = isButton ? (el.classList.contains('outline') ? 'secondary' : 'primary') : field ? tag + (el.matches(':focus') ? ':focus' : '') : headingTag ?? 'body';
+    const role = isButton
+      ? (() => {
+        const variant = el.classList.contains('choice') ? 'choice'
+          : el.classList.contains('chip') ? 'chip'
+            : el.classList.contains('seg') ? 'seg'
+              : el.classList.contains('ghost') ? 'ghost'
+                : el.classList.contains('outline') ? 'secondary'
+                  : 'primary';
+        const pressed = variant !== 'primary' && (
+          el.getAttribute('aria-pressed') === 'true'
+          || el.getAttribute('aria-selected') === 'true'
+          || el.getAttribute('aria-checked') === 'true'
+          || el.classList.contains('is-active')
+          || el.classList.contains('is-selected')
+        );
+        const hovered = !pressed && el.matches(':hover') && !el.matches(':disabled');
+        return variant + (pressed ? ':active' : hovered ? ':hover' : '');
+      })()
+      : field ? tag + (el.matches(':focus') ? ':focus' : '')
+        : headingTag ? headingTag
+          : el.matches('.xj-mono,.xj-metric-value,.is-num') ? 'mono'
+            : 'body';
     const style = view.getComputedStyle(el);
-    // Sample the settled style. A newly focused field can be midway through the
-    // same foundation transition as its reference, at a different frame time.
-    if (field) {
+    // Sample the settled style. A newly focused field or hovered/pressed button can
+    // be midway through the same foundation transition as its reference, at a different frame time.
+    if (field || isButton) {
       void style.boxShadow;
+      void style.backgroundColor;
+      void style.borderTopColor;
+      void style.color;
       for (const animation of el.getAnimations()) {
         if (animation instanceof CSSTransition) animation.finish();
       }
     }
     const props = ['font-family'];
-    if (expected && role === 'body' && ![11,12,13,15,17,20,22,28,34].includes(parseFloat(style.fontSize))) {
+    if (expected && (role === 'body' || role === 'mono') && ![11,12,13,15,17,20,22,28,34].includes(parseFloat(style.fontSize))) {
       return { profiles, issue: tag + ' 的字号 ' + style.fontSize + ' 不在底座字号阶梯内' };
     }
     if (heading || field || isButton) props.push('font-size','font-weight');
     if (field || isButton) props.push('border-top-left-radius','border-top-right-radius','border-bottom-left-radius','border-bottom-right-radius',
       'background-color','color','padding-left','padding-right','box-shadow');
-    if (isButton) props.push('height','border-top-width','border-top-color');
+    if (isButton && !role.startsWith('choice')) props.push('height','border-top-width','border-top-color');
+    else if (isButton) props.push('border-top-width','border-top-color');
     const values: Record<string,string> = {};
     for (const prop of props) {
       const value = style.getPropertyValue(prop);
@@ -274,7 +307,31 @@ export async function validateForPublication(input: unknown, options: ValidateCo
           const page = await context.newPage();
           const reference = await mount(page, referenceDocument);
           const { profiles } = await reference.locator('body').evaluate(inspect, null);
-          if (["body","primary","secondary","input","textarea","select","h1","h2","h3"].some(role => !profiles[role])) throw new Error("底座控件参照未就绪");
+          for (const selector of [
+            'button.primary',
+            'button.outline:not([aria-pressed])',
+            'button.ghost:not([aria-pressed])',
+            'button.chip:not([aria-pressed])',
+            'button.choice:not([aria-pressed])',
+            'button.seg:not([aria-pressed])',
+          ]) {
+            await reference.locator(selector).hover();
+            const hoveredSample = await reference.locator('body').evaluate(inspect, null);
+            for (const [key, value] of Object.entries(hoveredSample.profiles)) {
+              if (key.endsWith(':hover')) profiles[key] = value;
+            }
+          }
+          await reference.locator('h1').hover();
+          const requiredRoles = [
+            'body', 'mono', 'h1', 'h2', 'h3', 'input', 'textarea', 'select',
+            'primary', 'primary:hover',
+            'secondary', 'secondary:hover', 'secondary:active',
+            'ghost', 'ghost:hover', 'ghost:active',
+            'chip', 'chip:hover', 'chip:active',
+            'choice', 'choice:hover', 'choice:active',
+            'seg', 'seg:hover', 'seg:active',
+          ];
+          if (requiredRoles.some(role => !profiles[role])) throw new Error('底座控件参照未就绪');
           for (const tag of ['input', 'textarea', 'select']) {
             await reference.locator(tag).focus();
             const sample = await reference.locator('body').evaluate(inspect, null);

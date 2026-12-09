@@ -3,7 +3,7 @@ import { Button } from '@xunjie/ui/foundation'
 import { Icon } from '@xunjie/ui/icons'
 import { SettingsActionMenu } from '@xunjie/ui/settings'
 import { WorkspaceResourceMenu } from '@xunjie/ui/workspace'
-import { teacherComponentPackageSchema, type TeacherActivityTool } from '@xunjie/contracts/teacher-agent'
+import { teacherComponentPackageSchema, useLibraryActivityVersion, type TeacherActivityTool } from '@xunjie/contracts/teacher-agent'
 import type { ComponentImport } from '@xunjie/contracts/components'
 import type { TeacherComponentItem } from '@xunjie/contracts/teacher-component-library'
 import type { SessionSubject } from '../product/agent-sessions'
@@ -162,13 +162,37 @@ function LibraryActivityPicker({ subject, disabled, defaultPlacement, choose }: 
   </div>
 }
 
-export function DraftActivities({ course, client, tools, disabled, onChange, onPreview, onBusy, onOpenComponentLibrary }: {
+export function DraftActivities({ course, client, tools, published = false, disabled, onChange, onPreview, onBusy, onOpenComponentLibrary }: {
   course: TeacherCourse; client: TaskDesignClient; tools: TeacherActivityTool[]; disabled: boolean; onChange(value: TeacherActivityTool[]): void
-  onPreview(): void; onBusy(value: boolean): void; onOpenComponentLibrary?(): void
+  published?: boolean; onPreview(): void; onBusy(value: boolean): void; onOpenComponentLibrary?(): void
 }) {
   const file = useRef<HTMLInputElement>(null)
   const [error, setError] = useState('')
   const [picking, setPicking] = useState<'none' | 'task' | 'library'>('none')
+  const [catalog, setCatalog] = useState<TeacherComponentItem[]>([])
+  const [deferred, setDeferred] = useState<Record<string, string>>({})
+  const [catalogError, setCatalogError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const checkUpdates = published && tools.length > 0
+  useEffect(() => {
+    setCatalog([])
+    setCatalogError('')
+    if (!checkUpdates) return
+    const library = new TeacherComponentLibraryClient(client.subject)
+    let generation = 0
+    const refresh = async () => {
+      const current = ++generation
+      try {
+        const result = await library.list({ status: 'active' })
+        if (current === generation) { setCatalog(result.items); setCatalogError('') }
+      } catch (reason) {
+        if (current === generation) { setCatalog([]); setCatalogError(libraryError(reason)) }
+      }
+    }
+    void refresh()
+    window.addEventListener('focus', refresh)
+    return () => { generation++; window.removeEventListener('focus', refresh) }
+  }, [client, checkUpdates, attempt])
   async function copy(tool: TeacherActivityTool) {
     setError(''); onBusy(true)
     try {
@@ -214,14 +238,35 @@ export function DraftActivities({ course, client, tools, disabled, onChange, onP
     </header>
     {tools.length ? <ol className="t-activity-list" aria-label="课堂活动顺序">{tools.map((tool, index) => {
       const companion = index > 0 && tool.placement === 'companion'
+      const item = catalog.find(entry => entry.componentId === tool.componentId)
+      const upgrade = item?.versions.some(v => v.version === tool.version && v.entrySha256 === tool.sha256)
+        ? item.versions.find(v => v.version === item.latestVersion && v.version > tool.version) : undefined
+      const offer = upgrade && [tool.componentId, tool.version, upgrade.version, upgrade.entrySha256].join('/')
+      const postponed = offer !== undefined && deferred[tool.key] === offer
       if (!companion) step++
       return <li key={tool.key} className={companion ? 'is-companion' : undefined}>
         {companion ? <span className="t-activity-branch" aria-hidden="true" /> : <span className="t-activity-step">步骤 {step}</span>}
         <div className="t-activity-name">
           <strong>{tool.title}</strong>
           {companion && <small>与上一步一起看</small>}
+          {published && <small>v{tool.version}</small>}
+          {upgrade && offer && !postponed && <div className="t-activity-upgrade">
+            <small>组件库已有 v{upgrade.version}，发布任务更新后生效。</small>
+            <Button type="button" variant="outline" disabled={disabled} onClick={() => update(tools.map((binding, i) =>
+              i === index ? useLibraryActivityVersion(tool, upgrade.version, upgrade.entrySha256, upgrade.formatVersion) : binding))}>
+              采用 v{upgrade.version}
+            </Button>
+            <Button type="button" variant="outline" disabled={disabled} onClick={() => setDeferred(current => ({ ...current, [tool.key]: offer }))}>
+              暂不更新
+            </Button>
+          </div>}
         </div>
         <WorkspaceResourceMenu name={tool.title} disabled={disabled} items={[
+          ...(upgrade && postponed ? [{ label: `查看 v${upgrade.version} 更新`, onSelect: () => setDeferred(current => {
+            const next = { ...current }
+            delete next[tool.key]
+            return next
+          }) }] : []),
           ...(index > 0 ? [{
             label: companion ? '改为独立步骤' : '与上一步一起看',
             onSelect: () => update(tools.map((item, i) => i === index ? { ...item, placement: companion ? 'step' : 'companion' } : item)),
@@ -231,6 +276,7 @@ export function DraftActivities({ course, client, tools, disabled, onChange, onP
         ]} />
       </li>
     })}</ol> : picking === 'none' && <p className="t-activity-empty">尚未添加课堂活动</p>}
+    {catalogError && <p role="status">未能检查组件更新。{catalogError} <Button type="button" variant="outline" onClick={() => setAttempt(value => value + 1)}>重试</Button></p>}
     <input type="file" hidden accept=".json,application/json" ref={file}
       onChange={event => { const chosen = event.target.files?.[0]; event.target.value = ''; if (chosen) void add(chosen) }} />
     {picking !== 'none' && <div className="t-activity-source">

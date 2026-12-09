@@ -25,6 +25,11 @@ export const teacherActivityToolSchema = z.strictObject({
   parameters: z.record(z.string(), z.unknown()).optional(),
 });
 export type TeacherActivityTool = z.infer<typeof teacherActivityToolSchema>;
+export function useLibraryActivityVersion(tool: TeacherActivityTool, version: number, sha256: string,
+  formatVersion: NonNullable<TeacherActivityTool['formatVersion']>): TeacherActivityTool {
+  const { sourceReleaseId: _sourceReleaseId, ...binding } = tool;
+  return { ...binding, sourceKind: 'library', version, sha256, formatVersion };
+}
 export function releasedActivityTools(releaseId: string, bindings: readonly ComponentBinding[] = []): TeacherActivityTool[] {
   return bindings.flatMap(({ key, configuration, definition: { manifest }, materialIds }) => configuration.placement ? [{
     key, title: configuration.title, placement: configuration.placement, componentId: manifest.componentId,

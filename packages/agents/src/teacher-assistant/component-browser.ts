@@ -23,7 +23,7 @@ const step = z.discriminatedUnion('action', [
 export const authoredComponentSchema = z.strictObject({
   title: z.string().trim().min(1).max(100), goal: z.string().trim().min(1).max(500),
   markup: z.string().trim().min(1).max(60000).describe('main 内的完整 HTML 片段，含真实课堂材料和可定位的控件。'),
-  css: z.string().max(40000).describe('沿用底座正文、标题和表单。button 默认主按钮，class="outline" 为次按钮。CSS 用于响应式布局和学科图形，保留控件原有的字体、边框、间距与配色。'),
+  css: z.string().max(40000).describe('宿主已在 @layer foundation 注入 DESIGN.md 全套主题变量、按钮角色（默认主按钮仅限 1–2 个最终动作；outline 次按钮、ghost 安静按钮、chip 6px 筛选标签、choice 多行选项卡、seg 配 .xj-seg 分段切换，激活加 aria-pressed="true"）及布局/表面原语（.xj-header/.xj-lead/.xj-split/.xj-surface/.xj-inset/.xj-prose/.xj-callout/.xj-badge/.xj-table/.xj-metric/.xj-mono）。自定义 CSS 仅用于响应式微调和学科图形，禁止覆盖正式控件的字族/圆角/颜色/阴影或使用 [11,12,13,15,17,20,22,28,34] 阶梯外字号。'),
   script: z.string().trim().min(1).max(80000).describe('独立浏览器 JS，绑定学生动作、更新状态、反馈与修订。'),
   work: z.strictObject({ shape: z.record(z.string(), z.unknown()), initial: z.unknown() }).optional().describe(
     '可恢复作品的 shape 每层都要写 type。object 用 properties，array 用 maxItems 和 items，string 用 maxLength。例：{"shape":{"type":"object","properties":{"note":{"type":"string","maxLength":500}}},"initial":{"note":""}}。用 window.courseWork.onRestore 和 window.courseWork.save 恢复、保存。'),

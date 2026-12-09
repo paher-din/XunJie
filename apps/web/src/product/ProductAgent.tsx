@@ -26,7 +26,7 @@ import { useSessionAttachments } from './useSessionAttachments'
 import { clearStoredComposerDraft, migrateComposerDraft, teacherTargetKey, useSessionDraft, type TeacherDraftTarget } from './session-drafts'
 import { IMAGE_MODEL_HINT, loadAgentImagePreview } from '../reliable-workspace/agent-images'
 import { ProductPromptInput, ProductComposerDock } from './ProductPromptInput'
-import { ComponentPluginSetup } from './ComponentPluginSetup'
+import { ComponentPluginSetup, isBundledComponentPluginOutdated } from './ComponentPluginSetup'
 import { useDraftPlugins } from './plugins'
 import { sessionComposerActions } from './session-composer'
 import { useSessionDraftSkills, sessionSkillResetKey, consumeSessionSkillSelection } from './session-draft-skills'
@@ -845,7 +845,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       </Button>)}
       {!busy && attachments.hasUnreadablePdf &&
         <p role="alert">部分 PDF 无法读取，请移除对应附件并重新选择可打开的文件。</p>}
-      {activeComponentDesign && !componentPlugin && <ComponentPluginSetup scope={{ identity, spaceKey, namespace, teacher: true }} catalog={plugins.catalog} readOnly={readOnly} scenario={pluginScenario} />}
+      {activeComponentDesign && (!componentPlugin || isBundledComponentPluginOutdated(componentPlugin.version)) && <ComponentPluginSetup scope={{ identity, spaceKey, namespace, teacher: true }} catalog={plugins.catalog} readOnly={readOnly} scenario={pluginScenario} />}
         {needsImageModel && <p role="status">{IMAGE_MODEL_HINT}</p>}
       {!hideComposerDraft && isTeacherScene && composer.value.teacherTarget && <p role="status">{componentTarget
         ? (componentTarget.kind === 'component-stage' ? '继续设计「' : '正在修改「') + componentTarget.title + '」。' + (componentPlugin ? '' : '请启用相应版本的课程组件设计插件。')

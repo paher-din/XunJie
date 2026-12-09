@@ -433,6 +433,13 @@ export function TeacherSpace() {
                 })} readOnly={context.readOnly} initialComponentId={openComponentId}
                 onConsumeInitialComponent={() => setOpenComponentId(null)}
                 returnToTask={returnToTask}
+                onReviewTaskUpdate={(courseId, taskId) => requestDesignExit(() => {
+                  setReturnToTask(null)
+                  setCourseId(courseId)
+                  setCourseTab('design')
+                  setCourseTaskId(taskId)
+                  setView('workbench')
+                })}
                 onOpenTeacherSource={target => requestDesignExit(() => {
                   setSettingsOpen(false)
                   setCourseId(target.courseId)

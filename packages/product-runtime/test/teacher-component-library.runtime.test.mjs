@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { simulateComponentAgentRun } from '@xunjie/agents/workspace-assistant/index';
 import { componentInstanceId, componentStateName } from '@xunjie/contracts/components';
+import { useLibraryActivityVersion } from '@xunjie/contracts/teacher-agent';
 import { semanticReferenceCopy } from '@xunjie/contracts/question-drafts';
 import { renderAuthoredComponent } from '@xunjie/ui/course-component';
 import { createFileBackend, openStorage, provisionStorage, StorageError } from '@xunjie/storage';
@@ -213,6 +214,65 @@ test('印台实屏验收：草稿发布与直接导入对同一成品给出相�
   });
 });
 
+test('正式控件角色与布局原语（choice/seg/chip/ghost/xj-*）在浅深双主题与三档宽度下通过实屏门禁', async t => {
+  const { openDomain } = await setupPg(t);
+  const storage = await openDomain(learningMigrations);
+  const identity = { environmentId: storage.owner.environmentId, spaceId: randomUUID(), principalId: randomUUID(), kind: 'school', name: '教师' };
+  const library = createTeacherComponentLibrary(storage, { authorize: async () => {}, simulateAgent: simulateComponentAgentRun });
+  const execute = command => library.execute(identity, { requestId: randomUUID(), ...command });
+  const markup = [
+    '<header class="xj-header"><h1 id="comp-title">研究简报证据辨析</h1><p class="xj-lead">区分观察事实与政策外推，结合数据说明理由。</p></header>',
+    '<div class="xj-split">',
+    '  <section id="material-sec" class="xj-surface xj-stack" aria-label="研究材料">',
+    '    <div class="xj-toolbar"><span class="xj-badge xj-badge--info">对照实验简报</span><button id="tag-sample" class="chip" type="button" aria-pressed="false">样本量约束</button></div>',
+    '    <article class="xj-prose"><p>开放两周内日均借阅提升，但期末平均分差异尚需控制自习基线。</p></article>',
+    '    <div class="xj-table-wrap"><table class="xj-table"><thead><tr><th>组别</th><th class="is-num">平均分</th></tr></thead><tbody><tr><td>试点馆</td><td class="is-num">78.4</td></tr></tbody></table></div>',
+    '  </section>',
+    '  <section class="xj-surface xj-stack" aria-label="判读区">',
+    '    <div class="xj-seg" role="group" aria-label="查看模式"><button id="seg-judge" class="seg" type="button" aria-pressed="true">分类判读</button><button id="seg-compare" class="seg" type="button" aria-pressed="false">数据对照</button></div>',
+    '    <button id="choice-1" class="choice" type="button" aria-pressed="false">将试行两周的成绩变化直接归因为开放夜间自习。</button>',
+    '    <label>依据摘录<textarea id="reason-box" rows="3" placeholder="写下原文数据或理由"></textarea></label>',
+    '    <div class="xj-toolbar"><button id="check-btn" type="button">核对判断</button><button id="reset-btn" class="outline" type="button" aria-pressed="false">重置</button><button id="hint-btn" class="ghost" type="button" aria-pressed="false">收起提示</button></div>',
+    '    <div id="feedback" class="xj-callout xj-callout--ok">已区分相关性与因果推论。</div>',
+    '  </section>',
+    '</div>',
+  ].join('\n');
+  const script = [
+    'document.addEventListener("click", event => {',
+    '  const btn = event.target.closest("button");',
+    '  if (!btn) return;',
+    '  if (btn.classList.contains("seg")) {',
+    '    for (const peer of btn.parentElement.querySelectorAll(".seg")) peer.setAttribute("aria-pressed", String(peer === btn));',
+    '  } else if (btn.id === "check-btn") {',
+    '    document.querySelector("#feedback").textContent = "已核对：" + (document.querySelector("#choice-1").getAttribute("aria-pressed") === "true" ? "误把相关当因果" : "未选观点");',
+    '  } else if (btn.hasAttribute("aria-pressed")) {',
+    '    btn.setAttribute("aria-pressed", String(btn.getAttribute("aria-pressed") !== "true"));',
+    '  }',
+    '});',
+  ].join('\n');
+
+  for (const [name, css, issue] of [
+    ['官方原语合集通过浅深双色与三宽实屏', '', null],
+    ['篡改 choice 圆角仍被拒绝', '#choice-1{border-radius:999px}', /radius.*999px.*8px/],
+    ['越界 14px 正文字号仍被拒绝', 'p{font-size:14px}', /不在底座字号阶梯内/],
+  ]) await t.test(name, async () => {
+    const authoredSource = { markup, css, script };
+    const html = renderAuthoredComponent({ title: '研究简报证据辨析', ...authoredSource });
+    const { entryMeta, ...bundle } = makeV4C1Bundle({ title: '研究简报证据辨析', html });
+    const checked = await library.execute(identity, { action: 'validate', bundle, authoredSource });
+    if (issue) {
+      assert.equal(checked.valid, false);
+      assert.match(checked.errors.map(error => error.message).join(' '), issue);
+      return;
+    }
+    assert.equal(checked.valid, true, JSON.stringify(checked.errors));
+    assert.equal(checked.presentation?.entrySha256, entryMeta.sha256);
+    const saved = await execute({ action: 'importPackage', bundle, publishImmediately: true });
+    assert.equal(saved.item.latestVersion, 1);
+    assert.deepEqual(saved.item.versions[0].presentation, checked.presentation);
+  });
+});
+
 async function setupPg(t) {
   const pg = await nativeFixture();
   const handles = [];
@@ -392,7 +452,7 @@ test('teacher component library lifecycle: migration v50, L1 publish block, SHA-
       manifest: {
         ...v1Bundle.manifest,
         title: '观点整理卡片 v2',
-        entry: { resourceId: v2Pack.resourceId, sha256: v2Pack.sha256, byteLength: v2Pack.byteLength, mediaType: 'text/html' },
+        entry: { resourceId: selfNextDraft.draft.bundle.manifest.entry.resourceId, sha256: v2Pack.sha256, byteLength: v2Pack.byteLength, mediaType: 'text/html' },
       },
       contentBase64: v2Pack.base64,
     },
@@ -473,6 +533,14 @@ test('teacher component library lifecycle: migration v50, L1 publish block, SHA-
     archived: false,
   });
   assert.equal(unarchived.item.status, 'active');
+
+  const removeDraft = { action: 'delete', requestId: randomUUID(), componentId: forkedNew.item.componentId };
+  await assert.rejects(library.execute({ ...identity, principalId: randomUUID() }, { ...removeDraft, requestId: randomUUID() }), { code: 'missing' });
+  const removed = await library.execute(identity, removeDraft);
+  assert.deepEqual(await library.execute(identity, removeDraft), removed);
+  assert.equal((await library.list(identity, { query: '派生' })).items.length, 0);
+  assert.equal((await learningStorage.read('SELECT 1 FROM _storage_references WHERE reference_id LIKE $1',
+    [`teacher-component-draft:${forkedNew.draft.draftId}:%`])).rows.length, 0);
 
   // 6. Verify validation & source closure integrity
   await validateTeacherComponentLibrary(learningStorage);
@@ -665,8 +733,8 @@ test('WP10 Phase 2 real-postgres runtime: declarative semantic refs, WP09 extrac
   const learning = createLearningData(learningStorage, spaces, courses);
   const workspace = createTeacherWorkspace(learningStorage, {
     authorize: async () => {},
-    catalog: async id => ({ courses: await courses.listTeacherCourses(id) }),
-    readRelease: (id, _cid, releaseId) => courses.readRelease(id, releaseId),
+    catalog: id => courses.listTeacherCourses(id),
+    readRelease: (id, cid, releaseId) => courses.teacherPublished(id, cid, async () => {}).release(releaseId),
     readReleaseMaterial: (id, _cid, releaseId, materialId) => courses.readMaterial(id, releaseId, materialId),
     readReleaseMaterialPart: (id, _cid, releaseId, materialId, offset) => courses.readMaterialPart(id, releaseId, materialId, offset),
     roster: (_id, cid) => courses.teacherPublications.roster(teacher, cid),
@@ -882,6 +950,13 @@ test('WP10 Phase 2 real-postgres runtime: declarative semantic refs, WP09 extrac
   // Student opens released task B (pinned at v1) and submits a declarative semantic reference (component-state-objects)
   const studentAct = await learning.createCourse(student, { requestId: randomUUID(), releaseId: releaseB.releaseId });
   const boundComp = studentAct.course.components[0];
+  // A school upgraded in place still has v1 resources pinned directly under their manifest IDs.
+  const legacyEntry = boundComp.definition.manifest.entry;
+  const legacyScope = `component/${libV1.item.componentId}/1`;
+  await schoolStorage.stageResource({ uploadId: legacyEntry.resourceId, scope: legacyScope,
+    bytes: Buffer.from(libCreated.draft.bundle.contentBase64, 'base64'), mediaType: legacyEntry.mediaType, contentVersion: 1 });
+  await schoolStorage.request({ requestId: randomUUID(), fingerprint: legacyEntry.sha256 },
+    tx => tx.reference(legacyScope, legacyEntry.resourceId));
   const stateContent = { cards: [{ id: 'c1', title: '一手文献反驳' }] };
   const stateValue = JSON.stringify({
     formatVersion: 1,
@@ -1002,6 +1077,44 @@ test('WP10 Phase 2 real-postgres runtime: declarative semantic refs, WP09 extrac
   assert.equal(usageA.compatibility, 'state-version-changed');
   assert.equal(usageC.pinnedVersion, 1);
   assert.equal(usageC.compatibility, 'state-version-changed');
+
+  const question = await learning.drafts.read(student, studentAct.activityId);
+  const { copyDigest: _verifiedDigest, ...inputRef } = validRef;
+  await learning.drafts.sync(student, studentAct.activityId, { requestId: randomUUID(), draftId: question.draftId,
+    baseRevision: question.revision, question: '这条史料支持哪个观点？', references: [inputRef], bases: [] });
+  const revision = await workspace.execute(teacher, courseId, { action: 'revise', requestId: randomUUID(), releaseId: releaseB.releaseId });
+  const [oldTool] = revision.fields.activityTools;
+  assert.equal(oldTool.sourceReleaseId, releaseB.releaseId);
+  const chosen = useLibraryActivityVersion(oldTool, 3, savedV3.draft.bundle.manifest.entry.sha256, 4);
+  const updated = await workspace.execute(teacher, courseId, { action: 'save', requestId: randomUUID(),
+    draftId: revision.draftId, revision: revision.revision, fields: { ...revision.fields, activityTools: [chosen] } });
+  const preview = await workspace.execute(teacher, courseId, { action: 'preview', requestId: randomUUID(),
+    draftId: updated.draftId, revision: updated.revision, scope: 'course' });
+  assert.deepEqual(preview.blocking, []);
+  assert.equal((await courses.readRelease(student, releaseB.releaseId)).components[0].definition.manifest.version, 1);
+  const next = await workspace.execute(teacher, courseId, { action: 'confirm', requestId: preview.requestId, previewId: preview.previewId });
+  assert.equal(next.taskId, releaseB.taskId);
+  assert.notEqual(next.releaseId, releaseB.releaseId);
+  assert.equal((await courses.readRelease(student, next.releaseId)).components[0].definition.manifest.version, 3);
+  assert.equal((await courses.readRelease(student, releaseB.releaseId)).components[0].definition.manifest.version, 1);
+  assert.equal((await courses.readComponent(student, releaseB.releaseId, oldTool.key)).contentBase64, libCreated.draft.bundle.contentBase64);
+  assert.equal((await courses.readComponent(student, next.releaseId, oldTool.key)).contentBase64, v2Pack.base64);
+  await learning.drafts.verifyReferences(student, studentAct.activityId, { bases: [], references: [inputRef] });
+  const afterUpdate = await library.execute(teacher, { action: 'listTaskUsages', componentId: libV1.item.componentId });
+  assert.deepEqual(afterUpdate.filter(item => item.published).map(item => [item.taskId, item.pinnedVersion, item.needsUpdate]),
+    [[releaseB.taskId, 3, false]]);
+
+  const componentId = libV1.item.componentId;
+  await library.execute(teacher, { action: 'archive', requestId: randomUUID(), componentId, archived: true });
+  await library.execute(teacher, { action: 'delete', requestId: randomUUID(), componentId });
+  assert.ok(!(await library.list(teacher)).items.some(item => item.componentId === componentId));
+  await assert.rejects(library.execute(teacher, { action: 'read', componentId }), { code: 'missing' });
+  await assert.rejects(library.execute(teacher, { action: 'archive', requestId: randomUUID(), componentId, archived: false }), { code: 'missing' });
+  const stillUsable = await workspace.execute(teacher, courseId, { action: 'preview', requestId: randomUUID(),
+    draftId: draftA.draftId, revision: usageA.revision, scope: 'course' });
+  assert.deepEqual(stillUsable.blocking, []);
+  assert.equal((await courses.readComponent(student, releaseB.releaseId, oldTool.key)).contentBase64, libCreated.draft.bundle.contentBase64);
+  await learning.drafts.verifyReferences(student, studentAct.activityId, { bases: [], references: [inputRef] });
 
   await validateTeacherComponentLibrary(learningStorage);
   await validateLearningData(learningStorage);

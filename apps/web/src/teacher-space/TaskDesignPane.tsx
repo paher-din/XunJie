@@ -813,7 +813,7 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
           <header className="t-editor-section-head"><h3>学习清单</h3></header>
           <ChecklistEditor items={fields.checklist} disabled={locked} onChange={checklist => updateDraft({ checklist })} />
         </section>
-        <DraftActivities course={course} client={client} tools={fields.activityTools ?? []} disabled={locked} onBusy={setUploadBusy}
+        <DraftActivities course={course} client={client} tools={fields.activityTools ?? []} published={!!(release || draft?.baseReleaseId)} disabled={locked} onBusy={setUploadBusy}
           onChange={activityTools => updateDraft({ activityTools })}
           {...(onOpenComponentLibrary ? {
             onOpenComponentLibrary: () => {

@@ -360,11 +360,32 @@ test('teacher navigates to component library, blocks bad L1 import, imports vali
   await page.getByRole('button', { name: '发布', exact: true }).click()
   const confirmDialog = page.getByRole('dialog')
   await expect(confirmDialog).toBeVisible()
+  const firstPublication = page.waitForResponse(response => response.url().endsWith('/teacher-component-library')
+    && response.request().postDataJSON()?.action === 'publishVersion')
   await confirmDialog.getByRole('button', { name: '确认发布', exact: true }).click()
   await expect(confirmDialog).toHaveCount(0, { timeout: 45_000 })
 
   await expect(page.locator('.cd-designer-left')).toContainText('v1')
   await expect(page.getByRole('button', { name: '新建修改版', exact: true })).toBeVisible()
+  const published = await firstPublication
+  const v1 = (await published.json()).item.versions[0]
+  const scopeHeaders = Object.fromEntries(Object.entries(published.request().headers()).filter(([key]) => key.startsWith('x-xj-')))
+  const taskCommand = async (command: object) => {
+    const response = await page.request.post(endpoint + '/api/learning/teacher-task-design', {
+      headers: scopeHeaders, data: { courseId, command },
+    })
+    expect(response.status()).toBe(200)
+    return response.json()
+  }
+  const draft = await taskCommand({ action: 'create', requestId: randomUUID(), fields: {
+    title: '史料辨析', summary: '读材料并记录依据。', requirements: '提交一张观点卡。', objectives: [], checklist: [],
+    publicMaterials: [], assessment: '', helpPolicy: { version: 1, questions: 'allowed', scope: 'course' },
+    activityTools: [{ key: 'cards', title: '史料观点卡', placement: 'step', sourceKind: 'library',
+      componentId: v1.componentId, version: 1, sha256: v1.entrySha256, formatVersion: v1.formatVersion }],
+  } })
+  const preview = await taskCommand({ action: 'preview', requestId: randomUUID(), draftId: draft.draftId, revision: draft.revision, scope: 'course' })
+  expect(preview.blocking).toEqual([])
+  const previous = await taskCommand({ action: 'confirm', requestId: preview.requestId, previewId: preview.previewId })
 
   // 4. Reload browser on ?teacher=components to verify PostgreSQL persistence
   await page.reload()
@@ -430,14 +451,37 @@ test('teacher navigates to component library, blocks bad L1 import, imports vali
   await diagDetails.getByRole('button', { name: '刷新跨机诊断', exact: true }).click()
   expect((await refreshDiagPromise).status()).toBe(200)
 
-  await page.getByRole('button', { name: '同步到任务', exact: true }).click()
+  await page.getByRole('button', { name: '查看任务更新', exact: true }).click()
   const syncDialog = page.getByRole('dialog')
-  await expect(syncDialog).toContainText('同步到未发布任务草稿')
-  await syncDialog.getByRole('button', { name: '关闭', exact: true }).click()
-  await expect(syncDialog).toHaveCount(0)
+  await expect(syncDialog).toContainText('任务组件更新')
+  await syncDialog.getByRole('button', { name: '前往任务', exact: true }).click()
+  const adopt = page.getByRole('button', { name: '采用 v2', exact: true })
+  await expect(adopt).toBeVisible()
+  const currentTask = () => taskCommand({ action: 'releaseDesign', taskId: previous.taskId })
+  await page.getByRole('button', { name: '暂不更新', exact: true }).click()
+  await expect(adopt).toHaveCount(0)
+  expect(await currentTask()).toMatchObject({ currentReleaseId: previous.releaseId, draft: null })
+  await page.getByRole('button', { name: '史料观点卡的更多操作', exact: true }).click()
+  await page.getByRole('menuitem', { name: '查看 v2 更新', exact: true }).click()
+  expect(await currentTask()).toMatchObject({ currentReleaseId: previous.releaseId, draft: null })
+  await adopt.click()
+  expect(await currentTask()).toMatchObject({ currentReleaseId: previous.releaseId, draft: null })
+  await page.getByRole('button', { name: '更新', exact: true }).click()
+  await page.getByRole('button', { name: '预览发布', exact: true }).click()
+  await expect(page.getByRole('button', { name: '确认发布', exact: true })).toBeEnabled()
+  expect((await currentTask()).currentReleaseId).toBe(previous.releaseId)
+  const confirmation = page.waitForResponse(response => response.url().endsWith('/teacher-task-design')
+    && response.request().postDataJSON()?.command?.action === 'confirm')
+  await page.getByRole('button', { name: '确认发布', exact: true }).click()
+  const receipt = await (await confirmation).json()
+  expect(receipt).toMatchObject({ taskId: previous.taskId })
+  expect(receipt.releaseId).not.toBe(previous.releaseId)
+  expect((await currentTask()).selected.fields.activityTools[0].version).toBe(2)
+  const original = await taskCommand({ action: 'releaseDesign', taskId: previous.taskId, releaseId: previous.releaseId })
+  expect(original.selected.fields.activityTools[0].version).toBe(1)
 
   // 6. Phase 2: Extract WP09 teaching artifact via JSON paste in ComponentExtractDialog
-  await page.getByRole('button', { name: '返回组件库', exact: true }).click()
+  await libraryNav.click()
   await page.getByRole('button', { name: '导入', exact: true }).click()
   await page.getByRole('menuitem', { name: '从课堂产物提取', exact: true }).click()
   const extractDialog = page.getByRole('dialog')
@@ -477,4 +521,21 @@ test('teacher navigates to component library, blocks bad L1 import, imports vali
   await expect(extractDialog).toHaveCount(0, { timeout: 30_000 })
   await expect(page.getByLabel('组件名称', { exact: true })).toHaveValue('课堂讨论摘要卡')
   await expect(page.locator('.cd-designer-left')).toContainText('草稿')
+  await page.getByRole('button', { name: /更多操作/ }).click()
+  await page.getByRole('menuitem', { name: '删除组件', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '取消' }).click()
+  await expect(page.getByLabel('组件名称', { exact: true })).toHaveValue('课堂讨论摘要卡')
+  await page.getByRole('button', { name: /更多操作/ }).click()
+  await page.getByRole('menuitem', { name: '删除组件', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '删除组件' }).click()
+  await expect(page.getByRole('heading', { name: '课程组件库' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '打开组件：课堂讨论摘要卡' })).toHaveCount(0)
+  await page.getByRole('button', { name: '新建课堂学习组件的更多操作' }).click()
+  await page.getByRole('menuitem', { name: '删除组件', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '删除组件' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByRole('button', { name: '打开组件：导入实验计数器 v4' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '打开组件：新建课堂学习组件' })).toHaveCount(0)
+  expect((await currentTask()).selected.fields.activityTools[0].version).toBe(2)
 })

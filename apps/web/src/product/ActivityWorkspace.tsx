@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { toast } from '@xunjie/ui/feedback'
 import { CompilerProblemsPanel, FileStripView, type CodeEditorLocation, type EditorDiagnostic } from '@xunjie/ui/workspace'
 import type { WorkFile, LearningActivity } from '@xunjie/contracts/learning-data'
-import { workFileSchema } from '@xunjie/contracts/learning-data'
+import { activityComponentBindings, workFileSchema } from '@xunjie/contracts/learning-data'
 import { ALU_REFLECTION_MEDIA_TYPE, isAluCodeWork } from '@xunjie/contracts/alu-learning'
-import { componentStateMediaType } from '@xunjie/contracts/components'
+import { componentStateMediaType, courseWorkspaceTool } from '@xunjie/contracts/components'
+import aluStarter from '../../../../components/alu-experiment/alu.sv?raw'
 import { CodeReferenceSource } from '../components/workspace/references'
 import { SkeletonSwap } from '../components/SkeletonGate'
 import { workspaceScope } from './learningTransport'
@@ -24,7 +25,8 @@ export function ActivityWorkspace({ activity, namespace, spaceKey, authorized, l
     const [starterError, setStarterError] = useState('')
     /** 起始作品还没落到本机时，别先给「创建第一份作品」的空态：那会在内容到达时跳成文件条。 */
     const [startersSettled, setStartersSettled] = useState(false)
-    const startingCount = activity.course?.starterWorks.length ?? 0
+    const useAluStarter = !activity.course?.starterWorks.length && activityComponentBindings(activity).some(binding => courseWorkspaceTool(binding.definition.manifest) === 'editor')
+    const startingCount = useAluStarter ? 1 : activity.course?.starterWorks.length ?? 0
     useEffect(() => { setStartersSettled(false) }, [activity.activityId])
     // 同一个活动只尝试一次：之后删空文件也不会把起始作品又塞回来。
     const starterAttempt = useRef('')
@@ -40,7 +42,9 @@ export function ActivityWorkspace({ activity, namespace, spaceKey, authorized, l
       let live=true
       void (async()=>{
         const files:WorkFile[]=[]
-        for(const starter of activity.course!.starterWorks) {
+        if (useAluStarter) files.push({ objectId: crypto.randomUUID(), contentId: crypto.randomUUID(), name: 'alu.sv',
+          kind: 'code', encoding: 'utf8', mediaType: 'text/plain', value: aluStarter })
+        for(const starter of activity.course?.starterWorks ?? []) {
           if(!starter.materialId)continue
           const material=activity.course!.materials.find(m=>m.materialId===starter.materialId)
           if(!material)throw new Error('起始作品来源缺失。')
@@ -59,7 +63,7 @@ export function ActivityWorkspace({ activity, namespace, spaceKey, authorized, l
       })().catch(error=>{if(live)setStarterError(error instanceof Error?error.message:'无法读取起始作品。')})
         .finally(()=>{if(live)setStartersSettled(true)})
       return()=>{live=false}
-    },[activity,spaceKey,namespace,state.ready,authorized,readOnly,workspace,startingCount])
+    },[activity,spaceKey,namespace,state.ready,authorized,readOnly,workspace,startingCount,useAluStarter])
     const [selected, setSelected] = useState<string | null>(null)
     const [closedTabs, setClosedTabs] = useState<string[]>([])
     useEffect(() => {
