@@ -5,7 +5,7 @@ import { modelSessionIdentity, readModelTracingSettings, traceChainRun } from '@
 import type { AgentSession } from '@xunjie/contracts/agent-sessions';
 import type { AgentSessionPort } from '@xunjie/contracts/agent-service';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
-import { teacherCourseChatInputContextSchema } from '@xunjie/contracts/teacher-agent';
+import { teacherCourseChatInputContextSchema, teacherHomeChatInputContextSchema } from '@xunjie/contracts/teacher-agent';
 import { pluginReferencesSchema } from '@xunjie/contracts/agent-plugins';
 import { createAgentSessionApplication, type AgentSessionApplicationHost, type AgentSessionDirectory } from './agent-sessions.js';
 import { createAgentConversationProjection } from './agent-conversation.js';
@@ -66,8 +66,10 @@ export function createSessionRuntimeHost(options: SessionRuntimeHostOptions) {
   async function validateInputContext(session: AgentSession, context: unknown) {
     const plugins = (context as { pluginRefs?: unknown } | undefined)?.pluginRefs;
     if (plugins !== undefined && !pluginReferencesSchema.safeParse(plugins).success) throw new StorageError('invalid');
-    if (session.scenario !== 'teacher-assistant') return;
-    const parsed = teacherCourseChatInputContextSchema.safeParse(context);
+    if (session.scenario !== 'teacher-assistant' && session.scenario !== 'teacher-home-assistant') return;
+    const parsed = session.scenario === 'teacher-home-assistant'
+      ? teacherHomeChatInputContextSchema.safeParse(context)
+      : teacherCourseChatInputContextSchema.safeParse(context);
     if (!parsed.success || parsed.data.materials?.some(item => item.scope.sessionId !== session.sessionId))
       throw new StorageError('invalid');
     if (parsed.data.materials?.length) await options.validateTeacherMaterials?.(session, parsed.data.materials);

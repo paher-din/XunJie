@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { StorageError } from '@xunjie/storage';
 import { operationId } from '@xunjie/storage/identity';
 import { teachingStudentAskInputSchema, teachingStudentAnswerSchema } from '@xunjie/contracts/student-questions';
@@ -49,11 +50,30 @@ export function createUserQuestions(): AgentTool {
     } };
 }
 
+const confirmTeacherSendPresentationSchema = z
+  .object({
+    question: z.string().trim().min(1).max(16000),
+    options: teachingStudentAskInputSchema.shape.options,
+    allowText: z.boolean(),
+    skippable: z.boolean(),
+    purpose: z.literal('confirm_teacher_send'),
+    proposalKey: z.string().min(1).max(200),
+  })
+  .strict();
+
 /** Validates a real answer against the fixed presentation: choice id, text and skip legality. */
 export function validateTeachingAnswer(presentation: Facts, value: Facts): void {
   const answer = teachingStudentAnswerSchema.parse(value);
   const { questionId: _question, sourceInputId: _input, ...raw } = presentation;
-  const question = teachingStudentAskInputSchema.parse(raw);
-  if (answer.kind === 'choice' && !question.options.some(option => option.id === answer.optionId)
-    || answer.kind === 'text' && !question.allowText || answer.kind === 'skip' && !question.skippable) throw new StorageError('invalid');
+  const question =
+    raw.purpose === 'confirm_teacher_send'
+      ? confirmTeacherSendPresentationSchema.parse(raw)
+      : teachingStudentAskInputSchema.parse(raw);
+  if (
+    (answer.kind === 'choice' && !question.options.some(option => option.id === answer.optionId)) ||
+    (answer.kind === 'text' && !question.allowText) ||
+    (answer.kind === 'skip' && !question.skippable)
+  ) {
+    throw new StorageError('invalid');
+  }
 }

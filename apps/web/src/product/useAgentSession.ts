@@ -18,14 +18,43 @@ export function useAgentSessionHistory(subject?: SessionSubject, enabled = true)
   const [items, setItems] = useState<AgentSession[]>([]), [ready, setReady] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const current = useRef(client); current.current = client
   const readAt = useRef(0)
+  const latestRead = useRef(0)
+  const mutationVersion = useRef(0)
+  const localUpserts = useRef(new Map<string, { version: number; session: AgentSession }>())
   const retry = useCallback(async () => {
     if (!client || !enabled) return
-    try { const list = await client.list(); if (current.current === client) { readAt.current = Date.now(); setItems(list); setReady(true); setError('') } }
-    catch (cause) { if (current.current === client) setError(sessionError(cause)) }
+    const request = ++latestRead.current
+    const startedVersion = mutationVersion.current
+    try {
+      const list = await client.list()
+      if (current.current !== client || request !== latestRead.current) return
+      const byId = new Map(list.map(item => [item.sessionId, item]))
+      for (const [id, entry] of localUpserts.current) {
+        if (entry.version > startedVersion) {
+          byId.set(id, entry.session)
+        } else {
+          localUpserts.current.delete(id)
+        }
+      }
+      readAt.current = Date.now()
+      setItems([...byId.values()])
+      setReady(true)
+      setError('')
+    } catch (cause) {
+      if (current.current === client && request === latestRead.current) setError(sessionError(cause))
+    }
   }, [client, enabled])
-  useEffect(() => { setItems([]); setReady(false); setBusy(false); setError(''); readAt.current = 0 }, [client])
+  useEffect(() => {
+    mutationVersion.current++
+    localUpserts.current.clear()
+    setItems([]); setReady(false); setBusy(false); setError(''); readAt.current = 0
+  }, [client])
   useViewPolling(retry, scope, 10000, !!client && enabled)
-  const upsert = useCallback((value: AgentSession) => setItems(items => [...items.filter(item => item.sessionId !== value.sessionId), value]), [])
+  const upsert = useCallback((value: AgentSession) => {
+    const version = ++mutationVersion.current
+    localUpserts.current.set(value.sessionId, { version, session: value })
+    setItems(items => [...items.filter(item => item.sessionId !== value.sessionId), value])
+  }, [])
   async function change(sessionId: string, patch: Partial<Pick<UpdateAgentSession, 'title' | 'pinned' | 'archived' | 'deleted'>>) {
     if (!client || busy) return false
     setBusy(true)

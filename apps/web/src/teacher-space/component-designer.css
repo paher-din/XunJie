@@ -547,19 +547,60 @@
   --composer-float-bottom: 8px;
 }
 
-.cd-agent-course-bar {
-  flex: none;
-  padding: 10px 48px 10px 14px;
-  border-bottom: 1px solid var(--line);
+.cd-home-agent-wrap {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
-.cd-course-select.ui-select-trigger {
-  width: auto;
-  max-width: 220px;
-  height: 30px;
-  padding: 0 10px;
+.cd-home-agent-wrap > .agent-layout {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+}
+
+.cd-agent-session-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--shell-bg);
+}
+
+.cd-agent-session-label {
+  flex: none;
   font-size: 12px;
-  border-color: var(--line);
+  color: var(--muted);
+}
+
+.cd-session-select {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  background: var(--paper);
+  color: var(--ink);
+  font: 500 12px/26px var(--font-sans);
+  cursor: pointer;
+  transition: border-color 150ms var(--ease-s), background-color 150ms var(--ease-s);
+}
+
+.cd-session-select:hover {
+  border-color: var(--line-strong);
+  background: var(--hover-bg);
+  filter: none;
+}
+
+.cd-session-select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .cd-agent-box {
@@ -612,10 +653,6 @@
   left: 0;
   right: 0;
   min-width: 0;
-}
-
-.cd-agent-empty {
-  padding: 48px 20px 20px;
 }
 
 .cd-tabpanel {
@@ -1645,11 +1682,6 @@
   padding: 24px;
 }
 
-.cd-brief-empty {
-  margin: auto;
-  padding: 32px 24px;
-}
-
 @container (min-width: 800px) {
   .cd-settings-flow {
     display: grid;
@@ -1757,6 +1789,7 @@
   .cd-dep-card,
   .cd-selectable-item,
   .cd-meter-fill,
+  .cd-session-select,
   .cd-modal,
   .cd-modal-close,
   .cd-dropzone {

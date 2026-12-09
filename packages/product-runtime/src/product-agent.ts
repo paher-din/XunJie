@@ -148,7 +148,7 @@ const capabilityGroups = {
   'student-assistant': [historySearch],
   'workspace-assistant': [pdfContinuation],
   'teacher-assistant': [pdfContinuation],
-  'teacher-home-assistant': [],
+  'teacher-home-assistant': [pdfContinuation],
 } satisfies Record<AgentSession['scenario'], readonly ContextCapabilityGroup[]>;
 
 function hasFixedPdf(input: ScenarioInput) {

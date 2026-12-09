@@ -66,7 +66,19 @@ export async function runChat(configuration: ModelConfiguration, apiKey: string,
       if (!Array.isArray(value.choices)) throw new MalformedResponse();
       const choice = value.choices.find(item => item.index === 0);
       const delta = choice?.delta as Record<string, unknown> | undefined;
-      thinking.append(delta?.reasoning_content);
+      if (typeof delta?.reasoning_content === 'string') {
+        thinking.append(delta.reasoning_content);
+      } else if (configuration.dialect === 'command-code') {
+        if (typeof delta?.reasoning === 'string') {
+          thinking.append(delta.reasoning);
+        } else if (Array.isArray(delta?.reasoning_details)) {
+          for (const item of delta.reasoning_details) {
+            if (item && typeof item === 'object' && 'type' in item && item.type === 'reasoning.text' && 'text' in item) {
+              thinking.append(item.text);
+            }
+          }
+        }
+      }
       if (choice && (!choice.delta || choice.delta.content != null && typeof choice.delta.content !== 'string'
         || choice.finish_reason != null && typeof choice.finish_reason !== 'string')) throw new MalformedResponse();
       if (choice?.delta.content) { text += choice.delta.content; progress?.(text); }

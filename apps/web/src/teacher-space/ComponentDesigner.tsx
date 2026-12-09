@@ -34,7 +34,7 @@ import { registerDesignExitGuard, registerDesignExitHost, requestDesignExit } fr
 import { UnsavedDesignDialog } from './UnsavedDesignDialog'
 import { ComponentSyncDialog } from './ComponentSyncDialog'
 import { ComponentPreparationDiagnostics } from './ComponentPreparationDiagnostics'
-import { TeacherCourseAgent } from './TeacherCourseAgent'
+import { TeacherComponentHomeAgent } from './TeacherComponentHomeAgent'
 import {
   TeacherComponentLibraryClient,
   applyApprovedDependenciesToV4Bundle,
@@ -70,9 +70,11 @@ const DEFAULT_SAMPLE_MATERIALS = [
 export function ComponentDesigner({
   client,
   detail,
-  courses,
+  courses: _courses = [],
   selection,
   onOpenModelSettings,
+  onOpenComponentDesigner,
+  onOpenTeacherSource,
   readOnly = false,
   returnToTask,
   onBack,
@@ -82,9 +84,11 @@ export function ComponentDesigner({
 }: {
   client: TeacherComponentLibraryClient
   detail: TeacherComponentDetail
-  courses: TeacherCourse[]
+  courses?: TeacherCourse[]
   selection: ModelSelectionController
   onOpenModelSettings: () => void
+  onOpenComponentDesigner?: (componentId: string) => void
+  onOpenTeacherSource?: (target: { courseId: string; taskId?: string; submissionId?: string }) => void
   readOnly?: boolean
   returnToTask?: { courseId: string; taskId?: string; draftId?: string; label?: string } | null
   onBack: () => void
@@ -107,7 +111,6 @@ export function ComponentDesigner({
   const agentOpen = agentMode !== 'closed'
   const agentPeekTimer = useRef<number | null>(null)
   const agentToggleRef = useRef<HTMLButtonElement>(null)
-  const [selectedCourseId, setSelectedCourseId] = useState(() => returnToTask?.courseId ?? courses[0]?.courseId ?? '')
   const agentScroll = useRef<ConversationScrollPosition | null>(null)
 
   const cancelAgentPeekClose = () => {
@@ -291,12 +294,6 @@ export function ComponentDesigner({
     void sha256Hex(encoded).then(hex => { if (active) setBundleDigest(hex) })
     return () => { active = false }
   }, [renderedBundle])
-
-  useEffect(() => {
-    if (!selectedCourseId && courses[0]?.courseId) {
-      setSelectedCourseId(courses[0].courseId)
-    }
-  }, [courses, selectedCourseId])
 
   const parsedTags = useMemo(
     () => tagsText.split(/[,，]/).map(item => item.trim()).filter(Boolean).slice(0, 8),
@@ -1451,39 +1448,23 @@ export function ComponentDesigner({
             </span>
             <strong title={detail.draft?.title ?? detail.item.title}>{detail.draft?.title ?? detail.item.title}</strong>
           </div>
-          {courses.length > 1 && (
-            <div className="cd-agent-course-bar">
-              <SelectField
-                label="关联课程"
-                className="cd-course-select"
-                value={selectedCourseId}
-                options={courses.map(course => ({ value: course.courseId, label: course.name }))}
-                onChange={setSelectedCourseId}
-              />
-            </div>
-          )}
-          {courses.length > 0 && selectedCourseId ? (
-            <div className="cd-agent-box">
-              <TeacherCourseAgent
-                subject={client.subject}
-                courseId={selectedCourseId}
-                selection={selection}
-                readOnly={readOnly}
-                componentDesign={activeBundle ? {
-                  sessionKey: detail.item.componentId, workspace: { mode: 'edit', componentId: detail.item.componentId,
-                    title: detail.draft?.title ?? detail.item.title, version: activeBundle.manifest.version,
-                    entrySha256: activeBundle.manifest.entry.sha256 },
-                  onTry: tryCandidate,
-                } : undefined}
-                seed={null}
-                onSeedApplied={() => {}}
-                onSettings={onOpenModelSettings}
-                scrollMemory={agentScroll}
-              />
-            </div>
-          ) : (
-            <p className="cd-muted-note cd-agent-empty">当前暂无关联课程，可直接在左侧预览和调整组件。</p>
-          )}
+          <div className="cd-agent-box">
+            <TeacherComponentHomeAgent
+              subject={client.subject}
+              selection={selection}
+              readOnly={readOnly}
+              componentDesign={activeBundle ? {
+                sessionKey: detail.item.componentId, workspace: { mode: 'edit', componentId: detail.item.componentId,
+                  title: detail.draft?.title ?? detail.item.title, version: activeBundle.manifest.version,
+                  entrySha256: activeBundle.manifest.entry.sha256 },
+                onTry: tryCandidate,
+              } : { sessionKey: detail.item.componentId, workspace: { mode: 'new' } }}
+              onSettings={onOpenModelSettings}
+              onOpenComponentDesigner={onOpenComponentDesigner && (id => requestDesignExit(() => onOpenComponentDesigner(id)))}
+              onOpenSource={onOpenTeacherSource}
+              scrollMemory={agentScroll}
+            />
+          </div>
         </ProductSidePanel>
       </div>
 

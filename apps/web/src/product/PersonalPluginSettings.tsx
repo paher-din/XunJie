@@ -7,7 +7,12 @@ import { pluginPreview, pluginRequest, readPluginDirectory, usePluginCatalog, ty
 import { SettingsSkeleton } from '../components/settings/SettingsSkeleton'
 import { DelayedSkeleton } from '../components/SkeletonGate'
 
-const scenarioNames = { 'student-assistant': '学生助手', 'workspace-assistant': '工作区助手', 'teacher-assistant': '教师助手' }
+const scenarioNames = {
+  'student-assistant': '学生助手',
+  'workspace-assistant': '工作区助手',
+  'teacher-assistant': '教师助手',
+  'teacher-home-assistant': '教师主页助手',
+} satisfies Record<PluginCatalogEntry['manifest']['scenarios'][number], string>
 
 function pluginDetails({ manifest }: PluginCatalogEntry) {
   return [

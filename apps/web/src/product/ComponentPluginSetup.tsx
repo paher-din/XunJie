@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { PluginCatalogEntry } from '@xunjie/contracts/agent-plugins'
 import { Button } from '@xunjie/ui/foundation'
 import { supportsComponentContracts } from '@xunjie/contracts/course-component-design'
 import { pluginPreview, pluginRequest, type DraftPlugins, type PluginScope } from './plugins'
@@ -7,14 +8,16 @@ const files = import.meta.glob<string>('../../../../plugins/teacher-component-de
   query: '?raw', import: 'default',
 })
 
-export function ComponentPluginSetup({ scope, catalog, readOnly }: {
+export function ComponentPluginSetup({ scope, catalog, readOnly, scenario = 'teacher-assistant' }: {
   scope: PluginScope; catalog: DraftPlugins['catalog']; readOnly: boolean
+  scenario?: PluginCatalogEntry['manifest']['scenarios'][number]
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   if (catalog.loading) return null
   if (catalog.error) return <p role="alert">无法读取插件。<Button variant="outline" onClick={catalog.retry}>重试</Button></p>
-  const installed = catalog.entries.find(item => item.manifest.id === 'teacher-component-design' && supportsComponentContracts(item.manifest.version))
+  const installed = catalog.entries.find(item => item.manifest.id === 'teacher-component-design'
+    && supportsComponentContracts(item.manifest.version) && item.manifest.scenarios.includes(scenario))
   async function enable() {
     setBusy(true); setError('')
     try {

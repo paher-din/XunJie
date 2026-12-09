@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { applyAgentConversationDelta } from '@xunjie/contracts/agent-service';
 import { createFileBackend, provisionStorage, openStorage } from '@xunjie/storage';
 import { createAgentRuntime, agentRuntimeMigrations, validateAgentRuntime } from '@xunjie/agent-runtime';
 import { nativeFixture } from '../../storage/test/native-fixture.mjs';
@@ -130,4 +131,54 @@ test('teacher plan cards and replies keep the visible request across question an
   assert.equal(c.tools[0].inputId, original.inputId);
   assert.deepEqual(c.messages.filter(m => m.role === 'assistant').map(m => m.inputId), [original.inputId, next.inputId]);
   assert.equal(c.inputs.length, 4);
+});
+
+test('teacher-home-assistant keeps thinking, tools, and replies attached to the visible request across question answers', async () => {
+  const sessionId = randomUUID(), turnId = randomUUID(), stepId = randomUUID(), attemptId = randomUUID();
+  const at = n => new Date(Date.UTC(2026, 1, 1, 0, 0, n)).toISOString();
+  const input = (n, text, context = {}) => ({ inputId: randomUUID(), turnId, version: 1, state: 'adopted', createdAt: at(n),
+    input: { requestId: randomUUID(), sessionId, text, context } });
+  const original = input(0, '新建观点卡组件'), answer = input(1, '确认方案', { questionId: randomUUID() });
+  const events = [
+    { seq: 2, kind: 'model-progress', createdAt: at(2), body: { turnId, stepId, attemptId, revision: 1, text: '', thinking: '先检索组件库' } },
+    { seq: 4, kind: 'assistant', createdAt: at(4), body: { turnId, stepId, attemptId, text: '已生成草稿' } },
+  ];
+  const projection = createAgentConversationProjection({
+    events: async () => events,
+    sessionSnapshot: async () => ({
+      session: { sessionId, scenario: 'teacher-home-assistant' },
+      turns: [{ turnId, sessionId, requestId: randomUUID(), trigger: 'user', originNotificationId: null, state: 'completed', reason: '', ownerInstanceId: 'test', createdAt: at(0), updatedAt: at(5), completedAt: at(5) }],
+      attempts: [],
+      inputs: [original, answer],
+      steps: [{ stepId, turnId, stepNo: 1, createdAt: at(2) }],
+      toolCalls: [{ toolCallId: randomUUID(), stepId, state: 'closed', name: 'design_course_component', result: null, createdAt: at(3) }],
+      questions: [],
+      notifications: [],
+    }),
+  });
+  const c = await projection.conversation({}, sessionId);
+  assert.equal(c.thinking[0].inputId, original.inputId);
+  assert.equal(c.tools[0].inputId, original.inputId);
+  assert.equal(c.messages.filter(m => m.role === 'assistant')[0].inputId, original.inputId);
+});
+
+test('applyAgentConversationDelta preserves thinking start timestamp and settles completion across deltas', () => {
+  const sessionId = randomUUID(), turnId = randomUUID(), stepId = randomUUID(), attemptId = randomUUID();
+  const at = n => new Date(Date.UTC(2026, 1, 1, 0, 0, n)).toISOString();
+  const baseTurn = { turnId, sessionId, requestId: randomUUID(), trigger: 'user', originNotificationId: null, state: 'active', reason: '', ownerInstanceId: 'test', createdAt: at(0), updatedAt: at(1), completedAt: null };
+  const initial = {
+    sessionId, lastSeq: 1, messages: [], turns: [baseTurn], inputs: [], questions: [], tools: [], workspaces: [],
+    thinking: [{ messageId: 'thinking:' + attemptId, turnId, stepId, stepNo: 1, text: '正在检索', createdAt: at(1), active: true }],
+  };
+  const nextDelta = {
+    sessionId, lastSeq: 2,
+    messages: [{ messageId: 'assistant:' + attemptId, turnId, stepId, attemptId, role: 'assistant', text: '结论如下', createdAt: at(3), state: 'settled' }],
+    turns: [{ ...baseTurn, state: 'completed', updatedAt: at(4), completedAt: at(4) }],
+    inputs: [], questions: [], tools: [], workspaces: [], thinking: [],
+  };
+  const merged = applyAgentConversationDelta(initial, nextDelta);
+  assert.equal(merged.thinking.length, 1);
+  assert.equal(merged.thinking[0].createdAt, at(1));
+  assert.equal(merged.thinking[0].active, false);
+  assert.equal(merged.thinking[0].completedAt, at(3));
 });

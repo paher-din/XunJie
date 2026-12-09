@@ -7,7 +7,7 @@ export const pluginVersionSchema = z.string().regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)
 export const pluginReferenceSchema = z.strictObject({ pluginId: pluginIdSchema, version: pluginVersionSchema });
 export const pluginReferencesSchema = z.array(pluginReferenceSchema).max(8)
   .refine(items => new Set(items.map(item => item.pluginId)).size === items.length);
-export const pluginScenarioSchema = z.enum(['student-assistant', 'workspace-assistant', 'teacher-assistant']);
+export const pluginScenarioSchema = z.enum(['student-assistant', 'workspace-assistant', 'teacher-assistant', 'teacher-home-assistant']);
 const toolKey = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
 export const pluginHookSchema = z.strictObject({
   event: z.enum(['PreToolUse', 'PostToolUse']),
@@ -20,7 +20,7 @@ function unique<T extends z.ZodType<string>>(schema: T, limit: number) {
 export const pluginManifestSchema = z.strictObject({
   schemaVersion: z.literal(1), id: pluginIdSchema, version: pluginVersionSchema,
   name: z.string().trim().min(1).max(80), description: z.string().trim().min(1).max(500),
-  scenarios: unique(pluginScenarioSchema, 3).refine(items => items.length > 0),
+  scenarios: unique(pluginScenarioSchema, 4).refine(items => items.length > 0),
   skills: unique(pluginIdSchema, 16).default([]), tools: unique(toolKey, 32).default([]),
   hooks: z.array(pluginHookSchema).max(32).default([])
     .refine(items => new Set(items.map(item => `${item.event}:${item.tool}:${item.handlerId}`)).size === items.length),

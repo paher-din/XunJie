@@ -341,13 +341,22 @@ async function runStep(deps: LoopDependencies, turn: AgentTurn, step: AgentStep,
   if (normalized.citations.length) await store.appendEvent(sessionId, 'inline-citations', {
     turnId: turn.turnId, stepId: step.stepId, attemptId: response.attemptId, citations: normalized.citations });
   const state = await store.sessionState(sessionId);
+  const emptyFinal = toolCalls.length === 0 && !text.trim();
   const history = appendHistory(conversationHistory(state), [
     ...inputs.map(i => ({ id: i.inputId, version: i.version, role: 'user' as const, text: i.input.text, turnId: turn.turnId })),
-    { id: response.attemptId, version: 1, role: 'assistant' as const, text, turnId: turn.turnId,
+    ...(!emptyFinal ? [{ id: response.attemptId, version: 1, role: 'assistant' as const, text, turnId: turn.turnId,
       ...(response.responseRef ? { resultRef: response.responseRef } : {}),
-      ...(responseSources.length ? { sources: responseSources } : {}) },
+      ...(responseSources.length ? { sources: responseSources } : {}) }] : []),
   ]);
-  await store.setSessionState(sessionId, { ...state, history: asJson(history) as Facts }, turn.turnId);
+  await store.setSessionState(sessionId, {
+    ...state,
+    ...(emptyFinal ? { segmentEpoch: (typeof state.segmentEpoch === 'number' ? state.segmentEpoch : 0) + 1 } : {}),
+    history: asJson(history) as Facts,
+  }, turn.turnId);
+  if (emptyFinal) {
+    await store.completeStep(step.stepId);
+    throw new AgentError('empty-visible-output');
+  }
 
   const savedCalls = await store.toolCallsOf(step.stepId);
   if (savedCalls.length) {

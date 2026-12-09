@@ -63,12 +63,25 @@ export function teacherSkillSelections(context: Pick<TeacherChatInputContext, 't
   return merged.filter((item, index) => merged.findIndex(other => other.skillId === item.skillId) === index);
 }
 
+export const teacherComponentWorkspaceSchema = z.discriminatedUnion('mode', [
+  z.strictObject({ mode: z.literal('new') }),
+  z.strictObject({ mode: z.literal('edit'), componentId: z.uuid(), title: z.string().max(100),
+    version: z.number().int().positive(), entrySha256: z.string().regex(/^[a-f0-9]{64}$/) }),
+]);
+
+export const teacherHomeChatInputContextSchema = z.strictObject({
+  componentWorkspace: teacherComponentWorkspaceSchema.optional(),
+  componentRevisionId: z.uuid().optional(),
+  componentStageId: z.uuid().optional(),
+  pluginRefs: pluginReferencesSchema.optional(),
+  materials: z.array(teacherAttachmentSchema).max(64).optional(),
+  attachmentNames: sessionMessageAttachmentNamesSchema.optional(),
+  messageImages: modelMessageImagesSchema.optional(),
+});
+export type TeacherHomeChatInputContext = z.infer<typeof teacherHomeChatInputContextSchema>;
+
 export const teacherCourseChatInputContextSchema = teacherChatInputContextSchema.extend({
-  componentWorkspace: z.discriminatedUnion('mode', [
-    z.strictObject({ mode: z.literal('new') }),
-    z.strictObject({ mode: z.literal('edit'), componentId: z.uuid(), title: z.string().max(100),
-      version: z.number().int().positive(), entrySha256: z.string().regex(/^[a-f0-9]{64}$/) }),
-  ]).optional(),
+  componentWorkspace: teacherComponentWorkspaceSchema.optional(),
   componentRevisionId: z.uuid().optional(),
   componentStageId: z.uuid().optional(),
   pluginRefs: pluginReferencesSchema.optional(),

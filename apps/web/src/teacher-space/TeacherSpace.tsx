@@ -415,6 +415,7 @@ export function TeacherSpace() {
           {view === 'assistant' && agentSubject
             ? <div className="content content--teacher-home"><TeacherHomeAgent subject={agentSubject} selection={selection}
               readOnly={!!context.readOnly} channelClient={teacherChannels} requestedSessionId={requestedSessionId}
+              onOpenComponentDesigner={id => { setSettingsOpen(false); setOpenComponentId(id); setView('components') }}
               onOpenSource={target => { setSettingsOpen(false); setCourseId(target.courseId)
                 setCourseTab('review'); setCourseTaskId(target.taskId ?? null); setView('workbench') }}
               onSettings={() => requestDesignExit(() => {
@@ -428,6 +429,13 @@ export function TeacherSpace() {
                 })} readOnly={context.readOnly} initialComponentId={openComponentId}
                 onConsumeInitialComponent={() => setOpenComponentId(null)}
                 returnToTask={returnToTask}
+                onOpenTeacherSource={target => requestDesignExit(() => {
+                  setSettingsOpen(false)
+                  setCourseId(target.courseId)
+                  setCourseTab('review')
+                  setCourseTaskId(target.taskId ?? null)
+                  setView('workbench')
+                })}
                 onReturnToTask={returnToTask ? () => requestDesignExit(() => {
                   const target = returnToTask
                   setReturnToTask(null)
