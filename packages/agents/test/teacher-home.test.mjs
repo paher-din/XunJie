@@ -84,10 +84,23 @@ test('教师主页场景固定职责，规则版本带新场景', async () => {
   assert.match(first.system, /教师主页助手/);
   assert.doesNotMatch(first.system, /run_command/);
   assert.deepEqual(first.ruleVersions.find(rule => rule.kind === 'scene'),
-    { kind: 'scene', id: 'teacher-home-assistant', version: 2 });
+    { kind: 'scene', id: 'teacher-home-assistant', version: 3 });
   assert.equal(first.facts.currentChinaTime.timeZone, 'Asia/Shanghai');
   const tools = await scene.tools({ identity, sessionId: randomUUID(), turnId: randomUUID(), stepId: randomUUID(), inputIds: [], sessionState: {} });
   assert.deepEqual(tools.map(tool => tool.definition.name).sort(), ['inbox', 'teacher_courses']);
+});
+
+test('教师主页场景与课程场景共用技能工具和可用技能说明', async () => {
+  const { port } = portOf();
+  const scene = createTeacherHomeAssistant({ port,
+    skills: [{ definition: { name: 'skill_load' }, supportsBackground: false,
+      async execute() { return { kind: 'completed', outcome: 'success', summary: '', data: {} }; } }],
+    contextExtension: async () => '已启用技能：教学检查' });
+  const input = { identity, sessionId: randomUUID(), turnId: randomUUID(), stepId: randomUUID(), inputIds: [], sessionState: {} };
+  const context = await scene.context(input);
+  assert.equal(context.facts.selectedSkills, '已启用技能：教学检查');
+  const tools = await scene.tools(input);
+  assert.deepEqual(tools.map(tool => tool.definition.name).sort(), ['inbox', 'skill_load', 'teacher_courses']);
 });
 
 test('同名课程先定位，未交按发布版本的应交名单与回执计算', async () => {

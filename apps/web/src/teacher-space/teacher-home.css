@@ -4,49 +4,20 @@
   min-height: 0;
 }
 
+/* 会话目录在侧栏，对话页只占内容区整宽。 */
 .teacher-home {
-  display: grid;
-  grid-template-columns: 264px minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   height: 100%;
   min-height: 0;
   background: var(--surface);
 }
 
-.teacher-home-history {
-  min-height: 0;
-  overflow: auto;
-  border-right: 1px solid var(--line);
-}
-
 .teacher-home-chat {
   display: flex;
+  flex: 1;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
 }
 
-.teacher-home-new {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 16px 24px 0;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  font-size: 13px;
-  color: var(--text-2);
-}
-
-.teacher-home-new p { margin: 0; }
-
-@media (max-width: 960px) {
-  .product-shell .content.content--teacher-home {
-  padding: 0;
-  height: calc(100dvh - 64px);
-  min-height: 0;
-}
-
-.teacher-home { grid-template-columns: minmax(0, 1fr); }
-  .teacher-home-history { display: none; }
-}

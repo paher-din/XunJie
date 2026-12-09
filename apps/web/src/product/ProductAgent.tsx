@@ -128,7 +128,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const activeComponentDesign = componentDesign ?? teacher?.componentDesign
   const openComponentDesigner = onOpenComponentDesigner ?? teacher?.onOpenComponentDesigner
   const isTeacherScene = !!teacher || homeScene
-  const pluginScenario = homeScene ? 'teacher-home-assistant' : teacher ? 'teacher-assistant' : 'student-assistant'
+  const pluginScenario = isTeacherScene ? 'teacher-assistant' : 'student-assistant'
   const scope = JSON.stringify([namespace, spaceKey, identity.environmentId, identity.spaceId, identity.principalId,
     ...(teacher ? [teacher.courseId] : []), ...(activeComponentDesign ? [activeComponentDesign.sessionKey] : []), ...(homeScene ? ['home'] : [])])
   const client = useMemo(() => new AgentSessionsClient({ identity, spaceKey, namespace,
@@ -153,9 +153,8 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const picker = useAgentModelPicker(selection)
   /** 运行中发送方式与设置页同一个偏好：引导进当前轮，排队等本轮结束后再进下一轮。 */
   const interaction = useAgentInteraction(identity, spaceKey, namespace, writable, viewActive)
-  const skills = useSessionDraftSkills(identity, spaceKey, namespace, sessionId, teacher?.courseId)
-  const plugins = useDraftPlugins({ identity, spaceKey, namespace, teacher: isTeacherScene },
-    pluginScenario, scope + ':' + sessionId)
+  const skills = useSessionDraftSkills(identity, spaceKey, namespace, sessionId, homeScene ? null : teacher?.courseId, homeScene)
+  const plugins = useDraftPlugins({ identity, spaceKey, namespace, teacher: isTeacherScene }, pluginScenario, scope + ':' + sessionId)
   const selectSkills = useCallback(async (id: string, input: { requestId: string; context: Record<string, unknown> }) => {
     if (!Array.isArray(input.context.skills) || input.context.skills.length === 0) return
     sessionSkillStateSchema.parse(await client.request(id + '/skills/select', { requestId: input.requestId, skills: input.context.skills }))
@@ -490,6 +489,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         ...(selectedComponentTarget?.kind === 'component-stage' ? { componentStageId: selectedComponentTarget.toolCallId }
           : selectedComponentTarget?.kind === 'component' ? { componentRevisionId: selectedComponentTarget.toolCallId } : {}),
         ...(activeComponentDesign ? { componentWorkspace: activeComponentDesign.workspace } : {}),
+        ...(selectedSkills.length ? { skills: selectedSkills } : {}),
         ...(pluginRefs.length ? { pluginRefs } : {}),
         ...(materials.length ? { materials: materials.map(item => teacherAttachmentSchema.parse(item)) } : {}),
         ...(images.length ? { messageImages: images } : {}),
@@ -869,7 +869,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         busy={controls.active && !hasDraft && !sendInFlight} onStop={controls.stop}
         sendLabel={!controls.active ? undefined : interaction.mode === 'queue' ? '排队发送' : '补充当前任务'}
         onResume={controls.canResume && !hasDraft && canUseModel ? controls.resume : undefined} actionDisabled={controls.disabled} resumeLabel="继续生成"
-        files={files} pasteImages {...(homeScene ? { plugins: composerPlugins, allowFiles: true } : { skills, plugins: composerPlugins, allowFiles: true })}
+        files={files} pasteImages skills={skills} plugins={composerPlugins}
         textareaProps={isTeacherScene ? { 'aria-label': homeScene && !activeComponentDesign ? '向教师助手提问' : '向教师 Agent 提问', ...(componentTarget ? { placeholder: componentTarget.kind === 'component-stage' ? '继续细化、制作，或写下想调整的地方…' : '写下这版想改的地方…' } : activeComponentDesign ? { placeholder: activeComponentDesign.workspace.mode === 'new' ? '描述学生要做的事，以及你希望看到的结果…' : '写下这个组件需要调整的地方…' } : {}) } : undefined}
         selection={selection} modelLocked={controller.active} readOnly={!writable}
         onModelSettings={onSettings} contextUsage={controller.conversation?.contextUsage} />}

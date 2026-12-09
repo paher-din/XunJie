@@ -1871,7 +1871,7 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
     navigate({ pathname: route.pathname, search })
   }
   const settingsTab: ProductSettingsTab = settingsPage === 'privacy' ? 'about'
-    : settingsPage === 'models' || settingsPage === 'agent'
+    : settingsPage === 'models' || settingsPage === 'agent' || settingsPage === 'channels'
       || settingsPage === 'portrait' || settingsPage === 'about' ? settingsPage : 'account'
   const conversationOpen = false
   const studentSessions = useMemo(() => conversationHistory.items.filter(item => item.scenario === 'student-assistant'), [conversationHistory.items])

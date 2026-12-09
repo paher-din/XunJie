@@ -1,4 +1,7 @@
 .personal-skills { display: grid; gap: 16px; }
+/* 「拓展」：技能与插件共用一条滑轨；面板首次打开后常驻，切换只隐藏。 */
+.personal-extensions { display: grid; gap: 16px; }
+.personal-extensions-pane { min-width: 0; }
 /* 失败态接替同尺寸骨架：218px 是工具栏 + 三行技能的总高，组中心略高于中线。 */
 .personal-skills > .personal-skills-failure { min-height: 218px; justify-content: center; padding: 0 0 24px; }
 .skill-actions { display: flex; flex-wrap: wrap; gap: 8px; }

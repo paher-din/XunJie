@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Section, SettingsActionMenu, SettingsStatus, SkillDocumentDialog, SkillListItem } from '@xunjie/ui/settings'
+import { SettingsActionMenu, SettingsStatus, SkillDocumentDialog, SkillListItem } from '@xunjie/ui/settings'
 import { EmptyState } from '@xunjie/ui/empty'
 import { Icon } from '@xunjie/ui/icons'
 import type { PluginCatalogEntry, PluginPackage } from '@xunjie/contracts/agent-plugins'
@@ -25,7 +25,8 @@ function pluginDetails({ manifest }: PluginCatalogEntry) {
   ].filter(Boolean).join('\n\n')
 }
 
-export function PersonalPluginSettings({ active, readOnly, ...scope }: PluginScope & { active?: boolean; readOnly?: boolean }) {
+/** 「拓展 · 插件」的正文：栏目外框、类型切换由 PersonalExtensionsSettings 持有。 */
+export function PersonalPluginPane({ active, readOnly, ...scope }: PluginScope & { active?: boolean; readOnly?: boolean }) {
   const catalog = usePluginCatalog(scope, active)
   const picker = useRef<HTMLInputElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
@@ -57,7 +58,7 @@ export function PersonalPluginSettings({ active, readOnly, ...scope }: PluginSco
       returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
       picker.current?.click()
     } }]} />
-  return <Section title="插件">
+  return (
     <div className="personal-skills" aria-busy={catalog.loading || !!busy || undefined}>
       <input ref={picker} type="file" hidden multiple aria-label="选择插件目录" {...{ webkitdirectory: '' }} onChange={event => {
         const files = Array.from(event.currentTarget.files ?? [])
@@ -70,6 +71,7 @@ export function PersonalPluginSettings({ active, readOnly, ...scope }: PluginSco
           setPending({ key: catalog.key, entry, value })
         })
       }} />
+      {readOnly && <SettingsStatus tone="neutral" title="当前学习空间为只读" />}
       {catalog.loading && <DelayedSkeleton label="正在读取插件"><SettingsSkeleton variant="skills" label="正在读取插件" showTitle={false} /></DelayedSkeleton>}
       {catalog.error && <SettingsStatus tone="error" title="插件暂时无法读取"
         action={<button className="outline" type="button" onClick={catalog.retry}>刷新列表</button>} />}
@@ -82,7 +84,7 @@ export function PersonalPluginSettings({ active, readOnly, ...scope }: PluginSco
         {installMenu()}
       </div>}
       {!catalog.loading && !catalog.error && !catalog.entries.length && !preview && <EmptyState icon={<Icon name="skill" size={24} />}
-        title="还没有插件" description="安装的插件会进入个人库，可在对话输入框中按消息选用。"
+        title="还没有插件" description="启用的插件会进入个人库；Skill 说明随场景直接可用，操作工具仍在对话中按消息选用。"
         actions={!readOnly ? installMenu(true) : undefined} />}
       {!!catalog.entries.length && !visiblePlugins.length && <EmptyState icon={<Icon name="minimalistic-magnifier" size={24} />}
         title={`没有匹配「${search.trim()}」的插件`}
@@ -110,5 +112,5 @@ export function PersonalPluginSettings({ active, readOnly, ...scope }: PluginSco
           })}>{busy === 'install' ? '正在安装…' : '确认安装'}</button>
         </>} />
     </div>
-  </Section>
+  )
 }

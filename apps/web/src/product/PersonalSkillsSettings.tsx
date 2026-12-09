@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type InputHTMLAttributes } from 'react'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { teachingSkillDisableSchema, teachingSkillCatalogEntrySchema, teachingSkillDocumentSchema, teachingSkillRemoveSchema, teachingSkillImportSchema, teachingSkillLimits } from '@xunjie/contracts/agent-skills'
-import { Section, SettingsActionMenu, SettingsStatus, SkillListItem, SkillDocumentDialog, SkillImportFeedback } from '@xunjie/ui/settings'
+import { SettingsActionMenu, SettingsStatus, SkillListItem, SkillDocumentDialog, SkillImportFeedback } from '@xunjie/ui/settings'
 import { EmptyState, FailureArt } from '@xunjie/ui/empty'
 import { ConfirmationDialog } from '@xunjie/ui/foundation'
 import { Icon } from '@xunjie/ui/icons'
@@ -26,7 +26,8 @@ const localImportSummary = (progress: LocalSkillImportProgress) => [
   progress.remaining > 0 ? `${progress.remaining} 个未完成` : '',
 ].filter(Boolean).join('，')
 
-export function PersonalSkillsSettings(props: Props) {
+/** 「拓展 · 技能」的正文：栏目外框、类型切换由 PersonalExtensionsSettings 持有。 */
+export function PersonalSkillsPane(props: Props) {
   const key = JSON.stringify([props.namespace, props.spaceKey, props.identity.environmentId, props.identity.spaceId,
     props.identity.principalId, props.activityId, props.courseId])
   return <SkillsSettingsBody key={key} {...props} />
@@ -313,7 +314,7 @@ function SkillsSettingsBody({ identity, spaceKey, namespace, readOnly = false, a
       { id: 'github', label: '从 GitHub 导入', icon: <Icon name="brand-github" size={16} />, keepOpen: true,
         onSelect: () => setGithubOpen(true) },
     ]} />
-  return <Section title="技能">
+  return (
     <div ref={rootElement} className="personal-skills" aria-busy={catalog.loading || busy || undefined}>
       {readOnly && <SettingsStatus tone="neutral" title="当前学习空间为只读" />}
       {catalog.loading && !catalog.data && !catalog.error && <DelayedSkeleton label="正在读取技能"><SettingsSkeleton variant="skills" label="正在读取技能" showTitle={false} /></DelayedSkeleton>}
@@ -354,7 +355,7 @@ function SkillsSettingsBody({ identity, spaceKey, namespace, readOnly = false, a
         } } : {})} />}
       {catalog.data?.skills.length === 0 && <EmptyState icon={<Icon name="skill" size={24} />}
         title="还没有技能"
-        description="导入的技能会进你的个人库，对话输入框里可以选用。"
+        description="导入并启用的技能会进你的个人库，主页助手、课程与工作区对话都能直接按需使用。"
         actions={!readOnly ? importMenu(true) : undefined} />}
       {catalog.data && catalog.data.skills.length > 0 && !visibleSkills.length && <EmptyState
         icon={<Icon name="minimalistic-magnifier" size={24} />}
@@ -403,5 +404,5 @@ function SkillsSettingsBody({ identity, spaceKey, namespace, readOnly = false, a
           importLocal(chosen)
         }} />
     </div>
-  </Section>
+  )
 }

@@ -125,6 +125,25 @@ test('plugin install pins exact content and isolates versions, principals and sc
     'retry does not fall back to an archived version when the latest version excludes the scene');
 });
 
+test('a school session reads the same person personal plugin library and still pins exact content', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'xj-plugins-owned-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const personal = { kind: 'personal', environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID() };
+  const school = { kind: 'school', environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID() };
+  const store = createAgentPluginStore(root, { owners: async identity => identity.kind === 'school' ? [identity, personal] : [identity] });
+  const pack = bundle({ scenarios: ['student-assistant'] });
+  await store.install(personal, pack, store.preview(pack).digest);
+  const [entry] = await store.list(school);
+  assert.equal(entry.manifest.id, manifest.id);
+  const pins = await store.pin(school, [reference], 'student-assistant');
+  assert.equal(pins[manifest.id].digest, entry.digest);
+  const [resolved] = await store.resolve(school, [reference], 'student-assistant', pins);
+  assert.equal(resolved.item.digest, entry.digest);
+  assert.equal((await store.enabled(school, 'student-assistant')).length, 1);
+  await store.enable(school, reference, false);
+  assert.deepEqual(await store.pin(school, [reference], 'student-assistant'), {});
+});
+
 test('manifest and scope do not grant unknown tools or executable hooks', async () => {
   assert.throws(() => validatePluginPackage(bundle({ id: 'con' })));
   assert.throws(() => validatePluginPackage(bundle({ tools: ['shell_exec'] })));
@@ -133,8 +152,20 @@ test('manifest and scope do not grant unknown tools or executable hooks', async 
   const allowed = [{ definition: { name: 'read_course_task' } }];
   const item = { ...validatePluginPackage(bundle()), enabled: true };
   const { tools, plugins } = await assemblePluginTools(allowed, [{ ref: reference, item }], { identity: teacher }, {});
-  assert.deepEqual(tools.map(tool => tool.definition.name), ['read_course_task']);
+  // A selected plugin whose business tool is unavailable still contributes its Skill guidance.
+  assert.deepEqual(tools.map(tool => tool.definition.name), ['read_course_task', 'plugin_skill_read']);
   assert.deepEqual(plugins[0].missingTools, ['create_design_proposal']);
+});
+
+test('settings-enabled plugins contribute Skill guidance without granting their tools', async () => {
+  const item = { ...validatePluginPackage(bundle({ tools: ['create_design_proposal', 'read_plugin_info'] })), enabled: true };
+  const { tools, plugins } = await assemblePluginTools([], [], { identity: teacher }, { canRead: async () => true },
+    undefined, { skillOnly: [item] });
+  assert.deepEqual(plugins, []);
+  assert.deepEqual(tools.map(tool => tool.definition.name).sort(), ['plugin_skill_read', 'read_plugin_info']);
+  const read = await tools.find(tool => tool.definition.name === 'plugin_skill_read')
+    .execute({ input: { pluginId: manifest.id, skill: 'lesson' } }, { assertActive: async () => {} });
+  assert.match(read.data.content, /Use observable evidence/);
 });
 
 test('registered plugin tools are contributed only on the selected message and deduplicated', async () => {

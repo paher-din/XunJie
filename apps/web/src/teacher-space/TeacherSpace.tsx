@@ -6,6 +6,7 @@ import { NotificationStack, toast } from '@xunjie/ui/feedback'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { LibraryPane } from './LibraryPane'
 import { TeacherHomeAgent } from './TeacherHomeAgent'
+import { useTeacherHomeAssistant } from './useTeacherHomeAssistant'
 import { ProductShell } from '../components/ProductShell'
 import { requestDesignExit } from './design-exit'
 import { DelayedSkeleton } from '../components/SkeletonGate'
@@ -17,6 +18,7 @@ import { FirstRunFlow } from '../first-run/FirstRunFlow'
 import { beginFirstRun, finishFirstRun, readFirstRun, type FirstRunRecord } from '../first-run/first-run'
 import { ChannelsTasksClient } from '../product/channels-tasks'
 import { ProductChannelRail } from '../product/ProductChannelRail'
+import { ProductConversationHistory } from '../product/ProductConversationHistory'
 import { ProductSettings, type ProductSettingsTab } from '../product/ProductSettings'
 import { SchoolConnectionRow } from '../product/SchoolConnectionRows'
 import { SettingsFailureBoundary } from '../product/SettingsFailureBoundary'
@@ -308,6 +310,8 @@ export function TeacherSpace() {
   const teacherChannels = useMemo(() => context?.profile === 'local' && !context.readOnly && agentSubject
     ? new ChannelsTasksClient({ ...agentSubject, teacherHome: true })
     : null, [context?.profile, context?.readOnly, agentSubject])
+  // 会话目录跟着外壳走：侧栏展开区、收起轨道面板和对话页读同一份状态。
+  const assistant = useTeacherHomeAssistant(agentSubject, view === 'assistant', requestedSessionId)
   const [notificationEvents, setNotificationEvents] = useState<InboxEvent[]>([])
   const [inboxFocus, setInboxFocus] = useState<{ threadId: string; nonce: number } | null>(null)
   const viewWasInbox = useRef(view === 'inbox')
@@ -413,8 +417,8 @@ export function TeacherSpace() {
       : context && context.account && catalog && catalog.available
         ? <>{review?.error && <div className="t-inline-error" role="alert">{review.error} <button type="button" className="outline" onClick={() => setReviewRefresh(value => value + 1)}>重试</button></div>}
           {view === 'assistant' && agentSubject
-            ? <div className="content content--teacher-home"><TeacherHomeAgent subject={agentSubject} selection={selection}
-              readOnly={!!context.readOnly} channelClient={teacherChannels} requestedSessionId={requestedSessionId}
+            ? <div className="content content--teacher-home"><TeacherHomeAgent subject={agentSubject} assistant={assistant} selection={selection}
+              readOnly={!!context.readOnly}
               onOpenComponentDesigner={id => { setSettingsOpen(false); setOpenComponentId(id); setView('components') }}
               onOpenSource={target => { setSettingsOpen(false); setCourseId(target.courseId)
                 setCourseTab('review'); setCourseTaskId(target.taskId ?? null); setView('workbench') }}
@@ -499,6 +503,27 @@ export function TeacherSpace() {
       onDone={finishTeacherGuide} onSkip={finishTeacherGuide} />
   }
 
+  // 教师助手的历史挂在侧栏「教师助手」下面：展开态就地展开，收起态走图标旁的面板。
+  const assistantHistory = (close: () => void, visible: boolean) => <ProductConversationHistory
+    sessions={assistant.history.items} activeId={assistant.activeId} archiveOpen={assistant.archiveOpen}
+    query={assistant.query} error={assistant.history.error} ready={assistant.history.ready} busy={assistant.history.busy}
+    scopeKey={assistant.history.client?.scope ?? ''} visible={visible} readOnly={!!context?.readOnly}
+    onNew={() => { close(); assistant.startNew() }}
+    onOpen={id => { close(); assistant.open(id) }}
+    onArchiveOpenChange={assistant.setArchiveOpen} onQueryChange={assistant.setQuery}
+    onArchive={id => assistant.history.setArchived(id, true)}
+    onRestore={id => assistant.history.setArchived(id, false)}
+    onRename={assistant.history.rename} onPin={assistant.history.setPinned}
+    onDelete={async id => {
+      const done = await assistant.history.remove(id)
+      if (done) assistant.forget(id)
+      return done
+    }}
+    onRetry={() => void assistant.history.retry()}
+    channelRail={teacherChannels && agentSubject ? <ProductChannelRail client={teacherChannels} scopeKey={agentSubject.spaceKey}
+      enabled={!context?.readOnly} readOnly={!!context?.readOnly}
+      onOpenSession={id => { close(); assistant.open(id) }} /> : undefined} />
+
   return <>
     {showShell ? <ProductShell immersive={false} brandRole="教师" accountName={context!.account!.accountName}
       accountSubtitle="教师 · 教学空间"
@@ -513,10 +538,15 @@ export function TeacherSpace() {
       })}
       onLogout={() => requestDesignExit(() => { setUnbindError(''); setUnbindOpen(true) })}
       navItems={[{ id: 'overview', label: '教学概览', icon: 'home-2', activeIcon: 'home-2' },
-        { id: 'assistant', label: '教师助手', icon: 'chat-round-dots', activeIcon: 'chat-round-dots' },
-        { id: 'inbox', label: '收件箱', icon: 'inbox', activeIcon: 'inbox', badge: courseInbox.unread },
         { id: 'workbench', label: '工作台', icon: 'workbench', activeIcon: 'workbench' },
-        { id: 'components', label: '组件库', icon: 'layers', activeIcon: 'layers' }]}
+        { id: 'components', label: '组件库', icon: 'layers', activeIcon: 'layers' },
+        { id: 'inbox', label: '收件箱', icon: 'bell', activeIcon: 'bell', badge: courseInbox.unread },
+        { id: 'assistant', label: '教师助手', icon: 'sprout', activeIcon: 'sprout' }]}
+      agentNavItem="assistant"
+      agentHistory={assistantHistory}
+      archiveOpen={assistant.archiveOpen} onArchiveOpenChange={assistant.setArchiveOpen}
+      archivedCount={assistant.history.items.filter(item => item.archived && !item.deleted).length}
+      onNewAgentConversation={assistant.startNew}
       onNavItem={id => requestDesignExit(() => {
         setSettingsOpen(false); setOpenComponentId(null); setReturnToTask(null); setView(id as TeacherView); setCourseId(null); setCourseTaskId(null)
       })}
@@ -866,7 +896,6 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
       document.removeEventListener('keydown', escape)
     }
   }, [courseMenu])
-  const [taskScope, setTaskScope] = useState<string | null>(initialTaskId ?? null)
   const [designOpenId, setDesignOpenId] = useState<string | null>(initialTab === 'design' ? initialTaskId ?? null : null)
   const [designAgentOpen, setDesignAgentOpen] = useState({ sequence: 0, preview: undefined as TeacherDesignLink | undefined })
   const designSavesSeen = useRef(new Set<string>())
@@ -915,8 +944,6 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
   }, [agentSubject, course.courseId])
   const warmDesignList = () => { if (agentSubject) void warmTaskList(agentSubject, course.courseId).catch(() => {}) }
   const warmLibrary = () => { if (agentSubject) void warmLibraryList(agentSubject, course.courseId) }
-  const scopedTask = taskScope ? course.tasks.find(item => item.taskId === taskScope) : undefined
-  const scopedCount = scopedTask ? submissions.filter(item => item.taskId === scopedTask.taskId).length : 0
   const activateTab = (id: string) => { setCourseMenu(false); setTab(id as TeacherTab) }
   const tabs: SectionTabItem[] = [
     {
@@ -977,14 +1004,6 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
       leading={<button type="button" className="ui-tabs-back t-tabbar-back" aria-label="返回课程列表" onClick={onBack}>
         <Icon name="alt-arrow-left" size={16} />
       </button>} />
-    {scopedTask && tab === 'review' && <div className="t-task-focus">
-      <div className="t-task-focus-main">
-        <span>当前任务</span>
-        <strong>{scopedTask.title}</strong>
-        <small>{reviewState === 'ready' ? scopedCount : '—'} 份提交</small>
-      </div>
-      <button type="button" className="t-task-focus-clear" onClick={() => setTaskScope(null)}>查看全部任务</button>
-    </div>}
     {tab === 'agent' || visitedTabs.has('agent') ? <div hidden={tab !== 'agent'} id="t-panel-agent" role="tabpanel" aria-labelledby="t-tab-agent" className="t-agent-panel">
       {agentSubject ? <TeacherCourseAgent subject={agentSubject} courseId={course.courseId} selection={selection}
         readOnly={!!readOnly} onSettings={onOpenModelSettings} seed={agentSeed}
@@ -1012,13 +1031,13 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
         title="提交列表没有读出来"
         description="学校这次没有返回提交；重试会重新请求一次。"
         actions={reviewClient ? <Button type="button" onClick={() => { setReviewState('loading'); setReviewAttempt(value => value + 1) }}>重试</Button> : undefined} />
-        : reviewState === 'ready' ? <ReviewPane key={scopedTask?.taskId ?? 'all'} course={course}
-        submissions={submissions} client={reviewClient} taskId={scopedTask?.taskId ?? null}
+        : reviewState === 'ready' ? <ReviewPane course={course}
+        submissions={submissions} client={reviewClient}
         onChange={readOnly ? undefined : updated => {
           reviewGeneration.current++
           setSubmissions(current => current.map(item => item.submissionId === updated.submissionId ? updated : item))
         }}
-        onOpenDesign={() => setTab('design')} onClearScope={() => setTaskScope(null)} />
+        onOpenDesign={() => setTab('design')} />
         : showReviewLoading ? <div className="t-loading" role="status">正在读取课程提交</div> : null}
     </div> : null}
     {(tab === 'design' || visitedTabs.has('design')) && <div hidden={tab !== 'design'} id="t-panel-design" role="tabpanel" aria-labelledby="t-tab-design">
@@ -1047,12 +1066,11 @@ const filters: { id: ReviewView; label: string }[] = [
 const revisionHelp = '学生会在这次提交的反馈中看到修订要求。'
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent)
 
-export function ReviewPane({ course, submissions, client, taskId, initialView, onChange, onOpenDesign, onClearScope }: {
-  course: TeacherCourse; submissions: TeacherSubmission[]; client: TaskDesignClient; taskId?: string | null
+export function ReviewPane({ course, submissions, client, initialView, onChange, onOpenDesign }: {
+  course: TeacherCourse; submissions: TeacherSubmission[]; client: TaskDesignClient
   initialView?: ReviewView
   onChange?: (submission: TeacherSubmission) => void
   onOpenDesign?: () => void
-  onClearScope?: () => void
 }) {
   const [filePreview, setFilePreview] = useState<PreviewFile | null>(null)
   const [filePreviewAssets, setFilePreviewAssets] = useState<RelativePreviewAsset[]>([])
@@ -1081,10 +1099,9 @@ export function ReviewPane({ course, submissions, client, taskId, initialView, o
       toast.error('附件暂时无法读取，请稍后重试。')
     } finally { setAttachmentBusy(null) }
   }
-  const scoped = taskId ? submissions.filter(item => item.taskId === taskId) : submissions
   const taskTitles = new Map(course.tasks.map(task => [task.taskId, task.title]))
-  const hasPending = scoped.some(item => item.state === 'pending')
-  const hasRevised = scoped.some(item => item.state === 'revised')
+  const hasPending = submissions.some(item => item.state === 'pending')
+  const hasRevised = submissions.some(item => item.state === 'revised')
   // 默认进处理队列；待审阅与待复核都属待处理，不能被漏在默认视图外。
   const startingView: ReviewView = initialView ?? (hasPending || hasRevised ? 'inbox' : 'all')
   const matchesFilter = (item: TeacherSubmission, value: ReviewView) => value === 'all' || (value === 'inbox'
@@ -1095,7 +1112,7 @@ export function ReviewPane({ course, submissions, client, taskId, initialView, o
     return orderSubmissions(items.filter(item => matchesFilter(item, status)
       && (!normalizedQuery || `${item.studentName} ${taskTitles.get(item.taskId) ?? ''}`.toLocaleLowerCase().includes(normalizedQuery))), status)
   }
-  const initialVisible = visibleFor(scoped, startingView, '')
+  const initialVisible = visibleFor(submissions, startingView, '')
   const [filter, setFilter] = useState<ReviewView>(startingView)
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string | undefined>(() => initialVisible[0]?.submissionId)
@@ -1127,7 +1144,7 @@ export function ReviewPane({ course, submissions, client, taskId, initialView, o
       return next
     })
   }
-  const visible = visibleFor(scoped, filter, query)
+  const visible = visibleFor(submissions, filter, query)
   const groups = submissionGroups(visible, filter)
   const showGroupTitles = groups.length > 1
   const inboxCleared = filter === 'inbox' && !query.trim() && visible.length === 0
@@ -1339,7 +1356,7 @@ export function ReviewPane({ course, submissions, client, taskId, initialView, o
   }
   const changeView = (nextFilter: ReviewView, nextQuery: string) => {
     selectionEpoch.current++
-    const nextVisible = visibleFor(scoped, nextFilter, nextQuery)
+    const nextVisible = visibleFor(submissions, nextFilter, nextQuery)
     setFilter(nextFilter)
     setQuery(nextQuery)
     setSaved(null)
@@ -1373,7 +1390,7 @@ export function ReviewPane({ course, submissions, client, taskId, initialView, o
       setRevisionChecks(current => { const next = { ...current }; delete next[id]; return next })
       setSendMotion(value => value + 1)
       if (epoch === selectionEpoch.current) {
-        const rows = visibleFor(scoped.map(item => item.submissionId === id ? updated : item), filter, query)
+        const rows = visibleFor(submissions.map(item => item.submissionId === id ? updated : item), filter, query)
         setSelectedId(rows.some(item => item.submissionId === id) ? id : rows[Math.min(selectedIndex, rows.length - 1)]?.submissionId)
         setSaved({ id, message: '已发送' })
       }
@@ -1393,19 +1410,17 @@ export function ReviewPane({ course, submissions, client, taskId, initialView, o
     }
   }
 
-  if (scoped.length === 0) return <div className="t-review-empty">
+  if (submissions.length === 0) return <div className="t-review-empty">
     <EmptyState art="review" artWidth={190}
-      title={taskId ? '这个任务还没有提交' : '还没有学生提交'}
-      description={taskId ? '学生提交这个任务后，会出现在左侧；看全部可以切回这一轮的所有提交。' : '学生提交后会出现在左侧；也可以先去任务设计确认任务已发布。'}
-      actions={taskId
-        ? <Button variant="outline" type="button" onClick={() => onClearScope?.()}>查看全部提交</Button>
-        : <Button type="button" onClick={() => onOpenDesign?.()}>去任务设计</Button>} />
+      title="还没有学生提交"
+      description="学生提交后会出现在左侧；也可以先去任务设计确认任务已发布。"
+      actions={<Button type="button" onClick={() => onOpenDesign?.()}>去任务设计</Button>} />
   </div>
 
   return <div className={'t-review' + (listCollapsed ? ' is-list-collapsed' : '')}>
     <button type="button" className="t-review-tab-toggle"
-      aria-label={listCollapsed ? `展开提交清单（${visible.length} / ${scoped.length}）` : '收起提交清单'}
-      title={listCollapsed ? `展开提交清单（${visible.length} / ${scoped.length}）` : '收起提交清单'}
+      aria-label={listCollapsed ? `展开提交清单（${visible.length} / ${submissions.length}）` : '收起提交清单'}
+      title={listCollapsed ? `展开提交清单（${visible.length} / ${submissions.length}）` : '收起提交清单'}
       aria-expanded={!listCollapsed} aria-controls="t-review-list-body" onClick={toggleList}>
       <Icon name="review-list" size={20} />
     </button>
@@ -1413,10 +1428,10 @@ export function ReviewPane({ course, submissions, client, taskId, initialView, o
       <div className="t-review-list-head">
         <h2>提交清单</h2>
         <div className="t-review-list-head-end">
-          <span className="t-review-list-count">{visible.length} / {scoped.length}</span>
+          <span className="t-review-list-count">{visible.length} / {submissions.length}</span>
           <button type="button" className="t-review-list-toggle"
-            aria-label={listCollapsed ? `展开提交清单（${visible.length} / ${scoped.length}）` : '收起提交清单'}
-            title={listCollapsed ? `展开提交清单（${visible.length} / ${scoped.length}）` : '收起提交清单'}
+            aria-label={listCollapsed ? `展开提交清单（${visible.length} / ${submissions.length}）` : '收起提交清单'}
+            title={listCollapsed ? `展开提交清单（${visible.length} / ${submissions.length}）` : '收起提交清单'}
             aria-expanded={!listCollapsed} aria-controls="t-review-list-body" onClick={toggleList}>
             <Icon name="review-list" size={20} />
           </button>
@@ -1433,7 +1448,7 @@ export function ReviewPane({ course, submissions, client, taskId, initialView, o
             <SelectField className="t-review-filter" label="按状态筛选" value={filter}
               options={filters.map(item => ({
                 value: item.id,
-                label: `${item.label} ${item.id === 'all' ? scoped.length : scoped.filter(entry => matchesFilter(entry, item.id)).length}`,
+                label: `${item.label} ${item.id === 'all' ? submissions.length : submissions.filter(entry => matchesFilter(entry, item.id)).length}`,
               }))}
               onChange={value => changeView(value as ReviewView, query)} />
           </div>

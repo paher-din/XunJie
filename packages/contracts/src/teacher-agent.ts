@@ -73,6 +73,7 @@ export const teacherHomeChatInputContextSchema = z.strictObject({
   componentWorkspace: teacherComponentWorkspaceSchema.optional(),
   componentRevisionId: z.uuid().optional(),
   componentStageId: z.uuid().optional(),
+  skills: teachingSkillReferencesSchema.optional(),
   pluginRefs: pluginReferencesSchema.optional(),
   materials: z.array(teacherAttachmentSchema).max(64).optional(),
   attachmentNames: sessionMessageAttachmentNamesSchema.optional(),
