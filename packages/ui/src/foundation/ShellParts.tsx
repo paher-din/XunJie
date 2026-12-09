@@ -28,7 +28,7 @@ export function SidebarNavigation({ onHome, onInbox = false, onAgent, onTasks = 
       <span className="navicon"><Icon name="home-2" size={20} variant={onHome ? 'bold' : 'linear'} /></span>首页
     </button>
     {openInbox && <button className={onInbox ? 'sidebtn active' : 'sidebtn'} onClick={openInbox}>
-      <span className="navicon"><Icon name="inbox" size={20} variant={onInbox ? 'bold' : 'linear'} /></span>收件箱
+      <span className="navicon"><Icon name="bell" size={20} variant={onInbox ? 'bold' : 'linear'} /></span>收件箱
       {inboxUnread > 0 && <span className="nav-badge" aria-label={`${inboxUnread} 条未读`}>{inboxUnread > 99 ? '99+' : inboxUnread}</span>}
     </button>}
     {openTasks && <button className={onTasks ? 'sidebtn active' : 'sidebtn'} onClick={openTasks}>
@@ -129,7 +129,7 @@ export function SidebarRailNavigation({ onHome, onInbox = false, onAgent, onTask
       <Icon name="home-2" size={20} variant={onHome ? 'bold' : 'linear'} />
     </button>
     {openInbox && <button className={'railbtn r-inbox' + (onInbox ? ' active' : '')} onClick={openInbox} title="收件箱" aria-label="收件箱">
-      <Icon name="inbox" size={20} variant={onInbox ? 'bold' : 'linear'} />
+      <Icon name="bell" size={20} variant={onInbox ? 'bold' : 'linear'} />
       {inboxUnread > 0 && <span className="rail-dot" aria-label={`${inboxUnread} 条未读`} />}
     </button>}
     {openTasks && <button className={'railbtn r-tasks' + (onTasks ? ' active' : '')} onClick={openTasks}

@@ -6,6 +6,7 @@ import { NotificationStack, toast } from '@xunjie/ui/feedback'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { LibraryPane } from './LibraryPane'
 import { TeacherHomeAgent } from './TeacherHomeAgent'
+import { useTeacherHomeAssistant } from './useTeacherHomeAssistant'
 import { ProductShell } from '../components/ProductShell'
 import { requestDesignExit } from './design-exit'
 import { DelayedSkeleton } from '../components/SkeletonGate'
@@ -17,6 +18,7 @@ import { FirstRunFlow } from '../first-run/FirstRunFlow'
 import { beginFirstRun, finishFirstRun, readFirstRun, type FirstRunRecord } from '../first-run/first-run'
 import { ChannelsTasksClient } from '../product/channels-tasks'
 import { ProductChannelRail } from '../product/ProductChannelRail'
+import { ProductConversationHistory } from '../product/ProductConversationHistory'
 import { ProductSettings, type ProductSettingsTab } from '../product/ProductSettings'
 import { SchoolConnectionRow } from '../product/SchoolConnectionRows'
 import { SettingsFailureBoundary } from '../product/SettingsFailureBoundary'
@@ -308,6 +310,8 @@ export function TeacherSpace() {
   const teacherChannels = useMemo(() => context?.profile === 'local' && !context.readOnly && agentSubject
     ? new ChannelsTasksClient({ ...agentSubject, teacherHome: true })
     : null, [context?.profile, context?.readOnly, agentSubject])
+  // 会话目录跟着外壳走：侧栏展开区、收起轨道面板和对话页读同一份状态。
+  const assistant = useTeacherHomeAssistant(agentSubject, view === 'assistant', requestedSessionId)
   const [notificationEvents, setNotificationEvents] = useState<InboxEvent[]>([])
   const [inboxFocus, setInboxFocus] = useState<{ threadId: string; nonce: number } | null>(null)
   const viewWasInbox = useRef(view === 'inbox')
@@ -413,8 +417,8 @@ export function TeacherSpace() {
       : context && context.account && catalog && catalog.available
         ? <>{review?.error && <div className="t-inline-error" role="alert">{review.error} <button type="button" className="outline" onClick={() => setReviewRefresh(value => value + 1)}>重试</button></div>}
           {view === 'assistant' && agentSubject
-            ? <div className="content content--teacher-home"><TeacherHomeAgent subject={agentSubject} selection={selection}
-              readOnly={!!context.readOnly} channelClient={teacherChannels} requestedSessionId={requestedSessionId}
+            ? <div className="content content--teacher-home"><TeacherHomeAgent subject={agentSubject} assistant={assistant} selection={selection}
+              readOnly={!!context.readOnly}
               onOpenComponentDesigner={id => { setSettingsOpen(false); setOpenComponentId(id); setView('components') }}
               onOpenSource={target => { setSettingsOpen(false); setCourseId(target.courseId)
                 setCourseTab('review'); setCourseTaskId(target.taskId ?? null); setView('workbench') }}
@@ -499,6 +503,27 @@ export function TeacherSpace() {
       onDone={finishTeacherGuide} onSkip={finishTeacherGuide} />
   }
 
+  // 教师助手的历史挂在侧栏「教师助手」下面：展开态就地展开，收起态走图标旁的面板。
+  const assistantHistory = (close: () => void, visible: boolean) => <ProductConversationHistory
+    sessions={assistant.history.items} activeId={assistant.activeId} archiveOpen={assistant.archiveOpen}
+    query={assistant.query} error={assistant.history.error} ready={assistant.history.ready} busy={assistant.history.busy}
+    scopeKey={assistant.history.client?.scope ?? ''} visible={visible} readOnly={!!context?.readOnly}
+    onNew={() => { close(); assistant.startNew() }}
+    onOpen={id => { close(); assistant.open(id) }}
+    onArchiveOpenChange={assistant.setArchiveOpen} onQueryChange={assistant.setQuery}
+    onArchive={id => assistant.history.setArchived(id, true)}
+    onRestore={id => assistant.history.setArchived(id, false)}
+    onRename={assistant.history.rename} onPin={assistant.history.setPinned}
+    onDelete={async id => {
+      const done = await assistant.history.remove(id)
+      if (done) assistant.forget(id)
+      return done
+    }}
+    onRetry={() => void assistant.history.retry()}
+    channelRail={teacherChannels && agentSubject ? <ProductChannelRail client={teacherChannels} scopeKey={agentSubject.spaceKey}
+      enabled={!context?.readOnly} readOnly={!!context?.readOnly}
+      onOpenSession={id => { close(); assistant.open(id) }} /> : undefined} />
+
   return <>
     {showShell ? <ProductShell immersive={false} brandRole="教师" accountName={context!.account!.accountName}
       accountSubtitle="教师 · 教学空间"
@@ -513,10 +538,15 @@ export function TeacherSpace() {
       })}
       onLogout={() => requestDesignExit(() => { setUnbindError(''); setUnbindOpen(true) })}
       navItems={[{ id: 'overview', label: '教学概览', icon: 'home-2', activeIcon: 'home-2' },
-        { id: 'assistant', label: '教师助手', icon: 'chat-round-dots', activeIcon: 'chat-round-dots' },
-        { id: 'inbox', label: '收件箱', icon: 'inbox', activeIcon: 'inbox', badge: courseInbox.unread },
         { id: 'workbench', label: '工作台', icon: 'workbench', activeIcon: 'workbench' },
-        { id: 'components', label: '组件库', icon: 'layers', activeIcon: 'layers' }]}
+        { id: 'components', label: '组件库', icon: 'layers', activeIcon: 'layers' },
+        { id: 'inbox', label: '收件箱', icon: 'bell', activeIcon: 'bell', badge: courseInbox.unread },
+        { id: 'assistant', label: '教师助手', icon: 'sprout', activeIcon: 'sprout' }]}
+      agentNavItem="assistant"
+      agentHistory={assistantHistory}
+      archiveOpen={assistant.archiveOpen} onArchiveOpenChange={assistant.setArchiveOpen}
+      archivedCount={assistant.history.items.filter(item => item.archived && !item.deleted).length}
+      onNewAgentConversation={assistant.startNew}
       onNavItem={id => requestDesignExit(() => {
         setSettingsOpen(false); setOpenComponentId(null); setReturnToTask(null); setView(id as TeacherView); setCourseId(null); setCourseTaskId(null)
       })}

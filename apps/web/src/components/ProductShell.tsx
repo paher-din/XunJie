@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AccountAvatar, AccountMenu, RailHistoryPanel, ShellFrame, SidebarNavigation, SidebarRailNavigation, SidebarToggle, useShellNavigation } from '@xunjie/ui/foundation'
 import { Icon, type IconName } from '@xunjie/ui/icons'
 import { THEME_OPTIONS, useTheme } from '../lib/theme'
@@ -44,6 +44,10 @@ export interface ProductShellProps {
   navItems?: ShellNavItem[]
   onNavItem?: (id: string) => void
   activeNavItem?: string
+  /** Custom navigation: this item owns the assistant conversation history, expanding it in place like the student Agent entry. */
+  agentNavItem?: string
+  /** Custom navigation: the rail's 新对话 action under an active assistant item. */
+  onNewAgentConversation?: () => void
 }
 
 function ProductThemeButton({ visible, rail = false }: { visible: boolean; rail?: boolean }) {
@@ -137,7 +141,7 @@ function ProductAccount({ name, subtitle, avatar, visible, rail, onProfile, onSe
 /** Product presentation consumes real data and callbacks; it owns no business services or routing. */
 export function ProductShell({ children, immersive, accountName, accountSubtitle = '学习空间', avatar, onHome, onInbox, inboxUnread = 0, onAgent, onTasks, tasksActive = false, onSettings, onProfile, onLogout, active,
   agentHistory, archivedCount = 0, archiveOpen = false, onArchiveOpenChange, onAgentIntent, brandRole,
-  navItems, onNavItem, activeNavItem }: ProductShellProps) {
+  navItems, onNavItem, activeNavItem, agentNavItem, onNewAgentConversation }: ProductShellProps) {
   const { collapsed, toggle, setCollapsed } = useShellNavigation()
   const toggleRef = useRef<HTMLButtonElement>(null)
   const mainRef = useRef<HTMLElement>(null)
@@ -145,7 +149,9 @@ export function ProductShell({ children, immersive, accountName, accountSubtitle
   const railTriggerRef = useRef<HTMLButtonElement | null>(null)
   const [railPanel, setRailPanel] = useState<'history' | 'search' | null>(null)
   const railVisible = collapsed && !immersive
-  const railPanelVisible = railVisible && active === 'agent' && railPanel !== null
+  // 学生端的历史归「Agent 对话」，自定义导航由调用方指定承载历史的那一项。
+  const agentActive = navItems ? agentNavItem !== undefined && activeNavItem === agentNavItem : active === 'agent'
+  const railPanelVisible = railVisible && agentActive && railPanel !== null
   const closeRailPanel = useCallback(() => {
     setRailPanel(null)
     const trigger = railTriggerRef.current
@@ -161,7 +167,7 @@ export function ProductShell({ children, immersive, accountName, accountSubtitle
     } else toggleRef.current?.focus({ preventScroll: true })
   }, [collapsed, immersive, railPanelVisible])
 
-  useEffect(() => { if (!railVisible || active !== 'agent') setRailPanel(null) }, [railVisible, active])
+  useEffect(() => { if (!railVisible || !agentActive) setRailPanel(null) }, [railVisible, agentActive])
   useEffect(() => {
     if (!railPanelVisible) return
     const target = archiveOpen ? railPanelRef.current?.querySelector<HTMLElement>('button')
@@ -174,12 +180,22 @@ export function ProductShell({ children, immersive, accountName, accountSubtitle
 
   return <ShellFrame className="product-shell" brandRole={brandRole} collapsed={collapsed} onCollapsedChange={setCollapsed} immersive={immersive} mainRef={mainRef}
     navigation={navItems ? <nav className="side-nav" aria-label="主导航">
-      {navItems.map(item => <button key={item.id} type="button" className={'sidebtn' + (activeNavItem === item.id ? ' active' : '')}
-        aria-current={activeNavItem === item.id ? 'page' : undefined} onClick={() => onNavItem?.(item.id)}>
-        <span className="navicon"><Icon name={activeNavItem === item.id ? item.activeIcon ?? item.icon : item.icon} size={20}
-          variant={activeNavItem === item.id ? 'bold' : 'linear'} /></span>{item.label}
-        {!!item.badge && <span className="nav-badge" aria-label={`${item.badge} 条未读`}>{item.badge > 99 ? '99+' : item.badge}</span>}
-      </button>)}
+      {navItems.map(item => {
+        const current = activeNavItem === item.id
+        const button = <button key={item.id} type="button" className={'sidebtn' + (current ? ' active' : '')}
+          aria-current={current ? 'page' : undefined} onClick={() => onNavItem?.(item.id)}>
+          <span className="navicon"><Icon name={current ? item.activeIcon ?? item.icon : item.icon} size={20}
+            variant={current ? 'bold' : 'linear'} /></span>{item.label}
+          {!!item.badge && <span className="nav-badge" aria-label={`${item.badge} 条未读`}>{item.badge > 99 ? '99+' : item.badge}</span>}
+        </button>
+        if (item.id !== agentNavItem) return button
+        return <Fragment key={item.id}>
+          <div className="sideitem">{button}</div>
+          <div className={agentActive ? 'agent-sub open' : 'agent-sub'} inert={!agentActive} aria-hidden={!agentActive ? true : undefined}>
+            <div className="agent-sub-inner">{agentHistory?.(() => {}, !collapsed && !immersive && agentActive)}</div>
+          </div>
+        </Fragment>
+      })}
     </nav> : <SidebarNavigation onHome={active === 'home'} onInbox={active === 'inbox'} onAgent={active === 'agent'}
       onTasks={tasksActive || active === 'tasks'} openTasks={onTasks}
       inboxUnread={inboxUnread} history={agentHistory?.(() => {}, !collapsed && !immersive && active === 'agent')}
@@ -192,12 +208,54 @@ export function ProductShell({ children, immersive, accountName, accountSubtitle
     toggle={<SidebarToggle collapsed={collapsed} buttonRef={toggleRef} onToggle={toggle} />}
     rail={<>
       {navItems ? <nav className="rail-nav-custom" aria-label="主导航">
-        {navItems.map(item => <button key={item.id} className={'railbtn' + (activeNavItem === item.id ? ' active' : '')} type="button"
-          title={item.label} aria-label={item.label} onClick={() => onNavItem?.(item.id)}>
-          <Icon name={activeNavItem === item.id ? item.activeIcon ?? item.icon : item.icon} size={20}
-            variant={activeNavItem === item.id ? 'bold' : 'linear'} />
-          {!!item.badge && <span className="rail-dot" aria-label={`${item.badge} 条未读`} />}
-        </button>)}
+        <div className="rail-primary">
+          {navItems.map(item => {
+            const current = activeNavItem === item.id
+            const ownsHistory = item.id === agentNavItem
+            return <button key={item.id} className={'railbtn' + (current ? ' active' : '')} type="button"
+              title={item.label} aria-label={item.label}
+              aria-expanded={ownsHistory && current ? railPanel !== null : undefined}
+              onClick={event => {
+                // 收起状态下，历史放在图标旁的面板里：已在这一页时点图标开关面板，否则先导航过去。
+                if (!ownsHistory || !current) { setRailPanel(null); onNavItem?.(item.id); return }
+                if (railPanel) { closeRailPanel(); return }
+                railTriggerRef.current = event.currentTarget
+                onArchiveOpenChange?.(false)
+                setRailPanel('history')
+              }}>
+              <Icon name={current ? item.activeIcon ?? item.icon : item.icon} size={20}
+                variant={current ? 'bold' : 'linear'} />
+              {!!item.badge && <span className="rail-dot" aria-label={`${item.badge} 条未读`} />}
+            </button>
+          })}
+        </div>
+        {/* 助手页的轨道次要动作，和学生端 Agent 入口下面那三枚一致。 */}
+        <div className="rail-assistant-actions">
+          <button className={'railbtn r-new' + (agentActive ? '' : ' off')} type="button"
+            onClick={() => { setRailPanel(null); onArchiveOpenChange?.(false); onNewAgentConversation?.() }}
+            title="新对话" aria-label="新对话" aria-hidden={agentActive ? undefined : true} tabIndex={agentActive ? undefined : -1}>
+            <Icon name="pen-new-square" size={14} />
+          </button>
+          <button className={'railbtn r-archive' + (archiveOpen && railPanel === 'history' ? ' active' : '') + (agentActive ? '' : ' off')}
+            type="button" title="已归档" aria-label="已归档" aria-expanded={agentActive && archiveOpen && railPanel === 'history'}
+            aria-hidden={agentActive ? undefined : true} tabIndex={agentActive ? undefined : -1}
+            onClick={event => {
+              railTriggerRef.current = event.currentTarget
+              if (archiveOpen && railPanel === 'history') { onArchiveOpenChange?.(false); closeRailPanel() }
+              else { onArchiveOpenChange?.(true); setRailPanel('history') }
+            }}>
+            <Icon name="archive" size={14} />
+          </button>
+          <button className={'railbtn r-search' + (agentActive ? '' : ' off')} type="button" title="搜索对话" aria-label="搜索对话"
+            aria-hidden={agentActive ? undefined : true} tabIndex={agentActive ? undefined : -1}
+            onClick={event => {
+              railTriggerRef.current = event.currentTarget
+              if (railPanel === 'search') closeRailPanel()
+              else { onArchiveOpenChange?.(false); setRailPanel('search') }
+            }}>
+            <Icon name="minimalistic-magnifier" size={14} />
+          </button>
+        </div>
       </nav> : <nav aria-label="主导航">
         <SidebarRailNavigation onHome={active === 'home'} onInbox={active === 'inbox'} onAgent={active === 'agent'}
           onTasks={tasksActive || active === 'tasks'} openTasks={onTasks}
