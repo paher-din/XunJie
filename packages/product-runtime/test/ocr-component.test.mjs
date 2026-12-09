@@ -39,8 +39,8 @@ async function serve(t, handler) {
   t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
   return 'http://127.0.0.1:' + server.address().port + '/component.zip';
 }
-async function waitFor(device, check) {
-  const until = Date.now() + 30000;
+async function waitFor(device, check, timeout = 30000) {
+  const until = Date.now() + timeout;
   for (;;) {
     const state = await device.status();
     if (check(state)) return state;
@@ -163,7 +163,18 @@ test('insufficient disk reports a recoverable failure before requesting the arch
   await waitFor(device, s => s.reason === 'disk-space');
   assert.equal(gets, 0);
   free = 10000;
-  device.prepare();
+  device.prepare(true);
   await waitFor(device, s => s.phase === 'ready');
+  assert.equal(gets, 1);
+});
+
+test('a forced retry requested during an attempt runs after the attempt fails', async t => {
+  const opts = await setup(t);
+  let spaceChecks = 0, gets = 0;
+  const url = await serve(t, (_req, res) => { gets++; res.end(bytes); });
+  const device = installer(t, { ...opts, url, freeBytes: async () => ++spaceChecks === 1 ? 4 : 10000 });
+  device.prepare();
+  device.prepare(true);
+  await waitFor(device, s => s.phase === 'ready', 5000);
   assert.equal(gets, 1);
 });
