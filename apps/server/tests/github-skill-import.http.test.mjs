@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import { createLearningEntry } from '@xunjie/product-runtime/learning-http';
 import { StorageError } from '@xunjie/storage';
 import { parseTeachingSkillPackage } from '@xunjie/learning-space/skill-packages';
-import { teachingSkillLimits } from '@xunjie/contracts/agent-skills';
 
 test('GitHub package reads use the current identity and stay local for paired school spaces', async t => {
   const identity = { environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID(), kind: 'personal', name: '学生' };
@@ -110,14 +109,16 @@ test('larger local and GitHub envelopes reach the direct and paired-school libra
   assert.equal(received.length, 2);
 });
 
-test('package parsing checks decoded bytes and SKILL.md after the encoded string ceilings are enlarged', () => {
+test('package parsing accepts decoded bytes and SKILL.md without size ceilings', () => {
   const input = { requestId: randomUUID(), source: 'test', packageVersion: '1', files: [
     { path: 'SKILL.md', encoding: 'utf8', content: '---\nname: test\ndescription: Test\n---\n' },
   ] };
-  assert.throws(() => parseTeachingSkillPackage({ ...input, files: [
-    ...input.files, { path: 'too-large.txt', encoding: 'utf8', content: 'x'.repeat(teachingSkillLimits.fileBytes + 1) },
-  ] }), { code: 'invalid' });
-  assert.throws(() => parseTeachingSkillPackage({ ...input, files: [
-    { ...input.files[0], content: input.files[0].content + 'x'.repeat(teachingSkillLimits.bodyBytes) },
-  ] }), { code: 'invalid' });
+  const binary = Buffer.alloc(9 * 1024 * 1024, 255).toString('base64');
+  const parsed = parseTeachingSkillPackage({ ...input, files: [
+    ...input.files, { path: 'large.bin', encoding: 'base64', content: binary },
+  ] });
+  assert.equal(parsed.attachments[1].byteLength, 9 * 1024 * 1024);
+  const longBody = input.files[0].content + 'x'.repeat(4 * 1024 * 1024 + 1);
+  const parsedBody = parseTeachingSkillPackage({ ...input, files: [{ ...input.files[0], content: longBody }] });
+  assert.equal(parsedBody.files[0].content, longBody);
 });
