@@ -8,6 +8,10 @@
   padding: 2px 0 8px;
   border-bottom: 1px solid var(--line);
 }
+/* 侧栏里通道区紧跟搜索框，两者是一组工具入口，组间距收到 8px；下方对话分组仍保持 16px。 */
+.agent-search:has(+ .agent-groups > .agent-channel-rail) {
+  margin-bottom: 4px;
+}
 .agent-channel-rail.has-bindings {
   margin-top: -2px;
   padding-top: 4px;
