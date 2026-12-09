@@ -2050,6 +2050,9 @@ test('component-only navigation protects an unretained action and its independen
     await input.fill('发送后继续写的独立草稿')
     const refusals = await page.evaluate(() => (window as unknown as { refusedActions: number }).refusedActions)
     await page.getByRole('button', { name: '返回活动列表', exact: true }).click()
+    // 离场要先把工作区与草稿写盘才轮到动作队列，慢机上这一步比一次点击的间隔长。
+    // 等页面亲口说“没保护住”再放开存储，否则这次离场可能在放开之后才写成功并自行离开。
+    await expect(page.getByText('本机内容尚未得到保护，请保留当前页面并复制或导出作品。')).toBeVisible()
     await expect.poll(() => page.evaluate(() => (window as unknown as { refusedActions: number }).refusedActions)).toBeGreaterThan(refusals)
     await expect(page).toHaveURL(url => url.searchParams.get('activity') === activity.activityId)
     await expect(page.locator('iframe[title="材料标注"]')).toBeVisible()
