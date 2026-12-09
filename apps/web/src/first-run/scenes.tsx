@@ -422,7 +422,7 @@ function TeacherReview() {
     <div className="content teacher-page content--review-workspace">
       <TeacherTabs active="review" courseName={course.name} />
       <Suspense fallback={null}><ReviewPane course={course} submissions={submissions} client={null as unknown as TaskDesignClient}
-        initialView="all" onChange={() => {}} onOpenDesign={() => {}} onClearScope={() => {}} /></Suspense>
+        initialView="all" onChange={() => {}} onOpenDesign={() => {}} /></Suspense>
     </div>
   </TeacherShell>
 }
