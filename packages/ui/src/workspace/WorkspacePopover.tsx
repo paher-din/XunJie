@@ -103,6 +103,10 @@ export function WorkspacePopover({ label, icon, children, closeOnAction = false,
         setMode(current => current ?? 'hover')
       } : undefined}
       onPointerLeave={openOnHover ? scheduleHoverExit : undefined}
+      onFocus={openOnHover ? () => {
+        cancelHoverExit()
+        setMode(current => current ?? 'hover')
+      } : undefined}
       onClick={() => setMode(current => current === 'explicit' ? null : 'explicit')}>
       {icon && <Icon name={icon} size={16} />}{triggerContent ?? <span>{label}</span>}{!bare && <Icon name="alt-arrow-down" size={12} />}
     </button>

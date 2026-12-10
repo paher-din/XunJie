@@ -1050,7 +1050,7 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
                   onClick={() => resolveChange(item.id, field, 'accept')}><Icon name="check-circle" size={15} /></button>
                 <button className="t-review-secondary" type="button" title="撤销" aria-label="撤销"
                   onClick={() => resolveChange(item.id, field, 'reject')}><Icon name="undo-left-round" size={15} /></button>
-                <details className="t-agent-inline-comment"><summary className="t-design-inline-icon" title="批注"
+                <details className="t-agent-inline-comment"><summary className="t-review-secondary" title="批注"
                   aria-label={state?.comment ? '编辑批注' : '批注'}><Icon name="chat-round-dots" size={15} /></summary>
                   <form className="t-review-comment-form" onSubmit={event => {
                     event.preventDefault()
