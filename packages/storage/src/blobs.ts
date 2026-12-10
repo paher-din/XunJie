@@ -1,15 +1,20 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { constants, realpathSync } from 'node:fs';
-import { link, lstat, mkdir, open, readdir, realpath, unlink } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { chmod, link, lstat, mkdir, open, readdir, realpath, rename, rm, rmdir, unlink } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+
+type Original = { header: string; sha256: string; byteLength: number };
+type ReadablePointer = Original & { name: string };
 
 export interface BlobBackend {
   readonly id: string;
   /** Host-only physical location. Never contains backend credentials. */
-  readonly location?: Readonly<{ kind: 'file'; root: string } | { kind: 's3'; endpoint: string; bucket: string }>;
+  readonly location?: Readonly<{ kind: 'file'; root: string; readableRoot?: string } | { kind: 's3'; endpoint: string; bucket: string }>;
   put(key: string, bytes: Uint8Array): Promise<void>;
   get(key: string): Promise<Uint8Array>;
-  /** Caller must hold a durable PG row delete claim which serializes removal against uploads for this key. */
+  /** Internal file-backend capability. Call after locking the resource row and its owner/content identity. */
+  expose?(key: string, original: Original, name: string): Promise<string>;
+  /** Caller must serialize removal against uploads for this key. */
   remove(key: string): Promise<void>;
 }
 
@@ -44,6 +49,24 @@ function fileError(error: unknown): BlobError {
     case 'EISDIR': return new BlobError('corrupt');
     default: return new BlobError('unavailable');
   }
+}
+
+function physicalPath(path: string): string {
+  const missing: string[] = [];
+  for (;;) {
+    try { return join(realpathSync.native(path), ...missing); }
+    catch (error) {
+      const parent = dirname(path);
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === path) throw fileError(error);
+      missing.unshift(basename(path));
+      path = parent;
+    }
+  }
+}
+
+function within(parent: string, path: string): boolean {
+  const child = relative(parent, path);
+  return !isAbsolute(child) && child !== '..' && !child.startsWith(`..${sep}`);
 }
 
 async function syncDirectory(path: string): Promise<void> {
@@ -91,24 +114,96 @@ async function readBlob(path: string, durable = false): Promise<Uint8Array> {
   } finally { await file.close(); }
 }
 
-export function createFileBackend(options: { id: string; root: string }): BlobBackend {
+function readableName(name: string): string {
+  const cleaned = (name.split(/[/\\]/).at(-1) ?? '').normalize('NFC')
+    .replace(/[<>:"|?*\p{Cc}\p{Cf}]/gu, '_').replace(/^[. ]+|[. ]+$/g, '');
+  const extension = /\.[a-z0-9]{1,16}$/i.exec(cleaned)?.[0] ?? '';
+  let stem = cleaned.slice(0, cleaned.length - extension.length) || 'original';
+  if (/^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$) *(\.|$)/i.test(stem)) stem = `_${stem}`;
+  while (Buffer.byteLength(stem + extension) > 80) stem = [...stem].slice(0, -1).join('');
+  return stem.replace(/[. ]+$/g, '') + extension;
+}
+
+async function ifPresent<T>(action: () => Promise<T>): Promise<T | undefined> {
+  try { return await action(); }
+  catch (error) { if (fileError(error).code !== 'missing') throw error; }
+}
+
+async function unlinkIfPresent(path: string): Promise<void> {
+  await ifPresent(() => unlink(path));
+}
+
+async function removeEmptyDirectory(path: string): Promise<void> {
+  try { await rmdir(path); }
+  catch (error) {
+    if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+  }
+  await ifPresent(() => syncDirectory(dirname(path)));
+}
+
+function pointerPath(path: string): string {
+  return join(dirname(path), `.${basename(path)}.readable`);
+}
+
+async function readPointer(path: string): Promise<ReadablePointer | undefined> {
+  const bytes = await ifPresent(() => readBlob(path));
+  if (!bytes) return;
+  let value: Partial<ReadablePointer> | null;
+  try { value = JSON.parse(Buffer.from(bytes).toString('utf8')); }
+  catch { throw new BlobError('corrupt'); }
+  if (!value || typeof value.name !== 'string' || value.name !== readableName(value.name)
+    || typeof value.header !== 'string' || !/^xunjie-resource\/1 [0-9a-f-]{36}\n$/i.test(value.header)
+    || typeof value.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.sha256)
+    || typeof value.byteLength !== 'number' || !Number.isSafeInteger(value.byteLength) || value.byteLength < 0) throw new BlobError('corrupt');
+  return value as ReadablePointer;
+}
+
+function sameContent(a: Original, b: Original): boolean {
+  return a.sha256 === b.sha256 && a.byteLength === b.byteLength;
+}
+
+function verifyOriginal(original: Original, bytes: Uint8Array): void {
+  if (bytes.byteLength !== original.byteLength || createHash('sha256').update(bytes).digest('hex') !== original.sha256) {
+    throw new BlobError('corrupt');
+  }
+}
+
+function payload(original: Original, envelope: Uint8Array): Uint8Array {
+  const header = Buffer.from(original.header, 'ascii');
+  if (!header.equals(envelope.subarray(0, header.length))) throw new BlobError('corrupt');
+  const bytes = envelope.subarray(header.length);
+  verifyOriginal(original, bytes);
+  return bytes;
+}
+
+async function publishReadable(path: string, bytes: Uint8Array): Promise<void> {
+  // A content lock makes this deterministic staging name safe to reclaim after a crash.
+  const temporary = `${path}.pending`;
+  await unlinkIfPresent(temporary);
+  const file = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try {
+    try { await file.writeFile(bytes); await file.sync(); }
+    finally { await file.close(); }
+    await rename(temporary, path);
+    await syncDirectory(dirname(path));
+  } finally { await unlinkIfPresent(temporary); }
+}
+
+const originalAnchor = (path: string) => join(dirname(path), '.original');
+
+export function createFileBackend(options: { id: string; root: string; readableRoot?: string }): BlobBackend {
   const { id } = options;
   validateId(id);
   const root = resolve(options.root);
-  // Resolve existing ancestors even before a new resource root is created.
-  // IO still uses the configured root so symlink rejection stays intact.
-  let ancestor = root;
-  const missing: string[] = [];
-  let physicalRoot: string;
-  for (;;) {
-    try { physicalRoot = join(realpathSync.native(ancestor), ...missing); break; }
-    catch (error) {
-      const parent = dirname(ancestor);
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === ancestor) throw fileError(error);
-      missing.unshift(basename(ancestor)); ancestor = parent;
-    }
+  const readableRoot = options.readableRoot === undefined ? undefined : resolve(options.readableRoot);
+  const physicalRoot = physicalPath(root);
+  const physicalReadable = readableRoot && physicalPath(readableRoot);
+  if (physicalReadable && (within(physicalReadable, physicalRoot) || within(physicalRoot, physicalReadable))) {
+    throw new BlobError('forbidden');
   }
-  const location = Object.freeze({ kind: 'file' as const, root: physicalRoot });
+  const location = Object.freeze({
+    kind: 'file' as const, root: physicalRoot, ...(physicalReadable ? { readableRoot: physicalReadable } : {}),
+  });
   async function target(key: string, create: boolean): Promise<string> {
     validateKey(key);
     await directory(root, create);
@@ -122,11 +217,10 @@ export function createFileBackend(options: { id: string; root: string }): BlobBa
     }
     return join(parent, parts[parts.length - 1]!);
   }
-  return {
+  const legacy: BlobBackend = {
     id,
     get location() { return location; },
-    async put(key, bytes) {
-      const content = Uint8Array.from(bytes);
+    async put(key, content) {
       let temporary: string | undefined;
       let published = false;
       try {
@@ -197,6 +291,121 @@ export function createFileBackend(options: { id: string; root: string }): BlobBa
         const failure = fileError(error);
         if (failure.code !== 'missing') throw failure;
       }
+    },
+  };
+  async function originalPath(key: string, pointer: ReadablePointer, create: boolean): Promise<string> {
+    if (!readableRoot) throw new BlobError('unavailable');
+    await directory(readableRoot, create);
+    const owner = key.slice(0, key.lastIndexOf('/'));
+    const namespace = createHash('sha256').update(JSON.stringify([physicalRoot, id, owner])).digest('hex').slice(0, 24);
+    const originals = join(readableRoot, 'originals');
+    await directory(originals, create);
+    const content = join(originals, `${pointer.sha256}-${pointer.byteLength}`);
+    await directory(content, create);
+    const object = join(content, namespace);
+    await directory(object, create);
+    return join(object, pointer.name);
+  }
+
+  async function otherPointer(path: string, original: Original): Promise<ReadablePointer | undefined> {
+    const parent = dirname(path);
+    for (const entry of await readdir(parent)) {
+      if (entry === basename(path) || !/^\.[a-z0-9_-]+\.readable$/.test(entry)) continue;
+      const pointer = await readPointer(join(parent, entry));
+      if (pointer && sameContent(pointer, original)) return pointer;
+    }
+  }
+
+  async function get(key: string): Promise<Uint8Array> {
+    try {
+      const envelope = await ifPresent(() => legacy.get(key));
+      if (envelope) return envelope;
+      const pointer = await readPointer(pointerPath(await target(key, false)));
+      if (!pointer) throw new BlobError('missing');
+      const path = await originalPath(key, pointer, false);
+      const bytes = await ifPresent(() => readBlob(originalAnchor(path))) ?? await readBlob(path);
+      verifyOriginal(pointer, bytes);
+      return new Uint8Array(Buffer.concat([Buffer.from(pointer.header, 'ascii'), bytes]));
+    } catch (error) { throw fileError(error); }
+  }
+
+  async function expose(key: string, original: Original, name: string): Promise<string> {
+    try {
+      const marker = pointerPath(await target(key, false));
+      const previous = await readPointer(marker);
+      if (previous && (!sameContent(previous, original) || previous.header !== original.header)) throw new BlobError('corrupt');
+      const bytes = payload(original, await get(key));
+      const pointer = previous ?? { ...original, name: (await otherPointer(marker, original))?.name ?? readableName(name) };
+      const path = await originalPath(key, pointer, true);
+      // Publish the recovery pointer before the original. A retry can find the
+      // chosen name and either finish the write or remove the old envelope.
+      if (!previous) await publishReadable(marker, Buffer.from(JSON.stringify(pointer)));
+      await syncDirectory(dirname(marker));
+      const anchor = originalAnchor(path);
+      const existing = await ifPresent(() => readBlob(anchor));
+      if (!existing) await publishReadable(anchor, bytes);
+      else verifyOriginal(original, existing);
+      await chmod(anchor, 0o444);
+      const fixed = await lstat(anchor);
+      const visible = await ifPresent(() => lstat(path));
+      if (visible && (visible.dev !== fixed.dev || visible.ino !== fixed.ino)) {
+        if (!visible.isFile() || visible.isSymbolicLink()) throw new BlobError('forbidden');
+        await rm(path);
+      }
+      if (!visible || visible.dev !== fixed.dev || visible.ino !== fixed.ino) await link(anchor, path);
+      await syncDirectory(dirname(path));
+      await legacy.remove(key);
+      return path;
+    } catch (error) { throw fileError(error); }
+  }
+
+  return {
+    ...legacy,
+    get,
+    ...(readableRoot ? { expose } : {}),
+    async put(key, bytes) {
+      // Replays of a promoted object keep its raw backing. A missing raw object
+      // can still be refetched as an envelope and promoted again explicitly.
+      const content = Uint8Array.from(bytes);
+      try {
+        const path = await ifPresent(() => target(key, false));
+        const pointer = path && await readPointer(pointerPath(path));
+        if (pointer) {
+          try { payload(pointer, content); }
+          catch { throw new BlobError('identity-conflict'); }
+          const current = await ifPresent(() => get(key));
+          if (current) {
+            if (!Buffer.from(current).equals(content)) throw new BlobError('identity-conflict');
+            return;
+          }
+        }
+        await legacy.put(key, content);
+      } catch (error) { throw fileError(error); }
+    },
+    async remove(key) {
+      try {
+        const targetPath = await ifPresent(() => target(key, false));
+        if (!targetPath) return;
+        const marker = pointerPath(targetPath);
+        const pointer = await readPointer(marker);
+        if (pointer && !readableRoot) throw new BlobError('unavailable');
+        await legacy.remove(key);
+        if (pointer && !await otherPointer(marker, pointer)) {
+          const path = await ifPresent(() => originalPath(key, pointer, false));
+          if (path) {
+            await rm(path, { force: true });
+            await rm(originalAnchor(path), { force: true });
+            await unlinkIfPresent(`${originalAnchor(path)}.pending`);
+            await unlinkIfPresent(`${path}.pending`);
+            await syncDirectory(dirname(path));
+            await removeEmptyDirectory(dirname(path));
+            await removeEmptyDirectory(dirname(dirname(path)));
+          }
+        }
+        await unlinkIfPresent(`${marker}.pending`);
+        await unlinkIfPresent(marker);
+        await syncDirectory(dirname(marker));
+      } catch (error) { throw fileError(error); }
     },
   };
 }

@@ -14,10 +14,16 @@ import type { SessionMaterials } from '@xunjie/agents/capabilities/documents/ind
 import { personalMaterialSaveSchema, personalMaterialUpdateSchema, personalMaterialRemoveSchema, personalMaterialReadSchema } from '@xunjie/contracts/personal-materials';
 import { pdfUploadSchema, pdfReadInputSchema, pdfFindInputSchema } from '@xunjie/contracts/pdf-materials';
 import { sessionSkillSelectSchema, teachingSkillReferenceSchema, type SessionSkillsPort } from '@xunjie/contracts/agent-skills';
+import type { createDesktopFiles } from '../desktop-files.js';
 
 export interface SessionHttpPort {
+  desktopFiles?: Pick<ReturnType<typeof createDesktopFiles>, 'original'> & {
+    exposePersonal(identity: SpaceIdentity, scope: { kind: 'session'; sessionId: string }, id: string, version: number): Promise<string>;
+    exposePdf(identity: SpaceIdentity, scope: { kind: 'session'; sessionId: string }, id: string): Promise<string>;
+  };
   workspaceHistoryExit?(session: AgentSession): Promise<void>;
   recordProfileConversation?(session: AgentSession, conversation: AgentConversation): Promise<void>;
+  recordDesktopConversation?(session: AgentSession, readFull: () => Promise<AgentConversation>): Promise<void>;
   sessions: {
     list(identity: SpaceIdentity): Promise<AgentSession[]>;
     create(identity: SpaceIdentity, input: CreateAgentSession): Promise<AgentSession>;
@@ -177,7 +183,27 @@ export async function routeAgentSessions(host: SessionHttpPort, identity: SpaceI
     if (session.deleted || (teacher ? !teacherScenarios.includes(session.scenario) : session.scenario !== 'student-assistant'))
       throw new StorageError('missing');
     if (method !== 'GET' && session.archived) throw new StorageError('conflict');
-    return routeSessionMaterials(await host.materials(identity, sessionId), identity, sessionId, parts.slice(2), method, body);
+    const owner = await host.materials(identity, sessionId);
+    const route = parts.slice(2), scope = { kind: 'session' as const, sessionId };
+    const result = await routeSessionMaterials(owner, identity, sessionId, route, method, body);
+    if (host.desktopFiles && (route.length === 1 || route[0] === 'materials' && route.length === 2 && method === 'POST')
+      && (identity.kind === 'personal' || method === 'POST')) {
+      if (route[0] === 'materials') {
+        const materials = result as Awaited<ReturnType<typeof owner.personal.list>> | Awaited<ReturnType<typeof owner.personal.receive>>;
+        for (const material of Array.isArray(materials) ? materials : [materials]) {
+          await host.desktopFiles.exposePersonal(identity, scope, material.materialId, material.currentVersion).then(path =>
+            host.desktopFiles!.original(identity, '资料库', material.materialId + '/' + material.currentVersion, material.name, path, sessionId)).catch(() => {});
+        }
+      } else {
+        const documents = result as Awaited<ReturnType<typeof owner.pdf.list>> | Awaited<ReturnType<typeof owner.pdf.upload>>;
+        for (const document of Array.isArray(documents) ? documents : [documents]) {
+          if (document.courseSource) continue;
+          await host.desktopFiles.exposePdf(identity, scope, document.documentId).then(path =>
+            host.desktopFiles!.original(identity, '资料库', document.documentId, document.name, path, sessionId)).catch(() => {});
+        }
+      }
+    }
+    return result;
   }
   let call: BrowserAgentSessionCall | undefined;
   const make = createBrowserAgentSessionCall;
@@ -215,6 +241,16 @@ export async function routeAgentSessions(host: SessionHttpPort, identity: SpaceI
     const result = await callBrowserAgentSession(host, identity, sessionId, operation);
     if (!teacher && operation.operation === 'conversation' && host.recordProfileConversation) {
       await host.recordProfileConversation(await host.sessions.read(identity, sessionId), result as AgentConversation).catch(() => {});
+    }
+    if (operation.operation === 'conversation' && host.recordDesktopConversation && identity.kind === 'school') {
+      const conversation = result as AgentConversation;
+      if (!operation.args.after || conversation.reset || conversation.retractedMessageIds?.length
+        || conversation.messages.some(message => message.state === 'settled')) {
+        await host.recordDesktopConversation(await host.sessions.read(identity, sessionId), async () => {
+          if (!operation.args.after) return conversation;
+          return await callBrowserAgentSession(host, identity, sessionId, make(identity, sessionId, 'conversation', { after: 0 })) as AgentConversation;
+        }).catch(() => {});
+      }
     }
     return result;
   };

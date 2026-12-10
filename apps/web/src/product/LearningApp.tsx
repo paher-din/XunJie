@@ -1404,6 +1404,16 @@ export function LearningView({ initialContext, initialHome, homeDocumentSlot }: 
       setError('原发布版本已不对当前账号开放。')
       return
     }
+    if (identity?.kind === 'school' && context && (window as Window & { xunjieDesktop?: unknown }).xunjieDesktop) {
+      try {
+        await learningSubjectRequest(identity, key, context.clientNamespace, 'files/course-material',
+          { releaseId: course.releaseId, materialId: item.materialId })
+        toast.success('已保存到资料目录。')
+      } catch (cause) {
+        toast.error(errorText(cause))
+      }
+      return
+    }
     if (material?.releaseId === course.releaseId && material.materialId === item.materialId) {
       saveMaterialFile(material)
       return

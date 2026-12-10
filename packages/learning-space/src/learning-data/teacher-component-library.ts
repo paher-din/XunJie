@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { StorageError, type Migration, type OwnedStorage, type OwnedTransaction } from '@xunjie/storage';
@@ -565,19 +565,54 @@ export function createTeacherComponentLibrary(
     return teacherComponentDetailSchema.parse({ item, draft, latestBundle });
   }
 
-  async function readVersionBundle(identity: SpaceIdentity, componentId: string, version: number): Promise<ComponentImport> {
+  async function readVersionPins(identity: SpaceIdentity, componentId: string, version: number, forExposure = false) {
     await deps.authorize(identity);
     // Task drafts resolve immutable pins even after their library entry has been removed.
     const { rows } = await storage.read(`
       SELECT v.manifest,v.resource_pins,v.definition_digest FROM teacher_component_versions v
       JOIN teacher_component_items i USING(component_id)
       WHERE v.component_id=$1 AND v.version=$2 AND i.environment_id=$3 AND i.space_id=$4 AND i.principal_id=$5
-    `, [componentId, version, identity.environmentId, identity.spaceId, identity.principalId]);
+        AND (NOT $6::boolean OR i.deleted_at IS NULL)
+    `, [componentId, version, identity.environmentId, identity.spaceId, identity.principalId, forExposure]);
     const verRow = rows[0] ?? fail('missing');
     const manifest = componentAnyManifestSchema.parse(verRow.manifest);
     if (manifestDigest(manifest) !== String(verRow.definition_digest)) fail('corrupt');
     const pins = z.array(resourcePinSchema).parse(verRow.resource_pins);
+    return { manifest, pins };
+  }
+
+  async function readVersionBundle(identity: SpaceIdentity, componentId: string, version: number): Promise<ComponentImport> {
+    const { manifest, pins } = await readVersionPins(identity, componentId, version);
     return readBundleFromPins(storage, manifest, pins, operationId(`library-version:${componentId}:${version}`));
+  }
+
+  async function exposeVersion(identity: SpaceIdentity, componentId: string, version: number) {
+    if (!storage.exposeResource) throw new StorageError('unavailable');
+    const { manifest, pins } = await readVersionPins(identity, z.uuid().parse(componentId), z.number().int().positive().parse(version), true);
+    const algorithm = manifestAlgorithm(manifest);
+    const originalFiles = [
+      { slot: 'entry', filename: 'entry.html', resource: manifest.entry },
+      ...(algorithm ? [{ slot: 'algorithm', filename: 'algorithm.wasm', resource: algorithm.resource }] : []),
+      ...manifestDependencies(manifest).map(resource => ({
+        slot: `dependency:${resource.dependencyId}`, filename: `${resource.dependencyId}.js`, resource,
+      })),
+      ...(runtimeAdapter(manifest)?.resources ?? []).map(resource => ({
+        slot: `runtime:${resource.path}`, filename: resource.path, resource,
+      })),
+    ];
+    const bySlot = new Map(pins.map(pin => [pin.slot, pin]));
+    const originals = await Promise.all(originalFiles.map(async ({ slot, filename, resource }) => {
+      const pin = bySlot.get(slot) ?? fail('corrupt');
+      const fixed = await storage.resource(pin.storageResourceId);
+      if (pin.resourceId !== resource.resourceId || pin.sha256 !== resource.sha256 || pin.byteLength !== resource.byteLength
+        || fixed.sha256 !== resource.sha256 || fixed.byteLength !== resource.byteLength) return fail('corrupt');
+      return { filename, resourceId: pin.storageResourceId };
+    }));
+    const files = [];
+    for (const { filename, resourceId } of originals) {
+      files.push({ filename, path: await storage.exposeResource(resourceId, posix.basename(filename)) });
+    }
+    return { manifest, files };
   }
 
   async function list(
@@ -1327,6 +1362,7 @@ export function createTeacherComponentLibrary(
     execute,
     list,
     readVersionBundle,
+    exposeVersion,
     listApprovedDependencies,
     validate: () => validateTeacherComponentLibrary(storage),
   };

@@ -9,7 +9,7 @@ import { createSkills } from '../../dist/learning-data/skills.js';
 export const packageInput = (name, extra = {}) => ({ requestId: randomUUID(), source: 'local:' + name, packageVersion: '1',
   files: [{ path: 'SKILL.md', encoding: 'utf8', content: `---\nname: ${name}\ndescription: Fixed student guidance\n---\nOriginal ${name} body` },
     { path: 'references/example.md', encoding: 'utf8', content: 'An inert attachment.' }], ...extra });
-export async function skillFixture(t) {
+export async function skillFixture(t, { readable = false } = {}) {
   const pg = await nativeFixture(), handles = [], cleanups = [];
   t.after(async () => { try { for (const cleanup of cleanups.reverse()) await cleanup(); for (const storage of handles.reverse()) await storage.close(); } finally { await pg.close(); } });
   // The fixture mirrors the shipped schema: PDF originals now live under the
@@ -19,7 +19,7 @@ export async function skillFixture(t) {
   const migrations = learningMigrations;
   const owner = { environmentId: randomUUID(), serviceId: randomUUID() }, target = { ...owner, version: 1 };
   const binding = await provisionStorage({ admin: pg.admin, owner, password: randomUUID(), migrations });
-  const backend = createFileBackend({ id: 'skills', root: pg.root + '/objects' });
+  const backend = createFileBackend({ id: 'skills', root: pg.root + '/objects', ...(readable ? { readableRoot: pg.root + '/XunJie' } : {}) });
   const storage = await openStorage({ binding, backend, migrations }); handles.push(storage);
   const identity = { environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID(), kind: 'personal', name: '学生' };
   let allowed = true;
@@ -39,6 +39,6 @@ export async function skillFixture(t) {
     const next = await openStorage({ binding: nextBinding, migrations: nextMigrations, backend: createFileBackend({ id: name, root: pg.root + '/' + name }) });
     handles.push(next); return next;
   }
-  return { storage, identity, target, data, sessions, session, host, skills, open,
+  return { pg, binding, migrations, storage, identity, target, data, sessions, session, host, skills, open,
     beforeClose(cleanup) { cleanups.push(cleanup); }, deny() { allowed = false; } };
 }

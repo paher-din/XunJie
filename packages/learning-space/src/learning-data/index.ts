@@ -31,7 +31,7 @@ import { teachingDependencyCallSchema } from '@xunjie/contracts/teaching-agent';
 import { isTeachingDependencyRead } from './dependency-semantics.js';
 import { createCourseActivitySchema, courseActivityBindingSchema } from '@xunjie/contracts/courses';
 import type { CourseActivityBinding, CourseBindingAuthority, CourseUpgradeProof } from '@xunjie/contracts/courses';
-import type { SpaceIdentity, SpaceAuthority } from '@xunjie/contracts/spaces';
+import { spaceIdentitySchema, type SpaceIdentity, type SpaceAuthority } from '@xunjie/contracts/spaces';
 import { createWorks, workMigration, validateWorks } from './works.js';
 import type { PdfIndexNotice } from './pdf-index.js';
 import { workspaceIndexMigration } from './workspace-index-store.js';
@@ -90,9 +90,46 @@ teacherWorkspaceMigration, { version: 37, name: 'shared-material-originals', sql
   ALTER TABLE study_copy_cache ADD COLUMN resource_id uuid;
 ` }, teacherWorkspaceSettingsMigration, teacherWorkspaceRecoveryMigration, pdfIndexMigration, submissionNoticeMigration,
 workspaceHistoryIndexMigration, workspaceIndexMigration, submissionFeedbackMigration, assistantChannelMigration,
-assistantChannelOutboxMigration, submissionNumberMigration, studentProfileMigration, teacherComponentLibraryMigration, componentPresentationMigration, componentDeletionMigration];
+assistantChannelOutboxMigration, submissionNumberMigration, studentProfileMigration, teacherComponentLibraryMigration, componentPresentationMigration, componentDeletionMigration,
+{ version: 52, name: 'saved-course-originals', sql: `
+  CREATE TABLE saved_course_originals (
+    save_id text PRIMARY KEY,
+    identity jsonb NOT NULL,
+    release_id uuid NOT NULL,
+    material_id uuid NOT NULL,
+    title text NOT NULL,
+    resource_id uuid NOT NULL
+  );
+` }];
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const scope = (identity: SpaceIdentity) => [identity.environmentId, identity.spaceId, identity.principalId];
+
+export type SavedCourseOriginal = {
+  identity: SpaceIdentity; releaseId: string; materialId: string; title: string; resourceId: string;
+};
+
+export function createSavedCourseOriginals(storage: OwnedStorage) {
+  return {
+    async retain({ identity, releaseId, materialId, title, resourceId }: SavedCourseOriginal) {
+      const subject = scope(identity);
+      const saveId = 'saved-course-original:' + canonicalDigest([...subject, identity.kind, releaseId, materialId]);
+      const pin = 'desktop-course-original:' + canonicalDigest([...subject, resourceId]);
+      await storage.request({ requestId: saveId, fingerprint: canonicalDigest([title, resourceId]) }, async tx => {
+        await tx.reference(pin, resourceId);
+        await tx.query(`INSERT INTO saved_course_originals (save_id,identity,release_id,material_id,title,resource_id)
+          VALUES ($1,$2,$3,$4,$5,$6)`, [saveId, identity, releaseId, materialId, title, resourceId]);
+        return null;
+      });
+    },
+    async list(): Promise<SavedCourseOriginal[]> {
+      const { rows } = await storage.read<Omit<SavedCourseOriginal, 'identity'> & { identity: unknown }>(
+        `SELECT identity,release_id AS "releaseId",material_id AS "materialId",title,resource_id AS "resourceId"
+          FROM saved_course_originals ORDER BY save_id`);
+      return rows.map(row => ({ ...row, identity: spaceIdentitySchema.parse(row.identity) }));
+    },
+  };
+}
+
 const fail = (code: 'missing' | 'forbidden' | 'identity-conflict' | 'invalid'): never => { throw new StorageError(code); };
 const definitive = (error: unknown) => error instanceof StorageError
   && ['forbidden', 'missing', 'corrupt', 'invalid'].includes(error.code);

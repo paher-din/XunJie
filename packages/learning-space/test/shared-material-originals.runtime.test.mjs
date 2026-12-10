@@ -88,10 +88,12 @@ test('concurrent release downloads and PDF imports share a physical original and
 
 test('legacy inline downloads survive upgrade; corrupt partial downloads are refetched and only verified content is retained', async t => {
   const open = await fixture(t), before = await open(learningMigrations.filter(m => m.version < 37));
-  const bytes = fixedPdf(), full = release(descriptor(bytes)), split = release({ ...descriptor(bytes), chunked: true });
+  const bytes = fixedPdf();
+  const splitBytes = Buffer.concat([bytes, Buffer.from('\n')]);
+  const full = release(descriptor(bytes)), split = release({ ...descriptor(splitBytes), chunked: true });
   const content = { ...full.materials[0], contentBase64: bytes.toString('base64') };
   const key = sha(JSON.stringify([actor.environmentId, actor.spaceId, actor.principalId]));
-  const seed = [[route(full), content], [route(split) + '/parts/0', { offset: 0, contentBase64: Buffer.alloc(bytes.length).toString('base64') }]];
+  const seed = [[route(full), content], [route(split) + '/parts/0', { offset: 0, contentBase64: Buffer.alloc(splitBytes.length).toString('base64') }]];
   for (const r of [full, split]) seed.push(['releases/' + r.releaseId, r]);
   await before.store.request({ requestId: randomUUID(), fingerprint: 'legacy inline rows' }, async tx => {
     for (const [name, value] of seed) await tx.query('INSERT INTO study_copy_cache VALUES($1,$2,$3,$4)', [key, actor, name, value]);
@@ -105,7 +107,7 @@ test('legacy inline downloads survive upgrade; corrupt partial downloads are ref
   let serveCorrupt = true, calls = 0;
   const courses = createDownloadedCourses(copies, async () => {}, async (_, path) => {
     assert.equal(path, route(split) + '/parts/0'); calls++;
-    return { offset: 0, contentBase64: (serveCorrupt ? Buffer.alloc(bytes.length) : bytes).toString('base64') };
+    return { offset: 0, contentBase64: (serveCorrupt ? Buffer.alloc(splitBytes.length) : splitBytes).toString('base64') };
   });
   assert.deepEqual(await courses.readMaterial(actor, full.releaseId, content.materialId), content);
   assert.equal(calls, 0);
@@ -113,10 +115,10 @@ test('legacy inline downloads survive upgrade; corrupt partial downloads are ref
   await assert.rejects(readSplit, { code: 'corrupt' });
   assert.equal(await copies.cached(actor, route(split)), null);
   serveCorrupt = false;
-  assert.equal((await readSplit()).contentBase64, content.contentBase64);
+  assert.equal((await readSplit()).contentBase64, splitBytes.toString('base64'));
   assert.equal(calls, 2);
   assert.equal(await copies.cached(actor, route(split) + '/parts/0'), null);
-  assert.equal((await store.read('SELECT count(*)::int AS n FROM _storage_resources')).rows[0].n, 1);
+  assert.equal((await store.read('SELECT count(*)::int AS n FROM _storage_resources')).rows[0].n, 2);
   await validateStudyCopies(store);
 });
 
