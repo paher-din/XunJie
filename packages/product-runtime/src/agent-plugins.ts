@@ -442,8 +442,8 @@ export function createAgentPluginStore(root: string, options: {
           if (filesRoot && !isPortablePackage(item.package)) throw new StorageError('invalid');
           await persistVersion(identity, { ...item, enabled: true }, false);
         }
-        await writePluginJson(file(identity, id), { version, digest: item.digest, enabled: previous?.enabled ?? true });
-        return catalogEntry({ ...item, enabled: previous?.enabled ?? true });
+        await writePluginJson(file(identity, id), { version, digest: item.digest, enabled: true });
+        return catalogEntry({ ...item, enabled: true });
       });
     },
     async enable(identity: SpaceIdentity, reference: PluginReference, enabled: boolean) {
