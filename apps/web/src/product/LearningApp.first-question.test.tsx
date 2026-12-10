@@ -43,7 +43,12 @@ async function fill(text: string) {
   await act(async () => { const field = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="向 Agent 提问"]')!; expect(field).not.toBeNull()
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text); field.dispatchEvent(new Event('input', { bubbles: true })); await settle() })
 }
+/** 草稿读取完成前输入框是只读的，真实用户这时打不进字；合成输入会绕过只读被丢掉，先等它就绪。 */
+async function waitEditable() {
+  await waitFor(() => expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="向 Agent 提问"]')?.readOnly).toBe(false))
+}
 async function sendWhenReady(text: string) {
+  await waitEditable()
   await fill(text)
   await waitFor(() => expect(host.querySelector<HTMLButtonElement>('[aria-label="发送消息"]')?.disabled).toBe(false))
   await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="发送消息"]')!.click(); await settle() })
