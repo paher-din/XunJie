@@ -27,7 +27,7 @@ export const personalMaterialMigration: Migration = { version: 24, name: 'person
 ` };
 const hash = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 const digest = (value: unknown) => hash(JSON.stringify(value));
-const fail = (code: 'forbidden' | 'invalid' | 'missing' | 'identity-conflict' | 'corrupt'): never => {
+const fail = (code: 'forbidden' | 'invalid' | 'missing' | 'identity-conflict' | 'corrupt' | 'unavailable'): never => {
   throw new StorageError(code);
 };
 export const personalMaterialResourceId = (materialId: string, version: number) => operationId(`personal-material-resource:${materialId}:${version}`);
@@ -53,6 +53,7 @@ export interface PersonalMaterials<S extends MaterialScopeInput = MaterialScopeI
   remove(identity: SpaceIdentity, scope: S, materialId: string, value: unknown): Promise<MaterialFor<S>>;
   receipt(identity: SpaceIdentity, scope: S, requestId: string): Promise<MaterialFor<S> | null>;
   original(identity: SpaceIdentity, scope: S, materialId: string, version: number): Promise<{ material: MaterialFor<S>; version: PersonalMaterialVersion; text: string }>;
+  exposeOriginal(identity: SpaceIdentity, scope: S, materialId: string, version: number): Promise<string>;
   versionContent(identity: SpaceIdentity, scope: S, materialId: string, version: number): Promise<ContentFor<S>>;
   readRange(identity: SpaceIdentity, scope: S, materialId: string, version: number, value: unknown): Promise<PersonalMaterialReadResult>;
 }
@@ -102,6 +103,13 @@ export function createPersonalMaterials(storage: OwnedStorage, host: WorkspaceMa
     }
     if (hash(bytes) !== item.sha256 || bytes.byteLength !== item.byteLength) return fail('corrupt');
     return { material: fixed, version: item, text: decodeUtf8(bytes) };
+  }
+  async function exposeOriginal(identity: SpaceIdentity, scope: MaterialScopeInput, materialId: string, version: number) {
+    if (!storage.exposeResource) return fail('unavailable');
+    const fixed = await original(identity, scope, materialId, version);
+    const extension = fixed.version.mediaType === 'text/markdown' ? '.md' : '.txt';
+    const { name } = fixed.version;
+    return storage.exposeResource(resourceIdFor(materialId, version), name.toLowerCase().endsWith(extension) ? name : name + extension);
   }
   async function receive(identity: SpaceIdentity, scopeInput: MaterialScopeInput, value: unknown): Promise<ScopedPersonalMaterial> {
     const input = personalMaterialSaveSchema.parse(value);
@@ -211,7 +219,7 @@ export function createPersonalMaterials(storage: OwnedStorage, host: WorkspaceMa
       name: fixed.version.name, mediaType: fixed.version.mediaType, start: input.start, end, total: fixed.text.length,
       text: fixed.text.slice(input.start, end), coordinates: 'utf16-code-units', readMethod: 'stored-text-range' });
   }
-  return { list, material, receive, update, remove, receipt, original, versionContent, readRange };
+  return { list, material, receive, update, remove, receipt, original, exposeOriginal, versionContent, readRange };
 }
 
 /** Pure owner check used while accepting a question draft reference; never trusts browser copy. */

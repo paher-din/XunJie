@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
-import { openProductRuntime, restoreProductRecovery } from '@xunjie/product-runtime';
+import { openProductRuntime, openRecoveredStorage, restoreProductRecovery } from '@xunjie/product-runtime';
+import { createSavedCourseOriginals, learningMigrations } from '@xunjie/learning-space/learning-data';
+import { createFileBackend } from '@xunjie/storage';
 
 test('the normal product opens restored learning data read-only without enabling experiments', { timeout: 180000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'xunjie-176-isolated-product-'));
@@ -53,6 +56,22 @@ test('the normal product opens restored learning data read-only without enabling
       requestId: randomUUID(), baseRevision: 0, files,
     });
     assert.equal(saved.status, 200);
+    const sourceRoot = join(directory, 'source'), targetRoot = join(directory, 'target');
+    const { services } = JSON.parse(await readFile(join(sourceRoot, 'environment.json'), 'utf8'));
+    const data = await openRecoveredStorage({ root: sourceRoot, migrations: learningMigrations,
+      serviceId: services.find(service => service.unit === 'learning-data').serviceId,
+      backend: createFileBackend({ id: 'learning-data', root: join(sourceRoot, 'learning-resources', 'learning-data') }) });
+    const courseOriginal = Buffer.from('学校课程原件\n');
+    const school = { kind: 'school', environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID(), name: '未连接的学校' };
+    try {
+      const { resourceId } = await data.stageResource({ uploadId: randomUUID(), scope: 'content',
+        mediaType: 'application/octet-stream', bytes: courseOriginal, contentVersion: 1 });
+      const savedOriginal = { identity: school, releaseId: randomUUID(), materialId: randomUUID(), title: '课程资料.txt', resourceId };
+      const originals = createSavedCourseOriginals(data);
+      await originals.retain(savedOriginal);
+      await originals.retain(savedOriginal);
+      await originals.retain({ ...savedOriginal, releaseId: randomUUID(), title: '另一版的资料.txt' });
+    } finally { await data.close(); }
     await source.setCredential('test-recovery-key', key.toString('base64'));
     const manifest = await source.recovery.backup({ directory: join(directory, 'backups'),
       recoveryKeyRef: 'test-recovery-key', leaveClosed: true });
@@ -60,8 +79,11 @@ test('the normal product opens restored learning data read-only without enabling
       backupDirectory: join(directory, 'backups', manifest.backupId), key, resources });
     for (const owner of restored.owners) await owner.close?.();
     restored = undefined;
+    const filesRoot = join(directory, 'XunJie');
+    await writeFile(join(targetRoot, 'desktop-files.json'), JSON.stringify({ version: 1, root: filesRoot }));
     const isolated = await target.start();
     assert.equal(isolated.state, 'maintenance');
+    await assert.rejects(readdir(filesRoot), { code: 'ENOENT' }, 'isolated recovery does not publish desktop files');
     assert.match(await (await fetch(isolated.endpoint)).text(), /循阶/);
     const context = await request(isolated.endpoint, 'context');
     assert.equal(context.status, 200, JSON.stringify(context.value));
@@ -107,6 +129,36 @@ test('the normal product opens restored learning data read-only without enabling
       assert.doesNotMatch(value, /synthetic-isolated-key|reissued-through-original-settings/,
         'a source model secret must not be restored into the successor installation');
     }
+    await target.stop();
+    const normal = await target.start();
+    assert.equal(normal.state, 'ready', JSON.stringify(normal));
+    const library = join(filesRoot, '资料库');
+    let indexes = [];
+    for (let attempt = 0; attempt < 100 && indexes.length !== 2; attempt++) {
+      const accounts = await readdir(library).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
+      if (accounts.length) {
+        assert.equal(accounts.length, 1);
+        assert.match(accounts[0], /^学校-/);
+        const account = join(library, accounts[0]);
+        indexes = (await readdir(account)).filter(name => name.endsWith('.html')).map(name => join(account, name));
+      }
+      if (indexes.length !== 2) await delay(50);
+    }
+    if (indexes.length !== 2) {
+      const log = (await readFile(join(targetRoot, 'logs', 'runtime.log'), 'utf8'))
+        .split('\n').filter(line => line.startsWith('[desktop-files]')).join('\n');
+      assert.fail('normal startup should rebuild both fixed release entries while logged out\n' + log);
+    }
+    const titles = [], paths = [];
+    for (const index of indexes) {
+      const html = await readFile(index, 'utf8');
+      titles.push(html.match(/<title>(.*?)<\/title>/)[1]);
+      const original = new URL(html.match(/href="([^"]+)"/)[1], pathToFileURL(index));
+      assert.deepEqual(await readFile(original), courseOriginal);
+      paths.push(original.href);
+    }
+    assert.deepEqual(titles.sort(), ['另一版的资料.txt', '课程资料.txt']);
+    assert.equal(paths[0], paths[1], 'both release entries reuse the same restored resource');
   } finally {
     for (const owner of restored?.owners ?? []) await owner.close?.();
     await Promise.allSettled([source.stop(), target.stop()]);

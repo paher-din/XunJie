@@ -10,6 +10,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
 import { acceptsGzip } from './http-encoding.js';
+import { reapCommandSkillInputs } from './command-directory.js';
 import type { RuntimeDependencyStatus, RuntimeEnvironment, RuntimeFrontend, RuntimeStatus } from '@xunjie/contracts/product-runtime';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import type { LearningActivity } from '@xunjie/contracts/learning-data';
@@ -135,6 +136,9 @@ async function createHost(options: ProductHostOptions, release: () => Promise<vo
     && (!config.tls || new URL(environment.services[0]!.endpoint).protocol !== 'https:')) throw new Error('A shared listener requires HTTPS.');
   if (environment.profile === 'agent' && config.database.mode === 'none') throw new Error('The agent profile requires PostgreSQL.');
   if (!config.installed) throw new Error('Product is uninstalled.');
+  await reapCommandSkillInputs(root).catch(error => {
+    console.error('[command-workspaces]', '无法清理上次命令的临时输入', (error as NodeJS.ErrnoException).code ?? 'unavailable');
+  });
   // Resolve the frontend once, before any service starts. A missing selected
   // web root fails the launch instead of falling back to an older installation.
   const frontend: RuntimeFrontend | undefined = options.headless ? undefined : options.frontend

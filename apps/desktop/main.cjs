@@ -1,7 +1,7 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, net, session, shell } = require('electron')
 const { createExternalReader } = require('./external-reader.cjs')
 const { register: registerNativeFiles } = require('./native-files.cjs')
-const { existsSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } = require('node:fs')
+const { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } = require('node:fs')
 const { basename, dirname, join } = require('node:path')
 const { homedir } = require('node:os')
 const { randomUUID } = require('node:crypto')
@@ -41,6 +41,19 @@ function environmentRoot() {
     : isMac ? join(homedir(), 'Library', 'Application Support')
       : process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share')
   return process.env.XUNJIE_DESKTOP_ROOT || join(base, 'XunJie', 'environments', 'default')
+}
+
+async function openFilesDirectory() {
+  const path = join(homedir(), 'XunJie')
+  try {
+    mkdirSync(path, { recursive: true, mode: 0o700 })
+    const directory = lstatSync(path)
+    if (!directory.isDirectory() || directory.isSymbolicLink()) throw new Error('资料目录必须是普通文件夹。')
+    const error = await shell.openPath(path)
+    if (error) throw new Error(error)
+  } catch (error) {
+    dialog.showErrorBox('无法打开资料目录', error.message)
+  }
 }
 
 function desktopResourceStore() {
@@ -598,7 +611,10 @@ else {
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       ...(isMac ? [{ role: 'appMenu' }] : []),
       { role: 'editMenu', label: '编辑' },
-      { role: 'viewMenu', label: '查看', submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'togglefullscreen' }] },
+      { role: 'viewMenu', label: '查看', submenu: [
+        { label: '打开资料目录', click: openFilesDirectory },
+        { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'togglefullscreen' },
+      ] },
       { role: 'windowMenu', label: '窗口' },
     ]))
     start()

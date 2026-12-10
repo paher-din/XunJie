@@ -1,12 +1,15 @@
 import { courseReviewSummarySchema, teacherDesignCommandSchema, teacherDesignProposalSchema, teacherDraftSchema, type TeacherAttachment } from '@xunjie/contracts/teacher-agent';
 import { teacherReviewFileSchema, teacherReviewListSchema } from '@xunjie/contracts/school-deliveries';
 import { componentImportSchema, manifestSession } from '@xunjie/contracts/components';
-import { courseCatalogSchema } from '@xunjie/contracts/courses';
+import { courseCatalogSchema, courseMaterialContentSchema } from '@xunjie/contracts/courses';
+import { teacherComponentDetailSchema, teacherComponentLibraryListSchema } from '@xunjie/contracts/teacher-component-library';
+import { teacherLibraryCommandSchema, teacherLibraryListSchema, teacherLibraryUploadReplySchema } from '@xunjie/contracts/teacher-library';
 import { createSkillDescriptionTranslator } from '@xunjie/model-gateway/skill-description';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { hostname } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { createFileBackend, openStorage, provisionStorage, StorageError } from '@xunjie/storage';
+import { contentResourceId } from '@xunjie/storage/identity';
 import pg from 'pg';
 import { z } from 'zod';
 import type { OwnedStorage, StorageBinding, DatabaseConnection } from '@xunjie/storage';
@@ -16,6 +19,7 @@ import { createChannelRouter, type ChannelRoster, type ChannelSubject } from './
 import { createScheduledTaskService } from './scheduled-tasks/service.js';
 import { startScheduledTaskScheduler } from './scheduled-tasks/scheduler.js';
 import { createLearningEntry } from './learning-http/index.js';
+import { createDesktopFiles } from './desktop-files.js';
 import { probeOnDeviceModel } from './on-device-model.js';
 import { openOnDeviceInstall, type OnDeviceInstall } from './on-device-install.js';
 import { selectWorkspaceTurnModel } from './workspace-model-routing.js';
@@ -68,7 +72,8 @@ import { createSessionMaterials } from '@xunjie/learning-space/learning-data/ses
 import { createPersonalProjects } from '@xunjie/learning-space/learning-data/personal-projects';
 import { createProjectMaterials } from '@xunjie/learning-space/learning-data/project-materials';
 import { createLearningQuery, learningObjectVersion, type LearningQuerySource, type LearningQuerySourceResult, type OwnerConversationRead, type OwnerConversation } from '@xunjie/learning-space/learning-data/learning-query';
-import { createWorkspaceHistoryIndex, profileSettingsInput } from '@xunjie/learning-space/learning-data';
+import { createSavedCourseOriginals, createWorkspaceHistoryIndex, profileSettingsInput,
+  type SavedCourseOriginal } from '@xunjie/learning-space/learning-data';
 import { createStudentProfileAnalyzer, ProfileInputOverLimit, profileModel } from './student-profile-analyzer.js';
 import { recordProfileConversation } from './student-profile-conversation.js';
 import { createLearningMarkdownFiles } from './student-profile-markdown.js';
@@ -124,7 +129,7 @@ const modelTaskRequest = z.discriminatedUnion('operation', [
 ]);
 
 /** The Turn's pins: student messages carry them in `skills`, workspace actions in `draft.skills`. */
-function explicitSkillReferencesFor(scenario: AgentSession['scenario'], origin?: ScenarioInput['originInput']): TeachingSkillReference[] {
+function explicitSkillReferencesFor(scenario: AgentSession['scenario'], origin?: Pick<NonNullable<ScenarioInput['originInput']>, 'context'>): TeachingSkillReference[] {
   if (!origin) return [];
   if (scenario === 'workspace-assistant') {
     const parsed = actionInputSchema.safeParse(origin.context.action);
@@ -139,11 +144,18 @@ function explicitSkillReferencesFor(scenario: AgentSession['scenario'], origin?:
 /** Normal product composition; no test hosts, account fixtures or legacy SQLite dependencies. */
 export async function createProductLearningApplication(context: {
   root: string; environment: RuntimeEnvironment; configuration: InstalledConfiguration;
+  filesRoot?: string;
   /** A host can isolate device components from the signed-in Windows user's default installation. */
   ocr?: { root: string; url?: string };
   readOnly?: () => Promise<boolean>;
 }, actions: ActionIntentOptions = {}) {
   const { root, environment, configuration } = context;
+  const filesMarker = join(root, 'desktop-files.json');
+  const filesRoot = environment.profile === 'local'
+    ? await exists(filesMarker) ? (await readJson<{ version: number; root?: string }>(filesMarker)).root ?? join(homedir(), 'XunJie') : context.filesRoot
+    : undefined;
+  if (context.filesRoot && filesRoot && !await exists(filesMarker)) await atomicJson(filesMarker, { version: 1, root: filesRoot });
+  const desktopFiles = filesRoot ? createDesktopFiles(filesRoot) : undefined;
   const deployment = validateDeployment(environment, configuration);
   const enabled = new Set(deployment.modules);
   const sessionAuthority = new AsyncLocalStorage<AgentDispatchPermit>();
@@ -216,7 +228,8 @@ export async function createProductLearningApplication(context: {
         await atomicJson(join(root, 'environment.json'), environment);
       }
       const ref = `storage-${descriptor.serviceId}`;
-      const backend = createFileBackend({ id: unit, root: join(root, 'learning-resources', unit) });
+      const backend = createFileBackend({ id: unit, root: join(root, 'learning-resources', unit),
+        ...(filesRoot && unit === 'learning-data' ? { readableRoot: join(filesRoot, '原件') } : {}) });
       let binding: StorageBinding;
       if (await exists(join(root, 'credentials', ref))) {
         binding = JSON.parse(await resolveCredential(root, ref)) as StorageBinding;
@@ -269,6 +282,36 @@ export async function createProductLearningApplication(context: {
     const space = retained('space-course') ? await owner('space-course', spaceCourseMigrations) : undefined;
     if (!space) throw new Error('This composition requires a configured identity/course dependency.');
     const data = retained('learning-data') ? await owner('learning-data', learningMigrations) : undefined;
+    const savedCourseOriginals = data && desktopFiles ? createSavedCourseOriginals(data.storage) : undefined;
+    async function publishCourseOriginal({ identity, releaseId, materialId, title, resourceId }: SavedCourseOriginal) {
+      if (!data || !desktopFiles) throw new StorageError('unavailable');
+      const path = await data.storage.exposeResource(resourceId, title);
+      await desktopFiles.original(identity, '资料库', releaseId + '/' + materialId, title, path);
+    }
+    async function saveCourseOriginal(identity: SpaceIdentity, releaseId: string, materialId: string, value: unknown) {
+      if (!data || !savedCourseOriginals) throw new StorageError('unavailable');
+      const content = courseMaterialContentSchema.parse(value);
+      const bytes = Buffer.from(content.contentBase64, 'base64');
+      if (materialId !== content.materialId || bytes.length !== content.byteLength
+        || createHash('sha256').update(bytes).digest('hex') !== content.sha256)
+        throw new StorageError('corrupt');
+      const resourceId = contentResourceId(content.sha256, content.byteLength);
+      await data.storage.stageResource({ uploadId: resourceId, scope: 'content', mediaType: 'application/octet-stream',
+        bytes, contentVersion: 1 });
+      const original = { identity, releaseId, materialId, title: content.title, resourceId };
+      await savedCourseOriginals.retain(original);
+      await publishCourseOriginal(original);
+    }
+    let courseFileRefresh: Promise<void> | undefined;
+    async function restoreCourseOriginals() {
+      if (!savedCourseOriginals) return;
+      const log = (error: unknown) => console.error('[desktop-files]', '已保存课程资料重建失败',
+        error instanceof Error ? error.message : error);
+      for (const original of await savedCourseOriginals.list()) {
+        if (await readOnly()) return;
+        await publishCourseOriginal(original).catch(log);
+      }
+    }
     // An isolated pre-WP06 restore must keep exactly the authenticated backup's owner set through takeover.
     // Its first normal restart after activation initializes the new, empty model owner.
     const deferModel = !environment.services.some(service => service.unit === 'model-connection')
@@ -278,6 +321,7 @@ export async function createProductLearningApplication(context: {
     const spaces = createSpaces(space.storage, { credentialNamespace: environment.installationId });
     /** One person's plugin library spans the personal space and connected school spaces. */
     const plugins = createAgentPluginStore(join(root, 'agent-plugins'), {
+      ...(filesRoot ? { filesRoot: join(filesRoot, '插件', environment.environmentId) } : {}),
       async owners(identity) {
         if (environment.profile === 'school' || identity.kind === 'school' && identity.environmentId === environment.environmentId)
           return [identity];
@@ -700,6 +744,31 @@ export async function createProductLearningApplication(context: {
         return [identity, ...(personal ? [personal] : []), ...connected.map(item => item.identity)];
       },
     }) : undefined;
+    async function desktopSkills(identity: SpaceIdentity) {
+      if (!sessionSkills) throw new StorageError('unavailable');
+      if (!desktopFiles || await readOnly()) return sessionSkills;
+      const publish = async (ref: TeachingSkillReference) => {
+        const { fixed, files } = await sessionSkills.publishLibraryVersion(identity, ref);
+        await desktopFiles.package(identity, '技能', fixed.skillId, String(fixed.version), fixed.metadata.name, files);
+      };
+      return { ...sessionSkills,
+        async list(...args: Parameters<typeof sessionSkills.list>) {
+          const result = await sessionSkills.list(...args);
+          for (const item of result.skills) if (item.origin === 'personal') await publish(item).catch(() => {});
+          return result;
+        },
+        async import(...args: Parameters<typeof sessionSkills.import>) {
+          const result = await sessionSkills.import(...args);
+          await publish(result).catch(() => {});
+          return result;
+        },
+        async document(...args: Parameters<typeof sessionSkills.document>) {
+          const result = await sessionSkills.document(...args);
+          await publish(args[1]).catch(() => {});
+          return result;
+        },
+      };
+    }
     const personalProjects = data && learning ? createPersonalProjects(data.storage, { authorize: spaces.authorize, learning }) : undefined;
     async function projectWorkspaceRequest(identity: SpaceIdentity, activityId: string, target: import('@xunjie/contracts/spaces').LearningTarget) {
       if (identity.kind !== 'personal' || !personalProjects) return undefined;
@@ -963,7 +1032,15 @@ export async function createProductLearningApplication(context: {
     async function teacherDesign(identity: SpaceIdentity, courseId: string, value: unknown) {
       const command = teacherDesignCommandSchema.parse(value);
       const execute = (input: unknown) => teacherWorkspace ? teacherWorkspace.execute(identity, courseId, input) : delegateTeacherDesign(identity, courseId, input);
-      if (command.action !== 'tryActivities') return execute(command);
+      if (command.action !== 'tryActivities') {
+        const result = await execute(command);
+        if (desktopFiles && teacherWorkspace && (command.action === 'uploadMaterial' || command.action === 'uploadChunk' && command.complete)) {
+          const uploadId = command.action === 'uploadChunk' ? command.uploadId : command.requestId;
+          await teacherWorkspace.exposeDraftUpload(identity, courseId, command.draftId, uploadId).then(path =>
+            desktopFiles.original(identity, '资料库', uploadId, command.title, path)).catch(() => {});
+        }
+        return result;
+      }
       const draft = teacherDraftSchema.parse(await execute({ action: 'read', draftId: command.draftId, revision: command.revision }));
       const tools = draft.fields.activityTools;
       if (!tools?.length) throw new StorageError('invalid');
@@ -989,7 +1066,31 @@ export async function createProductLearningApplication(context: {
       : undefined;
     async function teacherLibrary(identity: SpaceIdentity, courseId: string, value: unknown) {
       if (!teacherWorkspace) throw new StorageError('unavailable');
-      return teacherWorkspace.library(identity, courseId, value);
+      const command = teacherLibraryCommandSchema.parse(value);
+      const result = await teacherWorkspace.library(identity, courseId, command);
+      if (desktopFiles) {
+        const upload = command.action === 'uploadChunk' && command.complete ? teacherLibraryUploadReplySchema.safeParse(result) : undefined;
+        const list = command.action === 'list' ? teacherLibraryListSchema.safeParse(result) : undefined;
+        const items = list?.success ? list.data.items.filter(item => item.source === 'manual' && item.kind === 'file')
+          : upload?.success && upload.data.item ? [upload.data.item] : [];
+        for (const item of items) await teacherWorkspace.exposeLibraryFile(identity, courseId, item.itemId, item.version)
+          .then(path => desktopFiles.original(identity, '资料库', item.itemId + '/' + item.version, item.title, path)).catch(() => {});
+      }
+      return result;
+    }
+    async function readTeacherComponentLibrary(identity: SpaceIdentity, command: unknown) {
+      if (!teacherComponentLibrary) throw new StorageError('unavailable');
+      const result = await teacherComponentLibrary.execute(identity, command);
+      if (desktopFiles) {
+        const detail = teacherComponentDetailSchema.safeParse(result);
+        const list = teacherComponentLibraryListSchema.safeParse(result);
+        for (const item of detail.success ? [detail.data.item] : list.success ? list.data.items : []) {
+          for (const version of item.versions) await teacherComponentLibrary.exposeVersion(identity, item.componentId, version.version)
+            .then(({ manifest, files }) => desktopFiles.package(identity, '课程组件', item.componentId,
+              String(version.version), item.title, files, manifest)).catch(() => {});
+        }
+      }
+      return result;
     }
     if (data && learning) teacherWorkspace = createTeacherWorkspace(data.storage, {
       authorize: authorizeTeacherCourseAuthority,
@@ -1357,6 +1458,13 @@ export async function createProductLearningApplication(context: {
         },
       };
       sessionAgent = createProductAgent({ storage: agent.storage, directory, plugins,
+        ...(sessionSkills ? { async commandSkillFiles({ input, context, skill, toolNames }) {
+          const session = await directory.read(context.identity, context.sessionId);
+          return sessionSkills.readCommandSkillFiles(context.identity, context.sessionId, skill, {
+            references: explicitSkillReferencesFor(session.scenario, input.originInput ?? input.resumedInput),
+            toolNames, assertDispatch: () => context.assertActive(),
+          });
+        } } : {}),
         models: gatewayForSession,
         async validateTeacherMaterials(session, references) {
           for (const item of references) await verifyTeacherAttachment(session, item);
@@ -1568,8 +1676,61 @@ export async function createProductLearningApplication(context: {
     /** Set right after the channel router exists; the session wrapper below closes over this binding. */
     let channelRouter: ReturnType<typeof createChannelRouter> | undefined;
     const baseSessions = (sessionAgent?.sessions ?? directoryApplication)!;
+    const fileConversations = new Map<string, { seq: number; title: string }>();
+    let fileRefresh: Promise<void> | undefined;
+    let nextFileRefresh = 0;
+    async function syncConversationFile(session: AgentSession) {
+      if (!desktopFiles || !sessionAgent || !agent || session.identity.kind !== 'personal'
+        || session.identity.environmentId !== environment.environmentId
+        || session.owner.target.serviceId !== agent.storage.owner.serviceId
+        || session.owner.target.environmentId !== environment.environmentId || await readOnly()) return;
+      if (session.deleted) {
+        await desktopFiles.removeConversation(session.identity, session.sessionId);
+        fileConversations.delete(session.sessionId);
+        return;
+      }
+      if (session.state !== 'ready') return;
+      const cursor = fileConversations.get(session.sessionId);
+      const title = session.title ?? '会话';
+      if (cursor?.title === title) {
+        const pending = await sessionAgent.local.events(session.identity, session.sessionId, cursor.seq);
+        if (!pending.length) return;
+      }
+      const conversation = await sessionAgent.local.conversation(session.identity, session.sessionId, 0);
+      await desktopFiles.conversation(session.identity, title, conversation);
+      fileConversations.set(session.sessionId, { seq: conversation.lastSeq, title });
+    }
+    function refreshConversationFiles() {
+      if (!desktopFiles || !localDirectory || fileRefresh || Date.now() < nextFileRefresh) return;
+      nextFileRefresh = Date.now() + 15_000;
+      fileRefresh = (async () => {
+        if (await readOnly()) return;
+        const identity = await spaces.readPersonal();
+        for (const session of await localDirectory.list(identity))
+          await syncConversationFile(session).catch(() => {});
+      })().catch(() => {}).finally(() => { fileRefresh = undefined; });
+    }
     const sessionHttp = directory && directoryApplication ? {
       authorizeTeacherCourse,
+      ...(desktopFiles ? { async recordDesktopConversation(session: AgentSession, readFull: () => Promise<import('@xunjie/contracts/agent-service').AgentConversation>) {
+        if (session.deleted || remoteBrowserModelScope.getStore() || await readOnly()) return;
+        const conversation = await readFull(), title = session.title ?? '会话';
+        const cursor = fileConversations.get(session.sessionId);
+        if (cursor && cursor.seq >= conversation.lastSeq && cursor.title === title) return;
+        await desktopFiles.conversation(session.identity, title, conversation);
+        fileConversations.set(session.sessionId, { seq: conversation.lastSeq, title });
+      } } : {}),
+      ...(desktopFiles && sessionMaterials ? { desktopFiles: {
+        original: desktopFiles.original,
+        async exposePersonal(identity: SpaceIdentity, scope: { kind: 'session'; sessionId: string }, id: string, version: number) {
+          if (await readOnly()) throw new StorageError('maintenance');
+          return sessionMaterials.personal.exposeOriginal(identity, scope, id, version);
+        },
+        async exposePdf(identity: SpaceIdentity, scope: { kind: 'session'; sessionId: string }, id: string) {
+          if (await readOnly()) throw new StorageError('maintenance');
+          return sessionMaterials.pdf.exposeOriginal(identity, scope, id);
+        },
+      } } : {}),
       ...(profiles ? { recordProfileConversation: captureProfileConversation } : {}),
       ...(workspaceHistory ? { workspaceHistoryExit: (session: AgentSession) => workspaceHistory.leave(historyScope(session)) } : {}),
       sessions: baseSessions ? {
@@ -1579,6 +1740,12 @@ export async function createProductLearningApplication(context: {
           // Archiving or deleting the conversation a channel writes to leaves it without a place
           // to answer, so the channel immediately adopts a fresh empty one.
           if (channelRouter && (next.archived || next.deleted)) await channelRouter.sessionClosed(identity, next.sessionId);
+          if (desktopFiles) {
+            await fileRefresh;
+            if (next.deleted && !remoteBrowserModelScope.getStore())
+              await desktopFiles.removeConversation(next.identity, next.sessionId).catch(() => {});
+            else await syncConversationFile(next).catch(() => {});
+          }
           return next;
         },
       } : baseSessions,
@@ -1721,7 +1888,9 @@ export async function createProductLearningApplication(context: {
       const recoveryOwner = createStorageRecoveryOwner({ storage: module.storage, binding: module.binding, migrations: module.migrations,
         ...(module === data ? { derivedTables: [...pdfIndexCacheTables, 'workspace_history_vectors', 'workspace_history_heads',
           'workspace_index_documents', 'workspace_index_chunks'] } : {}),
-        resources: configuration.resources, resourceRoots: [join(root, 'learning-resources',
+        resources: configuration.resources, resourceRoots: [
+          ...(module === data && filesRoot ? [join(filesRoot, '原件')] : []),
+          join(root, 'learning-resources',
           module === space ? 'space-course' : module === data ? 'learning-data' : module === model ? 'model-connection'
             : module === executionModule ? 'tool-execution' : 'teaching-agent')],
         installationId: environment.installationId,
@@ -1952,7 +2121,7 @@ export async function createProductLearningApplication(context: {
       async pause() {
         stopScheduler?.(); stopScheduler = undefined;
         await Promise.all([workspaceHistory?.pause(), materialIndex?.pause(), schoolClient?.pauseDownloads(),
-          profileAnalyzer?.pause(), profileMarkdown?.drain(), profileRecovery]);
+          profileAnalyzer?.pause(), profileMarkdown?.drain(), profileRecovery, courseFileRefresh]);
         if (standaloneAgent) await standaloneAgent.lifecycle.pause(); else sessionAgent?.closeDispatch();
         await lifecycle?.pause();
       },
@@ -1963,12 +2132,19 @@ export async function createProductLearningApplication(context: {
         profileAnalyzer?.resume();
         materialIndex?.resume();
         if (standaloneAgent) await standaloneAgent.lifecycle.resume(); else await sessionAgent?.resume();
-        if (!isolatedAtStartup) startScheduler();
+        if (!isolatedAtStartup) {
+          if (savedCourseOriginals && !courseFileRefresh) {
+            courseFileRefresh = restoreCourseOriginals().catch(error =>
+              console.error('[desktop-files]', '已保存课程资料读取失败', error instanceof Error ? error.message : error))
+              .finally(() => { courseFileRefresh = undefined; });
+          }
+          startScheduler();
+        }
       },
       async close() {
         stopScheduler?.();
         await Promise.all([workspaceHistory?.pause(), materialIndex?.close(), schoolClient?.pauseDownloads(),
-          profileAnalyzer?.pause(), profileMarkdown?.drain(), profileRecovery]);
+          profileAnalyzer?.pause(), profileMarkdown?.drain(), profileRecovery, fileRefresh, courseFileRefresh]);
         await deviceIndex?.close();
         await deviceOcr?.close();
         await localInstall?.close();
@@ -1994,6 +2170,7 @@ export async function createProductLearningApplication(context: {
       } } : {}),
       async poll(isOpen: () => boolean) {
         if (isOpen()) {
+          refreshConversationFiles();
           workspaceHistory?.poll();
           profileMarkdown?.poll();
           if (profiles && schoolClient && !profileRecovery && Date.now() >= nextProfileRecovery) {
@@ -2037,6 +2214,7 @@ export async function createProductLearningApplication(context: {
       },
       courseInbox,
       handle: withLearningRequestScope(createLearningEntry({ environment, spaces, ...(learning ? { learning, readCoursePdfCitation } : {}), courses,
+        ...(data && desktopFiles ? { saveCourseOriginal, desktopFiles } : {}),
         ...(profiles ? { readStudentProfiles: profiles.view, studentProfileHistory: profiles.profileHistory,
           restoreStudentProfile: profiles.restore } : {}),
         ...(profiles && models ? { async studentProfileSettings(identity: SpaceIdentity, input?: unknown) {
@@ -2077,7 +2255,7 @@ export async function createProductLearningApplication(context: {
         authorizeTeacher,
         teacherDesign,
         teacherLibrary,
-        ...(teacherComponentLibrary ? { teacherComponentLibrary: (identity: SpaceIdentity, command: unknown) => teacherComponentLibrary.execute(identity, command) } : {}),
+        ...(teacherComponentLibrary ? { teacherComponentLibrary: readTeacherComponentLibrary } : {}),
         authorizeTeacherCourse: authorizeTeacherCourseAuthority,
         courseInbox,
         teacherCatalog,
@@ -2097,7 +2275,7 @@ export async function createProductLearningApplication(context: {
           await spaces.authorize(identity);
           return { identity, learningTarget: await spaces.resolveBinding(identity), courseTarget: { ...space!.storage.owner, version: 1 } };
         },
-        ...(sessionSkills ? { skills: async () => sessionSkills } : {}), plugins,
+        ...(sessionSkills ? { skills: desktopSkills } : {}), plugins,
         ...(personalProjects ? { projects: personalProjects } : {}),
         // Browser claim/accept use the durable accepted-task fence, not the original generating Step.
         assertAgentCommand: workspaceAuthority.assertTaskDispatch,

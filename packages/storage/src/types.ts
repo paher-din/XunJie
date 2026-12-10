@@ -25,6 +25,7 @@ export interface HostLock {
 /** Only the owner module receives this interface; its database role cannot write another owner. */
 export interface OwnedTransaction {
   query<T extends Record<string, unknown> = Record<string, unknown>>(sql: string, values?: readonly unknown[]): Promise<QueryResult<T>>;
+  readResource(resourceId: string): Promise<Uint8Array>;
   reference(referenceId: string, resourceId: string): Promise<ResourceReference>;
   unreference(referenceId: string): Promise<void>;
   enqueue(intentId: string, payload: unknown): Promise<void>;
@@ -55,6 +56,8 @@ export interface OwnedStorage {
   readResource(resourceId: string): Promise<Uint8Array>;
   /** Validated opaque bytes for snapshot copying; readResource returns the original payload. */
   readResourceObject(resourceId: string): Promise<Uint8Array>;
+  /** After authorizing the resource, expose its original on an opted-in local backend. */
+  exposeResource(resourceId: string, name: string): Promise<string>;
   collect(options: { olderThan: Date; limit?: number; resourceIds?: readonly string[] }): Promise<string[]>;
   participant(): StorageParticipant;
   snapshot<T>(backupId: string, consume: (snapshot: { databaseSnapshot: string; migratorRole: string; manifest: StorageManifest }) => Promise<T>): Promise<T>;

@@ -1,10 +1,12 @@
 import { accessSync, constants } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, realpath } from 'node:fs/promises';
 import { arch as osArch, homedir, platform as osPlatform } from 'node:os';
 import path from 'node:path';
-import { AgentError, type AgentTool } from '@xunjie/agent-runtime';
-import { CommandRefusal, createCommandPolicy, createCommandTool, type CommandRequest, type CommandResult } from '@xunjie/agents/capabilities/command';
-import { commandDirectoryPath, ensureCommandDirectory } from './command-directory.js';
+import { AgentError, type AgentTool, type ToolContext } from '@xunjie/agent-runtime';
+import type { TeachingSkillReference } from '@xunjie/contracts/agent-skills';
+import { CommandRefusal, createCommandPolicy, createCommandTool, resolveCommandWorkdir, type CommandRequest, type CommandResult } from '@xunjie/agents/capabilities/command';
+import { StorageError } from '@xunjie/storage';
+import { commandDirectoryPath, ensureCommandDirectory, withCommandSkillFiles, type CommandSkillFile } from './command-directory.js';
 import { commandSeatbeltLauncher, planCommandSeatbelt, runSeatbeltCommand } from './command-seatbelt.js';
 import { prepareWindowsCommandSandbox, releaseWindowsCommandRoot, runWindowsSandboxed, WindowsCommandError } from './command-windows.js';
 
@@ -70,9 +72,12 @@ async function runWindows(request: CommandRequest, signal: AbortSignal): Promise
 }
 
 /** One tool for every scene on this host. `null` where the platform has no command sandbox. */
-export function hostCommandTool(dataRoot: string): AgentTool | null {
+export function hostCommandTool(dataRoot: string,
+  skillFiles?: (ctx: ToolContext, skill: TeachingSkillReference) => Promise<readonly CommandSkillFile[]>,
+): AgentTool | null {
   const kind = commandHostKind();
   if (kind === 'unsupported') return null;
+  const run = kind === 'windows' ? runWindows : runSeatbelt;
   return createCommandTool({
     async policyFor(ctx) {
       const sessionRoot = await ensureCommandDirectory(dataRoot, ctx.sessionId);
@@ -82,7 +87,30 @@ export function hostCommandTool(dataRoot: string): AgentTool | null {
         platform: kind === 'windows' ? 'win32' : 'darwin',
       });
     },
-    runner: { run: kind === 'windows' ? runWindows : runSeatbelt },
+    runner: { run },
+    ...(skillFiles ? { async runWithSkill(request, skill, ctx) {
+      const { sessionRoot } = request.policy;
+      const cwd = resolveCommandWorkdir(sessionRoot, path.relative(sessionRoot, await realpath(request.cwd)));
+      try {
+        const files = await skillFiles(ctx, skill);
+        await ctx.assertActive();
+        if (ctx.signal.aborted) throw new AgentError('cancelled');
+        return await withCommandSkillFiles(sessionRoot, skill.skillId, files, async skillRoot => {
+          await ctx.assertActive();
+          if (ctx.signal.aborted) throw new AgentError('cancelled');
+          const relative = path.relative(cwd, skillRoot);
+          const binding = kind === 'windows'
+            ? `$env:XUNJIE_SKILL_DIR = Join-Path -Path (Get-Location).ProviderPath -ChildPath '${relative}';\n`
+            : `export XUNJIE_SKILL_DIR="$PWD/${relative}"\n`;
+          return run({ ...request, cwd, command: binding + request.command }, ctx.signal);
+        });
+      } catch (error) {
+        if (error instanceof AgentError || error instanceof CommandRefusal) throw error;
+        if (error instanceof StorageError || (error as { unavailable?: unknown } | null)?.unavailable)
+          throw new CommandRefusal('skill-unavailable');
+        throw error;
+      }
+    } } : {}),
   });
 }
 

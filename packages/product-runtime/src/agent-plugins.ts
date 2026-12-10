@@ -1,12 +1,13 @@
-import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { link, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
 import { z } from 'zod';
 import { StorageError } from '@xunjie/storage';
 import { canonicalDigest } from '@xunjie/storage/identity';
-import { pluginManifestSchema, pluginPackageLimit, pluginPackageSchema, pluginReferencesSchema, pluginVersionSchema, type PluginCatalogEntry,
+import { pluginIdSchema, pluginManifestSchema, pluginPackageLimit, pluginPackageSchema, pluginReferenceSchema, pluginReferencesSchema, pluginVersionSchema, type PluginCatalogEntry,
   type PluginPackage, type PluginReference } from '@xunjie/contracts/agent-plugins';
+import { teachingSkillPathSchema } from '@xunjie/contracts/agent-skills';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { supportsComponentDesignAudit, supportsCourseComponentPlanning } from '@xunjie/contracts/course-component-design';
 import type { AgentTool, ScenarioInput } from '@xunjie/agent-runtime';
@@ -19,10 +20,17 @@ const contributionKeys = new Set([
   'read_course_task', 'read_design_material', 'create_design_proposal', 'preview_course_release', 'save_task_design',
   'read_course_release_result', 'design_course_component', 'build_course_component', 'build_connection_component', 'list_materials', 'read_personal_material', 'read_pdf_text', pluginInfoTool,
 ]);
-const installedSchema = z.object({
-  manifest: pluginManifestSchema, digest: z.string(), enabled: z.boolean(), package: pluginPackageSchema,
-});
+const digestSchema = z.string().regex(/^[0-9a-f]{64}$/);
+const installedSchema = z.object({ manifest: pluginManifestSchema, digest: digestSchema, enabled: z.boolean(), package: pluginPackageSchema });
 type Installed = z.infer<typeof installedSchema>;
+const activePointerSchema = z.strictObject({ version: pluginVersionSchema, digest: digestSchema, enabled: z.boolean() });
+const directoryVersionSchema = z.strictObject({ format: z.literal('directory'), digest: digestSchema });
+const packageIndexSchema = z.array(z.strictObject({ path: teachingSkillPathSchema, object: digestSchema.optional() })).min(1).max(96);
+type PackageIndex = z.infer<typeof packageIndexSchema>;
+const activeRecordSchema = z.union([activePointerSchema, installedSchema]);
+const versionRecordSchema = z.union([directoryVersionSchema, installedSchema]);
+const packageIndexName = '.package-index.json';
+const pendingPluginUpdates = new Map<string, Promise<unknown>>();
 type PluginToolPolicy = {
   ownerPluginId: string;
   allowedScenarios: readonly string[];
@@ -69,7 +77,6 @@ const PLUGIN_TOOL_POLICIES: Record<string, PluginToolPolicy> = {
 function requiredSkills(key: string, version: string, mode?: unknown) {
   return PLUGIN_TOOL_POLICIES[key]?.requiredSkills(version, mode) ?? [];
 }
-const digestSchema = z.string().regex(/^[0-9a-f]{64}$/);
 const pinnedPluginsSchema = z.record(z.string(), z.union([digestSchema,
   z.strictObject({ digest: digestSchema, version: pluginVersionSchema })]));
 
@@ -125,17 +132,227 @@ function catalogEntry({ manifest, digest, enabled }: Installed): PluginCatalogEn
   return { manifest, digest, enabled };
 }
 
+const fileErrorCode = (error: unknown) => (error as NodeJS.ErrnoException).code;
+const objectDigest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
+function portablePackagePaths(files: ReadonlyArray<{ path: string }>) {
+  const paths = new Map<string, string>();
+  for (const file of files) {
+    if (/[<>"|?*]/.test(file.path) || Buffer.from(file.path).toString('utf8') !== file.path) return false;
+    let entry = '';
+    for (const part of file.path.split('/')) {
+      if (/^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$) *(?:\.|$)/i.test(part)) return false;
+      entry += part;
+      const directory = entry !== file.path;
+      const stored = directory ? entry + '/' : entry;
+      const key = entry.toLowerCase();
+      const previous = paths.get(key);
+      if (previous !== undefined && (!directory || previous !== stored)) return false;
+      paths.set(key, stored);
+      entry += '/';
+    }
+  }
+  return true;
+}
+
+const isPortablePackage = ({ files }: PluginPackage) => portablePackagePaths(files) &&
+  files.every(entry => Buffer.from(entry.text).toString('utf8') === entry.text);
+
+async function writePluginJson(path: string, value: unknown) {
+  const temporary = path + '.' + randomUUID() + '.tmp';
+  try {
+    await writeFile(temporary, JSON.stringify(value), { flag: 'wx', mode: 0o600 });
+    await rename(temporary, path);
+  } finally { await rm(temporary, { force: true }); }
+}
+
+async function readPluginJson<T>(path: string, schema: z.ZodType<T>) {
+  try { return schema.parse(JSON.parse(await readFile(path, 'utf8'))); }
+  catch (error) { if (fileErrorCode(error) !== 'ENOENT') throw error; }
+}
+
+async function pluginDirectory(path: string, create: boolean) {
+  if (create) await mkdir(path, { mode: 0o700 }).catch(error => {
+    if (fileErrorCode(error) !== 'EEXIST') throw error;
+  });
+  if (!(await lstat(path)).isDirectory()) throw new StorageError('invalid');
+  return path;
+}
+
+async function readPackageFile(path: string, limit = pluginPackageLimit) {
+  const entry = await lstat(path);
+  if (!entry.isFile() || entry.size > limit) throw new StorageError('invalid');
+  const bytes = await readFile(path);
+  if (bytes.length > limit) throw new StorageError('invalid');
+  return bytes;
+}
+
+const linkUnavailable = new Set(['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EXDEV', 'EMLINK', 'ENOSYS']);
+
+async function publishPluginObject(path: string, bytes: Buffer) {
+  try {
+    if (!(await readPackageFile(path)).equals(bytes)) throw new StorageError('invalid');
+    return;
+  } catch (error) { if (fileErrorCode(error) !== 'ENOENT') throw error; }
+  const temporary = path + '.' + randomUUID() + '.tmp';
+  try {
+    await writeFile(temporary, bytes, { flag: 'wx', mode: process.platform === 'win32' ? 0o600 : 0o400 });
+    try { await link(temporary, path); }
+    catch (error) {
+      const code = fileErrorCode(error);
+      if (code === 'EEXIST') {
+        if (!(await readPackageFile(path)).equals(bytes)) throw new StorageError('invalid');
+      } else if (code && linkUnavailable.has(code)) {
+        await rename(temporary, path);
+      } else throw error;
+    }
+  } finally { await rm(temporary, { force: true }); }
+}
+
 export function createAgentPluginStore(root: string, options: {
   /** A school-space session may read the same person's personal library; the first owner wins. */
   owners?(identity: SpaceIdentity): Promise<SpaceIdentity[]>;
+  /** Stable plugin directory root. Reopening the store requires the same root. */
+  filesRoot?: string;
 } = {}) {
+  const filesRoot = options.filesRoot ? resolve(options.filesRoot) : undefined;
   const key = ({ environmentId, spaceId, principalId }: SpaceIdentity) => canonicalDigest({ environmentId, spaceId, principalId });
-  const scope = (identity: SpaceIdentity) => join(root, key(identity));
+  const storeRoot = resolve(root);
+  const scope = (identity: SpaceIdentity) => join(storeRoot, key(identity));
   const file = (identity: SpaceIdentity, pluginId: string) => join(scope(identity), pluginId + '.json');
-  const pending = new Map<string, Promise<unknown>>();
-  async function read(path: string): Promise<Installed | undefined> {
-    try { return installedSchema.parse(JSON.parse(await readFile(path, 'utf8'))); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  const versionFile = (identity: SpaceIdentity, pluginId: string, version: string) => join(scope(identity), `${pluginId}@${version}.json`);
+
+  async function update<T>(identity: SpaceIdentity, pluginId: string, change: () => Promise<T>) {
+    const path = file(identity, pluginId);
+    const next = (pendingPluginUpdates.get(path) ?? Promise.resolve()).catch(() => {}).then(change);
+    pendingPluginUpdates.set(path, next);
+    try { return await next; }
+    finally { if (pendingPluginUpdates.get(path) === next) pendingPluginUpdates.delete(path); }
+  }
+
+  async function filesOwner(identity: SpaceIdentity, create: boolean) {
+    if (!filesRoot) throw new StorageError('missing');
+    if (create) await mkdir(filesRoot, { recursive: true, mode: 0o700 });
+    const base = await pluginDirectory(filesRoot, false);
+    return pluginDirectory(join(base, key(identity)), create);
+  }
+
+  function packageManifest(files: PluginPackage['files']) {
+    const entry = files.find(file => file.path === 'plugin.json');
+    if (!entry) throw new StorageError('invalid');
+    return pluginManifestSchema.parse(JSON.parse(entry.text));
+  }
+
+  function checkedVersion(item: Installed, pluginId: string, version: string) {
+    if (item.manifest.id !== pluginId || item.manifest.version !== version || canonicalDigest(item.package.files) !== item.digest ||
+      canonicalDigest(packageManifest(item.package.files)) !== canonicalDigest(item.manifest)) {
+      throw new StorageError('invalid');
+    }
+    return item;
+  }
+
+  async function readDirectoryVersion(owner: string, path: string, pluginId: string, version: string, digest: string) {
+    const directory = await pluginDirectory(path, false);
+    const index = packageIndexSchema.parse(JSON.parse((await readPackageFile(join(directory, packageIndexName), 64 * 1024)).toString('utf8')));
+    if (!portablePackagePaths(index)) throw new StorageError('invalid');
+    const files = [];
+    let byteLength = 0;
+    for (const entry of index) {
+      let folder = directory;
+      const parts = entry.path.split('/');
+      const name = parts.pop()!;
+      if (entry.object) folder = await pluginDirectory(join(owner, '.objects'), false);
+      else for (const part of parts) folder = await pluginDirectory(join(folder, part), false);
+      const bytes = await readPackageFile(join(folder, entry.object ?? name), pluginPackageLimit - byteLength);
+      byteLength += bytes.length;
+      if (!isUtf8(bytes) || (entry.object && objectDigest(bytes) !== entry.object)) throw new StorageError('invalid');
+      files.push({ path: entry.path, text: bytes.toString('utf8') });
+    }
+    if (canonicalDigest(files) !== digest) throw new StorageError('invalid');
+    const manifest = packageManifest(files);
+    if (manifest.id !== pluginId || manifest.version !== version) throw new StorageError('invalid');
+    return { manifest, digest, package: { files }, enabled: true };
+  }
+
+  async function publishDirectoryVersion(identity: SpaceIdentity, item: Installed) {
+    const { id, version } = item.manifest;
+    const owner = await filesOwner(identity, true);
+    const plugin = await pluginDirectory(join(owner, id), true);
+    const path = join(plugin, version);
+    if (await lstat(path).then(() => true, error => {
+      if (fileErrorCode(error) === 'ENOENT') return false;
+      throw error;
+    })) {
+      await readDirectoryVersion(owner, path, id, version, item.digest);
+      return;
+    }
+    const objects = await pluginDirectory(join(owner, '.objects'), true);
+    const temporary = await mkdtemp(join(plugin, '.' + version + '-'));
+    try {
+      const index: PackageIndex = [];
+      for (const entry of item.package.files) {
+        const bytes = Buffer.from(entry.text, 'utf8');
+        const object = objectDigest(bytes);
+        const source = join(objects, object);
+        const target = join(temporary, entry.path);
+        await publishPluginObject(source, bytes);
+        await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+        try {
+          await link(source, target);
+          index.push({ path: entry.path });
+        } catch (error) {
+          const code = fileErrorCode(error);
+          if (!code || !linkUnavailable.has(code)) throw error;
+          index.push({ path: entry.path, object });
+        }
+      }
+      await writePluginJson(join(temporary, packageIndexName), index);
+      await readDirectoryVersion(owner, temporary, id, version, item.digest);
+      try { await rename(temporary, path); }
+      catch (error) {
+        if (!['EEXIST', 'ENOTEMPTY', 'EPERM'].includes(fileErrorCode(error) ?? '')) throw error;
+        await readDirectoryVersion(owner, path, id, version, item.digest);
+      }
+    } finally { await rm(temporary, { recursive: true, force: true }); }
+  }
+
+  async function readVersion(identity: SpaceIdentity, pluginId: string, version: string, legacy?: Installed) {
+    const path = versionFile(identity, pluginId, version);
+    const record = await readPluginJson(path, versionRecordSchema);
+    if (legacy && record && legacy.digest !== record.digest) throw new StorageError('identity-conflict');
+    if (record && 'format' in record) {
+      const owner = await filesOwner(identity, false);
+      const plugin = await pluginDirectory(join(owner, pluginId), false);
+      return readDirectoryVersion(owner, join(plugin, version), pluginId, version, record.digest);
+    }
+    const existing = record ?? legacy;
+    if (!existing) return undefined;
+    const item = checkedVersion(existing, pluginId, version);
+    await persistVersion(identity, item, !!record);
+    return item;
+  }
+
+  async function persistVersion(identity: SpaceIdentity, item: Installed, inlineExists: boolean) {
+    const path = versionFile(identity, item.manifest.id, item.manifest.version);
+    if (filesRoot && isPortablePackage(item.package)) {
+      await publishDirectoryVersion(identity, item);
+      await writePluginJson(path, { format: 'directory', digest: item.digest });
+    } else if (!inlineExists) {
+      await writePluginJson(path, { ...item, enabled: true });
+    }
+  }
+
+  async function readActive(identity: SpaceIdentity, pluginId: string): Promise<Installed | undefined> {
+    const path = file(identity, pluginId);
+    const record = await readPluginJson(path, activeRecordSchema);
+    if (!record) return undefined;
+    const legacy = 'manifest' in record ? record : undefined;
+    const version = 'version' in record ? record.version : record.manifest.version;
+    if (legacy) checkedVersion(legacy, pluginId, version);
+    const item = await readVersion(identity, pluginId, version, legacy);
+    if (!item || item.digest !== record.digest) throw new StorageError('invalid');
+    if (legacy) await writePluginJson(path, { version, digest: record.digest, enabled: record.enabled });
+    return { ...item, enabled: record.enabled };
   }
   /** The requested identity is always first; fallback owners only fill gaps. */
   async function owners(identity: SpaceIdentity): Promise<SpaceIdentity[]> {
@@ -144,33 +361,17 @@ export function createAgentPluginStore(root: string, options: {
   }
   async function readOwned(identity: SpaceIdentity, pluginId: string) {
     for (const owner of await owners(identity)) {
-      const item = await read(file(owner, pluginId));
+      const item = await update(owner, pluginId, () => readActive(owner, pluginId));
       if (item) return { item, owner };
     }
     return undefined;
   }
   async function readVersionOwned(identity: SpaceIdentity, pluginId: string, version: string) {
     for (const owner of await owners(identity)) {
-      const item = await read(join(scope(owner), `${pluginId}@${version}.json`));
+      const item = await update(owner, pluginId, () => readVersion(owner, pluginId, version));
       if (item) return { item, owner };
     }
     return undefined;
-  }
-  async function update(path: string, change: (previous: Installed | undefined) => Installed | Promise<Installed>) {
-    const next = (pending.get(path) ?? Promise.resolve()).catch(() => {}).then(async () => {
-      const previous = await read(path);
-      const item = await change(previous);
-      if (item === previous) return catalogEntry(item);
-      const temporary = path + '.' + randomUUID() + '.tmp';
-      try {
-        await writeFile(temporary, JSON.stringify(item), { flag: 'wx', mode: 0o600 });
-        await rename(temporary, path);
-      } finally { await rm(temporary, { force: true }).catch(() => {}); }
-      return catalogEntry(item);
-    });
-    pending.set(path, next);
-    try { return await next; }
-    finally { if (pending.get(path) === next) pending.delete(path); }
   }
   return {
     preview(value: PluginPackage) { return catalogEntry({ ...validatePluginPackage(value), enabled: true }); },
@@ -182,8 +383,27 @@ export function createAgentPluginStore(root: string, options: {
           if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
           throw error;
         });
-        const items = await Promise.all(entries.filter(name => /^[a-z][a-z0-9-]*\.json$/.test(name))
-          .map(name => read(join(scope(owner), name))));
+        const versions = new Map<string, string[]>();
+        const ids: string[] = [];
+        for (const name of entries.filter(name => name.endsWith('.json'))) {
+          const [pluginId, version] = name.slice(0, -5).split('@');
+          if (!pluginId || !pluginIdSchema.safeParse(pluginId).success) continue;
+          if (name === pluginId + '.json') ids.push(pluginId);
+          else if (filesRoot && version && name === `${pluginId}@${version}.json` && pluginVersionSchema.safeParse(version).success) {
+            const archived = versions.get(pluginId) ?? [];
+            archived.push(version);
+            versions.set(pluginId, archived);
+          }
+        }
+        const items = await Promise.all(ids.map(pluginId => update(owner, pluginId, async () => {
+          const item = await readActive(owner, pluginId);
+          for (const version of versions.get(pluginId) ?? []) {
+            if (version === item?.manifest.version) continue;
+            const record = await readPluginJson(versionFile(owner, pluginId, version), versionRecordSchema);
+            if (record && 'package' in record) await persistVersion(owner, checkedVersion(record, pluginId, version), true);
+          }
+          return item;
+        })));
         for (const item of items) {
           if (!item || seen.has(item.manifest.id)) continue;
           seen.add(item.manifest.id);
@@ -203,30 +423,32 @@ export function createAgentPluginStore(root: string, options: {
       const item = validatePluginPackage(value);
       if (item.digest !== expectedDigest) throw new StorageError('conflict');
       await mkdir(scope(identity), { recursive: true, mode: 0o700 });
-      return update(file(identity, item.manifest.id), async previous => {
-        if (previous?.manifest.version === item.manifest.version) {
+      const { id, version } = item.manifest;
+      return update(identity, id, async () => {
+        const previous = await readActive(identity, id);
+        if (previous?.manifest.version === version) {
           if (previous.digest !== item.digest) throw new StorageError('identity-conflict');
-          return previous;
+          return catalogEntry(previous);
         }
-        const versionPath = join(scope(identity), `${item.manifest.id}@${item.manifest.version}.json`);
-        const archived = await read(versionPath);
+        const archived = await readVersion(identity, id, version);
         if (archived && archived.digest !== item.digest) throw new StorageError('identity-conflict');
         if (!archived) {
-          const temporary = versionPath + '.' + randomUUID() + '.tmp';
-          try {
-            await writeFile(temporary, JSON.stringify({ ...item, enabled: true }), { flag: 'wx', mode: 0o600 });
-            await rename(temporary, versionPath);
-          } finally { await rm(temporary, { force: true }).catch(() => {}); }
+          if (filesRoot && !isPortablePackage(item.package)) throw new StorageError('invalid');
+          await persistVersion(identity, { ...item, enabled: true }, false);
         }
-        return { ...item, enabled: true };
+        await writePluginJson(file(identity, id), { version, digest: item.digest, enabled: true });
+        return catalogEntry({ ...item, enabled: true });
       });
     },
     async enable(identity: SpaceIdentity, reference: PluginReference, enabled: boolean) {
-      const found = await readOwned(identity, reference.pluginId);
-      if (!found || found.item.manifest.version !== reference.version) throw new StorageError('missing');
-      return update(file(found.owner, reference.pluginId), previous => {
-        if (!previous || previous.manifest.version !== reference.version) throw new StorageError('missing');
-        return { ...previous, enabled };
+      const { pluginId, version } = pluginReferenceSchema.parse(reference);
+      const found = await readOwned(identity, pluginId);
+      if (!found || found.item.manifest.version !== version) throw new StorageError('missing');
+      return update(found.owner, pluginId, async () => {
+        const previous = await readActive(found.owner, pluginId);
+        if (!previous || previous.manifest.version !== version) throw new StorageError('missing');
+        await writePluginJson(file(found.owner, pluginId), { version, digest: previous.digest, enabled });
+        return catalogEntry({ ...previous, enabled });
       });
     },
     async pin(identity: SpaceIdentity, refs: unknown, scenario: string) {
@@ -255,10 +477,11 @@ export function createAgentPluginStore(root: string, options: {
       }));
     },
     async canRead(identity: SpaceIdentity, item: Installed) {
-      const current = await readOwned(identity, item.manifest.id);
+      const { id, version } = pluginManifestSchema.parse(item.manifest);
+      const current = await readOwned(identity, id);
       if (!current?.item.enabled) return false;
-      if (current.item.manifest.version === item.manifest.version) return current.item.digest === item.digest;
-      const pinned = await readVersionOwned(identity, item.manifest.id, item.manifest.version);
+      if (current.item.manifest.version === version) return current.item.digest === item.digest;
+      const pinned = await readVersionOwned(identity, id, version);
       return pinned?.item.digest === item.digest;
     },
   };

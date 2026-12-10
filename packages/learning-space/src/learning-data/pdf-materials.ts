@@ -38,6 +38,7 @@ type ReadingFor<S> = S extends string ? PdfReading : ScopedPdfReading;
 export interface PdfMaterials<S extends MaterialScopeInput = MaterialScopeInput> {
   document(identity: SpaceIdentity, scope: S, documentId: string): Promise<DocumentFor<S>>;
   original(identity: SpaceIdentity, scope: S, documentId: string): Promise<{ document: DocumentFor<S>; bytes: Uint8Array }>;
+  exposeOriginal(identity: SpaceIdentity, scope: S, documentId: string): Promise<string>;
   list(identity: SpaceIdentity, scope: S): Promise<DocumentFor<S>[]>;
   upload(identity: SpaceIdentity, scope: S, value: unknown): Promise<DocumentFor<S>>;
   remove(identity: SpaceIdentity, scope: S, documentId: string, value: unknown): Promise<DocumentFor<S>>;
@@ -78,11 +79,21 @@ export function createPdfMaterials(storage: OwnedStorage, host: WorkspaceMateria
   async function document(identity: SpaceIdentity, scope: MaterialScopeInput, documentId: string) {
     return (await documentRecord(identity, scope, documentId)).doc;
   }
-  async function original(identity: SpaceIdentity, scope: MaterialScopeInput, documentId: string) {
-    const { doc, resourceId } = await documentRecord(identity, scope, documentId);
+  async function verifiedOriginal({ doc, resourceId }: Awaited<ReturnType<typeof documentRecord>>) {
     const bytes = await storage.readResource(resourceId);
     if (hash(bytes) !== doc.sha256 || bytes.length !== doc.byteLength) throw new StorageError('corrupt');
     return { document: doc, bytes };
+  }
+  async function original(identity: SpaceIdentity, scope: MaterialScopeInput, documentId: string) {
+    return verifiedOriginal(await documentRecord(identity, scope, documentId));
+  }
+  async function exposeOriginal(identity: SpaceIdentity, scope: MaterialScopeInput, documentId: string) {
+    if (!storage.exposeResource) throw new StorageError('unavailable');
+    const fixed = await documentRecord(identity, scope, documentId);
+    if (fixed.doc.courseSource) throw new StorageError('forbidden');
+    await verifiedOriginal(fixed);
+    const { name } = fixed.doc;
+    return storage.exposeResource(fixed.resourceId, /\.pdf$/i.test(name) ? name : name + '.pdf');
   }
   async function list(identity: SpaceIdentity, value: MaterialScopeInput) {
     const { scope } = await access.open(identity, value);
@@ -244,7 +255,7 @@ export function createPdfMaterials(storage: OwnedStorage, host: WorkspaceMateria
       truncated, textOrigin: 'native', ocr: 'not-performed', imagesSent: false, coordinates: 'utf16-code-units' });
   }
   return { upload: (identity: SpaceIdentity, scope: MaterialScopeInput, value: unknown) => receive(identity, scope, pdfUploadSchema.parse(value)),
-    importCourse, list, document, original, read, reading, find, remove };
+    importCourse, list, document, original, exposeOriginal, read, reading, find, remove };
 }
 
 /** Restore is a pure read of originals and used derivatives; conversion never repairs missing evidence. */

@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { promisify } from 'node:util';
+import { createFileBackend, finalizeStorageRestore, prepareStorageRestore } from '@xunjie/storage';
+import { nativeFixture } from '../../storage/test/native-fixture.mjs';
 import { skillFixture, packageInput } from './support/session-skills.mjs';
 import { createCourses, spaceCourseMigrations } from '../dist/courses/index.js';
 import { createSpaces } from '../dist/spaces/index.js';
@@ -8,6 +14,13 @@ import { createLearningData, learningMigrations, validateLearningData } from '..
 import { collectLearningSources, validateLearningSources } from '../dist/learning-data/source-closure.js';
 import { createAgentSessions } from '../dist/learning-data/agent-sessions.js';
 import { createSkills, validateSkills, collectSkillSources, validateSkillSources } from '../dist/learning-data/skills.js';
+
+const exec = promisify(execFile);
+function runPg(pg, tool, args) {
+  const { host, port, user, database, password } = pg.admin;
+  return exec(pg.tool(tool), ['-h', host, '-p', String(port), '-U', user, '-d', database, ...args],
+    { env: { ...process.env, PGPASSWORD: password }, timeout: 30_000 });
+}
 
 test('teacher Skill reads use the enabled library and honor the references supplied for the accepted input', { timeout: 60000 }, async t => {
   const f = await skillFixture(t), identity = { ...f.identity, kind: 'school' }, courseId = randomUUID();
@@ -23,6 +36,8 @@ test('teacher Skill reads use the enabled library and honor the references suppl
     moduleId: 'skills', moduleVersion: 1, packageDigest: first.digest, selectionDigest: selected.selectionDigest,
     path: 'references/example.md', offset: 0, length: 100 };
   assert.equal((await skills.loadSession(identity, session.sessionId, command, { references: [ref] })).content, 'An inert attachment.');
+  const commandFiles = await skills.readCommandSkillFiles(identity, session.sessionId, ref, { references: [ref] });
+  assert.equal(commandFiles.find(file => file.path === 'references/example.md').bytes.toString('utf8'), 'An inert attachment.');
   // Enabled personal Skills are available without a per-message reference; the pin only fixes a version.
   const baseline = await skills.resolveSession(identity, session.sessionId);
   assert.equal(baseline.catalog.find(item => item.skillId === ref.skillId).selected, true);
@@ -33,6 +48,88 @@ test('teacher Skill reads use the enabled library and honor the references suppl
   assert.ok(removed.catalog.find(item => item.skillId === ref.skillId).unavailable);
   allowed = false;
   await assert.rejects(skills.loadSession(identity, session.sessionId, command, { references: [ref] }), /course revoked/);
+  await assert.rejects(skills.readCommandSkillFiles(identity, session.sessionId, ref, { references: [ref] }), /course revoked/);
+});
+
+test('personal library can read a disabled historical version while commands require a currently selected package', { timeout: 60000 }, async t => {
+  const { skills, session, identity } = await skillFixture(t);
+  const original = packageInput('command-files');
+  original.files.push({ path: 'references/示例.bin', encoding: 'base64', content: 'AP+A' });
+  const { skillId, version } = await skills.import(identity, original), ref = { skillId, version };
+  const files = await skills.readCommandSkillFiles(identity, session.sessionId, ref);
+  assert.deepEqual(files.find(file => file.path === 'references/示例.bin').bytes, Buffer.from([0, 255, 128]));
+  await skills.import(identity, packageInput('command-files', { skillId, packageVersion: '2' }));
+  await assert.rejects(skills.readCommandSkillFiles(identity, session.sessionId, ref), /not-selected/);
+  assert.deepEqual((await skills.readLibraryVersion(identity, ref)).files.find(file => file.path === 'references/示例.bin').content, 'AP+A');
+  await skills.selectSession(identity, session.sessionId, { requestId: randomUUID(), skills: [ref] });
+  assert.deepEqual(await skills.readCommandSkillFiles(identity, session.sessionId, ref), files);
+  await skills.disable(identity, { requestId: randomUUID(), skillId, disabled: true });
+  await assert.rejects(skills.readCommandSkillFiles(identity, session.sessionId, ref), /not-selected/);
+  assert.equal((await skills.readLibraryVersion(identity, ref)).version, version);
+  await assert.rejects(skills.publishLibraryVersion(identity, ref), { code: 'incompatible' });
+  assert.deepEqual((await skills.readLibraryVersion(identity, ref)).files.find(file => file.path === 'references/示例.bin').content, 'AP+A');
+  assert.equal((await skills.document(identity, ref)).content, original.files[0].content);
+  await assert.rejects(skills.readLibraryVersion({ ...identity, principalId: randomUUID() }, ref), { code: 'forbidden' });
+  await skills.remove(identity, { requestId: randomUUID(), skillId });
+  await assert.rejects(skills.readLibraryVersion(identity, ref), { code: 'missing' });
+});
+
+test('desktop Skill publication stores only resource references and preserves package bytes through backup and restore', { timeout: 60000 }, async t => {
+  const { pg, binding, migrations, skills, storage, identity, session, host } = await skillFixture(t, { readable: true });
+  const original = packageInput('desktop-skill');
+  original.files.push({ path: 'references/同内容.md', encoding: 'utf8', content: original.files[1].content });
+  const imported = await skills.import(identity, original), { skillId, version, digest } = imported, ref = { skillId, version };
+  const state = await skills.resolveSession(identity, session.sessionId);
+  const load = { ...ref, commandId: randomUUID(), runId: randomUUID(), stepId: randomUUID(), moduleId: 'skills', moduleVersion: 1,
+    packageDigest: digest, selectionDigest: state.selectionDigest, path: 'references/example.md' };
+  const loaded = await skills.loadSession(identity, session.sessionId, load);
+  const previous = await skills.exportLibrary(identity);
+  const [published, retried] = await Promise.all([skills.publishLibraryVersion(identity, imported), skills.publishLibraryVersion(identity, ref)]);
+  assert.deepEqual(published, retried);
+  assert.deepEqual(published.fixed, previous.packages[0].versions[0]);
+  const attachments = published.files.filter(file => file.filename.startsWith('references/'));
+  assert.equal(attachments[0].path, attachments[1].path);
+  assert.equal(await readFile(attachments[0].path, 'utf8'), loaded.content);
+  const { rows: [{ body }] } = await storage.read('SELECT body FROM teaching_skill_versions WHERE skill_id=$1 AND version=$2', [skillId, version]);
+  assert.equal(body.storageFormat, 'resources/1');
+  assert.equal(body.files.every(file => file.resourceId && !Object.hasOwn(file, 'content')), true);
+  assert.equal(new Set(body.files.map(file => file.resourceId)).size, 2);
+  const { rows: refs } = await storage.read('SELECT resource_id FROM _storage_references ORDER BY resource_id');
+  assert.deepEqual(refs.map(row => row.resource_id), [...new Set(body.files.map(file => file.resourceId))].sort());
+  assert.deepEqual(await skills.exportLibrary(identity), previous);
+  await skills.adoptLibrary(identity, { requestId: randomUUID(), library: previous });
+  assert.equal((await skills.import(identity, { ...original, requestId: randomUUID() })).version, version);
+  assert.deepEqual(await skills.reconcileSession(identity, session.sessionId, load), loaded);
+  assert.deepEqual(await skills.loadSession(identity, session.sessionId, load), loaded);
+  const commandFiles = await skills.readCommandSkillFiles(identity, session.sessionId, ref);
+  assert.equal(commandFiles.find(file => file.path === 'references/example.md').bytes.toString('utf8'), loaded.content);
+  const updates = await Promise.all(Array.from({ length: 12 }, () =>
+    skills.disable(identity, { requestId: randomUUID(), skillId, disabled: false })));
+  assert.ok(updates.every(item => item.skillId === skillId && !item.disabled));
+  await validateSkills(storage);
+  const closure = await collectSkillSources(storage);
+  assert.deepEqual(closure.entries.find(entry => entry.kind === 'teaching_skill_versions').resources.map(item => item.resourceId),
+    refs.map(row => row.resource_id));
+
+  const destination = await nativeFixture();
+  let restored;
+  t.after(async () => { try { await restored?.close(); } finally { await destination.close(); } });
+  const restoredBackend = createFileBackend({ id: 'skills', root: join(destination.root, 'objects') });
+  const dump = join(pg.root, 'skills.dump');
+  await storage.participant().closeWrites();
+  await storage.participant().closeDispatch();
+  const manifest = await storage.snapshot('desktop-skill', async snapshot => {
+    await runPg(pg, 'pg_dump', ['-Fc', '-n', binding.schema, '--snapshot', snapshot.databaseSnapshot, '-f', dump]);
+    for (const resource of snapshot.manifest.resources)
+      await restoredBackend.put(resource.locator.key, await storage.readResourceObject(resource.resourceId));
+    return snapshot.manifest;
+  });
+  const restoreBinding = await prepareStorageRestore({ admin: destination.admin, owner: storage.owner, password: randomUUID() });
+  await runPg(destination, 'pg_restore', ['--exit-on-error', '--role', restoreBinding.migratorRole, '--no-owner', '--no-acl', dump]);
+  restored = await finalizeStorageRestore({ admin: destination.admin, binding: restoreBinding, migrations, manifest, backend: restoredBackend });
+  await validateSkills(restored);
+  await validateSkillSources(restored, closure);
+  assert.deepEqual(await createSkills(restored, host).readLibraryVersion(identity, ref), published.fixed);
 });
 
 test('enabled personal Skills are selected in every session; disabling removes them while pins stay scoped', { timeout: 60000 }, async t => {
@@ -104,14 +201,18 @@ test('real course workspaces retain required/optional selections and reauthorize
   const selection = await owner.resolveSession(student, session.sessionId);
   assert.equal(selection.catalog.find(item => item.skillId === required.skillId).selected, true);
   assert.equal(selection.catalog.find(item => item.skillId === optional.skillId).selected, false);
+  await assert.rejects(owner.readCommandSkillFiles(student, session.sessionId, { skillId: optional.skillId, version: 1 }), /not-selected/);
   await owner.selectSession(student, session.sessionId, { requestId: randomUUID(), skills: [{ skillId: optional.skillId, version: 1 }] });
   const selected = await owner.resolveSession(student, session.sessionId);
   assert.equal(selected.catalog.filter(item => item.skillId === optional.skillId).length, 1);
   const command = { skillId: optional.skillId, version: 1, packageDigest: selected.catalog.find(item => item.skillId === optional.skillId).digest,
     selectionDigest: selected.selectionDigest, commandId: randomUUID(), runId: randomUUID(), stepId: randomUUID(), moduleId: 'skills', moduleVersion: 1 };
   assert.equal((await owner.loadSession(student, session.sessionId, command)).content, optional.files[0].content);
+  const files = await owner.readCommandSkillFiles(student, session.sessionId, { skillId: optional.skillId, version: 1 });
+  assert.equal(files.find(file => file.path === 'SKILL.md').bytes.toString('utf8'), optional.files[0].content);
   await courses.setAccess({ requestId: randomUUID(), courseId, principalId: student.principalId, active: false });
   await assert.rejects(owner.resolveSession(student, session.sessionId), { code: 'forbidden' });
+  await assert.rejects(owner.readCommandSkillFiles(student, session.sessionId, { skillId: optional.skillId, version: 1 }), { code: 'forbidden' });
   await assert.rejects(owner.reconcileSession(student, session.sessionId, command), { code: 'forbidden' });
   await validateSkills(f.storage);
 });

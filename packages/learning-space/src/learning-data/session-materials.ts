@@ -5,9 +5,9 @@ import { adoptSessionMaterialSchema, materialScopeSchema, releaseSessionMaterial
 import { learningTargetSchema, spaceIdentitySchema, type LearningTarget, type SpaceIdentity } from '@xunjie/contracts/spaces';
 import { activitySchema, type LearningActivity } from '@xunjie/contracts/learning-data';
 import { agentSessionSchema } from '@xunjie/contracts/agent-sessions';
-import { createPersonalMaterials, validatePersonalMaterials } from './personal-materials.js';
+import { createPersonalMaterials, validatePersonalMaterials, type PersonalMaterials } from './personal-materials.js';
 import type { PdfIndexNotice } from './pdf-index.js';
-import { createPdfMaterials, validatePdfMaterials } from './pdf-materials.js';
+import { createPdfMaterials, validatePdfMaterials, type PdfMaterials } from './pdf-materials.js';
 import { scopedPersonalMaterialVersionContentSchema, type ScopedPersonalMaterialVersionContent } from '@xunjie/contracts/personal-materials';
 import { scopedPdfDocumentSchema, type ScopedPdfDocument } from '@xunjie/contracts/pdf-materials';
 import { createIndexedMaterialReader, createMaterialSearch, type PdfPageLookup } from './material-search.js';
@@ -120,7 +120,10 @@ export async function inspectMaterialScope(storage: OwnedStorage, row: Record<st
   return { scope, released: !!parent?.released };
 }
 
-export function createSessionMaterials(storage: OwnedStorage, options: SessionMaterialOptions): SessionMaterialPort {
+export function createSessionMaterials(storage: OwnedStorage, options: SessionMaterialOptions): SessionMaterialPort & {
+  personal: Pick<PersonalMaterials, 'exposeOriginal'>;
+  pdf: Pick<PdfMaterials, 'exposeOriginal'>;
+} {
   const access = createMaterialScopeAccess(storage, options);
   const personal = createPersonalMaterials(storage, options), pdf = createPdfMaterials(storage, options, options.courses, options.pdfIndexNotice);
   const hash = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
