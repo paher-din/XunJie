@@ -1,2 +1,7 @@
 [mcp_servers.astryx]
 url = "https://astryx.atmeta.com/mcp"
+
+# 本地 Arize Phoenix：先跑 ./.phoenix/bin/phoenix-start.sh，UI 与 MCP 都在 127.0.0.1:6006
+[mcp_servers.phoenix]
+url = "http://127.0.0.1:6006/mcp"
+startup_timeout_sec = 30
