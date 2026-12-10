@@ -588,7 +588,7 @@ test('任务设计插件创建和更新正式草稿，并在原窗口确认发�
   })).toBe(true)
   const historyChecklist = sentReferences.getByRole('button', { name: /^学习清单/ })
   await historyChecklist.hover()
-  const historyReferences = page.getByRole('region', { name: '消息引用详情' })
+  const historyReferences = page.getByRole('region', { name: '学习清单' })
   await expect(historyReferences).toContainText('学习清单')
   await expect(historyReferences.getByText('先预测再验证', { exact: true })).toBeVisible()
   const compact = page.getByRole('tabpanel', { name: '备课助手' })

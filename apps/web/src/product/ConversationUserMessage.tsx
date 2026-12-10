@@ -26,8 +26,11 @@ export function ConversationUserMessage({ scope, imageReferences = [], imageLoad
   const refs = (teacherReferenceLabels ?? []).map(label => {
     const field = teacherMessageFields?.find(item => label.startsWith(item.label + ' · '))
     const task = /^(当前任务|参考任务) · /.test(label)
+    const revision = task ? label.match(/ · (修订 \d+|发布版本)$/)?.[1] : undefined
     return { title: field?.label ?? (task ? label.replace(/ · (?:修订 \d+|发布版本)$/, '') : label),
-      detail: field ? field.text : label, icon: task ? 'task-design' as const : 'student-quote' as const }
+      detail: field ? field.text : task && revision
+        ? (revision.startsWith('修订') ? `草稿 · ${revision}` : '已发布 · 固定版本')
+        : label, icon: task ? 'task-design' as const : 'student-quote' as const }
   })
   const hasReferences = !!teacherReviewFeedback || !!pluginRefs?.length || !!refs.length
   const references = hasReferences ? <span className="conversation-inline-references">
@@ -36,10 +39,10 @@ export function ConversationUserMessage({ scope, imageReferences = [], imageLoad
       <span>{teacherReviewFeedback.label}</span></button>}
     {pluginRefs?.map(ref => <span key={ref.pluginId} className="teacher-reference-trigger">
       <Icon name="emoji-puzzle-piece" size={14} /><span>{ref.pluginId} · {ref.version}</span></span>)}
-    {refs.map((item, index) => <WorkspacePopover key={`${item.icon}-${index}`} bare openOnHover label="消息引用详情"
+    {refs.map((item, index) => <WorkspacePopover key={`${item.icon}-${index}`} bare openOnHover label={item.title}
       accessibleLabel={item.title} triggerClassName="teacher-reference-trigger"
       triggerContent={<><Icon name={item.icon} size={14} /><span title={item.title}>{item.title}</span></>}>
-      <div className="teacher-prompt-reference-preview"><strong>{item.title}</strong><pre>{item.detail || '空白'}</pre></div>
+      <div className="teacher-prompt-reference-preview"><pre>{item.detail || '空白'}</pre></div>
     </WorkspacePopover>)}
   </span> : undefined
   return <UserMessage {...message} references={references} images={images} unavailableImages={unavailableImages} />

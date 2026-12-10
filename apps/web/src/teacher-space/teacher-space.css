@@ -5682,8 +5682,9 @@ small.t-pulse-counts {
 .t-review-comment-footer span[role="alert"] { color: var(--danger-deep); overflow-wrap: anywhere; }
 .t-review-comment-footer .prompt-send { margin-inline-start: auto; flex: none; width: 32px; height: 32px; }
 .t-agent-review-actions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 4px; padding-block: 4px; }
-.t-agent-review-actions .t-review-keep { width: 28px; height: 28px; padding: 0; font-size: 12px; }
 .t-review-secondary { width: 28px; height: 28px; padding: 0; border-radius: 6px; display: inline-grid; place-items: center; }
+.t-review-secondary:disabled { opacity: .45; cursor: default; }
+.t-review-secondary:disabled:hover { background: transparent; color: var(--muted); }
 .t-accepted-materials { margin-block: 8px 0; color: var(--ink-soft); font-size: 13px; }
 .t-accepted-materials small { color: var(--muted); }
 @media (max-width: 980px) {

@@ -68,7 +68,7 @@
   font-size: 12px;
 }
 .teacher-prompt-references .teacher-reference-trigger { min-width: 0; }
-.teacher-reference-trigger > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.teacher-reference-trigger > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .teacher-reference-trigger svg, .teacher-prompt-more { flex: none; }
 .teacher-prompt-reference-preview { min-width: 0; overflow-wrap: anywhere; }
 .teacher-prompt-reference-preview + .teacher-prompt-reference-preview { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
@@ -87,12 +87,15 @@
   gap: 4px;
   margin-right: 6px;
   vertical-align: bottom;
+  max-width: 100%;
+  min-width: 0;
 }
 .conversation-inline-references .teacher-reference-trigger {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   height: 22px;
+  min-width: 0;
   max-width: 100%;
   padding: 2px 6px;
   border-radius: 6px;

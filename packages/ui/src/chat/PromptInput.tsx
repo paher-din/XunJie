@@ -472,10 +472,15 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
       changedSerial = token.serial
     }
     if (!changed) return
+    // 宽度重算前固定正文选区，更新后按纯文本位置恢复，避免光标被拽回标签末尾。
     const caret = el.selectionStart
+    const collapsed = el.selectionStart === el.selectionEnd
     const parsed = parsePromptTokens(textRef.current)
-    const token = parsed.tokens.find(item => item.serial === changedSerial)
-    if (token && caret >= token.end) pendingCaret.current = { serial: changedSerial }
+    // 光标正好停在被改宽标签的右缘时仍保持「在标签之后」，不被纯文本折叠到左缘。
+    const atRightBoundary = collapsed && parsed.tokens.some(item => item.serial === changedSerial && caret === item.end)
+    pendingCaret.current = atRightBoundary ? { serial: changedSerial }
+      : collapsed ? { plainAt: plainCaretFromVisible(textRef.current, caret) }
+      : { plainAt: plainCaretFromVisible(textRef.current, caret), plainEnd: plainCaretFromVisible(textRef.current, el.selectionEnd) }
     textRef.current = next
     setText(next)
   }, [text, tokens])
@@ -581,7 +586,8 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
     const current = textRef.current
     const parsed = parsePromptTokens(current)
     if (el.selectionStart === el.selectionEnd) {
-      const token = parsed.tokens.find(item => el.selectionStart >= item.start && el.selectionStart < item.end)
+      // 标签左右边界是合法光标停留点；只有落入占位符内部（不含边界）才吸附到末尾。
+      const token = parsed.tokens.find(item => el.selectionStart > item.start && el.selectionStart < item.end)
       if (token) el.setSelectionRange(token.end, token.end)
     } else {
       const hit = parsed.tokens.filter(item => item.start < el.selectionEnd && item.end > el.selectionStart)

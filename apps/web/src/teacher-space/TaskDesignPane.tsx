@@ -1046,8 +1046,8 @@ function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPrev
                 <div className="t-objective-review-text">{difference}</div>
               </ChecklistRow> : difference}
               <div className="t-agent-review-actions">
-                <Button className="t-review-keep" variant="outline" disabled={item.conflict} title="保留" aria-label="保留"
-                  onClick={() => resolveChange(item.id, field, 'accept')}><Icon name="check-circle" size={15} /></Button>
+                <button type="button" className="t-review-secondary" disabled={item.conflict} title="保留" aria-label="保留"
+                  onClick={() => resolveChange(item.id, field, 'accept')}><Icon name="check-circle" size={15} /></button>
                 <button className="t-review-secondary" type="button" title="撤销" aria-label="撤销"
                   onClick={() => resolveChange(item.id, field, 'reject')}><Icon name="undo-left-round" size={15} /></button>
                 <details className="t-agent-inline-comment"><summary className="t-design-inline-icon" title="批注"

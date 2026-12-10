@@ -3665,7 +3665,7 @@ body {
   pointer-events: none;
 }
 .prompt-inline-token[data-kind='skill'] { color: var(--accent-deep); background: var(--accent-soft); }
-.prompt-inline-token[data-kind='task'] { color: var(--accent-deep); background: var(--accent-soft); }
+.prompt-inline-token[data-kind='task'] { max-width: min(100%, 280px); color: var(--accent-deep); background: var(--accent-soft); }
 .prompt-inline-token[data-kind='attachment'] {
   max-width: min(100%, 280px);
   color: var(--accent-deep);

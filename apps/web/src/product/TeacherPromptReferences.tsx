@@ -24,8 +24,8 @@ type ReferenceEntry = {
 }
 
 export function teacherPromptReferencePreview(item: ReferenceEntry, disabled: boolean, focusEditor: () => void): ReactNode {
+  // 标题由 WorkspacePopover 的 heading 层统一呈现，这里只放修订/版本、字段正文与操作，避免重复标题。
   return <div className="teacher-prompt-reference-preview">
-    <strong>{item.label}</strong>
     <p>{item.detail}</p>
     {item.text !== undefined && <pre>{item.text || '空白'}</pre>}
     {item.open && <button type="button" className="ws-btn ghost" onClick={item.open}>查看任务</button>}
