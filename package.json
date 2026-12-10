@@ -20,6 +20,7 @@
     "test:checks": "node scripts/test.mjs checks",
     "check:contracts:browser": "npm run check:browser -w @xunjie/contracts",
     "check:docs": "node scripts/check-doc-links.mjs",
+    "check:skills": "node scripts/check-skill-links.mjs",
     "check:licenses": "node scripts/check-licenses.mjs",
     "check:e2e-surface": "node scripts/check-e2e-surface.mjs",
     "test:external": "node scripts/test.mjs server --external",
