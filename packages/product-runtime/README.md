@@ -166,6 +166,10 @@ node scripts/probe-recovery.mjs --help
 - 草稿页发问附 `context.teacherTarget: { kind: 'draft', draftId, revision }`。`create_design_proposal` 返回待审阅的 `proposalId`，页面 `adopt` 时提交选中的字段。学校可核验的附件才能成为正式出处。连接学校时设备私有附件可用于会话讨论，作为提案或冲突出处提交时返回 `forbidden`。预览返回 `previewId`、确认用 `requestId`、候选发布版本、公开材料、组件准备和阻断。确认用预览 ID 与原请求 ID，结果不明时用 `result` 查询原回执，刷新后可用 `publication` 找回原预览。旧修订返回 `conflict`，越权或缺失返回 `forbidden` 或 `missing`。已发布草稿退出 `list`，仍可按固定修订读取历史。
 - 页面在消息获接收回执后清理本次已发送的待发送附件，发送失败保留选择供重试。草稿编辑需保护离页或版本冲突时的未保存输入，正式状态以服务回执为准。
 - 任务设计插件须在本条执行中读完固定版本的备课 Skill 后才能保存。保存结果待核实时，Agent 可用 `read_course_task` 的 `save_result` 模式带原 `requestId` 查询。课程接口通过 `draftSaveResult` 返回同一作者在本课的已保存修订。预览仍走 `publication` 与现有发布窗口。教师确认发布期间若又保存了新修订，已确认版本照常发布，新修订保留为待编辑的更新草稿。
+- 教师课程会话默认可发现内置任务设计插件。模型按需启用后可读取固定备课 Skill，并调用 `prefill_task_design` 生成待保存的表单内容。宿主按当前教师消息检查明确的保存指令，仅在满足条件时装配 `save_task_design`。自装包的自动装配仍以获准读取为主。正式发布由教师在发布窗口确认。
+- 预填回包携带 `prefillId`、课程、固定目标、修改前后字段及待保存附件。后续明确要求保存该结果时，`save_task_design` 用 `apply_prefill` 和 `prefillId` 取回当前会话的结果，复核修订并查询同一保存回执。页面也可从对话打开表单，由教师点击保存。教师确认保存后，`importSessionMaterial` 通过原会话固定引用与草稿修订核对并复制资料原件。发布预览以草稿中已保存的资料为准。
+- 教师课程会话可按需发现未停用的个人 Skill，内置任务设计插件可读取其随包备课 Skill。聊天支持上传 PowerPoint 原件。PPTX 可按页提取文字，旧版 PPT 保存原件。
+- `GET /api/learning/plugins` 返回自装插件状态。已登录用户可向 `plugins/enable` 提交 `{ pluginId, version, enabled }`。启用后，插件可在清单声明且授权匹配的场景自动被发现，也可随消息显式选用。停用同时撤销两条路径。运行时在每次插件读取前复核当前授权和启用状态。
 - 新任务可选择本课一个固定发布版本来复用组件与公开资源。课程服务重新核对组件登记和发布条件。
 
-联调前可通过现有技能设置导入 [项目式备课 V3](../../skills/project-lesson-design/SKILL.md)。一条消息选用一个固定版本。
+内置任务设计插件随产品提供自己的[备课 Skill](../../plugins/teacher-task-design/skills/project-lesson-design/SKILL.md)。[项目式备课 V3](../../skills/project-lesson-design/SKILL.md) 可通过现有设置单独导入。教师选用或允许自动读取的 Skill 均按固定版本提供。

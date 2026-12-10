@@ -11,14 +11,33 @@ export interface WorkspacePopoverProps {
   closeOnAction?: boolean
   attention?: boolean
   accessibleLabel?: string
+  triggerContent?: ReactNode
+  triggerClassName?: string
+  align?: 'start' | 'end'
+  /** 裸触发：不加 ws-btn 外壳与尾部箭头，让 triggerContent 原样作为触发器（如行内引用标签）。 */
+  bare?: boolean
+  openOnHover?: boolean
 }
 
-export function WorkspacePopover({ label, icon, children, closeOnAction = false, attention = false, accessibleLabel }: WorkspacePopoverProps) {
-  const [open, setOpen] = useState(false)
+export function WorkspacePopover({ label, icon, children, closeOnAction = false, attention = false, accessibleLabel,
+  triggerContent, triggerClassName, align = 'end', bare = false, openOnHover = false }: WorkspacePopoverProps) {
+  const [mode, setMode] = useState<'hover' | 'explicit' | null>(null)
+  const open = mode !== null
   const [position, setPosition] = useState({ top: 0, left: 0 })
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
+  const hoverExit = useRef<number | undefined>(undefined)
   const id = useId()
+
+  useEffect(() => () => window.clearTimeout(hoverExit.current), [])
+
+  const cancelHoverExit = () => window.clearTimeout(hoverExit.current)
+  const scheduleHoverExit = () => {
+    cancelHoverExit()
+    hoverExit.current = window.setTimeout(() => {
+      if (!panel.current?.contains(document.activeElement)) setMode(current => current === 'hover' ? null : current)
+    }, 180)
+  }
 
   useLayoutEffect(() => {
     if (!open) return
@@ -27,7 +46,7 @@ export function WorkspacePopover({ label, icon, children, closeOnAction = false,
       const anchor = trigger.current.getBoundingClientRect()
       const box = panel.current.getBoundingClientRect()
       setPosition({
-        left: Math.max(12, Math.min(anchor.right - box.width, window.innerWidth - box.width - 12)),
+        left: Math.max(12, Math.min(align === 'start' ? anchor.left : anchor.right - box.width, window.innerWidth - box.width - 12)),
         top: Math.max(12, Math.min(anchor.bottom + 8, window.innerHeight - box.height - 12)),
       })
     }
@@ -41,21 +60,29 @@ export function WorkspacePopover({ label, icon, children, closeOnAction = false,
       window.removeEventListener('resize', place)
       window.removeEventListener('scroll', place, true)
     }
-  }, [open])
+  }, [open, align])
 
   useEffect(() => {
     if (!open) return
     const outside = (event: PointerEvent) => {
-      if (!panel.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) setOpen(false)
+      if (!panel.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) setMode(null)
     }
     const escape = (event: KeyboardEvent) => {
       if (event.defaultPrevented || panel.current?.querySelector('[data-ui-select-trigger][aria-expanded="true"]')) return
-      if (event.key === 'Escape') { event.preventDefault(); setOpen(false); trigger.current?.focus() }
+      if (event.key === 'Escape') {
+        const focusInside = panel.current?.contains(document.activeElement) || trigger.current === document.activeElement
+        if (mode === 'explicit' || focusInside) { event.preventDefault(); trigger.current?.focus() }
+        setMode(null)
+      }
     }
     const focusOutside = (event: FocusEvent) => {
-      if (!panel.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) setOpen(false)
+      if (!panel.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) setMode(null)
     }
-    panel.current?.querySelector<HTMLElement>('button:not(:disabled), select:not(:disabled), input:not(:disabled)')?.focus()
+    if (mode === 'explicit') {
+      const firstControl = panel.current?.querySelector<HTMLElement>('button:not(:disabled), select:not(:disabled), input:not(:disabled)')
+      const focusTarget = firstControl ?? (openOnHover ? panel.current : null)
+      focusTarget?.focus()
+    }
     document.addEventListener('pointerdown', outside)
     document.addEventListener('keydown', escape)
     document.addEventListener('focusin', focusOutside)
@@ -64,31 +91,46 @@ export function WorkspacePopover({ label, icon, children, closeOnAction = false,
       document.removeEventListener('keydown', escape)
       document.removeEventListener('focusin', focusOutside)
     }
-  }, [open])
+  }, [mode, open, openOnHover])
 
   return <>
-    <button type="button" ref={trigger} className={`ws-btn ghost ws-disclosure${attention ? ' needs-attention' : ''}`}
-      aria-label={accessibleLabel} aria-expanded={open} aria-controls={id} onClick={() => setOpen(value => !value)}>
-      {icon && <Icon name={icon} size={16} />}<span>{label}</span><Icon name="alt-arrow-down" size={12} />
+    <button type="button" ref={trigger}
+      className={bare ? (triggerClassName ?? '') : `ws-btn ghost ws-disclosure${attention ? ' needs-attention' : ''}${triggerClassName ? ' ' + triggerClassName : ''}`}
+      aria-label={accessibleLabel} aria-expanded={open} aria-controls={id}
+      onPointerEnter={openOnHover ? event => {
+        if (event.pointerType !== 'mouse') return
+        cancelHoverExit()
+        setMode(current => current ?? 'hover')
+      } : undefined}
+      onPointerLeave={openOnHover ? scheduleHoverExit : undefined}
+      onFocus={openOnHover ? () => {
+        cancelHoverExit()
+        setMode(current => current ?? 'hover')
+      } : undefined}
+      onClick={() => setMode(current => current === 'explicit' ? null : 'explicit')}>
+      {icon && <Icon name={icon} size={16} />}{triggerContent ?? <span>{label}</span>}{!bare && <Icon name="alt-arrow-down" size={12} />}
     </button>
     {open && createPortal(<div id={id} ref={panel} className="ws-control-popover" role="region" aria-label={label} data-ui-popup-scope=""
+      tabIndex={openOnHover ? -1 : undefined} onPointerEnter={openOnHover ? cancelHoverExit : undefined}
+      onPointerLeave={openOnHover ? scheduleHoverExit : undefined}
       style={position} onKeyDown={event => {
         if (event.key !== 'Tab' || !panel.current || !trigger.current || event.defaultPrevented
           || panel.current.querySelector('[data-ui-select-trigger][aria-expanded="true"]')) return
         const controls = Array.from(panel.current.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), input:not(:disabled)'))
-        if (event.shiftKey && event.target === controls[0]) {
-          event.preventDefault(); setOpen(false); trigger.current.focus()
-        } else if (!event.shiftKey && event.target === controls.at(-1)) {
+        const atPanel = event.target === panel.current && controls.length === 0
+        if (event.shiftKey && (atPanel || event.target === controls[0])) {
+          event.preventDefault(); setMode(null); trigger.current.focus()
+        } else if (!event.shiftKey && (atPanel || event.target === controls.at(-1))) {
           const pageControls = Array.from(document.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), input:not(:disabled), a[href], [tabindex="0"]'))
             .filter(element => element.getClientRects().length > 0 && !element.closest('[inert]') && !panel.current?.contains(element))
           const next = pageControls[pageControls.indexOf(trigger.current) + 1] ?? trigger.current
-          event.preventDefault(); setOpen(false); next.focus()
+          event.preventDefault(); setMode(null); next.focus()
         }
       }} onClick={event => {
-        if ((event.target as HTMLElement).closest('[data-ui-select-trigger], [data-ui-select-popup]')) return
+        if ((event.target as HTMLElement).closest('[data-ui-select-trigger], [data-ui-select-popup], [data-ws-popover-keep-open]')) return
         if (closeOnAction && (event.target as HTMLElement).closest('button:not(:disabled)')) {
           trigger.current?.focus()
-          setOpen(false)
+          setMode(null)
         }
       }}>
       <div className="ws-popover-heading">{label}</div>

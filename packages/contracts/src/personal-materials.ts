@@ -1,13 +1,19 @@
 import { z } from 'zod';
 import { materialScopeSchema, sessionMaterialScopeSchema } from './session-materials.js';
 
-/** Personal notes are UTF-8 text only. PDFs keep using the existing fixed PDF materials owner. */
+/** PDFs use the fixed PDF owner. Presentation originals are available in session materials only. */
 export const PERSONAL_MATERIAL_LIMITS = { nameLength: 240,
-  versions: 64, readChars: 6000, searchMatches: 24 } as const;
+  presentationBytes: 10 * 1024 * 1024, versions: 64, readChars: 6000, searchMatches: 24 } as const;
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const base64Schema = z.string().min(1);
-export const personalMaterialMediaTypeSchema = z.enum(['text/plain', 'text/markdown']);
+export const powerPointMediaTypes = {
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+} as const;
+export const personalMaterialMediaTypeSchema = z.enum(['text/plain', 'text/markdown', powerPointMediaTypes.ppt, powerPointMediaTypes.pptx]);
 export type PersonalMaterialMediaType = z.infer<typeof personalMaterialMediaTypeSchema>;
+export const isPowerPointMediaType = (type: PersonalMaterialMediaType) =>
+  type === powerPointMediaTypes.ppt || type === powerPointMediaTypes.pptx;
 
 export const personalMaterialSaveSchema = z.object({ requestId: z.uuid(), materialId: z.uuid(),
   name: z.string().min(1).max(PERSONAL_MATERIAL_LIMITS.nameLength), mediaType: personalMaterialMediaTypeSchema,
@@ -49,11 +55,12 @@ export const scopedPersonalMaterialVersionContentSchema = personalMaterialVersio
 export type ScopedPersonalMaterialVersionContent = z.infer<typeof scopedPersonalMaterialVersionContentSchema>;
 
 export const personalMaterialReadSchema = z.object({ start: z.number().int().nonnegative().max(100000000),
-  length: z.number().int().min(1).max(PERSONAL_MATERIAL_LIMITS.readChars) }).strict();
+  length: z.number().int().min(1).max(PERSONAL_MATERIAL_LIMITS.readChars), page: z.number().int().positive().max(2048).optional() }).strict();
 export const personalMaterialReadResultSchema = z.object({ materialId: z.uuid(), version: z.number().int().positive(),
   sha256: digest, name: z.string(), mediaType: personalMaterialMediaTypeSchema, start: z.number().int().nonnegative(),
   end: z.number().int().nonnegative(), total: z.number().int().nonnegative(), text: z.string(),
-  coordinates: z.literal('utf16-code-units'), readMethod: z.literal('stored-text-range') }).strict();
+  coordinates: z.literal('utf16-code-units'), readMethod: z.enum(['stored-text-range', 'pptx-slide', 'presentation-original-only']),
+  page: z.number().int().positive().optional(), pageCount: z.number().int().positive().optional() }).strict();
 export type PersonalMaterialReadResult = z.infer<typeof personalMaterialReadResultSchema>;
 
 /** A fixed reference pins the personal original's version and byte digest. */

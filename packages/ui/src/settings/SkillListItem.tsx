@@ -1,4 +1,4 @@
-import { useId, useRef } from 'react'
+import { useId, useRef, type ReactNode } from 'react'
 import { Menu } from '@base-ui/react/menu'
 import { Icon, type IconName } from '../icons'
 import { Toggle } from './controls'
@@ -19,13 +19,14 @@ export interface SkillListItemProps {
   onCheckedChange(checked: boolean): void
   onOpen(trigger: HTMLButtonElement | null): void
   onRemove?: (trigger: HTMLButtonElement | null) => void
+  extraSettings?: ReactNode
 }
 
 /** A compact skill row. Persistence and document loading belong to the caller. */
 export function SkillListItem({ name, description, source, sourceIcon, itemLabel = '技能', checked, disabled = false, readOnly = false, busy = false,
-  onCheckedChange, onOpen, onRemove }: SkillListItemProps) {
+  onCheckedChange, onOpen, onRemove, extraSettings }: SkillListItemProps) {
   const descriptionId = useId(), transferringFocus = useRef(false), trigger = useRef<HTMLButtonElement>(null)
-  return <article className="st-skill-item" aria-busy={busy || undefined}>
+  return <article className={extraSettings ? 'st-skill-item st-skill-item-settings' : 'st-skill-item'} aria-busy={busy || undefined}>
     <span className="st-skill-icon" aria-hidden="true"><Icon name="skill" size={22} /></span>
     <button type="button" className="st-skill-copy" onClick={event => onOpen(event.currentTarget)}
       aria-label={`打开${itemLabel}：${name}${source ? `（${source}）` : ''}`} aria-describedby={descriptionId}>
@@ -60,5 +61,6 @@ export function SkillListItem({ name, description, source, sourceIcon, itemLabel
       </Menu.Root>
       <Toggle checked={checked} disabled={disabled || readOnly} label={`启用 ${name}`} onChange={onCheckedChange} />
     </div>
+    {extraSettings && <div className="st-skill-extra-settings">{extraSettings}</div>}
   </article>
 }

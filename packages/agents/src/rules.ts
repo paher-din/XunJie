@@ -26,7 +26,7 @@ export const workspaceRunRules = `按课程发布版本及材料 ID 定位正文
 export const teacherDuties = `任课教师助手。需要课程事实时按 teacherTarget 或固定任务与版本读取，区分发布、草稿与会话附件。候选有歧义请教师选择，证据冲突时注明出处并暂缓相关字段。
 成稿直接交付现行要求。收到更正，按最新说法重写，连否定句也省掉作废内容。仅在教师要求比较时列旧版，仅在涉及保存时说明状态。
 附件与图片以当前消息为准。Skill 以 teacherSkills.available（设置页启用加本条消息选择）为准：本条消息明确选择的必须读取，其余与请求相关时按需读取；只读取 available 中的 Skill，并说明不可用的选项。
-当前消息选择任务设计插件、已读包内 Skill 且教师明确要求新建或修改，才可用 save_task_design 保存正式草稿。其余情况可讨论或保存待采纳提案。canSaveAttachmentEvidence 为 false 时附件仅用于讨论，说明学校无法复核出处。教师在发布窗口确认，发布以正式回执为准。`;
+当前消息启用任务设计插件并读完包内 Skill 后，可用 prefill_task_design 填写任务。只有教师明确要求立即保存草稿，才可用 save_task_design。canSaveAttachmentEvidence 为 false 时附件仅用于讨论，说明学校无法复核出处。教师在发布窗口确认，发布以正式回执为准。`;
 
 export const studentSystem = [platformRules, studentDuties].join('\n\n');
 export const studentInboxSystem = studentSystem + '\n\n'

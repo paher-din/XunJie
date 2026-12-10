@@ -37,7 +37,7 @@ import type { PdfIndexNotice } from './pdf-index.js';
 import { workspaceIndexMigration } from './workspace-index-store.js';
 import { pdfIndexMigration } from './pdf-index-schema.js';
 import { createPdfMaterials, pdfMaterialMigration, validatePdfMaterials } from './pdf-materials.js';
-import { createPersonalMaterials, personalMaterialMigration, validatePersonalMaterials } from './personal-materials.js';
+import { createPersonalMaterials, personalMaterialMigration, sessionPresentationsMigration, validatePersonalMaterials } from './personal-materials.js';
 import { workspaceHistoryIndexMigration } from './workspace-history-index.js';
 export { createWorkspaceHistoryIndex } from './workspace-history-index.js';
 import { createIndexedMaterialReader, createMaterialSearch, type PdfPageLookup } from './material-search.js';
@@ -100,7 +100,7 @@ assistantChannelOutboxMigration, submissionNumberMigration, studentProfileMigrat
     title text NOT NULL,
     resource_id uuid NOT NULL
   );
-` }];
+` }, sessionPresentationsMigration];
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const scope = (identity: SpaceIdentity) => [identity.environmentId, identity.spaceId, identity.principalId];
 

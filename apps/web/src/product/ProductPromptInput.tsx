@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ATTACHMENT_KIND_ICONS, ChatComposerDock, PromptInput, type PromptAttachment, type PromptAttachmentKind, type PromptInputProps, type PromptModelOption, type QueueNoticeProps } from '@xunjie/ui/chat'
+import { ATTACHMENT_KIND_ICONS, ChatComposerDock, PromptInput, type PromptAttachment, type PromptAttachmentKind, type PromptContextItem, type PromptInputProps, type PromptModelOption, type QueueNoticeProps } from '@xunjie/ui/chat'
 import { fileIconName, type IconName } from '@xunjie/ui/icons'
 import { ContextRing } from '@xunjie/ui/foundation'
 import { resolveModelProfile, type ModelReasoningEffort } from '@xunjie/contracts/model-connections'
@@ -113,15 +113,19 @@ export function ProductComposerDock({ children, atBottom = true, onBackToBottom 
 const effortLabels = { auto: '默认', none: '关闭', enabled: '开启', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '更高', max: '最高' } as const satisfies Record<ModelReasoningEffort, string>
 
 import type { DraftPlugins } from './plugins'
+import { teacherTargetKey, type TeacherDraftTarget } from './session-drafts'
 
-export function ProductPromptInput({ selection, readOnly, onModelSettings, onModelSelected, applyingModel, modelLocked = false, contextUsage, files, skills, plugins, allowFiles = true, ...input }:
+export function ProductPromptInput({ selection, readOnly, onModelSettings, onModelSelected, applyingModel, modelLocked = false, contextUsage, files, skills, plugins, tasks, selectedTasks, onTask, allowFiles = true, teacherReferences, ...input }:
   Pick<PromptInputProps, 'value' | 'onChange' | 'onSend' | 'canSend' | 'autoFocus' | 'submitting' | 'sending' | 'flight' | 'inputRef' | 'textareaProps' | 'sendLabel'
-    | 'busy' | 'onStop' | 'onResume' | 'resumeLabel' | 'actionDisabled' | 'pasteImages'> & {
+    | 'busy' | 'onStop' | 'onResume' | 'resumeLabel' | 'actionDisabled' | 'pasteImages' | 'referenceBar' | 'compactToolbar'> & {
   selection: ModelSelectionController; readOnly: boolean; onModelSettings?: () => void
   onModelSelected?: Parameters<ModelSelectionController['choose']>[1]; applyingModel?: boolean; contextUsage?: { model: { connectionId: string; version: number }; tokens: number; lowerBound: boolean }
   /** A Turn fixes its model; the next Turn adopts any later picker change. */
   modelLocked?: boolean
   files: PromptFiles; skills?: DraftSkillsController; plugins?: DraftPlugins; allowFiles?: boolean
+  tasks?: TeacherDraftTarget[]; selectedTasks?: TeacherDraftTarget[]; onTask?(task: TeacherDraftTarget, text: string): void
+  /** 教师任务/字段引用：与正文一起以蓝色标签行内显示，带悬停详情弹层。 */
+  teacherReferences?: readonly PromptContextItem[]
 }) {
   const picker = useAgentModelPicker(selection)
   const [menu, setMenu] = useState<'add' | 'skills' | 'slash' | null>(null)
@@ -150,7 +154,9 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
   const visibleSkills = (skills?.options ?? []).filter(option => !option.disabled && `${option.name} ${option.description}`.toLocaleLowerCase().includes(query))
   const enabledSkills = visibleSkills.filter(option => !option.fixed && !option.unavailable && !disabled && !skills?.loading && !skills?.error)
   const visiblePlugins = (plugins?.options ?? []).filter(({ manifest }) => `${manifest.name} ${manifest.description}`.toLocaleLowerCase().includes(query))
-  const activeIds = [...enabledSkills.map(option => option.skillId), ...(!disabled && menu === 'slash' ? visiblePlugins.map(({ manifest }) => 'plugin-' + manifest.id) : [])]
+  const taskId = (item: TeacherDraftTarget) => 'task-' + teacherTargetKey(item)
+  const activeIds = menu === 'add' ? (tasks ?? []).map(taskId)
+    : [...enabledSkills.map(option => option.skillId), ...(!disabled && menu === 'slash' ? visiblePlugins.map(({ manifest }) => 'plugin-' + manifest.id) : [])]
   const active = activeIds.includes(activeSkill) ? activeSkill : activeIds[0]
   const updateCommand = (value: string, caret: number) => {
     const next = !disabled && !composing.current ? skillCommandAt(value, caret) : null
@@ -160,6 +166,18 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
   }
   const selectedSkills = skills?.selected ?? []
   const pickSkill = (id: string) => {
+    if (id.startsWith('task-')) {
+      const match = tasks?.find(item => taskId(item) === id)
+      if (!match || disabled || !onTask) return
+      const at = atAnchor.current
+      const text = at?.state === 'active' && at.char
+        ? input.value.slice(0, at.offset) + input.value.slice(at.offset + 1) : input.value
+      atAnchor.current = null
+      onTask(match, text)
+      setMenu(null)
+      requestAnimationFrame(() => editor.current?.focus({ preventScroll: true }))
+      return
+    }
     if (id.startsWith('plugin-')) {
       const plugin = visiblePlugins.find(({ manifest }) => id === 'plugin-' + manifest.id)?.manifest
       const slash = command.current
@@ -415,6 +433,8 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
         setFileChips(previous => previous.filter(item => item.id !== chip.id))
       },
     })),
+    // 教师任务/字段引用：没有正文锚点，统一贴在正文开头，与其它引用同套蓝色标签渲染。
+    ...(teacherReferences ?? []),
   ]
   const attachments: PromptAttachment[] = files.items.map(file => ({ id: file.id, name: file.name,
     size: file.size ?? 0, kind: file.attachmentKind ?? promptAttachmentKind(file.name), ...(file.src ? { src: file.src } : {}),
@@ -427,8 +447,8 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
       if (options?.reference && atAnchor.current?.state === 'active' && atAnchor.current.char) queueFileReferences(selected)
       void files.add(selected)
     }} onRemoveAttachment={files.remove}
-    attachmentTitle={input.pasteImages ? '添加图片、UTF-8 文本、代码文件或 PDF' : '添加 UTF-8 文本、代码文件或 PDF'}
-    canSend={input.canSend && !files.busy && !skills?.loading && !skills?.error && menu !== 'slash'}
+    attachmentTitle={input.pasteImages ? '添加图片、文本、代码文件、PDF 或 PowerPoint' : '添加文本、代码文件、PDF 或 PowerPoint'}
+    canSend={input.canSend && !files.busy && !selection.busy && !skills?.loading && !skills?.error && menu !== 'slash'}
     onSelectionChange={start => { plainCaret.current = start }}
     onChange={value => {
       input.onChange(value)
@@ -476,7 +496,7 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
           }, 600)
           return
         }
-        if (menu !== 'slash') return
+        if (menu !== 'slash' && (menu !== 'add' || !atAnchor.current?.char || !tasks?.length)) return
         if (event.key === 'Escape') { event.preventDefault(); command.current = null; setMenu(null) }
         if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
           event.preventDefault()
@@ -490,10 +510,13 @@ export function ProductPromptInput({ selection, readOnly, onModelSettings, onMod
     additions={{ allowFiles, view: disabled ? null : menu === 'slash' ? 'skills' : menu, disabled, skills: visibleSkills.map(option => ({ id: option.skillId,
       label: option.name, description: option.unavailable || option.description, selected: option.fixed || selectedSkills.some(item => item.skillId === option.skillId && item.version === option.version),
       disabled: !!(option.fixed || option.unavailable || disabled || skills?.loading || skills?.error) })),
-      plugins: (menu === 'slash' || menu === 'add') && plugins ? visiblePlugins.map(({ manifest }) => ({
+      plugins: plugins ? visiblePlugins.map(({ manifest }) => ({
         id: 'plugin-' + manifest.id, label: manifest.name, description: manifest.description,
         selected: plugins.selected.some(item => item.pluginId === manifest.id), disabled,
       })) : undefined,
+      tasks: menu === 'add' ? tasks?.map(item => ({ id: taskId(item), label: item.title, disabled,
+        description: item.kind === 'draft' ? `草稿 · 修订 ${item.revision}` : '已发布 · 固定版本',
+        selected: selectedTasks?.some(task => taskId(task) === taskId(item)) })) : undefined,
       skillStatus, listId: skillListId, activeSkillId: active, onActiveSkill: setActiveSkill, isSlash: menu === 'slash',
       onView: view => {
         command.current = null

@@ -193,6 +193,100 @@ test('teacher workspace preserves a save made while publication waits for the sc
     { action: 'draftSaveResult', requestId: savedRequestId }), null);
 });
 
+test('agent draft edits compare the fixed baseline under lock and retain an atomic review receipt', async t => {
+  const { workspace } = await fixture(t);
+  const execute = command => workspace().execute(identity, courseId, command);
+  const fields = { title: '进位观察', summary: '原任务内容', requirements: '原任务要求',
+    checklist: [], objectives: [], publicMaterials: [], assessment: '',
+    helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } };
+  const draft = await execute({ action: 'create', requestId: randomUUID(), fields });
+  const save = (changes, merge) => ({ action: 'save', requestId: randomUUID(), draftId: draft.draftId,
+    revision: draft.revision, fields: { ...fields, ...changes }, ...(merge ? { merge } : {}) });
+  const read = () => execute({ action: 'read', draftId: draft.draftId });
+  await execute(save({ requirements: '教师已保存的要求' }));
+  const command = save({ summary: 'Agent 修改任务内容' }, { prefillId: randomUUID() });
+  const merged = await execute(command);
+  assert.equal(merged.status, 'merged');
+  assert.equal(merged.beforeRevision, 2);
+  assert.equal(merged.draft.revision, 3);
+  assert.deepEqual(merged.changedFields, ['summary']);
+  assert.equal(merged.draft.fields.requirements, '教师已保存的要求');
+  assert.deepEqual(await execute(command), merged);
+  assert.deepEqual(await execute({ action: 'draftSaveResult', requestId: command.requestId }), merged);
+  const unchanged = await execute(save({ requirements: '教师已保存的要求' }, { prefillId: randomUUID() }));
+  assert.deepEqual(unchanged.changedFields, []);
+  assert.equal(unchanged.draft.revision, 3);
+
+  const overlap = save({ title: '尚待审阅的新标题', requirements: 'Agent 修改的要求' }, { prefillId: randomUUID() });
+  const review = await execute(overlap);
+  assert.equal(review.status, 'prefilled');
+  assert.deepEqual(review.conflicts, ['requirements']);
+  assert.equal(review.fields.title, '尚待审阅的新标题');
+  assert.equal(review.target.revision, 3);
+  assert.deepEqual(await read(), merged.draft);
+  assert.deepEqual(await execute(overlap), review);
+  assert.deepEqual(await execute({ action: 'draftSaveResult', requestId: overlap.requestId }), review);
+  assert.equal(await workspace().execute({ ...identity, principalId: randomUUID() }, courseId,
+    { action: 'draftSaveResult', requestId: overlap.requestId }), null);
+
+  const live = await read();
+  const unsaved = await execute({ ...save({ title: 'Agent 修改标题' }, { prefillId: randomUUID(),
+    workingFields: [{ field: 'title', text: '教师尚未保存的标题' }] }),
+    revision: live.revision, fields: { ...live.fields, title: 'Agent 修改标题' } });
+  assert.deepEqual(unsaved.conflicts, ['title']);
+  assert.deepEqual(await read(), live);
+});
+
+test('chat file saves are atomic and retain replayable import and review receipts', async t => {
+  const { workspace } = await fixture(t);
+  const service = workspace();
+  const execute = command => service.execute(identity, courseId, command);
+  const first = Buffer.from('第一份课件'), second = Buffer.from('第二份课件');
+  const source = bytes => ({ kind: 'personal-material', scope: { kind: 'session', sessionId: randomUUID() },
+    objectId: randomUUID(), requestId: randomUUID(), sha256: sha(bytes), version: 1 });
+  const one = source(first), two = source(second);
+  const attachments = [{ name: '一.txt', reference: one }, { name: '二.txt', reference: two }];
+  const fields = { title: '进位实验', summary: '任务内容', requirements: '任务要求',
+    checklist: [], objectives: [], publicMaterials: [], assessment: '',
+    helpPolicy: { version: 1, questions: 'allowed', scope: 'course' } };
+  const command = { action: 'createWithSessionMaterials', requestId: randomUUID(), fields, attachments };
+  let rejectSecond = true;
+  const load = async ref => {
+    if (ref.objectId === two.objectId && rejectSecond) throw new StorageError('forbidden');
+    const bytes = ref.objectId === one.objectId ? first : second;
+    return { bytes, title: ref.objectId === one.objectId ? '一.txt' : '二.txt', mediaType: 'text/plain', sha256: sha(bytes) };
+  };
+  await assert.rejects(service.saveWithSessionMaterials(identity, courseId, command, load), { code: 'forbidden' });
+  assert.deepEqual(await execute({ action: 'list' }), []);
+  rejectSecond = false;
+  const created = await service.saveWithSessionMaterials(identity, courseId, command, load);
+  assert.equal(created.revision, 1);
+  assert.equal(created.fields.title, fields.title);
+  assert.equal(created.fields.publicMaterials.length, 2);
+  assert.deepEqual(await execute({ action: 'draftSaveResult', requestId: command.requestId }), created);
+
+  const importCommand = { requestId: randomUUID(), attachment: one, draftId: created.draftId, revision: 1 };
+  const imported = await service.importSessionMaterial(identity, courseId, importCommand, load);
+  const latest = await execute({ action: 'save', requestId: randomUUID(), draftId: created.draftId, revision: 1,
+    fields: { ...created.fields, publicMaterials: [...created.fields.publicMaterials, { title: '新资料', url: 'https://example.org/' }] } });
+  const unavailable = async () => { throw new StorageError('forbidden'); };
+  assert.deepEqual(await service.importSessionMaterial(identity, courseId, importCommand, unavailable), imported);
+  await assert.rejects(service.importSessionMaterial(identity, courseId, { ...importCommand, attachment: two }, load), { code: 'identity-conflict' });
+
+  const third = Buffer.from('新的会话附件'), three = source(third);
+  const reviewed = { action: 'saveWithSessionMaterials', requestId: randomUUID(), draftId: created.draftId,
+    revision: 1, fields: { ...created.fields, summary: 'Agent 修改内容' }, merge: { prefillId: randomUUID() },
+    attachments: [{ name: '三.txt', reference: three }] };
+  const review = await service.saveWithSessionMaterials(identity, courseId, reviewed,
+    async () => ({ bytes: third, title: '三.txt', mediaType: 'text/plain', sha256: three.sha256 }));
+  assert.equal(review.status, 'prefilled');
+  assert.deepEqual(review.conflicts, ['publicMaterials']);
+  assert.deepEqual(review.attachments, reviewed.attachments);
+  assert.deepEqual(await service.saveWithSessionMaterials(identity, courseId, reviewed, unavailable), review);
+  assert.deepEqual(await execute({ action: 'draftSaveResult', requestId: reviewed.requestId }), review);
+  assert.deepEqual(await execute({ action: 'read', draftId: created.draftId }), latest);
+});
+
 test('teacher library persists text, duplicate confirmation, numbering, moves and verified reads', async t => {
   const { workspace } = await fixture(t);
   const addRequestId = randomUUID();

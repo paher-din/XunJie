@@ -377,7 +377,8 @@ const SessionUserMessage = memo(function SessionUserMessage({ input, at, client,
   </div>}<ConversationUserMessage scope={client.scope} text={input.text} at={at}
     sendId={input.inputId} sendFlight={sendFlight}
     sendState={input.state === 'pending' ? 'sending' : undefined}
-    imageReferences={input.images} attachmentNames={input.attachmentNames} pluginRefs={input.pluginRefs} imageLoader={imageLoader} busy={busy || stopping || !draft.ready}
+    imageReferences={input.images} imageLoader={imageLoader} attachmentNames={input.attachmentNames} pluginRefs={input.pluginRefs}
+    teacherReferenceLabels={input.teacherReferenceLabels} teacherMessageFields={input.teacherMessageFields} teacherReviewFeedback={input.teacherReviewFeedback} busy={busy || stopping || !draft.ready}
     editDraft={draft.value} onRequestEdit={stopForEdit} onEditDraftChange={value => {
       void draft.change({ ...value, expectedVersion: value.editing && !draft.value.editing ? input.version : draft.value.expectedVersion }).catch(() => {})
     }} onEdit={editable ? async text => {

@@ -152,6 +152,7 @@ export function createSessionMaterials(storage: OwnedStorage, options: SessionMa
         const result = options.sources ? await options.sources.personal(identity, input.source.scope, input.source.materialId, input.source.version, expectedTarget)
           : { ...await personal.versionContent(identity, input.source.scope, input.source.materialId, input.source.version), target: localTarget() };
         const fixed = scopedPersonalMaterialVersionContentSchema.parse({ material: result.material, version: result.version, text: result.text });
+        if (fixed.version.mediaType !== 'text/plain' && fixed.version.mediaType !== 'text/markdown') throw new StorageError('invalid');
         const bytes = Buffer.from(fixed.text, 'utf8');
         if (!materialHasScope(fixed.material, input.source.scope) || fixed.material.materialId !== input.source.materialId
           || fixed.material.removedAt || fixed.version.materialId !== input.source.materialId || fixed.version.version !== input.source.version

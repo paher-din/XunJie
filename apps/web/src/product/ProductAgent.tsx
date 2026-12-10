@@ -3,10 +3,12 @@ import { sessionConversationEntry } from './conversation-entry'
 import { AgentEmptyState, ChatViewport, SendFlight, captureSendFlightSource, type SendFlightSource, type UserMessageSendState } from '@xunjie/ui/chat'
 import { Button } from '@xunjie/ui/foundation'
 import { toast } from '@xunjie/ui/feedback'
-import { teacherCourseChatInputContextSchema, teacherHomeChatInputContextSchema, teacherAttachmentSchema, teacherSkillSelections } from '@xunjie/contracts/teacher-agent'
+import { teacherCourseChatInputContextSchema, teacherHomeChatInputContextSchema, teacherAttachmentSchema, teacherSkillSelections, teacherDesignPrefillSchema, teacherMessageFields, teacherMessageReferenceLabels, type TeacherMessageFieldReference,
+  type TeacherDesignPrefill, type TeacherReviewFeedback } from '@xunjie/contracts/teacher-agent'
 import type { AgentSession } from '@xunjie/contracts/agent-sessions'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
 import { agentInputReceiptSchema, type AgentInput } from '@xunjie/contracts/agent-runtime'
+import { pluginReferencesSchema } from '@xunjie/contracts/agent-plugins'
 import { modelMessageImagesSchema, type ModelMessageImage } from '@xunjie/contracts/model-connections'
 import { sessionMessageAttachmentNames } from '@xunjie/contracts/session-materials'
 import type { ModelSelectionController } from './ModelSelection'
@@ -14,20 +16,22 @@ import { useAgentModelPicker } from './AgentModelPicker'
 import { AgentSessionRequestError, AgentSessionsClient, SessionOutbox, type InitialSessionRead } from './agent-sessions'
 import { teacherConversationCache } from './agent-conversation-cache'
 import { useAgentSession, sessionError } from './useAgentSession'
-import { ConversationUserMessage } from './ConversationUserMessage'
+import { ConversationUserMessage, TeacherReviewNavigationContext } from './ConversationUserMessage'
 import { readTeacherTask, readTeacherTaskPage, TeacherTaskResults } from './TeacherTaskResults'
 import { CONVERSATION_SKELETON_CLASS, ConversationSkeleton } from './ConversationSkeleton'
 import { SkeletonSwap } from '../components/SkeletonGate'
-import { toolResultData } from './workspace-conversation'
-import { CourseComponentResult, CourseComponentStage } from './CourseComponentResult'
-import { supportsComponentContracts, supportsCourseComponentPlanning, supportsCourseComponentRevisions } from '@xunjie/contracts/course-component-design'
-import { readSessionMaterial, type SessionMaterialUpload } from './session-materials'
+import { toolFailed, toolResultData } from './workspace-conversation'
+import { readSessionMaterial, readSessionPresentationOriginal, type SessionMaterialUpload } from './session-materials'
+import { downloadPreviewFile } from './file-preview/native-open-client'
 import { useSessionAttachments } from './useSessionAttachments'
-import { clearStoredComposerDraft, migrateComposerDraft, teacherTargetKey, useSessionDraft, type TeacherDraftTarget } from './session-drafts'
+import { clearStoredComposerDraft, migrateComposerDraft, teacherTargetKey, useSessionDraft, type SessionDraftValue, type TeacherDraftTarget } from './session-drafts'
 import { IMAGE_MODEL_HINT, loadAgentImagePreview } from '../reliable-workspace/agent-images'
 import { ProductPromptInput, ProductComposerDock } from './ProductPromptInput'
+import { teacherPromptReferenceItems } from './TeacherPromptReferences'
+import { usePluginCatalog, type DraftPlugins } from './plugins'
+import { CourseComponentResult, CourseComponentStage } from './CourseComponentResult'
+import { supportsComponentContracts, supportsCourseComponentPlanning, supportsCourseComponentRevisions } from '@xunjie/contracts/course-component-design'
 import { ComponentPluginSetup, isBundledComponentPluginOutdated } from './ComponentPluginSetup'
-import { useDraftPlugins } from './plugins'
 import { sessionComposerActions } from './session-composer'
 import { useSessionDraftSkills, sessionSkillResetKey, consumeSessionSkillSelection } from './session-draft-skills'
 import { sessionSkillStateSchema } from '@xunjie/contracts/agent-skills'
@@ -50,13 +54,17 @@ export interface CourseCitationLocation {
 }
 
 export type CourseCitationDocument = { name: string; text: string } | { name: string; pdf: Blob; page: number }
-type MessageAttachments = { attachmentNames: string[]; imageReferences: ModelMessageImage[] }
+type MessageAttachments = { attachmentNames: string[]; imageReferences: ModelMessageImage[]; teacherReferenceLabels?: string[];
+  teacherMessageFields?: TeacherMessageFieldReference[]; teacherReviewFeedback?: TeacherReviewFeedback }
 export type AcceptedFirstMessage = { scope: string; sessionId: string; inputId: string; requestId: string; text: string; title: string | null } & MessageAttachments
 
 function messageAttachments({ context, sessionId }: Pick<AgentInput, 'context' | 'sessionId'>): MessageAttachments {
   return {
     attachmentNames: sessionMessageAttachmentNames(context, sessionId),
     imageReferences: modelMessageImagesSchema.safeParse(context.messageImages).data ?? [],
+    teacherReferenceLabels: teacherMessageReferenceLabels(context),
+    teacherMessageFields: teacherMessageFields(context),
+    teacherReviewFeedback: teacherCourseChatInputContextSchema.safeParse(context).data?.teacherReviewFeedback,
   }
 }
 
@@ -84,18 +92,35 @@ function teacherExcerpt(value: unknown) {
   return value && typeof value === 'object' && 'text' in value && typeof value.text === 'string' ? value.text : ''
 }
 
+function fixedTeacherTarget({ title: _title, ...target }: TeacherTaskReferenceTarget) { return target }
+function sameTeacherTask(a?: SessionDraftValue['teacherTarget'], b?: SessionDraftValue['teacherTarget']) {
+  if (!a || !b) return false
+  return a.kind === 'draft' ? b.kind === 'draft' && b.draftId === a.draftId
+    : a.kind === 'release' && b.kind === 'release' && b.taskId === a.taskId
+}
+
+export interface TeacherReviewSend {
+  requestId: string; text: string; target?: TeacherDraftTarget; feedback: TeacherReviewFeedback; sessionId?: string
+}
+export type TeacherReviewSender = (command: TeacherReviewSend) => Promise<void>
+export interface TeacherReviewOrigin { sessionId: string; taskKey?: string }
+export interface TeacherReviewJump { prefillId: string; changeId?: string; sequence: number }
+
 export interface ComponentDesignContext {
   sessionKey: string
   workspace: NonNullable<z.infer<typeof teacherCourseChatInputContextSchema>['componentWorkspace']>
   onTry?(bundle: import('@xunjie/contracts/components').ComponentImport, savedId?: string): void
 }
 
+type TeacherTaskReferenceTarget = TeacherDraftTarget
 export interface TeacherAgentSeed {
   text: string
   target?: TeacherDraftTarget
+  fields?: SessionDraftValue['teacherFields']
 }
 const teacherDesignLinkSchema = z.object({ draftId: z.uuid(), taskId: z.uuid().optional(), courseId: z.uuid(),
   previewId: z.uuid().optional(), requestId: z.uuid().optional(), revision: z.number().int().positive().optional(),
+  beforeRevision: z.number().int().positive().optional(),
   status: z.string().optional() })
 export type TeacherDesignLink = z.infer<typeof teacherDesignLinkSchema>
 
@@ -110,8 +135,14 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   onSession(session: AgentSession, firstMessage?: AcceptedFirstMessage): void
   onWorkspace?(activityId: string, source?: Record<string, unknown>): void; onWorkspaceCreated?(): void
   onSettings(): void; selection: ModelSelectionController; readOnly: boolean; viewActive?: boolean
-  teacher?: { componentDesign?: ComponentDesignContext; courseId: string; seed: TeacherAgentSeed | null; onSeedApplied(): void; onOpenDesign?(link: TeacherDesignLink): void
-    onDesignSaved?(link: TeacherDesignLink, toolCallId: string): void; onOpenComponentDesigner?(componentId: string): void }
+  teacher?: { componentDesign?: ComponentDesignContext; onOpenComponentDesigner?(componentId: string): void; compact?: boolean; compactHistoryHost?: HTMLElement | null; courseId: string; taskKey?: string; target?: TeacherTaskReferenceTarget; tasks?: TeacherTaskReferenceTarget[]; seed: TeacherAgentSeed | null; onSeedApplied(): void; onOpenDesign?(link: TeacherDesignLink): void
+    onOpenTask?(target: TeacherTaskReferenceTarget): void
+    onOpenPrefill?(result: TeacherDesignPrefill, changeId?: string, origin?: TeacherReviewOrigin): void
+    onLivePrefill?(result: TeacherDesignPrefill, origin: TeacherReviewOrigin, feedback?: TeacherReviewFeedback): boolean
+    annotationSender?: MutableRefObject<TeacherReviewSender | null>
+    visibleReviewIds?: ReadonlySet<string>
+    onUndoDesign?(link: TeacherDesignLink, id: string): Promise<void>
+    onDesignSaved?(link: TeacherDesignLink, toolCallId: string): void }
   /** The teacher's own cross-course conversation: teacher model rules, no course target. */
   teacherHome?: boolean
   componentDesign?: ComponentDesignContext
@@ -128,11 +159,11 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const activeComponentDesign = componentDesign ?? teacher?.componentDesign
   const openComponentDesigner = onOpenComponentDesigner ?? teacher?.onOpenComponentDesigner
   const isTeacherScene = !!teacher || homeScene
-  const pluginScenario = isTeacherScene ? 'teacher-assistant' : 'student-assistant'
+  const pluginScenario = homeScene ? 'teacher-home-assistant' : teacher ? 'teacher-assistant' : 'student-assistant'
   const scope = JSON.stringify([namespace, spaceKey, identity.environmentId, identity.spaceId, identity.principalId,
-    ...(teacher ? [teacher.courseId] : []), ...(activeComponentDesign ? [activeComponentDesign.sessionKey] : []), ...(homeScene ? ['home'] : [])])
+    ...(teacher ? [teacher.courseId] : []), ...(activeComponentDesign ? [activeComponentDesign.sessionKey] : []), ...(teacher?.taskKey ? [teacher.taskKey] : []), ...(homeScene ? ['home'] : [])])
   const client = useMemo(() => new AgentSessionsClient({ identity, spaceKey, namespace,
-    ...(teacher ? { teacherCourseId: teacher.courseId } : {}), ...(activeComponentDesign ? { componentSessionKey: activeComponentDesign.sessionKey } : {}), ...(homeScene ? { teacherHome: true } : {}) }), [scope])
+    ...(teacher ? { teacherCourseId: teacher.courseId, teacherTaskKey: teacher.taskKey } : {}), ...(activeComponentDesign ? { componentSessionKey: activeComponentDesign.sessionKey } : {}), ...(homeScene ? { teacherHome: true } : {}) }), [scope])
   const imageLoader = useCallback((image: ModelMessageImage) => sessionId
     ? loadAgentImagePreview(client.scope, client.subject, sessionId, image) : Promise.resolve(''), [client, sessionId])
   const outbox = useMemo(() => new SessionOutbox(client), [client])
@@ -154,7 +185,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   /** 运行中发送方式与设置页同一个偏好：引导进当前轮，排队等本轮结束后再进下一轮。 */
   const interaction = useAgentInteraction(identity, spaceKey, namespace, writable, viewActive)
   const skills = useSessionDraftSkills(identity, spaceKey, namespace, sessionId, homeScene ? null : teacher?.courseId, homeScene)
-  const plugins = useDraftPlugins({ identity, spaceKey, namespace, teacher: isTeacherScene }, pluginScenario, scope + ':' + sessionId)
+  const pluginCatalog = usePluginCatalog({ identity, spaceKey, namespace, teacher: isTeacherScene }, viewActive)
   const selectSkills = useCallback(async (id: string, input: { requestId: string; context: Record<string, unknown> }) => {
     if (!Array.isArray(input.context.skills) || input.context.skills.length === 0) return
     sessionSkillStateSchema.parse(await client.request(id + '/skills/select', { requestId: input.requestId, skills: input.context.skills }))
@@ -165,6 +196,13 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const canUseModel = !isTeacherScene || !!selection.selection?.selected && !selection.stale
   const draftKey = 'xj.agent-draft.' + scope + '.' + (sessionId ?? 'new')
   const composer = useSessionDraft(client.scope, sessionId, 'composer', { text: '', editing: true, expectedVersion: 1 }, draftKey)
+  const plugins: DraftPlugins = {
+    catalog: pluginCatalog,
+    options: pluginCatalog.entries.filter(({ enabled, manifest }) =>
+      enabled && manifest.scenarios.includes(pluginScenario)),
+    selected: composer.value.pluginRefs ?? [],
+    choose(refs) { void composer.change({ ...composer.latest(), pluginRefs: refs }).catch(() => {}) },
+  }
   const text = composer.value.text
   const draftTarget = composer.value.teacherTarget
   const componentTarget = draftTarget?.kind === 'component' || draftTarget?.kind === 'component-stage' ? draftTarget : undefined
@@ -179,6 +217,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         void composer.change({ ...composer.latest(), teacherTarget: undefined }).catch(() => {})
     },
   } : plugins
+  const selectedTeacherTarget = teacher?.target ?? (draftTarget?.kind === 'draft' || draftTarget?.kind === 'release' ? draftTarget : undefined)
   const [working, setBusy] = useState(false), [error, setError] = useState('')
   // 带着首页首问进场时，completeStart 会在挂载后立刻跑；第一帧就按“发送中”算，
   // 否则「原问题已保留」的待核对提示会闪一下，再被真正的发送状态盖掉。
@@ -187,20 +226,29 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const attachments = useSessionAttachments({ client, sessionId, scope, viewActive, writable, busy, setBusy, setError, composer, skills, onSession })
   const { uploads, images, uploadsPending, attaching, clearSentAttachments } = attachments
   const needsImageModel = images.length > 0 && !picker.supportsImages
+  const sideRequests = useRef(new Set<string>())
+  const sideInputs = useRef(new Map<string, { sessionId: string; feedback?: TeacherReviewFeedback }>())
+  const shownPrefills = useRef(new Set<string>())
   const clearDeliveredDraft = async (input: AgentInput, inputId: string) => {
+    const feedback = teacherCourseChatInputContextSchema.safeParse(input.context).data?.teacherReviewFeedback
+    if (sideRequests.current.delete(input.requestId)) sideInputs.current.set(inputId, { sessionId: input.sessionId, feedback })
+    if (feedback) {
+      if (alive.current && route.current === viewKey) settlePosted(input.requestId, inputId)
+      return
+    }
     clearSentAttachments(input.sessionId, input.context)
+    const sentPlugins = pluginReferencesSchema.safeParse(input.context.pluginRefs).data
+    const target = inputTargetKey(input.context)
     if (!alive.current || route.current !== viewKey) {
-      await clearStoredComposerDraft(client.scope, input.sessionId, input.text, inputTargetKey(input.context))
+      await clearStoredComposerDraft(client.scope, input.sessionId, input.text, target, sentPlugins)
       return
     }
     settlePosted(input.requestId, inputId)
     setError('')
     const current = composer.latest()
-    if (current.text !== input.text) return
-    if (teacher) {
+    if (teacher && current.text === input.text && teacherTargetKey(current.teacherTarget) === target) {
       const context = teacherCourseChatInputContextSchema.safeParse(input.context)
-      if (!context.success || teacherTargetKey(current.teacherTarget) !== inputTargetKey(input.context)) return
-      const sent = teacherSkillSelections(context.data)
+      const sent = context.success ? teacherSkillSelections(context.data) : []
       // 这条消息已经带走了当时选中的 Skills：草稿里还留着同一组才清空，之后又加了技能就保留。
       if (sent.length && skills.selected.length && skills.selected.every(item =>
         sent.some(other => other.skillId === item.skillId && other.version === item.version))) skills.choose([])
@@ -208,7 +256,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       const context = teacherHomeChatInputContextSchema.safeParse(input.context)
       if (!context.success || teacherTargetKey(current.teacherTarget) !== inputTargetKey(input.context)) return
     }
-    await composer.clearIfMatches(input.text)
+    await composer.clearIfMatches(input.text, target, sentPlugins)
   }
   const controller = useAgentSession(client, sessionId, writable, viewActive,
     { ready: composer.ready, delivered: clearDeliveredDraft },
@@ -238,6 +286,21 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         teacher.onDesignSaved(saved.data, tool.toolCallId)
     }
   }, [controller.conversation?.tools, teacher])
+  useEffect(() => {
+    if (!teacher?.compact || !teacher.onLivePrefill || !viewActive || !sessionId) return
+    const conversation = controller.conversation
+    for (const tool of conversation?.tools ?? []) {
+      if (tool.state !== 'closed' || toolFailed(tool) || shownPrefills.current.has(tool.toolCallId)
+        || !['prefill_task_design', 'save_task_design'].includes(tool.name)) continue
+      const source = tool.inputId && sideInputs.current.get(tool.inputId)
+      if (!source || source.sessionId !== sessionId
+        || !conversation?.turns.some(turn => turn.turnId === tool.turnId && turn.state === 'completed')) continue
+      const result = teacherDesignPrefillSchema.safeParse(toolResultData(tool)).data
+      if (!result || result.courseId !== teacher.courseId) continue
+      shownPrefills.current.add(tool.toolCallId)
+      if (teacher.onLivePrefill(result, { sessionId, taskKey: teacher.taskKey }, source.feedback)) break
+    }
+  }, [controller.conversation, teacher, viewActive, sessionId])
   const closingQuestion = useClosingQuestion(pendingQuestion)
   const appliedSeed = useRef<TeacherAgentSeed | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -247,7 +310,9 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     appliedSeed.current = seed
     if (directoryPending) onNewConversation?.()
     const draft = composer.latest()
-    void composer.change({ ...draft, text: draft.text.trim() ? draft.text + '\n' + seed.text : seed.text, teacherTarget: seed.target }).catch(() => {})
+    const fieldValues = new Map([...(draft.teacherFields ?? []), ...(seed.fields ?? [])].map(field => [field.field, field]))
+    void composer.change({ ...draft, text: [draft.text, seed.text].filter(Boolean).join('\n'),
+      teacherTarget: seed.target ?? draft.teacherTarget, teacherFields: [...fieldValues.values()] }).catch(() => {})
     teacher.onSeedApplied()
     inputRef.current?.focus({ preventScroll: true })
   }, [composer.ready, teacher, directoryPending, onNewConversation])
@@ -382,7 +447,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     try {
       const value = parseExperimentReference(JSON.parse(sessionStorage.getItem(experimentKey) ?? 'null'))
       setExperiment(value)
-      if (value && !composer.value.text.trim()) void composer.change({ ...composer.value, text: value.question }).catch(() => {})
+      if (value && !composer.latest().text.trim()) void composer.change({ ...composer.latest(), text: value.question }).catch(() => {})
     } catch { setExperiment(null); sessionStorage.removeItem(experimentKey) }
   }, [viewKey, composer.ready])
   useEffect(() => {
@@ -420,11 +485,13 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     try {
       const value = await outbox.deliverStart(original, async () => {
         const originalTarget = inputTargetKey(original.input.context)
+        const sent = pluginReferencesSchema.safeParse(original.input.context.pluginRefs).data
         if (!alive.current || route.current !== viewKey)
-          await clearStoredComposerDraft(client.scope, undefined, original.input.text, originalTarget)
-        else if (teacherTargetKey(composer.latest().teacherTarget) === originalTarget)
-          await composer.clearIfMatches(original.input.text)
+          await clearStoredComposerDraft(client.scope, undefined, original.input.text, originalTarget, sent)
+        else await composer.clearIfMatches(original.input.text, originalTarget, sent)
       })
+      if (sideRequests.current.delete(original.input.requestId))
+        sideInputs.current.set(value.receipt.inputId, { sessionId: value.session.sessionId })
       settlePosted(original.input.requestId, value.receipt.inputId)
       // 排队输入不会在消息面板生成气泡，飞行层不能停在没有落点的位置。
       if (value.receipt.state === 'deferred') clearSendFlight(original.input.requestId)
@@ -445,10 +512,11 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
           if (sentContext.success && teacherSkillSelections(sentContext.data).length) skills.choose([])
         }
         const nextDraft = composer.latest()
-        const retained = nextDraft.text && (nextDraft.text !== original.input.text ||
-          teacherTargetKey(nextDraft.teacherTarget) !== inputTargetKey(original.input.context))
+        const retained = nextDraft.text || nextDraft.pluginRefs?.length || nextDraft.teacherFields?.length
+          || nextDraft.teacherTaskReferences?.length || nextDraft.teacherTarget
           ? migrateComposerDraft(client.scope, value.session.sessionId, nextDraft).then(async migrated => {
-            if (migrated) await clearStoredComposerDraft(client.scope, undefined, nextDraft.text, teacherTargetKey(nextDraft.teacherTarget))
+            if (migrated) await clearStoredComposerDraft(client.scope, undefined, nextDraft.text,
+              teacherTargetKey(nextDraft.teacherTarget), nextDraft.pluginRefs)
           }) : Promise.resolve()
         onSession(value.session, message)
         await retained
@@ -480,27 +548,33 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     let requestId: string | undefined
     if (selectedSkills.length) skills.consumeVisible?.()
     try {
-      const target = isTeacherScene && composer.value.teacherTarget
-      const selectedComponentTarget = target && (target.kind === 'component-stage' || target.kind === 'component') ? target : undefined
+      const target = componentTarget ?? selectedTeacherTarget
+      if (target && teacherTargetKey(composer.value.teacherTarget) !== teacherTargetKey(target))
+        await composer.change({ ...composer.latest(), teacherTarget: target })
       const materials = attachments.references
       const attachmentNames = attachments.attachmentNames.slice(0, 64)
       const display = attachmentNames.length ? { attachmentNames } : {}
-      const context = homeScene ? teacherHomeChatInputContextSchema.parse({
-        ...(selectedComponentTarget?.kind === 'component-stage' ? { componentStageId: selectedComponentTarget.toolCallId }
-          : selectedComponentTarget?.kind === 'component' ? { componentRevisionId: selectedComponentTarget.toolCallId } : {}),
+      const componentContext = {
+        ...(componentTarget?.kind === 'component-stage' ? { componentStageId: componentTarget.toolCallId }
+          : componentTarget?.kind === 'component' ? { componentRevisionId: componentTarget.toolCallId } : {}),
         ...(activeComponentDesign ? { componentWorkspace: activeComponentDesign.workspace } : {}),
+      }
+      const context = homeScene ? teacherHomeChatInputContextSchema.parse({
+        ...componentContext,
         ...(selectedSkills.length ? { skills: selectedSkills } : {}),
         ...(pluginRefs.length ? { pluginRefs } : {}),
         ...(materials.length ? { materials: materials.map(item => teacherAttachmentSchema.parse(item)) } : {}),
         ...(images.length ? { messageImages: images } : {}),
         ...display,
       }) : teacher ? teacherCourseChatInputContextSchema.parse({
-        ...(target && target.kind === 'component-stage' ? { componentStageId: target.toolCallId } : target && target.kind === 'component' ? { componentRevisionId: target.toolCallId } : target ? { teacherTarget: target.kind === 'draft'
-          ? { kind: target.kind, draftId: target.draftId, revision: target.revision }
-          : { kind: target.kind, taskId: target.taskId, releaseId: target.releaseId } } : {}),
-        ...(activeComponentDesign ? { componentWorkspace: activeComponentDesign.workspace } : {}),
+        ...componentContext,
+        ...(selectedTeacherTarget && !componentTarget ? { teacherTarget: fixedTeacherTarget(selectedTeacherTarget),
+          teacherTargetTitle: selectedTeacherTarget.title.slice(0, 240) } : {}),
+        ...(composer.value.teacherTaskReferences?.length ? { teacherTaskReferences: composer.value.teacherTaskReferences
+          .map(item => ({ target: fixedTeacherTarget(item), title: item.title.slice(0, 240) })) } : {}),
         ...(selectedSkills.length ? { teacherSkills: selectedSkills } : {}),
         ...(pluginRefs.length ? { pluginRefs } : {}),
+        ...(composer.value.teacherFields?.length ? { teacherFields: composer.value.teacherFields } : {}),
         ...(materials.length ? { materials: materials.map(item => teacherAttachmentSchema.parse(item)) } : {}),
         ...(images.length ? { messageImages: images } : {}),
         ...display,
@@ -512,8 +586,8 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       if (!sessionId) {
         const value = outbox.begin(text, inputContext)
         requestId = value.input.requestId
+        if (teacher?.compact) sideRequests.current.add(requestId)
         setPending(value)
-        plugins.choose([])
         if (flightSource) { startSendFlight({ requestId, source: flightSource }) } else resetSendFlight()
         // 首条消息要同时做三件重事：落预览、建会话、切会话树。
         // 先让预览单独提交并画出一帧，再去建会话；否则三件事挤在点击的同一个任务里，
@@ -522,6 +596,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         await completeStart()
       } else {
         requestId = crypto.randomUUID()
+        if (teacher?.compact) sideRequests.current.add(requestId)
         if (flightSource) { startSendFlight({ requestId, source: flightSource }) } else resetSendFlight()
         showPosted({ requestId, sessionId, text, context: inputContext })
         if (!teacher) {
@@ -537,7 +612,6 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
           }
         }
         const receipt = agentInputReceiptSchema.parse(await controller.send(text, inputContext, requestId, interaction.mode))
-        if (alive.current && route.current === viewKey) plugins.choose([])
         if (receipt.requestId !== requestId) settlePosted(requestId)
         if (receipt.state === 'deferred') clearSendFlight(requestId)
         if (alive.current && route.current === viewKey && experiment) { sessionStorage.removeItem(experimentKey); setExperiment(null) }
@@ -680,6 +754,41 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   // 发送接力期间按钮和草稿仍属于同一次提交：网络回执可能先到，视觉上不能提前解锁。
   const sendInFlight = !!sendFlight
   const hideComposerDraft = sending || sendInFlight || waitingForReceipt
+  useLayoutEffect(() => {
+    const sender = teacher?.annotationSender
+    if (!sender) return
+    const submit: TeacherReviewSender = async ({ requestId, text, feedback, target, sessionId: expectedSession }) => {
+      if (!sessionId || !writable || !canUseModel || submission.current || startingKey.current)
+        throw new AgentSessionRequestError('conflict', 409, '当前会话暂时无法发送，请稍后重试。')
+      if (expectedSession && expectedSession !== sessionId) throw new AgentSessionRequestError('conflict', 409, '请打开这条建议所在的会话后重试。')
+      const context = teacherCourseChatInputContextSchema.parse({ teacherReviewFeedback: feedback,
+        ...(target ? { teacherTarget: fixedTeacherTarget(target), teacherTargetTitle: target.title.slice(0, 240) } : {}) })
+      submission.current = viewKey
+      sideRequests.current.add(requestId)
+      settlePostedNow(requestId)
+      showPosted({ sessionId, requestId, text, context })
+      try {
+        const receipt = agentInputReceiptSchema.parse(await controller.send(text, context, requestId, 'queue'))
+        if (receipt.requestId !== requestId) throw new Error('批注回执不匹配。')
+        if (receipt.state === 'deferred') settlePostedNow(requestId)
+      } catch (cause) {
+        settlePostedNow(requestId)
+        throw cause
+      } finally {
+        if (submission.current === viewKey) submission.current = null
+      }
+    }
+    sender.current = submit
+    return () => { if (sender.current === submit) sender.current = null }
+  })
+  const locateFeedback = (feedback: Pick<TeacherReviewFeedback, 'prefillId' | 'changeId'>) => {
+    for (const tool of controller.conversation?.tools ?? []) {
+      const result = teacherDesignPrefillSchema.safeParse(toolResultData(tool)).data
+      if (result?.prefillId !== feedback.prefillId) continue
+      teacher?.onOpenPrefill?.(result, feedback.changeId, sessionId ? { sessionId, taskKey: teacher?.taskKey } : undefined)
+      break
+    }
+  }
   const canSend = composer.ready && !!text.trim() && !busy && !sendInFlight && !waitingForReceipt && writable && canUseModel
     && !picker.blocked && !needsImageModel && !uploadsPending && (!(componentTarget || activeComponentDesign) || !!componentPlugin) && composerPlugins.selected.length <= 8
   // 点击发送的同一帧清空草稿，让输入区先落成空态；目标消息随后按最终位置出现，
@@ -701,7 +810,8 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     ...(firstMessage ? [<ConversationUserMessage key={firstMessage.id} scope={client.scope} text={firstMessage.text}
       sendId={firstMessage.requestId} sendFlight={sendFlight?.requestId === firstMessage.requestId}
       sendState={sendFlight?.requestId === firstMessage.requestId ? 'sending' : undefined}
-      attachmentNames={firstMessage.attachmentNames} imageReferences={firstMessage.imageReferences} imageLoader={imageLoader} busy />] : []),
+      attachmentNames={firstMessage.attachmentNames} imageReferences={firstMessage.imageReferences} imageLoader={imageLoader}
+      teacherReferenceLabels={firstMessage.teacherReferenceLabels} teacherMessageFields={firstMessage.teacherMessageFields} busy />] : []),
     ...[...pendingSends.filter(input => !posted.some(item => item.requestId === input.requestId))
       .map(input => ({ ...input, at: undefined, first: false, inputId: undefined, state: undefined })), ...posted]
       .filter(item => item.sessionId === sessionId && !item.first
@@ -757,15 +867,15 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     if (showSkeleton) return
     landConversation()
   }, [showSkeleton, landConversation])
-  return <div className="agent-layout product-conversation product-agent" ref={layoutRef} data-composer-host
-    data-home-arrival={homeArrival ? '' : undefined}>
+  return <TeacherReviewNavigationContext.Provider value={teacher ? locateFeedback : undefined}><div className="agent-layout product-conversation product-agent" ref={layoutRef} data-composer-host
+    data-teacher-prep={teacher?.compact || undefined} data-home-arrival={homeArrival ? '' : undefined}>
     {!teacher && !activeComponentDesign && (sessionId || ownMetadata || firstMessage) && <header className="product-conversation-head" aria-busy={!ownMetadata && !firstMessage || undefined}>
       <h1>{ownMetadata || firstMessage ? ownMetadata?.title ?? firstMessage?.title ?? '新对话' : ''}</h1>
       {ownMetadata?.archived && <span>已归档</span>}
     </header>}
     {pendingMessages.length > 0 || directoryLoading
       || sessionId && (!teacher || !controller.conversation || controller.conversation.messages.length > 0 || controller.conversation.turns.length > 0)
-      ? <ChatViewport scrollerRef={scroll} onScroll={handleScroll} onJump={onJump} readingHistory={!atBottom} phase={controller.active ? 'streaming' : undefined}
+      ? <ChatViewport compact={teacher?.compact} compactHistoryHost={teacher?.compactHistoryHost} scrollerRef={scroll} onScroll={handleScroll} onJump={onJump} readingHistory={!atBottom} phase={controller.active ? 'streaming' : undefined}
       busy={controller.active || conversationPending || directoryLoading} padSuggestions={false} queued={false}>
       <Suspense fallback={pendingMessages.length ? <section className="session-conversation">{pendingMessages}</section> : <ConversationSkeleton />}>
       <SkeletonSwap loading={showSkeleton} label="正在读取对话" delay={150} minVisible={300} skeleton={<ConversationSkeleton />} onReveal={landConversation}>
@@ -774,6 +884,23 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
           renderReplyTools={isTeacherScene ? tools => tools.map(tool => {
             const result = toolResultData(tool)
             const key = viewKey + ':' + tool.toolCallId
+            const prefill = ['prefill_task_design', 'save_task_design', 'read_course_task'].includes(tool.name)
+              ? teacherDesignPrefillSchema.safeParse(result).data : undefined
+            if (prefill) {
+              if (!teacher || prefill.courseId !== teacher.courseId || !teacher.onOpenPrefill) return null
+              const labels = { title: '任务标题', summary: '任务内容', requirements: '任务要求', checklist: '学习清单',
+                helpPolicy: '辅导规则', publicMaterials: '学生可见资料' } as const
+              const changes = (Object.keys(labels) as (keyof typeof labels)[])
+                .filter(field => JSON.stringify(prefill.before[field]) !== JSON.stringify(prefill.fields[field]))
+              if (prefill.attachments?.length && !changes.includes('publicMaterials')) changes.push('publicMaterials')
+              if (!changes.length) return null
+              return <div key={key}>
+                <p>{prefill.fields.title || '未命名任务'} · 尚未保存</p>
+                <p>{changes.map(field => labels[field]).join('、')}</p>
+                {prefill.attachments?.map(({ name, reference }) => <p key={reference.requestId}>{name}</p>)}
+                <Button variant="outline" onClick={() => teacher.onOpenPrefill?.(prefill, undefined, sessionId ? { sessionId, taskKey: teacher.taskKey } : undefined)}>{teacher.visibleReviewIds?.has(prefill.prefillId) ? '定位到改动' : '前往审阅'}</Button>
+              </div>
+            }
             if (tool.name === 'design_course_component' && result?.view)
               return <CourseComponentStage key={key} toolCallId={tool.toolCallId} result={result} onExpand={pauseFollowing}
                 onContinue={componentPlugin && supportsCourseComponentPlanning(componentPlugin.version) && writable && !closingQuestion ? title => {
@@ -809,9 +936,12 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
             if (!link.success || link.data.courseId !== teacher.courseId) return null
             const preview = tool.name === 'preview_course_release'
             if (preview && (!link.data.previewId || !link.data.requestId)) return null
-            return <Button key={key} variant="outline" onClick={() => teacher.onOpenDesign?.(link.data)}>
+            return <div key={key}><Button variant="outline" onClick={() => teacher.onOpenDesign?.(link.data)}>
               {preview ? '打开发布窗口' : '打开任务草稿'}
             </Button>
+              {link.data.beforeRevision && teacher.onUndoDesign && <Button variant="outline" onClick={() =>
+                void teacher.onUndoDesign!(link.data, tool.toolCallId).catch(cause => setError(sessionError(cause)))}>审阅撤销</Button>}
+            </div>
           }) : undefined}
           pendingMessages={pendingMessages.length ? pendingMessages : undefined} sendFlightInputId={sendFlightInputId} />
       </SkeletonSwap>
@@ -822,10 +952,17 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       </section>}
       {reading && <section className="product-conversation-inner session-material-reading"><h2>{reading.name}</h2>
         <Button variant="outline" onClick={() => setReading(null)}>返回对话</Button><Markdown text={reading.text} />
+        {sessionId && reading.record && /\.pptx?$/i.test(reading.name) && <Button variant="outline" disabled={busy}
+          onClick={() => {
+            setError('')
+            void readSessionPresentationOriginal(client, sessionId, reading.record!).then(file =>
+              downloadPreviewFile({ name: file.name, mediaType: file.type, blob: file }))
+              .catch(cause => { if (alive.current && route.current === viewKey) setError(sessionError(cause)) })
+          }}>下载原件</Button>}
         {!!reading.images.length && <Button variant="outline" disabled={busy || !writable} onClick={() => void attachments.addFiles(reading.images.map((src, index) => ({
           name: `${reading.name.slice(0, 200)} · 第 ${reading.page + index} 页`, dataBase64: src.slice('data:image/png;base64,'.length),
         })))}>将此页添加为图片</Button>}
-        {reading.pageCount > 1 && reading.record && <nav aria-label="PDF 翻页"><Button variant="outline" disabled={busy || reading.page === 1} onClick={() => void openMaterial(reading.record!, reading.page - 1)}>上一页</Button><span>{reading.page} / {reading.pageCount}</span><Button variant="outline" disabled={busy || reading.page === reading.pageCount} onClick={() => void openMaterial(reading.record!, reading.page + 1)}>下一页</Button></nav>}
+        {reading.pageCount > 1 && reading.record && <nav aria-label="资料翻页"><Button variant="outline" disabled={busy || reading.page === 1} onClick={() => void openMaterial(reading.record!, reading.page - 1)}>上一页</Button><span>{reading.page} / {reading.pageCount}</span><Button variant="outline" disabled={busy || reading.page === reading.pageCount} onClick={() => void openMaterial(reading.record!, reading.page + 1)}>下一页</Button></nav>}
         {reading.images.map((src, index) => <img key={index} src={src} alt={`${reading.name} 第 ${reading.page + index} 页`} />)}</section>}</Suspense>
     </ChatViewport> : <div className="product-agent-body"><AgentEmptyState title={activeComponentDesign ? activeComponentDesign.workspace.mode === 'new' ? '想让学生动手做什么？' : '这个组件想怎么改？' : homeScene ? '今天先看哪件事？' : '今天想探讨什么？'}
       description={activeComponentDesign ? '描述课堂上的一个具体场景，或附上要用的材料。' : homeScene ? '可以直接问各门课程的提交、截止时间、名单或收件箱；跨课程也可以。' : '直接提问就行，也可以附上文本或 PDF 一起发。'} /></div>}
@@ -838,20 +975,24 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
       {!hideComposerDraft && experiment && <p role="status">已固定工作区实验「{experiment.label}」。<button type="button" disabled={busy}
         onClick={() => { sessionStorage.removeItem(experimentKey); setExperiment(null) }}>移除引用</button></p>}
       {composer.error && <p role="alert">{composer.error} <button type="button" onClick={() => void composer.protect().catch(() => {})}>重试保留输入</button></p>}
-      {(error || controller.error) && <p role="alert">{error || controller.error}</p>}
+      {(error || controller.error) && (!teacher || !waitingForReceipt) && <p role="alert">{error || controller.error}</p>}
       {attachments.failedFiles.map(item => <Button key={item.id} variant="outline" disabled={busy || !writable}
-        onClick={() => attachments.retryFile(item.id)}>
-        重试上传 {item.file.name}
+        onClick={() => void attachments.retryFile(item.id)}>
+        重试上传 {item.name}
       </Button>)}
       {!busy && attachments.hasUnreadablePdf &&
         <p role="alert">部分 PDF 无法读取，请移除对应附件并重新选择可打开的文件。</p>}
       {activeComponentDesign && (!componentPlugin || isBundledComponentPluginOutdated(componentPlugin.version)) && <ComponentPluginSetup scope={{ identity, spaceKey, namespace, teacher: true }} catalog={plugins.catalog} readOnly={readOnly} scenario={pluginScenario} />}
-        {needsImageModel && <p role="status">{IMAGE_MODEL_HINT}</p>}
-      {!hideComposerDraft && isTeacherScene && composer.value.teacherTarget && <p role="status">{componentTarget
-        ? (componentTarget.kind === 'component-stage' ? '继续设计「' : '正在修改「') + componentTarget.title + '」。' + (componentPlugin ? '' : '请启用相应版本的课程组件设计插件。')
-        : '本条消息参考' + (composer.value.teacherTarget.kind === 'draft' ? '任务草稿' : '发布任务') + '「' + composer.value.teacherTarget.title + '」。'}
-        <button type="button" className="product-agent-settings-link" disabled={busy || !!pending} onClick={() => void composer.change({ ...composer.value, teacherTarget: undefined }).catch(() => {})}>{componentTarget?.kind === 'component-stage' ? '移除设计引用' : componentTarget ? '取消修改' : '移除任务引用'}</button></p>}
-      {isTeacherScene && selection.selection && !selection.selection.selected && <p role="status">当前教师模型不可用。
+      {needsImageModel && <p role="status">{IMAGE_MODEL_HINT}</p>}
+      {!hideComposerDraft && componentTarget && <p role="status">
+        {(componentTarget.kind === 'component-stage' ? '继续设计「' : '正在修改「') + componentTarget.title + '」。'}
+        {!componentPlugin && '请启用相应版本的课程组件设计插件。'}
+        <button type="button" className="product-agent-settings-link" disabled={busy || !!pending}
+          onClick={() => void composer.change({ ...composer.latest(), teacherTarget: undefined }).catch(() => {})}>
+          {componentTarget.kind === 'component-stage' ? '移除设计引用' : '取消修改'}
+        </button>
+      </p>}
+      {(teacher || homeScene) && selection.selection && !selection.selection.selected && <p role="status">当前教师模型不可用。
         <button type="button" className="product-agent-settings-link" onClick={onSettings}>管理模型</button></p>}
       {!isTeacherScene && selection.selection?.options.length === 0 && !selection.selection.selected && !readOnly && !selection.stale && <p>尚未配置模型。<button type="button" className="product-agent-settings-link" onClick={onSettings}>打开设置</button></p>}
       {!writable && <p role="status">{ownMetadata?.archived ? '这段对话已归档，恢复后可以继续。' : '当前会话只读。'}</p>}
@@ -862,19 +1003,51 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         question={closingQuestion.value} controller={controller} readOnly={!writable} /></Suspense>
         : <ProductPromptInput flight={sendInFlight} value={visibleText} inputRef={inputRef} onChange={value => {
           if (directoryPending && value.trim()) onNewConversation?.()
-          void composer.change({ ...composer.value, text: value }).catch(() => {})
+          void composer.change({ ...composer.latest(), text: value }).catch(() => {})
         }} autoFocus
         onSend={send} canSend={canSend}
         submitting={busy || sendInFlight || waitingForReceipt || !writable || !composer.ready} sending={sending || sendInFlight}
         busy={controls.active && !hasDraft && !sendInFlight} onStop={controls.stop}
         sendLabel={!controls.active ? undefined : interaction.mode === 'queue' ? '排队发送' : '补充当前任务'}
         onResume={controls.canResume && !hasDraft && canUseModel ? controls.resume : undefined} actionDisabled={controls.disabled} resumeLabel="继续生成"
-        files={files} pasteImages skills={skills} plugins={composerPlugins}
+        files={files} pasteImages plugins={composerPlugins} skills={skills}
+        tasks={teacher?.tasks} compactToolbar={!!teacher}
+        selectedTasks={teacher ? [...(selectedTeacherTarget ? [selectedTeacherTarget] : []), ...(composer.value.teacherTaskReferences ?? [])] : undefined}
+        teacherReferences={teacher && !hideComposerDraft ? teacherPromptReferenceItems({
+          current: selectedTeacherTarget, bound: !!teacher.target,
+          references: composer.value.teacherTaskReferences, fields: composer.value.teacherFields,
+          disabled: busy || sendInFlight || waitingForReceipt || !writable || !composer.ready,
+          focusEditor: () => inputRef.current?.focus({ preventScroll: true }),
+          onOpenTask: teacher.onOpenTask,
+          onRemoveTask: target => {
+            const current = composer.latest()
+            const teacherTarget = !teacher.target && sameTeacherTask(target, current.teacherTarget) ? undefined : current.teacherTarget
+            void composer.change({ ...current, teacherTarget, teacherTaskReferences: current.teacherTaskReferences
+              ?.filter(item => !sameTeacherTask(item, target)) }).catch(() => {})
+          },
+          onRemoveField: field => {
+            const current = composer.latest()
+            void composer.change({ ...current, teacherFields: current.teacherFields?.filter(item => item.field !== field) }).catch(() => {})
+          } }) : undefined}
+        onTask={teacher ? (selected, text) => {
+          const current = composer.latest()
+          const target = teacher.target ?? current.teacherTarget
+          if (!target) {
+            void composer.change({ ...current, teacherTarget: selected, text }).catch(() => {})
+            return
+          }
+          const refs = current.teacherTaskReferences ?? []
+          if (sameTeacherTask(target, selected)) {
+            void composer.change({ ...current, text }).catch(() => {})
+          } else if (refs.length < 4 || refs.some(item => sameTeacherTask(item, selected))) {
+            void composer.change({ ...current, text, teacherTaskReferences: [...refs.filter(item => !sameTeacherTask(item, selected)), selected] }).catch(() => {})
+          } else toast.error('一条消息最多添加 4 个参考任务。')
+        } : undefined}
         textareaProps={isTeacherScene ? { 'aria-label': homeScene && !activeComponentDesign ? '向教师助手提问' : '向教师 Agent 提问', ...(componentTarget ? { placeholder: componentTarget.kind === 'component-stage' ? '继续细化、制作，或写下想调整的地方…' : '写下这版想改的地方…' } : activeComponentDesign ? { placeholder: activeComponentDesign.workspace.mode === 'new' ? '描述学生要做的事，以及你希望看到的结果…' : '写下这个组件需要调整的地方…' } : {}) } : undefined}
         selection={selection} modelLocked={controller.active} readOnly={!writable}
         onModelSettings={onSettings} contextUsage={controller.conversation?.contextUsage} />}
     </ProductComposerDock>
     {sendFlight && <SendFlight source={sendFlight.source} targetId={sendFlight.requestId}
       onDone={() => finishSendFlight(sendFlight.requestId)} />}
-  </div>
+  </div></TeacherReviewNavigationContext.Provider>
 }

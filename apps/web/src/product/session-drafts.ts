@@ -1,4 +1,5 @@
-import type { teacherChatInputContextSchema } from '@xunjie/contracts/teacher-agent'
+import type { teacherChatInputContextSchema, teacherCourseChatInputContextSchema } from '@xunjie/contracts/teacher-agent'
+import type { PluginReference } from '@xunjie/contracts/agent-plugins'
 import type { z } from 'zod'
 import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ReliableRecordStore } from '../reliable-workspace/record-store'
@@ -7,13 +8,35 @@ import { ActivitySessionContext } from './ActivitySession'
 
 type TeacherTarget = NonNullable<z.input<typeof teacherChatInputContextSchema>['teacherTarget']>
   | { kind: 'component'; toolCallId: string } | { kind: 'component-stage'; toolCallId: string }
-export type TeacherDraftTarget = TeacherTarget & { title: string }
+export type TeacherDraftTarget = Extract<TeacherTarget, { kind: 'draft' | 'release' }> & { title: string }
+type ComposerTarget = TeacherTarget & { title: string }
 export function teacherTargetKey(target?: TeacherTarget) {
   if (target?.kind === 'component' || target?.kind === 'component-stage') return target.kind + ':' + target.toolCallId
   return target?.kind === 'draft' ? `${target.draftId}:${target.revision}` : target?.releaseId
 }
 export interface SessionDraftValue {
-  text: string; editing: boolean; expectedVersion: number; optionId?: string; answerMode?: 'choice' | 'text'; teacherTarget?: TeacherDraftTarget
+  text: string; editing: boolean; expectedVersion: number; optionId?: string; answerMode?: 'choice' | 'text'; teacherTarget?: ComposerTarget
+  pluginRefs?: PluginReference[]
+  teacherTaskReferences?: TeacherDraftTarget[]
+  teacherFields?: z.input<typeof teacherCourseChatInputContextSchema>['teacherFields']
+}
+const equalPluginRefs = (first: PluginReference[] = [], second: PluginReference[] = []) =>
+  first.length === second.length && first.every((item, index) =>
+    second[index]?.pluginId === item.pluginId && second[index]?.version === item.version)
+
+function afterDelivery(draft: SessionDraftValue, text: string, targetKey: string | undefined, sent: PluginReference[]): SessionDraftValue {
+  const { pluginRefs = [], ...value } = draft
+  const remaining = pluginRefs.filter(ref => !sent.some(item => item.pluginId === ref.pluginId && item.version === ref.version))
+  const clearText = draft.text === text && teacherTargetKey(draft.teacherTarget) === targetKey
+  if (!clearText && remaining.length === pluginRefs.length) return draft
+  if (clearText) {
+    delete value.teacherTarget
+    delete value.teacherFields
+    delete value.teacherTaskReferences
+    value.text = ''
+    value.editing = false
+  }
+  return remaining.length ? { ...value, pluginRefs: remaining } : value
 }
 interface SessionDraftRecord { key: string; scope: string; value: SessionDraftValue }
 export const sessionDraftStore = new ReliableRecordStore<SessionDraftRecord>('agentControls')
@@ -72,11 +95,11 @@ export function useSessionDraft(scope: string, sessionId: string | undefined, ta
       await protection.protectInput(key)
       if (state.key === key && state.error) { await load(); await protection.protectInput(key) }
     },
-    clearIfMatches: async (text: string) => {
+    clearIfMatches: async (text: string, targetKey: string | undefined, sent: PluginReference[] = []) => {
       const latest = current.current
-      if (latest.key !== key || latest.value.text !== text) return
-      const { teacherTarget: _target, ...value } = latest.value
-      await change({ ...value, text: '', editing: false })
+      if (latest.key !== key) return
+      const next = afterDelivery(latest.value, text, targetKey, sent)
+      if (next !== latest.value) await change(next)
     },
   }
 }
@@ -91,18 +114,18 @@ export async function migrateComposerDraft(scope: string, sessionId: string, val
   await sessionInputProtection.protectInput(key)
   const record = await sessionDraftStore.change(key, saved => saved ?? { key, scope, value })
   return record.scope === scope && record.value.text === value.text &&
-    teacherTargetKey(record.value.teacherTarget) === teacherTargetKey(value.teacherTarget)
+    teacherTargetKey(record.value.teacherTarget) === teacherTargetKey(value.teacherTarget) &&
+    equalPluginRefs(record.value.pluginRefs, value.pluginRefs)
 }
 
-export async function clearStoredComposerDraft(scope: string, sessionId: string | undefined, text: string, targetKey?: string) {
+export async function clearStoredComposerDraft(scope: string, sessionId: string | undefined, text: string, targetKey?: string, sent: PluginReference[] = []) {
   const key = sessionDraftKey(scope, sessionId, 'composer')
   await sessionInputProtection.protectInput(key)
   const existing = await sessionDraftStore.read(key)
   if (!existing) return
   await sessionDraftStore.change(key, (saved = existing) => {
-    if (saved.scope !== scope || saved.value.text !== text || teacherTargetKey(saved.value.teacherTarget) !== targetKey)
-      return saved
-    const { teacherTarget: _target, ...value } = saved.value
-    return { ...saved, value: { ...value, text: '', editing: false } }
+    if (saved.scope !== scope) return saved
+    const value = afterDelivery(saved.value, text, targetKey, sent)
+    return value === saved.value ? saved : { ...saved, value }
   })
 }

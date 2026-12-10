@@ -8,7 +8,8 @@ export type PluginScope = { identity: SpaceIdentity; spaceKey: string; namespace
 const changed = new EventTarget()
 export async function pluginRequest(scope: PluginScope, route = 'plugins', body?: unknown) {
   const value = await learningSubjectRequest(scope.identity, scope.spaceKey, scope.namespace, route, body, 30000, undefined, scope.teacher)
-  if (route === 'plugins/install' || route === 'plugins/enable') changed.dispatchEvent(new Event('change'))
+  if (route === 'plugins/install' || route === 'plugins/enable')
+    changed.dispatchEvent(new Event('change'))
   return value
 }
 export async function readPluginDirectory(files: readonly File[]) {

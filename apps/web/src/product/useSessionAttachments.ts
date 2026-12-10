@@ -141,13 +141,24 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
     if (sessionId) return sessionId
     const key = 'xj.agent-material-session.' + scope
     const raw = localStorage.getItem(key), input = raw ? JSON.parse(raw) : { requestId: crypto.randomUUID(), sessionId: crypto.randomUUID(),
-      ...(teacherCourseId ? { scenario: 'teacher-assistant', courseId: teacherCourseId }
+      ...(teacherCourseId ? { scenario: 'teacher-assistant', courseId: teacherCourseId, teacherTaskId: client.subject.teacherTaskKey }
         : teacherHome ? { scenario: 'teacher-home-assistant' } : { scenario: 'student-assistant' }) }
     localStorage.setItem(key, JSON.stringify(input))
     let value: AgentSession
     try { value = await client.read(input.sessionId) } catch (cause) { if ((cause as { code?: string }).code !== 'missing') throw cause; value = await client.create(input) }
     if (value.state !== 'ready') value = await client.create(input)
     return value.sessionId
+  }
+  async function uploadMaterial(id: string, record: SessionMaterialUpload, stableId: string) {
+    const remote = await deliverSessionUpload(client, id, record, percent => {
+      if (!alive.current || route.current !== viewKey) return
+      setUploadProgress(previous => ({
+        ...previous, [stableId]: Math.max(previous[stableId] ?? 4, Math.min(99, percent)),
+      }))
+    })
+    if (!alive.current || route.current !== viewKey) return
+    uploadRevision.current += 1
+    setUploads(items => items.map(item => item.key === record.key ? { ...item, remote, confirmed: true } : item))
   }
   const addFiles = async (files: AgentImageSource[]) => {
     if (!writable || busy || attaching.current || !files.length || !composer.ready) return
@@ -210,14 +221,8 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
             if (alive.current && route.current === viewKey) setUploads(items => [...items.filter(saved => saved.key !== record.key), record])
             setFileState(item.id, false)
             try {
-              await deliverSessionUpload(client, id, record, percent => {
-                if (!alive.current || route.current !== viewKey) return
-                setUploadProgress(previous => {
-                  const current = previous[item.id] ?? 4
-                  return { ...previous, [item.id]: Math.max(current, Math.min(99, percent)) }
-                })
-              })
-            } catch { failed = true; forgetProgress(item.id) }
+              await uploadMaterial(id, record, item.id)
+            } catch { failed = true }
           }
         } catch {
           failed = true
@@ -225,15 +230,17 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
           forgetProgress(item.id)
         } finally {
           window.clearInterval(timer)
+          forgetProgress(item.id)
         }
       }
       if (firstDraft) {
         if (migrated) {
           const skillsKey = sessionDraftSkillsKey(identity, spaceKey, namespace, id)
           if (localStorage.getItem(skillsKey) === null) localStorage.setItem(skillsKey, JSON.stringify(skills.selected))
-          if (alive.current && route.current === viewKey && teacherTargetKey(composer.latest().teacherTarget) === teacherTargetKey(firstDraft.teacherTarget))
-            await composer.clearIfMatches(firstDraft.text)
-          else await clearStoredComposerDraft(client.scope, undefined, firstDraft.text, teacherTargetKey(firstDraft.teacherTarget))
+          const target = teacherTargetKey(firstDraft.teacherTarget)
+          if (alive.current && route.current === viewKey)
+            await composer.clearIfMatches(firstDraft.text, target, firstDraft.pluginRefs)
+          else await clearStoredComposerDraft(client.scope, undefined, firstDraft.text, target, firstDraft.pluginRefs)
         }
         if (alive.current && route.current === viewKey) {
           setLocalFiles(current => current.map(item => item.sessionId === undefined ? { ...item, sessionId: id } : item))
@@ -270,10 +277,11 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
   }
   const activeUploads = uploads.filter(item => selectedMaterials.includes(item.input.requestId))
   const notReady = activeUploads.filter(item => !readySessionMaterial(item))
+  const failedUploads = notReady.filter(item => uploadProgress[uploadStableIds.current.get(item.key) ?? item.key] === undefined)
   const uploadsPending = pendingFiles.length > 0 || selectedMaterials.some(id => !activeUploads.some(item =>
     item.input.requestId === id && readySessionMaterial(item)))
   const pendingItems: PromptFiles['items'] = pendingFiles.map(item => ({
-    id: item.id, name: item.file.name, pending: true,
+    id: item.id, name: item.file.name, pending: !item.failed,
     ...(uploadProgress[item.id] !== undefined ? { progress: uploadProgress[item.id] } : {}),
     ...(item.failed ? { failed: true } : {}),
   }))
@@ -282,7 +290,7 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
     ensureOrder(stableId)
     const progress = uploadProgress[stableId]
     const ready = readySessionMaterial(item)
-    return { id: stableId, name: item.input.name, pending: !ready && progress === undefined,
+    return { id: stableId, name: item.input.name, failed: !ready && progress === undefined,
       ...(progress !== undefined && !ready ? { progress } : {}),
       size: sessionMaterialVersion(item)?.byteLength ?? Math.floor(item.input.dataBase64.length * 3 / 4) }
   })
@@ -332,13 +340,30 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
       .sort((left, right) => ensureOrder(uploadStableIds.current.get(left.key) ?? left.key)
         - ensureOrder(uploadStableIds.current.get(right.key) ?? right.key))
       .map(item => ({ requestId: item.input.requestId, name: item.input.name })),
-    failedFiles: pendingFiles.filter(item => item.failed),
+    failedFiles: [
+      ...pendingFiles.filter(item => item.failed).map(item => ({ id: item.id, name: item.file.name })),
+      ...failedUploads.map(item => ({ id: uploadStableIds.current.get(item.key) ?? item.key, name: item.input.name })),
+    ],
     hasUnreadablePdf: notReady.some(item => item.remote && 'state' in item.remote && !['received', 'ready'].includes(item.remote.state)),
-    retryFile(id: string) {
+    async retryFile(id: string) {
+      if (busy || !writable || attaching.current) return
       const item = pendingFiles.find(file => file.id === id && file.failed)
-      if (!item || busy || !writable || attaching.current) return
-      setLocalFiles(items => items.filter(file => file.id !== id))
-      void addFiles([item.file])
+      if (item) {
+        setLocalFiles(items => items.filter(file => file.id !== id))
+        await addFiles([item.file])
+        return
+      }
+      const record = failedUploads.find(upload => (uploadStableIds.current.get(upload.key) ?? upload.key) === id)
+      if (!record || !sessionId) return
+      attaching.current = true
+      setBusy(true); setError(''); setUploadProgress(previous => ({ ...previous, [id]: 4 }))
+      try { await uploadMaterial(sessionId, record, id) }
+      catch (cause) {
+        if (alive.current && route.current === viewKey) setError(sessionError(cause))
+      } finally {
+        attaching.current = false
+        if (alive.current && route.current === viewKey) { forgetProgress(id); setBusy(false) }
+      }
     },
   }
 }

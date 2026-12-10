@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent as ReactChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type SyntheticEvent as ReactSyntheticEvent, type ComponentPropsWithoutRef, type RefObject } from 'react'
 import { ChatComposerTokenElement } from '@astryxdesign/core/Chat'
 import { Icon } from '../icons'
+import { WorkspacePopover } from '../workspace/WorkspacePopover'
 import { PromptModelPicker, type PromptModelOption } from './PromptModelPicker'
 export type { PromptModelOption } from './PromptModelPicker'
 import { AttachmentTile, type PromptAttachment, type TileRect } from './AttachmentTile'
 import { PromptAddPanel, PromptAddTrigger, type PromptAdditionsProps, type PromptContextItem } from './PromptAdditions'
+export type { PromptContextItem } from './PromptAdditions'
 import {
   buildPromptTokens, insertPromptToken, parsePromptTokens, plainCaretFromVisible,
   removePromptToken, resizePromptToken, visibleCaretFromPlain,
@@ -34,6 +36,8 @@ export interface PromptInputProps<Effort extends string = string> {
   sendLabel?: string
   additions?: Omit<PromptAdditionsProps, 'onFiles' | 'restoreFocus'>
   contextItems?: readonly PromptContextItem[]
+  referenceBar?: ReactNode
+  compactToolbar?: boolean
   /** 可见输入框里的选区换算成纯文本后的位置；内联技能标记占用可见字符但不属于纯文本。 */
   onSelectionChange?: (start: number, end: number) => void
   attachments: readonly PromptAttachment[]
@@ -63,7 +67,7 @@ export interface PromptInputProps<Effort extends string = string> {
 /** 完整受控输入 UI；不读取模型 store，不上传、读取文件或写入持久状态。 */
 export function PromptInput<Effort extends string = string>({ value, onChange, onSend, canSend, pasteImages = false,
   submitting = false, sending = false, flight = false, busy = false, onStop, onResume, resumeLabel = '继续生成', actionDisabled = false,
-  autoFocus, inputRef, textareaProps, sendLabel = '发送消息', additions, contextItems, onSelectionChange,
+  autoFocus, inputRef, textareaProps, sendLabel = '发送消息', additions, contextItems, referenceBar, compactToolbar, onSelectionChange,
   attachments, showAttachments = true, onAddFiles, onRemoveAttachment,
   accept, attachmentTitle, model, models, onModelChange, onModelSettings, modelDisabled, effort, efforts,
   onEffortChange, effortDisabled, effortTitle, showEffort = true, status, contextIndicator }: PromptInputProps<Effort>) {
@@ -72,6 +76,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   const [modelOpen, setModelOpen] = useState(false)
   const [effortOpen, setEffortOpen] = useState(false)
   const [effortClosing, setEffortClosing] = useState(false)
+  const [showAllAttachments, setShowAllAttachments] = useState(false)
   /** 面板内容在收起动画结束前继续挂载；open 只控制覆盖层的滑出/滑回。 */
   const [panelView, setPanelView] = useState<Exclude<PromptAdditionsProps['view'], null> | null>(null)
   const [panelExpanded, setPanelExpanded] = useState(false)
@@ -119,7 +124,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   const [scrollTop, setScrollTop] = useState(0)
   const [editorWidth, setEditorWidth] = useState(0)
   const [editorHeight, setEditorHeight] = useState(0)
-  const pendingCaret = useRef<{ serial?: number; at?: number; plainAt?: number } | null>(null)
+  const pendingCaret = useRef<{ serial?: number; at?: number; plainAt?: number; plainEnd?: number } | null>(null)
   const composing = useRef(false)
   const parsedText = useMemo(() => parsePromptTokens(text), [text])
   const tokens = parsedText.tokens
@@ -351,6 +356,9 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   const activeId = attachments.find(a => a.progress !== undefined)?.id ?? null
   const visible = attachments.filter(a => a.progress === undefined || a.id === activeId || leaving[a.id] !== undefined)
   const inFlowCount = visible.filter(a => leaving[a.id] === undefined).length
+  const attachmentOverflow = compactToolbar && visible.length > 2 ? visible.length - 2 : 0
+  const shownAttachments = attachmentOverflow && !showAllAttachments ? visible.slice(0, 2) : visible
+  useEffect(() => { if (!attachmentOverflow) setShowAllAttachments(false) }, [attachmentOverflow])
   useEffect(() => { if (autoFocus) textareaRef.current?.focus({ preventScroll: true }) }, [autoFocus, textareaRef])
   useEffect(() => {
     if (submitting) { wasSubmitting.current = true; return }
@@ -426,8 +434,9 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
       : pending.plainAt !== undefined ? visibleCaretFromPlain(textRef.current, pending.plainAt)
       : pending.at
     if (position === undefined) return
-    el.setSelectionRange(position, position)
-    onSelectionChange?.(plainCaretFromVisible(textRef.current, position), plainCaretFromVisible(textRef.current, position))
+    const end = pending.plainEnd === undefined ? position : visibleCaretFromPlain(textRef.current, pending.plainEnd)
+    el.setSelectionRange(position, end)
+    onSelectionChange?.(plainCaretFromVisible(textRef.current, position), plainCaretFromVisible(textRef.current, end))
   }, [text, onSelectionChange])
 
   // 标签实际宽度决定标记里放多少个不换行空格；量到宽度变化就原位替换标记，文字不会先跳一下。
@@ -463,10 +472,15 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
       changedSerial = token.serial
     }
     if (!changed) return
+    // 宽度重算前固定正文选区，更新后按纯文本位置恢复，避免光标被拽回标签末尾。
     const caret = el.selectionStart
+    const collapsed = el.selectionStart === el.selectionEnd
     const parsed = parsePromptTokens(textRef.current)
-    const token = parsed.tokens.find(item => item.serial === changedSerial)
-    if (token && caret >= token.end) pendingCaret.current = { serial: changedSerial }
+    // 光标正好停在被改宽标签的右缘时仍保持「在标签之后」，不被纯文本折叠到左缘。
+    const atRightBoundary = collapsed && parsed.tokens.some(item => item.serial === changedSerial && caret === item.end)
+    pendingCaret.current = atRightBoundary ? { serial: changedSerial }
+      : collapsed ? { plainAt: plainCaretFromVisible(textRef.current, caret) }
+      : { plainAt: plainCaretFromVisible(textRef.current, caret), plainEnd: plainCaretFromVisible(textRef.current, el.selectionEnd) }
     textRef.current = next
     setText(next)
   }, [text, tokens])
@@ -535,24 +549,36 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   }
 
   const handleInput = (event: ReactChangeEvent<HTMLTextAreaElement>) => {
+    if (event.currentTarget.readOnly) return
     const next = event.currentTarget.value
     const parsed = parsePromptTokens(next)
     const previous = parsePromptTokens(textRef.current)
     const start = plainCaretFromVisible(next, event.currentTarget.selectionStart)
     const end = plainCaretFromVisible(next, event.currentTarget.selectionEnd)
-    textRef.current = next
-    setText(next)
-    onSelectionChange?.(start, end)
-    if (parsed.plain !== previous.plain) onChange(parsed.plain)
-    // 用户用选区或删除键整体删掉了标记：同步撤掉宿主里的技能。
+    const restored: { serial: number; n: number; offset: number }[] = []
+    const removed: (() => void)[] = []
     for (const token of previous.tokens) {
       if (parsed.tokens.some(item => item.serial === token.serial)) continue
       const entry = tokenStore.current.bySerial.get(token.serial)
       if (!entry) continue
+      const item = contextById.get(entry.id)
+      if (item?.preserveOnTextEdit) {
+        restored.push({ serial: token.serial, n: token.n, offset: item.offset ?? token.plainStart })
+        continue
+      }
       tokenStore.current.bySerial.delete(token.serial)
       tokenStore.current.serialById.delete(entry.id)
-      contextById.get(entry.id)?.remove?.()
+      if (item?.remove) removed.push(item.remove)
     }
+    const withReferences = restored.length ? buildPromptTokens(parsed.plain, [
+      ...parsed.tokens.map(token => ({ serial: token.serial, n: token.n, offset: token.plainStart })), ...restored,
+    ]) : next
+    if (restored.length) pendingCaret.current = { plainAt: start, plainEnd: end }
+    textRef.current = withReferences
+    setText(withReferences)
+    onSelectionChange?.(start, end)
+    if (parsed.plain !== previous.plain) onChange(parsed.plain)
+    for (const remove of removed) remove()
   }
 
   const handleSelect = (event: ReactSyntheticEvent<HTMLTextAreaElement>) => {
@@ -560,7 +586,8 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
     const current = textRef.current
     const parsed = parsePromptTokens(current)
     if (el.selectionStart === el.selectionEnd) {
-      const token = parsed.tokens.find(item => el.selectionStart >= item.start && el.selectionStart < item.end)
+      // 标签左右边界是合法光标停留点；只有落入占位符内部（不含边界）才吸附到末尾。
+      const token = parsed.tokens.find(item => el.selectionStart > item.start && el.selectionStart < item.end)
       if (token) el.setSelectionRange(token.end, token.end)
     } else {
       const hit = parsed.tokens.filter(item => item.start < el.selectionEnd && item.end > el.selectionStart)
@@ -579,6 +606,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
     textareaProps?.onKeyDown?.(event)
     if (event.defaultPrevented) return
     const el = event.currentTarget
+    if (el.readOnly) return
     const parsed = parsePromptTokens(textRef.current)
     if (el.selectionStart === el.selectionEnd) {
       const caret = el.selectionStart
@@ -608,6 +636,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
   return (
     <form
       className={dragging ? 'prompt-input dragging' : 'prompt-input'}
+      data-compact-toolbar={compactToolbar || undefined}
       data-sending={sending || undefined}
       data-flight={flight || undefined}
       aria-busy={sending || undefined}
@@ -645,7 +674,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
       {panelView && additions && (
         <div ref={slotRef} className="prompt-panel-slot" data-open={panelExpanded}>
           <PromptAddPanel rootRef={panelRef} view={panelView} open={panelExpanded}
-            skills={additions.skills} plugins={additions.plugins} skillStatus={additions.skillStatus}
+            skills={additions.skills} plugins={additions.plugins} tasks={additions.tasks} skillStatus={additions.skillStatus}
             focusFirst={panelFocus} focusSkills={additions.focusSkills}
             listId={additions.listId} activeSkillId={additions.activeSkillId} onActiveSkill={additions.onActiveSkill}
             isSlash={additions.isSlash} onSkill={additions.onSkill}
@@ -665,7 +694,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
         style={{ height: inFlowCount > 0 ? attachHeight : 0 }}
       >
         <div className="prompt-attachments-row" ref={attachRowRef}>
-          {visible.map((a) => (
+          {shownAttachments.map((a) => (
             <AttachmentTile
               key={a.id}
               attachment={a}
@@ -673,8 +702,14 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
               onRemove={submitting || leaving[a.id] ? undefined : rect => removeAttachment(a.id, rect)}
             />
           ))}
+          {!!attachmentOverflow && <button type="button" className="prompt-attachment-more" aria-expanded={showAllAttachments}
+            aria-label={showAllAttachments ? '收起其他附件' : `显示另外 ${attachmentOverflow} 个附件`}
+            onClick={() => setShowAllAttachments(value => !value)}>
+            {showAllAttachments ? '收起' : `+${attachmentOverflow}`}
+          </button>}
         </div>
       </div>
+      {referenceBar}
       <div className="prompt-editor" ref={editorRef}>
       {/* 发送/等待回执期间用 readOnly 而不是 disabled：disabled 会让浏览器立刻把焦点
           丢到 body，发送结束后用户还得重新点一次输入框。readOnly 仍可聚焦、可保留选区，
@@ -733,6 +768,10 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
         const item = entry ? contextById.get(entry.id) : undefined
         if (!item) return null
         const position = chipPositions[token.serial]
+        const element = item.kind === 'skill'
+          ? <ChatComposerTokenElement token={{ value: `/${item.label}`, label: item.label, variant: 'blue', icon: <Icon name="skill" size={13} /> }} />
+          : <ChatComposerTokenElement token={{ value: item.label, label: item.label, variant: 'blue',
+              icon: <Icon name={item.icon ?? 'paperclip'} size={13} /> }} />
         return <span
           key={`chip-${token.serial}`}
           ref={node => { if (node) chipRefs.current.set(token.serial, node); else chipRefs.current.delete(token.serial) }}
@@ -741,10 +780,12 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
           title={item.label}
           style={{ left: position?.left ?? 0, top: position?.top ?? 0, visibility: position?.visible ? 'visible' : 'hidden' }}
         >
-          {item.kind === 'skill'
-            ? <ChatComposerTokenElement token={{ value: `/${item.label}`, label: item.label, variant: 'blue', icon: <Icon name="skill" size={13} /> }} />
-            : <ChatComposerTokenElement token={{ value: item.label, label: item.label, variant: 'blue',
-                icon: <Icon name={item.icon ?? 'paperclip'} size={13} /> }} />}
+          {item.preview
+            ? <WorkspacePopover bare openOnHover closeOnAction label={item.popoverLabel ?? item.label} accessibleLabel={item.label}
+                triggerClassName="prompt-inline-token-trigger" triggerContent={element}>
+                {item.preview}
+              </WorkspacePopover>
+            : element}
         </span>
       })}
       <textarea
@@ -756,7 +797,7 @@ export function PromptInput<Effort extends string = string>({ value, onChange, o
       />
       </div>
       <div className="prompt-toolbar">
-        {additions ? <PromptAddTrigger view={additions.view} allowFiles={additions.allowFiles} disabled={additions.disabled}
+        {additions ? <PromptAddTrigger view={additions.view} allowFiles={additions.allowFiles} hasPlugins={!!additions.plugins} disabled={additions.disabled}
           listId={additions.listId} triggerRef={triggerRef}
           onClick={() => {
             const next = additions.view ? null : additions.allowFiles ? 'add' : 'skills'

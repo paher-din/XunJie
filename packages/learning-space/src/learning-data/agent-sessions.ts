@@ -150,7 +150,11 @@ export function createAgentSessions(storage: OwnedStorage, host: AgentSessionHos
   async function update(value: SpaceIdentity, valueInput: unknown): Promise<AgentSession> {
     const identity = await authorize(value), input = updateAgentSessionSchema.parse(valueInput);
     const { requestId: _requestId, sessionId: _sessionId, ...patch } = input;
-    return mutate(identity, 'update', input, session => agentSessionSchema.parse({ ...session, ...patch, updatedAt: new Date().toISOString() }));
+    return mutate(identity, 'update', input, session => {
+      if (patch.teacherTaskId && (session.scenario !== 'teacher-assistant'
+        || session.teacherTaskId && session.teacherTaskId !== patch.teacherTaskId)) throw new StorageError('conflict');
+      return agentSessionSchema.parse({ ...session, ...patch, updatedAt: new Date().toISOString() });
+    });
   }
   async function markReady(value: SpaceIdentity, valueInput: unknown): Promise<AgentSession> {
     const identity = await authorize(value), input = markAgentSessionReadySchema.parse(valueInput);

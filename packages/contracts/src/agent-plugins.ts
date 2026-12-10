@@ -20,7 +20,7 @@ function unique<T extends z.ZodType<string>>(schema: T, limit: number) {
 export const pluginManifestSchema = z.strictObject({
   schemaVersion: z.literal(1), id: pluginIdSchema, version: pluginVersionSchema,
   name: z.string().trim().min(1).max(80), description: z.string().trim().min(1).max(500),
-  scenarios: unique(pluginScenarioSchema, 4).refine(items => items.length > 0),
+  scenarios: unique(pluginScenarioSchema, pluginScenarioSchema.options.length).refine(items => items.length > 0),
   skills: unique(pluginIdSchema, 16).default([]), tools: unique(toolKey, 32).default([]),
   hooks: z.array(pluginHookSchema).max(32).default([])
     .refine(items => new Set(items.map(item => `${item.event}:${item.tool}:${item.handlerId}`)).size === items.length),

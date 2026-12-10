@@ -9,6 +9,8 @@ import { createSessionMaterials } from '../dist/learning-data/session-materials.
 import { createPersonalMaterials } from '../dist/learning-data/personal-materials.js';
 import { createPdfMaterials } from '../dist/learning-data/pdf-materials.js';
 import { fixedPdf } from '../../../apps/server/tests/fixtures/pdf-material.mjs';
+import { zipSync, strToU8 } from 'fflate';
+import { powerPointMediaTypes } from '@xunjie/contracts/personal-materials';
 
 const save = (text, extra = {}) => ({ requestId: randomUUID(), materialId: randomUUID(), name: '笔记.md',
   mediaType: 'text/markdown', dataBase64: Buffer.from(text).toString('base64'), ...extra });
@@ -55,6 +57,31 @@ test('session text originals keep versions and ranges without creating an activi
   assert.equal((await reopened.materials.personal.versionContent(f.actor, f.scope, input.materialId, 2)).text, '第二版：42 V');
   assert.equal((await reopened.materials.personal.list(f.actor, f.scope)).length, 1);
   assert.deepEqual(await f.data.list(f.actor), []);
+});
+
+test('session PowerPoint originals keep their bytes and expose fixed, paged PPTX text', { timeout: 60000 }, async t => {
+  const f = await fixture(t);
+  const main = 'http://schemas.openxmlformats.org/presentationml/2006/main';
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const drawing = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+  const bytes = zipSync({
+    'ppt/presentation.xml': strToU8(`<p:presentation xmlns:p="${main}" xmlns:r="${rel}"><p:sldIdLst><p:sldId r:id="r2"/><p:sldId r:id="r1"/></p:sldIdLst></p:presentation>`),
+    'ppt/_rels/presentation.xml.rels': strToU8(`<Relationships><Relationship Id="r1" Type="${rel}/slide" Target="slides/slide1.xml"/><Relationship Id="r2" Type="${rel}/slide" Target="slides/slide2.xml"/></Relationships>`),
+    'ppt/slides/slide1.xml': strToU8(`<p:sld xmlns:p="${main}" xmlns:a="${drawing}"><a:p><a:r><a:t>第二页</a:t></a:r></a:p></p:sld>`),
+    'ppt/slides/slide2.xml': strToU8(`<p:sld xmlns:p="${main}"/>`),
+  });
+  const input = save('', { name: '讲义.pptx', mediaType: powerPointMediaTypes.pptx, dataBase64: Buffer.from(bytes).toString('base64') });
+  const saved = await f.materials.personal.receive(f.actor, f.scope, input);
+  assert.deepEqual(await f.materials.personal.receive(f.actor, f.scope, input), saved);
+  assert.deepEqual(Buffer.from((await f.materials.personal.originalBytes(f.actor, f.scope, input.materialId, 1)).bytes), Buffer.from(bytes));
+  const read = (page) => f.materials.personal.readRange(f.actor, f.scope, input.materialId, 1, { page, start: 0, length: 400 });
+  assert.equal((await read(1)).text, '');
+  assert.equal((await read(2)).text, '第二页\n');
+  assert.equal((await read(2)).pageCount, 2);
+  await assert.rejects(read(3), { code: 'invalid' });
+  await assert.rejects(f.materials.personal.receive(f.actor, f.scope, save('wrong', { name: '坏文件.pptx', mediaType: powerPointMediaTypes.pptx })), { code: 'invalid' });
+  f.deny();
+  await assert.rejects(read(2), { code: 'forbidden' });
 });
 
 test('session PDFs retain originals, render native text and page images, and reopen fixed readings', { timeout: 60000 }, async t => {

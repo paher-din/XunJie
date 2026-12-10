@@ -76,7 +76,7 @@ function browserTurnReason(reason: string) {
     'input-budget-exhausted', 'output-budget-exhausted',
     'learning-fee-budget', 'learning-request-exceeds-budget',
     'context-capacity-exceeded', 'context-capacity-preflight', 'deadline-exceeded', 'cancelled',
-    'model-unavailable', 'teacher-model-unavailable', 'empty-visible-output'].includes(reason)
+    'model-unavailable', 'teacher-model-unavailable', 'model-segment-prepare-failed', 'image-source-unavailable', 'empty-visible-output'].includes(reason)
     ? reason : '';
 }
 
@@ -231,6 +231,7 @@ export async function routeAgentSessions(host: SessionHttpPort, identity: SpaceI
     } else if (parts[2] === 'waits' && parts[4] === 'responses') {
       const input = record.parse(body);
       const questionId = z.uuid().parse(input.questionId ?? input.waitId ?? id);
+      if (questionId !== id) throw new StorageError('invalid');
       call = make(identity, sessionId, 'answerQuestion', { response: agentQuestionResponseSchema.parse({ ...input, questionId }) });
     } else if (parts[2] === 'inputs' && parts[4] === 'control') {
       call = make(identity, sessionId, 'inputControl', { inputId: id, control: agentInputControlSchema.parse(body) });
@@ -305,6 +306,11 @@ async function routeSessionMaterials(owner: SessionMaterials, identity: SpaceIde
     if (parts.length === 3 && parts[2] === 'remove' && method === 'POST') return owner.personal.remove(identity, scope, id, personalMaterialRemoveSchema.parse(body));
     if (parts.length === 4 && parts[2] === 'versions' && method === 'GET')
       return owner.personal.versionContent(identity, scope, id, z.coerce.number().int().positive().parse(parts[3]));
+    if (parts.length === 5 && parts[2] === 'versions' && parts[4] === 'original' && method === 'GET' && owner.personal.originalBytes) {
+      const original = await owner.personal.originalBytes(identity, scope, id, z.coerce.number().int().positive().parse(parts[3]));
+      if (original.material.removedAt) throw new StorageError('missing');
+      return { version: original.version, dataBase64: Buffer.from(original.bytes).toString('base64') };
+    }
     if (parts.length === 5 && parts[2] === 'versions' && parts[4] === 'read' && method === 'POST')
       return owner.personal.readRange(identity, scope, id, z.coerce.number().int().positive().parse(parts[3]), personalMaterialReadSchema.parse(body));
   } else {

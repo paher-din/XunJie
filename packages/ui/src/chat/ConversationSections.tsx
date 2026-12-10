@@ -26,12 +26,14 @@ export interface ChatViewportProps {
   onJump: MessageRailProps['onJump']; onScroll: UIEventHandler<HTMLDivElement>
   phase?: TurnPhase; padSuggestions: boolean; queued: boolean; busy: boolean; children: ReactNode
   readingHistory?: boolean
+  compact?: boolean
+  compactHistoryHost?: HTMLElement | null
 }
 /** 消息视口及 ARIA；消息事实、跳转和吸附策略由调用方控制。 */
-export function ChatViewport({ scrollerRef, onJump, onScroll, phase, padSuggestions, queued, busy, children, readingHistory }: ChatViewportProps) {
+export function ChatViewport({ scrollerRef, onJump, onScroll, phase, padSuggestions, queued, busy, children, readingHistory, compact, compactHistoryHost }: ChatViewportProps) {
   const [history, setHistory] = useState<MessageRailHistory | null>(null)
   return <div className="chat-viewport">
-    <MessageRail scrollerRef={scrollerRef} onJump={onJump} history={history} />
+    <MessageRail scrollerRef={scrollerRef} onJump={onJump} history={history} compact={compact} compactHost={compactHistoryHost} />
     <TurnAriaStatus phase={phase} />
     <div className="chat-wrap" ref={scrollerRef} onScroll={onScroll} data-reading-history={readingHistory || undefined}>
       <div className={'chat-inner' + (padSuggestions ? ' pad-suggest' : '') + (queued ? ' pad-queue' : '')}

@@ -30,7 +30,7 @@ description: 创建、校验或修订循阶 Agent 的本地插件目录。用于
 }
 ```
 
-场景可选 `student-assistant`、`workspace-assistant`、`teacher-assistant`。包支持 UTF-8 文本，最多 96 个文件、512 KiB。坚持最小范围，工具输入和结果中的正文留在业务服务。目录只使用循阶清单定义与受控资料，依赖用户安装并逐消息选用。
+场景可选 `student-assistant`、`workspace-assistant`、`teacher-assistant`、`teacher-home-assistant`。包支持 UTF-8 文本，最多 96 个文件、512 KiB。坚持最小范围，工具输入和结果中的正文留在业务服务。目录只使用循阶清单定义与受控资料。安装并启用后，匹配场景的 Agent 可按需发现，也可逐消息显式选用。
 
 一条消息的新执行或显式继续会使用该插件当前安装并启用的版本。执行期间固定该版本。重复提交已受理的同一请求只返回原回执。
 

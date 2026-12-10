@@ -184,7 +184,9 @@ async function runStep(deps: LoopDependencies, turn: AgentTurn, step: AgentStep,
       system: plan.system, tools: plan.toolDefinitions, history: plan.history,
       text: plan.text, rebuildText: plan.rebuildText, images: plan.images, toolResults: [], budget, spent: usage, signal,
       ...(scenario.messageImages ? { messageImages: {
-        resolve: route => inputs.length ? scenario.messageImages!(scenarioInput, inputs.map(item => item.input.context), route) : Promise.resolve(undefined),
+        resolve: route => inputs.length || (resumed && step.stepNo === 1)
+          ? scenario.messageImages!(scenarioInput, inputs.length ? inputs.map(item => item.input.context) : [resumed!.input.context], route)
+          : Promise.resolve(undefined),
         async restore(route) {
           const ids = plan.history.flatMap(entry => entry.role === 'user' && (!entry.kind || entry.kind === 'message') && z.uuid().safeParse(entry.id).success
             ? [entry.id] : []);

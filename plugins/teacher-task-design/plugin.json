@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "teacher-task-design",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "任务设计",
   "description": "在任教课程中创建或更新任务草稿，并准备正式发布预览。",
   "scenarios": ["teacher-assistant"],

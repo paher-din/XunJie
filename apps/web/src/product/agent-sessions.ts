@@ -1,3 +1,4 @@
+import { teacherReviewFeedbackHeader } from '@xunjie/contracts/teacher-agent'
 import { replaceEqualDeep } from '@tanstack/react-query'
 import { z } from 'zod'
 import { studentEntryReads } from './student-entry-reads'
@@ -9,7 +10,7 @@ import { learningTargetSchema, type LearningTarget, type SpaceIdentity } from '@
 
 export interface SessionSubject { identity: SpaceIdentity; spaceKey: string; namespace: string; teacherCourseId?: string
   /** The teacher's own cross-course conversations; never true together with `teacherCourseId`. */
-  teacherHome?: boolean; componentSessionKey?: string }
+  teacherHome?: boolean; componentSessionKey?: string; teacherTaskKey?: string }
 
 /** One verified route visit can fetch its first projection while the reader module loads. */
 export interface InitialSessionRead {
@@ -57,7 +58,7 @@ export class AgentSessionsClient {
   constructor(readonly subject: SessionSubject) {
     this.scope = JSON.stringify([subject.namespace, subject.spaceKey, subject.identity.kind, subject.identity.environmentId,
       subject.identity.spaceId, subject.identity.principalId,
-      ...(subject.teacherCourseId ? [subject.teacherCourseId] : []), ...(subject.componentSessionKey ? [subject.componentSessionKey] : []), ...(subject.teacherHome ? ['home'] : [])])
+      ...(subject.teacherCourseId ? [subject.teacherCourseId] : []), ...(subject.componentSessionKey ? [subject.componentSessionKey] : []), ...(subject.teacherTaskKey ? [subject.teacherTaskKey] : []), ...(subject.teacherHome ? ['home'] : [])])
   }
   private endpoint(route: string) {
     return '/api/learning/agent-sessions' + (route && !route.startsWith('?') ? '/' + route : route)
@@ -77,6 +78,7 @@ export class AgentSessionsClient {
       forbidden: this.subject.teacherCourseId ? '当前账号没有这门课程的教师 Agent 访问权限。'
         : this.subject.teacherHome ? '当前账号没有教师助手的访问权限，请重新登录教师账号。' : '当前会话的访问资格已失效，请恢复原账号。',
       conflict: '会话或输入已变化，请刷新后再操作。', missing: '原会话或请求暂时无法读取。',
+      ...(this.subject.teacherCourseId ? { invalid: '本条消息的任务、字段或附件引用无效。请核对引用后重试。' } : {}),
       unavailable: teacher ? '教师 Agent 暂时不可用，请检查本机服务或学校登录。' : '对话服务暂时不可用，请稍后重试。' } as Record<string, string>)[code] ?? '操作结果尚未确认，原请求已保留，请重试。')
   }
   async request(route = '', body?: unknown): Promise<unknown> {
@@ -88,7 +90,15 @@ export class AgentSessionsClient {
     const response = await (body === undefined && !this.teacher
       ? studentEntryReads.fetch(url.slice('/api/learning/'.length), this.subject, load) : load())
     const value = await response.json()
-    if (!response.ok) throw this.failure(value, response.status)
+    if (!response.ok) {
+      const error = this.failure(value, response.status)
+      if (error.rejected && error.code === 'invalid' && (body as AgentInput | undefined)?.context?.teacherReviewFeedback) {
+        if (response.status === 400 && response.headers.get(teacherReviewFeedbackHeader) !== '1')
+          throw new AgentSessionRequestError('incompatible', response.status, '当前服务版本无法发送批注，请更新后重试。')
+        throw new AgentSessionRequestError('invalid', response.status, '本次批注未被接收，请核对当前改动后重新发送。')
+      }
+      throw error
+    }
     return value
   }
   /** 上传类请求走 XHR，只为了拿到真实的上行字节进度；响应校验与 request 保持一致。 */
@@ -148,7 +158,7 @@ export class AgentSessionsClient {
   private createdSession(input: CreateAgentSession, value: unknown) {
     const result = this.session(value)
     if (result.sessionId !== input.sessionId || result.requestId !== input.requestId
-      || result.scenario !== input.scenario || result.courseId !== input.courseId) throw fail('corrupt', '会话创建回执不匹配。')
+      || result.scenario !== input.scenario || result.courseId !== input.courseId || result.teacherTaskId !== input.teacherTaskId) throw fail('corrupt', '会话创建回执不匹配。')
     return result
   }
   async create(value: CreateAgentSession) {
@@ -203,8 +213,14 @@ export class AgentSessionsClient {
     return result
   }
   async respond(sessionId: string, questionId: string, expectedVersion: number, answer: Record<string, any>, requestId: string) {
-    const result = agentQuestionReceiptSchema.parse(await this.request(`${sessionId}/waits/${questionId}/responses`,
-      { requestId, questionId, expectedVersion, answer }))
+    const response = await this.request(`${sessionId}/waits/${questionId}/responses`,
+      { requestId, questionId, expectedVersion, answer }).catch(error => {
+      if (error instanceof AgentSessionRequestError && error.code === 'conflict') {
+        throw new AgentSessionRequestError(error.code, error.status, '这次提问已过期或状态已变化。可继续生成并重新选择。')
+      }
+      throw error
+    })
+    const result = agentQuestionReceiptSchema.parse(response)
     if (result.questionId !== questionId) throw fail('corrupt', '回应回执不匹配。'); return result
   }
 }
@@ -221,7 +237,7 @@ export class SessionOutbox {
     const previous = this.start(); if (previous) return previous
     const sessionId = crypto.randomUUID()
     const courseId = this.client.subject.teacherCourseId
-    const scenario = courseId ? { scenario: 'teacher-assistant', courseId }
+    const scenario = courseId ? { scenario: 'teacher-assistant', courseId, teacherTaskId: this.client.subject.teacherTaskKey }
       : this.client.subject.teacherHome ? { scenario: 'teacher-home-assistant' } : { scenario: 'student-assistant' }
     const value = startSchema.parse({ version: 3, create: { sessionId, requestId: crypto.randomUUID(), ...scenario, title: text.trim().slice(0, 80) || null },
       input: { sessionId, requestId: crypto.randomUUID(), text, context } })

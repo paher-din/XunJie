@@ -14,6 +14,9 @@ import {
   teacherDesignFieldsSignature,
   legacyTeacherDraftListSchema,
   teacherDraftMaterialPartSchema,
+  teacherDraftSaveReceiptSchema,
+  type TeacherSessionMaterialSave,
+  type TeacherAttachment,
   type TeacherDesignCommand,
   type TeacherDraftFields,
   type LegacyTeacherDraft,
@@ -43,6 +46,7 @@ import type {
 } from '@xunjie/contracts/courses';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import { contentResourceId, contentSha256 } from '../content-address.js';
+import { mergeTeacherDraftSave } from '../teacher-draft-merge.js';
 import { releasedActivityTools, type TeacherActivityTool } from '@xunjie/contracts/teacher-agent';
 import { fixedTeacherComponent, readTeacherComponent, storeTeacherComponent } from '../courses/teacher-components.js';
 import { validateComponentPackage } from '../courses/component-validator.js';
@@ -466,13 +470,17 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
       discardedAt: row.discarded_at ? iso(row.discarded_at) : undefined,
     };
   };
-  const assertRevision = async (tx: OwnedTransaction, identity: SpaceIdentity, courseId: string,
-    draftId: string, revision: number) => {
+  const lockedRevision = async (tx: OwnedTransaction, identity: SpaceIdentity, courseId: string,
+    draftId: string) => {
     const { rows: [row] } = await tx.query(`SELECT revision FROM teacher_workspace_drafts
       WHERE draft_id=$1 AND course_id=$2 AND author_id=$3 AND published_release_id IS NULL
         AND discarded_at IS NULL FOR UPDATE`, [draftId, courseId, identity.principalId]);
     if (!row) fail('missing');
-    if (Number(row!.revision) !== revision) fail('conflict');
+    return Number(row!.revision);
+  };
+  const assertRevision = async (tx: OwnedTransaction, identity: SpaceIdentity, courseId: string,
+    draftId: string, revision: number) => {
+    if (await lockedRevision(tx, identity, courseId, draftId) !== revision) fail('conflict');
   };
   const saveDraft = async (tx: OwnedTransaction, identity: SpaceIdentity, courseId: string,
     draftId: string, revision: number, fields: TeacherDraftFields,
@@ -1652,6 +1660,95 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
       await assertLocalFile(identity, courseId, draftId, material);
   }
 
+  type SessionFile = { title: string; mediaType: string; sha256: string; bytes: Uint8Array };
+  type LoadSessionFile = (source: TeacherAttachment) => Promise<SessionFile>;
+
+  async function stageSessionFile(identity: SpaceIdentity, courseId: string, draftId: string, source: TeacherAttachment, load: LoadSessionFile) {
+    const file = await load(source);
+    if (file.sha256 !== source.sha256) fail('conflict');
+    if (!file.bytes.length || file.bytes.length > teacherMaterialFileLimit) fail('invalid');
+    const staged = await stageContent(file.bytes, `teacher-draft-local/${courseId}/${identity.principalId}/${draftId}/content`);
+    if (staged.sha256 !== source.sha256) fail('corrupt');
+    const assetId = operationId('teacher-local-session-material:' + digest([draftId, source]));
+    const material = teacherDraftFileSchema.parse({ title: file.title, mediaType: file.mediaType,
+      assetId: staged.resourceId, sha256: staged.sha256, byteLength: staged.byteLength });
+    return { assetId, material };
+  }
+  async function registerSessionFile(tx: OwnedTransaction, identity: SpaceIdentity, draftId: string,
+    { assetId, material }: Awaited<ReturnType<typeof stageSessionFile>>) {
+    await tx.query(`INSERT INTO teacher_workspace_uploads(asset_id,draft_id,author_id,title,media_type,byte_length,sha256,resource_id)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`, [assetId, draftId, identity.principalId,
+      material.title, material.mediaType, material.byteLength, material.sha256, material.assetId]);
+    await tx.reference('teacher-local-material:' + assetId, material.assetId);
+  }
+  async function importSessionMaterial(identity: SpaceIdentity, courseId: string,
+    input: { requestId: string; draftId: string; revision: number; attachment: TeacherAttachment }, load: LoadSessionFile) {
+    await authorizeCourse(identity, courseId);
+    const operation = { requestId: requestKey(input.requestId), fingerprint: digest({ identity: cacheScope(identity), courseId, input }) };
+    const previous = await storage.receipt(operation.requestId, operation.fingerprint);
+    if (previous) return teacherDraftFileSchema.parse(previous.result);
+    const draft = await readDraft(identity, courseId, input.draftId);
+    if (draft.revision !== input.revision) fail('conflict');
+    const staged = await stageSessionFile(identity, courseId, input.draftId, input.attachment, load);
+    return (await storage.request(operation, async tx => {
+      await assertRevision(tx, identity, courseId, input.draftId, input.revision);
+      await registerSessionFile(tx, identity, input.draftId, staged);
+      return staged.material;
+    })).result;
+  }
+  async function blockedLocalFields(tx: OwnedTransaction, draftId: string) {
+    const { rows } = await tx.query('SELECT basis FROM teacher_workspace_conflicts WHERE draft_id=$1 AND decision IS NULL', [draftId]);
+    return rows.flatMap(row => {
+      const basis = teacherDesignCommandSchema.parse(row.basis);
+      return basis.action === 'recordConflict' ? basis.fields : [];
+    });
+  }
+  async function saveWithSessionMaterials(identity: SpaceIdentity, courseId: string, input: TeacherSessionMaterialSave, load: LoadSessionFile) {
+    await authorizeCourse(identity, courseId);
+    const operation = { requestId: requestKey(input.requestId), fingerprint: digest({ identity: cacheScope(identity), courseId, input }) };
+    const previous = await storage.receipt(operation.requestId, operation.fingerprint);
+    if (previous) return teacherDraftSaveReceiptSchema.parse(previous.result);
+    const draftId = input.action === 'createWithSessionMaterials'
+      ? operationId(`local-teacher-draft:${courseId}:${identity.principalId}:${input.requestId}`) : input.draftId;
+    if (input.action === 'saveWithSessionMaterials') await readDraft(identity, courseId, draftId);
+    await assertDraftFiles(identity, courseId, draftId, input.fields);
+    const staged: Awaited<ReturnType<typeof stageSessionFile>>[] = [];
+    for (const { reference } of input.attachments) staged.push(await stageSessionFile(identity, courseId, draftId, reference, load));
+    const materials = [...input.fields.publicMaterials];
+    for (const { material } of staged) {
+      if (!materials.some(item => 'assetId' in item && item.assetId === material.assetId)) materials.push(material);
+    }
+    const fields = { ...input.fields, publicMaterials: materials };
+    const result = (await storage.request(operation, async tx => {
+      const save = async (revision: number, next: TeacherDraftFields, current?: { taskId?: string; baseReleaseId?: string }) => {
+        for (const file of staged) await registerSessionFile(tx, identity, draftId, file);
+        return saveDraft(tx, identity, courseId, draftId, revision, next, current);
+      };
+      if (input.action === 'createWithSessionMaterials') {
+        await tx.query(`INSERT INTO teacher_workspace_drafts(draft_id,course_id,author_id,revision) VALUES($1,$2,$3,1)`,
+          [draftId, courseId, identity.principalId]);
+        return save(1, fields);
+      }
+      const revision = await lockedRevision(tx, identity, courseId, draftId);
+      const latest = await readDraft(identity, courseId, draftId, revision, tx);
+      const blocked = await blockedLocalFields(tx, draftId);
+      const write = async (next: TeacherDraftFields) => {
+        await tx.query('UPDATE teacher_workspace_drafts SET revision=revision+1 WHERE draft_id=$1', [draftId]);
+        return save(revision + 1, next, { ...(latest.taskId ? { taskId: latest.taskId } : {}),
+          ...(latest.baseReleaseId ? { baseReleaseId: latest.baseReleaseId } : {}) });
+      };
+      if (input.merge) {
+        const before = revision === input.revision ? latest : await readDraft(identity, courseId, draftId, input.revision, tx);
+        return mergeTeacherDraftSave({ fields, merge: input.merge }, before, latest, blocked, false, write, input.attachments, input.fields);
+      }
+      if (revision !== input.revision || blocked.some(field => digest(fields[field] ?? null) !== digest(latest.fields[field] ?? null)))
+        fail('conflict');
+      return write(fields);
+    })).result;
+    await reconcileSelections(identity, courseId);
+    return teacherDraftSaveReceiptSchema.parse(result);
+  }
+
   async function saveLocalDraft(identity: SpaceIdentity, courseId: string, input: Extract<
     TeacherDesignCommand, { action: 'create' | 'save' | 'adopt' | 'resolveConflict' }>) {
     if (input.action === 'create') {
@@ -1669,8 +1766,23 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
       await assertDraftFiles(identity, courseId, input.draftId, input.fields);
       const receipt = await storage.request({ requestId: requestKey(input.requestId),
         fingerprint: digest({ identity: identity.principalId, courseId, input }) }, async tx => {
+        if (input.merge) {
+          const revision = await lockedRevision(tx, identity, courseId, input.draftId);
+          const latest = await readDraft(identity, courseId, input.draftId, revision, tx);
+          const before = revision === input.revision ? latest : await readDraft(identity, courseId, input.draftId, input.revision, tx);
+          const blocked = await blockedLocalFields(tx, input.draftId);
+          return mergeTeacherDraftSave(input, before, latest, blocked, false, async fields => {
+            await tx.query('UPDATE teacher_workspace_drafts SET revision=revision+1 WHERE draft_id=$1', [input.draftId]);
+            return saveDraft(tx, identity, courseId, input.draftId, revision + 1, fields, {
+              ...(latest.taskId ? { taskId: latest.taskId } : {}),
+              ...(latest.baseReleaseId ? { baseReleaseId: latest.baseReleaseId } : {}),
+            });
+          });
+        }
         await assertRevision(tx, identity, courseId, input.draftId, input.revision);
         const current = await readDraft(identity, courseId, input.draftId, input.revision, tx);
+        if ((await blockedLocalFields(tx, input.draftId)).some(field => digest(input.fields[field] ?? null) !== digest(current.fields[field] ?? null)))
+          fail('conflict');
         await tx.query('UPDATE teacher_workspace_drafts SET revision=revision+1 WHERE draft_id=$1', [input.draftId]);
         return saveDraft(tx, identity, courseId, input.draftId, input.revision + 1, input.fields,
           { ...(current.taskId ? { taskId: current.taskId } : {}),
@@ -2120,10 +2232,12 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
     if (input.action === 'read') return readDraft(identity, courseId, input.draftId, input.revision);
     if (input.action === 'draftSaveResult') {
       const receipt = await storage.receipt(requestKey(input.requestId));
-      const saved = teacherDraftSchema.safeParse(receipt?.result);
-      if (!saved.success || saved.data.courseId !== courseId ||
-        !await header(identity, courseId, saved.data.draftId)) return null;
-      return saved.data;
+      const saved = teacherDraftSaveReceiptSchema.safeParse(receipt?.result).data;
+      if (!saved) return null;
+      const result = 'status' in saved && saved.status === 'merged' ? saved.draft : saved;
+      const draftId = 'status' in result ? (result.target?.kind === 'draft' ? result.target.draftId : undefined) : result.draftId;
+      if (!draftId || result.courseId !== courseId || !await header(identity, courseId, draftId)) return null;
+      return saved;
     }
     if (input.action === 'proposal') {
       const { rows: [row] } = await storage.read(`SELECT content FROM teacher_workspace_proposals
@@ -2159,6 +2273,7 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
       if (deps.verifyEvidence) await deps.verifyEvidence(identity, courseId, input.evidence);
       const receipt = await storage.request({ requestId: requestKey(input.requestId),
         fingerprint: digest({ identity: identity.principalId, courseId, input }) }, async tx => {
+        await assertRevision(tx, identity, courseId, draft.draftId, input.revision);
         const conflictId = operationId('local-teacher-conflict:' + input.requestId);
         await tx.query('INSERT INTO teacher_workspace_conflicts(conflict_id,draft_id,basis) VALUES($1,$2,$3)',
           [conflictId, draft.draftId, JSON.stringify(input)]);
@@ -2214,5 +2329,5 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
     return fail('invalid');
   }
 
-  return { execute, library, exposeLibraryFile, exposeDraftUpload, authorize: authorizeCourse, validate: () => validateTeacherWorkspace(storage) };
+  return { execute, library, importSessionMaterial, saveWithSessionMaterials, exposeLibraryFile, exposeDraftUpload, authorize: authorizeCourse, validate: () => validateTeacherWorkspace(storage) };
 }

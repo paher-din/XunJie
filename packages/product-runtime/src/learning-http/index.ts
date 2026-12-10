@@ -1,3 +1,4 @@
+import { teacherReviewFeedbackHeader } from '@xunjie/contracts/teacher-agent';
 import { modelImageInputSchema } from '@xunjie/contracts/model-connections';
 import { routeArtifacts } from './artifacts-http.js';
 import type { DeviceOcr } from './ocr-http.js';
@@ -592,6 +593,7 @@ export function createLearningEntry(options: {
           return true;
         }
         if (!options.agentSessions) throw new StorageError('unavailable');
+        if (teacher && method === 'POST' && route.endsWith('/inputs')) response.setHeader(teacherReviewFeedbackHeader, '1');
         const host = await options.agentSessions(identity, !!boundTeacher);
         const body = method === 'POST' ? await readLearningBody(request, /\/(?:pdf|materials)(?:\/|$)/.test(route) ? UNBOUNDED_UPLOAD_BODY : 16_000_000) : undefined;
         const authorizeInput = async (input: AgentInput) => {

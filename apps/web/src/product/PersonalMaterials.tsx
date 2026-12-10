@@ -4,7 +4,7 @@ import { toast, useToastFeedback } from '@xunjie/ui/feedback'
 import { Button } from '@xunjie/ui/foundation'
 import { Icon } from '@xunjie/ui/icons'
 import { WorkspaceResourceAdd, WorkspaceResourceAddEmpty, WorkspaceResourceEmpty, WorkspaceResourceLibrary, WorkspaceResourceList, WorkspaceResourceMenu, WorkspaceResourceRow, WorkspaceResourceSkeleton } from '@xunjie/ui/workspace'
-import { PERSONAL_MATERIAL_LIMITS, personalMaterialReferenceSourceSchema, personalMaterialSchema,
+import { PERSONAL_MATERIAL_LIMITS, personalMaterialReferenceSourceSchema, personalMaterialSchema, powerPointMediaTypes,
   personalMaterialVersionContentSchema, type PersonalMaterial, type PersonalMaterialMediaType,
   type PersonalMaterialReferenceSource, type PersonalMaterialVersionContent } from '@xunjie/contracts/personal-materials'
 import { questionReferenceSourceId } from '@xunjie/contracts/question-drafts'
@@ -23,7 +23,8 @@ const CourseMarkdown = lazy(() => import('./CourseMarkdown'))
 const WorkspaceMarkdownEditor = lazy(() => import('@xunjie/ui/workspace/markdown-editor')
   .then(module => ({ default: module.WorkspaceMarkdownEditor })))
 
-const MEDIA_LABEL: Record<PersonalMaterialMediaType, string> = { 'text/plain': '纯文本', 'text/markdown': 'Markdown' }
+const MEDIA_LABEL: Record<PersonalMaterialMediaType, string> = { 'text/plain': '纯文本', 'text/markdown': 'Markdown',
+  [powerPointMediaTypes.ppt]: 'PowerPoint', [powerPointMediaTypes.pptx]: 'PowerPoint' }
 const requestLabel = (request: PersonalMaterialRequest) => request.kind === 'save' ? '保存' : request.kind === 'update' ? '更新' : '移除'
 
 function failureText(error: unknown) {

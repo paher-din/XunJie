@@ -3150,6 +3150,49 @@ body {
   opacity: 1;
   transition: opacity 0.24s cubic-bezier(0.3, 1, 0.35, 1);
 }
+
+.msg-rail-compact {
+  inset: 0 6px auto auto;
+  width: auto;
+  height: auto;
+  z-index: 2;
+}
+.msg-rail-compact summary {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--muted);
+  cursor: pointer;
+}
+.msg-rail-compact summary::-webkit-details-marker { display: none; }
+.msg-rail-compact nav {
+  position: absolute;
+  inset: 32px 0 auto auto;
+  display: grid;
+  width: min(205px, 60vw);
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+  box-shadow: var(--panel-shadow);
+}
+.msg-rail-compact nav button {
+  padding: 6px 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg-rail-compact nav button:is(:hover, [aria-current]) { background: var(--chip-bg); }
+
 .msg-rail.off {
   opacity: 0;
   pointer-events: none;
@@ -3622,6 +3665,7 @@ body {
   pointer-events: none;
 }
 .prompt-inline-token[data-kind='skill'] { color: var(--accent-deep); background: var(--accent-soft); }
+.prompt-inline-token[data-kind='task'] { max-width: min(100%, 280px); color: var(--accent-deep); background: var(--accent-soft); }
 .prompt-inline-token[data-kind='attachment'] {
   max-width: min(100%, 280px);
   color: var(--accent-deep);
@@ -3632,9 +3676,21 @@ body {
   from { opacity: 0; }
   to { opacity: 1; }
 }
-.prompt-inline-token [data-astryx-token] { min-width: 0; max-width: 100%; height: 24px; }
+.prompt-inline-token [data-astryx-token] { min-width: 0; max-width: 100%; height: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prompt-inline-token .astryx-badge { max-width: 100%; border-radius: var(--tag-radius); color: var(--accent-deep); background: var(--accent-soft); font: 500 13px/1.5 var(--font-sans); }
-.prompt-inline-token > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prompt-inline-token-trigger {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
 
 /* 量高镜像：绝对定位、零高、不可见，不参与页面布局，只读 scrollHeight。
    用它替代「把可见输入框压到 0」可以避免对话滚动区瞬时变高、scrollTop 被浏览器夹走。 */

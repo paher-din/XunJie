@@ -9,14 +9,16 @@ import type { TeachingSkillReference } from '@xunjie/contracts/agent-skills';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import type { PersonalProject } from '@xunjie/contracts/student-learning';
 import { createStudentAssistant, type StudentAssistantOptions } from '@xunjie/agents/student-assistant/index';
-import { createTeacherAssistant } from '@xunjie/agents/teacher-assistant/index';
+import { createTeacherAssistant, teacherRequestsDraftSave } from '@xunjie/agents/teacher-assistant/index';
+import { validateTeachingAnswer } from '@xunjie/agents';
 import type { LearningToolsHost } from '@xunjie/agents/student-assistant/tools/learning-tools';
 import { createWorkspaceAssistant, type WorkspaceAssistantOptions, type WorkspaceToolOptions } from '@xunjie/agents/workspace-assistant/index';
 import type { AgentSessionApplicationHost, AgentSessionDirectory } from './agent-sessions.js';
 import { createSessionRuntimeHost } from './session-runtime.js';
 import { createWorkspaceAgentTasks, type WorkspaceTaskOwner } from './workspace-agent-tasks.js';
 import { toolMaterial } from '@xunjie/agent-runtime/context';
-import { assemblePluginTools, type AgentPluginStore } from './agent-plugins.js';
+import { type AgentPluginStore } from './agent-plugins.js';
+import { activatePluginToolName, prepareAutomaticPlugins, type AutomaticPluginAssembly } from './automatic-plugins.js';
 import { hostCommandTool } from './command-host.js';
 import type { CommandSkillFile } from './command-directory.js';
 import { pluginReferencesSchema } from '@xunjie/contracts/agent-plugins';
@@ -215,10 +217,7 @@ export function createProductAgent(options: ProductAgentOptions) {
     return build(await options.directory.read(identity, sessionId));
   }
   const stepTools = new WeakMap<ScenarioInput, ReturnType<typeof prepareTools>>();
-  /** The teacher home and course surfaces share one teacher plugin scope. */
-  const pluginScenario = (scenario: string): string =>
-    scenario === 'teacher-home-assistant' ? 'teacher-assistant' : scenario;
-  async function prepareTools(input: ScenarioInput) {
+  async function prepareTools(input: ScenarioInput): Promise<AutomaticPluginAssembly> {
     const session = await options.directory.read(input.identity, input.sessionId);
     const scene = await build(session);
     const tools = [...await scene.tools(input)];
@@ -233,19 +232,25 @@ export function createProductAgent(options: ProductAgentOptions) {
       if (command) tools.push(command);
     }
     const origin = input.originInput ?? input.resumedInput;
-    if (!options.plugins) return { tools, plugins: [], skillOnly: [] };
-    const plugins = origin?.context.pluginRefs
-      ? await options.plugins.resolve(session.identity, origin.context.pluginRefs, pluginScenario(session.scenario),
-        origin.hostContext?.pluginDigests)
-      : [];
-    // Enabled plugins contribute their Skill guidance in every scene that declares support, while
-    // their tools still require the request-scoped reference above.
-    const skillOnly = input.textOnlyModel ? [] : (await options.plugins.enabled(session.identity, pluginScenario(session.scenario)))
+    if (!options.plugins || input.textOnlyModel) return { tools, plugins: [], skillOnly: [] };
+    const refs = origin?.context.pluginRefs;
+    const provide = scene.pluginTools?.bind(scene, input);
+    const taskTools = session.scenario === 'teacher-assistant' && session.courseId && provide
+      ? [teacherRequestsDraftSave(origin?.text ?? '') ? 'save_task_design' : 'prefill_task_design'] : [];
+    const plugins = Array.isArray(refs) && refs.length ? await options.plugins.resolve(session.identity, refs, session.scenario,
+      origin?.hostContext?.pluginDigests) : [];
+    const scoped = plugins.map(entry => {
+      const item = entry.item;
+      if (!item || !item.manifest.tools.includes('save_task_design') || session.scenario !== 'teacher-assistant') return entry;
+      const keys = [...item.manifest.tools.filter(key => key !== 'save_task_design'), ...taskTools];
+      return { ...entry, item: { ...item, manifest: { ...item.manifest, tools: keys,
+        hooks: item.manifest.hooks.filter(hook => keys.includes(hook.tool)) } } };
+    });
+    const skillOnly = (await options.plugins.enabled(session.identity, session.scenario))
       .filter(item => item.manifest.skills.length > 0
-        && !plugins.some(({ item: selected }) => selected?.manifest.id === item.manifest.id));
-    if (!plugins.length && !skillOnly.length) return { tools, plugins: [], skillOnly: [] };
-    return { ...await assemblePluginTools(tools, plugins, input, options.plugins, scene.pluginTools?.bind(scene, input),
-      { skillOnly }), skillOnly };
+        && !scoped.some(({ item: selected }) => selected?.manifest.id === item.manifest.id));
+    return prepareAutomaticPlugins(tools, input, session.scenario, options.plugins,
+      async () => { await options.directory.read(input.identity, input.sessionId); }, { keys: taskTools, provide }, scoped, skillOnly);
   }
   function toolsFor(input: ScenarioInput) {
     let pending = stepTools.get(input);
@@ -265,27 +270,29 @@ export function createProductAgent(options: ProductAgentOptions) {
       const scene = await build(session);
       const prepared = await scene.context(input);
       const origin = input.originInput ?? input.resumedInput;
-      const preparedTools = origin ? await toolsFor(input) : { plugins: [], skillOnly: [] };
-      const selected = origin?.context.pluginRefs && !input.textOnlyModel ? preparedTools.plugins : [];
-      const skillOnly = input.textOnlyModel ? [] : preparedTools.skillOnly;
-      const declared = selected.map(({ ref, item, missingTools }) => ({ ...ref, available: !!item && (!missingTools.length || !!item.manifest.skills.length),
+      const assembly = origin ? await toolsFor(input) : undefined;
+      const candidates = assembly?.candidates;
+      const selected = input.textOnlyModel ? [] : assembly?.plugins ?? [];
+      const declared = selected.map(({ ref, item, missingTools }) => ({ ...ref,
+        available: !!item && (!missingTools.length || !!item.manifest.skills.length),
         ...(item ? { name: item.manifest.name, skills: item.manifest.skills, tools: item.manifest.tools, missingTools,
           ...(missingTools.length ? { mode: 'skills' } : {}) } : {}) }));
+      const skillOnly = input.textOnlyModel ? [] : assembly?.skillOnly ?? [];
       const plugins = input.textOnlyModel && origin?.context.pluginRefs
         ? pluginReferencesSchema.parse(origin.context.pluginRefs).map(ref => ({ ...ref, available: false }))
         : [...declared, ...skillOnly.filter(item => !declared.some(entry => entry.pluginId === item.manifest.id))
           .map(item => ({ pluginId: item.manifest.id, version: item.manifest.version, name: item.manifest.name,
             skills: item.manifest.skills, available: true, mode: 'skills' as const }))];
+      const facts: Facts = { ...(scene.modelFacts ? scene.modelFacts(prepared.facts) : prepared.facts) };
+      if (plugins.length) facts.plugins = plugins;
+      if (candidates) facts.pluginCandidates = candidates;
       const pluginToolNames = new Set(selected.flatMap(({ item, missingTools }) => item && !missingTools.length
         ? item.manifest.tools : []));
-      const scoped = origin && (origin.context.pluginRefs || skillOnly.length > 0);
-      return { ...prepared, facts: { ...(scene.modelFacts ? scene.modelFacts(prepared.facts) : prepared.facts),
-          ...(plugins.length ? { plugins } : {}) },
-        ...(scoped ? { historyScope: canonicalDigest({ scene: prepared.historyScope ?? null,
-          inputId: origin!.inputId, plugins }) } : {}),
+      return { ...prepared, facts,
+        ...(origin && plugins.length ? { historyScope: canonicalDigest({ scene: prepared.historyScope ?? null, inputId: origin.inputId, plugins }) } : {}),
+        ...(candidates?.length ? { system: prepared.system + '\n工具和插件目录是能力摘要。按需用 activate_plugin 启用相关候选，再读取插件 Skill。' } : {}),
         ...(lazyCapabilities ? { capabilityGroups: capabilityGroups[session.scenario].map(group => ({ ...group,
-          eager: (group.id === pdfContinuation.id && hasFixedPdf(input))
-            || group.toolNames.some(name => pluginToolNames.has(name)) })) } : {}) };
+          eager: (group.id === pdfContinuation.id && hasFixedPdf(input)) || group.toolNames.some(name => pluginToolNames.has(name)) })) } : {}) };
     },
     async tools(input) { return (await toolsFor(input)).tools; },
     async messageImages(input, contexts, route) {
@@ -295,21 +302,25 @@ export function createProductAgent(options: ProductAgentOptions) {
       const scene = await sceneFor(input.identity, input.sessionId);
       const origin = input.originInput ?? input.resumedInput;
       const pluginStore = options.plugins;
-      const usesPlugin = history.some(entry => entry.toolName === 'plugin_skill_read' || entry.sources?.some(({ source }) =>
-        source.kind === 'tool-call' && source.toolName === 'plugin_skill_read'));
-      const preparedTools = pluginStore && usesPlugin && origin ? await toolsFor(input) : { plugins: [], skillOnly: [] };
-      const selected = preparedTools.plugins;
+      const isPluginTool = (name: unknown) => name === 'plugin_skill_read' || name === activatePluginToolName;
+      const usesPlugin = history.some(entry => isPluginTool(entry.toolName) || entry.sources?.some(({ source }) =>
+        source.kind === 'tool-call' && isPluginTool(source.toolName)));
+      const preparedTools = pluginStore && usesPlugin && origin ? await toolsFor(input) : undefined;
+      const canRead = preparedTools?.canReadAutomatic ?? pluginStore?.canRead;
       const active = (await Promise.all([
-        ...selected.map(async entry => entry.item && await pluginStore?.canRead(input.identity, entry.item).catch(() => false)
+        ...(preparedTools?.plugins ?? []).map(async entry => entry.item && await canRead?.(input.identity, entry.item).catch(() => false)
           ? [entry.item] : []),
-        ...preparedTools.skillOnly.map(async item => await pluginStore?.canRead(input.identity, item).catch(() => false)
+        ...(preparedTools?.skillOnly ?? []).map(async item => await canRead?.(input.identity, item).catch(() => false)
           ? [item] : []),
       ])).flat();
       const scoped = history.flatMap(entry => {
+        if (entry.toolName === activatePluginToolName && (entry.turnId !== input.turnId || !active.length)) return [];
         const sources = entry.sources?.filter(({ source }) => {
-          if (source.kind !== 'tool-call' || source.toolName !== 'plugin_skill_read') return true;
+          if (source.kind !== 'tool-call' ||
+            (source.toolName !== 'plugin_skill_read' && source.toolName !== activatePluginToolName)) return true;
           const detail = recordOf(source.source);
-          return detail?.kind === 'plugin-skill' && detail.inputId === origin?.inputId
+          const kind = source.toolName === activatePluginToolName ? 'plugin-activation' : 'plugin-skill';
+          return detail?.kind === kind && detail.inputId === origin?.inputId
             && active.some(item => item.manifest.id === detail.pluginId && item.manifest.version === detail.version);
         });
         if (entry.toolName === 'plugin_skill_read' && (entry.turnId !== input.turnId
@@ -322,6 +333,7 @@ export function createProductAgent(options: ProductAgentOptions) {
       return [...await scene.authorizeHistory(input, scoped)];
     },
     async validateAnswer(presentation, answer) {
+      if (presentation.source === '任务设计插件') return validateTeachingAnswer(presentation, answer);
       // Student and workspace scenes validate teaching answers identically; any built scene suffices.
       for (const pending of scenes.values()) { const scene = await pending.catch(() => null); if (scene?.validateAnswer) return scene.validateAnswer(presentation, answer); }
     },
@@ -330,10 +342,9 @@ export function createProductAgent(options: ProductAgentOptions) {
   let tasks: ReturnType<typeof createWorkspaceAgentTasks> | undefined;
   const host = createSessionRuntimeHost({ storage: options.storage, directory: options.directory,
     prepareInputContext: session => async context => {
-      if (!options.plugins || !context.pluginRefs) return undefined;
-      const refs = pluginReferencesSchema.parse(context.pluginRefs);
-      if (!refs.length) return undefined;
-      const pluginDigests = await options.plugins.pin(session.identity, refs, pluginScenario(session.scenario));
+      const refs = pluginReferencesSchema.parse(context.pluginRefs ?? []);
+      if (!options.plugins || !refs.length) return session.scenario === 'teacher-assistant' ? { hostContext: {} as Facts } : undefined;
+      const pluginDigests = await options.plugins.pin(session.identity, refs, session.scenario);
       return { hostContext: { pluginDigests }, overrides: { pluginRefs: refs.map(ref =>
         Object.hasOwn(pluginDigests, ref.pluginId) ? { ...ref, version: pluginDigests[ref.pluginId]!.version } : ref) } };
     },

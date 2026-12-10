@@ -1,6 +1,6 @@
 import { Icon } from '../icons'
 import { MessageAttachments } from './MessageAttachments'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { formatMessageTime } from './chatTime'
 import type {ChatImage} from './types'
 
@@ -33,6 +33,8 @@ export interface UserMessageProps {
   sendState?: UserMessageSendState
   /** 发送接力期间由接力层接管显示，消息本身等落位后再出现。 */
   sendFlight?: boolean
+  /** 与正文一起排布在气泡内的引用标签（任务/字段/插件等蓝色标签）。 */
+  references?: ReactNode
 }
 
 export function UserMessage({
@@ -49,6 +51,7 @@ export function UserMessage({
   sendId,
   sendState,
   sendFlight,
+  references,
 }: UserMessageProps) {
   const [localEditing, setLocalEditing] = useState(false)
   const [localDraft, setLocalDraft] = useState(text)
@@ -95,7 +98,7 @@ export function UserMessage({
       {...(sendId ? { 'data-request-id': sendId } : {})}
       {...(at ? { 'data-at': at } : {})}>
       <MessageAttachments images={images} attachmentNames={attachmentNames} unavailableImages={unavailableImages} />
-      {text&&<div className="bubble">{text}</div>}
+      {text&&<div className="bubble">{references}{text}</div>}
       {editing ? (
         <div className="user-edit">
           <textarea

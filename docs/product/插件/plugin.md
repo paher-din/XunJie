@@ -137,6 +137,8 @@ sequenceDiagram
 2. **按字节覆盖度强校验（`hasReadPluginSkill`）**：宿主自动向可用工具列表追加 `plugin_skill_read`（每次最多读取 **4,000 字节**，返回 `offset`、`byteLength`、`totalByteLength` 与 `source.inputId`）。当模型调用受 `PLUGIN_TOOL_POLICIES` 保护的业务工具时，`hasReadPluginSkill` 会扫描同一 `turnId` 下所有 `toolName === 'plugin_skill_read'` 且 `source.inputId === inputId` 的成功结果，把 `{ offset, end }` 区间排序合并，**必须从 `0` 连续覆盖到 `totalByteLength`（100% 读完）** 才放行；否则拦截并返回 `reason: 'skill-required'`。
 3. **只读自省工具 `read_plugin_info`**：如果插件声明了 `read_plugin_info` 且宿主未单独覆盖，装配层会自动合成只读版本供模型查询“本条消息选用了哪些插件及版本号”。
 
+教师课程会话还可通过 `activate_plugin` 按需启用内置任务设计插件。首次只披露能力摘要，启用后再读取随包 Skill 并提供 `prefill_task_design`。只有教师明确要求立即保存时才提供 `save_task_design`。预填和同页审阅本身不会保存草稿，正式发布仍由教师在发布窗口确认。
+
 ### 3.5 历史防泄露与非侵入观测 Hook
 
 - **历史裁剪保护（`authorizeHistory` in [product-agent.ts](../../../packages/product-runtime/src/product-agent.ts)）**：

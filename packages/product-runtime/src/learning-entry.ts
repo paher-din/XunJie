@@ -1,4 +1,5 @@
-import { courseReviewSummarySchema, teacherDesignCommandSchema, teacherDesignProposalSchema, teacherDraftSchema, type TeacherAttachment } from '@xunjie/contracts/teacher-agent';
+import { courseReviewSummarySchema, teacherDesignCommandSchema, teacherDesignPrefillSchema, teacherDesignProposalSchema,
+  teacherDraftSchema, teacherSessionMaterialImportSchema, teacherSessionMaterialSaveSchema, type TeacherAttachment } from '@xunjie/contracts/teacher-agent';
 import { teacherReviewFileSchema, teacherReviewListSchema } from '@xunjie/contracts/school-deliveries';
 import { componentImportSchema, manifestSession } from '@xunjie/contracts/components';
 import { courseCatalogSchema, courseMaterialContentSchema } from '@xunjie/contracts/courses';
@@ -1030,6 +1031,24 @@ export async function createProductLearningApplication(context: {
         : await courses.listTeacherCourses(identity));
     }
     async function teacherDesign(identity: SpaceIdentity, courseId: string, value: unknown) {
+      const action = (value as { action?: unknown } | null)?.action;
+      if (action === 'importSessionMaterial' || action === 'createWithSessionMaterials' || action === 'saveWithSessionMaterials') {
+        const originalBytes = sessionMaterials?.personal.originalBytes;
+        if (!teacherWorkspace || !directory || !sessionMaterials || !originalBytes) throw new StorageError('unavailable');
+        const load = async (source: TeacherAttachment) => {
+          const session = await directory.read(identity, source.scope.sessionId);
+          if (session.scenario !== 'teacher-assistant' || session.courseId !== courseId) throw new StorageError('forbidden');
+          await verifyTeacherAttachment(session, source);
+          return source.kind === 'pdf'
+            ? sessionMaterials.pdf.original(identity, source.scope, source.objectId).then(({ document, bytes }) =>
+              ({ title: document.name, mediaType: 'application/pdf', sha256: document.sha256, bytes }))
+            : originalBytes(identity, source.scope, source.objectId, Number(source.version))
+              .then(({ version, bytes }) => ({ title: version.name, mediaType: version.mediaType, sha256: version.sha256, bytes }));
+        };
+        return action === 'importSessionMaterial'
+          ? teacherWorkspace.importSessionMaterial(identity, courseId, teacherSessionMaterialImportSchema.parse(value), load)
+          : teacherWorkspace.saveWithSessionMaterials(identity, courseId, teacherSessionMaterialSaveSchema.parse(value), load);
+      }
       const command = teacherDesignCommandSchema.parse(value);
       const execute = (input: unknown) => teacherWorkspace ? teacherWorkspace.execute(identity, courseId, input) : delegateTeacherDesign(identity, courseId, input);
       if (command.action !== 'tryActivities') {
@@ -1527,12 +1546,21 @@ export async function createProductLearningApplication(context: {
             : courses.teacherPublished(session.identity, session.courseId, async () => {
               await directory.read(session.identity, session.sessionId);
             });
-          return createTeacherAssistant({ course, documents, canSaveAttachmentEvidence: !isBoundTeacher(session.identity),
+          return createTeacherAssistant({ course, courseId: session.courseId, documents, canSaveAttachmentEvidence: !isBoundTeacher(session.identity),
             commandTool: commandHostSupportsTool(),
             verifyAttachment,
             readComponentCall,
             design: command => teacherDesign(session.identity, session.courseId!, command),
             library: command => teacherLibrary(session.identity, session.courseId!, command),
+            async readPrefill(id) {
+              await directory.read(session.identity, session.sessionId);
+              const { rows: [row] } = await agent.storage.read(`SELECT c.result->'data' AS data FROM agent_tool_calls c
+                JOIN agent_steps s ON s.step_id=c.step_id JOIN agent_turns t ON t.turn_id=s.turn_id
+                WHERE t.session_id=$1 AND c.tool_call_id=$2 AND c.name='prefill_task_design' AND c.state='closed'`,
+              [session.sessionId, id]);
+              const result = teacherDesignPrefillSchema.safeParse(row?.data).data;
+              return result?.courseId === session.courseId ? result : undefined;
+            },
             ...(componentLibrary ? { componentLibrary } : {}),
             ...(sessionSkills ? { skills: { owner: { ...data!.storage.owner, version: 1 },
               scope: selections => ({

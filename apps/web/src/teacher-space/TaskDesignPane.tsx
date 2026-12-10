@@ -1,13 +1,15 @@
 import { UnsavedDesignDialog } from './UnsavedDesignDialog'
+import { AgentSessionRequestError } from '../product/agent-sessions'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Button, FilterRail, SearchField, SelectField, anchorDialogToTrigger } from '@xunjie/ui/foundation'
+import { Button, FilterRail, SearchField, SectionTabs, SelectField, anchorDialogToTrigger } from '@xunjie/ui/foundation'
 import { Toggle } from '@xunjie/ui/settings'
 import { answerLevel } from '@xunjie/contracts/course-help'
+import type { TeacherDesignPrefill } from '@xunjie/contracts/teacher-agent'
 import { answerLevelChoices, answerLevelText, isAnswerLevel } from '../lib/answer-levels'
 import type { SessionSubject } from '../product/agent-sessions'
-import type { TeacherAgentSeed, TeacherDesignLink } from '../product/ProductAgent'
-import { Icon } from '@xunjie/ui/icons'
+import type { TeacherAgentSeed, TeacherDesignLink, TeacherReviewJump, TeacherReviewSend, TeacherReviewSender } from '../product/ProductAgent'
+import { Icon, IconText } from '@xunjie/ui/icons'
 import { EmptyState } from '@xunjie/ui/empty'
 import { latestReleaseOf, type TeacherCourse, type TeacherRelease, type TeacherTask } from './data'
 import { readSurface, runSurfaceMorph, type SurfaceHandoff } from './morph'
@@ -19,7 +21,10 @@ import { forgetPublishedDraft, peekDesign, peekTaskList, readDesign, readTaskLis
 import { registerDesignExitGuard, registerDesignExitHost, requestDesignExit } from './design-exit'
 import { DraftMaterials } from './DraftMaterials'
 import { glyphOf } from './material-display'
-import { ChecklistEditor } from './ChecklistEditor'
+import { ChecklistEditor, ChecklistRow } from './ChecklistEditor'
+import { applyDesignReview, buildDesignReview, readPendingReviewSave, reviewFieldOrder, reviewValueText,
+  type PendingReviewSave, type ReviewField, type ReviewState } from './design-review'
+import { WorkspacePopover } from '@xunjie/ui/workspace'
 import { ActivityOrder, DraftActivities } from './DraftActivities'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
 
@@ -76,11 +81,20 @@ const localDate = (value?: string) => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
 
-export function TaskDesignPane({ course, subject, readOnly, openId, agentPreview, refreshRevision, onOpen, onPublished, onDiscuss, onSaved, onOpenComponentLibrary }: {
+const newDesign: OpenedDesign = { draft: null, release: null, versions: [] }
+
+export function TaskDesignPane({ course, subject, readOnly, openId, agentPreview, agentPrefill, reviewJump, reviewSessionId, onReviewSend, refreshRevision, onOpen, onPublished, onDiscuss, onSaved, assistantSlot, assistantHistorySlot, onExpandAssistant, onOpenComponentLibrary }: {
   course: TeacherCourse; subject: SessionSubject; readOnly?: boolean; openId: string | null
   agentPreview?: TeacherDesignLink | undefined
+  agentPrefill?: TeacherDesignPrefill
+  reviewJump?: TeacherReviewJump
+  reviewSessionId?: string
+  onReviewSend?: TeacherReviewSender
   refreshRevision?: number
-  onSaved?: () => void
+  onSaved?: (draft: TaskDraft) => void
+  assistantSlot?(node: HTMLDivElement | null): void
+  assistantHistorySlot?(node: HTMLDivElement | null): void
+  onExpandAssistant?(): void
   onOpen: (id: string | null) => void; onPublished: (task: TeacherTask) => void; onDiscuss: (seed: TeacherAgentSeed) => void
   onOpenComponentLibrary?: (context: { taskId?: string; draftId?: string; label?: string }) => void
 }) {
@@ -109,8 +123,10 @@ export function TaskDesignPane({ course, subject, readOnly, openId, agentPreview
     return () => { live = false }
   }, [client, subject, course.courseId, attempt, refreshRevision])
   const publishedOpen = !!openId && course.tasks.some(task => task.taskId === openId)
+  const unsavedNew = !!agentPrefill && !agentPrefill.target && agentPrefill.prefillId === openId
   useEffect(() => {
     if (!openId) { setOpened(null); setBusy(false); return }
+    if (unsavedNew) { setError(''); setBusy(false); return }
     let live = true
     const cached = peekDesign(subject, course.courseId, openId)
     setError(''); setBusy(!cached && !opened)
@@ -120,7 +136,7 @@ export function TaskDesignPane({ course, subject, readOnly, openId, agentPreview
       if (live) { setBusy(false); if (!cached) setError(designError(reason)) }
     })
     return () => { live = false }
-  }, [client, subject, course.courseId, openId, publishedOpen, attempt, refreshRevision])
+  }, [client, subject, course.courseId, openId, publishedOpen, unsavedNew, attempt, refreshRevision])
   const warmDesign = (id: string) => {
     void readDesign(subject, course.courseId, id, course.tasks.some(task => task.taskId === id), client).catch(() => {})
   }
@@ -163,7 +179,8 @@ export function TaskDesignPane({ course, subject, readOnly, openId, agentPreview
     } catch (reason) { designHandoff.current = null; setError(designError(reason)) }
     finally { active.current = false; setBusy(false) }
   }
-  const design = openId ? (opened?.id === openId ? opened.design : peekDesign(subject, course.courseId, openId)?.value) : undefined
+  const design = unsavedNew ? newDesign : openId
+    ? (opened?.id === openId ? opened.design : peekDesign(subject, course.courseId, openId)?.value) : undefined
   // 列表卡 → 编辑器：整块编辑器从卡片长出来（这条一直保留原样，收起才用交接层）。
   useLayoutEffect(() => {
     if (!openId || !design) return
@@ -229,11 +246,13 @@ export function TaskDesignPane({ course, subject, readOnly, openId, agentPreview
   }, [openId])
   const showListSkeleton = useDelayedFlag(drafts === null && !error)
   const showDetailSkeleton = useDelayedFlag(!!openId && !design && !error)
-  if (openId && design && !showDetailSkeleton) return <DraftDesigner key={openId} client={client} course={course} initial={design}
-    readOnly={readOnly} agentPreview={agentPreview} onBack={backToList} onDiscuss={onDiscuss}
+  if (openId && design && !showDetailSkeleton) return <DraftDesigner key={openId} editorKey={openId} client={client} course={course} initial={design}
+    readOnly={readOnly} agentPreview={agentPreview} agentPrefill={unsavedNew || opened?.id === openId ? agentPrefill : undefined}
+    reviewJump={reviewJump} reviewSessionId={reviewSessionId} onReviewSend={onReviewSend}
+    onBack={backToList} onDiscuss={onDiscuss} assistantSlot={assistantSlot} assistantHistorySlot={assistantHistorySlot} onExpandAssistant={onExpandAssistant}
     {...(onOpenComponentLibrary ? { onOpenComponentLibrary } : {})}
     onSaved={draft => {
-      onSaved?.()
+      onSaved?.(draft)
       storeDesign(subject, course.courseId, openId, { ...design, draft })
       storeDraftInList(subject, course.courseId, draft)
       setDrafts(items => [draft, ...(items ?? []).filter(item => item.draftId !== draft.draftId)])
@@ -489,19 +508,46 @@ const settingsSignature = (settings: ReleaseSettings) => JSON.stringify({
 })
 
 
-
-function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack, onSaved, onPublished, onDiscuss, onOpenComponentLibrary }: {
+function DraftDesigner({ course, initial, client, editorKey, readOnly, agentPreview, agentPrefill, reviewJump, reviewSessionId, onReviewSend, onBack, onSaved, onPublished, onDiscuss, assistantSlot, assistantHistorySlot, onExpandAssistant, onOpenComponentLibrary }: {
   course: TeacherCourse; initial: OpenedDesign; client: TaskDesignClient; readOnly?: boolean; onBack: () => void
+  editorKey: string
   onSaved: (draft: TaskDraft) => void; onPublished: (result: Publication, fields: TeacherDraftFields) => void
   onDiscuss: (seed: TeacherAgentSeed) => void
+  assistantSlot?(node: HTMLDivElement | null): void
+  assistantHistorySlot?(node: HTMLDivElement | null): void
+  onExpandAssistant?(): void
   agentPreview?: TeacherDesignLink | undefined
+  agentPrefill?: TeacherDesignPrefill
+  reviewJump?: TeacherReviewJump
+  reviewSessionId?: string
+  onReviewSend?: TeacherReviewSender
   onOpenComponentLibrary?: ((context: { taskId?: string; draftId?: string; label?: string }) => void) | undefined
 }) {
   const openedFields = initial.draft?.fields ?? initial.release?.fields ?? emptyDraftFields()
   const initialFields: TeacherDraftFields = { ...openedFields, helpPolicy: { ...openedFields.helpPolicy, scope: 'course' } }
   const [draft, setDraft] = useState<TaskDraft | null>(initial.draft)
   const draftRef = useRef<TaskDraft | null>(initial.draft)
-  const [fields, setFields] = useState(initialFields)
+  const formKey = JSON.stringify(['xj.teacher-task-form', client.subject, course.courseId, editorKey])
+  const [fields, setFields] = useState(() => {
+    if (readOnly) return initialFields
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(formKey) ?? 'null') as Partial<TeacherDraftFields> | null
+      return saved ? { ...initialFields, ...saved } : initialFields
+    } catch { return initialFields }
+  })
+  const reviewKey = agentPrefill && JSON.stringify(['xj.teacher-review', client.subject, course.courseId, agentPrefill.prefillId])
+  const [review, setReview] = useState<ReviewState>({})
+  const reviewRef = useRef(review); reviewRef.current = review
+  const activeReviewStorage = useRef(reviewKey); activeReviewStorage.current = reviewKey
+  const commentSends = useRef(new Set<string>())
+  const [sendingComment, setSendingComment] = useState<string[]>([])
+  const [commentErrors, setCommentErrors] = useState<Record<string, string>>({})
+  const [focusedManualField, setFocusedManualField] = useState<ReviewField>()
+  const lastReviewJump = useRef<number | undefined>(undefined)
+  const [pendingSave, setPendingSave] = useState<PendingReviewSave | null>(null)
+  const [reviewFocus, setReviewFocus] = useState<string>()
+  const [editReviewField, setEditReviewField] = useState<ReviewField>()
+  const [rail, setRail] = useState<'publish' | 'assistant'>('publish')
   const fieldsRef = useRef(fields)
   const [savedFields, setSavedFields] = useState(initialFields)
   // 最近一次确认保存的字段也留一份 ref：离开守卫在重渲染前就要读到正确基线。
@@ -537,21 +583,39 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
   const differsFromPublished = !!release && signature(fields) !== publishedSignature
   const isPublished = !!release && !differsFromPublished
   const stamp = release ? releaseStamp(release.publishedAt) : null
-  const dirty = teacherDesignEditorSignature(fields) !== teacherDesignEditorSignature(savedFields)
+  const reviewModel = useMemo(() => agentPrefill && buildDesignReview(agentPrefill, fields), [agentPrefill, fields])
+  const reviewChanges = reviewModel ? reviewFieldOrder.flatMap(field => reviewModel[field].changes) : []
+  const pendingChanges = reviewChanges.filter(item => !review[item.id]?.decision
+    || (review[item.id]?.decision === 'accept' && item.conflict))
+  const accepted = new Set(reviewChanges.filter(item => review[item.id]?.decision === 'accept').map(item => item.id))
+  const readyAccepted = reviewChanges.filter(item => accepted.has(item.id) && !item.conflict).length
+  const acceptedAttachments = reviewChanges.filter(item => item.attachment && accepted.has(item.id) && !item.conflict)
+  const displayed = reviewModel && readyAccepted ? applyDesignReview(fields, reviewModel, accepted).fields : fields
+  const displayedReview = displayed !== fields && agentPrefill ? buildDesignReview(agentPrefill, displayed) : reviewModel
+  const dirty = teacherDesignEditorSignature(fields) !== teacherDesignEditorSignature(savedFields) || !!accepted.size || !!pendingSave
   dirtyRef.current = dirty
+  useEffect(() => {
+    if (readOnly) return
+    const changes = Object.fromEntries((Object.keys(fields) as (keyof TeacherDraftFields)[])
+      .filter(field => JSON.stringify(fields[field]) !== JSON.stringify(savedFields[field])).map(field => [field, fields[field]]))
+    try {
+      if (Object.keys(changes).length) sessionStorage.setItem(formKey, JSON.stringify(changes))
+      else sessionStorage.removeItem(formKey)
+    } catch { /* The in-memory editor still retains the value. */ }
+  }, [fields, savedFields, formKey, readOnly])
   const locked = busy || uploadBusy || !!readOnly
   const designKey = draft?.draftId ?? release?.taskId ?? 'new'
   const checks: DesignCheck[] = [
-    { id: 'title', label: '填写任务标题', short: '任务标题', done: !!fields.title.trim() },
-    { id: 'summary', label: '填写任务内容', short: '任务内容', done: !!fields.summary.trim() },
-    { id: 'requirements', label: '填写任务要求', short: '任务要求', done: !!fields.requirements.trim() },
+    { id: 'title', label: '填写任务标题', short: '任务标题', done: !!displayed.title.trim() },
+    { id: 'summary', label: '填写任务内容', short: '任务内容', done: !!displayed.summary.trim() },
+    { id: 'requirements', label: '填写任务要求', short: '任务要求', done: !!displayed.requirements.trim() },
   ]
   const completedCount = checks.filter(check => check.done).length
   const ready = completedCount === checks.length
-  const objectiveCount = fields.checklist.filter(item => item.text.trim()).length
-  const questionsAllowed = fields.helpPolicy.questions !== 'disabled'
-  const workspaceOpsAllowed = fields.helpPolicy.workspaceOps !== 'disabled'
-  const answerDepth = answerLevel(fields.helpPolicy)
+  const objectiveCount = displayed.checklist.filter(item => item.text.trim()).length
+  const questionsAllowed = displayed.helpPolicy.questions !== 'disabled'
+  const workspaceOpsAllowed = displayed.helpPolicy.workspaceOps !== 'disabled'
+  const answerDepth = answerLevel(displayed.helpPolicy)
   const settingsChanged = !release || settingsSignature(settings) !== settingsSignature(release.settings)
   const selectedStudentsValid = settings.scope !== 'selected' || !!roster && !rosterError
     && !!settings.studentIds?.length
@@ -562,7 +626,13 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
   }
   const ensureTaskDraft = async () => {
     if (draftRef.current) return draftRef.current
-    if (!release) throw new Error('Missing release for revision')
+    if (!release) {
+      const command = { action: 'create', fields: emptyDraftFields() }
+      const created = normalizeDraft(await (agentPrefill ? client.request<TaskDraft>({ ...command, requestId: agentPrefill.prefillId })
+        : client.mutate<TaskDraft>(command)))
+      setWorkingDraft(created)
+      return created
+    }
     // revise 只是把已发布内容复制成一份更新草稿；基线仍是这份已保存内容，不推进。
     const created = normalizeDraft(await client.mutate<TaskDraft>({ action: 'revise', releaseId: release.releaseId }))
     setWorkingDraft(created)
@@ -639,15 +709,79 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
     const next = mutate(fieldsRef.current)
     fieldsRef.current = next
     setFields(next)
-    dirtyRef.current = teacherDesignEditorSignature(next) !== teacherDesignEditorSignature(savedFieldsRef.current)
+    dirtyRef.current = teacherDesignEditorSignature(next) !== teacherDesignEditorSignature(savedFieldsRef.current) || !!accepted.size || !!pendingSave
     setPreview(null); setNote(''); setError('')
   }
   const updateDraft = (patch: Partial<TeacherDraftFields>) => commitFields(current => ({ ...current, ...patch }))
-  const save = async (next = fieldsRef.current) => {
+  useLayoutEffect(() => {
+    setReviewFocus(undefined)
+    setEditReviewField(undefined)
+    try {
+      const saved = reviewKey ? JSON.parse(localStorage.getItem(reviewKey) ?? '{}') : {}
+      setReview(saved === 'saved' && agentPrefill ? Object.fromEntries(reviewFieldOrder
+        .flatMap(field => buildDesignReview(agentPrefill, fieldsRef.current)[field].changes)
+        .map(item => [item.id, { decision: 'saved' as const }])) : saved && typeof saved === 'object' ? saved : {})
+      setPendingSave(readPendingReviewSave(reviewKey ? sessionStorage.getItem(reviewKey + ':save') : null))
+    }
+    catch { setReview({}); setPendingSave(null) }
+  }, [reviewKey])
+  const changeReview = (next: typeof review) => {
+    reviewRef.current = next
+    setReview(next)
+    if (reviewKey) try { localStorage.setItem(reviewKey, JSON.stringify(next)) } catch { setError('审阅意见暂时无法保存在本机。') }
+  }
+  const editDisplayed = (patch: Partial<TeacherDraftFields>) => {
+    const replaced = reviewChanges.filter(item => accepted.has(item.id) && !item.conflict && !item.attachment && item.field in patch)
+    if (replaced.length) changeReview({ ...review, ...Object.fromEntries(replaced.map(item =>
+      [item.id, { ...review[item.id], decision: 'reject' as const }])) })
+    updateDraft(patch)
+  }
+  const trackSave = (value: PendingReviewSave | null) => {
+    if (reviewKey) {
+      if (value) sessionStorage.setItem(reviewKey + ':save', JSON.stringify(value))
+      else sessionStorage.removeItem(reviewKey + ':save')
+    }
+    setPendingSave(value)
+  }
+  const markReviewSaved = (ids: string[]) => {
+    if (!ids.length) return
+    changeReview({ ...review, ...Object.fromEntries(ids.map(id => [id, { ...review[id], decision: 'saved' as const }])) })
+  }
+  const writeDraft = async (command: PendingReviewSave['command'], applied: string[]) => {
+    if (!agentPrefill) {
+      const { requestId: _requestId, ...payload } = command
+      return client.mutate<TaskDraft>(payload)
+    }
+    trackSave({ command, ids: applied })
+    try {
+      return await client.request<TaskDraft>(command)
+    } catch (reason) {
+      if (['conflict', 'forbidden', 'invalid', 'incompatible', 'missing'].includes((reason as { code?: string })?.code ?? ''))
+        trackSave(null)
+      throw reason
+    }
+  }
+  const save = async (next = fieldsRef.current, sessionAttachments: NonNullable<TeacherDesignPrefill['attachments']> = [], applied: string[] = []) => {
+    const originalForm = fieldsRef.current
+    if (!draftRef.current && !release) {
+      const checklist = next.checklist.filter(item => item.text.trim())
+      const requestId = agentPrefill?.prefillId ?? crypto.randomUUID()
+      const fields = { ...next, checklist, objectives: checklist.map(item => item.text.trim()) }
+      const created = normalizeDraft(await writeDraft(sessionAttachments?.length
+        ? { action: 'createWithSessionMaterials', requestId, fields, attachments: sessionAttachments }
+        : { action: 'create', requestId, fields }, applied))
+      setWorkingDraft(created)
+      savedFieldsRef.current = created.fields
+      setSavedFields(created.fields)
+      if (fieldsRef.current === originalForm) { fieldsRef.current = created.fields; setFields(created.fields) }
+      dirtyRef.current = teacherDesignEditorSignature(fieldsRef.current) !== teacherDesignEditorSignature(created.fields)
+      onSaved(created)
+      return created
+    }
     const current = await ensureTaskDraft()
-    const sent = teacherDesignEditorSignature(next)
+    const sent = teacherDesignEditorSignature(originalForm)
     // 语义上已与服务器一致时不再写版本；顺手把本地空白/旧清单 id 收敛到草稿。
-    if (teacherDesignFieldsSignature(next) === teacherDesignFieldsSignature(current.fields) && !current.requiresChecklistUpgrade) {
+    if (!sessionAttachments?.length && teacherDesignFieldsSignature(next) === teacherDesignFieldsSignature(current.fields) && !current.requiresChecklistUpgrade) {
       if (teacherDesignEditorSignature(fieldsRef.current) === sent) {
         fieldsRef.current = current.fields
         setFields(current.fields)
@@ -658,10 +792,11 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
       return current
     }
     const checklist = next.checklist.filter(item => item.text.trim())
-    const value = normalizeDraft(await client.mutate<TaskDraft>({
-      action: 'save', draftId: current.draftId, revision: current.revision,
-      fields: { ...next, checklist, objectives: checklist.map(item => item.text.trim()) },
-    }))
+    const command = { draftId: current.draftId, revision: current.revision, requestId: crypto.randomUUID(),
+      fields: { ...next, checklist, objectives: checklist.map(item => item.text.trim()) } }
+    const value = normalizeDraft(await writeDraft(sessionAttachments?.length
+      ? { ...command, action: 'saveWithSessionMaterials', attachments: sessionAttachments }
+      : { ...command, action: 'save' }, applied))
     setWorkingDraft(value)
     savedFieldsRef.current = value.fields
     setSavedFields(value.fields)
@@ -680,7 +815,48 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
     try { await operation() } catch (reason) { setError(designError(reason)) }
     finally { active.current = false; setBusy(false) }
   }
-  const saveDraft = () => run(async () => { await save(); setNote('草稿已保存') })
+  const saveReviewed = async () => {
+    if (pendingSave) {
+      const saved = await client.request<TaskDraft | null>({ action: 'draftSaveResult', requestId: pendingSave.command.requestId })
+        ?? await writeDraft(pendingSave.command, pendingSave.ids)
+      const confirmed = normalizeDraft(saved)
+      setWorkingDraft(confirmed)
+      fieldsRef.current = confirmed.fields
+      savedFieldsRef.current = confirmed.fields
+      setFields(confirmed.fields)
+      setSavedFields(confirmed.fields)
+      onSaved(confirmed)
+      markReviewSaved(pendingSave.ids)
+      trackSave(null)
+      return
+    }
+    const current = draftRef.current
+    if (current) {
+      const latest = normalizeDraft(await client.request<TaskDraft>({ action: 'read', draftId: current.draftId }))
+      if (latest.revision !== current.revision) {
+        const manual = buildDesignReview({ status: 'prefilled', prefillId: current.draftId, courseId: course.courseId,
+          before: savedFieldsRef.current, fields: fieldsRef.current }, latest.fields)
+        const edits = reviewFieldOrder.flatMap(field => manual[field].changes)
+        if (edits.some(item => item.conflict)) throw Object.assign(new Error('教师的编辑与最新草稿重叠'), { code: 'conflict' })
+        const merged = applyDesignReview(latest.fields, manual, new Set(edits.map(item => item.id))).fields
+        setWorkingDraft(latest)
+        savedFieldsRef.current = latest.fields
+        setSavedFields(latest.fields)
+        fieldsRef.current = merged
+        setFields(merged)
+      }
+    }
+    if (!agentPrefill) { await save(); return }
+    const next = applyDesignReview(fieldsRef.current, buildDesignReview(agentPrefill, fieldsRef.current), accepted)
+    await save(next.fields, next.attachments, next.applied)
+    markReviewSaved(next.applied)
+    trackSave(null)
+    return accepted.size - next.applied.length
+  }
+  const saveDraft = () => run(async () => {
+    const blocked = await saveReviewed()
+    setNote(blocked ? `草稿已保存，${blocked} 处重叠改动仍待核对。` : '草稿已保存')
+  })
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLocaleLowerCase() !== 's') return
@@ -693,7 +869,7 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
     if (readOnly) return '当前为只读模式，无法保存。'
     if (active.current || uploadBusy) return '正在处理其他操作，请稍后再试。'
     active.current = true; setBusy(true); setError(''); setNote('')
-    try { await save(); setNote('草稿已保存'); return null }
+    try { await saveReviewed(); setNote('草稿已保存'); return null }
     catch (reason) { const message = designError(reason); setError(message); return message }
     finally { active.current = false; setBusy(false) }
   }
@@ -722,11 +898,208 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
   const focusCheck = (id: DesignCheck['id']) => {
     document.getElementById(`t-draft-${id}-${designKey}`)?.focus()
   }
+  const assistantTarget = (): TeacherAgentSeed['target'] => {
+    const saved = draftRef.current
+    const title = (saved?.fields.title ?? release?.fields.title)?.trim() || '未命名任务'
+    return saved ? { kind: 'draft', draftId: saved.draftId, revision: saved.revision, title }
+      : release ? { kind: 'release', taskId: release.taskId, releaseId: release.releaseId, title } : undefined
+  }
+  const openAssistant = (text = '', snapshot?: NonNullable<TeacherAgentSeed['fields']>[number]) => {
+    onDiscuss({ text, ...(snapshot ? { fields: [snapshot] } : {}), target: assistantTarget() })
+    setRail('assistant')
+  }
+  const labels: Partial<Record<keyof TeacherDraftFields, string>> = {
+    title: '任务标题', summary: '任务内容', requirements: '任务要求', checklist: '学习清单',
+    publicMaterials: '学习材料', activityTools: '课堂活动', helpPolicy: 'Agent 辅导规则', assessment: '评价说明', componentSource: '实验组件',
+  }
+  const describe = (value: TeacherDraftFields[keyof TeacherDraftFields]) =>
+    Array.isArray(value) ? value.map(item => typeof item === 'string' ? item : 'text' in item && 'itemId' in item
+      ? item.text : 'title' in item ? item.title : '').join('\n') : typeof value === 'string' ? value : JSON.stringify(value ?? '')
+  const attachField = (field: 'title' | 'summary' | 'requirements' | 'checklist') => !readOnly &&
+    <button type="button" className="t-design-inline-icon" title="添加到对话" onMouseDown={event => event.preventDefault()} onClick={() => {
+      const form = document.getElementById(`t-review-field-${designKey}-${field}`)
+      const active = document.activeElement
+      const editor = field === 'checklist' && form?.contains(active)
+        ? active : document.getElementById(`t-draft-${field}-${designKey}`)
+      const excerpt = (editor instanceof HTMLInputElement || editor instanceof HTMLTextAreaElement)
+        && editor.selectionStart !== null && editor.selectionEnd !== null && editor.selectionEnd > editor.selectionStart
+        ? editor.value.slice(editor.selectionStart, editor.selectionEnd) : undefined
+      const text = excerpt ?? describe(displayed[field])
+      openAssistant('', { field, text: text.slice(0, 17000), ...(excerpt !== undefined ? { excerpt: true } : {}) })
+    }} aria-label={`添加到对话 · ${labels[field]}`}><Icon name="chat-round-dots" size={15} /></button>
+  const jumpReview = (id: string) => {
+    setReviewFocus(id)
+    setEditReviewField(undefined)
+    requestAnimationFrame(() => {
+      const element = document.getElementById(`t-review-${designKey}-${id}`)
+      element?.scrollIntoView({ block: 'nearest' })
+      const focus = element?.querySelector<HTMLButtonElement>('button:not(:disabled)') ?? element
+      focus?.focus({ preventScroll: true })
+    })
+  }
+  const reviewPosition = pendingChanges.findIndex(item => item.id === reviewFocus)
+  const nextReview = (direction: number) => {
+    const ordered = direction < 0 ? pendingChanges.slice().reverse() : pendingChanges
+    const anchor = reviewChanges.findIndex(item => item.id === reviewFocus)
+    const item = anchor < 0 ? ordered[0] : ordered.find(change => direction * (reviewChanges.indexOf(change) - anchor) > 0) ?? ordered[0]
+    if (item) jumpReview(item.id)
+  }
+  const resolveChange = (id: string, field: ReviewField, decision: 'accept' | 'reject') => {
+    const form = document.getElementById(`t-review-field-${designKey}-${field}`)
+    const scroller = form?.closest<HTMLElement>('.t-designer-body')
+    // Keep the field in place when the diff above the current reading position shrinks.
+    const previousScroll = scroller?.scrollTop
+    changeReview({ ...review, [id]: { ...review[id], decision } })
+    setReviewFocus(id)
+    requestAnimationFrame(() => {
+      const remaining = document.getElementById(`t-review-field-${designKey}-${field}`) ?? form
+      remaining?.focus({ preventScroll: true })
+      if (scroller && previousScroll !== undefined) scroller.scrollTop = previousScroll
+    })
+  }
+  useEffect(() => {
+    if (!reviewJump || reviewJump.sequence === lastReviewJump.current || reviewJump.prefillId !== agentPrefill?.prefillId) return
+    const item = reviewJump.changeId && reviewChanges.find(change => change.id === reviewJump.changeId)
+    const pending = pendingChanges.find(change => change.id === reviewJump.changeId) ?? (!item ? pendingChanges[0] : undefined)
+    lastReviewJump.current = reviewJump.sequence
+    if (pending) jumpReview(pending.id)
+    else if (item) {
+      const field = document.getElementById(`t-review-field-${designKey}-${item.field}`)
+      field?.scrollIntoView({ block: 'nearest' }); field?.focus({ preventScroll: true })
+    }
+  }, [reviewJump, agentPrefill?.prefillId, designKey])
+  const sendReviewComment = async (command: TeacherReviewSend, element: HTMLDetailsElement | null) => {
+    const { changeId: id, prefillId } = command.feedback
+    if (!onReviewSend || commentSends.current.has(id) || agentPrefill?.prefillId !== prefillId) return
+    commentSends.current.add(id)
+    setSendingComment(current => [...current, id])
+    setCommentErrors(current => ({ ...current, [id]: '' }))
+    changeReview({ ...reviewRef.current, [id]: { ...reviewRef.current[id], delivery: { command } } })
+    setRail('assistant')
+    try {
+      await onReviewSend(command)
+      const delivery = { command, sent: true }
+      if (activeReviewStorage.current === reviewKey)
+        changeReview({ ...reviewRef.current, [id]: { ...reviewRef.current[id], delivery } })
+      else if (reviewKey) {
+        const stored = JSON.parse(localStorage.getItem(reviewKey) ?? '{}') as ReviewState
+        localStorage.setItem(reviewKey, JSON.stringify({ ...stored, [id]: { ...stored[id], delivery } }))
+      }
+      if (element?.isConnected) {
+        const restoreFocus = element.contains(document.activeElement)
+        element.open = false
+        if (restoreFocus) element.querySelector('summary')?.focus({ preventScroll: true })
+      }
+    } catch (cause) {
+      if (cause instanceof AgentSessionRequestError && cause.rejected && activeReviewStorage.current === reviewKey) {
+        changeReview({ ...reviewRef.current, [id]: { ...reviewRef.current[id], delivery: undefined } })
+      }
+      setCommentErrors(current => ({ ...current, [id]: cause instanceof Error ? cause.message : '发送尚未确认，请重试。' }))
+    } finally {
+      commentSends.current.delete(id)
+      setSendingComment(current => current.filter(value => value !== id))
+    }
+  }
+  const hasUnsentComment = (id: string) => !!review[id]?.comment?.trim()
+    && !review[id]?.delivery
+  const inlineReview = (field: ReviewField, editor?: ReactNode) => {
+    const model = displayedReview?.[field]
+    const changes = model && model.changes.filter(item => !review[item.id]?.decision || review[item.id]?.decision === 'accept' && item.conflict)
+    if (!model || !changes || !changes.length || focusedManualField === field) return editor
+    const separator = ['title', 'summary', 'requirements', 'assessment'].includes(field) ? '' : '\n'
+    const print = (values: unknown[]) => values.map(reviewValueText).join(separator)
+    let checklistPosition = 0
+    const normal = (start: number, end: number) => field === 'checklist'
+      ? model.values.slice(start, end).map((value, index) => <ChecklistRow key={start + index} index={++checklistPosition}>
+        <div className="t-objective-review-text">{reviewValueText(value)}</div>
+      </ChecklistRow>) : <p className="t-agent-inline-same">{print(model.values.slice(start, end))}</p>
+    const checklistDifference = (values: unknown[]) => values.length === 1 && Array.isArray(values[0])
+      ? <ol>{values[0].map((value, index) => <li key={index}>{reviewValueText(value)}</li>)}</ol> : print(values)
+    let cursor = 0
+    return <section className="t-agent-inline-review" data-field={field} aria-label={`${labels[field]}的 Agent 建议`}>
+      <div className="t-agent-inline-head">
+        {!editor && <strong>{labels[field]}</strong>}
+        {editor && <button type="button" onClick={() => setEditReviewField(editReviewField === field ? undefined : field)}>
+          {editReviewField === field ? '查看改动' : '编辑我的内容'}
+        </button>}
+      </div>
+      {editReviewField === field && editor ? editor : <div className={field === 'checklist' ? 't-objective-list t-checklist-review' : 't-agent-inline-content'}>
+        {changes.map((item, index) => {
+          const common = cursor < item.start ? normal(cursor, item.start) : null
+          const current = print(model.values.slice(Math.max(cursor, item.start), item.end))
+          cursor = Math.max(cursor, item.end)
+          const state = review[item.id]
+          const difference = <>
+            {item.conflict && <p role="status">{agentPrefill?.conflicts?.includes(field)
+              ? '课程服务标记了此处冲突，请核对后处理。' : '此处与当前填写重叠。请核对后在表单中手动编辑。'}</p>}
+            {print(item.before).trim() && <del><span className="t-sr-only">删除</span>{field === 'checklist' ? checklistDifference(item.before) : print(item.before)}</del>}
+            {item.conflict && current && <p className="t-agent-inline-same">当前填写：{current}</p>}
+            {print(item.after).trim() && <ins><span className="t-sr-only">新增</span>{field === 'checklist' ? checklistDifference(item.after) : print(item.after)}</ins>}
+            {item.attachment && <span className="t-sr-only">待保存的会话附件</span>}
+          </>
+          return <div key={item.id}>
+            {common}
+            <div className="t-agent-inline-change" id={`t-review-${designKey}-${item.id}`} tabIndex={-1}
+              role="group" aria-label={`${labels[field]}第 ${index + 1} 处改动`}
+              data-active={reviewFocus === item.id || undefined}>
+              {field === 'checklist' ? <ChecklistRow index={++checklistPosition}>
+                <div className="t-objective-review-text">{difference}</div>
+              </ChecklistRow> : difference}
+              <div className="t-agent-review-actions">
+                <button type="button" className="t-review-secondary" disabled={item.conflict} title="保留" aria-label="保留"
+                  onClick={() => resolveChange(item.id, field, 'accept')}><Icon name="check-circle" size={15} /></button>
+                <button className="t-review-secondary" type="button" title="撤销" aria-label="撤销"
+                  onClick={() => resolveChange(item.id, field, 'reject')}><Icon name="undo-left-round" size={15} /></button>
+                <details className="t-agent-inline-comment"><summary className="t-review-secondary" title="批注"
+                  aria-label={state?.comment ? '编辑批注' : '批注'}><Icon name="chat-round-dots" size={15} /></summary>
+                  <form className="t-review-comment-form" onSubmit={event => {
+                    event.preventDefault()
+                    if (locked || !agentPrefill || !onReviewSend || !state?.comment?.trim() || state.delivery?.sent) return
+                    const command = state.delivery?.command ?? { requestId: crypto.randomUUID(), text: state.comment.trim(),
+                      sessionId: reviewSessionId, target: assistantTarget(), feedback: { prefillId: agentPrefill.prefillId,
+                        changeId: item.id, field, label: `${labels[field]} · 第 ${index + 1} 处改动`,
+                        before: print(item.before).slice(0, 4000), after: print(item.after).slice(0, 4000) } }
+                    void sendReviewComment(command, event.currentTarget.closest('details'))
+                  }}>
+                    <textarea aria-label={`${labels[field]}第 ${index + 1} 处的批注`} maxLength={1000} rows={2}
+                      readOnly={!!state?.delivery && !state.delivery.sent}
+                      value={state?.comment ?? ''} onChange={event => {
+                        setCommentErrors(current => ({ ...current, [item.id]: '' }))
+                        changeReview({ ...reviewRef.current, [item.id]: { ...reviewRef.current[item.id],
+                          comment: event.target.value, delivery: undefined } })
+                      }}
+                      onKeyDown={event => {
+                        if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return
+                        event.preventDefault()
+                        if (!event.repeat) event.currentTarget.form?.requestSubmit()
+                      }} />
+                    <div className="t-review-comment-footer">
+                      <span role={commentErrors[item.id] ? 'alert' : 'status'}>{commentErrors[item.id]
+                        || (sendingComment.includes(item.id) ? '正在发送…' : state?.delivery?.sent ? '已发送'
+                          : state?.delivery ? '发送待确认，可核对并重试。' : '')}</span>
+                      <button className="prompt-send" type="submit" aria-label={state?.delivery && !state.delivery.sent ? '核对并重试批注' : '发送批注'}
+                        title={state?.delivery && !state.delivery.sent ? '核对并重试批注 · Enter' : '发送批注 · Enter'}
+                        disabled={!onReviewSend || locked || !state?.comment?.trim() || !!state.delivery?.sent || sendingComment.includes(item.id)}>
+                        <Icon name="arrow-up" size={18} />
+                      </button>
+                    </div>
+                  </form>
+                </details>
+                {state?.delivery?.sent && <span className="t-review-comment-sent" role="status">已发送</span>}
+              </div>
+            </div>
+          </div>
+        })}
+        {cursor < model.values.length && normal(cursor, model.values.length)}
+      </div>}
+    </section>
+  }
   const changeSettings = (patch: Partial<ReleaseSettings>) => {
     setSettings(current => ({ ...current, ...patch, ...(patch.scope === 'course' ? { studentIds: [] } : {}) }))
     setPreview(null); setError('')
   }
   const openPublish = () => {
+    if (accepted.size || pendingSave) { setNote('请先保存已保留的改动，再预览发布。'); return }
     setError(''); setPreview(null)
     setPublishMode(isPublished ? 'details' : 'publish')
     setPublishOpen(true)
@@ -768,28 +1141,43 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
     <DetailHead>
       <div className="t-designer-heading">
         <DetailBack label="返回任务列表" disabled={busy || uploadBusy} onClick={() => requestDesignExit(onBack)} />
-        <div className="t-designer-title"><h2>{fields.title.trim() || '未命名任务'}</h2>
+        <div className="t-designer-title"><h2>{displayed.title.trim() || '未命名任务'}</h2>
           <span className={`t-state ${isPublished ? 't-state-done' : 't-state-draft'}`}>
             {isPublished ? '已发布' : differsFromPublished ? '更新草稿' : '草稿'}
           </span></div>
       </div>
       <div className="t-designer-actions">
         <span role="status" className={`t-designer-save-state${note ? ' is-saved' : ''}`}>{busy ? '正在提交…'
-          : uploadBusy ? '正在上传材料…' : note || (dirty ? '有未保存的修改' : '')}</span>
+          : uploadBusy ? '正在上传材料…' : note || (readyAccepted ? `${readyAccepted} 处待保存` : dirty ? '有未保存的修改' : '')}</span>
         {initial.versions.length > 0 && <Button variant="outline" disabled={busy || uploadBusy}
           onClick={() => { setHistoryError(''); setHistoryOpen(true) }}>
           <Icon name="clock-circle" size={15} />发布历史</Button>}
-        <Button variant="outline" onClick={() => requestDesignExit(() => {
-          const saved = draftRef.current
-          const fixed = saved?.fields ?? release?.fields
-          if (!fixed) return
-          const title = fixed.title.trim() || '未命名任务'
-          onDiscuss({ text: `任务：${title}。帮我看看任务内容、要求和学习清单。`,
-            ...(saved ? { target: { kind: 'draft', draftId: saved.draftId, revision: saved.revision, title } }
-              : release ? { target: { kind: 'release', taskId: release.taskId, releaseId: release.releaseId, title } } : {}),
-          })
-        })}><Icon name="chat-round-dots" size={15} />和 Agent 讨论</Button>
-        <Button variant="outline" disabled={!dirty || locked} aria-keyshortcuts="Meta+S Control+S" onClick={() => void saveDraft()}>保存草稿</Button>
+        {!readOnly && (pendingChanges.length > 0 || readyAccepted > 0 || reviewChanges.some(item => hasUnsentComment(item.id))) &&
+          <nav className="t-agent-review-summary" aria-label="备课建议">
+            {pendingChanges.length > 0 && <div className="t-agent-review-navigation">
+              <button type="button" className="t-design-inline-icon" aria-label="上一处改动" disabled={locked || !!pendingSave || pendingChanges.length === 1}
+                onClick={() => nextReview(-1)}><Icon name="alt-arrow-down" size={14} className="t-review-prev-icon" /></button>
+              <button type="button" className="t-review-position" title="定位改动" aria-label={`${pendingChanges.length} 处待审阅，定位改动`}
+                disabled={locked || !!pendingSave} onClick={() => jumpReview(pendingChanges[Math.max(0, reviewPosition)]!.id)}>
+                <Icon name="target" size={13} />{Math.max(1, reviewPosition + 1)}/{pendingChanges.length}</button>
+              <button type="button" className="t-design-inline-icon" aria-label="下一处改动" disabled={locked || !!pendingSave}
+                onClick={() => nextReview(1)}><Icon name="alt-arrow-down" size={14} /></button>
+            </div>}
+            <WorkspacePopover label="审阅操作" accessibleLabel="审阅操作" triggerClassName="t-review-menu" align="end" closeOnAction
+              triggerContent={<Icon name="menu-dots" size={15} />}>
+              {pendingChanges.length > 0 && <button type="button" className="ws-btn ghost" onClick={() => nextReview(1)}><IconText name="target" size={14}>定位待审阅改动</IconText></button>}
+              <button type="button" className="ws-btn ghost" disabled={locked || !!pendingSave || !pendingChanges.some(item => !item.conflict)}
+                onClick={() => changeReview({ ...review, ...Object.fromEntries(pendingChanges.filter(item => !item.conflict)
+                  .map(item => [item.id, { ...review[item.id], decision: 'accept' as const }])) })}><IconText name="checklist" size={14}>全部保留</IconText></button>
+              <button type="button" className="ws-btn ghost" disabled={!reviewChanges.some(item => review[item.id]?.comment?.trim())}
+                onClick={() => openAssistant(`请根据我对备课建议 ${agentPrefill?.prefillId} 的批注给出新版建议。\n` + reviewChanges.flatMap(item =>
+                  hasUnsentComment(item.id) ? [`${labels[item.field]}（${item.after.map(reviewValueText).join(' ').slice(0, 100)}）：${review[item.id].comment}`] : []).join('\n'))}><IconText name="chat-round-dots" size={14}>汇总未发送批注</IconText></button>
+            </WorkspacePopover>
+          </nav>}
+        {!readOnly && <Button variant="outline" onClick={() => openAssistant()}><Icon name="chat-round-dots" size={15} />和 Agent 讨论</Button>}
+        <Button variant="outline" disabled={!dirty || locked} aria-keyshortcuts="Meta+S Control+S" onClick={() => void saveDraft()}>
+          {pendingSave ? '核对保存结果' : '保存草稿'}
+        </Button>
         <Button ref={publishButtonRef} variant={isPublished ? 'outline' : 'primary'} disabled={locked}
           className={isPublished ? 't-published-action' : undefined} onClick={openPublish}>
           {isPublished ? <><Icon name="check-circle" size={15} />已发布</> : differsFromPublished ? '更新' : '发布任务'}
@@ -798,20 +1186,41 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
     </DetailHead>
     {error && !publishOpen && <p role="alert" className="t-design-error">{error}</p>}
     <div className="t-designer-body">
-      <fieldset disabled={locked} className="t-designer-main t-design-fields">
+      <fieldset disabled={locked || !!pendingSave} className="t-designer-main t-design-fields"
+        onFocusCapture={event => {
+          if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)
+            || event.target.closest('.t-review-comment-form')) return
+          setFocusedManualField(event.target.closest<HTMLElement>('[data-review-edit-field]')?.dataset.reviewEditField as ReviewField | undefined)
+        }}
+        onBlurCapture={event => {
+          if (event.relatedTarget instanceof HTMLElement && event.target.closest('[data-review-edit-field]')?.contains(event.relatedTarget)
+            && event.relatedTarget.matches('input, textarea') && !event.relatedTarget.closest('.t-review-comment-form')) return
+          setFocusedManualField(undefined)
+        }}>
         <section className="t-editor-section">
           <header className="t-editor-section-head"><h3>基本信息</h3></header>
-          <label className="t-field" htmlFor={`t-draft-title-${designKey}`}><span className="t-field-heading">任务标题<small>必填</small></span>
-            <input id={`t-draft-title-${designKey}`} maxLength={300} value={fields.title} onChange={event => updateDraft({ title: event.target.value })} />
-          </label>
-          <label className="t-field" htmlFor={`t-draft-summary-${designKey}`}><span className="t-field-heading">任务内容<small>必填</small></span>
-            <textarea id={`t-draft-summary-${designKey}`} rows={5} maxLength={4000} value={fields.summary} placeholder="交代背景与目标：学生需要完成什么任务、解决什么问题。" onChange={event => updateDraft({ summary: event.target.value })} />
-          </label>
-          <label className="t-field"><span className="t-field-heading">任务要求<small>必填</small></span><textarea id={`t-draft-requirements-${designKey}`} rows={4} maxLength={17000} value={fields.requirements} placeholder="列出完成标准：步骤、约束、交付物和验收方式。" onChange={event => updateDraft({ requirements: event.target.value })} /></label>
+          <div className="t-field" id={`t-review-field-${designKey}-title`} data-review-edit-field="title" tabIndex={-1}>
+            <div className="t-field-heading"><label htmlFor={`t-draft-title-${designKey}`}>任务标题</label><small>必填</small>{focusedManualField === 'title' && pendingChanges.some(item => item.field === 'title') && <small role="status">有待审阅改动</small>}{attachField('title')}</div>
+            {inlineReview('title', <input id={`t-draft-title-${designKey}`} maxLength={300} value={displayed.title}
+              onChange={event => editDisplayed({ title: event.target.value })} />)}
+          </div>
+          <div className="t-field" id={`t-review-field-${designKey}-summary`} data-review-edit-field="summary" tabIndex={-1}>
+            <div className="t-field-heading"><label htmlFor={`t-draft-summary-${designKey}`}>任务内容</label><small>必填</small>{focusedManualField === 'summary' && pendingChanges.some(item => item.field === 'summary') && <small role="status">有待审阅改动</small>}{attachField('summary')}</div>
+            {inlineReview('summary', <textarea id={`t-draft-summary-${designKey}`} rows={5} maxLength={4000}
+              value={displayed.summary} placeholder="交代背景与目标：学生需要完成什么任务、解决什么问题。"
+              onChange={event => editDisplayed({ summary: event.target.value })} />)}
+          </div>
+          <div className="t-field" id={`t-review-field-${designKey}-requirements`} data-review-edit-field="requirements" tabIndex={-1}>
+            <div className="t-field-heading"><label htmlFor={`t-draft-requirements-${designKey}`}>任务要求</label><small>必填</small>{focusedManualField === 'requirements' && pendingChanges.some(item => item.field === 'requirements') && <small role="status">有待审阅改动</small>}{attachField('requirements')}</div>
+            {inlineReview('requirements', <textarea id={`t-draft-requirements-${designKey}`} rows={4} maxLength={17000}
+              value={displayed.requirements} placeholder="列出完成标准：步骤、约束、交付物和验收方式。"
+              onChange={event => editDisplayed({ requirements: event.target.value })} />)}
+          </div>
         </section>
-        <section className="t-editor-section">
-          <header className="t-editor-section-head"><h3>学习清单</h3></header>
-          <ChecklistEditor items={fields.checklist} disabled={locked} onChange={checklist => updateDraft({ checklist })} />
+        <section className="t-editor-section" id={`t-review-field-${designKey}-checklist`} data-review-edit-field="checklist" tabIndex={-1}>
+          <header className="t-editor-section-head"><h3>学习清单</h3>{focusedManualField === 'checklist' && pendingChanges.some(item => item.field === 'checklist') && <small role="status">有待审阅改动</small>}{attachField('checklist')}</header>
+          {inlineReview('checklist', <ChecklistEditor items={displayed.checklist} disabled={locked}
+            onChange={checklist => editDisplayed({ checklist })} />)}
         </section>
         <DraftActivities course={course} client={client} tools={fields.activityTools ?? []} published={!!(release || draft?.baseReleaseId)} disabled={locked} onBusy={setUploadBusy}
           onChange={activityTools => updateDraft({ activityTools })}
@@ -833,14 +1242,22 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
               location.assign('/?' + new URLSearchParams({ space: client.subject.spaceKey, activity: activityId, 'lesson-preview': '1' }))
             }).catch(reason => setError(designError(reason))).finally(() => { active.current = false; setBusy(false) })
           }} />
-        <DraftMaterials course={course} client={client} targetTaskId={draft?.taskId ?? release?.taskId ?? designKey} ensureDraft={ensureDraftId}
-          materials={fields.publicMaterials} disabled={busy || !!readOnly}
+        <div id={`t-review-field-${designKey}-publicMaterials`} tabIndex={-1}>
+        {inlineReview('publicMaterials', <DraftMaterials course={course} client={client} targetTaskId={draft?.taskId ?? release?.taskId ?? designKey} ensureDraft={ensureDraftId}
+          materials={displayed.publicMaterials} disabled={busy || !!readOnly}
           onAppend={material => commitFields(current => ({
             ...current, publicMaterials: [...current.publicMaterials, material],
           }))}
-          onBusy={setUploadBusy} onChange={materials => updateDraft({ publicMaterials: materials })} />
-        <section className="t-editor-section">
-          <header className="t-editor-section-head"><h3>Agent 辅导规则</h3></header>
+          onBusy={setUploadBusy} onChange={materials => editDisplayed({ publicMaterials: materials })} />)}
+        {acceptedAttachments.length > 0 && <ul className="t-accepted-materials">{acceptedAttachments.map(item =>
+          <li key={item.id}>{item.attachment?.name} <small>待保存</small></li>)}</ul>}
+        </div>
+        {(['componentSource', 'assessment'] as const).map(field => displayedReview?.[field].changes.some(item =>
+          !review[item.id]?.decision || review[item.id]?.decision === 'accept' && item.conflict) &&
+          <div key={field} id={`t-review-field-${designKey}-${field}`} tabIndex={-1}>{inlineReview(field)}</div>)}
+        <section className="t-editor-section" id={`t-review-field-${designKey}-helpPolicy`} data-review-edit-field="helpPolicy" tabIndex={-1}>
+          <header className="t-editor-section-head"><h3>Agent 辅导规则</h3>{focusedManualField === 'helpPolicy' && pendingChanges.some(item => item.field === 'helpPolicy') && <small role="status">有待审阅改动</small>}</header>
+          {inlineReview('helpPolicy', <>
           <div className="t-rule-row">
             <div className="t-rule-copy">
               <span className="t-rule-title">允许学生提问</span>
@@ -850,8 +1267,8 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
             </div>
             <div className="t-rule-control">
               <span className="t-rule-state">{questionsAllowed ? '允许' : '关闭'}</span>
-              <Toggle checked={questionsAllowed} label="允许学生提问" onChange={value => updateDraft({
-                helpPolicy: { ...fields.helpPolicy, questions: value ? 'allowed' : 'disabled' },
+              <Toggle checked={questionsAllowed} label="允许学生提问" onChange={value => editDisplayed({
+                helpPolicy: { ...displayed.helpPolicy, questions: value ? 'allowed' : 'disabled' },
               })} />
             </div>
           </div>
@@ -864,8 +1281,8 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
             </div>
             <div className="t-rule-control">
               <span className="t-rule-state">{workspaceOpsAllowed ? '允许' : '关闭'}</span>
-              <Toggle checked={workspaceOpsAllowed} label="允许 Agent 操作工作区" onChange={value => updateDraft({
-                helpPolicy: { ...fields.helpPolicy, workspaceOps: value ? 'allowed' : 'disabled' },
+              <Toggle checked={workspaceOpsAllowed} label="允许 Agent 操作工作区" onChange={value => editDisplayed({
+                helpPolicy: { ...displayed.helpPolicy, workspaceOps: value ? 'allowed' : 'disabled' },
               })} />
             </div>
           </div>
@@ -885,14 +1302,35 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
           </div>
           <div className="t-rule-fields">
             <label className="t-field"><span className="t-field-heading">补充规则</span>
-              <textarea rows={3} maxLength={2000} value={fields.helpPolicy.note ?? ''} placeholder="例如：先让学生说清思路，再给出提示。"
-                onChange={event => updateDraft({ helpPolicy: { ...fields.helpPolicy, note: event.target.value } })} />
+              <textarea rows={3} maxLength={2000} value={displayed.helpPolicy.note ?? ''} placeholder="例如：先让学生说清思路，再给出提示。"
+                onChange={event => editDisplayed({ helpPolicy: { ...displayed.helpPolicy, note: event.target.value } })} />
             </label>
           </div>
+          </>)}
         </section>
       </fieldset>
-      <aside className="t-designer-rail" aria-label="任务发布信息">
-        <section className={`t-readiness${ready ? ' is-ready' : ''}`} aria-labelledby={`t-readiness-title-${designKey}`}>
+      <aside className={`t-designer-rail${rail === 'assistant' ? ' t-designer-rail--assistant' : ''}`} aria-label="任务发布与备课">
+        {!readOnly && assistantSlot && <SectionTabs className="t-designer-rail-tabs" ariaLabel="任务侧栏" activeId={rail}
+          onActivate={id => { if (id === 'assistant') openAssistant(); else setRail('publish') }}
+          items={[
+            { id: 'publish', label: '发布准备', icon: <Icon name="readiness-ready" size={14} />, tabId: `t-rail-publish-${designKey}`, panelId: `t-rail-publish-panel-${designKey}` },
+            { id: 'assistant', label: '备课助手', icon: <Icon name="chat-round-dots" size={14} />, tabId: `t-rail-assistant-${designKey}`, panelId: `t-rail-assistant-panel-${designKey}` },
+          ]} actions={<div className="t-design-rail-actions">
+            {rail === 'assistant' && <div ref={assistantHistorySlot} className="t-design-history-slot" />}
+            {rail === 'assistant' && onExpandAssistant && <button type="button" className="t-design-rail-icon"
+              aria-label="在工作区展开" data-tooltip="在工作区展开" onClick={onExpandAssistant}>
+              <Icon name="workbench" size={16} />
+            </button>}
+          </div>} />}
+        <div className="t-design-assistant" role={!readOnly && assistantSlot ? 'tabpanel' : undefined}
+          id={`t-rail-assistant-panel-${designKey}`} aria-labelledby={`t-rail-assistant-${designKey}`}
+          hidden={rail !== 'assistant'}>
+          <div ref={rail === 'assistant' ? assistantSlot : undefined} className="t-design-assistant-chat" />
+        </div>
+        <section className={`t-readiness${ready ? ' is-ready' : ''}`} id={`t-rail-publish-panel-${designKey}`}
+          role={!readOnly && assistantSlot ? 'tabpanel' : undefined}
+          hidden={rail !== 'publish'}
+          aria-labelledby={`t-${!readOnly && assistantSlot ? 'rail-publish' : 'readiness-title'}-${designKey}`}>
           <header>
             <div className="t-readiness-heading">
               <span className={`t-readiness-glyph${ready ? ' is-ready' : ''}`} aria-hidden="true">
@@ -917,7 +1355,7 @@ function DraftDesigner({ course, initial, client, readOnly, agentPreview, onBack
             : <p className="t-readiness-hint"><Icon name="publish-gate" size={13} />{readOnly ? '内容尚未完整' : completedCount === 0
               ? '完成后即可发布' : `还差${checks.filter(check => !check.done).map(check => `「${check.short}」`).join('')}`}</p>}
         </section>
-        <section className={`t-release-record${release ? ' is-published' : ''}`} aria-labelledby={`t-record-title-${designKey}`}>
+        <section className={`t-release-record${release ? ' is-published' : ''}`} aria-labelledby={`t-record-title-${designKey}`} hidden={rail !== 'publish'}>
           <h4 className="t-record-kicker" id={`t-record-title-${designKey}`}><Icon name="release-record" size={12} />发布记录</h4>
           <div className="t-record-body">
             <div className="t-record-date">

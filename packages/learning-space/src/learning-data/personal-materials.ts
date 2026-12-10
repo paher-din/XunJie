@@ -5,6 +5,7 @@ import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import {
   PERSONAL_MATERIAL_LIMITS, personalMaterialReadResultSchema, personalMaterialReadSchema, personalMaterialRemoveSchema,
   personalMaterialSaveSchema, personalMaterialUpdateSchema,
+  isPowerPointMediaType, powerPointMediaTypes, type PersonalMaterialMediaType,
   personalMaterialVersionSchema, type PersonalMaterial, type PersonalMaterialVersion,
   scopedPersonalMaterialSchema, scopedPersonalMaterialVersionContentSchema, type ScopedPersonalMaterial,
   type ScopedPersonalMaterialVersionContent, type PersonalMaterialVersionContent, type PersonalMaterialReadResult,
@@ -12,6 +13,7 @@ import {
 import type { MaterialScopeInput } from '@xunjie/contracts/session-materials';
 import type { QuestionReferenceInput } from '@xunjie/contracts/question-drafts';
 import { operationId } from '@xunjie/storage/identity';
+import { extractOffice } from './material-extraction.js';
 import { createMaterialScopeAccess, materialPlacement, materialResourceScope, materialScopeColumn, materialScopeId,
   materialScopeKey, inspectMaterialScope, type MaterialScopeOptions, type WorkspaceMaterialOpen } from './session-materials.js';
 
@@ -24,6 +26,11 @@ export const personalMaterialMigration: Migration = { version: 24, name: 'person
     name text NOT NULL,media_type text NOT NULL CHECK(media_type IN ('text/plain','text/markdown')),
     sha256 text NOT NULL,byte_length integer NOT NULL CHECK(byte_length>0),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),PRIMARY KEY(material_id,version));
+` };
+export const sessionPresentationsMigration: Migration = { version: 53, formerVersion: [45, 51, 52], name: 'session-presentation-originals', sql: `
+  ALTER TABLE personal_material_versions DROP CONSTRAINT personal_material_versions_media_type_check;
+  ALTER TABLE personal_material_versions ADD CHECK
+    (media_type IN ('text/plain','text/markdown','${powerPointMediaTypes.ppt}','${powerPointMediaTypes.pptx}'));
 ` };
 const hash = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 const digest = (value: unknown) => hash(JSON.stringify(value));
@@ -43,6 +50,22 @@ function decodeUtf8(bytes: Uint8Array): string {
   return text;
 }
 
+function presentationSlides(bytes: Uint8Array) {
+  try {
+    const slides = Array.from(extractOffice(bytes, 'pptx'), slide => slide.text);
+    if (slides.length) return slides;
+  } catch { /* Malformed or oversized Office data. */ }
+  return fail('invalid');
+}
+
+function validateOriginal(bytes: Buffer, type: PersonalMaterialMediaType, session: boolean) {
+  if (!isPowerPointMediaType(type)) return decodeUtf8(bytes);
+  if (!session) return fail('invalid');
+  if (type === powerPointMediaTypes.pptx) presentationSlides(bytes);
+  else if (bytes.subarray(0, 8).toString('hex') !== 'd0cf11e0a1b11ae1') return fail('invalid');
+  return '';
+}
+
 type MaterialFor<S> = S extends string ? PersonalMaterial : ScopedPersonalMaterial;
 type ContentFor<S> = S extends string ? PersonalMaterialVersionContent : ScopedPersonalMaterialVersionContent;
 export interface PersonalMaterials<S extends MaterialScopeInput = MaterialScopeInput> {
@@ -53,6 +76,7 @@ export interface PersonalMaterials<S extends MaterialScopeInput = MaterialScopeI
   remove(identity: SpaceIdentity, scope: S, materialId: string, value: unknown): Promise<MaterialFor<S>>;
   receipt(identity: SpaceIdentity, scope: S, requestId: string): Promise<MaterialFor<S> | null>;
   original(identity: SpaceIdentity, scope: S, materialId: string, version: number): Promise<{ material: MaterialFor<S>; version: PersonalMaterialVersion; text: string }>;
+  originalBytes(identity: SpaceIdentity, scope: S, materialId: string, version: number): Promise<{ material: MaterialFor<S>; version: PersonalMaterialVersion; bytes: Uint8Array }>;
   exposeOriginal(identity: SpaceIdentity, scope: S, materialId: string, version: number): Promise<string>;
   versionContent(identity: SpaceIdentity, scope: S, materialId: string, version: number): Promise<ContentFor<S>>;
   readRange(identity: SpaceIdentity, scope: S, materialId: string, version: number, value: unknown): Promise<PersonalMaterialReadResult>;
@@ -91,7 +115,7 @@ export function createPersonalMaterials(storage: OwnedStorage, host: WorkspaceMa
     for (const row of rows) result.push(await material(identity, scope, String(row.material_id)));
     return result;
   }
-  async function original(identity: SpaceIdentity, value: MaterialScopeInput, materialId: string, version: number) {
+  async function originalBytes(identity: SpaceIdentity, value: MaterialScopeInput, materialId: string, version: number) {
     const fixed = await material(identity, value, materialId);
     const item = fixed.versions.find(candidate => candidate.version === version);
     if (!item) return fail('missing');
@@ -102,7 +126,11 @@ export function createPersonalMaterials(storage: OwnedStorage, host: WorkspaceMa
       throw error;
     }
     if (hash(bytes) !== item.sha256 || bytes.byteLength !== item.byteLength) return fail('corrupt');
-    return { material: fixed, version: item, text: decodeUtf8(bytes) };
+    return { material: fixed, version: item, bytes };
+  }
+  async function original(identity: SpaceIdentity, value: MaterialScopeInput, materialId: string, version: number) {
+    const { bytes, ...fixed } = await originalBytes(identity, value, materialId, version);
+    return { ...fixed, text: isPowerPointMediaType(fixed.version.mediaType) ? '' : decodeUtf8(bytes) };
   }
   async function exposeOriginal(identity: SpaceIdentity, scope: MaterialScopeInput, materialId: string, version: number) {
     if (!storage.exposeResource) return fail('unavailable');
@@ -115,8 +143,8 @@ export function createPersonalMaterials(storage: OwnedStorage, host: WorkspaceMa
     const input = personalMaterialSaveSchema.parse(value);
     const { scope } = await access.open(identity, scopeInput);
     const bytes = Buffer.from(input.dataBase64, 'base64');
-    if (!bytes.length || bytes.toString('base64') !== input.dataBase64) return fail('invalid');
-    const text = decodeUtf8(bytes), sha256 = hash(bytes);
+    if (!bytes.length || (isPowerPointMediaType(input.mediaType) && bytes.length > PERSONAL_MATERIAL_LIMITS.presentationBytes) || bytes.toString('base64') !== input.dataBase64) return fail('invalid');
+    const text = validateOriginal(bytes, input.mediaType, scope.kind === 'session'), sha256 = hash(bytes);
     const fingerprint = digest({ ...materialScopeKey(scope), ...input, dataBase64: sha256, text: hash(text) });
     const prior = await storage.receipt('personal-material-save:' + input.requestId, fingerprint);
     if (!prior) {
@@ -146,14 +174,17 @@ export function createPersonalMaterials(storage: OwnedStorage, host: WorkspaceMa
     const current = await material(identity, scope, materialId);
     const latest = current.versions.find(item => item.version === input.expectedVersion);
     if (!latest) return fail('identity-conflict');
+    const name = input.name ?? latest.name, mediaType = input.mediaType ?? latest.mediaType;
+    if (isPowerPointMediaType(mediaType) && scope.kind !== 'session' ||
+      mediaType !== latest.mediaType && !input.dataBase64 &&
+      (isPowerPointMediaType(mediaType) || isPowerPointMediaType(latest.mediaType))) return fail('invalid');
     let bytes: Buffer | null = null, text: string | null = null, sha256 = latest.sha256;
     if (input.dataBase64 !== undefined) {
       bytes = Buffer.from(input.dataBase64, 'base64');
-      if (!bytes.length || bytes.toString('base64') !== input.dataBase64)
+      if (!bytes.length || (isPowerPointMediaType(mediaType) && bytes.length > PERSONAL_MATERIAL_LIMITS.presentationBytes) || bytes.toString('base64') !== input.dataBase64)
         return fail('invalid');
-      text = decodeUtf8(bytes); sha256 = hash(bytes);
+      text = validateOriginal(bytes, mediaType, scope.kind === 'session'); sha256 = hash(bytes);
     }
-    const name = input.name ?? latest.name, mediaType = input.mediaType ?? latest.mediaType;
     const version = input.expectedVersion + 1;
     if (version > PERSONAL_MATERIAL_LIMITS.versions) return fail('invalid');
     const fingerprint = digest({ ...materialScopeKey(scope), materialId, expectedVersion: input.expectedVersion, name, mediaType,
@@ -211,15 +242,22 @@ export function createPersonalMaterials(storage: OwnedStorage, host: WorkspaceMa
     return scopedPersonalMaterialVersionContentSchema.parse({ material: fixed.material, version: fixed.version, text: fixed.text });
   }
   async function readRange(identity: SpaceIdentity, scope: MaterialScopeInput, materialId: string, version: number, value: unknown) {
-    const fixed = await original(identity, scope, materialId, version);
+    const fixed = await originalBytes(identity, scope, materialId, version);
     const input = personalMaterialReadSchema.parse(value);
-    if (input.start > fixed.text.length) return fail('invalid');
-    const end = Math.min(fixed.text.length, input.start + input.length);
+    const type = fixed.version.mediaType;
+    const slides = type === powerPointMediaTypes.pptx ? presentationSlides(fixed.bytes) : undefined;
+    const page = slides ? input.page ?? 1 : undefined;
+    if (input.page && !slides || slides && page! > slides.length) return fail('invalid');
+    const text = slides ? slides[page! - 1]! : type === powerPointMediaTypes.ppt ? '' : decodeUtf8(fixed.bytes);
+    if (input.start > text.length) return fail('invalid');
+    const end = Math.min(text.length, input.start + input.length);
     return personalMaterialReadResultSchema.parse({ materialId, version, sha256: fixed.version.sha256,
-      name: fixed.version.name, mediaType: fixed.version.mediaType, start: input.start, end, total: fixed.text.length,
-      text: fixed.text.slice(input.start, end), coordinates: 'utf16-code-units', readMethod: 'stored-text-range' });
+      name: fixed.version.name, mediaType: type, start: input.start, end, total: text.length,
+      text: text.slice(input.start, end), coordinates: 'utf16-code-units',
+      ...(slides ? { page, pageCount: slides.length } : {}),
+      readMethod: slides ? 'pptx-slide' : type === powerPointMediaTypes.ppt ? 'presentation-original-only' : 'stored-text-range' });
   }
-  return { list, material, receive, update, remove, receipt, original, exposeOriginal, versionContent, readRange };
+  return { list, material, receive, update, remove, receipt, original, originalBytes, exposeOriginal, versionContent, readRange };
 }
 
 /** Pure owner check used while accepting a question draft reference; never trusts browser copy. */

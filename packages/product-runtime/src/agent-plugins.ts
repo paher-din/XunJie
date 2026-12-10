@@ -23,6 +23,7 @@ const contributionKeys = new Set([
 const digestSchema = z.string().regex(/^[0-9a-f]{64}$/);
 const installedSchema = z.object({ manifest: pluginManifestSchema, digest: digestSchema, enabled: z.boolean(), package: pluginPackageSchema });
 type Installed = z.infer<typeof installedSchema>;
+export type InstalledPlugin = Installed;
 const activePointerSchema = z.strictObject({ version: pluginVersionSchema, digest: digestSchema, enabled: z.boolean() });
 const directoryVersionSchema = z.strictObject({ format: z.literal('directory'), digest: digestSchema });
 const packageIndexSchema = z.array(z.strictObject({ path: teachingSkillPathSchema, object: digestSchema.optional() })).min(1).max(96);
@@ -46,6 +47,11 @@ const PLUGIN_TOOL_POLICIES: Record<string, PluginToolPolicy> = {
     ownerPluginId: 'teacher-task-design',
     allowedScenarios: ['teacher-assistant'],
     requiredHooks: [{ event: 'PostToolUse', handlerId: 'record-tool-outcome' }],
+    requiredSkills: () => ['project-lesson-design'],
+  },
+  prefill_task_design: {
+    ownerPluginId: 'teacher-task-design',
+    allowedScenarios: ['teacher-assistant'],
     requiredSkills: () => ['project-lesson-design'],
   },
   design_course_component: {
@@ -451,6 +457,14 @@ export function createAgentPluginStore(root: string, options: {
         return catalogEntry({ ...previous, enabled });
       });
     },
+    async automatic(identity: SpaceIdentity, ref: PluginReference, scenario: string, digest: string, allowPinned: boolean) {
+      const current = (await readOwned(identity, ref.pluginId))?.item;
+      if (!current?.enabled || !current.manifest.scenarios.some(name => name === scenario)) return;
+      const item = current.manifest.version === ref.version ? current
+        : allowPinned ? (await readVersionOwned(identity, ref.pluginId, ref.version))?.item : undefined;
+      return item?.digest === digest && item.manifest.id === ref.pluginId && item.manifest.version === ref.version &&
+        item.manifest.scenarios.some(name => name === scenario) ? item : undefined;
+    },
     async pin(identity: SpaceIdentity, refs: unknown, scenario: string) {
       const parsed = pluginReferencesSchema.parse(refs ?? []);
       const entries = await Promise.all(parsed.map(async ref => {
@@ -528,7 +542,7 @@ function hasReadPluginSkill(input: ScenarioInput, item: Installed, skillName: st
 }
 
 export async function assemblePluginTools(sceneTools: readonly AgentTool[], plugins: TurnPlugins, input: ScenarioInput,
-  store: AgentPluginStore, candidates?: (keys: ReadonlySet<string>) => Promise<readonly AgentTool[]>,
+  store: Pick<AgentPluginStore, 'canRead'>, candidates?: (keys: ReadonlySet<string>) => Promise<readonly AgentTool[]>,
   options: { skillOnly?: readonly Installed[] } = {}) {
   const requestedKeys = new Set(plugins.flatMap(({ item }) => item?.manifest.tools ?? []));
   const available = new Map(sceneTools.map(tool => [tool.definition.name, tool]));

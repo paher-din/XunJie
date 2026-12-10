@@ -1,9 +1,11 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { CourseTiles, HomeSectionHeading } from '@xunjie/ui/home'
 import { EmptyState } from '@xunjie/ui/empty'
 import { Button, ConfirmationDialog, SectionTabs, SelectField, type SectionTabItem } from '@xunjie/ui/foundation'
 import { NotificationStack, toast } from '@xunjie/ui/feedback'
 import type { SpaceIdentity } from '@xunjie/contracts/spaces'
+import { teacherDesignPrefillSchema, type TeacherDesignPrefill, type TeacherReviewFeedback } from '@xunjie/contracts/teacher-agent'
 import { LibraryPane } from './LibraryPane'
 import { TeacherHomeAgent } from './TeacherHomeAgent'
 import { useTeacherHomeAssistant } from './useTeacherHomeAssistant'
@@ -22,11 +24,14 @@ import { ProductConversationHistory } from '../product/ProductConversationHistor
 import { ProductSettings, type ProductSettingsTab } from '../product/ProductSettings'
 import { SchoolConnectionRow } from '../product/SchoolConnectionRows'
 import { SettingsFailureBoundary } from '../product/SettingsFailureBoundary'
-import type { TeacherAgentSeed, TeacherDesignLink } from '../product/ProductAgent'
+import type { TeacherAgentSeed, TeacherDesignLink, TeacherReviewJump, TeacherReviewOrigin, TeacherReviewSender } from '../product/ProductAgent'
+import type { TeacherDraftTarget } from '../product/session-drafts'
 import type { ConversationScrollPosition } from '../product/conversation-scroll'
-import type { SessionSubject } from '../product/agent-sessions'
+import { AgentSessionRequestError, type SessionSubject } from '../product/agent-sessions'
+import type { AgentSession } from '@xunjie/contracts/agent-sessions'
 import { TeacherCourseAgent } from './TeacherCourseAgent'
 import { TaskDesignPane } from './TaskDesignPane'
+import { incorporateDesignPrefill, type ReviewState } from './design-review'
 import { ComponentLibraryPane } from './ComponentLibraryPane'
 import { invalidateTaskDesign, warmTaskList } from './task-design-cache'
 import { warmLibraryList } from './library-cache'
@@ -39,7 +44,7 @@ import { submissionFeedbackSchema, teacherReviewFileSchema, teacherReviewListSch
 import { FilePreviewDialog } from '../product/file-preview/FilePreviewDialog'
 import { previewKind, type PreviewFile, type RelativePreviewAsset } from '../product/file-preview/file-kind'
 import { useDelayedFlag } from '../lib/useDelayedFlag'
-import { TaskDesignClient } from './task-design'
+import { TaskDesignClient, type TaskDraft } from './task-design'
 import { useCourseInbox, type InboxEvent } from '../product/inbox'
 import { buildInboxNotifications, dismissInboxEvents, inboxEventId, type InboxNotificationHandlers } from '../product/inbox-notifications'
 import type { InboxNotice } from '@xunjie/contracts/course-inbox'
@@ -881,8 +886,44 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
   onOpenComponentLibrary?: (context: { taskId?: string; draftId?: string; label?: string }) => void
   onOpenComponentDesigner?: (componentId: string) => void
 }) {
-  const [tab, setTab] = useState<TeacherTab>(initialTab)
+  const reviewStorageKey = JSON.stringify(['xj.teacher-pending-design', agentSubject?.namespace,
+    agentSubject?.identity.environmentId, agentSubject?.identity.spaceId, agentSubject?.identity.principalId, course.courseId])
+  const [restoredReview] = useState(() => {
+    if (!agentSubject || initialTaskId || readOnly) return
+    try {
+      const item = JSON.parse(sessionStorage.getItem(reviewStorageKey) ?? 'null') as { id?: string; result?: unknown; origin?: TeacherReviewOrigin; aliases?: string[] } | null
+      const result = teacherDesignPrefillSchema.safeParse(item?.result).data
+      return result?.courseId === course.courseId && typeof item?.id === 'string' ? { id: item.id, result, origin: item.origin, aliases: item.aliases } : undefined
+    } catch { return undefined }
+  })
+  const [tab, setTab] = useState<TeacherTab>(restoredReview ? 'design' : initialTab)
   const [agentSeed, setAgentSeed] = useState<TeacherAgentSeed | null>(null)
+  const [agentHost] = useState(() => {
+    const node = document.createElement('div')
+    node.className = 't-agent-host'
+    return node
+  })
+  const [wideAgentSlot, setWideAgentSlot] = useState<HTMLDivElement | null>(null)
+  const [compactHistoryHost, setCompactHistoryHost] = useState<HTMLDivElement | null>(null)
+  const [sideAgentSlot, setSideAgentSlot] = useState<HTMLDivElement | null>(null)
+  const [agentTask, setAgentTask] = useState<{ key: string; target?: TeacherAgentSeed['target'] } | undefined>(() => {
+    const key = restoredReview?.origin?.taskKey
+    const target = restoredReview?.result.target
+    return key ? { key, target: target && { ...target, title: restoredReview?.result.fields.title ?? '未命名任务' } } : undefined
+  })
+  const [historySession, setHistorySession] = useState<AgentSession | null>()
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'task'>('all')
+  const focusExpandedAgent = useRef(false)
+  const activeAgentSlot = tab === 'agent' ? wideAgentSlot : tab === 'design' ? sideAgentSlot : null
+  useLayoutEffect(() => {
+    if (!activeAgentSlot) return
+    activeAgentSlot.appendChild(agentHost)
+    if (focusExpandedAgent.current && activeAgentSlot === wideAgentSlot) {
+      focusExpandedAgent.current = false
+      agentHost.querySelector<HTMLElement>('.t-agent-history-trigger')?.focus({ preventScroll: true })
+    }
+    return () => { if (agentHost.parentNode === activeAgentSlot) agentHost.remove() }
+  }, [activeAgentSlot, agentHost, wideAgentSlot])
   const [courseMenu, setCourseMenu] = useState(false)
   // 同一门课的页签切换保留阅读位置；换课程时 CourseWorkspace 重挂载，新 ref 从底部开始。
   const agentScroll = useRef<ConversationScrollPosition | null>(null)
@@ -903,7 +944,18 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
       document.removeEventListener('keydown', escape)
     }
   }, [courseMenu])
-  const [designOpenId, setDesignOpenId] = useState<string | null>(initialTab === 'design' ? initialTaskId ?? null : null)
+  const [designOpenId, setDesignOpenId] = useState<string | null>(restoredReview?.id ?? (initialTab === 'design' ? initialTaskId ?? null : null))
+  const [designPrefill, setDesignPrefill] = useState<TeacherDesignPrefill | undefined>(restoredReview?.result)
+  const [reviewOrigin, setReviewOrigin] = useState(restoredReview?.origin)
+  const [reviewAliases, setReviewAliases] = useState(restoredReview?.aliases ?? [])
+  const [reviewJump, setReviewJump] = useState<TeacherReviewJump>()
+  const annotationSender = useRef<TeacherReviewSender | null>(null)
+  useEffect(() => {
+    try {
+      if (designPrefill && designOpenId) sessionStorage.setItem(reviewStorageKey, JSON.stringify({ id: designOpenId, result: designPrefill, origin: reviewOrigin, aliases: reviewAliases }))
+      else sessionStorage.removeItem(reviewStorageKey)
+    } catch { /* History still carries the original result. */ }
+  }, [designOpenId, designPrefill, reviewOrigin, reviewAliases, reviewStorageKey])
   const [designAgentOpen, setDesignAgentOpen] = useState({ sequence: 0, preview: undefined as TeacherDesignLink | undefined })
   const designSavesSeen = useRef(new Set<string>())
   const [designReadRevision, setDesignReadRevision] = useState(0)
@@ -929,6 +981,23 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
     }
   }, JSON.stringify([agentSubject, course.courseId]), 3000, tab === 'review' && !!reviewClient, String(reviewAttempt))
   const [libraryRevision, setLibraryRevision] = useState(0)
+  const [taskReferences, setTaskReferences] = useState<TeacherDraftTarget[]>([])
+  useEffect(() => {
+    if (!agentSubject) return
+    let live = true
+    void warmTaskList(agentSubject, course.courseId).then(drafts => {
+      if (!live) return
+      setTaskReferences([
+        ...drafts.map(draft => ({ kind: 'draft' as const, draftId: draft.draftId, revision: draft.revision,
+          title: draft.fields.title || '未命名任务' })),
+        ...course.tasks.flatMap(task => {
+          const release = task.releases[0]
+          return release ? [{ kind: 'release' as const, taskId: task.taskId, releaseId: release.releaseId, title: task.title }] : []
+        }),
+      ])
+    }).catch(() => {})
+    return () => { live = false }
+  }, [agentSubject, course, libraryRevision])
   // 页签第一次打开后就保活：切走只 hidden，不卸载。审阅里写了一半的反馈、资料库的搜索与阅读位置、
   // Agent 的会话位置都留在原位，切回来不重挂、不重读、不重播骨架。
   const [visitedTabs, setVisitedTabs] = useState<Set<TeacherTab>>(() => new Set([initialTab]))
@@ -952,6 +1021,47 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
   const warmDesignList = () => { if (agentSubject) void warmTaskList(agentSubject, course.courseId).catch(() => {}) }
   const warmLibrary = () => { if (agentSubject) void warmLibraryList(agentSubject, course.courseId) }
   const activateTab = (id: string) => { setCourseMenu(false); setTab(id as TeacherTab) }
+  const visibleReviewIds = tab === 'design' && designPrefill
+    ? new Set([designPrefill.prefillId, ...reviewAliases]) : undefined
+  const locateReview = (id: string, changeId?: string) =>
+    setReviewJump(previous => ({ prefillId: id, changeId, sequence: (previous?.sequence ?? 0) + 1 }))
+  const openDraftReview = (result: TeacherDesignPrefill, changeId?: string, origin?: TeacherReviewOrigin) => {
+    if (result.courseId !== course.courseId || readOnly) return
+    if (designPrefill && (designPrefill.prefillId === result.prefillId || reviewAliases.includes(result.prefillId))) {
+      setTab('design')
+      locateReview(designPrefill.prefillId, changeId)
+      return
+    }
+    const target = result.target
+    const id = target?.kind === 'draft' ? target.draftId : target?.kind === 'release' ? target.taskId : result.prefillId
+    const open = () => {
+      setDesignOpenId(id); setDesignPrefill(result); setReviewOrigin(origin); setReviewAliases([]); setTab('design')
+      if (changeId) locateReview(result.prefillId, changeId)
+    }
+    if (id === designOpenId && !designPrefill) open()
+    else requestDesignExit(open)
+  }
+  const showLivePrefill = (result: TeacherDesignPrefill, origin: TeacherReviewOrigin, feedback?: TeacherReviewFeedback) => {
+    if (tab !== 'design' || !sideAgentSlot || readOnly || !agentSubject || !designOpenId || result.courseId !== course.courseId) return false
+    const target = result.target
+    const bound = agentTask?.key === designOpenId ? agentTask.target : undefined
+    const sameTarget = target?.kind === 'draft' ? target.draftId === designOpenId || bound?.kind === 'draft' && bound.draftId === target.draftId
+      : target?.kind === 'release' ? target.taskId === designOpenId || bound?.kind === 'release' && bound.taskId === target.taskId
+      : !!feedback && designPrefill?.prefillId === feedback.prefillId && origin.sessionId === reviewOrigin?.sessionId
+    if (!sameTarget || visibleReviewIds?.has(result.prefillId)) return false
+    if (!designPrefill) { setDesignPrefill(result); setReviewOrigin(origin); setReviewAliases([]); return true }
+    const key = JSON.stringify(['xj.teacher-review', agentSubject, course.courseId, designPrefill.prefillId])
+    let decisions: ReviewState = {}
+    try {
+      if (sessionStorage.getItem(key + ':save')) return false
+      decisions = JSON.parse(localStorage.getItem(key) ?? '{}') ?? {}
+    } catch { return false }
+    const combined = incorporateDesignPrefill(designPrefill, result, decisions, feedback)
+    if (!combined) return false
+    setDesignPrefill(combined)
+    setReviewAliases(ids => [...ids, result.prefillId])
+    return true
+  }
   const tabs: SectionTabItem[] = [
     {
       id: 'agent', tabId: 't-tab-agent', panelId: 't-panel-agent',
@@ -1011,9 +1121,28 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
       leading={<button type="button" className="ui-tabs-back t-tabbar-back" aria-label="返回课程列表" onClick={onBack}>
         <Icon name="alt-arrow-left" size={16} />
       </button>} />
-    {tab === 'agent' || visitedTabs.has('agent') ? <div hidden={tab !== 'agent'} id="t-panel-agent" role="tabpanel" aria-labelledby="t-tab-agent" className="t-agent-panel">
-      {agentSubject ? <TeacherCourseAgent subject={agentSubject} courseId={course.courseId} selection={selection}
+    {(tab === 'agent' || visitedTabs.has('agent')) && <div hidden={tab !== 'agent'} id="t-panel-agent" ref={setWideAgentSlot} role="tabpanel" aria-labelledby="t-tab-agent" className="t-agent-panel">
+      {!agentSubject && <p role="alert" className="t-loading">无法确认当前学校账号，请重新登录学校。</p>}
+    </div>}
+    {agentSubject && (tab === 'agent' || visitedTabs.has('agent') || activeAgentSlot || agentTask) && createPortal(
+      <TeacherCourseAgent key={agentTask?.key ?? 'course'} subject={agentSubject} courseId={course.courseId} selection={selection}
+        taskKey={agentTask?.key} target={agentTask?.target} initialSession={historySession} tasks={taskReferences} viewActive={!!activeAgentSlot}
+        wide={tab === 'agent'} compactHistoryHost={compactHistoryHost} historyFilter={historyFilter} onHistoryFilterChange={setHistoryFilter} onOpenHistoryTask={(target, session) => {
+          const key = target ? target.kind === 'draft' ? target.draftId : target.taskId : session?.teacherTaskId
+          setHistorySession(session ?? null)
+          setAgentTask(key ? { key, target } : undefined)
+        }}
         readOnly={!!readOnly} onSettings={onOpenModelSettings} seed={agentSeed}
+        onOpenTask={target => {
+          const id = target.kind === 'draft' ? target.draftId : target.taskId
+          if (designOpenId === id) { setTab('design'); return }
+          requestDesignExit(() => {
+            setDesignOpenId(id)
+            setDesignPrefill(undefined)
+            setDesignAgentOpen(current => ({ sequence: current.sequence + 1, preview: undefined }))
+            setTab('design')
+          })
+        }}
         onOpenComponentDesigner={onOpenComponentDesigner}
         onDesignSaved={(link, toolCallId) => {
           if (link.courseId !== course.courseId || designSavesSeen.current.has(toolCallId)) return
@@ -1021,19 +1150,31 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
           invalidateTaskDesign(agentSubject, course.courseId, link.draftId, link.taskId)
           setDesignReadRevision(value => value + 1)
           setLibraryRevision(value => value + 1)
+          setAgentTask(current => current?.target?.kind === 'draft' && current.target.draftId === link.draftId && link.revision
+            ? { ...current, target: { ...current.target, revision: link.revision } } : current)
         }}
         onOpenDesign={link => requestDesignExit(() => {
           if (link.courseId !== course.courseId) return
           const id = link.taskId && course.tasks.some(task => task.taskId === link.taskId) ? link.taskId : link.draftId
           invalidateTaskDesign(agentSubject, course.courseId, id)
           setDesignOpenId(id)
+          setDesignPrefill(undefined)
           setDesignAgentOpen(current => ({ sequence: current.sequence + 1, preview: link.previewId ? link : undefined }))
           setTab('design')
         })}
-        onSeedApplied={() => setAgentSeed(null)} scrollMemory={agentScroll} />
-        : <p role="alert" className="t-loading">无法确认当前学校账号，请重新登录学校。</p>}
-    </div> : null}
-    {tab === 'review' || visitedTabs.has('review') ? <div hidden={tab !== 'review'} id="t-panel-review" role="tabpanel" aria-labelledby="t-tab-review">
+        onOpenPrefill={openDraftReview} onLivePrefill={showLivePrefill}
+        annotationSender={annotationSender} visibleReviewIds={visibleReviewIds}
+        onUndoDesign={async (link, id) => {
+          if (!reviewClient || readOnly || !link.revision || !link.beforeRevision || link.courseId !== course.courseId) return
+          const [before, saved] = await Promise.all([
+            reviewClient.request<TaskDraft>({ action: 'read', draftId: link.draftId, revision: link.beforeRevision }),
+            reviewClient.request<TaskDraft>({ action: 'read', draftId: link.draftId, revision: link.revision }),
+          ])
+          openDraftReview(teacherDesignPrefillSchema.parse({ status: 'prefilled', prefillId: id, courseId: course.courseId,
+            target: { kind: 'draft', draftId: link.draftId, revision: link.revision }, before: saved.fields, fields: before.fields }))
+        }}
+        onSeedApplied={() => setAgentSeed(null)} scrollMemory={agentScroll} />, agentHost)}
+    {(tab === 'review' || visitedTabs.has('review')) && <div hidden={tab !== 'review'} id="t-panel-review" role="tabpanel" aria-labelledby="t-tab-review">
       {!reviewClient || reviewState === 'error' ? <EmptyState tone="danger" role="alert" icon={<Icon name="danger-triangle" size={24} />}
         title="提交列表没有读出来"
         description="学校这次没有返回提交；重试会重新请求一次。"
@@ -1046,15 +1187,36 @@ function CourseWorkspace({ course, courses, agentSubject, readOnly, onPublished,
         }}
         onOpenDesign={() => setTab('design')} />
         : showReviewLoading ? <div className="t-loading" role="status">正在读取课程提交</div> : null}
-    </div> : null}
+    </div>}
     {(tab === 'design' || visitedTabs.has('design')) && <div hidden={tab !== 'design'} id="t-panel-design" role="tabpanel" aria-labelledby="t-tab-design">
       {agentSubject ? <TaskDesignPane key={designAgentOpen.sequence} course={course} subject={agentSubject} readOnly={readOnly}
-        openId={designOpenId} agentPreview={designAgentOpen.preview} refreshRevision={designReadRevision} onOpen={id => {
+        openId={designOpenId} agentPreview={designAgentOpen.preview} agentPrefill={designPrefill} reviewJump={reviewJump} reviewSessionId={reviewOrigin?.sessionId}
+        onReviewSend={async command => {
+          if (!annotationSender.current) throw new AgentSessionRequestError('conflict', 409, '备课会话尚未准备好，请重试。')
+          await annotationSender.current(command)
+        }} refreshRevision={designReadRevision} onOpen={id => {
           setDesignOpenId(id)
+          setDesignPrefill(undefined)
           setDesignAgentOpen(current => ({ ...current, preview: undefined }))
         }}
-        onSaved={() => setLibraryRevision(n => n + 1)} onPublished={onPublished} onDiscuss={seed => { setAgentSeed(seed); setTab('agent') }}
-        onOpenComponentLibrary={onOpenComponentLibrary} />
+        assistantSlot={setSideAgentSlot} assistantHistorySlot={setCompactHistoryHost} onExpandAssistant={() => {
+          focusExpandedAgent.current = true
+          setTab('agent')
+        }}
+        onSaved={draft => {
+          setLibraryRevision(n => n + 1)
+          if (designPrefill && !designPrefill.target && designOpenId === designPrefill.prefillId) {
+            setDesignPrefill({ ...designPrefill, target: { kind: 'draft', draftId: draft.draftId, revision: draft.revision } })
+            setDesignOpenId(draft.draftId)
+          }
+          setAgentTask(current => current?.key === designOpenId
+            ? { ...current, target: { kind: 'draft', draftId: draft.draftId, revision: draft.revision, title: draft.fields.title } } : current)
+        }} onPublished={onPublished} onDiscuss={seed => {
+          if (!designOpenId) return
+          if (agentTask?.key !== designOpenId) setHistorySession(undefined)
+          setAgentTask({ key: designOpenId, target: seed.target })
+          setAgentSeed(seed.text || seed.fields?.length ? seed : null)
+        }} onOpenComponentLibrary={onOpenComponentLibrary} />
         : <p role="alert" className="t-loading">无法确认当前学校账号，请重新登录学校。</p>}
     </div>}
     {tab === 'library' || visitedTabs.has('library') ? <div hidden={tab !== 'library'} id="t-panel-library" role="tabpanel" aria-labelledby="t-tab-library">
