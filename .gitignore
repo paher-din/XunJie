@@ -14,7 +14,6 @@ Thumbs.db
 /.agents/skills/*
 !/.agents/skills/shadcn/
 !/.agents/skills/impeccable/
-!/.agents/skills/xunjie-phoenix/
 
 # Node
 node_modules/
