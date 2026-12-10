@@ -1,10 +1,11 @@
 import type { OwnedStorage } from '@xunjie/storage';
 import { StorageError } from '@xunjie/storage';
 import { canonicalDigest } from '@xunjie/storage/identity';
-import type { AgentRuntimeOptions, AgentScenario, AgentTool, ContextCapabilityGroup, Facts, HistoryEntry, ModelGatewaySource, ScenarioInput } from '@xunjie/agent-runtime';
+import type { AgentRuntimeOptions, AgentScenario, AgentTool, ContextCapabilityGroup, Facts, HistoryEntry, ModelGatewaySource, ScenarioInput, ToolContext } from '@xunjie/agent-runtime';
 import { resolveGateway } from '@xunjie/agent-runtime';
 import type { AgentSession } from '@xunjie/contracts/agent-sessions';
-import type { AgentSessionPort } from '@xunjie/contracts/agent-service';
+import { sameAgentSubject, type AgentSessionPort } from '@xunjie/contracts/agent-service';
+import type { TeachingSkillReference } from '@xunjie/contracts/agent-skills';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
 import type { PersonalProject } from '@xunjie/contracts/student-learning';
 import { createStudentAssistant, type StudentAssistantOptions } from '@xunjie/agents/student-assistant/index';
@@ -19,6 +20,7 @@ import { toolMaterial } from '@xunjie/agent-runtime/context';
 import { type AgentPluginStore } from './agent-plugins.js';
 import { activatePluginToolName, prepareAutomaticPlugins, type AutomaticPluginAssembly } from './automatic-plugins.js';
 import { hostCommandTool } from './command-host.js';
+import type { CommandSkillFile } from './command-directory.js';
 import { pluginReferencesSchema } from '@xunjie/contracts/agent-plugins';
 import { actionInputSchema } from '@xunjie/contracts/action-intents';
 import { sessionMessageMaterialSchema } from '@xunjie/contracts/session-materials';
@@ -140,6 +142,9 @@ export interface ProductAgentOptions {
   workspaceRequest?: AgentSessionApplicationHost['workspaceRequest'];
   /** Data root for this host's command directories. The tool is omitted where no sandbox exists. */
   commandRoot?: string;
+  /** Resolves an authorized, fixed Skill for the calling Step. */
+  commandSkillFiles?(request: { input: ScenarioInput; context: ToolContext; skill: TeachingSkillReference;
+    toolNames: string[] }): Promise<readonly CommandSkillFile[]>;
 }
 
 const pdfContinuation = { id: 'pdf-continuation', description: '继续读取或定位 PDF 的文字与页面',
@@ -217,7 +222,13 @@ export function createProductAgent(options: ProductAgentOptions) {
     const scene = await build(session);
     const tools = [...await scene.tools(input)];
     if (!input.textOnlyModel && options.commandRoot) {
-      const command = hostCommandTool(options.commandRoot);
+      const { commandSkillFiles } = options;
+      const command = hostCommandTool(options.commandRoot, commandSkillFiles && (async (context, skill) => {
+        if (context.sessionId !== input.sessionId || context.turnId !== input.turnId || context.stepId !== input.stepId
+          || !sameAgentSubject(context.identity, input.identity)) throw new StorageError('forbidden');
+        const toolNames = (await toolsFor(input)).tools.map(tool => tool.definition.name);
+        return commandSkillFiles({ input, context, skill, toolNames });
+      }));
       if (command) tools.push(command);
     }
     const origin = input.originInput ?? input.resumedInput;

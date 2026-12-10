@@ -27,14 +27,14 @@ export const personalMaterialMigration: Migration = { version: 24, name: 'person
     sha256 text NOT NULL,byte_length integer NOT NULL CHECK(byte_length>0),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),PRIMARY KEY(material_id,version));
 ` };
-export const sessionPresentationsMigration: Migration = { version: 52, formerVersion: [45, 51], name: 'session-presentation-originals', sql: `
+export const sessionPresentationsMigration: Migration = { version: 53, formerVersion: [45, 51, 52], name: 'session-presentation-originals', sql: `
   ALTER TABLE personal_material_versions DROP CONSTRAINT personal_material_versions_media_type_check;
   ALTER TABLE personal_material_versions ADD CHECK
     (media_type IN ('text/plain','text/markdown','${powerPointMediaTypes.ppt}','${powerPointMediaTypes.pptx}'));
 ` };
 const hash = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 const digest = (value: unknown) => hash(JSON.stringify(value));
-const fail = (code: 'forbidden' | 'invalid' | 'missing' | 'identity-conflict' | 'corrupt'): never => {
+const fail = (code: 'forbidden' | 'invalid' | 'missing' | 'identity-conflict' | 'corrupt' | 'unavailable'): never => {
   throw new StorageError(code);
 };
 export const personalMaterialResourceId = (materialId: string, version: number) => operationId(`personal-material-resource:${materialId}:${version}`);
@@ -77,6 +77,7 @@ export interface PersonalMaterials<S extends MaterialScopeInput = MaterialScopeI
   receipt(identity: SpaceIdentity, scope: S, requestId: string): Promise<MaterialFor<S> | null>;
   original(identity: SpaceIdentity, scope: S, materialId: string, version: number): Promise<{ material: MaterialFor<S>; version: PersonalMaterialVersion; text: string }>;
   originalBytes(identity: SpaceIdentity, scope: S, materialId: string, version: number): Promise<{ material: MaterialFor<S>; version: PersonalMaterialVersion; bytes: Uint8Array }>;
+  exposeOriginal(identity: SpaceIdentity, scope: S, materialId: string, version: number): Promise<string>;
   versionContent(identity: SpaceIdentity, scope: S, materialId: string, version: number): Promise<ContentFor<S>>;
   readRange(identity: SpaceIdentity, scope: S, materialId: string, version: number, value: unknown): Promise<PersonalMaterialReadResult>;
 }
@@ -130,6 +131,13 @@ export function createPersonalMaterials(storage: OwnedStorage, host: WorkspaceMa
   async function original(identity: SpaceIdentity, value: MaterialScopeInput, materialId: string, version: number) {
     const { bytes, ...fixed } = await originalBytes(identity, value, materialId, version);
     return { ...fixed, text: isPowerPointMediaType(fixed.version.mediaType) ? '' : decodeUtf8(bytes) };
+  }
+  async function exposeOriginal(identity: SpaceIdentity, scope: MaterialScopeInput, materialId: string, version: number) {
+    if (!storage.exposeResource) return fail('unavailable');
+    const fixed = await original(identity, scope, materialId, version);
+    const extension = fixed.version.mediaType === 'text/markdown' ? '.md' : '.txt';
+    const { name } = fixed.version;
+    return storage.exposeResource(resourceIdFor(materialId, version), name.toLowerCase().endsWith(extension) ? name : name + extension);
   }
   async function receive(identity: SpaceIdentity, scopeInput: MaterialScopeInput, value: unknown): Promise<ScopedPersonalMaterial> {
     const input = personalMaterialSaveSchema.parse(value);
@@ -249,7 +257,7 @@ export function createPersonalMaterials(storage: OwnedStorage, host: WorkspaceMa
       ...(slides ? { page, pageCount: slides.length } : {}),
       readMethod: slides ? 'pptx-slide' : type === powerPointMediaTypes.ppt ? 'presentation-original-only' : 'stored-text-range' });
   }
-  return { list, material, receive, update, remove, receipt, original, originalBytes, versionContent, readRange };
+  return { list, material, receive, update, remove, receipt, original, originalBytes, exposeOriginal, versionContent, readRange };
 }
 
 /** Pure owner check used while accepting a question draft reference; never trusts browser copy. */

@@ -2,15 +2,11 @@ import { z } from 'zod';
 import type { SpaceIdentity } from './spaces.js';
 
 /** Transported files are inert values, never filesystem entries or executable capabilities. */
-export const teachingSkillLimits = { skills: 32, versions: 16, files: 4096,
-  fileBytes: 32 * 1024 * 1024, packageBytes: 64 * 1024 * 1024,
-  bodyBytes: 4 * 1024 * 1024, nameChars: 64, descriptionChars: 4096,
-  selections: 32, importTimeoutMs: 300000, githubReadTimeoutMs: 300000 } as const;
-// A UTF-8 byte may become a six-character JSON escape. Reserve file metadata as well,
-// so a valid package is not rejected by an unrelated HTTP or Base64 string ceiling.
-export const teachingSkillTransportBytes = teachingSkillLimits.packageBytes * 6 + teachingSkillLimits.files * 4096 + 65536;
-export const teachingSkillContentChars = Math.ceil(teachingSkillLimits.fileBytes / 3) * 4;
-export const teachingSkillPathSchema = z.string().min(1).max(240).refine(path =>
+export const teachingSkillLimits = { nameChars: 64, selections: 32,
+  importTimeoutMs: 300000, githubReadTimeoutMs: 300000 } as const;
+/** Package uploads have no product byte cap; the request body is read in full and validated as JSON. */
+export const teachingSkillTransportBytes = Number.POSITIVE_INFINITY;
+export const teachingSkillPathSchema = z.string().min(1).max(1024).refine(path =>
   !/^[\/~]/.test(path) && !/[\\%:\x00-\x1f\x7f]/.test(path) && path.normalize('NFC') === path,
   'Expected a canonical relative package path').refine(path =>
   !path.split('/').some(part => !part || part === '.' || part === '..' || part.trim() !== part || part.endsWith('.')
@@ -18,7 +14,7 @@ export const teachingSkillPathSchema = z.string().min(1).max(240).refine(path =>
   'Non-canonical package path');
 export const teachingSkillFileSchema = z.object({ path: teachingSkillPathSchema,
   encoding: z.enum(['utf8', 'base64']), mediaType: z.string().min(1).max(200).optional(),
-  content: z.string().max(teachingSkillContentChars),
+  content: z.string(),
 }).strict();
 export const teachingSkillReferenceSchema = z.object({ skillId: z.uuid(), version: z.number().int().positive() }).strict();
 export type TeachingSkillReference = z.infer<typeof teachingSkillReferenceSchema>;
@@ -28,15 +24,15 @@ export const teachingSkillReferencesSchema = z.array(teachingSkillReferenceSchem
   .refine(items => new Set(items.map(item => item.skillId)).size === items.length, 'Duplicate skill selection');
 export const teachingSkillImportSchema = z.object({ requestId: z.uuid(), skillId: z.uuid().optional(),
   source: z.string().min(1).max(2000), packageVersion: z.string().trim().min(1).max(100),
-  files: z.array(teachingSkillFileSchema).min(1).max(teachingSkillLimits.files),
+  files: z.array(teachingSkillFileSchema).min(1),
 }).strict().refine(input => new Set(input.files.map(file => file.path.toLowerCase())).size === input.files.length,
   'Duplicate package path');
 export type TeachingSkillImport = z.infer<typeof teachingSkillImportSchema>;
 export const teachingSkillImportFailureSchema = z.object({ error: z.literal('invalid-skill'),
-  reason: z.enum(['frontmatter', 'name', 'description', 'metadata', 'skill-limit']) }).strict();
+  reason: z.enum(['frontmatter', 'name', 'description', 'metadata']) }).strict();
 export type TeachingSkillImportFailure = z.infer<typeof teachingSkillImportFailureSchema>;
 export const teachingSkillMetadataSchema = z.object({ name: z.string().min(1).max(teachingSkillLimits.nameChars).regex(/^[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*$/u),
-  description: z.string().min(1).max(teachingSkillLimits.descriptionChars), compatibility: z.string().max(500).optional(),
+  description: z.string().min(1), compatibility: z.string().max(500).optional(),
   // Author metadata is opaque JSON; dependencies and tools use their explicit fields below.
   license: z.string().max(1000).optional(), metadata: z.record(z.string().max(100), z.json()).optional(),
   dependencies: z.array(z.string().min(1).max(200)).max(32).default([]),
@@ -50,17 +46,17 @@ export const teachingSkillAttachmentSchema = z.object({ path: teachingSkillPathS
 }).strict();
 export const teachingSkillVersionSchema = teachingSkillReferenceSchema.extend({ source: z.string().min(1).max(2000),
   packageVersion: z.string().min(1).max(100), metadata: teachingSkillMetadataSchema,
-  digest, files: z.array(teachingSkillFileSchema).min(1).max(teachingSkillLimits.files),
-  attachments: z.array(teachingSkillAttachmentSchema).min(1).max(teachingSkillLimits.files),
+  digest, files: z.array(teachingSkillFileSchema).min(1),
+  attachments: z.array(teachingSkillAttachmentSchema).min(1),
 }).strict();
 export type TeachingSkillVersion = z.infer<typeof teachingSkillVersionSchema>;
 /** Course owner fixes these exact bytes inside the immutable release and activity binding. */
 export const courseSkillPackageSchema = teachingSkillReferenceSchema.extend({ source: z.string().min(1).max(2000),
-  packageVersion: z.string().min(1).max(100), files: z.array(teachingSkillFileSchema).min(1).max(teachingSkillLimits.files),
+  packageVersion: z.string().min(1).max(100), files: z.array(teachingSkillFileSchema).min(1),
   required: z.boolean().default(false),
 }).strict();
 export type CourseSkillPackage = z.infer<typeof courseSkillPackageSchema>;
-export const courseSkillPackagesSchema = z.array(courseSkillPackageSchema).max(teachingSkillLimits.selections)
+export const courseSkillPackagesSchema = z.array(courseSkillPackageSchema)
   .refine(items => new Set(items.map(item => item.skillId)).size === items.length, 'Duplicate course skill');
 export const librarySkillRangeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('all') }).strict(), z.object({ kind: z.literal('self-study') }).strict(),
@@ -105,7 +101,7 @@ export type TeachingSkillLoad = z.input<typeof teachingSkillLoadSchema>;
 export const sessionSkillLoadSchema = teachingSkillLoadSchema.extend({ selectionDigest: digest, packageDigest: digest,
   moduleId: z.string().min(1).max(200), moduleVersion: z.number().int().positive() }).strict();
 export type SessionSkillLoad = z.input<typeof sessionSkillLoadSchema>;
-export const teachingSkillStateSchema = z.object({ catalog: z.array(teachingSkillCatalogEntrySchema).max(1024),
+export const teachingSkillStateSchema = z.object({ catalog: z.array(teachingSkillCatalogEntrySchema),
   loaded: z.array(teachingSkillLoadedSchema).max(128) }).strict();
 export type TeachingSkillState = z.infer<typeof teachingSkillStateSchema>;
 export const sessionSkillStateSchema = teachingSkillStateSchema.extend({ selectionDigest: digest }).strict();
@@ -120,9 +116,9 @@ export type SkillsScope = z.infer<typeof skillsScopeSchema>;
 
 /** Host migration only: the exact package versions and global toggles move through their owning API. */
 export const skillLibrarySnapshotSchema = z.object({ formatVersion: z.literal(1), packages: z.array(z.object({
-  skillId: z.uuid(), version: z.number().int().positive().max(teachingSkillLimits.versions), disabled: z.boolean(), removed: z.boolean(),
-  versions: z.array(teachingSkillVersionSchema).min(1).max(teachingSkillLimits.versions),
-}).strict()).max(teachingSkillLimits.skills),
+  skillId: z.uuid(), version: z.number().int().positive(), disabled: z.boolean(), removed: z.boolean(),
+  versions: z.array(teachingSkillVersionSchema).min(1),
+}).strict()),
   selections: z.array(teachingSkillSelectSchema.omit({ requestId: true })).max(64),
 }).strict();
 export type SkillLibrarySnapshot = z.infer<typeof skillLibrarySnapshotSchema>;

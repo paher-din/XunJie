@@ -519,6 +519,16 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
     identity.spaceId,
     identity.principalId,
   ] as const;
+  async function exposeTeacherOriginal(identity: SpaceIdentity, resourceId: string, name: string) {
+    if (!storage.exposeResource) throw new StorageError('unavailable');
+    const path = await storage.exposeResource(resourceId, name);
+    const key = 'desktop-teacher-original:' + digest([...cacheScope(identity), resourceId]);
+    await storage.request({ requestId: key, fingerprint: key }, async tx => {
+      await tx.reference(key, resourceId);
+      return null;
+    });
+    return path;
+  }
   const releaseMaterialReference = (identity: SpaceIdentity, releaseId: string, materialId: string) =>
     operationId(`teacher-release-material:${cacheScope(identity).join(':')}:${releaseId}:${materialId}`);
   const definitiveAccessError = (error: unknown) => error instanceof StorageError
@@ -1127,24 +1137,24 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
     });
   }
 
-  async function readLibrary(identity: SpaceIdentity, courseId: string, value: TeacherLibraryCommand) {
-    const input = teacherLibraryCommandSchema.parse(value);
-    if (input.action !== 'read') fail('invalid');
-    const read = input as Extract<TeacherLibraryCommand, { action: 'read' }>;
-    const item = await itemById(identity, courseId, read.itemId, read.version);
+  async function libraryOriginal(identity: SpaceIdentity, courseId: string, itemId: string, version?: number) {
+    const item = await itemById(identity, courseId, itemId, version);
     if (!item) fail('missing');
     const selectedItem = item!;
     let bytes: Uint8Array;
+    let resourceId: string | undefined;
     if (selectedItem.source === 'manual') {
       if (selectedItem.kind === 'file') {
         const { rows: [row] } = await storage.read(`SELECT resource_id FROM teacher_library_versions
           WHERE item_id=$1 AND version=$2`, [selectedItem.itemId, selectedItem.version]);
         if (!row?.resource_id) fail('corrupt');
-        bytes = await readLocalResource(rowId(row!.resource_id));
+        resourceId = rowId(row!.resource_id);
+        bytes = await readLocalResource(resourceId);
       } else bytes = Buffer.from(selectedItem.kind === 'text' ? selectedItem.text! : selectedItem.url!);
     } else if (selectedItem.source === 'release') {
       bytes = await readReleaseBytes(identity, courseId, selectedItem.sourceReleaseId!, selectedItem.sourceMaterialId!,
         selectedItem);
+      resourceId = contentResourceId(selectedItem.sha256 ?? contentSha256(bytes), bytes.byteLength);
     } else {
       const draft = await currentDraft(identity, courseId, selectedItem.taskId!);
       if (!draft) fail('missing');
@@ -1169,15 +1179,22 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
       const selected = fixedDraft.fields.publicMaterials[index];
       if (!selected) fail('missing');
       if (isFileMaterial(selected!)) {
-        bytes = await readLocalResource(selected!.assetId);
+        resourceId = selected!.assetId;
+        bytes = await readLocalResource(resourceId);
         if (bytes.byteLength !== selected!.byteLength || contentSha256(bytes) !== selected!.sha256) fail('corrupt');
       }
       else if ('releaseId' in selected!) {
         bytes = await readReleaseBytes(identity, courseId, selected!.releaseId, selected!.materialId, selectedItem);
+        resourceId = contentResourceId(selectedItem.sha256 ?? contentSha256(bytes), bytes.byteLength);
       } else bytes = Buffer.from(materialText(selected!));
       if (bytes.byteLength !== selectedItem.byteLength) fail('corrupt');
       if (selectedItem.sha256 && contentSha256(bytes) !== selectedItem.sha256) fail('corrupt');
     }
+    return { selectedItem, bytes, resourceId };
+  }
+
+  async function readLibrary(identity: SpaceIdentity, courseId: string, read: Extract<TeacherLibraryCommand, { action: 'read' }>) {
+    const { selectedItem, bytes } = await libraryOriginal(identity, courseId, read.itemId, read.version);
     const offset = read.offset ?? 0;
     if (offset > bytes.byteLength) fail('invalid');
     const content = bytes.subarray(offset, offset + teacherMaterialChunkBytes);
@@ -1185,6 +1202,17 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
       mediaType: selectedItem.mediaType, offset, nextOffset: offset + content.byteLength < bytes.byteLength
         ? offset + content.byteLength : null, byteLength: bytes.byteLength,
       contentBase64: Buffer.from(content).toString('base64') });
+  }
+
+  async function exposeLibraryFile(identity: SpaceIdentity, courseId: string, itemId: string, version: number) {
+    if (!storage.exposeResource) throw new StorageError('unavailable');
+    await authorizeCourse(identity, courseId);
+    const read = teacherLibraryCommandSchema.parse({ action: 'read', itemId, version });
+    if (read.action !== 'read') return fail('invalid');
+    const { selectedItem, bytes, resourceId } = await libraryOriginal(identity, courseId, read.itemId, read.version);
+    if (!resourceId) return fail('invalid');
+    if (bytes.byteLength !== selectedItem.byteLength || selectedItem.sha256 !== contentSha256(bytes)) return fail('corrupt');
+    return exposeTeacherOriginal(identity, resourceId, selectedItem.title);
   }
 
   async function updateTaskTitleIfNeeded(identity: SpaceIdentity, courseId: string, taskId: string | null | undefined) {
@@ -1611,6 +1639,20 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
     [courseId, identity.principalId, material.assetId]);
     if (!library || library.sha256 !== material.sha256 || Number(library.byte_length) !== material.byteLength) fail('forbidden');
     await resourceMetadata(rowId(library!.resource_id));
+  }
+
+  async function exposeDraftUpload(identity: SpaceIdentity, courseId: string, draftId: string, uploadId: string) {
+    if (!storage.exposeResource) throw new StorageError('unavailable');
+    await authorizeCourse(identity, courseId);
+    await readDraft(identity, courseId, uuid.parse(draftId));
+    const assetId = operationId(`teacher-local-upload:${draftId}:${uuid.parse(uploadId)}`);
+    const { rows: [upload] } = await storage.read(`SELECT resource_id,title,sha256,byte_length FROM teacher_workspace_uploads
+      WHERE asset_id=$1 AND draft_id=$2 AND author_id=$3 AND resource_id IS NOT NULL`, [assetId, draftId, identity.principalId]);
+    if (!upload) return fail('missing');
+    const resourceId = rowId(upload.resource_id);
+    const resource = await resourceMetadata(resourceId);
+    if (resource.sha256 !== upload.sha256 || resource.byteLength !== Number(upload.byte_length)) return fail('corrupt');
+    return exposeTeacherOriginal(identity, resourceId, String(upload.title));
   }
 
   async function assertDraftFiles(identity: SpaceIdentity, courseId: string, draftId: string, fields: TeacherDraftFields) {
@@ -2287,5 +2329,5 @@ export function createTeacherWorkspace(storage: OwnedStorage, deps: TeacherWorks
     return fail('invalid');
   }
 
-  return { execute, library, importSessionMaterial, saveWithSessionMaterials, authorize: authorizeCourse, validate: () => validateTeacherWorkspace(storage) };
+  return { execute, library, importSessionMaterial, saveWithSessionMaterials, exposeLibraryFile, exposeDraftUpload, authorize: authorizeCourse, validate: () => validateTeacherWorkspace(storage) };
 }

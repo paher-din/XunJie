@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, fork } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -52,6 +53,61 @@ test('file blob survives reopening with its stable backend identity and exact by
   const reopened = createFileBackend({ id: 'files', root });
   assert.equal(reopened.id, 'files');
   assert.deepEqual(await reopened.get('owner/result_1/blob-0'), bytes);
+});
+
+test('readable migration recovers after process death during staging or before the old envelope is removed', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'xunjie-readable-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const options = { id: 'files', root: join(root, 'private'), readableRoot: join(root, 'visible') };
+  const backend = createFileBackend(options);
+  const scenario = `
+    import fs from 'node:fs';
+    import { basename } from 'node:path';
+    import { syncBuiltinESMExports } from 'node:module';
+    const [options, original, key, phase] = process.argv.slice(1);
+    const rename = fs.promises.rename;
+    fs.promises.rename = (...args) => {
+      if (phase === 'staged' && basename(args[1]) === '.original') process.exit(29);
+      return rename(...args);
+    };
+    const unlink = fs.promises.unlink;
+    fs.promises.unlink = (...args) => {
+      if (phase === 'published' && basename(args[0]) === key.split('/').at(-1)) process.exit(29);
+      return unlink(...args);
+    };
+    syncBuiltinESMExports();
+    const { createFileBackend } = await import(import.meta.resolve('@xunjie/storage'));
+    await createFileBackend(JSON.parse(options)).expose(key, JSON.parse(original), '课件.pdf');
+  `;
+  for (const phase of ['staged', 'published', 'abandoned']) {
+    const key = `environment/service/${randomUUID()}`;
+    const bytes = Buffer.from(`%PDF-1.4 ${phase}`);
+    const original = {
+      header: `xunjie-resource/1 ${randomUUID()}\n`,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      byteLength: bytes.length,
+    };
+    const envelope = Buffer.concat([Buffer.from(original.header), bytes]);
+    await backend.put(key, envelope);
+    await assert.rejects(exec(process.execPath, ['--input-type=module', '-e', scenario,
+      JSON.stringify(options), JSON.stringify(original), key, phase === 'abandoned' ? 'staged' : phase]), { code: 29 });
+    const reopened = createFileBackend(options);
+    assert.deepEqual(Buffer.from(await reopened.get(key)), envelope);
+    if (phase !== 'abandoned') {
+      const path = await reopened.expose(key, original, 'different.pdf');
+      assert.deepEqual(await readFile(path), bytes);
+      assert.ok(path.endsWith('课件.pdf'));
+      assert.equal((await lstat(path)).nlink, 2);
+      assert.equal((await lstat(path)).mode & 0o222, 0);
+      await rm(path);
+      assert.deepEqual(Buffer.from(await reopened.get(key)), envelope);
+      assert.equal(await reopened.expose(key, original, '课件.pdf'), path);
+      assert.deepEqual(await readFile(path), bytes);
+    }
+    await reopened.remove(key);
+    assert.deepEqual(await fileUsage(options.readableRoot), { files: 0, bytes: 0 });
+    assert.deepEqual(await fileUsage(options.root), { files: 0, bytes: 0 });
+  }
 });
 
 test('S3 preserves exact bytes with signed path-style conditional writes and immutable retries', async t => {
@@ -228,15 +284,17 @@ test('file blob identity accepts equal retries and rejects different bytes, incl
   assert.deepEqual(await backend.get('owner/race'), contenders[winner]);
 });
 
-test('Windows IO restrictions preserve immutable file puts, retries and removals without directory handles', async t => {
+test('Windows IO restrictions allow immutable puts, readable migration and removal without directory handles', async t => {
   const root = await mkdtemp(join(tmpdir(), 'xunjie-blobs-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   // Isolate platform and builtin IO substitutions from the rest of the tests.
   // This exercises the Windows branch on the current OS; it is not native Windows acceptance.
   const scenario = `
     import assert from 'node:assert/strict';
+    import { createHash, randomUUID } from 'node:crypto';
     import fs from 'node:fs';
     import { syncBuiltinESMExports } from 'node:module';
+    import { basename, join } from 'node:path';
     Object.defineProperty(process, 'platform', { value: 'win32' });
     const originalOpen = fs.promises.open;
     fs.promises.open = async (path, flags, mode) => {
@@ -254,7 +312,9 @@ test('Windows IO restrictions preserve immutable file puts, retries and removals
     };
     syncBuiltinESMExports();
     const { createFileBackend } = await import(import.meta.resolve('@xunjie/storage'));
-    const backend = createFileBackend({ id: 'files', root: process.argv[1] });
+    const backend = createFileBackend({
+      id: 'files', root: join(process.argv[1], 'private'), readableRoot: join(process.argv[1], 'visible'),
+    });
     const bytes = new Uint8Array([0, 255, 128]);
     await backend.put('owner/blob', bytes);
     await backend.put('owner/blob', bytes);
@@ -263,6 +323,18 @@ test('Windows IO restrictions preserve immutable file puts, retries and removals
     await backend.remove('owner/blob');
     await backend.remove('owner/blob');
     await assert.rejects(backend.get('owner/blob'), { code: 'missing' });
+    const original = {
+      header: 'xunjie-resource/1 ' + randomUUID() + '\\n',
+      sha256: createHash('sha256').update(bytes).digest('hex'), byteLength: bytes.length,
+    };
+    const envelope = Buffer.concat([Buffer.from(original.header), bytes]);
+    await backend.put('owner/original', envelope);
+    const path = await backend.expose('owner/original', original, 'LPT¹.docx');
+    assert.equal(basename(path), '_LPT¹.docx');
+    assert.deepEqual(await fs.promises.readFile(path), Buffer.from(bytes));
+    assert.deepEqual(Buffer.from(await backend.get('owner/original')), envelope);
+    await backend.remove('owner/original');
+    await assert.rejects(fs.promises.lstat(path), { code: 'ENOENT' });
   `;
   await exec(process.execPath, ['--input-type=module', '-e', scenario, root]);
 });

@@ -3,10 +3,10 @@ import { resolvePostgresBin, resolvePostgresVersion } from './postgres'
 import { test, expect, type Page } from '@playwright/test'
 import { randomUUID, createHash } from 'node:crypto'
 import { createServer } from 'node:http'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir, release } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { openProductRuntime, createProductRuntimeHost, createProductLearningApplication, resolveCredential } from '@xunjie/product-runtime'
 import { controlledActionReceiver } from '../../server/tests/support/action-receiver.mjs'
 import { annotationPackage } from '../../../components/material-annotation/package.mjs'
@@ -56,7 +56,8 @@ test.beforeAll(async ({ browser }, info) => {
     postgresVersion: postgresBin ? resolvePostgresVersion(postgresBin) : '', webRoot: process.env.XUNJIE_PRODUCT_WEB_ROOT ?? fileURLToPath(new URL('../dist-runtime', import.meta.url)),
     windowsPrerequisitePath: fileURLToPath(new URL('../../../scripts/windows-prereq-prepare.ps1', import.meta.url)) } })
   await runtime.install({ profile: 'local' })
-  host = await createProductRuntimeHost({ root, createApplication: context => createProductLearningApplication(context, { receivers: [receiver] }) })
+  host = await createProductRuntimeHost({ root, createApplication: context =>
+    createProductLearningApplication({ ...context, filesRoot: join(root, 'XunJie') }, { receivers: [receiver] }) })
   endpoint = host.endpoint
 })
 test.afterEach(async ({}, info) => { cases.push({ name: info.title, status: info.status, durationMs: info.duration }) })
@@ -559,6 +560,14 @@ test('a directly attached PDF becomes one first-page image reference and uploads
     { headers: { 'x-xj-space': 'personal' } })
   expect(stored.status()).toBe(200)
   expect(await stored.json()).toMatchObject({ documentId: document.documentId, state: 'ready', pageCount: 2 })
+  const library = await readdir(join(root, 'XunJie', '资料库'), { recursive: true, withFileTypes: true })
+  const indexes = library.filter(entry => entry.isFile() && entry.name.startsWith('直传讲义.pdf--'))
+  expect(indexes).toHaveLength(1)
+  const index = join(indexes[0]!.parentPath, indexes[0]!.name)
+  const html = await readFile(index, 'utf8')
+  const link = html.match(/href="([^"]+)">直传讲义\.pdf<\/a>/)
+  expect(link).not.toBeNull()
+  expect(await readFile(new URL(link![1]!, pathToFileURL(index)))).toEqual(fixedPdf())
 })
 
 test('personal notes keep text and formatting while typing common Markdown', async ({ page }) => {

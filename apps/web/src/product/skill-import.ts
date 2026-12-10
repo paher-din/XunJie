@@ -4,7 +4,7 @@ import { readSkillPackage, skillImportErrorMessage, skillImportInput } from './s
 export type LocalSkillImportGroup = { path: string; files: File[] }
 export type LocalSkillImportProgress = {
   total: number; completed: number; imported: number; existing: number; remaining: number
-  running: boolean; uncertain: boolean; pauseReason: 'stopped' | 'unconfirmed' | 'capacity' | null
+  running: boolean; uncertain: boolean; pauseReason: 'stopped' | 'unconfirmed' | null
   current: { index: number; total: number; path: string } | null
   failures: { path: string; message: string }[]; confirmedIds: string[]
 }
@@ -125,7 +125,6 @@ export class LocalSkillImportBatch {
           item.message = failureMessage(cause, requestStarted)
           if (!requestStarted || definiteFailures.has(error?.code ?? '')) {
             item.state = 'failed'; item.input = undefined
-            if (error?.code === 'invalid-skill' && error.reason === 'skill-limit') { this.pauseReason = 'capacity'; break }
           } else {
             item.state = 'uncertain'; this.pauseReason = 'unconfirmed'; break
           }

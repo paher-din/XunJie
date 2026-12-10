@@ -4,18 +4,54 @@ import { StorageError, type OwnedStorage, type OwnedTransaction, type Migration 
 import { spaceIdentitySchema, type SpaceIdentity } from '@xunjie/contracts/spaces';
 import type { LearningActivity } from '@xunjie/contracts/learning-data';
 import { teachingSkillImportSchema, teachingSkillSelectSchema, teachingSkillDisableSchema, teachingSkillReferencesSchema,
-  teachingSkillReferenceSchema, teachingSkillRemoveSchema, type TeachingSkillDocument,
-  teachingSkillPathSchema, teachingSkillLoadSchema, teachingSkillLoadedSchema, courseSkillPackagesSchema, teachingSkillLimits,
+  teachingSkillReferenceSchema, teachingSkillRemoveSchema, teachingSkillFileSchema, teachingSkillVersionSchema, type TeachingSkillDocument,
+  teachingSkillPathSchema, teachingSkillLoadSchema, teachingSkillLoadedSchema, courseSkillPackagesSchema,
   type TeachingSkillImport, type TeachingSkillReference, type TeachingSkillVersion, type TeachingSkillCatalogEntry,
   type TeachingSkillState, type TeachingSkillLoaded, type TeachingSkillLoad, type CourseSkillPackage,
   type TeachingSkillUnavailable, type TeachingSkillRange } from '@xunjie/contracts/agent-skills';
 import { sessionSkillLoadSchema, sessionSkillSelectSchema, skillLibrarySnapshotSchema,
   type SessionSkillLoad, type SkillLibrarySnapshot, type SkillsPort } from '@xunjie/contracts/agent-skills';
-import { canonicalDigest, operationId } from '@xunjie/storage/identity';
+import { canonicalDigest, contentResourceId, operationId } from '@xunjie/storage/identity';
 import { parseTeachingSkillPackage, validateTeachingSkillVersion, skillFileBytes, parseStoredTeachingSkillLoad, TeachingSkillImportError } from '../skill-packages.js';
 import { agentSessionSchema, type AgentSession } from '@xunjie/contracts/agent-sessions';
 import { activitySchema } from '@xunjie/contracts/learning-data';
 import { collectSources, validateSources, type SourceSpec, type OwnerSourceClosure } from '@xunjie/storage/source-closure';
+
+const resourceSkillVersionSchema = teachingSkillVersionSchema.extend({
+  storageFormat: z.literal('resources/1'),
+  files: z.array(teachingSkillFileSchema.omit({ content: true }).extend({ resourceId: z.uuid() })).min(1),
+});
+type ResourceSkillVersion = z.infer<typeof resourceSkillVersionSchema>;
+
+function resourceSkillVersion(body: unknown): ResourceSkillVersion | undefined {
+  if (typeof body !== 'object' || body === null || !('storageFormat' in body)) return;
+  const parsed = resourceSkillVersionSchema.safeParse(body);
+  if (!parsed.success) throw new StorageError('corrupt');
+  const version = parsed.data;
+  if (version.files.length !== version.attachments.length) throw new StorageError('corrupt');
+  for (const [index, file] of version.files.entries()) {
+    const attachment = version.attachments[index]!;
+    if (attachment.path !== file.path || file.resourceId !== contentResourceId(attachment.digest, attachment.byteLength))
+      throw new StorageError('corrupt');
+  }
+  return version;
+}
+
+async function readPersistedSkillVersion(storage: Pick<OwnedStorage, 'readResource'>, body: unknown): Promise<TeachingSkillVersion> {
+  const version = resourceSkillVersion(body);
+  if (!version) return validateTeachingSkillVersion(body);
+  const { storageFormat: _format, files: references, ...metadata } = version;
+  const files: TeachingSkillVersion['files'] = [];
+  for (const { resourceId, ...file } of references) {
+    const bytes = await storage.readResource(resourceId).catch(error => {
+      if (error instanceof StorageError && (error.code === 'missing' || error.code === 'resource-gone'))
+        throw new StorageError('corrupt');
+      throw error;
+    });
+    files.push({ ...file, content: Buffer.from(bytes).toString(file.encoding) });
+  }
+  return validateTeachingSkillVersion({ ...metadata, files });
+}
 
 export const teachingSkillsMigration: Migration = { version: 11, name: 'independent-fixed-skill-packages', sql: `
   CREATE TABLE teaching_skills(owner_key text NOT NULL,skill_id uuid NOT NULL,version integer NOT NULL CHECK(version>0),
@@ -64,6 +100,12 @@ export interface SkillsOwner extends SkillsPort {
     references?: TeachingSkillReference[]): ReturnType<SkillsPort['resolveSession']>;
   select(identity: SpaceIdentity, input: z.infer<typeof teachingSkillSelectSchema>): Promise<Awaited<ReturnType<SkillsPort['select']>>>;
   resolve(scope: TeachingSkillsScope, toolNames?: string[]): Promise<TeachingSkillState>;
+  readLibraryVersion(identity: SpaceIdentity, skill: TeachingSkillReference): Promise<TeachingSkillVersion>;
+  publishLibraryVersion(identity: SpaceIdentity, skill: TeachingSkillReference): Promise<{
+    fixed: TeachingSkillVersion; files: { filename: string; path: string }[];
+  }>;
+  readCommandSkillFiles(identity: SpaceIdentity, sessionId: string, skill: TeachingSkillReference, guard?: TeachingSkillsGuard):
+    Promise<{ skillId: string; path: string; bytes: Uint8Array }[]>;
   freeze(identity: SpaceIdentity, references: TeachingSkillReference[]): Promise<CourseSkillPackage[]>;
   read(identity: SpaceIdentity, activityId: string, skillId: string, version: number, path: string, guard?: TeachingSkillsGuard): Promise<TeachingSkillLoaded>;
   load(identity: SpaceIdentity, activityId: string, input: TeachingSkillLoad, guard?: TeachingSkillsGuard): Promise<TeachingSkillLoaded>;
@@ -130,20 +172,22 @@ export function createSkills(storage: OwnedStorage, options: {
       await lock(tx, identity); await authorize(identity); await options.assertWritable(); return effect(tx);
     });
   }
-  async function personal(identity: SpaceIdentity, query: Query = storage.read.bind(storage)) {
-    const { rows } = await query(`SELECT v.owner_key,v.body,s.disabled,s.version AS current_version FROM teaching_skill_versions v
+  async function personal(identity: SpaceIdentity, tx?: OwnedTransaction) {
+    const { rows } = await (tx ? tx.query : storage.read)(`SELECT v.owner_key,v.body,s.disabled,s.version AS current_version FROM teaching_skill_versions v
       JOIN teaching_skills s USING(owner_key,skill_id) WHERE ${personalOwnerFilter} AND NOT s.removed ORDER BY v.skill_id,v.version`, [await subjects(identity)]);
-    return rows.map(row => ({ ownerKey: String(row.owner_key), fixed: validateTeachingSkillVersion(row.body),
-      disabled: Boolean(row.disabled), current: Number(row.current_version) }));
+    const versions = [];
+    for (const row of rows) versions.push({ ownerKey: String(row.owner_key), fixed: await readPersistedSkillVersion(tx ?? storage, row.body),
+      disabled: Boolean(row.disabled), current: Number(row.current_version) });
+    return versions;
   }
-  async function build(scope: ResolvedSkillsScope, toolNames?: string[], query: Query = storage.read.bind(storage)) {
+  async function build(scope: ResolvedSkillsScope, toolNames?: string[], tx?: OwnedTransaction) {
     const { identity } = scope, current = scope.activity;
     const candidates: Candidate[] = [];
     const explicit = teachingSkillReferencesSchema.parse(scope.selection ?? scope.input?.draft.skills ?? []);
     let versions: Awaited<ReturnType<typeof personal>> = [];
     let ownerUnavailable = false;
     try {
-      versions = await personal(identity, query);
+      versions = await personal(identity, tx);
     } catch (error) {
       if (!(error instanceof StorageError) || !['missing', 'unavailable'].includes(error.code)) throw error;
       ownerUnavailable = true;
@@ -239,29 +283,33 @@ export function createSkills(storage: OwnedStorage, options: {
   async function resolveSession(identity: SpaceIdentity, sessionId: string, toolNames?: string[], references?: TeachingSkillReference[]) {
     return (await sessionSnapshot(identity, sessionId, toolNames, undefined, references)).state;
   }
-  async function sessionSnapshot(identity: SpaceIdentity, sessionId: string, toolNames?: string[], query?: Query, references?: TeachingSkillReference[]) {
-    const scope = await sessionScope(identity, sessionId, references), result = await build(scope, toolNames, query);
+  async function sessionSnapshot(identity: SpaceIdentity, sessionId: string, toolNames?: string[], tx?: OwnedTransaction, references?: TeachingSkillReference[]) {
+    const scope = await sessionScope(identity, sessionId, references), result = await build(scope, toolNames, tx);
     const selectionDigest = canonicalDigest({ identity: { environmentId: identity.environmentId, spaceId: identity.spaceId,
       principalId: identity.principalId, kind: identity.kind }, sessionId, owner: storage.owner,
       course: scope.activity?.course ?? null, catalog: result.state.catalog });
     return { ...result, state: { ...result.state, selectionDigest } };
   }
+  function selectedSessionCandidate(candidates: Candidate[], ref: TeachingSkillReference, packageDigest?: string): Candidate {
+    const selected = candidates.filter(item => item.fixed.skillId === ref.skillId && item.fixed.version === ref.version
+      && (packageDigest === undefined || item.fixed.digest === packageDigest) && item.entry.selected && !item.entry.unavailable);
+    if (selected.length !== 1) throw new TeachingSkillError(unavailable('not-selected', ref.skillId + '@' + ref.version));
+    return selected[0]!;
+  }
   async function inspectSession(identity: SpaceIdentity, sessionId: string, input: z.output<typeof sessionSkillLoadSchema>,
-    guard: Guard, query?: Query) {
-    const snapshot = await sessionSnapshot(identity, sessionId, guard.toolNames, query, guard.references);
+    guard: Guard, tx?: OwnedTransaction) {
+    const snapshot = await sessionSnapshot(identity, sessionId, guard.toolNames, tx, guard.references);
     if (snapshot.state.selectionDigest !== input.selectionDigest) throw new StorageError('identity-conflict');
-    const candidates = snapshot.candidates.filter(item => item.fixed.skillId === input.skillId && item.fixed.version === input.version
-      && item.fixed.digest === input.packageDigest && item.entry.selected && !item.entry.unavailable);
-    if (candidates.length !== 1) throw new TeachingSkillError(unavailable('not-selected', input.skillId + '@' + input.version));
-    const candidate = candidates[0]!, file = candidate.fixed.files.find(file => file.path === input.path);
+    const candidate = selectedSessionCandidate(snapshot.candidates, input, input.packageDigest);
+    const file = candidate.fixed.files.find(file => file.path === input.path);
     if (!file) throw new StorageError('missing');
     return { candidate, file };
   }
-  async function inspect(identity: SpaceIdentity, activityId: string, ref: TeachingSkillReference, path: string, guard: Guard = {}, query?: Query) {
+  async function inspect(identity: SpaceIdentity, activityId: string, ref: TeachingSkillReference, path: string, guard: Guard = {}, tx?: OwnedTransaction) {
     await authorize(identity); await guard.assertDispatch?.();
     const current = await activity(identity, activityId);
     const result = await build({ identity, activity: current,
-      ...(guard.references ? { input: { draft: { skills: guard.references } } } : {}) }, guard.toolNames, query);
+      ...(guard.references ? { input: { draft: { skills: guard.references } } } : {}) }, guard.toolNames, tx);
     const candidates = result.candidates.filter(item => item.fixed.skillId === ref.skillId && item.fixed.version === ref.version
       && item.entry.selected && !item.entry.unavailable);
     if (!candidates.length) {
@@ -284,10 +332,76 @@ export function createSkills(storage: OwnedStorage, options: {
       byteLength: part.length, digest: sha(part), originalDigest: sha(bytes), content: encoding === 'utf8' ? text : part.toString('base64'),
       offset, totalByteLength: bytes.length, complete: offset === 0 && part.length === bytes.length };
   }
+  async function libraryVersionRow(identity: SpaceIdentity, ref: TeachingSkillReference, query?: Query) {
+    await authorize(identity);
+    const read = query ?? storage.read.bind(storage);
+    const { rows } = await read(`SELECT v.owner_key,v.body FROM teaching_skill_versions v
+      JOIN teaching_skills s USING(owner_key,skill_id) WHERE ${personalOwnerFilter}
+      AND NOT s.removed AND v.skill_id=$2 AND v.version=$3${query ? ' FOR UPDATE OF s,v' : ''}`,
+    [await subjects(identity), ref.skillId, ref.version]);
+    if (!rows.length) throw new StorageError('missing');
+    if (rows.length !== 1) throw new StorageError('identity-conflict');
+    return { ownerKey: String(rows[0]!.owner_key), body: rows[0]!.body };
+  }
+  async function fixedLibraryVersion(body: unknown, ref: TeachingSkillReference): Promise<TeachingSkillVersion> {
+    const fixed = await readPersistedSkillVersion(storage, body);
+    if (fixed.skillId !== ref.skillId || fixed.version !== ref.version) throw new StorageError('corrupt');
+    return fixed;
+  }
+  async function readLibraryVersion(identity: SpaceIdentity, value: unknown): Promise<TeachingSkillVersion> {
+    const ref = teachingSkillReferenceSchema.parse(value);
+    return fixedLibraryVersion((await libraryVersionRow(identity, ref)).body, ref);
+  }
   return {
     resolve,
     validate: () => validateSkills(storage),
     resolveSession,
+    readLibraryVersion,
+    async publishLibraryVersion(identity, { skillId, version }) {
+      const ref = teachingSkillReferenceSchema.parse({ skillId, version });
+      const previous = await libraryVersionRow(identity, ref);
+      if (storage.resourceLocation?.kind !== 'file' || !storage.resourceLocation.readableRoot) throw new StorageError('incompatible');
+      await options.assertWritable();
+      const fixed = await fixedLibraryVersion(previous.body, ref);
+      const stored = resourceSkillVersion(previous.body);
+      const { files: originals, ...metadata } = fixed;
+      const body: ResourceSkillVersion = stored ?? { ...metadata, storageFormat: 'resources/1',
+        files: originals.map(({ content: _content, ...file }, index) => {
+          const { digest, byteLength } = fixed.attachments[index]!;
+          return { ...file, resourceId: contentResourceId(digest, byteLength) };
+        }) };
+      const paths = new Map<string, string>();
+      for (const [index, file] of body.files.entries()) {
+        if (paths.has(file.resourceId)) continue;
+        if (!stored) await storage.stageResource({ uploadId: file.resourceId, scope: 'content',
+          bytes: skillFileBytes(originals[index]!), mediaType: 'application/octet-stream', contentVersion: 1 });
+        paths.set(file.resourceId, await storage.exposeResource(file.resourceId, file.path));
+      }
+      if (!stored) {
+        const versionKey = canonicalDigest([previous.ownerKey, ref.skillId, ref.version]);
+        const fingerprint = canonicalDigest(body);
+        await storage.request({ requestId: 'publish-library-skill:' + versionKey, fingerprint }, async tx => {
+          await options.assertWritable();
+          const current = await libraryVersionRow(identity, ref, tx.query.bind(tx));
+          if (current.ownerKey !== previous.ownerKey || canonicalDigest(current.body) !== canonicalDigest(previous.body))
+            throw new StorageError('identity-conflict');
+          for (const resourceId of [...paths.keys()].sort()) await tx.reference(`library-skill:${versionKey}:${resourceId}`, resourceId);
+          await tx.query('UPDATE teaching_skill_versions SET body=$4 WHERE owner_key=$1 AND skill_id=$2 AND version=$3',
+            [current.ownerKey, ref.skillId, ref.version, body]);
+          return null;
+        });
+      }
+      return { fixed, files: body.files.map(file => ({ filename: file.path, path: paths.get(file.resourceId)! })) };
+    },
+    async readCommandSkillFiles(identity, sessionId, value, guard: Guard = {}) {
+      const ref = teachingSkillReferenceSchema.parse(value);
+      await guard.assertDispatch?.();
+      const scope = await sessionScope(identity, sessionId, guard.references);
+      const { candidates } = await build(scope, guard.toolNames);
+      const { fixed } = selectedSessionCandidate(candidates, ref);
+      await guard.assertDispatch?.();
+      return fixed.files.map(file => ({ skillId: fixed.skillId, path: file.path, bytes: skillFileBytes(file) }));
+    },
     async exportLibrary(identity: SpaceIdentity): Promise<SkillLibrarySnapshot> {
       await authorize(identity);
       const { rows } = await storage.read(`SELECT owner_key,skill_id,version,disabled,removed FROM teaching_skills
@@ -296,8 +410,10 @@ export function createSkills(storage: OwnedStorage, options: {
       for (const row of rows) {
         const { rows: versions } = await storage.read('SELECT body FROM teaching_skill_versions WHERE owner_key=$1 AND skill_id=$2 ORDER BY version',
           [row.owner_key, row.skill_id]);
+        const fixed = [];
+        for (const version of versions) fixed.push(await readPersistedSkillVersion(storage, version.body));
         packages.push({ skillId: row.skill_id, version: row.version, disabled: row.disabled, removed: row.removed,
-          versions: versions.map(version => validateTeachingSkillVersion(version.body)) });
+          versions: fixed });
       }
       const { rows: selections } = await storage.read('SELECT body FROM teaching_skill_selections WHERE owner_key=$1 ORDER BY range_key', [key(identity)]);
       return skillLibrarySnapshotSchema.parse({ formatVersion: 1, packages, selections: selections.map(row => {
@@ -311,9 +427,6 @@ export function createSkills(storage: OwnedStorage, options: {
       const primary = (await owners(identity))[0]!;
       await write(identity, input.requestId, { operation: 'adopt-library', input }, async tx => {
         const people = await subjects(identity);
-        const { rows: retained } = await tx.query(`SELECT skill_id FROM teaching_skills WHERE ${personalOwnerFilter} AND NOT removed`, [people]);
-        const active = new Set([...retained.map(row => String(row.skill_id)), ...input.library.packages.filter(item => !item.removed).map(item => item.skillId)]);
-        if (active.size > teachingSkillLimits.skills) throw new StorageError('invalid');
         for (const item of input.library.packages) {
           const versions = item.versions.map(validateTeachingSkillVersion);
           if (versions.length !== item.version || versions.some((version, index) => version.skillId !== item.skillId || version.version !== index + 1))
@@ -327,7 +440,8 @@ export function createSkills(storage: OwnedStorage, options: {
           for (const version of versions) {
             const { rows: [stored] } = await tx.query('SELECT body FROM teaching_skill_versions WHERE owner_key=$1 AND skill_id=$2 AND version=$3',
               [ownerKey, item.skillId, version.version]);
-            if (stored && canonicalDigest(stored.body) !== canonicalDigest(version)) throw new StorageError('identity-conflict');
+            if (stored && canonicalDigest(await readPersistedSkillVersion(tx, stored.body)) !== canonicalDigest(version))
+              throw new StorageError('identity-conflict');
             await tx.query('INSERT INTO teaching_skill_versions(owner_key,skill_id,version,body) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',
               [ownerKey, item.skillId, version.version, version]);
           }
@@ -351,7 +465,7 @@ export function createSkills(storage: OwnedStorage, options: {
       const fingerprint = canonicalDigest({ identity: { environmentId: identity.environmentId, spaceId: identity.spaceId,
         principalId: identity.principalId, kind: identity.kind }, sessionId, input });
       const receipt = await write(identity, input.commandId, { operation: 'session-load', sessionId, input }, async tx => {
-        const { candidate, file } = await inspectSession(identity, sessionId, input, guard, tx.query.bind(tx));
+        const { candidate, file } = await inspectSession(identity, sessionId, input, guard, tx);
         const loaded = chunk(candidate, file, input.offset, input.length);
         await tx.query(`INSERT INTO session_skill_loads(command_id,session_id,space_environment_id,space_id,principal_id,
           identity_kind,run_id,step_id,input_digest,body) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
@@ -381,8 +495,8 @@ export function createSkills(storage: OwnedStorage, options: {
       const input = teachingSkillSelectSchema.parse({ ...selected, range: { kind: 'session', sessionId } });
       const scope = await sessionScope(identity, sessionId);
       await write(identity, input.requestId, { operation: 'session-select', input }, async tx => {
-        const { candidates } = await build(scope, undefined, tx.query.bind(tx));
-        const versions = await personal(identity, tx.query.bind(tx));
+        const { candidates } = await build(scope, undefined, tx);
+        const versions = await personal(identity, tx);
         for (const ref of input.skills) if (!versions.some(item => item.fixed.skillId === ref.skillId && item.fixed.version === ref.version && !item.disabled)
           && !candidates.some(item => item.entry.origin === 'course' && item.fixed.skillId === ref.skillId
             && item.fixed.version === ref.version && !item.entry.disabled)) throw new StorageError('missing');
@@ -393,14 +507,8 @@ export function createSkills(storage: OwnedStorage, options: {
       return resolveSession(identity, sessionId);
     },
     async document(identity: SpaceIdentity, value: unknown): Promise<TeachingSkillDocument> {
-      await authorize(identity);
-      const ref = teachingSkillReferenceSchema.parse(value);
-      const { rows: [row] } = await storage.read(`SELECT v.body FROM teaching_skill_versions v
-        JOIN teaching_skills s USING(owner_key,skill_id) WHERE ${personalOwnerFilter}
-        AND NOT s.removed AND v.skill_id=$2 AND v.version=$3`, [await subjects(identity), ref.skillId, ref.version]);
-      if (!row) throw new StorageError('missing');
-      const fixed = validateTeachingSkillVersion(row.body);
-      return { ...ref, content: fixed.files.find(file => file.path === 'SKILL.md')!.content };
+      const fixed = await readLibraryVersion(identity, value);
+      return { skillId: fixed.skillId, version: fixed.version, content: fixed.files.find(file => file.path === 'SKILL.md')!.content };
     },
     async remove(identity: SpaceIdentity, value: unknown): Promise<{ skillId: string }> {
       const input = teachingSkillRemoveSchema.parse(value);
@@ -430,7 +538,7 @@ export function createSkills(storage: OwnedStorage, options: {
             AND (SELECT jsonb_object_agg(file->>'path',file->'digest')
               FROM jsonb_array_elements(v.body->'attachments') AS file)=$3::jsonb
             ORDER BY v.owner_key,v.skill_id LIMIT 1`, [people, input.source, JSON.stringify(files)]);
-          if (duplicate) return meta(validateTeachingSkillVersion(duplicate.body), 'personal', !duplicate.disabled, Boolean(duplicate.disabled));
+          if (duplicate) return meta(await readPersistedSkillVersion(tx, duplicate.body), 'personal', !duplicate.disabled, Boolean(duplicate.disabled));
         }
         const { rows: [prior] } = await tx.query(`SELECT owner_key,version,disabled,removed FROM teaching_skills WHERE ${personalOwnerFilter} AND skill_id=$2`, [people, skillId]);
         if (prior?.removed) throw new StorageError('missing');
@@ -438,7 +546,8 @@ export function createSkills(storage: OwnedStorage, options: {
         if (input.skillId && !prior) throw new StorageError('missing');
         if (prior) {
           const { rows: history } = await tx.query('SELECT body FROM teaching_skill_versions WHERE owner_key=$1 AND skill_id=$2', [ownerKey, skillId]);
-          const fixed = history.map(row => validateTeachingSkillVersion(row.body));
+          const fixed = [];
+          for (const row of history) fixed.push(await readPersistedSkillVersion(tx, row.body));
           if (fixed.some(item => item.source !== input.source)) throw new StorageError('identity-conflict');
           const published = fixed.find(item => item.packageVersion === input.packageVersion);
           if (published) {
@@ -450,12 +559,7 @@ export function createSkills(storage: OwnedStorage, options: {
             // version so future updates stay monotonic and fixed references survive.
           }
         }
-        if (!prior) {
-          const { rows } = await tx.query(`SELECT skill_id FROM teaching_skills WHERE ${personalOwnerFilter} AND NOT removed`, [people]);
-          if (rows.length >= teachingSkillLimits.skills) throw new TeachingSkillImportError('skill-limit');
-        }
         const version = prior ? Number(prior.version) + 1 : 1;
-        if (version > teachingSkillLimits.versions) throw new StorageError('invalid');
         const fixed = { ...parsed, skillId, version };
         await tx.query(`INSERT INTO teaching_skills(owner_key,skill_id,version) VALUES($1,$2,$3)
           ON CONFLICT(owner_key,skill_id) DO UPDATE SET version=EXCLUDED.version`, [ownerKey, skillId, version]);
@@ -470,7 +574,7 @@ export function createSkills(storage: OwnedStorage, options: {
       if (input.range.kind === 'activity') await activity(identity, input.range.activityId);
       if (input.range.kind === 'session') throw new StorageError('invalid');
       const receipt = await write(identity, input.requestId, { operation: 'select', input }, async tx => {
-        const versions = await personal(identity, tx.query.bind(tx));
+        const versions = await personal(identity, tx);
         for (const ref of input.skills) if (!versions.some(item => item.fixed.skillId === ref.skillId && item.fixed.version === ref.version && !item.disabled))
           throw new StorageError('missing');
         const { rows } = await tx.query('SELECT range_key FROM teaching_skill_selections WHERE owner_key=$1', [key(identity)]);
@@ -491,7 +595,7 @@ export function createSkills(storage: OwnedStorage, options: {
         const { rows } = await tx.query(`UPDATE teaching_skills SET disabled=$3 WHERE ${personalOwnerFilter} AND skill_id=$2 AND NOT removed RETURNING version`,
           [await subjects(identity), input.skillId, input.disabled]);
         if (!rows.length) throw new StorageError('missing');
-        const versions = await personal(identity, tx.query.bind(tx));
+        const versions = await personal(identity, tx);
         return meta(versions.find(item => item.fixed.skillId === input.skillId && item.fixed.version === Number(rows[0]!.version))!.fixed,
           'personal', !input.disabled, input.disabled);
       });
@@ -527,7 +631,7 @@ export function createSkills(storage: OwnedStorage, options: {
       await inspect(identity, activityId, input, input.path, guard);
       const { assertDispatch: _guard, ...transactionGuard } = guard;
       const receipt = await write(identity, input.commandId, { operation: 'load', activityId, input }, async tx => {
-        const { candidate, file } = await inspect(identity, activityId, input, input.path, transactionGuard, tx.query.bind(tx));
+        const { candidate, file } = await inspect(identity, activityId, input, input.path, transactionGuard, tx);
         const body = chunk(candidate, file, input.offset, input.length);
         await tx.query(`INSERT INTO teaching_skill_loads(command_id,owner_key,activity_id,run_id,step_id,fingerprint,body)
           VALUES($1,$2,$3,$4,$5,$6,$7)`, [input.commandId, key(identity), activityId, input.runId, input.stepId,
@@ -555,7 +659,7 @@ export function createSkills(storage: OwnedStorage, options: {
 export async function validateTeachingSkills(storage: OwnedStorage) {
   const { rows } = await storage.read('SELECT owner_key,skill_id,version,body FROM teaching_skill_versions');
   for (const row of rows) {
-    const fixed = validateTeachingSkillVersion(row.body);
+    const fixed = await readPersistedSkillVersion(storage, row.body);
     if (fixed.skillId !== row.skill_id || fixed.version !== row.version) throw new StorageError('corrupt');
   }
   const { rows: selections } = await storage.read('SELECT range_key,body FROM teaching_skill_selections');
@@ -611,7 +715,7 @@ export async function validateSkills(storage: OwnedStorage): Promise<void> {
       if (body.packageOwnerKey) {
         const { rows: [version] } = await storage.read('SELECT body FROM teaching_skill_versions WHERE owner_key=$1 AND skill_id=$2 AND version=$3',
           [body.packageOwnerKey, input.skillId, input.version]);
-        fixed = validateTeachingSkillVersion(version?.body);
+        fixed = await readPersistedSkillVersion(storage, version?.body);
       } else {
         if (!session.workspace) throw new StorageError('corrupt');
         const { rows: [parent] } = await storage.read('SELECT body FROM activities WHERE id=$1', [session.workspace.activityId]);

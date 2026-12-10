@@ -51,6 +51,7 @@ import { assistantChannelBindSchema, assistantChannelKindSchema,
 import { scheduledTaskCreateSchema, scheduledTaskUpdateSchema, type ScheduledTaskCreate, type ScheduledTaskCreateResult, type ScheduledTaskDraft,
   type ScheduledTaskRun, type ScheduledTaskView } from '@xunjie/contracts/scheduled-tasks';
 import type { createCourseInbox } from '../course-inbox.js';
+import type { createDesktopFiles } from '../desktop-files.js';
 
 const loadOcrRoute = process.env.XUNJIE_BUNDLED_OCR === '0' ? undefined : () => import('./ocr-http.js');
 
@@ -111,6 +112,8 @@ export function createLearningEntry(options: {
   learning?: ReturnType<typeof createLearningData>;
   executions?: ReturnType<typeof createLearningData>['executions'];
   courses?: ReturnType<typeof createCourses>;
+  saveCourseOriginal?(identity: SpaceIdentity, releaseId: string, materialId: string, content: unknown): Promise<void>;
+  desktopFiles?: Pick<ReturnType<typeof createDesktopFiles>, 'original'>;
   nativeChannel?: ReturnType<typeof createNativeChannel>;
   models?: Awaited<ReturnType<typeof createModelGateway>>;
   probeOnDeviceModel?: () => Promise<OnDeviceModelProbe>;
@@ -685,7 +688,28 @@ export function createLearningEntry(options: {
         || route === 'activity-status' || route === 'course-progress' || route === 'activities' && method === 'POST')) {
         await learning.studyCopies.assertWritable(await current(request));
       }
-      if (!boundTeacher && typeof remote === 'string' && remote.startsWith('school:') && options.client) {
+      if (route === 'files/course-material' && method === 'POST') {
+        if (!options.saveCourseOriginal || readOnly || request.headers.authorization) throw new StorageError('missing');
+        if (request.headers['x-xj-namespace'] !== environment.clientNamespace) throw new StorageError('forbidden');
+        const { releaseId, materialId } = z.strictObject({ releaseId: z.uuid(), materialId: z.uuid() }).parse(await readLearningBody(request));
+        const expected = request.headers['x-xj-expected-subject'];
+        if (typeof expected !== 'string') throw new StorageError('forbidden');
+        let identity: SpaceIdentity;
+        let content: unknown;
+        if (typeof remote === 'string' && remote.startsWith('school:') && options.client) {
+          const binding = (await options.client.list()).find(item => item.key === remote);
+          if (!binding) throw new StorageError('forbidden');
+          identity = binding.identity;
+          if (expected !== [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
+          content = await options.client.forward(remote.slice(7), `releases/${releaseId}/materials/${materialId}`, undefined, expected);
+        } else {
+          identity = await current(request);
+          content = await options.courses?.readMaterial(identity, releaseId, materialId);
+        }
+        if (expected !== [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
+        await options.saveCourseOriginal(identity, releaseId, materialId, content);
+        result = { saved: true };
+      } else if (!boundTeacher && typeof remote === 'string' && remote.startsWith('school:') && options.client) {
         const expected = request.headers['x-xj-expected-subject'];
         if (expected !== undefined && typeof expected !== 'string') throw new StorageError('forbidden');
         result = await options.client.forward(remote.slice(7), route, method === 'POST' ? await readLearningBody(request,
@@ -1060,6 +1084,15 @@ export function createLearningEntry(options: {
         const expected = request.headers['x-xj-expected-subject'];
         if (expected !== undefined && expected !== [identity.environmentId, identity.spaceId, identity.principalId].join('.')) throw new StorageError('forbidden');
         result = await routeArtifacts(learning.artifacts, identity, route, method, method === 'POST' ? await readLearningBody(request, 2000000) : undefined);
+        const [,, artifactId,, revisionId] = route.split('/');
+        if (options.desktopFiles && identity.kind === 'personal' && !readOnly && method === 'GET' &&
+          /^artifacts\/[^/]+\/[^/]+\/revisions\/[^/]+(?:\/resource)?$/.test(route) && artifactId && revisionId) {
+          const activityId = route.split('/')[1]!;
+          await learning.artifacts.exposeRevision(identity, activityId, artifactId, revisionId).then(async path => {
+            const artifact = await learning.artifacts.read(identity, activityId, artifactId);
+            await options.desktopFiles!.original(identity, '会话产物', artifactId + '/' + revisionId, artifact.title, path);
+          }).catch(() => {});
+        }
       } else if (route === 'agent-settings' || route.startsWith('agent-settings/')) {
         const identity = await current(request);
         if (request.headers['x-xj-expected-subject'] && request.headers['x-xj-expected-subject'] !==
@@ -1167,6 +1200,14 @@ export function createLearningEntry(options: {
           const original = await learning.pdf.original(identity, parts[1]!, parts[3]!);
           result = { document: original.document, dataBase64: Buffer.from(original.bytes).toString('base64') };
         } else throw new StorageError('missing');
+        if (parts.length === 2 && options.desktopFiles && !readOnly && identity.kind === 'personal') {
+          const documents = result as Awaited<ReturnType<typeof learning.pdf.list>> | Awaited<ReturnType<typeof learning.pdf.upload>>;
+          for (const document of Array.isArray(documents) ? documents : [documents]) {
+            if (document.courseSource) continue;
+            await learning.pdf.exposeOriginal(identity, parts[1]!, document.documentId).then(path =>
+              options.desktopFiles!.original(identity, '资料库', document.documentId, document.name, path)).catch(() => {});
+          }
+        }
       } else if (route.startsWith('materials/')) {
         const parts = route.split('/'), identity = await current(request);
         if (request.headers['x-xj-expected-subject'] && request.headers['x-xj-expected-subject'] !==
@@ -1183,6 +1224,14 @@ export function createLearningEntry(options: {
         else if (parts.length === 5 && parts[3] === 'versions' && method === 'GET')
           result = await learning.materials.versionContent(identity, parts[1]!, parts[2]!, Number(parts[4]));
         else throw new StorageError('missing');
+        if ((parts.length === 2 || parts.length === 3 && parts[2] !== 'search' && method === 'POST')
+          && options.desktopFiles && !readOnly && identity.kind === 'personal') {
+          const materials = result as Awaited<ReturnType<typeof learning.materials.list>> | Awaited<ReturnType<typeof learning.materials.receive>>;
+          for (const material of Array.isArray(materials) ? materials : [materials]) {
+            await learning.materials.exposeOriginal(identity, parts[1]!, material.materialId, material.currentVersion).then(path =>
+              options.desktopFiles!.original(identity, '资料库', material.materialId + '/' + material.currentVersion, material.name, path)).catch(() => {});
+          }
+        }
       } else if (route.startsWith('drafts/')) {
         const parts = route.split('/');
         const identity = await current(request);

@@ -88,6 +88,8 @@ export const agentConversationMessageSchema = z.object({
   messageId: z.string().min(1).max(300), turnId: z.uuid(), inputId: z.uuid().optional(),
   /** Assistant messages keep the Step/Attempt that produced this exact answer, never a Turn aggregate. */
   stepId: z.uuid().optional(), attemptId: z.uuid().optional(),
+  /** Event sequence that first opened this message: wall-clock timestamps can tie across a poll. */
+  sequence: z.number().int().nonnegative().optional(),
   role: z.enum(['user', 'assistant']), text: z.string(), createdAt: z.iso.datetime(), editedAt: z.iso.datetime().optional(),
   /** Present on a user message a scheduled task sent, so the feed can point back at that task. */
   source: scheduledTaskSourceSchema.optional(),
@@ -112,6 +114,7 @@ export const agentConversationToolSchema = z.object({
   arguments: z.record(z.string(), z.json()).nullable().optional(),
   state: z.enum(['pending', 'started', 'closed']), result: z.json().nullable(),
   stepNo: z.number().int().positive().optional(), createdAt: z.iso.datetime().optional(),
+  sequence: z.number().int().nonnegative().optional(),
   inputId: z.uuid().optional(), skill: teachingSkillLoadedSchema.optional(),
 }).strict();
 /**
@@ -121,6 +124,7 @@ export const agentConversationToolSchema = z.object({
 export const agentConversationCommentarySchema = z.object({
   messageId: z.string().min(1).max(300), turnId: z.uuid(), inputId: z.uuid().optional(),
   stepId: z.uuid(), stepNo: z.number().int().positive().optional(), attemptId: z.uuid().optional(),
+  sequence: z.number().int().nonnegative().optional(),
   text: z.string(), createdAt: z.iso.datetime(),
 }).strict();
 /** Product projection, independent of debug snapshots and provider SDK response shapes. */
@@ -128,6 +132,7 @@ export const agentConversationSchema = z.object({
   reset: z.boolean().optional(),
   thinking: z.array(z.object({ messageId: z.string(), turnId: z.uuid(), inputId: z.uuid().optional(),
     stepId: z.uuid().optional(), stepNo: z.number().int().positive().optional(),
+    sequence: z.number().int().nonnegative().optional(),
     text: z.string(), createdAt: z.iso.datetime(), completedAt: z.iso.datetime().optional(), active: z.boolean() })).optional(),
   commentary: z.array(agentConversationCommentarySchema).optional(),
   /** Delta-only: messages the client must drop because the Step turned out to be process narration. */
@@ -147,6 +152,22 @@ export function applyAgentConversationDelta(previous: AgentConversation | null, 
   if (!previous || previous.sessionId !== next.sessionId) return next
   if (next.reset) return next
   if (previous.lastSeq > next.lastSeq) return previous
+  /**
+   * Event sequence is the durable order; createdAt is only the fallback for imported/legacy
+   * records. Sorting by time alone lets two records created in the same millisecond, or a
+   * delta that carries an update without its first event, jump ahead of something older.
+   */
+  const chronological = <T extends { createdAt?: string | undefined; sequence?: number | undefined; stepNo?: number | undefined }>(left: T, right: T) => {
+    const leftSeq = left.sequence
+    const rightSeq = right.sequence
+    if (leftSeq !== undefined && rightSeq !== undefined && leftSeq !== rightSeq) return leftSeq - rightSeq
+    const time = (left.createdAt ?? '').localeCompare(right.createdAt ?? '')
+    if (time) return time
+    // Equal timestamps without event sequence retain insertion order. A random message id
+    // must never reorder an otherwise unchanged projection, or every merge reparses history.
+    if (left.stepNo !== undefined && right.stepNo !== undefined && left.stepNo !== right.stepNo) return left.stepNo - right.stepNo
+    return 0
+  }
   const merged = <T,>(before: T[], incoming: T[], key: (item: T) => string) => {
     if (!incoming.length) return before
     const values = new Map(before.map(item => [key(item), item]))
@@ -155,10 +176,31 @@ export function applyAgentConversationDelta(previous: AgentConversation | null, 
   }
   const turns = merged(previous.turns, next.turns, item => item.turnId)
   const turnMap = new Map(turns.map(turn => [turn.turnId, turn]))
-  const tools = merged(previous.tools, next.tools, item => item.toolCallId)
+  const tools = (() => {
+    const values = new Map(previous.tools.map(tool => [tool.toolCallId, tool]))
+    for (const tool of next.tools) {
+      const before = values.get(tool.toolCallId)
+      values.set(tool.toolCallId, before ? { ...tool,
+        createdAt: tool.createdAt ?? before.createdAt,
+        ...(before.sequence !== undefined || tool.sequence !== undefined
+          ? { sequence: before.sequence ?? tool.sequence } : {}),
+      } : tool)
+    }
+    return [...values.values()].sort(chronological)
+  })()
   const retracted = new Set(next.retractedMessageIds ?? [])
-  const commentary = merged(previous.commentary ?? [], next.commentary ?? [], item => item.messageId)
-    .filter(item => !retracted.has(item.messageId))
+  const commentary = (() => {
+    const values = new Map((previous.commentary ?? []).map(item => [item.messageId, item]))
+    for (const item of next.commentary ?? []) {
+      const before = values.get(item.messageId)
+      values.set(item.messageId, before ? { ...item,
+        createdAt: before.createdAt,
+        ...(before.sequence !== undefined || item.sequence !== undefined
+          ? { sequence: before.sequence ?? item.sequence } : {}),
+      } : item)
+    }
+    return [...values.values()].filter(item => !retracted.has(item.messageId)).sort(chronological)
+  })()
   const mergeMessages = () => {
     const base = retracted.size ? previous.messages.filter(message => !retracted.has(message.messageId)) : previous.messages
     if (!next.messages.length && !retracted.size && !next.turns.some(turn => turn.state !== 'active')) return base
@@ -166,6 +208,8 @@ export function applyAgentConversationDelta(previous: AgentConversation | null, 
     for (const message of next.messages) {
       const before = messages.get(message.messageId)
       messages.set(message.messageId, before ? { ...message, createdAt: before.createdAt,
+        ...(before.sequence !== undefined || message.sequence !== undefined
+          ? { sequence: before.sequence ?? message.sequence } : {}),
         ...(message.editedAt ?? before.editedAt ? { editedAt: message.editedAt ?? before.editedAt } : {}) } : message)
     }
     for (const [id, message] of messages) {
@@ -174,7 +218,7 @@ export function applyAgentConversationDelta(previous: AgentConversation | null, 
       if (!turn || !['completed', 'stopped', 'interrupted', 'failed'].includes(turn.state)) continue
       messages.set(id, { ...message, state: turn.state === 'stopped' ? 'stopped' : turn.state === 'failed' ? 'failed' : 'settled' })
     }
-    return [...messages.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+    return [...messages.values()].sort(chronological)
   }
   const messages = mergeMessages()
   const mergeThinking = () => {
@@ -182,25 +226,40 @@ export function applyAgentConversationDelta(previous: AgentConversation | null, 
     const items = new Map((previous.thinking ?? []).map(item => [item.messageId, item]))
     for (const item of incoming) {
       const before = items.get(item.messageId)
+      const completedAt = item.active ? item.completedAt : item.completedAt ?? before?.completedAt
       items.set(item.messageId, before ? {
         ...item,
         createdAt: before.createdAt,
-        ...(item.completedAt ?? before.completedAt ? { completedAt: item.completedAt ?? before.completedAt } : {}),
+        ...(before.sequence !== undefined || item.sequence !== undefined
+          ? { sequence: before.sequence ?? item.sequence } : {}),
+        // An active update is newer truth. Drop a completion inferred by an older
+        // projection instead of letting it keep the thought collapsed forever.
+        ...(completedAt ? { completedAt } : {}),
       } : item)
     }
     const earliest = (candidates: Array<string | undefined>) =>
       candidates.filter((value): value is string => typeof value === 'string').sort()[0]
+    const afterRecord = (candidate: { sequence?: number | undefined; createdAt?: string | undefined }, reference: { sequence?: number | undefined; createdAt?: string | undefined }) =>
+      candidate.sequence !== undefined && reference.sequence !== undefined
+        ? candidate.sequence > reference.sequence
+        : (candidate.createdAt ?? '') >= (reference.createdAt ?? '')
     for (const [id, item] of items) {
       if (!item.active && item.completedAt) continue
       const turn = turnMap.get(item.turnId)
       const toolAt = earliest(tools
-        .filter(tool => tool.stepId === item.stepId && tool.createdAt && tool.createdAt >= item.createdAt)
+        .filter(tool => tool.stepId === item.stepId && afterRecord(tool, item))
         .map(tool => tool.createdAt))
       const answerAt = earliest([...messages, ...commentary]
         .filter(entry => entry.turnId === item.turnId && (!item.stepId || entry.stepId === item.stepId)
-          && entry.createdAt >= item.createdAt)
+          && afterRecord(entry, item))
         .map(entry => entry.createdAt))
-      const completedAt = item.completedAt ?? earliest([toolAt, answerAt, turn?.completedAt ?? undefined])
+      // A newer thinking item means this thought has already handed over to the next
+      // process row even when no tool or answer has landed yet.
+      const nextThinkingAt = earliest([...items.values()]
+        .filter(other => other.messageId !== item.messageId && other.turnId === item.turnId
+          && afterRecord(other, item))
+        .map(other => other.createdAt))
+      const completedAt = item.completedAt ?? earliest([toolAt, answerAt, nextThinkingAt, turn?.completedAt ?? undefined])
       const settled = !!completedAt || (!!turn && turn.state !== 'active')
       if (settled) {
         items.set(id, {
@@ -210,7 +269,7 @@ export function applyAgentConversationDelta(previous: AgentConversation | null, 
         })
       }
     }
-    return [...items.values()]
+    return [...items.values()].sort(chronological)
   }
   return { ...next, messages, ...(commentary.length ? { commentary } : {}),
     thinking: mergeThinking(), contextUsage: next.contextUsage ?? previous.contextUsage,

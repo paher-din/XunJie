@@ -36,7 +36,8 @@ async function open(options: OpenOptions, restoring: boolean): Promise<OwnedStor
   const sourceBackend = options.backend;
   const location = sourceBackend.location === undefined ? undefined : Object.freeze({ ...sourceBackend.location });
   const backend: BlobBackend = { id: sourceBackend.id, location, put: sourceBackend.put.bind(sourceBackend),
-    get: sourceBackend.get.bind(sourceBackend), remove: sourceBackend.remove.bind(sourceBackend) };
+    get: sourceBackend.get.bind(sourceBackend), remove: sourceBackend.remove.bind(sourceBackend),
+    expose: sourceBackend.expose?.bind(sourceBackend) };
   if (options.queryTimeoutMs !== undefined && (!Number.isInteger(options.queryTimeoutMs) || options.queryTimeoutMs < 1)) throw new StorageError('invalid');
   const pool = new pg.Pool({ ...binding.connection, max: 8, connectionTimeoutMillis: 5000,
     statement_timeout: 5000, query_timeout: options.queryTimeoutMs ?? 5000,
@@ -121,12 +122,21 @@ async function open(options: OpenOptions, restoring: boolean): Promise<OwnedStor
       return originalBytes(reference, await backend.get(reference.locator.key));
     } catch (error) { throw blobFailure(error); }
   }
-  async function getResource(resourceId: string): Promise<ResourceReference> {
-    return transaction(async client => {
-      const row = await resourceRow(client, resourceId);
-      if (row.state !== 'ready') throw new StorageError(row.state === 'deleted' ? 'resource-gone' : 'resource-busy');
-      return row.reference;
-    }, { readOnly: true });
+  async function lockContent(client: pg.PoolClient, reference: ResourceReference): Promise<void> {
+    if (!backend.expose) return;
+    const key = JSON.stringify(['xunjie-readable', ownerPrefix, backend.id, reference.sha256, reference.byteLength]);
+    // Local file IO can outlast the normal idle transaction budget. Keep the
+    // lock until the file operation completes or the connection closes.
+    await client.query('SET LOCAL idle_in_transaction_session_timeout=0');
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [key]);
+  }
+  async function readyResource(client: pg.PoolClient, resourceId: string): Promise<ResourceReference> {
+    const row = await resourceRow(client, resourceId);
+    if (row.state !== 'ready') throw new StorageError(row.state === 'deleted' ? 'resource-gone' : 'resource-busy');
+    return row.reference;
+  }
+  function getResource(resourceId: string): Promise<ResourceReference> {
+    return transaction(client => readyResource(client, resourceId), { readOnly: true });
   }
   async function reconcileUpload(uploadId: string): Promise<ResourceReference> {
     const row = await transaction(client => resourceRow(client, uploadId), { readOnly: true });
@@ -151,11 +161,12 @@ async function open(options: OpenOptions, restoring: boolean): Promise<OwnedStor
   async function deleteClaim(resourceId: string): Promise<void> {
     const row = await transaction(client => resourceRow(client, resourceId), { readOnly: true });
     if (row.state !== 'deleting') return;
-    if (row.reference.resourceId === contentResourceId(row.reference.sha256, row.reference.byteLength)) {
+    if (backend.expose || row.reference.resourceId === contentResourceId(row.reference.sha256, row.reference.byteLength)) {
       // Refetch can restore this exact byte identity after collection. Serialize even
       // overlapping collectors so a delayed DELETE cannot remove the restored object.
       await transaction(async client => {
         if ((await resourceRow(client, resourceId, true)).state !== 'deleting') return;
+        await lockContent(client, row.reference);
         try { await backend.remove(row.reference.locator.key); } catch (error) { throw blobFailure(error); }
         await client.query("UPDATE _storage_resources SET state='deleted',error_code=NULL WHERE resource_id=$1", [resourceId]);
       });
@@ -175,6 +186,9 @@ async function open(options: OpenOptions, restoring: boolean): Promise<OwnedStor
         if (!/^\s*(select|insert|update|delete|with)\b/i.test(sql)) throw new StorageError('invalid');
         const result = await client.query<T>({ text: sql, values: [...values], queryMode: 'extended' } as pg.QueryConfig);
         return { rows: result.rows, rowCount: result.rowCount ?? 0 };
+      },
+      async readResource(resourceId) {
+        return verifiedBytes(await readyResource(client, resourceId));
       },
       async reference(referenceId, resourceId) {
         validId(referenceId);
@@ -295,10 +309,28 @@ async function open(options: OpenOptions, restoring: boolean): Promise<OwnedStor
         if (shared && row.state === 'deleted') return { reference: row.reference, action: 'restore' };
         if (row.state === 'deleting' || row.state === 'deleted') throw new StorageError('resource-gone');
         if (row.state === 'ready') return { reference: row.reference, action: 'ready' };
+        if (shared && backend.expose && row.state === 'uploading') return { reference: row.reference, action: 'complete-local' };
         // Only the transaction that created the durable identity can issue PUT.
         // A retry observes that one operation, including after a process crash.
         return { reference: row.reference, action: inserted.rowCount ? 'put' : 'observe' };
       }, { write: true });
+      if (action === 'complete-local') {
+        return transaction(async client => {
+          const current = await resourceRow(client, input.uploadId, true);
+          if (current.state === 'ready') {
+            await verifiedBytes(reference);
+            return reference;
+          }
+          if (current.state !== 'uploading') throw new StorageError('resource-busy');
+          await lockContent(client, reference);
+          try {
+            await backend.put(reference.locator.key, Buffer.concat([resourceHeader(reference), input.bytes]));
+          } catch (error) { throw blobFailure(error); }
+          await verifiedBytes(reference);
+          await client.query("UPDATE _storage_resources SET state='ready',error_code=NULL WHERE resource_id=$1", [input.uploadId]);
+          return reference;
+        }, { write: true });
+      }
       if (action === 'ready') {
         try { await verifiedBytes(reference); return reference; }
         catch (error) {
@@ -311,6 +343,7 @@ async function open(options: OpenOptions, restoring: boolean): Promise<OwnedStor
         return transaction(async client => {
           const current = await resourceRow(client, input.uploadId, true);
           if (current.state !== 'ready' && current.state !== 'deleted') throw new StorageError('resource-busy');
+          await lockContent(client, reference);
           try { await verifiedBytes(reference); }
           catch (error) {
             const code = blobFailure(error).code;
@@ -365,6 +398,22 @@ async function open(options: OpenOptions, restoring: boolean): Promise<OwnedStor
         return stored;
       } catch (error) { throw blobFailure(error); }
     },
+    async exposeResource(resourceId, name) {
+      const expose = backend.expose;
+      if (!expose) throw new StorageError('incompatible');
+      if (typeof name !== 'string' || name.length > 1024) throw new StorageError('invalid');
+      return transaction(async client => {
+        const { reference, state } = await resourceRow(client, resourceId, true);
+        if (state !== 'ready') throw new StorageError(state === 'deleted' ? 'resource-gone' : 'resource-busy');
+        await lockContent(client, reference);
+        try {
+          return await expose(reference.locator.key, {
+            header: resourceHeader(reference).toString('ascii'),
+            sha256: reference.sha256, byteLength: reference.byteLength,
+          }, name);
+        } catch (error) { throw blobFailure(error); }
+      }, { write: true });
+    },
     async collect(config) {
       const limit = config.limit ?? 100;
       if (!Number.isInteger(limit) || limit < 1 || limit > 1000 || !Number.isFinite(config.olderThan.getTime())) throw new StorageError('invalid');
@@ -398,8 +447,9 @@ async function open(options: OpenOptions, restoring: boolean): Promise<OwnedStor
     participant() {
       return {
         descriptor: { serviceId: owner.serviceId, schemaVersion: `storage/1;owner/${schemaVersion}`,
-          resourceRoots: [location?.kind === 'file' ? location.root : location?.kind === 's3'
-            ? `s3:${location.endpoint}/${location.bucket}` : backend.id], configurationRefs: [`storage:${owner.environmentId}:${owner.serviceId}`] },
+          resourceRoots: location?.kind === 'file' ? [location.root, ...(location.readableRoot ? [location.readableRoot] : [])]
+            : [location?.kind === 's3' ? `s3:${location.endpoint}/${location.bucket}` : backend.id],
+          configurationRefs: [`storage:${owner.environmentId}:${owner.serviceId}`] },
         async closeWrites() {
           return gate(async () => {
             generation = await transaction(async client => {

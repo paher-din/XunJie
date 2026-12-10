@@ -1,5 +1,6 @@
 const { app, ipcMain, shell } = require('electron/main')
 const { execFile } = require('node:child_process')
+const { createHash } = require('node:crypto')
 const { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } = require('node:fs/promises')
 const { delimiter, extname, join } = require('node:path')
 const { homedir } = require('node:os')
@@ -136,7 +137,8 @@ async function open(request, applicationId) {
   const file = officeFile(request)
   if (!(request.content instanceof ArrayBuffer) || request.content.byteLength === 0
     || request.content.byteLength > maximumBytes) throw new Error('Invalid document bytes')
-  await withCopy(file, Buffer.from(request.content), async path => {
+  const bytes = Buffer.from(request.content)
+  const openPath = async path => {
     if (applicationId !== undefined) {
       if (typeof applicationId !== 'string' || !applicationId || applicationId.length > 4096 || applicationId.includes('\0'))
         throw new Error('Invalid document application')
@@ -153,7 +155,31 @@ async function open(request, applicationId) {
       const error = await shell.openPath(path)
       if (error) throw new Error(error)
     }
-  }, true)
+  }
+  const original = await storedOriginal(bytes, file.extension)
+  if (original) await openPath(original)
+  else await withCopy(file, bytes, openPath, true)
+}
+
+async function storedOriginal(bytes, extension) {
+  const digest = createHash('sha256').update(bytes).digest('hex')
+  let folder = homedir()
+  for (const part of ['XunJie', '原件', 'originals', digest + '-' + bytes.length]) {
+    folder = join(folder, part)
+    const stat = await lstat(folder).catch(() => null)
+    if (!stat?.isDirectory() || stat.isSymbolicLink()) return null
+  }
+  for (const owner of await readdir(folder, { withFileTypes: true })) {
+    if (!owner.isDirectory() || !/^[a-f0-9]{24}$/.test(owner.name)) continue
+    const directory = join(folder, owner.name)
+    for (const file of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
+      if (!file.isFile() || extname(file.name).toLowerCase() !== extension) continue
+      const path = join(directory, file.name)
+      const saved = await readFile(path).catch(() => null)
+      if (saved?.equals(bytes)) return path
+    }
+  }
+  return null
 }
 
 async function pruneCopies(root) {

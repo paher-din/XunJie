@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { commandKillMs } from '@xunjie/agents/capabilities/command';
-import { settleCommandExit, windowsCommandAccess, withSealedProcessEnv } from '../src/command-windows.ts';
-import { commandHostKind, commandHostSupportsTool, hostCommandTool } from '../dist/command-host.js';
+import { settleCommandExit, windowsCommandAccess, withSealedProcessEnv } from '../dist/command-windows.js';
+import { commandHostKind, commandHostSupportsTool, hostCommandTool, prepareCommandSandbox, releaseCommandSandbox } from '../dist/command-host.js';
 import { planCommandSeatbelt, runSeatbeltCommand } from '../dist/command-seatbelt.js';
 
 const darwin = process.platform === 'darwin' && process.arch === 'arm64';
+const windows = process.platform === 'win32' && process.arch === 'x64' && process.env.XJ_COMMAND_WINDOWS_PROBE === '1';
 
 function context(sessionId) {
   return { identity: { actorId: randomUUID(), role: 'student' }, sessionId, turnId: randomUUID(),
@@ -65,6 +67,69 @@ test('run_command 把结果留在命令目录，读不到产品数据，600 秒�
   assert.equal(secret.outcome, 'success');
   assert.equal(secret.data.sandboxDenied, true);
   assert.doesNotMatch(secret.summary, /product-secret/);
+});
+
+test('run_command 用实际命令沙箱读取指定 Skill，保留 workdir 并清理临时文件', { skip: !darwin && !windows }, async t => {
+  if (windows) await prepareCommandSandbox();
+  const dataRoot = await mkdtemp(path.join(tmpdir(), 'xj-command-skill-'));
+  const ctx = context(randomUUID()), skill = { skillId: randomUUID(), version: 2 };
+  t.after(async () => {
+    await releaseCommandSandbox(dataRoot, ctx.sessionId);
+    await rm(dataRoot, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const workspace = path.join(dataRoot, 'command-workspaces');
+  const session = path.join(workspace, ctx.sessionId);
+  await mkdir(path.join(session, 'work'), { recursive: true });
+  const tool = hostCommandTool(dataRoot, async (actualCtx, actualSkill) => {
+    assert.equal(actualCtx, ctx);
+    if (actualSkill.version !== skill.version) return [];
+    assert.deepEqual(actualSkill, skill);
+    return [
+      { skillId: skill.skillId, path: 'SKILL.md', bytes: Buffer.from('固定说明') },
+      { skillId: skill.skillId, path: 'references/例子.md', bytes: Buffer.from('配套原文') },
+    ];
+  });
+  const invoke = input => tool.execute({ toolCallId: ctx.toolCallId, nativeCallId: 'command-skill', callIndex: 0,
+    name: 'run_command', input, executionMode: 'foreground' }, ctx);
+  assert.ok(tool.definition.inputSchema.properties.skill);
+  const command = windows
+    ? 'Get-Content -Encoding UTF8 -LiteralPath (Join-Path $env:XUNJIE_SKILL_DIR SKILL.md); Get-Content -Encoding UTF8 -LiteralPath (Join-Path $env:XUNJIE_SKILL_DIR references/例子.md); Set-Content -LiteralPath result.txt -Value kept'
+    : 'cat "$XUNJIE_SKILL_DIR/SKILL.md" "$XUNJIE_SKILL_DIR/references/例子.md" && print kept > result.txt';
+  const refused = await invoke({ command, workdir: 'work', skill: { ...skill, version: 1 } });
+  assert.equal(refused.outcome, 'error', refused.summary);
+  assert.equal(refused.data.code, 'skill-unavailable');
+  assert.deepEqual(await readdir(path.join(session, 'work')), []);
+  const result = await invoke({ command, workdir: 'work', skill });
+  assert.equal(result.outcome, 'success', result.summary);
+  assert.equal(result.data.exitCode, 0, result.summary);
+  assert.equal(result.data.cwd, 'work');
+  assert.match(result.data.stdout, /固定说明\s*配套原文/);
+  assert.equal((await readFile(path.join(session, 'work', 'result.txt'), 'utf8')).trim(), 'kept');
+  assert.deepEqual((await readdir(workspace)).sort(), ['.skill-staging', ctx.sessionId]);
+  assert.deepEqual(await readdir(path.join(workspace, '.skill-staging')), []);
+  assert.deepEqual((await readdir(session)).sort(), ['tmp', 'work']);
+
+  const abort = new AbortController();
+  ctx.signal = abort.signal;
+  const started = path.join(session, 'work', 'started');
+  const running = invoke({ workdir: 'work', skill, command: windows
+    ? 'Set-Content -LiteralPath started -Value yes; Start-Sleep -Seconds 30'
+    : 'print yes > started && sleep 30' });
+  const cancelled = assert.rejects(running, { name: 'AgentError', code: 'cancelled' });
+  try {
+    let seen = false;
+    for (let attempt = 0; !seen && attempt < 200; attempt++) {
+      seen = await access(started).then(() => true, () => false);
+      if (!seen) await delay(50);
+    }
+    assert.equal(seen, true);
+  } finally {
+    abort.abort();
+    await cancelled;
+  }
+  assert.deepEqual((await readdir(workspace)).sort(), ['.skill-staging', ctx.sessionId]);
+  assert.deepEqual(await readdir(path.join(workspace, '.skill-staging')), []);
+  assert.deepEqual((await readdir(session)).sort(), ['tmp', 'work']);
 });
 
 test('到点后进程组被杀掉，不必真的等满 600 秒', { skip: !darwin }, async () => {

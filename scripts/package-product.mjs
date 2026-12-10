@@ -552,7 +552,9 @@ export async function stageCommandSandbox(app, platform) {
     const destination = join(app, 'node_modules');
     await mkdir(destination, { recursive: true });
     const copied = [];
-    for (const name of await readdir(installed)) {
+    for (const entry of await readdir(installed, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+      const { name } = entry;
       await cp(join(installed, name), join(destination, name), { recursive: true, dereference: true });
       if (name.startsWith('@')) {
         for (const inner of await readdir(join(installed, name))) copied.push(join(destination, name, inner));

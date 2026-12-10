@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { AgentToolResult } from '@xunjie/contracts/agent-runtime';
+import { teachingSkillReferenceSchema, type TeachingSkillReference } from '@xunjie/contracts/agent-skills';
 import { AgentError, type AgentTool, type ToolCall, type ToolContext } from '@xunjie/agent-runtime';
 import { completed, errored, json, toolFeedbackBytes } from '../tool-support.js';
 import {
@@ -23,11 +24,17 @@ const inputSchema = z.object({
   command: z.string().min(1).max(100_000).describe('交给当前 shell 的一条命令。'),
   workdir: z.string().min(1).max(500).optional().describe('命令目录内的相对路径，例如 out/result。省略则用目录本身。不要传绝对路径，也不要用 cd 代替。'),
 }).strict();
+const skillInputSchema = inputSchema.extend({
+  skill: teachingSkillReferenceSchema.optional().describe('当前会话获准的 Skill 固定版本，传入 skillId 和 version。'),
+});
+const skillDescription = '需要直接读取 Skill 时，传入 skill。仅本次调用的 XUNJIE_SKILL_DIR 指向该包目录。'
+  + 'macOS 使用 cat "$XUNJIE_SKILL_DIR/SKILL.md"，Windows 使用 Get-Content -LiteralPath (Join-Path $env:XUNJIE_SKILL_DIR SKILL.md)。';
 
 const refusalText: Record<CommandRefusal['code'], string> = {
   'outside-root': 'workdir 必须是命令目录内的相对路径，例如 out/result。绝对路径和 .. 不会执行。',
   'empty-command': 'command 不能为空。',
   'sandbox-unavailable': '沙箱没有就绪，命令没有运行。',
+  'skill-unavailable': '当前会话无法提供这个 Skill 固定版本，命令没有运行。',
   'timed-out': '命令已超过 600 秒并被终止。把工作拆小，或把中间结果写进命令目录。',
   'spawn-failed': '命令没有启动。解释器需要在系统路径上，用户目录里的安装不可用。',
   'escaped-cwd': '命令的工作目录离开了命令目录，结果已丢弃。',
@@ -40,6 +47,7 @@ export interface CommandRunner {
 export interface CommandToolOptions {
   policyFor(ctx: ToolContext): CommandPolicy | Promise<CommandPolicy>;
   runner: CommandRunner;
+  runWithSkill?(request: CommandRequest, skill: TeachingSkillReference, ctx: ToolContext): Promise<CommandResult>;
 }
 
 function refusal(error: CommandRefusal): AgentToolResult {
@@ -105,11 +113,14 @@ function present(policy: CommandPolicy, result: CommandResult): AgentToolResult 
 
 /** One shared terminal tool. Policy and the runner stay on the host. */
 export function createCommandTool(options: CommandToolOptions): AgentTool {
+  const schema = options.runWithSkill ? skillInputSchema : inputSchema;
   return {
     definition: {
       name: commandToolName,
-      description,
-      inputSchema: z.toJSONSchema(inputSchema, { io: 'input' }) as AgentTool['definition']['inputSchema'],
+      description: description + (options.runWithSkill ? skillDescription : ''),
+      inputSchema: z.toJSONSchema(schema, { io: 'input',
+        override({ jsonSchema }) { if (jsonSchema.format === 'uuid') delete jsonSchema.format; },
+      }) as AgentTool['definition']['inputSchema'],
     },
     supportsBackground: false,
     timeoutPolicy: 'business',
@@ -118,14 +129,21 @@ export function createCommandTool(options: CommandToolOptions): AgentTool {
       let policy: CommandPolicy;
       try {
         await ctx.assertActive();
+        const parsed = skillInputSchema.safeParse(call.input);
+        if (!parsed.success) {
+          const fields = parsed.error.issues.flatMap(issue => issue.code === 'unrecognized_keys' ? issue.keys : [issue.path[0]]);
+          return refusal(new CommandRefusal(fields.includes('command') ? 'empty-command'
+            : fields.includes('skill') ? 'skill-unavailable' : 'outside-root'));
+        }
+        const { skill } = parsed.data;
+        if (skill && !options.runWithSkill) return refusal(new CommandRefusal('skill-unavailable'));
         policy = await options.policyFor(ctx);
-        const parsed = inputSchema.safeParse(call.input);
-        if (!parsed.success) return refusal(new CommandRefusal(parsed.error.issues.some(issue => issue.path[0] === 'command')
-          ? 'empty-command' : 'outside-root'));
         const cwd = resolveCommandWorkdir(policy.sessionRoot, parsed.data.workdir);
         if (policy.maxOutputBytes !== commandOutputBytes || policy.killAfterMs !== commandKillMs || policy.network !== 'outbound')
           return errored('命令策略无效，命令没有运行。', json({ code: 'sandbox-unavailable' }));
-        const result = await options.runner.run({ command: parsed.data.command, cwd, policy }, ctx.signal);
+        const request = { command: parsed.data.command, cwd, policy };
+        const result = skill && options.runWithSkill ? await options.runWithSkill(request, skill, ctx)
+          : await options.runner.run(request, ctx.signal);
         return present(policy, result);
       } catch (error) {
         if (error instanceof AgentError) throw error;

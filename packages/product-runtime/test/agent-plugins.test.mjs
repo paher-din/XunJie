@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
 import { setImmediate } from 'node:timers/promises';
 import test from 'node:test';
+import { canonicalDigest } from '@xunjie/storage/identity';
 import { createAgentPluginStore, validatePluginPackage, assemblePluginTools } from '../dist/agent-plugins.js';
 import { createPluginObservationQueue } from '../dist/plugin-observations.js';
 import { prepareAutomaticPlugins } from '../dist/automatic-plugins.js';
@@ -248,6 +249,138 @@ test('a school session reads the same person personal plugin library and still p
   assert.equal((await store.enabled(school, 'student-assistant')).length, 1);
   await store.enable(school, reference, false);
   assert.deepEqual(await store.pin(school, [reference], 'student-assistant'), {});
+});
+
+async function pluginStorage(t) {
+  const root = await mkdtemp(join(tmpdir(), 'xj-plugin-storage-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const internal = join(root, 'runtime');
+  const filesRoot = join(root, '循阶资料');
+  const owner = canonicalDigest({ environmentId: teacher.environmentId, spaceId: teacher.spaceId, principalId: teacher.principalId });
+  const scope = join(internal, owner);
+  const active = join(scope, manifest.id + '.json');
+  const versionFile = version => join(scope, `${manifest.id}@${version}.json`);
+  const browseOwner = join(filesRoot, owner);
+  const browse = version => join(browseOwner, manifest.id, version);
+  const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
+  return { internal, filesRoot, scope, active, versionFile, browseOwner, browse, readJson };
+}
+
+test('upgrading a disabled legacy active record archives it before switching to the new pointer', async t => {
+  const { internal, scope, active, versionFile, readJson } = await pluginStorage(t);
+  const previous = validatePluginPackage(bundle());
+  await mkdir(scope, { recursive: true });
+  await writeFile(active, JSON.stringify({ ...previous, enabled: false }));
+
+  const store = createAgentPluginStore(internal);
+  const [entry] = await store.list(teacher);
+  assert.equal(entry.enabled, false);
+  assert.deepEqual(await readJson(active), { version: manifest.version, digest: previous.digest, enabled: false });
+  assert.equal(await store.pin(teacher, [reference], 'teacher-assistant').then(pins => pins[manifest.id]), undefined);
+  assert.deepEqual(await store.install(teacher, bundle(), previous.digest), entry);
+  assert.deepEqual((await readJson(versionFile(manifest.version))).package, previous.package);
+  const upgrade = bundle({ version: '2.0.0' });
+  await store.install(teacher, upgrade, store.preview(upgrade).digest);
+  const [resolved] = await createAgentPluginStore(internal).resolve(teacher, [reference], 'teacher-assistant', {
+    [manifest.id]: { digest: previous.digest, version: manifest.version },
+  });
+  assert.deepEqual(resolved.item.package, previous.package);
+});
+
+test('filesRoot migrates active and archived package bytes once and shares identical files within the owner', async t => {
+  const { internal, filesRoot, active, versionFile, browseOwner, browse, readJson } = await pluginStorage(t);
+  const readme = { path: 'skills/lesson/references/说明.md', text: '原件\r\n' };
+  const first = bundle();
+  const second = bundle({ version: '2.0.0' });
+  first.files.push(readme);
+  second.files.push(readme);
+  const inline = createAgentPluginStore(internal);
+  const pins = { [manifest.id]: { digest: inline.preview(first).digest, version: manifest.version } };
+  await inline.install(teacher, first, pins[manifest.id].digest);
+  await inline.install(teacher, second, inline.preview(second).digest);
+  const latest = { ...reference, version: '2.0.0' };
+  await inline.enable(teacher, latest, false);
+
+  const store = createAgentPluginStore(internal, { filesRoot });
+  assert.equal((await store.list(teacher))[0].enabled, false);
+  assert.deepEqual(await readJson(active), { version: latest.version, digest: store.preview(second).digest, enabled: false });
+  const paths = [];
+  for (const [version, pack] of [[manifest.version, first], [latest.version, second]]) {
+    assert.deepEqual(await readJson(versionFile(version)), { format: 'directory', digest: store.preview(pack).digest });
+    const index = await readJson(join(browse(version), '.package-index.json'));
+    for (const entry of pack.files) {
+      const { object } = index.find(file => file.path === entry.path);
+      const path = object ? join(browseOwner, '.objects', object) : join(browse(version), entry.path);
+      assert.deepEqual(await readFile(path), Buffer.from(entry.text));
+      if (entry === readme) paths.push(path);
+    }
+  }
+  assert.equal((await stat(paths[0])).ino, (await stat(paths[1])).ino);
+  assert.equal((await readdir(join(browseOwner, '.objects'))).length, 4);
+  await store.enable(teacher, latest, true);
+  const reopened = createAgentPluginStore(internal, { filesRoot });
+  assert.deepEqual((await reopened.resolve(teacher, [reference], 'teacher-assistant', pins))[0].item.package,
+    validatePluginPackage(first).package);
+  assert.deepEqual(await reopened.list({ ...teacher, principalId: 'other' }), []);
+});
+
+test('legacy migration retries after a blocked browse path and can reuse a published directory', async t => {
+  const { internal, filesRoot, scope, active, versionFile, browse, readJson } = await pluginStorage(t);
+  const legacy = { ...validatePluginPackage(bundle()), enabled: false };
+  await mkdir(scope, { recursive: true });
+  await writeFile(active, JSON.stringify(legacy));
+  await writeFile(filesRoot, 'blocked');
+  const store = createAgentPluginStore(internal, { filesRoot });
+  await assert.rejects(store.list(teacher));
+  assert.deepEqual(await readJson(active), legacy);
+  await assert.rejects(readJson(versionFile(manifest.version)), { code: 'ENOENT' });
+  await rm(filesRoot);
+  await store.list(teacher);
+  const index = await readJson(join(browse(manifest.version), '.package-index.json'));
+
+  await writeFile(active, JSON.stringify(legacy));
+  await writeFile(versionFile(manifest.version), JSON.stringify({ ...legacy, enabled: true }));
+  assert.equal((await store.list(teacher))[0].enabled, false);
+  assert.deepEqual(await readJson(active), { version: manifest.version, digest: legacy.digest, enabled: false });
+  assert.deepEqual(await readJson(join(browse(manifest.version), '.package-index.json')), index);
+});
+
+test('directory-backed reads verify package bytes and reject linked directories', async t => {
+  const { internal, filesRoot, browseOwner, browse, readJson } = await pluginStorage(t);
+  const store = createAgentPluginStore(internal, { filesRoot });
+  const pack = bundle();
+  const preview = store.preview(pack);
+  await store.install(teacher, pack, preview.digest);
+  const directory = browse(manifest.version);
+  const indexPath = join(directory, '.package-index.json');
+  const index = await readJson(indexPath);
+  const entry = index.find(file => file.path === 'skills/lesson/SKILL.md');
+  await rm(join(directory, entry.path), { force: true });
+  entry.object = createHash('sha256').update(pack.files[1].text).digest('hex');
+  await writeFile(indexPath, JSON.stringify(index));
+  assert.equal((await store.enabled(teacher, 'teacher-assistant'))[0].digest, preview.digest);
+  const original = join(browseOwner, '.objects', entry.object);
+  await rm(original);
+  await writeFile(original, 'changed');
+  await assert.rejects(store.list(teacher), { code: 'invalid' });
+
+  delete entry.object;
+  await writeFile(indexPath, JSON.stringify(index));
+  await rm(join(directory, 'skills'), { recursive: true });
+  await symlink(browseOwner, join(directory, 'skills'), 'junction');
+  await assert.rejects(store.list(teacher), { code: 'invalid' });
+});
+
+test('filesRoot rejects nonportable new paths while preserving older inline versions', async t => {
+  const { internal, filesRoot, versionFile, readJson } = await pluginStorage(t);
+  const pack = bundle();
+  pack.files.push({ path: 'skills/lesson/references/file?.md', text: 'legacy' });
+  const store = createAgentPluginStore(internal, { filesRoot });
+  const digest = store.preview(pack).digest;
+  await assert.rejects(store.install(teacher, pack, digest), { code: 'invalid' });
+  await createAgentPluginStore(internal).install(teacher, pack, digest);
+  assert.equal((await store.list(teacher))[0].digest, digest);
+  assert.deepEqual((await readJson(versionFile(manifest.version))).package, validatePluginPackage(pack).package);
 });
 
 test('manifest and scope do not grant unknown tools or executable hooks', async () => {

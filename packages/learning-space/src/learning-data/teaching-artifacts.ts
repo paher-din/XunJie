@@ -136,6 +136,14 @@ export function createTeachingArtifacts(storage: OwnedStorage,
     if (hash(bytes) !== fixed.sha256 || bytes.length !== fixed.byteLength) throw new StorageError('corrupt');
     return { resourceId: fixed.resourceId, sha256: fixed.sha256, byteLength: fixed.byteLength, mediaType: 'text/html' as const, contentBase64: Buffer.from(bytes).toString('base64') };
   }
+  async function exposeRevision(identity: SpaceIdentity, activityId: string, artifactId: string, revisionId: string) {
+    if (!storage.exposeResource) throw new StorageError('unavailable');
+    const fixed = await revision(identity, activityId, artifactId, revisionId);
+    const resource = await storage.resource(fixed.resourceId);
+    if (resource.sha256 !== fixed.sha256 || resource.byteLength !== fixed.byteLength) throw new StorageError('corrupt');
+    const title = fixed.payload.title;
+    return storage.exposeResource(fixed.resourceId, /\.html$/i.test(title) ? title : title + '.html');
+  }
   async function check(identity: SpaceIdentity, activityId: string, value: unknown) {
     await writable(identity, activityId);
     const input = teachingArtifactCheckSchema.parse(value), proposed = await candidate(identity, activityId, input.candidateId);
@@ -264,7 +272,7 @@ export function createTeachingArtifacts(storage: OwnedStorage,
     return teachingArtifactReceiptSchema.parse(saved.result);
   }
 
-  return { read, list, revision, candidate, receipt, publish, resource, check, checkReceipt, adopt, shelf };
+  return { read, list, revision, candidate, receipt, publish, resource, exposeRevision, check, checkReceipt, adopt, shelf };
 }
 export async function validateTeachingArtifacts(storage: OwnedStorage) {
   const { rows } = await storage.read('SELECT r.*,a.activity_id FROM teaching_artifact_revisions r JOIN teaching_artifacts a USING(artifact_id)');

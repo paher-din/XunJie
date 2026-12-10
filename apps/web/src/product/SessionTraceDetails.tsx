@@ -14,6 +14,18 @@ export default function SessionTraceDetails({ active, runId, run, inputId, assis
   renderTool?: (tool: AgentConversation['tools'][number]) => ReactNode
 }) {
   const ordered = orderedAgentTrace(thinking, commentary, tools)
+  const hasLaterAnswer = (entry: { item: { createdAt?: string; sequence?: number } }) => assistants.some(message =>
+    (!inputId || !message.inputId || message.inputId === inputId)
+    && (entry.item.sequence !== undefined && message.sequence !== undefined
+      ? message.sequence > entry.item.sequence
+      : !entry.item.createdAt || message.createdAt >= entry.item.createdAt))
+  // A thought is live only while it is the last process row and no answer has landed.
+  // The previous row must close the moment the next thinking/tool/commentary appears.
+  const isThinkingActive = (index: number) => {
+    const entry = ordered[index]
+    return !!active && ordered.length === index + 1 && entry?.kind === 'thinking'
+      && entry.item.active && !hasLaterAnswer(entry)
+  }
   /* 「已执行」口径：本轮开始 → 结束；还没结束时每秒走一格，行宽按秒位补零不跳 */
   const [tick, setTick] = useState(() => Date.now())
   useEffect(() => {
@@ -37,17 +49,17 @@ export default function SessionTraceDetails({ active, runId, run, inputId, assis
     const settled = entry.item.completedAt ? Date.parse(entry.item.completedAt) : NaN
     if (Number.isFinite(settled)) return Math.max(0, settled - start)
     const next = ordered[index + 1] ? Date.parse(ordered[index + 1].item.createdAt ?? '') : NaN
-    const end = entry.item.active && !endedAt ? tick
+    const end = isThinkingActive(index) && !endedAt ? tick
       : Number.isFinite(next) ? next
         : answeredAt.find(at => at >= start) ?? endedAt ?? tick
     return Math.max(0, end - start)
   }
   /* 进行中这一行要说清当下在干什么：工具在跑就是「正在执行」，只有思考在走就是「正在思考」。 */
   const phase = tools.some(tool => tool.state !== 'closed') ? 'executing' as const
-    : thinking.some(item => item.active) ? 'thinking' as const : 'executing' as const
+    : ordered.some((entry, index) => entry.kind === 'thinking' && isThinkingActive(index)) ? 'thinking' as const : 'executing' as const
   return <AgentTrace grouped active={active} phase={phase} durationMs={durationMs} flowKey={run?.createdAt} label="思考与执行" aria-label="思考与执行记录" data-turn-id={runId}>
     {ordered.map((entry, index) => {
-      if (entry.kind === 'thinking') return <AgentThinking key={entry.item.messageId} text={entry.item.text} active={entry.item.active} durationMs={thinkingDuration(index)} />
+      if (entry.kind === 'thinking') return <AgentThinking key={entry.item.messageId} text={entry.item.text} active={isThinkingActive(index)} durationMs={thinkingDuration(index)} />
       if (entry.kind === 'commentary') return <AgentCommentary key={entry.item.messageId} text={entry.item.text} />
       const tool = entry.item, question = questionsByTool.get(tool.toolCallId)
       return <div key={tool.toolCallId}>{question ? <AgentQuestionRecord question={question} />

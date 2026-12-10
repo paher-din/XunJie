@@ -1,10 +1,12 @@
-import { chmod, lstat, mkdir, realpath, rm, unlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { teachingSkillPathSchema } from '@xunjie/contracts/agent-skills';
 import { StorageError } from '@xunjie/storage';
 import { z } from 'zod';
 
 const sessionIdSchema = z.uuid();
 const skillIdPattern = /^[A-Za-z0-9_-]{1,80}$/;
+const skillStagingDirectory = '.skill-staging';
 
 export interface CommandSkillFile {
   skillId: string;
@@ -46,11 +48,14 @@ export async function ensureCommandDirectory(dataRoot: string, sessionId: string
   await rejectSymlink(parent);
   await mkdir(parent, { recursive: true, mode: 0o700 });
   await rejectSymlink(parent);
+  const staging = path.join(parent, skillStagingDirectory);
+  await mkdir(staging, { recursive: true, mode: 0o700 });
+  await rejectSymlink(staging);
   const dir = path.join(parent, session);
   const existing = await lstat(dir).catch(missing);
   if (existing?.isSymbolicLink()) throw new StorageError('forbidden');
   if (existing && !existing.isDirectory()) throw new StorageError('invalid');
-  if (!existing) await mkdir(dir, { mode: 0o700 });
+  if (!existing) await mkdir(dir, { recursive: true, mode: 0o700 });
   if (process.platform !== 'win32') {
     await chmod(parent, 0o700);
     await chmod(dir, 0o700);
@@ -63,13 +68,10 @@ export async function ensureCommandDirectory(dataRoot: string, sessionId: string
 
 function skillFilePath(sessionRoot: string, file: CommandSkillFile): string {
   if (!skillIdPattern.test(file.skillId)) throw new StorageError('invalid');
-  if (!file.path || file.path.includes('\0') || path.isAbsolute(file.path) || /^[A-Za-z]:[\\/]/.test(file.path))
+  if (!teachingSkillPathSchema.safeParse(file.path).success || process.platform === 'win32' &&
+    (/[<>"|?*]/.test(file.path) || /(?:^|\/)(?:(?:com|lpt)[¹²³]|conin\$|conout\$)(?:[./]|$)/i.test(file.path)))
     throw new StorageError('invalid');
-  const skillRoot = path.join(sessionRoot, 'skills', file.skillId);
-  const dest = path.resolve(skillRoot, file.path);
-  const relative = path.relative(skillRoot, dest);
-  if (relative.startsWith('..') || path.isAbsolute(relative)) throw new StorageError('invalid');
-  return dest;
+  return path.join(sessionRoot, 'skills', file.skillId, file.path);
 }
 
 async function rejectSymlinkBetween(root: string, dest: string): Promise<void> {
@@ -98,6 +100,43 @@ export async function materializeCommandSkills(sessionRoot: string, files: reado
     else if (current) throw new StorageError('invalid');
     await writeFile(dest, file.bytes, { flag: 'wx', mode: 0o644 });
     if (process.platform !== 'win32') await chmod(dest, 0o444);
+  }
+}
+
+export async function withCommandSkillFiles<T>(sessionRoot: string, skillId: string, files: readonly CommandSkillFile[],
+  run: (skillRoot: string) => Promise<T>): Promise<T> {
+  if (!files.some(file => file.path === 'SKILL.md') || files.some(file => file.skillId !== skillId))
+    throw new StorageError('invalid');
+  const staging = await mkdtemp(path.join(path.dirname(sessionRoot), skillStagingDirectory, '.skill-input-'));
+  const stagedSkill = path.join(staging, 'skills', skillId);
+  const published = path.join(sessionRoot, path.basename(staging));
+  let ready = false;
+  try {
+    await materializeCommandSkills(staging, files);
+    await rename(stagedSkill, published);
+    ready = true;
+    return await run(published);
+  } finally {
+    try {
+      if (ready) await rename(published, stagedSkill).catch(missing);
+    } finally {
+      await rm(staging, { recursive: true, force: true, maxRetries: 3 });
+    }
+  }
+}
+
+/** Called at startup while the daemon owns its environment lock. */
+export async function reapCommandSkillInputs(dataRoot: string): Promise<void> {
+  const workspace = path.join(await realDataRoot(dataRoot), 'command-workspaces');
+  const stat = await lstat(workspace).catch(missing);
+  if (!stat?.isDirectory() || stat.isSymbolicLink()) return;
+  for (const entry of await readdir(workspace, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !(entry.name === skillStagingDirectory || sessionIdSchema.safeParse(entry.name).success)) continue;
+    const directory = path.join(workspace, entry.name);
+    for (const item of await readdir(directory)) {
+      if (/^\.skill-input-[a-zA-Z0-9]{6}$/.test(item))
+        await rm(path.join(directory, item), { recursive: true, force: true, maxRetries: 3 });
+    }
   }
 }
 

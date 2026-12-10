@@ -14,12 +14,12 @@ const repositorySchema = z.object({ private: z.literal(false), full_name: z.stri
 const commitSchema = z.object({ sha, commit: z.object({ tree: z.object({ sha }) }) });
 const entrySchema = z.object({ path: z.string().min(1).max(4096), sha, type: z.enum(['blob', 'tree', 'commit']),
   mode: z.enum(['100644', '100755', '040000', '120000', '160000']), size: z.number().int().nonnegative().optional() });
-const maxDepth = 16, maxTreeEntries = teachingSkillLimits.files * maxDepth;
+const maxDepth = 16, maxTreeEntries = 200_000;
 const treeSchema = z.object({ sha, truncated: z.literal(false), tree: z.array(entrySchema).max(maxTreeEntries) });
 const textExtensions = /\.(?:md|txt|json|ya?ml|toml|csv|tsv|html?|css|[cm]?js|tsx?|jsx|py|sh|bash|sql|xml|svg)$/i;
-const treeResponseBytes = maxTreeEntries * 512 + 65536;
-const maxRequests = teachingSkillLimits.files + maxDepth * 2 + 8;
-const maxWireBytes = teachingSkillLimits.packageBytes + treeResponseBytes * 2;
+const treeResponseBytes = 16 * 1024 * 1024;
+const maxRequests = Number.POSITIVE_INFINITY;
+const maxWireBytes = Number.POSITIVE_INFINITY;
 
 function parseUrl(input: string) {
   // Validate the original spelling before URL can normalize backslashes or dot segments.
@@ -164,21 +164,15 @@ export async function fetchGithubSkill(url: string, options: { latest?: boolean 
         fail('invalid-package', 'Skill 包不能包含符号链接或 Git 子模块。');
     }
     const entries = tree.tree.filter(entry => entry.type === 'blob').sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-    if (!entries.length || entries.length > teachingSkillLimits.files) fail('too-large', `Skill 包最多包含 ${teachingSkillLimits.files} 个文件。`);
     const roots = entries.filter(entry => entry.path === 'SKILL.md' || entry.path.endsWith('/SKILL.md'));
     if (roots.length !== 1 || roots[0]!.path !== 'SKILL.md')
       fail('invalid-package', '所选目录必须包含唯一的根文件 SKILL.md；请链接到具体 Skill 包目录。');
-    let total = 0;
     for (const entry of entries) {
       const parts = entry.path.toLowerCase().split('/');
       for (let depth = 1; depth < parts.length; depth++) {
         if (paths.get(parts.slice(0, depth).join('/'))?.type !== 'tree') fail('invalid-package', 'Skill 包目录结构不完整或存在路径冲突。');
       }
       if (entry.size === undefined) fail('upstream', 'GitHub 未提供文件大小。');
-      total += entry.size;
-      if (entry.size > teachingSkillLimits.fileBytes || total > teachingSkillLimits.packageBytes
-        || (entry.path === 'SKILL.md' && entry.size > teachingSkillLimits.bodyBytes))
-        fail('too-large', `Skill 包超出大小限制：单文件 ${teachingSkillLimits.fileBytes / 1048576} MiB、整包 ${teachingSkillLimits.packageBytes / 1048576} MiB、SKILL.md ${teachingSkillLimits.bodyBytes / 1048576} MiB。`);
     }
     const files: GithubSkillPackage['files'] = new Array(entries.length);
     const rawBase = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${commit.sha}/`;

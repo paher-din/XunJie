@@ -12,6 +12,7 @@ export type CommandRefusalCode =
   | 'outside-root'
   | 'empty-command'
   | 'sandbox-unavailable'
+  | 'skill-unavailable'
   | 'timed-out'
   | 'spawn-failed'
   | 'escaped-cwd';

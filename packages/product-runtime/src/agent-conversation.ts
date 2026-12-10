@@ -17,6 +17,16 @@ type Message = AgentConversation['messages'][number];
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const uuid = z.uuid();
+/** Durable event order first; timestamps are the legacy fallback, never a random id tie-break. */
+const chronological = <T extends { createdAt?: string | undefined; sequence?: number | undefined; stepNo?: number | undefined }>(left: T, right: T) => {
+  if (left.sequence !== undefined && right.sequence !== undefined && left.sequence !== right.sequence)
+    return left.sequence - right.sequence;
+  const time = (left.createdAt ?? '').localeCompare(right.createdAt ?? '');
+  if (time) return time;
+  if (left.stepNo !== undefined && right.stepNo !== undefined && left.stepNo !== right.stepNo)
+    return left.stepNo - right.stepNo;
+  return 0;
+};
 
 function inputImages(context: Record<string, unknown>): ModelMessageImage[] {
   const references = record(record(context.action).draft).references;
@@ -43,6 +53,11 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
       }
       if (after && events.some(event => event.kind === 'input-edited' && Array.isArray(event.body.retiredTurnIds)))
         return this.conversation(identity, sessionId);
+      // A newly prepared tool can turn an already streamed draft into process narration.
+      // The delta may not carry the earlier assistant/progress event, so rebuild once with
+      // the complete event history instead of leaving the old draft as a reply.
+      if (after && events.some(event => event.kind === 'tool-prepared'))
+        return this.conversation(identity, sessionId);
       const snapshot = await runtime.sessionSnapshot(identity, sessionId);
       const turns = new Map(snapshot.turns.map(turn => [turn.turnId, turn]));
       const steps = new Map(snapshot.steps.map(step => [step.stepId, step]));
@@ -60,6 +75,8 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
       for (const attempt of snapshot.attempts)
         latestAttemptNo.set(attempt.stepId, Math.max(latestAttemptNo.get(attempt.stepId) ?? 0, attempt.attemptNo));
       const retracted = new Set<string>();
+      const toolSeq = new Map(events.filter(event => event.kind === 'tool-prepared')
+        .map(event => [String(event.body.toolCallId), event.seq]));
       const archiveEvent = events.find(event => event.kind === 'history-imported');
       const archive = archiveEvent ? importedAgentConversation(sessionId, archiveEvent.body) : undefined;
       for (const message of archive?.messages ?? []) messages.set(message.messageId, message.role === 'assistant'
@@ -103,7 +120,9 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         if (typeof input.input.context.questionId === 'string') continue;
         const messageId = 'input:' + input.inputId;
         messages.set(messageId, { messageId, turnId: input.turnId, inputId: input.inputId, role: 'user',
-          text: input.input.text, createdAt: input.createdAt, state: 'settled', ...(edited.has(input.inputId) ? { editedAt: edited.get(input.inputId) } : {}) });
+          text: input.input.text, createdAt: input.createdAt, state: 'settled',
+          ...(received.has(input.inputId) ? { sequence: received.get(input.inputId) } : {}),
+          ...(edited.has(input.inputId) ? { editedAt: edited.get(input.inputId) } : {}) });
       }
       const savedResponses = new Map<string, boolean>();
       const answersByTurn = new Map<string, typeof snapshot.steps>();
@@ -144,6 +163,7 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         if (typeof body.thinking === 'string' && body.thinking || priorThinking) thinking.set(operation, {
           messageId: 'thinking:' + operation, turnId: eventTurnId, ...(inputId ? { inputId } : {}),
           ...(thinkingStepId ? { stepId: thinkingStepId } : {}), ...(thinkingStepNo ? { stepNo: thinkingStepNo } : {}),
+          sequence: priorThinking?.sequence ?? event.seq,
           text: typeof body.thinking === 'string' ? parseCitationText(body.thinking, event.kind === 'model-progress').text : priorThinking!.text,
           createdAt: priorThinking?.createdAt ?? event.createdAt,
           active: event.kind === 'model-progress' && !body.text && turns.get(eventTurnId)?.state === 'active',
@@ -157,9 +177,12 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         const turn = turns.get(turnId);
         if (event.kind === 'assistant' && step && stepHasTools) {
           const messageId = 'commentary:' + attemptId;
+          const existing = commentary.get(messageId);
           commentary.set(messageId, { messageId, turnId, ...(inputId ? { inputId } : {}), stepId: step.stepId,
             ...(step.stepNo ? { stepNo: step.stepNo } : {}), attemptId,
-            text: parseCitationText(body.text, false).text, createdAt: draft?.createdAt ?? event.createdAt });
+            sequence: existing?.sequence ?? draft?.sequence ?? event.seq,
+            text: parseCitationText(body.text, false).text,
+            createdAt: existing?.createdAt ?? draft?.createdAt ?? event.createdAt });
           continue;
         }
         const messageId = 'assistant:' + attemptId;
@@ -168,7 +191,26 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
           : event.kind === 'model-progress' && turn?.state === 'active' ? 'streaming' : 'settled';
         if (event.kind === 'assistant') rawAnswers.set(attemptId, body.text);
         messages.set(messageId, { messageId, turnId, ...(step ? { stepId: step.stepId } : {}), ...(inputId ? { inputId } : {}), attemptId,
+          sequence: prior?.sequence ?? event.seq,
           role: 'assistant', text: parseCitationText(body.text, event.kind === 'model-progress').text, createdAt: prior?.createdAt ?? event.createdAt, state });
+      }
+      // A Step that has dispatched a tool can never keep an assistant draft: every text
+      // fragment belongs to the execution trace. This also covers a progress event that
+      // was streamed before the tool was known in this projection.
+      for (const [messageId, message] of messages) {
+        if (message.role !== 'assistant' || !message.stepId || !toolSteps.has(message.stepId)) continue;
+        const step = steps.get(message.stepId);
+        if (message.attemptId && message.text.trim() && !commentary.has('commentary:' + message.attemptId)) {
+          commentary.set('commentary:' + message.attemptId, {
+            messageId: 'commentary:' + message.attemptId, turnId: message.turnId,
+            ...(message.inputId ? { inputId: message.inputId } : {}), stepId: message.stepId,
+            ...(step?.stepNo ? { stepNo: step.stepNo } : {}), attemptId: message.attemptId,
+            ...(message.sequence !== undefined ? { sequence: message.sequence } : {}),
+            text: message.text, createdAt: message.createdAt,
+          });
+        }
+        messages.delete(messageId);
+        if (after) retracted.add(messageId);
       }
       // 同一 Step 重试后，旧尝试留下的草稿是废弃分支：从消息流撤回，不让它挂成第二条「回复」。
       for (const attempt of snapshot.attempts) {
@@ -180,24 +222,47 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         const supersededCommentary = 'commentary:' + attempt.attemptId;
         if (commentary.delete(supersededCommentary) && after) retracted.add(supersededCommentary);
       }
-      // 思考的落定时刻：同一 Step 在思考之后派发的工具调用、本 Step 回答落地、回合结束，取最早的一个。
-      // 三者都还没有，说明这一轮仍在思考，completedAt 留空，界面按逐秒推进。
+      // 思考的落定时刻：同一 Step 在思考之后派发的工具调用、本 Step 回答落地、
+      // 下一条过程记录（下一段思考/旁白/工具）开始、回合结束，取最早的一个。
+      // 只等 Tool/回答会让上一段思考在下一条思考已经出现时仍保持展开。
       const earliest = (candidates: Array<string | undefined>) =>
         candidates.filter((value): value is string => typeof value === 'string').sort()[0];
+      // Event sequence decides what came after a thought. Wall clocks are only a legacy
+      // fallback: a skewed or late-persisted earlier row must not close a live thought.
+      const afterEvent = (candidate: { sequence?: number | undefined; createdAt?: string | undefined }, reference: { sequence?: number | undefined; createdAt?: string | undefined }) =>
+        candidate.sequence !== undefined && reference.sequence !== undefined
+          ? candidate.sequence > reference.sequence
+          : (candidate.createdAt ?? '') >= (reference.createdAt ?? '');
       for (const [messageId, item] of thinking) {
         if (item.completedAt) continue;
-        const toolAt = earliest(snapshot.toolCalls
-          .filter(call => call.stepId === item.stepId && call.createdAt >= item.createdAt).map(call => call.createdAt));
+        const sameStepToolAt = earliest(snapshot.toolCalls
+          .filter(call => call.stepId === item.stepId
+            && afterEvent({ sequence: toolSeq.get(call.toolCallId), createdAt: call.createdAt }, item))
+          .map(call => call.createdAt));
         const answerAt = earliest([
           ...[...messages.values()]
             .filter(message => message.role === 'assistant' && message.turnId === item.turnId
-              && (!item.stepId || message.stepId === item.stepId) && message.createdAt >= item.createdAt),
+              && (!item.stepId || message.stepId === item.stepId) && afterEvent(message, item))
+            .map(message => message.createdAt),
           ...[...commentary.values()]
-            .filter(entry => entry.turnId === item.turnId && (!item.stepId || entry.stepId === item.stepId)
-              && entry.createdAt >= item.createdAt),
-        ].map(entry => entry.createdAt));
-        const completedAt = earliest([toolAt, answerAt, turns.get(item.turnId)?.completedAt ?? undefined]);
-        if (completedAt) thinking.set(messageId, { ...item, completedAt });
+            .filter(entry => entry.turnId === item.turnId && (!item.stepId || entry.stepId === item.stepId) && afterEvent(entry, item))
+            .map(entry => entry.createdAt),
+        ]);
+        const nextTraceAt = earliest([
+          ...[...thinking.values()]
+            .filter(other => other.messageId !== item.messageId && other.turnId === item.turnId && afterEvent(other, item))
+            .map(other => other.createdAt),
+          ...[...commentary.values()]
+            .filter(entry => entry.messageId !== messageId && entry.turnId === item.turnId && afterEvent(entry, item))
+            .map(entry => entry.createdAt),
+          ...snapshot.toolCalls
+            .filter(call => steps.get(call.stepId)?.turnId === item.turnId
+              && afterEvent({ sequence: toolSeq.get(call.toolCallId), createdAt: call.createdAt }, item))
+            .map(call => call.createdAt),
+        ]);
+        const completedAt = earliest([sameStepToolAt, answerAt, nextTraceAt, turns.get(item.turnId)?.completedAt ?? undefined]);
+        // completedAt 是「这条思考已经结束」的事实，不能只写时间却继续把 active 留给 UI。
+        if (completedAt) thinking.set(messageId, { ...item, completedAt, active: false });
       }
       const tools: AgentConversation['tools'] = [...archive?.tools ?? []];
       const workspaces: AgentConversation['workspaces'] = [...archive?.workspaces ?? []];
@@ -233,6 +298,7 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         tools.push({ toolCallId: call.toolCallId, turnId: step.turnId, stepId: call.stepId,
           name: call.name, arguments: call.input, state: call.state, result: call.result,
           stepNo: step.stepNo, createdAt: call.createdAt,
+          ...(toolSeq.has(call.toolCallId) ? { sequence: toolSeq.get(call.toolCallId) } : {}),
           ...(inputId ? { inputId } : {}), ...(loaded.success ? { skill: loaded.data } : {}) });
         const workspace = record(record(call.result).data).workspace;
         const fixed = record(workspace);
@@ -296,7 +362,7 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
       }
       const projectedCitations = after ? citations.filter(item => !item.toolCallId) : citations;
       return agentConversationSchema.parse({ sessionId, lastSeq: events.at(-1)?.seq ?? after,
-        messages: [...messages.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.messageId.localeCompare(b.messageId)),
+        messages: [...messages.values()].sort(chronological),
         turns: [...archive?.turns ?? [], ...snapshot.turns],
         inputs: [...archive?.inputs ?? [], ...snapshot.inputs.map(input => {
           const images = input.state === 'removed' ? [] : inputImages(input.input.context);
@@ -316,9 +382,8 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
             ...(pluginRefs.length ? { pluginRefs } : {}), ...(source ? { source } : {}) };
         })],
         questions: snapshot.questions.filter(question => !retired.has(question.turnId)), tools, workspaces,
-        thinking: [...thinking.values()],
-        ...(commentary.size ? { commentary: [...commentary.values()]
-          .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.messageId.localeCompare(b.messageId)) } : {}),
+        thinking: [...thinking.values()].sort(chronological),
+        ...(commentary.size ? { commentary: [...commentary.values()].sort(chronological) } : {}),
         ...(after && retracted.size ? { retractedMessageIds: [...retracted] } : {}),
         ...(projectedCitations.length ? { citations: projectedCitations } : {}),
         ...(contextUsage ? { contextUsage } : {}), ...(after === 0 ? { reset: true } : {}) });
