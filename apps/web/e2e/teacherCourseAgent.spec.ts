@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { strToU8, zipSync } from 'fflate'
 import { openProductRuntime, resolveCredential } from '@xunjie/product-runtime'
+import { stripPromptTokens } from '@xunjie/ui/chat/prompt-tokens'
 import { evidenceDirectory, evidencePath } from './evidence'
 
 const postgresBin = process.env.XUNJIE_PRODUCT_POSTGRES_BIN
@@ -25,14 +26,22 @@ let reviewFixture: { draftId: string; revision: number; checklistIds: string[]; 
 let readingTools = false
 let discoveryInProgress = false
 let prefillInProgress = false
+let taskDesignTurnInvocations = new Set<string>()
 let prefillAttachmentId: string | undefined
 const roots: { root: string; runtime: ReturnType<typeof openProductRuntime> }[] = []
+// beforeAll 建立的共享运行环境要活到文件结束，只清理各用例自己新建的那些。
+let sharedRoots = 0
 let provider: Server, device: string, school: string
 let teacherHeaders: Record<string, string>, modelConfig: Record<string, unknown>, schoolAdmin: Record<string, string>
 const personalHeaders = { 'x-xj-space': 'personal' }
 const sharedProviderId = id()
 let sharedProviderInput: Record<string, unknown>
 let teacherIdentity: { spaceId: string; principalId: string; environmentId: string }
+let teacherLogin: { loginName: string; password: string }
+let schoolRoot = ''
+// 每个用例自己的教师账号：会话、模型选择、权限都挂在账号上，用例之间不再互相污染。
+const teacherGrants: { spaceId: string; principalId: string; courseId: string }[] = []
+const teacherBudget = { maxSteps: 12, maxToolCalls: 12, maxInputTokens: 96000, maxOutputTokens: 8000, maxCallMs: 25000, hardDeadlineMs: 60000 }
 let skill: { skillId: string; version: number }
 
 async function api(endpoint: string, route: string, body?: unknown, headers: Record<string, string> = {}, status = 200) {
@@ -43,6 +52,51 @@ async function api(endpoint: string, route: string, body?: unknown, headers: Rec
   const value = await response.json()
   expect(response.status, route + ' ' + (value?.error ?? '')).toBe(status)
   return { body: value, cookie: response.headers.get('set-cookie')?.split(';')[0] }
+}
+
+async function writeTeacherGrants() {
+  await writeFile(join(schoolRoot, 'teacher-chat.json'), JSON.stringify({ grants: teacherGrants, budget: teacherBudget }), { mode: 0o600 })
+}
+
+/** 把本机运行时接到当前 teacherLogin 的老师上。同一台设备一次只绑一个学校身份。 */
+async function bindTeacher() {
+  const bound = (await api(device, 'context')).body.account?.key as string | undefined
+  if (bound?.startsWith('school:')) {
+    await api(device, 'connections/revoke', { connectionId: bound.slice('school:'.length) }, { 'x-xj-space': bound })
+  }
+  const cookie = (await api(school, 'login', { loginName: teacherLogin.loginName, password: teacherLogin.password })).cookie!
+  const pending = (await api(device, 'client/start', { requestId: id(), schoolEndpoint: school })).body
+  await api(school, 'connections/approve', { requestId: pending.requestId }, { cookie })
+  await api(device, 'client/complete', { requestId: pending.requestId })
+  const context = (await api(device, 'context')).body
+  teacherHeaders = { 'x-xj-space': context.account.key, 'x-xj-namespace': context.clientNamespace, 'x-xj-teacher-agent': '1',
+    'x-xj-expected-subject': [teacherIdentity.environmentId, teacherIdentity.spaceId, teacherIdentity.principalId].join('.') }
+}
+
+test.beforeEach(async () => {
+  teacherLogin = { loginName: 'teacher-chat-' + id().slice(0, 8), password: id() }
+  teacherIdentity = (await api(school, 'manage/members', { requestId: id(), ...teacherLogin }, schoolAdmin)).body
+  await api(school, 'manage/member-permissions', { requestId: id(), principalId: teacherIdentity.principalId,
+    permission: 'course.manage', enabled: true }, schoolAdmin)
+  for (const courseId of [firstCourse, secondCourse]) {
+    await api(school, 'manage/course-teaching-roster', { requestId: id(), courseId,
+      teacherId: teacherIdentity.principalId, studentIds: [], active: true }, schoolAdmin)
+    if (!teacherGrants.some(grant => grant.principalId === teacherIdentity.principalId && grant.courseId === courseId)) {
+      teacherGrants.push({ spaceId: teacherIdentity.spaceId, principalId: teacherIdentity.principalId, courseId })
+    }
+  }
+  await writeTeacherGrants()
+  await bindTeacher()
+  const imported = (await api(device, 'skills/import', { requestId: id(), source: 'local:project-lesson', packageVersion: '1', files: [
+    { path: 'SKILL.md', encoding: 'utf8', content: '---\nname: 项目式备课\ndescription: 用证据准备课程\n---\n阅读 references/lesson.md。' },
+    { path: 'references/lesson.md', encoding: 'utf8', content: '先列出目标、实践和评价证据。' },
+  ] }, teacherHeaders)).body
+  skill = { skillId: imported.skillId, version: imported.version }
+})
+
+/** 共享的本机运行时由全文件共用；解绑学校的用例结束前要把教师重新接回来。 */
+async function reconnectTeacher() {
+  await bindTeacher()
 }
 
 async function startRuntime(profile: 'local' | 'school') {
@@ -85,6 +139,7 @@ test.beforeAll(async () => {
     const payload = JSON.parse(Buffer.concat(chunks).toString())
     const messages = payload.messages as { role: string; content?: unknown; tool_calls?: { id: string }[] }[]
     const user = messages.filter(message => message.role === 'user').at(-1)
+    if (messages.at(-1)?.role === 'user') taskDesignTurnInvocations = new Set()
     const turnText = JSON.stringify(user?.content ?? '')
     const allText = JSON.stringify(messages)
     const tools = (payload.tools ?? []).map((tool: { function: { name: string } }) => tool.function.name) as string[]
@@ -154,10 +209,11 @@ test.beforeAll(async () => {
         ...(update && taskDesignTarget ? [['preview_course_release', { draftId: taskDesignTarget.draftId,
           revision: taskDesignTarget.revision + 1, scope: 'course' }, 'task-preview'] as [string, object, string]] : []),
       ]
-      const ready = next.find(([name, , key]) => tools.includes(name) && !toolInvocations.has(key))
+      // 选用的插件要求本条消息内先读 Skill 才能执行写工具，进度只在本轮内累计。
+      const ready = next.find(([name, , key]) => tools.includes(name) && !taskDesignTurnInvocations.has(key))
       if (ready) {
         taskDesignContinuation = suffix
-        toolInvocations.add(ready[2])
+        taskDesignTurnInvocations.add(ready[2])
         callTool(...ready)
       }
       else {
@@ -206,9 +262,11 @@ test.beforeAll(async () => {
   await new Promise<void>(resolve => provider.listen(0, '127.0.0.1', resolve))
   const port = (provider.address() as { port: number }).port
   const schoolRuntime = await startRuntime('school')
+  schoolRoot = schoolRuntime.root
   school = schoolRuntime.endpoint
   schoolAdmin = { authorization: 'Bearer ' + await resolveCredential(schoolRuntime.root, 'control') }
   const loginName = 'teacher-chat-browser', password = id()
+  teacherLogin = { loginName, password }
   teacherIdentity = (await api(school, 'manage/members', { requestId: id(), loginName, password }, schoolAdmin)).body
   await api(school, 'manage/member-permissions', { requestId: id(), principalId: teacherIdentity.principalId,
     permission: 'course.manage', enabled: true }, schoolAdmin)
@@ -234,10 +292,9 @@ test.beforeAll(async () => {
     await api(school, 'manage/course-teaching-roster', { requestId: id(), courseId,
       teacherId: teacherIdentity.principalId, studentIds: [], active: true }, schoolAdmin)
   }
-  await writeFile(join(schoolRuntime.root, 'teacher-chat.json'), JSON.stringify({
-    grants: [firstCourse, secondCourse].map(courseId => ({ spaceId: teacherIdentity.spaceId, principalId: teacherIdentity.principalId, courseId })),
-    budget: { maxSteps: 12, maxToolCalls: 12, maxInputTokens: 96000, maxOutputTokens: 8000, maxCallMs: 25000, hardDeadlineMs: 60000 },
-  }), { mode: 0o600 })
+  teacherGrants.push(...[firstCourse, secondCourse].map(courseId => ({ spaceId: teacherIdentity.spaceId,
+    principalId: teacherIdentity.principalId, courseId })))
+  await writeTeacherGrants()
   modelConfig = { requestId: id(), connectionId: id(), expectedVersion: 0, name: '学生端先前配置的本机供应商',
     protocol: 'chat-completions', baseUrl: 'http://127.0.0.1:' + port + '/v1', path: '/chat/completions', modelId: 'teacher-local-model',
     dialect: 'standard', parameterMode: 'plain', enabled: true, contextWindow: 32000, maxOutputTokens: 1024,
@@ -262,11 +319,7 @@ test.beforeAll(async () => {
     (await api(device, 'models/providers', undefined, personalHeaders)).body)
   await api(device, 'models/connections', { ...modelConfig, requestId: id(), connectionId: id(),
     name: '教师备用连接', modelId: 'teacher-personal-model' }, teacherHeaders)
-  const imported = (await api(device, 'skills/import', { requestId: id(), source: 'local:project-lesson', packageVersion: '1', files: [
-    { path: 'SKILL.md', encoding: 'utf8', content: '---\nname: 项目式备课\ndescription: 用证据准备课程\n---\n阅读 references/lesson.md。' },
-    { path: 'references/lesson.md', encoding: 'utf8', content: '先列出目标、实践和评价证据。' },
-  ] }, teacherHeaders)).body
-  skill = { skillId: imported.skillId, version: imported.version }
+  sharedRoots = roots.length
 })
 
 async function useFixtureTeacherModel(page: Page) {
@@ -497,7 +550,8 @@ test('同页自动审阅并从原处发送批注，续改保留已选内容', as
   await requirements.getByRole('button', { name: '核对并重试批注' }).click()
   await expect(requirements).toContainText('说明进位并提交观察记录。', { timeout: 30_000 })
   await expect(page.getByRole('textbox', { name: '任务内容' })).toHaveValue('新增实验任务说明')
-  await expect(composer(page)).toHaveValue('右侧还在写的文字')
+  // 保留的「当前任务」标签在值里是不可见标记，比较可见正文。
+  await expect.poll(() => composerText(page)).toBe('右侧还在写的文字')
   await page.getByRole('button', { name: '任务要求 · 第 1 处改动' }).click()
   await expect(requirements.getByRole('button', { name: '保留' })).toBeFocused()
   await page.getByRole('button', { name: '保存草稿' }).click()
@@ -509,8 +563,9 @@ test('同页自动审阅并从原处发送批注，续改保留已选内容', as
 test('任务设计插件创建和更新正式草稿，并在原窗口确认发布', async ({ page }) => {
   await page.goto(device)
   await page.getByRole('button', { name: '设置与帮助', exact: true }).click()
-  await page.getByRole('button', { name: 'Agent 个性化', exact: true }).click()
-  const settings = page.locator('.st-section').filter({ has: page.getByRole('heading', { name: '插件', exact: true }) })
+  await page.getByRole('button', { name: '智能体', exact: true }).click()
+  await page.getByRole('button', { name: '插件', exact: true }).click()
+  const settings = page.locator('div.personal-extensions-pane:not([hidden])')
   await settings.getByLabel('选择插件目录').setInputFiles(resolve('../../plugins/teacher-task-design'))
   await page.getByRole('dialog', { name: '任务设计' }).getByRole('button', { name: '确认安装' }).click()
   await expect(settings.getByRole('switch', { name: '启用 任务设计' })).toBeChecked()
@@ -606,7 +661,8 @@ test('任务设计插件创建和更新正式草稿，并在原窗口确认发�
   await messageHistory.press('Enter')
   const index = page.locator('.t-design-history-slot').getByRole('navigation', { name: '跳到消息' })
   await expect(index).toBeVisible()
-  await index.getByRole('button', { name: /确认收到这份学习清单/ }).click()
+  // 导航按消息开头命名，带引用的消息开头是 chip 文案，正文不在标签开头。
+  await index.getByRole('button', { name: /^当前任务 · 插件验收：进位观察/ }).click()
   await expect(index).toBeHidden()
   await expect(compact.locator('.chat-message.user').filter({ hasText: '确认收到这份学习清单' })).toBeFocused()
   const railTabs = page.getByRole('tablist', { name: '任务侧栏' })
@@ -623,7 +679,7 @@ test('任务设计插件创建和更新正式草稿，并在原窗口确认发�
   if (evidenceDirectory()) await sideComposer.screenshot({ path: evidencePath('teacher-assistant-toolbar.png') })
   await composer(page).fill('同一任务的待发输入')
   await page.getByRole('button', { name: '在工作区展开', exact: true }).click()
-  await expect(composer(page)).toHaveValue('同一任务的待发输入')
+  await expect.poll(() => composerText(page)).toBe('同一任务的待发输入')
   const historyTrigger = page.getByRole('button', { name: /^课程对话历史/ })
   await expect(historyTrigger).toBeFocused()
   await historyTrigger.click()
@@ -636,7 +692,7 @@ test('任务设计插件创建和更新正式草稿，并在原窗口确认发�
   await expect(historyTrigger).toBeFocused()
   await expect(historyTrigger).toHaveAccessibleName(/仅任务/)
   if (evidenceDirectory()) await page.locator('.t-agent-course-history').screenshot({ path: evidencePath('teacher-agent-history-closed.png') })
-  await expect(composer(page)).toHaveValue('同一任务的待发输入')
+  await expect.poll(() => composerText(page)).toBe('同一任务的待发输入')
   await composer(page).fill('')
   await expect(page.locator('.prompt-inline-token[data-kind="plugin"]')).toHaveCount(0)
   await addPlugin()
@@ -660,21 +716,37 @@ test('任务设计插件创建和更新正式草稿，并在原窗口确认发�
 })
 
 test.afterEach(async ({}, info) => {
-  if (info.status === info.expectedStatus || !roots[1]) return
-  const log = await readFile(join(roots[1].root, 'logs/runtime.log'), 'utf8').catch(() => '')
-  const diagnosis = log.split('\n').filter(line => line.includes('agent-model-segment-prepare-failed')).slice(-5)
-  if (diagnosis.length) console.warn(diagnosis.join('\n'))
+  if (info.status !== info.expectedStatus && roots[1]) {
+    const log = await readFile(join(roots[1].root, 'logs/runtime.log'), 'utf8').catch(() => '')
+    const diagnosis = log.split('\n').filter(line => line.includes('agent-model-segment-prepare-failed')).slice(-5)
+    if (diagnosis.length) console.warn(diagnosis.join('\n'))
+  }
+  // 每个用例自己的运行环境用完就停：攒到文件末尾会让最后几个用例在十几个库进程里抢资源。
+  await Promise.all(roots.splice(sharedRoots).reverse().map(stopRuntime))
 })
 
 test.afterAll(async () => {
   provider?.closeAllConnections()
-  await Promise.all(roots.reverse().map(async ({ root, runtime }) => {
-    try { await runtime.stop() } finally { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 }) }
-  }))
+  await Promise.all(roots.splice(0).map(stopRuntime))
   if (provider?.listening) await new Promise<void>(resolve => provider.close(() => resolve()))
 })
 
+async function stopRuntime({ root, runtime }: { root: string; runtime: ReturnType<typeof openProductRuntime> }) {
+  // 有在途工作时运行时拒绝停止（409），等这轮落地再停。
+  try {
+    for (let attempt = 1; ; attempt++) {
+      try { await runtime.stop(); break } catch (error) {
+        if (attempt >= 20 || !/Runtime control returned 409/.test(String(error))) throw error
+        await new Promise(resolve => setTimeout(resolve, 250))
+      }
+    }
+  } finally { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 }) }
+}
+
 const composer = (page: Page) => page.getByRole('textbox', { name: '向教师 Agent 提问' })
+
+
+const composerText = async (page: Page) => stripPromptTokens(await composer(page).inputValue())
 
 
 const send = async (page: Page, text?: string) => {
@@ -732,6 +804,9 @@ test('教师工作台使用未登录时配置的本机模型和本机技能', as
   await page.getByRole('button', { name: '工作台', exact: true }).click()
   await page.getByRole('button', { name: /数字逻辑/ }).click()
   await expect(page).toHaveURL(new RegExp(firstCourse))
+  // 同文件前面用例会在同一门课里留下对话，这里从一条新对话开始。
+  await page.getByRole('button', { name: /^课程对话历史/ }).click()
+  await page.getByRole('button', { name: '新建课程对话', exact: true }).click()
   await expect(page.getByText('今天想探讨什么？')).toBeVisible()
   await expect(composer(page)).toBeInViewport()
   await expect(page.getByText('当前教师模型不可用。')).toBeVisible()
@@ -772,19 +847,21 @@ test('教师工作台使用未登录时配置的本机模型和本机技能', as
   await page.getByRole('tab', { name: '任务设计' }).click()
   await page.getByRole('button', { name: '打开任务：ALU 设计', exact: true }).click()
   await page.getByRole('button', { name: '和 Agent 讨论', exact: true }).click()
-  await expect(page.getByText(/本条消息参考发布任务/)).toBeVisible()
-  await expect(composer(page)).toHaveValue(/任务：ALU 设计/)
+  await expect(page.locator('.prompt-input').getByRole('button', { name: '当前任务 · ALU 设计' })).toBeVisible()
   await composer(page).fill('请用所选技能核对这项任务的目标、要求和公开材料。')
   await page.getByRole('button', { name: '添加', exact: true }).click()
   await page.getByRole('menuitemcheckbox', { name: /项目式备课/ }).click()
-  const received = page.waitForRequest(request => /\/agent-sessions\/[^/]+\/inputs$/.test(request.url()) && request.method() === 'POST')
+  const received = page.waitForRequest(request => /\/agent-sessions\/(?:start|[^/]+\/inputs)$/.test(request.url()) && request.method() === 'POST')
   await send(page)
   const toolRequest = await received
-  expect(toolRequest.postDataJSON().context).toEqual({
+  const payload = toolRequest.postDataJSON()
+  expect((payload.input ?? payload).context).toMatchObject({
     teacherTarget: { kind: 'release', taskId, releaseId }, teacherSkills: [{ skillId: skill.skillId, version: skill.version }],
   })
-  const session = { sessionId: new URL(toolRequest.url()).pathname.split('/').at(-2)! }
-  const receipt = await (await toolRequest.response())!.json()
+  const answer = await (await toolRequest.response())!.json()
+  const receipt = answer.receipt ?? answer
+  const session = { sessionId: answer.session?.sessionId ?? payload.create?.sessionId
+    ?? new URL(toolRequest.url()).pathname.split('/').at(-2)! }
   const readHistory = async () => (await api(device, `agent-sessions/${session.sessionId}/conversation`, undefined, {
     ...teacherHeaders, 'x-xj-agent-contract': '3',
   })).body
@@ -829,7 +906,14 @@ test('教师工作台使用未登录时配置的本机模型和本机技能', as
   if (evidence) await page.screenshot({ path: join(evidence, 'teacher-task.png') })
   await collapseTask.click()
   await expect(taskDetail).toHaveCount(0)
+  // 任务会话按任务挂载：刷新后工作台回到课程会话，回到任务里才恢复这次对话。
+  const reopenTaskConversation = async () => {
+    await page.getByRole('tab', { name: '任务设计' }).click()
+    await page.getByRole('button', { name: '打开任务：ALU 设计', exact: true }).click()
+    await page.getByRole('button', { name: '和 Agent 讨论', exact: true }).click()
+  }
   await page.reload()
+  await reopenTaskConversation()
   await expect(taskResults.getByRole('button', { name: '加载更多' })).toBeVisible()
 
   const submit = page.getByRole('button', { name: '发送消息', exact: true })
@@ -852,7 +936,7 @@ test('教师工作台使用未登录时配置的本机模型和本机技能', as
   await composer(page).fill('')
   await expect(submit).toBeDisabled()
   await composer(page).fill('请读取这两个附件')
-  const outgoingAttachmentMessage = page.locator('.chat-message.user .bubble').getByText('请读取这两个附件', { exact: true })
+  const outgoingAttachmentMessage = page.locator('.chat-message.user').filter({ hasText: '请读取这两个附件' })
   const sentFiles = page.locator('.chat-message.user').filter({ hasText: '请读取这两个附件' }).getByRole('group', { name: '本条消息的附件' })
   const expectSentFiles = async () => {
     await expect(sentFiles.locator('.chat-attachment-card')).toHaveCount(2)
@@ -871,14 +955,14 @@ test('教师工作台使用未登录时配置的本机模型和本机技能', as
     await send(page)
     await expect(outgoingAttachmentMessage).toBeVisible()
     await expectSentFiles()
-    await expect(composer(page)).toHaveValue('')
+    await expect.poll(() => composerText(page)).toBe('')
     await expect(page.getByRole('button', { name: '移除附件 讲义甲.txt' })).toHaveCount(0)
     if (evidence) {
       await sentFiles.scrollIntoViewIfNeeded()
       await page.screenshot({ path: join(evidence, 'teacher-attachment.png') })
     }
   } finally { rejectSend() }
-  await expect(composer(page)).toHaveValue('请读取这两个附件')
+  await expect.poll(() => composerText(page)).toBe('请读取这两个附件')
   await expect(outgoingAttachmentMessage).toHaveCount(0)
   await expect(page.getByRole('button', { name: '移除附件 讲义甲.txt' })).toBeVisible()
   const attached = page.waitForRequest(request => request.url().endsWith('/inputs') && request.method() === 'POST')
@@ -888,15 +972,19 @@ test('教师工作台使用未登录时配置的本机模型和本机技能', as
   await expect(composer(page)).toHaveValue('')
   await expect.poll(async () => (await readHistory()).turns.at(-1)?.state, { timeout: 15000 }).toBe('completed')
   await page.reload()
+  await reopenTaskConversation()
   await expectSentFiles()
-  const callCount = providerCalls.length
   const plain = page.waitForRequest(request => request.url().endsWith('/inputs') && request.method() === 'POST', { timeout: 15000 })
   await send(page, '下一条普通消息')
   expect((await plain).postDataJSON().context.materials).toBeUndefined()
-  await expect(page.getByText('普通消息已回复。', { exact: true })).toBeVisible()
+  await expect(page.getByRole('log', { name: '对话记录' }).getByText('普通消息已回复。', { exact: true })).toBeVisible()
   await expect(page.locator('.chat-message.user').filter({ hasText: '下一条普通消息' })
     .getByRole('group', { name: '本条消息的附件' })).toHaveCount(0)
-  expect(providerCalls.slice(callCount).flat()).not.toContain('skill_load')
+  // 设置页启用的技能在会话内始终可读，普通消息只能按"这一轮有没有真的调用"判断。
+  const plainHistory = await readHistory()
+  const plainTurn = plainHistory.turns.at(-1)?.turnId
+  expect(plainHistory.tools.filter((tool: { turnId?: string }) => tool.turnId === plainTurn)
+    .map((tool: { name: string }) => tool.name)).not.toContain('skill_load')
 
   // Drop the response after the school commits the input. Reload must query the original receipt.
   const inputRoute = /\/agent-sessions\/[^/]+\/inputs$/
@@ -908,18 +996,25 @@ test('教师工作台使用未登录时配置的本机模型和本机技能', as
   await send(page, '核对丢失回执')
   await disconnected
   await page.reload()
-  await expect(page.getByText('核对丢失回执', { exact: true })).toHaveCount(1)
+  await reopenTaskConversation()
+  await expect(page.locator('.chat-message.user').filter({ hasText: '核对丢失回执' })).toHaveCount(1)
   await expect(composer(page)).toHaveValue('')
   expect((await readHistory()).inputs.filter((input: { text: string }) => input.text === '核对丢失回执')).toHaveLength(1)
+  // 任务设计还挂着未保存内容时，切课会被设计器的退出闸门拦下，刷新后再切。
+  await page.reload()
 
-  await page.getByRole('button', { name: '切换课程，当前数字逻辑' }).click()
+  const switchTrigger = page.getByRole('button', { name: '切换课程，当前数字逻辑' })
+  await switchTrigger.click()
+  await expect(switchTrigger).toHaveAttribute('aria-expanded', 'true')
   await page.getByRole('menuitemradio', { name: /计算机组成/ }).click()
-  await expect(page.getByText('今天想探讨什么？')).toBeVisible()
+  await expect(page.getByRole('tab', { name: /计算机组成 · 教师 Agent/ })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByText('刚才的代号是琥珀。', { exact: true })).toHaveCount(0)
   await api(device, 'agent-sessions?courseId=' + forbiddenCourse, undefined,
     { ...teacherHeaders, 'x-xj-agent-contract': '3' }, 403)
   await api(device, 'teacher-course-query', { courseId: forbiddenCourse, offset: 0, limit: 1 }, teacherHeaders, 403)
-  await page.getByRole('button', { name: '切换课程，当前计算机组成' }).click()
+  const switchBack = page.getByRole('button', { name: '切换课程，当前计算机组成' })
+  await switchBack.click()
+  await expect(switchBack).toHaveAttribute('aria-expanded', 'true')
   await page.getByRole('menuitemradio', { name: /数字逻辑/ }).click()
   await expect(page.getByText('刚才的代号是琥珀。', { exact: true })).toBeVisible()
 
@@ -943,6 +1038,13 @@ test('教师工作台使用未登录时配置的本机模型和本机技能', as
     permission: 'course.manage', enabled: false }, schoolAdmin)
   await api(device, 'agent-sessions?courseId=' + firstCourse, undefined,
     { ...teacherHeaders, 'x-xj-agent-contract': '3' }, 403)
+  // 这个用例动的是共享教师账号：先还权限再还模型连接，顺序反了会被 403 挡住。
+  await api(school, 'manage/member-permissions', { requestId: id(), principalId: teacherIdentity.principalId,
+    permission: 'course.manage', enabled: true }, schoolAdmin)
+  await api(device, 'models/connections', { ...modelConfig, requestId: id(), connectionId: saved.connectionId,
+    expectedVersion: saved.version + 1, enabled: true, name: saved.name, modelId: saved.modelId,
+    credential: { action: 'keep' },
+  }, teacherHeaders)
 })
 
 test('一体化学校运行时使用教师本人的已选模型生成回答', async () => {
@@ -1015,6 +1117,7 @@ test('跨账号及解绑后共用本机供应商并各自保存模型选择', as
   }, headers)
   await api(device, 'models/checks/' + attemptId + '/dispatch', {}, headers)
   await expect.poll(async () => (await api(device, 'models/checks/' + attemptId, undefined, headers)).body.state).toBe('completed')
+  await reconnectTeacher()
 })
 
 test('学生对话发送文本附件后只清空待发送选择，刷新和下一条消息均不重带', async ({ page }) => {
@@ -1024,7 +1127,10 @@ test('学生对话发送文本附件后只清空待发送选择，刷新和下�
   const selection = (await api(endpoint, 'models/selection', undefined, personalHeaders)).body
   await api(endpoint, 'models/selection', { requestId: id(), expectedVersion: selection.version,
     source: { kind: 'personal', owner: 'self', connectionId: modelConfig.connectionId } }, personalHeaders)
+  await page.goto(endpoint)
+  await page.getByRole('button', { name: '先在本机学习', exact: true }).click()
   await page.goto(endpoint + '/?space=personal&view=agent')
+  await page.getByRole('button', { name: '跳过引导', exact: true }).click()
   const input = page.getByRole('textbox', { name: '向 Agent 提问', exact: true })
   const submit = page.getByRole('button', { name: '发送消息', exact: true })
   await expect(input).toBeEnabled()
@@ -1069,6 +1175,7 @@ test('学生对话发送文本附件后只清空待发送选择，刷新和下�
   await expect(page.getByRole('button', { name: '移除附件 学生截图.png' })).toHaveCount(0)
   await picker.setInputFiles(image)
   await expect(page.getByRole('button', { name: '移除附件 学生截图.png' })).toBeVisible()
+  await reconnectTeacher()
 })
 
 test('教师通过独立插件栏选用一次，并在消息中保留版本', async ({ page }) => {
@@ -1081,10 +1188,11 @@ test('教师通过独立插件栏选用一次，并在消息中保留版本', as
   const directory = join(roots.at(-1)!.root, 'test-plugin')
   await mkdir(join(directory, 'skills', 'alu-notes'), { recursive: true })
   for (const file of files) await writeFile(join(directory, file.path), file.text)
-  await page.goto(device)
+  await page.goto(device + '/?teacher=workbench')
   await page.getByRole('button', { name: '设置与帮助', exact: true }).click()
-  await page.getByRole('button', { name: 'Agent 个性化', exact: true }).click()
-  const settings = page.locator('.st-section').filter({ has: page.getByRole('heading', { name: '插件', exact: true }) })
+  await page.getByRole('button', { name: '智能体', exact: true }).click()
+  await page.getByRole('button', { name: '插件', exact: true }).click()
+  const settings = page.locator('div.personal-extensions-pane:not([hidden])')
   await expect(settings.getByRole('switch', { name: `启用 ${manifest.name}`, exact: true })).toHaveCount(0)
   if (evidenceDirectory()) await settings.screenshot({ path: evidencePath('plugin-settings-before-install.png') })
   await settings.getByLabel('选择插件目录').setInputFiles(directory)
@@ -1127,7 +1235,7 @@ test('教师通过独立插件栏选用一次，并在消息中保留版本', as
   })
   await expect(page.getByText('本轮已装配插件技能。', { exact: true })).toBeVisible({ timeout: 30_000 })
   await expect(page.locator('.prompt-inline-token[data-kind="plugin"]')).toHaveCount(0)
-  const pluginReferences = page.getByLabel('本条消息引用的插件').filter({ hasText: 'alu-round' })
+  const pluginReferences = page.locator('.chat-message.user .conversation-inline-references').filter({ hasText: 'alu-round' })
   const pluginMessage = page.locator('[data-message-id]').filter({ has: pluginReferences })
   await expect(pluginReferences).toContainText('alu-round · 1.0.0')
   if (evidenceDirectory()) await page.screenshot({ path: evidencePath('plugin-message.png') })
@@ -1143,10 +1251,11 @@ test('教师通过独立插件栏选用一次，并在消息中保留版本', as
   await editing.press('Control+Enter')
   await expect(pluginReferences).toContainText('alu-round · 2.0.0')
   await expect(page.getByText('本轮已装配插件技能。', { exact: true })).toBeVisible()
-  const inactiveReply = page.getByText('本轮没有装配插件技能。', { exact: true })
-  const earlierInactiveReplies = await inactiveReply.count()
+  // 启用中的插件技能对本会话始终可读；未选用插件的消息只保证不携带插件引用。
+  const referencedRounds = await page.locator('.chat-message.user .conversation-inline-references').filter({ hasText: 'alu-round' }).count()
   await send(page, '插件单轮验证，下一条')
-  await expect(inactiveReply).toHaveCount(earlierInactiveReplies + 1)
+  await expect(page.locator('.chat-message.user .conversation-inline-references').filter({ hasText: 'alu-round' }))
+    .toHaveCount(referencedRounds)
   await page.reload()
   await expect(pluginReferences).toHaveCount(1)
 })

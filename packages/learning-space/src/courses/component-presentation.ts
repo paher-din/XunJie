@@ -69,17 +69,6 @@ function inspect(root: HTMLElement, expected: Profiles | null) {
           : el.matches('.xj-mono,.xj-metric-value,.is-num') ? 'mono'
             : 'body';
     const style = view.getComputedStyle(el);
-    // Sample the settled style. A newly focused field or hovered/pressed button can
-    // be midway through the same foundation transition as its reference, at a different frame time.
-    if (field || isButton) {
-      void style.boxShadow;
-      void style.backgroundColor;
-      void style.borderTopColor;
-      void style.color;
-      for (const animation of el.getAnimations()) {
-        if (animation instanceof CSSTransition) animation.finish();
-      }
-    }
     const props = ['font-family'];
     if (expected && (role === 'body' || role === 'mono') && ![11,12,13,15,17,20,22,28,34].includes(parseFloat(style.fontSize))) {
       return { profiles, issue: tag + ' 的字号 ' + style.fontSize + ' 不在底座字号阶梯内' };
@@ -90,9 +79,22 @@ function inspect(root: HTMLElement, expected: Profiles | null) {
     if (isButton && !role.startsWith('choice')) props.push('height','border-top-width','border-top-color');
     else if (isButton) props.push('border-top-width','border-top-color');
     const values: Record<string,string> = {};
+    const read = () => { for (const prop of props) values[prop] = style.getPropertyValue(prop); };
+    // A click leaves the pointer on the control, and a control that moved out from
+    // under it starts the reverse transition only on the next style recalc. Read
+    // once to force that recalc, settle whatever transition it started, then read
+    // the settled values, so the role classified above and the compared values
+    // always describe one state.
+    read();
+    if (field || isButton) {
+      for (const animation of el.getAnimations()) {
+        if (!(animation instanceof CSSTransition)) continue;
+        try { animation.finish(); } catch { /* infinite or idle */ }
+      }
+      read();
+    }
     for (const prop of props) {
-      const value = style.getPropertyValue(prop);
-      values[prop] = value;
+      const value = values[prop]!;
       if (expected && expected[role]?.[prop] !== value) return { profiles, issue:
         (el.id ? '#' + el.id : tag) + ' 的 ' + prop + ' 为 ' + value + '，正式控件要求 ' + expected[role]?.[prop] };
     }
