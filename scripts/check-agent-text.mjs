@@ -22,7 +22,7 @@ const ARCHIVE = /^docs\/(?:.*\/)?references\//;
 // gate never reads it. Provenance is history, not derivable from the files:
 // these arrived in one bulk import (skills/LICENSE-mattpocock-skills.txt), from
 // emilkowalski's skill set, or from the shadcn / impeccable / Phoenix vendors.
-const VENDORED = /^(skills\/(?:ask-matt|code-review|codebase-design|diagnosing-bugs|domain-modeling|fix-layout-shift|grill-me|grill-with-docs|grilling|handoff|implement|implement-spec|improve-codebase-architecture|pr|prototype|research|retro|setup-matt-pocock-skills|tdd|teach|to-questionnaire|to-spec|to-tickets|triage|wait-what|wayfinder|wizard|writing-for-agents)\/|\.agents\/skills\/(?:shadcn|impeccable|phoenix-[\w-]+)\/)/;
+const VENDORED = /^(skills\/(?:ask-matt|code-review|codebase-design|diagnosing-bugs|domain-modeling|fix-layout-shift|grill-me|grill-with-docs|grilling|handoff|implement|implement-spec|improve-codebase-architecture|pr|prototype|research|retro|setup-matt-pocock-skills|tdd|teach|to-questionnaire|to-spec|to-tickets|triage|wait-what|wayfinder|wizard|writing-for-agents|phoenix-[\w-]+)\/|\.agents\/skills\/(?:shadcn|impeccable|phoenix-[\w-]+)\/)/;
 
 export function agentTextCategory(path) {
   if (ARCHIVE.test(path)) return null;
