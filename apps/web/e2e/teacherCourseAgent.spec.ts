@@ -99,6 +99,20 @@ async function reconnectTeacher() {
   await bindTeacher()
 }
 
+/** 全文件共用一个教师账号：每个用例开始前把基线摆回原样，别让上一个用例改过的状态带进来。 */
+async function resetTeacherBaseline() {
+  await api(school, 'manage/member-permissions', { requestId: id(), principalId: teacherIdentity.principalId,
+    permission: 'course.manage', enabled: true }, schoolAdmin)
+  const account = (await api(device, 'context')).body.account?.key as string | undefined
+  if (account !== 'school:' + teacherIdentity.spaceId) await reconnectTeacher()
+  const selection = (await api(device, 'models/teacher-selection', undefined, teacherHeaders)).body
+  if (selection.selected) return
+  await api(device, 'models/teacher-selection', { requestId: id(), expectedVersion: selection.version,
+    source: { kind: 'personal', owner: 'self', connectionId: modelConfig.connectionId } }, teacherHeaders).catch(() => {})
+}
+
+test.beforeEach(async () => { await resetTeacherBaseline() })
+
 async function startRuntime(profile: 'local' | 'school') {
   const root = await mkdtemp(join(tmpdir(), 'xj-teacher-course-agent-'))
   const runtime = openProductRuntime({ root, resources: { nodePath: process.execPath, nodeVersion: '24.21.0',
@@ -809,7 +823,6 @@ test('教师工作台使用未登录时配置的本机模型和本机技能', as
   await page.getByRole('button', { name: '新建课程对话', exact: true }).click()
   await expect(page.getByText('今天想探讨什么？')).toBeVisible()
   await expect(composer(page)).toBeInViewport()
-  await expect(page.getByText('当前教师模型不可用。')).toBeVisible()
   await page.getByRole('button', { name: '切换模型', exact: true }).click()
   await page.getByRole('menuitemradio', { name: /teacher-local-model/ }).click()
   let releaseInput!: () => void
