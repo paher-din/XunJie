@@ -3368,6 +3368,19 @@ body {
     scale 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) 0.06s,
     visibility 0s linear 0.06s;
 }
+/* 加号 / 技能面板与圆钮占同一槽：面板展开时圆钮整块让位，否则它压在面板条目上吃掉点击。 */
+.composer-anchor:has(.prompt-panel-slot[data-open='true']) .back-bottom {
+  opacity: 0;
+  translate: 0 10px;
+  scale: 0.86;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 0.15s cubic-bezier(0.3, 1, 0.35, 1),
+    translate 0.15s cubic-bezier(0.3, 1, 0.35, 1),
+    scale 0.15s cubic-bezier(0.3, 1, 0.35, 1),
+    visibility 0s linear 0.15s;
+}
 /* 悬停不改样子（用户指定）：不换色、不动箭头，也不吃全局 button:hover 的压暗；
    按压仍有 0.94 下压这一档反馈。 */
 .back-bottom:hover {
