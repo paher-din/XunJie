@@ -161,7 +161,7 @@ OFL 允许嵌入和再分发，但保留字体名称，不得单独销售字体�
 - 检查脚本按生产依赖逐一校验许可证表达式；出现 AGPL、SSPL、CC BY-NC/ND 或没有宽松选项的 GPL/LGPL 时失败。
 
 <!-- npm-production:start -->
-_共 366 个生产依赖。许可证分布：MIT 269、Apache-2.0 56、BSD-3-Clause 17、ISC 14、BSD-2-Clause 2、Unlicense 2、(AFL-2.1 OR BSD-3-Clause) 1、(BSD-3-Clause OR GPL-2.0) 1、(MIT AND Zlib) 1、(MIT OR GPL-3.0-or-later) 1、(MPL-2.0 OR Apache-2.0) 1、0BSD 1。_
+_共 365 个生产依赖。许可证分布：MIT 268、Apache-2.0 56、BSD-3-Clause 17、ISC 14、BSD-2-Clause 2、Unlicense 2、(AFL-2.1 OR BSD-3-Clause) 1、(BSD-3-Clause OR GPL-2.0) 1、(MIT AND Zlib) 1、(MIT OR GPL-3.0-or-later) 1、(MPL-2.0 OR Apache-2.0) 1、0BSD 1。_
 
 | 组件 | 版本 | 许可证 | 来源 |
 | --- | --- | --- | --- |
@@ -177,7 +177,6 @@ _共 366 个生产依赖。许可证分布：MIT 269、Apache-2.0 56、BSD-3-Cla
 | `@ai-sdk/provider-utils` | 5.0.58 | Apache-2.0 | <https://www.npmjs.com/package/@ai-sdk/provider-utils/v/5.0.58> |
 | `@anthropic-ai/sandbox-runtime` | 0.0.83 | Apache-2.0 | <https://www.npmjs.com/package/@anthropic-ai/sandbox-runtime/v/0.0.83> |
 | `@anthropic-ai/sandbox-runtime/node_modules/commander` | 12.1.0 | MIT | <https://www.npmjs.com/package/@anthropic-ai/sandbox-runtime/node_modules/commander/v/12.1.0> |
-| `@anthropic-ai/sandbox-runtime/node_modules/zod` | 3.25.76 | MIT | <https://www.npmjs.com/package/@anthropic-ai/sandbox-runtime/node_modules/zod/v/3.25.76> |
 | `@anthropic-ai/sdk` | 1.1.0 | Apache-2.0 | <https://www.npmjs.com/package/@anthropic-ai/sdk/v/1.1.0> |
 | `@arizeai/openinference-core` | 2.9.1 | Apache-2.0 | <https://www.npmjs.com/package/@arizeai/openinference-core/v/2.9.1> |
 | `@arizeai/openinference-core/node_modules/@opentelemetry/api` | 1.9.1 | Apache-2.0 | <https://www.npmjs.com/package/@arizeai/openinference-core/node_modules/@opentelemetry/api/v/1.9.1> |
@@ -530,7 +529,7 @@ _共 366 个生产依赖。许可证分布：MIT 269、Apache-2.0 56、BSD-3-Cla
 | `xmlchars` | 2.2.0 | MIT | <https://www.npmjs.com/package/xmlchars/v/2.2.0> |
 | `xtend` | 4.0.2 | MIT | <https://www.npmjs.com/package/xtend/v/4.0.2> |
 | `yaml` | 2.8.2 | ISC | <https://www.npmjs.com/package/yaml/v/2.8.2> |
-| `zod` | 4.6.5 | MIT | <https://www.npmjs.com/package/zod/v/4.6.5> |
+| `zod` | 4.6.7 | MIT | <https://www.npmjs.com/package/zod/v/4.6.7> |
 <!-- npm-production:end -->
 
 ## 发布包中的许可材料

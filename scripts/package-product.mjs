@@ -534,18 +534,34 @@ export async function pruneCommandSandbox(nodeModulesDir, packageDirectories) {
   }
 }
 
+// GHSA-mrhx-c7xc-m3w5 was fixed in the v4 core. Sandbox 0.0.83 uses
+// zod/v3 for both its config and decider. Keep that API, but never ship
+// the old second package (which also contains an affected v4 core).
+// The v3 API does not gain v4 size checks. command-windows.ts constructs
+// the policy internally, without the SDK config loader or a decider endpoint.
+export async function checkCommandSandboxZod(nodeModules) {
+  const sdk = createRequire(join(nodeModules, '@anthropic-ai/sandbox-runtime/package.json'));
+  const manifest = await realpath(join(nodeModules, 'zod/package.json'));
+  const { version } = JSON.parse(await readFile(manifest, 'utf8'));
+  const { dependencies } = JSON.parse(await readFile(join(root, 'scripts/command-sandbox/package.json'), 'utf8'));
+  if (version !== dependencies.zod || sdk.resolve('zod/package.json') !== manifest
+      || sdk.resolve('zod/v3') !== createRequire(manifest).resolve('zod/v3')) {
+    throw new Error(`Expected the Windows sandbox to resolve zod/v3 from shared zod@${dependencies.zod}.`);
+  }
+}
+
 /** Windows command sandbox stays a real package so its native broker and MXC loader keep their own paths. */
 export async function stageCommandSandbox(app, platform) {
   if (platform !== 'win32-x64') return [];
   const staging = await mkdtemp(join(tmpdir(), 'xj-command-sandbox-'));
   try {
-    await writeFile(join(staging, 'package.json'), `${JSON.stringify({
-      private: true,
-      dependencies: { '@anthropic-ai/sandbox-runtime': '0.0.83', '@microsoft/mxc-sdk': '1.2.0' },
-    })}\n`);
+    // This is a separate npm root. Workspace overrides do not apply here.
+    for (const file of ['package.json', 'package-lock.json']) {
+      await cp(join(root, 'scripts/command-sandbox', file), join(staging, file));
+    }
     // koffi's install script rebuilds for the machine running the package step.
     // The Windows binary is the optional prebuild; compiling it here fails on macOS.
-    const command = await npmCommand(['install', '--omit=dev', '--ignore-scripts', '--os=win32', '--cpu=x64', '--prefix', staging]);
+    const command = await npmCommand(['ci', '--omit=dev', '--include=optional', '--ignore-scripts', '--os=win32', '--cpu=x64', '--prefix', staging]);
     if (!command) throw new Error('打包 Windows 命令沙箱需要 npm。');
     await run(command[0], command[1], { cwd: staging });
     const installed = join(staging, 'node_modules');
@@ -561,6 +577,7 @@ export async function stageCommandSandbox(app, platform) {
       } else copied.push(join(destination, name));
     }
     await pruneCommandSandbox(destination, copied);
+    await checkCommandSandboxZod(destination);
     const packages = [];
     for (const directory of copied) {
       if (await exists(directory)) packages.push(directory);

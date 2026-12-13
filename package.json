@@ -42,12 +42,19 @@
     "probe:native-product": "node scripts/probe-native-macos-product.mjs",
     "prepare": "node scripts/install-git-hooks.mjs"
   },
+  "overrides": {
+    "@anthropic-ai/sandbox-runtime@0.0.83": {
+      "zod": "$zod"
+    }
+  },
   "devDependencies": {
+    "@anthropic-ai/sandbox-runtime": "0.0.83",
     "@babel/parser": "7.29.9",
     "electron-builder": "26.18.0",
     "entities": "9.0.0",
     "esbuild": "0.28.2",
     "marked": "18.1.0",
-    "wabt": "1.0.36"
+    "wabt": "1.0.36",
+    "zod": "4.6.7"
   }
 }

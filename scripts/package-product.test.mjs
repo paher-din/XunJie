@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -181,6 +181,66 @@ test('the current product source graph ships the v3 turn loop and chunk transpor
   assert.equal(migrations[12].name, 'agent-session-transport-v2');
   assert.match(migrations[12].sql, /CREATE TABLE agent_chunk_transfers/);
   assert.match(migrations[12].sql, /CREATE TABLE agent_chunk_parts/);
+});
+
+test('bounded Zod 4 collections check their size before parsing members', async () => {
+  const { z } = await import('zod');
+  const parsed = [];
+  const item = z.string().transform(value => { parsed.push(value); return value; });
+  const schema = z.array(item).max(1);
+  assert.equal(schema.safeParse(['red', 'blue']).success, false);
+  assert.deepEqual(parsed, []);
+  assert.deepEqual(schema.parse(['red']), ['red']);
+  assert.deepEqual(parsed, ['red']);
+});
+
+test('the command sandbox uses the shared Zod v3 API and preserves Windows access rules', async () => {
+  const { SandboxRuntimeConfigSchema } = await import('@anthropic-ai/sandbox-runtime');
+  const { z } = await import('zod/v3');
+  assert.ok(SandboxRuntimeConfigSchema instanceof z.ZodType);
+  const filesystem = {
+    denyRead: [{ path: 'C:\\school', literal: true }], denyWrite: [],
+    allowRead: [], allowWrite: [{ path: 'C:\\session', literal: true }],
+  };
+  for (const windows of [{ backend: 'mxc' }, { backend: 'srt-win', srtWin: { path: fileURLToPath(import.meta.url) } }]) {
+    const config = { windows, filesystem, network: { allowedDomains: [], deniedDomains: [] } };
+    const accepted = SandboxRuntimeConfigSchema.parse(config);
+    assert.deepEqual(accepted.filesystem, filesystem);
+    assert.deepEqual(accepted.windows, windows);
+    const rejected = SandboxRuntimeConfigSchema.safeParse({ ...config, filesystem: { ...filesystem, denyRead: [false] } });
+    assert.equal(rejected.success, false);
+    assert.deepEqual(rejected.error.issues[0].path, ['filesystem', 'denyRead', 0]);
+  }
+});
+
+test('the Windows stage rejects a second Zod package shadowing the shared copy', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'xj-sandbox-zod-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const modules = join(dir, 'node_modules');
+  const source = dirname(fileURLToPath(import.meta.resolve('zod/package.json')));
+  const install = async target => {
+    await mkdir(join(target, 'v3'), { recursive: true });
+    for (const file of ['package.json', 'v3/index.cjs']) await cp(join(source, file), join(target, file));
+  };
+  await install(join(modules, 'zod'));
+  await packaging.checkCommandSandboxZod(modules);
+  await install(join(modules, '@anthropic-ai/sandbox-runtime/node_modules/zod'));
+  await assert.rejects(packaging.checkCommandSandboxZod(modules), /shared zod/);
+});
+
+test('the isolated Windows install and workspace lock the same sandbox and Zod archives', async () => {
+  const lock = async dir => JSON.parse(await readFile(new URL(dir + 'package-lock.json', import.meta.url), 'utf8')).packages;
+  const main = await lock('../');
+  const windows = await lock('./command-sandbox/');
+  for (const name of ['@anthropic-ai/sandbox-runtime', '@microsoft/mxc-sdk', 'zod']) {
+    const key = 'node_modules/' + name;
+    assert.match(windows[key].integrity, /^sha512-/);
+    assert.equal(windows[key].integrity, main[key].integrity);
+    assert.equal(windows[key].version, main[key].version);
+  }
+  for (const packages of [main, windows]) {
+    assert.deepEqual(Object.keys(packages).filter(key => key.endsWith('node_modules/zod')), ['node_modules/zod']);
+  }
 });
 
 test('Windows command sandbox drops architectures and modules the product never loads', async t => {
