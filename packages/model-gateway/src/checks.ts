@@ -10,6 +10,7 @@ import { createLearningAdmission, learningReservationUnits, lockLearningAdmissio
 import { validateMessagesNative, type MessagesPayload } from './messages.js';
 import { testPreflight, testVerdict } from './test-payload.js';
 import { errorFacts, networkFailureReason } from './upstream-facts.js';
+import { failedBeforeConnect } from './network-policy.js';
 import { fixedPermit } from './session-permits.js';
 import { createTransportCompletion } from './transport-completion.js';
 import { encodedImageCount, measureNativeCapacity } from './request-capacity.js';
@@ -35,6 +36,27 @@ export function modelSessionIdentity(identity: ModelCleanupScope, sessionId: str
 }
 const sessionOf = (identity: ModelCleanupScope, attemptId: string, segmentId?: string) =>
   'xunjie-' + digest({ scope: scopeOf(identity), ...(segmentId ? { segmentId } : { attemptId }) });
+/**
+ * Observed provider output ceilings, keyed by route. A provider stops at its own limit no matter
+ * what the request asks for, so a value learned from a truncated attempt bounds later requests.
+ * Process-local on purpose: it is a measurement cache, not configuration.
+ */
+const outputCeilings = new Map<string, number>();
+const routeKeyOf = (connection: ModelConnection) => connection.protocol + '\n' + connection.baseUrl + '\n' + connection.modelId;
+export function observeOutputCeiling(connection: ModelConnection) { return outputCeilings.get(routeKeyOf(connection)); }
+export function rememberOutputCeiling(connection: ModelConnection, produced: number) {
+  const key = routeKeyOf(connection), previous = outputCeilings.get(key);
+  if (previous !== undefined && previous <= produced) return;
+  outputCeilings.set(key, produced);
+  console.warn(JSON.stringify({ kind: 'model-output-ceiling-observed', modelId: connection.modelId,
+    requested: connection.maxOutputTokens ?? null, observed: produced }));
+}
+/** Learning payloads keep the caller's timeout, but never ask a provider for more output than it emits. */
+function cappedLearningLimits(connection: ModelConnection, limits: ModelLearningInput['limits']): ModelLearningInput['limits'] {
+  const observed = observeOutputCeiling(connection);
+  if (observed === undefined || observed >= limits.maxOutputTokens) return limits;
+  return { ...limits, maxOutputTokens: observed };
+}
 const traceSessionOf = (identity: ModelCleanupScope, attemptId: string, segment?: ModelAttempt['segment']) =>
   segment?.sessionId ? modelSessionIdentity(identity, segment.sessionId) : sessionOf(identity, attemptId, segment?.segmentId);
 export function createChecks(storage: OwnedStorage, owner: {
@@ -172,23 +194,16 @@ export function createChecks(storage: OwnedStorage, owner: {
     const body = await read(identity, attemptId);
     if (body.state !== 'completed' || !body.physicalRequestEnded || body.connection.protocol !== 'responses' || !body.resultRef) return null;
     const native = await responsesResult(body, await storage.readResource(body.resultRef));
-    const limit = 16_000;
-    let text = '';
-    let truncated = false;
+    const parts: string[] = [];
     for (const item of native.output) {
       if (!item || typeof item !== 'object' || !('type' in item) || item.type !== 'reasoning'
         || !('summary' in item) || !Array.isArray(item.summary)) continue;
       for (const part of item.summary) {
         if (!part || typeof part !== 'object' || part.type !== 'summary_text' || typeof part.text !== 'string' || !part.text.trim()) continue;
-        const fragment = (text ? '\n\n' : '') + part.text;
-        const remaining = limit - text.length;
-        if (fragment.length > remaining) truncated = true;
-        text += fragment.slice(0, remaining);
+        parts.push(part.text);
       }
     }
-    // A bounded prefix must not split a Unicode surrogate pair or invent an ellipsis.
-    if (/[\uD800-\uDBFF]$/.test(text)) { text = text.slice(0, -1); truncated = true; }
-    return text ? { source: 'model-native', text, truncated } : null;
+    return parts.length ? { source: 'model-native', text: parts.join('\n\n'), truncated: false } : null;
   }
   const progressBodySchema = modelProgressSchema;
   async function progress(identity: SpaceIdentity, attemptId: string) {
@@ -210,7 +225,10 @@ export function createChecks(storage: OwnedStorage, owner: {
       const tools = new Map((prior.tools ?? []).map(item => [item.callId, item]));
       for (const item of snapshot.tools ?? []) {
         const before = tools.get(item.callId);
-        if (before ? item.name === before.name && item.text.length > before.text.length && item.text.startsWith(before.text) : tools.size < 8)
+        const advanced = before && item.name === before.name && (item.property === 'argument-length'
+          ? before.property === 'argument-length' && item.characters > before.characters
+          : before.property === 'html' && item.text.length > before.text.length && item.text.startsWith(before.text));
+        if (before ? advanced : tools.size < 8)
           tools.set(item.callId, item);
       }
       const nextTools = [...tools.values()];
@@ -315,7 +333,7 @@ export function createChecks(storage: OwnedStorage, owner: {
     const personalCheck = input.purpose === 'connection-check' && snapshot.source?.kind === 'personal';
       const test = input.purpose === 'connection-check' ? input.test : undefined;
       const limits = test ? { maxOutputTokens: resolveModelCapacity(snapshot.connection).maxOutputTokens, timeoutMs: input.limits.timeoutMs! }
-        : learning ? input.limits : snapshot.policy ? { maxOutputTokens: Math.min(input.limits.maxOutputTokens, snapshot.policy.maxOutputTokens),
+        : learning ? cappedLearningLimits(snapshot.connection, input.limits) : snapshot.policy ? { maxOutputTokens: Math.min(input.limits.maxOutputTokens, snapshot.policy.maxOutputTokens),
         timeoutMs: Math.min(input.limits.timeoutMs!, snapshot.policy.timeoutMs) } : input.limits;
       const diagnostic = test ? testPreflight(snapshot.connection, test.item, limits, snapshot.policy) : undefined;
       const payload = diagnostic ? {} : modelSessionPayload(snapshot.connection,
@@ -529,7 +547,13 @@ export function createChecks(storage: OwnedStorage, owner: {
       const trackedFetch: typeof fetch = async (input, init) => {
         await assertCurrentPermit(identity, attempt, 'dispatch');
         if (controller.signal.aborted) throw new StorageError('forbidden');
-        openedUpstream = true; return requestFetch(input, init);
+        const previouslyOpened = openedUpstream;
+        openedUpstream = true;
+        try { return await requestFetch(input, init); }
+        catch (error) {
+          if (failedBeforeConnect(error)) openedUpstream = previouslyOpened;
+          throw error;
+        }
       };
       // Only learning runs publish an incremental, credential-safe preview. Probe/check
       // attempts keep their single settled result and do not add progress rows.
@@ -601,6 +625,15 @@ export function createChecks(storage: OwnedStorage, owner: {
         result.reason = interruption === 'maintenance' ? 'maintenance-interrupted' : 'timeout';
         result.toolIntents = [];
       }
+      // Learn the provider's real output ceiling from the attempt that hit it. The requested
+      // ceiling is only a request: relays stop at their own limit, so the next attempt must not
+      // ask for more than the provider actually emits. Only a request that asked for the
+      // connection's full output capacity is evidence about the provider; a compaction or probe
+      // call carrying its own small budget would otherwise drag the whole route down to it.
+      const askedForFullCapacity = attempt.limits.maxOutputTokens >= (attempt.connection.maxOutputTokens ?? Number.POSITIVE_INFINITY);
+      if (askedForFullCapacity && result.state === 'incomplete' && (result.reason === 'length' || result.reason === 'max_output_tokens' || result.reason === 'max_tokens')
+        && result.usage.state === 'final' && typeof result.usage.outputTokens === 'number' && result.usage.outputTokens > 0)
+        rememberOutputCeiling(attempt.connection, result.usage.outputTokens);
       const verdict = testVerdict(attempt.test, result);
       const resource = await storage.stageResource({ uploadId: randomUUID(), scope: 'model-result:' + attempt.attemptId,
         bytes: Buffer.from(JSON.stringify(result.native)), mediaType: 'application/json', contentVersion: 1 });
@@ -611,7 +644,7 @@ export function createChecks(storage: OwnedStorage, owner: {
         if (body.resultRef) return { resultRef: body.resultRef };
         const pending = revocations.get(attempt.attemptId);
         const revoked = pending !== undefined || body.cancelRequested && ['authorization-lost', 'authorization-unconfirmed'].includes(body.reason);
-        const next = { ...body, ...(!revoked && verdict.diagnostic ? { diagnostic: verdict.diagnostic } : {}),
+        const next = { ...body, ...(!revoked && attempt.purpose === 'learning' && 'toolArgumentFeedback' in result && result.toolArgumentFeedback ? { toolArgumentFeedback: result.toolArgumentFeedback } : {}), ...(!revoked && verdict.diagnostic ? { diagnostic: verdict.diagnostic } : {}),
           state: revoked ? 'cancelled' as const : verdict.state, reason: revoked ? pending?.reason ?? body.reason : verdict.reason,
           cancelRequested: body.cancelRequested || revoked, dispatched: body.dispatched && openedUpstream, text: result.text, usage: result.usage,
           ...('upstream' in result && result.upstream ? { upstream: result.upstream } : {}),

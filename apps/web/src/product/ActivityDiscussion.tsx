@@ -49,7 +49,7 @@ export default function ActivityDiscussion({ activity, spaceKey, namespace, auth
       })
     }
   }, [open, viewActive, authorized, readOnly, client, sessionId])
-  const pendingQuestion = agent?.conversation?.questions.find(question => question.state === 'pending')
+  const pendingQuestion = agent?.pendingQuestion
   const closingQuestion = useClosingQuestion(pendingQuestion)
   const conversationActive = !!agent?.active
   const conversationPending = !!agent && !agent?.conversation && !agentSessionError && !artifacts.entries.length

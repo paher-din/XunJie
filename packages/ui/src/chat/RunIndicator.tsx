@@ -30,6 +30,7 @@ const CIRCLE_A = 'M 12 8 C 14.21 8 16 9.79 16 12 C 16 14.21 14.21 16 12 16 C 9.7
 
 export interface RunIndicatorProps {
   phase: RunPhase
+  activeLabel?: string | undefined
   /** 已知总时长（执行记录行）：直接显示，不再自己走表。 */
   durationMs?: number
   /** 只有开始时间时（等待行）自己每 1000ms 走一格。 */
@@ -86,7 +87,7 @@ function RollingWord({ text, animate, initialPrevious = '' }: { text: string; an
   )
 }
 
-export function RunIndicator({ phase, durationMs, since, flowKey }: RunIndicatorProps) {
+export function RunIndicator({ phase, activeLabel, durationMs, since, flowKey }: RunIndicatorProps) {
   const settled = phase === 'settled'
   const elapsed = useElapsed(phase, durationMs, since)
   const flow = flowKey ?? (since === undefined ? undefined : String(since))
@@ -114,7 +115,8 @@ export function RunIndicator({ phase, durationMs, since, flowKey }: RunIndicator
         </svg>
       </span>
       {/* 动效词只给眼睛看：等待行由外层 role=status 的静态句播报，执行记录头由 aria-label 播报。 */}
-      <span aria-hidden="true"><RollingWord text={RUN_PHASE_LABEL[phase]} animate={!settled} initialPrevious={initialPrevious} /></span>
+      <span aria-hidden="true">{!settled && activeLabel ? activeLabel :
+        <RollingWord text={RUN_PHASE_LABEL[phase]} animate={!settled} initialPrevious={initialPrevious} />}</span>
       <span className="run-time" aria-hidden="true">{formatDuration(elapsed)}</span>
     </span>
   )

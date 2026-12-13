@@ -56,7 +56,9 @@ test('installed client uses the real school subject to choose school or device m
       'x-xj-expected-subject': [completed.value.identity.environmentId, completed.value.identity.spaceId, completed.value.identity.principalId].join('.') };
     const selected = await clientApi('models/selection', undefined, headers);
     assert.equal(selected.status, 200); assert.equal(selected.value.selected.kind, 'school');
-    assert.equal(selected.value.options.find(item => item.origin === 'device').connection.connectionId, deviceConfig.connectionId);
+    const matches = selected.value.options.filter(item => item.connection.connectionId === deviceConfig.connectionId);
+    assert.deepEqual(matches.map(item => [item.kind, item.origin]), [['personal', 'self']]);
+    assert.equal(JSON.stringify(selected.value).includes(deviceConfig.credential.value), false);
     const prefix = { system: 'Check school capabilities through the installed client', tools: [],
       options: { requiredCapabilities: ['images', 'nativeReplay'] } };
     const preflight = await clientApi('models/capabilities', { source: { selected: true, selectionVersion: 0 }, prefix }, headers);
@@ -190,9 +192,9 @@ test('installed client with a local Agent selects a remote school model from its
     const schoolData = schoolState.environment.services.find(item => item.unit === 'learning-data');
     const dependencyId = randomUUID();
     const dependency = await school.authorize({ sourceEnvironmentId: localAgent.environmentId, sourceServiceId: localAgent.serviceId,
-      sourceInstallationId: clientState.environment.installationId, capabilities: ['teaching.dependencies'] }, schoolData.serviceId);
+      sourceInstallationId: clientState.environment.installationId, capabilities: ['agent.dependencies.v2'] }, schoolData.serviceId);
     await client.connect({ connectionId: dependencyId, sourceEnvironmentId: localAgent.environmentId, sourceServiceId: localAgent.serviceId,
-      target: schoolData, requiredCapabilities: ['teaching.dependencies'], optionalCapabilities: [], credentialRef: 'school-selection-dependency' }, dependency.token);
+      target: schoolData, requiredCapabilities: ['agent.dependencies.v2'], optionalCapabilities: [], credentialRef: 'school-selection-dependency' }, dependency.token);
     const memberConnection = JSON.parse(await resolveCredential(clientRoot, 'school-client-' + requestId));
     assert.equal((await call(schoolState.endpoint, 'manage/agent-binding', { requestId: randomUUID(), identity: memberConnection.grant.identity,
       connectionId: requestId, target: localAgent,

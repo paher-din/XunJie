@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { componentImportSchema } from '@xunjie/contracts/components'
 import { componentReturnPaths, componentStageViewSchema, courseBrowserReviewSchema, courseComponentReviewSchema } from '@xunjie/contracts/course-component-design'
 import { Button } from '@xunjie/ui/foundation'
@@ -23,7 +23,7 @@ type ResultProps = {
   library?: { subject: SessionSubject; onOpenDesigner?(componentId: string): void }
 }
 export function CourseComponentStage({ result, toolCallId, onExpand, onContinue, disabled }: {
-  result: Record<string, unknown>; toolCallId: string; onExpand(): void; onContinue?(title: string): void; disabled: boolean
+  result: Record<string, unknown>; toolCallId: string; onExpand(): void; onContinue?(title: string, stage: 'plan' | 'detail'): void; disabled: boolean
 }) {
   const anchor = 'course-design-' + toolCallId
   const details = useRef<HTMLDetailsElement>(null)
@@ -41,13 +41,23 @@ export function CourseComponentStage({ result, toolCallId, onExpand, onContinue,
   const parsed = componentStageViewSchema.safeParse(result.view)
   if (!parsed.success) return null
   const view = parsed.data
+  const constraints = view.stage === 'plan'
+    ? view.plan.constraints ?? []
+    : z.array(z.string().trim().min(1).max(400)).max(8).safeParse(result.constraints).data ?? []
   const returnPaths = componentReturnPaths.safeParse(result.returnPaths).data ?? []
   const title = view.stage === 'plan' ? view.plan.title : view.title
   return <details ref={details} className="course-component-review" id={anchor} onToggle={event => { if (event.currentTarget.open) onExpand() }}>
-    <summary>{view.stage === 'plan' ? '已确认方案' : '详细设计'} · {title}</summary>
+    <summary>{view.stage === 'plan' ? '已确认方案' : '详细设计'} · {title}
+      {onContinue && <Button variant="outline" disabled={disabled} onClick={event => {
+        event.preventDefault()
+        event.stopPropagation()
+        onContinue(title, view.stage)
+      }}>{view.stage === 'plan' ? '继续此方案' : '继续此设计'}</Button>}
+    </summary>
     {view.stage === 'plan' ? <dl>
       <dt>学习目标</dt><dd>{view.plan.goal}</dd><dt>学生操作</dt><dd>{view.plan.activity}</dd>
       <dt>反馈时机</dt><dd>{view.plan.feedback}</dd><dt>验收依据</dt><dd>{view.plan.evidence}</dd>
+      {constraints.length > 0 && <><dt>必须保留</dt><dd><ol>{constraints.map((item, index) => <li key={index}>{item}</li>)}</ol></dd></>}
     </dl> : <>
       <p>{view.goal}</p><dl>
         <dt>课堂材料</dt><dd>{view.design.materials}</dd><dt>桌面布局</dt><dd>{view.design.layout}</dd>
@@ -57,27 +67,32 @@ export function CourseComponentStage({ result, toolCallId, onExpand, onContinue,
           <dt>反馈时机验收</dt><dd>{[view.coverage.feedback].flat().join('、')}</dd>
           <dt>达成依据验收</dt><dd>{[view.coverage.evidence].flat().join('、')}</dd></>}
         {returnPaths.length > 0 && <><dt>可逆操作验收</dt><dd>{returnPaths.map(path => path.promise + '（' + path.scenario + '）').join('、')}</dd></>}
+        {constraints.length > 0 && <><dt>必须保留</dt><dd><ol>{constraints.map((item, index) => <li key={index}>{item}</li>)}</ol></dd></>}
       </dl><strong>验收情景</strong><ul>{view.scenarios.map(name => <li key={name}>{name}</li>)}</ul>
     </>}
-    {onContinue && <Button variant="outline" disabled={disabled} onClick={() => onContinue(title)}>{view.stage === 'plan' ? '继续此方案' : '继续此设计'}</Button>}
   </details>
 }
 
 export function CourseComponentResult({ result, toolCallId, onExpand, onRevise, reviseDisabled, task, library, onTry }: ResultProps) {
   const anchor = 'course-component-' + toolCallId
-  const section = useRef<HTMLElement>(null)
+  const preview = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(() => location.hash === '#' + anchor)
   const initialDraftId = (result.libraryDraft as { componentId?: string } | undefined)?.componentId
   const [savedComponentId, setSavedComponentId] = useState<string | null>(() =>
     z.uuid().safeParse(initialDraftId).data ?? null,
   )
   const [savingToLibrary, setSavingToLibrary] = useState(false)
+  // The toolbar can be the last visible item above the floating composer.
+  // Position the newly inserted canvas once, without following later chat polls.
+  useLayoutEffect(() => {
+    if (open) preview.current?.scrollIntoView?.({ block: 'center', inline: 'nearest' })
+  }, [open])
   useEffect(() => {
     function reveal() {
       if (location.hash !== '#' + anchor) return
       onExpand()
       setOpen(true)
-      section.current?.scrollIntoView({ block: 'center' })
+      preview.current?.scrollIntoView?.({ block: 'center', inline: 'nearest' })
     }
     reveal()
     window.addEventListener('hashchange', reveal)
@@ -110,7 +125,7 @@ export function CourseComponentResult({ result, toolCallId, onExpand, onRevise, 
   }
   const review = component.review
   const browser = component.browser
-  return <section ref={section} id={anchor} aria-label={component.title}>
+  return <section id={anchor} aria-label={component.title}>
     <div className="course-component-actions">{onTry && <Button onClick={() => onTry(component.bundle, savedComponentId ?? undefined)}>在工作区试用这版</Button>}<Button variant="outline" aria-expanded={open} onClick={() => {
       if (!open) onExpand()
       setOpen(value => !value)
@@ -168,7 +183,7 @@ export function CourseComponentResult({ result, toolCallId, onExpand, onRevise, 
         {item.drags > 0 && (item.verifiedDrags === undefined ? '（含 ' + item.drags + ' 次拖拽）'
           : '（拖拽 ' + item.drags + ' 次，其中 ' + item.verifiedDrags + ' 次单独核实了结果变化）')}，{item.assertions} 项结果核对</li>)}</ul>
     </details>}
-    {open && <div className={'course-component-preview' + (browser || review?.layout ? ' course-component-preview--canvas' : '')}><Suspense fallback={<p role="status">正在打开组件…</p>}>
+    {open && <div ref={preview} className={'course-component-preview' + (browser || review?.layout ? ' course-component-preview--canvas' : '')}><Suspense fallback={<p role="status">正在打开组件…</p>}>
       <Preview file={component.file} />
     </Suspense></div>}
   </section>

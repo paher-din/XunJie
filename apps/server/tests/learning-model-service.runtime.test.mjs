@@ -20,7 +20,6 @@ import { provisionStorage, openStorage, createFileBackend } from '@xunjie/storag
 import { nativeFixture } from '../../../packages/storage/test/native-fixture.mjs';
 import { createModelGateway, modelMigrations } from '../../../packages/model-gateway/dist/index.js';
 import { createModelDeviceTasks } from '../../../packages/model-gateway/dist/device-tasks.js';
-import { defaultLearningAdmissionPolicy } from '../../../packages/model-gateway/dist/learning-admission.js';
 
 test('versioned learning tasks survive reopen and reject replacing original owner or recovery generation', { timeout: 60000 }, async () => {
   const fixture = await nativeFixture(); let storage;
@@ -31,9 +30,9 @@ test('versioned learning tasks survive reopen and reject replacing original owne
     const actor = { ...identity, kind: 'school' };
     const pair = { grantId: randomUUID(), installationId: randomUUID() };
     const attemptId = randomUUID();
-    const task = { taskId: randomUUID(), attemptId, operation: 'learning', formatVersion: 1,
+    const task = { taskId: randomUUID(), attemptId, operation: 'learning', formatVersion: 3,
       origin: { service: { environmentId: actor.environmentId, serviceId: randomUUID() }, identity: actor,
-        runId: randomUUID(), attemptId, recoveryGeneration: pair.installationId },
+        sessionId: randomUUID(), installationId: randomUUID(), grantId: randomUUID(), recoveryGeneration: pair.installationId },
       request: { operation: 'checks.requestPayload', identity: actor, args: [attemptId] } };
     let tasks = createModelDeviceTasks(storage, async () => {}, () => {});
     assert.deepEqual(await tasks.enqueue(actor, pair, task), task);
@@ -69,10 +68,8 @@ test('real PG and SDK dispatch returns durable acceptance while reads and cancel
     storage = await openStorage({ binding, migrations: modelMigrations, backend: createFileBackend({ id: 'files', root: fixture.root + '/objects' }) });
     let allowed = true;
     const authorize = async () => { if (!allowed) throw new StorageError('forbidden'); };
-    // This fixture deliberately starts one more request after an unconfirmed
-    // cancellation; its unknown upstream reservation must continue occupying slot 1.
-    gateway = await createModelGateway(storage, { holder: 'device', authorize,
-      learningAdmissionPolicy: { ...defaultLearningAdmissionPolicy, version: 'service-cancel-fixture-v1', maxPrincipalPhysical: 2 } });
+    // A closed local transport frees the default slot even if upstream billing is unknown.
+    gateway = await createModelGateway(storage, { holder: 'device', authorize });
     const connectionId = randomUUID();
     await gateway.save(identity, { requestId: randomUUID(), connectionId, expectedVersion: 0, name: 'SDK测试', protocol: 'chat-completions',
       baseUrl: `http://127.0.0.1:${upstream.address().port}/v1`, path: '/chat/completions', modelId: 'fixture', dialect: 'standard',
@@ -106,7 +103,8 @@ test('real PG and SDK dispatch returns durable acceptance while reads and cancel
     for (let n = 0; n < 200 && !(await client.checks.read(identity, input.attemptId)).physicalRequestEnded; n++) await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal((await client.checks.read(identity, input.attemptId)).physicalRequestEnded, true);
     const { rows: [unknown] } = await storage.read('SELECT * FROM model_learning_admissions WHERE attempt_id=$1', [input.attemptId]);
-    assert.equal(unknown.physical_held, true); assert.equal(unknown.upstream_ended, false);
+    assert.equal(unknown.physical_held, false); assert.equal(unknown.local_transport_ended, true);
+    assert.equal(unknown.upstream_ended, false);
     assert.equal(unknown.settled_units, null); assert.equal(unknown.settlement, 'unknown');
     assert.equal(sends, 1);
     assert.ok(seen.filter(item => item.operation === 'checks.dispatch').length >= 2);
@@ -134,7 +132,9 @@ test('real PG and SDK dispatch returns durable acceptance while reads and cancel
     assert.equal(completed.state, 'completed');
     assert.equal(completed.text, '等待结果');
     const { rows: [retained] } = await storage.read('SELECT * FROM model_learning_admissions WHERE attempt_id=$1', [input.attemptId]);
-    assert.equal(retained.physical_held, true); assert.equal(retained.settled_units, null);
+    assert.equal(retained.physical_held, false); assert.equal(retained.local_transport_ended, true);
+    assert.equal(retained.upstream_ended, false); assert.equal(retained.settled_units, null);
+    assert.equal(retained.settlement, 'unknown');
     for (const malformed of [
       { ...completed, upstream: { httpStatus: '200' } },
       { ...completed, createdAt: 'not-a-date' },
@@ -168,8 +168,9 @@ test('real PG and SDK dispatch returns durable acceptance while reads and cancel
     await gateway.deviceTasks.enqueue(actor, pair, legacy);
     await gateway.deviceTasks.complete(actor, pair, legacy.taskId, { ok: true, value: probeFact });
     assert.deepEqual((await gateway.deviceTasks.read(actor, pair, legacy.taskId)).receipt.value, probeFact);
-    const learning = { taskId: randomUUID(), attemptId: probe.attemptId, operation: 'learning', formatVersion: 1,
-      origin: { service: storage.owner, identity: actor, runId: randomUUID(), attemptId: probe.attemptId, recoveryGeneration: pair.installationId },
+    const learning = { taskId: randomUUID(), attemptId: probe.attemptId, operation: 'learning', formatVersion: 3,
+      origin: { service: storage.owner, identity: actor, sessionId: randomUUID(), installationId: randomUUID(),
+        grantId: randomUUID(), recoveryGeneration: pair.installationId },
       request: { operation: 'checks.read', identity: actor, args: [probe.attemptId] } };
     await gateway.deviceTasks.enqueue(actor, pair, learning);
     await assert.rejects(gateway.deviceTasks.complete(actor, pair, learning.taskId, { ok: true, value: probeFact }), { code: 'conflict' });

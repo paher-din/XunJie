@@ -8,7 +8,11 @@ export const acceptanceSchema = authoredComponentSchema.pick({ requiredActions: 
 const stageRecordSchema = z.object({
   turnId: z.uuid(), originId: z.uuid().nullable(), baseId: z.uuid().nullable(), planId: z.uuid().nullable(),
   view: componentStageViewSchema, acceptance: acceptanceSchema.optional(), pauseAfterPlan: z.boolean().optional(),
+  // The teacher's non-negotiables carried from the confirmed plan into the detailed design.
+  constraints: z.array(z.string().trim().min(1).max(400)).max(8).optional(),
   presentation: componentPresentationSchema.optional(), returnPaths:componentReturnPaths.optional(),
+  proofVerified: z.literal(true).optional(),
+  stateShape: z.record(z.string(), z.unknown()).optional(),
   summary: z.string().max(500).optional(),
   tags: z.array(z.string().max(40)).max(8).optional(),
   outputFormatVersion: z.union([z.literal(1), z.literal(4)]).optional(),

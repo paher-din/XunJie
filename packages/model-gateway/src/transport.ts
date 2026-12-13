@@ -91,18 +91,24 @@ export async function runModel(configuration: ModelConfiguration, apiKey: string
     return runChat(configuration, apiKey, request, signal, timeoutMs, definitions(tools), applicationSchema, send, onText, onTools, requestHeaders, onThinking);
   };
   const tracedSession = traceSessionIdentity ?? sessionIdentity;
-  return traceChainRun('xunjie.model.run', {
+  const metadata: Record<string, string | number | boolean> = {
     'xunjie.protocol': configuration.protocol, 'xunjie.model': configuration.modelId,
     'xunjie.connection': configuration.connectionId, 'xunjie.segment': segment,
     ...(attemptMetadata ? { 'xunjie.attempt.id': attemptMetadata.attemptId } : {}),
     ...(attemptMetadata?.stepId ? { 'step.id': attemptMetadata.stepId } : {}),
     ...(attemptMetadata?.turnId ? { 'turn.id': attemptMetadata.turnId } : {}),
     ...(tracedSession ? { 'session.id': tracedSession } : {}),
-  }, async () => {
+  };
+  return traceChainRun('xunjie.model.run', metadata, async () => {
     const result = await dispatch();
     const cached = result.usage.cachedTokens;
-    modelSpanMetadataWriter()?.({ 'xunjie.response.state': result.state, 'xunjie.usage.state': result.usage.state,
-      ...(cached === undefined ? {} : { 'xunjie.usage.cached_tokens': cached }) });
+    metadata['xunjie.response.state'] = result.state;
+    metadata['xunjie.usage.state'] = result.usage.state;
+    if (cached !== undefined) metadata['xunjie.usage.cached_tokens'] = cached;
+    // Unrecognized provider finish reasons can contain arbitrary text.
+    if (['upstream-network', 'upstream-timeout', 'invalid-native-result', 'malformed-response',
+      'response-limit', 'length', 'max_output_tokens', 'max_tokens'].includes(result.reason))
+      metadata['xunjie.response.reason'] = result.reason;
     return result;
   });
 }

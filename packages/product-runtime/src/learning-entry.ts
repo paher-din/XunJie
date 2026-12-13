@@ -68,6 +68,7 @@ import { validateDeployment } from './deployment.js';
 import { createExecutionRouting, createSchoolExecutionHandler, executionRoutingRequestSchema } from './execution-routing.js';
 import { collectAgentRuntimeBoundary, collectAgentRuntimeReceiverBoundary, validateAgentRuntimeBoundary } from '@xunjie/agent-runtime/maintenance';
 import { readSessionToolCall, type ScenarioInput } from '@xunjie/agent-runtime';
+import { latestComponentBuild, latestComponentDetail } from './component-build-history.js';
 import { createAgentSessions } from '@xunjie/learning-space/learning-data/agent-sessions';
 import { createSessionMaterials } from '@xunjie/learning-space/learning-data/session-materials';
 import { createPersonalProjects } from '@xunjie/learning-space/learning-data/personal-projects';
@@ -1495,28 +1496,70 @@ export async function createProductLearningApplication(context: {
               scope: { kind: 'session', sessionId: session.sessionId },
               source: { sourceId: 'local-personal', owner: { ...data!.storage.owner, version: 1 } } });
           const componentLibrary = teacherComponentLibrary ? {
+            latestDetail: (turnId: string, planId: string, originId: string | null, baseId: string | null) =>
+              latestComponentDetail(agent.storage, session.sessionId, turnId, planId, originId, baseId),
+            latestBuild: (turnId: string, designId: string, resumeOriginId?: string) =>
+              latestComponentBuild(agent.storage, session.sessionId, turnId, designId, resumeOriginId),
+            async latestPart(turnId: string, designId: string) {
+              const { rows } = await agent.storage.read(`SELECT c.tool_call_id FROM agent_tool_calls c
+                JOIN agent_steps s USING(step_id) JOIN agent_turns t USING(turn_id)
+                WHERE t.session_id=$1 AND t.turn_id=$2 AND c.name='build_course_component'
+                  AND c.state='closed' AND c.result->>'kind'='completed' AND c.result->>'outcome'='success'
+                  AND c.result#>>'{data,partDraft}'='true' AND c.result#>>'{data,designId}'=$3
+                ORDER BY s.step_no DESC, c.call_index DESC LIMIT 1`, [session.sessionId, turnId, designId]);
+              return rows[0] ? String(rows[0].tool_call_id) : undefined;
+            },
+            async latestStage(inputId: string) {
+              const { rows } = await agent.storage.read(`SELECT c.tool_call_id FROM agent_tool_calls c
+                JOIN agent_steps s USING(step_id) JOIN agent_turns t USING(turn_id)
+                WHERE t.session_id=$1 AND c.name='design_course_component' AND c.state='closed'
+                  AND c.result->>'kind'='completed' AND c.result->>'outcome'='success'
+                  AND c.result#>>'{data,originId}'=$2 AND c.result#>>'{data,view,stage}' IN ('plan','detail')
+                ORDER BY c.created_at DESC, c.call_index DESC LIMIT 1`, [session.sessionId, inputId]);
+              if (!rows[0]) return undefined;
+              const stageId = String(rows[0].tool_call_id);
+              // Only reuse source retained by the build tool for this session and confirmed plan.
+              const { rows: [build] } = await agent.storage.read(`SELECT c.tool_call_id, c.result#>>'{data,componentDraft}' AS retained,
+                  c.result#>>'{data,libraryDraft,draftId}' AS saved,
+                  left(split_part(c.result->>'summary', E'\n请直接调用', 1), 240) AS issue
+                FROM agent_tool_calls c JOIN agent_steps s USING(step_id) JOIN agent_turns t USING(turn_id)
+                JOIN agent_tool_calls d ON d.tool_call_id::text=c.input->>'designId'
+                JOIN agent_tool_calls selected ON selected.tool_call_id=$2
+                WHERE t.session_id=$1 AND c.name='build_course_component' AND c.state='closed'
+                  AND c.result->>'kind'='completed' AND selected.result#>>'{data,view,stage}'='detail'
+                  AND (c.result#>>'{data,componentDraft}'='true' OR c.result#>'{data,browserReview}' IS NOT NULL)
+                  AND (d.tool_call_id=selected.tool_call_id OR
+                    (d.result#>>'{data,originId}'=$3 AND d.result#>>'{data,planId}'=selected.result#>>'{data,planId}'))
+                ORDER BY c.created_at DESC, c.call_index DESC LIMIT 1`, [session.sessionId, stageId, inputId]);
+              return { stageId, ...(build && (build.retained === 'true' || build.saved)
+                ? { draft: { id: String(build.tool_call_id), issue: String(build.issue), saved: !!build.saved } } : {}) };
+            },
             read: async (componentId: string) => (await teacherComponentLibrary.execute(session.identity, { action: 'read', componentId })) as import('@xunjie/contracts/teacher-component-library').TeacherComponentDetail,
             list: (query?: string) => teacherComponentLibrary.list(session.identity, { status: 'all', ...(query ? { query } : {}) }),
             saveDraft: async (payload: {
               toolCallId: string;
+              previous?: { componentId: string; draftId: string; updatedAt: string; sourceToolCallId: string };
               bundle: import('@xunjie/contracts/components').ComponentImport;
               summary?: string;
               tags?: string[];
               authoredSource?: import('@xunjie/contracts/teacher-component-library').TeacherComponentAuthoredSource;
               metadata?: import('@xunjie/contracts/teacher-component-library').TeacherComponentDraftMetadata;
             }) => {
-              const detail = await teacherComponentLibrary.execute(session.identity, {
-                action: 'createDraft',
+              const previous = payload.previous;
+              const detail = teacherComponentDetailSchema.parse(await teacherComponentLibrary.execute(session.identity, {
+                ...(previous ? { action: 'saveDraft', componentId: previous.componentId, draftId: previous.draftId,
+                  expectedDraft: { updatedAt: previous.updatedAt, sourceToolCallId: previous.sourceToolCallId } }
+                  : { action: 'createDraft', origin: 'authored' }),
                 requestId: operationId(`chat-component-draft:${session.sessionId}:${payload.toolCallId}`),
-                origin: 'authored',
                 title: payload.bundle.manifest.title,
                 ...(payload.summary ? { summary: payload.summary } : {}),
                 ...(payload.tags ? { tags: payload.tags } : {}),
                 ...(payload.authoredSource ? { authoredSource: payload.authoredSource } : {}),
                 bundle: payload.bundle,
                 ...(payload.metadata ? { metadata: payload.metadata } : {}),
-              }) as { item: { componentId: string }; draft: { draftId: string } | null };
-              return { componentId: detail.item.componentId, draftId: detail.draft?.draftId ?? detail.item.componentId };
+              }));
+              if (!detail.draft) throw new StorageError('conflict');
+              return { componentId: detail.item.componentId, draftId: detail.draft.draftId, updatedAt: detail.draft.updatedAt };
             },
           } : undefined;
           const readComponentCall = (callId: string) => readSessionToolCall(agent.storage, session.sessionId, callId);
@@ -1533,6 +1576,7 @@ export async function createProductLearningApplication(context: {
               : undefined;
             return createTeacherHomeAssistant({
               port: teacherHomePort,
+              models: gateway,
               documents,
               verifyAttachment,
               readComponentCall,
@@ -1546,7 +1590,8 @@ export async function createProductLearningApplication(context: {
             : courses.teacherPublished(session.identity, session.courseId, async () => {
               await directory.read(session.identity, session.sessionId);
             });
-          return createTeacherAssistant({ course, courseId: session.courseId, documents, canSaveAttachmentEvidence: !isBoundTeacher(session.identity),
+          return createTeacherAssistant({ course, courseId: session.courseId, documents, models: gateway,
+            canSaveAttachmentEvidence: !isBoundTeacher(session.identity),
             commandTool: commandHostSupportsTool(),
             verifyAttachment,
             readComponentCall,

@@ -138,7 +138,7 @@ const resultSchemas = {
   'checks.requestPayload': nativeRequest,
   'checks.capacity': nativeCapacitySchema,
   'checks.progress': modelProgressSchema.nullable(),
-  'checks.summary': z.object({ source: z.literal('model-native'), text: z.string().max(16000), truncated: z.boolean() }).strict().nullable(),
+  'checks.summary': z.object({ source: z.literal('model-native'), text: z.string(), truncated: z.boolean() }).strict().nullable(),
   'results.retain': z.null(), 'images.upload': image, 'images.read': image,
   'images.readAttachment': z.object({ sha256: image.shape.sha256, dataBase64: modelImageInputSchema.shape.dataBase64 }).strict(),
 };

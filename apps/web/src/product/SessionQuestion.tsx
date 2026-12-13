@@ -1,6 +1,6 @@
 import { useEffect, useState, type Ref } from 'react'
 import type { AgentQuestion } from '@xunjie/contracts/agent-runtime'
-import { teachingStudentAnswerSchema, teachingStudentAskInputSchema } from '@xunjie/contracts/student-questions'
+import { sessionQuestionPresentationSchema, teachingStudentAnswerSchema } from '@xunjie/contracts/student-questions'
 import { AgentQuestion as AgentQuestionControl, AgentTraceItem } from '@xunjie/ui/chat'
 import { Icon } from '@xunjie/ui/icons'
 import type { AgentSessionController } from './useAgentSession'
@@ -9,7 +9,7 @@ import './student-questions.css'
 
 function presentationOf(question: AgentQuestion) {
   const { questionId: _questionId, sourceInputId: _sourceInputId, ...presentation } = question.presentation
-  return teachingStudentAskInputSchema.safeParse(presentation)
+  return sessionQuestionPresentationSchema.safeParse(presentation)
 }
 
 function DraftProtectionFeedback({ error, retry }: { error: string; retry: () => Promise<void> }) {

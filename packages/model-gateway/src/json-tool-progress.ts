@@ -77,6 +77,7 @@ function htmlDecoder() {
 /** No rendering or dispatch occurs here. Consumers must isolate this static preview. */
 export function createJsonToolProgress(tools: ModelTool[], apiKey: string, emit: (tools: ModelToolProgress[]) => void) {
   const declared = new Set(tools.filter(tool => tool.progress?.kind === 'json-string' && tool.progress.property === 'html').map(tool => tool.name));
+  const counted = new Set(tools.filter(tool => tool.progress?.kind === 'argument-length').map(tool => tool.name));
   const calls = new Map<string, { name: string; raw: string; stopped: boolean; decode: ReturnType<typeof htmlDecoder>;
     publish: ReturnType<typeof createProgressPublisher> }>();
   const visible = new Map<string, ModelToolProgress>();
@@ -84,14 +85,15 @@ export function createJsonToolProgress(tools: ModelTool[], apiKey: string, emit:
   return (fields: ToolArgumentProgress[]) => {
     const previousRevision = revision;
     for (const field of fields) {
-      if (!declared.has(field.name) || !field.callId || field.callId.length > 200
+      if ((!declared.has(field.name) && !counted.has(field.name)) || !field.callId || field.callId.length > 200
         || apiKey && (field.callId.includes(apiKey) || field.name.includes(apiKey))) continue;
       let call = calls.get(field.callId);
       if (!call) {
         if (calls.size >= 8) continue;
         call = { name: field.name, raw: '', stopped: false, decode: htmlDecoder(), publish: createProgressPublisher(apiKey, text => {
           text = unicodePrefix(text);
-          const previous = visible.get(field.callId)?.text ?? '';
+          const item = visible.get(field.callId);
+          const previous = item?.property === 'html' ? item.text : '';
           if (text.length > previous.length && text.startsWith(previous)) {
             visible.set(field.callId, { callId: field.callId, name: field.name, property: 'html', text }); revision++;
           }
@@ -106,6 +108,16 @@ export function createJsonToolProgress(tools: ModelTool[], apiKey: string, emit:
       }
       if (field.arguments.length > 2_000_000) { call.stopped = true; continue; }
       const fragment = field.arguments.slice(call.raw.length); call.raw = field.arguments;
+      // Count only. No partial source, teacher material or argument values
+      // belong in a progress event. Bound writes for long streamed documents.
+      if (counted.has(field.name)) {
+        const previous = visible.get(field.callId);
+        if (previous?.property !== 'argument-length' || call.raw.length - previous.characters >= 256) {
+          visible.set(field.callId, { callId: field.callId, name: field.name, property: 'argument-length', characters: call.raw.length });
+          revision++;
+        }
+        continue;
+      }
       call.publish(call.decode(fragment));
     }
     if (revision !== previousRevision) emit([...visible.values()].map(item => ({ ...item })));

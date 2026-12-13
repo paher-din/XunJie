@@ -72,7 +72,7 @@ async function fixture() {
 }
 function View({ env, standalone = false }: { env: Awaited<ReturnType<typeof fixture>>; standalone?: boolean }) {
   controller = useAgentSession(env.client, env.sessionId, true)
-  const pendingQuestion = controller.conversation?.questions.find(question => question.state === 'pending')
+  const pendingQuestion = controller.pendingQuestion
   const content = [createElement(SessionConversation, { key: 'conversation', controller }),
     pendingQuestion ? createElement(SessionQuestionBox, { key: pendingQuestion.questionId + ':' + pendingQuestion.version,
       question: pendingQuestion, controller, readOnly: false }) : null]

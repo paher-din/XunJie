@@ -86,7 +86,7 @@ test('native PostgreSQL preserves committed data and discards an interrupted tra
   } finally {
     await Promise.allSettled([first?.end(), pending?.end(), restored?.end(), peer?.end()]);
     const stopped = await Promise.allSettled([a.stop(), b.stop()]);
-    if (stopped.every(result => result.status === 'fulfilled')) await rm(directory, { recursive: true, force: true });
+    if (stopped.every(result => result.status === 'fulfilled')) await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -105,7 +105,7 @@ test('a database port conflict reports failure and leaves the unrelated listener
   } finally {
     await new Promise(done => foreign.close(done));
     await runtime.stop();
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -131,7 +131,7 @@ test('a school host uses an existing PostgreSQL without owning its process lifec
   } finally {
     await connection?.end();
     const results = await Promise.allSettled([owner.stop(), school.stop()]);
-    if (results.every(result => result.status === 'fulfilled')) await rm(directory, { recursive: true, force: true });
+    if (results.every(result => result.status === 'fulfilled')) await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -158,7 +158,7 @@ test('a failed PostgreSQL stop can be retried using the already drained maintena
   } finally {
     await connection?.end();
     await host?.stop();
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -205,6 +205,6 @@ test('a compatible database behind the same address cannot silently replace the 
     for (const socket of sockets) socket.destroy();
     await new Promise(done => proxy.close(done));
     const stopped = await Promise.allSettled([a.stop(), b.stop()]);
-    if (stopped.every(value => value.status === 'fulfilled')) await rm(directory, { recursive: true, force: true });
+    if (stopped.every(value => value.status === 'fulfilled')) await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

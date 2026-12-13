@@ -82,6 +82,6 @@ for (const mode of ['explicit-remote', 'legacy', 'unknown-version', 'unavailable
       }
     } finally {
       await runtime.stop(); school.closeAllConnections(); await new Promise(resolve => school.close(resolve));
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });

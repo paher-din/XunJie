@@ -209,6 +209,10 @@
   font-size: var(--prep-body-size);
   line-height: 1.6;
 }
+/* Inline task references are 24px tall, even in the compact preparation panel. */
+.product-agent[data-teacher-prep] .prompt-input .prompt-editor:has(.prompt-inline-token) > textarea {
+  line-height: max(24px, 1.7em);
+}
 .product-agent[data-teacher-prep] :is(.turn-time, .turn-thinklabel, .session-input-state, .session-tool,
   .teacher-prompt-reference-preview, .teacher-message-references, .turn-send-state, .agent-trace-group-title,
   .agent-trace-group-trigger, .turn-thinkrow) {
@@ -218,6 +222,7 @@
 .product-agent[data-teacher-prep] :is(pre, .md-table-wrap) { max-width: 100%; overflow-x: auto; }
 .course-component-preview {
   height: min(26rem, 65vh);
+  scroll-margin-block-end: var(--product-composer-height, 0px);
   margin-block: var(--space-3, 12px);
   border: 1px solid var(--line);
   border-radius: var(--radius-md, 8px);

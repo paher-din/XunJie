@@ -101,7 +101,7 @@ async function harness(policy = {}, storageWrapper = storage => storage) {
     } };
 }
 
-for (const code of ['ECONNREFUSED', 'ECONNRESET']) {
+for (const code of ['ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT', 'ECONNRESET']) {
   test(`learning admission reconciles connection failure ${code} from saved transport evidence`, { timeout: 90000 }, async () => {
     const h = await harness();
     try {
@@ -113,7 +113,7 @@ for (const code of ['ECONNREFUSED', 'ECONNRESET']) {
       const { rows: [settled] } = await h.storage.read('SELECT * FROM model_learning_admissions WHERE attempt_id=$1', [failed]);
       assert.equal(settled.physical_held, false);
       assert.equal(settled.local_transport_ended, true);
-      assert.equal(settled.settlement, code === 'ECONNREFUSED' ? 'not-sent' : 'unknown');
+      assert.equal(settled.settlement, code === 'ECONNRESET' ? 'unknown' : 'not-sent');
       // Reproduce a reservation retained by an older build, with the immutable
       // attempt still carrying its original connection failure evidence.
       if (code === 'ECONNREFUSED') await h.storage.request({ requestId: randomUUID(), fingerprint: 'legacy-held-connection' }, async tx => {

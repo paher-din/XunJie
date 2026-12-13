@@ -320,6 +320,23 @@ export async function createModelGateway(storage: OwnedStorage, options: ModelGa
   async function stored(identity: SpaceIdentity, id: string) {
     return (await storedConfiguration(identity, id)).connection;
   }
+  /**
+   * The catalogue's output limit is a hard ceiling. A user-typed number larger than the model can
+   * actually emit does not buy more room: the provider stops at its own cap, and a reasoning-heavy
+   * answer then ends as a truncated, empty reply. Dispatch the smaller of the two.
+   */
+  function withCatalogueCeiling(connection: ModelConnection): ModelConnection {
+    let ceiling: number | undefined;
+    try {
+      ceiling = catalogue.resolve({ protocol: connection.protocol, baseUrl: connection.baseUrl, modelId: connection.modelId,
+        ...(connection.presetId ? { presetId: connection.presetId } : {}),
+        ...(connection.variantId ? { variantId: connection.variantId } : {}) }).maxOutputTokens;
+    } catch { ceiling = undefined; }
+    if (!ceiling || ceiling >= (connection.maxOutputTokens ?? 0)) return connection;
+    console.warn(JSON.stringify({ kind: 'model-output-ceiling-applied', modelId: connection.modelId,
+      declared: connection.maxOutputTokens, catalogue: ceiling }));
+    return { ...connection, maxOutputTokens: ceiling };
+  }
   async function uncheckedSnapshot(identity: SpaceIdentity, source: ModelCheckInput['source'], learning = false, selectedSource?: unknown): Promise<CheckSnapshot> {
     await options.authorize(identity);
     if ('school' in source) {
@@ -329,7 +346,7 @@ export async function createModelGateway(storage: OwnedStorage, options: ModelGa
       if (!row) throw new StorageError('unavailable');
       const stored = row.body as StoredConnection;
       if (!stored.configuration.enabled || !stored.credentialRef || (!learning && !stored.policy?.checksAllowed) || projection(stored).adapterState !== 'ready') throw new StorageError('unavailable');
-      return { connection: projection(stored), credentialRef: stored.credentialRef,
+      return { connection: withCatalogueCeiling(projection(stored)), credentialRef: stored.credentialRef,
         ...(stored.policy ? { policy: stored.policy } : {}),
         source: { kind: 'school', ownerScope: schoolScope(identity.spaceId), feeSource: schoolScope(identity.spaceId) } };
     }
@@ -343,8 +360,8 @@ export async function createModelGateway(storage: OwnedStorage, options: ModelGa
       const stored = row.body as StoredConnection;
       if (learning && stored.version !== chosen.choice.connection.version) throw new StorageError('conflict');
       if (!stored.configuration.enabled || !stored.credentialRef || projection(stored).adapterState !== 'ready') throw new StorageError('unavailable');
-      return { connection: learning && chosen.choice.reasoningEffort
-        ? { ...projection(stored), reasoningEffort: chosen.choice.reasoningEffort } : projection(stored),
+      return { connection: withCatalogueCeiling(learning && chosen.choice.reasoningEffort
+        ? { ...projection(stored), reasoningEffort: chosen.choice.reasoningEffort } : projection(stored)),
         credentialRef: stored.credentialRef, policy: stored.policy ?? chosen.choice.policy, source: chosen.source };
     }
     let configuration: ModelConfiguration, credentialRef: string | null, version: number, routeId: string;
@@ -377,7 +394,7 @@ export async function createModelGateway(storage: OwnedStorage, options: ModelGa
       }
     }
     if (!configuration.enabled || !adapterReady(configuration) || !credentialRef) throw new StorageError('unavailable');
-    return { connection: projection({ configuration, credentialRef, routeId, version }), credentialRef,
+    return { connection: withCatalogueCeiling(projection({ configuration, credentialRef, routeId, version })), credentialRef,
       source: { kind: 'personal', ownerScope, feeSource: ownerScope }, ...(retain ? { retain } : {}) };
   }
   async function snapshot(identity: SpaceIdentity, source: ModelCheckInput['source'], learning = false, selectedSource?: unknown): Promise<CheckSnapshot> {

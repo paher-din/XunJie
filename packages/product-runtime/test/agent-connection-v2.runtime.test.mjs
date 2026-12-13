@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { until } from './support/installed-agent-v2.mjs';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -158,8 +159,11 @@ test('school mapping retains historical owners through user HTTP while dependenc
   const proxy = await school.sessionAgent(identity, historicalId);
   const input = { sessionId: historicalId, requestId: randomUUID(), text: 'Original server only', context: {} };
   const accepted = await proxy.submit(identity, input);
-  assert.deepEqual(await runtime.request(identity, historicalId, input.requestId), { receipt: accepted, input });
-  assert.deepEqual(await proxy.request(identity, historicalId, input.requestId), { receipt: accepted, input });
+  const adopted = { receipt: { ...accepted, state: 'adopted' }, input: { ...input, delivery: 'steering' } };
+  await until(async () => (await runtime.request(identity, historicalId, input.requestId)).receipt.state === 'adopted',
+    'The historical owner did not adopt the original input.');
+  assert.deepEqual(await runtime.request(identity, historicalId, input.requestId), adopted);
+  assert.deepEqual(await proxy.request(identity, historicalId, input.requestId), adopted);
   assert.equal((await proxy.conversation(identity, historicalId)).sessionId, historicalId);
   await assert.rejects(proxy.assertDispatch(identity, { sessionId: historicalId, runId: randomUUID(), stepId: randomUUID(), operationId: randomUUID(), generation: 1 }), { code: 'forbidden' });
   const schoolSkills = await school.sessionSkills(identity, historicalId);

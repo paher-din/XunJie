@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { openProductRuntime, resolveCredential } from '@xunjie/product-runtime';
 import { createFileBackend, openStorage } from '@xunjie/storage';
-import { createSpaces, createMemberAgentBindings, createActivityAgentRoutes, spaceCourseMigrations, learningMigrations, createLearningData } from '@xunjie/learning-space';
+import { createSpaces, createMemberAgentBindings, spaceCourseMigrations, learningMigrations, createLearningData } from '@xunjie/learning-space';
+
+import { createAgentSessions } from '@xunjie/learning-space/learning-data/agent-sessions';
 
 const resources = { nodePath: process.execPath, nodeVersion: '24.21.0',
   postgresBin: process.env.XUNJIE_PRODUCT_POSTGRES_BIN, postgresVersion: '18.6',
@@ -18,7 +20,7 @@ if (!resources.postgresBin) throw new Error('Requires native PostgreSQL 18.6.');
 async function schoolFixture(t, modules = ['space-course', 'learning-data']) {
   const root = await mkdtemp(join(tmpdir(), 'xj-school-profile-'));
   const runtime = openProductRuntime({ root, resources });
-  t.after(async () => { await runtime.stop().catch(() => {}); await rm(root, { recursive: true, force: true }); });
+  t.after(async () => { await runtime.stop().catch(() => {}); await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
   await runtime.install({ profile: 'school', deployment: { formatVersion: 1, modules, dependencies: {} } });
   const state = await runtime.start();
   const api = async (route, body, headers = {}, status = 200) => {
@@ -96,8 +98,15 @@ test('client delivery stays eligible but explicit member and pinned independent 
   const activity = (await f.api('activities', { requestId: randomUUID(), goal: 'Pinned independent owner', question: '', references: [] }, f.member)).value;
   const data = await openOwner(t, f, 'learning-data', learningMigrations);
   const learning = createLearningData(data, spaces);
-  const routes = createActivityAgentRoutes(data, learning.open);
-  await routes.resolve(f.identity, activity.activityId, async () => ({ version: 1, ...original }));
+  const sessions = createAgentSessions(data, { authorize: spaces.authorize, openActivity: learning.open,
+    resolveOwner: identity => bindings.read(identity) });
+  async function pin(workspace, delivery) {
+    const session = await sessions.create(f.identity, { sessionId: randomUUID(), requestId: randomUUID(),
+      scenario: 'workspace-assistant', workspace: { activityId: workspace.activityId, target: workspace.target } });
+    assert.equal(session.owner.delivery, delivery);
+    return session.sessionId;
+  }
+  await pin(activity, 'client');
   assert.equal((await f.api('connections/profile', undefined, f.bearer)).value.localStudy, true);
   await bindings.bind({ ...original, delivery: 'service', requestId: randomUUID(), identity: f.identity });
   assert.equal((await f.api('connections/profile', undefined, f.bearer)).value.localStudy, false);
@@ -106,10 +115,11 @@ test('client delivery stays eligible but explicit member and pinned independent 
   assert.equal(Object.hasOwn(renewed, 'localStudy'), false);
   assert.equal(Object.hasOwn(renewed, 'deviceSetup'), false, 'an explicit independent owner must not trigger automatic client setup');
   await f.api('study-transfer', undefined, f.bearer, 403);
-  await bindings.bind({ ...original, requestId: randomUUID(), identity: f.identity });
   // A prior activity remains pinned to its independent service even after the member returns to client delivery.
   const independentActivity = (await f.api('activities', { requestId: randomUUID(), goal: 'Independent original', question: '', references: [] }, f.member)).value;
-  await routes.resolve(f.identity, independentActivity.activityId, async () => ({ version: 1, ...original, delivery: 'service' }));
+  const pinnedId = await pin(independentActivity, 'service');
+  await bindings.bind({ ...original, requestId: randomUUID(), identity: f.identity });
+  assert.equal((await sessions.read(f.identity, pinnedId)).owner.delivery, 'service');
   assert.equal((await f.api('connections/profile', undefined, f.bearer)).value.localStudy, false);
   await f.api('study-transfer', undefined, f.bearer, 403);
   await f.api('activity-status', { requestId: randomUUID(), activityId: independentActivity.activityId, status: 'closed' }, f.member);

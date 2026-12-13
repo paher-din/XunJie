@@ -453,9 +453,18 @@ test('waiting for the lock fails with a deadline and a diagnosis instead of hang
 test('abort terminates a real command and prevents caching its partial output',async t=>{
   const root=await fixture(t),controller=new AbortController();
   const run=runBuildGraph({root,signal:controller.signal,...quiet,targets:['one'],tasks:{one:{outputs:['out'],fingerprint:async()=>1,
-    async run({run}){ await run(process.execPath,['-e',"setInterval(()=>{},1000)"]); }}}});
-  const timer=setTimeout(()=>controller.abort(),100);t.after(()=>clearTimeout(timer));
-  await assert.rejects(run);
+    async run({run}){ await run(process.execPath,['-e',"require('node:fs').writeFileSync('started', 'yes'); setInterval(()=>{},1000)"]); }}}});
+  const rejected = assert.rejects(run);
+  const deadline = Date.now() + 15_000;
+  try {
+    while (!(await readdir(root)).includes('started')) {
+      assert.ok(Date.now() < deadline, 'the command did not start');
+      await delay(25);
+    }
+  } finally {
+    controller.abort();
+    await rejected;
+  }
   await assert.rejects(readFile(join(root,'.cache/xunjie-build/one.json')),{code:'ENOENT'});
   assert.deepEqual(await import('node:fs/promises').then(fs=>fs.readdir(join(root,'.cache/xunjie-build/locks'))),[]);
 });

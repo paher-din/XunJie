@@ -518,20 +518,26 @@ test('credential echoes in tool arguments never become public or consumable inte
   });
 });
 
-test('incomplete output_item.done retains the response terminal, partial text and actual usage', { timeout: 180000 }, async () => {
-  await product((_request, response) => {
-    response.writeHead(200, { 'content-type': 'text/event-stream' });
-    const item = { ...message('partial at limit'), status: 'incomplete' };
-    send(response, { type: 'response.output_item.done', output_index: 0, item });
-    send(response, { ...terminal([item], 'incomplete'), response: { ...terminal([item], 'incomplete').response,
-      incomplete_details: { reason: 'max_output_tokens' } } }); response.end();
-  }, async ({ api, source, finish }) => {
-    const result = await finish(call(await segment(api, source)));
-    assert.equal(result.state, 'incomplete'); assert.equal(result.reason, 'incomplete'); assert.equal(result.text, 'partial at limit');
-    assert.deepEqual(result.usage, { state: 'final', inputTokens: 7, outputTokens: 4, totalTokens: 11 });
-    assert.deepEqual(result.toolIntents, []);
+for (const details of [{ reason: 'max_output_tokens' }, undefined]) {
+  const expected = details ? 'max_output_tokens' : 'incomplete';
+  test(`incomplete output_item.done retains ${expected}, partial text and actual usage`, { timeout: 180000 }, async () => {
+    await product((_request, response) => {
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      const item = { ...message('partial at limit'), status: 'incomplete' };
+      send(response, { type: 'response.output_item.done', output_index: 0, item });
+      const event = terminal([item], 'incomplete');
+      if (details) event.response.incomplete_details = details;
+      send(response, event); response.end();
+    }, async ({ api, source, finish }) => {
+      const result = await finish(call(await segment(api, source)));
+      assert.equal(result.state, 'incomplete');
+      assert.equal(result.reason, expected);
+      assert.equal(result.text, 'partial at limit');
+      assert.deepEqual(result.usage, { state: 'final', inputTokens: 7, outputTokens: 4, totalTokens: 11 });
+      assert.deepEqual(result.toolIntents, []);
+    });
   });
-});
+}
 
 test('transport resets preserve a received completed terminal and leave an unterminated stream incomplete', { timeout: 180000 }, async () => {
   let requests = 0;

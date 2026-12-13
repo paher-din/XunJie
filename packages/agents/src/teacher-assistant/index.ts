@@ -18,6 +18,7 @@ import {
   createTeacherComponentPluginTools,
   type TeacherComponentLibraryPort,
 } from './component-plugin-tools.js';
+import type { TeachingImageModels } from '../capabilities/documents/tools-images.js';
 import type { ReadComponentCall } from './component-revision.js';
 import { validateTeachingAnswer } from '../capabilities/user-questions/index.js';
 
@@ -33,6 +34,7 @@ interface TeacherAssistantOptions {
   library?(command: object): Promise<unknown>;
   readPrefill?(id: string): Promise<TeacherDesignPrefill | undefined>;
   componentLibrary?: TeacherComponentLibraryPort;
+  models?: TeachingImageModels;
   skills?: {
     owner: LearningTarget;
     scope(selections: TeachingSkillReference[]):
@@ -156,6 +158,7 @@ export function createTeacherAssistant(options?: TeacherAssistantOptions): Agent
         ? [...(await createTeacherComponentPluginTools(input, keys, {
             readComponentCall: options.readComponentCall,
             componentLibrary: options.componentLibrary,
+            models: options.models,
           }))]
         : [];
       const attachments = (refs.materials ?? []).flatMap(reference => {

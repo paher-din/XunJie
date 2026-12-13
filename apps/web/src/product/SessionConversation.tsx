@@ -8,7 +8,7 @@ import { Icon } from '@xunjie/ui/icons'
 import { workspaceCard } from './agent-sessions'
 import type { AgentSessionController } from './useAgentSession'
 import type { SessionProjection } from './personal-history'
-import { toolResultData } from './workspace-conversation'
+import { savedPreviewKey, toolFailed, toolResultData } from './workspace-conversation'
 import { useSessionDraft } from './session-drafts'
 import { ConversationUserMessage } from './ConversationUserMessage'
 export { ConversationUserMessage } from './ConversationUserMessage'
@@ -102,9 +102,9 @@ function indexConversation(conversation: AgentConversation, sendFlightInputId?: 
     ? conversation.messages.find(message => message.role === 'user' && message.inputId === sendFlightInputId)?.turnId
     : undefined
   const firstAssistants = new Map<string, string>(), lastAssistants = new Map<string, string>()
-  const userTurns = new Set<string>()
+  const userTurns = new Map<string, string>()
   for (const message of messages) {
-    if (message.role === 'user') userTurns.add(message.turnId)
+    if (message.role === 'user') userTurns.set(message.turnId, message.messageId)
     else {
       if (!firstAssistants.has(message.turnId)) firstAssistants.set(message.turnId, message.messageId)
       lastAssistants.set(message.turnId, message.messageId)
@@ -118,6 +118,7 @@ function indexConversation(conversation: AgentConversation, sendFlightInputId?: 
   const stepNos = new Map(conversation.tools.map(tool => [tool.stepId, tool.stepNo]))
   const commentary = (conversation.commentary ?? []).map(item => item.stepNo ? item : { ...item, stepNo: stepNos.get(item.stepId) })
   return { inputs, latestInputs, lastInput, messages, flightTurnId, userTurns, firstAssistants, lastAssistants,
+    componentProgress: conversation.componentProgress,
     turns: new Map(conversation.turns.map(run => [run.turnId, run])),
     toolsById: new Map(conversation.tools.map(tool => [tool.toolCallId, tool])),
     questionsByTool: new Map(conversation.questions.map(question => [question.toolCallId, question])),
@@ -252,17 +253,67 @@ const SessionMessages = memo(function SessionMessages({ conversation, client, se
   const initial = useMemo(() => offset === undefined ? original : new Map(index.messages.slice(0, Math.max(0, originalLength - offset))
     .map((message, i) => [message.messageId, offset + i])), [original, originalLength, offset, index.messages])
   const replyTools = new Map<string, AgentConversation['tools']>()
+  const standalone = new Map<string, AgentConversation['tools']>()
+  const delivery = new Map<string, 'saved' | 'continued'>()
   if (renderReplyTools) {
-    for (const tool of conversation.tools) {
+    // The trace retains every attempt. Only collapse successful saves of the same draft and input.
+    const latest = new Map<string, string>()
+    const tools = conversation.tools.map(tool => ({ tool, key: savedPreviewKey(tool) }))
+    for (const { tool, key } of tools) {
+      if (key) {
+        latest.set(key, tool.toolCallId)
+        if (!tool.inputId || !index.latestInputs.has(tool.turnId) || index.latestInputs.get(tool.turnId) === tool.inputId)
+          delivery.set(tool.turnId, 'saved')
+      } else if (delivery.has(tool.turnId) && (tool.name !== 'build_course_component'
+        || (tool.arguments as { mode?: string } | null)?.mode !== 'read' || toolFailed(tool))) {
+        delivery.delete(tool.turnId)
+      }
+    }
+    // Selecting a design after a break creates a new user turn. Mark only
+    // failures linked by the saved build's actual repair chain as recovered.
+    const visited = new Set<string>()
+    for (const { tool, key } of tools) {
+      if (!key || !delivery.has(tool.turnId)) continue
+      let current: typeof tool | undefined = tool
+      while (current?.name === 'build_course_component' && !visited.has(current.toolCallId)) {
+        visited.add(current.toolCallId)
+        if (!delivery.has(current.turnId) && index.turns.get(current.turnId)?.state === 'failed')
+          delivery.set(current.turnId, 'continued')
+        const source: unknown = toolResultData(current)?.sourceDraftId
+        current = typeof source === 'string' ? index.toolsById.get(source) : undefined
+      }
+    }
+    // Continue resumes the immediately preceding turn unless it adopted new input.
+    for (let i = conversation.turns.length - 1; i > 0; i--) {
+      const next = conversation.turns[i]!, prior = conversation.turns[i - 1]!
+      if (next.trigger === 'continue' && !index.userTurns.has(next.turnId) && delivery.has(next.turnId)
+        && prior.state === 'failed' && !delivery.has(prior.turnId)) delivery.set(prior.turnId, 'continued')
+    }
+    for (let i = 1; i < conversation.turns.length; i++) {
+      const next = conversation.turns[i]!, prior = conversation.turns[i - 1]!
+      if (delivery.get(prior.turnId) === 'continued' && next.trigger === 'continue' && next.state === 'failed'
+        && !index.userTurns.has(next.turnId) && !delivery.has(next.turnId)) delivery.set(next.turnId, 'continued')
+    }
+    for (const { tool, key } of tools) {
+      if (key && latest.get(key) !== tool.toolCallId) continue
       const replies = (index.assistants.get(tool.turnId) ?? []).filter(message =>
         !tool.inputId || !message.inputId || tool.inputId === message.inputId)
       let match = replies.filter(message => message.stepId === tool.stepId).at(-1) ??
         (tool.createdAt ? replies.find(message => tool.createdAt && message.createdAt >= tool.createdAt) : replies.at(-1))
       // A tool can save a design before the run exhausts its budget. Preserve
       // access to that record even if no subsequent assistant message was written.
-      if (!match && index.turns.get(tool.turnId)?.state === 'failed') {
+      if (!match && (key || index.turns.get(tool.turnId)?.state === 'failed')) {
         match = index.messages.filter(message => message.turnId === tool.turnId && message.role === 'user'
           && (!tool.inputId || message.inputId === tool.inputId)).at(-1)
+      }
+      if (key && !match) {
+        // A Continue turn can lack both a user bubble and a final model response.
+        match = index.messages.filter(message => message.turnId === tool.turnId).at(-1)
+        if (!match) {
+          const saved = standalone.get(tool.turnId) ?? []
+          saved.push(tool)
+          standalone.set(tool.turnId, saved)
+        }
       }
       if (match) {
         const tools = replyTools.get(match.messageId) ?? []
@@ -298,15 +349,20 @@ const SessionMessages = memo(function SessionMessages({ conversation, client, se
       // 失败说明跟在这一轮最后一屏内容后面：先让读者看到 Agent 已经写出了什么，再说它停在哪。
       const failure = failureCopyOf(index.turns.get(message.turnId))
       const noAssistantYet = !(index.assistants.get(message.turnId)?.length)
+      // A restored turn may only have a deferred bubble. Anchor its status once,
+      // without letting a later queued input replace a visible adopted request.
+      const latest = index.latestInputs.get(message.turnId)
+      const showStatus = latest ? latest === message.inputId : index.userTurns.get(message.turnId) === message.messageId
       return <div key={message.messageId} className={initial.has(message.messageId) ? 'message-history' : undefined} data-message-id={message.messageId} data-turn-id={message.turnId} data-state={message.state}>
         {message.role === 'user' ? <>
           {input ? <SessionUserMessage input={input} at={message.editedAt ?? message.createdAt} currentController={currentController}
               client={client} sessionId={sessionId} busy={busy} editable={!readOnly && (input.canEdit ?? input === index.lastInput)}
               onOpenScheduledTask={onOpenScheduledTask} sendFlight={sendFlightInputId === input.inputId} />
             : <UserMessage text={message.text} at={message.editedAt ?? message.createdAt} busy={busy || readOnly} />}
-          {(!input || index.latestInputs.get(message.turnId) === input.inputId || !index.latestInputs.has(message.turnId))
+          {showStatus
             && <SessionTrace index={index} runId={message.turnId} inputId={input?.inputId} renderTool={renderTool} />}
-          {failure && noAssistantYet && <SessionFailure failure={failure} />}
+          {failure && noAssistantYet && showStatus
+            && <SessionFailure failure={failure} delivery={delivery.get(message.turnId)} />}
           {/* 一个字都没出就被叫停：这一轮没有助手消息可挂停止行，补一条同样的收尾，否则只剩半截轨迹。 */}
           {noAssistantYet && index.turns.get(message.turnId)?.state === 'stopped' && <StopLine empty />}
           {replyTools.has(message.messageId) && renderReplyTools?.(replyTools.get(message.messageId)!)}
@@ -322,7 +378,7 @@ const SessionMessages = memo(function SessionMessages({ conversation, client, se
             {renderReplyTools?.(replyTools.get(message.messageId) ?? [])}
             {messageCitations.length ? <MessageCitations citations={messageCitations} onOpen={onOpenCitation} /> : null}
           </AgentMessage>
-          {failure && lastAssistant && <SessionFailure failure={failure} />}
+          {failure && lastAssistant && <SessionFailure failure={failure} delivery={delivery.get(message.turnId)} />}
         </>}
       </div>
   }
@@ -335,7 +391,8 @@ const SessionMessages = memo(function SessionMessages({ conversation, client, se
         const failed = failureCopyOf(run)
         return <Fragment key={run.turnId}>
           <SessionTrace index={index} runId={run.turnId} renderTool={renderTool} />
-          {failed && <SessionFailure failure={failed} />}
+          {standalone.has(run.turnId) && renderReplyTools?.(standalone.get(run.turnId)!)}
+          {failed && <SessionFailure failure={failed} delivery={delivery.get(run.turnId)} />}
           {!failed && run.state === 'stopped' && <StopLine empty />}
         </Fragment>
       })}
@@ -401,15 +458,16 @@ function SessionTrace({ index, runId, inputId, renderTool }: Pick<SessionProps, 
   const tools = (index.tools.get(runId) ?? []).filter(item => (shared || !item.inputId || item.inputId === inputId)
     && questionsByTool.get(item.toolCallId)?.state !== 'pending')
   const active = shared && run?.state === 'active'
-  const waitingForReply = active && !thinking.length && !commentary.length && !tools.length
+  const progress = active && index.componentProgress?.turnId === runId ? index.componentProgress : undefined
+  const waitingForReply = active && !progress && !thinking.length && !commentary.length && !tools.length
     && !index.pendingQuestionTurns.has(runId)
     && !assistants.some(message => !inputId || !message.inputId || message.inputId === inputId)
   if (waitingForReply) return <div className="turn-status turn-waiting" role="status">
     <WaitTail since={run?.createdAt} />
   </div>
-  if (!thinking.length && !commentary.length && !tools.length) return null
+  if (!progress && !thinking.length && !commentary.length && !tools.length) return null
   return <Suspense fallback={<div className="agent-trace" aria-hidden="true" />}>
-    <SessionTraceDetails active={active} runId={runId} run={run} inputId={inputId} assistants={assistants}
+    <SessionTraceDetails active={active} progress={progress} runId={runId} run={run} inputId={inputId} assistants={assistants}
       thinking={thinking} commentary={commentary} tools={tools} questionsByTool={questionsByTool} renderTool={renderTool} />
   </Suspense>
 }
@@ -430,23 +488,48 @@ export interface SessionFailureFamily { label: string; codes: readonly string[];
  * 新加失败码只改这里，不会出现「线上归了族、预览页还漏着」的偏差。
  */
 export const SESSION_FAILURE_FAMILIES: readonly SessionFailureFamily[] = [
+  { label: '图片数量超限', codes: ['image-continuation-capacity'], title: '当时的模型网关限制了图片数量',
+    desc: '已保存当前进度。可在当前对话点「继续生成」。' },
+  { label: '请求校验失败', codes: ['invalid'], title: '请求未通过校验',
+    desc: '已保存当前进度。可在当前对话点「继续生成」。' },
+  { label: '模型连接验证失败', codes: ['upstream-tls'],
+    title: '无法建立安全的模型连接', desc: '请检查模型服务地址和证书信任设置，修复后再点「继续生成」。' },
+  { label: '模型连接中断', codes: ['upstream-network', 'upstream-dns'],
+    title: '与模型服务的连接中断', desc: '这一步未收到完整回答。可在当前对话点「继续生成」，接着已有进度处理。' },
+  { label: '模型回复过长', codes: ['response-limit'],
+    title: '模型回复超过接收上限', desc: '可在当前对话分段制作或缩小本次修改范围。' },
+  { label: '模型响应格式异常', codes: ['invalid-native-result', 'malformed-response', 'invalid-structured-output', 'tool-choice-not-honored'],
+    title: '模型返回的内容无法解析', desc: '可在当前对话继续；反复出现时，请检查模型与工具调用的兼容性。' },
+  { label: '模型连接配置', codes: ['authentication', 'upstream-unsupported'],
+    title: '模型服务拒绝了请求', desc: '请在模型设置中检查凭据、模型名称及连接配置。' },
+  { label: '模型限流', codes: ['rate-limited'],
+    title: '模型服务暂时限流', desc: '稍后可在当前对话继续。' },
   { label: '网络断开', codes: ['network', 'transport-ended-without-result'],
     title: '连接在回答途中断开', desc: '网络恢复后把这个问法重新发一次；已经写出的部分保留在上面。' },
-  { label: '响应超时', codes: ['timeout', 'deadline-exceeded'],
-    title: '等待模型响应超时', desc: '这次没在时限内返回。稍后重发一次；连续超时就换个更短的问法。' },
-  { label: '服务端没跑完', codes: ['upstream-http', 'engine-error', 'host-restart', 'host-interrupted', 'host_shutdown',
+  { label: '响应超时', codes: ['timeout', 'upstream-timeout', 'deadline-exceeded'],
+    title: '等待模型响应超时', desc: '这一步没能及时返回。可点「继续生成」，接着已保存的进度处理。' },
+  { label: '超时后结果未知', codes: ['upstream-timeout-unknown'], title: '等待模型响应超时',
+    desc: '模型服务可能已收到请求，循阶没有自动重发。可点「继续生成」，接着已保存的进度处理。' },
+  { label: '模型请求结果未知', codes: ['result-unknown'], title: '未能确认模型是否完成了这一步',
+    desc: '为避免重复调用，循阶没有自动重发。可点「继续生成」，接着已保存的进度处理。' },
+  { label: '服务端没跑完', codes: ['upstream-http', 'upstream-stream-error', 'upstream-stream', 'engine-error', 'host-restart', 'host-interrupted', 'host_shutdown',
     'worker-restarted-after-dispatch', 'dispatch-unconfirmed', 'dispatch-not-started', 'native-dispatch-unconfirmed', 'missing-terminal'],
     title: '服务端这次没跑完', desc: '不是你这边的问题，重新发送即可。反复出现时把下面的错误码一起反馈。' },
   { label: '课程模型没就绪', codes: ['teacher-model-unavailable'],
     title: '这个 Agent 的模型没有就绪', desc: '它绑定的模型当前不可用。到课程设置里确认模型连接，或先换成可用的模型。' },
   { label: '所选模型不可用', codes: ['model-unavailable'],
     title: '所选模型当前不可用', desc: '到设置里确认模型连接已启用、凭据有效，或换个模型再问。' },
+  { label: '工具参数未通过校验', codes: ['tool-arguments-invalid'], title: '模型未能修正工具参数', desc: '已保存的进度可从当前会话继续。' },
   { label: '正文为空', codes: ['empty-visible-output'],
     title: '模型结束了回答，但正文是空的', desc: '重新发送一次；连续出现就换个模型。' },
   { label: '用量上限', codes: ['budget_exhausted', 'budget-exhausted', 'quota', 'step-budget-exhausted', 'tool-budget-exhausted',
     'input-budget-exhausted', 'output-budget-exhausted', 'max_output_tokens', 'length',
     'learning-fee-budget', 'learning-request-exceeds-budget'],
     title: '这次回答超出用量上限', desc: '单回合有步数与用量上限。把问题拆小、少带一些材料再问；已经写出的部分保留在上面。' },
+  // High reasoning effort can spend the provider's whole output ceiling on thinking and emit
+  // nothing. That is not a size problem, so the advice names the setting that actually causes it.
+  { label: '思考占满输出', codes: ['reasoning-exhausted'],
+    title: '模型把输出额度全用在了思考上', desc: '这一轮没有产出可见内容。可在模型设置里把思考强度调低一档，或把任务拆成更小的一步再试。' },
   { label: '材料超出上下文', codes: ['context-capacity-exceeded', 'context-capacity-preflight'],
     title: '材料太多，模型装不下', desc: '这次引用的内容超出了上下文长度。少选几个文件，或只引用需要的段落。' },
   { label: '权限或课程策略', codes: ['authorization-expired', 'membership_revoked', 'recovery-key-required', 'blocked',
@@ -471,7 +554,12 @@ export function failureCopyOf(run: { state?: string; reason?: string } | undefin
  * 不然「这次回答未能完成」读起来像是回答本身的一部分。
  * 标题说事、正文说怎么办、错误码留给反馈，三层都在同一行块里，扫一眼就能判断要不要自己动手。
  */
-function SessionFailure({ failure }: { failure: SessionFailureCopy }) {
+function SessionFailure({ failure, delivery }: { failure: SessionFailureCopy; delivery?: 'saved' | 'continued' }) {
+  if (delivery && ['upstream-timeout-unknown', 'result-unknown', 'upstream-timeout', 'missing-terminal',
+    'upstream-network', 'context-capacity-preflight', 'context-capacity-exceeded'].includes(failure.code)) {
+    if (delivery === 'continued') return <p role="status" className="turn-status">这一步曾中断，继续后已生成组件草稿。（{failure.code}）</p>
+    return <p role="status" className="turn-status">组件草稿已保存，可以预览。后续回复中断，发布前请完成检查。（{failure.code}）</p>
+  }
   return <div role="status" className="learning-error session-failure">
     <Icon name="info-circle" tone="neutral" aria-hidden="true" />
     <span className="session-failure-body">

@@ -96,6 +96,7 @@ export function UserMessage({
   return (
     <div className={'chat-message user' + (editing ? ' editing' : '') + (sendFlight ? ' is-send-flight' : '')}
       {...(sendId ? { 'data-request-id': sendId } : {})}
+      data-send-state={sendState}
       {...(at ? { 'data-at': at } : {})}>
       <MessageAttachments images={images} attachmentNames={attachmentNames} unavailableImages={unavailableImages} />
       {text&&<div className="bubble">{references}{text}</div>}

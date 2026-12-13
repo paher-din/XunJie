@@ -276,7 +276,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     else { presentedSession.current = null; setRenderedSession(undefined) }
   }, [sessionId])
   const controls = sessionComposerActions(controller, !writable)
-  const pendingQuestion = controller.conversation?.questions.find(question => question.state === 'pending')
+  const pendingQuestion = controller.pendingQuestion
   useEffect(() => {
     if (!teacher?.onDesignSaved) return
     for (const tool of controller.conversation?.tools ?? []) {
@@ -541,7 +541,9 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     if (!canSend || attaching.current || submission.current === viewKey) return
     submission.current = viewKey
     setError(''); setSending(true)
-    const flightSource = captureSendFlightSource(layoutRef.current, new Map(attachments.files.items.map(item =>
+    // The co-creation panel is compact and can resize during this handoff. Keep
+    // the real message in its final row instead of hiding it behind a moving clone.
+    const flightSource = activeComponentDesign ? null : captureSendFlightSource(layoutRef.current, new Map(attachments.files.items.map(item =>
       [item.id, item.attachmentKind === 'image' || item.src ? 'image' as const : 'file' as const])))
     const selectedSkills = [...skills.selected]
     const pluginRefs = [...composerPlugins.selected]
@@ -589,10 +591,8 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
         if (teacher?.compact) sideRequests.current.add(requestId)
         setPending(value)
         if (flightSource) { startSendFlight({ requestId, source: flightSource }) } else resetSendFlight()
-        // 首条消息要同时做三件重事：落预览、建会话、切会话树。
-        // 先让预览单独提交并画出一帧，再去建会话；否则三件事挤在点击的同一个任务里，
-        // 用户会看到“点下去先停一下，文字才出现”。预览已经在源位置，这一帧不是空白等待。
-        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+        // 其他入口沿用原来的首问接力；共创直接显示原位气泡，不必等动画帧。
+        if (!activeComponentDesign) await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
         await completeStart()
       } else {
         requestId = crypto.randomUUID()
@@ -753,7 +753,10 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const waitingForReceipt = !!pending || pendingSends.length > 0
   // 发送接力期间按钮和草稿仍属于同一次提交：网络回执可能先到，视觉上不能提前解锁。
   const sendInFlight = !!sendFlight
-  const hideComposerDraft = sending || sendInFlight || waitingForReceipt
+  // If durable draft protection is still pending, the visible text has not
+  // moved into an optimistic row yet. Don't remove the only copy.
+  const composerHasReplacement = !activeComponentDesign || posted.some(item => item.sessionId === sessionId && item.state === 'sending')
+  const hideComposerDraft = sendInFlight || waitingForReceipt || sending && composerHasReplacement
   useLayoutEffect(() => {
     const sender = teacher?.annotationSender
     if (!sender) return
@@ -809,7 +812,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
   const pendingMessages = [
     ...(firstMessage ? [<ConversationUserMessage key={firstMessage.id} scope={client.scope} text={firstMessage.text}
       sendId={firstMessage.requestId} sendFlight={sendFlight?.requestId === firstMessage.requestId}
-      sendState={sendFlight?.requestId === firstMessage.requestId ? 'sending' : undefined}
+      sendState={(activeComponentDesign && starting) || sendFlight?.requestId === firstMessage.requestId ? 'sending' : undefined}
       attachmentNames={firstMessage.attachmentNames} imageReferences={firstMessage.imageReferences} imageLoader={imageLoader}
       teacherReferenceLabels={firstMessage.teacherReferenceLabels} teacherMessageFields={firstMessage.teacherMessageFields} busy />] : []),
     ...[...pendingSends.filter(input => !posted.some(item => item.requestId === input.requestId))
@@ -868,7 +871,7 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
     landConversation()
   }, [showSkeleton, landConversation])
   return <TeacherReviewNavigationContext.Provider value={teacher ? locateFeedback : undefined}><div className="agent-layout product-conversation product-agent" ref={layoutRef} data-composer-host
-    data-teacher-prep={teacher?.compact || undefined} data-home-arrival={homeArrival ? '' : undefined}>
+    data-component-chat={activeComponentDesign ? '' : undefined} data-teacher-prep={teacher?.compact || undefined} data-home-arrival={homeArrival ? '' : undefined}>
     {!teacher && !activeComponentDesign && (sessionId || ownMetadata || firstMessage) && <header className="product-conversation-head" aria-busy={!ownMetadata && !firstMessage || undefined}>
       <h1>{ownMetadata || firstMessage ? ownMetadata?.title ?? firstMessage?.title ?? '新对话' : ''}</h1>
       {ownMetadata?.archived && <span>已归档</span>}
@@ -903,8 +906,14 @@ export function ProductAgent({ identity, spaceKey, namespace, sessionId, session
             }
             if (tool.name === 'design_course_component' && result?.view)
               return <CourseComponentStage key={key} toolCallId={tool.toolCallId} result={result} onExpand={pauseFollowing}
-                onContinue={componentPlugin && supportsCourseComponentPlanning(componentPlugin.version) && writable && !closingQuestion ? title => {
-                  void composer.change({ ...composer.latest(), teacherTarget: { kind: 'component-stage', toolCallId: tool.toolCallId, title } }).catch(() => {})
+                onContinue={componentPlugin && supportsCourseComponentPlanning(componentPlugin.version) && writable && !closingQuestion ? (title, stage) => {
+                  const latest = composer.latest()
+                  const plan = '继续此方案，按这版细化。'
+                  const detail = '继续此设计，按已确认的要求和验收步骤制作可操作的预览。'
+                  const draft = latest.text.trim()
+                  const replaceSeed = !draft || (latest.teacherTarget?.kind === 'component-stage' && (draft === plan || draft === detail))
+                  void composer.change({ ...latest, teacherTarget: { kind: 'component-stage', toolCallId: tool.toolCallId, title },
+                    text: replaceSeed ? (stage === 'detail' ? detail : plan) : latest.text }).catch(() => {})
                   inputRef.current?.focus({ preventScroll: true })
                 } : undefined} disabled={!composer.ready || busy || hideComposerDraft || otherPlugins.length >= 8} />
             if ((tool.name === 'build_course_component' || tool.name === 'build_connection_component') && result?.bundle)

@@ -80,11 +80,11 @@ test('native summary reads only validated completed Responses summary text from 
     assert.equal(absent.state, 'completed');
     assert.equal(await gateway.checks.summary(identity, absent.attemptId), null, 'raw reasoning is not a summary');
     const longText = '🧪'.repeat(7999) + 'x' + '🧪'.repeat(3000);
-    const bounded = await run(response([{ type: 'summary_text', text: longText }]));
-    const visible = await gateway.checks.summary(identity, bounded.attemptId);
-    assert.equal(visible.source, 'model-native'); assert.ok(visible.text.length <= 16000);
-    assert.equal(visible.truncated, true);
-    assert.ok(longText.startsWith(visible.text)); assert.ok(!/[\uD800-\uDBFF]$/.test(visible.text));
+    const long = await run(response([{ type: 'summary_text', text: longText }, { type: 'summary_text', text: '末尾' }]));
+    const visible = await gateway.checks.summary(identity, long.attemptId);
+    assert.equal(visible.source, 'model-native');
+    assert.equal(visible.truncated, false);
+    assert.equal(visible.text, longText + '\n\n末尾');
     const incomplete = await run(response([{ type: 'summary_text', text: '尚未完成的摘要' }], 'incomplete'));
     assert.notEqual(incomplete.state, 'completed');
     assert.equal(await gateway.checks.summary(identity, incomplete.attemptId), null);

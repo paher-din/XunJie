@@ -83,6 +83,21 @@ for (const protocol of ['chat-completions', 'responses', 'messages']) test(`${pr
   const prepared = await f.work.prepare(identity, input);
   assert.ok(JSON.stringify(prepared.payload).includes('data:image/png;base64,') || JSON.stringify(prepared.payload).includes('"media_type":"image/png"'));
 });
+for (const protocol of ['chat-completions', 'responses', 'messages']) test(`${protocol}: learning sends all twelve image parts`, async () => {
+  const f = fixture(connection({ protocol, imageInput: true }));
+  const segmentId = randomUUID(), sessionId = randomUUID(), attemptId = randomUUID();
+  const images = Array.from({ length: 12 }, () => ({ imageId: randomUUID(), version: 1 }));
+  const encoded = images.map(image => Buffer.from(image.imageId).toString('base64'));
+  images.forEach((image, i) => f.imageBytes.set(image.imageId, encoded[i]));
+  f.segments.set(segmentId, { segmentId, sessionId, purpose: 'learning', sequence: 0, snapshot: f.snapshot,
+    prefix: { system: 'fixed', tools: [] }, portable: [], headAttemptId: null, pendingAttemptId: null, closed: false });
+  const request = contracts.modelLearningInputSchema.parse({ attemptId, segmentId, purpose: 'learning', expectedSequence: 0,
+    authority: { formatVersion: 1, permit: { sessionId, runId: randomUUID(), stepId: randomUUID(), operationId: attemptId, generation: 1 } },
+    input: { text: '', images }, limits: { maxOutputTokens: 128 } });
+  const { payload } = await f.work.prepare(identity, request);
+  const parts = (payload.messages ?? payload.input).find(message => message.role === 'user').content;
+  assert.deepEqual(parts.map(part => part.source?.data ?? (part.image_url?.url ?? part.image_url).split(',')[1]), encoded);
+});
 test('SPC-03 public preflight and create share every missing capability and a safe fixed-route DTO', async () => {
   const f = fixture();
   const input = { source: { connectionId: f.fixed.connectionId, version: 3 }, prefix: prefix({ requiredCapabilities: ['images', 'nativeReplay'] }) };

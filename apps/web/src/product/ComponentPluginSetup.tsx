@@ -64,7 +64,7 @@ export function ComponentPluginSetup({ scope, catalog, readOnly, scenario = 'tea
 
   return <div className="cd-plugin-setup">
     <span>{needsUpgrade
-      ? `当前组件设计插件为 v${installed.manifest.version}，可更新至 v${BUNDLED_COMPONENT_PLUGIN_VERSION}（新版视觉与控件规范）。`
+      ? `当前组件设计插件为 v${installed.manifest.version}，可更新至 v${BUNDLED_COMPONENT_PLUGIN_VERSION}。新版显示制作进度，审稿修订会沿用同一份草稿。`
       : '共创需要「课程组件设计」插件。'}</span>
     <Button variant="outline" disabled={busy || readOnly} onClick={() => void enable()}>{label}</Button>
     {error && <span role="alert">{error}</span>}

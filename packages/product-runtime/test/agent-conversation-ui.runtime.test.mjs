@@ -2,11 +2,42 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { applyAgentConversationDelta } from '@xunjie/contracts/agent-service';
+import { agentSessionCallSchema, applyAgentConversationDelta } from '@xunjie/contracts/agent-service';
+import { modelProgressSchema } from '@xunjie/contracts/model-connections';
 import { createFileBackend, provisionStorage, openStorage } from '@xunjie/storage';
 import { createAgentRuntime, agentRuntimeMigrations, validateAgentRuntime } from '@xunjie/agent-runtime';
 import { nativeFixture } from '../../storage/test/native-fixture.mjs';
 import { createAgentConversationProjection } from '../dist/agent-conversation.js';
+
+test('component generation progress follows the current attempt, survives an empty delta and ends before execution', async () => {
+  const sessionId=randomUUID(),turnId=randomUUID(),stepId=randomUUID(),attemptId=randomUUID(),at=new Date().toISOString();
+  const snapshot = {
+    session:{sessionId,scenario:'teacher-home-assistant'},questions:[],notifications:[],toolCalls:[],
+    turns:[{turnId,sessionId,requestId:randomUUID(),trigger:'user',originNotificationId:null,state:'active',reason:'',ownerInstanceId:'test',createdAt:at,updatedAt:at,completedAt:null}],
+    steps:[{stepId,turnId,stepNo:1,state:'generating',createdAt:at}],
+    inputs:[{inputId:randomUUID(),turnId,version:1,state:'adopted',createdAt:at,input:{requestId:randomUUID(),sessionId,text:'设计组件',
+      context:{pluginRefs:[{pluginId:'teacher-component-design',version:'6.3.3'}]}}}],
+    attempts:[{stepId,attemptId,attemptNo:1,state:'pending',createdAt:at}],
+  };
+  const events=[{seq:1,kind:'model-progress',createdAt:at,body:{turnId,stepId,attemptId,revision:1,text:'',
+    tools:[{callId:'draft',name:'build_course_component',property:'argument-length',characters:2060}]}}];
+  const api = createAgentConversationProjection({events:async (_i,_s,after)=>events.filter(e=>e.seq>after),sessionSnapshot:async()=>snapshot});
+  const view=await api.conversation({},sessionId);
+  assert.deepEqual(view.componentProgress.receiving,{stage:'build',characters:2060});
+  assert.equal(view.messages.length,1);
+  const poll=async previous=>applyAgentConversationDelta(previous,await api.conversation({},sessionId,1));
+  assert.deepEqual((await poll(view)).componentProgress,view.componentProgress);
+  const latest = new Date(Date.parse(at) + 24000).toISOString();
+  const waiting = {...view,componentProgress:{turnId,attemptId,updatedAt:latest}};
+  assert.equal((await poll(waiting)).componentProgress.updatedAt,latest);
+  Object.assign(snapshot.attempts[0],{state:'failed',error:'upstream-network'});
+  snapshot.attempts.push({stepId,attemptId:randomUUID(),attemptNo:2,state:'pending',createdAt:at});
+  const retried=await poll(view);
+  assert.equal(retried.componentProgress.retry,'network');
+  assert.equal(retried.componentProgress.receiving,undefined);
+  snapshot.steps[0].state='executing';
+  assert.equal((await poll(retried)).componentProgress,undefined);
+});
 
 test('v3 revision replaces the original bubble and answer, preserves its new timestamp after restart and retains original receipts', async t => {
   const pg = await nativeFixture();
@@ -18,6 +49,7 @@ test('v3 revision replaces the original bubble and answer, preserves its new tim
   const connection = { connectionId: randomUUID(), routeId: randomUUID(), version: 1, maxOutputTokens: 4096, contextWindow: 1000000,
     protocol: 'chat-completions', modelId: 'fixture', parameterMode: 'plain', capabilities: {}, enabled: true, hasCredential: true, adapterState: 'ready' };
   const choice = { choice: { connection }, source: { kind: 'personal', ownerScope: 'test', feeSource: 'test' } };
+  const thinking = '测试内容'.repeat(16384) + '🧪末尾';
   const gateway = {
     selection: { read: async () => ({ selected: true, version: 1 }), snapshot: async () => choice, pin: async () => choice },
     segments: {
@@ -27,7 +59,12 @@ test('v3 revision replaces the original bubble and answer, preserves its new tim
     checks: {
       receive: async (_identity, input) => { const attempt = { attemptId: input.attemptId, state: 'accepted', text: '', usage: { state: 'unknown' }, physicalRequestEnded: false, requestRef: randomUUID(), resultRef: null, segment: { segmentId: input.segmentId, sequence: 0 } }; attempts.set(input.attemptId, attempt); return attempt; },
       dispatch: async (_identity, id) => { const attempt = attempts.get(id); Object.assign(attempt, { state: 'completed', physicalRequestEnded: true, text: attempts.size === 1 ? 'old answer' : 'new answer', toolIntents: [], usage: { state: 'final', inputTokens: 10, outputTokens: 5 }, resultRef: randomUUID() }); return attempt; },
-      read: async (_identity, id) => attempts.get(id), progress: async () => null, requestPayload: async () => ({}), cancel: async () => {},
+      read: async (_identity, id) => attempts.get(id),
+      progress: async (identity, attemptId) => {
+        const progress = modelProgressSchema.parse({ text: '', revision: 1, thinking });
+        return agentSessionCallSchema.parse({ version: 3, operation: 'recordProgress', identity, sessionId, args: { attemptId, progress } }).args.progress;
+      },
+      requestPayload: async () => ({}), cancel: async () => {},
     },
   };
   const scenario = { id: 'fixture', version: 1, context: async () => ({ system: 'Answer the latest question.', facts: {}, sources: [] }), tools: async () => [] };
@@ -39,9 +76,21 @@ test('v3 revision replaces the original bubble and answer, preserves its new tim
   await runtime.initialize({ sessionId, identity, scenario: 'fixture', createdAt: new Date().toISOString() });
   const request = { sessionId, requestId: randomUUID(), text: 'original question', context: {} };
   const first = await runtime.submit(identity, request); await runtime.drain();
-  let projection = createAgentConversationProjection(runtime);
+  // Opening a long conversation must not collect all model prompts, screenshots and
+  // intermediate artifacts in a single JSON value. The full diagnostic API stays intact.
+  let projection = createAgentConversationProjection({ ...runtime, async sessionSnapshot(...args) {
+    const view = await runtime.sessionSnapshot(...args);
+    const full = await runtime.sessionSnapshot(identity, sessionId);
+    assert.ok(full.steps[0].snapshot.context);
+    assert.deepEqual(view.steps, full.steps.map(step => ({ ...step, snapshot: {} })));
+    const cited = await runtime.sessionSnapshot(identity, sessionId, { inlineCitationStepIds: [full.steps[0].stepId] });
+    assert.deepEqual(cited.steps[0].snapshot, { context: { materials: full.steps[0].snapshot.context.materials ?? null } });
+    assert.deepEqual(cited.steps.slice(1), view.steps.slice(1));
+    return view;
+  } });
   const before = await projection.conversation(identity, sessionId);
   assert.deepEqual(before.messages.map(item => item.text), ['original question', 'old answer']);
+  assert.equal(before.thinking[0]?.text === thinking, true, 'long thinking must pass the gateway and session contracts');
   const edit = { requestId: randomUUID(), expectedVersion: 1, operation: 'edit', text: 'revised question' };
   const receipt = await runtime.inputControl(identity, sessionId, first.inputId, edit);
   assert.equal(receipt.input.inputId, first.inputId); assert.notEqual(receipt.input.turnId, first.turnId);
@@ -56,7 +105,9 @@ test('v3 revision replaces the original bubble and answer, preserves its new tim
   const revisedAt = result.messages[0].editedAt;
   await runtime.close(); runtime = createAgentRuntime(storage, options);
   projection = createAgentConversationProjection(runtime);
-  assert.equal((await projection.conversation(identity, sessionId)).messages[0].editedAt, revisedAt);
+  const reopened = await projection.conversation(identity, sessionId);
+  assert.equal(reopened.messages[0].editedAt, revisedAt);
+  assert.equal(reopened.thinking[0]?.text === thinking, true, 'long thinking must survive reopening the session');
   assert.equal((await runtime.request(identity, sessionId, request.requestId)).input.text, request.text);
   await validateAgentRuntime(storage);
 });

@@ -99,6 +99,8 @@ export interface ToolContext {
   ask(input: AskInput): Promise<AskOutcome>;
 }
 export interface AgentTool {
+  /** A write-only plugin tool can wait until the prerequisite reads have actually completed. */
+  deferUntilSkillsRead?: boolean;
   observe?(event: { event: 'PreToolUse' | 'PostToolUse'; tool: string; callId: string; at: string; status?: string }): void;
   definition: ModelTool;
   /** Business waits enforce their own question/task deadline, capped by the Turn hard deadline.

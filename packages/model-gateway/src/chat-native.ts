@@ -56,6 +56,65 @@ export function toolValidators(tools: ModelTool[]) {
   return compiled;
 }
 
+/** A length-limited tool call cannot be dispatched. Return instructions, never partial arguments. */
+export function truncatedToolFeedback(tools: readonly ModelTool[], calls: readonly { name: string }[]) {
+  if (!calls.length) return undefined;
+  const build = tools.find(tool => tool.name === 'build_course_component');
+  const properties = build?.inputSchema.properties as Record<string, { enum?: unknown }> | undefined;
+  const modes = properties?.mode?.enum;
+  if (calls.some(call => call.name === build?.name) && Array.isArray(modes) && modes.includes('part') && modes.includes('assemble'))
+    return 'build_course_component：不要重发整页。沿用 designId，先以 mode=part 提交一小段 markup、css 或 script；后续用上段返回的 draftId 继续，三段齐后再 mode=assemble。';
+  return '请缩短单次工具参数，仅在工具明确支持时分段提交；不要重发同样长的参数。';
+}
+
+/** Describe rejected calls without copying argument values or raw provider output into a retry. */
+export function toolArgumentFeedback(tools: ModelTool[],
+  calls: { callId?: string | undefined; name: string; arguments: string }[],
+  options?: { requireCallIds?: boolean | undefined }) {
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  for (const call of calls) {
+    if (options?.requireCallIds) {
+      // The chat protocol carries one id per call; a missing or reused id makes the batch unusable.
+      if (!call.callId) { problems.push('工具调用缺少唯一 id，请为每个调用生成新的 id。'); continue; }
+      if (seen.has(call.callId)) { problems.push('多个工具调用重复使用了同一个 id，每次调用必须使用唯一 id。'); continue; }
+      seen.add(call.callId);
+    }
+    const tool = tools.find(item => item.name === call.name);
+    if (!tool) { problems.push('工具名称不在本步工具清单中。可用：' + tools.map(item => item.name).join('、')); continue; }
+    let args: unknown;
+    try { args = JSON.parse(call.arguments); } catch {
+      problems.push(tool.name + ' 的 arguments 不是完整的 JSON 对象，请检查引号、括号和结尾。'); continue;
+    }
+    const validate = toolValidator(tool.inputSchema);
+    const mode = args && typeof args === 'object' && 'mode' in args ? args.mode : undefined;
+    if (validate(args)) continue;
+    const errors = validate.errors ?? [];
+    const branches = tool.inputSchema.oneOf ?? tool.inputSchema.anyOf;
+    const index = Array.isArray(branches) && typeof mode === 'string'
+      ? branches.findIndex(branch => branch?.properties?.mode?.const === mode) : -1;
+    const relevant = index < 0 ? errors : errors.filter(e => e.schemaPath.startsWith('#/oneOf/' + index + '/') || e.schemaPath.startsWith('#/anyOf/' + index + '/'));
+    for (const e of relevant.slice(0, 4)) {
+      const field = e.instancePath || '/';
+      const expected = e.keyword === 'enum' ? JSON.stringify(e.params.allowedValues) : e.keyword === 'const' ? JSON.stringify(e.params.allowedValue) : '';
+      let allowed = '';
+      if (e.keyword === 'additionalProperties' && e.schemaPath.startsWith('#/')) {
+        const path = e.schemaPath.slice(2).split('/').slice(0, -1);
+        let node: unknown = tool.inputSchema;
+        for (const part of path) {
+          if (!node || typeof node !== 'object') break;
+          node = (node as Record<string, unknown>)[part.replace(/~1/g, '/').replace(/~0/g, '~')];
+        }
+        if (node && typeof node === 'object' && 'properties' in node && node.properties && typeof node.properties === 'object')
+          allowed = '；此处可用字段：' + Object.keys(node.properties).slice(0, 20).join('、');
+      }
+      problems.push(tool.name + ' ' + field + ' ' + (e.message ?? e.keyword) + (expected ? ' ' + expected : '')
+        + (e.keyword === 'additionalProperties' ? ' (' + String(e.params.additionalProperty).slice(0, 64) + ')' + allowed : ''));
+    }
+  }
+  return problems.length ? [...new Set(problems)].join('；').slice(0, 1200) : undefined;
+}
+
 /** Inspect protocol fields even in the final chunk rejected by the assembler. */
 export function chatSensitiveValues(chunks: unknown[], structuredText = false) {
   const fields = new Map<string, string>(), decoded: unknown[] = [];

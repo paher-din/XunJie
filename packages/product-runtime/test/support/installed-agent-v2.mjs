@@ -32,6 +32,16 @@ export async function completed(api, sessionId, turnId) {
     assert.equal(turn.state, 'completed', JSON.stringify(conversation)); return conversation;
   }, 'The original Turn did not finish.');
 }
+export async function completedForRestart(api, sessionId, turnId) {
+  const terminal = await completed(api, sessionId, turnId);
+  // The event page precedes the live turn snapshot. Completion can commit between the two reads.
+  // Capture a post-completion cursor before comparing the full conversation across a restart.
+  const conversation = await api(`agent-sessions/${sessionId}/conversation`);
+  assert.ok(conversation.lastSeq >= terminal.lastSeq);
+  assert.deepEqual(conversation.turns, terminal.turns);
+  assert.deepEqual(conversation.messages, terminal.messages);
+  return conversation;
+}
 export async function bindIndependent({ school, agent, schoolState, agentState, dependencyConnectionId, agentConnectionId, identity, api, admin }) {
   const data = schoolState.environment.services.find(item => item.unit === 'learning-data');
   const service = agentState.environment.services.find(item => item.unit === 'teaching-agent');
@@ -58,7 +68,7 @@ export async function installedIndependent(t, reply, beforeStop = async () => {}
     const payload = JSON.parse(Buffer.concat(parts)); requests.push(payload); requestTimes.push(Date.now()); await reply(payload, response, requests.length);
   })().catch(error => response.destroy(error)); });
   t.after(async () => { await beforeStop(); await Promise.allSettled([agent.stop(), school.stop()]); upstream.closeAllConnections();
-    await new Promise(resolve => upstream.close(resolve)); await rm(root, { recursive: true, force: true }); });
+    await new Promise(resolve => upstream.close(resolve)); await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
   const dependencyConnectionId = randomUUID(), agentConnectionId = randomUUID();
   await school.install({ profile: 'local' });

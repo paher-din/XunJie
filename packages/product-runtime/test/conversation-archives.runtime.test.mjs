@@ -85,7 +85,8 @@ test('main and UI migration histories converge without losing archive state', { 
         if (history === 'ui') assert.equal((await opened.read('SELECT archived FROM conversation_archives WHERE activity_id=$1', [restored.activityId])).rows[0].archived, false);
         assert.deepEqual((await opened.read('SELECT version,name FROM _storage_migrations WHERE version>=25 ORDER BY version')).rows,
           [{ version: 25, name: 'activity-teaching-artifacts' }, { version: 26, name: archive.name },
-            { version: 27, name: 'subject-conversation-labels' }]);
+            { version: 27, name: 'subject-conversation-labels' },
+            ...learningMigrations.filter(item => item.version > 27).map(({ version, name }) => ({ version, name }))]);
         await validateLearningData(opened);
         await opened.participant().resume();
         await current.conversationHistory.update(identity, historyInput(activity.activityId, 'rename', { title: '升级后标题' }));
@@ -485,10 +486,10 @@ test('conversation archives use the learning owner, preserve tombstones and surv
         await assert.rejects(localClient.forward(connectionId, 'conversation-history/update', historyInput(activity.activityId, 'delete'), expected), { code: 'missing' });
         await spaces.revokeConnection(member, connectionId);
         await assert.rejects(localClient.forward(connectionId, 'conversation-archives', undefined, expected), { code: 'forbidden' });
-        await assert.rejects(remoteClient.forward(connectionId, 'conversation-archives', undefined, expected), { code: 'unavailable' });
+        await assert.rejects(remoteClient.forward(connectionId, 'conversation-archives', undefined, expected), { code: 'forbidden' });
         await assert.rejects(localClient.forward(connectionId, 'conversation-history', undefined, expected), { code: 'forbidden' });
         await assert.rejects(localClient.forward(connectionId, 'conversation-history/update', savedRename, expected), { code: 'forbidden' });
-        await assert.rejects(remoteClient.forward(connectionId, 'conversation-history', undefined, expected), { code: 'unavailable' });
+        await assert.rejects(remoteClient.forward(connectionId, 'conversation-history', undefined, expected), { code: 'forbidden' });
         await archives.set(member, setInput(id, false));
       } finally {
         if (proxy) { proxy.closeAllConnections(); await new Promise(resolve => proxy.close(resolve)); }

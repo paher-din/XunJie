@@ -14,6 +14,7 @@ import { createProductRuntimeHost, openProductRuntime } from '@xunjie/product-ru
 const postgresBin = process.env.XUNJIE_PRODUCT_POSTGRES_BIN;
 if (!postgresBin) throw new Error('Set XUNJIE_PRODUCT_POSTGRES_BIN to PostgreSQL 18.6.');
 const resources = { nodePath: process.execPath, nodeVersion: '24.21.0', postgresBin, postgresVersion: '18.6',
+  windowsPrerequisitePath: fileURLToPath(new URL('../../../scripts/windows-prereq-prepare.ps1', import.meta.url)),
   webRoot: fileURLToPath(new URL('../../../apps/web/dist-runtime', import.meta.url)) };
 
 test('agent managed PostgreSQL assembly preserves dependency configuration and accepts application degraded facts', { timeout: 120_000 }, async () => {
@@ -38,7 +39,7 @@ test('agent managed PostgreSQL assembly preserves dependency configuration and a
       await host.stop(); host = undefined;
       assert.equal((await runtime.status()).state, 'stopped');
     }
-  } finally { await host?.stop(); await rm(directory, { recursive: true, force: true }); }
+  } finally { await host?.stop(); await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
 
@@ -76,5 +77,5 @@ test('agent and school shared hosts require TLS; device profiles remain loopback
       assert.equal((await runtime.status()).state, 'ready');
       await host.stop(); host = undefined;
     }
-  } finally { await host?.stop(); await rm(directory, { recursive: true, force: true }); }
+  } finally { await host?.stop(); await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });

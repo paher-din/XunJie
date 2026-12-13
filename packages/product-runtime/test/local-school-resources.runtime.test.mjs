@@ -224,7 +224,13 @@ for (const acquisition of ['new', 'migration']) test(`${acquisition}: downloaded
       files: [{ ...file, contentId: randomUUID(), value: JSON.stringify(changedState) }] }, connected);
     await device.stop(); deviceState = await device.start();
     assert.equal((await deviceApi(`${path}/${requestId}/artifact`, undefined, connected)).value.text, computed.artifact.text);
-    assert.deepEqual((await schoolApi(`submissions/${activity.activityId}/${receipt.submissionId}`, undefined, first.member)).value, fixed);
+    const submissionPath = `submissions/${activity.activityId}/${receipt.submissionId}`;
+    const { courseSubmissionNumber, ...legacy } = fixed;
+    assert.equal(courseSubmissionNumber, 1);
+    assert.deepEqual((await schoolApi(submissionPath, undefined, first.member)).value, legacy);
+    assert.deepEqual((await schoolApi(submissionPath, undefined, {
+      ...first.member, 'x-xj-course-submission-number': '1',
+    })).value, fixed);
     await noSchoolProcess();
     assert.equal((await ledger.read('SELECT count(*)::int AS n FROM school_submissions')).rows[0].n, 1);
     await deviceApi('connections/revoke', { connectionId: connection.connectionId }, connected);
@@ -243,6 +249,6 @@ for (const acquisition of ['new', 'migration']) test(`${acquisition}: downloaded
   } finally {
     await ledger?.close();
     await Promise.allSettled([device.stop(), school.stop()]);
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

@@ -4,7 +4,7 @@ import { arch as osArch, homedir, platform as osPlatform } from 'node:os';
 import path from 'node:path';
 import { AgentError, type AgentTool, type ToolContext } from '@xunjie/agent-runtime';
 import type { TeachingSkillReference } from '@xunjie/contracts/agent-skills';
-import { CommandRefusal, createCommandPolicy, createCommandTool, resolveCommandWorkdir, type CommandRequest, type CommandResult } from '@xunjie/agents/capabilities/command';
+import { CommandRefusal, createCommandPolicy, createCommandTool, resolveCommandWorkdir, type CommandRequest, type CommandResult, type CommandToolOptions } from '@xunjie/agents/capabilities/command';
 import { StorageError } from '@xunjie/storage';
 import { commandDirectoryPath, ensureCommandDirectory, withCommandSkillFiles, type CommandSkillFile } from './command-directory.js';
 import { commandSeatbeltLauncher, planCommandSeatbelt, runSeatbeltCommand } from './command-seatbelt.js';
@@ -74,11 +74,13 @@ async function runWindows(request: CommandRequest, signal: AbortSignal): Promise
 /** One tool for every scene on this host. `null` where the platform has no command sandbox. */
 export function hostCommandTool(dataRoot: string,
   skillFiles?: (ctx: ToolContext, skill: TeachingSkillReference) => Promise<readonly CommandSkillFile[]>,
+  component?: CommandToolOptions['component'],
 ): AgentTool | null {
   const kind = commandHostKind();
   if (kind === 'unsupported') return null;
   const run = kind === 'windows' ? runWindows : runSeatbelt;
   return createCommandTool({
+    ...(component ? { component } : {}),
     async policyFor(ctx) {
       const sessionRoot = await ensureCommandDirectory(dataRoot, ctx.sessionId);
       return createCommandPolicy({

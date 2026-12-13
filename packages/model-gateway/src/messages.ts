@@ -1,3 +1,4 @@
+import { toolArgumentFeedback, truncatedToolFeedback } from './chat-native.js';
 import { createJsonToolProgress } from './json-tool-progress.js';
 import { createThinkingProgress } from './thinking-progress.js';
 import type { ModelToolProgress } from '@xunjie/contracts/model-connections';
@@ -120,6 +121,9 @@ export async function runMessages(configuration: ModelConfiguration, apiKey: str
   catch { state = 'failed'; reason = 'invalid-native-result'; }
   if (['malformed-response', 'invalid-native-result'].includes(reason))
     native = { ...native, events: [], message: null, redacted: true };
+  const feedback = reason === 'invalid-native-result' ? toolArgumentFeedback(nativeTools ?? [], assembler.toolArguments.map(call => ({ ...call, arguments: call.arguments || '{}' }))) :
+    state === 'incomplete' && reason === 'max_tokens'
+      ? truncatedToolFeedback(nativeTools ?? [], assembler.toolArguments) : undefined;
   thinking.finish();
-  return { state, reason, text: sensitive.clean(text), usage, toolIntents: state === 'completed' ? toolIntents : [], native, ...(upstream ? { upstream } : {}) };
+  return { state, reason, ...(feedback && !sensitive.contains(feedback) ? { toolArgumentFeedback: feedback } : {}), text: sensitive.clean(text), usage, toolIntents: state === 'completed' ? toolIntents : [], native, ...(upstream ? { upstream } : {}) };
 }

@@ -1,3 +1,4 @@
+import { toolArgumentFeedback, truncatedToolFeedback } from './chat-native.js';
 import { createJsonToolProgress } from './json-tool-progress.js';
 import { createThinkingProgress } from './thinking-progress.js';
 import type { ModelToolProgress } from '@xunjie/contracts/model-connections';
@@ -127,8 +128,11 @@ export async function runResponses(configuration: ModelConfiguration, apiKey: st
       } catch { state = 'failed'; reason = 'malformed-response'; }
     } else if (assembler.terminalType) {
       state = assembler.terminalType === 'response.failed' ? 'failed' : 'incomplete';
+      const details = assembler.response?.incomplete_details;
+      const outputLimited = !!details && typeof details === 'object' && 'reason' in details && details.reason === 'max_output_tokens';
       reason = assembler.terminalType === 'response.failed'
-        ? contextCapacityFailure(assembler.response) ? 'context-capacity-exceeded' : 'upstream-stream' : 'incomplete';
+        ? contextCapacityFailure(assembler.response) ? 'context-capacity-exceeded' : 'upstream-stream'
+        : outputLimited ? 'max_output_tokens' : 'incomplete';
     }
   }
   if (state === 'completed' && (payload.tool_choice === 'none' && toolIntents.length > 0
@@ -173,7 +177,14 @@ export async function runResponses(configuration: ModelConfiguration, apiKey: st
   }
   if (['malformed-response', 'invalid-native-result'].includes(reason))
     native = { ...native, events: [], response: null, output: [], upstreamError: null, redacted: true };
+  let feedback: string | undefined;
+  if ((reason === 'invalid-native-result' || reason === 'malformed-response') && assembler.terminalType === 'response.completed') {
+    // A malformed terminal may have no readable call records at all.
+    try { feedback = toolArgumentFeedback(nativeTools ?? [], assembler.toolArguments); } catch { /* retain the protocol error */ }
+  }
+  if (state === 'incomplete' && (reason === 'length' || reason === 'max_output_tokens'))
+    feedback = truncatedToolFeedback(nativeTools ?? [], assembler.toolCallStarts);
   thinking.finish();
-  return { state, reason, text: clean(text), usage, toolIntents: state === 'completed' ? toolIntents : [],
+  return { state, reason, ...(feedback && !sensitive.contains(feedback) ? { toolArgumentFeedback: feedback } : {}), text: clean(text), usage, toolIntents: state === 'completed' ? toolIntents : [],
     native, ...(upstream ? { upstream } : {}) };
 }

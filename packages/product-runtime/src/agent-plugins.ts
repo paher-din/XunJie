@@ -519,7 +519,10 @@ function hasReadPluginSkill(input: ScenarioInput, item: Installed, skillName: st
   if (!inputId || !file || !Array.isArray(input.sessionState.history)) return false;
   const total = Buffer.byteLength(file.text, 'utf8');
   const history = input.sessionState.history;
-  const entrySchema = z.object({ turnId: z.literal(input.turnId), kind: z.literal('tool-result'),
+  // Continue has no new teacher message. Its earlier, fully read skill belongs
+  // to the same immutable input and pinned plugin version, even across retries.
+  const resumed = item.manifest.id === 'teacher-component-design' && !input.originInput && !!input.resumedInput;
+  const entrySchema = z.object({ turnId: resumed ? z.uuid() : z.literal(input.turnId), kind: z.literal('tool-result'),
     toolName: z.literal('plugin_skill_read'), toolOutcome: z.literal('success'), text: z.string() });
   const ranges = history.flatMap(value => {
     const entry = entrySchema.safeParse(value);
@@ -563,10 +566,21 @@ export async function assemblePluginTools(sceneTools: readonly AgentTool[], plug
   const skillActive = [...new Set([...resolved.flatMap(({ item }) => item ? [item] : []), ...skillOnly])];
   const infoPlugins = [...new Set([...active, ...skillActive])];
   const activeKeys = new Set(active.flatMap(item => item.manifest.tools));
+  const deferred = new Set<string>();
   for (const key of activeKeys) {
     const tool = resolve.get(key);
     if (!tool || available.has(key)) continue;
     const owners = active.filter(item => item.manifest.tools.includes(key));
+    // Keep read/plan tools available. Avoid inviting a long write that would be
+    // discarded before execution. The normal live authorization still applies.
+    if (tool.deferUntilSkillsRead) {
+      const pending = owners.flatMap(item => requiredSkills(key, item.manifest.version)
+        .filter(skill => !hasReadPluginSkill(input, item, skill)).map(skill => item.manifest.id + '/' + skill));
+      if (pending.length) {
+        for (const skill of pending) deferred.add(skill);
+        continue;
+      }
+    }
     available.set(key, { ...tool, async execute(call, context) {
       await context.assertActive();
       const granted = await Promise.all(owners.map(item => store.canRead(input.identity, item)));
@@ -596,6 +610,14 @@ export async function assemblePluginTools(sceneTools: readonly AgentTool[], plug
       },
     });
   }
+  if (deferred.size && activeKeys.has('build_course_component') && !available.has('build_course_component')) {
+    const design = available.get('design_course_component');
+    if (design) {
+      const unlock = '制作工具 build_course_component 暂未列出。先用 plugin_skill_read 读完缺少的组件说明，下一步自动提供制作工具。';
+      available.set('design_course_component', { ...design, definition: { ...design.definition,
+        description: unlock + design.definition.description.slice(0, 1000 - unlock.length) } });
+    }
+  }
   const result = [...available.values()].map(tool => {
     const observing = active.filter(item => item.manifest.hooks.some(hook => hook.tool === tool.definition.name));
     if (!observing.length) return tool;
@@ -611,7 +633,9 @@ export async function assemblePluginTools(sceneTools: readonly AgentTool[], plug
   });
   if (!skillActive.some(item => item.manifest.skills.length)) return { tools: result, plugins: resolved };
   result.push({
-    definition: { name: 'plugin_skill_read', description: '分段读取本条选中的插件或设置页启用插件的 Skill 说明或包内参考资料。先读 SKILL.md。', inputSchema: z.toJSONSchema(reading, { io: 'input' }) },
+    definition: { name: 'plugin_skill_read', description: '分段读取本条选中的插件或设置页启用插件的 Skill 说明或包内参考资料。先读 SKILL.md。'
+      + (deferred.size ? '本步一起读取以下 pluginId/skill，读完自动提供制作工具：' + [...deferred].join('、') : ''),
+      inputSchema: z.toJSONSchema(reading, { io: 'input' }) },
     supportsBackground: false,
     async execute(call, context) {
       await context.assertActive();
@@ -622,7 +646,9 @@ export async function assemblePluginTools(sceneTools: readonly AgentTool[], plug
       const document = plugin.package.files.find(file => file.path === `skills/${args.skill}/${args.path}`);
       if (!document) throw new StorageError('missing');
       const buffer = Buffer.from(document.text);
-      if (args.offset > buffer.length) throw new StorageError('invalid');
+      if (args.offset > buffer.length) return { kind: 'completed', outcome: 'error',
+        summary: args.path + ' 共 ' + buffer.length + ' 字节，offset=' + args.offset +
+          ' 已越界。首段从 0 开始，后续用 offset + byteLength，达到 totalByteLength 即已读完。' };
       const slice = buffer.subarray(args.offset, args.offset + args.length);
       const data = { role: 'source-data', source: { kind: 'plugin-skill', inputId: (input.originInput ?? input.resumedInput)?.inputId ?? null,
         pluginId: plugin.manifest.id, version: plugin.manifest.version },

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
-import { question, versionHeaders, completed } from './support/installed-agent-v2.mjs';
+import { question, versionHeaders, completedForRestart } from './support/installed-agent-v2.mjs';
 import { openProductRuntime, resolveCredential, createOutboundConnection } from '@xunjie/product-runtime';
 import { createChunkClient } from '@xunjie/storage/chunk-channel';
 import { createAgentDependencyClient } from '@xunjie/agents/transport/session-dependencies';
@@ -109,7 +109,7 @@ for (const profile of ['model', 'local']) test(`a separate Agent uses an activel
     const session = await schoolApi('agent-sessions/workspace', { activityId: activity.activityId, target: activity.target });
     const input = question(activity, session, '请用当前获准个人模型解释原活动');
     const receipt = await schoolApi(`agent-sessions/${session.sessionId}/inputs`, input);
-    const conversation = await completed(schoolApi, session.sessionId, receipt.turnId);
+    const conversation = await completedForRestart(schoolApi, session.sessionId, receipt.turnId);
     const snapshot = await schoolApi(`agent-sessions/${session.sessionId}/snapshots/${receipt.turnId}`);
     assert.equal(payloads[0].model, 'paired-learning-fixture');
     assert.equal(snapshot.attempts.filter(attempt => attempt.state === 'completed').length, 1);
@@ -128,10 +128,12 @@ for (const profile of ['model', 'local']) test(`a separate Agent uses an activel
     assert.equal(originalAttempt.attemptId, snapshot.attempts[0].attemptId);
     assert.equal(payloads.length, 1, 'reopening the original result never creates a model call');
     assert.equal((await schoolApi('activities/'+activity.activityId)).target.serviceId, dataService.serviceId);
-    assert.deepEqual(await schoolApi(`agent-sessions/${session.sessionId}/requests/${input.requestId}`), { receipt, input });
+    assert.deepEqual(await schoolApi(`agent-sessions/${session.sessionId}/requests/${input.requestId}`), {
+      receipt: { ...receipt, state: 'adopted' }, input: { ...input, delivery: 'steering' },
+    });
   } finally {
     await Promise.allSettled([agent.stop(), device.stop(), school.stop()]);
     upstream.closeAllConnections(); await new Promise(resolve => upstream.close(resolve));
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

@@ -12,8 +12,12 @@ const checks = [{ name: '选择后只显示选择结果', steps: [{ action: 'cli
 function session() {
   const calls = new Map(), questions = [];
   const read = async id => calls.get(id) ?? null;
-  async function step({ turnId = randomUUID(), stageId, revisionId, inputId, answer, audit = false, reviewReturns = false } = {}) {
-    const tools = await createComponentWorkflow(read, revisionId, stageId, inputId, audit, reviewReturns);
+  async function step({ turnId = randomUUID(), stageId, revisionId, inputId, answer, audit = false, reviewReturns = false, contractAudit = false } = {}) {
+    const tools = await createComponentWorkflow(read, revisionId, stageId, inputId, audit, reviewReturns, {
+      contractAudit,
+      latestPart: async (turn, designId) => [...calls].reverse().find(([, c]) =>
+        c.turnId === turn && c.input.designId === designId && c.result.data?.partDraft)?.[0],
+    });
     const validators = toolValidators(tools.map(tool => tool.definition));
     return async (name, input) => {
       const id = randomUUID(), tool = tools.find(tool => tool.definition.name === name);
@@ -22,7 +26,7 @@ function session() {
         assertActive: async () => {}, ask: async ({ presentation }) => {
           questions.push(presentation); return { questionId: randomUUID(), ...answer };
         } });
-      calls.set(id, { name, state: 'closed', input, result });
+      calls.set(id, { name, state: 'closed', input, result, turnId });
       return { id, result };
     };
   }
@@ -30,6 +34,7 @@ function session() {
 }
 const planner = 'design_course_component', builder = 'build_course_component';
 const detail = { mode: 'detail', design, requiredActions: ['click'], checks };
+const assembleBody = { mode: 'assemble', checks, requiredActions: ['click'] };
 
 test('real answers drive discovery and only the displayed plan can be confirmed', async () => {
   const s = session();
@@ -64,6 +69,94 @@ test('new work requires a plan, the selected plan resumes across turns, and its 
   assert.equal((await next(builder, { ...code, designId: spec.id })).result.outcome, 'error');
   assert.equal((await (await session().step({ stageId: confirmed.id }))(planner, detail)).result.outcome, 'error');
   assert.equal(s.questions.length, 1);
+});
+
+test('a large design resumes with one pending source section, without restarting a partial draft', async () => {
+  const s = session(), turnId = randomUUID();
+  const step = await s.step({ turnId, answer: { kind: 'answered', answer: { kind: 'choice', optionId: 'confirm' } } });
+  const planId = (await step(planner, { mode: 'confirm', plan })).id;
+  const small = await step(planner, { ...detail, planId });
+  assert.equal(small.result.outcome, 'success');
+  const extra = Array.from({ length: 10 }, (_, i) => ({ action:'text', target:'observation-line-' + i, contains:'已选' }));
+  const big = await step(planner, { ...detail, planId, checks:[{ name:checks[0].name, steps:[...checks[0].steps, ...extra] }] });
+  assert.equal(big.result.outcome, 'success', big.result.summary);
+  const resumed = randomUUID(), designId = big.id;
+  const readNext = async (id, turn = resumed) => {
+    const run = await s.step({ turnId:turn, stageId:id, contractAudit:true });
+    const { result } = await run(planner, { mode:'read', field:'targets' });
+    return JSON.parse(JSON.parse(result.summary).text).nextBuild;
+  };
+  assert.equal(await readNext(small.id), undefined);
+  let draftId;
+  for (const section of ['markup', 'css', 'script']) {
+    const next = await readNext(designId);
+    assert.deepEqual(next, { mode:'part', designId, section, ...(draftId ? { draftId } : {}) });
+    const run = await s.step({ turnId:resumed, stageId:designId });
+    const saved = await run(builder, { ...next, text:'section ' + section });
+    assert.equal(saved.result.outcome, 'success');
+    draftId = saved.id;
+  }
+  assert.deepEqual(await readNext(designId), { mode:'assemble', designId, draftId });
+  assert.deepEqual(await readNext(designId, randomUUID()), { mode:'part', designId, section:'markup' });
+});
+
+test('a large page is written in parts and only assembled once every section is present', async () => {
+  const s = session(), step = await s.step({ answer: { kind: 'answered', answer: { kind: 'choice', optionId: 'confirm' } } });
+  const confirmed = await step(planner, { mode: 'confirm', plan });
+  const next = await s.step({ stageId: confirmed.id });
+  const spec = await next(planner, detail);
+  assert.equal(spec.result.outcome, 'success');
+  // Omitting draftId still appends to the draft this turn started.
+  const markup = await next(builder, { mode: 'part', designId: spec.id, section: 'markup', text: '<p>正文</p>' });
+  assert.equal(markup.result.outcome, 'success');
+  assert.deepEqual(markup.result.data.missing, ['css', 'script']);
+  const cssEmpty = await next(builder, { mode: 'part', designId: spec.id, section: 'css', text: '' });
+  assert.notEqual(cssEmpty.result.outcome, 'success');
+  const css = await next(builder, { mode: 'part', designId: spec.id, section: 'css', text: 'p{color:red}' });
+  assert.deepEqual(css.result.data.missing, ['script']);
+  // Assembling before the script exists must fail and name only what is still missing.
+  const early = await next(builder, { ...assembleBody, designId: spec.id });
+  assert.equal(early.result.outcome, 'error');
+  assert.match(early.result.summary, /还缺 script/);
+  const script = await next(builder, { mode: 'part', designId: spec.id, section: 'script', text: 'void 0' });
+  assert.deepEqual(script.result.data.missing, []);
+  assert.equal(script.result.data.parts.length, 3);
+  // A part that belongs to another design is rejected before it can join the draft chain.
+  const stray = await next(builder, { mode: 'part', designId: randomUUID(), draftId: script.result.data.draftId, section: 'script', text: 'void 0' });
+  assert.equal(stray.result.outcome, 'error');
+});
+
+test('separate model steps append to the same design but never mix different designs or turns', async () => {
+  const s = session(), turnId = randomUUID();
+  const confirm = await s.step({ turnId, answer: { kind: 'answered', answer: { kind: 'choice', optionId: 'confirm' } } });
+  const planId = (await confirm(planner, { mode: 'confirm', plan })).id;
+  const next = async (name, input) => (await s.step({ turnId, stageId: planId }))(name, input);
+  const designId = (await next(planner, detail)).id;
+  const other = (await next(planner, detail)).id;
+  const first = await next(builder, { designId, mode: 'part', section: 'markup', text: '<p>材料</p>' });
+  const mismatch = await next(builder, { designId: other, mode: 'part', draftId: first.id, section: 'css', text: 'p{}' });
+  assert.equal(mismatch.result.outcome, 'error');
+  const css = await next(builder, { designId, mode: 'part', section: 'css', text: 'p{}' });
+  assert.deepEqual(css.result.data.missing, ['script']);
+  const otherTurn = await s.step({ stageId: designId });
+  assert.match((await otherTurn(builder, { designId, mode: 'assemble' })).result.summary, /还没有提交/);
+  assert.match((await next(builder, { designId, mode: 'assemble' })).result.summary, /还缺 script/);
+  const script = await next(builder, { designId, mode: 'part', section: 'script', text: 'void 0' });
+  assert.deepEqual(script.result.data.missing, []);
+  assert.equal(script.result.data.parts.length, 3);
+});
+
+test('the confirmed plan keeps the teacher constraints on the card and in the detailed design', async () => {
+  const s = session(), step = await s.step({ answer: { kind: 'answered', answer: { kind: 'choice', optionId: 'confirm' } } });
+  const constraints = ['错误清单支持导出 CSV 与 JSON，刷新后仍在', '200 个结点、600 条边时单步推进 < 100ms'];
+  const confirmed = await step(planner, { mode: 'confirm', plan: { ...plan, constraints } });
+  assert.deepEqual(confirmed.result.data.view.plan.constraints, constraints);
+  assert.match(s.questions.at(-1).question, /必须保留（2 条/);
+  assert.match(s.questions.at(-1).question, /导出 CSV/);
+  const next = await s.step({ stageId: confirmed.id });
+  const spec = await next(planner, detail);
+  assert.equal(spec.result.outcome, 'success');
+  assert.deepEqual(spec.result.data.constraints, constraints);
 });
 
 test('continuing the original teacher input preserves a design but steering onto another request does not', async () => {

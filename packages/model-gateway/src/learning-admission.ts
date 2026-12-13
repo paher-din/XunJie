@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { StorageError, type Migration, type OwnedTransaction, type OwnedStorage } from '@xunjie/storage';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
-import type { ModelAttempt, ModelUsage } from '@xunjie/contracts/model-connections';
+import { connectionNeverOpened, type ModelAttempt, type ModelUsage } from '@xunjie/contracts/model-connections';
 
 /** Budget units are input + output tokens, not currency. Cache/reasoning
  * detail is already included in the provider's input/output totals; never add it twice.
@@ -106,15 +106,6 @@ export function learningFinalUnits(usage: ModelUsage): number | null {
   if (usage.inputTokens === undefined || usage.outputTokens === undefined) return null;
   const units = Math.max(usage.inputTokens + usage.outputTokens, usage.totalTokens ?? 0);
   return Number.isSafeInteger(units) && units >= 0 ? units : null;
-}
-
-/** With SDK retries disabled, these failures establish that no connection was
- * made. A reset, timeout after connecting or local abort gives no such proof. */
-function connectionNeverOpened(body: ModelAttempt) {
-  return body.physicalRequestEnded && !body.text && !body.toolIntents?.length
-    && body.usage.state === 'unknown' && body.upstream?.httpStatus === undefined
-    && ['ECONNREFUSED', 'ENOTFOUND', 'EAI_NONAME', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH']
-      .includes(body.upstream?.networkCode ?? '');
 }
 
 type AdmissionRow = Record<string, unknown> & {

@@ -1,12 +1,13 @@
 import { z } from 'zod';
 import { teachingSkillLoadedSchema } from '@xunjie/contracts/agent-skills';
 import { pluginReferencesSchema } from '@xunjie/contracts/agent-plugins';
-import { agentConversationSchema, type AgentConversation, type AgentSessionPort } from '@xunjie/contracts/agent-service';
+import { agentConversationSchema, type AgentConversation } from '@xunjie/contracts/agent-service';
+import type { AgentRuntime } from '@xunjie/agent-runtime';
 import { scheduledTaskSourceSchema } from '@xunjie/contracts/scheduled-tasks';
 import { agentCitationSchema, parseCitationText } from '@xunjie/contracts/agent-citations';
 import { operationId } from '@xunjie/storage/identity';
 import type { SpaceIdentity } from '@xunjie/contracts/spaces';
-import { modelMessageImagesSchema, type ModelMessageImage } from '@xunjie/contracts/model-connections';
+import { modelMessageImagesSchema, modelToolProgressSchema, type ModelMessageImage } from '@xunjie/contracts/model-connections';
 import { questionReferenceSourceSchema } from '@xunjie/contracts/question-drafts';
 import { sessionMessageAttachmentNames } from '@xunjie/contracts/session-materials';
 import { teacherCourseChatInputContextSchema, teacherMessageFields, teacherMessageReferenceLabels } from '@xunjie/contracts/teacher-agent';
@@ -41,7 +42,7 @@ function inputImages(context: Record<string, unknown>): ModelMessageImage[] {
 }
 
 /** Product projection over kernel facts: inputs, turns, tool calls and streamed assistant text. */
-export function createAgentConversationProjection(runtime: Pick<AgentSessionPort, 'events' | 'sessionSnapshot'>) {
+export function createAgentConversationProjection(runtime: Pick<AgentRuntime, 'events' | 'sessionSnapshot'>) {
   return {
     async conversation(identity: SpaceIdentity, sessionId: string, after = 0): Promise<AgentConversation> {
       const events = await runtime.events(identity, sessionId, after);
@@ -58,7 +59,10 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
       // the complete event history instead of leaving the old draft as a reply.
       if (after && events.some(event => event.kind === 'tool-prepared'))
         return this.conversation(identity, sessionId);
-      const snapshot = await runtime.sessionSnapshot(identity, sessionId);
+      const inlineCitations = events.filter(event => event.kind === 'inline-citations');
+      const inlineCitationStepIds = [...new Set(inlineCitations.map(event => String(event.body.stepId))
+        .filter(stepId => uuid.safeParse(stepId).success))];
+      const snapshot = await runtime.sessionSnapshot(identity, sessionId, { inlineCitationStepIds });
       const turns = new Map(snapshot.turns.map(turn => [turn.turnId, turn]));
       const steps = new Map(snapshot.steps.map(step => [step.stepId, step]));
       // The final completed response of each Step is the only answer its citations may attach to.
@@ -110,6 +114,23 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         }
       };
       let contextUsage: AgentConversation['contextUsage'] = archive?.contextUsage;
+      let componentProgress: AgentConversation['componentProgress'];
+      for (const attempt of snapshot.attempts) {
+        if (attempt.state !== 'pending' || attempt.attemptNo !== latestAttemptNo.get(attempt.stepId)) continue;
+        const step = steps.get(attempt.stepId);
+        if (!step || step.state !== 'generating' || turns.get(step.turnId)?.state !== 'active') continue;
+        const designing = snapshot.inputs.some(input => input.turnId === step.turnId &&
+          pluginReferencesSchema.safeParse(input.input.context.pluginRefs).data?.some(ref => ref.pluginId === 'teacher-component-design'))
+          || snapshot.toolCalls.some(call => steps.get(call.stepId)?.turnId === step.turnId &&
+            (call.name === 'build_course_component' || call.name === 'design_course_component'));
+        if (!designing) continue;
+        const prior = snapshot.attempts.find(a => a.stepId === step.stepId && a.attemptNo === attempt.attemptNo - 1);
+        const cause = prior?.error ?? '';
+        const retry = /upstream-network|timeout/.test(cause) ? 'network' : /invalid-native-result|tool-arguments/.test(cause)
+          ? 'arguments' : /context|transport-bytes/.test(cause) ? 'context' : 'other';
+        componentProgress = { turnId: step.turnId, attemptId: attempt.attemptId, updatedAt: attempt.createdAt,
+          ...(prior ? { retry } : {}) };
+      }
       for (const input of snapshot.inputs) {
         if (input.state === 'removed') continue;
         // A deferred input belongs to the Turn that will open next, not to the Turn it was attached to
@@ -135,6 +156,15 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         const eventTurnId = String(body.turnId);
         if (retired.has(eventTurnId) && event.seq >= retired.get(eventTurnId)!) continue;
         const operation = String(body.attemptId);
+        if (componentProgress?.attemptId === operation && componentProgress.turnId === eventTurnId && event.kind === 'model-progress') {
+          componentProgress.updatedAt = event.createdAt;
+          for (const item of Array.isArray(body.tools) ? body.tools : []) {
+            const tool = modelToolProgressSchema.safeParse(item).data;
+            if (tool?.property === 'argument-length' && (tool.name === 'build_course_component' || tool.name === 'design_course_component')) {
+              componentProgress.receiving = { stage: tool.name === 'build_course_component' ? 'build' : 'design', characters: tool.characters };
+            }
+          }
+        }
         const priorThinking = thinking.get(operation);
         const step = steps.get(String(body.stepId));
         const stepHasTools = !!step && toolSteps.has(step.stepId);
@@ -305,7 +335,7 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
         if (Object.keys(fixed).length) workspaces.push({ toolCallId: call.toolCallId, turnId: step.turnId,
           workspace: z.record(z.string(), z.json()).parse(fixed) });
       }
-      for (const event of events.filter(event => event.kind === 'inline-citations')) {
+      for (const event of inlineCitations) {
         const body = record(event.body), step = steps.get(String(body.stepId));
         if (!step || String(body.turnId) !== step.turnId) continue;
         // Retired Turns drop every citation kind together: tool, inline and experiment-derived.
@@ -362,6 +392,7 @@ export function createAgentConversationProjection(runtime: Pick<AgentSessionPort
       }
       const projectedCitations = after ? citations.filter(item => !item.toolCallId) : citations;
       return agentConversationSchema.parse({ sessionId, lastSeq: events.at(-1)?.seq ?? after,
+        ...(componentProgress ? { componentProgress } : {}),
         messages: [...messages.values()].sort(chronological),
         turns: [...archive?.turns ?? [], ...snapshot.turns],
         inputs: [...archive?.inputs ?? [], ...snapshot.inputs.map(input => {

@@ -406,7 +406,7 @@ export function createChatWork(storage: OwnedStorage, images: ReturnType<typeof 
     const imageCount = anthropic ? messageItems.reduce((count, message) => count + (message.role === 'user' && Array.isArray(message.content)
       ? message.content.reduce((total, part) => total + (part.type === 'image' ? 1 : part.type === 'tool_result' && Array.isArray(part.content)
         ? part.content.filter(item => item.type === 'image').length : 0), 0) : 0), 0) : countImages(payload);
-    if (imageCount > 8) throw new StorageError('invalid');
+    if (input.purpose === 'chat-probe' && imageCount > 8) throw new StorageError('invalid');
     if (imageCount && segment.snapshot.connection.imageInput === false) {
       const decision = decideModelCapabilities(segment.snapshot.connection, { ...segment.prefix,
         options: { ...options, requiredCapabilities: [...new Set([...(options?.requiredCapabilities ?? []), 'images' as const])] } });

@@ -2,6 +2,7 @@ import type { OwnedStorage } from '@xunjie/storage';
 import { StorageError } from '@xunjie/storage';
 import { canonicalDigest } from '@xunjie/storage/identity';
 import type { AgentRuntimeOptions, AgentScenario, AgentTool, ContextCapabilityGroup, Facts, HistoryEntry, ModelGatewaySource, ScenarioInput, ToolContext } from '@xunjie/agent-runtime';
+import { conversationHistory } from '@xunjie/agent-runtime';
 import { resolveGateway } from '@xunjie/agent-runtime';
 import type { AgentSession } from '@xunjie/contracts/agent-sessions';
 import { sameAgentSubject, type AgentSessionPort } from '@xunjie/contracts/agent-service';
@@ -22,6 +23,7 @@ import { activatePluginToolName, prepareAutomaticPlugins, type AutomaticPluginAs
 import { hostCommandTool } from './command-host.js';
 import type { CommandSkillFile } from './command-directory.js';
 import { pluginReferencesSchema } from '@xunjie/contracts/agent-plugins';
+import { supportsComponentContracts } from '@xunjie/contracts/course-component-design';
 import { actionInputSchema } from '@xunjie/contracts/action-intents';
 import { sessionMessageMaterialSchema } from '@xunjie/contracts/session-materials';
 
@@ -221,17 +223,21 @@ export function createProductAgent(options: ProductAgentOptions) {
     const session = await options.directory.read(input.identity, input.sessionId);
     const scene = await build(session);
     const tools = [...await scene.tools(input)];
+    const origin = input.originInput ?? input.resumedInput;
     if (!input.textOnlyModel && options.commandRoot) {
       const { commandSkillFiles } = options;
+      const component = (session.scenario === 'teacher-home-assistant' || session.scenario === 'teacher-assistant')
+        && origin?.context.componentWorkspace && pluginReferencesSchema.safeParse(origin.context.pluginRefs).data
+          ?.some(ref => ref.pluginId === 'teacher-component-design' && supportsComponentContracts(ref.version))
+        ? { inputId: origin.inputId, history: conversationHistory(input.sessionState) } : undefined;
       const command = hostCommandTool(options.commandRoot, commandSkillFiles && (async (context, skill) => {
         if (context.sessionId !== input.sessionId || context.turnId !== input.turnId || context.stepId !== input.stepId
           || !sameAgentSubject(context.identity, input.identity)) throw new StorageError('forbidden');
         const toolNames = (await toolsFor(input)).tools.map(tool => tool.definition.name);
         return commandSkillFiles({ input, context, skill, toolNames });
-      }));
+      }), component);
       if (command) tools.push(command);
     }
-    const origin = input.originInput ?? input.resumedInput;
     if (!options.plugins || input.textOnlyModel) return { tools, plugins: [], skillOnly: [] };
     const refs = origin?.context.pluginRefs;
     const provide = scene.pluginTools?.bind(scene, input);

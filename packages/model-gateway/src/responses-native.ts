@@ -317,6 +317,14 @@ export function createResponsesAssembler() {
     }
   }
   return { add, get response() { return terminal; }, get terminalType() { return terminalType; },
+    // Incomplete responses may omit fields or drop the unfinished call from
+    // terminal.output. Use safe metadata from both sources, not replay arguments.
+    get toolCallStarts() {
+      const output: unknown[] = Array.isArray(terminal?.output) ? terminal.output : [];
+      return [...output, ...[...items.values()].map(item => item.added)].flatMap(value =>
+        value && typeof value === 'object' && 'type' in value && value.type === 'function_call'
+          ? [{ name: 'name' in value && typeof value.name === 'string' ? value.name : '' }] : []);
+    },
     get toolArguments() {
       const output = terminal && Array.isArray(terminal.output) ? terminal.output as ObjectValue[] : null;
       return output ? output.filter(item => item.type === 'function_call').map(item =>

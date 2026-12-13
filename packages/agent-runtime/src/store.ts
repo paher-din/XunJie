@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { StorageError, type Migration, type OwnedStorage, type OwnedTransaction } from '@xunjie/storage';
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import {
-  agentEventSchema, agentInputReceiptSchema, agentInputSchema, agentRuntimeSessionSchema, agentTurnSchema,
+  agentEventSchema, agentInputReceiptSchema, agentInputSchema, agentRuntimeSessionSchema, agentTurnSchema, modelFailureCodes,
   agentStepSchema, agentAttemptSchema, agentToolCallSchema, agentQuestionSchema, agentNotificationSchema,
   agentToolResultSchema, agentTurnBudgetSchema, agentDispatchPermitSchema,
   type AgentEvent, type AgentInput, type AgentInputReceipt, type AgentRuntimeSession, type AgentTurn,
@@ -147,9 +147,16 @@ type Row = Record<string, unknown>;
 const iso = (value: unknown) => new Date(value as string).toISOString();
 const facts = (value: unknown): Facts => value as Facts;
 
+// Older kernels saved the specific failure only on the attempt. Read it without rewriting history.
+const legacyAttemptError = `CASE WHEN t.state='failed' AND t.reason='model-failed' THEN (
+  SELECT a.error FROM agent_steps s JOIN agent_attempts a USING(step_id)
+  WHERE s.turn_id=t.turn_id ORDER BY s.step_no DESC,a.attempt_no DESC LIMIT 1) END`;
+
 export function turnFromRow(row: Row): AgentTurn {
+  const reason = row.state === 'failed' && row.reason === 'model-failed' && modelFailureCodes.has(row.attempt_error as string)
+    ? row.attempt_error : row.reason;
   return agentTurnSchema.parse({ turnId: row.turn_id, sessionId: row.session_id, requestId: row.request_id,
-    trigger: row.trigger, originNotificationId: row.origin_notification_id ?? null, state: row.state, reason: row.reason,
+    trigger: row.trigger, originNotificationId: row.origin_notification_id ?? null, state: row.state, reason,
     ownerInstanceId: row.owner_instance_id, createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
     completedAt: row.completed_at ? iso(row.completed_at) : null });
 }
@@ -480,7 +487,7 @@ export function createAgentStore(storage: OwnedStorage, options: StoreOptions) {
     return receipt.result as { requestId: string; input: AgentSessionInput };
   }
   async function turn(sessionId: string, turnId: string): Promise<AgentTurn> {
-    const { rows: [row] } = await storage.read('SELECT * FROM agent_turns WHERE session_id=$1 AND turn_id=$2', [sessionId, turnId]);
+    const { rows: [row] } = await storage.read(`SELECT t.*, ${legacyAttemptError} AS attempt_error FROM agent_turns t WHERE session_id=$1 AND turn_id=$2`, [sessionId, turnId]);
     if (!row) throw new StorageError('missing');
     return turnFromRow(row);
   }
@@ -494,16 +501,32 @@ export function createAgentStore(storage: OwnedStorage, options: StoreOptions) {
     const { rows } = await storage.read('SELECT * FROM agent_events WHERE session_id=$1 AND seq>$2 ORDER BY seq LIMIT 1000', [sessionId, after]);
     return rows.map(row => agentEventSchema.parse({ sessionId, seq: Number(row.seq), eventId: row.event_id, kind: row.kind, version: 1, body: row.body, createdAt: iso(row.created_at) }));
   }
-  async function sessionSnapshot(sessionId: string): Promise<AgentSessionSnapshot> {
+  async function sessionSnapshot(sessionId: string, conversation?: {
+    inlineCitationStepIds: string[]; includeAttemptMaterials: boolean;
+  }): Promise<AgentSessionSnapshot> {
+    // Project *before* aggregation. Even to_jsonb(st) - 'snapshot' would detoast
+    // every model request and frame. Long design sessions can exceed the JSONB limit.
+    const step = conversation ? `jsonb_build_object('step_id',st.step_id,'turn_id',st.turn_id,'step_no',st.step_no,
+      'state',st.state,'created_at',st.created_at,'updated_at',st.updated_at,'completed_at',st.completed_at,
+      'snapshot',
+        (CASE WHEN st.step_id=ANY($2::uuid[]) THEN
+          jsonb_build_object('context',jsonb_build_object('materials',st.snapshot#>'{context,materials}'))
+          ELSE '{}'::jsonb END)
+        || (CASE WHEN $3::boolean THEN jsonb_build_object('attemptContexts',
+          (SELECT jsonb_object_agg(a.key,jsonb_build_object('materials',a.value->'materials'))
+           FROM jsonb_each(COALESCE(st.snapshot->'attemptContexts','{}'::jsonb)) a))
+          ELSE '{}'::jsonb END))` : 'to_jsonb(st)';
     const { rows: [row] } = await storage.read(`SELECT s.body, s.automatic_wake_blocked,
-      COALESCE((SELECT jsonb_agg(to_jsonb(t) ORDER BY t.created_at,t.turn_id) FROM agent_turns t WHERE t.session_id=s.session_id),'[]'::jsonb) AS turns,
+      COALESCE((SELECT jsonb_agg(to_jsonb(t) || jsonb_build_object('attempt_error', ${legacyAttemptError}) ORDER BY t.created_at,t.turn_id)
+        FROM agent_turns t WHERE t.session_id=s.session_id),'[]'::jsonb) AS turns,
       COALESCE((SELECT jsonb_agg(to_jsonb(i) ORDER BY i.seq) FROM agent_inputs i WHERE i.session_id=s.session_id),'[]'::jsonb) AS inputs,
-      COALESCE((SELECT jsonb_agg(to_jsonb(st) ORDER BY st.created_at,st.step_id) FROM agent_steps st JOIN agent_turns t USING(turn_id) WHERE t.session_id=s.session_id),'[]'::jsonb) AS steps,
+      COALESCE((SELECT jsonb_agg(${step} ORDER BY st.created_at,st.step_id) FROM agent_steps st JOIN agent_turns t USING(turn_id) WHERE t.session_id=s.session_id),'[]'::jsonb) AS steps,
       COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.created_at,a.attempt_id) FROM agent_attempts a JOIN agent_steps st USING(step_id) JOIN agent_turns t USING(turn_id) WHERE t.session_id=s.session_id),'[]'::jsonb) AS attempts,
       COALESCE((SELECT jsonb_agg(to_jsonb(c) ORDER BY c.created_at,c.tool_call_id) FROM agent_tool_calls c JOIN agent_steps st USING(step_id) JOIN agent_turns t USING(turn_id) WHERE t.session_id=s.session_id),'[]'::jsonb) AS tool_calls,
       COALESCE((SELECT jsonb_agg(to_jsonb(q) ORDER BY q.created_at,q.question_id) FROM agent_questions q WHERE q.session_id=s.session_id),'[]'::jsonb) AS questions,
       COALESCE((SELECT jsonb_agg(to_jsonb(n) ORDER BY n.created_at,n.notification_id) FROM agent_notifications n WHERE n.session_id=s.session_id),'[]'::jsonb) AS notifications
-      FROM agent_runtime_sessions s WHERE s.session_id=$1`, [sessionId]);
+      FROM agent_runtime_sessions s WHERE s.session_id=$1`, conversation
+        ? [sessionId, conversation.inlineCitationStepIds, conversation.includeAttemptMaterials] : [sessionId]);
     if (!row) throw new StorageError('missing');
     return { session: agentRuntimeSessionSchema.parse(row.body), automaticWakeBlocked: (row.automatic_wake_blocked as string) ?? null,
       turns: (row.turns as Row[]).map(turnFromRow), inputs: (row.inputs as Row[]).map(inputFromRow),

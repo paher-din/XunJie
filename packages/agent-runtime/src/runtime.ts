@@ -4,7 +4,7 @@ import { canonicalDigest, operationId } from '@xunjie/storage/identity';
 import { agentInputSchema, agentQuestionResponseSchema, agentDispatchPermitSchema, type AgentInput, type AgentInputReceipt, type AgentRuntimeSession,
   type AgentTurn, type AgentQuestionResponse, type AgentQuestionReceipt, type AgentEvent, type AgentDispatchPermit } from '@xunjie/contracts/agent-runtime';
 import { createAgentStore, type AgentStore, type AgentSessionSnapshot, type AgentSessionInput, type PrepareInputContext, type StoreOptions } from './store.js';
-import { createModelAdapter, type ModelGatewaySource } from './model.js';
+import { createModelAdapter, type ModelAdapterOptions, type ModelGatewaySource } from './model.js';
 import type { TraceSpan } from './tracing.js';
 import { runTurn, type LoopDependencies, type TraceTurn } from './loop.js';
 import { AgentError } from './errors.js';
@@ -26,6 +26,7 @@ export interface AgentRuntimeOptions {
   readOnly?: boolean;
   traceTurn?: TraceTurn;
   traceSpan?: TraceSpan;
+  supersededToolImages?: ModelAdapterOptions['supersededToolImages'];
   /** Trusted host metadata is durable and excluded from the caller's request fingerprint. */
   prepareInputContext?(session: AgentRuntimeSession): PrepareInputContext;
 }
@@ -36,7 +37,8 @@ export function createAgentRuntime(storage: OwnedStorage, options: AgentRuntimeO
   const ownerInstanceId = options.ownerInstanceId ?? randomUUID();
   const store = createAgentStore(storage, { budget: options.budget, budgetForSession: options.budgetForSession, now: options.now, ownerInstanceId,
     assertOwner: () => lock !== null && !lockLost });
-  const model = createModelAdapter(options.gateway, store, { traceSpan: options.traceSpan });
+  const model = createModelAdapter(options.gateway, store, { traceSpan: options.traceSpan,
+    supersededToolImages: options.supersededToolImages });
   const now = options.now ?? Date.now;
   const cancellationTimers: AgentCancellationTimers = options.cancellationTimers ?? {
     setTimeout(callback, delayMs) { const timer = setTimeout(callback, delayMs); timer.unref(); return timer; },
@@ -255,9 +257,13 @@ export function createAgentRuntime(storage: OwnedStorage, options: AgentRuntimeO
         return { ...event, body };
       });
     },
-    async sessionSnapshot(identity: AgentRuntimeSession['identity'], sessionId: string): Promise<AgentSessionSnapshot> {
-      await authorized(identity, sessionId);
-      return store.sessionSnapshot(sessionId);
+    async sessionSnapshot(identity: AgentRuntimeSession['identity'], sessionId: string,
+      conversation?: { inlineCitationStepIds: string[] }): Promise<AgentSessionSnapshot> {
+      const session = await authorized(identity, sessionId);
+      return store.sessionSnapshot(sessionId, conversation && {
+        inlineCitationStepIds: conversation.inlineCitationStepIds,
+        includeAttemptMaterials: session.scenario === 'student-assistant',
+      });
     },
     async request(identity: AgentRuntimeSession['identity'], sessionId: string, requestId: string) {
       await authorized(identity, sessionId);

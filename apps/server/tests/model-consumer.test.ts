@@ -39,7 +39,7 @@ async function setup(budget=createModelBudget(),now?:()=>number) {
   }
   return {f,a,b,calls,budget,async close(){
     closing=true;for(const call of calls)call.resolve({text:'closed'});
-    await f.close();rmSync(directory,{recursive:true,force:true});
+    await f.close();rmSync(directory,{recursive:true,force:true,maxRetries:5,retryDelay:100});
   }};
 }
 async function chat(f:Fixture,headers:Headers) {
