@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { createFileBackend, openStorage, provisionStorage } from '@xunjie/storage';
 import { createChunkChannel, createChunkClient } from '@xunjie/storage/chunk-channel';
 import { nativeFixture } from '../../storage/test/native-fixture.mjs';
-import { createAgentRuntime } from '@xunjie/agent-runtime';
+import { createAgentRuntime, createAgentStore } from '@xunjie/agent-runtime';
 import { collectAgentRuntimeBoundary, collectAgentRuntimeReceiverBoundary, validateAgentRuntimeBoundary } from '@xunjie/agent-runtime/maintenance';
 import { agentServiceMigrations, collectAgentServiceSources, validateAgentServiceSources, validateAgentServiceStorage } from '@xunjie/agents/transport/session-storage';
 import { createMaintenanceCoordinator } from '../dist/maintenance.js';
@@ -36,13 +36,16 @@ test('a disabled Agent owner backs up and restores a home session and full servi
   const sessionId = randomUUID();
   await runtime.initialize({ sessionId, identity, scenario: 'student-assistant', createdAt: new Date().toISOString() });
   const caller = { grantId: randomUUID(), sourceEnvironmentId: randomUUID(), sourceServiceId: randomUUID(), sourceInstallationId: randomUUID() };
-  const channel = createChunkChannel(storage).wrap(call => runtime.submit(identity, call.args.input));
+  // Stop before accepting the durable input so the worker cannot settle it during the backup.
+  await runtime.close();
+  const store = createAgentStore(storage, { ownerInstanceId: randomUUID() });
+  const channel = createChunkChannel(storage).wrap(call => store.submitInput(call.args.input));
   const send = createChunkClient(value => channel(value, caller));
   const input = { requestId: randomUUID(), sessionId, text: '原始主页输入'.repeat(30000), context: {} };
   const receipt = await send({ version: 2, operation: 'accept', identity, sessionId, args: { input } },
     { transferId: randomUUID(), durable: true, acknowledge: false });
   // The service is disabled: recovery must use its durable owner APIs, with no live model/data dependency.
-  await runtime.close();
+  assert.equal(receipt.state, 'pending');
   let omitTransport = false;
   const recoveryOwner = createStorageRecoveryOwner({ storage, binding, migrations: agentServiceMigrations, resources,
     installationId, boundary: collectAgentRuntimeBoundary, receiverBoundary: collectAgentRuntimeReceiverBoundary,
@@ -81,7 +84,7 @@ test('a disabled Agent owner backs up and restores a home session and full servi
   assert.equal(captured[0].owner, 'xunjie.agent-service');
   assert.ok(captured[0].entries.some(entry => entry.kind === 'agent_chunk_parts' && entry.resources.length));
   const restored = handles.at(-1), recovered = createAgentRuntime(restored, { authorize: async () => {}, readOnly: true }); runtimes.push(recovered);
-  assert.deepEqual(await recovered.request(identity, sessionId, input.requestId), { receipt, input });
+  assert.deepEqual(await recovered.request(identity, sessionId, input.requestId), { receipt, input: { ...input, delivery: 'steering' } });
   const boundary = await collectAgentRuntimeBoundary(restored);
   assert.equal(boundary.unresolved[0].sessionId, sessionId);
   assert.equal(boundary.unresolved[0].activityId, undefined);

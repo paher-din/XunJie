@@ -134,6 +134,16 @@ export async function executeTools(options: ExecuteToolsOptions): Promise<'done'
         const receipt = await bounded(run, controller.signal);
         metadata['xunjie.tool.status'] = receipt === timeoutToken ? (timedOut ? 'timeout' : 'stopped')
           : receipt.result?.kind === 'completed' ? receipt.result.outcome : receipt.result?.kind ?? 'error';
+        // The shell delivered a result even when the program failed. Keep that
+        // receipt intact for the model and distinguish the exit in telemetry.
+        if (call.name === 'run_command' && receipt !== timeoutToken && receipt.result?.kind === 'completed') {
+          const { data } = receipt.result;
+          const code = data && typeof data === 'object' && !Array.isArray(data) ? data.exitCode : undefined;
+          if (typeof code === 'number' && Number.isSafeInteger(code)) {
+            metadata['xunjie.command.exit_code'] = code;
+            if (code !== 0 && receipt.result.outcome === 'success') metadata['xunjie.tool.status'] = 'command_failed';
+          }
+        }
         return receipt;
       });
       async function saveLateAcceptance(result: AgentToolResult) {

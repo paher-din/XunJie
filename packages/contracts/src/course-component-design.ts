@@ -64,6 +64,9 @@ export function supportsComponentContracts(version: string) {
 const planLine = z.string().trim().min(1).max(175);
 export const componentPlanSchema = z.strictObject({
   title: label, goal: planLine, activity: planLine, feedback: planLine, evidence: planLine,
+  // The teacher's non-negotiables (keyboard use, data export, performance, presets) do not fit
+  // in one plan line each. They travel beside the four-line summary and must survive into detail.
+  constraints: z.array(sentence).max(8).optional(),
 });
 export const componentLayoutSchema = z.strictObject({
   materials: sentence, layout: sentence, narrowLayout: sentence, interaction: sentence,
@@ -80,6 +83,10 @@ export const componentPresentationSchema = z.strictObject({
   direction: sentence.describe('以哪份学科材料为视觉重点，用什么排版和对照关系引导第一次操作'),
   materialId: componentElementId.describe('首次打开即可见的主要学习材料的 id'),
   entryId: componentElementId.describe('学生起步就能使用、键盘可达且在情景中实际操作的控件 id'),
+  walkthrough: z.strictObject({
+    scenario: label.describe('用于实屏审稿的一个核心操作情景全名'),
+    middleStep: z.number().int().min(1).max(47).optional().describe('多阶段活动指定中间状态对应的断言步号，从 1 数起，随后还需有新的学生操作'),
+  }).optional(),
 });
 // The teacher-facing projection omits browser selectors and generated source.
 export const componentStageViewSchema = z.discriminatedUnion('stage', [

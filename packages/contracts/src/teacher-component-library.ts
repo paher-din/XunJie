@@ -52,7 +52,7 @@ export const teacherComponentDraftMetadataSchema = z.object({
   requiredActions: z.array(actionName).max(16).optional(),
   checks: z.array(z.object({
     name: z.string().min(1).max(100),
-    steps: z.array(checkStepSchema).min(1).max(24),
+    steps: z.array(checkStepSchema).min(1).max(48),
   }).strict()).max(12).optional(),
   coverage: componentCoverageSchema.optional(),
   presentation: componentPresentationSchema.optional(),
@@ -359,6 +359,7 @@ export const teacherComponentLibraryCommandSchema = z.discriminatedUnion('action
   z.strictObject({
     action: z.literal('validate'),
     bundle: z.unknown(),
+    checks: teacherComponentDraftMetadataSchema.shape.checks,
     authoredSource: teacherComponentAuthoredSourceSchema.optional(),
   }),
   z.strictObject({
@@ -381,6 +382,7 @@ export const teacherComponentLibraryCommandSchema = z.discriminatedUnion('action
     requestId: z.uuid(),
     componentId: z.uuid(),
     draftId: z.uuid(),
+    expectedDraft: z.strictObject({ updatedAt: z.iso.datetime(), sourceToolCallId: z.uuid() }).optional(),
     title: z.string().trim().min(1).max(100).optional(),
     summary: z.string().max(500).optional(),
     tags: z.array(tagSchema).max(8).optional(),

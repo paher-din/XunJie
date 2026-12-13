@@ -90,6 +90,17 @@ export function useAgentSession(client: AgentSessionsClient, sessionId: string |
     return value ? { scope, value } : null
   }), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const conversation = projection?.scope === scope ? projection.value : null
+  // Answering closes the dock at once instead of waiting for the server projection: one agent
+  // step can take seconds before it records the answer. A rejected answer reopens the box.
+  const [answeredQuestions, setAnsweredQuestions] = useState<ReadonlySet<string>>(() => new Set())
+  const markAnswered = (questionId: string, answered: boolean) => setAnsweredQuestions(previous => {
+    if (previous.has(questionId) === answered) return previous
+    const next = new Set(previous)
+    if (answered) next.add(questionId); else next.delete(questionId)
+    return next
+  })
+  const pendingQuestion = conversation?.questions.find(item => item.state === 'pending' && !answeredQuestions.has(item.questionId))
+  useEffect(() => { setAnsweredQuestions(new Set()) }, [scope])
   const current = useRef(scope); current.current = scope
   const alive = useRef(true), reading = useRef<{ scope: string; promise: Promise<void> } | null>(null), latest = useRef(conversation); latest.current = conversation
   const operation = useRef<string | null>(null)
@@ -212,6 +223,7 @@ export function useAgentSession(client: AgentSessionsClient, sessionId: string |
     return retryMutation()
   }
   return { client, sessionId, conversation, busy, error, active, refresh, replay, outbox, loadEarlier, historyReader: initialRead?.history,
+    pendingQuestion,
     send: (text: string, context: AgentInput['context'] = {}, requestId: string = crypto.randomUUID(),
       delivery: AgentInput['delivery'] = 'steering') => perform(async () => {
       if (!sessionId) throw new Error('会话尚未准备。')
@@ -229,8 +241,13 @@ export function useAgentSession(client: AgentSessionsClient, sessionId: string |
       return outbox.send({ sessionId, requestId, text, context, delivery }, delivered)
     }, true),
     control: (turnId: string, operation: 'stop' | 'continue') => perform(() => durable(operation + ':' + turnId, {})),
-    respond: (questionId: string, expectedVersion: number, answer: Record<string, any>) => perform(() => durable('response:' + questionId,
-      { expectedVersion, answer })),
+    respond: (questionId: string, expectedVersion: number, answer: Record<string, any>) => {
+      markAnswered(questionId, true)
+      return perform(() => durable('response:' + questionId, { expectedVersion, answer })).catch(error => {
+        markAnswered(questionId, false)
+        throw error
+      })
+    },
     inputControl: (inputId: string, expectedVersion: number, operation: 'edit' | 'remove', patch: { text?: string } = {}) => perform(() => durable('input:' + inputId,
       { expectedVersion, operation, ...patch })),
   }

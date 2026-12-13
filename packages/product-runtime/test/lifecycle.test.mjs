@@ -44,7 +44,7 @@ test('two remote environments own separate identities, processes and data throug
     assert.equal((await b.status()).state, 'ready');
   } finally {
     await Promise.allSettled([a.stop(), b.stop()]);
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -250,7 +250,7 @@ test('delete preserves pending and retiring cleanup until a late export pin is r
     await manager?.cleanup().catch(() => {});
     await runtime.stop().catch(() => {});
     await host?.stop().catch(() => {});
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -272,7 +272,7 @@ test('concurrent starts share an instance and a foreign web listener is never st
   } finally {
     await Promise.allSettled([runtime.stop(), conflicting.stop()]);
     await new Promise(done => foreign.close(done));
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -304,7 +304,7 @@ test('optional capabilities degrade readiness, and revoked required connections 
     assert.equal((await b.status()).environment.environmentId, target.environmentId);
   } finally {
     await Promise.allSettled([a.stop(), b.stop()]);
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -314,7 +314,7 @@ test('an occupied directory is preserved instead of adopted or reinitialized', a
   try {
     await assert.rejects(openProductRuntime({ root, resources }).install({ profile: 'remote' }), /Directory is occupied;/);
     assert.equal(await readFile(join(root, 'existing.sqlite'), 'utf8'), 'unrelated original data');
-  } finally { await rm(root, { recursive: true, force: true }); }
+  } finally { await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
 test('a composed host can stop from an already confirmed backup maintenance boundary', async () => {
@@ -330,7 +330,7 @@ test('a composed host can stop from an already confirmed backup maintenance boun
     assert.equal((await runtime.status()).state, 'stopped');
   } finally {
     await host?.stop();
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -358,7 +358,7 @@ test('a target in maintenance makes a required outbound capability unavailable u
   } finally {
     await source.stop();
     await host?.stop();
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -378,6 +378,6 @@ test('changing a live host process title cannot release its environment lease', 
     process.title = title;
     if (timezone === undefined) delete process.env.TZ; else process.env.TZ = timezone;
     await host?.stop();
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

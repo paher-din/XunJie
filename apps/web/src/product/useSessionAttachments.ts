@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AgentInput } from '@xunjie/contracts/agent-runtime'
 import type { AgentSession } from '@xunjie/contracts/agent-sessions'
-import { MODEL_MESSAGE_IMAGE_LIMIT, modelMessageImagesSchema, type ModelMessageImage } from '@xunjie/contracts/model-connections'
+import { modelMessageImagesSchema, type ModelMessageImage } from '@xunjie/contracts/model-connections'
 import type { AgentSessionsClient } from './agent-sessions'
 import { useViewPolling } from './useViewPolling'
 import { sessionError } from './useAgentSession'
@@ -162,10 +162,6 @@ export function useSessionAttachments({ client, sessionId, scope, viewActive, wr
   }
   const addFiles = async (files: AgentImageSource[]) => {
     if (!writable || busy || attaching.current || !files.length || !composer.ready) return
-    const imageFiles = files.filter(file => 'dataBase64' in file || isAgentImage(file))
-    if (images.length + imageFiles.length > MODEL_MESSAGE_IMAGE_LIMIT) {
-      setError(`每条消息最多附带 ${MODEL_MESSAGE_IMAGE_LIMIT} 张图片。`); return
-    }
     attaching.current = true
     setBusy(true); setError('')
     const firstDraft = sessionId ? undefined : composer.latest()

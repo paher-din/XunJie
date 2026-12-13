@@ -10,7 +10,6 @@ import { nativeFixture } from '../../../packages/storage/test/native-fixture.mjs
 const { createModelGateway, modelMigrations } = await import('../../../packages/model-gateway/dist/index.js');
 const { createSchoolClient } = await import('../../../packages/product-runtime/dist/school-client.js');
 import { createConnectionAuthority } from '../../../packages/product-runtime/dist/connections.js';
-import { defaultLearningAdmissionPolicy } from '../../../packages/model-gateway/dist/learning-admission.js';
 
 for (const independent of [true]) test(`paired learning tasks receive, claim, query and stop through V3 session modelBinding`, { timeout: 60000 }, async () => {
   const fixture = await nativeFixture(); let storage; let models; let authority; let pair;
@@ -96,10 +95,6 @@ for (const independent of [true]) test(`paired learning tasks receive, claim, qu
     models = await createModelGateway(storage, { holder: 'device', authorize: client.authorizeModel,
       authorizePermit: (who, permit, context) => client.authorizePermit(who, permit, context.attemptId, context.phase),
       authorizeDispatch: async identity => { await beforeDispatch?.(); await client.authorizeModelDispatch(identity); },
-      // One initial cancellation plus three distinct live-revocation scenarios
-      // retain four unknown upstream slots. This finite fixture policy leaves the
-      // production default of one slot per principal unchanged.
-      learningAdmissionPolicy: { ...defaultLearningAdmissionPolicy, version: 'school-task-revocations-fixture-v1', maxPrincipalPhysical: 4 },
       schoolDefault: client.schoolModel, authorizationPollMs: 20 }); local.models = models;
     if (independent) {
       assert.deepEqual(await client.configureModel({ connectionId, runtimeConnectionId, target: localTarget }), { identity: actor, target: localTarget, configured: true });
@@ -255,7 +250,8 @@ for (const independent of [true]) test(`paired learning tasks receive, claim, qu
     for (let n = 0; n < 100 && !(await models.checks.read(actor, attemptId)).physicalRequestEnded; n++) await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal((await models.checks.read(actor, attemptId)).physicalRequestEnded, true);
     const { rows: [unknown] } = await storage.read('SELECT * FROM model_learning_admissions WHERE attempt_id=$1', [attemptId]);
-    assert.equal(unknown.physical_held, true); assert.equal(unknown.upstream_ended, false);
+    assert.equal(unknown.physical_held, false); assert.equal(unknown.local_transport_ended, true);
+    assert.equal(unknown.upstream_ended, false);
     assert.equal(unknown.settled_units, null); assert.equal(unknown.settlement, 'unknown');
     assert.equal(calls, 1);
     if (blockedGrant) {
@@ -347,12 +343,16 @@ for (const independent of [true]) test(`paired learning tasks receive, claim, qu
         } while (true);
         assert.equal(stopped.cancelRequested, true); assert.equal(stopped.state, 'cancelled');
         const { rows: [unconfirmed] } = await storage.read('SELECT * FROM model_learning_admissions WHERE attempt_id=$1', [attemptId]);
-        assert.equal(unconfirmed.physical_held, true); assert.equal(unconfirmed.upstream_ended, false);
+        assert.equal(unconfirmed.physical_held, false); assert.equal(unconfirmed.local_transport_ended, true);
+        assert.equal(unconfirmed.upstream_ended, false);
         assert.equal(unconfirmed.settled_units, null); assert.equal(unconfirmed.settlement, 'unknown');
         assert.equal(calls, previous + 1);
       }
       const { rows: [held] } = await storage.read('SELECT count(*)::int AS n FROM model_learning_admissions WHERE physical_held');
-      assert.equal(held.n, 4, 'all four aborted upstream calls retain their physical reservations');
+      assert.equal(held.n, 0, 'all four closed transports must release their physical slots');
+      const { rows: [unsettled] } = await storage.read(`SELECT count(*)::int AS n FROM model_learning_admissions
+        WHERE local_transport_ended AND NOT upstream_ended AND settlement='unknown' AND settled_units IS NULL`);
+      assert.equal(unsettled.n, 4, 'local cancellation supplies no upstream settlement evidence');
     }
   } finally {
     models?.closeWrites(); await models?.checks.drain(); await storage?.close();

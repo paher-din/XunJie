@@ -329,6 +329,6 @@ test('school delivery leaves drafts, Agent inputs and unfinished works on the de
     await Promise.allSettled([secondDevice.stop(), device.stop(), school.stop()]);
     provider.closeAllConnections(); await new Promise(resolve => provider.close(resolve));
     schoolLink.closeAllConnections(); await new Promise(resolve => schoolLink.close(resolve));
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

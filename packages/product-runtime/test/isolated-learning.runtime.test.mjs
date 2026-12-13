@@ -163,6 +163,6 @@ test('the normal product opens restored learning data read-only without enabling
     for (const owner of restored?.owners ?? []) await owner.close?.();
     await Promise.allSettled([source.stop(), target.stop()]);
     assert.ok(resolve(directory).startsWith(resolve(tmpdir()) + sep));
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

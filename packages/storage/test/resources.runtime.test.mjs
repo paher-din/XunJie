@@ -242,6 +242,54 @@ test('duplicate upload identities wait for the original PUT, so a delayed writer
   } finally {finish.resolve();await Promise.allSettled([first,duplicate]);await a?.close();await b?.close();await fixture.close();}
 });
 
+test('a stale missing read from a duplicate upload rechecks the original committed bytes without a second PUT', { timeout: 60_000 }, async () => {
+  const fixture = await nativeFixture();
+  const entered = deferred(), finish = deferred();
+  let writer, observer, first, puts = 0, reads = 0;
+  try {
+    const binding = await provisionStorage({ admin: fixture.admin, owner: { environmentId: randomUUID(), serviceId: randomUUID() },
+      password: randomUUID(), migrations });
+    const files = createFileBackend({ id: 'files', root: join(fixture.root, 'objects') });
+    writer = await openStorage({ binding, migrations, backend: { ...files, async put(key, content) {
+      puts++;
+      entered.resolve();
+      await finish.promise;
+      await files.put(key, content);
+    } } });
+    observer = await openStorage({ binding, migrations, backend: { ...files,
+      async put() { assert.fail('only the original upload may PUT'); },
+      async get(key) {
+        reads++;
+        if (reads !== 1) return files.get(key);
+        // Capture a real miss, but delay its delivery until the original PUT and receipt commit.
+        try {
+          return await files.get(key);
+        } catch (error) {
+          assert.equal(error.code, 'missing');
+          finish.resolve();
+          await first;
+          throw error;
+        }
+      },
+    } });
+    const input = upload();
+    first = writer.stageResource(input);
+    await entered.promise;
+    const duplicate = await observer.stageResource(input);
+    assert.deepEqual(duplicate, await first);
+    assert.equal(puts, 1);
+    assert.equal(reads, 2);
+    assert.deepEqual(await observer.readResource(duplicate.resourceId), bytes);
+    assert.deepEqual(await collect(observer), [duplicate.resourceId]);
+  } finally {
+    finish.resolve();
+    await Promise.allSettled([first]);
+    await writer?.close();
+    await observer?.close();
+    await fixture.close();
+  }
+});
+
 test('real S3 timeout with stale conflicting or matching payload bytes stays unresolved until the original PUT completes', {timeout:60_000},async()=>{
   const configPath=process.env.XUNJIE_STORAGE_S3_CONFIG;
   if(!configPath) throw new Error('Pinned S3 configuration is required');

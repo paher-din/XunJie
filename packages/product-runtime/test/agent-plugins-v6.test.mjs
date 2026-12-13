@@ -22,11 +22,11 @@ async function loadShippedPlugin(name) {
   return { files };
 }
 
-test('shipped teacher-component-design v6.2.0 validates and lets mode=inventory skip skill_read while detail requires both skills', async () => {
+test('shipped teacher-component-design validates and lets mode=inventory skip skill_read while detail requires both skills', async () => {
   const pkg = await loadShippedPlugin('teacher-component-design');
   const validated = validatePluginPackage(pkg);
   assert.equal(validated.manifest.id, 'teacher-component-design');
-  assert.equal(validated.manifest.version, '6.2.0');
+  assert.equal(validated.manifest.version, '6.3.3');
   assert.ok(pkg.files.some(file => file.path === 'skills/course-component-design/references/visual-craft.md'));
   for (const skillPath of ['skills/course-component-design/SKILL.md', 'skills/component-design-review/SKILL.md']) {
     const skill = pkg.files.find(file => file.path === skillPath);
@@ -70,6 +70,7 @@ test('shipped teacher-component-design v6.2.0 validates and lets mode=inventory 
       };
       const buildTool = {
         definition: { name: 'build_course_component', description: 'mock', inputSchema: { type: 'object' } },
+        deferUntilSkillsRead: true,
         supportsBackground: false,
         async execute() { return { kind: 'completed', outcome: 'success', summary: 'built', data: {} }; },
       };
@@ -92,6 +93,7 @@ test('shipped teacher-component-design v6.2.0 validates and lets mode=inventory 
       assert.deepEqual(assembled.plugins[0]?.missingTools, []);
       const design = assembled.tools.find(t => t.definition.name === 'design_course_component');
       assert.ok(design);
+      assert.match(design.definition.description, /plugin_skill_read.*自动提供制作工具/);
       const ctx = { signal: new AbortController().signal, async assertActive() {} };
 
       // mode: 'inventory' requires 0 skills under v6
@@ -104,6 +106,33 @@ test('shipped teacher-component-design v6.2.0 validates and lets mode=inventory 
       assert.equal(detailBlocked.outcome, 'error');
       assert.equal(detailBlocked.data?.reason, 'skill-required');
       assert.equal(detailCalled, 0);
+      const offered = tools => tools.some(tool => tool.definition.name === 'build_course_component');
+      assert.equal(offered(assembled.tools), false, 'do not invite a full page that can only be rejected');
+      const reader = assembled.tools.find(t => t.definition.name === 'plugin_skill_read');
+      const outOfRange = await reader.execute({ input: { pluginId: refs[0].pluginId, skill: 'course-component-design', offset: 9000 } }, ctx);
+      assert.equal(outOfRange.outcome, 'error');
+      assert.match(outOfRange.summary, /共 \d+ 字节，offset=9000.*从 0.*byteLength/);
+      for (const skill of ['course-component-design', 'component-design-review']) {
+        const read = await reader.execute({ input: { pluginId: refs[0].pluginId, skill } }, ctx);
+        baseInput.sessionState.history.push({ turnId, kind:'tool-result', toolName:'plugin_skill_read', toolOutcome:'success', text:read.summary });
+        const next = await assemblePluginTools(sceneTools, resolved, baseInput, store, async () => [candidateTool, buildTool]);
+        assert.equal(offered(next.tools), skill === 'component-design-review');
+      }
+      const newTurn = await assemblePluginTools(sceneTools, resolved, {...baseInput, turnId:randomUUID()}, store, async () => [candidateTool, buildTool]);
+      assert.equal(offered(newTurn.tools), false);
+      const resume = async (inputId, history = baseInput.sessionState.history) => assemblePluginTools(sceneTools, resolved,
+        {...baseInput, turnId:randomUUID(), originInput:undefined, resumedInput:{inputId,context:{}}, sessionState:{history}},
+        store, async () => [candidateTool, buildTool]);
+      const restored = await resume(inputId);
+      assert.equal(offered(restored.tools), true);
+      assert.equal((await restored.tools.find(t => t.definition.name === 'build_course_component').execute({input:{}}, ctx)).outcome, 'success');
+      assert.equal(offered((await resume(randomUUID())).tools), false);
+      assert.equal(offered((await resume(inputId,baseInput.sessionState.history.slice(0,1))).tools), false);
+      assert.equal(offered((await resume(inputId,baseInput.sessionState.history.map(entry => {
+        const receipt = JSON.parse(entry.text);
+        receipt.source.version = '0.0.1';
+        return {...entry,text:JSON.stringify(receipt)};
+      }))).tools), false);
     }
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });

@@ -518,10 +518,13 @@ test('教师主页助手在组件设计工作区支持插件工具、源码读�
   assert.equal(src.outcome, 'success');
   assert.match(src.summary, /原组件/);
 
-  await scene.validateAnswer(
-    { question: '教学目标？', source: '课程组件设计', options: [{ id: 'confirm', label: '确认' }], allowText: true, skippable: true },
-    { kind: 'choice', optionId: 'confirm' },
-  );
+  const plan = { question: '学生操作及验收条件。'.repeat(400), source: '课程组件设计',
+    options: [{ id: 'confirm', label: '按此方案细化' }], allowText: true, skippable: true };
+  const choice = { kind: 'choice', optionId: 'confirm' };
+  await scene.validateAnswer(plan, choice);
+  await assert.rejects(scene.validateAnswer(plan, { kind: 'choice', optionId: 'absent' }));
+  await assert.rejects(scene.validateAnswer({ ...plan, source: '普通提问' }, choice));
+  await assert.rejects(scene.validateAnswer({ ...plan, question: '字'.repeat(5000) }, choice));
 });
 
 test('教师主页助手在 continueSession 的 resumedInput 回合保留组件工作区、附件、图片和工具', async () => {

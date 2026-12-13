@@ -19,6 +19,7 @@ for (const failure of [false, true]) test(`real SDK/PG boundary: pending preview
   const fixture = await nativeFixture();
   let storage, gateway, release = deferred(), saveStarted = deferred(), sends = 0, readOnly = false;
   const key = 'synthetic-persist-key', text = '<p>' + '甲'.repeat(300) + '</p>';
+  const thinking = '长文本'.repeat(10000) + '🧪末尾';
   const upstream = createServer(async (request, response) => {
     const parts = []; for await (const part of request) parts.push(part);
     const payload = JSON.parse(Buffer.concat(parts));
@@ -26,7 +27,9 @@ for (const failure of [false, true]) test(`real SDK/PG boundary: pending preview
     sends++;
     response.writeHead(200, { 'content-type': 'text/event-stream' });
     const send = (delta, finish_reason = null) => response.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] }) + '\n\n');
-    // Two snapshots in the same throttle window, including a final unterminated tail flush.
+    // Long thinking and tool updates in one throttle window, including a final tail flush.
+    send({ reasoning_content: thinking.slice(0, 16000) });
+    send({ reasoning_content: thinking.slice(16000) });
     send({ tool_calls: [{ index: 0, id: 'original-call', type: 'function', function: { name: 'artifact_create', arguments: '{"html":"' + text.slice(0, 120) } }] });
     send({ tool_calls: [{ index: 0, function: { arguments: text.slice(120) + '","css":"private-css"}' } }] });
     send({}, 'tool_calls'); response.end('data: [DONE]\n\n');
@@ -80,6 +83,7 @@ for (const failure of [false, true]) test(`real SDK/PG boundary: pending preview
       assert.equal(result.toolIntents[0].arguments.html, text);
       const progress = await client.checks.progress(identity, attemptId);
       assert.equal(progress.text, '');
+      assert.equal(progress.thinking, thinking);
       assert.deepEqual(progress.tools, [{ callId: 'original-call', name: 'artifact_create', property: 'html', text: text.slice(0, -(key.length - 1)) }]);
       assert.ok(!JSON.stringify(progress).includes('private-css'));
       gateway.closeWrites(); await gateway.checks.drain(); await storage.close();

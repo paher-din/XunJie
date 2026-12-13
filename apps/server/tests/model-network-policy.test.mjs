@@ -1,10 +1,32 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createServer } from 'node:http';
-import { modelAddressAllowed, resolveModelTarget, validateModelTarget, modelTargetFetch } from '../../../packages/model-gateway/src/network-policy.ts';
+import { createServer as createTcpServer } from 'node:net';
+import { modelAddressAllowed, resolveModelTarget, validateModelTarget, modelTargetFetch, failedBeforeConnect } from '../../../packages/model-gateway/src/network-policy.ts';
 
 const configuration = baseUrl => ({ baseUrl, path: '/chat/completions' });
 const denied = action => assert.rejects(action, error => error.code === 'forbidden');
+
+test('only a failed handshake carries proof the request was never sent', async () => {
+  for (const secure of [true, false]) {
+    let received = false;
+    const server = secure ? createTcpServer(socket => socket.destroy()) : createServer(request => {
+      received = true;
+      request.socket.destroy();
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const config = configuration((secure ? 'https' : 'http') + '://127.0.0.1:' + server.address().port);
+      const pinned = await modelTargetFetch(config, 'device');
+      await assert.rejects(pinned(config.baseUrl + config.path, { method:'POST', body:'test' }), error => {
+        assert.equal(failedBeforeConnect(error), secure);
+        return true;
+      });
+      assert.equal(received, !secure);
+    } finally { await new Promise(resolve => server.close(resolve)); }
+  }
+  assert.equal(failedBeforeConnect(Object.assign(new Error(), { code: 'ECONNRESET' })), false);
+});
 
 test('ordinary school connections exclude private, special and encoded IP targets', async () => {
   for (const address of ['127.0.0.1', '10.0.0.1', '172.16.1.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0',

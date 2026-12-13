@@ -623,7 +623,7 @@
 }
 
 .cd-agent-panel .chat-wrap {
-  padding: 28px 16px 20px;
+  padding: 28px 16px calc(20px + var(--product-composer-height, 0px));
 }
 
 .cd-agent-panel .chat-composer {

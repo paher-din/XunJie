@@ -659,6 +659,7 @@ export function createTeacherComponentLibrary(
       pins: readonly ResourcePin[];
       validation: ComponentValidationReport;
       isCreate: boolean;
+      expectedDraft?: { updatedAt: string; sourceToolCallId: string };
     },
   ) {
     const level = params.validation.capabilityLevel;
@@ -708,9 +709,14 @@ export function createTeacherComponentLibrary(
         JSON.stringify(params.validation),
       ]);
     } else {
-      await requireOwnedItem(identity, params.componentId, tx);
-      const { rows: [existingDraft] } = await tx.query('SELECT resource_pins FROM teacher_component_drafts WHERE draft_id=$1 AND component_id=$2 FOR UPDATE',
+      const item = await requireOwnedItem(identity, params.componentId, tx);
+      const { rows: [existingDraft] } = await tx.query(`SELECT resource_pins, updated_at, metadata->>'sourceToolCallId' AS source
+        FROM teacher_component_drafts WHERE draft_id=$1 AND component_id=$2 FOR UPDATE`,
         [params.draftId, params.componentId]);
+      const expected = params.expectedDraft;
+      if (expected && (!existingDraft || item.status !== 'draft' || item.active_draft_id !== params.draftId ||
+        item.latest_version !== null || existingDraft.source !== expected.sourceToolCallId ||
+        iso(existingDraft.updated_at) !== expected.updatedAt)) fail('conflict');
       if (existingDraft) {
         for (const oldPin of z.array(resourcePinSchema).parse(existingDraft.resource_pins)) {
           await tx.unreference(draftPinRef(params.draftId, oldPin.slot));
@@ -870,7 +876,7 @@ export function createTeacherComponentLibrary(
     }
 
     if (input.action === 'validate') {
-      return validateForPublication(input.bundle, { simulateAgent: deps.simulateAgent,
+      return validateForPublication(input.bundle, { simulateAgent: deps.simulateAgent, checks: input.checks,
         ...(input.authoredSource ? { authoredSource: input.authoredSource } : {}),
       });
     }
@@ -945,6 +951,7 @@ export function createTeacherComponentLibrary(
           pins,
           validation,
           isCreate: false,
+          ...(input.expectedDraft ? { expectedDraft: input.expectedDraft } : {}),
         });
         return buildDetail(identity, input.componentId, undefined, tx);
       });
@@ -968,7 +975,8 @@ export function createTeacherComponentLibrary(
       const pins = z.array(resourcePinSchema).parse(draftRow.resource_pins);
       const bundle = await readBundleFromPins(storage, manifest, pins, operationId(`publish-validate:${input.requestId}`));
       const authoredSource = draftRow.authored_source ? teacherComponentAuthoredSourceSchema.parse(draftRow.authored_source) : undefined;
-      const validation = await validateForPublication(bundle, { simulateAgent: deps.simulateAgent, ...(authoredSource ? { authoredSource } : {}) });
+      const checks = draftRow.metadata ? teacherComponentDraftMetadataSchema.parse(draftRow.metadata).checks : undefined;
+      const validation = await validateForPublication(bundle, { simulateAgent: deps.simulateAgent, checks, ...(authoredSource ? { authoredSource } : {}) });
       if (!validation.valid) fail('invalid');
       const receipt = await storage.request(key, async tx => {
         // Browser review runs outside the transaction. A later edit must keep its draft.

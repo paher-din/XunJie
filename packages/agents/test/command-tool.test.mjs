@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { test } from 'node:test';
-import { AgentError } from '@xunjie/agent-runtime';
+import { AgentError, portableHistory } from '@xunjie/agent-runtime';
 import {
   CommandRefusal, commandSandboxDenial, commandToolName, createCommandPolicy, createCommandTool, resolveCommandWorkdir,
 } from '../dist/capabilities/command/index.js';
 import { toolFeedbackBytes } from '../dist/capabilities/tool-support.js';
+import { createComponentWorkflow } from '../dist/teacher-assistant/component-workflow.js';
 
 const root = path.resolve('/tmp/xunjie-command-a');
 
@@ -26,6 +27,62 @@ function harness(runner) {
     name: commandToolName, input, executionMode: 'foreground' }, context());
   return { tool, calls, run };
 }
+
+test('component calculations survive a fresh step, detect repeated work and cannot cross teacher requests', async () => {
+  const history = [], receipts = new Map(), ctx = context(), inputId = randomUUID();
+  let executions = 0;
+  const run = async (command, stdout, exitCode = 0) => {
+    const toolCallId = randomUUID(), input = {command};
+    const tool = createCommandTool({
+      component: {inputId, history}, policyFor: () => createCommandPolicy({ sessionRoot: root, platform:'darwin' }),
+      runner: {async run() { executions++; return {exitCode, stdout, stderr:'', truncated:false, cwd:root, sandboxDenied:false}; }},
+    });
+    const result = await tool.execute({name:'run_command',toolCallId,input,executionMode:'foreground'}, {...ctx,toolCallId});
+    receipts.set(toolCallId, {state:'closed',name:'run_command',input,result});
+    history.push({turnId:ctx.turnId,id:toolCallId,role:'user',version:1,kind:'tool-result',toolName:'run_command',toolOutcome:result.outcome,text:result.summary});
+    return JSON.parse(result.summary);
+  };
+  const first = await run('node calc.js --peak 805.58','slope=57');
+  assert.equal(first.calculationId,history[0].id);
+  assert.doesNotMatch(history[0].text,/calc\.js/);
+  const read = async (originId, id, turnId = ctx.turnId, offset = 0) => {
+    const [tool] = await createComponentWorkflow(async key => receipts.get(key),undefined,undefined,originId,true,true,{contractAudit:true});
+    return tool.execute({input:{mode:'read',field:'calculation',id,offset}}, {...ctx,turnId});
+  };
+  const [rebuilt] = portableHistory(history);
+  const restored = await read(inputId,JSON.parse(rebuilt.text).calculationId);
+  assert.equal(restored.outcome,'success',restored.summary);
+  assert.match(restored.summary,/805\.58/);
+  assert.match(restored.summary,/slope=57/);
+  assert.equal((await read(randomUUID(),first.calculationId)).outcome,'error');
+  assert.equal((await read(inputId,first.calculationId,randomUUID())).outcome,'error');
+  assert.equal(executions,1);
+  const repeat = await run('node calc.js --peak 805.58','slope=57');
+  assert.match(repeat.note,/重复/);
+  const third = await run('node calc.js --peak 805.61','slope=57');
+  assert.match(third.note,/相同/);
+  const next = await run('node calc.js --peak 814','slope=59');
+  assert.match(next.note,/连续/);
+  assert.equal(executions,4);
+  const failed = await run('node bad.js','',1);
+  assert.equal(failed.calculationId,undefined);
+  assert.equal((await read(inputId,history.at(-1).id)).outcome,'error');
+  history.push({turnId:ctx.turnId,kind:'tool-result',toolName:'design_course_component',toolOutcome:'success'});
+  assert.equal((await run('node calc.js --peak 814','slope=59')).note,undefined);
+  const long = '测量🌊'.repeat(2500);
+  const large = await run(long, 'x'.repeat(12000));
+  assert.ok(Buffer.byteLength(history.at(-1).text) <= toolFeedbackBytes);
+  let text = '', offset = 0;
+  do {
+    const page = await read(inputId,large.calculationId,ctx.turnId,offset);
+    assert.ok(Buffer.byteLength(page.summary) <= toolFeedbackBytes);
+    const chunk = JSON.parse(page.summary);
+    text += chunk.text;
+    offset = chunk.nextOffset;
+  } while (offset !== null);
+  assert.equal(JSON.parse(text).command,long);
+  assert.equal(JSON.parse(text).result,history.at(-1).text);
+});
 
 test('run_command 只向模型暴露命令和相对工作目录', () => {
   const { tool } = harness(async () => { throw new Error('unused'); });

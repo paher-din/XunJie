@@ -15,11 +15,11 @@ if (!postgresBin) throw new Error('Requires native PostgreSQL 18.6.');
 const resources = { nodePath: process.execPath, nodeVersion: '24.21.0', postgresBin, postgresVersion: '18.6',
   webRoot: fileURLToPath(new URL('../../web/dist-runtime', import.meta.url)),
   windowsPrerequisitePath: fileURLToPath(new URL('../../../scripts/windows-prereq-prepare.ps1', import.meta.url)) };
-async function product(run) {
+async function product(run, profile = 'local') {
   const root = await mkdtemp(join(tmpdir(), 'xj-model-gateway-'));
   const runtime = openProductRuntime({ root, resources });
   try {
-    await runtime.install({ profile: 'local' });
+    await runtime.install({ profile });
     const { endpoint } = await runtime.start();
     const api = async (path, body, headers = {}) => {
       const response = await fetch(endpoint + '/api/learning/models/' + path, {
@@ -240,11 +240,11 @@ test('HTTP and stream failures, missing terminals, truncation, unknown usage and
   let mode = 'http', calls = 0;
   const upstream = createServer((_request, response) => {
     calls++;
-    if (mode === 'http') { response.writeHead(401, { 'content-type': 'application/json' }); response.end(JSON.stringify({ error: { message: 'raw-secret-error-body', type: 'authentication_error' } })); return; }
+    if (mode === 'http') { response.writeHead(401, { 'content-type': 'application/json' }); response.end(JSON.stringify({ error: { message: 'Bearer raw-secret-error-body', detail: 'raw-secret-error-body', type: 'authentication_error' } })); return; }
     response.writeHead(200, { 'content-type': 'text/event-stream' });
     const send = value => response.write('data: ' + JSON.stringify(value) + '\n\n');
     send({ id: 'edge', choices: [{ index: 0, delta: { content: '实际部分' }, finish_reason: null }] });
-    if (mode === 'stream-error') send({ error: { message: 'raw-secret-error-body', type: 'server_error' } });
+    if (mode === 'stream-error') send({ error: { message: 'Bearer raw-secret-error-body', detail: 'raw-secret-error-body', type: 'server_error' } });
     if (mode === 'truncated') send({ id: 'edge', choices: [{ index: 0, delta: {}, finish_reason: 'length' }] });
     if (mode === 'unknown-usage' || mode === 'zero') send({ id: 'edge', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
     if (mode === 'zero') { send({ choices: [], usage: { prompt_tokens: 4, completion_tokens: 3, total_tokens: 7 } });
@@ -268,12 +268,17 @@ test('HTTP and stream failures, missing terminals, truncation, unknown usage and
         }
         assert.equal(fact.state, ['http', 'stream-error'].includes(scenario) ? 'failed' : ['unknown-usage', 'zero'].includes(scenario) ? 'completed' : 'incomplete', scenario);
         assert.equal(JSON.stringify(fact).includes('raw-secret-error-body'), false);
+        if (scenario === 'http') assert.equal(fact.upstream.message, '[redacted]');
         assert.equal(fact.usage.state, scenario === 'zero' ? 'final' : 'unknown');
         if (scenario === 'zero') { assert.equal(fact.usage.totalTokens, 0); assert.equal(fact.usage.outputTokens, 0); }
       }
       assert.equal(calls, 6, 'SDK failures must not create automatic retries');
-      const limited = await api('checks', { attemptId: randomUUID(), purpose: 'connection-check', source: { connectionId: input.connectionId, version: 1 }, limits: { maxOutputTokens: 32, timeoutMs: 5000 } });
-      assert.equal(limited.status, 503, 'failed/unknown checks still count toward the durable frequency limit');
+      const seventh = await api('checks', { attemptId: randomUUID(), purpose: 'connection-check', source: { connectionId: input.connectionId, version: 1 }, limits: { maxOutputTokens: 32, timeoutMs: 5000 } });
+      assert.equal(seventh.status, 200, 'personal checks have no hourly school quota');
+      assert.equal(seventh.value.source.kind, 'personal');
+      assert.equal(seventh.value.state, 'accepted');
+      assert.equal((await api(`checks/${seventh.value.attemptId}/cancel`, {})).value.dispatched, false);
+      assert.equal(calls, 6);
     });
   } finally { upstream.closeAllConnections(); await new Promise(resolve => upstream.close(resolve)); }
 });
@@ -455,7 +460,7 @@ test('real school subjects isolate connections and checks, and revoked membershi
     assert.equal((await api(`checks/${second.attemptId}/dispatch`, {}, alice.headers)).status, 403);
     assert.equal((await api(`checks/${second.attemptId}`, undefined, alice.headers)).status, 403);
     assert.deepEqual((await api('connections', undefined, bob.headers)).value, []);
-  });
+  }, 'school');
 });
 
 test('lost real PostgreSQL claim and result COMMIT replies keep truthful physical slots and durable completions', { timeout: 180000 }, async () => {

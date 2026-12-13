@@ -184,6 +184,6 @@ test('removing an installed local model clears its files and preserves its conve
     await runtime.stop()
     upstream.closeAllConnections()
     await new Promise<void>(resolve => upstream.close(() => resolve()))
-    await rm(runtimeRoot, { recursive: true, force: true })
+    await rm(runtimeRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 })
   }
 })

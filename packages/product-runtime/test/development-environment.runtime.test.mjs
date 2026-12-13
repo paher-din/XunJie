@@ -47,7 +47,7 @@ test('a default local install creates every declared service and preserves an ex
     assert(!customStatus.environment.services.some(service => service.unit === 'tool-execution'));
   } finally {
     await runtime.stop(); await custom.stop();
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -106,6 +106,6 @@ test('development promotes a stopped legacy environment and completes school pai
     assert(connected.value.identities.some(item => item.key === 'school:' + requestId));
   } finally {
     await runtime.stop(); await school.stop();
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

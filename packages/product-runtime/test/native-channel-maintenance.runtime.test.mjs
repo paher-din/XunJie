@@ -171,7 +171,7 @@ async function schoolFixture({ publishPlan = false } = {}) {
         blockTerminal = false; offline = false;
         await worker.stop();
         await stopHost();
-        await rm(root, { recursive: true, force: true });
+        await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       } };
   } catch (error) {
     // Teardown failures must not replace the error under test: a participant that cannot quiesce is
@@ -179,7 +179,7 @@ async function schoolFixture({ publishPlan = false } = {}) {
     blockTerminal = false; offline = false;
     await worker?.stop().catch(() => undefined);
     await host?.stop().catch(() => undefined);
-    await rm(root, { recursive: true, force: true }).catch(() => undefined);
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined);
     throw error;
   }
 }
@@ -233,8 +233,9 @@ test('school maintenance waits for the original native process exit and authenti
     await f.host.maintenance.resume();
     await f.worker.tick();
     const stopped = await f.ok(`${f.path}/${f.requestId}`, undefined, f.student);
-    assert.equal(stopped.state, 'running'); assert.equal(stopped.statusKnowledge, 'unknown');
-    assert.equal(stopped.confirmedSeq, f.running.confirmedSeq);
+    assert.equal(stopped.state, 'cancelled'); assert.equal(stopped.statusKnowledge, 'confirmed');
+    assert.deepEqual(stopped, f.terminal.query);
+    assert.equal(stopped.confirmedSeq, f.running.confirmedSeq + 1);
     assert.deepEqual(stopped.session.observation, f.running.session.observation);
     assert.equal(stopped.session.executorInstanceId, f.running.session.executorInstanceId);
     const oldPending = await f.ok(`${f.path}/${pendingId}`, undefined, f.student);
@@ -273,15 +274,19 @@ test('HTTP outage makes school maintenance fail despite real lease-expiry cleanu
     assert.equal(f.host.maintenance.status().safeToStop, true);
     await f.host.maintenance.resume();
     const stopped = await f.ok(`${f.path}/${f.requestId}`, undefined, f.student);
-    assert.equal(stopped.state, 'running'); assert.equal(stopped.statusKnowledge, 'unknown');
+    assert.equal(stopped.state, 'cancelled'); assert.equal(stopped.statusKnowledge, 'confirmed');
+    assert.deepEqual(stopped, f.terminal.query);
     assert.equal(stopped.session.executorInstanceId, f.running.session.executorInstanceId);
     assert.equal(alive(f.pid), false);
   } finally { f.reconnect(); f.allowTerminal(); await entering?.catch(() => {}); await f.close(); }
 });
 
-for (const axis of ['course', 'member', 'connection']) test(`original cleanup capability survives ${axis} revocation without restoring execution eligibility`, { timeout: 120000 }, async () => {
+for (const scenario of ['course', 'course-empty', 'member', 'connection']) test(`original cleanup capability survives ${scenario} revocation without restoring execution eligibility`, { timeout: 120000 }, async () => {
   const f = await schoolFixture();
+  const axis = scenario === 'course-empty' ? 'course' : scenario;
   try {
+    // Exercise both an idle authorized device and a real pending command in the revoked course.
+    if (scenario === 'course') await f.ok(f.path, { action: f.action(randomUUID()) }, f.student);
     await f.revoke(axis);
     await f.worker.stop();
     assert.equal(alive(f.pid), false, 'revocation cleanup must terminate the real original process');
@@ -291,7 +296,14 @@ for (const axis of ['course', 'member', 'connection']) test(`original cleanup ca
     const result = await f.api('native-channel/cleanup', f.terminal);
     assert.equal(result.status, 200, 'the original claim may confirm exit even after current eligibility is revoked');
     assert.deepEqual(result.value, { commandId: f.requestId, state: 'cleaned' });
-    assert.equal((await f.api('native-channel/claim', f.node, f.auth)).status, 403, 'cleanup must not grant execution eligibility');
+    const after = await f.api('native-channel/claim', f.node, f.auth);
+    if (scenario === 'course-empty') {
+      assert.equal(after.status, 200);
+      assert.deepEqual(after.value, { command: null, leaseMs: 15000 });
+    } else {
+      assert.equal(after.status, 403, 'cleanup must not grant execution eligibility');
+    }
+    if (axis === 'course') assert.equal((await f.api(`${f.path}/${f.requestId}`, undefined, f.student)).status, 403);
     const boundary = await f.host.maintenance.enter('revoked-native-cleanup');
     assert.equal(boundary.safeToStop, true);
     assert.deepEqual(await f.api('native-channel/cleanup', f.terminal), { status: 200,
@@ -401,7 +413,7 @@ test('product backup and isolated restore preserve course plan, original actions
         throw error;
       });
       if (initialized) await targetRuntime.stop();
-    }, () => f.close(), () => rm(directory, { recursive: true, force: true })]) {
+    }, () => f.close(), () => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })]) {
       try { await cleanup(); } catch (error) { cleanupFailures.push(error); }
     }
     if (cleanupFailures.length) throw new AggregateError([...(testFailure ? [testFailure] : []), ...cleanupFailures],

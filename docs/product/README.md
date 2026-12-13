@@ -7,7 +7,7 @@
 | 主题 | 文档 | 说明 |
 | --- | --- | --- |
 | **Agent 插件体系** | [插件体系与运行机制](插件/plugin.md) | 讲清「插件是什么、与课程组件/教学产物有何区别、清单契约、安装校验、按消息锁版本、`plugin_skill_read` 强制先读门禁与观测 Hook」 |
-| **课程组件设计插件** | [课程组件设计插件（teacher-component-design v6.2.0）](插件/teacher-component-design.md) | 拆解 `teacher-component-design` 的定位、v1–v6.2.0 演进、一键安装/升级机制、五阶段创作工作流、`formatVersion: 4` 契约、双层沙箱视觉工艺与真机发布门禁 |
+| **课程组件设计插件** | [课程组件设计插件（teacher-component-design v6.3.3）](插件/teacher-component-design.md) | 拆解 `teacher-component-design` 的定位、v1–v6.3.3 演进、一键安装/升级机制、五阶段创作工作流、`formatVersion: 4` 契约、双层沙箱视觉工艺与真机发布门禁 |
 
 ## 相关上位资料
 

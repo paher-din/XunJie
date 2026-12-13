@@ -18,7 +18,7 @@ export const resourceReferenceSchema = z.object({
 export type ResourceReference = z.infer<typeof resourceReferenceSchema>;
 
 export const storageErrorCodes = [
-  'invalid', 'incompatible', 'migration-busy', 'conflict', 'identity-conflict',
+  'invalid', 'image-continuation-capacity', 'incompatible', 'migration-busy', 'conflict', 'identity-conflict',
   'commit-unknown', 'unavailable', 'forbidden', 'missing', 'corrupt',
   'upload-unknown', 'maintenance', 'stale-generation', 'resource-busy', 'resource-gone', 'expired',
 ] as const;

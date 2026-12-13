@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
-import { question, completed, versionHeaders } from './support/installed-agent-v2.mjs';
+import { question, completedForRestart, versionHeaders } from './support/installed-agent-v2.mjs';
 import { openProductRuntime, resolveCredential } from '@xunjie/product-runtime';
 import { openStorage, createFileBackend } from '@xunjie/storage';
 import { learningMigrations } from '@xunjie/learning-space';
@@ -127,7 +127,7 @@ for (const dataAtDevice of [false, true]) test(`device Agent uses ${dataAtDevice
       'the school learning-data owner retains the authoritative directory row');
     const input = question(activity, agentSession, '请简短解释本机路径');
     const receipt = (await deviceApi(`agent-sessions/${agentSession.sessionId}/inputs`, input, connected)).value;
-    const conversation = await completed(async (route, body) => (await deviceApi(route, body, connected)).value, agentSession.sessionId, receipt.turnId);
+    const conversation = await completedForRestart(async (route, body) => (await deviceApi(route, body, connected)).value, agentSession.sessionId, receipt.turnId);
     assert.equal(conversation.messages.filter(item => item.role === 'assistant').at(-1).text, '本机直接生成的回答');
     assert.equal(generations, 1);
     await device.stop(); await device.start();

@@ -156,7 +156,7 @@ sequenceDiagram
 
 | 插件 ID | 名称 | 当前版本 | 适用场景 | 声明 Skill | 声明工具与 Hook | 详细文档 |
 | --- | --- | --- | --- | --- | --- | --- |
-| **`teacher-component-design`** | 课程组件设计 | **6.2.0** | `teacher-assistant`、`teacher-home-assistant` | `course-component-design`、`component-design-review` | `design_course_component`、`build_course_component` | [课程组件设计插件说明](teacher-component-design.md) |
+| **`teacher-component-design`** | 课程组件设计 | **6.3.3** | `teacher-assistant`、`teacher-home-assistant` | `course-component-design`、`component-design-review` | `design_course_component`、`build_course_component` | [课程组件设计插件说明](teacher-component-design.md) |
 | **`teacher-task-design`** | 任务设计 | **1.0.0** | `teacher-assistant` | `project-lesson-design` | 工具：`read_course_task`、`read_design_material`、`save_task_design`、`preview_course_release`、`read_course_release_result`<br>Hook：`PostToolUse(save_task_design)` | [plugin.json](../../../plugins/teacher-task-design/plugin.json) · [SKILL.md](../../../plugins/teacher-task-design/skills/project-lesson-design/SKILL.md) |
 
 ---

@@ -6,7 +6,8 @@ import { TeachingToolRecords } from './TeachingToolRecords'
 import { orderedAgentTrace } from './trace-order'
 import { toolDetail, toolFailed, toolResultData } from './workspace-conversation'
 
-export default function SessionTraceDetails({ active, runId, run, inputId, assistants, thinking, commentary, tools, questionsByTool, renderTool }: {
+export default function SessionTraceDetails({ active, progress, runId, run, inputId, assistants, thinking, commentary, tools, questionsByTool, renderTool }: {
+  progress?: AgentConversation['componentProgress']
   active: boolean; runId: string; thinking: NonNullable<AgentConversation['thinking']>; tools: AgentConversation['tools']
   commentary: NonNullable<AgentConversation['commentary']>
   run?: AgentConversation['turns'][number]; inputId?: string; assistants: AgentConversation['messages']
@@ -23,7 +24,7 @@ export default function SessionTraceDetails({ active, runId, run, inputId, assis
   // The previous row must close the moment the next thinking/tool/commentary appears.
   const isThinkingActive = (index: number) => {
     const entry = ordered[index]
-    return !!active && ordered.length === index + 1 && entry?.kind === 'thinking'
+    return !!active && !progress?.receiving && ordered.length === index + 1 && entry?.kind === 'thinking'
       && entry.item.active && !hasLaterAnswer(entry)
   }
   /* 「已执行」口径：本轮开始 → 结束；还没结束时每秒走一格，行宽按秒位补零不跳 */
@@ -57,7 +58,13 @@ export default function SessionTraceDetails({ active, runId, run, inputId, assis
   /* 进行中这一行要说清当下在干什么：工具在跑就是「正在执行」，只有思考在走就是「正在思考」。 */
   const phase = tools.some(tool => tool.state !== 'closed') ? 'executing' as const
     : ordered.some((entry, index) => entry.kind === 'thinking' && isThinkingActive(index)) ? 'thinking' as const : 'executing' as const
-  return <AgentTrace grouped active={active} phase={phase} durationMs={durationMs} flowKey={run?.createdAt} label="思考与执行" aria-label="思考与执行记录" data-turn-id={runId}>
+  const idle = progress ? Math.floor((tick - Date.parse(progress.updatedAt)) / 1000) : 0
+  const retry = { network: '连接中断，正在重试', arguments: '正在修正工具参数', context: '正在恢复上下文', other: '正在重试' }
+  const activity = idle >= 30 ? `等待模型更新 · ${idle} 秒`
+    : progress?.receiving ? `${progress.receiving.stage === 'build' ? '制作组件' : '设计活动'} · 已接收 ${progress.receiving.characters} 字符`
+    : progress?.retry ? retry[progress.retry] : tools.some(tool => tool.state === 'started' && tool.name === 'build_course_component')
+      ? '正在检查组件' : undefined
+  return <AgentTrace grouped active={active} activeLabel={activity} phase={phase} durationMs={durationMs} flowKey={run?.createdAt} label="思考与执行" aria-label="思考与执行记录" data-turn-id={runId}>
     {ordered.map((entry, index) => {
       if (entry.kind === 'thinking') return <AgentThinking key={entry.item.messageId} text={entry.item.text} active={isThinkingActive(index)} durationMs={thinkingDuration(index)} />
       if (entry.kind === 'commentary') return <AgentCommentary key={entry.item.messageId} text={entry.item.text} />

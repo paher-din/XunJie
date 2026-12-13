@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { StorageError } from '@xunjie/storage';
-import { agentEventSchema, agentInputSchema, agentQuestionResponseSchema, type AgentEvent, type AgentInput,
+import { agentEventSchema, agentInputSchema, agentQuestionResponseSchema, modelFailureCodes, type AgentEvent, type AgentInput,
   type AgentToolResult, type AgentTurn } from '@xunjie/contracts/agent-runtime';
 import { modelToolProgressSchema } from '@xunjie/contracts/model-connections';
 import { agentSessionSchema, createAgentSessionSchema, startAgentSessionSchema, updateAgentSessionSchema,
@@ -72,6 +72,7 @@ function browserTurn(turn: AgentTurn): AgentTurn {
 }
 /** Keep only the status categories the student UI already renders. */
 function browserTurnReason(reason: string) {
+  if (modelFailureCodes.has(reason) || reason === 'tool-arguments-invalid' || reason === 'image-continuation-capacity' || reason === 'invalid') return reason;
   return ['budget-exhausted', 'budget_exhausted', 'step-budget-exhausted', 'tool-budget-exhausted',
     'input-budget-exhausted', 'output-budget-exhausted',
     'learning-fee-budget', 'learning-request-exceeds-budget',

@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { StorageError } from '@xunjie/storage';
 import type { AgentTool, ScenarioInput } from '@xunjie/agent-runtime';
-import type { ComponentImport } from '@xunjie/contracts/components';
 import { pluginReferencesSchema } from '@xunjie/contracts/agent-plugins';
 import {
   requiresComponentReturnReview,
@@ -12,12 +11,11 @@ import {
 } from '@xunjie/contracts/course-component-design';
 import { teacherComponentWorkspaceSchema } from '@xunjie/contracts/teacher-agent';
 import type {
-  TeacherComponentAuthoredSource,
   TeacherComponentDetail,
-  TeacherComponentDraftMetadata,
   TeacherComponentLibraryList,
 } from '@xunjie/contracts/teacher-component-library';
 import type { ReadComponentCall } from './component-revision.js';
+import { readComponentStage } from './component-specification.js';
 import {
   buildAuthoredComponentTool,
   buildConnectionComponentTool,
@@ -26,22 +24,24 @@ import {
   legacyCourseComponentTool,
   reviseAuthoredComponentTool,
 } from './component-tool.js';
-import { createComponentWorkflow } from './component-workflow.js';
+import { createComponentWorkflow, type ComponentWorkflowExtra } from './component-workflow.js';
+import type { TeachingImageModels } from '../capabilities/documents/tools-images.js';
 
 export const COMPONENT_WORKSPACE_SYSTEM_RULE =
-  '\n教师正在课程组件设计器中。新建先询问教学需求并确认方案；微调先读取 workspaceSource 的 design 与当前源码，保留未要求变更的操作，制作可试玩的候选版本供教师采用。';
+  '\n教师正在课程组件设计器中。已绑定确认方案时直接细化，已绑定详细设计时直接制作。全新需求先询问并确认方案。仅编辑已有组件且提供 workspaceSource 时才读取当前设计与源码，保留未要求变更的操作。' +
+  '先确认教学方案。教师指定的判定规则、单位和计算口径原样保留在 plan.constraints，若要换算法须先问教师。' +
+  '再按需用一次短计算核对关键样例，在 design.materials 保存公式、参数和样例值。' +
+  '已有 calculationId 时，用 design_course_component 的 mode=read、field=calculation、id=该编号 读回本轮脚本与结果，不要从验收值反推或重复拟合。' +
+  (process.platform === 'win32' ? '本机是 Windows PowerShell，Python 输出中文或数学符号用 python -X utf8。' : '');
 
 export interface TeacherComponentLibraryPort {
+  latestDetail?: NonNullable<ComponentWorkflowExtra['latestDetail']>;
+  latestPart?: NonNullable<ComponentWorkflowExtra['latestPart']>;
+  latestBuild?: NonNullable<ComponentWorkflowExtra['latestBuild']>;
+  latestStage?(inputId: string): Promise<{ stageId: string; draft?: NonNullable<ComponentWorkflowExtra['resumeDraft']> } | undefined>;
   read?(componentId: string): Promise<TeacherComponentDetail>;
   list(query?: string): Promise<TeacherComponentLibraryList>;
-  saveDraft?(payload: {
-    toolCallId: string;
-    bundle: ComponentImport;
-    summary?: string;
-    tags?: string[];
-    authoredSource?: TeacherComponentAuthoredSource;
-    metadata?: TeacherComponentDraftMetadata;
-  }): Promise<{ componentId: string; draftId: string } | undefined>;
+  saveDraft?: NonNullable<ComponentWorkflowExtra['onSavedComponent']>;
 }
 
 const componentInputSchema = z.object({
@@ -56,6 +56,7 @@ export async function createTeacherComponentPluginTools(
   keys: ReadonlySet<string>,
   options?: {
     readComponentCall?: ReadComponentCall | undefined;
+    models?: TeachingImageModels | undefined;
     componentLibrary?: TeacherComponentLibraryPort | undefined;
   },
 ): Promise<AgentTool[]> {
@@ -68,15 +69,35 @@ export async function createTeacherComponentPluginTools(
   const major = Number(component.version.split('.')[0]);
   if (supportsCourseComponentPlanning(component.version)) {
     if (options.readComponentCall) {
+      const resumedStage = input.resumedInput && !input.originInput
+        ? await options.componentLibrary?.latestStage?.(input.resumedInput.inputId) : undefined;
+      // A teacher can also explicitly select a saved design after a model
+      // stopped short of delivering. Only recover its own last unfinished build.
+      let resumeDraft = resumedStage?.draft;
+      if (!resumedStage && refs.componentStageId && options.componentLibrary?.latestStage) {
+        const stage = await readComponentStage(refs.componentStageId, options.readComponentCall).catch(() => null);
+        if (stage?.originId && stage.view.stage === 'detail') {
+          const prior = await options.componentLibrary.latestStage(stage.originId);
+          if (prior?.stageId === refs.componentStageId && !prior.draft?.saved) resumeDraft = prior.draft;
+        }
+      }
+      const latestBuild = options.componentLibrary?.latestBuild;
       const workflow = await createComponentWorkflow(
         options.readComponentCall,
-        refs.componentRevisionId,
-        refs.componentStageId,
+        resumedStage ? undefined : refs.componentRevisionId,
+        resumedStage?.stageId ?? refs.componentStageId,
         origin?.inputId,
         supportsComponentDesignAudit(component.version),
         requiresComponentReturnReview(component.version),
         {
           contractAudit: supportsComponentContracts(component.version),
+          visualProof: major > 6 || (major === 6 && Number(component.version.split('.')[1]) >= 3),
+          ...(options.componentLibrary?.latestDetail ? { latestDetail: options.componentLibrary.latestDetail } : {}),
+          ...(options.componentLibrary?.latestPart ? { latestPart: options.componentLibrary.latestPart } : {}),
+          ...(latestBuild ? { latestBuild: (turnId, designId) =>
+            latestBuild(turnId, designId, resumedStage ? input.resumedInput?.inputId : undefined) } : {}),
+          ...(options.models ? { models: options.models } : {}),
+          ...(resumeDraft ? { resumeDraft } : {}),
           ...(refs.componentWorkspace?.mode === 'edit' && options.componentLibrary?.read
             ? {
                 workspaceSource: async (section: 'design' | 'markup' | 'css' | 'script' | 'html') => {

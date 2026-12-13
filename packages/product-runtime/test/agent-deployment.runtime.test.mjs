@@ -7,7 +7,7 @@ import { openStorage, createFileBackend } from '@xunjie/storage';
 import { createAgentRuntime } from '@xunjie/agent-runtime';
 import { agentServiceMigrations } from '@xunjie/agents/transport/session-storage';
 import { resolveCredential } from '@xunjie/product-runtime';
-import { installedIndependent, question, completed, until, answer } from './support/installed-agent-v2.mjs';
+import { installedIndependent, question, completedForRestart, until, answer } from './support/installed-agent-v2.mjs';
 
 test('independently installed v2 Agent preserves original sessions and operations through rebinding, process death and backup', { timeout: 240000 }, async t => {
   let held, release;
@@ -27,7 +27,7 @@ test('independently installed v2 Agent preserves original sessions and operation
   const input = question(remoteActivity, session, '解释独立运行的 Agent');
   const receipt = await f.api(`agent-sessions/${session.sessionId}/inputs`, input);
   assert.deepEqual(await f.api(`agent-sessions/${session.sessionId}/inputs`, input), receipt);
-  let conversation = await completed(f.api, session.sessionId, receipt.turnId);
+  let conversation = await completedForRestart(f.api, session.sessionId, receipt.turnId);
   assert.equal(conversation.messages.filter(item => item.role === 'assistant').at(-1).text, '原活动的独立服务回答');
   const first = await f.api(`agent-sessions/${session.sessionId}/snapshots/${receipt.turnId}`);
   assert.equal(first.attempts.filter(attempt => attempt.state === 'completed').length, 1);
@@ -56,7 +56,9 @@ test('independently installed v2 Agent preserves original sessions and operation
   assert.equal(afterAttempts.length, 1, 'successor must not create a replacement attempt');
   assert.equal(afterAttempts[0].attemptId, originalAttempt);
   assert.equal(f.requests.length, initialCalls + 1, 'restart must never send a replacement model request');
-  assert.deepEqual(await f.api(`agent-sessions/${session.sessionId}/requests/${nextInput.requestId}`), { receipt: next, input: nextInput });
+  assert.deepEqual(await f.api(`agent-sessions/${session.sessionId}/requests/${nextInput.requestId}`), {
+    receipt: { ...next, state: 'adopted' }, input: { ...nextInput, delivery: 'steering' },
+  });
   conversation = await f.api(`agent-sessions/${session.sessionId}/conversation`);
   await f.api('manage/agent-binding', { requestId: randomUUID(), identity: activity.identity, connectionId: session.owner.connectionId,
     target: binding.service, installationId: randomUUID() }, f.admin);
@@ -95,7 +97,9 @@ test('revoking the original dependency grant aborts an independent Agent SDK req
     backend: createFileBackend({ id: 'teaching-agent', root: join(f.root, 'agent/learning-resources/teaching-agent') }) });
   const retainedOwner = createAgentRuntime(storage, { readOnly: true, authorize: async who => { assert.deepEqual(who, activity.identity); } });
   try {
-    assert.deepEqual(await retainedOwner.request(activity.identity, session.sessionId, input.requestId), { receipt, input });
+    assert.deepEqual(await retainedOwner.request(activity.identity, session.sessionId, input.requestId), {
+      receipt: { ...receipt, state: 'adopted' }, input: { ...input, delivery: 'steering' },
+    });
     const retained = await retainedOwner.sessionSnapshot(activity.identity, session.sessionId);
     assert.equal(retained.attempts.length, 1);
     assert.equal(retained.attempts[0].attemptId, attemptId);

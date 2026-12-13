@@ -189,12 +189,24 @@ test('Messages rejects an unsupported target and duplicated v1 base before any n
     { name: 'Messages base must not already end in v1', overrides: { baseUrl: 'http://127.0.0.1:12345/anthropic/v1' } },
     { name: 'multiple trailing slashes must not hide an existing v1', overrides: { baseUrl: 'http://127.0.0.1:12345/anthropic/v1///' } },
   ]) await t.test(fixture.name, async () => {
-    await product((_request, response) => { response.writeHead(500); response.end(); }, async ({ api, saved, source }) => {
+    await product((_request, response) => { response.writeHead(500); response.end(); }, async ({ api, saved, source, configuration }) => {
+      if (!fixture.unsupported) {
+        const connectionId = randomUUID();
+        const rejected = await api('connections', { ...configuration, ...fixture.overrides, connectionId,
+          requestId: randomUUID(), expectedVersion: 0, credential: { action: 'replace', value: randomUUID() } });
+        assert.equal(rejected.status, 400);
+        assert.equal(rejected.value.error, 'invalid');
+        assert.deepEqual((await api('connections')).value.map(item => item.connectionId), [source.connectionId]);
+        const check = await api('checks', { attemptId: randomUUID(), purpose: 'connection-check',
+          source: { connectionId, version: 1 }, limits: { maxOutputTokens: 64, timeoutMs: 500 } });
+        assert.equal(check.status, 404);
+        return;
+      }
       assert.equal(saved.adapterState, 'not-integrated');
-      if (fixture.unsupported) { assert.equal(saved.capabilities.text, 'unsupported'); assert.equal(saved.capabilityEvidence.observedAt, '2026-11-03'); }
+      assert.equal(saved.capabilities.text, 'unsupported'); assert.equal(saved.capabilityEvidence.observedAt, '2026-11-03');
       const result = await api('checks', { attemptId: randomUUID(), purpose: 'connection-check', source, limits: { maxOutputTokens: 64, timeoutMs: 500 } });
       assert.equal(result.status, 503);
-    }, fixture.overrides);
+    }, fixture.unsupported ? fixture.overrides : {});
   });
 });
 test('Messages cumulative final usage replaces initial counters and missing fields stay unknown', { timeout: 180000 }, async () => {
@@ -432,22 +444,23 @@ test('Messages errors retain safe upstream status request identity and retry tim
   await product((_request, response) => {
     requests++;
     response.writeHead(requests === 1 ? 429 : 503, { 'content-type': 'application/json',
-      'request-id': requests === 1 ? 'req-messages-rate-limit' : 'synthetic-messages-key',
+      'request-id': requests === 1 ? 'req-fixture-rate-limit' : 'synthetic-messages-key',
       'retry-after': requests === 1 ? '7' : 'Wed, 04 Nov 2026 00:00:00 GMT',
       'set-cookie': 'private-header-must-not-be-projected', 'x-internal-secret': 'private-error-header' });
     response.end('{"type":"error","error":{"type":"rate_limit_error","message":"synthetic private upstream body"}}');
   }, async ({ api, source, finish, restart }) => {
     const first = await finish(call(await segment(api, source)));
     assert.equal(first.state, 'failed'); assert.equal(first.reason, 'rate-limited');
-    assert.deepEqual(first.upstream, { httpStatus: 429, requestId: 'req-messages-rate-limit', retryAfterSeconds: 7,
-      errorCode: 'rate_limit_error' });
+    assert.deepEqual(first.upstream, { httpStatus: 429, requestId: 'req-fixture-rate-limit', retryAfterSeconds: 7,
+      errorCode: 'rate_limit_error', message: '[redacted] private upstream body' });
     assert.equal(JSON.stringify(first).includes('private-'), false);
     await restart(); const after = (await api('calls/' + first.attemptId)).value;
     assert.deepEqual(after.upstream, first.upstream); assert.equal(after.resultRef, first.resultRef);
     assert.equal((await api('calls/' + first.attemptId + '/dispatch', {})).status, 200); assert.equal(requests, 1);
     const second = await finish(call(await segment(api, source)));
     assert.equal(second.state, 'failed'); assert.equal(second.reason, 'upstream-http');
-    assert.deepEqual(second.upstream, { httpStatus: 503, retryAt: '2026-11-04T00:00:00.000Z' });
+    assert.deepEqual(second.upstream, { httpStatus: 503, retryAt: '2026-11-04T00:00:00.000Z',
+      errorCode: 'rate_limit_error', message: '[redacted] private upstream body' });
     assert.equal(JSON.stringify(second).includes('synthetic-messages-key'), false); assert.equal(requests, 2);
   });
 });
@@ -455,7 +468,8 @@ test('Messages transport loss before response headers remains unknown and cannot
   let requests = 0;
   await product((request, _response) => { requests++; request.socket.destroy(); }, async ({ api, source, finish, restart }) => {
     const first = await finish(call(await segment(api, source)));
-    assert.equal(first.state, 'unknown'); assert.equal(first.reason, 'upstream-stream'); assert.equal(first.upstream, undefined);
+    assert.equal(first.state, 'unknown'); assert.equal(first.reason, 'upstream-network');
+    assert.deepEqual(first.upstream, { message: 'Connection error.', networkCode: 'UND_ERR_SOCKET' });
     assert.equal(first.usage.state, 'unknown'); assert.deepEqual(first.toolIntents, []);
     await restart(); assert.equal((await api('calls/' + first.attemptId)).value.resultRef, first.resultRef);
     assert.equal((await api('calls/' + first.attemptId + '/dispatch', {})).status, 200); assert.equal(requests, 1);

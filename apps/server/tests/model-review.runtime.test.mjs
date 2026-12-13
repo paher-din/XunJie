@@ -69,7 +69,7 @@ async function product(profile, handler, run) {
       baseUrl: `http://127.0.0.1:${upstream.address().port}/v1`, requests: () => requests });
   } finally {
     await runtime.stop(); upstream.closeAllConnections(); await new Promise(resolve => upstream.close(resolve));
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 const input = (segmentId, text = 'continue') => ({ attemptId: randomUUID(), purpose: 'chat-probe', segmentId, expectedSequence: 0,
@@ -207,7 +207,7 @@ test('three protocol HTTP facts survive owner persistence and restart with no re
       const result = await finish(input(await segment(connection)));
       assert.equal(result.state, 'failed'); assert.equal(result.reason, 'rate-limited');
       assert.deepEqual(result.upstream, { httpStatus: 429, requestId: 'fixture-429-request', retryAfterSeconds: 17,
-        errorCode: 'rate_limit_error', message: 'synthetic rate limit' });
+        errorCode: 'rate_limit_error', message: '[redacted] rate limit' });
       assert.deepEqual((await native(result)).upstream, result.upstream); results.push(result);
     }
     await restart();

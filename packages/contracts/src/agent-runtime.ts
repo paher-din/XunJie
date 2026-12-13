@@ -31,6 +31,12 @@ export type AgentRuntimeSession = z.infer<typeof agentRuntimeSessionSchema>;
 
 export const agentTurnStateSchema = z.enum(['active', 'completed', 'stopped', 'interrupted', 'failed']);
 export const agentTurnTriggerSchema = z.enum(['user', 'task-notification', 'continue']);
+/** Stable gateway codes that can be shown on a failed turn without exposing provider prose. */
+export const modelFailureCodes = new Set<string>(['upstream-network', 'upstream-timeout', 'upstream-dns', 'upstream-tls',
+  'upstream-http', 'rate-limited', 'authentication', 'upstream-unsupported', 'response-limit', 'length',
+  'max_output_tokens', 'invalid-native-result', 'malformed-response', 'invalid-structured-output', 'tool-choice-not-honored',
+  'upstream-stream-error', 'upstream-stream', 'missing-terminal', 'empty-visible-output', 'timeout', 'reasoning-exhausted',
+  'result-unknown', 'upstream-timeout-unknown']);
 /** One continuous processing run started by user input, manual continue, or a qualifying task notification. */
 export const agentTurnSchema = z.object({
   turnId: z.uuid(), sessionId: z.uuid(), requestId: z.uuid(),

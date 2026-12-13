@@ -3080,6 +3080,17 @@ body {
   animation: none;
 }
 .chat-message.user > .bubble { display: inline-block; width: fit-content; }
+/* The optimistic co-creation row stays readable throughout its one-time entrance.
+   Receipt/history replacement doesn't carry the sending state and doesn't replay it. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-component-chat] .chat-message.user[data-send-state="sending"] {
+    animation: component-chat-send-in 150ms var(--ease-s) backwards;
+  }
+}
+@keyframes component-chat-send-in {
+  from { transform: translateY(4px); }
+  to { transform: translateY(0); }
+}
 
 .chat-message.agent {
   line-height: 1.9;

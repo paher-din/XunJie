@@ -1,4 +1,4 @@
-import { MODEL_MESSAGE_IMAGE_LIMIT, modelMessageImageSchema, type ModelImageRef, type ModelMessageImage } from '@xunjie/contracts/model-connections';
+import { modelMessageImageSchema, type ModelImageRef, type ModelMessageImage } from '@xunjie/contracts/model-connections';
 import type { LearningModelPort } from '@xunjie/model-gateway/service';
 import { StorageError } from '@xunjie/storage';
 import { canonicalDigest, operationId } from '@xunjie/storage/identity';
@@ -27,8 +27,6 @@ export async function resolveMessageImages(identity: GenerateInput['identity'], 
     }
     const current = attachments(fixed);
     if (current.size && !supportsImages) throw new AgentError('image-input-unavailable');
-    if (current.size + references.size > MODEL_MESSAGE_IMAGE_LIMIT)
-      throw new AgentError('image-continuation-capacity');
     async function importImage(scope: MessageImages['scope'], item: Attachment) {
       const { image, dataBase64 } = item;
       await source.assertActive();
@@ -48,11 +46,10 @@ export async function resolveMessageImages(identity: GenerateInput['identity'], 
       references.set(imageId, { imageId, version: 1 });
     }
     if (fixed) for (const item of current.values()) await importImage(fixed.scope, item);
-    if (rebuilt && supportsImages && references.size < MODEL_MESSAGE_IMAGE_LIMIT) {
+    if (rebuilt && supportsImages) {
       const restored = await source.restore?.(route);
       if (restored) {
         for (const [id, item] of [...attachments(restored)].reverse()) {
-          if (references.size >= MODEL_MESSAGE_IMAGE_LIMIT) break;
           if (current.has(id)) continue;
           try { await importImage(restored.scope, item); }
           catch (error) {

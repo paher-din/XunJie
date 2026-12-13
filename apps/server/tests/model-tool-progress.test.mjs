@@ -78,14 +78,29 @@ async function run(protocol, args, options = {}) {
         controller.enqueue(new TextEncoder().encode((protocol === 'messages' ? 'event: ' + value.type + '\n' : '') + 'data: ' + JSON.stringify(value) + '\n\n'));
         await new Promise(resolve => setTimeout(resolve, 1));
       } }), { headers: { 'content-type': 'text/event-stream' } });
-    }, undefined, options.declared === false ? [{ ...tool, progress: undefined }] : [tool], tools => {
+    }, undefined, options.declared === false ? [{ ...tool, progress: undefined }] :
+      options.countOnly ? [{ ...tool, progress: { kind: 'argument-length' } }] : [tool], tools => {
       if (!streamEnded) observedBeforeEnd = true;
       seen.push(structuredClone(tools));
     });
   assert.equal(requests.length, 1);
-  assert.ok(!JSON.stringify(requests).includes('json-string'), 'application metadata never reaches supplier');
+  assert.doesNotMatch(JSON.stringify(requests), /json-string|argument-length/, 'application metadata never reaches supplier');
   return { result, seen, observedBeforeEnd };
 }
+for (const protocol of protocols) test(protocol + ' streams bounded tool counts without exposing arguments or creating a preview', async () => {
+  const args = JSON.stringify({ html: '课堂材料' + '甲'.repeat(1800) });
+  const { seen, observedBeforeEnd, result } = await run(protocol, args, { countOnly:true, fragmentSize:83 });
+  assert.equal(result.state,'completed');
+  assert.equal(observedBeforeEnd,true);
+  assert.ok(seen.length >= 2 && seen.length <= 9);
+  assert.doesNotMatch(JSON.stringify(seen), /课堂材料|甲|html/);
+  let last = 0;
+  for (const [entry] of seen) {
+    assert.equal(entry.property,'argument-length');
+    assert.ok(entry.characters > last && entry.characters <= args.length);
+    last = entry.characters;
+  }
+});
 for (const protocol of protocols) {
   test(`${protocol}: decoded HTML progresses before terminal; CSS/JS and nested properties stay private`, async () => {
     const args = JSON.stringify({ nested: { html: 'nested-private' }, css: 'css-private', js: 'js-private', html });

@@ -350,6 +350,27 @@ test('failed preparation prevents both authoring and immediate import from publi
   assert.equal((await storage.read('SELECT * FROM teacher_component_versions')).rows.length, 0);
 });
 
+test('same-plan saves reuse one draft and cannot overwrite a teacher edit, even if source metadata survives', async t => {
+  const { openDomain } = await setupPg(t);
+  const storage = await openDomain(learningMigrations);
+  const identity = { environmentId: storage.owner.environmentId, spaceId: randomUUID(), principalId: randomUUID(), kind: 'school', name: '教师' };
+  const library = createTeacherComponentLibrary(storage, { authorize: async () => {}, simulateAgent: simulateComponentAgentRun });
+  const { entryMeta, ...bundle } = makeV4C1Bundle();
+  const execute = command => library.execute(identity, { requestId: randomUUID(), ...command });
+  const start = await execute({ action:'createDraft', origin:'authored', title:'原稿', metadata:{sourceToolCallId:randomUUID()}, bundle });
+  const update = { action:'saveDraft', componentId:start.item.componentId, draftId:start.draft.draftId, bundle };
+  const guard = draft => ({updatedAt:draft.updatedAt,sourceToolCallId:draft.metadata.sourceToolCallId});
+  const write = { ...update, requestId:randomUUID(), title:'审稿修订', metadata:{sourceToolCallId:randomUUID()}, expectedDraft:guard(start.draft) };
+  const saved = await execute(write);
+  assert.deepEqual(await execute(write),saved);
+  assert.equal(saved.item.componentId,start.item.componentId);
+  assert.equal(saved.draft.draftId,start.draft.draftId);
+  await execute({...update,title:'教师手动修改',metadata:saved.draft.metadata});
+  await assert.rejects(execute({...update,title:'过期修订',expectedDraft:guard(saved.draft)}),{code:'conflict'});
+  const rows = (await storage.read('SELECT title FROM teacher_component_items')).rows;
+  assert.deepEqual(rows.map(row=>row.title),['教师手动修改']);
+});
+
 test('teacher component library lifecycle: migration v50, L1 publish block, SHA-256 dedup, immutable versions, fork/archive/import & source-closure', async t => {
   const { openDomain } = await setupPg(t);
   const learningStorage = await openDomain(learningMigrations);

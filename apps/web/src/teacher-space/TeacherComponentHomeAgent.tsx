@@ -3,7 +3,7 @@ import type { AgentSession } from '@xunjie/contracts/agent-sessions'
 import type { SessionSubject } from '../product/agent-sessions'
 import type { ConversationScrollPosition } from '../product/conversation-scroll'
 import type { ModelSelectionController } from '../product/ModelSelection'
-import { ProductAgent, type ComponentDesignContext } from '../product/ProductAgent'
+import { ProductAgent, type AcceptedFirstMessage, type ComponentDesignContext } from '../product/ProductAgent'
 import { useAgentSessionHistory } from '../product/useAgentSession'
 import {
   clearTeacherCourseSession,
@@ -62,12 +62,14 @@ export function TeacherComponentHomeAgent({
   const [cached, setCached] = useState<AgentSession | undefined>(() => readTeacherCourseSession(pointerScope))
   const [activeId, setActiveId] = useState<string | undefined>(() => cached?.sessionId)
   const [switchEpoch, setSwitchEpoch] = useState(0)
+  const [acceptedFirstMessage, setAcceptedFirstMessage] = useState<AcceptedFirstMessage>()
 
   useEffect(() => {
     const next = readTeacherCourseSession(pointerScope)
     setCached(next)
     setActiveId(next?.sessionId)
     setSwitchEpoch(0)
+    setAcceptedFirstMessage(undefined)
   }, [pointerScope])
 
   const readySessions = useMemo(() => newest(history.items.filter(ready)), [history.items])
@@ -91,7 +93,8 @@ export function TeacherComponentHomeAgent({
   }, [activeId, readySessions, cached])
 
   const onSession = useCallback(
-    (session: AgentSession) => {
+    (session: AgentSession, firstMessage?: AcceptedFirstMessage) => {
+      setAcceptedFirstMessage(firstMessage)
       writeTeacherCourseSession(pointerScope, session)
       setCached(session)
       setActiveId(session.sessionId)
@@ -102,6 +105,7 @@ export function TeacherComponentHomeAgent({
 
   const handleSelectSession = useCallback(
     (nextId: string) => {
+      setAcceptedFirstMessage(undefined)
       if (!nextId) {
         clearTeacherCourseSession(pointerScope)
         setCached(undefined)
@@ -121,6 +125,7 @@ export function TeacherComponentHomeAgent({
   )
 
   const startNew = useCallback(() => {
+    setAcceptedFirstMessage(undefined)
     clearTeacherCourseSession(pointerScope)
     setCached(undefined)
     setActiveId(undefined)
@@ -159,6 +164,7 @@ export function TeacherComponentHomeAgent({
         namespace={subject.namespace}
         sessionId={active?.sessionId}
         session={active}
+        acceptedFirstMessage={acceptedFirstMessage}
         selection={selection}
         readOnly={readOnly}
         onSettings={onSettings}

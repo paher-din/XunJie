@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { StorageError } from '@xunjie/storage';
 import { operationId } from '@xunjie/storage/identity';
-import { teachingStudentAskInputSchema, teachingStudentAnswerSchema } from '@xunjie/contracts/student-questions';
+import { sessionQuestionPresentationSchema, teachingStudentAskInputSchema, teachingStudentAnswerSchema } from '@xunjie/contracts/student-questions';
 import { personalProjectContentSchema } from '@xunjie/contracts/student-learning';
 import type { AgentToolResult } from '@xunjie/contracts/agent-runtime';
 import type { AgentTool, Facts, ToolCall, ToolContext } from '@xunjie/agent-runtime';
@@ -68,7 +68,7 @@ export function validateTeachingAnswer(presentation: Facts, value: Facts): void 
   const question =
     raw.purpose === 'confirm_teacher_send'
       ? confirmTeacherSendPresentationSchema.parse(raw)
-      : teachingStudentAskInputSchema.parse(raw);
+      : sessionQuestionPresentationSchema.parse(raw);
   if (
     (answer.kind === 'choice' && !question.options.some(option => option.id === answer.optionId)) ||
     (answer.kind === 'text' && !question.allowText) ||

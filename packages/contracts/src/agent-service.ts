@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { pluginReferencesSchema } from './agent-plugins.js';
 import { teachingSkillLoadedSchema } from './agent-skills.js';
 import { agentCitationSchema } from './agent-citations.js';
-import { modelMessageImagesSchema } from './model-connections.js';
+import { modelMessageImagesSchema, modelProgressSchema } from './model-connections.js';
 import { conversationAttachmentNamesSchema } from './session-materials.js';
 import { scheduledTaskSourceSchema } from './scheduled-tasks.js';
 import { spaceIdentitySchema, type SpaceIdentity } from './spaces.js';
@@ -67,7 +67,9 @@ export const agentSessionCallSchema = z.discriminatedUnion('operation', [
   envelope.extend({ operation: z.literal('request'), args: z.object({ requestId: z.uuid() }).strict() }),
   envelope.extend({ operation: z.literal('inputControl'), args: z.object({ inputId: z.uuid(), control: agentInputControlSchema }).strict() }),
   envelope.extend({ operation: z.literal('registerNotification'), args: z.object({ originTurnId: z.uuid(), fact: taskTerminalFactSchema }).strict() }),
-  envelope.extend({ operation: z.literal('recordProgress'), args: z.object({ attemptId: z.uuid(), progress: z.object({ thinking: z.string().max(16000).optional(), revision: z.number().int().positive(), text: z.string().max(1_000_000), tools: z.array(z.json()).max(128).optional() }).strict() }).strict() }),
+  envelope.extend({ operation: z.literal('recordProgress'), args: z.object({ attemptId: z.uuid(), progress: modelProgressSchema.extend({
+    tools: z.array(z.json()).max(128).optional(),
+  }) }).strict() }),
   envelope.extend({ operation: z.literal('assertDispatch'), args: z.object({ permit: agentDispatchPermitSchema }).strict() }),
 ]).superRefine((call, context) => {
   if (call.operation === 'submit' && call.args.input.sessionId !== call.sessionId)
@@ -130,6 +132,12 @@ export const agentConversationCommentarySchema = z.object({
 /** Product projection, independent of debug snapshots and provider SDK response shapes. */
 export const agentConversationSchema = z.object({
   reset: z.boolean().optional(),
+  /** Transient provider progress, separate from assistant text and completed tool calls. */
+  componentProgress: z.strictObject({
+    turnId: z.uuid(), attemptId: z.uuid(), updatedAt: z.iso.datetime(),
+    retry: z.enum(['network', 'arguments', 'context', 'other']).optional(),
+    receiving: z.strictObject({ stage: z.enum(['design', 'build']), characters: z.number().int().positive() }).optional(),
+  }).optional(),
   thinking: z.array(z.object({ messageId: z.string(), turnId: z.uuid(), inputId: z.uuid().optional(),
     stepId: z.uuid().optional(), stepNo: z.number().int().positive().optional(),
     sequence: z.number().int().nonnegative().optional(),
@@ -271,7 +279,13 @@ export function applyAgentConversationDelta(previous: AgentConversation | null, 
     }
     return [...items.values()].sort(chronological)
   }
+  const live = next.componentProgress, prior = previous.componentProgress;
+  // An empty poll knows when the attempt started but has no new event.
+  // Never move the last-observed time backwards or carry it into a retry.
+  const keepProgress = live && prior && live.attemptId === prior.attemptId &&
+    (live.updatedAt < prior.updatedAt || (live.updatedAt === prior.updatedAt && !live.receiving && prior.receiving));
   return { ...next, messages, ...(commentary.length ? { commentary } : {}),
+    ...(keepProgress ? { componentProgress: prior } : {}),
     thinking: mergeThinking(), contextUsage: next.contextUsage ?? previous.contextUsage,
     turns, inputs: merged(previous.inputs, next.inputs, item => item.inputId),
     questions: merged(previous.questions, next.questions, item => item.questionId), tools,

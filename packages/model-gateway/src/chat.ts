@@ -5,7 +5,7 @@ import OpenAI from 'openai';
 import { StorageError } from '@xunjie/storage';
 import type { ModelConfiguration, ModelUsage, ModelTool, ModelUpstream } from '@xunjie/contracts/model-connections';
 import { modelUsageSchema, modelReasoningParameters, resolveModelProfile } from '@xunjie/contracts/model-connections';
-import { createChatAssembler, compileOutputSchema, chatSensitiveValues } from './chat-native.js';
+import { createChatAssembler, compileOutputSchema, chatSensitiveValues, toolArgumentFeedback, truncatedToolFeedback } from './chat-native.js';
 import { createProgressPublisher, createSensitiveOutput, protocolJsonStrings, protocolTokenSequences } from './sensitive-output.js';
 import { responseFacts, contextCapacityFailure, errorFacts, networkFailureReason } from './upstream-facts.js';
 
@@ -40,6 +40,10 @@ export async function runChat(configuration: ModelConfiguration, apiKey: string,
   let text = '', finishReason: string | null = null, bytes = 0, usage: ModelUsage = { state: 'unknown' };
   let upstreamError: unknown = null, upstream: ModelUpstream | undefined;
   let responseLimited = false, finalUsage = false;
+  // Long learning tool calls pay a protocol envelope on every small SSE delta.
+  // Credit only parsed content-bearing events; padding and unfinished frames keep the 2 MB ceiling.
+  let wireBudget = 2_000_000;
+  const longLearningCall = Boolean(onTools && nativeTools?.length);
   const deadline = AbortSignal.timeout(timeoutMs), requestSignal = AbortSignal.any([signal, deadline]);
   let reason = 'missing-terminal', state: 'completed' | 'incomplete' | 'failed' | 'unknown' | 'cancelled' = 'incomplete';
   const client = new OpenAI({ apiKey, baseURL: configuration.baseUrl.replace(/\/$/, ''), maxRetries: 0, timeout: timeoutMs,
@@ -50,7 +54,7 @@ export async function runChat(configuration: ModelConfiguration, apiKey: string,
       let received = 0;
       const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(chunk, controller) {
         received += chunk.byteLength;
-        if (received > 2_000_000) { responseLimited = true; controller.error(new Error('response-limit')); }
+        if (received > wireBudget) { responseLimited = true; controller.error(new Error('response-limit')); }
         else controller.enqueue(chunk);
       } }));
       return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
@@ -60,12 +64,17 @@ export async function runChat(configuration: ModelConfiguration, apiKey: string,
     for await (const value of stream) {
       const encoded = JSON.stringify(value);
       bytes += Buffer.byteLength(encoded);
-      if (bytes > 2_000_000) { responseLimited = true; stream.controller.abort(); reason = 'response-limit'; break; }
+      if (bytes > wireBudget) { responseLimited = true; stream.controller.abort(); reason = 'response-limit'; break; }
       chunks.push(JSON.parse(encoded));
       try { assembler.add(value); toolProgress?.(assembler.toolArguments); } catch { throw new MalformedResponse(); }
       if (!Array.isArray(value.choices)) throw new MalformedResponse();
       const choice = value.choices.find(item => item.index === 0);
       const delta = choice?.delta as Record<string, unknown> | undefined;
+      if (longLearningCall && (choice?.delta.content || choice?.delta.tool_calls?.some(call => call.function?.arguments)
+        || typeof delta?.reasoning_content === 'string' && delta.reasoning_content.length
+        || typeof delta?.reasoning === 'string' && delta.reasoning.length)) {
+        wireBudget = Math.min(32_000_000, wireBudget + Math.min(768, Buffer.byteLength(encoded)));
+      }
       if (typeof delta?.reasoning_content === 'string') {
         thinking.append(delta.reasoning_content);
       } else if (configuration.dialect === 'command-code') {
@@ -167,7 +176,9 @@ export async function runChat(configuration: ModelConfiguration, apiKey: string,
     // Rejected protocol data has no trustworthy replay interpretation. Retain facts, not raw bytes.
     native = { ...native, chunks: [], assistant: null, choices: [], finishReason: null, upstreamError: null, redacted: true };
   }
+  const feedback = reason === 'invalid-native-result' ? toolArgumentFeedback(nativeTools ?? [], assembler.toolArguments, { requireCallIds: true }) :
+    state === 'incomplete' && reason === 'length' ? truncatedToolFeedback(nativeTools ?? [], assembler.toolArguments) : undefined;
   thinking.finish();
-  return { state, reason, text: clean(text), usage, toolIntents: state === 'completed' ? assembled.intents : [],
+  return { state, reason, ...(feedback && !sensitive.contains(feedback) ? { toolArgumentFeedback: feedback } : {}), text: clean(text), usage, toolIntents: state === 'completed' ? assembled.intents : [],
     native, ...(upstream ? { upstream } : {}) };
 }

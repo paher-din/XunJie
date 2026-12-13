@@ -364,7 +364,7 @@ export function ActivityPage({ activity, spaceKey, namespace, authorized, course
       else toast.error('还原校验副本可下载课程 PDF。')
     } else void courseMaterials.open(materialId)
   }
-  const pendingQuestion = agent?.conversation?.questions.find(question => question.state === 'pending')
+  const pendingQuestion = agent?.pendingQuestion
   const waitText = typeof pendingQuestion?.presentation.question === 'string' ? pendingQuestion.presentation.question : 'Agent 有一个问题想与你确认。'
   const [focusQuestionId, setFocusQuestionId] = useState<string | null>(null)
   useImperativeHandle(workspaceRef, () => ({ leave: async () => {

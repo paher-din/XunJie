@@ -80,6 +80,13 @@ export async function validateModelTarget(configuration: ModelConfiguration, tar
   checkUrl(configuration, target);
   if (target === 'public') await resolveModelTarget(configuration, target, resolve);
 }
+// A reset is ambiguous unless the local dispatcher witnessed a failed handshake
+// and never acquired a socket. Tag the exact thrown object, never provider text.
+const beforeConnect = new WeakSet<object>();
+export function failedBeforeConnect(error: unknown) {
+  return error instanceof Error && beforeConnect.has(error);
+}
+
 /** One dispatch owns one pinned connection pool; DNS is never re-resolved by the SDK. */
 export async function modelTargetFetch(configuration: ModelConfiguration, target: ModelTargetClass, resolve: Resolver = resolveAddresses): Promise<typeof fetch> {
   const fixed = await resolveModelTarget(configuration, target, resolve);
@@ -92,6 +99,9 @@ export async function modelTargetFetch(configuration: ModelConfiguration, target
       if (options.all) callback(null, fixed.addresses);
       else callback(null, fixed.addresses[0]!.address, fixed.addresses[0]!.family);
     } } });
+    let connected = false, connectionFailed = false;
+    agent.once('connect', () => { connected = true; });
+    agent.once('connectionError', () => { connectionFailed = true; });
     try {
       // Node's bundled undici-types and the pinned undici package expose different type versions.
       const dispatcher = agent as unknown as NonNullable<RequestInit['dispatcher']>;
@@ -99,6 +109,10 @@ export async function modelTargetFetch(configuration: ModelConfiguration, target
       // close() drains the current response before releasing the socket; it does not abort its body.
       void agent.close().catch(() => {});
       return response;
-    } catch (error) { await agent.destroy(); throw error; }
+    } catch (error) {
+      if (connectionFailed && !connected && error instanceof Error) beforeConnect.add(error);
+      await agent.destroy();
+      throw error;
+    }
   };
 }

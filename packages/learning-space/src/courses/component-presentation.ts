@@ -2,12 +2,14 @@
 /// <reference lib="dom.iterable" />
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import type { ComponentAgentDryRunInput, ComponentAgentDryRunTrace } from '@xunjie/contracts/teacher-component-library';
+import type { ComponentAgentDryRunInput, ComponentAgentDryRunTrace, TeacherComponentDraftMetadata } from '@xunjie/contracts/teacher-component-library';
 import type { BrowserContext, Frame, Locator, Page } from 'playwright-core';
 import titleFontBase64 from '@xunjie/ui/course-component/title-font';
 import { renderAuthoredComponent } from '@xunjie/ui/course-component';
 import { manifestDependencies, componentImportSchema, type ComponentImport, type ComponentValidationReport } from '@xunjie/contracts/components';
 import { validateComponentPackage, type ValidateComponentOptions } from './component-validator.js';
+import { componentScenario, exercise, inspectControlText } from './component-exercise.js';
+export { componentOperation, componentScenario, exercise, isAssertion, returnObservations } from './component-exercise.js';
 
 declare const XUNJIE_PACKAGED_APPLICATION: boolean;
 const previewAssets = new URL(typeof XUNJIE_PACKAGED_APPLICATION !== 'undefined' && XUNJIE_PACKAGED_APPLICATION
@@ -32,12 +34,19 @@ type Profiles = Record<string, Record<string, string>>;
 
 // Runs in Chrome. Reference values come from a separate, trusted document opened
 // in the same browser and theme. Subject-specific SVG/canvas pigments are not UI text.
-function inspect(root: HTMLElement, expected: Profiles | null) {
+function inspect(root: HTMLElement, comparison: { expected: Profiles; preview?: boolean } | null) {
   const profiles: Profiles = {};
+  const expected = comparison?.expected;
+  // Repeated controls commonly share one CSS rule. Give the author the
+  // different properties to repair together, rather than four copies of one.
+  const notes = new Map<string, { issue: string; count: number }>();
+  const note = (key: string, issue: string) => {
+    const prior = notes.get(key);
+    if (prior) prior.count++;
+    else if (notes.size < 8) notes.set(key, { issue: issue.slice(0, 260), count: 1 });
+  };
   const doc = root.ownerDocument;
   const view = doc.defaultView!;
-  const overflow = doc.documentElement.scrollWidth - doc.documentElement.clientWidth;
-  if (overflow > 1) return { profiles, issue: '页面横向溢出 ' + overflow + 'px' };
   for (const el of [root, ...root.querySelectorAll<HTMLElement>('*')]) {
     if (el.namespaceURI !== 'http://www.w3.org/1999/xhtml' || el.closest('svg,canvas,pre,code,kbd,samp') || !el.getClientRects().length) continue;
     const tag = el.localName;
@@ -48,12 +57,19 @@ function inspect(root: HTMLElement, expected: Profiles | null) {
     if (!heading && !isButton && !field && !Array.from(el.childNodes).some(n => n.nodeType === 3 && n.textContent?.trim())) continue;
     const role = isButton
       ? (() => {
+        // A button the author deliberately wears with its own skin is judged for
+        // reachability only; requiring it to look like the primary control made
+        // every custom segmented/stepper control impossible to pass.
+        if (el.getAttribute('data-skin') === 'custom') return 'custom';
         const variant = el.classList.contains('choice') ? 'choice'
           : el.classList.contains('chip') ? 'chip'
             : el.classList.contains('seg') ? 'seg'
-              : el.classList.contains('ghost') ? 'ghost'
-                : el.classList.contains('outline') ? 'secondary'
-                  : 'primary';
+              // The formal segmented control is a .xj-seg group; its buttons are
+              // the seg role even when the author named their own class.
+              : el.closest('.xj-seg') ? 'seg'
+                : el.classList.contains('ghost') ? 'ghost'
+                  : el.classList.contains('outline') ? 'secondary'
+                    : 'primary';
         const pressed = variant !== 'primary' && (
           el.getAttribute('aria-pressed') === 'true'
           || el.getAttribute('aria-selected') === 'true'
@@ -68,10 +84,25 @@ function inspect(root: HTMLElement, expected: Profiles | null) {
         : headingTag ? headingTag
           : el.matches('.xj-mono,.xj-metric-value,.is-num') ? 'mono'
             : 'body';
+    // `custom` has no reference profile on purpose: its look is the author's.
+    if (role === 'custom' || (comparison?.preview && !expected?.[role])) continue;
+    // Name the actionable cause instead of the next property to patch: a bare
+    // <button> can never match the primary control while also keeping a custom
+    // segmented/stepper skin, which is what sent authors into a repair loop.
+    function controlHint(node: HTMLElement, roleName: string) {
+      if (!expected || (!node.matches('button,[data-xunjie-button]') && !roleName.startsWith('primary') && !roleName.startsWith('seg')))
+        return '';
+      if (roleName.startsWith('seg'))
+        return '；该按钮位于 .xj-seg 内，按正式分区控件比对：改用 class="seg" 且不要覆盖其外观，自定义外观请加 data-skin="custom"';
+      const formal = ['choice', 'chip', 'seg', 'ghost', 'outline'].some(name => node.classList.contains(name));
+      return formal ? '' : '；未使用正式控件类名时按主按钮比对：请改用 primary/outline/ghost/chip/choice/seg，自定义外观请加 data-skin="custom"';
+    }
     const style = view.getComputedStyle(el);
     const props = ['font-family'];
     if (expected && (role === 'body' || role === 'mono') && ![11,12,13,15,17,20,22,28,34].includes(parseFloat(style.fontSize))) {
-      return { profiles, issue: tag + ' 的字号 ' + style.fontSize + ' 不在底座字号阶梯内' };
+      const issue = (el.id ? '#' + el.id : tag) + ' 的字号 ' + style.fontSize + ' 不在底座字号阶梯内';
+      if (!comparison?.preview) return { profiles, issue };
+      note(role + ':size:' + style.fontSize, issue);
     }
     if (heading || field || isButton) props.push('font-size','font-weight');
     if (field || isButton) props.push('border-top-left-radius','border-top-right-radius','border-bottom-left-radius','border-bottom-right-radius',
@@ -95,12 +126,15 @@ function inspect(root: HTMLElement, expected: Profiles | null) {
     }
     for (const prop of props) {
       const value = values[prop]!;
-      if (expected && expected[role]?.[prop] !== value) return { profiles, issue:
-        (el.id ? '#' + el.id : tag) + ' 的 ' + prop + ' 为 ' + value + '，正式控件要求 ' + expected[role]?.[prop] };
+      if (!expected || expected[role]?.[prop] === value) continue;
+      const issue = (el.id ? '#' + el.id : tag) + ' 的 ' + prop + ' 为 ' + value + '，正式控件要求 ' + expected[role]?.[prop] + controlHint(el, role);
+      if (!comparison?.preview) return { profiles, issue };
+      note(JSON.stringify([role, prop, value, expected[role]?.[prop]]), issue);
     }
     profiles[role] = values;
   }
-  return { profiles, issue: '' };
+  return { profiles, issue: [...notes.values()].map(({ issue, count }) =>
+    count > 1 ? issue + '（共 ' + count + ' 处）' : issue).join('；') };
 }
 
 async function embeddedFrame(locator: Locator): Promise<Frame> {
@@ -176,9 +210,27 @@ async function mount(page: Page, html: string, bundle?: ComponentImport) {
   return frame;
 }
 
-const actionable = 'button:visible:enabled,[role=button]:visible,input[type=button]:visible:enabled,input[type=submit]:visible:enabled';
+const actionable = 'button:visible,[role=button]:visible,input[type=button]:visible,input[type=submit]:visible';
 
-async function reviewSize(context: BrowserContext, html: string, bundle: ComponentImport, expected: Profiles, width: number) {
+// One trusted reference per viewport, reused after actions in fresh frames.
+// Publication also samples hover/focus and both themes.
+export async function createPreviewStyleCheck(body: Locator) {
+  const page = await body.page().context().newPage();
+  try {
+    const viewport = body.page().viewportSize();
+    if (viewport) await page.setViewportSize(viewport);
+    const reference = await mount(page, referenceDocument);
+    const { profiles } = await reference.locator('body').evaluate(inspect, null);
+    return async (subject: Locator) => (await subject.evaluate(inspect, { expected: profiles, preview: true })).issue;
+  } finally { await page.close(); }
+}
+
+class ScenarioIssues extends Error {
+  constructor(readonly issues: string[]) { super(issues[0]); }
+}
+
+async function reviewSize(context: BrowserContext, html: string, bundle: ComponentImport, expected: Profiles, width: number,
+  scenarios: ReturnType<typeof componentScenario.parse>[]) {
   const page = await context.newPage();
   try {
     await page.setViewportSize({ width, height: 720 });
@@ -187,7 +239,8 @@ async function reviewSize(context: BrowserContext, html: string, bundle: Compone
     const check = async (frame: Frame, state: string) => {
       await frame.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
       if (scriptError) throw new Error(state + '，组件脚本错误：' + scriptError);
-      const { issue } = await frame.locator('body').evaluate(inspect, expected);
+      const body = frame.locator('body');
+      const issue = await body.evaluate(inspectControlText) || (await body.evaluate(inspect, { expected })).issue;
       if (issue) throw new Error(state + '，' + issue);
     };
     // Replay a discovered path from a fresh state. Resolve by stable ID or accessible
@@ -196,7 +249,8 @@ async function reviewSize(context: BrowserContext, html: string, bundle: Compone
     const queue: Action[][] = [];
     const seen = new Set<string>();
     const discover = async (frame: Frame, path: Action[]) => {
-      const actions = await frame.locator(actionable).evaluateAll(elements => {
+      const candidates = frame.locator(actionable);
+      const actions = await candidates.evaluateAll(elements => {
         const counts = new Map<string, number>();
         return elements.map(el => {
           const label = (el.getAttribute('aria-label') || el.textContent || (el as HTMLInputElement).value || '').trim();
@@ -205,9 +259,11 @@ async function reviewSize(context: BrowserContext, html: string, bundle: Compone
           return { id: el.id, label, occurrence };
         });
       });
-      for (const action of actions) {
+      for (const [index, action] of actions.entries()) {
         const key = action.id || JSON.stringify([action.label, action.occurrence]);
-        if (seen.has(key)) continue;
+        // Use the same native and ARIA enabled check as replay. A locked button
+        // may first become reachable after a prediction or another selection.
+        if (seen.has(key) || !await candidates.nth(index).isEnabled({ timeout: 1500 })) continue;
         seen.add(key);
         queue.push([...path, action]);
       }
@@ -217,6 +273,26 @@ async function reviewSize(context: BrowserContext, html: string, bundle: Compone
       : frame.getByRole('button', { name: action.label, exact: true }).nth(action.occurrence);
     let frame = await mount(page, html, bundle);
     await check(frame, '打开组件');
+    // A single-button crawl cannot unlock steps that require multiple selections.
+    // Exercise the saved plan in isolation, in addition to the independent crawl.
+    const failures = new Map<string, string>();
+    for (const scenario of scenarios) {
+      const trial = await context.newPage();
+      try {
+        await trial.setViewportSize({ width, height: 720 });
+        const surface = await mount(trial, html, bundle);
+        await exercise(trial, async () => surface, scenario, [], async index => {
+          if (!index) return;
+          const { issue } = await surface.locator('body').evaluate(inspect, { expected });
+          if (issue && !failures.has(issue)) failures.set(issue, '「' + scenario.name + '」第 ' + index + ' 步，' + issue);
+        });
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : '未完成';
+        const key = reason.replace(/^第 \d+ 步 [^：]+：/, '');
+        if (!failures.has(key)) failures.set(key, '「' + scenario.name + '」' + reason);
+      } finally { await trial.close(); }
+    }
+    if (failures.size) throw new ScenarioIssues([...failures.values()]);
     await discover(frame, []);
     for (const [index, path] of queue.entries()) {
       if (index) frame = await mount(page, html, bundle);
@@ -283,7 +359,9 @@ async function reviewPreparation(context: BrowserContext, bundle: ComponentImpor
   } finally { await page.close(); }
 }
 
-export async function validateForPublication(input: unknown, options: ValidateComponentOptions & { simulateAgent?: AgentPreview | undefined } = {}): Promise<ComponentValidationReport> {
+export async function validateForPublication(input: unknown, options: ValidateComponentOptions & {
+  simulateAgent?: AgentPreview | undefined; checks?: TeacherComponentDraftMetadata['checks'];
+} = {}): Promise<ComponentValidationReport> {
   const report = validateComponentPackage(input, options);
   if (!report.valid) return report;
   const bundle = componentImportSchema.parse(input);
@@ -291,23 +369,36 @@ export async function validateForPublication(input: unknown, options: ValidateCo
   let phase = '工作区助手试跑';
   try {
     reviewAgent(bundle, options.simulateAgent);
+    phase = '核对交互情景';
+    const scenarios = (options.checks ?? []).map(check => componentScenario.parse(check));
     phase = '启动 Chrome';
     const { chromium } = await import('playwright-core');
-    const browser = await chromium.launch({ channel:'chrome', chromiumSandbox:true, timeout:12000 });
-    const deadline = setTimeout(() => { void browser.close().catch(() => {}); }, 60000);
-    try {
-      for (const colorScheme of schemes) {
+    // Simultaneous gestures on tabs in one Chrome instance can steal hover and drag
+    // events from each other. Isolate themes and keep one pointer sequence per browser.
+    const reviewTheme = async (colorScheme: typeof schemes[number]) => {
+      const browser = await chromium.launch({ channel:'chrome', chromiumSandbox:true, timeout:12000 });
+      let stage = '底座控件参照';
+      let timedOut = false;
+      const deadline = setTimeout(() => {
+        timedOut = true;
+        void browser.close().catch(() => {});
+      }, 60000);
+      try {
         const context = await browser.newContext({ colorScheme, offline:true, serviceWorkers:'block', acceptDownloads:false, reducedMotion:'reduce' });
         try {
           context.setDefaultTimeout(4000);
           await context.route('**/*', route => route.abort());
           if (colorScheme === schemes[0] && bundle.manifest.formatVersion !== 1) {
-            phase = '准备自检';
+            stage = '准备自检';
             await reviewPreparation(context, bundle);
           }
-          phase = '底座控件参照';
+          stage = '底座控件参照';
           const page = await context.newPage();
           const reference = await mount(page, referenceDocument);
+          // Keep the pointer off controls for the baseline. Chrome can deliver
+          // hover on a later frame when several independent reviews are running.
+          const heading = reference.locator('h1');
+          await heading.hover();
           const { profiles } = await reference.locator('body').evaluate(inspect, null);
           for (const selector of [
             'button.primary',
@@ -317,7 +408,13 @@ export async function validateForPublication(input: unknown, options: ValidateCo
             'button.choice:not([aria-pressed])',
             'button.seg:not([aria-pressed])',
           ]) {
-            await reference.locator(selector).hover();
+            const control = reference.locator(selector);
+            for (let attempt = 0; attempt < 2; attempt++) {
+              if (attempt) await heading.hover();
+              await control.hover();
+              if (await control.evaluate(el => new Promise<boolean>(resolve =>
+                requestAnimationFrame(() => resolve(el.matches(':hover')))))) break;
+            }
             const hoveredSample = await reference.locator('body').evaluate(inspect, null);
             for (const [key, value] of Object.entries(hoveredSample.profiles)) {
               if (key.endsWith(':hover')) profiles[key] = value;
@@ -333,7 +430,8 @@ export async function validateForPublication(input: unknown, options: ValidateCo
             'choice', 'choice:hover', 'choice:active',
             'seg', 'seg:hover', 'seg:active',
           ];
-          if (requiredRoles.some(role => !profiles[role])) throw new Error('底座控件参照未就绪');
+          const missing = requiredRoles.filter(role => !profiles[role]);
+          if (missing.length) throw new Error('底座控件参照未就绪：' + missing.join('、'));
           for (const tag of ['input', 'textarea', 'select']) {
             await reference.locator(tag).focus();
             const sample = await reference.locator('body').evaluate(inspect, null);
@@ -343,12 +441,23 @@ export async function validateForPublication(input: unknown, options: ValidateCo
           }
           await page.close();
           for (const width of widths) {
-            phase = (colorScheme === 'light' ? '浅色' : '深色') + ' ' + width + 'px';
-            await reviewSize(context, html, bundle, profiles, width);
+            stage = (colorScheme === 'light' ? '浅色' : '深色') + ' ' + width + 'px';
+            deadline.refresh();
+            await reviewSize(context, html, bundle, profiles, width, scenarios);
           }
         } finally { await context.close(); }
+      } catch (error) {
+        return { stage, error: timedOut ? new Error('实屏检查在当前阶段超过 60 秒，未取得该阶段的验收结果。') : error };
+      } finally { clearTimeout(deadline); await browser.close(); }
+    };
+    // Wait for both processes to close, preserving the original light-first diagnostics.
+    for (const result of await Promise.allSettled(schemes.map(reviewTheme))) {
+      if (result.status === 'rejected') throw result.reason;
+      if (result.value) {
+        phase = result.value.stage;
+        throw result.value.error;
       }
-    } finally { clearTimeout(deadline); await browser.close(); }
+    }
     report.presentation = { entrySha256:bundle.manifest.entry.sha256, uiDigest };
   } catch (error) {
     report.valid = false;
@@ -361,9 +470,12 @@ export async function validateForPublication(input: unknown, options: ValidateCo
         fixHint: preparation ? '核对自检样例、固定资源与实际运行结果。' : '核对助手视图、操作声明及课程帮助策略。' });
       return report;
     }
-    report.errors.push({ severity:'error', category:'presentation', code:'PRESENTATION_REVIEW_FAILED', location:{ file:'entry.html' },
-      message:(phase + '：' + (error instanceof Error ? error.message : '实屏校验未完成')).slice(0,500),
-      fixHint:'请使用循阶正式控件和字体，检查窄屏与重复操作后的布局，再重新检验。' });
+    const issues = error instanceof ScenarioIssues ? error.issues : [error instanceof Error ? error.message : '实屏校验未完成'];
+    for (const issue of issues) {
+      report.errors.push({ severity:'error', category:'presentation', code:'PRESENTATION_REVIEW_FAILED', location:{ file:'entry.html' },
+        message:(phase + '：' + issue).slice(0,500),
+        fixHint:'请使用循阶正式控件和字体，检查窄屏与重复操作后的布局，再重新检验。' });
+    }
   }
   return report;
 }

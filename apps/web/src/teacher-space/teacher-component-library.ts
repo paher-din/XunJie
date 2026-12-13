@@ -434,10 +434,11 @@ export class TeacherComponentLibraryClient {
     return componentImportSchema.parse(await this.request({ action: 'exportVersion', componentId, ...(version ? { version } : {}) }))
   }
 
-  async validate(bundle: unknown, authoredSource?: TeacherComponentAuthoredSource): Promise<ComponentValidationReport> {
+  async validate(bundle: unknown, authoredSource?: TeacherComponentAuthoredSource, checks?: TeacherComponentDraftMetadata['checks']): Promise<ComponentValidationReport> {
     return componentValidationReportSchema.parse(await this.request({
       action: 'validate',
       bundle,
+      ...(checks?.length ? { checks } : {}),
       ...(authoredSource ? { authoredSource } : {}),
     }))
   }

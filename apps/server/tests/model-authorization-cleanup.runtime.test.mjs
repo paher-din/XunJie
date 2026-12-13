@@ -19,13 +19,14 @@ test('origin ownership survives owner reopen and independent backup restore with
     let allowed = true;
     let models = await createModelGateway(storage, { authorize: async () => { if (!allowed) throw new StorageError('forbidden'); } });
     const identity = { ...owner, spaceId: randomUUID(), principalId: randomUUID(), kind: 'school', name: '学校' }; delete identity.serviceId;
-    const attemptId = randomUUID(), runId = randomUUID(), activityId = randomUUID();
-    const origin = { formatVersion: 2, service: { environmentId: randomUUID(), serviceId: randomUUID() }, installationId: randomUUID(), grantId: randomUUID(),
-      identity, recoveryGeneration: randomUUID(), attemptId, authority: { runId, activityId, driverId: 'old', generation: 1 } };
+    const attemptId = randomUUID(), runId = randomUUID(), sessionId = randomUUID();
+    const origin = { formatVersion: 3, service: { environmentId: randomUUID(), serviceId: randomUUID() }, installationId: randomUUID(), grantId: randomUUID(),
+      identity, recoveryGeneration: randomUUID(), attemptId, sessionId,
+      authority: { sessionId, runId, stepId: randomUUID(), operationId: attemptId, generation: 1 } };
     await models.origins.bind(identity, attemptId, origin);
     await storage.close(); storage = await openStorage({ binding, backend, migrations: modelMigrations });
     models = await createModelGateway(storage, { authorize: async () => { if (!allowed) throw new StorageError('forbidden'); } });
-    const next = { ...origin, authority: { ...origin.authority, driverId: 'new', generation: 2 } };
+    const next = { ...origin, authority: { ...origin.authority, generation: 2 } };
     await models.origins.bind(identity, attemptId, next);
     allowed = false;
     await models.origins.assert(identity, attemptId, next);
@@ -141,9 +142,9 @@ test('a currently authorized replacement grant can reconcile the same installati
     let models = await createModelGateway(storage, { authorize: async () => { if (!allowed) throw new StorageError('forbidden'); } });
     const identity = { environmentId: owner.environmentId, spaceId: randomUUID(), principalId: randomUUID(), kind: 'school', name: 'School' };
     const attemptId = randomUUID();
-    const original = { formatVersion: 2, service: { environmentId: randomUUID(), serviceId: randomUUID() },
+    const original = { formatVersion: 3, service: { environmentId: randomUUID(), serviceId: randomUUID() },
       installationId: randomUUID(), grantId: randomUUID(), identity, recoveryGeneration: randomUUID(),
-      attemptId, runId: randomUUID(), activityId: randomUUID() };
+      attemptId, runId: randomUUID(), sessionId: randomUUID(), stepId: randomUUID(), operationId: attemptId };
     await models.origins.bind(identity, attemptId, original);
     const renewed = { ...original, grantId: randomUUID() };
     await assert.rejects(models.origins.assert(identity, attemptId, renewed), { code: 'identity-conflict' });
@@ -161,7 +162,9 @@ test('a currently authorized replacement grant can reconcile the same installati
       { ...renewed, service: { ...renewed.service, serviceId: randomUUID() } },
       { ...renewed, recoveryGeneration: randomUUID() },
       { ...renewed, runId: randomUUID() },
-      { ...renewed, activityId: randomUUID() },
+      { ...renewed, sessionId: randomUUID() },
+      { ...renewed, stepId: randomUUID() },
+      { ...renewed, operationId: randomUUID() },
       { ...renewed, identity: { ...identity, principalId: randomUUID() } },
     ]) await assert.rejects(models.origins.bind(identity, attemptId, changed), { code: 'identity-conflict' });
     await storage.close(); storage = await openStorage({ binding, backend, migrations: modelMigrations });

@@ -11,6 +11,7 @@ import { createProductLearningApplication, createProductRuntimeHost, openProduct
 const postgresBin = process.env.XUNJIE_PRODUCT_POSTGRES_BIN;
 if (!postgresBin) throw new Error('Set XUNJIE_PRODUCT_POSTGRES_BIN to PostgreSQL 18.6.');
 const resources = { nodePath: process.execPath, nodeVersion: '24.21.0', postgresBin, postgresVersion: '18.6',
+  windowsPrerequisitePath: fileURLToPath(new URL('../../../scripts/windows-prereq-prepare.ps1', import.meta.url)),
   webRoot: fileURLToPath(new URL('../../../apps/web/dist-runtime', import.meta.url)) };
 
 for (const application of [false, true]) {
@@ -57,7 +58,7 @@ for (const application of [false, true]) {
     } finally {
       for (const owner of restored?.owners ?? []) await owner.close?.();
       await sourceHost?.stop(); await receiverHost?.stop(); await target.stop().catch(() => {});
-      await rm(directory, { recursive: true, force: true });
+      await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 }

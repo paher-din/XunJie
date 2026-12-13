@@ -1367,6 +1367,8 @@ small.t-pulse-counts {
 .product-shell .main:has(.teacher-page--agent) {
   padding-bottom: 0;
   overflow: hidden;
+  /* The conversation owns its scrollbar. The outer panel has no scrollable content. */
+  scrollbar-gutter: auto;
 }
 .product-shell .content.teacher-page--agent {
   max-width: none;

@@ -27,6 +27,18 @@ export function preflight(checks: Checks, required: NonNullable<AuthoredDesign['
   coverage: z.infer<typeof componentCoverageSchema>, visual: z.infer<typeof componentPresentationSchema>,
   existingTargets: string[] = [], intentionalTargets: string[] = [], returnPaths:ComponentReturnPath[] = []) {
   const errors: string[] = [];
+  if (visual.walkthrough) {
+    const {scenario, middleStep} = visual.walkthrough;
+    const steps = checks.find(check => check.name === scenario)?.steps;
+    const candidates = steps?.flatMap((step, i) => isAssertion(step) && steps.slice(0,i).some(s => !isAssertion(s))
+      && steps.slice(i+1).some(s => !isAssertion(s)) ? [i + 1] : []) ?? [];
+    const hint = candidates.length ? '可选步号：' + candidates.join('、') + '。' : '本情景没有中途反馈，请省略 middleStep。';
+    if (!steps?.some(step => !isAssertion(step))) errors.push('walkthrough.scenario 需指向含学生操作的核心情景。');
+    else if (middleStep === undefined && candidates.length)
+      errors.push('该情景有中途反馈，请用 walkthrough.middleStep 标记要审看的中间结果。' + hint);
+    else if (middleStep !== undefined && !candidates.includes(middleStep))
+      errors.push('walkthrough.middleStep 需指向首次操作之后、下一次操作之前的一条中间结果断言（从 1 数起）。' + hint);
+  }
   for (const [part, names] of Object.entries(coverage)) {
     for (const name of Array.isArray(names) ? names : [names]) {
       const scenario = checks.find(c => c.name === name);
@@ -58,14 +70,19 @@ export function preflight(checks: Checks, required: NonNullable<AuthoredDesign['
       if (s.action === 'drag') {
         const next = c.steps[i + 1];
         if (next && isAssertion(next)) observesDrag = true;
+        else if (visual.walkthrough)
+          errors.push('「' + c.name + '」第 ' + (i + 1) + ' 步拖放 #' + s.target + ' 后请先核对落点或读数，再进行下一次操作。');
       }
     }
   }
   if (required.includes('drag') && !observesDrag) errors.push('至少一处有效拖放要在下一次输入前直接核对落点或结果。');
   for (const path of returnPaths) {
     const c = checks.find(c=>c.name===path.scenario);
-    if (!c || !returnObservations(c.steps,path.target).length)
-      errors.push('「' + path.promise + '」需在「' + path.scenario + '」对 #' + path.target + ' 观察原态、操作后改变态、再次操作后恢复同一原态。');
+    if (!c || !returnObservations(c.steps,path.target).length) {
+      const observed = c?.steps.flatMap((s,i) => isAssertion(s) && s.target === path.target ? [i + 1] : []);
+      errors.push('「' + path.promise + '」需在「' + path.scenario + '」对 #' + path.target + ' 观察原态、操作后改变态、再次操作后恢复同一原态。' +
+        (observed ? '已有断言步号：' + (observed.join('、') || '无') + '。首尾断言字段和值须完全相同。' : '请核对情景全名。'));
+    }
   }
   if (errors.length) throw new Error('写页面前请修正详细设计：\n' + [...new Set(errors)].slice(0,8).join('\n'));
 }

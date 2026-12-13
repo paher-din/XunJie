@@ -150,6 +150,6 @@ test('school device setup retries safely and isolates approved member connection
   } finally {
     await Promise.allSettled([device.stop(), second.stop(), school.stop()]);
     if (proxy) { proxy.closeAllConnections(); await new Promise(resolve => proxy.close(resolve)); }
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

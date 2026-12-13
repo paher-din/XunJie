@@ -1,7 +1,8 @@
 import { z } from 'zod';
+import { createHash } from 'node:crypto';
 import type { AgentToolResult } from '@xunjie/contracts/agent-runtime';
 import { teachingSkillReferenceSchema, type TeachingSkillReference } from '@xunjie/contracts/agent-skills';
-import { AgentError, type AgentTool, type ToolCall, type ToolContext } from '@xunjie/agent-runtime';
+import { AgentError, type AgentTool, type ToolCall, type ToolContext, type HistoryEntry } from '@xunjie/agent-runtime';
 import { completed, errored, json, toolFeedbackBytes } from '../tool-support.js';
 import {
   commandKillMs, commandOutputBytes, commandSandboxDenial, commandRelativeCwd, CommandRefusal,
@@ -45,6 +46,7 @@ export interface CommandRunner {
 }
 
 export interface CommandToolOptions {
+  component?: { inputId: string; history: readonly HistoryEntry[] };
   policyFor(ctx: ToolContext): CommandPolicy | Promise<CommandPolicy>;
   runner: CommandRunner;
   runWithSkill?(request: CommandRequest, skill: TeachingSkillReference, ctx: ToolContext): Promise<CommandResult>;
@@ -65,12 +67,39 @@ function textTail(text: string, maxBytes: number): string {
   return bytes.subarray(start).toString('utf8');
 }
 
-function modelSummary(result: CommandResult, cwd: string): string {
+type Calculation = { calculationId: string; commandKey: string; hint?: string };
+
+// An identical command may read changed files. Never skip execution or
+// substitute a cached result. Compare only consecutive work in this phase.
+function calculationFeedback(history: readonly HistoryEntry[], ctx: ToolContext, command: string, cwd: string, result: CommandResult): Calculation {
+  const commandKey = createHash('sha256').update(JSON.stringify([cwd, command])).digest('hex').slice(0, 16);
+  let count = 1, repeated = false, sameOutput = false;
+  for (let n = history.length - 1; n >= 0; n--) {
+    const item = history[n]!;
+    if (item.turnId !== ctx.turnId) break;
+    if (item.kind !== 'tool-result') continue;
+    if (item.toolName !== commandToolName || item.toolOutcome !== 'success') break;
+    try {
+      const last = JSON.parse(item.text);
+      if (last.calculationId !== item.id || last.exitCode !== 0) break;
+      count++;
+      repeated ||= last.commandKey === commandKey;
+      sameOutput ||= !!result.stdout.trim() && !result.truncated && !last.truncated && last.stdout === result.stdout;
+    } catch { break; }
+  }
+  const reason = repeated ? '本阶段已重复执行同一命令' : sameOutput ? '输出与本阶段已有结果相同' :
+    count >= 3 ? '本阶段已连续计算 ' + count + ' 次' : '';
+  return { calculationId: ctx.toolCallId, commandKey, ...(reason ? {hint: reason +
+    '。请复用已有结果，转入确认、细化或制作。仅在有具体未验证条件时继续计算。'} : {}) };
+}
+
+function modelSummary(result: CommandResult, cwd: string, calculation?: Calculation): string {
   const render = (stdout: string, stderr: string, trimmed: boolean) => {
-    const note = [result.sandboxDenied ? commandSandboxDenial : '', trimmed ? outputTailNote : ''].filter(Boolean).join(' ');
+    const note = [result.sandboxDenied ? commandSandboxDenial : '', trimmed ? outputTailNote : '', calculation?.hint].filter(Boolean).join(' ');
     return JSON.stringify({
       exitCode: result.exitCode,
       cwd,
+      ...(calculation ? { calculationId: calculation.calculationId, commandKey: calculation.commandKey } : {}),
       ...(stdout ? { stdout } : {}),
       ...(stderr ? { stderr } : {}),
       ...((trimmed || result.truncated) ? { truncated: true } : {}),
@@ -98,9 +127,12 @@ function modelSummary(result: CommandResult, cwd: string): string {
   return best;
 }
 
-function present(policy: CommandPolicy, result: CommandResult): AgentToolResult {
+function present(policy: CommandPolicy, result: CommandResult, ctx: ToolContext, command: string, component?: CommandToolOptions['component']): AgentToolResult {
   const cwd = commandRelativeCwd(policy.sessionRoot, result.cwd);
+  const calculation = component && result.exitCode === 0 && !result.sandboxDenied
+    ? calculationFeedback(component.history, ctx, command, cwd, result) : undefined;
   const record = {
+    ...(calculation && component ? { calculation: { turnId:ctx.turnId, inputId:component.inputId } } : {}),
     exitCode: result.exitCode,
     stdout: result.stdout,
     stderr: result.stderr,
@@ -108,7 +140,7 @@ function present(policy: CommandPolicy, result: CommandResult): AgentToolResult 
     cwd,
     ...(result.sandboxDenied ? { sandboxDenied: true, note: commandSandboxDenial } : {}),
   };
-  return completed(modelSummary(result, cwd), json(record));
+  return completed(modelSummary(result, cwd, calculation), json(record));
 }
 
 /** One shared terminal tool. Policy and the runner stay on the host. */
@@ -144,7 +176,7 @@ export function createCommandTool(options: CommandToolOptions): AgentTool {
         const request = { command: parsed.data.command, cwd, policy };
         const result = skill && options.runWithSkill ? await options.runWithSkill(request, skill, ctx)
           : await options.runner.run(request, ctx.signal);
-        return present(policy, result);
+        return present(policy, result, ctx, request.command, skill ? undefined : options.component);
       } catch (error) {
         if (error instanceof AgentError) throw error;
         if (error instanceof CommandRefusal) return refusal(error);

@@ -159,8 +159,14 @@ test('the normal CLI restores all learning owners and reaches schema upgrade val
     const capabilities = await fetch(new URL(`/api/learning/intents/${pinned.activityId}/capabilities`, started.endpoint), { headers: { cookie } });
     assert.equal(capabilities.status, 200);
     const registered = await capabilities.json();
-    assert.deepEqual(registered.map(item => item.kind), ['question']);
-    assert.match(registered[0].receiverId, /^teaching-agent:/);
+    assert.deepEqual(registered, [], 'the default installation has no legacy intent receiver');
+    const session = await fetch(new URL('/api/learning/agent-sessions/workspace', started.endpoint), {
+      method: 'POST', headers: { 'content-type': 'application/json', cookie, 'x-xj-agent-contract': '3' },
+      body: JSON.stringify({ activityId: pinned.activityId, target: pinned.target }) });
+    assert.equal(session.status, 200);
+    const workspaceSession = await session.json();
+    assert.equal(workspaceSession.owner.target.unit, 'teaching-agent');
+    assert.deepEqual(workspaceSession.workspace, { activityId: pinned.activityId, target: pinned.target });
     assert.equal((await fetch(new URL(`/api/learning/intents/${pinned.activityId}/${actionInput.requestId}/dispatch`, started.endpoint), {
       method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: '{}' })).status, 503);
     const cancelledInput = { ...actionInput, requestId: randomUUID() };
@@ -212,7 +218,9 @@ test('the normal CLI restores all learning owners and reaches schema upgrade val
     await Promise.all([writer, publisher]);
     assert.ok(latestWork.revision > 2 && latestPublished, 'real work and new resource publications must precede the held boundary');
     assert.ok(workClosed && publicationClosed, 'closing must reject continuing producers instead of waiting for input to stop');
-    assert.equal(backup.services.length, 5);
+    assert.equal(backup.services.length, 6);
+    assert.deepEqual(backup.services.map(item => item.serviceId).sort(),
+      started.environment.services.map(item => item.serviceId).sort());
     const damagedBackup = join(directory, 'damaged-backup-copy');
     await cp(join(backupDirectory, backup.backupId), damagedBackup, { recursive: true });
     await unlink(join(damagedBackup, 'artifacts', backup.artifacts[0].path));
@@ -235,6 +243,10 @@ test('the normal CLI restores all learning owners and reaches schema upgrade val
       headers: { 'content-type': 'application/json' }, body: JSON.stringify({ loginName: 'restore-student', password }) });
     assert.equal(relogin.status, 200);
     const restoredCookie = relogin.headers.get('set-cookie').split(';')[0];
+    const restoredSession = await fetch(new URL('/api/learning/agent-sessions/' + workspaceSession.sessionId, isolated.endpoint),
+      { headers: { cookie: restoredCookie, 'x-xj-agent-contract': '3' } });
+    assert.equal(restoredSession.status, 200);
+    assert.deepEqual((await restoredSession.json()).workspace, workspaceSession.workspace);
     const restoredRelease = await fetch(new URL('/api/learning/releases/' + releaseId, isolated.endpoint), { headers: { cookie: restoredCookie } });
     assert.equal(restoredRelease.status, 200);
     assert.equal((await restoredRelease.json()).contentDigest, imported.contentDigest);

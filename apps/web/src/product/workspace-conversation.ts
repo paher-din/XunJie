@@ -21,6 +21,15 @@ export function toolResultData(tool: Tool) {
   const result = toolResult(tool)
   return result?.kind === 'completed' ? record(result.data) : null
 }
+/** Only a successful library write with a preview can supersede an earlier version. */
+export function savedPreviewKey(tool: Tool) {
+  if (tool.state !== 'closed' || !['build_course_component', 'build_connection_component'].includes(tool.name)) return
+  const result = toolResult(tool)
+  if (result?.kind !== 'completed' || result.outcome !== 'success') return
+  const data = record(result.data), draft = record(data.libraryDraft)
+  if (!record(data.bundle).manifest || !draft.componentId || !draft.draftId) return
+  return JSON.stringify([tool.turnId, tool.inputId, draft.componentId, draft.draftId])
+}
 export function toolFailed(tool: Tool) {
   const result = toolResult(tool)
   return !!result && (result.kind === 'interrupted' || result.kind === 'not_started'
@@ -73,7 +82,7 @@ export function workspaceConversation(conversation: Pick<AgentConversation, 'ses
     } else if (event.kind === 'model-progress') {
       const parsed = progressEvent.safeParse(event.body)
       if (!parsed.success || !turns.has(parsed.data.turnId)) continue
-      for (const tool of parsed.data.tools ?? []) if (generatingPage(tool.name)) {
+      for (const tool of parsed.data.tools ?? []) if (tool.property === 'html' && generatingPage(tool.name)) {
         const key = parsed.data.attemptId + ':' + tool.callId
         progress.set(key, { key, turnId: parsed.data.turnId, callId: tool.callId, seq: event.seq, html: tool.text })
       }

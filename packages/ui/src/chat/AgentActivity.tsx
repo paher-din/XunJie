@@ -14,10 +14,11 @@ import { RunIndicator } from './RunIndicator'
  * 这样现场看完的一轮和历史里读回来的一轮长得一样，长对话里不会每轮都留一堵工具墙。
  * 「自己开合过」包含在面板里点过任何东西：正在读一条工具结果时回合落定，不能把人家正在看的内容收走。
  */
-export function AgentTrace({ children, className = '', active = false, grouped = false, label = '执行记录', durationMs, phase, flowKey, ...props }:
+export function AgentTrace({ children, className = '', active = false, grouped = false, label = '执行记录', durationMs, phase, activeLabel, flowKey, ...props }:
   ComponentProps<'div'> & { active?: boolean; grouped?: boolean; label?: string; durationMs?: number
     /** 进行中当前在做的事：思考 / 执行工具；缺省按执行算。落定后一律「已执行」。 */
     phase?: 'waiting' | 'thinking' | 'executing'
+    activeLabel?: string | undefined
     /** 回合身份，用来接上等待行的状态词。 */
     flowKey?: string }) {
   const items = Children.toArray(children)
@@ -40,9 +41,9 @@ export function AgentTrace({ children, className = '', active = false, grouped =
       {/* 有时间口径时行内只写「已执行 3m 12s」，不再报步数；进行中改口「正在执行」，落定才叫「已执行」。
           无障碍名仍带上 label，读屏知道这是执行记录 */}
       <Collapsible.Trigger className="agent-trace-group-trigger"
-        aria-label={durationMs === undefined ? undefined : `${label}，${active ? (phase === 'thinking' ? '正在思考' : '正在执行') : '已执行'} ${elapsed}`}>
+        aria-label={durationMs === undefined ? undefined : `${label}，${active ? activeLabel ?? (phase === 'thinking' ? '正在思考' : '正在执行') : '已执行'} ${elapsed}`}>
         <span className="agent-trace-group-copy">
-          {durationMs !== undefined ? <RunIndicator phase={active ? (phase ?? 'executing') : 'settled'} durationMs={durationMs} flowKey={flowKey} />
+          {durationMs !== undefined ? <RunIndicator phase={active ? (phase ?? 'executing') : 'settled'} activeLabel={active ? activeLabel : undefined} durationMs={durationMs} flowKey={flowKey} />
             : <><span className="agent-trace-group-title">{label}</span>
               <span className="agent-trace-group-count">{items.length} 步</span></>}
         </span>

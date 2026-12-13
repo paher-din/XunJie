@@ -363,8 +363,12 @@ async function open(options: OpenOptions, restoring: boolean): Promise<OwnedStor
         for (;;) {
           try { return await reconcileUpload(input.uploadId); }
           catch (error) {
+            if (!['missing','unavailable'].includes(blobFailure(error).code)) throw error;
             const current = await transaction(client => resourceRow(client, input.uploadId), { readOnly: true });
-            if (current.state !== 'uploading' || !['missing','unavailable'].includes(blobFailure(error).code)) throw error;
+            // The original PUT may have committed after our GET missed. Verify the
+            // committed bytes once, without issuing a second PUT or trusting status alone.
+            if (current.state === 'ready') return reconcileUpload(input.uploadId);
+            if (current.state !== 'uploading') throw error;
             if (Date.now() >= deadline) throw new StorageError('upload-unknown');
             await delay(25);
           }

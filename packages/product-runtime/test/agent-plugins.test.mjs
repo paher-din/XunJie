@@ -26,7 +26,7 @@ const reference = { pluginId: manifest.id, version: manifest.version };
 
 test('automatic discovery discloses metadata first and activates only read capabilities for the accepted message', async t => {
   const root = await mkdtemp(join(tmpdir(), 'xj-auto-plugins-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const store = createAgentPluginStore(root);
   const input = { identity: teacher, turnId: randomUUID(), originInput: { inputId: randomUUID() }, sessionState: { history: [] } };
   const scene = 'teacher-assistant';
@@ -57,7 +57,7 @@ test('automatic discovery discloses metadata first and activates only read capab
 
 test('installed plugins are discovered when enabled and cannot impersonate the trusted package', async t => {
   const root = await mkdtemp(join(tmpdir(), 'xj-auto-plugins-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const store = createAgentPluginStore(root);
   const install = pack => store.install(teacher, pack, store.preview(pack).digest);
   await install(bundle());
@@ -82,7 +82,7 @@ test('installed plugins are discovered when enabled and cannot impersonate the t
 
 test('teacher home discovers and activates compatible plugins under the teacher identity', async t => {
   const root = await mkdtemp(join(tmpdir(), 'xj-teacher-home-plugins-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const store = createAgentPluginStore(root);
   const scenario = 'teacher-home-assistant';
   const homePackage = bundle({ id: 'home-lesson', scenarios: [scenario], tools: [], hooks: [] });
@@ -109,7 +109,7 @@ test('teacher home discovers and activates compatible plugins under the teacher 
 
 test('a manually attached plugin and the automatically activated task design share one skill reader', async t => {
   const root = await mkdtemp(join(tmpdir(), 'xj-combined-plugins-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const store = createAgentPluginStore(root);
   const pack = bundle({ tools: [], hooks: [] });
   await store.install(teacher, pack, store.preview(pack).digest);
@@ -197,7 +197,7 @@ test('building with the shipped component plugin requires both current-turn skil
 
 test('plugin install pins exact content and isolates versions, principals and scenes', async t => {
   const root = await mkdtemp(join(tmpdir(), 'xj-plugins-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const store = createAgentPluginStore(root);
   const pack = bundle();
   const preview = store.preview(pack);
@@ -234,7 +234,7 @@ test('plugin install pins exact content and isolates versions, principals and sc
 
 test('a school session reads the same person personal plugin library and still pins exact content', async t => {
   const root = await mkdtemp(join(tmpdir(), 'xj-plugins-owned-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const personal = { kind: 'personal', environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID() };
   const school = { kind: 'school', environmentId: randomUUID(), spaceId: randomUUID(), principalId: randomUUID() };
   const store = createAgentPluginStore(root, { owners: async identity => identity.kind === 'school' ? [identity, personal] : [identity] });
@@ -253,7 +253,7 @@ test('a school session reads the same person personal plugin library and still p
 
 async function pluginStorage(t) {
   const root = await mkdtemp(join(tmpdir(), 'xj-plugin-storage-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const internal = join(root, 'runtime');
   const filesRoot = join(root, '循阶资料');
   const owner = canonicalDigest({ environmentId: teacher.environmentId, spaceId: teacher.spaceId, principalId: teacher.principalId });

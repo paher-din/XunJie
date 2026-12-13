@@ -14,6 +14,7 @@ import {
   createTeacherComponentPluginTools,
   type TeacherComponentLibraryPort,
 } from '../teacher-assistant/component-plugin-tools.js';
+import type { TeachingImageModels } from '../capabilities/documents/tools-images.js';
 import type { ReadComponentCall } from '../teacher-assistant/component-revision.js';
 import { authorizedTeacherAttachments, authorizeTeacherHistory, scopeAttachmentTools } from '../teacher-assistant/history.js';
 import { ruleVersions, TEACHER_HOME_RULES_VERSION, teacherHomeSystem } from '../rules.js';
@@ -33,6 +34,7 @@ export interface TeacherHomeAssistantOptions {
   documents?(attachments: readonly TeacherAttachment[]): readonly AgentTool[];
   verifyAttachment?(attachment: TeacherAttachment): Promise<void>;
   componentLibrary?: TeacherComponentLibraryPort;
+  models?: TeachingImageModels;
 }
 
 function inboxPort(port: TeacherHomePort, identity: SpaceIdentity): InboxPort {
@@ -145,6 +147,7 @@ export function createTeacherHomeAssistant(options: TeacherHomeAssistantOptions)
       return createTeacherComponentPluginTools(input, keys, {
         readComponentCall: options.readComponentCall,
         componentLibrary: options.componentLibrary,
+        models: options.models,
       });
     },
     async authorizeHistory(input, history) {

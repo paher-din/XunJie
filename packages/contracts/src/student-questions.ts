@@ -19,6 +19,15 @@ export const teachingStudentAskInputSchema = z.object({
 });
 export type TeachingStudentAskInput = z.infer<typeof teachingStudentAskInputSchema>;
 
+// A rendered component plan joins a title, four plan lines and eight constraints
+// (up to 4,000 characters before headings). Keep ordinary ask inputs at 1,000.
+export const sessionQuestionPresentationSchema = teachingStudentAskInputSchema.or(
+  teachingStudentAskInputSchema.safeExtend({
+    source: z.literal('课程组件设计'),
+    question: z.string().trim().min(1).max(4608),
+  }),
+);
+
 export const teachingStudentAnswerSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('choice'), optionId: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/) }).strict(),
   z.object({ kind: z.literal('text'), text: z.string().min(1).max(4000).refine(text => text.trim().length > 0) }).strict(),

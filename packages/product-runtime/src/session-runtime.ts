@@ -9,6 +9,7 @@ import { teacherCourseChatInputContextSchema, teacherHomeChatInputContextSchema 
 import { pluginReferencesSchema } from '@xunjie/contracts/agent-plugins';
 import { createAgentSessionApplication, type AgentSessionApplicationHost, type AgentSessionDirectory } from './agent-sessions.js';
 import { createAgentConversationProjection } from './agent-conversation.js';
+import { supersededComponentFrames } from './component-build-history.js';
 
 export interface SessionRuntimeHostOptions {
   storage: OwnedStorage;
@@ -56,6 +57,7 @@ export function createSessionRuntimeHost(options: SessionRuntimeHostOptions) {
       }
     : undefined;
   const runtime = createAgentRuntime(options.storage, { authorize: options.authorize, scenario: options.scenario,
+    supersededToolImages: (sessionId, entries) => supersededComponentFrames(options.storage, sessionId, entries),
     gateway: options.gateway, budgetForSession: options.budgetForSession,
     ...(options.prepareInputContext ? { prepareInputContext: options.prepareInputContext } : {}),
     ...(traceTurn ? { traceTurn, traceSpan: traceChainRun } : {}),

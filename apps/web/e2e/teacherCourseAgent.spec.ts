@@ -1035,7 +1035,10 @@ test('教师工作台使用未登录时配置的本机模型和本机技能', as
   const studentSelection = (await api(device, 'models/selection', undefined, studentHeaders)).body
   await page.getByRole('button', { name: '切换模型', exact: true }).click()
   await page.getByRole('menuitemradio', { name: /teacher-personal-model/ }).click()
-  await expect.poll(async () => (await api(device, 'models/teacher-selection', undefined, teacherHeaders)).body.selected?.kind).toBe('personal')
+  // Both connections are personal. Wait for the selected model before mutating
+  // the saved connection, otherwise the prior provider-managed route can be read.
+  await expect.poll(async () => (await api(device, 'models/teacher-selection', undefined, teacherHeaders)).body.selected)
+    .toMatchObject({ kind: 'personal', connection: { modelId: 'teacher-personal-model' } })
   expect((await api(device, 'models/selection', undefined, studentHeaders)).body).toEqual(studentSelection)
   const saved = (await api(device, 'models/teacher-selection', undefined, teacherHeaders)).body.selected.connection
   await api(device, 'models/connections', { ...modelConfig, requestId: id(), connectionId: saved.connectionId,

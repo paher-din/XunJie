@@ -64,6 +64,8 @@ test('SPC-06: truncated tool JSON preserves the terminal, counters and raw evide
     const result = await run(events, { termination });
     assert.equal(result.state, 'incomplete'); assert.equal(result.reason, 'max_tokens');
     assert.deepEqual(result.usage, usage); assert.deepEqual(result.toolIntents, []);
+    assert.match(result.toolArgumentFeedback, /缩短单次工具参数/);
+    assert.doesNotMatch(result.toolArgumentFeedback, /nonce|part/);
     assert.equal(result.native.message.stop_reason, 'max_tokens');
     assert.deepEqual(result.native.events, events);
     assert.throws(() => validateMessagesNative(result.native, [tool]));

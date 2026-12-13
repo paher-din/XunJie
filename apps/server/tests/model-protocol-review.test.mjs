@@ -48,8 +48,8 @@ async function fixture(protocol, handler, options = {}) {
     const payload = protocol === 'responses' ? { model: 'fixture', stream: true, input: 'fixture', ...options.payload }
       : { model: 'fixture', stream: true, messages: [{ role: 'user', content: 'fixture' }], ...options.payload };
     const result = await (protocol === 'responses' ? runResponses : runChat)(configuration,
-      options.key ?? 'synthetic-review-key', payload, controller.signal, options.timeoutMs ?? 2000, tools, undefined,
-      async (input, init) => { injectedRequests++; return fetch(input, init); });
+      options.key ?? 'synthetic-review-key', payload, controller.signal, options.timeoutMs ?? 2000, options.tools ?? tools, undefined,
+      async (input, init) => { injectedRequests++; return fetch(input, init); }, undefined, options.onTools);
     assert.equal(requests, 1, 'generation is never retried');
     if (options.checkFetch) assert.equal(injectedRequests, 1, 'owner fetch must carry the request');
     return result;
@@ -57,6 +57,64 @@ async function fixture(protocol, handler, options = {}) {
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
   }
 }
+
+test('a length-limited chat tool call returns recovery guidance but no intent', async () => {
+  const result = await fixture('chat-completions', response =>
+    response.end(event(chunk(toolDelta('{"nonce":"partial'))) + event(chunk({}, 'length')) + 'data: [DONE]\n\n'));
+  assert.equal(result.state, 'incomplete');
+  assert.equal(result.reason, 'length');
+  assert.deepEqual(result.toolIntents, []);
+  assert.match(result.toolArgumentFeedback, /缩短单次工具参数/);
+  assert.doesNotMatch(result.toolArgumentFeedback, /partial/);
+});
+
+test('Responses advertises segmented recovery when a component build hits the output ceiling', async () => {
+  const name = 'build_course_component';
+  const added = { type: 'response.output_item.added', output_index: 0,
+    item: { type: 'function_call', id: 'fc-1', call_id: 'call-1', name, arguments: '' } };
+  const delta = { type: 'response.function_call_arguments.delta', item_id: 'fc-1', output_index: 0, delta: '{"markup":"partial' };
+  const incomplete = terminal([], 'incomplete');
+  incomplete.response.incomplete_details = { reason: 'max_output_tokens' };
+  const inputSchema = { type: 'object', properties: { mode: { type: 'string', enum: ['part', 'assemble', 'repair'] } } };
+  const result = await fixture('responses', response => response.end([added, delta, incomplete].map(event).join('')),
+    { tools: [{ name, description: '', inputSchema }] });
+  assert.equal(result.state, 'incomplete');
+  assert.equal(result.reason, 'max_output_tokens');
+  assert.deepEqual(result.toolIntents, []);
+  assert.match(result.toolArgumentFeedback, /mode=part.*mode=assemble/);
+  assert.doesNotMatch(result.toolArgumentFeedback, /partial/);
+});
+
+test('invalid tool arguments return field-level correction without dispatching an intent', async () => {
+  const result = await fixture('chat-completions', response =>
+    response.end(event(chunk(toolDelta('{"nonce":42}'), 'tool_calls')) + 'data: [DONE]\n\n'));
+  assert.equal(result.state, 'failed');
+  assert.deepEqual(result.toolIntents, []);
+  assert.match(result.toolArgumentFeedback, /read_marker.*\/nonce.*string/);
+  assert.equal(result.native.redacted, true);
+});
+
+test('Responses reports an unexpected property and the allowed fields', async () => {
+  const badCall = { id: 'fc-1', type: 'function_call', call_id: 'call-1', name: 'read_marker',
+    arguments: JSON.stringify({ nonce: 'ok', extra: 'private value' }) };
+  const result = await fixture('responses', response => response.end(event(terminal([badCall]))));
+  assert.equal(result.state, 'failed');
+  assert.deepEqual(result.toolIntents, []);
+  assert.match(result.toolArgumentFeedback, /extra.*nonce/);
+  assert.ok(!result.toolArgumentFeedback.includes('private value'));
+});
+
+test('a long learning tool call can finish across more than 2 MB of valid streamed events', async () => {
+  const result = await fixture('chat-completions', response => {
+    response.write(event(chunk(toolDelta('{"nonce":"'))));
+    for (let i = 0; i < 3000; i++) {
+      response.write(event({ ...chunk({ tool_calls: [{ index: 0, function: { arguments: 'x' } }] }), model: 'm'.repeat(650) }));
+    }
+    response.end(event(chunk({ tool_calls: [{ index: 0, function: { arguments: '"}' } }] }, 'tool_calls')) + 'data: [DONE]\n\n');
+  }, { onTools() {}, timeoutMs: 10000 });
+  assert.equal(result.state, 'completed');
+  assert.equal(result.toolIntents[0].arguments.nonce.length, 3000);
+});
 
 for (const kind of ['stop', 'tool_calls']) for (const ending of ['reset', 'abort']) {
   test(`Chat ${kind} terminal survives later ${ending}`, async () => {

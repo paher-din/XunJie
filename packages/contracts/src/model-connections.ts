@@ -291,8 +291,7 @@ export const modelImageRefSchema = z.object({ imageId: z.uuid(), version: z.lite
 export const modelMessageImageSchema = modelImageRefSchema.extend({
   sha256: z.string().regex(/^[a-f0-9]{64}$/), name: z.string().trim().min(1).max(240),
 }).strict();
-export const MODEL_MESSAGE_IMAGE_LIMIT = 8;
-export const modelMessageImagesSchema = z.array(modelMessageImageSchema).max(MODEL_MESSAGE_IMAGE_LIMIT);
+export const modelMessageImagesSchema = z.array(modelMessageImageSchema);
 export type ModelMessageImage = z.infer<typeof modelMessageImageSchema>;
 export const modelImageAttachmentScopeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('session'), sessionId: z.uuid() }).strict(),
@@ -305,11 +304,17 @@ export const modelImageInputSchema = z.object({ requestId: z.uuid(), imageId: z.
 export const modelToolSchema = z.object({ name: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/), description: z.string().max(1000),
   inputSchema: z.record(z.string(), z.unknown()), strict: z.boolean().optional(),
   /** Application-only static preview projection; never sent to the model provider. */
-  progress: z.object({ kind: z.literal('json-string'), property: z.literal('html') }).strict().optional() }).strict();
-export const modelToolProgressSchema = z.object({ callId: z.string().min(1).max(200), name: modelToolSchema.shape.name,
-  property: z.literal('html'), text: z.string().max(200_000) }).strict();
+  progress: z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('json-string'), property: z.literal('html') }),
+    z.strictObject({ kind: z.literal('argument-length') }),
+  ]).optional() }).strict();
+const progressIdentity = { callId: z.string().min(1).max(200), name: modelToolSchema.shape.name };
+export const modelToolProgressSchema = z.discriminatedUnion('property', [
+  z.strictObject({ ...progressIdentity, property: z.literal('html'), text: z.string().max(200_000) }),
+  z.strictObject({ ...progressIdentity, property: z.literal('argument-length'), characters: z.number().int().positive().max(2_000_000) }),
+]);
 export const modelProgressSchema = z.object({ text: z.string().max(1_000_000), revision: z.number().int().positive(),
-  thinking: z.string().max(16000).optional(),
+  thinking: z.string().optional(),
   tools: z.array(modelToolProgressSchema).max(8).optional() }).strict();
 export type ModelToolProgress = z.infer<typeof modelToolProgressSchema>;
 export type ModelProgress = z.infer<typeof modelProgressSchema>;
@@ -409,14 +414,14 @@ export const modelChatInputSchema = z.object({ attemptId: z.uuid(), purpose: z.l
 /** Learning calls are not probes: no probe count, sequence, output or time caps apply. */
 export const modelLearningInputSchema = z.object({ attemptId: z.uuid(), purpose: z.literal('learning'), segmentId: z.uuid(),
   authority: modelSessionAuthoritySchema.optional(),
-  expectedSequence: z.number().int().nonnegative(), input: z.object({ text: z.string().max(1_000_000), images: z.array(modelImageRefSchema).max(MODEL_MESSAGE_IMAGE_LIMIT).default([]),
+  expectedSequence: z.number().int().nonnegative(), input: z.object({ text: z.string().max(1_000_000), images: z.array(modelImageRefSchema).default([]),
     toolResults: z.array(modelToolResultSchema).max(64).default([]), observations: z.array(modelObservationSchema).max(512).default([]),
     historyProjection: modelHistoryProjectionSchema.optional() }).strict(),
   limits: z.object({ maxOutputTokens: z.number().int().min(1).max(1_000_000),
     timeoutMs: z.number().int().min(250).max(2_147_483_647).optional() }).strict() }).strict();
 export const modelAttemptInputSchema = z.union([modelCheckInputSchema, modelChatInputSchema, modelLearningInputSchema]);
 export const modelAttemptSchema = z.object({ attemptId: z.uuid(), purpose: z.enum(['connection-check', 'chat-probe', 'learning']),
-  test: modelCheckItemSchema.optional(), diagnostic: modelDiagnosticSchema.optional(), authority: modelSessionAuthoritySchema.optional(),
+  test: modelCheckItemSchema.optional(), toolArgumentFeedback: z.string().max(1200).optional(), diagnostic: modelDiagnosticSchema.optional(), authority: modelSessionAuthoritySchema.optional(),
   source: z.object({ kind: z.enum(['school', 'personal']), ownerScope: z.string().min(1).max(500),
     feeSource: z.string().min(1).max(500), grantId: z.uuid().optional(), grantVersion: z.number().int().positive().optional() }).strict().optional(),
   connection: modelConnectionSchema, limits: modelLearningInputSchema.shape.limits.extend({ maxOutputTokens: z.number().int().min(1).max(maximumModelTokenCount) }),
@@ -430,6 +435,16 @@ export const modelAttemptSchema = z.object({ attemptId: z.uuid(), purpose: z.enu
 }).strict();
 export type ModelCheckInput = z.infer<typeof modelCheckInputSchema>;
 export type ModelAttempt = z.infer<typeof modelAttemptSchema>;
+/** Shared by admission settlement and bounded retries. With SDK retries disabled,
+ * these codes establish that a connection never opened. Generic timeouts and
+ * connection resets can occur after the upstream received the request. */
+export function connectionNeverOpened(body: ModelAttempt) {
+  return body.physicalRequestEnded && !body.text && !body.toolIntents?.length
+    && body.usage.state === 'unknown' && body.upstream?.httpStatus === undefined
+    && (['ECONNREFUSED', 'ENOTFOUND', 'EAI_NONAME', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']
+      .includes(body.upstream?.networkCode ?? '') ||
+      (body.dispatched === false && body.upstream?.networkCode === 'ECONNRESET'));
+}
 export type ModelUsage = z.infer<typeof modelUsageSchema>;
 export type ModelUpstream = z.infer<typeof modelUpstreamSchema>;
 export type ModelChatInput = z.infer<typeof modelChatInputSchema>;

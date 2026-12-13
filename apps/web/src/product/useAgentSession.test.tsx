@@ -22,7 +22,7 @@ const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(resol
 function View({ sessionId }: { sessionId: string }) { controller = useAgentSession(client, sessionId, true); return <div>{controller.conversation?.messages.map(item => item.text)}</div> }
 function ConversationWithQuestion({ sessionId }: { sessionId: string }) {
   controller = useAgentSession(client, sessionId, true)
-  const question = controller.conversation?.questions.find(item => item.state === 'pending')
+  const question = controller.pendingQuestion
   return <><SessionConversation controller={controller} />
     {question && <SessionQuestionBox key={question.questionId + ':' + question.version} question={question} controller={controller} readOnly={false} />}</>
 }
@@ -178,14 +178,17 @@ it('retrying an unconfirmed follow-up queries the original request instead of cr
 
 it.each([
   ['choice', { kind: 'choice', optionId: 'yes' }],
+  ['plan', { kind: 'choice', optionId: 'confirm' }],
   ['text', { kind: 'text', text: '先比较这两次结果。' }],
   ['skip', { kind: 'skip' }],
 ] as const)('renders a host-routed question and submits its %s answer with the original question version', async (kind, answer) => {
   const sessionId = id(), projection = empty(sessionId, '请先回应这个问题。') as AgentConversation
   const turn = projection.turns[0]!, questionId = id(), now = new Date().toISOString()
   Object.assign(turn, { state: 'active', completedAt: null })
+  const prompt = kind === 'plan' ? '学习目标\n' + '必须保留的方案约束。'.repeat(400) + '最后一条约束' : '接下来想怎样比较？'
+  const option = kind === 'plan' ? { id: 'confirm', label: '按此方案细化' } : { id: 'yes', label: '比较结果' }
   projection.questions = [{ questionId, sessionId, turnId: turn.turnId, stepId: id(), toolCallId: id(), version: 7, state: 'pending',
-    presentation: { questionId, question: '接下来想怎样比较？', source: '原实验结果', options: [{ id: 'yes', label: '比较结果' }], allowText: true, skippable: true },
+    presentation: { questionId, question: prompt, source: kind === 'plan' ? '课程组件设计' : '原实验结果', options: [option], allowText: true, skippable: true },
     answer: null, answerRequestId: null, deadline: null, createdAt: now, updatedAt: now }]
   const pending = projection.questions[0]!
   projection.tools = [{ toolCallId: pending.toolCallId, turnId: turn.turnId, stepId: pending.stepId,
@@ -202,10 +205,10 @@ it.each([
   await act(async () => { root.render(<Questions />); await settle() })
   const question = host.querySelector('[aria-label="Agent 的问题"]')
   for (let i = 0; i < 40 && question?.querySelector<HTMLButtonElement>('button')?.disabled; i++) await act(async () => { await settle() })
-  expect(question?.textContent).toContain('接下来想怎样比较？')
+  expect(question?.textContent).toContain(prompt)
   expect(host.querySelector('.agent-question-record')).toBeNull()
   expect(host.querySelector('[data-tool-name="student_ask"]')).toBeNull()
-  expect(host.textContent?.match(/接下来想怎样比较？/g)).toHaveLength(1)
+  expect(host.textContent?.split(prompt)).toHaveLength(2)
   // 有选项时默认停在选项上：不先展开三行输入框，提交键就在首屏。
   expect(question?.querySelector('textarea')).toBeNull()
   expect([...question!.querySelectorAll('button')].map(button => button.textContent)).toEqual(['提交回应', '跳过这次提问'])
@@ -221,11 +224,11 @@ it.each([
     })
     await act(async () => { question!.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await settle() })
   } else await act(async () => {
-    if (kind === 'choice') question!.querySelector<HTMLInputElement>('.agent-question-option input')!.click()
+    if (answer.kind === 'choice') question!.querySelector<HTMLInputElement>('.agent-question-option input')!.click()
     else [...question!.querySelectorAll('button')].find(button => button.textContent === '跳过这次提问')!.click()
     await settle()
   })
-  if (kind === 'choice') await act(async () => { question!.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await settle() })
+  if (answer.kind === 'choice') await act(async () => { question!.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await settle() })
   expect(writes).toHaveLength(1)
   expect(writes[0]!.route).toBe(`/api/learning/agent-sessions/${sessionId}/waits/${questionId}/responses`)
   expect(writes[0]!.body).toEqual({ requestId: expect.any(String), questionId, expectedVersion: 7, answer })
@@ -429,6 +432,53 @@ it('SessionConversation keeps thinking, tools, and waiting indicator visible whe
     await act(async () => { thinkingTrigger!.click(); await settle() })
   }
   expect(host.textContent).toContain('正在排查线索')
+})
+
+it('shows an interrupted upstream connection as a recoverable network failure', () => {
+  expect(failureCopyOf({state:'failed', reason:'upstream-network'})).toMatchObject({
+    title:'与模型服务的连接中断', code:'upstream-network',
+  })
+})
+
+it('shows the image limit and keeps older unspecified validation failures distinct', () => {
+  expect(failureCopyOf({ state: 'failed', reason: 'image-continuation-capacity' })?.title).toContain('当时的模型网关')
+  expect(failureCopyOf({ state: 'failed', reason: 'invalid' })?.title).toBe('请求未通过校验')
+})
+
+it('closes the question dock as soon as the answer is accepted, before the agent records it', async () => {
+  const sessionId = id(), projection = empty(sessionId, '准备回答') as AgentConversation, turn = projection.turns[0]!, questionId = id()
+  const now = new Date().toISOString()
+  Object.assign(turn, { state: 'active', completedAt: null })
+  Object.assign(projection, { questions: [{ questionId, sessionId, turnId: turn.turnId, stepId: id(), toolCallId: id(), version: 1,
+    state: 'pending' as const, presentation: { question: '继续练习吗？', source: '当前任务',
+      options: [{ id: 'yes', label: '继续练习' }], allowText: true, skippable: false },
+    answer: null, answerRequestId: null, deadline: null, createdAt: now, updatedAt: now }] })
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+  // The agent keeps reporting the question as pending until it consumes the answer in its next step.
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, options: RequestInit = {}) => {
+    const body = options.body ? JSON.parse(String(options.body)) : undefined
+    if (!body) return new Response(JSON.stringify(projection))
+    return new Response(JSON.stringify({ requestId: body.requestId, questionId, questionVersion: 1,
+      turnId: turn.turnId, status: 'accepted', reason: '' }))
+  }))
+  function Controls() { return <ConversationWithQuestion sessionId={sessionId} /> }
+  await act(async () => { root.render(<Controls />); await settle() })
+  expect(host.querySelector(`[data-question-id="${questionId}"]`)).not.toBeNull()
+  const option = () => [...host.querySelectorAll<HTMLLabelElement>('.agent-question-option')]
+    .find(item => item.textContent === '继续练习')?.querySelector<HTMLInputElement>('input')
+  const fieldset = () => host.querySelector<HTMLFieldSetElement>('.agent-question-content fieldset')
+  let radio = option()
+  for (let i = 0; i < 50 && (fieldset()?.disabled || !radio); i++) {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)) })
+    radio = option()
+  }
+  expect(fieldset()?.disabled).toBe(false)
+  expect(radio).toBeTruthy()
+  await act(async () => { radio!.click(); await settle() })
+  const submit = [...host.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === '提交回应')
+  expect(submit?.disabled).toBe(false)
+  await act(async () => { submit!.click(); await settle() })
+  expect(host.querySelector(`[data-question-id="${questionId}"]`)).toBeNull()
 })
 
 it('failureCopyOf maps learning fee budget codes to the usage limit family', () => {

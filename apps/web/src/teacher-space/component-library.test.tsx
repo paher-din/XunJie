@@ -711,6 +711,38 @@ it('supports C2 mark-js whitelist selection in settings and Agent Dry-Run Trace 
   expect(host.textContent).toContain('状态视图投影 (1)')
 })
 
+it('only a current full check can report publication success, never a draft check', async () => {
+  const detail = makeDetail(await createStarterV4Component('发布状态'))
+  const client = new TeacherComponentLibraryClient(subject)
+  vi.spyOn(client, 'listApprovedDependencies').mockResolvedValue([])
+  const checks = [{ name: '打开', steps: [{ action: 'click', target: 'start' }] }]
+  detail.draft!.metadata = { checks }
+  let finish!: (report: ComponentValidationReport) => void
+  const check = new Promise<ComponentValidationReport>(resolve => { finish = resolve })
+  const validate = vi.spyOn(client, 'validate').mockReturnValueOnce(check).mockRejectedValueOnce(new Error('unavailable'))
+  vi.spyOn(componentHomeAgent, 'TeacherComponentHomeAgent').mockReturnValue(<></>)
+  await act(async () => {
+    root.render(<ComponentDesigner client={client} detail={detail} selection={selectionStub}
+      courses={[]} readOnly={false} onOpenModelSettings={vi.fn()} onBack={vi.fn()}
+      onUpdated={vi.fn()} onForked={vi.fn()} />)
+    await settle()
+  })
+  const settings = Array.from(host.querySelectorAll<HTMLElement>('[role="tab"]')).find(t => t.textContent === '设置')!
+  await act(async () => { settings.click(); await settle() })
+  expect(host.textContent).not.toContain('已通过发布检查')
+  expect(host.textContent).toContain('待发布检查')
+  const recheck = () => Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === '重新检查')!.click()
+  await act(async () => { recheck(); await settle() })
+  expect(host.textContent).toContain('正在检查')
+  expect(validate.mock.calls[0]?.[2]).toEqual(checks)
+  await act(async () => { finish(makeReport()); await settle() })
+  expect(host.textContent).toContain('已通过发布检查')
+  await act(async () => { recheck(); await settle() })
+  expect(host.textContent).not.toContain('已通过发布检查')
+  await act(async () => { setFormValue(host.querySelector<HTMLInputElement>('input[aria-label="组件名称"]')!, '已改动') })
+  expect(host.textContent).toContain('修改待检查')
+})
+
 it('protects unsaved edits when opening another component from the conversation', async () => {
   const detail = makeDetail(await createStarterV4Component('当前组件'))
   const client = new TeacherComponentLibraryClient(subject)
@@ -869,9 +901,12 @@ it('defaults component co-creation to an isolated Home Agent session and support
   expect(selector!.value).toBe('')
 })
 
-it('ComponentPluginSetup detects outdated 6.1.0 installation and offers one-click update to 6.2.0', async () => {
-  expect(isBundledComponentPluginOutdated('6.1.0')).toBe(true)
-  expect(isBundledComponentPluginOutdated('6.2.0')).toBe(false)
+it('ComponentPluginSetup offers the review update to teachers already using 6.3.1', async () => {
+  expect(isBundledComponentPluginOutdated('6.2.0')).toBe(true)
+  expect(isBundledComponentPluginOutdated('6.3.1')).toBe(true)
+  expect(isBundledComponentPluginOutdated('6.3.2')).toBe(true)
+  expect(isBundledComponentPluginOutdated('6.3.3')).toBe(false)
+  expect(isBundledComponentPluginOutdated('6.4.0')).toBe(false)
 
   await act(async () => {
     root.render(
@@ -888,7 +923,7 @@ it('ComponentPluginSetup detects outdated 6.1.0 installation and offers one-clic
               manifest: {
                 schemaVersion: 1,
                 id: 'teacher-component-design',
-                version: '6.1.0',
+                version: '6.3.1',
                 name: '课程组件设计',
                 description: 'old',
                 scenarios: ['teacher-assistant', 'teacher-home-assistant'],
@@ -907,8 +942,8 @@ it('ComponentPluginSetup detects outdated 6.1.0 installation and offers one-clic
     await settle()
   })
 
-  expect(host.textContent).toContain('v6.1.0')
-  expect(host.textContent).toContain('v6.2.0')
-  const updateBtn = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '更新到 6.2.0')
+  expect(host.textContent).toContain('v6.3.1')
+  expect(host.textContent).toContain('v6.3.3')
+  const updateBtn = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent?.trim() === '更新到 6.3.3')
   expect(updateBtn).toBeDefined()
 })

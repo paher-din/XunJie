@@ -14,13 +14,17 @@ import { openProductRuntime, createProductRuntimeHost, createOutboundConnection 
 const resources = { nodePath: process.execPath, nodeVersion: '24.21.0',
   webRoot: fileURLToPath(new URL('../../../apps/web/dist-runtime', import.meta.url)) };
 
+function removeTestRoot(root) {
+  return rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+}
+
 test('agent requires PostgreSQL before creating installation state', async () => {
   const root = await mkdtemp(join(tmpdir(), 'xj-agent-invalid-'));
   try {
     const runtime = openProductRuntime({ root, resources });
     await assert.rejects(runtime.install({ profile: 'agent', database: { mode: 'none' } }), /requires PostgreSQL/);
     await assert.rejects(runtime.prepare({ profile: 'agent', database: { mode: 'none' } }), /requires PostgreSQL/);
-  } finally { await rm(root, { recursive: true, force: true }); }
+  } finally { await removeTestRoot(root); }
 });
 
 test('host publishes and authorizes capabilities per real service; revoke and fence cover the root', async () => {
@@ -76,7 +80,7 @@ test('host publishes and authorizes capabilities per real service; revoke and fe
     for (const [index, target] of [first, second].entries()) {
       assert.equal((await outbound(target, grants[index], 'runtime.status').check()).state, 'unavailable');
     }
-  } finally { await host?.stop(); await rm(root, { recursive: true, force: true }); }
+  } finally { await host?.stop(); await removeTestRoot(root); }
 });
 
 
@@ -148,7 +152,7 @@ for (const change of ['none', 'revoke', 'fence-scope', 'fence-installation']) {
       await fencing?.catch(() => {});
       server.closeAllConnections();
       await new Promise(resolve => server.close(resolve));
-      await rm(root, { recursive: true, force: true });
+      await removeTestRoot(root);
     }
   });
 }
@@ -192,7 +196,7 @@ for (const change of ['revoke', 'fence-scope', 'fence-installation']) {
       await assert.rejects(reopened.assertSourceAuthorized(saved, 'probe.capture'), { code: 'unauthorized' });
     } finally {
       server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
-      await rm(root, { recursive: true, force: true });
+      await removeTestRoot(root);
     }
   });
 }
@@ -214,5 +218,5 @@ test('uninstall preserves model origin journals; explicit environment deletion r
     await runtime.deleteEnvironment({ environmentId: installed.environment.environmentId });
     await assert.rejects(access(join(root, 'native-channel')), { code: 'ENOENT' });
     assert.equal(await readFile(unrelated, 'utf8'), 'operator data');
-  } finally { await rm(root, { recursive: true, force: true }); }
+  } finally { await removeTestRoot(root); }
 });

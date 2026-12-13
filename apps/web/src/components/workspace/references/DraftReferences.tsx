@@ -9,7 +9,7 @@ import type { ActionInput } from '@xunjie/contracts/action-intents'
 import { latestReferenceSource, snapshotReference, trackReferenceSource, type ReferenceSelection, type ReferenceSource, type WorkspaceReference } from './model'
 import { ReferencesContext, type ReferencesController, type DraftSkillsController, type PdfCropInput, type PdfTextInput } from './WorkspaceReferences'
 import { composerView, rememberComposerView } from './composer-view'
-import { MODEL_MESSAGE_IMAGE_LIMIT, type ModelMessageImage } from '@xunjie/contracts/model-connections'
+import type { ModelMessageImage } from '@xunjie/contracts/model-connections'
 import type { AgentImageSource } from '../../../reliable-workspace/agent-images'
 
 const sourceIdOf = (reference: QuestionReferenceInput) => reference.source.kind === 'work'
@@ -100,10 +100,8 @@ function DraftReferencesSession({ workspaceKey, draft, actions, children, delive
   }
   const addImages = async (files: readonly AgentImageSource[]) => {
     if (!images || !files.length || uploading.current || creating.current || !draft.snapshot().ready || draft.isReadOnly()) return
-    if (inputs().filter(reference => reference.source.kind === 'image' || reference.source.kind === 'pdf-region').length
-      + files.length > MODEL_MESSAGE_IMAGE_LIMIT
-      || inputs().length + files.length > 64) {
-      toast.warning(`每条消息最多附带 ${MODEL_MESSAGE_IMAGE_LIMIT} 张图片，请先移除部分附件或引用。`); return
+    if (inputs().length + files.length > 64) {
+      toast.warning('每条问题最多可添加 64 条引用。'); return
     }
     uploading.current = true; setAddingImages(true); setNotice(''); setOpen(true)
     try {
@@ -150,9 +148,8 @@ function DraftReferencesSession({ workspaceKey, draft, actions, children, delive
   const addPdfCrop = async (input: PdfCropInput) => {
     if (!images || uploading.current || creating.current || !draft.snapshot().ready || draft.isReadOnly()
       || input.activityId !== images.activityId) return false
-    if (inputs().filter(reference => reference.source.kind === 'image' || reference.source.kind === 'pdf-region').length
-      >= MODEL_MESSAGE_IMAGE_LIMIT || inputs().length >= 64) {
-      toast.warning(`每条消息最多附带 ${MODEL_MESSAGE_IMAGE_LIMIT} 张图片，请先移除部分附件或引用。`); return false
+    if (inputs().length >= 64) {
+      toast.warning('每条问题最多可添加 64 条引用。'); return false
     }
     uploading.current = true; setAddingPdfCrop(true); setNotice('')
     try {
@@ -167,8 +164,7 @@ function DraftReferencesSession({ workspaceKey, draft, actions, children, delive
       if (!parsed.success) throw new Error('选区引用不符合当前草稿格式。')
       const key = questionReferenceKey(parsed.data)
       if (current.some(item => questionReferenceKey(item) === key)) { setOpen(true); return true }
-      if (current.filter(item => item.source.kind === 'image' || item.source.kind === 'pdf-region').length
-        >= MODEL_MESSAGE_IMAGE_LIMIT || current.length >= 64) throw new Error('引用已满，请先移除部分图片或引用。')
+      if (current.length >= 64) throw new Error('引用已满，请先移除部分引用。')
       draft.change(draft.snapshot().question, [...current, parsed.data])
       setOpen(true)
       return true

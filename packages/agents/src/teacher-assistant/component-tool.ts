@@ -4,18 +4,20 @@ import { stateMismatch, componentImportSchema, validateStateShape, type Componen
 import { calculateFormula as calculate, courseComponentDesignSchema, type CourseBrowserReview, type courseComponentReviewSchema } from '@xunjie/contracts/course-component-design';
 import { connectionDesignSchema, reviewConnectionDesign } from '@xunjie/contracts/course-connections';
 import { renderAuthoredComponent, renderConnectionComponent, renderCourseComponent } from '@xunjie/ui/course-component';
-import { simulateComponentAgentRun } from '../workspace-assistant/tools/component-agent-interface.js';
-import { validateForPublication } from '@xunjie/learning-space/component-presentation';
+import { validateComponentPackage } from '@xunjie/learning-space/courses/component-validator';
 import { operationId } from '@xunjie/storage/identity';
 import { z } from 'zod';
 import { completed, errored, json } from '../capabilities/tool-support.js';
 import { reviewCourseComponent } from './component-review.js';
-import { authoredComponentSchema, verifyAuthoredComponent, type AuthoredDesign, type ComponentPresentation } from './component-browser.js';
+import { authoredComponentSchema, verifyAuthoredComponent, type AuthoredDesign, type ComponentPresentation, type RenderedFrame } from './component-browser.js';
+import { componentFrameFeedback } from './component-frames.js';
+import type { TeachingImageModels } from '../capabilities/documents/tools-images.js';
 import type { ComponentReturnPath } from '@xunjie/contracts/course-component-design';
-import { applyComponentEdits, componentExcerpt, componentRevisionSchema, readComponentDesign, type ReadComponentCall } from './component-revision.js';
+import { applyComponentEdits, componentExcerpt, componentRevisionSchema, readComponentDesign, repairEdits, type ReadComponentCall } from './component-revision.js';
 
 const label = z.string().trim().min(1).max(100);
 const id = z.string().regex(/^[a-z][a-z0-9_]{0,31}$/);
+const reference = z.string().regex(/^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$/);
 const base = { id, label, initial: z.number().finite() };
 const controls = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('bits'), ...base, width: z.number().int().min(1).max(16),
@@ -161,7 +163,8 @@ export const legacyCourseComponentTool: AgentTool = {
 };
 
 export interface ComponentBuildContracts {
-  checkPresentation?: boolean;
+  models?: TeachingImageModels;
+  checkDraftPackage?: boolean;
   outputFormatVersion?: 1 | 4;
   summary?: string;
   tags?: string[];
@@ -228,14 +231,22 @@ async function finishAuthored(callId: string, design: AuthoredDesign, context: P
   }
   try {
     const document = renderAuthoredComponent(design);
-    const receipt = await verifyAuthoredComponent(document, design, context.signal, options.requireDragEvidence, options.presentation,options.returnPaths);
+    const frames: RenderedFrame[] = [];
+    const { styleNotes, ...receipt } = await verifyAuthoredComponent(document, design, context.signal, options.requireDragEvidence, options.presentation,options.returnPaths,frames);
     await context.assertActive();
     const result = buildResult(callId, design.title, document, receipt.cases.length, undefined, receipt, options.revisedFrom, design.work, options.contracts);
-    if (options.contracts?.checkPresentation) {
-      const report = await validateForPublication(z.object({ bundle: componentImportSchema }).parse(result.data).bundle, { simulateAgent: simulateComponentAgentRun });
-      if (!report.valid) throw new Error(report.errors.map(issue => issue.message).join(" "));
+    if (options.contracts?.checkDraftPackage) {
+      // Preview keeps the authored browser scenarios and package checks; publishing
+      // independently validates the final (possibly edited) bundle in the library.
+      const report = validateComponentPackage(z.object({ bundle: componentImportSchema }).parse(result.data).bundle,
+        { authoredSource: { markup: design.markup, css: design.css, script: design.script } });
+      if (!report.valid) return errored('作品契约校验失败：' + report.errors.map(issue => issue.message).join(' ').slice(0, 1900));
+      result.summary += ' 当前为草稿预览；发布时将运行完整验收。';
     }
-    return result;
+    if (styleNotes) result.summary += ' 预览样式与发布要求不符，请移除对正式控件及其选中态的外观覆盖，局部修正后复验。' + styleNotes;
+    if (!frames.length) return result;
+    const feedback = await componentFrameFeedback(frames, context, options.contracts?.models);
+    return { ...result, images: feedback.images, summary: result.summary + ' ' + feedback.note };
   } catch (error) {
     if (context.signal.aborted) throw error;
     return errored('成品未通过浏览器验收：' + (error instanceof Error ? error.message.slice(0,options.presentation ? 1900 : 650) : '未完成。'));
@@ -259,8 +270,87 @@ export function createAuthoredComponentTool(requireActions: boolean, presentatio
 }
 export const buildAuthoredComponentTool = createAuthoredComponentTool(false);
 
+export const stagedSectionSchema = z.enum(['markup', 'css', 'script']);
+/**
+ * Wire shape advertised to the model for a new build. It stays a single JSON object because a
+ * tool schema must declare `type: "object"`; strict parsing still uses the discriminated union.
+ */
+export const stagedBuildWireSchema = z.object({
+  designId: reference,
+  mode: z.enum(['part', 'assemble', 'repair', 'read']).optional(),
+  field: stagedSectionSchema.optional().describe('只读源码用 mode=read，指定 field 和 designId。'),
+  find: z.string().min(1).max(300).optional(),
+  offset: z.number().int().nonnegative().optional(),
+  length: z.number().int().min(2).max(5000).optional(),
+  draftId: reference.optional().describe('part/assemble 可传上次分段回执的 draftId，省略则接续本轮同一设计。repair 传最近一次验收回执的 draftId，通过后也可局部修订。'),
+  section: stagedSectionSchema.optional(),
+  text: z.string().max(60000).optional(),
+  markup: authoredComponentSchema.shape.markup.optional(),
+  css: authoredComponentSchema.shape.css.optional(),
+  script: authoredComponentSchema.shape.script.optional(),
+  // The planner already owns the scenario schema. Advertising it again makes
+  // the model re-emit the entire test suite on every write and repair.
+  work: authoredComponentSchema.shape.work.optional(),
+  edits: repairEdits.optional(),
+});
+export const stagedPartSchema = z.strictObject({ mode: z.literal('part'), designId: reference,
+  draftId: reference.optional().describe('上一段 part 回执里的 draftId；同一轮里省略时接续这份设计最近的草稿'),
+  section: stagedSectionSchema, text: z.string().min(1).max(60000) });
+export const stagedAssembleSchema = z.strictObject({ mode: z.literal('assemble'), designId: reference,
+  draftId: reference.optional().describe('最近一段 part 回执里的 draftId；省略时使用这份设计最近的草稿'),
+  checks: authoredComponentSchema.shape.checks.optional(),
+  requiredActions: authoredComponentSchema.shape.requiredActions.optional(), work: authoredComponentSchema.shape.work.optional() });
+type StagedPartReceipt = { partDraft: true; draftId: string; parts: { section: z.infer<typeof stagedSectionSchema>; callId: string }[] };
+const partReceiptSchema = z.object({ partDraft: z.literal(true), draftId: reference, designId: reference,
+  parts: z.array(z.object({ section: stagedSectionSchema, callId: z.uuid() })).max(96) });
+const stagedSections = stagedSectionSchema.options;
+/** The draft chain so far: which sections were already submitted for this build. */
+export async function readStagedDraft(read: ReadComponentCall, draftId: string, designId: string) {
+  const draft = await read(draftId);
+  const receipt = draft?.name === 'build_course_component' && draft.state === 'closed'
+    && draft.result?.kind === 'completed' && draft.result.outcome === 'success'
+    ? partReceiptSchema.safeParse(draft.result.data) : undefined;
+  if (!receipt?.success || receipt.data.draftId !== draftId) throw new Error('未找到这次分段制作的草稿。请先调用 mode=part 提交第一段。');
+  if (receipt.data.designId !== designId) throw new Error('draftId 对应另一份设计，请使用当前 designId 的分段回执。');
+  return { draftId: receipt.data.draftId, parts: receipt.data.parts };
+}
+/** Read the draft chain and return the concatenated sections in submission order. */
+export async function collectStagedParts(read: ReadComponentCall, draftId: string, designId: string) {
+  const { draftId: resolved, parts } = await readStagedDraft(read, draftId, designId);
+  const sections: Record<string, string> = { markup: '', css: '', script: '' };
+  for (const part of parts) {
+    const call = await read(part.callId);
+    const text = call?.input.designId === designId && call.input.section === part.section && typeof call.input.text === 'string' ? call.input.text : '';
+    if (!text) throw new Error('分段草稿里有一段内容已丢失，请重新提交 ' + part.section + '。');
+    sections[part.section] = sections[part.section] + text;
+  }
+  const missing = stagedSections.filter(section => !sections[section]!.trim());
+  return { draftId: resolved, sections: sections as Record<z.infer<typeof stagedSectionSchema>, string>, missing };
+}
+export function nextStagedWrite(designId: string, previous?: Pick<StagedPartReceipt, 'parts' | 'draftId'>) {
+  const section = stagedSections.find(name => !previous?.parts.some(part => part.section === name));
+  return section
+    ? { mode:'part' as const, designId, section, ...(previous ? { draftId:previous.draftId } : {}) }
+    : { mode:'assemble' as const, designId, draftId:previous!.draftId };
+}
+export function stagedPartReceipt(callId: string, previous: { draftId: string; parts: StagedPartReceipt['parts'] } | undefined,
+  section: z.infer<typeof stagedSectionSchema>, designId: string, designTitle: string) {
+  const parts = [...(previous?.parts ?? []), { section, callId }];
+  const filled = new Set(parts.map(part => part.section));
+  const missing = stagedSections.filter(item => !filled.has(item));
+  const next = nextStagedWrite(designId, { draftId:callId, parts });
+  return completed('已记录 ' + section + '（第 ' + parts.length + ' 段）。'
+    + (next.mode === 'part' ? '下一步只写 ' + next.section + '，按下列参数补 text。分段按顺序追加，不要重发已写内容。'
+      : '三段已齐，用 mode=assemble 组装验收，不要重发源码。') + JSON.stringify(next),
+    // The latest part is the draft handle: its receipt lists every section submitted so far.
+    json({ partDraft: true, draftId: callId, designId, title: designTitle,
+      parts, missing } satisfies StagedPartReceipt & { designId: string; title: string; missing: string[] }));
+}
+
+
 export function reviseAuthoredComponentTool(selectedId: string, read: ReadComponentCall,
-  approved?: Pick<AuthoredDesign, 'title' | 'goal'>, presentation?: ComponentPresentation, returnPaths?: ComponentReturnPath[], contracts?: ComponentBuildContracts): AgentTool {
+  approved?: Pick<AuthoredDesign, 'title' | 'goal'>, presentation?: ComponentPresentation, returnPaths?: ComponentReturnPath[],
+  contracts?: ComponentBuildContracts, onVerified?: (design: AuthoredDesign) => void): AgentTool {
   return {
     definition: { name: 'build_course_component', description: '本轮先读 course-component-design 和 component-design-review 两份插件 Skill。教师已指定一版作品。read 读取字段，find 定位原文，offset 续读。edit 用唯一的 before、after 定点替换，默认沿用原验收，通过后交付新版。',
       inputSchema: { ...z.toJSONSchema(componentRevisionSchema, { io: 'input' }), type: 'object' } },
@@ -276,7 +366,9 @@ export function reviseAuthoredComponentTool(selectedId: string, read: ReadCompon
           const next = applyComponentEdits(base, request);
           if (approved && (next.title !== approved.title || next.goal !== approved.goal))
             return errored('请使修订后的 title 和 goal 与详细设计一致。' + JSON.stringify({ title: approved.title, goal: approved.goal }));
-          return await finishAuthored(call.toolCallId, next, context, { requireDragEvidence: true, revisedFrom: selectedId, presentation, returnPaths, contracts });
+          const result = await finishAuthored(call.toolCallId, next, context, { requireDragEvidence: true, revisedFrom: selectedId, presentation, returnPaths, contracts });
+          if (result.outcome === 'success') onVerified?.(next);
+          return result;
         }
         const field = base[request.field], text = typeof field === 'string' ? field : JSON.stringify(field ?? []);
         const match = request.find ? text.indexOf(request.find, request.offset ?? 0) : (request.offset ?? 0);

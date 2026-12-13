@@ -3,7 +3,7 @@ import type { ComponentSemanticReference } from './components.js';
 import { aluReferenceAdapters, aluReferenceCopy, normalizeAluReferenceTarget } from './alu-references.js';
 import { teachingSkillReferencesSchema } from './agent-skills.js';
 import { personalMaterialReferenceSourceSchema } from './personal-materials.js';
-import { MODEL_MESSAGE_IMAGE_LIMIT, modelMessageImageSchema } from './model-connections.js';
+import { modelMessageImageSchema } from './model-connections.js';
 import { teachingArtifactReferenceAdapters, normalizeTeachingArtifactReferenceTarget, teachingArtifactReferenceCopy } from './teaching-artifacts-reference.js';
 const courseDigestSchema = z.string().regex(/^[a-f0-9]{64}$/);
 
@@ -97,7 +97,6 @@ export const questionTextSchema = z.string().max(QUESTION_TEXT_MAX_LENGTH);
 export const questionReferencesSchema = z.array(questionReferenceInputSchema).max(64)
   .refine(references => new Set(references.map(item => item.referenceId)).size === references.length
     && new Set(references.map(item => questionReferenceKey(item))).size === references.length
-    && references.filter(item => item.source.kind === 'image' || item.source.kind === 'pdf-region').length <= MODEL_MESSAGE_IMAGE_LIMIT
     && references.reduce((sum, item) => sum + item.copy.length, 0) <= 1000000);
 
 /** Explicit version pins travel with the original question, never a mutable catalog alias. */

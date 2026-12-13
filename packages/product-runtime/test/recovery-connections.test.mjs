@@ -32,7 +32,7 @@ test('a receiver connected after host startup enters the same held boundary and 
       error => error.code === 'configuration-in-maintenance');
   } finally {
     await hostA?.stop(); await hostB?.stop();
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -52,7 +52,7 @@ test('a confirmed source retirement can be read after process exit when the firs
     assert.deepEqual(await runtime.recovery.retire(input), proof);
     await assert.rejects(runtime.recovery.retire({ ...input, targetInstallationId: randomUUID() }), error => error.code === 'retirement-conflict');
     await assert.rejects(runtime.start(), error => error.code === 'source-retired');
-  } finally { await host?.stop(); await rm(root, { recursive: true, force: true }); }
+  } finally { await host?.stop(); await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
 test('fencing a retired installation cuts the old instance off without voiding its successor', async () => {
@@ -121,7 +121,7 @@ test('fencing a retired installation cuts the old instance off without voiding i
       allowInsecureLoopback: true }).check()).reason, 'http_401');
   } finally {
     await target?.stop(); await source.stop(); await receiver.stop();
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -177,7 +177,7 @@ for (const boundTakeover of [false, true]) test(`product receiver waits for owne
   } finally {
     releaseDrain();
     await host?.stop();
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

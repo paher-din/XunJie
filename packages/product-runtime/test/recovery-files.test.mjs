@@ -19,7 +19,7 @@ function metadata() {
 }
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'xj-recovery-files-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const backup = join(root, 'backup');
   const destination = join(root, 'destination');
   await mkdir(join(backup, 'payload'), { recursive: true, mode: 0o700 });

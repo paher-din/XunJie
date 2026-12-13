@@ -92,7 +92,10 @@ export async function traceChainRun<T>(name: string, attributes: Metadata, run: 
     } }, context, async span => {
       try {
         await once();
-        span.setStatus({ code: sdk.SpanStatusCode.OK });
+        // Checked failures normally return a receipt rather than throwing.
+        const failed = name === 'xunjie.tool' ? ['error', 'command_failed', 'timeout', 'outcome_unknown'].includes(String(attributes['xunjie.tool.status']))
+          : name === 'xunjie.model.run' && ['failed', 'incomplete', 'unknown'].includes(String(attributes['xunjie.response.state']));
+        span.setStatus({ code: failed ? sdk.SpanStatusCode.ERROR : sdk.SpanStatusCode.OK });
       } catch (error) {
         span.setStatus({ code: sdk.SpanStatusCode.ERROR });
         throw error;

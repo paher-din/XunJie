@@ -180,6 +180,7 @@ export function ComponentDesigner({
   function markEdited() {
     setDirty(true)
     setCheckPending(true)
+    setPublicationReport(null)
   }
   const [exitAction, setExitAction] = useState<(() => void) | null>(null)
   const [oldExample, setOldExample] = useState(false)
@@ -237,7 +238,9 @@ export function ComponentDesigner({
   const [previewResetKey, setPreviewResetKey] = useState(0)
   const [refEvents, setRefEvents] = useState<unknown[]>([])
 
-  const [report, setReport] = useState<ComponentValidationReport | null>(() => detail.draft?.validation ?? null)
+  // Saved drafts contain package checks only. Only a full validation of the working copy can mark it ready.
+  const [publicationReport, setPublicationReport] = useState<ComponentValidationReport | null>(null)
+  const report = publicationReport ?? (checkPending ? null : detail.draft?.validation ?? null)
   const [busyAction, setBusyAction] = useState<BusyAction>(null)
   const busy = busyAction !== null
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false)
@@ -307,7 +310,7 @@ export function ComponentDesigner({
     setLiveState(nextBundle?.manifest.initialState ?? {})
     setDryRunStateJson(JSON.stringify(nextBundle?.manifest.initialState ?? {}, null, 2))
     setDryRunTrace(null)
-    setReport(detail.draft?.validation ?? null)
+    setPublicationReport(null)
     setError('')
   }, [detail])
 
@@ -477,14 +480,15 @@ export function ComponentDesigner({
 
   const runValidate = async () => {
     setError('')
+    setPublicationReport(null)
     setBusyAction('validate')
     try {
       const next = await rebuildWorkingBundle()
       if (!next) return
       setBundleState(next)
       syncJsonFieldsFromBundle(next)
-      const checked = await client.validate(next, authoredSource)
-      setReport(checked); setCheckPending(false)
+      const checked = await client.validate(next, authoredSource, detail.draft?.metadata?.checks)
+      setPublicationReport(checked); setCheckPending(false)
       if (checked.valid) toast.success('检查已通过。')
       else toast.error(`发现 ${checked.errors.length} 项待修正问题，请在「设置」中查看。`)
     } catch (err) {
@@ -562,9 +566,10 @@ export function ComponentDesigner({
         return
       }
       const published = await client.publishVersion(saved.item.componentId, detail.draft.draftId).catch(async reason => {
-        const checked = await client.validate(next, authoredSource)
+        const checked = await client.validate(next, authoredSource, detail.draft?.metadata?.checks)
         if (!checked.valid) {
-          setReport(checked)
+          setPublicationReport(checked)
+          setCheckPending(false)
           setTab('settings')
           setPublishConfirmOpen(false)
         }
@@ -691,7 +696,7 @@ export function ComponentDesigner({
       const bundle = await rebuildWorkingBundle(example.authoredSource)
       if (!bundle) return
       setAuthoredSource(example.authoredSource)
-      setBundleState(bundle); setOldExample(false); markEdited(); setReport(null)
+      setBundleState(bundle); setOldExample(false); markEdited()
       setPreviewResetKey(key => key + 1)
     } catch (reason) { setError(libraryError(reason)) } finally { setBusyAction(null) }
   }
@@ -715,7 +720,7 @@ export function ComponentDesigner({
     [bundleState],
   )
 
-  const canPublish = Boolean(detail.draft && (report ? report.valid : detail.item.validationValid) && !readOnly)
+  const canPublish = Boolean(detail.draft && (checkPending || (report?.valid ?? detail.item.validationValid)) && !readOnly)
 
   const overflowItems = [
     ...(detail.draft && bundleState ? [{ label: '检查组件', onSelect: () => void runValidate() }] : []),
@@ -753,6 +758,10 @@ export function ComponentDesigner({
   const debugPanelId = `${tabsId}-panel-debug`
 
   const checkValid = report ? report.valid : detail.item.validationValid
+  const waitingForCheck = busyAction === 'validate' || checkPending || (detail.draft && checkValid && !publicationReport)
+  const checkLabel = busyAction === 'validate' ? '正在检查…' : checkPending ? '修改待检查'
+    : !checkValid ? (report ? `发现 ${report.errors.length} 项待修正` : '存在待修正项')
+      : publicationReport ? '已通过发布检查' : detail.draft ? '待发布检查' : '已发布'
 
   return (
     <div className="cd-designer" aria-busy={busy || undefined}>
@@ -1056,14 +1065,12 @@ export function ComponentDesigner({
                   <p className="cd-section-sub">发布前自动核验沙箱安全、资源摘要与交互可用性。</p>
                 </div>
                 <div className="cd-check-row">
-                  <span className={`cd-badge ${checkPending ? 'cd-badge--draft' : checkValid ? 'cd-badge--ready' : 'cd-badge--danger'}`}>
+                  <span role="status" className={`cd-badge ${waitingForCheck ? 'cd-badge--draft' : checkValid ? 'cd-badge--ready' : 'cd-badge--danger'}`}>
                     <Icon
-                      name={checkPending ? 'clock-circle' : checkValid ? 'check-circle' : 'danger-triangle'}
+                      name={waitingForCheck ? 'clock-circle' : checkValid ? 'check-circle' : 'danger-triangle'}
                       size={13}
                     />
-                    {checkPending ? '修改待检查' : report
-                      ? (report.valid ? '已通过发布检查' : `发现 ${report.errors.length} 项待修正`)
-                      : (detail.item.validationValid ? '可发布' : '存在待修正项')}
+                    {checkLabel}
                   </span>
                   <Button type="button" variant="outline" busy={busyAction === 'validate'} disabled={busy || !bundleState} onClick={() => void runValidate()}>
                     重新检查
