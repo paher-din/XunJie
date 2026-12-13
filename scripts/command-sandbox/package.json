@@ -1,0 +1,14 @@
+{
+  "name": "xunjie-windows-command-sandbox",
+  "private": true,
+  "dependencies": {
+    "@anthropic-ai/sandbox-runtime": "0.0.83",
+    "@microsoft/mxc-sdk": "1.2.0",
+    "zod": "4.6.7"
+  },
+  "overrides": {
+    "@anthropic-ai/sandbox-runtime@0.0.83": {
+      "zod": "$zod"
+    }
+  }
+}
