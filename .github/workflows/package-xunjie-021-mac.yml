@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: d4ed02035771acb0456c05cf5950fd02193751bb
+          ref: 49dd1717f21c05dba7a21a89be4e91359c7cd0aa
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -21,8 +21,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = d4ed02035771acb0456c05cf5950fd02193751bb
-          test "$(git rev-parse HEAD^{tree})" = 8acc36570e20e2799bb2a2d3b69b5fea79a6c4d7
+          test "$(git rev-parse HEAD)" = 49dd1717f21c05dba7a21a89be4e91359c7cd0aa
+          test "$(git rev-parse HEAD^{tree})" = 030a048559de74249a2a4cca1f9ba108cb4672a8
           test "$(uname -m)" = arm64
           npm ci --include=dev --prefer-offline --no-audit --no-fund
           npm run package:desktop -- --platform darwin-arm64 --version 0.2.1 --out "$RUNNER_TEMP/xunjie-021"
@@ -45,7 +45,7 @@ jobs:
           shasum -a 256 "$dmg" > mac.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: xunjie-021-d4ed020-mac-arm64
+          name: xunjie-021-49dd171-mac-arm64
           compression-level: 0
           if-no-files-found: error
           path: |
