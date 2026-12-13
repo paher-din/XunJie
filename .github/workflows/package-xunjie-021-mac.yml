@@ -1,0 +1,53 @@
+name: Package XunJie 0.2.1 for macOS
+on:
+  push:
+    branches: [build/0.2.1-d4ed020]
+permissions:
+  contents: read
+jobs:
+  package-mac:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d4ed02035771acb0456c05cf5950fd02193751bb
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+          cache: npm
+      - name: Build the tested main commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = d4ed02035771acb0456c05cf5950fd02193751bb
+          test "$(git rev-parse HEAD^{tree})" = 8acc36570e20e2799bb2a2d3b69b5fea79a6c4d7
+          test "$(uname -m)" = arm64
+          npm ci --include=dev --prefer-offline --no-audit --no-fund
+          npm run package:desktop -- --platform darwin-arm64 --version 0.2.1 --out "$RUNNER_TEMP/xunjie-021"
+      - name: Verify DMG and application metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/xunjie-021"
+          dmg=XunJie-0.2.1-mac-arm64.dmg
+          hdiutil verify "$dmg"
+          mount="$(mktemp -d "$RUNNER_TEMP/xunjie-mount.XXXXXX")"
+          hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$(find "$mount" -maxdepth 1 -type d -name "*.app" -print -quit)"
+          test -n "$app"
+          plist="$app/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$plist")" = 0.2.1
+          executable="$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$plist")"
+          lipo -verify_arch arm64 "$app/Contents/MacOS/$executable"
+          shasum -a 256 "$dmg" > mac.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xunjie-021-d4ed020-mac-arm64
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/xunjie-021/XunJie-0.2.1-mac-arm64.dmg
+            ${{ runner.temp }}/xunjie-021/mac.sha256
