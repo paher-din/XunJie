@@ -41,7 +41,7 @@ jobs:
           plist="$app/Contents/Info.plist"
           test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$plist")" = 0.2.1
           executable="$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$plist")"
-          lipo -verify_arch arm64 "$app/Contents/MacOS/$executable"
+          lipo "$app/Contents/MacOS/$executable" -verify_arch arm64
           shasum -a 256 "$dmg" > mac.sha256
       - uses: actions/upload-artifact@v4
         with:
